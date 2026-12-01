@@ -1,0 +1,22 @@
+[package]
+name = "wireskein-view"
+description = "WireSkein's GUI core: a recording, its view, its analysis lists and the shapes to draw, independent of any GUI toolkit (native and wasm)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["native"]
+# paths on a disk: a recording opened by its path, its markers and notes kept in the file, a range written as a file
+native = []
+
+[dependencies]
+wireskein-core = { path = "../wireskein-core" }
+wireskein-io = { path = "../wireskein-io" }
+wireskein-analysis = { path = "../wireskein-analysis" }
+wireskein-capture = { path = "../wireskein-capture" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

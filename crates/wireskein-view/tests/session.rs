@@ -1,0 +1,765 @@
+//! A session driven only by commands, on made-up recordings: what a frontend would see after each.
+
+use std::sync::Arc;
+use wireskein_view::ann::Status;
+use wireskein_view::command::{Command, Cursor, TableFormat, ViewId};
+use wireskein_view::document::{Document, Source};
+use wireskein_view::job::{JobKind, JobState};
+use wireskein_view::layout::{LaneKind, Radix, RowKey};
+use wireskein_view::list::ListId;
+use wireskein_view::measure::EdgeKind;
+use wireskein_view::scene::LaneContent;
+use wireskein_view::search::ItemRef;
+use wireskein_view::shapes::Seg;
+use wireskein_view::time::TimeBase;
+use wireskein_view::{Outcome, Session, Tick, Viewport};
+
+const V: ViewId = ViewId(1);
+const L: ListId = ListId(1);
+
+fn line(name: &str, initial: u8, edges: Vec<Tick>) -> wireskein_io::Line {
+    wireskein_io::Line {
+        name: name.into(),
+        initial,
+        edges,
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    }
+}
+
+fn capture(ticks: Tick, lines: Vec<wireskein_io::Line>) -> wireskein_io::Capture {
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines,
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    }
+}
+
+fn open(cap: wireskein_io::Capture) -> Session {
+    let mut s = Session::new();
+    let doc = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    s
+}
+
+fn run_jobs(s: &mut Session) {
+    while s.step_jobs(1 << 12) {}
+}
+
+/// A clock of period 20 ticks over 10,000 ticks, a line with a 2-tick glitch at 5000 and a wide pulse at 7000.
+fn clock_and_glitch() -> wireskein_io::Capture {
+    let clk: Vec<Tick> = (1..1000).map(|k| k * 10).collect();
+    let g = vec![3000, 3100, 5000, 5002, 7000, 7400];
+    capture(10_000, vec![line("clk", 0, clk), line("g", 0, g)])
+}
+
+#[test]
+fn views_zoom_pan_and_go_back_within_limits() {
+    let mut s = open(clock_and_glitch());
+    let vp = s.view().vp;
+    assert_eq!((vp.t0, vp.width), (0.0, 1000.0));
+    assert!((vp.tpp - 10.0).abs() < 1e-9);
+    // zoomed out past the whole: it stays the whole
+    s.apply(Command::ZoomOut).unwrap();
+    assert!((s.view().vp.tpp - 10.0).abs() < 1e-9);
+    // zoomed in as far as it goes: 64 px a tick at most
+    for _ in 0..20 {
+        s.apply(Command::ZoomIn).unwrap();
+    }
+    assert!((s.view().vp.tpp - 1.0 / 64.0).abs() < 1e-12);
+    // panned past the end: held at the end
+    s.apply(Command::Pan { px: 1e9 }).unwrap();
+    let v = s.view().vp;
+    assert!((v.t1() - 10_000.0).abs() < 1e-6);
+    s.apply(Command::ShowRange { t0: 4000.0, t1: 6000.0 }).unwrap();
+    assert!((s.view().vp.t0 - 4000.0).abs() < 1e-9 && (s.view().vp.t1() - 6000.0).abs() < 1e-6);
+    s.apply(Command::ViewBack).unwrap();
+    assert!((s.view().vp.t1() - 10_000.0).abs() < 1e-6);
+    // a wider panel shows more at the same ticks a pixel
+    s.apply(Command::Fit).unwrap();
+    s.apply(Command::ZoomAt { x: 0.0, factor: 4.0 }).unwrap();
+    s.apply(Command::Resize { width: 500.0 }).unwrap();
+    assert!((s.view().vp.tpp - 2.5).abs() < 1e-9);
+    // a second view, not linked: moving it leaves the first
+    s.apply(Command::AddView).unwrap();
+    let second = s.focus;
+    assert_ne!(second, V);
+    s.apply(Command::Fit).unwrap();
+    assert!((s.view_by(V).unwrap().vp.tpp - 2.5).abs() < 1e-9);
+    s.apply(Command::CloseView(second)).unwrap();
+    assert_eq!(s.focus, V);
+    assert!(s.apply(Command::CloseView(V)).is_err());
+}
+
+#[test]
+fn scene_shapes_at_a_few_zooms() {
+    let mut s = open(clock_and_glitch());
+    // before any summary: lines in memory are read straight
+    let sc = s.scene(V, 7.0).unwrap();
+    assert_eq!(sc.lanes.len(), 2);
+    run_jobs(&mut s);
+    assert!((s.progress(JobKind::Summary) - 1.0).abs() < 1e-9);
+    let digital = |s: &mut Session| -> Vec<Seg> {
+        let sc = s.scene(V, 7.0).unwrap();
+        match &sc.lanes[0].content {
+            LaneContent::Digital(v) => v.clone(),
+            x => panic!("{x:?}"),
+        }
+    };
+    // the whole across 100 px: 10 changes a pixel, busy blocks
+    s.apply(Command::Resize { width: 100.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    let all = digital(&mut s);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    assert!(all.iter().any(|g| matches!(g, Seg::Busy { .. })));
+    assert!(!all.iter().any(|g| matches!(g, Seg::Unknown { .. })));
+    // 100 ticks across 1000 px: each change drawn, 2000 to 2100 both in
+    s.apply(Command::ShowRange { t0: 2000.0, t1: 2100.0 }).unwrap();
+    let close = digital(&mut s);
+    let edges: Vec<f32> = close
+        .iter()
+        .filter_map(|g| if let Seg::Edge { x } = g { Some(*x) } else { None })
+        .collect();
+    assert_eq!(edges.len(), 11, "{close:?}");
+    let runs = close.iter().filter(|g| matches!(g, Seg::Run { .. })).count();
+    assert_eq!(runs, 10, "runs across tiles joined");
+    assert!((edges[1] - edges[0] - 100.0).abs() < 1.0);
+    for g in &close {
+        if let Seg::Run { x0, x1, .. } = g {
+            assert!(0.0 <= *x0 && x1 <= &1000.0 && x0 <= x1);
+        }
+    }
+    // the same zoom panned: the tiles are reused, the shapes move with the view
+    s.apply(Command::Pan { px: 50.0 }).unwrap();
+    let moved = digital(&mut s);
+    let e2: Vec<f32> = moved
+        .iter()
+        .filter_map(|g| if let Seg::Edge { x } = g { Some(*x) } else { None })
+        .collect();
+    assert!((e2[0] - (edges[0] - 50.0)).abs() < 1.0 || (e2[0] - (edges[0] + 50.0)).abs() < 1.0);
+    // the ruler labels under the base
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(
+        sc.ruler.iter().any(|t| t.major && t.label.ends_with("µs")),
+        "{:?}",
+        sc.ruler
+    );
+}
+
+#[test]
+fn cursors_measure_edges_and_duty_between_them() {
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    s.apply(Command::SetCursor {
+        which: Cursor::A,
+        t: 1000,
+    })
+    .unwrap();
+    s.apply(Command::SetCursor {
+        which: Cursor::B,
+        t: 2000,
+    })
+    .unwrap();
+    let m = s.cursor_measure().unwrap();
+    assert_eq!(m.dt, 1000);
+    assert!((m.freq(1e6) - 1000.0).abs() < 1e-6);
+    let clk = &m.lines[0];
+    // the changes in [a, b): 1000 .. 1990
+    assert_eq!(clk.edges, 100);
+    assert!(clk.exact);
+    assert!((clk.duty(m.dt) - 0.5).abs() < 0.02);
+    assert_eq!(clk.rising + clk.falling, 100);
+    // the pulse under the pointer
+    s.apply(Command::Hover {
+        t: 1005.0,
+        line: Some(0),
+    })
+    .unwrap();
+    let p = s.hover_pulse().unwrap();
+    assert_eq!((p.width(), p.period()), (Some(10), Some(20)));
+    assert!((p.duty().unwrap() - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn edges_and_glitches_found_from_the_view() {
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    s.apply(Command::ShowRange { t0: 0.0, t1: 4000.0 }).unwrap(); // centre 2000
+    s.apply(Command::NextEdge {
+        line: Some(1),
+        kind: EdgeKind::Rising,
+    })
+    .unwrap();
+    assert_eq!(s.cursors[0], Some(3000));
+    s.apply(Command::NextEdge {
+        line: Some(1),
+        kind: EdgeKind::Falling,
+    })
+    .unwrap();
+    assert_eq!(s.cursors[0], Some(3100));
+    s.apply(Command::PrevEdge {
+        line: Some(1),
+        kind: EdgeKind::Any,
+    })
+    .unwrap();
+    assert_eq!(s.cursors[0], Some(3000));
+    // the glitch: a pulse under 5 ticks
+    s.apply(Command::NextGlitch {
+        line: Some(1),
+        max_ticks: 5,
+    })
+    .unwrap();
+    assert_eq!(s.selection, Some((5000, 5002)));
+    assert!(s.view().vp.t0 <= 5000.0 && s.view().vp.t1() >= 5002.0);
+    assert!(
+        s.apply(Command::NextGlitch {
+            line: Some(1),
+            max_ticks: 5
+        })
+        .is_err()
+    );
+    s.apply(Command::PrevGlitch {
+        line: Some(1),
+        max_ticks: 5,
+    })
+    .unwrap_err();
+    s.apply(Command::ClearRange).unwrap();
+    s.apply(Command::CenterOn { t: 9000.0 }).unwrap();
+    s.apply(Command::PrevGlitch {
+        line: Some(1),
+        max_ticks: 5,
+    })
+    .unwrap();
+    assert_eq!(s.selection, Some((5000, 5002)));
+}
+
+#[test]
+fn markers_snap_name_and_set_the_time_base() {
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    s.apply(Command::ShowRange { t0: 2900.0, t1: 3200.0 }).unwrap();
+    s.apply(Command::SetSnap(true)).unwrap();
+    s.apply(Command::Hover {
+        t: 3001.4,
+        line: Some(1),
+    })
+    .unwrap();
+    s.apply(Command::AddMarker {
+        t: None,
+        name: Some("start".into()),
+    })
+    .unwrap();
+    let doc = s.doc.as_ref().unwrap();
+    let m = doc.markers.iter().next().unwrap().clone();
+    assert_eq!((m.name.as_str(), m.t), ("start", 3000));
+    s.apply(Command::SetMarkerNote {
+        id: m.id,
+        note: "first pulse".into(),
+    })
+    .unwrap();
+    s.apply(Command::RenameMarker {
+        id: m.id,
+        name: "p1".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetTimeBase(TimeBase::Marker(m.id))).unwrap();
+    assert_eq!(s.axis().label(3000.0), "0 s");
+    assert_eq!(s.axis().label(3100.0), "100.0000 µs");
+    // a second marker unnamed: M2; next / previous go between them
+    s.apply(Command::SetSnap(false)).unwrap();
+    s.apply(Command::AddMarker {
+        t: Some(8000),
+        name: None,
+    })
+    .unwrap();
+    let names: Vec<String> = s.doc.as_ref().unwrap().markers.iter().map(|m| m.name.clone()).collect();
+    assert_eq!(names, ["p1", "M2"]);
+    s.apply(Command::NextMarker).unwrap();
+    let c = s.view().vp.t_of(s.view().vp.width / 2.0);
+    assert!((c - 8000.0).abs() < 1.0);
+    s.apply(Command::PrevMarker).unwrap();
+    assert!((s.view().vp.t_of(s.view().vp.width / 2.0) - 3000.0).abs() < 1.0);
+    // the base's marker removed: the base goes back to the start
+    s.apply(Command::RemoveMarker(m.id)).unwrap();
+    assert_eq!(s.time_base, TimeBase::Start);
+    assert!(
+        s.apply(Command::RenameMarker {
+            id: m.id,
+            name: "x".into()
+        })
+        .is_err()
+    );
+    // shown in the scene and the overview
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(sc.markers.is_empty()); // M2 at 8000 is out of view
+    s.apply(Command::Fit).unwrap();
+    assert_eq!(s.scene(V, 7.0).unwrap().markers.len(), 1);
+}
+
+#[test]
+fn layout_groups_buses_and_hidden_channels() {
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    s.apply(Command::RenameChannel {
+        key: "clk".into(),
+        name: Some("CLOCK".into()),
+    })
+    .unwrap();
+    s.apply(Command::AddBus {
+        name: "B".into(),
+        lines: vec!["g".into(), "clk".into()],
+        radix: Radix::Bin,
+    })
+    .unwrap();
+    s.apply(Command::ShowRange { t0: 2995.0, t1: 3025.0 }).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    let clk = sc.lanes.iter().find(|l| l.lane.kind == LaneKind::Digital(0)).unwrap();
+    assert_eq!(clk.lane.label, "CLOCK");
+    // a bus is shown before its first line
+    assert!(matches!(sc.lanes[0].lane.kind, LaneKind::Bus(_)));
+    let bus = sc
+        .lanes
+        .iter()
+        .find(|l| matches!(l.lane.kind, LaneKind::Bus(_)))
+        .unwrap();
+    let LaneContent::Bus(v) = &bus.content else { panic!() };
+    // clk falls at 3000? (clk rises at odd tens): values change at 3000 (g rises, clk) and each 10 ticks
+    let values: Vec<u64> = v.iter().filter_map(|(s, _)| s.value).collect();
+    assert!(values.contains(&0b10) || values.contains(&0b11), "{values:?}");
+    assert!(v.iter().any(|(_, t)| t.as_deref().is_some_and(|t| t.starts_with("0b"))));
+    s.apply(Command::AddGroup {
+        name: "grp".into(),
+        members: vec!["g".into()],
+    })
+    .unwrap();
+    let gid = s.layout.groups[0].id;
+    s.apply(Command::CollapseGroup {
+        id: gid,
+        collapsed: true,
+    })
+    .unwrap();
+    let lanes = s.layout.lanes(s.doc.as_ref().unwrap());
+    assert!(lanes.iter().any(|l| l.kind == LaneKind::Group(gid)));
+    assert!(!lanes.iter().any(|l| l.kind == LaneKind::Digital(1)));
+    s.apply(Command::HideChannel {
+        key: "clk".into(),
+        hidden: true,
+    })
+    .unwrap();
+    let lanes = s.layout.lanes(s.doc.as_ref().unwrap());
+    assert!(!lanes.iter().any(|l| matches!(l.kind, LaneKind::Digital(_))));
+    s.apply(Command::MoveRow {
+        row: RowKey::Channel("g".into()),
+        to: 0,
+    })
+    .unwrap();
+    assert_eq!(s.layout.order[0], RowKey::Channel("g".into()));
+    assert!(
+        s.apply(Command::AddBus {
+            name: "x".into(),
+            lines: vec!["nope".into()],
+            radix: Radix::Hex
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn synth_recording_lists_filters_sorts_and_exports() {
+    let mut s = Session::new();
+    s.apply(Command::OpenSynth {
+        changes: 1_000_000,
+        lines: 4,
+    })
+    .unwrap();
+    assert!(s.busy());
+    // a frontend with threads: each job taken, run, given back
+    while let Some(mut j) = s.take_job() {
+        let h = std::thread::spawn(move || {
+            j.run();
+            j
+        });
+        let j = h.join().unwrap();
+        s.finish_job(j);
+    }
+    assert!(!s.busy());
+    assert!(s.jobs().iter().all(|j| j.state == JobState::Done), "{:?}", s.jobs());
+    let n = s.list_len(L);
+    assert_eq!(n, 5000);
+    let rows = s.list_rows(L, 0, 3);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(s.list_columns(L)[..3], ["#", "time", "duration"]);
+    assert!(rows[0].cells[3].starts_with("0x"));
+    s.apply(Command::ListFilter {
+        list: L,
+        query: "addr=0x50 write".into(),
+    })
+    .unwrap();
+    let k = s.list_len(L);
+    assert!(k > 100 && k < n / 2, "{k}");
+    s.apply(Command::ListSort {
+        list: L,
+        column: Some("bytes".into()),
+        desc: true,
+    })
+    .unwrap();
+    let r = s.list_rows(L, 0, 2);
+    assert!(r[0].cells[6] >= r[1].cells[6]);
+    s.apply(Command::ListRadix {
+        list: L,
+        radix: Some(Radix::Dec),
+    })
+    .unwrap();
+    assert_eq!(s.list_rows(L, 0, 1)[0].cells[3], "80");
+    s.apply(Command::ListColumn {
+        list: L,
+        column: "ok".into(),
+        shown: false,
+    })
+    .unwrap();
+    let Outcome::Text { name, text, .. } = s
+        .apply(Command::ExportTable {
+            list: L,
+            format: TableFormat::Csv,
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(name.ends_with(".csv"));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "index,time,duration,addr,rw,addr_ack,bytes");
+    assert_eq!(lines.len(), k + 1);
+    let Outcome::Text { text, .. } = s
+        .apply(Command::ExportTable {
+            list: L,
+            format: TableFormat::Json,
+        })
+        .unwrap()
+    else {
+        panic!()
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["rows"].as_array().unwrap().len(), k);
+    assert!(v["rows"][0].get("ok").is_none());
+    // the search marks rows and the overview; next error moves the view and the selection
+    s.apply(Command::Search("error".into())).unwrap();
+    assert!(s.search.count > 0);
+    s.apply(Command::NextError).unwrap();
+    let it = s.item.unwrap();
+    let st = s
+        .analysis()
+        .unwrap()
+        .layer(it.claim, it.layer)
+        .unwrap()
+        .track
+        .item(it.row)
+        .status;
+    assert!(st >= Status::Warn);
+    let ov = s.overview(800).unwrap();
+    assert_eq!(ov.density.len(), 800);
+    assert!(
+        ov.marks
+            .iter()
+            .any(|m| m.kind == wireskein_view::overview::MarkKind::Error)
+    );
+    assert!(
+        ov.marks
+            .iter()
+            .any(|m| m.kind == wireskein_view::overview::MarkKind::Hit)
+    );
+    // two lists: one follows, one does not
+    s.apply(Command::ListFilter {
+        list: L,
+        query: String::new(),
+    })
+    .unwrap();
+    s.apply(Command::ListSort {
+        list: L,
+        column: None,
+        desc: false,
+    })
+    .unwrap();
+    s.apply(Command::AddList).unwrap();
+    let l2 = s.lists[1].id;
+    s.apply(Command::ListFollow { list: l2, on: false }).unwrap();
+    s.apply(Command::SelectItem {
+        item: ItemRef {
+            claim: 0,
+            layer: 0,
+            row: 1234,
+        },
+        from: None,
+    })
+    .unwrap();
+    assert_eq!(s.take_scroll(L), Some(1234));
+    assert_eq!(s.take_scroll(l2), None);
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(
+        sc.lanes
+            .iter()
+            .any(|l| matches!(&l.content, LaneContent::Ann(v) if v.iter().any(|b| b.selected)))
+    );
+}
+
+#[test]
+fn an_i2c_recording_analyzed_decoded_and_searched() {
+    let mut s = open(wireskein_view::synth::i2c_capture(40, 7));
+    run_jobs(&mut s);
+    let a = s.analysis().unwrap();
+    assert!(a.error.is_none(), "{:?}", a.error);
+    let c = a.claims.iter().position(|c| c.protocol == "i2c").expect("an i2c claim");
+    let claim = &a.claims[c];
+    assert_eq!(claim.anchor, Some(1));
+    assert!(
+        claim.layers.len() >= 2,
+        "{:?}",
+        claim.layers.iter().map(|l| &l.name).collect::<Vec<_>>()
+    );
+    let n = claim.layers.iter().find(|l| l.name == "transactions").unwrap().len();
+    assert_eq!(n, 40);
+    let conf = claim.confidence();
+    assert_eq!(conf.errors, 0);
+    // NACKs found by the words
+    s.apply(Command::Search("nack".into())).unwrap();
+    let nacks = s.search.count;
+    s.apply(Command::Search("addr=0x48".into())).unwrap();
+    assert!(s.search.count > 0);
+    let _ = nacks;
+    // the manual way: decode with the spec's buses
+    let spec = serde_json::json!({"buses": [{"protocol": "i2c", "pins": {"scl": "scl", "sda": "sda"}}]});
+    s.apply(Command::Decode { spec }).unwrap();
+    run_jobs(&mut s);
+    let a = s.analysis().unwrap();
+    assert_eq!(a.origin, wireskein_view::analysis::Origin::Decode);
+    assert_eq!(a.claims.len(), 1);
+    assert!(
+        a.claims[0].layers.iter().any(|l| l.len() == 40),
+        "{:?}",
+        a.claims[0]
+            .layers
+            .iter()
+            .map(|l| (&l.name, l.len()))
+            .collect::<Vec<_>>()
+    );
+    // the claim's lines as a group
+    s.apply(Command::GroupClaim(0)).unwrap();
+    assert_eq!(s.layout.groups[0].members, ["scl", "sda"]);
+}
+
+#[test]
+fn a_session_replays_from_its_log() {
+    let mut s = Session::new();
+    s.recording = true;
+    s.apply(Command::OpenSynth {
+        changes: 100_000,
+        lines: 2,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 640.0 }).unwrap();
+    s.apply(Command::ZoomAt { x: 100.0, factor: 8.0 }).unwrap();
+    s.apply(Command::AddMarker {
+        t: Some(1234),
+        name: Some("here".into()),
+    })
+    .unwrap();
+    s.apply(Command::SetLang(wireskein_view::Lang::Ja)).unwrap();
+    s.apply(Command::SetChannelColor {
+        key: "D1".into(),
+        color: wireskein_view::layout::Rgba::rgb(1, 2, 3),
+    })
+    .unwrap();
+    let log = serde_json::to_string(&s.log).unwrap();
+    let back: Vec<Command> = serde_json::from_str(&log).unwrap();
+    let mut r = Session::new();
+    r.replay(&back).unwrap();
+    assert_eq!(r.view().vp, s.view().vp);
+    assert_eq!(r.lang, wireskein_view::Lang::Ja);
+    assert_eq!(r.layout.style("D1").unwrap().color, s.layout.style("D1").unwrap().color);
+    let m: Vec<(String, Tick)> = r
+        .doc
+        .as_ref()
+        .unwrap()
+        .markers
+        .iter()
+        .map(|m| (m.name.clone(), m.t))
+        .collect();
+    assert_eq!(m, [("here".to_string(), 1234)]);
+}
+
+#[test]
+fn every_catalogue_command_has_a_command_in_context() {
+    let mut s = open(clock_and_glitch());
+    s.apply(Command::AddMarker {
+        t: Some(10),
+        name: None,
+    })
+    .unwrap();
+    for c in wireskein_view::command::CATALOGUE {
+        if c.id == "file.prev_part" {
+            assert!(s.command_for(c.id).is_none());
+            continue;
+        }
+        assert!(s.command_for(c.id).is_some(), "{}", c.id);
+    }
+    let k = wireskein_view::KeyChord::parse("Shift+N").unwrap();
+    assert_eq!(s.command_for_key(&k), Some(Command::PrevError));
+    s.apply(Command::BindKey {
+        chord: k.clone(),
+        id: "view.fit".into(),
+    })
+    .unwrap();
+    assert_eq!(s.command_for_key(&k), Some(Command::Fit));
+    assert!(
+        s.apply(Command::BindKey {
+            chord: k,
+            id: "no.such".into()
+        })
+        .is_err()
+    );
+    assert_eq!(s.palette("全体")[0].id, "view.fit");
+}
+
+#[test]
+fn jobs_cancel_and_a_closed_recording_drops_their_result() {
+    let mut s = Session::new();
+    s.apply(Command::OpenSynth {
+        changes: 2_000_000,
+        lines: 2,
+    })
+    .unwrap();
+    let j = s.jobs()[0].id;
+    s.apply(Command::CancelJob(j)).unwrap();
+    assert_eq!(s.jobs()[0].state, JobState::Cancelled);
+    // a job taken to a thread, the recording closed meanwhile: its result is dropped
+    let mut taken = s.take_job().unwrap();
+    s.apply(Command::Close).unwrap();
+    taken.run();
+    s.finish_job(taken);
+    assert!(s.doc.is_none());
+    assert!(s.apply(Command::Fit).is_err());
+    assert!(s.last_error.is_some());
+}
+
+#[test]
+fn parts_gaps_and_losses_along_the_strip() {
+    let mut cap = clock_and_glitch();
+    let mut p1 = cap.parts[0].clone();
+    p1.part = 1;
+    p1.tick0 = Some(20_000);
+    cap.parts.push(p1);
+    cap.n_parts = 2;
+    cap.complete = false;
+    cap.lost = vec![serde_json::json!({"after_part": 1, "reason": "link lost", "stopped": true})];
+    let mut s = open(cap);
+    assert!(s.doc.as_ref().unwrap().failed());
+    let strip = s.part_strip(300.0).unwrap();
+    use wireskein_view::overview::SpanKind;
+    let kinds: Vec<&SpanKind> = strip.spans.iter().map(|x| &x.kind).collect();
+    assert!(matches!(
+        kinds[0],
+        SpanKind::Part {
+            index: 0,
+            current: true
+        }
+    ));
+    assert!(matches!(kinds[1], SpanKind::Gap));
+    assert!(matches!(
+        kinds[2],
+        SpanKind::Part {
+            index: 1,
+            current: false
+        }
+    ));
+    assert!(matches!(kinds[3], SpanKind::Loss { .. }));
+    assert!((strip.spans[1].x0 - 100.0).abs() < 1.0 && (strip.spans[1].x1 - 200.0).abs() < 1.0);
+    s.apply(Command::OpenPart(1)).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().part, 1);
+    assert!(s.apply(Command::OpenPart(2)).is_err());
+    assert_eq!(s.view().vp, Viewport::fit(10_000, 1000.0));
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn markers_and_notes_kept_in_the_file_and_a_range_written() {
+    let dir = std::env::temp_dir().join(format!("wireskein-view-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::AddMarker {
+        t: Some(5000),
+        name: Some("glitch".into()),
+    })
+    .unwrap();
+    let id = s.doc.as_ref().unwrap().markers.iter().next().unwrap().id;
+    s.apply(Command::SetMarkerColor {
+        id,
+        color: Some(wireskein_view::layout::Rgba::rgb(255, 0, 0)),
+    })
+    .unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::AddNote {
+        text: "looked at the glitch".into(),
+    })
+    .unwrap();
+    s.apply(Command::SelectRange { t0: 4000, t1: 6000 }).unwrap();
+    let out = dir.join("cut.wireskein");
+    s.apply(Command::ExportRange {
+        path: out.to_string_lossy().into(),
+    })
+    .unwrap();
+    // opened again: the marker, its colour and the note are there
+    let mut r = Session::new();
+    r.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    let d = r.doc.as_ref().unwrap();
+    let m = d.markers.iter().next().unwrap();
+    assert_eq!((m.name.as_str(), m.t), ("glitch", 5000));
+    assert_eq!(m.color, Some(wireskein_view::layout::Rgba::rgb(255, 0, 0)));
+    assert_eq!(d.notes.len(), 1);
+    assert_eq!(d.notes[0].text, "looked at the glitch");
+    // the range: 2000 ticks, the glitch at 1000, the marker moved with it
+    r.apply(Command::OpenPath {
+        path: out.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    let d = r.doc.as_ref().unwrap();
+    assert_eq!(d.n_ticks, 2000);
+    assert_eq!(d.markers.iter().next().unwrap().t, 1000);
+    let g = d.line_index("g").unwrap();
+    let mut v = vec![];
+    d.lines[g].src.edges_in(0, 2000, 100, &mut v);
+    assert_eq!(v, [1000, 1002]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

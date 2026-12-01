@@ -1,0 +1,536 @@
+//! The analysis as the screen sees it: each claim (a bus the engine read, or one a decode spec named) with its
+//! confidence, its layers coarse first (transactions, frames, bits) each as an annotation track and list rows, and
+//! what its lines did that it did not read.
+//!
+//! Made from wireskein-analysis's document in "all" mode (`from_document`: a part's claims with their layers) or
+//! from a decode document (`from_decode`: a spec's buses). A layer's rows are the document's items, in the track's
+//! order (row i is track item i); a layer of bits alone is kept compact (a byte a row: millions of bits as JSON
+//! objects took more than 4 GB in the prototype).
+
+use crate::Tick;
+use crate::ann::{Item, Status, Track};
+use serde_json::Value;
+use std::borrow::Cow;
+
+/// How sure the engine is of a claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Confirmed,
+    Likely,
+    Ambiguous,
+    /// a bus a decode spec named (read with its roles, however weak the evidence)
+    Declared,
+    Other(String),
+}
+
+impl Verdict {
+    pub fn of(s: &str) -> Verdict {
+        match s {
+            "confirmed" => Verdict::Confirmed,
+            "likely" => Verdict::Likely,
+            "ambiguous" => Verdict::Ambiguous,
+            "declared" => Verdict::Declared,
+            x => Verdict::Other(x.into()),
+        }
+    }
+    /// The status its annotations are drawn with when nothing else is wrong.
+    pub fn status(&self) -> Status {
+        match self {
+            Verdict::Confirmed | Verdict::Declared => Status::Ok,
+            Verdict::Likely => Status::Note,
+            _ => Status::Warn,
+        }
+    }
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(&self) -> &'static str {
+        match self {
+            Verdict::Confirmed => "verdict.confirmed",
+            Verdict::Likely => "verdict.likely",
+            Verdict::Declared => "verdict.declared",
+            _ => "verdict.ambiguous",
+        }
+    }
+}
+
+/// A layer's rows (row i: track item i).
+#[derive(Clone, Debug)]
+pub enum Rows {
+    Json(Vec<Value>),
+    /// a bit a row
+    Bits(Vec<u8>),
+}
+
+/// A layer of a claim: its items as a track and as rows.
+#[derive(Debug)]
+pub struct Layer {
+    pub name: String,
+    pub rows: Rows,
+    pub track: Track,
+    /// the columns its rows have (scalar keys, first seen first)
+    pub columns: Vec<String>,
+    /// items read with a clock restored, with glitches removed, cut short
+    pub restored: usize,
+    pub repaired: usize,
+    pub incomplete: usize,
+}
+
+impl Layer {
+    pub fn len(&self) -> usize {
+        match &self.rows {
+            Rows::Json(v) => v.len(),
+            Rows::Bits(v) => v.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Row i as the document gives it.
+    pub fn value(&self, i: usize) -> Cow<'_, Value> {
+        match &self.rows {
+            Rows::Json(v) => Cow::Borrowed(&v[i]),
+            Rows::Bits(v) => {
+                let it = self.track.item(i);
+                Cow::Owned(serde_json::json!({"s": it.s, "e": it.e - 1, "bit": v[i]}))
+            }
+        }
+    }
+}
+
+/// What a claim's reading is worth, at a glance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confidence {
+    pub verdict: Verdict,
+    /// stretches of activity on its lines it did not read
+    pub unread: usize,
+    /// items read with a clock restored
+    pub restored: usize,
+    /// items read with glitches removed
+    pub repaired: usize,
+    /// items cut short (at the part's end, a stop not seen)
+    pub incomplete: usize,
+    /// items whose check failed
+    pub errors: usize,
+}
+
+/// A bus read.
+#[derive(Debug)]
+pub struct Claim {
+    pub protocol: String,
+    pub verdict: Verdict,
+    pub score: f64,
+    /// role → line name
+    pub roles: Vec<(String, String)>,
+    /// the line its annotations go under (its data line), an index of the document's lines
+    pub anchor: Option<usize>,
+    /// its layers, coarse first
+    pub layers: Vec<Layer>,
+    pub unread: Option<Track>,
+    /// a target's claim: the bus it shares
+    pub bus: Option<String>,
+    pub params: Value,
+}
+
+impl Claim {
+    pub fn confidence(&self) -> Confidence {
+        let sum = |f: fn(&Layer) -> usize| self.layers.iter().map(f).max().unwrap_or(0);
+        Confidence {
+            verdict: self.verdict.clone(),
+            unread: self.unread.as_ref().map(|u| u.len()).unwrap_or(0),
+            restored: sum(|l| l.restored),
+            repaired: sum(|l| l.repaired),
+            incomplete: sum(|l| l.incomplete),
+            errors: self
+                .layers
+                .first()
+                .map(|l| l.track.items().iter().filter(|i| i.status == Status::Error).count())
+                .unwrap_or(0),
+        }
+    }
+    /// "i2c (sda=D1 scl=D0)".
+    pub fn title(&self) -> String {
+        let roles: Vec<String> = self.roles.iter().map(|(r, n)| format!("{r}={n}")).collect();
+        format!("{} ({})", self.protocol, roles.join(" "))
+    }
+}
+
+/// Where an analysis came from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Origin {
+    /// analyze: the engine found the buses
+    Analyze,
+    /// decode: a spec named them
+    Decode,
+    /// made up (synth)
+    Synth,
+}
+
+/// The claims of the part in view.
+#[derive(Debug)]
+pub struct Analysis {
+    pub claims: Vec<Claim>,
+    pub origin: Origin,
+    /// what went wrong, when it did (the claims are then empty)
+    pub error: Option<String>,
+}
+
+impl Analysis {
+    pub fn failed(origin: Origin, e: String) -> Self {
+        Analysis {
+            claims: vec![],
+            origin,
+            error: Some(e),
+        }
+    }
+    /// The layer of (claim, layer).
+    pub fn layer(&self, claim: usize, layer: usize) -> Option<&Layer> {
+        self.claims.get(claim)?.layers.get(layer)
+    }
+}
+
+/// The status of an item from its fields: a failed check, a reading in doubt (cut short, a clock restored,
+/// glitches removed), a NACK.
+pub fn status_of(it: &Value) -> Status {
+    let f = |k: &str| it.get(k);
+    let falsy = |k: &str| f(k) == Some(&Value::Bool(false));
+    let listed = |k: &str| f(k).is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()) || v == &Value::Bool(true));
+    if falsy("ok") || falsy("checksum_ok") || falsy("crc_ok") || f("error").is_some_and(|e| !e.is_null()) {
+        return Status::Error;
+    }
+    if falsy("complete") || listed("restored") || listed("repaired") {
+        return Status::Warn;
+    }
+    if falsy("addr_ack") || falsy("ack") || falsy("acked") {
+        return Status::Note;
+    }
+    Status::Ok
+}
+
+fn scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Null => Some("null".into()),
+        _ => None,
+    }
+}
+
+/// The full and short text of an item: a bus transaction as a viewer writes it, a byte, a bit, else its fields.
+pub fn item_text(it: &Value) -> (String, String) {
+    if let (Some(addr), Some(rw)) = (it.get("addr"), it.get("rw").and_then(|v| v.as_str())) {
+        let rw = rw.chars().next().unwrap_or('?').to_ascii_uppercase();
+        let a = addr.as_i64().map(|a| format!("0x{a:02x}")).unwrap_or("?".into());
+        let mut s = format!("{rw} {a}");
+        if let Some(b) = it
+            .get("bytes")
+            .and_then(|b| b.as_str())
+            .filter(|b| !b.is_empty() && b.is_ascii())
+        {
+            let pairs: Vec<&str> = (0..b.len() / 2).map(|i| &b[2 * i..2 * i + 2]).collect();
+            s += " ";
+            s += &pairs.join(" ");
+        }
+        if it.get("addr_ack") == Some(&Value::Bool(false)) {
+            s += " NACK";
+        }
+        let short = format!("{rw}{}", a.trim_start_matches("0x"));
+        return (s, short);
+    }
+    if let Some(b) = it.get("byte") {
+        let b = match b {
+            Value::Number(n) => n.as_i64().map(|v| format!("0x{v:02x}")).unwrap_or(n.to_string()),
+            x => scalar(x).unwrap_or_default(),
+        };
+        let ack = match it.get("ack") {
+            Some(Value::Bool(true)) => " A",
+            Some(Value::Bool(false)) => " N",
+            _ => "",
+        };
+        return (format!("{b}{ack}"), b.trim_start_matches("0x").to_string());
+    }
+    if let Some(b) = it.get("bit") {
+        return (b.to_string(), b.to_string());
+    }
+    let mut parts = vec![];
+    let mut short = String::new();
+    if let Some(o) = it.as_object() {
+        for (k, v) in o {
+            if matches!(k.as_str(), "s" | "e") {
+                continue;
+            }
+            if let Some(x) = scalar(v) {
+                if short.is_empty() {
+                    short = x.chars().take(8).collect();
+                }
+                parts.push(format!("{k}={x}"));
+            }
+            if parts.len() >= 6 {
+                break;
+            }
+        }
+    }
+    (parts.join(" "), short)
+}
+
+/// A layer's items as rows: an array of objects with "s", or an object of columns ({"s": [...], ...}).
+fn rows_of(v: &Value) -> Option<Vec<Value>> {
+    match v {
+        Value::Array(a) if a.first().is_some_and(|x| x.get("s").is_some_and(|s| s.is_number())) => Some(a.clone()),
+        Value::Object(o) if o.get("s").is_some_and(|x| x.is_array()) => {
+            let n = o["s"].as_array().map(|s| s.len()).unwrap_or(0);
+            let mut rows = Vec::with_capacity(n);
+            for i in 0..n {
+                let mut r = serde_json::Map::new();
+                for (k, vv) in o {
+                    match vv {
+                        Value::Array(a) if a.len() == n => {
+                            r.insert(k.clone(), a[i].clone());
+                        }
+                        Value::String(h) if k == "hex" && h.len() >= 2 * n && h.is_ascii() => {
+                            r.insert("hex".into(), Value::String(h[2 * i..2 * i + 2].into()));
+                        }
+                        _ => {}
+                    }
+                }
+                rows.push(Value::Object(r));
+            }
+            Some(rows)
+        }
+        _ => None,
+    }
+}
+
+fn tick_of(v: Option<&Value>) -> Option<Tick> {
+    v.and_then(|x| x.as_f64()).map(|x| x.round() as Tick)
+}
+
+/// A layer from its rows (any order): the track sorted by start, the rows in the track's order.
+pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
+    let mut columns: Vec<String> = vec![];
+    for it in items.iter().take(2000) {
+        if let Some(o) = it.as_object() {
+            for (k, v) in o {
+                if matches!(k.as_str(), "s" | "e") || scalar(v).is_none() || columns.contains(k) {
+                    continue;
+                }
+                columns.push(k.clone());
+            }
+        }
+    }
+    let starts: Vec<Tick> = items.iter().map(|x| tick_of(x.get("s")).unwrap_or(0)).collect();
+    let (mut restored, mut repaired, mut incomplete) = (0, 0, 0);
+    let mut tr = Vec::with_capacity(items.len());
+    for (i, it) in items.iter().enumerate() {
+        let s = starts[i];
+        // its end (inclusive in the document), or the next one's start
+        let e = tick_of(it.get("e")).map(|e| e + 1).unwrap_or_else(|| {
+            let next = starts.get(i + 1).copied().unwrap_or(s + 1);
+            if next > s { next } else { s + 1 }
+        });
+        let has = |k: &str| {
+            it.get(k)
+                .is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()) || v == &Value::Bool(true))
+        };
+        restored += has("restored") as usize;
+        repaired += has("repaired") as usize;
+        incomplete += (it.get("complete") == Some(&Value::Bool(false))) as usize;
+        let (full, short) = item_text(it);
+        tr.push((
+            Item {
+                s,
+                e,
+                status: status_of(it),
+                id: i as u32,
+            },
+            full,
+            short,
+        ));
+    }
+    let track = Track::new(name, tr);
+    let bits_only = columns == ["bit"];
+    let rows = if bits_only {
+        Rows::Bits(
+            track
+                .items()
+                .iter()
+                .map(|it| items[it.id as usize]["bit"].as_u64().unwrap_or(0) as u8)
+                .collect(),
+        )
+    } else {
+        let mut items: Vec<Option<Value>> = items.into_iter().map(Some).collect();
+        Rows::Json(
+            track
+                .items()
+                .iter()
+                .map(|it| items[it.id as usize].take().unwrap_or(Value::Null))
+                .collect(),
+        )
+    };
+    Layer {
+        name: name.into(),
+        rows,
+        track,
+        columns,
+        restored,
+        repaired,
+        incomplete,
+    }
+}
+
+/// The roles whose line a claim's annotations go under, in turn.
+pub const DATA_ROLES: [&str; 10] = ["sda", "data", "dio", "mosi", "miso", "rx", "tx", "swdio", "cmd", "io"];
+
+fn uninterpreted(v: Option<&Value>) -> Option<Track> {
+    let a = v?.as_array()?;
+    Some(Track::new(
+        "unread",
+        a.iter()
+            .map(|u| {
+                let s = tick_of(u.get("s")).unwrap_or(0);
+                let e = tick_of(u.get("e")).unwrap_or(s) + 1;
+                let n = u.get("edges").map(|x| x.to_string()).unwrap_or_default();
+                (
+                    Item {
+                        s,
+                        e,
+                        status: Status::Unread,
+                        id: 0,
+                    },
+                    format!("unread {n} changes"),
+                    "?".into(),
+                )
+            })
+            .collect(),
+    ))
+}
+
+fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, line_names: &[String]) -> Claim {
+    let roles: Vec<(String, String)> = c[roles_key]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, v)| (k.clone(), scalar(v).unwrap_or_default()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let anchor_name = roles
+        .iter()
+        .find(|(r, _)| DATA_ROLES.contains(&r.as_str()))
+        .or(roles.last())
+        .map(|(_, n)| n.clone());
+    let anchor = anchor_name.and_then(|n| line_names.iter().position(|x| *x == n));
+    let mut layers: Vec<Layer> = vec![];
+    for key in layers_of {
+        if let Some(o) = c[*key].as_object() {
+            for (k, v) in o {
+                if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
+                    layers.push(layer_of(k, rows));
+                }
+            }
+            if !layers.is_empty() {
+                break;
+            }
+        }
+    }
+    // coarse first: fewer items
+    layers.sort_by_key(|l| l.len());
+    Claim {
+        protocol: c["protocol"].as_str().unwrap_or("?").into(),
+        verdict,
+        score: c["score"].as_f64().unwrap_or(0.0),
+        roles,
+        anchor,
+        layers,
+        unread: uninterpreted(c.get("uninterpreted")),
+        bus: c.get("bus").and_then(scalar),
+        params: c.get("params").cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// The claims of an analysis document's part `part` (its first part when it has no such one): each claim's layers
+/// ("all" mode) or its result (a part read in pieces gives the final layer as the result).
+pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysis {
+    let parts = doc["parts"].as_array().map(|a| &a[..]).unwrap_or(&[]);
+    let p = parts
+        .iter()
+        .find(|p| p["part"].as_u64() == Some(part as u64))
+        .or(parts.first());
+    let claims = p
+        .and_then(|p| p["claims"].as_array())
+        .map(|cs| {
+            cs.iter()
+                .map(|c| {
+                    claim_of(
+                        c,
+                        "roles",
+                        &["layers", "result"],
+                        Verdict::of(c["verdict"].as_str().unwrap_or("")),
+                        line_names,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Analysis {
+        claims,
+        origin: Origin::Analyze,
+        error: None,
+    }
+}
+
+/// The buses of a decode document's part (`decode::part`'s result: {"buses": [{protocol, pins, result, ...}]}),
+/// each a claim as declared.
+pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
+    let claims = part_doc["buses"]
+        .as_array()
+        .map(|bs| {
+            bs.iter()
+                .filter(|b| b["decoded"].as_bool() != Some(false))
+                .map(|b| claim_of(b, "pins", &["layers", "result"], Verdict::Declared, line_names))
+                .collect()
+        })
+        .unwrap_or_default();
+    Analysis {
+        claims,
+        origin: Origin::Decode,
+        error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_document_read_into_claims_and_layers() {
+        let doc = json!({"parts": [{"part": 0, "claims": [{
+            "protocol": "i2c", "verdict": "likely", "score": 0.8, "roles": {"scl": "D0", "sda": "D1"},
+            "layers": {
+                "transactions": [
+                    {"s": 100, "e": 199, "addr": 80, "rw": "write", "addr_ack": true, "bytes": "0a0b"},
+                    {"s": 300, "e": 399, "addr": 72, "rw": "read", "addr_ack": false, "bytes": ""}
+                ],
+                "bits": {"s": [100, 110, 120], "e": [109, 119, 129], "bit": [1, 0, 1]},
+                "frames": [{"s": 100, "e": 150, "byte": 160, "ack": true, "restored": [3]}]
+            },
+            "uninterpreted": [{"s": 500, "e": 600, "edges": 7}]
+        }]}]});
+        let a = from_document(&doc, 0, &["D0".into(), "D1".into()]);
+        assert_eq!(a.claims.len(), 1);
+        let c = &a.claims[0];
+        assert_eq!(c.anchor, Some(1));
+        assert_eq!(c.verdict, Verdict::Likely);
+        let names: Vec<&str> = c.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["frames", "transactions", "bits"]);
+        let tr = &c.layers[1];
+        assert_eq!(tr.track.text(0), "W 0x50 0a 0b");
+        assert_eq!(tr.track.item(1).status, Status::Note);
+        assert_eq!(tr.track.item(0).e, 200);
+        assert!(matches!(c.layers[2].rows, Rows::Bits(_)));
+        assert_eq!(c.layers[2].value(1)["bit"], json!(0));
+        let conf = c.confidence();
+        assert_eq!((conf.unread, conf.restored), (1, 1));
+        assert_eq!(c.layers[0].track.item(0).status, Status::Warn);
+    }
+}

@@ -1,0 +1,685 @@
+//! Commands: every change of a session's state is a [`Command`] given to [`crate::Session::apply`], so a session
+//! is tested without a screen and replayed (commands are serde values: a log of them is JSON).
+//!
+//! The commands a user calls by name or key are in [`CATALOGUE`]: each with an id ("view.zoom_in"), an English and
+//! a Japanese label, and a default key. [`crate::Session::command_for`] makes the command of an id in the session's
+//! context (the pointer's tick, the focused view, the hovered line). [`Keymap`] maps keys to ids (the defaults,
+//! changed by `BindKey` / `UnbindKey`); [`palette`] finds ids by a fuzzy match over their labels in either language.
+
+use crate::Tick;
+use crate::Viewport;
+use crate::job::JobId;
+use crate::layout::{BusId, GroupId, Radix, Rgba, RowKey};
+use crate::list::ListId;
+use crate::markers::MarkerId;
+use crate::measure::EdgeKind;
+use crate::search::ItemRef;
+use crate::text::Lang;
+use crate::time::TimeBase;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A wave view's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ViewId(pub u32);
+
+/// One of the pair of cursors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Cursor {
+    A,
+    B,
+}
+
+/// A table written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TableFormat {
+    Csv,
+    Json,
+}
+
+/// What only the frontend does (its own windows and looks); `apply` hands it back as `Outcome::Ui`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UiAction {
+    OpenPalette,
+    ShowKeys,
+    OpenFile,
+    ToggleTheme,
+    FocusSearch,
+    DetachList,
+}
+
+/// A change of a session's state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    // the recording
+    /// a recording on a disk (feature `native`)
+    OpenPath {
+        path: String,
+        part: usize,
+    },
+    /// a recording's bytes (the web: a file chosen or dropped)
+    OpenBytes {
+        name: String,
+        bytes: Vec<u8>,
+        part: usize,
+    },
+    /// a made-up recording
+    OpenSynth {
+        changes: u64,
+        lines: usize,
+    },
+    /// another part of the recording open
+    OpenPart(usize),
+    Close,
+
+    // background work
+    /// analyze the part (hints as analyze takes them; `{}` for none)
+    Analyze {
+        hints: Value,
+    },
+    /// decode the part with a spec's buses (the manual way: lines, protocol and settings chosen)
+    Decode {
+        spec: Value,
+    },
+    CancelJob(JobId),
+    CancelAllJobs,
+
+    // the focused wave view
+    ZoomIn,
+    ZoomOut,
+    /// zoomed by a factor (>1: in) about pixel x
+    ZoomAt {
+        x: f32,
+        factor: f64,
+    },
+    /// moved by pixels (positive: later times come in from the right)
+    Pan {
+        px: f32,
+    },
+    PageLeft,
+    PageRight,
+    Fit,
+    /// ticks [t0, t1) shown
+    ShowRange {
+        t0: f64,
+        t1: f64,
+    },
+    CenterOn {
+        t: f64,
+    },
+    /// the view before the last zoom or jump
+    ViewBack,
+    SetViewport(Viewport),
+    /// the view's width in pixels (the frontend's panel)
+    Resize {
+        width: f32,
+    },
+    AddView,
+    CloseView(ViewId),
+    FocusView(ViewId),
+    /// follow the other views' time or not
+    LinkView {
+        view: ViewId,
+        linked: bool,
+    },
+    SetTimeBase(TimeBase),
+
+    // the pointer and the cursors
+    /// the pointer over the waveform at tick t (over a line, or not)
+    Hover {
+        t: f64,
+        line: Option<usize>,
+    },
+    HoverEnd,
+    SetCursor {
+        which: Cursor,
+        t: Tick,
+    },
+    /// a cursor at the pointer (or the view's centre)
+    CursorHere(Cursor),
+    ClearCursors,
+
+    // selection
+    SelectRange {
+        t0: Tick,
+        t1: Tick,
+    },
+    ClearRange,
+    ZoomToRange,
+    /// an item chosen (in a list or on the waveform)
+    SelectItem {
+        item: ItemRef,
+        from: Option<ListId>,
+    },
+    ClearItem,
+    NextError,
+    PrevError,
+
+    // markers and notes
+    /// a marker at tick t (None: the pointer, or the view's centre)
+    AddMarker {
+        t: Option<Tick>,
+        name: Option<String>,
+    },
+    AddSpanMarker {
+        t0: Tick,
+        t1: Tick,
+        name: Option<String>,
+    },
+    RemoveMarker(MarkerId),
+    RenameMarker {
+        id: MarkerId,
+        name: String,
+    },
+    SetMarkerNote {
+        id: MarkerId,
+        note: String,
+    },
+    SetMarkerColor {
+        id: MarkerId,
+        color: Option<Rgba>,
+    },
+    MoveMarker {
+        id: MarkerId,
+        t: Tick,
+    },
+    /// a marker moved onto the nearest edge (of a line, or of any)
+    SnapMarker {
+        id: MarkerId,
+        line: Option<usize>,
+    },
+    /// markers placed or moved snap to the nearest edge
+    SetSnap(bool),
+    JumpMarker(MarkerId),
+    NextMarker,
+    PrevMarker,
+    /// the markers written to the file (feature `native`)
+    SaveMarkers,
+    /// a note appended to the file's log (feature `native`)
+    AddNote {
+        text: String,
+    },
+
+    // search
+    Search(String),
+    SearchNext,
+    SearchPrev,
+    /// the next edge after the view's centre (on a line, or the hovered one)
+    NextEdge {
+        line: Option<usize>,
+        kind: EdgeKind,
+    },
+    PrevEdge {
+        line: Option<usize>,
+        kind: EdgeKind,
+    },
+    /// the next pulse shorter than max_ticks
+    NextGlitch {
+        line: Option<usize>,
+        max_ticks: Tick,
+    },
+    PrevGlitch {
+        line: Option<usize>,
+        max_ticks: Tick,
+    },
+
+    // the channels
+    RenameChannel {
+        key: String,
+        name: Option<String>,
+    },
+    SetChannelColor {
+        key: String,
+        color: Rgba,
+    },
+    SetChannelHeight {
+        key: String,
+        height: f32,
+    },
+    HideChannel {
+        key: String,
+        hidden: bool,
+    },
+    MoveRow {
+        row: RowKey,
+        to: usize,
+    },
+    AddGroup {
+        name: String,
+        members: Vec<String>,
+    },
+    RemoveGroup(GroupId),
+    CollapseGroup {
+        id: GroupId,
+        collapsed: bool,
+    },
+    AddBus {
+        name: String,
+        lines: Vec<String>,
+        radix: Radix,
+    },
+    RemoveBus(BusId),
+    SetBusRadix {
+        id: BusId,
+        radix: Radix,
+    },
+    /// a claim's lines made a group (a bus the engine found)
+    GroupClaim(usize),
+    HideClaim {
+        claim: usize,
+        hidden: bool,
+    },
+    /// how many layers of each claim are shown
+    SetAnnLayers(usize),
+    SetRadix(Radix),
+
+    // results lists
+    AddList,
+    CloseList(ListId),
+    ListShow {
+        list: ListId,
+        claim: usize,
+        layer: usize,
+    },
+    ListColumn {
+        list: ListId,
+        column: String,
+        shown: bool,
+    },
+    ListFilter {
+        list: ListId,
+        query: String,
+    },
+    ListSort {
+        list: ListId,
+        column: Option<String>,
+        desc: bool,
+    },
+    ListFollow {
+        list: ListId,
+        on: bool,
+    },
+    ListRadix {
+        list: ListId,
+        radix: Option<Radix>,
+    },
+
+    // export
+    /// a list's rows (as filtered and sorted) as text, given back as `Outcome::Text`
+    ExportTable {
+        list: ListId,
+        format: TableFormat,
+    },
+    /// the selected range written as a recording (feature `native`; the format by the path's extension)
+    ExportRange {
+        path: String,
+    },
+
+    // the app
+    SetLang(Lang),
+    BindKey {
+        chord: KeyChord,
+        id: CommandId,
+    },
+    UnbindKey(KeyChord),
+    Ui(UiAction),
+}
+
+/// A command's id in the catalogue ("view.zoom_in").
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CommandId(pub String);
+
+impl From<&str> for CommandId {
+    fn from(s: &str) -> Self {
+        CommandId(s.into())
+    }
+}
+
+/// A command a user calls by name or key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandInfo {
+    pub id: &'static str,
+    pub en: &'static str,
+    pub ja: &'static str,
+    /// its default key ("Ctrl+Shift+N"), if any
+    pub key: Option<&'static str>,
+}
+
+impl CommandInfo {
+    pub fn label(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::En => self.en,
+            Lang::Ja => self.ja,
+        }
+    }
+}
+
+const fn c(id: &'static str, en: &'static str, ja: &'static str, key: Option<&'static str>) -> CommandInfo {
+    CommandInfo { id, en, ja, key }
+}
+
+/// Every command a user calls by name or key.
+pub const CATALOGUE: &[CommandInfo] = &[
+    c(
+        "app.palette",
+        "Command palette",
+        "コマンドパレット",
+        Some("Ctrl+Shift+P"),
+    ),
+    c("app.keys", "Show keys", "キーの一覧", Some("?")),
+    c("app.open", "Open a recording…", "記録を開く…", Some("Ctrl+O")),
+    c("app.theme", "Dark / light theme", "ダーク / ライト", None),
+    c("app.lang_en", "Show in English", "英語で表示", None),
+    c("app.lang_ja", "Show in Japanese", "日本語で表示", None),
+    c("file.close", "Close the recording", "記録を閉じる", Some("Ctrl+W")),
+    c("file.next_part", "Next part", "次の区画", Some("Ctrl+PageDown")),
+    c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
+    c("analysis.run", "Analyze again", "解析し直す", Some("Ctrl+R")),
+    c("job.cancel_all", "Cancel background work", "裏の仕事を取り消す", None),
+    c("view.zoom_in", "Zoom in", "拡大", Some("=")),
+    c("view.zoom_out", "Zoom out", "縮小", Some("-")),
+    c("view.fit", "Show all", "全体を表示", Some("F")),
+    c(
+        "view.back",
+        "Back to the previous view",
+        "前の表示に戻る",
+        Some("Backspace"),
+    ),
+    c("view.pan_left", "Move left", "左へ", Some("ArrowLeft")),
+    c("view.pan_right", "Move right", "右へ", Some("ArrowRight")),
+    c("view.page_left", "A page left", "1 画面左へ", Some("PageUp")),
+    c("view.page_right", "A page right", "1 画面右へ", Some("PageDown")),
+    c(
+        "view.zoom_range",
+        "Zoom to the selection",
+        "選んだ範囲を拡大",
+        Some("Z"),
+    ),
+    c("view.add", "Another waveform view", "波形のビューを足す", None),
+    c("time.start", "Time from the start", "時刻を先頭から", None),
+    c(
+        "time.trigger",
+        "Time from the trigger",
+        "時刻をトリガから",
+        Some("Ctrl+J"),
+    ),
+    c(
+        "time.marker",
+        "Time from the nearest marker",
+        "時刻をいちばん近いマーカーから",
+        None,
+    ),
+    c(
+        "time.clock",
+        "Time on the probe's clock",
+        "時刻をプローブの時計で",
+        None,
+    ),
+    c("cursor.a", "Cursor A here", "カーソル A をここに", Some("1")),
+    c("cursor.b", "Cursor B here", "カーソル B をここに", Some("2")),
+    c("cursor.clear", "Clear the cursors", "カーソルを消す", Some("Escape")),
+    c("marker.add", "Add a marker", "マーカーを置く", Some("M")),
+    c("marker.next", "Next marker", "次のマーカー", Some("]")),
+    c("marker.prev", "Previous marker", "前のマーカー", Some("[")),
+    c(
+        "marker.snap",
+        "Snap markers to edges",
+        "マーカーをエッジに吸い付ける",
+        None,
+    ),
+    c(
+        "marker.save",
+        "Keep the markers in the file",
+        "マーカーをファイルに残す",
+        Some("Ctrl+S"),
+    ),
+    c("error.next", "Next error", "次の誤り", Some("N")),
+    c("error.prev", "Previous error", "前の誤り", Some("Shift+N")),
+    c("search.focus", "Search the results", "結果を検索", Some("Ctrl+F")),
+    c("search.next", "Next hit", "次の当たり", Some("F3")),
+    c("search.prev", "Previous hit", "前の当たり", Some("Shift+F3")),
+    c("edge.next", "Next edge", "次のエッジ", Some("Ctrl+ArrowRight")),
+    c("edge.prev", "Previous edge", "前のエッジ", Some("Ctrl+ArrowLeft")),
+    c("edge.next_rising", "Next rising edge", "次の立ち上がり", None),
+    c("edge.next_falling", "Next falling edge", "次の立ち下がり", None),
+    c("glitch.next", "Next glitch", "次のグリッチ", Some("G")),
+    c("glitch.prev", "Previous glitch", "前のグリッチ", Some("Shift+G")),
+    c("range.clear", "Clear the selection", "選んだ範囲を消す", None),
+    c("list.add", "Another results list", "結果の一覧を足す", None),
+    c(
+        "list.detach",
+        "Results list in a window of its own",
+        "結果の一覧を別の窓へ",
+        None,
+    ),
+    c(
+        "list.export_csv",
+        "Export the list as CSV",
+        "一覧を CSV で書き出す",
+        None,
+    ),
+    c(
+        "list.export_json",
+        "Export the list as JSON",
+        "一覧を JSON で書き出す",
+        None,
+    ),
+    c("radix.hex", "Values in hex", "値を 16 進で", None),
+    c("radix.dec", "Values in decimal", "値を 10 進で", None),
+    c("radix.bin", "Values in binary", "値を 2 進で", None),
+    c("radix.ascii", "Values as ASCII", "値を ASCII で", None),
+];
+
+/// A command's catalogue entry.
+pub fn info(id: &str) -> Option<&'static CommandInfo> {
+    CATALOGUE.iter().find(|c| c.id == id)
+}
+
+/// A key with its modifiers ("Ctrl+Shift+N"); keys are named as the web names them ("ArrowLeft", "PageUp", "F3",
+/// a character for a printable key).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct KeyChord {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub key: String,
+}
+
+impl KeyChord {
+    pub fn new(key: &str) -> Self {
+        KeyChord {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            key: Self::norm(key),
+        }
+    }
+    fn norm(key: &str) -> String {
+        if key.chars().count() == 1 {
+            key.to_uppercase()
+        } else {
+            key.to_string()
+        }
+    }
+    /// From "Ctrl+Shift+N" ("Cmd" is taken as Ctrl).
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut k = KeyChord::new("");
+        let parts: Vec<&str> = if s == "+" { vec!["+"] } else { s.split('+').collect() };
+        let (key, mods) = parts.split_last()?;
+        for m in mods {
+            match m.to_ascii_lowercase().as_str() {
+                "ctrl" | "cmd" | "control" => k.ctrl = true,
+                "shift" => k.shift = true,
+                "alt" | "option" => k.alt = true,
+                _ => return None,
+            }
+        }
+        if key.is_empty() {
+            return None;
+        }
+        k.key = Self::norm(key);
+        Some(k)
+    }
+}
+
+impl std::fmt::Display for KeyChord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.ctrl {
+            f.write_str("Ctrl+")?;
+        }
+        if self.alt {
+            f.write_str("Alt+")?;
+        }
+        if self.shift {
+            f.write_str("Shift+")?;
+        }
+        f.write_str(&self.key)
+    }
+}
+
+/// Keys to command ids.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Keymap {
+    pub bindings: Vec<(KeyChord, CommandId)>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        let bindings = CATALOGUE
+            .iter()
+            .filter_map(|c| Some((KeyChord::parse(c.key?)?, CommandId(c.id.into()))))
+            .collect();
+        Keymap { bindings }
+    }
+}
+
+impl Keymap {
+    /// The id a key calls.
+    pub fn lookup(&self, k: &KeyChord) -> Option<&CommandId> {
+        self.bindings.iter().find(|(c, _)| c == k).map(|(_, id)| id)
+    }
+    /// The keys that call an id.
+    pub fn keys_of(&self, id: &str) -> Vec<&KeyChord> {
+        self.bindings
+            .iter()
+            .filter(|(_, x)| x.0 == id)
+            .map(|(k, _)| k)
+            .collect()
+    }
+    /// A key bound to an id (in place of what it called).
+    pub fn bind(&mut self, k: KeyChord, id: CommandId) {
+        self.unbind(&k);
+        self.bindings.push((k, id));
+    }
+    pub fn unbind(&mut self, k: &KeyChord) -> bool {
+        let n = self.bindings.len();
+        self.bindings.retain(|(c, _)| c != k);
+        n != self.bindings.len()
+    }
+}
+
+/// A command the palette found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteEntry {
+    pub id: &'static str,
+    /// in the language asked
+    pub label: &'static str,
+    pub keys: Vec<String>,
+    pub score: i32,
+}
+
+/// How well `q` matches `text` as a subsequence (None: not at all): letters in a row and at a word's start score
+/// more, a later start less.
+pub fn fuzzy(q: &str, text: &str) -> Option<i32> {
+    let q: Vec<char> = q.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let mut score = 0;
+    let mut qi = 0;
+    let mut last: Option<usize> = None;
+    let mut first = None;
+    for (i, &ch) in t.iter().enumerate() {
+        if qi < q.len() && ch == q[qi] {
+            first.get_or_insert(i);
+            score += 1;
+            if last == Some(i.wrapping_sub(1)) {
+                score += 4;
+            }
+            if i == 0 || matches!(t[i - 1], ' ' | '.' | '_' | '-' | '/') {
+                score += 3;
+            }
+            last = Some(i);
+            qi += 1;
+        }
+    }
+    if qi < q.len() {
+        return None;
+    }
+    Some(score * 10 - first.unwrap_or(0) as i32)
+}
+
+/// The commands matching a query, best first: over their labels in both languages and their ids.
+pub fn palette(query: &str, lang: Lang, keymap: &Keymap) -> Vec<PaletteEntry> {
+    let mut out: Vec<PaletteEntry> = CATALOGUE
+        .iter()
+        .filter_map(|c| {
+            let score = [fuzzy(query, c.en), fuzzy(query, c.ja), fuzzy(query, c.id)]
+                .into_iter()
+                .flatten()
+                .max()?;
+            Some(PaletteEntry {
+                id: c.id,
+                label: c.label(lang),
+                keys: keymap.keys_of(c.id).iter().map(|k| k.to_string()).collect(),
+                score,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.score.cmp(&a.score).then(a.id.cmp(b.id)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalogue_ids_and_keys_unique() {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut keys = std::collections::BTreeSet::new();
+        for c in CATALOGUE {
+            assert!(ids.insert(c.id), "{} twice", c.id);
+            if let Some(k) = c.key {
+                let k = KeyChord::parse(k).unwrap_or_else(|| panic!("{k}"));
+                assert!(keys.insert(k.clone()), "{k} twice");
+            }
+        }
+    }
+
+    #[test]
+    fn chords_parse_and_show() {
+        let k = KeyChord::parse("ctrl+shift+n").unwrap();
+        assert_eq!(k.to_string(), "Ctrl+Shift+N");
+        assert_eq!(KeyChord::parse("=").unwrap().key, "=");
+        assert!(KeyChord::parse("Hyper+X").is_none());
+        let mut m = Keymap::default();
+        assert_eq!(m.lookup(&KeyChord::new("f")).unwrap().0, "view.fit");
+        m.bind(KeyChord::new("f"), "view.zoom_in".into());
+        assert_eq!(m.lookup(&KeyChord::new("F")).unwrap().0, "view.zoom_in");
+    }
+
+    #[test]
+    fn palette_matches_either_language() {
+        let m = Keymap::default();
+        let p = palette("zoom in", Lang::En, &m);
+        assert_eq!(p[0].id, "view.zoom_in");
+        let p = palette("拡大", Lang::Ja, &m);
+        assert!(p.iter().take(3).any(|e| e.id == "view.zoom_in"));
+        let p = palette("nxt err", Lang::Ja, &m);
+        assert_eq!(p[0].id, "error.next");
+        assert_eq!(p[0].label, "次の誤り");
+        assert_eq!(p[0].keys, ["N"]);
+    }
+}

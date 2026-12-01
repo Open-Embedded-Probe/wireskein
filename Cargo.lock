@@ -1042,6 +1042,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wireskein-view"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wireskein-analysis",
+ "wireskein-capture",
+ "wireskein-core",
+ "wireskein-io",
+]
+
+[[package]]
 name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

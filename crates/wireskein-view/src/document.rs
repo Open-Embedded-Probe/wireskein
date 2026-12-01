@@ -1,0 +1,435 @@
+//! A recording opened: one part of it in view (its digital lines with their summaries, its analog channels), the
+//! parts, gaps and losses of the whole, its markers and notes, and the analysis of the part once a job gives it.
+//!
+//! Opened from a path (feature `native`), from a file's bytes (the web), from a capture already read, or made up
+//! (`synth`). Any of .wireskein, .sr and .vcd (wireskein-io tells them apart by content). The lines are shared with
+//! the jobs that read them (summaries, analyze, decode), never copied for them.
+
+use crate::Tick;
+use crate::analog::AnalogLine;
+use crate::analysis::Analysis;
+use crate::digital::{EdgeSource, Lod, PartLine, shift_for};
+use crate::job::{AnalysisWork, DecodeWork, Job, JobKind, PartInput, SummaryWork, SynthAnalysisWork};
+use crate::markers::{MarkerSet, Note};
+use serde_json::{Map, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use wireskein_io::j::J;
+
+/// Level 0 of a summary: this many changes a bucket on average.
+pub const PER_BUCKET: u32 = 32;
+
+/// A digital line in view: its changes and its summary (built by a job, drawn as it grows).
+pub struct DLine {
+    pub name: String,
+    pub src: Arc<dyn EdgeSource>,
+    pub lod: Arc<RwLock<Lod>>,
+}
+
+impl DLine {
+    pub fn new(name: &str, src: Arc<dyn EdgeSource>) -> Self {
+        let lod = Arc::new(RwLock::new(Lod::new(src.n_ticks(), src.initial(), 0)));
+        DLine {
+            name: name.into(),
+            src,
+            lod,
+        }
+    }
+    /// The summary as built so far.
+    pub fn lod(&self) -> std::sync::RwLockReadGuard<'_, Lod> {
+        self.lod.read().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Where a recording came from (to open another of its parts).
+#[derive(Clone)]
+pub enum Source {
+    #[cfg(feature = "native")]
+    Path(std::path::PathBuf),
+    Bytes {
+        name: String,
+        bytes: Arc<Vec<u8>>,
+    },
+    Memory(Arc<wireskein_io::Capture>),
+    Synth {
+        changes: u64,
+        lines: usize,
+    },
+}
+
+/// A part of the recording (or a run of parts that follow on, read as one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartInfo {
+    /// its number in the file (of a run: its first part's)
+    pub number: usize,
+    /// a run of parts joined: its first and last
+    pub run: Option<(usize, usize)>,
+    pub ticks: Tick,
+    /// where it starts from the first part's tick 0 (a timeline; a segment when known)
+    pub tick0: Option<Tick>,
+    /// the probe's clock at its tick 0, ns since its boot
+    pub start_ns: Option<i64>,
+    pub trigger_tick: Option<Tick>,
+}
+
+/// Data lost while capturing (wireskein-format §3.4): a recording with one is a failure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loss {
+    /// after which part (-1: before the first)
+    pub after_part: i64,
+    /// how long, when known
+    pub ticks: Option<Tick>,
+    pub reason: String,
+    /// the capture stopped there
+    pub stopped: bool,
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// A recording opened.
+pub struct Document {
+    pub title: String,
+    pub source: Source,
+    pub kind: Option<wireskein_io::Kind>,
+    /// ticks a second, exact (numerator, denominator)
+    pub tick_hz_exact: (i64, i64),
+    pub tick_hz: f64,
+    /// "timeline" (one acquisition cut by gaps) or "segments" (separate acquisitions)
+    pub layout: String,
+    pub complete: bool,
+    pub losses: Vec<Loss>,
+    pub parts: Vec<PartInfo>,
+    /// the part in view: an index of `parts`
+    pub part: usize,
+    pub n_ticks: Tick,
+    pub lines: Vec<DLine>,
+    /// the part's lines as wireskein-io reads them (what analyze and decode read; empty when made up)
+    pub io_lines: Arc<Vec<wireskein_io::Line>>,
+    pub analog: Vec<AnalogLine>,
+    /// the capture's and the part's meta together
+    pub meta: Map<String, Value>,
+    pub markers: MarkerSet,
+    pub notes: Vec<Note>,
+    pub analysis: Option<Analysis>,
+    pub total_edges: u64,
+    /// unique to this opening (jobs made for it tell it apart from a later one)
+    pub generation: u64,
+}
+
+fn loss_of(v: &Value) -> Loss {
+    Loss {
+        after_part: v["after_part"].as_i64().unwrap_or(-1),
+        ticks: v["ticks"].as_i64(),
+        reason: v["reason"].as_str().unwrap_or("").into(),
+        stopped: v["stopped"].as_bool().unwrap_or(false),
+    }
+}
+
+impl Document {
+    /// A part (an index of the capture's parts as read) of a capture already read; its markers and notes given.
+    pub fn from_capture(
+        cap: wireskein_io::Capture,
+        title: &str,
+        source: Source,
+        part: usize,
+        markers: &[J],
+        notes: &[J],
+    ) -> Result<Document, String> {
+        let parts: Vec<PartInfo> = cap
+            .parts
+            .iter()
+            .map(|p| PartInfo {
+                number: p.part,
+                run: p.parts,
+                ticks: p.ticks,
+                tick0: p.tick0,
+                start_ns: p.meta.get("start_ns").and_then(|v| v.as_i64()),
+                trigger_tick: p.meta.get("trigger_tick").and_then(|v| v.as_i64()),
+            })
+            .collect();
+        let n_parts = cap.parts.len();
+        let tick_hz = cap.rate();
+        let mut p = cap
+            .parts
+            .into_iter()
+            .nth(part)
+            .ok_or(format!("part {part} of {n_parts}"))?;
+        let n = p.ticks;
+        let io_lines = Arc::new(std::mem::take(&mut p.lines));
+        let mut lines = vec![];
+        let mut total = 0;
+        for (i, l) in io_lines.iter().enumerate() {
+            total += l.edges.len() as u64;
+            let src = PartLine {
+                lines: io_lines.clone(),
+                index: i,
+                n_ticks: n,
+            };
+            lines.push(DLine::new(&l.name, Arc::new(src)));
+        }
+        let mut analog = vec![];
+        for a in &p.analog {
+            let volts = a.volts();
+            let unit = if volts.is_some() { "V" } else { &a.unit };
+            let vals: Vec<f32> = volts.as_ref().unwrap_or(&a.values).iter().map(|&v| v as f32).collect();
+            let rate = a.rate_hz.0 as f64 / a.rate_hz.1 as f64;
+            let t0 = a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64;
+            analog.push(AnalogLine::new(&a.name, unit, t0, tick_hz / rate, vals));
+        }
+        let number = parts[part].number;
+        Ok(Document {
+            title: title.into(),
+            source,
+            kind: Some(cap.kind),
+            tick_hz_exact: cap.tick_hz,
+            tick_hz,
+            layout: cap.layout,
+            complete: cap.complete,
+            losses: cap.lost.iter().map(loss_of).collect(),
+            parts,
+            part,
+            n_ticks: n,
+            lines,
+            io_lines,
+            analog,
+            meta: p.meta,
+            markers: MarkerSet::from_file(markers, number),
+            notes: notes.iter().map(Note::from_j).collect(),
+            analysis: None,
+            total_edges: total,
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+        })
+    }
+
+    /// A recording's bytes (any of .wireskein, .sr, .vcd): part `part`, the markers and notes it carries.
+    pub fn from_bytes(name: &str, bytes: Arc<Vec<u8>>, part: usize) -> Result<Document, String> {
+        let cap = wireskein_io::read_bytes(&bytes)?;
+        let (mut markers, mut notes) = (vec![], vec![]);
+        if cap.kind == wireskein_io::Kind::WireSkein {
+            if let Ok(m) = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::MARKERS) {
+                let doc = J::parse(&String::from_utf8_lossy(&m))?;
+                markers = doc.get("markers").list().to_vec();
+            }
+            let mut names: Vec<String> = wireskein_io::wsk::names(&bytes)?
+                .into_iter()
+                .filter(|n| n.starts_with("notes/"))
+                .collect();
+            names.sort();
+            for n in names {
+                if let Ok(d) = wireskein_io::wsk::entry(&bytes, &n) {
+                    notes.push(J::parse(&String::from_utf8_lossy(&d))?);
+                }
+            }
+        }
+        let source = Source::Bytes {
+            name: name.into(),
+            bytes,
+        };
+        Document::from_capture(cap, name, source, part, &markers, &notes)
+    }
+
+    /// A recording on a disk: part `part`, its markers and notes.
+    #[cfg(feature = "native")]
+    pub fn open_path(path: &std::path::Path, part: usize) -> Result<Document, String> {
+        let cap = wireskein_io::read(path)?;
+        let (mut markers, mut notes) = (vec![], vec![]);
+        if cap.kind == wireskein_io::Kind::WireSkein {
+            markers = wireskein_io::markers::markers(path)?;
+            notes = wireskein_io::attach::notes(path)?;
+        }
+        let title = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)
+    }
+
+    /// A made-up recording: `changes` changes over `n_lines` lines (made on the fly, only their summaries in
+    /// memory) and an analog channel.
+    pub fn synth(changes: u64, n_lines: usize) -> Document {
+        let (n, ls) = crate::synth::synth_lines(changes, n_lines.max(1));
+        let lines: Vec<DLine> = ls
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| DLine::new(&format!("D{i}"), Arc::new(l)))
+            .collect();
+        let n_s = 4_000_000usize.min((n / 8).max(16) as usize);
+        let dt = n as f64 / n_s as f64;
+        let analog = vec![AnalogLine::new("A0", "V", 0.0, dt, crate::synth::synth_analog(n_s))];
+        Document {
+            title: format!("synth {changes:.0e}"),
+            source: Source::Synth {
+                changes,
+                lines: n_lines,
+            },
+            kind: None,
+            tick_hz_exact: (1_000_000_000, 1),
+            tick_hz: 1e9,
+            layout: "timeline".into(),
+            complete: true,
+            losses: vec![],
+            parts: vec![PartInfo {
+                number: 0,
+                run: None,
+                ticks: n,
+                tick0: Some(0),
+                start_ns: None,
+                trigger_tick: None,
+            }],
+            part: 0,
+            n_ticks: n,
+            lines,
+            io_lines: Arc::new(vec![]),
+            analog,
+            meta: Map::new(),
+            markers: MarkerSet::default(),
+            notes: vec![],
+            analysis: None,
+            total_edges: changes,
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    /// Another part of the same recording, opened from where this one came from.
+    pub fn reopen(&self, part: usize) -> Result<Document, String> {
+        match &self.source {
+            #[cfg(feature = "native")]
+            Source::Path(p) => Document::open_path(p, part),
+            Source::Bytes { name, bytes } => Document::from_bytes(name, bytes.clone(), part),
+            Source::Memory(cap) => {
+                let file = self.markers.to_file(None);
+                Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &[])
+            }
+            Source::Synth { changes, lines } => {
+                if part == 0 {
+                    Ok(Document::synth(*changes, *lines))
+                } else {
+                    Err(format!("part {part} of 1"))
+                }
+            }
+        }
+    }
+
+    /// The part in view.
+    pub fn part_info(&self) -> &PartInfo {
+        &self.parts[self.part]
+    }
+    /// Its number in the file.
+    pub fn part_number(&self) -> usize {
+        self.parts[self.part].number
+    }
+    /// A line's index by its name.
+    pub fn line_index(&self, name: &str) -> Option<usize> {
+        self.lines.iter().position(|l| l.name == name)
+    }
+    /// Whether the recording is a failure (data lost while capturing).
+    pub fn failed(&self) -> bool {
+        !self.complete || !self.losses.is_empty()
+    }
+    /// The summaries built so far, of all lines: 0 to 1.
+    pub fn summary_progress(&self) -> f64 {
+        if self.lines.is_empty() || self.n_ticks == 0 {
+            return 1.0;
+        }
+        let built: f64 = self.lines.iter().map(|l| l.lod().built_until as f64).sum();
+        built / (self.lines.len() as f64 * self.n_ticks as f64)
+    }
+
+    /// The jobs that build every line's summary.
+    pub fn summary_jobs(&self) -> Vec<Job> {
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let s0 = shift_for(l.src.n_ticks(), l.src.approx_edges(), PER_BUCKET);
+                let work = SummaryWork::new(i, l.src.clone(), l.lod.clone(), s0);
+                Job::new(JobKind::Summary, &l.name, self.generation, Box::new(work))
+            })
+            .collect()
+    }
+
+    fn part_input(&self) -> PartInput {
+        PartInput {
+            lines: self.io_lines.clone(),
+            tick_hz: self.tick_hz,
+            n_ticks: self.n_ticks,
+            part: self.part_number(),
+            meta: self.meta.clone(),
+        }
+    }
+
+    /// The job that analyzes the part (hints: what analyze is told, `{}` for none). A made-up recording gets
+    /// made-up transactions.
+    pub fn analysis_job(&self, hints: Value) -> Job {
+        let work: Box<dyn crate::job::Work> = if matches!(self.source, Source::Synth { .. }) {
+            let n_items = (self.total_edges / 200).clamp(100, 500_000) as usize;
+            // under the second line (its "sda"), as the made-up roles say
+            let anchor = match self.lines.len() {
+                0 => None,
+                1 => Some(0),
+                _ => Some(1),
+            };
+            Box::new(SynthAnalysisWork::new(n_items, self.n_ticks, anchor))
+        } else {
+            Box::new(AnalysisWork::new(self.part_input(), hints))
+        };
+        Job::new(JobKind::Analysis, &self.title, self.generation, work)
+    }
+
+    /// The job that decodes the part with a spec's buses (the manual way).
+    pub fn decode_job(&self, spec: Value) -> Job {
+        let label = spec["buses"]
+            .as_array()
+            .map(|b| {
+                b.iter()
+                    .filter_map(|x| x["protocol"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        Job::new(
+            JobKind::Decode,
+            &label,
+            self.generation,
+            Box::new(DecodeWork::new(self.part_input(), spec)),
+        )
+    }
+
+    /// The markers written back to the file (feature `native`, a WireSkein file on a disk).
+    #[cfg(feature = "native")]
+    pub fn save_markers(&mut self) -> Result<(), String> {
+        let Source::Path(path) = &self.source else {
+            return Err("not a file on a disk".into());
+        };
+        if self.kind != Some(wireskein_io::Kind::WireSkein) {
+            return Err("markers are kept in a WireSkein file only".into());
+        }
+        let part = (self.n_file_parts() > 1).then(|| self.part_number());
+        wireskein_io::markers::set_markers(path, &self.markers.to_file(part))?;
+        self.markers.dirty = false;
+        Ok(())
+    }
+
+    /// A note appended to the file's log (feature `native`, a WireSkein file on a disk; notes are never rewritten).
+    #[cfg(feature = "native")]
+    pub fn add_note(&mut self, text: &str) -> Result<(), String> {
+        let Source::Path(path) = &self.source else {
+            return Err("not a file on a disk".into());
+        };
+        if self.kind != Some(wireskein_io::Kind::WireSkein) {
+            return Err("notes are kept in a WireSkein file only".into());
+        }
+        wireskein_io::attach::note(path, &J::from(text), &[("by".into(), J::from("viewer"))])
+            .map_err(|e| e.to_string())?;
+        self.notes = wireskein_io::attach::notes(path)?.iter().map(Note::from_j).collect();
+        Ok(())
+    }
+
+    /// The parts the file has (a run of parts joined counts its parts).
+    pub fn n_file_parts(&self) -> usize {
+        self.parts
+            .iter()
+            .map(|p| p.run.map(|(a, b)| b - a + 1).unwrap_or(1))
+            .sum()
+    }
+}

@@ -1,0 +1,60 @@
+# wireskein-view
+
+WireSkein's GUI core: everything a screen of WireSkein needs that does not depend on how it is drawn. Plain Rust,
+no GUI toolkit; it builds for wasm32 too. Every frontend (egui native first, a web one later, iced as a prototype)
+draws what this crate produces and turns its input into commands. If the core is firm, any number of frontends can
+come later (bench/notes/2026-11-25-gui-study.ja.md §18).
+
+## What the core holds
+
+| Module | What |
+| --- | --- |
+| `document` | A recording opened (.wireskein, .sr, .vcd through wireskein-io; by path, by its bytes, or made up): the part in view (digital lines with their summaries, analog channels), the parts, gaps and losses of the whole, its markers and notes, the analysis once a job gives it |
+| `job` | Background work as jobs: a line's summary (a block a step, drawn as it grows), analyze ("all" mode, a long part in pieces), decode with a spec's buses (the manual way). Progress and cancel shared with the job wherever it runs |
+| `analysis` | Claims and their layers (coarse first) as annotation tracks and list rows; confidence (confirmed / likely / ambiguous / as declared, unread activity, restored clocks, glitches removed, cut short) |
+| `session` | All the state: the recording, the layout, wave views (time window, zoom and pan with limits, going back, linked or not), the time base, the pointer, a pair of cursors, the selected range and item, the search, the results lists, the language, the keymap. Changed only by `apply(Command)` |
+| `command` | Every change as a `Command` (serde, so a session replays from a JSON log); the catalogue of named commands (id, English and Japanese label, default key), `Keymap`, `palette` (fuzzy over both languages) |
+| `layout` | Channel names, colours, order, heights, hidden ones, groups (folded), buses with a value lane, the radix (hex, dec, bin, ASCII); `lanes()` gives a wave view's rows top to bottom |
+| `markers` | As many markers as wanted (name, note, colour, point or span), kept in the file's `markers/markers.json`; notes (append-only `notes/`) |
+| `measure` | The pulse under the pointer (width, period, frequency, duty), a cursor pair (Δt, frequency, per line edges, rising / falling, duty), next / previous edge (any, rising, falling), next glitch, the nearest edge (snap), a bus's values |
+| `search` | Words over the analysis items (`addr=0x50 nack`, `addr>0x40`, `error`, `疑わしい`, `書き込み`), hits by layer and on the overview |
+| `list` | A results list's model: a claim's layer, columns, filter, sort, following the waveform or not, radix; as many lists as wanted |
+| `overview` | The minimap: activity, errors, doubtful readings, unread activity, hits, markers, selection, the views' windows; the strip of parts, gaps and losses along the whole recording |
+| `scene` | What a wave view draws in a frame: lanes with their shapes in pixels (digital runs, edges, busy blocks and not-yet-summarised stretches through cached tiles; analog bands; bus values; annotation boxes with the text that fits), the ruler, markers, cursors, pointer, selection, trigger |
+| `text` | The UI's strings in English and Japanese (`tr(key, lang)`) |
+| `export` | A results list as CSV or JSON; a range as a recording (wireskein-io's writers, markers and annotations cut as `convert` cuts them) |
+| `ext` | Extension points left open: derived channels (math, FFT), the capture form from a device's `Caps` (stage 3), two recordings aligned in time |
+| `digital`, `analog`, `ann`, `shapes`, `tiles`, `time` | The drawing parts (from proto/gui/view-core): summary layers read per pixel, min / max / mean bands, annotations indexed by time and folded, 256 px tiles at a power-of-two zoom, the time base and ruler |
+| `synth` | Made-up recordings (1e9 changes on the fly, an I2C bus) for tests, benches and a demo |
+
+## The contract a frontend follows
+
+1. **Hold a `Session` and send every change as a `Command`.** Input (keys, the wheel, a drag, a click in a list)
+   becomes a command: `session.apply(Command::ZoomAt { x, factor })`, `Command::SelectItem { .. }`,
+   `session.command_for_key(&chord)` for a key, `session.command_for(id)` for a palette entry. An error leaves the
+   state as it was. `Outcome::Text` is an export to save; `Outcome::Ui` is for the frontend alone (open the
+   palette, a file dialog, the theme).
+2. **Draw what the session gives, each frame.** `session.scene(view, char_px)` for a wave view (`Resize` it to the
+   panel's width first; `lane_at(y)` turns a pointer's y into the line for `Hover`), `session.overview(width)` and
+   `part_strip(width)` for the minimap, `list_len` / `list_rows(list, first, count)` / `take_scroll` for a list
+   (only the rows in view), `hover_pulse` and `cursor_measure` for the measure panel, `palette(query)` and `keys()`,
+   `text::tr(key, session.lang)` for strings. Colours of statuses are the frontend's theme; channel colours come
+   from the layout.
+3. **Run the jobs.** Either `session.step_jobs(n)` in the frame (no threads: the web), or
+   `session.take_job()` → `job.run()` on a thread of its own → `session.finish_job(job)`. `session.jobs()` gives
+   each job's progress; `Command::CancelJob` / `CancelAllJobs` stop them. A job for a recording no longer open is
+   dropped when it comes back.
+
+Nothing in the core waits on a clock or a thread, so a session is tested without a screen (`tests/session.rs`).
+
+## Features
+
+`native` (on by default): paths on a disk (`Command::OpenPath`, `SaveMarkers`, `AddNote`, `ExportRange`). Without
+it (`--no-default-features`, the web) recordings come as bytes (`OpenBytes`) and those commands answer that they
+need a file. Both build for `wasm32-unknown-unknown`.
+
+## Bench
+
+`cargo run --release -p wireskein-view --example view_bench -- [TOTAL_CHANGES] [ITEMS] [PER_BUCKET]`: the
+prototype's view-bench (summaries, a frame of 16 lines at 8 zooms, tiles while panning, annotations, analog), then
+a wave view's scene through a session.

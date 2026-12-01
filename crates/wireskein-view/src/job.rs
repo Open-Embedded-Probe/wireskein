@@ -1,0 +1,380 @@
+//! Background work (summaries, analyze, decode) as jobs a frontend runs as it can: a step at a time in its frame
+//! (the web: no threads forced on wasm), or each on a thread of its own. Either way it polls the progress and can
+//! cancel.
+//!
+//! A [`Job`] is `Send` and carries what it reads (shared, never borrowed from the session). The session queues
+//! them; a frontend either calls [`crate::Session::step_jobs`] (the session steps them in place), or takes one
+//! ([`crate::Session::take_job`]), calls [`Job::run`] on its own thread and gives it back
+//! ([`crate::Session::finish_job`]). The session applies the result when the job comes back, unless the recording
+//! it was made for is no longer open. Progress and cancel go through [`JobControl`], shared by the session and the
+//! job wherever it runs.
+//!
+//! A summary job steps a block of a line at a time and its summary is drawn as it grows (the lines' summaries are
+//! shared). Analyze and decode are one step each (the engine has no steps of its own yet): on the web they hold the
+//! frame they run in.
+
+use crate::Tick;
+use crate::analysis::{self, Analysis, Origin};
+use crate::digital::{EdgeSource, Lod, LodBuild};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+/// A job's id in the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct JobId(pub u64);
+
+/// What a job does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum JobKind {
+    Summary,
+    Analysis,
+    Decode,
+}
+
+impl JobKind {
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            JobKind::Summary => "job.summary",
+            JobKind::Analysis => "job.analysis",
+            JobKind::Decode => "job.decode",
+        }
+    }
+}
+
+/// Where a job is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobState {
+    /// queued in the session
+    Pending,
+    /// taken by the frontend (on its thread) or being stepped
+    Running,
+    Done,
+    Cancelled,
+    Failed(String),
+}
+
+/// Progress and cancel, shared by the session and the job wherever it runs.
+#[derive(Debug, Default)]
+pub struct JobControl {
+    cancel: AtomicBool,
+    /// f64 bits, 0 to 1
+    progress: AtomicU64,
+}
+
+impl JobControl {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    pub fn set_progress(&self, f: f64) {
+        self.progress.store(f.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    /// How far it is, 0 to 1.
+    pub fn progress(&self) -> f64 {
+        f64::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+}
+
+/// What a finished job gives the session.
+pub enum JobOutput {
+    /// a line's summary is whole (it was filled in place)
+    Summary { line: usize },
+    /// the claims of analyze or decode
+    Analysis(Analysis),
+}
+
+/// The work of a job: steps until it is done, then its output.
+pub trait Work: Send {
+    /// One step; false when there is nothing more to do.
+    fn step(&mut self, ctl: &JobControl) -> bool;
+    /// The output, once the steps are done.
+    fn finish(self: Box<Self>) -> JobOutput;
+}
+
+/// A job: its work and what the session knows of it.
+pub struct Job {
+    pub id: JobId,
+    pub kind: JobKind,
+    /// what it is about (a line's name, a protocol)
+    pub label: String,
+    /// the recording it was made for (`Document::generation`)
+    pub generation: u64,
+    pub ctl: Arc<JobControl>,
+    work: Box<dyn Work>,
+    done: bool,
+}
+
+impl Job {
+    pub fn new(kind: JobKind, label: &str, generation: u64, work: Box<dyn Work>) -> Self {
+        Job {
+            id: JobId(0),
+            kind,
+            label: label.into(),
+            generation,
+            ctl: Arc::default(),
+            work,
+            done: false,
+        }
+    }
+    /// One step; false once it is done or cancelled.
+    pub fn step(&mut self) -> bool {
+        if self.done || self.ctl.is_cancelled() {
+            self.done = true;
+            return false;
+        }
+        let more = self.work.step(&self.ctl);
+        if !more {
+            self.done = true;
+            self.ctl.set_progress(1.0);
+        }
+        more
+    }
+    /// Every step (on a thread of the frontend's), until done or cancelled.
+    pub fn run(&mut self) {
+        while self.step() {}
+    }
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+    /// Its output (None when it was cancelled).
+    pub fn output(self) -> Option<JobOutput> {
+        if self.ctl.is_cancelled() {
+            None
+        } else {
+            Some(self.work.finish())
+        }
+    }
+}
+
+/// A job as a frontend shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JobInfo {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub label: String,
+    pub state: JobState,
+    pub progress: f64,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the jobs
+
+/// A line's summary built a block a step into the summary the views read.
+pub struct SummaryWork {
+    pub line: usize,
+    src: Arc<dyn EdgeSource>,
+    lod: Arc<RwLock<Lod>>,
+    build: LodBuild,
+}
+
+impl SummaryWork {
+    /// The work of a line's summary at level 0 of 2^shift0 ticks a bucket; the shared summary emptied for it.
+    pub fn new(line: usize, src: Arc<dyn EdgeSource>, lod: Arc<RwLock<Lod>>, shift0: u32) -> Self {
+        let build = LodBuild::new(src.as_ref(), shift0);
+        *lod.write().unwrap_or_else(|e| e.into_inner()) = build.empty(src.initial());
+        SummaryWork { line, src, lod, build }
+    }
+}
+
+impl Work for SummaryWork {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let mut lod = self.lod.write().unwrap_or_else(|e| e.into_inner());
+        let more = self.build.step(self.src.as_ref(), &mut lod);
+        ctl.set_progress(self.build.fraction());
+        more
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Summary { line: self.line }
+    }
+}
+
+/// Changes above which analyze reads a part in pieces (whole, 12.7 million changes took 545 s and 3.5 GB).
+pub const SPLIT_ABOVE: u64 = 2_000_000;
+
+/// What analyze and decode read: a part's lines.
+#[derive(Clone)]
+pub struct PartInput {
+    pub lines: Arc<Vec<wireskein_io::Line>>,
+    pub tick_hz: f64,
+    pub n_ticks: Tick,
+    pub part: usize,
+    pub meta: Map<String, Value>,
+}
+
+impl PartInput {
+    fn names(&self) -> Vec<String> {
+        self.lines.iter().map(|l| l.name.clone()).collect()
+    }
+    fn head(&self) -> Map<String, Value> {
+        let mut head = Map::new();
+        head.insert("part".into(), json!(self.part));
+        head.insert("ticks".into(), json!(self.n_ticks));
+        head.extend(wireskein_io::wsk::part_keys(&self.meta));
+        head
+    }
+}
+
+/// analyze over a part in memory ("all" mode: every layer of each claim), in pieces when it is long.
+pub struct AnalysisWork {
+    input: PartInput,
+    hints: Value,
+    out: Option<Analysis>,
+}
+
+impl AnalysisWork {
+    pub fn new(input: PartInput, hints: Value) -> Self {
+        AnalysisWork {
+            input,
+            hints,
+            out: None,
+        }
+    }
+    fn run(&self) -> Result<Value, String> {
+        let p = &self.input;
+        let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
+        let mut claims: Option<Vec<Value>> = None;
+        let mut lines_owned = None;
+        if total > SPLIT_ABOVE {
+            let mut src = wireskein_io::stream::MemSource::new(&p.lines, p.n_ticks);
+            let o = wireskein_analysis::split::Options::default();
+            let gf = glitch_filter(&p.meta);
+            match wireskein_analysis::split::analyze(
+                &mut src,
+                p.tick_hz,
+                &self.hints,
+                &o,
+                None,
+                &p.head(),
+                gf.as_ref(),
+                "protocol",
+            )? {
+                wireskein_analysis::split::Split::Pieces(c, _) => claims = Some(c),
+                wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
+            }
+        }
+        let claims = match claims {
+            Some(c) => c,
+            None => {
+                let lines: &[wireskein_io::Line] = lines_owned.as_deref().unwrap_or(&p.lines);
+                let chans: Vec<wireskein_core::Channel> = lines
+                    .iter()
+                    .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
+                    .collect();
+                let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
+                let (claims, _) = wireskein_core::analyze_full(&view, &self.hints);
+                claims
+                    .iter()
+                    .map(|c| {
+                        let mut d = wireskein_analysis::claim_doc(c, "all", lines, p.tick_hz, p.n_ticks, None, true);
+                        if let Some(b) = &c.bus {
+                            d["bus"] = json!(b);
+                        }
+                        d
+                    })
+                    .collect()
+            }
+        };
+        Ok(json!({"parts": [{"part": p.part, "claims": claims}]}))
+    }
+}
+
+impl Work for AnalysisWork {
+    fn step(&mut self, _ctl: &JobControl) -> bool {
+        let names = self.input.names();
+        self.out = Some(match self.run() {
+            Ok(doc) => analysis::from_document(&doc, self.input.part, &names),
+            Err(e) => Analysis::failed(Origin::Analyze, e),
+        });
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Analysis(
+            self.out
+                .unwrap_or_else(|| Analysis::failed(Origin::Analyze, "not run".into())),
+        )
+    }
+}
+
+/// decode of a part in memory with a spec's buses (the manual way: lines, protocol and settings chosen).
+pub struct DecodeWork {
+    input: PartInput,
+    spec: Value,
+    out: Option<Analysis>,
+}
+
+impl DecodeWork {
+    /// spec: {"buses": [{"protocol", "pins": {role: line}, "params"?}], "depth"?} (docs/analysis-format.md §2).
+    pub fn new(input: PartInput, spec: Value) -> Self {
+        DecodeWork { input, spec, out: None }
+    }
+}
+
+impl Work for DecodeWork {
+    fn step(&mut self, _ctl: &JobControl) -> bool {
+        let p = &self.input;
+        let names = p.names();
+        let run = || -> Result<Value, String> {
+            let spec = wireskein_analysis::decode::Spec::of(&self.spec)?;
+            let gf = glitch_filter(&p.meta);
+            let m =
+                wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
+            Ok(Value::Object(m))
+        };
+        self.out = Some(match run() {
+            Ok(doc) => analysis::from_decode(&doc, &names),
+            Err(e) => Analysis::failed(Origin::Decode, e),
+        });
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Analysis(
+            self.out
+                .unwrap_or_else(|| Analysis::failed(Origin::Decode, "not run".into())),
+        )
+    }
+}
+
+/// The probe's glitch filter a part was taken with (as wireskein-analysis's decode reads it from the meta).
+fn glitch_filter(meta: &Map<String, Value>) -> Option<Value> {
+    meta.get("probe")
+        .and_then(|p| p.get("glitch_filter_ns"))
+        .filter(|v| wireskein_analysis::nonempty(v) && **v != json!(0) && **v != json!(false))
+        .cloned()
+}
+
+/// Made-up transactions over a made-up recording (the list and the annotations measured without an engine).
+pub struct SynthAnalysisWork {
+    pub n_items: usize,
+    pub n_ticks: Tick,
+    pub anchor: Option<usize>,
+    out: Option<Analysis>,
+}
+
+impl SynthAnalysisWork {
+    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {
+        SynthAnalysisWork {
+            n_items,
+            n_ticks,
+            anchor,
+            out: None,
+        }
+    }
+}
+
+impl Work for SynthAnalysisWork {
+    fn step(&mut self, _ctl: &JobControl) -> bool {
+        self.out = Some(crate::synth::fake_analysis(self.n_items, self.n_ticks, self.anchor));
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Analysis(
+            self.out
+                .unwrap_or_else(|| Analysis::failed(Origin::Synth, "not run".into())),
+        )
+    }
+}

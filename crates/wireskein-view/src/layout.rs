@@ -1,0 +1,439 @@
+//! The channels as the screen lays them out: names shown, colours, order, heights, hidden ones, groups (folded or
+//! not), buses (lines read together as a value, with a value lane) and the radix values are shown in.
+//!
+//! Channels are known by their name in the recording, so a layout outlives reopening a recording of the same lines
+//! (and can be kept beside it). [`Layout::lanes`] gives the rows of a wave view top to bottom: the channels in
+//! order, a group's header before its members, each bus's value lane, each claim's annotation layers under the line
+//! it reads (its data line), the analog channels.
+
+use crate::document::Document;
+use serde::{Deserialize, Serialize};
+
+/// A colour, straight RGBA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Rgba(pub [u8; 4]);
+
+impl Rgba {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Rgba([r, g, b, 255])
+    }
+    /// From "#rrggbb" or "#rrggbbaa".
+    pub fn from_hex(s: &str) -> Option<Self> {
+        let h = s.strip_prefix('#')?;
+        if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
+            return None;
+        }
+        let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+        Some(Rgba([b(0)?, b(2)?, b(4)?, if h.len() == 8 { b(6)? } else { 255 }]))
+    }
+    /// "#rrggbb" (with "aa" when not opaque).
+    pub fn hex(&self) -> String {
+        let [r, g, b, a] = self.0;
+        if a == 255 {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        } else {
+            format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+        }
+    }
+}
+
+/// The channels' default colours, in turn (distinct on a dark and a light ground).
+pub const PALETTE: [Rgba; 10] = [
+    Rgba::rgb(0x4e, 0xa8, 0xde),
+    Rgba::rgb(0x6c, 0xc0, 0x4a),
+    Rgba::rgb(0xe8, 0xa2, 0x3a),
+    Rgba::rgb(0xd0, 0x5c, 0xc8),
+    Rgba::rgb(0x3c, 0xc4, 0xb4),
+    Rgba::rgb(0xe0, 0x60, 0x58),
+    Rgba::rgb(0x98, 0x8c, 0xf0),
+    Rgba::rgb(0xb8, 0xb0, 0x40),
+    Rgba::rgb(0x80, 0xa0, 0xb8),
+    Rgba::rgb(0xf0, 0x80, 0xa8),
+];
+
+/// Heights in logical pixels.
+pub const DIGITAL_H: f32 = 22.0;
+pub const ANALOG_H: f32 = 64.0;
+pub const ANN_H: f32 = 19.0;
+pub const UNREAD_H: f32 = 6.0;
+pub const GROUP_H: f32 = 18.0;
+pub const BUS_H: f32 = 22.0;
+
+/// How values are written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Radix {
+    #[default]
+    Hex,
+    Dec,
+    Bin,
+    Ascii,
+}
+
+impl Radix {
+    pub const ALL: [Radix; 4] = [Radix::Hex, Radix::Dec, Radix::Bin, Radix::Ascii];
+    /// A value of `bits` bits as text.
+    pub fn format(self, v: u64, bits: u32) -> String {
+        let bits = bits.clamp(1, 64);
+        match self {
+            Radix::Hex => format!("0x{v:0w$x}", w = bits.div_ceil(4) as usize),
+            Radix::Dec => v.to_string(),
+            Radix::Bin => format!("0b{v:0w$b}", w = bits as usize),
+            Radix::Ascii => {
+                if v < 0x80 && (v as u8).is_ascii_graphic() || v == 0x20 {
+                    format!("'{}'", v as u8 as char)
+                } else {
+                    format!("\\x{v:02x}")
+                }
+            }
+        }
+    }
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Radix::Hex => "radix.hex",
+            Radix::Dec => "radix.dec",
+            Radix::Bin => "radix.bin",
+            Radix::Ascii => "radix.ascii",
+        }
+    }
+}
+
+/// How a channel is shown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChannelStyle {
+    /// its name in the recording
+    pub key: String,
+    /// the name shown instead (None: its own)
+    pub label: Option<String>,
+    pub color: Rgba,
+    pub height: f32,
+    pub hidden: bool,
+    pub analog: bool,
+}
+
+impl ChannelStyle {
+    pub fn shown_name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.key)
+    }
+}
+
+/// A group's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GroupId(pub u32);
+
+/// A bus's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct BusId(pub u32);
+
+/// Channels shown together under a header, folded or not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: GroupId,
+    pub name: String,
+    /// its channels (their keys)
+    pub members: Vec<String>,
+    pub collapsed: bool,
+}
+
+/// Lines read together as a value (a parallel bus), shown as a value lane.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bus {
+    pub id: BusId,
+    pub name: String,
+    /// its lines, the most significant bit first (their keys)
+    pub lines: Vec<String>,
+    pub radix: Radix,
+    pub color: Rgba,
+}
+
+/// A row of the order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RowKey {
+    Channel(String),
+    Bus(BusId),
+}
+
+/// What a lane of a wave view shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LaneKind {
+    /// a digital line: its index in the document
+    Digital(usize),
+    /// an analog channel: its index in the document
+    Analog(usize),
+    /// a bus's value
+    Bus(BusId),
+    /// a group's header
+    Group(GroupId),
+    /// a claim's layer of annotations
+    Ann { claim: usize, layer: usize },
+    /// what a claim's lines did that it did not read
+    Unread { claim: usize },
+}
+
+/// A lane of a wave view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lane {
+    pub kind: LaneKind,
+    pub height: f32,
+    pub label: String,
+    pub color: Rgba,
+}
+
+/// The layout of a recording's channels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub channels: Vec<ChannelStyle>,
+    pub order: Vec<RowKey>,
+    pub groups: Vec<Group>,
+    pub buses: Vec<Bus>,
+    /// claims whose annotations are not shown
+    pub hidden_claims: Vec<usize>,
+    /// how many layers of each claim are shown (coarse first)
+    pub ann_layers: usize,
+    /// the radix of annotation and list values
+    pub radix: Radix,
+    next_id: u32,
+}
+
+impl Layout {
+    /// The default layout of a document: its channels in the file's order, colours in turn.
+    pub fn for_document(doc: &Document) -> Self {
+        let mut l = Layout {
+            ann_layers: 3,
+            ..Default::default()
+        };
+        l.sync(doc);
+        l
+    }
+    /// Channels the document has and the layout does not added at the end (a layout kept from another recording).
+    pub fn sync(&mut self, doc: &Document) {
+        let names = doc
+            .lines
+            .iter()
+            .map(|l| (l.name.clone(), false))
+            .chain(doc.analog.iter().map(|a| (a.name.clone(), true)));
+        for (name, analog) in names {
+            if self.style(&name).is_none() {
+                let color = PALETTE[self.channels.len() % PALETTE.len()];
+                let height = if analog { ANALOG_H } else { DIGITAL_H };
+                self.channels.push(ChannelStyle {
+                    key: name.clone(),
+                    label: None,
+                    color,
+                    height,
+                    hidden: false,
+                    analog,
+                });
+                self.order.push(RowKey::Channel(name));
+            }
+        }
+    }
+    fn fresh(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+    pub fn style(&self, key: &str) -> Option<&ChannelStyle> {
+        self.channels.iter().find(|c| c.key == key)
+    }
+    pub fn style_mut(&mut self, key: &str) -> Option<&mut ChannelStyle> {
+        self.channels.iter_mut().find(|c| c.key == key)
+    }
+    /// The name a channel is shown by.
+    pub fn shown_name<'a>(&'a self, key: &'a str) -> &'a str {
+        self.style(key).map(|s| s.shown_name()).unwrap_or(key)
+    }
+    /// A row moved to place `to` of the order (clamped).
+    pub fn move_row(&mut self, row: &RowKey, to: usize) -> bool {
+        let Some(i) = self.order.iter().position(|r| r == row) else {
+            return false;
+        };
+        let r = self.order.remove(i);
+        let to = to.min(self.order.len());
+        self.order.insert(to, r);
+        true
+    }
+    /// A new group of channels; its id.
+    pub fn add_group(&mut self, name: &str, members: Vec<String>) -> GroupId {
+        let id = GroupId(self.fresh());
+        // a channel is in one group at most
+        for g in &mut self.groups {
+            g.members.retain(|m| !members.contains(m));
+        }
+        // the members brought together where the first of them is
+        if let Some(first) = self
+            .order
+            .iter()
+            .position(|r| matches!(r, RowKey::Channel(k) if members.contains(k)))
+        {
+            let is_member = |r: &RowKey| matches!(r, RowKey::Channel(k) if members.contains(k));
+            let moved: Vec<RowKey> = self.order.iter().filter(|r| is_member(r)).cloned().collect();
+            let mut rest: Vec<RowKey> = self.order.iter().filter(|r| !is_member(r)).cloned().collect();
+            rest.splice(first..first, moved);
+            self.order = rest;
+        }
+        self.groups.push(Group {
+            id,
+            name: name.into(),
+            members,
+            collapsed: false,
+        });
+        id
+    }
+    pub fn remove_group(&mut self, id: GroupId) -> bool {
+        let n = self.groups.len();
+        self.groups.retain(|g| g.id != id);
+        n != self.groups.len()
+    }
+    pub fn group_mut(&mut self, id: GroupId) -> Option<&mut Group> {
+        self.groups.iter_mut().find(|g| g.id == id)
+    }
+    fn group_of(&self, key: &str) -> Option<&Group> {
+        self.groups.iter().find(|g| g.members.iter().any(|m| m == key))
+    }
+    /// A new bus of lines (MSB first), shown after its first line; its id.
+    pub fn add_bus(&mut self, name: &str, lines: Vec<String>, radix: Radix) -> BusId {
+        let id = BusId(self.fresh());
+        let color = PALETTE[(self.buses.len() + 3) % PALETTE.len()];
+        let at = self
+            .order
+            .iter()
+            .position(|r| matches!(r, RowKey::Channel(k) if lines.contains(k)))
+            .unwrap_or(self.order.len());
+        self.order.insert(at, RowKey::Bus(id));
+        self.buses.push(Bus {
+            id,
+            name: name.into(),
+            lines,
+            radix,
+            color,
+        });
+        id
+    }
+    pub fn remove_bus(&mut self, id: BusId) -> bool {
+        let n = self.buses.len();
+        self.buses.retain(|b| b.id != id);
+        self.order.retain(|r| *r != RowKey::Bus(id));
+        n != self.buses.len()
+    }
+    pub fn bus(&self, id: BusId) -> Option<&Bus> {
+        self.buses.iter().find(|b| b.id == id)
+    }
+    pub fn bus_mut(&mut self, id: BusId) -> Option<&mut Bus> {
+        self.buses.iter_mut().find(|b| b.id == id)
+    }
+
+    /// The lanes of a wave view, top to bottom.
+    pub fn lanes(&self, doc: &Document) -> Vec<Lane> {
+        let mut out = vec![];
+        let claims = doc.analysis.as_ref().map(|a| &a.claims[..]).unwrap_or(&[]);
+        let shown = |ci: usize| !self.hidden_claims.contains(&ci);
+        let ann_color = Rgba::rgb(0x90, 0x90, 0x90);
+        let add_claim = |out: &mut Vec<Lane>, ci: usize| {
+            let c = &claims[ci];
+            for li in 0..c.layers.len().min(self.ann_layers) {
+                let label = format!("{} {}", c.protocol, c.layers[li].name);
+                out.push(Lane {
+                    kind: LaneKind::Ann { claim: ci, layer: li },
+                    height: ANN_H,
+                    label,
+                    color: ann_color,
+                });
+            }
+            if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
+                out.push(Lane {
+                    kind: LaneKind::Unread { claim: ci },
+                    height: UNREAD_H,
+                    label: String::new(),
+                    color: ann_color,
+                });
+            }
+        };
+        let mut headed: Vec<GroupId> = vec![];
+        for row in &self.order {
+            match row {
+                RowKey::Channel(key) => {
+                    let Some(st) = self.style(key) else { continue };
+                    if let Some(g) = self.group_of(key) {
+                        if !headed.contains(&g.id) {
+                            headed.push(g.id);
+                            out.push(Lane {
+                                kind: LaneKind::Group(g.id),
+                                height: GROUP_H,
+                                label: g.name.clone(),
+                                color: st.color,
+                            });
+                        }
+                        if g.collapsed {
+                            continue;
+                        }
+                    }
+                    if st.hidden {
+                        continue;
+                    }
+                    if st.analog {
+                        if let Some(i) = doc.analog.iter().position(|a| a.name == *key) {
+                            out.push(Lane {
+                                kind: LaneKind::Analog(i),
+                                height: st.height,
+                                label: st.shown_name().into(),
+                                color: st.color,
+                            });
+                        }
+                        continue;
+                    }
+                    let Some(i) = doc.lines.iter().position(|l| l.name == *key) else {
+                        continue;
+                    };
+                    out.push(Lane {
+                        kind: LaneKind::Digital(i),
+                        height: st.height,
+                        label: st.shown_name().into(),
+                        color: st.color,
+                    });
+                    for (ci, c) in claims.iter().enumerate() {
+                        if c.anchor == Some(i) && shown(ci) {
+                            add_claim(&mut out, ci);
+                        }
+                    }
+                }
+                RowKey::Bus(id) => {
+                    if let Some(b) = self.bus(*id) {
+                        out.push(Lane {
+                            kind: LaneKind::Bus(*id),
+                            height: BUS_H,
+                            label: b.name.clone(),
+                            color: b.color,
+                        });
+                    }
+                }
+            }
+        }
+        for (ci, c) in claims.iter().enumerate() {
+            let anchored = c.anchor.is_some_and(|i| {
+                let key = &doc.lines[i].name;
+                self.style(key).is_some_and(|s| !s.hidden) && self.group_of(key).is_none_or(|g| !g.collapsed)
+            });
+            if !anchored && shown(ci) {
+                add_claim(&mut out, ci);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radix_and_colours() {
+        assert_eq!(Radix::Hex.format(0x4a, 8), "0x4a");
+        assert_eq!(Radix::Bin.format(5, 4), "0b0101");
+        assert_eq!(Radix::Dec.format(200, 8), "200");
+        assert_eq!(Radix::Ascii.format(b'A' as u64, 8), "'A'");
+        assert_eq!(Radix::Ascii.format(0x0a, 8), "\\x0a");
+        assert_eq!(Rgba::from_hex("#102030").unwrap().hex(), "#102030");
+        assert_eq!(Rgba::from_hex("#10203040").unwrap().0, [0x10, 0x20, 0x30, 0x40]);
+        assert!(Rgba::from_hex("102030").is_none());
+    }
+}

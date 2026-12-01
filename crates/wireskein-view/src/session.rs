@@ -1,0 +1,1213 @@
+//! A session: the recording open and everything about how it is looked at, changed only by [`Command`]s through
+//! [`Session::apply`]. A frontend holds one, draws what it gives ([`Session::scene`], [`Session::overview`],
+//! [`Session::list_rows`], ...) and runs its jobs.
+
+use crate::analysis::Analysis;
+use crate::command::{self, Command, CommandId, Cursor, TableFormat, UiAction, ViewId};
+use crate::document::Document;
+use crate::job::{Job, JobId, JobInfo, JobKind, JobOutput, JobState};
+use crate::layout::{Layout, Radix};
+use crate::list::{ListId, ListModel};
+use crate::markers::MarkerId;
+use crate::measure::{self, EdgeKind, PairMeasure, Pulse};
+use crate::overview::{Overview, PartStrip};
+use crate::search::{ItemRef, Search};
+use crate::shapes::Seg;
+use crate::text::Lang;
+use crate::tiles::TileCache;
+use crate::time::{TimeAxis, TimeBase};
+use crate::{Tick, Viewport};
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+/// A wave view: its window on time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaveView {
+    pub id: ViewId,
+    pub vp: Viewport,
+    /// the views before the last zooms and jumps (`ViewBack`)
+    pub back: Vec<Viewport>,
+    /// follows the other linked views' time
+    pub linked: bool,
+    /// moves to the item chosen in a list
+    pub follow: bool,
+}
+
+/// What `apply` gives back beside the change of state.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    None,
+    /// text made for the user (an export): a file name to offer, its media type, its text
+    Text {
+        name: String,
+        mime: &'static str,
+        text: String,
+    },
+    /// something only the frontend does
+    Ui(UiAction),
+}
+
+struct JobEntry {
+    info: JobInfo,
+    ctl: Arc<crate::job::JobControl>,
+}
+
+/// The pixels a marker snaps across.
+pub const SNAP_PX: f32 = 8.0;
+/// The ticks a step of `Pan` moves by, as a share of the view.
+const PAN_STEP: f32 = 0.1;
+/// The views kept to go back to.
+const BACK_MAX: usize = 64;
+
+/// A recording open and how it is looked at.
+pub struct Session {
+    pub doc: Option<Document>,
+    pub layout: Layout,
+    pub views: Vec<WaveView>,
+    pub focus: ViewId,
+    pub time_base: TimeBase,
+    /// the pointer over a wave view: its tick, the line under it
+    pub hover: Option<(f64, Option<usize>)>,
+    pub cursors: [Option<Tick>; 2],
+    pub selection: Option<(Tick, Tick)>,
+    /// the item chosen, and the list it was chosen in
+    pub item: Option<ItemRef>,
+    pub item_from: Option<ListId>,
+    pub search: Search,
+    pub lists: Vec<ListModel>,
+    /// markers placed or moved snap to edges
+    pub snap: bool,
+    /// pulses shorter than this are glitches (0: 100 ns)
+    pub glitch_ticks: Tick,
+    pub lang: Lang,
+    pub keymap: command::Keymap,
+    /// the commands applied, kept while `recording` (a replay log)
+    pub recording: bool,
+    pub log: Vec<Command>,
+    /// the message of the last command that could not be done
+    pub last_error: Option<String>,
+    jobs: VecDeque<Job>,
+    entries: Vec<JobEntry>,
+    next_job: u64,
+    next_id: u32,
+    pub(crate) tiles: TileCache<(u64, usize), Vec<Seg>>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session::new()
+    }
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Session {
+            doc: None,
+            layout: Layout::default(),
+            views: vec![WaveView {
+                id: ViewId(1),
+                vp: Viewport::new(0.0, 1.0, 1000.0),
+                back: vec![],
+                linked: true,
+                follow: true,
+            }],
+            focus: ViewId(1),
+            time_base: TimeBase::Start,
+            hover: None,
+            cursors: [None, None],
+            selection: None,
+            item: None,
+            item_from: None,
+            search: Search::default(),
+            lists: vec![ListModel::new(ListId(1))],
+            snap: false,
+            glitch_ticks: 0,
+            lang: Lang::En,
+            keymap: command::Keymap::default(),
+            recording: false,
+            log: vec![],
+            last_error: None,
+            jobs: VecDeque::new(),
+            entries: vec![],
+            next_job: 0,
+            next_id: 1,
+            tiles: TileCache::default(),
+        }
+    }
+
+    /// Every command of a log applied in turn (the first error stops it).
+    pub fn replay(&mut self, cmds: &[Command]) -> Result<(), String> {
+        for c in cmds {
+            self.apply(c.clone())?;
+        }
+        Ok(())
+    }
+
+    fn fresh(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // reading the state
+
+    /// The focused wave view.
+    pub fn view(&self) -> &WaveView {
+        self.views.iter().find(|v| v.id == self.focus).unwrap_or(&self.views[0])
+    }
+    fn view_mut(&mut self) -> &mut WaveView {
+        let f = self.focus;
+        let i = self.views.iter().position(|v| v.id == f).unwrap_or(0);
+        &mut self.views[i]
+    }
+    pub fn view_by(&self, id: ViewId) -> Option<&WaveView> {
+        self.views.iter().find(|v| v.id == id)
+    }
+    pub fn list(&self, id: ListId) -> Option<&ListModel> {
+        self.lists.iter().find(|l| l.id == id)
+    }
+    fn list_mut(&mut self, id: ListId) -> Result<&mut ListModel, String> {
+        self.lists
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or(format!("no list {}", id.0))
+    }
+    fn doc(&self) -> Result<&Document, String> {
+        self.doc.as_ref().ok_or_else(|| "no recording open".into())
+    }
+    fn doc_mut(&mut self) -> Result<&mut Document, String> {
+        self.doc.as_mut().ok_or_else(|| "no recording open".into())
+    }
+    /// The analysis of the part, once there is one.
+    pub fn analysis(&self) -> Option<&Analysis> {
+        self.doc.as_ref()?.analysis.as_ref()
+    }
+
+    /// Ticks to seconds under the time base.
+    pub fn axis(&self) -> TimeAxis {
+        let Some(d) = &self.doc else { return TimeAxis::new(1.0) };
+        let mut a = TimeAxis::new(d.tick_hz);
+        match self.time_base {
+            TimeBase::Start => {}
+            TimeBase::Trigger => a.origin = d.part_info().trigger_tick.unwrap_or(0) as f64,
+            TimeBase::Marker(id) => a.origin = d.markers.get(id).map(|m| m.t as f64).unwrap_or(0.0),
+            TimeBase::Clock => {
+                if let Some(ns) = d.part_info().start_ns {
+                    a.offset_s = ns as f64 * 1e-9;
+                }
+            }
+        }
+        a
+    }
+
+    /// The pulse under the pointer (when it is over a digital line).
+    pub fn hover_pulse(&self) -> Option<Pulse> {
+        let (t, line) = self.hover?;
+        measure::pulse(self.doc.as_ref()?, line?, t.floor() as Tick)
+    }
+    /// What lies between the cursors (when both are placed).
+    pub fn cursor_measure(&self) -> Option<PairMeasure> {
+        let (a, b) = (self.cursors[0]?, self.cursors[1]?);
+        Some(measure::pair(self.doc.as_ref()?, a, b))
+    }
+    /// The ticks the chosen item spans.
+    pub fn item_span(&self) -> Option<(Tick, Tick)> {
+        let s = self.item?;
+        let it = self.analysis()?.layer(s.claim, s.layer)?.track.item(s.row);
+        Some((it.s, it.e))
+    }
+
+    /// Each job's state and progress.
+    pub fn jobs(&self) -> Vec<JobInfo> {
+        self.entries
+            .iter()
+            .map(|e| {
+                let mut i = e.info.clone();
+                if i.state == JobState::Running || i.state == JobState::Pending {
+                    i.progress = e.ctl.progress();
+                }
+                i
+            })
+            .collect()
+    }
+    /// Whether jobs are queued or running.
+    pub fn busy(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| matches!(e.info.state, JobState::Pending | JobState::Running))
+    }
+    /// The progress of a kind of job, 0 to 1 (1 when there is none).
+    pub fn progress(&self, kind: JobKind) -> f64 {
+        let v: Vec<f64> = self
+            .entries
+            .iter()
+            .filter(|e| e.info.kind == kind && !matches!(e.info.state, JobState::Cancelled))
+            .map(|e| {
+                if e.info.state == JobState::Done {
+                    1.0
+                } else {
+                    e.ctl.progress()
+                }
+            })
+            .collect();
+        if v.is_empty() {
+            1.0
+        } else {
+            v.iter().sum::<f64>() / v.len() as f64
+        }
+    }
+
+    /// The overview at `width` pixels.
+    pub fn overview(&self, width: usize) -> Option<Overview> {
+        let d = self.doc.as_ref()?;
+        let vps: Vec<Viewport> = self.views.iter().map(|v| v.vp).collect();
+        Some(Overview::build(d, width, &self.search.ticks, self.selection, &vps))
+    }
+    /// The whole recording's parts, gaps and losses along `width` pixels.
+    pub fn part_strip(&self, width: f32) -> Option<PartStrip> {
+        Some(PartStrip::build(self.doc.as_ref()?, width))
+    }
+
+    /// The commands matching a palette query, in the session's language.
+    pub fn palette(&self, query: &str) -> Vec<command::PaletteEntry> {
+        command::palette(query, self.lang, &self.keymap)
+    }
+    /// The command a key calls, in the session's context.
+    pub fn command_for_key(&self, k: &command::KeyChord) -> Option<Command> {
+        let id = self.keymap.lookup(k)?;
+        self.command_for(&id.0)
+    }
+
+    /// The tick a command at "here" means: the pointer, else the focused view's centre.
+    fn here(&self) -> f64 {
+        self.hover.map(|h| h.0).unwrap_or_else(|| {
+            let v = self.view().vp;
+            v.t_of(v.width / 2.0)
+        })
+    }
+    fn hover_line(&self) -> usize {
+        self.hover.and_then(|h| h.1).unwrap_or(0)
+    }
+    fn glitch_width(&self) -> Tick {
+        if self.glitch_ticks > 0 {
+            return self.glitch_ticks;
+        }
+        let hz = self.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1e9);
+        ((hz * 100e-9).round() as Tick).max(2)
+    }
+
+    /// The command of a catalogue id, in the session's context (the pointer, the focused view and list).
+    pub fn command_for(&self, id: &str) -> Option<Command> {
+        let list = self.lists.first().map(|l| l.id);
+        let part = self.doc.as_ref().map(|d| d.part).unwrap_or(0);
+        Some(match id {
+            "app.palette" => Command::Ui(UiAction::OpenPalette),
+            "app.keys" => Command::Ui(UiAction::ShowKeys),
+            "app.open" => Command::Ui(UiAction::OpenFile),
+            "app.theme" => Command::Ui(UiAction::ToggleTheme),
+            "app.lang_en" => Command::SetLang(Lang::En),
+            "app.lang_ja" => Command::SetLang(Lang::Ja),
+            "file.close" => Command::Close,
+            "file.next_part" => Command::OpenPart(part + 1),
+            "file.prev_part" => Command::OpenPart(part.checked_sub(1)?),
+            "analysis.run" => Command::Analyze {
+                hints: serde_json::json!({}),
+            },
+            "job.cancel_all" => Command::CancelAllJobs,
+            "view.zoom_in" => Command::ZoomIn,
+            "view.zoom_out" => Command::ZoomOut,
+            "view.fit" => Command::Fit,
+            "view.back" => Command::ViewBack,
+            "view.pan_left" => Command::Pan {
+                px: -self.view().vp.width * PAN_STEP,
+            },
+            "view.pan_right" => Command::Pan {
+                px: self.view().vp.width * PAN_STEP,
+            },
+            "view.page_left" => Command::PageLeft,
+            "view.page_right" => Command::PageRight,
+            "view.zoom_range" => Command::ZoomToRange,
+            "view.add" => Command::AddView,
+            "time.start" => Command::SetTimeBase(TimeBase::Start),
+            "time.trigger" => Command::SetTimeBase(TimeBase::Trigger),
+            "time.marker" => {
+                let here = self.here() as Tick;
+                let m = self.doc.as_ref()?.markers.iter().min_by_key(|m| (m.t - here).abs())?;
+                Command::SetTimeBase(TimeBase::Marker(m.id))
+            }
+            "time.clock" => Command::SetTimeBase(TimeBase::Clock),
+            "cursor.a" => Command::CursorHere(Cursor::A),
+            "cursor.b" => Command::CursorHere(Cursor::B),
+            "cursor.clear" => Command::ClearCursors,
+            "marker.add" => Command::AddMarker { t: None, name: None },
+            "marker.next" => Command::NextMarker,
+            "marker.prev" => Command::PrevMarker,
+            "marker.snap" => Command::SetSnap(!self.snap),
+            "marker.save" => Command::SaveMarkers,
+            "error.next" => Command::NextError,
+            "error.prev" => Command::PrevError,
+            "search.focus" => Command::Ui(UiAction::FocusSearch),
+            "search.next" => Command::SearchNext,
+            "search.prev" => Command::SearchPrev,
+            "edge.next" => Command::NextEdge {
+                line: None,
+                kind: EdgeKind::Any,
+            },
+            "edge.prev" => Command::PrevEdge {
+                line: None,
+                kind: EdgeKind::Any,
+            },
+            "edge.next_rising" => Command::NextEdge {
+                line: None,
+                kind: EdgeKind::Rising,
+            },
+            "edge.next_falling" => Command::NextEdge {
+                line: None,
+                kind: EdgeKind::Falling,
+            },
+            "glitch.next" => Command::NextGlitch {
+                line: None,
+                max_ticks: self.glitch_width(),
+            },
+            "glitch.prev" => Command::PrevGlitch {
+                line: None,
+                max_ticks: self.glitch_width(),
+            },
+            "range.clear" => Command::ClearRange,
+            "list.add" => Command::AddList,
+            "list.detach" => Command::Ui(UiAction::DetachList),
+            "list.export_csv" => Command::ExportTable {
+                list: list?,
+                format: TableFormat::Csv,
+            },
+            "list.export_json" => Command::ExportTable {
+                list: list?,
+                format: TableFormat::Json,
+            },
+            "radix.hex" => Command::SetRadix(Radix::Hex),
+            "radix.dec" => Command::SetRadix(Radix::Dec),
+            "radix.bin" => Command::SetRadix(Radix::Bin),
+            "radix.ascii" => Command::SetRadix(Radix::Ascii),
+            _ => return None,
+        })
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // jobs
+
+    fn queue(&mut self, mut job: Job) -> JobId {
+        self.next_job += 1;
+        job.id = JobId(self.next_job);
+        self.entries.push(JobEntry {
+            info: JobInfo {
+                id: job.id,
+                kind: job.kind,
+                label: job.label.clone(),
+                state: JobState::Pending,
+                progress: 0.0,
+            },
+            ctl: job.ctl.clone(),
+        });
+        let id = job.id;
+        self.jobs.push_back(job);
+        id
+    }
+    fn entry(&mut self, id: JobId) -> Option<&mut JobEntry> {
+        self.entries.iter_mut().find(|e| e.info.id == id)
+    }
+
+    /// Up to `max_steps` steps of the queued jobs, round in turn; a job done is finished here. True while work is
+    /// left. For a frontend without threads (the web), called in its frame with a budget it can afford.
+    pub fn step_jobs(&mut self, max_steps: usize) -> bool {
+        for _ in 0..max_steps {
+            let Some(mut job) = self.jobs.pop_front() else { break };
+            if let Some(e) = self.entry(job.id) {
+                e.info.state = JobState::Running;
+            }
+            if job.step() {
+                self.jobs.push_back(job);
+            } else {
+                self.finish_job(job);
+            }
+        }
+        !self.jobs.is_empty()
+    }
+
+    /// The next queued job, for the frontend to run on a thread of its own (`Job::run`) and give back with
+    /// `finish_job`.
+    pub fn take_job(&mut self) -> Option<Job> {
+        let job = self.jobs.pop_front()?;
+        if let Some(e) = self.entry(job.id) {
+            e.info.state = JobState::Running;
+        }
+        Some(job)
+    }
+
+    /// A job given back (run to its end, or cancelled): its result applied, unless the recording it was made for
+    /// is no longer open.
+    pub fn finish_job(&mut self, job: Job) {
+        let (id, generation) = (job.id, job.generation);
+        let cancelled = job.ctl.is_cancelled();
+        let out = if cancelled { None } else { job.output() };
+        let current = self.doc.as_ref().is_some_and(|d| d.generation == generation);
+        let mut state = if cancelled { JobState::Cancelled } else { JobState::Done };
+        if let Some(out) = out.filter(|_| current) {
+            match out {
+                JobOutput::Summary { .. } => {}
+                JobOutput::Analysis(a) => {
+                    if let Some(e) = &a.error {
+                        state = JobState::Failed(e.clone());
+                    }
+                    self.set_analysis(a);
+                }
+            }
+        }
+        if let Some(e) = self.entry(id) {
+            e.info.state = state;
+            e.info.progress = 1.0;
+        }
+    }
+
+    fn set_analysis(&mut self, a: Analysis) {
+        let Some(d) = self.doc.as_mut() else { return };
+        d.analysis = Some(a);
+        self.item = None;
+        for l in &mut self.lists {
+            l.invalidate();
+        }
+        let q = self.search.query.clone();
+        self.search = Search::run(&q, self.analysis());
+    }
+
+    fn cancel_all(&mut self) {
+        for e in &self.entries {
+            if matches!(e.info.state, JobState::Pending | JobState::Running) {
+                e.ctl.cancel();
+            }
+        }
+        // the queued ones finish here (cancelled); those on a thread when they come back
+        while let Some(j) = self.jobs.pop_front() {
+            self.finish_job(j);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // changing the state
+
+    /// A recording opened in place of the one before: its layout kept when it has the same channels, its views
+    /// fit, its summaries and analysis queued.
+    pub fn open(&mut self, doc: Document) {
+        self.cancel_all();
+        self.entries
+            .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
+        let same = self
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.lines.iter().map(|l| &l.name).eq(doc.lines.iter().map(|l| &l.name)));
+        if !same {
+            self.layout = Layout::for_document(&doc);
+        } else {
+            self.layout.sync(&doc);
+        }
+        for v in &mut self.views {
+            v.vp = Viewport::fit(doc.n_ticks, v.vp.width);
+            v.back.clear();
+        }
+        self.hover = None;
+        self.cursors = [None, None];
+        self.selection = None;
+        self.item = None;
+        self.item_from = None;
+        self.search = Search {
+            query: self.search.query.clone(),
+            ..Default::default()
+        };
+        if let TimeBase::Marker(_) = self.time_base {
+            self.time_base = TimeBase::Start;
+        }
+        for l in &mut self.lists {
+            l.invalidate();
+        }
+        self.tiles.clear();
+        let jobs = doc.summary_jobs();
+        let analysis = doc.analysis_job(serde_json::json!({}));
+        self.doc = Some(doc);
+        for j in jobs {
+            self.queue(j);
+        }
+        self.queue(analysis);
+    }
+
+    /// The focused view set (kept inside the part), the one before kept to go back to; linked views follow.
+    fn set_view(&mut self, vp: Viewport, remember: bool) {
+        let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+        let vp = vp.clamped(n);
+        let v = self.view_mut();
+        if remember && v.vp != vp {
+            v.back.push(v.vp);
+            if v.back.len() > BACK_MAX {
+                v.back.remove(0);
+            }
+        }
+        v.vp = vp;
+        let (id, linked) = (v.id, v.linked);
+        if linked {
+            for o in self.views.iter_mut().filter(|o| o.id != id && o.linked) {
+                o.vp = Viewport::showing(vp.t0, vp.t1(), o.vp.width).clamped(n);
+            }
+        }
+    }
+
+    /// The focused view moved so tick t is in it (centred when it was out of it).
+    fn reveal(&mut self, a: Tick, b: Tick) {
+        let vp = self.view().vp;
+        if (a as f64) < vp.t0 || (b as f64) > vp.t1() {
+            let mut v = vp;
+            if ((b - a) as f64) > vp.span() * 0.9 {
+                v = Viewport::showing(a as f64, b as f64, vp.width).zoomed(0.8, vp.width / 2.0);
+            } else {
+                v.t0 = (a + b) as f64 / 2.0 - vp.span() / 2.0;
+            }
+            self.set_view(v, true);
+        }
+    }
+
+    fn snapped(&self, t: Tick) -> Tick {
+        if !self.snap {
+            return t;
+        }
+        let Some(d) = &self.doc else { return t };
+        let within = (self.view().vp.tpp * SNAP_PX as f64).ceil().max(1.0) as Tick;
+        measure::nearest_edge(d, self.hover.and_then(|h| h.1), t, within).unwrap_or(t)
+    }
+
+    fn select_item(&mut self, item: ItemRef, from: Option<ListId>) -> Result<(), String> {
+        let a = self.analysis().ok_or("no analysis")?;
+        let l = a.layer(item.claim, item.layer).ok_or("no such layer")?;
+        if item.row >= l.len() {
+            return Err(format!("row {} of {}", item.row, l.len()));
+        }
+        let it = *l.track.item(item.row);
+        self.item = Some(item);
+        self.item_from = from;
+        // the lists that follow: to its row, or the row at its time
+        let doc = self.doc.as_ref().ok_or("no recording open")?;
+        let a = doc.analysis.as_ref().ok_or("no analysis")?;
+        for list in &mut self.lists {
+            if !list.follow || Some(list.id) == from {
+                continue;
+            }
+            let row = if (list.claim, list.layer) == (item.claim, item.layer) {
+                Some(item.row)
+            } else {
+                list.layer(a).and_then(|l| l.track.index_at(it.s))
+            };
+            list.scroll_to = row.and_then(|r| list.position_of(a, r));
+        }
+        if self.view().follow || from.is_none() {
+            let vp = self.view().vp;
+            if ((it.e - it.s) as f64) < 3.0 * vp.tpp {
+                // too narrow to see: zoomed in until it takes a twentieth of the view
+                let span = ((it.e - it.s) as f64 * 20.0).max(vp.width as f64 / crate::MAX_PX_PER_TICK);
+                let c = (it.s + it.e) as f64 / 2.0;
+                self.set_view(Viewport::showing(c - span / 2.0, c + span / 2.0, vp.width), true);
+            } else {
+                self.reveal(it.s, it.e);
+            }
+        }
+        Ok(())
+    }
+
+    fn jump_error(&mut self, forward: bool) -> Result<(), String> {
+        let a = self.analysis().ok_or("no analysis")?;
+        let vp = self.view().vp;
+        let center = vp.t_of(vp.width / 2.0) as Tick;
+        let mut best: Option<(Tick, ItemRef)> = None;
+        for (ci, c) in a.claims.iter().enumerate() {
+            let Some(l) = c.layers.first() else { continue };
+            let cur = self.item.filter(|s| s.claim == ci && s.layer == 0).map(|s| s.row);
+            let got = if forward {
+                l.track.next_bad(cur, center)
+            } else {
+                l.track.prev_bad(cur, center)
+            };
+            if let Some(i) = got {
+                let s = l.track.item(i).s;
+                if best.is_none_or(|(bs, _)| (forward && s < bs) || (!forward && s > bs)) {
+                    best = Some((
+                        s,
+                        ItemRef {
+                            claim: ci,
+                            layer: 0,
+                            row: i,
+                        },
+                    ));
+                }
+            }
+        }
+        let (s, item) = best.ok_or("no more errors")?;
+        self.select_item(item, None)?;
+        let v = self.view().vp;
+        self.set_view(
+            Viewport {
+                t0: s as f64 - v.span() / 2.0,
+                ..v
+            },
+            true,
+        );
+        Ok(())
+    }
+
+    fn go_to(&mut self, t: Tick) {
+        let v = self.view().vp;
+        self.set_view(
+            Viewport {
+                t0: t as f64 - v.span() / 2.0,
+                ..v
+            },
+            true,
+        );
+    }
+
+    /// A change of state. An error leaves the state as it was (and is kept in `last_error`).
+    pub fn apply(&mut self, cmd: Command) -> Result<Outcome, String> {
+        if self.recording {
+            self.log.push(cmd.clone());
+        }
+        let r = self.apply_inner(cmd);
+        self.last_error = r.as_ref().err().cloned();
+        r
+    }
+
+    fn apply_inner(&mut self, cmd: Command) -> Result<Outcome, String> {
+        use Command as C;
+        match cmd {
+            C::OpenPath { path, part } => {
+                #[cfg(feature = "native")]
+                {
+                    let d = Document::open_path(std::path::Path::new(&path), part)?;
+                    self.open(d);
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = (path, part);
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+            C::OpenBytes { name, bytes, part } => {
+                let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
+                self.open(d);
+            }
+            C::OpenSynth { changes, lines } => self.open(Document::synth(changes, lines)),
+            C::OpenPart(k) => {
+                let d = self.doc()?.reopen(k)?;
+                self.open(d);
+            }
+            C::Close => {
+                self.cancel_all();
+                self.doc = None;
+                self.tiles.clear();
+            }
+            C::Analyze { hints } => {
+                let j = self.doc()?.analysis_job(hints);
+                self.queue(j);
+            }
+            C::Decode { spec } => {
+                let j = self.doc()?.decode_job(spec);
+                self.queue(j);
+            }
+            C::CancelJob(id) => {
+                let e = self.entry(id).ok_or(format!("no job {}", id.0))?;
+                e.ctl.cancel();
+                if let Some(i) = self.jobs.iter().position(|j| j.id == id) {
+                    let j = self.jobs.remove(i).expect("queued");
+                    self.finish_job(j);
+                }
+            }
+            C::CancelAllJobs => self.cancel_all(),
+
+            C::ZoomIn | C::ZoomOut => {
+                let v = self.view().vp;
+                let f = if matches!(cmd, C::ZoomIn) { 2.0 } else { 0.5 };
+                let x = self
+                    .hover
+                    .map(|h| v.x_of(h.0))
+                    .filter(|x| (0.0..=v.width).contains(x))
+                    .unwrap_or(v.width / 2.0);
+                self.set_view(v.zoomed(f, x), false);
+            }
+            C::ZoomAt { x, factor } => {
+                let v = self.view().vp;
+                self.set_view(v.zoomed(factor, x), false);
+            }
+            C::Pan { px } => {
+                let v = self.view().vp;
+                self.set_view(
+                    Viewport {
+                        t0: v.t0 + px as f64 * v.tpp,
+                        ..v
+                    },
+                    false,
+                );
+            }
+            C::PageLeft | C::PageRight => {
+                let v = self.view().vp;
+                let d = if matches!(cmd, C::PageLeft) { -0.9 } else { 0.9 } * v.span();
+                self.set_view(Viewport { t0: v.t0 + d, ..v }, true);
+            }
+            C::Fit => {
+                let n = self.doc()?.n_ticks;
+                let w = self.view().vp.width;
+                self.set_view(Viewport::fit(n, w), true);
+            }
+            C::ShowRange { t0, t1 } => {
+                let w = self.view().vp.width;
+                self.set_view(Viewport::showing(t0, t1, w), true);
+            }
+            C::CenterOn { t } => {
+                let v = self.view().vp;
+                self.set_view(
+                    Viewport {
+                        t0: t - v.span() / 2.0,
+                        ..v
+                    },
+                    true,
+                );
+            }
+            C::ViewBack => {
+                let v = self.view_mut();
+                let prev = v.back.pop().ok_or("no view to go back to")?;
+                v.vp = prev;
+            }
+            C::SetViewport(vp) => self.set_view(vp, false),
+            C::Resize { width } => {
+                let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+                let v = self.view_mut();
+                // the same ticks a pixel: a wider panel shows more
+                v.vp.width = width.max(1.0);
+                v.vp = v.vp.clamped(n);
+            }
+            C::AddView => {
+                let id = ViewId(self.fresh());
+                let mut v = self.view().clone();
+                v.id = id;
+                v.back.clear();
+                v.linked = false;
+                self.views.push(v);
+                self.focus = id;
+            }
+            C::CloseView(id) => {
+                if self.views.len() <= 1 {
+                    return Err("the last view stays".into());
+                }
+                self.views.retain(|v| v.id != id);
+                if self.focus == id {
+                    self.focus = self.views[0].id;
+                }
+            }
+            C::FocusView(id) => {
+                self.view_by(id).ok_or(format!("no view {}", id.0))?;
+                self.focus = id;
+            }
+            C::LinkView { view, linked } => {
+                let v = self
+                    .views
+                    .iter_mut()
+                    .find(|v| v.id == view)
+                    .ok_or(format!("no view {}", view.0))?;
+                v.linked = linked;
+            }
+            C::SetTimeBase(tb) => {
+                if let TimeBase::Marker(id) = tb {
+                    self.doc()?.markers.get(id).ok_or("no such marker")?;
+                }
+                self.time_base = tb;
+            }
+
+            C::Hover { t, line } => self.hover = Some((t, line)),
+            C::HoverEnd => self.hover = None,
+            C::SetCursor { which, t } => self.cursors[which as usize] = Some(self.snapped(t)),
+            C::CursorHere(which) => {
+                let t = self.snapped(self.here().round() as Tick);
+                self.cursors[which as usize] = Some(t);
+            }
+            C::ClearCursors => self.cursors = [None, None],
+
+            C::SelectRange { t0, t1 } => {
+                let n = self.doc()?.n_ticks;
+                let (a, b) = (t0.min(t1).clamp(0, n), t0.max(t1).clamp(0, n));
+                self.selection = Some((a, b));
+            }
+            C::ClearRange => self.selection = None,
+            C::ZoomToRange => {
+                let (a, b) = self.selection.ok_or("no range selected")?;
+                let w = self.view().vp.width;
+                self.set_view(Viewport::showing(a as f64, b as f64, w), true);
+            }
+            C::SelectItem { item, from } => self.select_item(item, from)?,
+            C::ClearItem => self.item = None,
+            C::NextError => self.jump_error(true)?,
+            C::PrevError => self.jump_error(false)?,
+
+            C::AddMarker { t, name } => {
+                let t = self.snapped(t.unwrap_or_else(|| self.here().round() as Tick));
+                self.doc_mut()?.markers.add(name.as_deref(), t, None);
+            }
+            C::AddSpanMarker { t0, t1, name } => {
+                let (a, b) = (self.snapped(t0.min(t1)), self.snapped(t0.max(t1)));
+                self.doc_mut()?.markers.add(name.as_deref(), a, Some(b));
+            }
+            C::RemoveMarker(id) => {
+                if !self.doc_mut()?.markers.remove(id) {
+                    return Err("no such marker".into());
+                }
+                if self.time_base == TimeBase::Marker(id) {
+                    self.time_base = TimeBase::Start;
+                }
+            }
+            C::RenameMarker { id, name } => self.edit_marker(id, |m| m.name = name)?,
+            C::SetMarkerNote { id, note } => self.edit_marker(id, |m| m.note = note)?,
+            C::SetMarkerColor { id, color } => self.edit_marker(id, |m| m.color = color)?,
+            C::MoveMarker { id, t } => {
+                let t = self.snapped(t);
+                self.edit_marker(id, |m| {
+                    let d = t - m.t;
+                    m.t = t;
+                    m.end = m.end.map(|e| e + d);
+                })?
+            }
+            C::SnapMarker { id, line } => {
+                let d = self.doc()?;
+                let m = d.markers.get(id).ok_or("no such marker")?;
+                let t = measure::nearest_edge(d, line, m.t, d.n_ticks).ok_or("no edge to snap to")?;
+                self.edit_marker(id, |m| m.t = t)?
+            }
+            C::SetSnap(on) => self.snap = on,
+            C::JumpMarker(id) => {
+                let t = self.doc()?.markers.get(id).ok_or("no such marker")?.t;
+                self.go_to(t);
+            }
+            C::NextMarker | C::PrevMarker => {
+                let here = self.view().vp.t_of(self.view().vp.width / 2.0).round() as Tick;
+                let fwd = matches!(cmd, C::NextMarker);
+                let t = self.doc()?.markers.next_from(here, fwd).ok_or("no more markers")?.t;
+                self.go_to(t);
+            }
+            C::SaveMarkers => {
+                #[cfg(feature = "native")]
+                self.doc_mut()?.save_markers()?;
+                #[cfg(not(feature = "native"))]
+                return Err(crate::text::tr("msg.native_only", self.lang).into());
+            }
+            C::AddNote { text } => {
+                #[cfg(feature = "native")]
+                self.doc_mut()?.add_note(&text)?;
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = text;
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+
+            C::Search(q) => self.search = Search::run(&q, self.analysis()),
+            C::SearchNext | C::SearchPrev => {
+                let h = self.search.step(matches!(cmd, C::SearchNext)).ok_or("no hits")?;
+                self.select_item(h, None)?;
+            }
+            C::NextEdge { line, kind } | C::PrevEdge { line, kind } => {
+                let fwd = matches!(cmd, C::NextEdge { .. });
+                let line = line.unwrap_or_else(|| self.hover_line());
+                let from = self.cursors[0].unwrap_or_else(|| {
+                    let v = self.view().vp;
+                    v.t_of(v.width / 2.0).round() as Tick
+                });
+                let t = measure::next_edge(self.doc()?, line, from, fwd, kind).ok_or("no more edges")?;
+                self.cursors[0] = Some(t);
+                self.reveal(t, t);
+            }
+            C::NextGlitch { line, max_ticks } | C::PrevGlitch { line, max_ticks } => {
+                let fwd = matches!(cmd, C::NextGlitch { .. });
+                let line = line.unwrap_or_else(|| self.hover_line());
+                let from = self.selection.map(|s| if fwd { s.0 } else { s.1 }).unwrap_or_else(|| {
+                    let v = self.view().vp;
+                    v.t_of(v.width / 2.0).round() as Tick
+                });
+                let (a, b) = measure::next_glitch(self.doc()?, line, from, fwd, max_ticks).ok_or("no more glitches")?;
+                self.selection = Some((a, b));
+                self.reveal(a, b);
+            }
+
+            C::RenameChannel { key, name } => {
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.label = name.filter(|n| !n.is_empty())
+            }
+            C::SetChannelColor { key, color } => {
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.color = color
+            }
+            C::SetChannelHeight { key, height } => {
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.height = height.clamp(8.0, 600.0)
+            }
+            C::HideChannel { key, hidden } => {
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.hidden = hidden
+            }
+            C::MoveRow { row, to } => {
+                if !self.layout.move_row(&row, to) {
+                    return Err("no such row".into());
+                }
+            }
+            C::AddGroup { name, members } => {
+                self.check_channels(&members)?;
+                self.layout.add_group(&name, members);
+            }
+            C::RemoveGroup(id) => {
+                if !self.layout.remove_group(id) {
+                    return Err("no such group".into());
+                }
+            }
+            C::CollapseGroup { id, collapsed } => {
+                self.layout.group_mut(id).ok_or("no such group")?.collapsed = collapsed
+            }
+            C::AddBus { name, lines, radix } => {
+                self.check_channels(&lines)?;
+                if lines.is_empty() || lines.len() > 64 {
+                    return Err("a bus has 1 to 64 lines".into());
+                }
+                self.layout.add_bus(&name, lines, radix);
+            }
+            C::RemoveBus(id) => {
+                if !self.layout.remove_bus(id) {
+                    return Err("no such bus".into());
+                }
+            }
+            C::SetBusRadix { id, radix } => self.layout.bus_mut(id).ok_or("no such bus")?.radix = radix,
+            C::GroupClaim(ci) => {
+                let c = self.analysis().and_then(|a| a.claims.get(ci)).ok_or("no such claim")?;
+                let name = c.title();
+                let members: Vec<String> = c.roles.iter().map(|(_, n)| n.clone()).collect();
+                self.check_channels(&members)?;
+                self.layout.add_group(&name, members);
+            }
+            C::HideClaim { claim, hidden } => {
+                self.layout.hidden_claims.retain(|&c| c != claim);
+                if hidden {
+                    self.layout.hidden_claims.push(claim);
+                }
+            }
+            C::SetAnnLayers(n) => self.layout.ann_layers = n.min(8),
+            C::SetRadix(r) => {
+                self.layout.radix = r;
+                for l in &mut self.lists {
+                    l.radix = None;
+                }
+            }
+
+            C::AddList => {
+                let id = ListId(self.fresh());
+                self.lists.push(ListModel::new(id));
+            }
+            C::CloseList(id) => {
+                let n = self.lists.len();
+                self.lists.retain(|l| l.id != id);
+                if n == self.lists.len() {
+                    return Err(format!("no list {}", id.0));
+                }
+            }
+            C::ListShow { list, claim, layer } => {
+                let ok = self.analysis().and_then(|a| a.layer(claim, layer)).is_some();
+                if !ok {
+                    return Err("no such layer".into());
+                }
+                let l = self.list_mut(list)?;
+                l.claim = claim;
+                l.layer = layer;
+                l.hidden.clear();
+                l.invalidate();
+            }
+            C::ListColumn { list, column, shown } => {
+                let l = self.list_mut(list)?;
+                l.hidden.retain(|c| *c != column);
+                if !shown {
+                    l.hidden.push(column);
+                }
+            }
+            C::ListFilter { list, query } => {
+                let l = self.list_mut(list)?;
+                l.filter = query;
+                l.invalidate();
+            }
+            C::ListSort { list, column, desc } => {
+                let l = self.list_mut(list)?;
+                l.sort = column.map(|c| (c, desc));
+                l.invalidate();
+            }
+            C::ListFollow { list, on } => self.list_mut(list)?.follow = on,
+            C::ListRadix { list, radix } => self.list_mut(list)?.radix = radix,
+
+            C::ExportTable { list, format } => return self.export_table(list, format),
+            C::ExportRange { path } => {
+                #[cfg(feature = "native")]
+                {
+                    let (a, b) = self.selection.ok_or("no range selected")?;
+                    crate::export::write_range(self.doc()?, a, b, std::path::Path::new(&path))?;
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = path;
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+
+            C::SetLang(l) => self.lang = l,
+            C::BindKey { chord, id } => {
+                command::info(&id.0).ok_or(format!("no command {}", id.0))?;
+                self.keymap.bind(chord, id);
+            }
+            C::UnbindKey(k) => {
+                if !self.keymap.unbind(&k) {
+                    return Err(format!("{k} is not bound"));
+                }
+            }
+            C::Ui(a) => return Ok(Outcome::Ui(a)),
+        }
+        Ok(Outcome::None)
+    }
+
+    fn edit_marker(&mut self, id: MarkerId, f: impl FnOnce(&mut crate::markers::Marker)) -> Result<(), String> {
+        if self.doc_mut()?.markers.edit(id, f) {
+            Ok(())
+        } else {
+            Err("no such marker".into())
+        }
+    }
+
+    fn check_channels(&self, keys: &[String]) -> Result<(), String> {
+        let miss: Vec<&str> = keys
+            .iter()
+            .filter(|k| self.layout.style(k).is_none())
+            .map(|k| k.as_str())
+            .collect();
+        if miss.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("no such channels: {}", miss.join(", ")))
+        }
+    }
+
+    fn export_table(&mut self, list: ListId, format: TableFormat) -> Result<Outcome, String> {
+        let axis = self.axis();
+        let radix = self.layout.radix;
+        let doc = self.doc.as_ref().ok_or("no recording open")?;
+        let a = doc.analysis.as_ref().ok_or("no analysis")?;
+        let i = self
+            .lists
+            .iter()
+            .position(|l| l.id == list)
+            .ok_or(format!("no list {}", list.0))?;
+        let l = &mut self.lists[i];
+        let rows = l.rows(a).to_vec();
+        let model = l.clone();
+        let (text, ext, mime) = match format {
+            TableFormat::Csv => (
+                crate::export::table_csv(a, &model, &rows, &axis, radix),
+                "csv",
+                "text/csv",
+            ),
+            TableFormat::Json => (
+                crate::export::table_json(a, &model, &rows, &axis),
+                "json",
+                "application/json",
+            ),
+        };
+        let c = &a.claims[model.claim];
+        let name =
+            format!("{}-{}-{}.{ext}", doc.title, c.protocol, c.layers[model.layer].name).replace(['/', '\\', ' '], "_");
+        Ok(Outcome::Text { name, mime, text })
+    }
+
+    /// Rows of a list for display: rows `first..first + count` of those it shows.
+    pub fn list_rows(&mut self, list: ListId, first: usize, count: usize) -> Vec<RowView> {
+        let axis = self.axis();
+        let radix_default = self.layout.radix;
+        let (item, search) = (self.item, &self.search);
+        let Some(doc) = self.doc.as_ref() else { return vec![] };
+        let Some(a) = doc.analysis.as_ref() else { return vec![] };
+        let Some(l) = self.lists.iter_mut().find(|l| l.id == list) else {
+            return vec![];
+        };
+        let (claim, layer) = (l.claim, l.layer);
+        let radix = l.radix.unwrap_or(radix_default);
+        let cols = l.columns(a);
+        let rows = l.rows(a);
+        let Some(lay) = a.layer(claim, layer) else {
+            return vec![];
+        };
+        rows.iter()
+            .skip(first)
+            .take(count)
+            .map(|&r| {
+                let it = lay.track.item(r);
+                let v = lay.value(r);
+                let mut cells = vec![
+                    r.to_string(),
+                    axis.label(it.s as f64),
+                    axis.duration((it.e - it.s) as f64),
+                ];
+                cells.extend(cols[3..].iter().map(|c| crate::list::cell(&v, c, radix)));
+                RowView {
+                    row: r,
+                    cells,
+                    status: it.status,
+                    hit: search.is_hit(claim, layer, r),
+                    selected: item == Some(ItemRef { claim, layer, row: r }),
+                }
+            })
+            .collect()
+    }
+    /// How many rows a list shows.
+    pub fn list_len(&mut self, list: ListId) -> usize {
+        let Some(a) = self.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
+            return 0;
+        };
+        self.lists
+            .iter_mut()
+            .find(|l| l.id == list)
+            .map(|l| l.rows(a).len())
+            .unwrap_or(0)
+    }
+    /// The columns a list shows.
+    pub fn list_columns(&self, list: ListId) -> Vec<String> {
+        match (self.analysis(), self.list(list)) {
+            (Some(a), Some(l)) => l.columns(a),
+            _ => vec![],
+        }
+    }
+    /// The row a list should bring into view, taken (a frontend scrolls to it once).
+    pub fn take_scroll(&mut self, list: ListId) -> Option<usize> {
+        self.lists.iter_mut().find(|l| l.id == list)?.scroll_to.take()
+    }
+
+    /// The command ids with their labels and keys, for a list of keys.
+    pub fn keys(&self) -> Vec<(CommandId, &'static str, Vec<String>)> {
+        command::CATALOGUE
+            .iter()
+            .map(|c| {
+                (
+                    CommandId(c.id.into()),
+                    c.label(self.lang),
+                    self.keymap.keys_of(c.id).iter().map(|k| k.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// A row of a results list as shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowView {
+    /// its row in the layer
+    pub row: usize,
+    /// "#", time, duration, then the layer's columns shown
+    pub cells: Vec<String>,
+    pub status: crate::ann::Status,
+    pub hit: bool,
+    pub selected: bool,
+}

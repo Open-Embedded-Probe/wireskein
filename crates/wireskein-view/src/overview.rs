@@ -1,0 +1,255 @@
+//! The overview (minimap): the whole part at a glance, at a width the frontend gives. Its activity (changes a
+//! pixel over every line), where items failed a check, were doubtful or went unread, where the search hit, the
+//! markers, the selection and the views' windows; and, along the whole recording, its parts, the gaps between them
+//! and the data lost ([`PartStrip`]).
+//!
+//! What it shows that common logic analyzers leave out: errors, doubtful readings and losses placed along the
+//! whole capture, so a long recording's trouble is found without scrolling it.
+
+use crate::ann::{AnnShape, Status};
+use crate::digital::{LineView, read_view};
+use crate::document::Document;
+use crate::{Tick, Viewport};
+
+/// What a mark of the overview stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkKind {
+    /// an item whose check failed
+    Error,
+    /// a doubtful reading (an ambiguous claim, a clock restored, glitches removed, cut short)
+    Warn,
+    /// activity no claim read
+    Unread,
+    /// a test's expectation not met (verify's NG: placed by a frontend that opened a run)
+    Ng,
+    /// a search hit
+    Hit,
+    /// a marker (a point or a span)
+    Marker,
+    /// the selected range
+    Selection,
+}
+
+/// A mark of the overview, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub x0: f32,
+    pub x1: f32,
+    pub kind: MarkKind,
+}
+
+/// The overview of the part in view.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overview {
+    pub width: usize,
+    /// changes a pixel over every line, 0 to 1 (the square root of the share of the busiest pixel)
+    pub density: Vec<f32>,
+    /// pixels not summarised yet (the summaries are still being built)
+    pub unknown: Vec<bool>,
+    pub marks: Vec<Mark>,
+    /// each wave view's window (x0, x1)
+    pub windows: Vec<(f32, f32)>,
+}
+
+/// The activity of a part across `width` pixels: changes a pixel, and which pixels are not summarised yet.
+pub fn activity(doc: &Document, width: usize) -> (Vec<u64>, Vec<bool>) {
+    let fit = Viewport::fit(doc.n_ticks, width as f32);
+    let mut acc = vec![0u64; width];
+    let mut unknown = vec![false; width];
+    let mut lv = LineView::default();
+    for l in &doc.lines {
+        read_view(l.src.as_ref(), &l.lod(), &fit, 0, &mut lv);
+        if lv.exact {
+            for &e in &lv.edges {
+                let x = fit.x_of(e as f64) as usize;
+                if x < width {
+                    acc[x] += 1;
+                }
+            }
+            continue;
+        }
+        for (x, c) in lv.cols.iter().enumerate().take(width) {
+            acc[x] += c.count as u64;
+            unknown[x] |= !c.known;
+        }
+    }
+    (acc, unknown)
+}
+
+impl Overview {
+    /// The overview's marks of the analysis, the search, the markers and the selection over the part.
+    pub fn marks(doc: &Document, fit: &Viewport, hits: &[i64], selection: Option<(Tick, Tick)>) -> Vec<Mark> {
+        let mut out = vec![];
+        let span = |a: f64, b: f64| (fit.x_of(a), fit.x_of(b).max(fit.x_of(a) + 1.0));
+        if let Some(a) = &doc.analysis {
+            let mut shapes = vec![];
+            for c in &a.claims {
+                if let Some(l) = c.layers.first() {
+                    l.track.layout(fit, 7.0, &mut shapes);
+                    for s in &shapes {
+                        let (x0, x1, st) = match *s {
+                            AnnShape::Busy { x0, x1, status, .. } => (x0, x1, status),
+                            AnnShape::Box { x0, x1, status, .. } => (x0, x1, status),
+                        };
+                        let kind = match st {
+                            Status::Error => MarkKind::Error,
+                            Status::Warn => MarkKind::Warn,
+                            _ => continue,
+                        };
+                        out.push(Mark {
+                            x0,
+                            x1: x1.max(x0 + 1.0),
+                            kind,
+                        });
+                    }
+                }
+                if let Some(u) = &c.unread {
+                    u.layout(fit, 7.0, &mut shapes);
+                    for s in &shapes {
+                        let (x0, x1) = match *s {
+                            AnnShape::Busy { x0, x1, .. } | AnnShape::Box { x0, x1, .. } => (x0, x1),
+                        };
+                        out.push(Mark {
+                            x0,
+                            x1: x1.max(x0 + 1.0),
+                            kind: MarkKind::Unread,
+                        });
+                    }
+                }
+            }
+        }
+        for &t in hits {
+            let (x0, x1) = span(t as f64, t as f64);
+            out.push(Mark {
+                x0,
+                x1,
+                kind: MarkKind::Hit,
+            });
+        }
+        for m in doc.markers.iter() {
+            let (a, b) = m.range();
+            let (x0, x1) = span(a as f64, b as f64);
+            out.push(Mark {
+                x0,
+                x1,
+                kind: MarkKind::Marker,
+            });
+        }
+        if let Some((a, b)) = selection {
+            let (x0, x1) = span(a as f64, b as f64);
+            out.push(Mark {
+                x0,
+                x1,
+                kind: MarkKind::Selection,
+            });
+        }
+        out
+    }
+
+    /// The overview at `width` pixels; `windows`: the wave views' viewports.
+    pub fn build(
+        doc: &Document,
+        width: usize,
+        hits: &[i64],
+        selection: Option<(Tick, Tick)>,
+        windows: &[Viewport],
+    ) -> Overview {
+        let width = width.max(1);
+        let (acc, unknown) = activity(doc, width);
+        let max = acc.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let density = acc
+            .iter()
+            .map(|&c| if c == 0 { 0.0 } else { (c as f32 / max).sqrt().max(0.08) })
+            .collect();
+        let fit = Viewport::fit(doc.n_ticks, width as f32);
+        Overview {
+            width,
+            density,
+            unknown,
+            marks: Overview::marks(doc, &fit, hits, selection),
+            windows: windows.iter().map(|v| (fit.x_of(v.t0), fit.x_of(v.t1()))).collect(),
+        }
+    }
+}
+
+/// What a stretch of the whole recording is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpanKind {
+    /// a part (an index of the document's parts); `current`: the one in view
+    Part { index: usize, current: bool },
+    /// time between two parts of a timeline, not taken
+    Gap,
+    /// data lost (a failure): its reason
+    Loss { reason: String },
+}
+
+/// A stretch of the whole recording, in pixels of the strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripSpan {
+    pub x0: f32,
+    pub x1: f32,
+    pub kind: SpanKind,
+}
+
+/// The whole recording along a strip: its parts, gaps and losses. A timeline is drawn in its own time (the gaps
+/// as long as they were); separate captures (segments) side by side, each as long as it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartStrip {
+    pub spans: Vec<StripSpan>,
+}
+
+impl PartStrip {
+    pub fn build(doc: &Document, width: f32) -> PartStrip {
+        let mut spans = vec![];
+        // each part's start and end on one axis (ticks)
+        let timeline = doc.layout == "timeline" && doc.parts.iter().all(|p| p.tick0.is_some());
+        let mut at: Vec<(Tick, Tick)> = vec![];
+        let mut t = 0;
+        for p in &doc.parts {
+            let a = if timeline { p.tick0.unwrap_or(t) } else { t };
+            at.push((a, a + p.ticks));
+            t = a + p.ticks;
+        }
+        // the strip spans the parts; a loss is drawn at the end of the part it follows (its length when known)
+        let end = at.last().map(|x| x.1).unwrap_or(0).max(1) as f64;
+        let x = |t: Tick| (t as f64 / end * width as f64) as f32;
+        for (i, &(a, b)) in at.iter().enumerate() {
+            if i > 0 && timeline && a > at[i - 1].1 {
+                spans.push(StripSpan {
+                    x0: x(at[i - 1].1),
+                    x1: x(a),
+                    kind: SpanKind::Gap,
+                });
+            }
+            spans.push(StripSpan {
+                x0: x(a),
+                x1: x(b).max(x(a) + 1.0),
+                kind: SpanKind::Part {
+                    index: i,
+                    current: i == doc.part,
+                },
+            });
+        }
+        for l in &doc.losses {
+            // after part k (its number in the file): at the end of the part that holds it
+            let i = doc
+                .parts
+                .iter()
+                .position(|p| {
+                    let (a, b) = p.run.unwrap_or((p.number, p.number));
+                    (a as i64..=b as i64).contains(&l.after_part)
+                })
+                .map(|i| at[i].1)
+                .unwrap_or(0);
+            let w = l.ticks.map(|n| x(i + n) - x(i)).unwrap_or(0.0).max(3.0);
+            spans.push(StripSpan {
+                x0: x(i),
+                x1: x(i) + w,
+                kind: SpanKind::Loss {
+                    reason: l.reason.clone(),
+                },
+            });
+        }
+        PartStrip { spans }
+    }
+}
