@@ -722,7 +722,23 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             );
             ui.end_row();
         });
-    if matches!(pv.state, RunState::Running) {
+    if matches!(pv.state, RunState::Queued | RunState::Running)
+        && let Some(l) = &m.live
+    {
+        // the waveform drawn as it comes: following its end, or where it was put
+        let mut follow = l.follow;
+        ui.horizontal_wrapped(|ui| {
+            if ui.checkbox(&mut follow, t(cx, "cap.follow")).changed() {
+                cmds.push(K::FollowLive(follow));
+            }
+            if pv.live_missed > 0 {
+                ui.label(
+                    RichText::new(format!("{} {}", pv.live_missed, t(cx, "cap.live_missed")))
+                        .color(pal.dim)
+                        .small(),
+                );
+            }
+        });
         ui.label(RichText::new(t(cx, "cap.live_next")).color(pal.dim).small());
     }
     if let RunState::Done { lost } = pv.state {

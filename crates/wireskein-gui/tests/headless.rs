@@ -5,6 +5,7 @@
 use eframe::egui::{self, Key, Modifiers};
 use egui_dock::DockState;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use wireskein_gui::App;
 use wireskein_gui::app::Tab;
 use wireskein_gui::args::Args;
@@ -258,6 +259,10 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     assert!(h.state().s.capture.form(Lang::Ja).pretrigger);
     cap(&mut h, K::SetLength(Length::Samples(20_000)));
     cap(&mut h, K::Start);
+    h.run_steps(2);
+    // the capture before was never saved: asked first, let go
+    assert!(h.state().s.confirm().is_some());
+    h.state_mut().answer_unsaved(wireskein_view::session::Answer::Discard);
     h.run_steps(3);
     assert_eq!(
         h.state().s.capture.run.as_ref().unwrap().state,
@@ -265,6 +270,8 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     );
     let n0 = h.state().s.capture.run.as_ref().unwrap().id;
     h.key_press_modifiers(Modifiers::COMMAND, Key::F5);
+    h.run_steps(2);
+    h.state_mut().answer_unsaved(wireskein_view::session::Answer::Discard);
     h.run_steps(3);
     assert!(h.state().s.capture.run.as_ref().unwrap().id > n0, "captured again");
     // a preset kept, and a firmware the device needs and lacks
@@ -275,4 +282,112 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     assert!(h.state().s.capture.open_error.is_some());
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.run_steps(3);
+}
+
+#[test]
+fn a_capture_is_drawn_while_it_runs_then_replaced() {
+    use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Length, RunState};
+    use wireskein_view::document::Source;
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+    h.run_steps(3);
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    cap(&mut h, K::OpenDevice("demo:?lines=8&chunk=2048".into()));
+    h.run_steps(3);
+    cap(&mut h, K::SetMode(CaptureMode::Stream));
+    cap(&mut h, K::SetRate(100_000));
+    cap(&mut h, K::SetLength(Length::Seconds(1.0)));
+    cap(&mut h, K::Start);
+    // the capture on a thread of its own, as the app's are; the frames draw it as it comes
+    let mut t = h.state_mut().s.take_capture_task().unwrap();
+    let th = std::thread::spawn(move || {
+        t.run();
+        t
+    });
+    h.run_steps(1);
+    assert!(matches!(h.state().s.doc.as_ref().unwrap().source, Source::Live { .. }));
+    let mut grew = 0;
+    let t0 = std::time::Instant::now();
+    while !th.is_finished() && t0.elapsed().as_secs() < 20 {
+        h.state_mut().u.perf.drawn = 0;
+        h.run_steps(1);
+        let s = &h.state().s;
+        let n = s.doc.as_ref().unwrap().lines[0].src.n_ticks();
+        if n > 0 && h.state().u.perf.drawn > 0 {
+            grew += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(grew > 0, "the waveform drawn with what had come");
+    // following the end: off and on from the panel
+    if h.state().s.capture.live.is_some() {
+        h.get_by_label("Follow the end").click();
+        h.run_steps(1);
+    }
+    let t = th.join().unwrap();
+    assert!(h.state_mut().s.finish_capture_task(t));
+    h.run_steps(3);
+    let s = &h.state().s;
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Memory(_)));
+    settle(&mut h);
+}
+
+#[test]
+fn a_recording_not_saved_is_asked_about_save_discard_cancel() {
+    use wireskein_view::capture::{CaptureCmd as K, Length};
+    use wireskein_view::document::Source;
+    let dir = std::env::temp_dir().join(format!("wsk-gui-unsaved-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    cap(&mut h, K::OpenDevice("demo:?lines=8&pace=fast".into()));
+    h.run_steps(3);
+    cap(&mut h, K::SetLength(Length::Samples(5000)));
+    h.key_press(Key::F5);
+    h.run_steps(3);
+    assert!(matches!(h.state().s.doc.as_ref().unwrap().source, Source::Memory(_)));
+    // another recording asked for: the question, drawn; cancelled with Esc, nothing let go
+    h.state_mut()
+        .s
+        .apply(Command::OpenSynth {
+            changes: 1000,
+            lines: 2,
+        })
+        .unwrap();
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_some());
+    h.get_by_label("Discard");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_none());
+    assert!(matches!(h.state().s.doc.as_ref().unwrap().source, Source::Memory(_)));
+    // in Japanese: discarded, the other one opened
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.state_mut()
+        .s
+        .apply(Command::OpenSynth {
+            changes: 1000,
+            lines: 2,
+        })
+        .unwrap();
+    h.run_steps(2);
+    h.get_by_label("保存しない").click();
+    h.run_steps(2);
+    assert!(matches!(h.state().s.doc.as_ref().unwrap().source, Source::Synth { .. }));
+    // the app closing with a capture in memory: saved to the file named in the question, then it may close
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.key_press(Key::F5);
+    h.run_steps(3);
+    h.state_mut().s.apply(Command::Quit).unwrap();
+    h.run_steps(2);
+    let out = dir.join("kept.wireskein");
+    h.state_mut().u.unsaved_path = Some(out.to_string_lossy().into());
+    h.get_by_label("Save").click();
+    h.run_steps(2);
+    assert!(out.exists());
+    assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

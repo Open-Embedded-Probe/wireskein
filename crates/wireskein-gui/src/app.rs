@@ -20,6 +20,7 @@ use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
 use wireskein_view::list::ListId;
+use wireskein_view::session::Answer;
 use wireskein_view::text::tr;
 use wireskein_view::{Lang, Outcome, Session};
 
@@ -182,6 +183,10 @@ pub struct Ui {
     pub recent: Vec<String>,
     /// OS file dialogs (off in tests and the bench)
     pub dialogs: bool,
+    /// where the unsaved capture is offered to be saved (the question's own field)
+    pub unsaved_path: Option<String>,
+    /// a path being opened when the session asked about the recording open (its opening finished once answered)
+    pub after_confirm: Option<String>,
     pub bench_running: bool,
 }
 
@@ -472,6 +477,8 @@ impl App {
                 Lang::of_locale(&l)
             });
         let _ = s.apply(Command::SetLang(lang));
+        // a recording kept nowhere else (a capture in memory, markers not written back) is asked about before it goes
+        s.ask_unsaved = true;
         if let Some(k) = &config.keymap {
             let _ = s.apply(Command::SetKeymap(k.clone()));
         }
@@ -523,6 +530,8 @@ impl App {
             detach: vec![],
             recent: config.recent.clone(),
             dialogs: true,
+            unsaved_path: None,
+            after_confirm: None,
             bench_running: bench.is_some(),
         };
         let mut app = App {
@@ -586,6 +595,17 @@ impl App {
         if !ok {
             return;
         }
+        if self.s.confirm().is_some() {
+            // the recording open is not saved: opened once the question is answered
+            self.u.after_confirm = path;
+            return;
+        }
+        self.opened(t, path);
+    }
+
+    /// A recording just opened (since `t`): drawn afresh, the path kept in the recent ones, its channels as last
+    /// time.
+    fn opened(&mut self, t: Instant, path: Option<String>) {
         self.opening = Opening {
             at: Some(t),
             read_ms: t.elapsed().as_secs_f64() * 1e3,
@@ -1163,6 +1183,16 @@ impl App {
         if captured {
             self.captured();
         }
+        // the capture running drawn as it comes
+        self.s.pump_live();
+        // the window closing with a recording kept nowhere else: asked first
+        if ui.input(|i| i.viewport().close_requested()) && self.s.unsaved().is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            let _ = self.s.apply(Command::Quit);
+        }
+        if self.s.take_quit() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.keep_capture();
         self.track_opening();
 
@@ -1224,6 +1254,7 @@ impl App {
 
         crate::panels::windows(&ctx, &mut self.ctx());
         self.prompts(&ctx);
+        self.unsaved(&ctx);
         self.detached(&ctx);
         self.actions(&ctx);
         self.screenshots(ui);
@@ -1358,6 +1389,98 @@ impl App {
         } else {
             self.u.prompt = keep.then_some(np);
         }
+    }
+
+    /// The session's question about a recording kept nowhere else: save (a capture to a file named here), discard
+    /// or cancel. What waited (opening another, a new capture, closing) goes on once answered.
+    fn unsaved(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.s.confirm().cloned() else {
+            self.u.unsaved_path = None;
+            return;
+        };
+        let lang = self.s.lang;
+        let t = |k: &'static str| tr(k, lang);
+        let mut path = self.u.unsaved_path.clone().unwrap_or_else(|| {
+            let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
+            default_dir()
+                .join(format!("{}.wireskein", name.trim_matches('-')))
+                .to_string_lossy()
+                .into()
+        });
+        let mut answer = None;
+        let dialogs = self.u.dialogs;
+        let pal = self.u.pal;
+        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading(t("unsaved.title"));
+            ui.label(RichText::new(&c.unsaved.title).strong());
+            if c.unsaved.capture {
+                ui.label(RichText::new(t("unsaved.capture")).color(pal.warn));
+            }
+            if c.unsaved.markers {
+                ui.label(RichText::new(t("unsaved.markers")).color(pal.warn));
+            }
+            ui.label(t("unsaved.ask"));
+            if c.unsaved.capture {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
+                    if dialogs && ui.button(t("ui.browse")).clicked() {
+                        let pb = PathBuf::from(&path);
+                        let mut d = rfd::FileDialog::new();
+                        if let Some(n) = pb.file_name() {
+                            d = d.set_file_name(n.to_string_lossy());
+                        }
+                        if let Some(dir) = pb.parent() {
+                            d = d.set_directory(dir);
+                        }
+                        if let Some(f) = d.save_file() {
+                            path = f.to_string_lossy().into();
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
+                    answer = Some(Answer::Save {
+                        path: c.unsaved.capture.then(|| path.clone()),
+                    });
+                }
+                if ui.button(t("unsaved.discard")).clicked() {
+                    answer = Some(Answer::Discard);
+                }
+                if ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(Answer::Cancel);
+                }
+            });
+        });
+        self.u.unsaved_path = Some(path);
+        if let Some(a) = answer {
+            self.answer_unsaved(a);
+        }
+    }
+
+    /// The question answered; a recording asked to be opened, opened.
+    pub fn answer_unsaved(&mut self, a: Answer) {
+        let cancel = a == Answer::Cancel;
+        let before = self.s.doc.as_ref().map(|d| d.generation);
+        let t = Instant::now();
+        let ok = self.ctx().run(Command::Unsaved(a));
+        if !ok {
+            return;
+        }
+        self.u.unsaved_path = None;
+        let after = self.after_confirm_doc(before);
+        if cancel {
+            self.u.after_confirm = None;
+        } else if after {
+            let p = self.u.after_confirm.take();
+            self.opened(t, p);
+        }
+    }
+
+    /// Whether another recording is open than the one of generation `before`.
+    fn after_confirm_doc(&self, before: Option<u64>) -> bool {
+        self.s.doc.as_ref().map(|d| d.generation) != before && self.s.doc.is_some()
     }
 
     fn save(&mut self, what: SaveWhat, path: &str) {
