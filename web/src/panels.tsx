@@ -86,6 +86,9 @@ export function MarkersPanel() {
           <input type="checkbox" checked={st()?.snap} onChange={(e) => cmd({ SetSnap: e.currentTarget.checked })} />
           {t('ui.snap')}
         </label>
+        <Show when={st()?.unsaved?.markers}>
+          <button title={t('web.markers_kept')} onClick={() => runId('marker.save')}>{t('marker.save')}</button>
+        </Show>
       </div>
       <Dim>{t('ui.marker_hint')}</Dim>
       <Dim>{t('web.markers_kept')}</Dim>

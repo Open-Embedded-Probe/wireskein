@@ -9,10 +9,10 @@
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { cmd, dark, keysList, lastError, openBytes, ready, requestDraw, runId, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
+import { cmd, dark, keysList, lastError, openBytes, perf, ready, requestDraw, runId, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, download, exportRange, pickFile } from './files';
+import { acceptDrops, download, exportRange, openUrl, pickFile } from './files';
 import { exportPng } from './wave';
 import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
@@ -25,6 +25,7 @@ const params = new URLSearchParams(location.search);
 
 function outcome(o: Outcome) {
   if (o.text) download(o.text.name, o.text.text, o.text.mime);
+  if (o.file) download(o.file.name, o.file.bytes, o.file.mime);
   switch (o.ui) {
     case 'OpenPalette':
       return setPaletteOpen(true);
@@ -81,6 +82,15 @@ window.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   const k = keyName(e);
   if (!k) return;
+  // the question about a recording not saved holds the keys (Esc cancels it when it can be)
+  const asked = st()?.confirm;
+  if (asked) {
+    if (k === 'Escape' && asked.cancel) {
+      e.preventDefault();
+      cmd({ Unsaved: 'Cancel' });
+    }
+    return;
+  }
   const c = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey, key: k };
   const b = binding();
   if (b) {
@@ -98,6 +108,51 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   sendKey(use.ctrl, use.shift, use.alt, use.key);
 });
+
+// ------------------------------------------------------------------------------------------------ not saved
+
+// leaving the page with something kept nowhere else (markers not saved into a file): the browser asks
+window.addEventListener('beforeunload', (e) => {
+  if (st()?.unsaved) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+/** The core's question before a recording with something unsaved is let go (opening another, closing): save (the
+ * recording with its markers as a download), discard or cancel; what waited goes on once answered. */
+function UnsavedQuestion() {
+  const c = () => st()?.confirm;
+  const answer = (a: unknown) => cmd({ Unsaved: a });
+  return (
+    <Show when={c()}>
+      <div class="modal-back">
+        <div class="modal unsaved" role="dialog" aria-modal="true">
+          <h3>{t('unsaved.title')}</h3>
+          <b>{c().title}</b>
+          <Show when={c().capture}>
+            <p class="warn">{t('unsaved.capture')}</p>
+          </Show>
+          <Show when={c().markers}>
+            <p class="warn">{t('unsaved.markers')}</p>
+          </Show>
+          <Show when={c().then === 'captured'}>
+            <p>{t('unsaved.captured')}</p>
+          </Show>
+          <p>{t('unsaved.ask')}</p>
+          <p class="dim small">{t('web.save_download')}</p>
+          <div class="row">
+            <button class="primary" data-answer="save" onClick={() => answer({ Save: { path: null } })}>{t('unsaved.save')}</button>
+            <button data-answer="discard" onClick={() => answer('Discard')}>{t('unsaved.discard')}</button>
+            <Show when={c().cancel}>
+              <button data-answer="cancel" onClick={() => answer('Cancel')}>{t('ui.cancel')}</button>
+            </Show>
+          </div>
+        </div>
+      </div>
+    </Show>
+  );
+}
 
 // ------------------------------------------------------------------------------------------------ the app
 
@@ -198,6 +253,7 @@ function App() {
         </Show>
       </footer>
       <Palette />
+      <UnsavedQuestion />
       <Show when={over()}>
         <div class="drop">{t('web.drop')}</div>
       </Show>
@@ -230,6 +286,6 @@ async function start() {
 }
 
 // for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it
-(window as unknown as { __wsk: object }).__wsk = { state: st };
+(window as unknown as { __wsk: object }).__wsk = { state: st, openUrl, perf };
 
 render(() => <App />, document.getElementById('app')!);

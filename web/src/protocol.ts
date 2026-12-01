@@ -55,6 +55,8 @@ export interface Outcome {
   ok: boolean;
   error?: string;
   text?: { name: string; mime: string; text: string };
+  /** a file to keep (a recording with its markers written in), its bytes with it */
+  file?: { name: string; mime: string; bytes: ArrayBuffer };
   ui?: string;
   bound?: boolean;
   menu?: [number, number];

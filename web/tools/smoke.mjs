@@ -2,7 +2,9 @@
 // A smoke test of the built app (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine): it serves
 // dist/ with tests/data, opens a made-up recording and a recording file, waits until each is drawn, summarised and
 // analysed, works the screen a little (keys, the wheel, a drag, a list row, the palette, Japanese, a second view,
-// a CSV export) and fails on any error in the page's console, a page error, or a waveform that did not draw.
+// a CSV export), asks about a marker not saved before another file opens (cancel, Esc, save as a download), times
+// the core worker's longest job step on a made-up 1e8, and fails on any error in the page's console, a page error,
+// or a waveform that did not draw.
 //
 //   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S]
 //
@@ -168,6 +170,69 @@ function check(ok, what) {
   fs.rmSync(dl, { recursive: true, force: true });
   console.log(`[mixed-1] status: ${await status(page)}`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-mixed-1.png') });
+  await page.close();
+}
+
+// 3. markers not saved: opening another file asks first; cancel keeps the first, save downloads it with its marker
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'unsaved');
+  check(await until(async () => (await colours(page)) > 4), 'unsaved: the waveform is drawn');
+  const client = await page.createCDPSession();
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+  const box = await (await page.$('.canvas-box')).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await page.keyboard.press('KeyM');
+  const unsaved = await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
+  check(unsaved, 'unsaved: a marker put is not saved');
+  const title = () => page.evaluate(() => window.__wsk.state()?.doc?.title);
+  const asked = () => page.evaluate(() => !!document.querySelector('.modal.unsaved'));
+  const answer = (a) => page.evaluate((a) => document.querySelector(`.modal.unsaved [data-answer="${a}"]`)?.click(), a);
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  check(await until(asked), 'unsaved: opening another file asks first');
+  check((await title()) === 'mixed-1.wireskein', 'unsaved: nothing let go while asked');
+  await answer('cancel');
+  check(await until(async () => !(await asked())), 'unsaved: cancel closes the question');
+  await pause(300);
+  check((await title()) === 'mixed-1.wireskein', `unsaved: cancel keeps the first (${await title()})`);
+  check(await page.evaluate(() => window.__wsk.state()?.markers.length === 1), 'unsaved: its marker still there');
+  // asked again, Esc cancels too; then save: the recording with its marker downloaded, the other opened
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  check(await until(asked), 'unsaved: asked again');
+  await page.keyboard.press('Escape');
+  check(await until(async () => !(await asked())), 'unsaved: Esc cancels');
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await until(asked);
+  await answer('save');
+  const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
+  const kept = files ? files.find((f) => f.endsWith('.wireskein')) : null;
+  check(!!kept, `unsaved: save downloads the recording (${files ? files.join(', ') : ''})`);
+  if (kept) {
+    const b = fs.readFileSync(path.join(dl, kept));
+    check(b[0] === 0x50 && b[1] === 0x4b && b.includes('markers/markers.json'), 'unsaved: the download is a WireSkein file with its markers');
+  }
+  check(await until(async () => (await title()) === 'mixed-0.wireskein'), 'unsaved: then the other file opened');
+  check(await page.evaluate(() => !window.__wsk.state()?.unsaved && !window.__wsk.state()?.confirm), 'unsaved: nothing left to ask');
+  fs.rmSync(dl, { recursive: true, force: true });
+  await page.close();
+}
+
+// 4. a made-up recording's analysis stepped on the core worker: no step holds the frames long
+{
+  const page = await open('?synth=1e8&gpu=webgl2&lang=en', 'synth-1e8');
+  const done = await until(
+    () => page.evaluate(() => {
+      const s = window.__wsk.state();
+      return !!s?.claims?.claims?.length && s.doc?.summary >= 1 && !s.busy;
+    }),
+    180000,
+  );
+  check(done, 'synth-1e8: summarised and analysed');
+  const longest = await page.evaluate(() => window.__wsk.perf.timings.longestStepMs);
+  console.log(`[synth-1e8] the core worker's longest job step: ${longest?.toFixed(1)} ms`);
+  // the made-up analysis made at once held it 887 ms (gui study §18.7); now its steps are a few ms and the longest
+  // are the made-up lines' summary steps (90 to 250 ms here, SwiftShader on a loaded machine)
+  check(longest !== null && longest < 500, `synth-1e8: no step holds the frames half a second (${longest?.toFixed(1)} ms)`);
   await page.close();
 }
 

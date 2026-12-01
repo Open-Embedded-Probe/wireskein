@@ -15,6 +15,10 @@ let readyDone = false;
 // the engine: analyze and decode apart
 let engine: Worker | null = null;
 let engineBytes: { name: string; bytes: ArrayBuffer } | null = null;
+// the bytes of the last file sent to open (the engine takes them once the core has opened them: at once, or once
+// the question about the recording open is answered)
+let pendingOpen: { name: string; bytes: ArrayBuffer } | null = null;
+let lastGen = -1;
 const out = new Map<number, number>(); // job id -> when sent
 
 function newEngine() {
@@ -116,32 +120,31 @@ function handle(m: ToCore) {
   const reply = (v: unknown, t: Transferable[] = []) => {
     if (m.id !== undefined) post({ t: 'res', id: m.id, v }, t);
   };
+  // an outcome with a file to keep (a recording with its markers written in): its bytes go with it
+  const replyOutcome = (json: string) => {
+    const r = JSON.parse(json);
+    if (r.file) {
+      const b = core.take_file();
+      r.file.bytes = b.buffer;
+      reply(r, [b.buffer]);
+    } else reply(r);
+  };
   switch (m.t) {
-    case 'cmd': {
-      const r = JSON.parse(core.apply(JSON.stringify(m.cmd)));
-      opened(m.cmd);
-      reply(r);
+    case 'cmd':
+      replyOutcome(core.apply(JSON.stringify(m.cmd)));
       break;
-    }
-    case 'run': {
-      const r = JSON.parse(core.run_id(m.cmd));
-      reply(r);
+    case 'run':
+      replyOutcome(core.run_id(m.cmd));
       break;
-    }
     case 'key':
-      reply(JSON.parse(core.key(m.ctrl, m.shift, m.alt, m.key)));
+      replyOutcome(core.key(m.ctrl, m.shift, m.alt, m.key));
       break;
     case 'open': {
       const t0 = performance.now();
-      const r = JSON.parse(core.open_bytes(m.name, new Uint8Array(m.bytes), m.part ?? 0));
+      pendingOpen = { name: m.name, bytes: m.bytes };
+      const r = core.open_bytes(m.name, new Uint8Array(m.bytes), m.part ?? 0);
       timings.openMs = performance.now() - t0;
-      if (r.ok) {
-        engineBytes = { name: m.name, bytes: m.bytes };
-        out.clear();
-        newEngine();
-        openedNow();
-      }
-      reply(r);
+      replyOutcome(r);
       break;
     }
     case 'ptr':
@@ -175,23 +178,39 @@ function handle(m: ToCore) {
       reply(JSON.parse(core.state()));
       break;
   }
+  opened();
   cancelled();
   schedule();
 }
 
-function openedNow() {
-  timings.longestStepMs = null;
-  timings.analysisMs = null;
-  timings.analysisTakeMs = null;
-}
-function opened(cmd: unknown) {
-  if (cmd && typeof cmd === 'object' && ('OpenSynth' in cmd || 'OpenPart' in cmd)) {
-    if ('OpenSynth' in cmd) {
+/** Another recording open since the last message (at once, or once a question was answered): its timings anew,
+ * and the engine given its bytes when they are new to it. */
+function opened() {
+  const g = core.generation();
+  if (g !== lastGen) {
+    lastGen = g;
+    timings.longestStepMs = null;
+    timings.analysisMs = null;
+    timings.analysisTakeMs = null;
+  }
+  switch (core.engine_change()) {
+    case 1: {
+      const name = core.engine_name();
+      const mine = pendingOpen && pendingOpen.name === name ? pendingOpen : null;
+      const bytes = mine ? mine.bytes : (core.engine_bytes(true).buffer as ArrayBuffer);
+      if (mine) core.engine_bytes(false);
+      engineBytes = { name, bytes };
+      pendingOpen = null;
+      out.clear();
+      newEngine();
+      break;
+    }
+    case 2:
       engineBytes = null;
       out.clear();
-    }
-    openedNow();
+      break;
   }
+  if (!core.asking()) pendingOpen = null;
 }
 
 self.onmessage = (e: MessageEvent) => {
