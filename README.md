@@ -211,6 +211,24 @@ until saved as `.wireskein` or written as it ends. Forms are kept as named prese
 captures (an OEP probe's lease included). The waveform while it captures is the next step. Try it without hardware:
 `demo:counter`, or `demo:counter?drop=3` for a loss.
 
+## The web app (web/, in development)
+
+```sh
+cargo install --locked wasm-bindgen-cli --version 0.2.130   # once; and rustup target add wasm32-unknown-unknown
+web/build.sh                                  # the core for wasm32, its JS glue, npm ci, vite -> web/dist
+cd web && node tools/serve.mjs --files ../tests/data          # http://127.0.0.1:8080/
+# http://127.0.0.1:8080/?file=files/examples/mixed-1.wireskein   or   ?synth=1e8   (&bench=1&report=1: the bench)
+```
+
+The same GUI core in the browser: `crates/wireskein-view-wasm` wraps it with wasm-bindgen, its session runs in a Web
+Worker (summaries stepped between frames, analyze and decode in a second worker), and the page (Solid, dockview,
+WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It has the desktop app's elements where a
+browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
+the buses found and their confidence, the command palette and keys, English and Japanese; exports are downloads (a
+list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
+file picker, a drop on the window or a URL; nothing reads a path. Capturing and test runs stay in the desktop app.
+`node tools/smoke.mjs` checks the built app in a headless Chrome. The built files are not in git.
+
 ## WireSkein files (.wireskein) and conversion
 
 A WireSkein file (`.wireskein`, a zip) holds a capture and what goes with it: attachments, notes, markers and decode annotations. Tools tell it apart by its content, not its name. A capture keeps each channel at its own sample rate. A probe that decimates some channels to fit its link (every 32nd sample, say) stores only the samples it took, with `step=32`. Nothing is repeated to fill the gaps, so a viewer can show exactly the samples that exist. The module `wireskein.capture` reads and writes it with the standard library only (numpy only to turn a line into its changes):

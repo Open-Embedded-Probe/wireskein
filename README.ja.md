@@ -227,6 +227,23 @@ wireskein-gui --synth 1e8 --bench out.txt   # ベンチ: 拡大と掃引、数�
 終わったときに書き出す。設定は名前を付けて残せる。機材を押さえるのは取り込んでいる間だけ（OEP のプローブの lease も）。取りながら
 波形を見るのは次の段。機材なしで試すには `demo:counter`、データ落ちを見るなら `demo:counter?drop=3`。
 
+## web のアプリ（web/、作成中）
+
+```sh
+cargo install --locked wasm-bindgen-cli --version 0.2.130   # 初めに一度。rustup target add wasm32-unknown-unknown も
+web/build.sh                                  # コアを wasm32 に、JS の糊、npm ci、vite → web/dist
+cd web && node tools/serve.mjs --files ../tests/data          # http://127.0.0.1:8080/
+# http://127.0.0.1:8080/?file=files/examples/mixed-1.wireskein  か  ?synth=1e8（&bench=1&report=1 でベンチ）
+```
+
+同じ GUI のコアをブラウザで。`crates/wireskein-view-wasm` がコアを wasm-bindgen で包み、セッションは Web Worker で動く（要約は
+フレームの合間に進め、analyze と decode は 2 つ目の worker で）。ページ（Solid・dockview・WebGPU か WebGL2）はコアの作るフレームを
+描き、コマンドを送るだけ。ブラウザでできる所はデスクトップのアプリと同じ要素: 線の並び、マーカー、時刻の基準、カーソルと測定、
+手で足す解析、結果の一覧、見つけたバスと確からしさ、コマンドパレットとキー、英語と日本語。書き出しはダウンロード（一覧を
+CSV / JSON、選んだ範囲をマーカーごと .wireskein に、表示を PNG に）。記録はファイルの選択・窓へのドロップ・URL から開き、パスは
+読まない。取り込みと試験の run はデスクトップのアプリで。`node tools/smoke.mjs` でビルドしたものをヘッドレスの Chrome で確かめる。
+ビルドしたものは git に入れない。
+
 ## WireSkein のファイル（.wireskein）と変換
 
 WireSkein のファイル（`.wireskein`、中身は zip）は、キャプチャと、それに付くもの（添付、メモ、マーカー、復号の注釈）を 1 つに持ちます。道具は、名前ではなく中身で見分けます。キャプチャは、各チャンネルを自分のサンプルレートのまま持ちます。帯域に収めるために一部のチャンネルを間引くプローブ（例: 32 サンプルに 1 つ）は、取ったサンプルだけを `step=32` で保存します。間を埋める水増しはしないので、ビューアは実際にあるサンプルだけを見せられます。読み書きは、標準ライブラリだけで動く `wireskein.capture` で行います（numpy は、線を変化にするときだけ使います）。
