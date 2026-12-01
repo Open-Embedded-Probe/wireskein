@@ -1,0 +1,59 @@
+//! WireSkein's desktop app (bench/notes/2026-11-25-gui-study.ja.md §18.3 step 2): a frontend of the GUI core
+//! (crates/wireskein-view) on egui (eframe with wgpu). It draws what the session gives (a waveform view's scene, the
+//! overview, list rows, measurements) and turns input into the core's commands; it keeps no model of its own,
+//! only the frontend's: the theme and fonts, the panels' dock, windows, a drag's inertia, the config file.
+//!
+//! - [`app`]: the app, its panels' dock, the menus and status line, the jobs' threads, files dropped and recent,
+//!   the open / save prompts, PNG of a view, lists in windows of their own;
+//! - [`wave`]: a waveform view (overview, ruler, run sections, lanes, markers, cursors, input);
+//! - [`list`]: a results list; [`panels`]: the other panels and the command palette;
+//! - [`keys`]: keys as the core names them; [`theme`]: colours and fonts (a Japanese one carried as a fallback);
+//! - [`config`]: what is kept for the user between runs; [`args`]: the command line;
+//! - [`bench`], [`meter`], [`prof`]: `--bench`, the prototype's bench on this app.
+
+pub mod app;
+pub mod args;
+pub mod bench;
+pub mod config;
+pub mod keys;
+pub mod list;
+pub mod meter;
+pub mod panels;
+pub mod png;
+pub mod prof;
+pub mod theme;
+pub mod wave;
+
+pub use app::App;
+
+/// The app in a window of its own.
+pub fn run(args: args::Args) -> eframe::Result {
+    if let Some(b) = &args.backend {
+        // SAFETY: at the start, before any other thread runs
+        unsafe { std::env::set_var("WGPU_BACKEND", b) };
+    }
+    meter::init();
+    let unthrottled = args.bench.is_some();
+    if unthrottled {
+        prof::install();
+    }
+    let opts = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size([args.size.0, args.size.1])
+            .with_title("WireSkein")
+            .with_drag_and_drop(true),
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            surface: eframe::egui_wgpu::SurfaceConfig {
+                present_mode: bench::present_mode(args.present.as_deref(), unthrottled),
+                desired_maximum_frame_latency: Some(args.latency.unwrap_or(1)),
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    eframe::run_native(
+        "wireskein-gui",
+        opts,
+        Box::new(move |cc| Ok(Box::new(App::new(cc, args)))),
+    )
+}

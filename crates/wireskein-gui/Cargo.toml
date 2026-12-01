@@ -1,0 +1,38 @@
+[package]
+name = "wireskein-gui"
+description = "WireSkein's desktop app (egui, wgpu): a frontend of the GUI core wireskein-view"
+publish = false
+version.workspace = true
+edition.workspace = true
+# eframe / egui 0.37 (and egui_dock 0.22) need Rust 1.95; the rest of the workspace keeps its rust-version
+rust-version = "1.95"
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "wireskein-gui"
+path = "src/main.rs"
+
+[dependencies]
+wireskein-view = { path = "../wireskein-view" }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard"] }
+egui_extras = { version = "0.37", default-features = false }
+egui_dock = { version = "0.22", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# the OS's file dialogs (a path typed in the app works without them)
+rfd = "0.18"
+# PNG of the view
+miniz_oxide = "0.9"
+# --bench: egui's, eframe's and egui-wgpu's profiling scopes as tracing spans, timed by a small subscriber of our own
+profiling = { version = "1", default-features = false, features = ["profile-with-tracing"] }
+tracing-core = { version = "0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+egui_kittest = "0.37"

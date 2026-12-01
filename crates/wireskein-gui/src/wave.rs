@@ -1,0 +1,1301 @@
+//! A waveform view: the overview (activity, errors, NG, hits, markers, the views' windows; parts, gaps and losses
+//! along the whole recording), the ruler, the test run's sections, then the session's lanes (digital lines as one
+//! mesh, analog bands, bus values, annotation bands with their confidence, unread activity, group heads), the
+//! markers, cursors, selection, trigger and the pointer's pulse. Every change is a command to the session; only
+//! the drag's inertia, the lanes' scroll and what is being dragged are kept here.
+
+use crate::app::{Ctx, P_MINIMAP, P_WAVE};
+use crate::theme::{Pal, rgba};
+use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, pos2};
+use std::sync::Arc;
+use std::time::Instant;
+use wireskein_view::Viewport;
+use wireskein_view::analog::AnalogView;
+use wireskein_view::ann::Status;
+use wireskein_view::command::{Command, Cursor, UiAction, ViewId};
+use wireskein_view::layout::{LaneKind, RowKey};
+use wireskein_view::markers::MarkerId;
+use wireskein_view::overview::{MarkKind, SpanKind};
+use wireskein_view::scene::{LaneContent, Scene};
+use wireskein_view::search::ItemRef;
+use wireskein_view::shapes::Seg;
+use wireskein_view::time::TimeBase;
+use wireskein_view::{Session, Tick};
+
+pub const LABEL_W: f32 = 150.0;
+const MINIMAP_H: f32 = 30.0;
+const STRIP_H: f32 = 6.0;
+const RULER_H: f32 = 22.0;
+const SECT_H: f32 = 16.0;
+/// the pixels a marker or cursor is grabbed across
+const GRAB_PX: f32 = 5.0;
+
+/// What a view keeps of its own between frames (not the session's: input in progress and looks).
+#[derive(Default)]
+pub struct WaveUi {
+    /// inertia after a drag, pixels a second
+    vel: f32,
+    drag_hist: Vec<(f64, f32)>,
+    select_from: Option<(f32, bool)>,
+    scroll_y: f32,
+    grab: Option<Grab>,
+    row_drag: Option<(RowKey, f32)>,
+    on_minimap: bool,
+    /// the overview drawn, kept while its key holds
+    overview: Option<OverviewDrawn>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grab {
+    Marker(MarkerId),
+    Cursor(Cursor),
+}
+/// The overview as drawn: its key, its mesh, the strip's spans with their tips.
+type OverviewDrawn = (OverviewKey, Arc<Mesh>, Vec<(f32, f32, String)>);
+
+#[derive(Clone, Debug, PartialEq)]
+struct OverviewKey {
+    generation: u64,
+    rect: [u32; 4],
+    summary: u32,
+    analysis: usize,
+    hits: (usize, Option<usize>),
+    markers: (usize, i64),
+    selection: Option<(Tick, Tick)>,
+    run: usize,
+    dark: bool,
+}
+
+fn rect_x(mesh: &mut Mesh, x0: f32, x1: f32, y0: f32, y1: f32, c: Color32) {
+    if x1 > x0 && y1 > y0 {
+        mesh.add_colored_rect(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), c);
+    }
+}
+
+/// A line's shapes into the mesh at x = left + seg.x, clipped to [cl, cr] (as the prototype draws them: edges
+/// closer than 2 px one solid block, a stretch of busy blocks its two level lines once).
+#[allow(clippy::too_many_arguments)]
+fn draw_segs(
+    mesh: &mut Mesh,
+    segs: &[Seg],
+    left: f32,
+    cl: f32,
+    cr: f32,
+    y_hi: f32,
+    y_lo: f32,
+    c: Color32,
+    unk: Color32,
+) {
+    let th = 1.5;
+    let px = |x: f32| (left + x).clamp(cl, cr);
+    let mut edges: Option<(f32, f32, u32)> = None;
+    let mut busy: Option<(f32, f32)> = None;
+    let flush_edges = |mesh: &mut Mesh, e: &mut Option<(f32, f32, u32)>| {
+        if let Some((a, b, _)) = e.take() {
+            rect_x(mesh, a - 0.5, b + 0.6, y_hi - th / 2.0, y_lo + th / 2.0, c);
+        }
+    };
+    let flush_busy = |mesh: &mut Mesh, s: &mut Option<(f32, f32)>| {
+        if let Some((a, b)) = s.take() {
+            rect_x(mesh, a, b, y_hi - th / 2.0, y_hi + th / 2.0, c);
+            rect_x(mesh, a, b, y_lo - th / 2.0, y_lo + th / 2.0, c);
+        }
+    };
+    for s in segs {
+        match *s {
+            Seg::Run { x0, x1, high } => {
+                let (a, b) = (px(x0), px(x1).max(px(x0) + 0.5));
+                if edges.is_some() && b - a < 2.0 {
+                    continue;
+                }
+                flush_edges(mesh, &mut edges);
+                flush_busy(mesh, &mut busy);
+                let y = if high { y_hi } else { y_lo };
+                rect_x(mesh, a, b, y - th / 2.0, y + th / 2.0, c);
+            }
+            Seg::Edge { x } => {
+                let x = px(x);
+                if x > cl && x < cr {
+                    flush_busy(mesh, &mut busy);
+                    edges = match edges {
+                        Some((a, b, k)) if x - b < 2.0 => Some((a, x, k + 1)),
+                        mut other => {
+                            flush_edges(mesh, &mut other);
+                            Some((x, x, 1))
+                        }
+                    };
+                }
+            }
+            Seg::Busy { x0, x1, density } => {
+                flush_edges(mesh, &mut edges);
+                let (a, b) = (px(x0), px(x1).max(px(x0) + 1.0));
+                rect_x(mesh, a, b, y_hi, y_lo, c.gamma_multiply(0.30 + 0.65 * density));
+                busy = match busy {
+                    Some((sa, sb)) if a - sb < 0.5 => Some((sa, b.max(sb))),
+                    mut other => {
+                        flush_busy(mesh, &mut other);
+                        Some((a, b))
+                    }
+                };
+            }
+            Seg::Unknown { x0, x1 } => {
+                flush_edges(mesh, &mut edges);
+                flush_busy(mesh, &mut busy);
+                rect_x(mesh, px(x0), px(x1), y_hi, y_lo, unk);
+            }
+        }
+    }
+    flush_edges(mesh, &mut edges);
+    flush_busy(mesh, &mut busy);
+}
+
+fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
+    let d = s.doc.as_ref()?;
+    let bits = |f: f32| f.to_bits();
+    Some(OverviewKey {
+        generation: d.generation,
+        rect: [
+            bits(rect.left()),
+            bits(rect.top()),
+            bits(rect.width()),
+            bits(rect.height()),
+        ],
+        summary: (d.summary_progress() * 4096.0) as u32,
+        analysis: d.analysis.as_ref().map(|a| a as *const _ as usize).unwrap_or(0),
+        hits: (s.search.count, s.search.cur),
+        markers: (
+            d.markers.len(),
+            d.markers.iter().map(|m| m.t ^ m.end.unwrap_or(0)).sum(),
+        ),
+        selection: s.selection,
+        run: s.run.as_ref().map(|r| r.sections.len() + 1).unwrap_or(0),
+        dark,
+    })
+}
+
+/// The overview's mesh: activity as bars, its marks above and below, the strip of parts, gaps and losses under it.
+fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f32, f32, String)>) {
+    let mut mesh = Mesh::default();
+    let mut tips = vec![];
+    let w = mm.width().max(1.0);
+    if let Some(o) = s.overview(w as usize) {
+        let h = mm.height() - 4.0;
+        for (x, &dn) in o.density.iter().enumerate() {
+            let x = mm.left() + x as f32;
+            if o.unknown.get((x - mm.left()) as usize).copied().unwrap_or(false) {
+                rect_x(
+                    &mut mesh,
+                    x,
+                    x + 1.0,
+                    mm.top() + 2.0,
+                    mm.bottom() - 2.0,
+                    pal.unread.gamma_multiply(0.3),
+                );
+            }
+            if dn > 0.0 {
+                rect_x(
+                    &mut mesh,
+                    x,
+                    x + 1.0,
+                    mm.bottom() - 2.0 - dn * h,
+                    mm.bottom() - 2.0,
+                    pal.analog.gamma_multiply(0.5),
+                );
+            }
+        }
+        for m in &o.marks {
+            let (a, b) = (mm.left() + m.x0, mm.left() + m.x1.max(m.x0 + 1.5));
+            let (y0, y1, c) = match m.kind {
+                MarkKind::Error => (mm.top() + 1.0, mm.top() + 7.0, pal.fail),
+                MarkKind::Warn => (mm.top() + 1.0, mm.top() + 7.0, pal.warn),
+                MarkKind::Unread => (mm.top() + 7.0, mm.top() + 10.0, pal.error.gamma_multiply(0.8)),
+                MarkKind::Ng => (mm.top() + 1.0, mm.bottom() - 1.0, pal.fail.gamma_multiply(0.35)),
+                MarkKind::Hit => (mm.bottom() - 6.0, mm.bottom(), pal.accent),
+                MarkKind::Marker => (mm.top(), mm.bottom(), pal.marker.gamma_multiply(0.8)),
+                MarkKind::Selection => (mm.top(), mm.bottom(), pal.accent.gamma_multiply(0.25)),
+            };
+            let b = if m.kind == MarkKind::Marker { a + 1.0 } else { b };
+            rect_x(&mut mesh, a, b, y0, y1, c);
+        }
+    }
+    if let Some(ps) = s.part_strip(strip.width()) {
+        for sp in &ps.spans {
+            let (a, b) = (strip.left() + sp.x0, strip.left() + sp.x1.max(sp.x0 + 1.0));
+            let (c, tip) = match &sp.kind {
+                SpanKind::Part { index, current } => (
+                    if *current {
+                        pal.analog
+                    } else {
+                        pal.dim.gamma_multiply(0.6)
+                    },
+                    format!("{} {index}", s.tr("doc.part")),
+                ),
+                SpanKind::Gap => (pal.grid, s.tr("doc.gap").to_string()),
+                SpanKind::Loss { reason } => (pal.fail, format!("{}: {reason}", s.tr("doc.loss"))),
+            };
+            rect_x(&mut mesh, a, b - 0.5, strip.top(), strip.bottom(), c);
+            tips.push((a, b, tip));
+        }
+    }
+    (mesh, tips)
+}
+
+trait Tr {
+    fn tr<'k>(&self, key: &'k str) -> &'k str;
+}
+impl Tr for Session {
+    fn tr<'k>(&self, key: &'k str) -> &'k str {
+        wireskein_view::text::tr(key, self.lang)
+    }
+}
+
+/// The view's bar: fit, zoom, back, the time base, linked and following, the scale.
+fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
+    let s = &*cx.s;
+    let Some(v) = s.view_by(view).cloned() else { return };
+    let mut cmds = vec![];
+    ui.horizontal(|ui| {
+        let tr = |k: &'static str| wireskein_view::text::tr(k, s.lang);
+        let key = |id: &str| {
+            s.keymap
+                .keys_of(id)
+                .first()
+                .map(|k| {
+                    format!(
+                        "{} ({k})",
+                        wireskein_view::command::info(id).map(|c| c.label(s.lang)).unwrap_or(id)
+                    )
+                })
+                .unwrap_or_else(|| {
+                    wireskein_view::command::info(id)
+                        .map(|c| c.label(s.lang))
+                        .unwrap_or(id)
+                        .into()
+                })
+        };
+        if ui.small_button("↔").on_hover_text(key("view.fit")).clicked() {
+            cmds.push(Command::Fit);
+        }
+        if ui.small_button("−").on_hover_text(key("view.zoom_out")).clicked() {
+            cmds.push(Command::ZoomOut);
+        }
+        if ui.small_button("+").on_hover_text(key("view.zoom_in")).clicked() {
+            cmds.push(Command::ZoomIn);
+        }
+        if ui
+            .add_enabled(!v.back.is_empty(), egui::Button::new("←").small())
+            .on_hover_text(key("view.back"))
+            .clicked()
+        {
+            cmds.push(Command::ViewBack);
+        }
+        ui.separator();
+        let tb = s.time_base;
+        let name = |b: TimeBase| match b {
+            TimeBase::Start => tr("tb.start").to_string(),
+            TimeBase::Trigger => tr("tb.trigger").to_string(),
+            TimeBase::Marker(id) => {
+                let n = s
+                    .doc
+                    .as_ref()
+                    .and_then(|d| d.markers.get(id))
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default();
+                format!("{} {n}", tr("tb.marker"))
+            }
+            TimeBase::Clock => tr("tb.clock").to_string(),
+            TimeBase::Wall => tr("tb.wall").to_string(),
+        };
+        egui::ComboBox::from_id_salt(("tb", view.0))
+            .selected_text(name(tb))
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                let wall = s.doc.as_ref().is_some_and(|d| d.wall_ns().is_some());
+                let trig = s.doc.as_ref().is_some_and(|d| d.part_info().trigger_tick.is_some());
+                for (b, ok) in [
+                    (TimeBase::Start, true),
+                    (TimeBase::Trigger, trig),
+                    (TimeBase::Clock, true),
+                    (TimeBase::Wall, wall),
+                ] {
+                    if ui.add_enabled(ok, egui::Button::selectable(tb == b, name(b))).clicked() {
+                        cmds.push(Command::SetTimeBase(b));
+                    }
+                }
+                if let Some(d) = &s.doc {
+                    for m in d.markers.iter() {
+                        let b = TimeBase::Marker(m.id);
+                        if ui.selectable_label(tb == b, name(b)).clicked() {
+                            cmds.push(Command::SetTimeBase(b));
+                        }
+                    }
+                }
+            });
+        ui.separator();
+        let mut linked = v.linked;
+        if ui
+            .checkbox(&mut linked, tr("ui.linked"))
+            .on_hover_text(tr("ui.linked_tip"))
+            .changed()
+        {
+            cmds.push(Command::LinkView { view, linked });
+        }
+        if s.views.len() > 1 && ui.small_button("×").on_hover_text(tr("ui.close_view")).clicked() {
+            cmds.push(Command::CloseView(view));
+        }
+        if let Some(d) = &s.doc {
+            let axis = s.axis();
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} / px · {}",
+                    axis.duration(v.vp.tpp),
+                    axis.duration(v.vp.span())
+                ))
+                .color(cx.u.pal.dim)
+                .small(),
+            );
+            if let Some(dl) = axis.date_label(v.vp.t0) {
+                ui.label(egui::RichText::new(dl).color(cx.u.pal.dim).small());
+            }
+            if d.failed() {
+                ui.label(egui::RichText::new(tr("doc.lost")).color(cx.u.pal.fail).small());
+            }
+        }
+    });
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// A waveform view's panel.
+pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
+    let t_start = Instant::now();
+    bar(ui, cx, view);
+    if cx.s.doc.is_none() {
+        crate::panels::nothing_open(ui, cx);
+        return;
+    }
+    let pal = cx.u.pal;
+    let avail = ui.available_rect_before_wrap();
+    let (resp, painter) = ui.allocate_painter(avail.size(), Sense::click_and_drag());
+    let rect = resp.rect;
+    cx.u.wave_rects.insert(view.0, rect);
+    painter.rect_filled(rect, 0.0, pal.bg);
+    let plot_l = rect.left() + LABEL_W;
+    let plot_w = (rect.right() - plot_l).max(10.0);
+    if cx.s.view_by(view).is_some_and(|v| (v.vp.width - plot_w).abs() > 0.5) {
+        cx.run(Command::ResizeView { view, width: plot_w });
+    }
+    let has_run = !cx.s.run_sections().is_empty();
+    let top = rect.top();
+    let mm = Rect::from_min_max(pos2(plot_l, top), pos2(rect.right(), top + MINIMAP_H - STRIP_H));
+    let strip = Rect::from_min_max(pos2(plot_l, mm.bottom()), pos2(rect.right(), top + MINIMAP_H));
+    let ruler = Rect::from_min_max(
+        pos2(plot_l, strip.bottom()),
+        pos2(rect.right(), strip.bottom() + RULER_H),
+    );
+    let sect = Rect::from_min_max(
+        pos2(plot_l, ruler.bottom()),
+        pos2(rect.right(), ruler.bottom() + if has_run { SECT_H } else { 0.0 }),
+    );
+    let lanes_top = sect.bottom() + 2.0;
+    let lanes_rect = Rect::from_min_max(pos2(rect.left(), lanes_top), rect.max);
+    let plot = Rect::from_min_max(pos2(plot_l, lanes_top), rect.max);
+    let mut st = cx.u.waves.remove(&view.0).unwrap_or_default();
+
+    input(
+        ui,
+        cx,
+        view,
+        &resp,
+        &mut st,
+        Areas {
+            plot_l,
+            mm,
+            ruler,
+            sect,
+            plot,
+            lanes_top,
+        },
+    );
+
+    // ---------------------------------------------------------------- the scene
+    let char_px = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(11.0), '0'));
+    let Some(scene) = cx.s.scene(view, char_px) else {
+        cx.u.waves.insert(view.0, st);
+        return;
+    };
+    let vp = scene.viewport;
+    let n = cx.s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+
+    // ---------------------------------------------------------------- overview
+    let t_mm = Instant::now();
+    painter.rect_filled(mm.union(strip), 2.0, pal.lane_alt);
+    let key = overview_key(cx.s, mm, pal.dark);
+    if st.overview.as_ref().map(|o| &o.0) != key.as_ref() {
+        let (mesh, tips) = overview_mesh(cx.s, mm, strip, &pal);
+        st.overview = key.map(|k| (k, Arc::new(mesh), tips));
+    }
+    if let Some((_, mesh, tips)) = &st.overview {
+        painter.add(Shape::Mesh(mesh.clone()));
+        if let Some(p) = resp.hover_pos().filter(|p| strip.contains(*p))
+            && let Some((_, _, t)) = tips.iter().find(|(a, b, _)| p.x >= *a && p.x <= *b)
+        {
+            painter.text(
+                pos2(p.x + 6.0, strip.bottom() + 2.0),
+                Align2::LEFT_TOP,
+                t,
+                FontId::proportional(11.0),
+                pal.text,
+            );
+        }
+    }
+    let fit = Viewport::fit(n, mm.width());
+    for v in &cx.s.views {
+        let (a, b) = (mm.left() + fit.x_of(v.vp.t0), mm.left() + fit.x_of(v.vp.t1()));
+        let r = Rect::from_min_max(
+            pos2(a.max(mm.left()), mm.top()),
+            pos2(b.max(a + 2.0).min(mm.right()), mm.bottom()),
+        );
+        let mine = v.id == view;
+        painter.rect_filled(r, 2.0, pal.accent.gamma_multiply(if mine { 0.18 } else { 0.06 }));
+        painter.rect_stroke(
+            r,
+            2.0,
+            Stroke::new(1.0, pal.accent.gamma_multiply(if mine { 1.0 } else { 0.4 })),
+            egui::StrokeKind::Inside,
+        );
+    }
+    cx.u.perf.acc[P_MINIMAP] += t_mm.elapsed().as_secs_f64() * 1e3;
+    let title = cx.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
+    painter
+        .with_clip_rect(Rect::from_min_max(rect.min, pos2(plot_l - 4.0, top + MINIMAP_H)))
+        .text(
+            pos2(rect.left() + 6.0, top + MINIMAP_H / 2.0),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(12.0),
+            pal.text,
+        );
+
+    // ---------------------------------------------------------------- ruler and grid
+    let rfont = FontId::monospace(10.5);
+    for t in &scene.ruler {
+        let x = plot_l + t.x;
+        let h = if t.major { 7.0 } else { 3.0 };
+        painter.line_segment(
+            [pos2(x, ruler.bottom() - h), pos2(x, ruler.bottom())],
+            Stroke::new(1.0, pal.dim),
+        );
+        if t.major {
+            painter.line_segment(
+                [pos2(x, lanes_top), pos2(x, rect.bottom())],
+                Stroke::new(1.0, pal.grid.gamma_multiply(0.6)),
+            );
+            painter.text(
+                pos2(x + 3.0, ruler.top() + 2.0),
+                Align2::LEFT_TOP,
+                &t.label,
+                rfont.clone(),
+                pal.dim,
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------- the run's sections
+    if has_run {
+        let sp = painter.with_clip_rect(sect);
+        for sh in &scene.sections {
+            let (a, b) = ((plot_l + sh.x0).max(plot_l), (plot_l + sh.x1).min(rect.right()));
+            let r = Rect::from_min_max(pos2(a, sect.top() + 1.0), pos2(b.max(a + 2.0), sect.bottom() - 1.0));
+            let c = pal.run(sh.status);
+            sp.rect_filled(r, 2.0, c.gamma_multiply(0.35));
+            sp.rect_stroke(r, 2.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
+            let g = sp.layout_no_wrap(sh.path.clone(), FontId::proportional(10.5), pal.text);
+            if g.size().x < r.width() - 4.0 {
+                sp.galley(pos2(r.left() + 3.0, r.center().y - g.size().y / 2.0), g, pal.text);
+            }
+        }
+        painter.text(
+            pos2(rect.left() + 6.0, sect.center().y),
+            Align2::LEFT_CENTER,
+            cx.s.tr("panel.run"),
+            FontId::proportional(10.5),
+            pal.dim,
+        );
+    }
+
+    // ---------------------------------------------------------------- lanes
+    let t_lanes = Instant::now();
+    let shapes = draw_lanes(&painter, cx, &scene, &st, rect, plot, lanes_rect, char_px);
+    let _ = t_lanes;
+
+    // the selection being dragged
+    if let (Some((x0, _)), Some(p)) = (st.select_from, resp.hover_pos()) {
+        let (a, b) = (plot_l + x0.min(p.x - plot_l), plot_l + x0.max(p.x - plot_l));
+        painter.with_clip_rect(plot).rect_filled(
+            Rect::from_min_max(pos2(a, plot.top()), pos2(b, plot.bottom())),
+            0.0,
+            pal.accent.gamma_multiply(0.15),
+        );
+    }
+    painter.line_segment(
+        [pos2(plot_l, lanes_top), pos2(plot_l, rect.bottom())],
+        Stroke::new(1.0, pal.grid),
+    );
+
+    // ---------------------------------------------------------------- selection, markers, cursors, trigger, pointer
+    let full = Rect::from_min_max(pos2(plot_l, ruler.top()), rect.max);
+    let fp = painter.with_clip_rect(full);
+    if let Some((a, b)) = scene.selection {
+        fp.rect_filled(
+            Rect::from_min_max(
+                pos2(plot_l + a, lanes_top),
+                pos2(plot_l + b.max(a + 1.0), rect.bottom()),
+            ),
+            0.0,
+            pal.accent.gamma_multiply(0.10),
+        );
+    }
+    for m in &scene.markers {
+        let c = m.color.map(rgba).unwrap_or(pal.marker);
+        let (a, b) = (plot_l + m.x0, plot_l + m.x1);
+        if b > a + 1.0 {
+            fp.rect_filled(
+                Rect::from_min_max(pos2(a, lanes_top), pos2(b, rect.bottom())),
+                0.0,
+                c.gamma_multiply(0.08),
+            );
+            fp.line_segment(
+                [pos2(b, ruler.top()), pos2(b, rect.bottom())],
+                Stroke::new(1.0, c.gamma_multiply(0.7)),
+            );
+        }
+        fp.line_segment([pos2(a, ruler.top()), pos2(a, rect.bottom())], Stroke::new(1.5, c));
+        let name = if m.zero {
+            format!("{} (t=0)", m.name)
+        } else {
+            m.name.clone()
+        };
+        let g = fp.layout_no_wrap(name, FontId::proportional(11.0), Color32::BLACK);
+        let r = Rect::from_min_size(pos2(a + 1.0, ruler.top()), g.size()).expand2(egui::vec2(2.0, 0.0));
+        fp.rect_filled(r, 2.0, c);
+        fp.galley(pos2(a + 1.0, ruler.top()), g, Color32::BLACK);
+    }
+    if let Some(x) = scene.trigger {
+        let x = plot_l + x;
+        fp.line_segment(
+            [pos2(x, ruler.top()), pos2(x, rect.bottom())],
+            Stroke::new(1.0, pal.fail),
+        );
+        fp.text(
+            pos2(x + 2.0, ruler.bottom()),
+            Align2::LEFT_BOTTOM,
+            "T",
+            FontId::proportional(11.0),
+            pal.fail,
+        );
+    }
+    for (c, x) in &scene.cursors {
+        let k = *c as usize;
+        let x = plot_l + x;
+        fp.line_segment(
+            [pos2(x, ruler.top()), pos2(x, rect.bottom())],
+            Stroke::new(1.5, pal.cursor[k]),
+        );
+        fp.text(
+            pos2(x + 3.0, ruler.bottom() - 1.0),
+            Align2::LEFT_BOTTOM,
+            if k == 0 { "A" } else { "B" },
+            FontId::proportional(11.0),
+            pal.cursor[k],
+        );
+    }
+    if let Some(m) = cx.s.cursor_measure() {
+        let (xa, xb) = (plot_l + vp.x_of(m.a as f64), plot_l + vp.x_of(m.b as f64));
+        let yb = ruler.center().y;
+        fp.line_segment([pos2(xa, yb), pos2(xb, yb)], Stroke::new(1.0, pal.accent));
+        let hz = cx.s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
+        let axis = cx.s.axis();
+        fp.text(
+            pos2((xa + xb) / 2.0, yb),
+            Align2::CENTER_BOTTOM,
+            format!(
+                "Δ {} · {}",
+                axis.duration(m.dt.abs() as f64),
+                wireskein_view::time::fmt_freq(m.freq(hz))
+            ),
+            FontId::proportional(11.0),
+            pal.accent,
+        );
+    }
+    if let Some(x) = scene.hover.filter(|_| resp.hovered()) {
+        let x = plot_l + x;
+        fp.line_segment(
+            [pos2(x, ruler.top()), pos2(x, rect.bottom())],
+            Stroke::new(1.0, pal.dim.gamma_multiply(0.6)),
+        );
+        if let Some((t, _)) = cx.s.hover {
+            fp.text(
+                pos2(x + 4.0, lanes_top + 1.0),
+                Align2::LEFT_TOP,
+                cx.s.axis().label(t),
+                FontId::monospace(10.5),
+                pal.text,
+            );
+        }
+        pointer_tip(
+            &painter,
+            cx,
+            &scene,
+            rect,
+            plot_l,
+            lanes_top - st.scroll_y,
+            resp.hover_pos(),
+        );
+    }
+    if scene.summary_progress < 1.0 {
+        painter.text(
+            pos2(rect.right() - 6.0, rect.bottom() - 4.0),
+            Align2::RIGHT_BOTTOM,
+            format!("{} {:.0}%", cx.s.tr("job.summary"), scene.summary_progress * 100.0),
+            FontId::proportional(11.0),
+            pal.dim,
+        );
+    }
+    context_menu(&resp, cx, view);
+    cx.u.waves.insert(view.0, st);
+    cx.u.perf.wave(t_start.elapsed().as_secs_f32() * 1e3, shapes);
+    cx.u.perf.drawn += 1;
+    cx.u.perf.acc[P_WAVE] += t_start.elapsed().as_secs_f64() * 1e3;
+}
+
+/// The lanes: labels, the digital lines' mesh, analog, buses, annotations; the number of shapes drawn.
+#[allow(clippy::too_many_arguments)]
+fn draw_lanes(
+    painter: &egui::Painter,
+    cx: &mut Ctx,
+    scene: &Scene,
+    st: &WaveUi,
+    rect: Rect,
+    plot: Rect,
+    lanes_rect: Rect,
+    char_px: f32,
+) -> usize {
+    let pal = cx.u.pal;
+    let plot_l = plot.left();
+    let lane_painter = painter.with_clip_rect(lanes_rect);
+    let plot_painter = painter.with_clip_rect(plot);
+    let label_painter = painter.with_clip_rect(Rect::from_min_max(lanes_rect.min, pos2(plot_l - 2.0, rect.bottom())));
+    let mut mesh = Mesh::default();
+    let mut texts: Vec<(Rect, String, Color32)> = vec![];
+    let mut strokes: Vec<(Rect, Stroke)> = vec![];
+    let font = FontId::monospace(11.0);
+    let base_y = plot.top() - st.scroll_y;
+    let mut n_shapes = 0;
+    let s = &*cx.s;
+    let analysis = s.analysis();
+    for (li, l) in scene.lanes.iter().enumerate() {
+        let y0 = base_y + l.y;
+        let h = l.lane.height;
+        let lr = Rect::from_min_max(pos2(rect.left(), y0), pos2(rect.right(), y0 + h));
+        if lr.bottom() < plot.top() || lr.top() > rect.bottom() {
+            continue;
+        }
+        let pr = Rect::from_min_max(pos2(plot_l, lr.top()), lr.max);
+        let c = rgba(l.lane.color);
+        if li % 2 == 1
+            && matches!(
+                l.content,
+                LaneContent::Digital(_) | LaneContent::Analog { .. } | LaneContent::Bus(_)
+            )
+        {
+            rect_x(&mut mesh, lr.left(), lr.right(), lr.top(), lr.bottom(), pal.lane_alt);
+        }
+        // the label
+        match (&l.lane.kind, &l.content) {
+            (LaneKind::Ann { claim, layer }, _) => {
+                let name = if *layer == 0 {
+                    l.lane.label.clone()
+                } else {
+                    format!("  {}", l.lane.label)
+                };
+                label_painter.text(
+                    pos2(rect.left() + 14.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    FontId::proportional(11.0),
+                    pal.dim,
+                );
+                if *layer == 0
+                    && let Some(cl) = analysis.and_then(|a| a.claims.get(*claim))
+                {
+                    label_painter.circle_filled(
+                        pos2(rect.left() + 7.0, lr.center().y),
+                        3.5,
+                        pal.verdict(cl.verdict.status()),
+                    );
+                }
+            }
+            (LaneKind::Unread { .. }, _) => {}
+            (LaneKind::Group(_), LaneContent::Group { collapsed }) => {
+                let arrow = if *collapsed { "▷" } else { "▽" };
+                label_painter.text(
+                    pos2(rect.left() + 4.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    format!("{arrow} {}", l.lane.label),
+                    FontId::proportional(12.0),
+                    pal.text,
+                );
+                rect_x(
+                    &mut mesh,
+                    rect.left(),
+                    rect.right(),
+                    lr.bottom() - 1.0,
+                    lr.bottom(),
+                    c.gamma_multiply(0.5),
+                );
+            }
+            _ => {
+                rect_x(
+                    &mut mesh,
+                    rect.left() + 3.0,
+                    rect.left() + 6.0,
+                    lr.top() + 4.0,
+                    lr.bottom() - 4.0,
+                    c,
+                );
+                let dragging = st
+                    .row_drag
+                    .as_ref()
+                    .is_some_and(|(k, _)| row_key(s, &l.lane.kind).as_ref() == Some(k));
+                label_painter.text(
+                    pos2(rect.left() + 10.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    &l.lane.label,
+                    FontId::proportional(12.5),
+                    if dragging { pal.accent } else { pal.text },
+                );
+            }
+        }
+        // the content
+        match &l.content {
+            LaneContent::Digital(segs) => {
+                n_shapes += segs.len();
+                let (y_hi, y_lo) = (pr.top() + 4.0, pr.bottom() - 4.0);
+                draw_segs(
+                    &mut mesh,
+                    segs,
+                    plot_l,
+                    plot_l,
+                    rect.right(),
+                    y_hi,
+                    y_lo,
+                    c,
+                    pal.unread.gamma_multiply(0.25),
+                );
+            }
+            LaneContent::Analog { view, min, max, unit } => {
+                let (lo, hi) = (*min, max.max(*min + 1e-6));
+                let ymap = |v: f32| pr.bottom() - 4.0 - (v - lo) / (hi - lo) * (pr.height() - 8.0);
+                match view {
+                    AnalogView::Points(pts) => {
+                        let ps: Vec<Pos2> = pts.iter().map(|&(x, v)| pos2(plot_l + x, ymap(v))).collect();
+                        n_shapes += ps.len();
+                        plot_painter.add(Shape::line(ps, Stroke::new(1.5, c)));
+                    }
+                    AnalogView::Bands(bs) => {
+                        let mut mean = vec![];
+                        for (x, b) in bs.iter().enumerate() {
+                            if let Some(b) = b {
+                                let x = plot_l + x as f32;
+                                rect_x(
+                                    &mut mesh,
+                                    x,
+                                    x + 1.0,
+                                    ymap(b.max) - 0.5,
+                                    ymap(b.min) + 0.5,
+                                    c.gamma_multiply(0.45),
+                                );
+                                mean.push(pos2(x + 0.5, ymap(b.mean)));
+                            }
+                        }
+                        n_shapes += bs.len();
+                        plot_painter.add(Shape::line(mean, Stroke::new(1.0, c)));
+                    }
+                }
+                label_painter.text(
+                    pos2(plot_l - 4.0, lr.bottom() - 2.0),
+                    Align2::RIGHT_BOTTOM,
+                    format!("{lo:.2}…{hi:.2} {unit}"),
+                    FontId::proportional(9.5),
+                    pal.dim,
+                );
+            }
+            LaneContent::Bus(segs) => {
+                let (y0, y1) = (pr.top() + 3.0, pr.bottom() - 3.0);
+                for (b, text) in segs {
+                    let (a, e) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(rect.right()));
+                    n_shapes += 1;
+                    match b.value {
+                        Some(_) => {
+                            rect_x(&mut mesh, a + 1.0, e - 1.0, y0, y0 + 1.2, c);
+                            rect_x(&mut mesh, a + 1.0, e - 1.0, y1 - 1.2, y1, c);
+                            rect_x(&mut mesh, a, a + 1.2, y0, y1, c);
+                            if let Some(t) = text {
+                                texts.push((Rect::from_min_max(pos2(a, y0), pos2(e, y1)), t.clone(), pal.text));
+                            }
+                        }
+                        None => rect_x(&mut mesh, a, e.max(a + 1.0), y0, y1, c.gamma_multiply(0.6)),
+                    }
+                }
+            }
+            LaneContent::Ann(boxes) => {
+                n_shapes += boxes.len();
+                let (y0, y1) = (pr.top() + 1.5, pr.bottom() - 1.5);
+                for b in boxes {
+                    let (a, e) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(rect.right()));
+                    let fill = pal.status(b.status);
+                    if b.row.is_some() {
+                        rect_x(&mut mesh, a, e, y0, y1, fill);
+                        rect_x(&mut mesh, a, a + 1.0, y0, y1, pal.text.gamma_multiply(0.35));
+                    } else {
+                        rect_x(
+                            &mut mesh,
+                            a,
+                            e.max(a + 1.0),
+                            y0 + 3.0,
+                            y1 - 3.0,
+                            fill.gamma_multiply(0.85),
+                        );
+                    }
+                    let r = Rect::from_min_max(pos2(a, y0), pos2(e, y1));
+                    if b.hit {
+                        strokes.push((r, Stroke::new(2.0, pal.accent)));
+                    }
+                    if b.selected {
+                        strokes.push((r.expand(1.0), Stroke::new(2.0, pal.sel)));
+                    }
+                    if let Some(t) = &b.text {
+                        let t = if b.row.is_none() { format!("×{t}") } else { t.clone() };
+                        texts.push((r, t, if b.row.is_some() { pal.text } else { pal.dim }));
+                    }
+                }
+            }
+            LaneContent::Unread(spans) => {
+                for (a, b) in spans {
+                    rect_x(
+                        &mut mesh,
+                        (plot_l + a).max(plot_l),
+                        (plot_l + b).min(rect.right()).max(plot_l + a + 1.0),
+                        pr.top() + 1.0,
+                        pr.bottom() - 1.0,
+                        pal.error.gamma_multiply(0.8),
+                    );
+                }
+                label_painter.text(
+                    pos2(rect.left() + 14.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    s.tr("flag.unread"),
+                    FontId::proportional(8.5),
+                    pal.dim,
+                );
+            }
+            LaneContent::Group { .. } => {}
+        }
+    }
+    cx.u.perf.wave_vertices = mesh.vertices.len();
+    lane_painter.add(Shape::mesh(mesh));
+    for (r, s) in strokes {
+        plot_painter.rect_stroke(r, 2.0, s, egui::StrokeKind::Inside);
+    }
+    let _ = char_px;
+    // the texts under the plot's one clip; a text wider than its box is not drawn
+    for (r, t, c) in texts {
+        let g = plot_painter.layout_no_wrap(t, font.clone(), c);
+        if g.size().x <= r.width() - 2.0 {
+            plot_painter.galley(r.center() - g.size() / 2.0, g, c);
+        }
+    }
+    n_shapes
+}
+
+fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
+    let d = s.doc.as_ref()?;
+    match k {
+        LaneKind::Digital(i) => Some(RowKey::Channel(d.lines.get(*i)?.name.clone())),
+        LaneKind::Analog(i) => Some(RowKey::Channel(d.analog.get(*i)?.name.clone())),
+        LaneKind::Bus(id) => Some(RowKey::Bus(*id)),
+        _ => None,
+    }
+}
+
+/// The pulse under the pointer, or the item under it, beside the pointer.
+#[allow(clippy::too_many_arguments)]
+fn pointer_tip(
+    painter: &egui::Painter,
+    cx: &Ctx,
+    scene: &Scene,
+    rect: Rect,
+    plot_l: f32,
+    lanes_y0: f32,
+    hover: Option<Pos2>,
+) {
+    let pal = cx.u.pal;
+    let Some(p) = hover else { return };
+    let s = &*cx.s;
+    let axis = s.axis();
+    let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(1.0);
+    let lane = scene
+        .lanes
+        .iter()
+        .find(|l| p.y >= lanes_y0 + l.y && p.y < lanes_y0 + l.y + l.lane.height);
+    let mut text = None;
+    let mut below = p.y + 14.0;
+    if let Some(pu) = s.hover_pulse() {
+        let mut t = format!("{} {}", if pu.level == 1 { "H" } else { "L" }, s.tr("m.width"));
+        if let Some(w) = pu.width() {
+            t += &format!(" {}", axis.duration(w as f64));
+        }
+        if let Some(per) = pu.period() {
+            t += &format!(
+                "\n{} {} · {} · {} {:.1}%",
+                s.tr("m.period"),
+                axis.duration(per as f64),
+                wireskein_view::time::fmt_freq(hz / per as f64),
+                s.tr("m.duty"),
+                pu.duty().unwrap_or(0.0) * 100.0
+            );
+        }
+        if let Some(l) = lane {
+            below = lanes_y0 + l.y + l.lane.height + 2.0;
+            if let (Some(a), Some(b)) = (pu.prev, pu.next) {
+                let (xa, xb) = (
+                    plot_l + scene.viewport.x_of(a as f64),
+                    plot_l + scene.viewport.x_of(b as f64),
+                );
+                let yb = lanes_y0 + l.y + 2.0;
+                painter.line_segment([pos2(xa, yb), pos2(xb, yb)], Stroke::new(2.0, pal.accent));
+            }
+        }
+        text = Some(t);
+    } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
+        let x = p.x - plot_l;
+        if let (Some(b), Some(LaneKind::Ann { claim, layer })) = (
+            boxes.iter().find(|b| x >= b.x0 && x <= b.x1.max(b.x0 + 1.0)),
+            lane.map(|l| &l.lane.kind),
+        ) && let Some(row) = b.row
+            && let Some(l) = s.analysis().and_then(|a| a.layer(*claim, *layer))
+        {
+            let it = l.track.item(row);
+            text = Some(format!(
+                "{}\n{} – {} · {}",
+                l.track.text(row),
+                axis.label(it.s as f64),
+                axis.label(it.e as f64),
+                s.tr(match it.status {
+                    Status::Ok => "status.ok",
+                    Status::Note => "status.note",
+                    Status::Warn => "status.warn",
+                    Status::Error => "status.error",
+                    Status::Unread => "status.unread",
+                })
+            ));
+        }
+    }
+    let Some(t) = text else { return };
+    let g = painter.layout_no_wrap(t, FontId::proportional(11.5), pal.text);
+    let at = pos2(
+        (p.x + 12.0).min(rect.right() - g.size().x - 6.0),
+        below.min(rect.bottom() - g.size().y - 4.0),
+    );
+    let r = Rect::from_min_size(at, g.size()).expand(3.0);
+    painter.rect_filled(r, 3.0, pal.bg.gamma_multiply(0.94));
+    painter.rect_stroke(r, 3.0, Stroke::new(1.0, pal.grid), egui::StrokeKind::Inside);
+    painter.galley(at, g, pal.text);
+}
+
+struct Areas {
+    plot_l: f32,
+    mm: Rect,
+    ruler: Rect,
+    sect: Rect,
+    plot: Rect,
+    lanes_top: f32,
+}
+
+/// The pointer, the wheel and drags as commands (before the scene is asked for, so it shows them at once).
+fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &mut WaveUi, a: Areas) {
+    let Some(vp) = cx.s.view_by(view).map(|v| v.vp) else {
+        return;
+    };
+    let n = cx.s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+    let hover = resp.hover_pos();
+    let pressed = ui.input(|i| i.pointer.any_pressed());
+    if (pressed && hover.is_some() || resp.dragged()) && cx.s.focus != view {
+        cx.run(Command::FocusView(view));
+    }
+    let shift = ui.input(|i| i.modifiers.shift);
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    let in_plot = |p: Pos2| p.x >= a.plot_l && p.y >= a.lanes_top;
+
+    // the pointer over the lanes: its tick and line
+    match hover.filter(|p| in_plot(*p)) {
+        Some(p) => {
+            let t = vp.t_of(p.x - a.plot_l);
+            let line = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y).and_then(|l| l.1);
+            if cx.s.hover != Some((t, line)) {
+                cx.run(Command::Hover { t, line });
+            }
+            cx.u.hover_view = Some(view.0);
+        }
+        None => {
+            if cx.u.hover_view == Some(view.0) {
+                cx.u.hover_view = None;
+                cx.run(Command::HoverEnd);
+            }
+        }
+    }
+
+    // the wheel
+    if let Some(p) = hover {
+        let (sd, zd) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+        if p.x < a.plot_l && p.y >= a.lanes_top {
+            st.scroll_y = (st.scroll_y - sd.y).max(0.0);
+        } else {
+            let f = (sd.y as f64 * 0.003).exp() * zd as f64;
+            if f != 1.0 {
+                let x = if p.y < a.ruler.top() {
+                    vp.width / 2.0
+                } else {
+                    p.x - a.plot_l
+                };
+                cx.run(Command::ZoomAt { x, factor: f });
+                st.vel = 0.0;
+            }
+            if sd.x != 0.0 {
+                cx.run(Command::Pan { px: -sd.x });
+            }
+        }
+    }
+    let total_h: f32 =
+        cx.s.doc
+            .as_ref()
+            .map(|d| cx.s.layout.lanes(d).iter().map(|l| l.height).sum())
+            .unwrap_or(0.0);
+    st.scroll_y = st.scroll_y.min((total_h - a.plot.height() + 20.0).max(0.0));
+
+    // drags
+    let press = ui.input(|i| i.pointer.press_origin());
+    let secondary = resp.drag_started_by(egui::PointerButton::Secondary);
+    if resp.drag_started() {
+        st.on_minimap = press.is_some_and(|p| a.mm.top() <= p.y && p.y < a.ruler.top() && p.x >= a.plot_l);
+        st.grab = None;
+        st.row_drag = None;
+        if let Some(p) = press {
+            if p.x < a.plot_l && p.y >= a.lanes_top {
+                // a row's label: reordered by dragging
+                if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
+                    && let Some(k) = row_key(cx.s, &lane.kind)
+                {
+                    st.row_drag = Some((k, p.y));
+                }
+            } else if (a.ruler.top()..a.ruler.bottom()).contains(&p.y) {
+                st.grab = grab_at(cx, &vp, p.x - a.plot_l);
+            } else if !st.on_minimap && in_plot(p) && (secondary || shift) {
+                st.select_from = Some((p.x - a.plot_l, secondary));
+            }
+        }
+    }
+    if resp.dragged()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        if st.on_minimap {
+            let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
+            cx.run(Command::CenterOn { t });
+        } else if let Some(g) = st.grab {
+            let t = vp.t_of(p.x - a.plot_l).round() as Tick;
+            match g {
+                Grab::Marker(id) => cx.run(Command::MoveMarker { id, t }),
+                Grab::Cursor(which) => cx.run(Command::SetCursor { which, t }),
+            };
+        } else if st.row_drag.is_none() && st.select_from.is_none() && press.is_some_and(in_plot) {
+            let d = resp.drag_delta().x;
+            if d != 0.0 {
+                cx.run(Command::Pan { px: -d });
+            }
+            st.vel = 0.0;
+            st.drag_hist.push((ui.input(|i| i.time), d));
+            if st.drag_hist.len() > 6 {
+                st.drag_hist.remove(0);
+            }
+        }
+    }
+    if resp.drag_stopped() {
+        let end = resp.interact_pointer_pos();
+        if let (Some((x0, zoom)), Some(p)) = (st.select_from.take(), end) {
+            let x1 = p.x - a.plot_l;
+            if (x1 - x0).abs() > 3.0 {
+                let (t0, t1) = (vp.t_of(x0.min(x1)).round() as Tick, vp.t_of(x0.max(x1)).round() as Tick);
+                cx.run(Command::SelectRange { t0, t1 });
+                if zoom {
+                    cx.run(Command::ZoomToRange);
+                }
+            }
+        } else if let (Some((k, _)), Some(p)) = (st.row_drag.take(), end) {
+            // the row dropped where the pointer is: before the row under it
+            if let Some(to) = drop_index(cx.s, p.y - a.lanes_top + st.scroll_y, &k) {
+                cx.run(Command::MoveRow { row: k, to });
+            }
+        } else if st.grab.is_none() && !st.on_minimap && st.drag_hist.len() >= 2 {
+            let (t0, _) = st.drag_hist[0];
+            let (t1, _) = *st.drag_hist.last().unwrap_or(&(t0, 0.0));
+            let sum: f32 = st.drag_hist.iter().skip(1).map(|x| x.1).sum();
+            if t1 > t0 {
+                st.vel = -sum / (t1 - t0) as f32;
+            }
+        }
+        st.drag_hist.clear();
+        st.grab = None;
+        st.on_minimap = false;
+    }
+    if st.vel != 0.0 && !resp.dragged() {
+        cx.run(Command::Pan { px: st.vel * dt });
+        st.vel *= (-dt * 4.0).exp();
+        if st.vel.abs() < 20.0 {
+            st.vel = 0.0;
+        }
+        ui.ctx().request_repaint();
+    }
+
+    // clicks
+    if resp.clicked() || resp.double_clicked() {
+        let Some(p) = resp.interact_pointer_pos() else { return };
+        if a.mm.top() <= p.y && p.y < a.ruler.top() && p.x >= a.plot_l {
+            let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
+            cx.run(Command::CenterOn { t });
+        } else if (a.sect.top()..a.sect.bottom()).contains(&p.y) && p.x >= a.plot_l {
+            let x = p.x - a.plot_l;
+            let hit = cx.s.run_sections().into_iter().find_map(|(i, s)| {
+                let (t0, t1) = s.window.unwrap_or((0, n));
+                (vp.x_of(t0 as f64) <= x && x <= vp.x_of(t1 as f64)).then_some(i)
+            });
+            if let Some(i) = hit {
+                cx.run(Command::ShowSection(i));
+            }
+        } else if p.x < a.plot_l && p.y >= a.lanes_top {
+            if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
+                && let LaneKind::Group(id) = lane.kind
+            {
+                let collapsed = cx.s.layout.groups.iter().any(|g| g.id == id && g.collapsed);
+                cx.run(Command::CollapseGroup {
+                    id,
+                    collapsed: !collapsed,
+                });
+            }
+        } else if in_plot(p) {
+            let t = vp.t_of(p.x - a.plot_l);
+            if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
+                && let LaneKind::Ann { claim, layer } = lane.kind
+                && let Some(l) = cx.s.analysis().and_then(|an| an.layer(claim, layer))
+                && let Some(row) = l.track.hit(t as Tick)
+            {
+                let it = *l.track.item(row);
+                cx.run(Command::SelectItem {
+                    item: ItemRef { claim, layer, row },
+                    from: None,
+                });
+                if resp.double_clicked() {
+                    let w = (it.e - it.s).max(1) as f64;
+                    cx.run(Command::ShowRange {
+                        t0: it.s as f64 - w * 0.25,
+                        t1: it.e as f64 + w * 0.25,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// The marker or cursor within `GRAB_PX` of x on the ruler.
+fn grab_at(cx: &Ctx, vp: &Viewport, x: f32) -> Option<Grab> {
+    for (k, c) in [Cursor::A, Cursor::B].into_iter().enumerate() {
+        if let Some(t) = cx.s.cursors[k]
+            && (vp.x_of(t as f64) - x).abs() <= GRAB_PX
+        {
+            return Some(Grab::Cursor(c));
+        }
+    }
+    let d = cx.s.doc.as_ref()?;
+    d.markers
+        .iter()
+        .find(|m| (vp.x_of(m.t as f64) - x).abs() <= GRAB_PX)
+        .map(|m| Grab::Marker(m.id))
+}
+
+/// Where a row dropped at y (of the lanes) goes in the layout's order.
+fn drop_index(s: &Session, y: f32, k: &RowKey) -> Option<usize> {
+    let target = match s.lane_at(y) {
+        Some((lane, _)) => row_key(s, &lane.kind)?,
+        None => return Some(s.layout.order.len()),
+    };
+    if &target == k {
+        return None;
+    }
+    let to = s.layout.order.iter().position(|r| *r == target)?;
+    Some(to)
+}
+
+fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
+    let s = &*cx.s;
+    let label = |id: &str| {
+        let c = wireskein_view::command::info(id);
+        let keys = s.keymap.keys_of(id);
+        let name = c.map(|c| c.label(s.lang)).unwrap_or(id);
+        match keys.first() {
+            Some(k) => format!("{name}  ({k})"),
+            None => name.to_string(),
+        }
+    };
+    let items: Vec<(String, &str)> = [
+        "cursor.a",
+        "cursor.b",
+        "cursor.clear",
+        "marker.add",
+        "view.zoom_range",
+        "range.clear",
+        "export.range",
+        "export.png",
+        "view.fit",
+        "view.add",
+    ]
+    .iter()
+    .map(|id| (label(id), *id))
+    .collect();
+    let span = s.selection;
+    let span_label = s.tr("ui.span_marker").to_string();
+    let mut picked: Option<Command> = None;
+    resp.context_menu(|ui| {
+        for (l, id) in &items {
+            if ui.button(l).clicked() {
+                picked = cx.s.command_for(id);
+                ui.close();
+            }
+        }
+        if let Some((t0, t1)) = span
+            && ui.button(&span_label).clicked()
+        {
+            picked = Some(Command::AddSpanMarker { t0, t1, name: None });
+            ui.close();
+        }
+    });
+    if let Some(c) = picked {
+        if cx.s.focus != view {
+            cx.run(Command::FocusView(view));
+        }
+        if let Command::Ui(UiAction::ExportPng) = c {
+            cx.u.png_view = Some(view.0);
+        }
+        cx.run(c);
+    }
+}

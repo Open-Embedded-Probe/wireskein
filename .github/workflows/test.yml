@@ -21,10 +21,11 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --exclude wireskein-py --locked
 
+      # wireskein-gui (eframe / egui 0.37) needs 1.95, its own rust-version; the rest keeps the workspace's
       - name: Build with the oldest Rust (rust-version 1.88)
         run: |
           rustup toolchain install 1.88 --profile minimal
-          cargo +1.88 check --workspace --locked
+          cargo +1.88 check --workspace --exclude wireskein-gui --locked
 
   rust-os:
     # the parts of the Rust core that differ by OS (the OEP client's host clock, serial ports, DNS-SD, kept sessions;

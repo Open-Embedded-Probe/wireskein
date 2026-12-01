@@ -1,0 +1,1440 @@
+//! The app: a session of the GUI core and the frontend's own state (the theme, the panels' dock, windows, input in
+//! progress). Every change of what is shown goes to the session as a command (`Ctx::run`); what the session gives
+//! back for the frontend (`Outcome::Ui`, an export's text) is handled here. Background jobs run on two threads.
+
+use crate::args::Args;
+use crate::config::Config;
+use crate::list::ListUi;
+use crate::theme::{self, JpFont, Pal};
+use crate::wave::WaveUi;
+use eframe::egui::{self, RichText};
+use egui_dock::tab_viewer::OnCloseResponse;
+use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use wireskein_view::command::{Command, UiAction, ViewId};
+use wireskein_view::job::Job;
+use wireskein_view::list::ListId;
+use wireskein_view::text::tr;
+use wireskein_view::{Lang, Outcome, Session};
+
+// the parts of a frame the app times itself (the bench's breakdown, as the prototype's)
+pub const P_WAVE: usize = 0;
+pub const P_MINIMAP: usize = 1;
+pub const P_LIST: usize = 2;
+pub const P_MEASURE: usize = 3;
+pub const P_OTHER_TABS: usize = 4;
+pub const P_BARS: usize = 5;
+pub const P_DOCK: usize = 6;
+pub const P_APP: usize = 7;
+/// the main thread's CPU time (meter.rs: Linux and Windows)
+pub const P_CPU: usize = 8;
+pub const P_N: usize = 9;
+
+/// Frame times and the parts of a frame (the status line and the bench).
+#[derive(Default)]
+pub struct Perf {
+    frames: VecDeque<(f64, f32)>,
+    wave_ms: VecDeque<f32>,
+    pub shapes: usize,
+    pub acc: [f64; P_N],
+    pub wave_vertices: usize,
+    /// waveform panels drawn with the recording since it was opened
+    pub drawn: u64,
+}
+
+impl Perf {
+    pub fn frame(&mut self, now: f64, dt_ms: f32) {
+        self.frames.push_back((now, dt_ms));
+        while self.frames.front().is_some_and(|f| now - f.0 > 1.0) {
+            self.frames.pop_front();
+        }
+    }
+    pub fn wave(&mut self, ms: f32, shapes: usize) {
+        self.wave_ms.push_back(ms);
+        if self.wave_ms.len() > 120 {
+            self.wave_ms.pop_front();
+        }
+        self.shapes = shapes;
+    }
+    pub fn fps(&self) -> (f32, f32) {
+        let n = self.frames.len() as f32;
+        (n, self.frames.iter().map(|f| f.1).sum::<f32>() / n.max(1.0))
+    }
+    pub fn wave_avg(&self) -> f32 {
+        self.wave_ms.iter().sum::<f32>() / (self.wave_ms.len().max(1) as f32)
+    }
+}
+
+/// A panel of the dock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tab {
+    Wave(u32),
+    List(u32),
+    Measure,
+    Markers,
+    Channels,
+    Buses,
+    Search,
+    Jobs,
+    Recording,
+    Run,
+    Decode,
+    Keys,
+    Capture,
+    Perf,
+}
+
+impl Tab {
+    /// The panels one of which is enough (the others can be many).
+    pub const SINGLE: [Tab; 12] = [
+        Tab::Measure,
+        Tab::Markers,
+        Tab::Channels,
+        Tab::Buses,
+        Tab::Search,
+        Tab::Jobs,
+        Tab::Recording,
+        Tab::Run,
+        Tab::Decode,
+        Tab::Keys,
+        Tab::Capture,
+        Tab::Perf,
+    ];
+    pub fn text_key(&self) -> &'static str {
+        match self {
+            Tab::Wave(_) => "panel.wave",
+            Tab::List(_) => "panel.list",
+            Tab::Measure => "panel.measure",
+            Tab::Markers => "panel.markers",
+            Tab::Channels => "panel.channels",
+            Tab::Buses => "panel.claims",
+            Tab::Search => "panel.search",
+            Tab::Jobs => "panel.jobs",
+            Tab::Recording => "panel.info",
+            Tab::Run => "panel.run",
+            Tab::Decode => "panel.decode",
+            Tab::Keys => "panel.keys",
+            Tab::Capture => "panel.capture",
+            Tab::Perf => "panel.perf",
+        }
+    }
+}
+
+/// A file the app asks where to save, or a recording to open.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prompt {
+    Open { path: String },
+    Save { what: SaveWhat, path: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SaveWhat {
+    Text { text: String },
+    Range,
+    Png { rgba: Arc<Vec<u8>>, w: u32, h: u32 },
+}
+
+/// The frontend's state the panels share (none of it is the recording's or how it is looked at: that is the
+/// session's).
+pub struct Ui {
+    pub pal: Pal,
+    pub font: JpFont,
+    pub status: Option<(String, bool, Instant)>,
+    pub palette: Option<(String, usize)>,
+    pub keys_open: bool,
+    /// a command waiting for the key to bind to it
+    pub binding: Option<String>,
+    pub prompt: Option<Prompt>,
+    pub search_text: String,
+    pub focus_search: bool,
+    pub note_text: String,
+    pub rename: Option<(String, String)>,
+    pub wave_rects: HashMap<u32, egui::Rect>,
+    pub waves: HashMap<u32, WaveUi>,
+    pub lists: HashMap<u32, ListUi>,
+    pub hover_view: Option<u32>,
+    /// the view to save as PNG (the focused one when None)
+    pub png_view: Option<u32>,
+    /// a screenshot asked for: the view's rect and where it goes (None: the save prompt)
+    pub shot_wanted: Option<(egui::Rect, Option<PathBuf>)>,
+    /// screenshots as the integration gives them back
+    pub shots: Arc<Mutex<Vec<Arc<egui::ColorImage>>>>,
+    pub decode: crate::panels::DecodeForm,
+    pub perf: Perf,
+    pub actions: Vec<UiAction>,
+    pub detach: Vec<u32>,
+    pub recent: Vec<String>,
+    /// OS file dialogs (off in tests and the bench)
+    pub dialogs: bool,
+    pub bench_running: bool,
+}
+
+impl Ui {
+    pub fn message(&mut self, text: impl Into<String>, error: bool) {
+        self.status = Some((text.into(), error, Instant::now()));
+    }
+}
+
+/// What a panel works with: the session and the frontend's state.
+pub struct Ctx<'a> {
+    pub s: &'a mut Session,
+    pub u: &'a mut Ui,
+}
+
+impl Ctx<'_> {
+    /// A command applied: its error said in the status line, its outcome handled. True when done.
+    pub fn run(&mut self, c: Command) -> bool {
+        match self.s.apply(c) {
+            Ok(Outcome::None) => true,
+            Ok(Outcome::Text { name, text, .. }) => {
+                let path = default_dir().join(name).to_string_lossy().to_string();
+                self.u.prompt = Some(Prompt::Save {
+                    what: SaveWhat::Text { text },
+                    path,
+                });
+                true
+            }
+            Ok(Outcome::Ui(a)) => {
+                self.u.actions.push(a);
+                true
+            }
+            Err(e) => {
+                self.u.message(e, true);
+                false
+            }
+        }
+    }
+    /// A string of the core's catalogue in the session's language.
+    pub fn t<'k>(&self, key: &'k str) -> &'k str {
+        tr(key, self.s.lang)
+    }
+}
+
+/// A screenshot of the window asked for; it comes back into `shots`.
+pub fn request_shot(ctx: &egui::Context, shots: &Arc<Mutex<Vec<Arc<egui::ColorImage>>>>) {
+    let shots = shots.clone();
+    let c = ctx.clone();
+    ctx.request_screenshot(move |img| {
+        if let Ok(mut v) = shots.lock() {
+            v.push(img);
+        }
+        c.request_repaint();
+    });
+}
+
+/// Where files are offered to be saved first: the home directory, else the current one.
+pub fn default_dir() -> PathBuf {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(home)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Jobs run on threads of their own; their results come back to the frame.
+struct Workers {
+    tx: Sender<Job>,
+    rx: Receiver<Job>,
+    out: usize,
+    n: usize,
+}
+
+impl Workers {
+    fn new(n: usize, ctx: Option<egui::Context>) -> Workers {
+        let (tx, job_rx) = channel::<Job>();
+        let (done_tx, rx) = channel::<Job>();
+        let job_rx = Arc::new(Mutex::new(job_rx));
+        for k in 0..n {
+            let job_rx = job_rx.clone();
+            let done_tx = done_tx.clone();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("wireskein-job-{k}"))
+                .spawn(move || {
+                    loop {
+                        let job = { job_rx.lock().map(|r| r.recv()) };
+                        let Ok(Ok(mut job)) = job else { break };
+                        job.run();
+                        if done_tx.send(job).is_err() {
+                            break;
+                        }
+                        if let Some(c) = &ctx {
+                            c.request_repaint();
+                        }
+                    }
+                });
+        }
+        Workers { tx, rx, out: 0, n }
+    }
+    /// Jobs given back finished; new ones handed out while a thread is free.
+    fn pump(&mut self, s: &mut Session) {
+        while let Ok(j) = self.rx.try_recv() {
+            self.out -= 1;
+            s.finish_job(j);
+        }
+        while self.out < self.n {
+            let Some(j) = s.take_job() else { break };
+            if self.tx.send(j).is_ok() {
+                self.out += 1;
+            }
+        }
+    }
+}
+
+/// The times a recording took to open, to its first picture, its summaries and its analysis (the bench).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Opening {
+    pub at: Option<Instant>,
+    pub read_ms: f64,
+    pub first_paint: Option<f64>,
+    pub summaries_s: Option<f64>,
+    pub analysis_s: Option<f64>,
+}
+
+pub struct App {
+    pub s: Session,
+    pub u: Ui,
+    pub dock: DockState<Tab>,
+    pub config: Config,
+    config_path: Option<PathBuf>,
+    config_dirty: bool,
+    config_saved: Instant,
+    workers: Option<Workers>,
+    pub opening: Opening,
+    pub args: Args,
+    pub bench: Option<crate::bench::Bench>,
+    last_frame: Option<Instant>,
+    last_cpu: Option<f64>,
+    pub frames: u64,
+    pub gpu: String,
+    pub present: String,
+    os_lists: Vec<u32>,
+    shot_done: bool,
+    title: String,
+    /// the fonts and theme not yet put into the frame's context (headless)
+    pending_init: bool,
+}
+
+/// A layout of the panels by name ("standard", "list", "two").
+pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
+    let v1 = s.views[0].id.0;
+    let l1 = s.lists[0].id.0;
+    let side = vec![
+        Tab::Measure,
+        Tab::Markers,
+        Tab::Buses,
+        Tab::Channels,
+        Tab::Recording,
+        Tab::Run,
+        Tab::Decode,
+        Tab::Jobs,
+        Tab::Capture,
+    ];
+    match kind {
+        "list" => {
+            let mut d = DockState::new(vec![Tab::Wave(v1)]);
+            let t = d.main_surface_mut();
+            let [_, b] = t.split_below(NodeIndex::root(), 0.5, vec![Tab::List(l1), Tab::Search]);
+            t.split_right(b, 0.62, side);
+            d
+        }
+        "two" => {
+            let v2 = if s.views.len() > 1 {
+                s.views[1].id.0
+            } else {
+                let focus = s.focus;
+                let _ = s.apply(Command::AddView);
+                let id = s.focus.0;
+                let _ = s.apply(Command::FocusView(focus));
+                id
+            };
+            let mut d = DockState::new(vec![Tab::Wave(v1)]);
+            let t = d.main_surface_mut();
+            let [a, _] = t.split_below(NodeIndex::root(), 0.5, vec![Tab::Wave(v2)]);
+            let [_, r] = t.split_right(a, 0.7, vec![Tab::List(l1), Tab::Search]);
+            t.split_below(r, 0.5, side);
+            d
+        }
+        _ => {
+            let mut d = DockState::new(vec![Tab::Wave(v1)]);
+            let t = d.main_surface_mut();
+            let [_, r] = t.split_right(NodeIndex::root(), 0.68, vec![Tab::List(l1), Tab::Search]);
+            t.split_below(r, 0.55, side);
+            d
+        }
+    }
+}
+
+/// The dock's waveform and list panels mapped onto the session's views and lists (a layout kept from another run
+/// names ids this session has not: they are made, or the panel dropped).
+fn adopt(dock: &mut DockState<Tab>, s: &mut Session) {
+    let mut views: Vec<u32> = vec![];
+    let mut lists: Vec<u32> = vec![];
+    for (_, t) in dock.iter_all_tabs() {
+        match t {
+            Tab::Wave(v) => views.push(*v),
+            Tab::List(l) => lists.push(*l),
+            _ => {}
+        }
+    }
+    let mut vmap = HashMap::new();
+    for (k, v) in views.iter().enumerate() {
+        let id = if k < s.views.len() {
+            s.views[k].id.0
+        } else {
+            let focus = s.focus;
+            let _ = s.apply(Command::AddView);
+            let id = s.focus.0;
+            let _ = s.apply(Command::FocusView(focus));
+            id
+        };
+        vmap.insert(*v, id);
+    }
+    let mut lmap = HashMap::new();
+    for (k, l) in lists.iter().enumerate() {
+        let id = if k < s.lists.len() {
+            s.lists[k].id.0
+        } else {
+            let _ = s.apply(Command::AddList);
+            s.lists.last().map(|l| l.id.0).unwrap_or(1)
+        };
+        lmap.insert(*l, id);
+    }
+    for (_, t) in dock.iter_all_tabs_mut() {
+        match t {
+            Tab::Wave(v) => *v = vmap[v],
+            Tab::List(l) => *l = lmap[l],
+            _ => {}
+        }
+    }
+}
+
+impl App {
+    /// The app without a window (tests): fonts carried, no OS dialogs, jobs stepped in the frame.
+    /// Its fonts and theme go into the context of its first frame.
+    pub fn headless(args: Args) -> App {
+        let ctx = egui::Context::default();
+        let mut a = App::with(&ctx, args, JpFont::Carried, false, None);
+        a.u.dialogs = false;
+        a.pending_init = true;
+        a
+    }
+
+    /// The app in its window (`cc` from eframe).
+    pub fn new(cc: &eframe::CreationContext, args: Args) -> App {
+        let font = theme::install_fonts(&cc.egui_ctx, true);
+        let path = if args.no_config { None } else { crate::config::path() };
+        let mut a = App::with(&cc.egui_ctx, args, font, true, path);
+        if let Some(rs) = &cc.wgpu_render_state {
+            let i = rs.adapter.get_info();
+            a.gpu = format!(
+                "{} ({:?}, {:?}, driver {} {}), target {:?}",
+                i.name, i.backend, i.device_type, i.driver, i.driver_info, rs.target_format
+            );
+            a.present = crate::bench::present_info(cc, rs, &a.args);
+        }
+        a
+    }
+
+    fn with(ctx: &egui::Context, args: Args, font: JpFont, threads: bool, config_path: Option<PathBuf>) -> App {
+        let config = config_path.as_deref().map(Config::load_from).unwrap_or_default();
+        let mut s = Session::new();
+        let lang = args
+            .lang
+            .as_deref()
+            .map(Lang::of_locale)
+            .or(config.lang)
+            .unwrap_or_else(|| {
+                let l = ["LC_ALL", "LC_MESSAGES", "LANG"]
+                    .iter()
+                    .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+                    .unwrap_or_default();
+                Lang::of_locale(&l)
+            });
+        let _ = s.apply(Command::SetLang(lang));
+        if let Some(k) = &config.keymap {
+            let _ = s.apply(Command::SetKeymap(k.clone()));
+        }
+        let _ = s.apply(Command::SetSnap(config.snap));
+        let dark = args.dark.or(config.dark).unwrap_or(true);
+        ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        let named = args.layout.clone();
+        let mut dock = match named.as_deref() {
+            Some(n) if config.layouts.contains_key(n) => {
+                serde_json::from_value::<DockState<Tab>>(config.layouts[n].clone()).ok()
+            }
+            Some(n) => Some(preset(n, &mut s)),
+            None => config
+                .dock
+                .clone()
+                .and_then(|v| serde_json::from_value::<DockState<Tab>>(v).ok()),
+        }
+        .unwrap_or_else(|| preset("standard", &mut s));
+        adopt(&mut dock, &mut s);
+        let bench = args.bench.clone().map(crate::bench::Bench::new);
+        let u = Ui {
+            pal: theme::pal(dark),
+            font,
+            status: None,
+            palette: None,
+            keys_open: false,
+            binding: None,
+            prompt: None,
+            search_text: String::new(),
+            focus_search: false,
+            note_text: String::new(),
+            rename: None,
+            wave_rects: HashMap::new(),
+            waves: HashMap::new(),
+            lists: HashMap::new(),
+            hover_view: None,
+            png_view: None,
+            shot_wanted: None,
+            shots: Default::default(),
+            decode: Default::default(),
+            perf: Perf::default(),
+            actions: vec![],
+            detach: vec![],
+            recent: config.recent.clone(),
+            dialogs: true,
+            bench_running: bench.is_some(),
+        };
+        let mut app = App {
+            s,
+            u,
+            dock,
+            config,
+            config_path,
+            config_dirty: false,
+            config_saved: Instant::now(),
+            workers: threads.then(|| Workers::new(2, Some(ctx.clone()))),
+            opening: Opening::default(),
+            args,
+            bench,
+            last_frame: None,
+            last_cpu: None,
+            frames: 0,
+            gpu: String::new(),
+            present: String::new(),
+            os_lists: vec![],
+            shot_done: false,
+            title: String::new(),
+            pending_init: false,
+        };
+        if let Some(n) = app.args.synth {
+            let lines = app.args.lines;
+            app.open_with(Command::OpenSynth { changes: n, lines }, None);
+        } else if let Some(p) = app.args.file.clone() {
+            app.open_path(&p.to_string_lossy());
+        }
+        app
+    }
+
+    /// A path opened: a run (a directory, or its run.json) or a recording.
+    pub fn open_path(&mut self, p: &str) {
+        let path = std::path::Path::new(p);
+        let run = path.is_dir() || path.file_name().is_some_and(|n| n == "run.json");
+        let cmd = if run {
+            Command::OpenRun {
+                path: p.into(),
+                capture: None,
+            }
+        } else {
+            Command::OpenPath {
+                path: p.into(),
+                part: self.args.part,
+            }
+        };
+        self.open_with(cmd, Some(p.to_string()));
+    }
+
+    fn open_with(&mut self, cmd: Command, path: Option<String>) {
+        self.keep_channels();
+        let t = Instant::now();
+        let ok = Ctx {
+            s: &mut self.s,
+            u: &mut self.u,
+        }
+        .run(cmd);
+        if !ok {
+            return;
+        }
+        self.opening = Opening {
+            at: Some(t),
+            read_ms: t.elapsed().as_secs_f64() * 1e3,
+            ..Default::default()
+        };
+        self.u.perf.drawn = 0;
+        self.u.waves.clear();
+        if let Some(p) = path {
+            self.config.opened(&p);
+            self.u.recent = self.config.recent.clone();
+            if let Some(file) = self.recording_path()
+                && let Some(l) = self.config.channels_of(&file)
+                && let Ok(l) = serde_json::from_value(l.clone())
+            {
+                let _ = self.s.apply(Command::SetLayout(l));
+            }
+            self.config_dirty = true;
+        }
+        let _ = self.s.apply(Command::Fit);
+    }
+
+    /// The recording's path on a disk, if it has one.
+    fn recording_path(&self) -> Option<String> {
+        match &self.s.doc.as_ref()?.source {
+            wireskein_view::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
+            _ => None,
+        }
+    }
+
+    /// The channel layout of the recording open kept for the next time it is opened.
+    fn keep_channels(&mut self) {
+        if let Some(p) = self.recording_path()
+            && let Ok(v) = serde_json::to_value(&self.s.layout)
+        {
+            self.config.keep_channels(&p, v);
+            self.config_dirty = true;
+        }
+    }
+
+    fn save_config(&mut self) {
+        let Some(p) = self.config_path.clone() else { return };
+        self.config.lang = Some(self.s.lang);
+        self.config.dark = Some(self.u.pal.dark);
+        self.config.keymap = Some(self.s.keymap.clone());
+        self.config.snap = self.s.snap;
+        self.config.dock = serde_json::to_value(&self.dock).ok();
+        if let Err(e) = self.config.save_to(&p) {
+            self.u.message(format!("{}: {e}", p.display()), true);
+        }
+        self.config_dirty = false;
+        self.config_saved = Instant::now();
+    }
+
+    fn ctx(&mut self) -> Ctx<'_> {
+        Ctx {
+            s: &mut self.s,
+            u: &mut self.u,
+        }
+    }
+
+    /// Keys: the palette's and the binding's first, else the keymap's commands.
+    fn keys(&mut self, ui: &egui::Ui) {
+        let events: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        if self.u.palette.is_some() {
+            return;
+        }
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        for (k, m) in events {
+            if let Some(id) = self.u.binding.clone() {
+                if k == egui::Key::Escape {
+                    self.u.binding = None;
+                } else if let Some(c) = crate::keys::chords(k, m).into_iter().next() {
+                    let _ = self.s.apply(Command::BindKey {
+                        chord: c,
+                        id: id.as_str().into(),
+                    });
+                    self.u.binding = None;
+                    self.config_dirty = true;
+                }
+                continue;
+            }
+            for c in crate::keys::chords(k, m) {
+                if typing && !(c.ctrl || c.alt || k == egui::Key::Escape) {
+                    break;
+                }
+                if let Some(cmd) = self.s.command_for_key(&c) {
+                    self.ctx().run(cmd);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// What the session handed back for the frontend.
+    fn actions(&mut self, ctx: &egui::Context) {
+        for a in std::mem::take(&mut self.u.actions) {
+            match a {
+                UiAction::OpenPalette => self.u.palette = Some((String::new(), 0)),
+                UiAction::ShowKeys => {
+                    self.u.keys_open = true;
+                    self.show_tab(Tab::Keys);
+                }
+                UiAction::OpenFile | UiAction::OpenRun => {
+                    let path = self.u.recent.first().cloned().unwrap_or_default();
+                    self.u.prompt = Some(Prompt::Open { path });
+                }
+                UiAction::ToggleTheme => {
+                    let dark = !self.u.pal.dark;
+                    self.u.pal = theme::pal(dark);
+                    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+                    self.config_dirty = true;
+                }
+                UiAction::FocusSearch => {
+                    self.u.focus_search = true;
+                    self.show_tab(Tab::Search);
+                }
+                UiAction::DetachList => {
+                    if let Some(l) = self.s.lists.first().map(|l| l.id.0) {
+                        self.u.detach.push(l);
+                    }
+                }
+                UiAction::AddAnalysis => self.show_tab(Tab::Decode),
+                UiAction::Capture => self.show_tab(Tab::Capture),
+                UiAction::ExportRange => match self.s.selection {
+                    Some(_) => {
+                        let name = self
+                            .s
+                            .doc
+                            .as_ref()
+                            .map(|d| d.title.trim_end_matches(".wireskein").to_string())
+                            .unwrap_or_default();
+                        self.u.prompt = Some(Prompt::Save {
+                            what: SaveWhat::Range,
+                            path: default_dir()
+                                .join(format!("{name}-range.wireskein"))
+                                .to_string_lossy()
+                                .into(),
+                        });
+                    }
+                    None => {
+                        let m = tr("msg.no_range", self.s.lang).to_string();
+                        self.u.message(m, true);
+                    }
+                },
+                UiAction::ExportPng => {
+                    let v = self.u.png_view.take().unwrap_or(self.s.focus.0);
+                    if let Some(r) = self.u.wave_rects.get(&v) {
+                        self.u.shot_wanted = Some((*r, None));
+                        request_shot(ctx, &self.u.shots);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A panel brought forward (added beside the first waveform if it is not in the dock).
+    fn show_tab(&mut self, t: Tab) {
+        if let Some(i) = self.dock.find_tab(&t) {
+            let _ = self.dock.set_active_tab(i);
+        } else {
+            self.dock.push_to_focused_leaf(t);
+        }
+    }
+
+    /// Screenshots asked for (the view as PNG, --shot) as they arrive.
+    fn screenshots(&mut self, ui: &egui::Ui) {
+        let shots: Vec<Arc<egui::ColorImage>> = self
+            .u
+            .shots
+            .lock()
+            .map(|mut v| std::mem::take(&mut *v))
+            .unwrap_or_default();
+        for img in shots {
+            let ppp = ui.ctx().pixels_per_point();
+            let [w, h] = img.size;
+            let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+            match self.u.shot_wanted.take() {
+                Some((r, to)) => {
+                    let x0 = ((r.left() * ppp).max(0.0) as usize).min(w);
+                    let y0 = ((r.top() * ppp).max(0.0) as usize).min(h);
+                    let cw = ((r.width() * ppp) as usize).min(w - x0);
+                    let ch = ((r.height() * ppp) as usize).min(h - y0);
+                    let px = crate::png::crop(&rgba, w, x0, y0, cw, ch);
+                    match to {
+                        Some(p) => self.write_png(&p, &px, cw as u32, ch as u32),
+                        None => {
+                            let name = self.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
+                            self.u.prompt = Some(Prompt::Save {
+                                what: SaveWhat::Png {
+                                    rgba: Arc::new(px),
+                                    w: cw as u32,
+                                    h: ch as u32,
+                                },
+                                path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
+                            });
+                        }
+                    }
+                }
+                None => {
+                    if let Some(p) = self.args.shot.clone() {
+                        self.write_png(&p, &rgba, w as u32, h as u32);
+                        self.shot_done = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_png(&mut self, p: &std::path::Path, px: &[u8], w: u32, h: u32) {
+        match std::fs::write(p, crate::png::encode(w, h, px)) {
+            Ok(()) => self
+                .u
+                .message(format!("{}: {}", tr("msg.saved", self.s.lang), p.display()), false),
+            Err(e) => self.u.message(format!("{}: {e}", p.display()), true),
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.s.lang;
+        let t = |k: &'static str| tr(k, lang);
+        let label = |id: &str| {
+            let name = wireskein_view::command::info(id).map(|c| c.label(lang)).unwrap_or(id);
+            match self.s.keymap.keys_of(id).first() {
+                Some(k) => format!("{name}    {k}"),
+                None => name.to_string(),
+            }
+        };
+        let mut cmds: Vec<String> = vec![];
+        let mut open: Option<String> = None;
+        let mut panels: Vec<Tab> = vec![];
+        let mut layout: Option<String> = None;
+        let mut save_layout = false;
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.strong("WireSkein");
+            ui.menu_button(t("menu.file"), |ui| {
+                for id in [
+                    "app.open",
+                    "app.open_run",
+                    "file.close",
+                    "file.prev_part",
+                    "file.next_part",
+                ] {
+                    if ui.button(label(id)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new(t("ui.recent")).small());
+                for p in self.u.recent.iter().take(crate::config::RECENT_MAX) {
+                    if ui.button(p).clicked() {
+                        open = Some(p.clone());
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.menu_button(t("ui.synth"), |ui| {
+                    for n in [1e6, 1e7, 1e8, 1e9] {
+                        if ui.button(format!("{n:.0e}")).clicked() {
+                            open = Some(format!("synth:{n}"));
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                for id in [
+                    "export.png",
+                    "export.range",
+                    "list.export_csv",
+                    "list.export_json",
+                    "marker.save",
+                ] {
+                    if ui.button(label(id)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(t("menu.view"), |ui| {
+                for id in [
+                    "view.fit",
+                    "view.zoom_in",
+                    "view.zoom_out",
+                    "view.back",
+                    "view.add",
+                    "list.add",
+                    "list.detach",
+                    "time.start",
+                    "time.trigger",
+                    "time.marker",
+                    "time.clock",
+                    "time.wall",
+                    "radix.hex",
+                    "radix.dec",
+                    "radix.bin",
+                    "radix.ascii",
+                ] {
+                    if ui.button(label(id)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(t("menu.analysis"), |ui| {
+                for id in [
+                    "analysis.run",
+                    "analysis.manual",
+                    "search.focus",
+                    "error.next",
+                    "error.prev",
+                    "run.next_ng",
+                    "run.prev_ng",
+                    "job.cancel_all",
+                ] {
+                    if ui.button(label(id)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(t("menu.panels"), |ui| {
+                for tab in Tab::SINGLE {
+                    if ui.button(t(tab.text_key())).clicked() {
+                        panels.push(tab);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new(t("ui.layouts")).small());
+                for (k, name) in [
+                    ("standard", "layout.standard"),
+                    ("list", "layout.list"),
+                    ("two", "layout.two"),
+                ] {
+                    if ui.button(t(name)).clicked() {
+                        layout = Some(k.into());
+                        ui.close();
+                    }
+                }
+                for name in self.config.layouts.keys() {
+                    if ui.button(format!("★ {name}")).clicked() {
+                        layout = Some(format!("kept:{name}"));
+                        ui.close();
+                    }
+                }
+                if ui.button(t("ui.keep_layout")).clicked() {
+                    save_layout = true;
+                    ui.close();
+                }
+            });
+            ui.menu_button(t("menu.help"), |ui| {
+                for id in [
+                    "app.palette",
+                    "app.keys",
+                    "app.capture",
+                    "app.theme",
+                    "app.lang_en",
+                    "app.lang_ja",
+                ] {
+                    if ui.button(label(id)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.label(format!("wireskein-gui {}", env!("CARGO_PKG_VERSION")));
+            });
+            ui.separator();
+            let mut ja = self.s.lang == Lang::Ja;
+            if ui.selectable_label(!ja, "EN").clicked() {
+                ja = false;
+            }
+            if ui.selectable_label(ja, "日本語").clicked() {
+                ja = true;
+            }
+            if ja != (self.s.lang == Lang::Ja) {
+                cmds.push(if ja { "app.lang_ja" } else { "app.lang_en" }.into());
+            }
+            ui.separator();
+            if ui
+                .button(format!("▶ {}", t("ui.commands")))
+                .on_hover_text(label("app.palette"))
+                .clicked()
+            {
+                cmds.push("app.palette".into());
+            }
+        });
+        for id in cmds {
+            if let Some(c) = self.s.command_for(&id) {
+                if matches!(id.as_str(), "app.lang_en" | "app.lang_ja") {
+                    self.config_dirty = true;
+                }
+                self.ctx().run(c);
+            }
+        }
+        if let Some(p) = open {
+            match p.strip_prefix("synth:") {
+                Some(n) => {
+                    let n = n.parse::<f64>().unwrap_or(1e8) as u64;
+                    self.open_with(Command::OpenSynth { changes: n, lines: 16 }, None);
+                }
+                None => self.open_path(&p),
+            }
+        }
+        for t in panels {
+            self.show_tab(t);
+        }
+        if let Some(l) = layout {
+            let d = match l.strip_prefix("kept:") {
+                Some(n) => self
+                    .config
+                    .layouts
+                    .get(n)
+                    .and_then(|v| serde_json::from_value::<DockState<Tab>>(v.clone()).ok()),
+                None => Some(preset(&l, &mut self.s)),
+            };
+            if let Some(mut d) = d {
+                adopt(&mut d, &mut self.s);
+                self.dock = d;
+                self.config_dirty = true;
+            }
+        }
+        if save_layout && let Ok(v) = serde_json::to_value(&self.dock) {
+            let n = format!("{} {}", t("ui.layout"), self.config.layouts.len() + 1);
+            self.config.layouts.insert(n, v);
+            self.config_dirty = true;
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let pal = self.u.pal;
+        let lang = self.s.lang;
+        ui.horizontal(|ui| {
+            let (fps, avg) = self.u.perf.fps();
+            ui.label(
+                RichText::new(format!("{fps:.0} fps · {avg:.1} ms · {:.2} ms", self.u.perf.wave_avg()))
+                    .color(pal.dim)
+                    .small(),
+            );
+            let jobs = self.s.jobs();
+            let live: Vec<_> = jobs
+                .iter()
+                .filter(|j| {
+                    matches!(
+                        j.state,
+                        wireskein_view::job::JobState::Pending | wireskein_view::job::JobState::Running
+                    )
+                })
+                .collect();
+            if !live.is_empty() {
+                ui.spinner();
+                let p = live.iter().map(|j| j.progress).sum::<f64>() / live.len() as f64;
+                ui.label(format!("{} {} ({:.0}%)", tr("panel.jobs", lang), live.len(), p * 100.0));
+                if ui.small_button("×").on_hover_text(tr("ui.cancel", lang)).clicked() {
+                    let _ = self.s.apply(Command::CancelAllJobs);
+                }
+            }
+            if let Some(d) = &self.s.doc {
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {:.2e}",
+                        d.title,
+                        d.lines.len(),
+                        d.total_edges as f64
+                    ))
+                    .color(pal.dim)
+                    .small(),
+                );
+                if d.failed() {
+                    ui.label(RichText::new(tr("doc.lost", lang)).color(pal.fail).small());
+                }
+            }
+            if let Some(r) = &self.s.run {
+                ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
+            }
+            if let Some(m) = crate::meter::rss_mb() {
+                ui.label(RichText::new(format!("{m:.0} MB")).color(pal.dim).small());
+            }
+            if let Some((m, err, at)) = &self.u.status
+                && at.elapsed().as_secs() < 12
+            {
+                ui.label(RichText::new(m).color(if *err { pal.fail } else { pal.text }).small());
+            }
+        });
+    }
+
+    /// One frame (eframe's `ui`, and the tests' harness).
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
+        if std::mem::take(&mut self.pending_init) {
+            self.u.font = theme::install_fonts(ui.ctx(), false);
+            let dark = self.u.pal.dark;
+            ui.ctx()
+                .set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        }
+        let now = Instant::now();
+        let cpu = crate::meter::thread_cpu_ms();
+        if let Some(c0) = self.last_cpu.replace(cpu) {
+            self.u.perf.acc[P_CPU] += cpu - c0;
+        }
+        let dt_ms = self.last_frame.map(|t| (now - t).as_secs_f32() * 1e3).unwrap_or(0.0);
+        self.last_frame = Some(now);
+        self.frames += 1;
+        self.u.perf.frame(ui.input(|i| i.time), dt_ms);
+        let ctx = ui.ctx().clone();
+
+        // background work
+        match &mut self.workers {
+            Some(w) => w.pump(&mut self.s),
+            None => {
+                self.s.step_jobs(64);
+            }
+        }
+        self.track_opening();
+
+        // files dropped on the window
+        let dropped: Vec<String> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_string_lossy().to_string())
+                .filter(|p| !p.is_empty())
+                .collect()
+        });
+        if let Some(p) = dropped.first() {
+            self.open_path(p);
+        }
+
+        self.keys(ui);
+        if let Some(b) = &mut self.bench {
+            b.step(
+                ui,
+                &mut self.s,
+                &mut self.u,
+                &self.opening,
+                &self.gpu,
+                &self.present,
+                &self.dock,
+            );
+            if b.done() && self.args.shot.is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        self.shot(&ctx);
+
+        let t_bars = Instant::now();
+        egui::Panel::top("bar").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        self.u.perf.acc[P_BARS] += t_bars.elapsed().as_secs_f64() * 1e3;
+
+        let t_dock = Instant::now();
+        let mut added: Vec<Tab> = vec![];
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let mut v = Viewer {
+                cx: Ctx {
+                    s: &mut self.s,
+                    u: &mut self.u,
+                },
+                added: &mut added,
+            };
+            DockArea::new(&mut self.dock)
+                .style(Style::from_egui(ui.style().as_ref()))
+                .show_add_buttons(true)
+                .show_leaf_collapse_buttons(false)
+                .show_inside(ui, &mut v);
+        });
+        for t in added {
+            self.show_tab(t);
+        }
+        self.u.perf.acc[P_DOCK] += t_dock.elapsed().as_secs_f64() * 1e3;
+
+        crate::panels::windows(&ctx, &mut self.ctx());
+        self.prompts(&ctx);
+        self.detached(&ctx);
+        self.actions(&ctx);
+        self.screenshots(ui);
+
+        let title = match &self.s.doc {
+            Some(d) => format!("WireSkein — {}", d.title),
+            None => "WireSkein".into(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+        if self.u.bench_running || self.s.busy() {
+            ctx.request_repaint();
+        }
+        if self.config_dirty && self.config_saved.elapsed().as_secs() >= 2 {
+            self.save_config();
+        }
+        self.u.perf.acc[P_APP] += now.elapsed().as_secs_f64() * 1e3;
+        if let Some(b) = &mut self.bench {
+            b.after_frame(&ctx, self.u.perf.wave_vertices);
+        }
+    }
+
+    /// The opening's times: the first picture, the summaries done, the analysis done.
+    fn track_opening(&mut self) {
+        let Some(at) = self.opening.at else { return };
+        let since = at.elapsed().as_secs_f64();
+        if self.opening.first_paint.is_none() && self.u.perf.drawn > 0 {
+            self.opening.first_paint = Some(since);
+        }
+        if self.opening.summaries_s.is_none() && self.s.doc.as_ref().is_some_and(|d| d.summary_progress() >= 1.0) {
+            self.opening.summaries_s = Some(since);
+        }
+        if self.opening.analysis_s.is_none() && self.s.analysis().is_some() {
+            self.opening.analysis_s = Some(since);
+        }
+    }
+
+    /// --shot: the whole window once everything is read (and the bench is over).
+    fn shot(&mut self, ctx: &egui::Context) {
+        if self.args.shot.is_none() {
+            return;
+        }
+        if self.shot_done {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        let ready = self.opening.analysis_s.is_some()
+            && self.opening.summaries_s.is_some()
+            && self.bench.as_ref().is_none_or(|b| b.done());
+        if ready && self.u.shot_wanted.is_none() && self.frames.is_multiple_of(30) {
+            request_shot(ctx, &self.u.shots);
+        }
+        ctx.request_repaint();
+    }
+
+    /// The open and save prompts: a path typed or picked with the OS's dialog, the recent ones.
+    fn prompts(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.u.prompt.clone() else { return };
+        let lang = self.s.lang;
+        let t = |k: &'static str| tr(k, lang);
+        let (open, mut path) = match &p {
+            Prompt::Open { path } => (true, path.clone()),
+            Prompt::Save { path, .. } => (false, path.clone()),
+        };
+        let mut keep = true;
+        let mut go = false;
+        let dialogs = self.u.dialogs;
+        let recent = self.u.recent.clone();
+        egui::Window::new(if open { t("ui.open") } else { t("ui.save") })
+            .collapsible(false)
+            .resizable(true)
+            .default_width(560.0)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        go = true;
+                    }
+                    if dialogs && ui.button(t("ui.browse")).clicked() {
+                        let picked = if open {
+                            rfd::FileDialog::new()
+                                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "json"])
+                                .pick_file()
+                        } else {
+                            let pb = PathBuf::from(&path);
+                            let mut d = rfd::FileDialog::new();
+                            if let Some(n) = pb.file_name() {
+                                d = d.set_file_name(n.to_string_lossy());
+                            }
+                            if let Some(dir) = pb.parent() {
+                                d = d.set_directory(dir);
+                            }
+                            d.save_file()
+                        };
+                        if let Some(f) = picked {
+                            path = f.to_string_lossy().into();
+                            go = true;
+                        }
+                    }
+                });
+                if open {
+                    ui.label(RichText::new(t("ui.open_hint")).small());
+                    for r in &recent {
+                        if ui.selectable_label(false, r).clicked() {
+                            path = r.clone();
+                            go = true;
+                        }
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(if open { t("ui.open") } else { t("ui.save") }).clicked() {
+                        go = true;
+                    }
+                    if ui.button(t("ui.cancel")).clicked() {
+                        keep = false;
+                    }
+                });
+            });
+        let np = match p {
+            Prompt::Open { .. } => Prompt::Open { path },
+            Prompt::Save { what, .. } => Prompt::Save { what, path },
+        };
+        if go {
+            self.u.prompt = None;
+            match np {
+                Prompt::Open { path } => self.open_path(&path),
+                Prompt::Save { what, path } => self.save(what, &path),
+            }
+        } else {
+            self.u.prompt = keep.then_some(np);
+        }
+    }
+
+    fn save(&mut self, what: SaveWhat, path: &str) {
+        let r = match what {
+            SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
+            SaveWhat::Range => self.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
+            SaveWhat::Png { rgba, w, h } => {
+                std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
+            }
+        };
+        match r {
+            Ok(()) => self
+                .u
+                .message(format!("{}: {path}", tr("msg.saved", self.s.lang)), false),
+            Err(e) => self.u.message(format!("{path}: {e}"), true),
+        }
+    }
+
+    /// Results lists in windows of their own (the OS's; closed: back into the dock).
+    fn detached(&mut self, ctx: &egui::Context) {
+        for l in std::mem::take(&mut self.u.detach) {
+            if let Some(i) = self.dock.find_tab(&Tab::List(l)) {
+                self.dock.remove_tab(i);
+            }
+            if !self.os_lists.contains(&l) {
+                self.os_lists.push(l);
+            }
+        }
+        let mut back = vec![];
+        for &l in &self.os_lists {
+            let vid = egui::ViewportId::from_hash_of(("list-window", l));
+            let title = format!("{} {l}", tr("panel.list", self.s.lang));
+            let mut cx = Ctx {
+                s: &mut self.s,
+                u: &mut self.u,
+            };
+            let close = ctx.show_viewport_immediate(
+                vid,
+                egui::ViewportBuilder::default()
+                    .with_title(title)
+                    .with_inner_size([640.0, 760.0]),
+                |ui, _| {
+                    egui::CentralPanel::default().show(ui, |ui| crate::list::show(ui, &mut cx, ListId(l)));
+                    ui.input(|i| i.viewport().close_requested())
+                },
+            );
+            if close {
+                back.push(l);
+            }
+        }
+        for l in back {
+            self.os_lists.retain(|x| *x != l);
+            self.dock.push_to_focused_leaf(Tab::List(l));
+        }
+    }
+}
+
+struct Viewer<'a, 'b> {
+    cx: Ctx<'a>,
+    added: &'b mut Vec<Tab>,
+}
+
+impl TabViewer for Viewer<'_, '_> {
+    type Tab = Tab;
+    fn id(&mut self, tab: &mut Tab) -> egui::Id {
+        egui::Id::unique(("tab", format!("{tab:?}")))
+    }
+    fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
+        let name = tr(tab.text_key(), self.cx.s.lang);
+        match tab {
+            Tab::Wave(v) => format!("{name} {v}").into(),
+            Tab::List(l) => {
+                let s = &*self.cx.s;
+                let what = s
+                    .list(ListId(*l))
+                    .zip(s.analysis())
+                    .and_then(|(m, a)| {
+                        let c = a.claims.get(m.claim)?;
+                        Some(format!("{} {}", c.protocol, c.layers.get(m.layer)?.name))
+                    })
+                    .unwrap_or_default();
+                format!("{name} {l} {what}").into()
+            }
+            _ => name.into(),
+        }
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        let t = Instant::now();
+        match tab {
+            Tab::Wave(v) => crate::wave::show(ui, &mut self.cx, ViewId(*v)),
+            Tab::List(l) => {
+                crate::list::show(ui, &mut self.cx, ListId(*l));
+                self.cx.u.perf.acc[P_LIST] += t.elapsed().as_secs_f64() * 1e3;
+            }
+            Tab::Measure => {
+                crate::panels::measure(ui, &mut self.cx);
+                self.cx.u.perf.acc[P_MEASURE] += t.elapsed().as_secs_f64() * 1e3;
+            }
+            other => {
+                crate::panels::panel(ui, &mut self.cx, other);
+                self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;
+            }
+        }
+    }
+    fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
+        match tab {
+            Tab::Wave(_) | Tab::List(_) => [false, false],
+            _ => [false, true],
+        }
+    }
+    fn on_close(&mut self, tab: &mut Tab) -> OnCloseResponse {
+        match tab {
+            Tab::Wave(v) if self.cx.s.views.len() > 1 => {
+                self.cx.run(Command::CloseView(ViewId(*v)));
+            }
+            Tab::List(l) if self.cx.s.lists.len() > 1 => {
+                self.cx.run(Command::CloseList(ListId(*l)));
+            }
+            Tab::Wave(_) | Tab::List(_) => return OnCloseResponse::Ignore,
+            _ => {}
+        }
+        OnCloseResponse::Close
+    }
+    fn add_popup(&mut self, ui: &mut egui::Ui, _path: egui_dock::NodePath) {
+        ui.set_min_width(160.0);
+        let lang = self.cx.s.lang;
+        if ui.button(tr("panel.wave", lang)).clicked() {
+            let focus = self.cx.s.focus;
+            self.cx.run(Command::AddView);
+            let id = self.cx.s.focus.0;
+            self.cx.run(Command::FocusView(focus));
+            self.added.push(Tab::Wave(id));
+        }
+        if ui.button(tr("panel.list", lang)).clicked() {
+            self.cx.run(Command::AddList);
+            if let Some(l) = self.cx.s.lists.last() {
+                self.added.push(Tab::List(l.id.0));
+            }
+        }
+        for t in Tab::SINGLE {
+            if ui.button(tr(t.text_key(), lang)).clicked() {
+                self.added.push(t);
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+    fn on_exit(&mut self) {
+        self.keep_channels();
+        self.save_config();
+    }
+}

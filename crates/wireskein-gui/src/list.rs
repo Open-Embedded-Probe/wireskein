@@ -1,0 +1,270 @@
+//! A results list, apart from the waveform: one claim's layer as rows (only the rows in view are asked of the
+//! session), its columns, filter, sort, radix, following the waveform or not, exported as CSV / JSON. As many lists
+//! as wanted, in the dock or in a window of their own.
+
+use crate::app::Ctx;
+use eframe::egui::{self, RichText};
+use egui_extras::{Column, TableBuilder};
+use wireskein_view::ann::Status;
+use wireskein_view::command::{Command, TableFormat};
+use wireskein_view::layout::Radix;
+use wireskein_view::list::ListId;
+use wireskein_view::search::ItemRef;
+use wireskein_view::session::RowView;
+
+/// What a list keeps of its own: its filter as typed (sent when it changes).
+#[derive(Default)]
+pub struct ListUi {
+    filter: String,
+}
+
+pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
+    let pal = cx.u.pal;
+    let lang = cx.s.lang;
+    let t = |k: &'static str| wireskein_view::text::tr(k, lang);
+    let Some(model) = cx.s.list(list).cloned() else {
+        ui.label(t("msg.no_analysis"));
+        return;
+    };
+    let Some(a) = cx.s.analysis() else {
+        let msg = if cx.s.busy() {
+            t("msg.analysing")
+        } else {
+            t("msg.no_analysis")
+        };
+        ui.centered_and_justified(|ui| ui.label(msg));
+        return;
+    };
+    if let Some(e) = &a.error {
+        ui.colored_label(pal.fail, e);
+    }
+    if a.claims.is_empty() {
+        ui.label(t("msg.no_claims"));
+        return;
+    }
+    let mut cmds: Vec<Command> = vec![];
+    let claim = model.claim.min(a.claims.len() - 1);
+    let c = &a.claims[claim];
+    let n_rows_layer = c.layers.get(model.layer).map(|l| l.len()).unwrap_or(0);
+    let mut st = cx.u.lists.remove(&list.0).unwrap_or_else(|| ListUi {
+        filter: model.filter.clone(),
+    });
+    ui.horizontal_wrapped(|ui| {
+        egui::ComboBox::from_id_salt(("claim", list.0))
+            .selected_text(format!("{} · {}", c.protocol, t(c.verdict.text_key())))
+            .show_ui(ui, |ui| {
+                for (i, c) in a.claims.iter().enumerate() {
+                    let label = format!("{} · {}", c.title(), t(c.verdict.text_key()));
+                    if ui.selectable_label(claim == i, label).clicked() {
+                        cmds.push(Command::ListShow {
+                            list,
+                            claim: i,
+                            layer: 0,
+                        });
+                    }
+                }
+            });
+        if let Some(l) = c.layers.get(model.layer) {
+            egui::ComboBox::from_id_salt(("layer", list.0))
+                .selected_text(&l.name)
+                .show_ui(ui, |ui| {
+                    for (i, l) in c.layers.iter().enumerate() {
+                        if ui
+                            .selectable_label(model.layer == i, format!("{} ({})", l.name, l.len()))
+                            .clicked()
+                        {
+                            cmds.push(Command::ListShow { list, claim, layer: i });
+                        }
+                    }
+                });
+            ui.menu_button(t("ui.columns"), |ui| {
+                for col in &l.columns {
+                    let mut on = !model.hidden.contains(col);
+                    if ui.checkbox(&mut on, col).changed() {
+                        cmds.push(Command::ListColumn {
+                            list,
+                            column: col.clone(),
+                            shown: on,
+                        });
+                    }
+                }
+            });
+        }
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut st.filter)
+                .hint_text(t("ui.filter"))
+                .desired_width(150.0),
+        );
+        if r.changed() {
+            cmds.push(Command::ListFilter {
+                list,
+                query: st.filter.clone(),
+            });
+        }
+        let radix = model.radix;
+        egui::ComboBox::from_id_salt(("radix", list.0))
+            .selected_text(match radix {
+                Some(r) => t(r.text_key()),
+                None => t("ui.radix_default"),
+            })
+            .width(80.0)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(radix.is_none(), t("ui.radix_default")).clicked() {
+                    cmds.push(Command::ListRadix { list, radix: None });
+                }
+                for r in Radix::ALL {
+                    if ui.selectable_label(radix == Some(r), t(r.text_key())).clicked() {
+                        cmds.push(Command::ListRadix { list, radix: Some(r) });
+                    }
+                }
+            });
+        let mut follow = model.follow;
+        if ui.checkbox(&mut follow, t("msg.follow")).changed() {
+            cmds.push(Command::ListFollow { list, on: follow });
+        }
+        ui.menu_button(t("ui.export"), |ui| {
+            if ui.button("CSV").clicked() {
+                cmds.push(Command::ExportTable {
+                    list,
+                    format: TableFormat::Csv,
+                });
+                ui.close();
+            }
+            if ui.button("JSON").clicked() {
+                cmds.push(Command::ExportTable {
+                    list,
+                    format: TableFormat::Json,
+                });
+                ui.close();
+            }
+        });
+        if ui.small_button("▣").on_hover_text(t("ui.detach")).clicked() {
+            cx.u.detach.push(list.0);
+        }
+        let _ = n_rows_layer;
+    });
+    for c in cmds.drain(..) {
+        cx.run(c);
+    }
+    let n = cx.s.list_len(list);
+    let cols = cx.s.list_columns(list);
+    ui.label(RichText::new(format!("{n} {}", t("ui.rows"))).color(pal.dim).small());
+    let scroll = cx.s.take_scroll(list);
+    let row_h = 19.0;
+    let mut tb = TableBuilder::new(ui)
+        .id_salt(("list", list.0))
+        .striped(true)
+        .resizable(true)
+        .sense(egui::Sense::click())
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::auto().at_least(56.0))
+        .column(Column::auto().at_least(110.0))
+        .column(Column::auto().at_least(80.0));
+    for _ in cols.iter().skip(3) {
+        tb = tb.column(Column::auto().at_least(50.0).clip(true));
+    }
+    tb = tb.column(Column::remainder());
+    if let Some(r) = scroll {
+        tb = tb.scroll_to_row(r, Some(egui::Align::Center));
+    }
+    let sort = model.sort.clone();
+    let mut clicked: Option<usize> = None;
+    let mut sort_by: Option<(String, bool)> = None;
+    let heads: Vec<String> = cols
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match i {
+            0 => t("col.index").to_string(),
+            1 => t("col.time").to_string(),
+            2 => t("col.duration").to_string(),
+            _ => c.clone(),
+        })
+        .collect();
+    let mut batch: (usize, Vec<RowView>) = (usize::MAX, vec![]);
+    let s = &mut *cx.s;
+    tb.header(20.0, |mut h| {
+        for (i, name) in heads.iter().enumerate() {
+            h.col(|ui| {
+                let key = &cols[i];
+                let mark = match &sort {
+                    Some((k, d)) if k == key => {
+                        if *d {
+                            " ▼"
+                        } else {
+                            " ▲"
+                        }
+                    }
+                    _ => "",
+                };
+                if ui
+                    .add(egui::Label::new(RichText::new(format!("{name}{mark}")).strong()).sense(egui::Sense::click()))
+                    .clicked()
+                {
+                    let desc = matches!(&sort, Some((k, false)) if k == key);
+                    sort_by = Some((key.clone(), desc));
+                }
+            });
+        }
+        h.col(|_| {});
+    })
+    .body(|body| {
+        body.rows(row_h, n, |mut row| {
+            let i = row.index();
+            if !(batch.0..batch.0 + batch.1.len()).contains(&i) {
+                batch = (i, s.list_rows(list, i, 64));
+            }
+            let Some(r) = batch.1.get(i - batch.0) else { return };
+            row.set_selected(r.selected);
+            let mark = match r.status {
+                Status::Error => Some(pal.fail),
+                Status::Warn => Some(pal.warn),
+                Status::Note => Some(pal.verdict(Status::Note)),
+                Status::Unread => Some(pal.unread),
+                Status::Ok => None,
+            };
+            let txt = |s: &str| {
+                let mut t = RichText::new(s).monospace();
+                if r.hit {
+                    t = t.color(pal.accent);
+                }
+                t
+            };
+            for (k, cell) in r.cells.iter().enumerate() {
+                row.col(|ui| {
+                    if k == 0
+                        && let Some(c) = mark
+                    {
+                        let (rr, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rr, 1.0, c);
+                    }
+                    ui.label(txt(cell));
+                });
+            }
+            row.col(|_| {});
+            if row.response().clicked() {
+                clicked = Some(r.row);
+            }
+        });
+    });
+    if let Some((column, desc)) = sort_by {
+        cx.run(Command::ListSort {
+            list,
+            column: Some(column),
+            desc,
+        });
+    }
+    if let Some(row) = clicked {
+        let m = cx.s.list(list).cloned();
+        if let Some(m) = m {
+            cx.run(Command::SelectItem {
+                item: ItemRef {
+                    claim: m.claim,
+                    layer: m.layer,
+                    row,
+                },
+                from: Some(list),
+            });
+        }
+    }
+    cx.u.lists.insert(list.0, st);
+}

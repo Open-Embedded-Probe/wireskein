@@ -1,6 +1,6 @@
 # Everything a release ships, built from source (bench/notes/2026-11-24-rust-plan.ja.md §51), nothing kept in git:
 #   - wireskein's wheels, its Rust core built in (abi3, CPython 3.11 and later), one per target, and the sdist
-#   - the app (for now the Rust CLI, wireskein-rs), an archive per target with its sha256
+#   - the apps (the Rust CLI wireskein-rs and the desktop app wireskein-gui), one archive per target with its sha256
 # The targets are ch32rv's, on GitHub's hosted runners; the x86_64 macOS ones are cross-built on Apple Silicon and
 # not run here. Called by the release workflow on its tag; run by hand to check the builds (the artifacts only).
 name: Build
@@ -127,19 +127,21 @@ jobs:
         shell: bash
         run: |
           rustup target add ${{ matrix.target }}
-          cargo build --release --locked -p wireskein-cli --bin wireskein-rs --target ${{ matrix.target }}
+          cargo build --release --locked -p wireskein-cli --bin wireskein-rs -p wireskein-gui --bin wireskein-gui --target ${{ matrix.target }}
 
-      # the binary starts and says the version of this commit (a bad link, a missing runtime, a stale lock)
+      # each binary starts and says the version of this commit (a bad link, a missing runtime, a stale lock)
       - name: Smoke test
         if: matrix.smoke
         shell: bash
         run: |
           want=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
-          got=$(target/${{ matrix.target }}/release/wireskein-rs --version)
-          echo "$got"
-          case "$got" in *"$want"*) ;; *) echo "wireskein-rs --version says '$got', want $want"; exit 1;; esac
+          for b in wireskein-rs wireskein-gui; do
+            got=$(target/${{ matrix.target }}/release/$b --version)
+            echo "$got"
+            case "$got" in *"$want"*) ;; *) echo "$b --version says '$got', want $want"; exit 1;; esac
+          done
 
-      # an archive per target with explicit names (wireskein-rs-VERSION-TARGET), and its sha256
+      # an archive per target with explicit names (wireskein-rs-VERSION-TARGET: wireskein-rs and wireskein-gui), and its sha256
       - name: Package
         shell: bash
         run: |
@@ -149,11 +151,11 @@ jobs:
           cp README.md LICENSE "app/$name/"
           cd app
           if [ "$RUNNER_OS" = Windows ]; then
-            cp "../target/${{ matrix.target }}/release/wireskein-rs.exe" "$name/"
+            cp "../target/${{ matrix.target }}/release/wireskein-rs.exe" "../target/${{ matrix.target }}/release/wireskein-gui.exe" "$name/"
             7z a -tzip -bd "$name.zip" "$name" > /dev/null
             sha256sum "$name.zip" > "$name.zip.sha256"
           else
-            cp "../target/${{ matrix.target }}/release/wireskein-rs" "$name/"
+            cp "../target/${{ matrix.target }}/release/wireskein-rs" "../target/${{ matrix.target }}/release/wireskein-gui" "$name/"
             tar czf "$name.tar.gz" "$name"
             if command -v sha256sum > /dev/null; then sha256sum "$name.tar.gz"; else shasum -a 256 "$name.tar.gz"; fi > "$name.tar.gz.sha256"
           fi
