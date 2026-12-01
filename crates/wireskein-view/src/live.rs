@@ -341,6 +341,9 @@ impl LiveBuild {
             analysis: None,
             total_edges: 0,
             generation: crate::document::next_generation(),
+            view_layout: None,
+            capture_id: None,
+            alignment: None,
         };
         let b = LiveBuild {
             generation: doc.generation,

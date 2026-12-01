@@ -923,9 +923,12 @@ impl Session {
     /// into a file given back to keep (`Outcome::File`).
     fn save_markers(&mut self) -> Result<Outcome, String> {
         let lang = self.lang;
+        // the channel layout goes with them (`view/layout.json`)
+        let layout = serde_json::to_value(&self.layout).ok();
+        let layout = layout.as_ref();
         let d = self.doc_mut()?;
         if matches!(d.source, crate::document::Source::Bytes { .. }) {
-            let (name, bytes) = d.save_markers_bytes()?;
+            let (name, bytes) = d.save_markers_bytes(layout)?;
             return Ok(Outcome::File {
                 name,
                 mime: "application/zip",
@@ -935,7 +938,7 @@ impl Session {
         #[cfg(feature = "native")]
         {
             let _ = lang;
-            d.save_markers()?;
+            d.save_markers(layout)?;
             Ok(Outcome::None)
         }
         #[cfg(not(feature = "native"))]
@@ -958,6 +961,7 @@ impl Session {
         #[cfg(feature = "native")]
         {
             let lang = self.lang;
+            let layout = serde_json::to_value(&self.layout).ok();
             let d = self.doc_mut()?;
             let crate::document::Source::Memory(cap) = &d.source else {
                 return Err(crate::text::tr("cap.save_memory_only", lang).into());
@@ -970,8 +974,9 @@ impl Session {
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            if !d.markers.is_empty() && d.kind == Some(wireskein_io::Kind::WireSkein) {
-                d.save_markers()?;
+            if d.kind == Some(wireskein_io::Kind::WireSkein) {
+                // its markers and its channel layout with it
+                d.save_markers(layout.as_ref())?;
             }
             if let Some(r) = self.capture.run.as_mut().filter(|r| r.saved.is_none()) {
                 r.saved = Some(path.into());
@@ -1048,7 +1053,18 @@ impl Session {
             .doc
             .as_ref()
             .is_some_and(|d| d.lines.iter().map(|l| &l.name).eq(doc.lines.iter().map(|l| &l.name)));
-        if !same {
+        // the layout kept in the file first (unless it is the file open, whose layout is as the user left it), then
+        // the one before when the channels are the same, else a fresh one; a frontend may put its own (the user's
+        // settings) over a fresh one (`layout_from_file`)
+        let again = self.doc.as_ref().is_some_and(|d| d.same_file(&doc));
+        let kept = doc
+            .view_layout
+            .as_ref()
+            .filter(|_| !again)
+            .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok());
+        if let Some(l) = kept {
+            self.layout = fit_layout(l, &doc);
+        } else if !same {
             self.layout = Layout::for_document(&doc);
         } else {
             self.layout.sync(&doc);
@@ -1787,29 +1803,11 @@ impl Session {
             }
 
             C::SetLang(l) => self.lang = l,
-            C::SetLayout(mut l) => {
-                if let Some(d) = &self.doc {
-                    let names: Vec<&str> = d
-                        .lines
-                        .iter()
-                        .map(|l| l.name.as_str())
-                        .chain(d.analog.iter().map(|a| a.name.as_str()))
-                        .collect();
-                    l.channels.retain(|c| names.contains(&c.key.as_str()));
-                    l.order.retain(|r| match r {
-                        crate::layout::RowKey::Channel(k) => names.contains(&k.as_str()),
-                        crate::layout::RowKey::Bus(_) => true,
-                    });
-                    l.buses.retain(|b| b.lines.iter().all(|x| names.contains(&x.as_str())));
-                    let buses: Vec<_> = l.buses.iter().map(|b| b.id).collect();
-                    l.order
-                        .retain(|r| !matches!(r, crate::layout::RowKey::Bus(id) if !buses.contains(id)));
-                    for g in &mut l.groups {
-                        g.members.retain(|m| names.contains(&m.as_str()));
-                    }
-                    l.sync(d);
-                }
-                self.layout = l;
+            C::SetLayout(l) => {
+                self.layout = match &self.doc {
+                    Some(d) => fit_layout(l, d),
+                    None => l,
+                };
             }
             C::SetKeymap(mut k) => {
                 k.bindings.retain(|(_, id)| command::info(&id.0).is_some());
@@ -1827,6 +1825,16 @@ impl Session {
             C::Ui(a) => return Ok(Outcome::Ui(a)),
         }
         Ok(Outcome::None)
+    }
+
+    /// Whether the layout in use came from the recording's file (`view/layout.json`): a frontend then leaves it,
+    /// rather than putting the one it kept in the user's settings over it.
+    pub fn layout_from_file(&self) -> bool {
+        let Some(d) = &self.doc else { return false };
+        d.view_layout
+            .as_ref()
+            .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok())
+            .is_some()
     }
 
     fn edit_marker(&mut self, id: MarkerId, f: impl FnOnce(&mut crate::markers::Marker)) -> Result<(), String> {
@@ -1980,4 +1988,29 @@ pub struct RowView {
     pub status: crate::ann::Status,
     pub hit: bool,
     pub selected: bool,
+}
+
+/// A layout (kept from elsewhere: the file's, the user's settings) fitted to a recording: what names channels it
+/// does not have left out, its channels it does not name added.
+fn fit_layout(mut l: Layout, d: &Document) -> Layout {
+    let names: Vec<&str> = d
+        .lines
+        .iter()
+        .map(|l| l.name.as_str())
+        .chain(d.analog.iter().map(|a| a.name.as_str()))
+        .collect();
+    l.channels.retain(|c| names.contains(&c.key.as_str()));
+    l.order.retain(|r| match r {
+        crate::layout::RowKey::Channel(k) => names.contains(&k.as_str()),
+        crate::layout::RowKey::Bus(_) => true,
+    });
+    l.buses.retain(|b| b.lines.iter().all(|x| names.contains(&x.as_str())));
+    let buses: Vec<_> = l.buses.iter().map(|b| b.id).collect();
+    l.order
+        .retain(|r| !matches!(r, crate::layout::RowKey::Bus(id) if !buses.contains(id)));
+    for g in &mut l.groups {
+        g.members.retain(|m| names.contains(&m.as_str()));
+    }
+    l.sync(d);
+    l
 }

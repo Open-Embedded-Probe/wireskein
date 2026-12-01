@@ -124,6 +124,12 @@ pub struct Document {
     pub total_edges: u64,
     /// unique to this opening (jobs made for it tell it apart from a later one)
     pub generation: u64,
+    /// the channel layout kept in the file (`view/layout.json`, wireskein-format §5.5), as the viewer wrote it
+    pub view_layout: Option<Value>,
+    /// the capture's id (`capture.json`'s `id`): how another file's alignment names it (§5.1.1)
+    pub capture_id: Option<String>,
+    /// the file's `attach/alignment.json` (its `files`: alignments to other recordings, §5.1.1)
+    pub alignment: Option<Value>,
 }
 
 fn loss_of(v: &Value) -> Loss {
@@ -191,7 +197,11 @@ impl Document {
         // its meta at the capture's level only)
         let mut meta = cap.meta;
         meta.extend(std::mem::take(&mut p.meta));
+        let capture_id = cap.id.clone();
         Ok(Document {
+            view_layout: None,
+            capture_id,
+            alignment: None,
             title: title.into(),
             source,
             kind: Some(cap.kind),
@@ -235,11 +245,23 @@ impl Document {
                 }
             }
         }
+        let (mut view_layout, mut alignment) = (None, None);
+        if cap.kind == wireskein_io::Kind::WireSkein {
+            view_layout = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_LAYOUT)
+                .ok()
+                .and_then(|d| layout_value(&d));
+            alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
+                .ok()
+                .and_then(|d| serde_json::from_slice(&d).ok());
+        }
         let source = Source::Bytes {
             name: name.into(),
             bytes,
         };
-        Document::from_capture(cap, name, source, part, &markers, &notes)
+        let mut d = Document::from_capture(cap, name, source, part, &markers, &notes)?;
+        d.view_layout = view_layout;
+        d.alignment = alignment;
+        Ok(d)
     }
 
     /// A recording on a disk: part `part`, its markers and notes.
@@ -247,15 +269,37 @@ impl Document {
     pub fn open_path(path: &std::path::Path, part: usize) -> Result<Document, String> {
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
+        let (mut view_layout, mut alignment) = (None, None);
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
+            for (name, data) in wireskein_io::markers::entries(path, "")? {
+                if name == wireskein_io::markers::VIEW_LAYOUT {
+                    view_layout = layout_value(&data);
+                } else if name == wireskein_io::markers::ALIGNMENT {
+                    alignment = serde_json::from_slice(&data).ok();
+                }
+            }
         }
         let title = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)
+        let mut d = Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)?;
+        d.view_layout = view_layout;
+        d.alignment = alignment;
+        Ok(d)
+    }
+
+    /// Whether `other` was opened from the same file as this one (another part of it, or it again).
+    pub fn same_file(&self, other: &Document) -> bool {
+        match (&self.source, &other.source) {
+            #[cfg(feature = "native")]
+            (Source::Path(a), Source::Path(b)) => a == b,
+            (Source::Bytes { name: a, .. }, Source::Bytes { name: b, .. }) => a == b,
+            (Source::Memory(a), Source::Memory(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 
     /// A made-up recording: `changes` changes over `n_lines` lines (made on the fly, only their summaries in
@@ -301,6 +345,9 @@ impl Document {
             analysis: None,
             total_edges: changes,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            view_layout: None,
+            capture_id: None,
+            alignment: None,
         }
     }
 
@@ -442,9 +489,10 @@ impl Document {
         )
     }
 
-    /// The markers written back to the file (feature `native`, a WireSkein file on a disk).
+    /// The markers written back to the file (feature `native`, a WireSkein file on a disk), with the channel layout
+    /// when given (`view/layout.json`), in one rewrite.
     #[cfg(feature = "native")]
-    pub fn save_markers(&mut self) -> Result<(), String> {
+    pub fn save_markers(&mut self, layout: Option<&Value>) -> Result<(), String> {
         let Source::Path(path) = &self.source else {
             return Err("not a file on a disk".into());
         };
@@ -452,26 +500,64 @@ impl Document {
             return Err("markers are kept in a WireSkein file only".into());
         }
         let part = (self.n_file_parts() > 1).then(|| self.part_number());
-        wireskein_io::markers::set_markers(path, &self.markers.to_file(part))?;
+        let n = wireskein_io::markers::n_parts(path)?;
+        let entries = self.saved_entries(n, part, layout)?;
+        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+        wireskein_io::markers::put_all(path, &refs)?;
         self.markers.dirty = false;
+        if let Some(l) = layout {
+            self.view_layout = Some(l.clone());
+        }
         Ok(())
     }
 
-    /// The markers written into a WireSkein file held in memory (opened from bytes: the web, which has no disk):
-    /// its name and its new bytes, which the recording now comes from (another part opened again keeps them).
-    /// The frontend gives them to the user to keep (a download).
-    pub fn save_markers_bytes(&mut self) -> Result<(String, Arc<Vec<u8>>), String> {
+    /// markers.json (and view/layout.json when a layout is given) for a file of `n` parts.
+    fn saved_entries(
+        &self,
+        n: i64,
+        part: Option<usize>,
+        layout: Option<&Value>,
+    ) -> Result<Vec<(&'static str, String)>, String> {
+        let mut out = vec![(
+            wireskein_io::markers::MARKERS,
+            wireskein_io::markers::markers_entry(n, &self.markers.to_file(part))?,
+        )];
+        if let Some(l) = layout {
+            let j = J::parse(&l.to_string())?;
+            out.push((
+                wireskein_io::markers::VIEW_LAYOUT,
+                wireskein_io::markers::view_layout_entry(&j),
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The markers (and the channel layout when given) written into a WireSkein file held in memory (opened from
+    /// bytes: the web, which has no disk): its name and its new bytes, which the recording now comes from (another
+    /// part opened again keeps them). The frontend gives them to the user to keep (a download).
+    pub fn save_markers_bytes(&mut self, layout: Option<&Value>) -> Result<(String, Arc<Vec<u8>>), String> {
         let part = (self.n_file_parts() > 1).then(|| self.part_number());
-        let items = self.markers.to_file(part);
-        let Source::Bytes { name, bytes } = &mut self.source else {
+        let Source::Bytes { name, bytes } = &self.source else {
             return Err("not a file held in memory".into());
         };
         if self.kind != Some(wireskein_io::Kind::WireSkein) {
             return Err("markers are kept in a WireSkein file only".into());
         }
-        let new = Arc::new(wireskein_io::markers::set_markers_bytes(bytes, name, &items)?);
+        let n = wireskein_io::markers::n_parts_bytes(bytes, name)?;
+        let entries = self.saved_entries(n, part, layout)?;
+        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+        let Source::Bytes { name, bytes } = &mut self.source else {
+            unreachable!()
+        };
+        let new = Arc::new(wireskein_io::markers::put_all_bytes(bytes, name, &refs)?);
         *bytes = new.clone();
         self.markers.dirty = false;
+        if let Some(l) = layout {
+            self.view_layout = Some(l.clone());
+        }
+        let Source::Bytes { name, .. } = &self.source else {
+            unreachable!()
+        };
         let file = if name.to_ascii_lowercase().ends_with(".wireskein") {
             name.clone()
         } else {
@@ -502,4 +588,10 @@ impl Document {
             .map(|p| p.run.map(|(a, b)| b - a + 1).unwrap_or(1))
             .sum()
     }
+}
+
+/// A `view/layout.json` entry's layout as JSON (None: not one this version reads).
+fn layout_value(data: &[u8]) -> Option<Value> {
+    let j = wireskein_io::markers::view_layout_of(data)?;
+    serde_json::from_str(&j.dumps()).ok()
 }

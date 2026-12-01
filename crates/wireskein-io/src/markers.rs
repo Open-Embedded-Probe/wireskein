@@ -8,6 +8,10 @@ use std::path::Path;
 
 pub const MARKERS: &str = "markers/markers.json";
 pub const MARKERS_FORMAT: &str = "wireskein-markers/1";
+/// A viewer's channel layout kept with the recording (wireskein-format §5.5): optional, readers that do not know it
+/// ignore it.
+pub const VIEW_LAYOUT: &str = "view/layout.json";
+pub const VIEW_LAYOUT_FORMAT: &str = "wireskein-view-layout/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -181,15 +185,23 @@ pub fn dumps_indent(v: &J) -> String {
 
 /// Store one entry (not the capture itself) in place of an older one, the others carried over as they are.
 pub fn put(path: &Path, entry: &str, data: &[u8]) -> Result<(), String> {
+    put_all(path, &[(entry, data)])
+}
+
+/// Store entries (none the capture itself) in place of older ones, the others carried over as they are: one
+/// rewrite of the file for all of them.
+pub fn put_all(path: &Path, entries: &[(&str, &[u8])]) -> Result<(), String> {
     let mut z = open(path)?;
-    check_entry(&mut z, path, entry)?;
+    for (entry, _) in entries {
+        check_entry(&mut z, path, entry)?;
+    }
     let tmp = path.with_file_name(format!(
         "{}.tmp",
         path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()
     ));
     {
         let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        copy_with(&mut z, entry, data, f)?;
+        copy_with(&mut z, entries, f)?;
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -197,11 +209,48 @@ pub fn put(path: &Path, entry: &str, data: &[u8]) -> Result<(), String> {
 /// `put` of a file held in memory (the web: a recording opened from bytes): the new file's bytes. `name` is the
 /// file's name in messages.
 pub fn put_bytes(bytes: &[u8], name: &str, entry: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    put_all_bytes(bytes, name, &[(entry, data)])
+}
+
+/// `put_all` of a file held in memory: the new file's bytes.
+pub fn put_all_bytes(bytes: &[u8], name: &str, entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
     let mut z = open_bytes(bytes, name)?;
-    check_entry(&mut z, Path::new(name), entry)?;
-    let mut out = std::io::Cursor::new(Vec::with_capacity(bytes.len() + data.len() + 1024));
-    copy_with(&mut z, entry, data, &mut out)?;
+    for (entry, _) in entries {
+        check_entry(&mut z, Path::new(name), entry)?;
+    }
+    let more: usize = entries.iter().map(|e| e.1.len()).sum();
+    let mut out = std::io::Cursor::new(Vec::with_capacity(bytes.len() + more + 1024));
+    copy_with(&mut z, entries, &mut out)?;
     Ok(out.into_inner())
+}
+
+/// The number of parts a WireSkein file held in memory has (for `markers_entry`).
+pub fn n_parts_bytes(bytes: &[u8], name: &str) -> Result<i64, String> {
+    Ok(header(&mut open_bytes(bytes, name)?, Path::new(name))?
+        .get("parts")
+        .list()
+        .len() as i64)
+}
+
+/// The number of parts a WireSkein file on a disk has (for `markers_entry`).
+pub fn n_parts(path: &Path) -> Result<i64, String> {
+    Ok(header(&mut open(path)?, path)?.get("parts").list().len() as i64)
+}
+
+/// The layout a viewer kept with a recording (`view/layout.json`'s `layout`), when the entry is there and of a
+/// format this version reads; an entry of another format is left alone (None), as an unknown entry is.
+pub fn view_layout_of(data: &[u8]) -> Option<J> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_LAYOUT_FORMAT)).then(|| doc.get("layout").clone())
+}
+
+/// `view/layout.json` holding a viewer's layout (any JSON object; the viewer's own).
+pub fn view_layout_entry(layout: &J) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_LAYOUT_FORMAT)),
+        ("layout".into(), layout.clone()),
+    ]);
+    dumps_indent(&doc)
 }
 
 fn open_bytes<'a>(bytes: &'a [u8], name: &str) -> Result<zip::ZipArchive<std::io::Cursor<&'a [u8]>>, String> {
@@ -226,24 +275,25 @@ fn check_entry<R: Read + std::io::Seek>(z: &mut zip::ZipArchive<R>, path: &Path,
     Ok(())
 }
 
-/// The entries of `z` but `entry` copied to `w` as they are, then `entry` with `data`.
+/// The entries of `z` but those of `entries` copied to `w` as they are, then each of `entries` with its data.
 fn copy_with<R: Read + std::io::Seek, W: Write + std::io::Seek>(
     z: &mut zip::ZipArchive<R>,
-    entry: &str,
-    data: &[u8],
+    entries: &[(&str, &[u8])],
     w: W,
 ) -> Result<(), String> {
     let mut w = zip::ZipWriter::new(w);
     for i in 0..z.len() {
         let f = z.by_index_raw(i).map_err(|e| e.to_string())?;
-        if f.name().is_ok_and(|n| n == entry) {
+        if f.name().is_ok_and(|n| entries.iter().any(|e| e.0 == n)) {
             continue;
         }
         w.raw_copy_file(f).map_err(|e| e.to_string())?;
     }
     let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    w.start_file(entry, o).map_err(|e| e.to_string())?;
-    w.write_all(data).map_err(|e| e.to_string())?;
+    for (entry, data) in entries {
+        w.start_file(*entry, o).map_err(|e| e.to_string())?;
+        w.write_all(data).map_err(|e| e.to_string())?;
+    }
     w.finish().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -255,7 +305,7 @@ pub fn set_markers(path: &Path, items: &[J]) -> Result<(), String> {
         let mut z = open(path)?;
         header(&mut z, path)?.get("parts").list().len() as i64
     };
-    put(path, MARKERS, markers_doc(n, items)?.as_bytes())
+    put(path, MARKERS, markers_entry(n, items)?.as_bytes())
 }
 
 /// `set_markers` of a file held in memory (the web: a recording opened from bytes): the new file's bytes. `name`
@@ -265,11 +315,12 @@ pub fn set_markers_bytes(bytes: &[u8], name: &str, items: &[J]) -> Result<Vec<u8
         .get("parts")
         .list()
         .len() as i64;
-    put_bytes(bytes, name, MARKERS, markers_doc(n, items)?.as_bytes())
+    put_bytes(bytes, name, MARKERS, markers_entry(n, items)?.as_bytes())
 }
 
-/// markers.json of `items` for a file of `n` parts, checked and cleaned as `set_markers` says.
-fn markers_doc(n: i64, items: &[J]) -> Result<String, String> {
+/// markers.json of `items` for a file of `n` parts, checked and cleaned as `set_markers` says (to write with
+/// other entries in one rewrite: `put_all`).
+pub fn markers_entry(n: i64, items: &[J]) -> Result<String, String> {
     let num = |v: &J| matches!(v, J::Int(_) | J::Float(_));
     let mut clean = vec![];
     for m in items {

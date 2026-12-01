@@ -628,7 +628,9 @@ impl App {
         if let Some(p) = path {
             self.config.opened(&p);
             self.u.recent = self.config.recent.clone();
-            if let Some(file) = self.recording_path()
+            // the layout kept in the file first (the core opened it so); the one in the settings when it has none
+            if !self.s.layout_from_file()
+                && let Some(file) = self.recording_path()
                 && let Some(l) = self.config.channels_of(&file)
                 && let Ok(l) = serde_json::from_value(l.clone())
             {

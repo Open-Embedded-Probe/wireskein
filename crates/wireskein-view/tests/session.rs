@@ -1020,3 +1020,117 @@ fn the_made_up_analysis_made_in_steps_as_at_once() {
     }
     assert_eq!(whole.claims[0].anchor, Some(1));
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn the_channel_layout_kept_in_the_file_with_the_markers() {
+    use wireskein_view::layout::{Radix, Rgba, RowKey};
+    let dir = std::env::temp_dir().join(format!("wireskein-view-layout-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let open_path = |s: &mut Session| {
+        s.apply(Command::OpenPath {
+            path: path.to_string_lossy().into(),
+            part: 0,
+        })
+        .unwrap();
+    };
+    let mut s = Session::new();
+    open_path(&mut s);
+    assert!(!s.layout_from_file());
+    s.apply(Command::RenameChannel {
+        key: "g".into(),
+        name: Some("glitchy".into()),
+    })
+    .unwrap();
+    s.apply(Command::SetChannelColor {
+        key: "clk".into(),
+        color: Rgba::rgb(1, 2, 3),
+    })
+    .unwrap();
+    s.apply(Command::MoveRow {
+        row: RowKey::Channel("g".into()),
+        to: 0,
+    })
+    .unwrap();
+    s.apply(Command::AddBus {
+        name: "both".into(),
+        lines: vec!["g".into(), "clk".into()],
+        radix: Radix::Bin,
+    })
+    .unwrap();
+    // written when the markers are (none placed: an empty list), the rest of the file as it was
+    s.apply(Command::SaveMarkers).unwrap();
+    let names = wireskein_io::markers::entries(&path, "").unwrap();
+    let entry = names
+        .iter()
+        .find(|(n, _)| n == wireskein_io::markers::VIEW_LAYOUT)
+        .expect("view/layout.json");
+    let doc: serde_json::Value = serde_json::from_slice(&entry.1).unwrap();
+    assert_eq!(doc["format"], "wireskein-view-layout/1");
+    assert!(names.iter().any(|(n, _)| n == wireskein_io::markers::MARKERS));
+    assert_eq!(wireskein_io::read(&path).unwrap().parts[0].lines.len(), 2);
+    let want = s.layout.clone();
+    // opened again, elsewhere: the file's layout first
+    let mut r = Session::new();
+    open_path(&mut r);
+    assert!(r.layout_from_file());
+    assert_eq!(r.layout, want);
+    assert_eq!(r.layout.shown_name("g"), "glitchy");
+    assert_eq!(r.layout.style("clk").unwrap().color, Rgba::rgb(1, 2, 3));
+    // the file open opened again keeps the layout as the user left it, not the file's
+    r.apply(Command::RenameChannel {
+        key: "g".into(),
+        name: None,
+    })
+    .unwrap();
+    open_path(&mut r);
+    assert_eq!(r.layout.shown_name("g"), "g");
+    // a file without one: a fresh layout (a frontend puts the user's settings over it)
+    let other = dir.join("b.wireskein");
+    wireskein_io::write::write(&other, &clock_and_glitch(), &[]).unwrap();
+    r.apply(Command::OpenPath {
+        path: other.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(!r.layout_from_file());
+    // an entry of a format this version does not know is left alone
+    wireskein_io::markers::put(&other, "view/layout.json", br#"{"format": "wireskein-view-layout/9", "layout": 1}"#)
+        .unwrap();
+    r.apply(Command::OpenPath {
+        path: other.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(!r.layout_from_file());
+    assert_eq!(r.layout.shown_name("g"), "g");
+
+    // the web: a file opened from its bytes gives its bytes back with the layout in them
+    let mut w = Session::new();
+    w.apply(Command::OpenBytes {
+        name: "b.wireskein".into(),
+        bytes: std::fs::read(&other).unwrap(),
+        part: 0,
+    })
+    .unwrap();
+    w.apply(Command::SetChannelHeight {
+        key: "clk".into(),
+        height: 77.0,
+    })
+    .unwrap();
+    let Outcome::File { bytes, .. } = w.apply(Command::SaveMarkers).unwrap() else {
+        panic!("a file to keep")
+    };
+    let mut x = Session::new();
+    x.apply(Command::OpenBytes {
+        name: "b.wireskein".into(),
+        bytes: bytes.to_vec(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(x.layout_from_file());
+    assert_eq!(x.layout.style("clk").unwrap().height, 77.0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
