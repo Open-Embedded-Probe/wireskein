@@ -425,13 +425,6 @@ fn read_frames(
         }
         txs.push(Value::Object(t));
     }
-    // SDA saying one thing again and again is no data
-    let varied = {
-        let mut v = values.clone();
-        v.sort();
-        v.dedup();
-        if values.len() >= 4 && v.len() == 1 { 0.5 } else { 1.0 }
-    };
     // SCL rests high between a STOP and the next START (a master clocks only its transfers): a clock that never rests
     // high (no high run of REST of its median run, the capture's ends included) and runs on between the "frames" is
     // a free clock, its conditions another line's chance changes while it is high (a bounced bus's SDA ending frames
@@ -500,7 +493,9 @@ fn read_frames(
     } else {
         soft(clearance)
     };
-    let mut score = fit * clear_term * soft(once) * varied * stat * rests * free;
+    // (words of one value weigh nothing less unless that value is a line held - all 0s or all 1s, `stat`: an address
+    // probed again and again, unanswered, or a register polled, is read, as Python's, whose I2C has no `degenerate`)
+    let mut score = fit * clear_term * soft(once) * stat * rests * free;
     // few addresses, repeatedly, acknowledged at least sometimes: a real bus's (Python's staged.i2c_addresses), its
     // support raising the score
     let addrs: Vec<(i64, bool)> = txs
@@ -635,13 +630,11 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             // (the best reading with the lines it read them on and their settling: its bits sampled at the end)
             let mut best: Option<(Candidate, Vec<i64>, Vec<i64>, i64)> = None;
             // the lines as an I2C input sees them, a clock clipped shorter than a sample restored where one reading
-            // is left (Python's i2c_input view, where it changes something): read first at a rate that shows t_SP
-            // (2 samples or more in it: Python reads that view alone there, so a reading as good on another view
-            // does not take the restored clocks away), after the width views slower (Python's last view there).
-            // (The other views stay read beside it where t_SP shows: read alone there, as Python's, it read 189 of
-            // Python's 224 restored transactions on tests/data against 31, but an address probed again and again
-            // unanswered - one value - weighs half here (`varied`) and 25 of h417_slow's stream captures fell from
-            // confirmed to ambiguous: bench/notes/2026-11-24-rust-plan.ja.md §55)
+            // is left (Python's i2c_input view, where it changes something): at a rate that shows t_SP (2 samples or
+            // more in it) the whole reading, as Python's - that view, or the lines as they are where it changes
+            // nothing; no view dropping short pulses by width, which would drop clocks clipped short and restored
+            // ones, nor a rebuilt clock (bench/notes/2026-11-24-rust-plan.ja.md §55, §56); slower, read after the
+            // width views (Python's last view there), first where a rate between rounds t_SP up to 2 samples
             let input = crate::i2cin::input(
                 (a.edges, a.initial),
                 (b.edges, b.initial),
@@ -651,6 +644,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             );
             let spike_k = (crate::i2cin::SPIKE_S * view.rate - 1e-9).ceil() as i64;
             let first = spike_k >= 2;
+            let only = crate::i2cin::SPIKE_S * view.rate >= 2.0 - 1e-9;
             let read_input = |best: &mut Option<(Candidate, Vec<i64>, Vec<i64>, i64)>| {
                 let Some((ea, eb, restored)) = &input else { return };
                 let (ca, cb) = (Channel::new(a.name, a.initial, ea), Channel::new(b.name, b.initial, eb));
@@ -665,7 +659,16 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             if first {
                 read_input(&mut best);
             }
-            for (k, ea, eb) in views(a, b) {
+            let widths = if only {
+                if input.is_some() {
+                    vec![]
+                } else {
+                    vec![(0, a.edges.to_vec(), b.edges.to_vec())]
+                }
+            } else {
+                views(a, b)
+            };
+            for (k, ea, eb) in widths {
                 let (ca, cb) = (
                     Channel::new(a.name, a.initial, &ea),
                     Channel::new(b.name, b.initial, &eb),
@@ -683,7 +686,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             // SCL rebuilt from its period, SDA's bounces merged (Python's rebuilt views of a group, SPI's here): a
             // clock of a few samples a half bouncing through it has no width a filter tells from its own runs (read
             // only where the width views read the pair under REBUILD_BELOW, as Python's)
-            let below = best.as_ref().is_none_or(|x| x.0.score < REBUILD_BELOW);
+            let below = !only && best.as_ref().is_none_or(|x| x.0.score < REBUILD_BELOW);
             for (name, ea) in rebuilt[ia].iter().filter(|_| below) {
                 let (ca, cb) = (
                     Channel::new(a.name, a.initial, ea),
@@ -771,6 +774,20 @@ mod tests {
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         assert_eq!(lay["transactions"][0]["addr"], json!(0x50));
         assert_eq!(lay["transactions"][2]["bytes"], json!("aa55"));
+    }
+
+    #[test]
+    fn an_address_again_and_again_is_read() {
+        // one address probed over and over, nothing written: every word the same value, read as Python's (no
+        // weight off for it; only a line held, all 0s or all 1s, is no data)
+        let none: &[u8] = &[];
+        let (scl, sda, n) = i2c(&[(0x13u8, none); 8], 10);
+        let v = View::new(2e6, n, vec![Channel::new("SCL", 1, &scl), Channel::new("SDA", 1, &sda)]).unwrap();
+        let c = candidates(&v).into_iter().find(|c| c.roles["scl"] == "SCL").expect("an I2C reading");
+        assert!(c.score > 0.9, "{} {:?}", c.score, c.evidence);
+        let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
+        assert_eq!(lay["transactions"].as_array().unwrap().len(), 8);
+        assert!(lay["transactions"].as_array().unwrap().iter().all(|t| t["addr"] == json!(0x13)));
     }
 
     #[test]

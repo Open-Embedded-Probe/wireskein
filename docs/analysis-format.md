@@ -242,10 +242,8 @@ the other protocols' layers) the tables above describe the documents.
 
 Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where they write the documents differently:
 
-- I2C: both read the lines as an I2C input sees them, a clock clipped shorter than a sample restored (`restored`), but
-  where a sample is shorter than the spike filter (40 MS/s and over) Python reads that view alone and Rust beside its
-  other views, keeping one of those where it reads better (then without `restored`). Where SDA changes in the same
-  sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one word more).
+- I2C: where SDA changes in the same sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one
+  word more).
 - SPI: a fast clock sampled slowly may be read on the other edge (`bits.sample_edge`).
 - `params` and `evidence`: beyond the documented keys, each engine's own (I2C: Python `sample_edge`, `declared`, Rust
   `deglitch`, `clean`: `i2c_input` where read on the lines as an I2C input sees them, as Python's view of that name;
