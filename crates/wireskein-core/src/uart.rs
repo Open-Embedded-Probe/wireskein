@@ -903,6 +903,10 @@ fn read(
         evidence.insert(k.into(), json!(x));
     }
     evidence.insert("chars".into(), json!(ok_n));
+    // (the characters cut at their start bits, and those whose stop bit held: the reading's framing as
+    // `wireskein_analysis::read_fit` tells it, Python's `frames` and `frames_fit`)
+    evidence.insert("frames".into(), json!(total));
+    evidence.insert("frames_fit".into(), json!(ok_n));
     evidence.insert("on_grid".into(), grid.map_or(Value::Null, |g| json!(g)));
     let spans: Vec<(i64, i64, f64)> = blocks.iter().map(|b| (b.0, b.1, b.2)).collect();
     Some(Reading {

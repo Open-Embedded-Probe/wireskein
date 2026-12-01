@@ -218,17 +218,24 @@ pub fn claim_doc_shaped(
     } else {
         order::layers_without(&c.layers, order::sampled_layers(&c.protocol))
     };
+    let notes_on = notes;
     let mut notes = if notes {
         note(c, &mut lay, lines, rate, n)
     } else {
         Map::new()
     };
-    // (a claim whose reader read too little of what it framed is held from confirmed: `read_fit`)
-    if let Some(Value::Object(r)) = notes.get_mut("reading")
-        && read_fit(r, &c.evidence)
-        && c.verdict == "confirmed"
-    {
-        out.insert("verdict".into(), json!("likely"));
+    // (a claim whose reader read too little of what it framed, or whose accesses do not hold together, is held from
+    // confirmed: `read_fit`)
+    if notes_on {
+        let told = read_fit(&c.protocol, &c.evidence, &lay);
+        if !told.is_empty()
+            && let Value::Object(r) = notes.entry("reading").or_insert_with(|| json!({}))
+        {
+            r.extend(told);
+            if held_by_reading(r) && c.verdict == "confirmed" {
+                out.insert("verdict".into(), json!("likely"));
+            }
+        }
     }
     if let Some((s0, s1)) = window {
         lay = windowed(lay, s0, s1);
@@ -330,28 +337,115 @@ pub fn relations_shaped(relations: Vec<Value>, shape: &Shape) -> Vec<Value> {
 /// (Python's `decode.READ_FIT`).
 pub const READ_FIT: f64 = 0.95;
 
-/// A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles) tells, from its own
-/// measures (`frames`, `matched`, `bit_coverage`), how many it cut (`framed`), how many fit a frame of the protocol and
-/// were read (`fit`) and the share of the bits inside the frames its reading explains (`bit_coverage`); true when
-/// under READ_FIT of either: the claim is then held from confirmed (Python's `decode.read_fit`).
-pub fn read_fit(r: &mut Map<String, Value>, evidence: &Map<String, Value>) -> bool {
-    let (Some(framed), Some(fit)) = (
-        evidence.get("frames").and_then(|v| v.as_u64()),
-        evidence.get("matched").and_then(|v| v.as_u64()),
-    ) else {
-        return false;
-    };
-    r.insert("framed".into(), json!(framed));
-    r.insert("fit".into(), json!(fit));
-    if let Some(cov) = evidence.get("bit_coverage").and_then(|v| v.as_f64()) {
-        r.insert("bit_coverage".into(), json!(cov));
+/// What a claim's reading tells of how much of it was read (Python's `decode.read_fit`): a reader that cuts frames
+/// before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP) tells, from its own measures
+/// (`frames`, and `matched` or `frames_fit`, and `bit_coverage`), how many it cut (`framed`), how many fit a frame of
+/// the protocol and were read (`fit`) and the share of the bits inside the frames its reading explains
+/// (`bit_coverage`); a reading of RISC-V DMI accesses (RVSWD, SWIO) how far they hold together as the Debug Module
+/// runs them (`dm_checked`, `dm_broken`: `address_runs`). Empty when it tells none.
+pub fn read_fit(protocol: &str, evidence: &Map<String, Value>, lay: &Map<String, Value>) -> Map<String, Value> {
+    let mut r = Map::new();
+    let fit = evidence
+        .get("matched")
+        .or_else(|| evidence.get("frames_fit"))
+        .and_then(|v| v.as_u64());
+    if let (Some(framed), Some(fit)) = (evidence.get("frames").and_then(|v| v.as_u64()), fit) {
+        r.insert("framed".into(), json!(framed));
+        r.insert("fit".into(), json!(fit));
+        if let Some(cov) = evidence.get("bit_coverage").and_then(|v| v.as_f64()) {
+            r.insert("bit_coverage".into(), json!(cov));
+        }
     }
-    held_by_reading(r)
+    if (protocol == "rvswd" || protocol == "swio")
+        && let Some(Value::Array(dmi)) = lay.get("dmi")
+    {
+        let (checked, broken) = address_runs(dmi);
+        r.insert("dm_checked".into(), json!(checked));
+        r.insert("dm_broken".into(), json!(broken));
+    }
+    r
 }
 
-/// Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, or of the bits in
-/// them explained (Python's `decode.held_by_reading`).
+/// How far RISC-V DMI accesses hold together as the Debug Module runs them (Python's `riscv_dm.address_runs`):
+/// (checked, broken). An Access Memory command with aampostincrement moves data1 on by its size each time it runs
+/// (written, and again at each access of data0 while autoexec names it: a burst is that many reads); where the
+/// debugger then writes or reads data1, the address is checked against where the accesses read leave it (a burst not
+/// read at all leaves it a run short). An address before the run's start, or past it by more than twice the longest
+/// run read so far (or this one), starts a run elsewhere: not checked. Accesses not read whole or failed are left out.
+pub fn address_runs(dmi: &[Value]) -> (u64, u64) {
+    const MASK: u64 = 0xFFFF_FFFF;
+    let (mut addr, mut cmd, mut auto, mut size, mut runs) = (None::<u64>, None::<u64>, 0u64, 0u64, 0u64);
+    let (mut checked, mut broken, mut longest) = (0u64, 0u64, 0u64);
+    let run = |cmd: Option<u64>, addr: Option<u64>, size: &mut u64, runs: &mut u64| {
+        if let (Some(c), Some(_)) = (cmd, addr)
+            && c >> 24 == 2
+            && (c >> 19) & 1 == 1
+        {
+            *size = 1 << ((c >> 20) & 7);
+            *runs += 1;
+        }
+    };
+    for x in dmi {
+        let op = x.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        // (as Python's `riscv_dm._skip`: an access not read whole, or one the DMI answered failed or busy)
+        let failed = x.get("ok") == Some(&json!(false))
+            || (x.get("form").and_then(|v| v.as_str()) == Some("long")
+                && x.get("status").and_then(|s| s.as_u64()).is_some_and(|s| s != 0));
+        let Some(a) = x.get("addr").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        if op != "BURST" && failed {
+            continue;
+        }
+        let v = x.get("data");
+        let vi = v.and_then(|v| v.as_u64());
+        match (a, vi) {
+            (0x05, Some(v)) if op == "R" || op == "W" => {
+                if let Some(at) = addr
+                    && runs > 0
+                {
+                    let span = size * runs;
+                    if v.wrapping_sub(at) & MASK <= 2 * span.max(longest) {
+                        checked += 1;
+                        if v == (at + span) & MASK {
+                            longest = longest.max(span);
+                        } else {
+                            broken += 1;
+                        }
+                    }
+                }
+                addr = Some(v);
+                runs = 0;
+            }
+            (0x17, Some(v)) if op == "W" => {
+                cmd = Some(v);
+                run(cmd, addr, &mut size, &mut runs);
+            }
+            (0x18, Some(v)) => auto = v,
+            (0x04, _) if auto & 1 == 1 => {
+                let n = match (op, v) {
+                    ("BURST", Some(Value::Array(w))) => w.len(),
+                    _ => 1,
+                };
+                for _ in 0..n {
+                    run(cmd, addr, &mut size, &mut runs);
+                }
+            }
+            _ => {}
+        }
+    }
+    (checked, broken)
+}
+
+/// Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, of the bits in them
+/// explained, or of the DMI accesses' memory runs checked holding together (Python's `decode.held_by_reading`).
 pub fn held_by_reading(r: &Map<String, Value>) -> bool {
+    // (the DMI accesses' memory runs: under READ_FIT of those checked holding together)
+    let dm = r.get("dm_checked").and_then(|v| v.as_u64()).unwrap_or(0);
+    let broken = r.get("dm_broken").and_then(|v| v.as_u64()).unwrap_or(0);
+    if dm > 0 && ((dm - broken.min(dm)) as f64) < READ_FIT * dm as f64 {
+        return true;
+    }
     let framed = r.get("framed").and_then(|v| v.as_u64()).unwrap_or(0);
     if framed == 0 {
         return false;
@@ -802,20 +896,58 @@ mod tests {
 
     #[test]
     fn a_reading_of_fewer_frames_than_it_cut_holds_the_claim() {
-        // (Python's `decode.read_fit`: the counts from the reader's own `frames` and `matched`)
-        let ev = |f: u64, m: u64| -> Map<String, Value> {
-            serde_json::from_value(json!({"frames": f, "matched": m, "parity_ok": 1.0})).unwrap()
-        };
-        let mut r = Map::new();
-        assert!(!read_fit(&mut r, &ev(100, 95)));
+        // (Python's `decode.read_fit`: the counts from the reader's own `frames` and `matched`, or I2C's `frames_fit`)
+        let ev = |v: Value| -> Map<String, Value> { serde_json::from_value(v).unwrap() };
+        let no = Map::new();
+        let held = |e: Value| held_by_reading(&read_fit("rvswd", &ev(e), &no));
+        let r = read_fit(
+            "rvswd",
+            &ev(json!({"frames": 100, "matched": 95, "parity_ok": 1.0})),
+            &no,
+        );
         assert_eq!((r["framed"].clone(), r["fit"].clone()), (json!(100), json!(95)));
-        assert!(read_fit(&mut r, &ev(100, 94)));
-        let mut thin: Map<String, Value> =
-            serde_json::from_value(json!({"frames": 100, "matched": 100, "bit_coverage": 0.94})).unwrap();
-        assert!(read_fit(&mut Map::new(), &thin));
-        thin.insert("bit_coverage".into(), json!(0.95));
-        assert!(!read_fit(&mut Map::new(), &thin));
-        let mut none = Map::new();
-        assert!(!read_fit(&mut none, &Map::new()) && none.is_empty());
+        assert!(!held_by_reading(&r));
+        assert!(held(json!({"frames": 100, "matched": 94})));
+        assert!(held(json!({"frames": 100, "matched": 100, "bit_coverage": 0.94})));
+        assert!(!held(json!({"frames": 100, "matched": 100, "bit_coverage": 0.95})));
+        let i2c = read_fit("i2c", &ev(json!({"frames": 20, "frames_fit": 18})), &no);
+        assert_eq!((i2c["framed"].clone(), i2c["fit"].clone()), (json!(20), json!(18)));
+        assert!(held_by_reading(&i2c));
+        assert!(read_fit("uart", &ev(json!({"chars": 10})), &no).is_empty());
+        // the memory runs: 19 of 20 holding together keeps it, 18 not
+        assert!(!held_by_reading(&ev(json!({"dm_checked": 20, "dm_broken": 1}))));
+        assert!(held_by_reading(&ev(json!({"dm_checked": 20, "dm_broken": 2}))));
+        assert!(held_by_reading(&ev(
+            json!({"framed": 100, "fit": 100, "dm_checked": 20, "dm_broken": 2})
+        )));
+    }
+
+    #[test]
+    fn memory_read_in_runs_holds_together_where_the_address_moves_on_as_read() {
+        // (Python's `riscv_dm.address_runs`: data1 written, an Access Memory read with postincrement, a burst of
+        // data0 with autoexec on, the last word read with it off, data1 written where the run left it)
+        let run = |at: u64, words: usize| -> Vec<Value> {
+            vec![
+                json!({"op": "W", "addr": 0x18, "data": 1, "ok": true}),
+                json!({"op": "W", "addr": 0x05, "data": at, "ok": true}),
+                json!({"op": "W", "addr": 0x17, "data": 0x0228_0000u64, "ok": true}),
+                json!({"op": "BURST", "addr": 0x04, "data": vec![0; words], "ok": true}),
+                json!({"op": "W", "addr": 0x18, "data": 0, "ok": true}),
+                json!({"op": "R", "addr": 0x04, "data": 7, "ok": true}),
+            ]
+        };
+        let mut tx: Vec<Value> = (0..4).flat_map(|k| run(0x0800_0000 + 64 * k, 15)).collect();
+        tx.push(json!({"op": "W", "addr": 0x05, "data": 0x0800_0100u64, "ok": true}));
+        assert_eq!(address_runs(&tx), (4, 0));
+        // a burst a word short: the next address is not where the reading leaves it
+        tx[9] = json!({"op": "BURST", "addr": 0x04, "data": vec![0; 14], "ok": true});
+        assert_eq!(address_runs(&tx), (4, 1));
+        // a burst not read at all: its run reads one word, the address moved on 16 (within twice the longest run)
+        tx.remove(9);
+        assert_eq!(address_runs(&tx), (4, 1));
+        // a run started elsewhere is not checked
+        let mut far = run(0x0800_0000, 15);
+        far.push(json!({"op": "W", "addr": 0x05, "data": 0x2000_0000u64, "ok": true}));
+        assert_eq!(address_runs(&far), (0, 0));
     }
 }

@@ -44,6 +44,15 @@ fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
             }
             continue;
         }
+        if !r.has("frames") {
+            // (a reading of its framing only: I2C, UART - `wireskein_analysis::read_fit`)
+            eprintln!(
+                "{name}: {} of {} frames fit",
+                py_str(r.get("fit")),
+                py_str(r.get("framed"))
+            );
+            continue;
+        }
         let mut line = format!(
             "{name}: {} frames read, {} ok",
             py_str(r.get("frames")),

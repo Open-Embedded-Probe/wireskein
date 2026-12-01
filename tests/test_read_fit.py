@@ -8,9 +8,12 @@ import importlib.util
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from wireskein import _engines, _rust, decode
+from wireskein._engine import fileio, gen
+from wireskein._engine.riscv_dm import address_runs
 from wireskein.decode import analyze_file
 
 ROOT = Path(__file__).parent.parent
@@ -68,9 +71,101 @@ def test_taken_too_slowly_frames_go_unread_and_the_claim_is_held_to_likely(slow,
     assert c["undersampled"]["frames"] > 0
 
 
+def _i2c(path, env):
+    doc = _with(env, lambda: analyze_file(path, mode="all"))
+    return [c for c in doc["parts"][0]["claims"] if c["protocol"] == "i2c"]
+
+
+@pytest.fixture(scope="module")
+def i2c_bus(tmp_path_factory):
+    """A 400 kHz I2C of 80 transactions (the repository's generator: a write of 2 bytes, a read of 3, by turns) taken
+    at 20 MS/s, and the same with each line's changes moved by a normal of 1.5 ticks, then taken every 9th tick
+    (2.2 MS/s: SCL's half period under 3 samples)."""
+    d = tmp_path_factory.mktemp("i2c")
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    txs = [{"addr": 0x44, "rw": "write", "bytes": [0x2C, 0x06]},
+           {"addr": 0x44, "rw": "read", "bytes": [0x61, 0x5A, 0x33]}] * 40
+    t = gen.i2c(scl, sda, 20e-6, txs, 400e3, gap=20e-6)
+    clean = fileio.save(d / "clean.wireskein", gen.quantize({"SCL": scl, "SDA": sda}, 20e6, t + 50e-6,
+                                                            np.random.default_rng(0)))
+    slow = d / "slow.wireskein"
+    degrade.main([str(clean), str(slow), "--pins", "SCL,SDA", "--jitter", "SCL:1.5", "--jitter", "SDA:1.5",
+                  "--every", "9", "--seed", "1"])
+    return clean, slow
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_i2c_read_whole_tells_its_frames_and_stays_confirmed(i2c_bus, env):
+    (c,) = _i2c(i2c_bus[0], env)
+    assert c["reading"]["framed"] == c["reading"]["fit"] == 80
+    assert c["verdict"] == "confirmed"
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_i2c_taken_too_slowly_reads_frames_short_and_is_held_to_likely(i2c_bus, env):
+    # the frames that do not fit (a clock lost or one too many) leave the score at a confirmed one's, under 95 % read
+    (c,) = _i2c(i2c_bus[1], env)
+    r = c["reading"]
+    assert c["score"] >= 0.85 and c["margin"] >= 0.15
+    assert r["fit"] < decode.READ_FIT * r["framed"]
+    assert c["verdict"] == "likely" and decode.held_by_reading(r)
+
+
 def test_the_rule_is_on_the_counts_alone():
     assert not decode.held_by_reading({"frames": 3})                     # no framing told: nothing held
     assert not decode.held_by_reading({"framed": 100, "fit": 95})
     assert decode.held_by_reading({"framed": 100, "fit": 94})
     assert decode.held_by_reading({"framed": 100, "fit": 100, "bit_coverage": 0.94})     # frames read, bits not
     assert not decode.held_by_reading({"framed": 100, "fit": 100, "bit_coverage": 0.95})
+    # the memory runs: 19 of 20 holding together keeps it, 18 not, whatever the frames
+    assert not decode.held_by_reading({"dm_checked": 20, "dm_broken": 1})
+    assert decode.held_by_reading({"dm_checked": 20, "dm_broken": 2})
+    assert decode.held_by_reading({"framed": 100, "fit": 100, "dm_checked": 20, "dm_broken": 2})
+
+
+def _run(at: int, words: int) -> list[dict]:
+    """A run of an Access Memory read with postincrement as a LinkE makes it (autoexec on data0, data1 written, the
+    command, a burst of data0, autoexec off, the last word)."""
+    return [{"op": "W", "addr": 0x18, "data": 1}, {"op": "W", "addr": 0x05, "data": at},
+            {"op": "W", "addr": 0x17, "data": 0x02280000}, {"op": "BURST", "addr": 0x04, "data": [0] * words},
+            {"op": "W", "addr": 0x18, "data": 0}, {"op": "R", "addr": 0x04, "data": 7}]
+
+
+def test_memory_read_in_runs_holds_together_where_the_address_moves_on_as_read():
+    # (the same as the Rust analysis' test of address_runs)
+    tx = [x for k in range(4) for x in _run(0x08000000 + 64 * k, 15)] + [{"op": "W", "addr": 0x05, "data": 0x08000100}]
+    assert address_runs(tx) == (4, 0)
+    tx[9] = {"op": "BURST", "addr": 0x04, "data": [0] * 14}           # a burst a word short
+    assert address_runs(tx) == (4, 1)
+    del tx[9]                                                         # a burst not read at all
+    assert address_runs(tx) == (4, 1)
+    assert address_runs(_run(0x08000000, 15) + [{"op": "W", "addr": 0x05, "data": 0x20000000}]) == (0, 0)
+
+
+ERASED = ROOT / "bench" / "data" / "l103-linke-2026-11-17" / "runs" / "medium" / "read_erased_1k" / "c0001.wireskein"
+
+
+@pytest.fixture(scope="module")
+def erased_slow(tmp_path_factory):
+    """A LinkE reading 1 KiB of a CH32L103's erased flash at its medium speed (the bench's linke-l103 set), taken every
+    20th sample: a few of its bursts of data0 go unread, a few frames of 446, and the memory runs' addresses no longer
+    follow what was read."""
+    out = tmp_path_factory.mktemp("erased") / "every20.wireskein"
+    degrade.main([str(ERASED), str(out), "--pins", "SWCLK,SWDIO", "--every", "20:0", "--seed", "1"])
+    return out
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_memory_runs_that_do_not_hold_together_hold_the_claim(erased_slow, env):
+    c = _rvswd(erased_slow, env)
+    r = c["reading"]
+    # the frames read and the bits explained over 95 % (the bursts lost are a few frames of many), the runs not
+    assert r["fit"] >= decode.READ_FIT * r["framed"] and r["bit_coverage"] >= decode.READ_FIT
+    assert r["dm_checked"] >= 10 and r["dm_broken"] > (1 - decode.READ_FIT) * r["dm_checked"]
+    assert c["verdict"] == "likely" and decode.held_by_reading(r)
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_memory_runs_read_whole_hold_together(env):
+    c = _rvswd(ERASED, env)
+    assert c["reading"]["dm_checked"] >= 10 and c["reading"]["dm_broken"] == 0 and c["verdict"] == "confirmed"

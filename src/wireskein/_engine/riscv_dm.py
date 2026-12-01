@@ -439,6 +439,51 @@ def _learnt(tx: list[dict]) -> int | None:
     return best
 
 
+def address_runs(tx: list[dict]) -> tuple[int, int]:
+    """How far the DMI accesses read hold together as the Debug Module runs them: (checked, broken).
+
+    An Access Memory command with aampostincrement moves data1 on by its size each time it runs (written, and again
+    at each access of a data register autoexec names: a burst of data0 is that many reads). A debugger reading or
+    writing memory in runs writes (or reads back) data1 where the run left it: that address is checked against the
+    one the accesses read leave it at. A burst whose words were read short or long, or not read at all (a frame
+    unread is one of the frames counted, a burst of 15 words or a status read alike), a read of data0 lost or one
+    made up, a command misread, leaves it elsewhere (broken). An address before the run's start, or past it by more
+    than twice the longest run read so far (or this one), is a run started elsewhere: not checked. Accesses not read
+    whole, or failed (_skip), are left out; a burst is counted by its words."""
+    addr, cmd, auto, size, runs = None, None, 0, 0, 0
+    checked = broken = longest = 0
+
+    def run():
+        nonlocal size, runs
+        if cmd is not None and cmd >> 24 == 2 and (cmd >> 19) & 1 and addr is not None:
+            size = 1 << ((cmd >> 20) & 7)
+            runs += 1
+
+    for x in tx:
+        if _skip(x) or x.get("addr") is None:
+            continue
+        op, a, v = x["op"], x["addr"], x["data"]
+        if a == 0x05 and op in ("R", "W") and isinstance(v, int):
+            if addr is not None and runs:
+                span = size * runs
+                if (v - addr) & MASK <= 2 * max(span, longest):
+                    checked += 1
+                    if v == (addr + span) & MASK:
+                        longest = max(longest, span)
+                    else:
+                        broken += 1
+            addr, runs = v, 0
+        elif a == 0x17 and op == "W" and isinstance(v, int):
+            cmd = v
+            run()
+        elif a == 0x18 and isinstance(v, int):
+            auto = v
+        elif a == 0x04 and auto & 1:
+            for _ in range(len(v) if op == "BURST" and isinstance(v, list) else 1):
+                run()
+    return checked, broken
+
+
 def dm_node(parent: Node) -> Node | None:
     tx = parent.output.items
     if not tx:

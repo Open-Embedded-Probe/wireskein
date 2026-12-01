@@ -126,12 +126,18 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   before): neither is a bus at work, but an input stuck or swinging, or a line come loose; `glitch_filter_ns` with
   them when the capture says the probe filtered its lines (a glitch filter can lock up or oscillate on slow, noisy
   edges). analyze's claims give it too, without `unread`, where the claim has a `clk` role (and an RVSWD or SWIO
-  claim, with `unread`): not an I2C or UART claim. In pieces, the counts are each piece's in its
-  own ticks, summed; a line stopped is judged on the pieces after its last change.
+  claim, with `unread`): not an I2C or UART claim (those give only the keys below). In pieces, the counts are each
+  piece's in its own ticks, summed; a line stopped is judged on the pieces after its last change.
   analyze's claims of a reader that cuts frames before reading them also give `framed` (the frames it cut; RVSWD: the
-  clock's bursts between idles), `fit` (those that fit a frame of the protocol and were read) and `bit_coverage` (the
-  share of the bits inside the frames the reading explains, 0-1). Under 95 % of either, the claim is at most
-  `likely`, whatever its score ([design](design.md) §3.3).
+  clock's bursts between idles; I2C: START to STOP or a repeated START, the one the capture ends in left out; UART: the
+  characters from their start bits), `fit` (those that fit a frame of the protocol and were read: RVSWD a form's
+  length, I2C 9n or 9n + 1 clocks, UART a stop bit at the stop bit's place) and, for RVSWD, `bit_coverage` (the share
+  of the bits inside the frames the reading explains, 0-1). An RVSWD or SWIO claim gives `dm_checked` and `dm_broken`:
+  the debugger's runs of memory accesses (an Access Memory command with aampostincrement, run again at each access of
+  data0 with autoexec) whose next address it wrote or read back, and those where that address is not the one the
+  accesses read leave it at (a burst read short or not at all, a read lost or made up). Under 95 % of any (frames
+  fitting, bits explained, runs holding together), the claim is at most `likely`, whatever its score
+  ([design](design.md) §3.3).
 - `empty_selections` (SPI with a CS): `[{"s", "e"}]`, the selections (CS at its active level) with no change on the
   bus's other lines in them. Their CS changes are not uninterpreted.
 - `clock_speeds` (a bus with a `clk` role): the speeds its clock ran at, from the frames it read (each frame's `period_ns`

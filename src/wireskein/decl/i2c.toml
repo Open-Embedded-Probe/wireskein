@@ -23,6 +23,9 @@ fields = [
 
 [frame]
 length = "9n|9n+1"
+# the reading tells its frames (START to STOP or Sr, the capture's open one left out) and those of the length rule
+# (frames, frames_fit): under 95 % of them read, analyze holds the claim to likely (docs/design.md §3.3)
+tells_fit = true
 first = [
   { name = "addr", from = "byte", bits = "7:1", role = "address" },
   { name = "rw",   from = "byte", bits = "0", enum = { "0" = "write", "1" = "read" } },

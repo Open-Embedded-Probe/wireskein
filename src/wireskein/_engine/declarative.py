@@ -820,6 +820,10 @@ class DeclarativePlugin:
             roles[names[i] if isinstance(names, list) and i < len(names) else f"{names}{i}"] = d
         m = {"length_fit": fit, "check_rate": check_rate, "words": n_words, "frames": int(keep.sum()), "clk": clk, "pair": pair,
              **({"select_boundary": evidence["select_boundary"]} if "select_boundary" in evidence else {})}
+        if sp["frame"].get("tells_fit"):
+            # the frames of the length rule, beside the frames: how much of what it framed the reading read
+            # (decode.read_fit)
+            m["frames_fit"] = int(fits.sum())
         return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}, roles,
                      Stream("records", records), m, layer_score=score, total=score)]
 

@@ -76,7 +76,12 @@
                    "shared_edges": "int", "glitches": "int", "clock_edges": "int", "glitch_edges": "int",
                    "ringing": "{int}", "data_edges": "{int}", "ringing_edges": "{int}", "glitch_share": "num",
                    "ringing_share": "{num}", "noisy": "bool", "same_sample": "int", "stopped": "[stopped]",
-                   "oscillating": "[oscillating]", "glitch_filter_ns": "any", "framed": "int", "fit": "int", "bit_coverage": "num"}
+                   "oscillating": "[oscillating]", "glitch_filter_ns": "any", "framed": "int", "fit": "int", "bit_coverage": "num",
+                   "dm_checked": "int", "dm_broken": "int"}
+    },
+    "read_fit": {
+      "required": {"framed": "int", "fit": "int"},
+      "optional": {"bit_coverage": "num", "dm_checked": "int", "dm_broken": "int"}
     },
     "line_change": {
       "required": {"changes": "int", "last": "int|null"}
@@ -90,7 +95,7 @@
     "claim": {
       "required": {"protocol": "str", "roles": "{str}", "verdict": "str", "score": "num", "margin": "num", "params": "dict"},
       "optional": {"result": "dict", "layers": "dict", "evidence": "dict", "devices": "[device]", "runner_up": "dict",
-                   "bus": "any", "reading": "reading", "clock_speeds": "[clock_speed]", "undersampled": "undersampled",
+                   "bus": "any", "reading": "reading|read_fit", "clock_speeds": "[clock_speed]", "undersampled": "undersampled",
                    "uninterpreted": "[span]", "uninterpreted_summary": "dict|null", "fit_pieces": "any"}
     },
     "device": {

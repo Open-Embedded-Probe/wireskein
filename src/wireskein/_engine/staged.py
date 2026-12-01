@@ -436,7 +436,9 @@ class UartPlugin:
             clock_like = min(clock_like, max(fv.scores.get("clock", 0), fv.scores.get("clock_local", 0)))
         u_main = max(units, key=lambda x: x[1])[0]
         m = {"framing_rate": framing, "coverage": coverage, "chars": ok_n, "blocks": len(units),
-             "clock_like": clock_like, "L": blocks[0][2].bits if blocks[0][2] else None}
+             "clock_like": clock_like, "L": blocks[0][2].bits if blocks[0][2] else None,
+             # the characters cut at their start bits, and those whose stop bit held (decode.read_fit)
+             "frames": n, "frames_fit": ok_n}
         # a pin that moves in step with some clock is synchronous data, not a UART line. A clock of under 4 samples a
         # period (one changing at every sample: a fast clock aliased) has every change of every line on its edges,
         # and says nothing of where a line's changes fall

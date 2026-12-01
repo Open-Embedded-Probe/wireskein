@@ -247,6 +247,9 @@ def _warn_undersampled(doc: dict, items: list) -> None:
             if x.get("decoded") is False:
                 print(f"{name}: not read", file=sys.stderr)        # a bus the spec names: said, never left out
             continue
+        if "frames" not in r:                   # a reading of its framing only (I2C, UART: decode.read_fit)
+            print(f"{name}: {r['fit']} of {r['framed']} frames fit", file=sys.stderr)
+            continue
         line = f"{name}: {r['frames']} frames read, {r['ok']} ok"
         line += "".join(f", {r[k]} {w}" for k, w in (("unanswered", "unanswered"),
                                                        ("restored", "with a lost clock restored"),
