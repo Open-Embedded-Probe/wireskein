@@ -217,7 +217,8 @@ impl Track {
     }
     /// The tally of items [i0, i1) (in order of start): how many of them read badly, by how.
     pub fn tally(&self, i0: usize, i1: usize) -> Tally {
-        let count = |v: &[u32]| (v.partition_point(|&b| (b as usize) < i1) - v.partition_point(|&b| (b as usize) < i0)) as u32;
+        let count =
+            |v: &[u32]| (v.partition_point(|&b| (b as usize) < i1) - v.partition_point(|&b| (b as usize) < i0)) as u32;
         let (bad, error, unread) = (count(&self.bad), count(&self.errs), count(&self.unread));
         Tally {
             warn: bad - error - unread,

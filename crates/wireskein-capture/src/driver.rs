@@ -172,6 +172,93 @@ pub struct FirmwareNeed {
     pub vendor_dirs: Vec<PathBuf>,
 }
 
+/// What values a device's option takes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OptionKind {
+    Bool,
+    /// a whole number from `min` to `max`
+    Int {
+        min: i64,
+        max: i64,
+    },
+    /// a number from `min` to `max`
+    Float {
+        min: f64,
+        max: f64,
+    },
+    /// one of these
+    Choice(Vec<String>),
+    /// a list of whole numbers each from `min` to `max` (empty: none)
+    IntList {
+        min: i64,
+        max: i64,
+    },
+}
+
+/// A setting of a capture a device takes beyond the form every device shares (`Caps::options`): a request's field
+/// by its name (`Request::set_option`: `arm_now`, `timeout_s`, `glitch_filter_ns`, `input_hysteresis`, `fast`,
+/// `analog_rate_hz`, `analog_samples`), or one of the device's own (`Request::options`). A form draws each from
+/// this alone: no screen of its own for a device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OptionCap {
+    pub key: String,
+    /// what it is called, in a few words
+    pub label: String,
+    pub kind: OptionKind,
+    /// its value when not set (`null`: none, the device's own)
+    pub default: Value,
+    /// its unit ("s", "ns", "Hz", "baud"; empty: none)
+    pub unit: String,
+    /// one or two sentences: what it does
+    pub help: String,
+}
+
+impl OptionCap {
+    pub fn new(key: &str, label: &str, kind: OptionKind, default: Value, unit: &str, help: &str) -> OptionCap {
+        OptionCap {
+            key: key.into(),
+            label: label.into(),
+            kind,
+            default,
+            unit: unit.into(),
+            help: help.into(),
+        }
+    }
+    /// Whether `v` is a value it takes (`null`: unset, always taken): the reason when not.
+    pub fn check(&self, v: &Value) -> std::result::Result<(), String> {
+        if v.is_null() {
+            return Ok(());
+        }
+        let bad = |what: String| Err(format!("{} {v}: {what}", self.key));
+        let int = |x: &Value, min: i64, max: i64| x.as_i64().filter(|n| (min..=max).contains(n)).is_some();
+        match &self.kind {
+            OptionKind::Bool if v.is_boolean() => Ok(()),
+            OptionKind::Bool => bad("true or false".into()),
+            OptionKind::Int { min, max } if int(v, *min, *max) => Ok(()),
+            OptionKind::Int { min, max } => bad(format!("a whole number from {min} to {max}")),
+            OptionKind::Float { min, max } if v.as_f64().is_some_and(|x| *min <= x && x <= *max) => Ok(()),
+            OptionKind::Float { min, max } => bad(format!("a number from {min} to {max}")),
+            OptionKind::Choice(c) if v.as_str().is_some_and(|s| c.iter().any(|x| x == s)) => Ok(()),
+            OptionKind::Choice(c) => bad(format!("one of {}", c.join(", "))),
+            OptionKind::IntList { min, max } if v.as_array().is_some_and(|a| a.iter().all(|x| int(x, *min, *max))) => {
+                Ok(())
+            }
+            OptionKind::IntList { min, max } => bad(format!("a list of whole numbers from {min} to {max}")),
+        }
+    }
+    pub fn to_json(&self) -> Value {
+        let kind = match &self.kind {
+            OptionKind::Bool => json!({"bool": {}}),
+            OptionKind::Int { min, max } => json!({"int": [min, max]}),
+            OptionKind::Float { min, max } => json!({"float": [min, max]}),
+            OptionKind::Choice(c) => json!({"choice": c}),
+            OptionKind::IntList { min, max } => json!({"ints": [min, max]}),
+        };
+        json!({"key": self.key, "label": self.label, "kind": kind, "default": self.default, "unit": self.unit,
+               "help": self.help})
+    }
+}
+
 /// One logic or analog line of a device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineCap {
@@ -196,7 +283,10 @@ pub struct Caps {
     pub reductions: Vec<String>,
     /// files sent at each open
     pub firmware: Vec<FirmwareNeed>,
-    /// anything else it says
+    /// the settings of a capture it takes beyond the shared form (named, with their type, range, default and help):
+    /// a form draws them as they are, `check` refuses what is not among them or out of their range
+    pub options: Vec<OptionCap>,
+    /// anything else it says (facts, not settings)
     pub extra: Map<String, Value>,
 }
 
@@ -336,6 +426,33 @@ impl Caps {
                 ));
             }
         }
+        // the settings beyond the shared form: those it declares in their range; one of its own it does not declare
+        // refused (a request's own fields it does not declare are left as they were: the device's to take or not)
+        for o in &self.options {
+            if let Some(v) = req.option_value(&o.key) {
+                o.check(&v).map_err(|why| Refused::new(Field::of_option(&o.key), why))?;
+            }
+        }
+        if let Some(key) = req.options.keys().find(|k| !self.options.iter().any(|o| &o.key == *k)) {
+            return Err(Refused::new(
+                Field::Other,
+                format!(
+                    "{key}: not a setting of this device{}",
+                    if self.options.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " (its own: {})",
+                            self.options
+                                .iter()
+                                .map(|o| o.key.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }
+                ),
+            ));
+        }
         if let Some(v) = req.threshold_v {
             let ok = match &self.thresholds {
                 Thresholds::Fixed => false,
@@ -382,6 +499,7 @@ impl Caps {
             "reductions": self.reductions,
             "firmware": self.firmware.iter().map(|f| json!({"file": f.file, "what": f.what, "from": f.from}))
                 .collect::<Vec<_>>(),
+            "options": self.options.iter().map(|o| o.to_json()).collect::<Vec<_>>(),
             "extra": self.extra,
         })
     }

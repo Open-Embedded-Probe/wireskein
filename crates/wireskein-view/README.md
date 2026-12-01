@@ -14,7 +14,7 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | `analysis` | Claims and their layers (coarse first) as annotation tracks and list rows; confidence (confirmed / likely / ambiguous / as declared, unread activity, restored clocks, glitches removed, cut short) |
 | `session` | All the state: the recording, the layout, wave views (time window, zoom and pan with limits, going back, linked or not), the time base, the pointer, a pair of cursors, the selected range and item, the search, the results lists, the language, the keymap. Changed only by `apply(Command)` |
 | `command` | Every change as a `Command` (serde, so a session replays from a JSON log); the catalogue of named commands (id, English and Japanese label, default key), `Keymap`, `palette` (fuzzy over both languages) |
-| `layout` | Channel names, colours, order, heights, hidden ones, groups (folded), buses with a value lane, the radix (hex, dec, bin, ASCII); `lanes()` gives a wave view's rows top to bottom |
+| `layout` | Channel names, colours, order, heights, hidden ones, groups (folded), buses with a value lane, the radix (hex, dec, bin, ASCII); `lanes()` gives a wave view's rows top to bottom. Kept in the recording with its markers (`view/layout.json`), and read back from it first (`Session::layout_from_file`) |
 | `markers` | As many markers as wanted (name, note, colour, point or span), kept in the file's `markers/markers.json`; notes (append-only `notes/`) |
 | `measure` | The pulse under the pointer (width, period, frequency, duty), a cursor pair (Δt, frequency, per line edges, rising / falling, duty), next / previous edge (any, rising, falling), next glitch, the nearest edge (snap), a bus's values |
 | `search` | Words over the analysis items (`addr=0x50 nack`, `addr>0x40`, `error`, `疑わしい`, `書き込み`), hits by layer and on the overview |
@@ -24,10 +24,11 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | `text` | The UI's strings in English and Japanese (`tr(key, lang)`) |
 | `export` | A results list as CSV or JSON; a range as a recording (wireskein-io's writers, markers and annotations cut as `convert` cuts them) |
 | `protocols` | The protocols a bus can be decoded as by hand, for a form: each one's roles (from WireSkein's ledger, `src/wireskein/registry.toml`) and the settings a decode spec passes on; `check` says what a bus asked for lacks, `spec` makes the decode spec (`Command::AddManualBus`) |
-| `run` | A test run opened (`Command::OpenRun`, feature `native`): its verification's results and its sections placed on its captures (bands in the scene, NG on the overview, `NextNg`, `ShowSection`) |
-| `capture` | The capture panel's model (`Command::Capture`): the devices the frontend's registry sees (and the kinds that could not look), a device opened for its facts and `Caps` then let go, the form fitted to those caps (lines with ids and names, rate, samples or seconds, one-shot / repeat / stream, trigger and pretrigger, threshold, reductions, on-loss, where to write), its problems on their fields (its own checks, then `Caps::check`), a capture as a task with its progress (stage, bytes, backlog against the budget, losses) and stop, the result opened as the recording (in memory, or written as it ends; `Save` later), the last one again, presets by name |
+| `run` | A test run opened (`Command::OpenRun`, feature `native`): run.json read and its capture opened at once, its verification a background job (`job::VerifyWork`, its progress in `Session::run_progress`; the run's captures can be opened meanwhile), then its results and its sections placed on its captures (bands in the scene, NG on the overview, `NextNg`, `ShowSection`) |
+| `compare` | A second recording beside the main one (`Command::OpenReference` / `OpenReferenceBytes`, `CloseReference`), aligned in time: main tick = offset + scale × its tick, found from an alignment either file holds (`attach/alignment.json`'s `files`), the probe's clock (same boot), the wall clock, a marker in each, or by hand (`AlignReference`); its lanes under the main one's in the scene (`LaneKind::RefHeader` / `RefDigital` / `RefAnalog`), the pointer over them (`HoverReference`, `hover_pulse` on the main one's time) and the cursors across both (`reference_measure`) |
+| `capture` | The capture panel's model (`Command::Capture`): the devices the frontend's registry sees (and the kinds that could not look), a device opened for its facts and `Caps` then let go, the form fitted to those caps (lines with ids and names, analog lines, rate, samples or seconds, one-shot / repeat / stream, trigger (on an analog line at a voltage too) and pretrigger, threshold, reductions, on-loss, where to write, and the settings the device declares beyond these, `Caps::options`, drawn from their kind alone), its problems on their fields (its own checks, then `Caps::check`), a capture as a task with its progress (stage, bytes, backlog against the budget, losses) and stop, the result opened as the recording (in memory, or written as it ends; `Save` later), the last one again, presets by name |
 | `live` | A capture's recording as it grows: what the capture's watcher (`Ctl::watching`) hands over, put into lines whose summaries grow as it comes; opened when a capture starts, replaced by its recording when it ends |
-| `ext` | Extension points left open: derived channels (math, FFT), a device's `Caps` as a generic list of fields, two recordings aligned in time |
+| `ext` | Extension points left open: derived channels (math, FFT), a device's `Caps` as a generic list of fields |
 | `digital`, `analog`, `ann`, `shapes`, `tiles`, `time` | The drawing parts (from proto/gui/view-core): summary layers read per pixel, min / max / mean bands, annotations indexed by time and folded, 256 px tiles at a power-of-two zoom, the time base and ruler |
 | `synth` | Made-up recordings (1e9 changes on the fly, an I2C bus) for tests, benches and a demo |
 
@@ -40,11 +41,13 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
    opened from bytes with its markers written in, from `SaveMarkers` or a save answered); `Outcome::Ui` is for the
    frontend alone (open the palette, a file dialog, the theme).
 2. **Draw what the session gives, each frame.** `session.scene(view, char_px)` for a wave view (`Resize` it to the
-   panel's width first; `lane_at(y)` turns a pointer's y into the line for `Hover`), `session.overview(width)` and
+   panel's width first; `hover_at(t, y)` turns a pointer into `Hover`, or `HoverReference` over the compared
+   recording's lanes), `session.overview(width)` and
    `part_strip(width)` for the minimap, `list_len` / `list_rows(list, first, count)` / `take_scroll` for a list
    (only the rows in view), `hover_pulse` and `cursor_measure` for the measure panel, `palette(query)` and `keys()`,
    `text::tr(key, session.lang)` for strings. Colours of statuses are the frontend's theme; channel colours come
-   from the layout.
+   from the layout. A merge of annotation items (`AnnBox` with no row) and the overview's error marks carry their
+   share of bad items (`AnnBox::tally`, `Tally::shares`, `Mark::share`): draw each bad status as tall as its share.
 3. **Run the jobs.** Either `session.step_jobs(n)` in the frame (no threads: the web), or
    `session.take_job()` → `job.run()` on a thread of its own → `session.finish_job(job)`. `session.jobs()` gives
    each job's progress; `Command::CancelJob` / `CancelAllJobs` stop them. A job for a recording no longer open is

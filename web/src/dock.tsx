@@ -15,12 +15,12 @@ import dockviewCss from 'virtual:dockview-css';
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
 
-export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf'] as const;
+export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf'] as const;
 export type Kind = (typeof KINDS)[number];
 const TITLE: Record<Kind, string> = {
   wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
   claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
-  keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', perf: 'panel.perf',
+  keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
 };
 const DELEGATED = ['click', 'input', 'change', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'dblclick', 'contextmenu', 'compositionstart', 'compositionend'];
 
@@ -59,7 +59,7 @@ function makePanel(name: string): IContentRenderer {
         const C = {
           measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
           search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
-          capture: P.CapturePanel, run: P.RunPanel, perf: P.PerfPanel,
+          capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
         }[kind as Exclude<Kind, 'wave' | 'list'>];
         mount(() => (
           <div class="pad">
@@ -130,7 +130,7 @@ export function presetLayout(kind: string) {
     const wave = addPanel('wave')!;
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'below' })!;
     const rest = addPanel('measure', {}, { referencePanel: list.id, direction: 'right' })!;
-    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'capture', 'perf']);
+    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     rest.group.api.setSize({ width: w * 0.36 });
     wave.group.api.setSize({ height: h * 0.5 });
     rest.api.setActive();
@@ -148,7 +148,7 @@ export function presetLayout(kind: string) {
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'right' })!;
     side(list, ['search', 'claims']);
     const m = addPanel('measure', {}, { referencePanel: list.id, direction: 'below' })!;
-    side(m, ['markers', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'capture', 'perf']);
+    side(m, ['markers', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     list.group.api.setSize({ width: w * 0.34 });
     m.group.api.setSize({ height: h * 0.42 });
     list.api.setActive();

@@ -32,6 +32,8 @@ pub struct Pulse {
     pub prev: Option<Tick>,
     pub next: Option<Tick>,
     pub next2: Option<Tick>,
+    /// a line of the reference recording (`compare`): `line` is its index there, the ticks the main one's
+    pub reference: bool,
 }
 
 impl Pulse {
@@ -64,6 +66,7 @@ pub fn pulse(doc: &Document, line: usize, t: Tick) -> Option<Pulse> {
         prev,
         next,
         next2,
+        reference: false,
     })
 }
 

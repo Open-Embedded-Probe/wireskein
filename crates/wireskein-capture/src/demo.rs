@@ -14,6 +14,13 @@
 //! - `pace=real` (the default: samples come at the rate asked) or `pace=fast` (as fast as the host takes them),
 //!   `read=BYTES_A_SECOND` (a memory read out this fast; 0, the default: as fast as the host takes it)
 //! - `chunk=BYTES` (64k): what one transfer brings
+//! - `analog=N` (0): analog lines A0..A{N-1} (0 to 4), each a sine of 0 to 3.3 V over 100 of its samples (12 bits,
+//!   at its own rate: the setting `analog_rate_hz`, up to 1 MHz; as many samples as the logic capture, or the
+//!   setting `analog_samples`); a memory device's trigger may be on one, at a voltage
+//!
+//! Its settings beyond the shared form (`Caps::options`): `analog_rate_hz` and `analog_samples` with analog lines;
+//! a memory device's `arm_now` (the trigger looked for from the first sample, not after the pretrigger) and
+//! `timeout_s` (the trigger must come within it, at the rate asked, else the capture fails).
 //! - on purpose: `drop=K[,K...]` the device drops those chunks (a loss), `stall=MS` the spool's first job held
 //!   that long (a disk that stood still), `stall=drop` held until the device dropped a chunk and `stall=backlog:BYTES`
 //!   until the stream's backlog came to that (a stall that ends on what happened, not on the host's pace: a test's), `fail=K` the device stops in error after chunk K,
@@ -21,8 +28,8 @@
 //!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s)
 
 use crate::driver::{
-    self, Caps, Ctl, Device, Driver, FirmwareNeed, Found, Hold, LineCap, MemoryCaps, Open, Progress, RateLimit, Stage,
-    StreamCaps, Thresholds,
+    self, Caps, Ctl, Device, Driver, FirmwareNeed, Found, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind,
+    Progress, RateLimit, Stage, StreamCaps, Thresholds,
 };
 use crate::error::{Error, Result};
 use crate::flow::{Flow, Shape, Stall};
@@ -70,7 +77,16 @@ pub struct Options {
     pub firmware: Option<String>,
     /// the stream's budget in MiB (None: WIRESKEIN_CAPTURE_FLOW's or the default)
     pub budget_mib: Option<u64>,
+    /// analog lines A0..A{n-1}
+    pub analog: usize,
 }
+
+/// The demo's analog lines' fastest rate.
+pub const ANALOG_MAX_HZ: u64 = 1_000_000;
+/// Its analog sine's period, in its samples.
+const SINE_PERIOD: u64 = 100;
+/// Volts of a 12-bit step (3.3 V over 4096), in nV.
+const ANALOG_SCALE_NV: i64 = 805_664;
 
 impl Default for Options {
     fn default() -> Options {
@@ -90,8 +106,21 @@ impl Default for Options {
             fail: None,
             firmware: None,
             budget_mib: None,
+            analog: 0,
         }
     }
+}
+
+/// Analog line k's raw value (12 bits) at its sample i: a sine over SINE_PERIOD samples, a quarter period later each
+/// line.
+pub fn analog_raw(k: usize, i: u64) -> u16 {
+    let ph = ((i + k as u64 * SINE_PERIOD / 4) % SINE_PERIOD) as f64 / SINE_PERIOD as f64;
+    (((1.0 - (2.0 * std::f64::consts::PI * ph).cos()) / 2.0) * 4095.0).round() as u16
+}
+
+/// Its volts.
+pub fn analog_volts(raw: u16) -> f64 {
+    raw as f64 * ANALOG_SCALE_NV as f64 * 1e-9
 }
 
 fn count(k: &str, v: &str) -> Result<u64> {
@@ -158,16 +187,20 @@ impl Options {
                 "fail" => o.fail = Some(count(k, v)?),
                 "firmware" => o.firmware = Some(v.to_string()),
                 "budget" => o.budget_mib = Some(count(k, v)?),
+                "analog" => o.analog = count(k, v)? as usize,
                 _ => {
                     return Err(Error::Value(format!(
                         "demo: {k}: not an option (lines, type, max_rate, link, memory, buffer, pace, read, chunk, \
-                         drop, stall, fail, firmware, budget)"
+                         drop, stall, fail, firmware, budget, analog)"
                     )));
                 }
             }
         }
         if !(1..=32).contains(&o.lines) {
             return Err(Error::Value(format!("demo: lines={}: 1 to 32", o.lines)));
+        }
+        if o.analog > 4 {
+            return Err(Error::Value(format!("demo: analog={}: 0 to 4", o.analog)));
         }
         Ok(o)
     }
@@ -177,12 +210,62 @@ impl Options {
     }
 
     pub fn caps(&self) -> Caps {
-        let lines: Vec<LineCap> = (0..self.lines)
+        let mut lines: Vec<LineCap> = (0..self.lines)
             .map(|k| LineCap {
                 id: format!("D{k}"),
                 analog: false,
             })
             .collect();
+        lines.extend((0..self.analog).map(|k| LineCap {
+            id: format!("A{k}"),
+            analog: true,
+        }));
+        let mut options = vec![];
+        if self.analog > 0 {
+            options.push(OptionCap::new(
+                "analog_rate_hz",
+                "Analog rate",
+                OptionKind::Int {
+                    min: 1,
+                    max: ANALOG_MAX_HZ as i64,
+                },
+                Value::Null,
+                "Hz",
+                "Samples a second of the analog lines (none: the logic rate, up to 1 MHz).",
+            ));
+            options.push(OptionCap::new(
+                "analog_samples",
+                "Analog samples",
+                OptionKind::Int {
+                    min: 1,
+                    max: 10_000_000,
+                },
+                Value::Null,
+                "",
+                "How many analog samples (none: as long as the logic capture).",
+            ));
+        }
+        if self.memory_type {
+            options.push(OptionCap::new(
+                "arm_now",
+                "Arm at once",
+                OptionKind::Bool,
+                json!(false),
+                "",
+                "Look for the trigger from the first sample, not after the pretrigger (fewer samples may come before it).",
+            ));
+            options.push(OptionCap::new(
+                "timeout_s",
+                "Trigger timeout",
+                OptionKind::Float {
+                    min: 0.001,
+                    max: 3600.0,
+                },
+                json!(10.0),
+                "s",
+                "The trigger must come within this long, else the capture fails.",
+            ));
+        }
         // all lines are always sent, in the device's packing: the link bounds a stream's rate by it
         let width = self.packing().width as u64;
         let limits = vec![RateLimit {
@@ -233,6 +316,7 @@ impl Options {
                     vendor_dirs: vec![],
                 })
                 .collect(),
+            options,
             extra: Map::new(),
         }
     }
@@ -558,6 +642,9 @@ impl DemoDevice {
         let Some((name, kind)) = &req.trigger else {
             return Ok(from);
         };
+        if let Some((_, id, _)) = req.analog.iter().find(|(n, _, _)| n == name) {
+            return self.analog_trigger_at(req, id, kind, from);
+        }
         let id = &req.channels.iter().find(|(n, _)| n == name).expect("checked").1;
         let k: u32 = id[1..].parse().expect("checked");
         let level = |i: u64| (sample(i) >> k) & 1;
@@ -583,9 +670,48 @@ impl DemoDevice {
         })
     }
 
+    /// Where a trigger on analog line `id` falls: the first logic sample from `from` on at which its sine meets
+    /// `kind` at the volts asked.
+    fn analog_trigger_at(&self, req: &Request, id: &str, kind: &str, from: u64) -> Result<u64> {
+        let k: usize = id[1..].parse().expect("checked");
+        let volts = req.trigger_volts.unwrap_or(0.0);
+        let arate = req.analog_rate_hz.unwrap_or(req.rate_hz).clamp(1, ANALOG_MAX_HZ);
+        // logic sample of analog sample j, and the first analog sample at or after logic sample `from`
+        let logic = |j: u64| (j as u128 * req.rate_hz as u128).div_ceil(arate as u128) as u64;
+        let j0 = (from as u128 * arate as u128 / req.rate_hz.max(1) as u128) as u64;
+        let v = |j: u64| analog_volts(analog_raw(k, j));
+        // a sine: within a period, or never
+        for j in j0..j0 + 2 * SINE_PERIOD {
+            let before = if j > 0 { v(j - 1) } else { v(j) };
+            let hit = match kind {
+                "high" => v(j) >= volts,
+                "low" => v(j) <= volts,
+                "rise" => before < volts && v(j) >= volts,
+                "fall" => before > volts && v(j) <= volts,
+                _ => return Err(Error::Value(format!("trigger {kind}"))),
+            };
+            if hit && logic(j) >= from {
+                return Ok(logic(j));
+            }
+        }
+        Err(Error::Runtime(format!(
+            "demo: the trigger never comes ({id} stays from 0 to 3.3 V, not {kind} at {volts} V)"
+        )))
+    }
+
     fn oneshot(&self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let pre = req.pretrigger.unwrap_or(0);
-        let at = self.trigger_at(req, pre)?;
+        // arm_now: the trigger looked for from the first sample (fewer may come before it)
+        let at = self.trigger_at(req, if req.arm_now { 0 } else { pre })?;
+        if req.trigger.is_some() && self.o.memory_type {
+            let secs = at as f64 / req.rate_hz.max(1) as f64;
+            if secs > req.timeout_s {
+                return Err(Error::Runtime(format!(
+                    "demo: no trigger within {} s (it comes at sample {at}, {secs:.3} s in)",
+                    req.timeout_s
+                )));
+            }
+        }
         let first = at - pre.min(at);
         if self.o.memory_type {
             self.fill(req, ctl, req.samples);
@@ -811,14 +937,64 @@ impl Device for DemoDevice {
         if req.rate_hz == 0 {
             return Err(Error::Value("demo: a rate is needed".into()));
         }
-        match req.mode {
-            Mode::OneShot => self.oneshot(req, ctl),
-            Mode::Repeat => self.repeat(req, ctl),
-            Mode::Stream => self.stream(req, ctl),
+        let mut a = match req.mode {
+            Mode::OneShot => self.oneshot(req, ctl)?,
+            Mode::Repeat => self.repeat(req, ctl)?,
+            Mode::Stream => self.stream(req, ctl)?,
+        };
+        if !req.analog.is_empty() {
+            self.add_analog(req, &mut a);
         }
+        Ok(a)
     }
     fn close(self: Box<Self>) -> Result<()> {
         Ok(())
+    }
+}
+
+impl DemoDevice {
+    /// The analog lines asked for, beside the first part's logic lines: from its tick 0, at their rate, as many
+    /// samples as asked or as the logic lines last (the counter's first sample is the sine's first too).
+    fn add_analog(&self, req: &Request, a: &mut Acquired) {
+        use crate::parts::{AnalogChan, Chan};
+        use crate::ratio::Ratio;
+        let arate = req.analog_rate_hz.unwrap_or(req.rate_hz).clamp(1, ANALOG_MAX_HZ);
+        let first = a.meta.get("counter_start").and_then(|v| v.as_u64()).unwrap_or(0);
+        let logic = match &a.parts {
+            Some(p) => p.first().and_then(|p| p.samples).unwrap_or(0),
+            None => a.samples.unwrap_or(req.samples),
+        };
+        let n = req
+            .analog_samples
+            .unwrap_or((logic as u128 * arate as u128 / req.rate_hz.max(1) as u128) as u64)
+            .max(1);
+        let j0 = (first as u128 * arate as u128 / req.rate_hz.max(1) as u128) as u64;
+        let chans: Vec<Chan> = req
+            .analog
+            .iter()
+            .map(|(name, id, _)| {
+                let k: usize = id[1..].parse().expect("checked");
+                let data = (0..n).flat_map(|j| analog_raw(k, j0 + j).to_le_bytes()).collect();
+                let mut acq = Map::new();
+                acq.insert("pin".into(), json!(id));
+                Chan::Analog(Box::new(AnalogChan {
+                    name: name.clone(),
+                    data,
+                    n,
+                    rate: Ratio::int(arate as i128),
+                    t0: Ratio::int(0),
+                    width: 16,
+                    value_bits: Some(12),
+                    zero: Some(0),
+                    scale_nv: Some(ANALOG_SCALE_NV),
+                    acquisition: acq,
+                }))
+            })
+            .collect();
+        match a.parts.as_mut().and_then(|p| p.first_mut()) {
+            Some(p) => p.channels.extend(chans),
+            None => a.channels.extend(chans),
+        }
     }
 }
 

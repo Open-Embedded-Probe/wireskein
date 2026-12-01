@@ -360,3 +360,53 @@ fn a_made_up_analysis_in_short_steps() {
     assert!(steps > 50_000 / wireskein_view::job::SYNTH_STEP, "{steps} steps");
     eprintln!("made-up analysis of {rows}: {steps} steps (with the summaries'), the longest {longest:?}");
 }
+
+#[test]
+fn a_recording_compared_from_its_bytes() {
+    let mut c = Core::new();
+    let main = data("examples/mixed-1.wireskein");
+    c.open_bytes("mixed-1.wireskein", main.clone(), 0);
+    settle(&mut c, Some(("mixed-1.wireskein", &main)));
+    assert_eq!(state(&c)["reference"], Value::Null);
+    let (inst0, _) = frame(&mut c);
+    // the annotations left out, so the reference's lanes fit in the panel
+    c.apply_json(&json!({"SetAnnLayers": 0}).to_string());
+    // another recording as the reference: aligned as both allow, drawn under the main one
+    let r = c.open_reference_bytes("mixed-0.wireskein", data("examples/mixed-0.wireskein"));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    settle(&mut c, None);
+    let st = state(&c);
+    let rf = &st["reference"];
+    assert_eq!(rf["title"], json!("mixed-0.wireskein"));
+    assert!(rf["by"].is_string() && rf["offset"].is_string(), "{rf}");
+    let (inst1, j) = frame(&mut c);
+    assert!(inst1.len() > inst0.len(), "its lanes drawn too");
+    // the pointer over its lanes (the last lane's middle) hovers the reference
+    let a = &j["areas"];
+    let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
+    let lanes = c.s.lanes();
+    let k = lanes
+        .iter()
+        .position(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefDigital(_)))
+        .expect("a line of the reference");
+    let top: f32 = lanes.iter().take(k).map(|l| l.height).sum();
+    let y = lt + (top + lanes[k].height / 2.0) as f64;
+    assert!(y < 560.0, "in the panel: {y}");
+    let ev = json!({"k": "move", "x": pl + 200.0, "y": y, "t": 0.0}).to_string();
+    c.pointer(1, &ev);
+    assert!(c.s.hover.is_some());
+    assert!(c.s.hover_ref.is_some(), "over a line of the reference");
+    // aligned by hand, as the panel does
+    let r = c.apply_json(&json!({"AlignReference": {"Offset": {"seconds": 0.001}}}).to_string());
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let st = state(&c);
+    assert_eq!(st["reference"]["by"], json!("offset"));
+    assert!((st["reference"]["offset_s"].as_f64().unwrap() - 0.001).abs() < 1e-12);
+    // cursors measure its lines too
+    c.apply_json(&json!({"SetCursor": {"which": "A", "t": 0}}).to_string());
+    let n = c.s.doc.as_ref().unwrap().n_ticks;
+    c.apply_json(&json!({"SetCursor": {"which": "B", "t": n}}).to_string());
+    assert!(state(&c)["measure"]["ref_pair"].is_array());
+    assert_eq!(c.apply_json("\"CloseReference\"")["ok"], json!(true));
+    assert_eq!(state(&c)["reference"], Value::Null);
+}

@@ -151,6 +151,12 @@ pub struct Settings {
     pub on_loss_stop: bool,
     /// where the capture is written as it ends (empty: kept in memory until saved)
     pub save_to: String,
+    /// the device's analog lines (its `Caps` lines marked analog), each taken or not
+    pub analog: Vec<LineChoice>,
+    /// a trigger on an analog line: the volts it crosses or stays beyond
+    pub trigger_volts: Option<f64>,
+    /// the device's settings beyond the shared form (`Caps::options`), by key; what is not here is the default
+    pub options: std::collections::BTreeMap<String, Value>,
 }
 
 impl Default for Settings {
@@ -168,6 +174,9 @@ impl Default for Settings {
             reductions: vec![],
             on_loss_stop: true,
             save_to: String::new(),
+            analog: vec![],
+            trigger_volts: None,
+            options: Default::default(),
         }
     }
 }
@@ -186,6 +195,8 @@ pub enum Field {
     Threshold,
     Reductions,
     SaveTo,
+    /// a setting of the device's own (`Caps::options`)
+    Options,
 }
 
 /// What is wrong with the form, and where.
@@ -209,8 +220,8 @@ impl Field {
             F::Pretrigger => Field::Pretrigger,
             F::Threshold => Field::Threshold,
             F::Reductions => Field::Reductions,
-            // not in the form: the device's
-            F::GlitchFilter | F::Other => Field::Device,
+            // the device's settings (`Caps::options`), and anything else it says
+            F::GlitchFilter | F::Other => Field::Options,
         }
     }
 }
@@ -245,6 +256,12 @@ pub struct FormView {
     pub reductions: Vec<String>,
     /// files the device needs sent at each open
     pub firmware: Vec<FirmwareNeed>,
+    /// the device's analog lines (empty: none)
+    pub analog: Vec<String>,
+    /// trigger kinds on an analog line, at a voltage (empty: none in this mode or on this device)
+    pub analog_triggers: Vec<String>,
+    /// the device's settings beyond the shared form, as it declares them (drawn as they are: `OptionCap::kind`)
+    pub options: Vec<wireskein_capture::OptionCap>,
     /// the first thing wrong (None: ready to start)
     pub problem: Option<Problem>,
 }
@@ -258,6 +275,8 @@ pub struct Preset {
 
 /// A change of the capture model (`Command::Capture`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// a command now and then: the whole form (`Set`) is the big one, not boxed so its JSON stays as it is
+#[allow(clippy::large_enum_variant)]
 pub enum CaptureCmd {
     /// the devices that can be seen, listed again
     Refresh,
@@ -291,6 +310,22 @@ pub enum CaptureCmd {
         stop: bool,
     },
     SetSaveTo(String),
+    /// an analog line taken or not
+    SetAnalog {
+        id: String,
+        on: bool,
+    },
+    NameAnalog {
+        id: String,
+        name: String,
+    },
+    /// a trigger on an analog line's volts (None: none)
+    SetTriggerVolts(Option<f64>),
+    /// a setting of the device's own (`Caps::options`), by key; None: back to its default
+    SetOption {
+        key: String,
+        value: Option<Value>,
+    },
     /// the capture of the form started (checked first: the problem is given back, and kept on its field)
     Start,
     /// the capture running stopped (what was taken is kept)
@@ -705,6 +740,9 @@ impl CaptureModel {
                 thresholds: Thresholds::Fixed,
                 reductions: vec![],
                 firmware: vec![],
+                analog: vec![],
+                analog_triggers: vec![],
+                options: vec![],
                 problem: Some(Problem {
                     field: Field::Device,
                     text: tr("cap.open_first", lang).into(),
@@ -737,6 +775,16 @@ impl CaptureModel {
             thresholds: c.thresholds.clone(),
             reductions: c.reductions.clone(),
             firmware: c.firmware.clone(),
+            analog: c.lines.iter().filter(|l| l.analog).map(|l| l.id.clone()).collect(),
+            analog_triggers: if stream || !c.lines.iter().any(|l| l.analog) {
+                vec![]
+            } else {
+                wireskein_capture::request::ANALOG_TRIGGERS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            },
+            options: c.options.clone(),
             problem: self.check(lang).err(),
         }
     }
@@ -752,10 +800,11 @@ impl CaptureModel {
             return Err(p(Field::Device, "cap.open_first"));
         }
         let on: Vec<&LineChoice> = s.lines.iter().filter(|l| l.on).collect();
-        if on.is_empty() {
+        let aon: Vec<&LineChoice> = s.analog.iter().filter(|l| l.on).collect();
+        if on.is_empty() && aon.is_empty() {
             return Err(p(Field::Lines, "cap.no_lines"));
         }
-        let mut names: Vec<&str> = on.iter().map(|l| l.name.trim()).collect();
+        let mut names: Vec<&str> = on.iter().chain(aon.iter()).map(|l| l.name.trim()).collect();
         if names.iter().any(|n| n.is_empty()) {
             return Err(p(Field::Lines, "cap.empty_name"));
         }
@@ -771,6 +820,7 @@ impl CaptureModel {
             return Err(p(Field::Length, "cap.no_length"));
         }
         let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
+        let analog_name = |id: &str| aon.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
         let mut req = Request::new(
             on.iter().map(|l| (l.name.trim().to_string(), l.id.clone())).collect(),
             s.rate_hz,
@@ -786,10 +836,21 @@ impl CaptureModel {
             CaptureMode::Repeat => req.segments = Some(s.segments),
             CaptureMode::OneShot => {}
         }
+        req.analog = aon
+            .iter()
+            .map(|l| (l.name.trim().to_string(), l.id.clone(), None))
+            .collect();
         if let Some(t) = &s.trigger
             && s.mode != CaptureMode::Stream
         {
-            let name = name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?;
+            // on a logic line, or on an analog line at a voltage
+            let name = match analog_name(&t.line) {
+                Some(n) => {
+                    req.trigger_volts = Some(s.trigger_volts.ok_or_else(|| p(Field::Trigger, "cap.trigger_volts"))?);
+                    n
+                }
+                None => name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?,
+            };
             req.trigger = Some((name, t.kind.clone()));
             if s.pretrigger > 0 {
                 req.pretrigger = Some(s.pretrigger);
@@ -802,6 +863,12 @@ impl CaptureModel {
             req.resolution.push((name, (r.kind.clone(), r.every)));
         }
         req.threshold_v = s.threshold_v;
+        for (key, v) in &s.options {
+            req.set_option(key, v).map_err(|r| Problem {
+                field: Field::Options,
+                text: r.reason,
+            })?;
+        }
         if s.mode == CaptureMode::Stream && !s.save_to.trim().is_empty() {
             // a stream's lines are put together beside where it is written (as `wireskein capture` does)
             let full = std::path::Path::new(s.save_to.trim());
@@ -814,9 +881,16 @@ impl CaptureModel {
             Some(d) => d.caps.check_field(&req),
             None => req.check_field(),
         };
-        checked.map_err(|r| Problem {
-            field: Field::of(r.field),
-            text: r.reason,
+        checked.map_err(|r| {
+            // a setting's reason goes on the settings when it names one the form set
+            let field = match Field::of(r.field) {
+                f if s.options.keys().any(|k| r.reason.starts_with(k.as_str())) => {
+                    let _ = f;
+                    Field::Options
+                }
+                f => f,
+            };
+            Problem { field, text: r.reason }
         })?;
         Ok(req)
     }
@@ -866,9 +940,37 @@ impl CaptureModel {
                 .or_else(|| c.rates.iter().copied().min())
                 .unwrap_or(s.rate_hz);
         }
-        if s.trigger.as_ref().is_some_and(|t| !c.triggers.contains(&t.kind)) {
+        let before = std::mem::take(&mut s.analog);
+        s.analog = c
+            .lines
+            .iter()
+            .filter(|l| l.analog)
+            .map(|l| match before.iter().find(|b| b.id == l.id) {
+                Some(b) => b.clone(),
+                None => LineChoice {
+                    id: l.id.clone(),
+                    name: l.id.clone(),
+                    on: false,
+                },
+            })
+            .collect();
+        let on_analog = |t: &Trigger| s.analog.iter().any(|l| l.id == t.line);
+        let analog_kind = |t: &Trigger| wireskein_capture::request::ANALOG_TRIGGERS.contains(&t.kind.as_str());
+        if s.trigger.as_ref().is_some_and(|t| {
+            if on_analog(t) {
+                !analog_kind(t)
+            } else {
+                !c.triggers.contains(&t.kind)
+            }
+        }) {
             s.trigger = None;
         }
+        if !s.trigger.as_ref().is_some_and(on_analog) {
+            s.trigger_volts = None;
+        }
+        // the settings it declares, in their range (else back to the default)
+        s.options
+            .retain(|k, v| c.options.iter().any(|o| &o.key == k && o.check(v).is_ok()));
         if !c.memory.as_ref().is_some_and(|m| m.pretrigger) {
             s.pretrigger = 0;
         }
@@ -933,6 +1035,18 @@ impl CaptureModel {
             }
             C::SetOnLoss { stop } => self.settings.on_loss_stop = stop,
             C::SetSaveTo(p) => self.settings.save_to = p,
+            C::SetAnalog { id, on } => self.analog_line(&id)?.on = on,
+            C::NameAnalog { id, name } => self.analog_line(&id)?.name = name,
+            C::SetTriggerVolts(v) => self.settings.trigger_volts = v,
+            C::SetOption { key, value } => match value {
+                // kept as typed: the form shows its problem (`check`) rather than refusing it here
+                Some(v) => {
+                    self.settings.options.insert(key, v);
+                }
+                None => {
+                    self.settings.options.remove(&key);
+                }
+            },
             C::Start => self.start(lang)?,
             C::Stop => self.stop(),
             C::RepeatLast => {
@@ -986,6 +1100,14 @@ impl CaptureModel {
             self.refused = None;
         }
         Ok(())
+    }
+
+    fn analog_line(&mut self, id: &str) -> Result<&mut LineChoice, String> {
+        self.settings
+            .analog
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or(format!("{id}: no such analog line on the device"))
     }
 
     fn line(&mut self, id: &str) -> Result<&mut LineChoice, String> {
@@ -1206,6 +1328,7 @@ mod tests {
         use wireskein_capture::driver::Field as F;
         assert_eq!(Field::of(F::Rate), Field::Rate);
         assert_eq!(Field::of(F::Reductions), Field::Reductions);
-        assert_eq!(Field::of(F::GlitchFilter), Field::Device);
+        assert_eq!(Field::of(F::GlitchFilter), Field::Options);
+        assert_eq!(Field::of(F::Other), Field::Options);
     }
 }

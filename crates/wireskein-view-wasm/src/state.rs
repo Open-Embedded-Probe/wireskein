@@ -47,8 +47,17 @@ fn measure(s: &Session) -> Value {
     let axis = s.axis();
     let hz = d.tick_hz;
     let pointer = s.hover_pulse().map(|p| {
+        // a line of the compared recording (its index there), or of the main one
+        let name = if p.reference {
+            s.reference
+                .as_ref()
+                .and_then(|r| r.doc.lines.get(p.line))
+                .map(|l| format!("{} {}", tr(s, "ref.title"), l.name))
+        } else {
+            d.lines.get(p.line).map(|l| l.name.clone())
+        };
         json!({
-            "line": d.lines.get(p.line).map(|l| l.name.clone()),
+            "line": name,
             "at": axis.label(p.t as f64),
             "level": if p.level == 1 { "H" } else { "L" },
             "width": p.width().map(|w| axis.duration(w as f64)),
@@ -74,10 +83,28 @@ fn measure(s: &Session) -> Value {
             }).collect::<Vec<_>>(),
         })
     });
+    // the compared recording's lines between the same cursors (its own ticks)
+    let ref_pair = s.reference_measure().zip(s.reference.as_ref()).map(|(m, r)| {
+        let span = (m.b - m.a).abs().max(1);
+        m.lines
+            .iter()
+            .map(|l| {
+                let more = if l.exact { "" } else { "≥" };
+                json!({
+                    "name": r.doc.lines.get(l.line).map(|x| x.name.clone()),
+                    "edges": format!("{more}{}", l.edges),
+                    "rising": format!("{more}{}", l.rising),
+                    "falling": format!("{more}{}", l.falling),
+                    "duty": format!("{:.1} %", l.duty(span) * 100.0),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
     json!({
         "pointer": pointer,
         "cursors": s.cursors.iter().map(|c| c.map(|t| axis.label(t as f64))).collect::<Vec<_>>(),
         "pair": pair,
+        "ref_pair": ref_pair,
         "selection": s.selection.map(|(a, b)| json!({
             "t0": a, "t1": b,
             "from": axis.label(a as f64), "to": axis.label(b as f64), "length": axis.duration((b - a) as f64),
@@ -192,6 +219,38 @@ fn lists(s: &Session) -> Value {
         .collect()
 }
 
+/// The compared recording: its title, how it is aligned, where its tick 0 falls, its markers and the main one's
+/// (to align by a pair).
+fn reference(s: &Session) -> Value {
+    use wireskein_view::compare::AlignBy;
+    let Some(r) = &s.reference else { return Value::Null };
+    let hz = s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(r.doc.tick_hz);
+    let axis = wireskein_view::time::TimeAxis::new(hz);
+    let by = match &r.by {
+        AlignBy::Auto => "auto",
+        AlignBy::File => "file",
+        AlignBy::Clock => "clock",
+        AlignBy::Wall => "wall",
+        AlignBy::Markers { .. } => "markers",
+        AlignBy::Offset { .. } => "offset",
+    };
+    let marks = |m: &wireskein_view::markers::MarkerSet| {
+        m.iter()
+            .map(|x| json!({"id": x.id, "name": x.name}))
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "title": r.doc.title,
+        "by": by,
+        "by_text": tr(s, r.by.text_key()),
+        "offset_s": r.offset / hz,
+        "offset": format!("{}{}", if r.offset < 0.0 { "−" } else { "+" }, axis.duration(r.offset.abs())),
+        "scale": r.scale,
+        "markers": marks(&r.doc.markers),
+        "main_markers": s.doc.as_ref().map(|d| marks(&d.markers)).unwrap_or_default(),
+    })
+}
+
 fn run(s: &Session) -> Value {
     let Some(r) = &s.run else { return Value::Null };
     json!({
@@ -237,6 +296,7 @@ pub fn state(s: &Session) -> Value {
         },
         "error": s.last_error,
         "run": run(s),
+        "reference": reference(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers})),
         "confirm": s.confirm().map(|c| {
             use wireskein_view::session::Then;

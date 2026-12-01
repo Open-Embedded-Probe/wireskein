@@ -70,6 +70,30 @@ impl Refused {
     }
 }
 
+impl Field {
+    /// The field a setting (`Caps::options`, by its key) is about.
+    pub fn of_option(key: &str) -> Field {
+        match key {
+            "glitch_filter_ns" => Field::GlitchFilter,
+            "analog_rate_hz" | "analog_samples" => Field::Lines,
+            "arm_now" | "timeout_s" => Field::Trigger,
+            "threshold_v" | "input_hysteresis" => Field::Threshold,
+            _ => Field::Other,
+        }
+    }
+}
+
+/// The request's own fields a device may declare as settings (`Caps::options`), by the name `set_option` takes.
+pub const OPTION_FIELDS: [&str; 7] = [
+    "arm_now",
+    "timeout_s",
+    "glitch_filter_ns",
+    "input_hysteresis",
+    "fast",
+    "analog_rate_hz",
+    "analog_samples",
+];
+
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.reason)
@@ -120,6 +144,8 @@ pub struct Request {
     /// a device on a UART link (an OEP probe's serial port): the rates its link is raised to for reading back - None:
     /// the client's record of this port and device decides; empty: the boot speed
     pub fast: Option<Vec<u32>>,
+    /// settings of the device's own (`Caps::options` that are not one of the fields above), by key
+    pub options: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Request {
@@ -146,6 +172,85 @@ impl Request {
             analog_samples: None,
             trigger_volts: None,
             fast: None,
+            options: Default::default(),
+        }
+    }
+
+    /// A setting by its key (`Caps::options`): one of the request's own fields (`OPTION_FIELDS`), or one of the
+    /// device's own (kept in `options`); `null` sets it back to none (the default). The value's type is checked here,
+    /// its range by the device (`Caps::check_field`).
+    pub fn set_option(&mut self, key: &str, v: &serde_json::Value) -> std::result::Result<(), Refused> {
+        let field = Field::of_option(key);
+        let bad = |what: &str| Refused::new(field, format!("{key} {v}: {what}"));
+        let null = v.is_null();
+        let uint = |v: &serde_json::Value| v.as_u64().ok_or_else(|| bad("a whole number"));
+        match key {
+            "arm_now" => {
+                self.arm_now = if null {
+                    false
+                } else {
+                    v.as_bool().ok_or_else(|| bad("true or false"))?
+                }
+            }
+            "timeout_s" => {
+                self.timeout_s = if null {
+                    10.0
+                } else {
+                    v.as_f64().ok_or_else(|| bad("seconds"))?
+                }
+            }
+            "glitch_filter_ns" => {
+                self.glitch_filter_ns = if null {
+                    None
+                } else {
+                    Some(u32::try_from(uint(v)?).map_err(|_| bad("too long"))?)
+                }
+            }
+            "input_hysteresis" => {
+                self.input_hysteresis = if null {
+                    None
+                } else {
+                    Some(v.as_bool().ok_or_else(|| bad("true or false"))?)
+                }
+            }
+            "fast" => {
+                self.fast = if null {
+                    None
+                } else {
+                    let a = v.as_array().ok_or_else(|| bad("a list of rates"))?;
+                    Some(
+                        a.iter()
+                            .map(|x| x.as_u64().and_then(|n| u32::try_from(n).ok()))
+                            .collect::<Option<Vec<u32>>>()
+                            .ok_or_else(|| bad("a list of rates"))?,
+                    )
+                }
+            }
+            "analog_rate_hz" => self.analog_rate_hz = if null { None } else { Some(uint(v)?) },
+            "analog_samples" => self.analog_samples = if null { None } else { Some(uint(v)?) },
+            _ => {
+                if null {
+                    self.options.remove(key);
+                } else {
+                    self.options.insert(key.into(), v.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A setting's value as `set_option` takes it (None: not set, the default).
+    pub fn option_value(&self, key: &str) -> Option<serde_json::Value> {
+        use serde_json::json;
+        match key {
+            "arm_now" => self.arm_now.then_some(json!(true)),
+            "timeout_s" => (self.timeout_s != 10.0).then_some(json!(self.timeout_s)),
+            "glitch_filter_ns" => self.glitch_filter_ns.map(|x| json!(x)),
+            "input_hysteresis" => self.input_hysteresis.map(|x| json!(x)),
+            "fast" => self.fast.as_ref().map(|x| json!(x)),
+            "analog_rate_hz" => self.analog_rate_hz.map(|x| json!(x)),
+            "analog_samples" => self.analog_samples.map(|x| json!(x)),
+            _ => self.options.get(key).cloned(),
         }
     }
 

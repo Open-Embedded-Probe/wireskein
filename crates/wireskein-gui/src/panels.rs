@@ -60,7 +60,17 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
         Some(p) => {
             egui::Grid::new("pulse").num_columns(2).striped(true).show(ui, |ui| {
                 ui.label(tr(cx, "ui.line"));
-                ui.label(format!("{} · {}", d.lines[p.line].name, axis.label(p.t as f64)));
+                // a line of the reference's (its index there), or of the main one
+                let name = if p.reference {
+                    cx.s.reference
+                        .as_ref()
+                        .and_then(|r| r.doc.lines.get(p.line))
+                        .map(|l| format!("{} {}", tr(cx, "ref.title"), l.name))
+                        .unwrap_or_default()
+                } else {
+                    d.lines[p.line].name.clone()
+                };
+                ui.label(format!("{name} · {}", axis.label(p.t as f64)));
                 ui.end_row();
                 ui.label(tr(cx, "ui.level"));
                 ui.label(if p.level == 1 { "H" } else { "L" });
@@ -147,6 +157,26 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
     }
+    // the compared recording's lines between the same cursors (its own ticks)
+    if let (Some(m), Some(r)) = (cx.s.reference_measure(), cx.s.reference.as_ref()) {
+        ui.label(RichText::new(tr(cx, "ref.between")).strong());
+        let span = (m.b - m.a).abs().max(1);
+        egui::Grid::new("ref-pair").num_columns(5).striped(true).show(ui, |ui| {
+            for k in ["ui.line", "m.edges", "m.rising", "m.falling", "m.duty"] {
+                ui.strong(tr(cx, k));
+            }
+            ui.end_row();
+            for l in &m.lines {
+                let more = if l.exact { "" } else { "≥" };
+                ui.label(r.doc.lines.get(l.line).map(|x| x.name.as_str()).unwrap_or(""));
+                ui.label(format!("{more}{}", l.edges));
+                ui.label(format!("{more}{}", l.rising));
+                ui.label(format!("{more}{}", l.falling));
+                ui.label(format!("{:.1} %", l.duty(span) * 100.0));
+                ui.end_row();
+            }
+        });
+    }
     if let Some((a, b)) = cx.s.selection {
         ui.separator();
         heading(ui, tr(cx, "ui.selection"));
@@ -177,7 +207,151 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Capture => crate::capture::show(ui, cx),
         Tab::Perf => perf(ui, cx),
         Tab::Measure => measure(ui, cx),
+        Tab::Compare => compare(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}
+    }
+}
+
+/// What the compare panel keeps while it is typed.
+#[derive(Clone, Debug, Default)]
+pub struct CompareForm {
+    pub path: String,
+    /// the offset typed, seconds (None: the reference's as it is)
+    pub offset: Option<f64>,
+    pub main_marker: Option<wireskein_view::markers::MarkerId>,
+    pub ref_marker: Option<wireskein_view::markers::MarkerId>,
+}
+
+/// A second recording beside the main one: open it, see how it is aligned, align it another way.
+fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let lang = cx.s.lang;
+    let t = |k: &'static str| wireskein_view::text::tr(k, lang);
+    use wireskein_view::compare::AlignBy;
+    let pal = cx.u.pal;
+    let mut cmds = vec![];
+    ui.label(RichText::new(t("ref.hint")).color(pal.dim).small());
+    ui.horizontal(|ui| {
+        let f = &mut cx.u.compare;
+        let r = ui.add(egui::TextEdit::singleline(&mut f.path).desired_width(260.0));
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if cx.u.dialogs
+            && ui.button(t("ui.browse")).clicked()
+            && let Some(p) = rfd::FileDialog::new()
+                .add_filter("WireSkein", &["wireskein", "sr", "vcd"])
+                .pick_file()
+        {
+            cx.u.compare.path = p.to_string_lossy().into();
+            cmds.push(Command::OpenReference {
+                path: cx.u.compare.path.clone(),
+            });
+        }
+        if (ui.button(t("ref.open")).clicked() || enter) && !cx.u.compare.path.trim().is_empty() {
+            cmds.push(Command::OpenReference {
+                path: cx.u.compare.path.trim().into(),
+            });
+        }
+    });
+    let Some(r) = cx.s.reference.as_ref() else {
+        ui.label(RichText::new(t("ref.none")).color(pal.dim));
+        for c in cmds {
+            cx.run(c);
+        }
+        return;
+    };
+    let hz = cx.s.doc.as_ref().map(|d| d.tick_hz).unwrap_or(r.doc.tick_hz);
+    let axis = wireskein_view::time::TimeAxis::new(hz);
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.strong(&r.doc.title);
+        if ui.small_button(t("ref.close")).clicked() {
+            cmds.push(Command::CloseReference);
+        }
+    });
+    let sign = if r.offset < 0.0 { "−" } else { "+" };
+    ui.label(format!(
+        "{} · {sign}{} · ×{:.6}",
+        t(r.by.text_key()),
+        axis.duration(r.offset.abs()),
+        r.scale
+    ));
+    heading(ui, t("ref.align"));
+    ui.horizontal_wrapped(|ui| {
+        for (by, key) in [
+            (AlignBy::Auto, "ref.auto"),
+            (AlignBy::File, "ref.by_file"),
+            (AlignBy::Clock, "ref.by_clock"),
+            (AlignBy::Wall, "ref.by_wall"),
+        ] {
+            if ui.selectable_label(r.by == by, t(key)).clicked() {
+                cmds.push(Command::AlignReference(by));
+            }
+        }
+    });
+    // by hand: where its tick 0 falls, in seconds; nudged by a tenth of the view
+    let f = &mut cx.u.compare;
+    let mut secs = f.offset.unwrap_or(r.offset / hz);
+    ui.horizontal(|ui| {
+        ui.label(t("ref.offset"));
+        let resp = ui.add(egui::DragValue::new(&mut secs).speed(1e-6).max_decimals(9));
+        if resp.changed() {
+            cx.u.compare.offset = Some(secs);
+        }
+        if resp.lost_focus() || resp.drag_stopped() {
+            cmds.push(Command::AlignReference(AlignBy::Offset { seconds: secs }));
+            cx.u.compare.offset = None;
+        }
+    });
+    let step = cx.s.view().vp.span() / 10.0 / hz;
+    ui.horizontal(|ui| {
+        ui.label(t("ref.nudge"));
+        for (k, d) in [("◀◀", -10.0), ("◀", -1.0), ("▶", 1.0), ("▶▶", 10.0)] {
+            if ui.small_button(k).clicked() {
+                cmds.push(Command::AlignReference(AlignBy::Offset {
+                    seconds: r.offset / hz + d * step / 10.0,
+                }));
+            }
+        }
+    });
+    // by a marker in each on the same event
+    let main_marks: Vec<(wireskein_view::markers::MarkerId, String)> =
+        cx.s.doc
+            .as_ref()
+            .map(|d| d.markers.iter().map(|m| (m.id, m.name.clone())).collect())
+            .unwrap_or_default();
+    let ref_marks: Vec<(wireskein_view::markers::MarkerId, String)> =
+        r.doc.markers.iter().map(|m| (m.id, m.name.clone())).collect();
+    ui.horizontal_wrapped(|ui| {
+        let f = &mut cx.u.compare;
+        let name = |v: &[(wireskein_view::markers::MarkerId, String)],
+                    id: Option<wireskein_view::markers::MarkerId>| {
+            id.and_then(|i| v.iter().find(|m| m.0 == i))
+                .map(|m| m.1.clone())
+                .unwrap_or("–".into())
+        };
+        ui.label(t("ref.main_marker"));
+        egui::ComboBox::from_id_salt("ref-main-marker")
+            .selected_text(name(&main_marks, f.main_marker))
+            .show_ui(ui, |ui| {
+                for (id, n) in &main_marks {
+                    ui.selectable_value(&mut f.main_marker, Some(*id), n);
+                }
+            });
+        ui.label(t("ref.ref_marker"));
+        egui::ComboBox::from_id_salt("ref-ref-marker")
+            .selected_text(name(&ref_marks, f.ref_marker))
+            .show_ui(ui, |ui| {
+                for (id, n) in &ref_marks {
+                    ui.selectable_value(&mut f.ref_marker, Some(*id), n);
+                }
+            });
+        if let (Some(a), Some(b)) = (f.main_marker, f.ref_marker)
+            && ui.button(t("ref.align")).clicked()
+        {
+            cmds.push(Command::AlignReference(AlignBy::Markers { main: a, reference: b }));
+        }
+    });
+    for c in cmds {
+        cx.run(c);
     }
 }
 

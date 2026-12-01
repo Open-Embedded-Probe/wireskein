@@ -42,6 +42,9 @@ impl WebCore {
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, part: usize) -> String {
         self.core.open_bytes(name, bytes, part).to_string()
     }
+    pub fn open_reference_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
+        self.core.open_reference_bytes(name, bytes).to_string()
+    }
     pub fn run_id(&mut self, id: &str) -> String {
         self.core.run_id(id).to_string()
     }

@@ -25,6 +25,7 @@
 //!   task the frontend runs on a thread, presets);
 //! - around it: [`command`] (ids, labels in English and Japanese, keys, the palette), [`text`] (the UI's strings),
 //!   [`export`] (tables as CSV / JSON, a range as a recording), [`ext`] (extension points left open);
+//! - comparing: [`compare`] (a second recording beside the main one, aligned in time);
 //! - [`synth`]: made-up captures, for tests, benches and a demo.
 //!
 //! Feature `native` (on by default): paths on a disk (a recording opened by its path, markers and notes kept in the
@@ -35,6 +36,7 @@ pub mod analysis;
 pub mod ann;
 pub mod capture;
 pub mod command;
+pub mod compare;
 pub mod digital;
 pub mod document;
 pub mod export;

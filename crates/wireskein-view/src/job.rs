@@ -477,16 +477,14 @@ impl Work for VerifyWork {
                 }
             },
             Some((results, summary)) => {
-                self.out = Some(
-                    crate::run::place_sections(&self.dir, &results).and_then(|sections| {
-                        let mut r = crate::run::RunView::read(&self.dir)?;
-                        r.results = results;
-                        r.sections = sections;
-                        r.summary = summary;
-                        r.verified = true;
-                        Ok(r)
-                    }),
-                );
+                self.out = Some(crate::run::place_sections(&self.dir, &results).and_then(|sections| {
+                    let mut r = crate::run::RunView::read(&self.dir)?;
+                    r.results = results;
+                    r.sections = sections;
+                    r.summary = summary;
+                    r.verified = true;
+                    Ok(r)
+                }));
                 false
             }
         }

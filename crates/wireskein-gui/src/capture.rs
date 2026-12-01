@@ -287,6 +287,30 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 ui.end_row();
             }
         });
+    // the analog lines, where the device has them
+    if !s.analog.is_empty() {
+        ui.strong(t(cx, "cap.analog"));
+        egui::Grid::new("cap-analog")
+            .num_columns(3)
+            .striped(true)
+            .show(ui, |ui| {
+                for l in &s.analog {
+                    let mut on = l.on;
+                    if ui.checkbox(&mut on, "").changed() {
+                        cmds.push(K::SetAnalog { id: l.id.clone(), on });
+                    }
+                    ui.label(RichText::new(&l.id).monospace());
+                    let mut name = l.name.clone();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut name).desired_width(120.0))
+                        .changed()
+                    {
+                        cmds.push(K::NameAnalog { id: l.id.clone(), name });
+                    }
+                    ui.end_row();
+                }
+            });
+    }
     problem_at(ui, cx, p, Field::Lines);
 
     egui::Grid::new("cap-form").num_columns(2).show(ui, |ui| {
@@ -392,15 +416,18 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             }
             ui.end_row();
         }
-        // the trigger, where the device has one
-        if !f.triggers.is_empty() {
+        // the trigger, where the device has one: on a logic line, or on an analog line at a voltage
+        if !f.triggers.is_empty() || !f.analog_triggers.is_empty() {
             ui.label(t(cx, "cap.trigger"));
             ui.horizontal(|ui| {
                 let cur = s.trigger.clone();
+                let analog = cur.as_ref().is_some_and(|c| s.analog.iter().any(|l| l.id == c.line));
+                let kinds = if analog { &f.analog_triggers } else { &f.triggers };
                 let shown = match &cur {
                     Some(tr) => s
                         .lines
                         .iter()
+                        .chain(s.analog.iter())
                         .find(|l| l.id == tr.line)
                         .map(|l| format!("{} ({})", l.name, l.id))
                         .unwrap_or(tr.line.clone()),
@@ -412,10 +439,19 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                         if ui.selectable_label(cur.is_none(), t(cx, "cap.trigger_none")).clicked() {
                             cmds.push(K::SetTrigger(None));
                         }
-                        for l in s.lines.iter().filter(|l| l.on) {
+                        let logic = s.lines.iter().filter(|l| l.on && !f.triggers.is_empty());
+                        let analog = s.analog.iter().filter(|l| l.on && !f.analog_triggers.is_empty());
+                        for (l, ks) in logic
+                            .map(|l| (l, &f.triggers))
+                            .chain(analog.map(|l| (l, &f.analog_triggers)))
+                        {
                             let on = cur.as_ref().is_some_and(|x| x.line == l.id);
                             if ui.selectable_label(on, format!("{} ({})", l.name, l.id)).clicked() {
-                                let kind = cur.as_ref().map(|x| x.kind.clone()).unwrap_or(f.triggers[0].clone());
+                                let kind = cur
+                                    .as_ref()
+                                    .map(|x| x.kind.clone())
+                                    .filter(|k| ks.contains(k))
+                                    .unwrap_or(ks[0].clone());
                                 cmds.push(K::SetTrigger(Some(Trigger {
                                     line: l.id.clone(),
                                     kind,
@@ -423,11 +459,23 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                             }
                         }
                     });
+                if analog {
+                    let mut v = s.trigger_volts.unwrap_or(0.0);
+                    if s.trigger_volts.is_none() {
+                        cmds.push(K::SetTriggerVolts(Some(v)));
+                    }
+                    if ui
+                        .add(egui::DragValue::new(&mut v).speed(0.01).fixed_decimals(3).suffix(" V"))
+                        .changed()
+                    {
+                        cmds.push(K::SetTriggerVolts(Some(v)));
+                    }
+                }
                 if let Some(c) = &cur {
                     egui::ComboBox::from_id_salt("cap-trigger-kind")
                         .selected_text(&c.kind)
                         .show_ui(ui, |ui| {
-                            for k in &f.triggers {
+                            for k in kinds {
                                 if ui.selectable_label(*k == c.kind, k).clicked() {
                                     cmds.push(K::SetTrigger(Some(Trigger {
                                         line: c.line.clone(),
@@ -613,6 +661,128 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         });
         problem_at(ui, cx, p, Field::Reductions);
     }
+    options(ui, cx, &f, &s, cmds);
+}
+
+/// The device's settings beyond the shared form, each drawn by its kind alone (no screen of a device's own): a
+/// request's own fields by their names in the UI's language, a device's own by the label it gives; the device's
+/// help on the pointer; reset to the default.
+fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::capture::Settings, cmds: &mut Vec<K>) {
+    use serde_json::{Value, json};
+    use wireskein_capture::OptionKind;
+    if f.options.is_empty() {
+        return;
+    }
+    let pal = cx.u.pal;
+    ui.strong(t(cx, "cap.options"));
+    egui::Grid::new("cap-options").num_columns(3).show(ui, |ui| {
+        for o in &f.options {
+            let key = format!("opt.{}", o.key);
+            let label = wireskein_view::text::tr(&key, cx.s.lang);
+            let label = if label == key { o.label.as_str() } else { label };
+            ui.label(label).on_hover_text(&o.help);
+            let set = s.options.get(&o.key);
+            let cur = set.unwrap_or(&o.default);
+            let put = |v: Value| K::SetOption {
+                key: o.key.clone(),
+                value: Some(v),
+            };
+            ui.horizontal(|ui| match &o.kind {
+                OptionKind::Bool => {
+                    let mut b = cur.as_bool().unwrap_or(false);
+                    if ui.checkbox(&mut b, "").changed() {
+                        cmds.push(put(json!(b)));
+                    }
+                }
+                OptionKind::Int { min, max } => {
+                    if cur.is_null() {
+                        if ui
+                            .small_button(t(cx, "cap.option_default"))
+                            .on_hover_text(&o.help)
+                            .clicked()
+                        {
+                            cmds.push(put(json!((*min).max(0))));
+                        }
+                    } else {
+                        let mut n = cur.as_i64().unwrap_or(*min);
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut n)
+                                    .clamp_existing_to_range(false)
+                                    .range(*min..=*max)
+                                    .suffix(format!(" {}", o.unit)),
+                            )
+                            .changed()
+                        {
+                            cmds.push(put(json!(n)));
+                        }
+                    }
+                }
+                OptionKind::Float { min, max } => {
+                    let mut x = cur.as_f64().unwrap_or(*min);
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut x)
+                                .clamp_existing_to_range(false)
+                                .range(*min..=*max)
+                                .speed((max - min) / 1000.0)
+                                .suffix(format!(" {}", o.unit)),
+                        )
+                        .changed()
+                    {
+                        cmds.push(put(json!(x)));
+                    }
+                }
+                OptionKind::Choice(cs) => {
+                    egui::ComboBox::from_id_salt(("cap-opt", &o.key))
+                        .selected_text(cur.as_str().unwrap_or("–"))
+                        .show_ui(ui, |ui| {
+                            for c in cs {
+                                if ui.selectable_label(cur.as_str() == Some(c.as_str()), c).clicked() {
+                                    cmds.push(put(json!(c)));
+                                }
+                            }
+                        });
+                }
+                OptionKind::IntList { .. } => {
+                    // a list as typed, comma between: "115200, 921600"
+                    let mut text = cur
+                        .as_array()
+                        .map(|a| a.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "))
+                        .unwrap_or_default();
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .desired_width(160.0)
+                            .hint_text(&o.unit),
+                    );
+                    if r.changed() {
+                        let v: Vec<Value> = text
+                            .split([',', ' '])
+                            .filter(|x| !x.trim().is_empty())
+                            .map(|x| x.trim().parse::<i64>().map(|n| json!(n)).unwrap_or(json!(x.trim())))
+                            .collect();
+                        cmds.push(put(Value::Array(v)));
+                    }
+                }
+            });
+            if set.is_some() {
+                if ui
+                    .small_button("×")
+                    .on_hover_text(t(cx, "cap.option_default"))
+                    .clicked()
+                {
+                    cmds.push(K::SetOption {
+                        key: o.key.clone(),
+                        value: None,
+                    });
+                }
+            } else {
+                ui.label(RichText::new(t(cx, "cap.option_default")).color(pal.dim).small());
+            }
+            ui.end_row();
+        }
+    });
+    problem_at(ui, cx, f.problem.as_ref(), Field::Options);
 }
 
 fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {

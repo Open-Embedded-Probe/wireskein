@@ -742,7 +742,11 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                         // as tall as its share (at least a line)
                         let x1 = x1.max(x0 + 1.0);
                         let (b0, b1) = (y0 + 3.0, y1 - 3.0);
-                        let base = if b.tally.bad() == b.count { fill } else { status(Status::Ok) };
+                        let base = if b.tally.bad() == b.count {
+                            fill
+                        } else {
+                            status(Status::Ok)
+                        };
                         p.rect(x0, b0, x1, b1, base, 0.85);
                         let mut bottom = b1;
                         for (st, share) in b.tally.shares(b.count) {

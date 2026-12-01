@@ -168,6 +168,12 @@ pub enum LaneKind {
     Ann { claim: usize, layer: usize },
     /// what a claim's lines did that it did not read
     Unread { claim: usize },
+    /// the reference recording's header (`compare`): its title and how it is aligned
+    RefHeader,
+    /// a digital line of the reference recording: its index there
+    RefDigital(usize),
+    /// an analog channel of the reference recording: its index there
+    RefAnalog(usize),
 }
 
 /// A lane of a wave view.

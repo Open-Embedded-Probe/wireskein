@@ -960,7 +960,13 @@ fn a_test_run_opened_with_its_results_and_sections() {
     run_jobs(&mut s);
     let r = s.run.as_ref().unwrap();
     assert!(r.verified);
-    assert_eq!(r.sections.len(), wireskein_view::run::RunView::open(std::path::Path::new(dir)).unwrap().sections.len());
+    assert_eq!(
+        r.sections.len(),
+        wireskein_view::run::RunView::open(std::path::Path::new(dir))
+            .unwrap()
+            .sections
+            .len()
+    );
     // a run whose verification fails keeps its captures and says why
     let bad = std::env::temp_dir().join(format!("wireskein-view-badrun-{}", std::process::id()));
     std::fs::create_dir_all(&bad).unwrap();
@@ -978,7 +984,10 @@ fn a_test_run_opened_with_its_results_and_sections() {
     run_jobs(&mut s);
     let r = s.run.as_ref().unwrap();
     assert!(!r.verified && r.error.is_some(), "{r:?}");
-    assert!(matches!(verify(&s).unwrap().state, wireskein_view::job::JobState::Failed(_)));
+    assert!(matches!(
+        verify(&s).unwrap().state,
+        wireskein_view::job::JobState::Failed(_)
+    ));
     let _ = std::fs::remove_dir_all(&bad);
 }
 
@@ -1097,8 +1106,12 @@ fn the_channel_layout_kept_in_the_file_with_the_markers() {
     .unwrap();
     assert!(!r.layout_from_file());
     // an entry of a format this version does not know is left alone
-    wireskein_io::markers::put(&other, "view/layout.json", br#"{"format": "wireskein-view-layout/9", "layout": 1}"#)
-        .unwrap();
+    wireskein_io::markers::put(
+        &other,
+        "view/layout.json",
+        br#"{"format": "wireskein-view-layout/9", "layout": 1}"#,
+    )
+    .unwrap();
     r.apply(Command::OpenPath {
         path: other.to_string_lossy().into(),
         part: 0,

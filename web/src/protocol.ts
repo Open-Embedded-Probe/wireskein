@@ -27,6 +27,7 @@ export type ToCore = { id?: number } & (
   | { t: 'run'; cmd: string }
   | { t: 'key'; ctrl: boolean; shift: boolean; alt: boolean; key: string }
   | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number }
+  | { t: 'reference'; name: string; bytes: ArrayBuffer }
   | { t: 'ptr'; view: number; ev: PointerEv }
   | { t: 'frame'; req: FrameRequest }
   | { t: 'palette'; q: string }

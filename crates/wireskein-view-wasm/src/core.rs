@@ -152,6 +152,14 @@ impl Core {
         })
     }
 
+    /// A recording's bytes opened as the reference beside the one open (`compare`), aligned as both allow.
+    pub fn open_reference_bytes(&mut self, name: &str, bytes: Vec<u8>) -> Value {
+        self.apply(Command::OpenReferenceBytes {
+            name: name.into(),
+            bytes,
+        })
+    }
+
     /// The command of a catalogue id (a palette entry, a menu), in the session's context, applied.
     pub fn run_id(&mut self, id: &str) -> Value {
         match self.s.command_for(id) {

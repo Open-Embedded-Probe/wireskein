@@ -7,7 +7,7 @@ use crate::capture::{CaptureCmd, CaptureTask};
 use crate::command::{self, Command, CommandId, Cursor, TableFormat, UiAction, ViewId};
 use crate::document::Document;
 use crate::job::{Job, JobId, JobInfo, JobKind, JobOutput, JobState};
-use crate::layout::{Layout, Radix};
+use crate::layout::{LaneKind, Layout, Radix};
 use crate::list::{ListId, ListModel};
 use crate::markers::MarkerId;
 use crate::measure::{self, EdgeKind, PairMeasure, Pulse};
@@ -106,6 +106,8 @@ pub enum Answer {
 struct JobEntry {
     info: JobInfo,
     ctl: Arc<crate::job::JobControl>,
+    /// the recording it was made for (`Document::generation`; 0: none)
+    generation: u64,
 }
 
 /// The pixels a marker snaps across.
@@ -146,6 +148,10 @@ pub struct Session {
     pub manual: Vec<crate::protocols::ManualBus>,
     /// the test run open, if any (its captures are the recordings opened from it)
     pub run: Option<crate::run::RunView>,
+    /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
+    pub reference: Option<crate::compare::Reference>,
+    /// the reference's line under the pointer (`Command::HoverReference`; `hover` holds the tick)
+    pub hover_ref: Option<usize>,
     /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
     pub capture: crate::capture::CaptureModel,
     /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
@@ -203,6 +209,8 @@ impl Session {
             last_error: None,
             manual: vec![],
             run: None,
+            reference: None,
+            hover_ref: None,
             capture: Default::default(),
             ask_unsaved: true,
             confirm: None,
@@ -291,12 +299,56 @@ impl Session {
     /// The pulse under the pointer (when it is over a digital line).
     pub fn hover_pulse(&self) -> Option<Pulse> {
         let (t, line) = self.hover?;
+        if let Some(rl) = self.hover_ref {
+            // over the reference: its pulse, its ticks turned into the main one's (`Pulse::reference`)
+            let r = self.reference.as_ref()?;
+            let p = measure::pulse(&r.doc, rl, r.to_ref(t).floor() as Tick)?;
+            let m = |x: Option<Tick>| x.map(|x| r.to_main(x as f64).round() as Tick);
+            return Some(Pulse {
+                t: t.floor() as Tick,
+                prev: m(p.prev),
+                next: m(p.next),
+                next2: m(p.next2),
+                reference: true,
+                ..p
+            });
+        }
         measure::pulse(self.doc.as_ref()?, line?, t.floor() as Tick)
     }
     /// What lies between the cursors (when both are placed).
     pub fn cursor_measure(&self) -> Option<PairMeasure> {
         let (a, b) = (self.cursors[0]?, self.cursors[1]?);
         Some(measure::pair(self.doc.as_ref()?, a, b))
+    }
+    /// What the reference recording's lines did between the cursors (the cursors are on the main one's time; the
+    /// measure is in the reference's own ticks: `PairMeasure::a`, `b` and `dt`, its lines' `high`).
+    pub fn reference_measure(&self) -> Option<PairMeasure> {
+        let (a, b) = (self.cursors[0]?, self.cursors[1]?);
+        let r = self.reference.as_ref()?;
+        let (ra, rb) = crate::compare::ref_span(r, a, b);
+        Some(measure::pair(&r.doc, ra, rb))
+    }
+    /// The command for the pointer at tick t (of the main recording) and y of a view's lanes: `Hover` over the main
+    /// one's lanes, `HoverReference` over the reference's.
+    pub fn hover_at(&self, t: f64, y: f32) -> Command {
+        match self.lane_at(y) {
+            Some((lane, _))
+                if matches!(
+                    lane.kind,
+                    LaneKind::RefDigital(_) | LaneKind::RefAnalog(_) | LaneKind::RefHeader
+                ) =>
+            {
+                let line = match lane.kind {
+                    LaneKind::RefDigital(i) => Some(i),
+                    _ => None,
+                };
+                Command::HoverReference { t, line }
+            }
+            l => Command::Hover {
+                t,
+                line: l.and_then(|l| l.1),
+            },
+        }
     }
     /// The ticks the chosen item spans.
     pub fn item_span(&self) -> Option<(Tick, Tick)> {
@@ -347,10 +399,9 @@ impl Session {
 
     /// The open run's verification while it runs: how far, 0 to 1 (None: none running).
     pub fn run_progress(&self) -> Option<f64> {
-        let e = self
-            .entries
-            .iter()
-            .find(|e| e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running))?;
+        let e = self.entries.iter().find(|e| {
+            e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running)
+        })?;
         Some(e.ctl.progress())
     }
 
@@ -446,6 +497,9 @@ impl Session {
             "file.close" => Command::Close,
             "app.open_run" => Command::Ui(UiAction::OpenRun),
             "app.capture" => Command::Ui(UiAction::Capture),
+            "reference.open" => Command::Ui(UiAction::OpenReference),
+            "reference.close" => Command::CloseReference,
+            "reference.align" => Command::AlignReference(crate::compare::AlignBy::Auto),
             "capture.start" => Command::Capture(CaptureCmd::Start),
             "capture.stop" => Command::Capture(CaptureCmd::Stop),
             "capture.repeat" => Command::Capture(CaptureCmd::RepeatLast),
@@ -555,6 +609,7 @@ impl Session {
                 progress: 0.0,
             },
             ctl: job.ctl.clone(),
+            generation: job.generation,
         });
         let id = job.id;
         self.jobs.push_back(job);
@@ -1002,31 +1057,55 @@ impl Session {
     }
 
     fn cancel_all(&mut self) {
-        self.cancel_where(|_| true);
+        self.cancel_where(|_, _| true);
     }
 
     /// The jobs of the recording open cancelled (another is opened): a run's verification goes on (the run's
-    /// captures are opened in turn while it runs).
+    /// captures are opened in turn while it runs), and so do the reference's summaries.
     fn cancel_doc_jobs(&mut self) {
-        self.cancel_where(|k| k != JobKind::Verify);
+        let r = self.reference.as_ref().map(|r| r.doc.generation);
+        self.cancel_where(|k, g| k != JobKind::Verify && Some(g) != r);
     }
 
     /// The run let go: its verification cancelled.
     fn drop_run(&mut self) {
         self.run = None;
-        self.cancel_where(|k| k == JobKind::Verify);
+        self.cancel_where(|k, _| k == JobKind::Verify);
     }
 
-    fn cancel_where(&mut self, which: impl Fn(JobKind) -> bool) {
+    /// The reference let go: its summaries cancelled.
+    fn drop_reference(&mut self) {
+        if let Some(r) = self.reference.take() {
+            let g = r.doc.generation;
+            self.cancel_where(|_, x| x == g);
+        }
+        self.hover_ref = None;
+    }
+
+    /// A recording opened as the reference (in place of one before), aligned to the main one, its summaries queued.
+    fn open_reference(&mut self, d: Document) -> Result<(), String> {
+        let main = self.doc()?;
+        let mut r = crate::compare::Reference::new(d);
+        r.align(main, &crate::compare::AlignBy::Auto)?;
+        let jobs = r.doc.summary_jobs();
+        self.drop_reference();
+        self.reference = Some(r);
+        for j in jobs {
+            self.queue(j);
+        }
+        Ok(())
+    }
+
+    fn cancel_where(&mut self, which: impl Fn(JobKind, u64) -> bool) {
         for e in &self.entries {
-            if which(e.info.kind) && matches!(e.info.state, JobState::Pending | JobState::Running) {
+            if which(e.info.kind, e.generation) && matches!(e.info.state, JobState::Pending | JobState::Running) {
                 e.ctl.cancel();
             }
         }
         // the queued ones finish here (cancelled); those on a thread when they come back
         let mut keep = VecDeque::new();
         while let Some(j) = self.jobs.pop_front() {
-            if which(j.kind) {
+            if which(j.kind, j.generation) {
                 self.finish_job(j);
             } else {
                 keep.push_back(j);
@@ -1093,6 +1172,13 @@ impl Session {
         let names: Vec<String> = doc.lines.iter().map(|l| l.name.clone()).collect();
         if self.manual.iter().any(|b| crate::protocols::check(b, &names).is_some()) {
             self.manual.clear();
+        }
+        // the reference aligned afresh to the new main one, as it was asked (else as both allow)
+        if let Some(r) = self.reference.as_mut() {
+            let asked = r.asked.clone();
+            if r.align(&doc, &asked).is_err() {
+                let _ = r.align(&doc, &crate::compare::AlignBy::Auto);
+            }
         }
         if !jobs {
             return self.doc.replace(doc);
@@ -1215,6 +1301,14 @@ impl Session {
         }
         let Some(d) = &self.doc else { return t };
         let within = (self.view().vp.tpp * SNAP_PX as f64).ceil().max(1.0) as Tick;
+        if let (Some(rl), Some(r)) = (self.hover_ref, &self.reference) {
+            // over a line of the reference: its nearest edge, on the main one's time
+            let rt = r.to_ref(t as f64).round() as Tick;
+            let rw = ((within as f64) / r.scale).ceil().max(1.0) as Tick;
+            return measure::nearest_edge(&r.doc, Some(rl), rt, rw)
+                .map(|e| r.to_main(e as f64).round() as Tick)
+                .unwrap_or(t);
+        }
         measure::nearest_edge(d, self.hover.and_then(|h| h.1), t, within).unwrap_or(t)
     }
 
@@ -1386,6 +1480,7 @@ impl Session {
                 }
             }
             C::Close => {
+                self.drop_reference();
                 self.cancel_all();
                 self.doc = None;
                 self.drop_run();
@@ -1427,6 +1522,37 @@ impl Session {
                 }
             }
             C::CloseRun => self.drop_run(),
+            C::OpenReference { path } => {
+                #[cfg(feature = "native")]
+                {
+                    let d = Document::open_path(std::path::Path::new(&path), 0)?;
+                    self.open_reference(d)?;
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = path;
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+            C::OpenReferenceBytes { name, bytes } => {
+                let d = Document::from_bytes(&name, Arc::new(bytes), 0)?;
+                self.open_reference(d)?;
+            }
+            C::CloseReference => {
+                if self.reference.is_none() {
+                    return Err(crate::text::tr("ref.none", self.lang).into());
+                }
+                self.drop_reference();
+            }
+            C::AlignReference(by) => {
+                let main = self.doc.as_ref().ok_or("no recording open")?;
+                let r = self
+                    .reference
+                    .as_mut()
+                    .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                r.align(main, &by)?;
+                self.tiles.clear();
+            }
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
             C::ShowSection(i) => self.show_section(i)?,
@@ -1575,8 +1701,18 @@ impl Session {
                 self.time_base = tb;
             }
 
-            C::Hover { t, line } => self.hover = Some((t, line)),
-            C::HoverEnd => self.hover = None,
+            C::Hover { t, line } => {
+                self.hover = Some((t, line));
+                self.hover_ref = None;
+            }
+            C::HoverReference { t, line } => {
+                self.hover = Some((t, None));
+                self.hover_ref = line.filter(|&i| self.reference.as_ref().is_some_and(|r| i < r.doc.lines.len()));
+            }
+            C::HoverEnd => {
+                self.hover = None;
+                self.hover_ref = None;
+            }
             C::SetCursor { which, t } => self.cursors[which as usize] = Some(self.snapped(t)),
             C::CursorHere(which) => {
                 let t = self.snapped(self.here().round() as Tick);
@@ -1992,7 +2128,7 @@ pub struct RowView {
 
 /// A layout (kept from elsewhere: the file's, the user's settings) fitted to a recording: what names channels it
 /// does not have left out, its channels it does not name added.
-fn fit_layout(mut l: Layout, d: &Document) -> Layout {
+pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
     let names: Vec<&str> = d
         .lines
         .iter()

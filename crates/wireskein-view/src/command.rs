@@ -56,6 +56,8 @@ pub enum UiAction {
     OpenRun,
     /// the capture panel (stage 3)
     Capture,
+    /// a recording to open beside the main one, aligned in time (asks which: `OpenReference`)
+    OpenReference,
 }
 
 /// A change of a session's state.
@@ -100,6 +102,19 @@ pub enum Command {
     PrevNg,
     /// a section of the run shown (an index of `RunView::sections`)
     ShowSection(usize),
+    /// a second recording opened beside the main one (feature `native`: its path), aligned in time (`compare`:
+    /// automatically, `AlignBy::Auto`); its lines under the main one's
+    OpenReference {
+        path: String,
+    },
+    /// the same from a recording's bytes (the web)
+    OpenReferenceBytes {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    CloseReference,
+    /// the reference aligned again, another way (a pair of markers, an offset by hand)
+    AlignReference(crate::compare::AlignBy),
 
     // background work
     /// analyze the part (hints as analyze takes them; `{}` for none)
@@ -168,6 +183,11 @@ pub enum Command {
     // the pointer and the cursors
     /// the pointer over the waveform at tick t (over a line, or not)
     Hover {
+        t: f64,
+        line: Option<usize>,
+    },
+    /// the pointer over the reference recording's lanes at tick t of the main one (over its line `line`, or not)
+    HoverReference {
         t: f64,
         line: Option<usize>,
     },
@@ -422,6 +442,24 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
     c("app.open_run", "Open a test run…", "試験の run を開く…", None),
     c("app.capture", "Capture…", "取り込み…", None),
+    c(
+        "reference.open",
+        "Open a recording to compare…",
+        "比べる記録を開く…",
+        None,
+    ),
+    c(
+        "reference.close",
+        "Close the compared recording",
+        "比べる記録を閉じる",
+        None,
+    ),
+    c(
+        "reference.align",
+        "Align the compared recording again",
+        "比べる記録を合わせ直す",
+        None,
+    ),
     c("capture.start", "Start the capture", "取り込みを始める", Some("F5")),
     c("capture.stop", "Stop the capture", "取り込みを止める", Some("Shift+F5")),
     c(

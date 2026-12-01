@@ -89,11 +89,12 @@ pub enum Tab {
     Keys,
     Capture,
     Perf,
+    Compare,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 12] = [
+    pub const SINGLE: [Tab; 13] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -106,6 +107,7 @@ impl Tab {
         Tab::Keys,
         Tab::Capture,
         Tab::Perf,
+        Tab::Compare,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -123,6 +125,7 @@ impl Tab {
             Tab::Keys => "panel.keys",
             Tab::Capture => "panel.capture",
             Tab::Perf => "panel.perf",
+            Tab::Compare => "panel.compare",
         }
     }
 }
@@ -179,6 +182,8 @@ pub struct Ui {
     /// screenshots as the integration gives them back
     pub shots: Arc<Mutex<Vec<Arc<egui::ColorImage>>>>,
     pub decode: crate::panels::DecodeForm,
+    /// what the compare panel keeps while it is typed
+    pub compare: crate::panels::CompareForm,
     /// what the capture panel keeps while it is typed
     pub capture: crate::capture::CaptureUi,
     pub perf: Perf,
@@ -360,6 +365,7 @@ pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
         Tab::Channels,
         Tab::Recording,
         Tab::Run,
+        Tab::Compare,
         Tab::Decode,
         Tab::Jobs,
         Tab::Capture,
@@ -536,6 +542,7 @@ impl App {
             shot_wanted: None,
             shots: Default::default(),
             decode: Default::default(),
+            compare: Default::default(),
             capture: Default::default(),
             perf: Perf::default(),
             actions: vec![],
@@ -780,6 +787,7 @@ impl App {
                 }
                 UiAction::AddAnalysis => self.show_tab(Tab::Decode),
                 UiAction::Capture => self.show_tab(Tab::Capture),
+                UiAction::OpenReference => self.show_tab(Tab::Compare),
                 UiAction::ExportRange => match self.s.selection {
                     Some(_) => {
                         let name = self

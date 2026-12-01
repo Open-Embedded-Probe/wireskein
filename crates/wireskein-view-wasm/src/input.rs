@@ -148,9 +148,15 @@ impl WaveInput {
                 self.ptr.at = Some((x, y));
                 if a.in_plot(x, y) {
                     let t = vp.t_of(x - a.plot_l);
-                    let line = s.lane_at(lane_y(y)).and_then(|l| l.1);
-                    if s.hover != Some((t, line)) {
-                        cmds.push(Command::Hover { t, line });
+                    // over the main recording's lanes or the compared one's (`HoverReference`)
+                    let cmd = s.hover_at(t, lane_y(y));
+                    let same = match &cmd {
+                        Command::Hover { line, .. } => s.hover == Some((t, *line)) && s.hover_ref.is_none(),
+                        Command::HoverReference { line, .. } => s.hover == Some((t, None)) && s.hover_ref == *line,
+                        _ => false,
+                    };
+                    if !same {
+                        cmds.push(cmd);
                     }
                     self.hovering = true;
                 } else if self.hovering {

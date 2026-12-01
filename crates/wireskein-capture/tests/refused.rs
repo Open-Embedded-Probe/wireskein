@@ -40,6 +40,7 @@ fn caps() -> Caps {
         },
         reductions: vec![],
         firmware: vec![],
+        options: vec![],
         extra: Default::default(),
     }
 }

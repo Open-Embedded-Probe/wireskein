@@ -274,6 +274,67 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     h.state_mut().answer_unsaved(wireskein_view::session::Answer::Discard);
     h.run_steps(3);
     assert!(h.state().s.capture.run.as_ref().unwrap().id > n0, "captured again");
+    // analog lines, a trigger on one at a voltage and the device's settings, drawn from what it declares; a
+    // setting out of its range shown on the settings; captured with its analog channel
+    cap(
+        &mut h,
+        K::OpenDevice("demo:?type=memory&pace=fast&lines=8&analog=2".into()),
+    );
+    h.run_steps(3);
+    cap(
+        &mut h,
+        K::SetAnalog {
+            id: "A1".into(),
+            on: true,
+        },
+    );
+    cap(
+        &mut h,
+        K::SetTrigger(Some(wireskein_view::capture::Trigger {
+            line: "A1".into(),
+            kind: "rise".into(),
+        })),
+    );
+    h.run_steps(3);
+    assert_eq!(
+        h.state().s.capture.settings.trigger_volts,
+        Some(0.0),
+        "the form gave the voltage field a value"
+    );
+    cap(&mut h, K::SetTriggerVolts(Some(1.0)));
+    cap(
+        &mut h,
+        K::SetOption {
+            key: "timeout_s".into(),
+            value: Some(serde_json::json!(99_999.0)),
+        },
+    );
+    h.run_steps(3);
+    assert_eq!(
+        h.state().s.capture.form(Lang::Ja).problem.unwrap().field,
+        Field::Options
+    );
+    cap(
+        &mut h,
+        K::SetOption {
+            key: "timeout_s".into(),
+            value: Some(serde_json::json!(5.0)),
+        },
+    );
+    cap(
+        &mut h,
+        K::SetOption {
+            key: "arm_now".into(),
+            value: Some(serde_json::json!(true)),
+        },
+    );
+    h.run_steps(3);
+    assert_eq!(h.state().s.capture.form(Lang::Ja).problem, None);
+    cap(&mut h, K::Start);
+    h.run_steps(2);
+    h.state_mut().answer_unsaved(wireskein_view::session::Answer::Discard);
+    h.run_steps(3);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().analog.len(), 1);
     // a preset kept, and a firmware the device needs and lacks
     h.state_mut().u.capture.preset = "mem".into();
     cap(&mut h, K::SavePreset("mem".into()));
@@ -390,4 +451,68 @@ fn a_recording_not_saved_is_asked_about_save_discard_cancel() {
     assert!(out.exists());
     assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_recording_compared_under_the_main_one() {
+    use wireskein_view::compare::AlignBy;
+    use wireskein_view::layout::LaneKind;
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut app = App::headless(a);
+    every_panel(&mut app);
+    let mut h = harness(app);
+    settle(&mut h);
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+    );
+    // from the palette's command: the compare panel to the front; then opened by its path
+    let open = h.state().s.command_for("reference.open").unwrap();
+    h.state_mut().s.apply(open.clone()).unwrap();
+    h.state_mut()
+        .u
+        .actions
+        .push(wireskein_view::command::UiAction::OpenReference);
+    h.state_mut().u.compare.path = file.into();
+    h.run_steps(2);
+    h.state_mut()
+        .s
+        .apply(Command::OpenReference { path: file.into() })
+        .unwrap();
+    settle(&mut h);
+    let s = &h.state().s;
+    let r = s.reference.as_ref().expect("the reference open");
+    // a made-up recording has no clock: no offset, by hand from there
+    assert_eq!(r.by, AlignBy::Offset { seconds: 0.0 });
+    assert!(s.lanes().iter().any(|l| l.kind == LaneKind::RefHeader));
+    let n = r.doc.lines.len();
+    assert!(n > 0);
+    // the pointer over its line, cursors across both, aligned by hand: drawn in both languages
+    for c in [
+        Command::HoverReference {
+            t: 2000.0,
+            line: Some(0),
+        },
+        Command::SetCursor {
+            which: wireskein_view::command::Cursor::A,
+            t: 1000,
+        },
+        Command::SetCursor {
+            which: wireskein_view::command::Cursor::B,
+            t: 60_000,
+        },
+        Command::AlignReference(AlignBy::Offset { seconds: 1e-5 }),
+    ] {
+        h.state_mut().s.apply(c).unwrap();
+    }
+    h.run_steps(3);
+    show_each(&mut h);
+    assert!(h.state().s.reference_measure().is_some());
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(3);
+    show_each(&mut h);
+    h.state_mut().s.apply(Command::CloseReference).unwrap();
+    h.run_steps(3);
+    assert!(h.state().s.reference.is_none());
 }

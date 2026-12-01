@@ -143,6 +143,7 @@ impl Device for OepDevice {
         if let Some(hz) = l.analog_max_hz {
             extra.insert("analog_max_hz".into(), json!(hz));
         }
+        let options = options(l.analog_max_hz, !l.analog.is_empty());
         Ok(Caps {
             lines,
             rates: vec![],
@@ -160,6 +161,7 @@ impl Device for OepDevice {
             thresholds: Thresholds::Fixed,
             reductions: acquire::REDUCTIONS.iter().map(|s| s.to_string()).collect(),
             firmware: vec![],
+            options,
             extra,
         })
     }
@@ -180,4 +182,86 @@ impl Device for OepDevice {
         }
         Ok(())
     }
+}
+
+/// The settings of a capture an OEP probe takes beyond the shared form (`Caps::options`; acquire's request fields):
+/// the trigger's arming and how long it is waited for, the logic inputs' glitch filter and hysteresis, the UART
+/// link's speeds for reading back, and with analog lines their rate and length. The probe's configure refuses what
+/// it cannot do, with its reason.
+pub fn options(analog_max_hz: Option<u64>, analog: bool) -> Vec<wireskein_capture::OptionCap> {
+    use wireskein_capture::{OptionCap, OptionKind};
+    let mut v = vec![
+        OptionCap::new(
+            "arm_now",
+            "Arm at once",
+            OptionKind::Bool,
+            json!(false),
+            "",
+            "Look for the trigger at once (OEP's arm 0), not after the samples kept before it.",
+        ),
+        OptionCap::new(
+            "timeout_s",
+            "Trigger timeout",
+            OptionKind::Float {
+                min: 0.01,
+                max: 86_400.0,
+            },
+            json!(10.0),
+            "s",
+            "How long the trigger (and each part) is waited for before the capture fails.",
+        ),
+        OptionCap::new(
+            "glitch_filter_ns",
+            "Glitch filter",
+            OptionKind::Int {
+                min: 1,
+                max: u32::MAX as i64,
+            },
+            Value::Null,
+            "ns",
+            "Pulses shorter than this are filtered out on the probe's logic inputs (none: no filter).",
+        ),
+        OptionCap::new(
+            "input_hysteresis",
+            "Input hysteresis",
+            OptionKind::Bool,
+            Value::Null,
+            "",
+            "The logic inputs' hysteresis on or off (none: the probe's own).",
+        ),
+        OptionCap::new(
+            "fast",
+            "UART link speeds",
+            OptionKind::IntList {
+                min: 1_200,
+                max: 20_000_000,
+            },
+            Value::Null,
+            "baud",
+            "A probe on a UART link: the speeds its link is raised to for reading back (none: as the client remembers \
+             this port and probe; an empty list: the boot speed).",
+        ),
+    ];
+    if analog {
+        v.push(OptionCap::new(
+            "analog_rate_hz",
+            "Analog rate",
+            OptionKind::Int {
+                min: 1,
+                max: analog_max_hz.unwrap_or(u32::MAX as u64) as i64,
+            },
+            Value::Null,
+            "Hz",
+            "Samples a second of the analog lines (none: the logic rate).",
+        ));
+        v.push(OptionCap::new(
+            "analog_samples",
+            "Analog samples",
+            OptionKind::Int { min: 1, max: i64::MAX },
+            Value::Null,
+            "",
+            "How many analog samples (none: as long as the logic capture).",
+        ));
+    }
+    v
 }

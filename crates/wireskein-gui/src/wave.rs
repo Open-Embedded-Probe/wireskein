@@ -870,7 +870,11 @@ fn draw_lanes(
                         // each as tall as its share (at least a line)
                         let e = e.max(a + 1.0);
                         let (b0, b1) = (y0 + 3.0, y1 - 3.0);
-                        let base = if b.tally.bad() == b.count { fill } else { pal.status(Status::Ok) };
+                        let base = if b.tally.bad() == b.count {
+                            fill
+                        } else {
+                            pal.status(Status::Ok)
+                        };
                         rect_x(&mut mesh, a, e, b0, b1, base.gamma_multiply(0.85));
                         let mut bottom = b1;
                         for (st, share) in b.tally.shares(b.count) {
@@ -1053,9 +1057,15 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
     match hover.filter(|p| in_plot(*p)) {
         Some(p) => {
             let t = vp.t_of(p.x - a.plot_l);
-            let line = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y).and_then(|l| l.1);
-            if cx.s.hover != Some((t, line)) {
-                cx.run(Command::Hover { t, line });
+            // over the main recording's lanes or the compared one's (`HoverReference`)
+            let cmd = cx.s.hover_at(t, p.y - a.lanes_top + st.scroll_y);
+            let same = match &cmd {
+                Command::Hover { line, .. } => cx.s.hover == Some((t, *line)) && cx.s.hover_ref.is_none(),
+                Command::HoverReference { line, .. } => cx.s.hover == Some((t, None)) && cx.s.hover_ref == *line,
+                _ => false,
+            };
+            if !same {
+                cx.run(cmd);
             }
             cx.u.hover_view = Some(view.0);
         }

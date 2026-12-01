@@ -7,10 +7,10 @@
 //! - [`CaptureForm`]: a device's [`Caps`] (wireskein-capture) as a generic list of fields. The capture panel's
 //!   model itself is [`crate::capture`] (stage 3: devices, the form fitted to a device's caps, checks, the capture
 //!   as a task, presets); this list stays for a frontend that draws fields without knowing what they are.
-//! - [`Comparison`]: two recordings aligned in time (the same test run twice, two probes), to show side by side
-//!   and look at their difference.
+//!
+//! Two recordings aligned in time, once an extension point here, is [`crate::compare`] (a reference beside the main
+//! one).
 
-use crate::Tick;
 use crate::analog::AnalogLine;
 use crate::digital::EdgeSource;
 use crate::document::Document;
@@ -88,20 +88,5 @@ impl CaptureForm {
             });
         }
         CaptureForm { fields }
-    }
-}
-
-/// Two recordings aligned in time (not implemented yet): the second's tick t is the first's offset + scale × t.
-pub struct Comparison {
-    pub left: Document,
-    pub right: Document,
-    pub offset: Tick,
-    pub scale: f64,
-}
-
-impl Comparison {
-    /// The left's tick at the right's tick t.
-    pub fn to_left(&self, t: Tick) -> f64 {
-        self.offset as f64 + self.scale * t as f64
     }
 }

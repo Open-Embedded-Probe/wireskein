@@ -52,6 +52,9 @@ export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
 export const openBytes = (name: string, bytes: ArrayBuffer, part = 0) =>
   request<Outcome>({ t: 'open', name, bytes, part }, [bytes]).then(took);
+/** A recording opened as the reference beside the one open (compared, aligned in time). */
+export const openReference = (name: string, bytes: ArrayBuffer) =>
+  request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);
 export const pointer = (view: number, ev: PointerEv) => {
   requestDraw();
   return request<Outcome>({ t: 'ptr', view, ev });

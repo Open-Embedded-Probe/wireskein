@@ -422,3 +422,137 @@ fn presets_saving_repeating_and_the_commands() {
     assert_eq!(s.doc.as_ref().unwrap().title, "direct.wireskein");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
+    use serde_json::json;
+    let mut s = session();
+    // a device without analog lines or settings: the form offers none
+    open(&mut s, "demo:counter");
+    let f = s.capture.form(Lang::En);
+    assert!(f.analog.is_empty() && f.analog_triggers.is_empty() && f.options.is_empty());
+    // a memory device with two analog lines: its analog lines (off), its voltage trigger kinds, its settings
+    open(&mut s, "demo:?type=memory&pace=fast&analog=2");
+    let f = s.capture.form(Lang::En);
+    assert_eq!(f.analog, ["A0", "A1"]);
+    assert_eq!(f.analog_triggers, ["high", "low", "rise", "fall"]);
+    let keys: Vec<&str> = f.options.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!(keys, ["analog_rate_hz", "analog_samples", "arm_now", "timeout_s"]);
+    assert!(s.capture.settings.analog.iter().all(|l| !l.on));
+    lines_a_b(&mut s);
+    cap(&mut s, K::SetLength(Length::Samples(2000))).unwrap();
+    cap(
+        &mut s,
+        K::SetAnalog {
+            id: "A0".into(),
+            on: true,
+        },
+    )
+    .unwrap();
+    cap(
+        &mut s,
+        K::NameAnalog {
+            id: "A0".into(),
+            name: "VBUS".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        cap(
+            &mut s,
+            K::SetAnalog {
+                id: "A9".into(),
+                on: true
+            }
+        )
+        .is_err()
+    );
+    // the same name as a logic line: on the lines
+    cap(
+        &mut s,
+        K::NameAnalog {
+            id: "A0".into(),
+            name: "A".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.capture.form(Lang::En).problem.unwrap().field, Field::Lines);
+    cap(
+        &mut s,
+        K::NameAnalog {
+            id: "A0".into(),
+            name: "VBUS".into(),
+        },
+    )
+    .unwrap();
+    // a trigger on it needs its volts
+    cap(
+        &mut s,
+        K::SetTrigger(Some(Trigger {
+            line: "A0".into(),
+            kind: "rise".into(),
+        })),
+    )
+    .unwrap();
+    let p = s.capture.form(Lang::En).problem.unwrap();
+    assert_eq!(p.field, Field::Trigger);
+    assert!(p.text.contains("volts"), "{}", p.text);
+    assert!(s.capture.form(Lang::Ja).problem.unwrap().text.contains("電圧"));
+    cap(&mut s, K::SetTriggerVolts(Some(1.65))).unwrap();
+    assert_eq!(s.capture.form(Lang::En).problem, None);
+    // a setting out of its range: on the settings, with the device's reason
+    cap(
+        &mut s,
+        K::SetOption {
+            key: "analog_rate_hz".into(),
+            value: Some(json!(5_000_000)),
+        },
+    )
+    .unwrap();
+    let p = s.capture.form(Lang::En).problem.unwrap();
+    assert_eq!(p.field, Field::Options);
+    assert!(p.text.starts_with("analog_rate_hz"), "{}", p.text);
+    // the wrong type: the same field
+    cap(
+        &mut s,
+        K::SetOption {
+            key: "arm_now".into(),
+            value: Some(json!("yes")),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.capture.form(Lang::En).problem.unwrap().field, Field::Options);
+    cap(
+        &mut s,
+        K::SetOption {
+            key: "arm_now".into(),
+            value: None,
+        },
+    )
+    .unwrap();
+    cap(
+        &mut s,
+        K::SetOption {
+            key: "analog_rate_hz".into(),
+            value: Some(json!(100_000)),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.capture.form(Lang::En).problem, None);
+    let req = s.capture.check(Lang::En).unwrap();
+    assert_eq!(req.analog, [("VBUS".to_string(), "A0".to_string(), None)]);
+    assert_eq!((req.trigger_volts, req.analog_rate_hz), (Some(1.65), Some(100_000)));
+    // captured: the recording has the analog channel in volts, at its rate
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    let d = s.doc.as_ref().expect("the capture opened");
+    assert_eq!(d.analog.len(), 1);
+    assert_eq!(d.analog[0].name, "VBUS");
+    assert!(d.analog[0].max <= 3.31 && d.analog[0].min >= 0.0);
+    // the settings kept with a preset, and fitted to another device: what it does not declare goes
+    cap(&mut s, K::SavePreset("analog".into())).unwrap();
+    open(&mut s, "demo:counter");
+    assert!(s.capture.settings.analog.is_empty() && s.capture.settings.options.is_empty());
+    assert_eq!(s.capture.settings.trigger, None);
+    assert_eq!(s.capture.settings.trigger_volts, None);
+}

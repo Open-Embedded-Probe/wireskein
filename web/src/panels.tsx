@@ -4,6 +4,7 @@
 
 import { For, Show, createResource, createSignal } from 'solid-js';
 import { cmd, keysList, perf, protocols, runId, st, t, type Protocol } from './core';
+import { pickReference } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
 import { benchText } from './bench';
@@ -52,6 +53,22 @@ export function MeasurePanel() {
               </thead>
               <tbody>
                 <For each={p().lines}>
+                  {(l: Record<string, string>) => (
+                    <tr><td>{l.name}</td><td>{l.edges}</td><td>{l.rising}</td><td>{l.falling}</td><td>{l.duty}</td></tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </>
+        )}
+      </Show>
+      <Show when={m()?.ref_pair}>
+        {(rp) => (
+          <>
+            <h4>{t('ref.between')}</h4>
+            <table class="grid">
+              <tbody>
+                <For each={rp()}>
                   {(l: Record<string, string>) => (
                     <tr><td>{l.name}</td><td>{l.edges}</td><td>{l.rising}</td><td>{l.falling}</td><td>{l.duty}</td></tr>
                   )}
@@ -538,6 +555,78 @@ export function RunPanel() {
           </For>
         </tbody>
       </table>
+    </Show>
+  );
+}
+
+/** A second recording beside the one open, aligned in time: open it, see how it is aligned, align it another way. */
+export function ComparePanel() {
+  const r = () => st()?.reference;
+  const [mainM, setMainM] = createSignal<number | null>(null);
+  const [refM, setRefM] = createSignal<number | null>(null);
+  const nudge = (k: number) => {
+    const x = r();
+    if (x) cmd({ AlignReference: { Offset: { seconds: x.offset_s + k * 1e-6 } } });
+  };
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <Dim>{t('ref.hint')}</Dim>
+      <div class="row">
+        <button onClick={() => pickReference()}>{t('web.ref_open')}</button>
+        <Show when={r()}>
+          <button onClick={() => cmd('CloseReference')}>{t('ref.close')}</button>
+        </Show>
+      </div>
+      <Show when={r()} fallback={<p class="dim">{t('ref.none')}</p>}>
+        {(x) => (
+          <>
+            <p>
+              <b>{x().title}</b> · {x().by_text} · {x().offset} · ×{Number(x().scale).toPrecision(7)}
+            </p>
+            <h4>{t('ref.align')}</h4>
+            <div class="row">
+              <For each={[['Auto', 'ref.auto'], ['File', 'ref.by_file'], ['Clock', 'ref.by_clock'], ['Wall', 'ref.by_wall']]}>
+                {([by, key]) => (
+                  <button classList={{ on: x().by === by.toLowerCase() }} onClick={() => cmd({ AlignReference: by })}>
+                    {t(key)}
+                  </button>
+                )}
+              </For>
+            </div>
+            <div class="row">
+              {t('ref.offset')}{' '}
+              <input
+                type="number"
+                step="0.000001"
+                value={x().offset_s}
+                onChange={(e) => cmd({ AlignReference: { Offset: { seconds: Number(e.currentTarget.value) } } })}
+              />
+            </div>
+            <div class="row">
+              {t('ref.nudge')}{' '}
+              <For each={[-1000, -1, 1, 1000]}>{(k) => <button onClick={() => nudge(k)}>{k > 0 ? '+' : ''}{k} µs</button>}</For>
+            </div>
+            <div class="row">
+              {t('ref.main_marker')}{' '}
+              <select onChange={(e) => setMainM(Number(e.currentTarget.value))}>
+                <option value="">–</option>
+                <For each={x().main_markers}>{(m: { id: number; name: string }) => <option value={m.id}>{m.name}</option>}</For>
+              </select>{' '}
+              {t('ref.ref_marker')}{' '}
+              <select onChange={(e) => setRefM(Number(e.currentTarget.value))}>
+                <option value="">–</option>
+                <For each={x().markers}>{(m: { id: number; name: string }) => <option value={m.id}>{m.name}</option>}</For>
+              </select>{' '}
+              <button
+                disabled={mainM() === null || refM() === null}
+                onClick={() => cmd({ AlignReference: { Markers: { main: mainM(), reference: refM() } } })}
+              >
+                {t('ref.align')}
+              </button>
+            </div>
+          </>
+        )}
+      </Show>
     </Show>
   );
 }

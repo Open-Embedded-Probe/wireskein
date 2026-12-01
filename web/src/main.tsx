@@ -12,7 +12,7 @@ import { render } from 'solid-js/web';
 import { cmd, dark, keysList, lastError, openBytes, perf, ready, requestDraw, runId, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, download, exportRange, openUrl, pickFile } from './files';
+import { acceptDrops, download, exportRange, openUrl, pickFile, pickReference } from './files';
 import { exportPng } from './wave';
 import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
@@ -55,6 +55,9 @@ function outcome(o: Outcome) {
       return showPanel('run');
     case 'Capture':
       return showPanel('capture');
+    case 'OpenReference':
+      showPanel('compare');
+      return pickReference();
   }
 }
 setOutcomeHandler(outcome);

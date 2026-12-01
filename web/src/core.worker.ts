@@ -159,6 +159,10 @@ function handle(m: ToCore) {
       replyOutcome(r);
       break;
     }
+    case 'reference':
+      // a second recording beside the one open, aligned in time (its summaries are the core's jobs)
+      replyOutcome(core.open_reference_bytes(m.name, new Uint8Array(m.bytes)));
+      break;
     case 'ptr':
       reply(JSON.parse(core.pointer(m.view, JSON.stringify(m.ev))));
       break;

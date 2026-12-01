@@ -2,7 +2,7 @@
 // (`?file=`) goes to the core as bytes (`Document::from_bytes`); an export comes back as a download (a list as CSV
 // or JSON, the selected range as a .wireskein, a view as PNG).
 
-import { openBytes, rangeBytes, setLastError, t } from './core';
+import { openBytes, openReference, rangeBytes, setLastError, t } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -31,6 +31,18 @@ export function pickFile() {
   i.onchange = () => {
     const f = i.files?.[0];
     if (f) openFile(f);
+  };
+  i.click();
+}
+
+/** A recording chosen to compare: opened beside the one open, aligned in time. */
+export function pickReference() {
+  const i = document.createElement('input');
+  i.type = 'file';
+  i.accept = '.wireskein,.sr,.vcd,application/zip';
+  i.onchange = async () => {
+    const f = i.files?.[0];
+    if (f) openReference(f.name, await f.arrayBuffer());
   };
   i.click();
 }

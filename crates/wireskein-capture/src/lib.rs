@@ -29,7 +29,7 @@ pub mod source;
 pub mod spool;
 pub mod stream;
 
-pub use driver::{Caps, Ctl, Device, Driver, Found, Hold, Open, Progress};
+pub use driver::{Caps, Ctl, Device, Driver, Found, Hold, Open, OptionCap, OptionKind, Progress};
 pub use error::{Error, Result};
 pub use live::{Live, LiveQueue};
 pub use parts::{Acquired, AnalogChan, Chan, Data, Loss, Part};

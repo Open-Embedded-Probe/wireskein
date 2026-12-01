@@ -210,7 +210,7 @@ fn merged_annotations_tell_their_share_of_errors() {
             Status::Unread
         } else if i % 1000 == 3 {
             Status::Warn
-        } else if i % 200 == 0 {
+        } else if i.is_multiple_of(200) {
             Status::Error
         } else if i % 10 == 1 {
             Status::Note
@@ -242,7 +242,15 @@ fn merged_annotations_tell_their_share_of_errors() {
         }
         x
     };
-    for (i0, i1) in [(0, 0), (0, 1), (0, n), (199, 201), (1000, 7000), (4999, 5008), (n - 3, n)] {
+    for (i0, i1) in [
+        (0, 0),
+        (0, 1),
+        (0, n),
+        (199, 201),
+        (1000, 7000),
+        (4999, 5008),
+        (n - 3, n),
+    ] {
         assert_eq!(t.tally(i0, i1), brute(i0, i1), "{i0}..{i1}");
     }
     let whole = brute(0, n);
@@ -277,9 +285,7 @@ fn merged_annotations_tell_their_share_of_errors() {
     let shares: Vec<f32> = out
         .iter()
         .filter_map(|s| match *s {
-            AnnShape::Busy { n, tally, .. } => {
-                tally.shares(n).into_iter().find(|x| x.0 == Status::Error).map(|x| x.1)
-            }
+            AnnShape::Busy { n, tally, .. } => tally.shares(n).into_iter().find(|x| x.0 == Status::Error).map(|x| x.1),
             _ => None,
         })
         .collect();
