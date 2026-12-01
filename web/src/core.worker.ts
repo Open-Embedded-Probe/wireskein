@@ -34,7 +34,7 @@ function newEngine() {
   if (engineBytes) engine.postMessage({ t: 'bytes', name: engineBytes.name, bytes: engineBytes.bytes.slice(0) });
 }
 
-const timings: Record<string, number | null> = { openMs: null, analysisMs: null, analysisTakeMs: null, engineMem: null };
+const timings: Record<string, number | null> = { openMs: null, analysisMs: null, analysisTakeMs: null, engineMem: null, longestStepMs: null };
 
 // the jobs between messages: a slice of a few ms, then the event loop (frame requests come in between)
 const chan = new MessageChannel();
@@ -63,7 +63,10 @@ function pump() {
   const t0 = performance.now();
   let more = false;
   while (performance.now() - t0 < 6) {
+    const a = performance.now();
     more = core.step(1);
+    // a step holds the worker (and the frames asked for meanwhile): the longest since the recording opened
+    timings.longestStepMs = Math.max(timings.longestStepMs ?? 0, performance.now() - a);
     if (!more) break;
   }
   if (more) schedule();
@@ -177,6 +180,7 @@ function handle(m: ToCore) {
 }
 
 function openedNow() {
+  timings.longestStepMs = null;
   timings.analysisMs = null;
   timings.analysisTakeMs = null;
 }

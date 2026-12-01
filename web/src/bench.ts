@@ -77,7 +77,7 @@ export function startBench(renderer: () => string) {
           `# ${d.title} (${d.lines.length} lines, ${d.changes} changes, ${d.n_ticks} ticks): first paint ${perf.firstPaint !== null ? (perf.firstPaint - opening.t0).toFixed(0) : '-'} ms, ` +
             `read ${opening.readMs?.toFixed(0) ?? '-'} ms + parse ${perf.timings.openMs?.toFixed(0) ?? '-'} ms, summaries ${sec(opening.summariesAt)}, ` +
             `analysis ${sec(opening.analysisAt)} (the engine's worker ${perf.timings.analysisMs !== null && perf.timings.analysisMs !== undefined ? (perf.timings.analysisMs / 1e3).toFixed(2) + ' s' : '-'}, ` +
-            `taken in ${perf.timings.analysisTakeMs?.toFixed(0) ?? '-'} ms), renderer ${renderer()}${gpuInfo ? ' (' + gpuInfo + ')' : ''}`,
+            `taken in ${perf.timings.analysisTakeMs?.toFixed(0) ?? '-'} ms), the core worker's longest job step ${perf.timings.longestStepMs?.toFixed(0) ?? '-'} ms, renderer ${renderer()}${gpuInfo ? ' (' + gpuInfo + ')' : ''}`,
         );
         lines.push('| ticks/px | fps (median) | frame ms p50 / p95 | waveform CPU ms (of which wasm) |');
         lines.push('|---|---|---|---|');

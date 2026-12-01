@@ -88,6 +88,15 @@ async function colours(page) {
 }
 const status = (page) => page.evaluate(() => document.querySelector('.status')?.textContent ?? '');
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** `f` polled until it holds (a loaded machine: each frame is a round trip to the core worker), at most `ms`. */
+async function until(f, ms = 15000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await f();
+    if (v || Date.now() - t0 > ms) return v;
+    await pause(200);
+  }
+}
 function check(ok, what) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) problems.push(what);
@@ -97,7 +106,7 @@ function check(ok, what) {
 {
   const page = await open('?synth=1e6&gpu=webgl2&lang=en', 'synth');
   await pause(500);
-  check((await colours(page)) > 4, 'synth: the waveform is drawn');
+  check(await until(async () => (await colours(page)) > 4), 'synth: the waveform is drawn');
   const box = await page.$('.canvas-box');
   const r = await box.boundingBox();
   await page.mouse.move(r.x + r.width * 0.6, r.y + r.height * 0.5);
@@ -111,8 +120,8 @@ function check(ok, what) {
   await page.keyboard.press('Digit1');
   await page.keyboard.press('KeyM');
   await pause(300);
-  const markers = await page.evaluate(() => window.__wsk.state().markers.length);
-  const cursor = await page.evaluate(() => window.__wsk.state().measure.cursors[0]);
+  const markers = await until(() => page.evaluate(() => window.__wsk.state().markers.length));
+  const cursor = await until(() => page.evaluate(() => window.__wsk.state().measure.cursors[0]));
   check(markers >= 1, 'synth: M put a marker');
   check(!!cursor, `synth: 1 put cursor A (${cursor})`);
   // the palette (Ctrl+Shift+P), a command by name
@@ -145,18 +154,17 @@ function check(ok, what) {
 {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=ja&layout=two', 'mixed-1');
   await pause(500);
-  check((await colours(page)) > 4, 'mixed-1: the waveform is drawn');
-  const claims = await page.evaluate(() => document.querySelectorAll('.lrow').length);
+  check(await until(async () => (await colours(page)) > 4), 'mixed-1: the waveform is drawn');
+  const claims = await until(() => page.evaluate(() => document.querySelectorAll('.lrow').length));
   check(claims > 0, `mixed-1: the analysis' rows are listed (${claims} in view)`);
-  const views = await page.evaluate(() => document.querySelectorAll('.canvas-box').length);
+  const views = await until(() => page.evaluate(() => document.querySelectorAll('.canvas-box').length === 2 && 2));
   check(views === 2, 'mixed-1: two waveform views (layout=two)');
   const client = await page.createCDPSession();
   const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   await page.evaluate(() => [...document.querySelectorAll('.list .bar button')].find((b) => b.textContent === 'CSV')?.click());
-  await pause(1000);
-  const files = fs.readdirSync(dl);
-  check(files.some((f) => f.endsWith('.csv')), `mixed-1: CSV downloaded (${files.join(', ')})`);
+  const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
+  check(files && files.some((f) => f.endsWith('.csv')), `mixed-1: CSV downloaded (${files ? files.join(', ') : ''})`);
   fs.rmSync(dl, { recursive: true, force: true });
   console.log(`[mixed-1] status: ${await status(page)}`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-mixed-1.png') });

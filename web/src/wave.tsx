@@ -4,7 +4,7 @@
 // (input.rs turns them into commands). The panel keeps nothing of the model.
 
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
-import { addWave, cmd, dark, perf, pointer, runId, st, stateNow, t } from './core';
+import { addWave, cmd, dark, perf, pointer, requestDraw, runId, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, Text } from './protocol';
 import { showMenu } from './menu';
@@ -125,6 +125,8 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       c.style.width = `${size.w}px`;
       c.style.height = `${size.h}px`;
     }
+    // a canvas resized is cleared: drawn again
+    requestDraw();
   };
 
   onMount(async () => {
