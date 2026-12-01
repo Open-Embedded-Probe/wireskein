@@ -1,0 +1,17 @@
+//! WireSkein's GUI core for the web (bench/notes/2026-11-25-gui-study.ja.md §18.7): crates/wireskein-view wrapped
+//! with wasm-bindgen for web/ (Solid + WebGPU). The session lives in a Web Worker (`web/src/core.worker.ts`), so the
+//! first picture never waits on a job; the screen's thread sends it commands and pointer events and draws the frames
+//! it gives back. Analyze and decode run in a second worker ([`core::Engine`]) and come back as documents.
+//!
+//! - [`core`]: the JSON layer over a `Session` (plain Rust, tested natively: tests/core.rs)
+//! - [`paint`]: a wave panel's frame as GPU instances and texts
+//! - [`input`]: a wave panel's pointer as commands
+//! - [`state`]: the state the panels show
+//! - `web` (wasm32 only): the wasm-bindgen classes `WebCore` and `WebEngine`
+
+pub mod core;
+pub mod input;
+pub mod paint;
+pub mod state;
+#[cfg(target_arch = "wasm32")]
+pub mod web;

@@ -1,0 +1,238 @@
+//! The session's state as JSON for the web's panels: what each panel shows, with times, durations and
+//! frequencies already as text under the time base (the frontend formats nothing of the model's).
+
+use serde_json::{Value, json};
+use wireskein_view::Session;
+use wireskein_view::job::JobState;
+use wireskein_view::time::{TimeAxis, TimeBase, fmt_freq};
+
+fn tr(s: &Session, key: &str) -> String {
+    wireskein_view::text::tr(key, s.lang).to_string()
+}
+
+fn time_base(tb: TimeBase) -> Value {
+    serde_json::to_value(tb).unwrap_or(Value::Null)
+}
+
+fn doc(s: &Session) -> Value {
+    let Some(d) = s.doc.as_ref() else { return Value::Null };
+    let axis = s.axis();
+    json!({
+        "title": d.title,
+        "kind": d.kind.map(|k| format!("{k:?}")),
+        "synth": d.kind.is_none(),
+        "rate": fmt_freq(d.tick_hz),
+        "tick_hz": d.tick_hz,
+        "n_ticks": d.n_ticks,
+        "length": axis.duration(d.n_ticks as f64),
+        "lines": d.lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        "analog": d.analog.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+        "changes": d.total_edges,
+        "parts": d.parts.iter().map(|p| p.number).collect::<Vec<_>>(),
+        "part": d.part,
+        "failed": d.failed(),
+        "losses": d.losses.iter().map(|l| json!({"after_part": l.after_part, "reason": l.reason, "stopped": l.stopped})).collect::<Vec<_>>(),
+        "meta": serde_json::to_string_pretty(&d.meta).unwrap_or_default(),
+        "notes": d.notes.iter().map(|n| json!({"time": n.time, "text": n.text})).collect::<Vec<_>>(),
+        "wall": d.wall_ns().and_then(|w| TimeAxis::wall(1.0, w).date_label(0.0)),
+        "trigger": d.part_info().trigger_tick.is_some(),
+        "clock": d.part_info().start_ns.is_some(),
+        "summary": d.summary_progress(),
+        "markers_dirty": d.markers.dirty,
+    })
+}
+
+fn measure(s: &Session) -> Value {
+    let Some(d) = s.doc.as_ref() else { return Value::Null };
+    let axis = s.axis();
+    let hz = d.tick_hz;
+    let pointer = s.hover_pulse().map(|p| {
+        json!({
+            "line": d.lines.get(p.line).map(|l| l.name.clone()),
+            "at": axis.label(p.t as f64),
+            "level": if p.level == 1 { "H" } else { "L" },
+            "width": p.width().map(|w| axis.duration(w as f64)),
+            "period": p.period().map(|w| axis.duration(w as f64)),
+            "freq": p.period().map(|w| fmt_freq(hz / w as f64)),
+            "duty": p.duty().map(|du| format!("{:.2} %", du * 100.0)),
+        })
+    });
+    let pair = s.cursor_measure().map(|m| {
+        let span = (m.b - m.a).abs().max(1);
+        json!({
+            "dt": axis.duration(m.dt.abs() as f64),
+            "freq": fmt_freq(m.freq(hz)),
+            "lines": m.lines.iter().map(|l| {
+                let more = if l.exact { "" } else { "≥" };
+                json!({
+                    "name": d.lines.get(l.line).map(|x| x.name.clone()),
+                    "edges": format!("{more}{}", l.edges),
+                    "rising": format!("{more}{}", l.rising),
+                    "falling": format!("{more}{}", l.falling),
+                    "duty": format!("{:.1} %", l.duty(span) * 100.0),
+                })
+            }).collect::<Vec<_>>(),
+        })
+    });
+    json!({
+        "pointer": pointer,
+        "cursors": s.cursors.iter().map(|c| c.map(|t| axis.label(t as f64))).collect::<Vec<_>>(),
+        "pair": pair,
+        "selection": s.selection.map(|(a, b)| json!({
+            "t0": a, "t1": b,
+            "from": axis.label(a as f64), "to": axis.label(b as f64), "length": axis.duration((b - a) as f64),
+        })),
+    })
+}
+
+fn markers(s: &Session) -> Value {
+    let Some(d) = s.doc.as_ref() else { return json!([]) };
+    let axis = s.axis();
+    let zero = match s.time_base {
+        TimeBase::Marker(id) => Some(id),
+        _ => None,
+    };
+    d.markers
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "name": m.name,
+                "note": m.note,
+                "color": m.color.map(|c| c.hex()),
+                "at": axis.label(m.t as f64),
+                "span": m.end.map(|e| axis.duration((e - m.t) as f64)),
+                "zero": zero == Some(m.id),
+            })
+        })
+        .collect()
+}
+
+fn claims(s: &Session) -> Value {
+    let Some(a) = s.analysis() else { return Value::Null };
+    let hidden = &s.layout.hidden_claims;
+    json!({
+        "error": a.error,
+        "origin": format!("{:?}", a.origin),
+        "claims": a.claims.iter().enumerate().map(|(i, c)| {
+            let conf = c.confidence();
+            let flags: Vec<String> = [
+                (conf.errors, "status.error"),
+                (conf.unread, "flag.unread"),
+                (conf.restored, "flag.restored"),
+                (conf.repaired, "flag.repaired"),
+                (conf.incomplete, "flag.incomplete"),
+            ]
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, k)| format!("{} {n}", tr(s, k)))
+            .collect();
+            let verdict = match &c.verdict {
+                wireskein_view::analysis::Verdict::Other(v) => v.clone(),
+                v => tr(s, v.text_key()),
+            };
+            json!({
+                "title": c.title(),
+                "protocol": c.protocol,
+                "status": c.verdict.status() as u8,
+                "verdict": verdict,
+                "score": c.score,
+                "flags": flags,
+                "roles": c.roles,
+                "layers": c.layers.iter().map(|l| json!({"name": l.name, "len": l.len()})).collect::<Vec<_>>(),
+                "hidden": hidden.contains(&i),
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+fn jobs(s: &Session) -> Value {
+    s.jobs()
+        .iter()
+        .rev()
+        .take(60)
+        .map(|j| {
+            let (state, live, err) = match &j.state {
+                JobState::Pending => ("job.pending", true, None),
+                JobState::Running => ("job.running", true, None),
+                JobState::Done => ("job.done", false, None),
+                JobState::Cancelled => ("job.cancelled", false, None),
+                JobState::Failed(e) => ("job.failed", false, Some(e.clone())),
+            };
+            json!({
+                "id": j.id.0,
+                "kind": tr(s, j.kind.text_key()),
+                "label": j.label,
+                "state": tr(s, state),
+                "live": live,
+                "error": err,
+                "progress": j.progress,
+            })
+        })
+        .collect()
+}
+
+fn lists(s: &Session) -> Value {
+    s.lists
+        .iter()
+        .map(|l| {
+            json!({
+                "id": l.id.0,
+                "claim": l.claim,
+                "layer": l.layer,
+                "hidden": l.hidden,
+                "filter": l.filter,
+                "sort": l.sort,
+                "follow": l.follow,
+                "radix": l.radix,
+                "columns": s.list_columns(l.id),
+                "all_columns": s.analysis().and_then(|a| l.layer(a)).map(|y| y.columns.clone()).unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+fn run(s: &Session) -> Value {
+    let Some(r) = &s.run else { return Value::Null };
+    json!({
+        "summary": r.summary,
+        "captures": r.captures,
+        "here": s.file_name(),
+        "results": r.results.iter().map(|x| json!({
+            "path": x.path, "capture": x.capture, "check": x.check, "status": tr(s, x.status.text_key()),
+            "ng": x.status == wireskein_view::run::RunStatus::Ng, "reason": x.reason,
+        })).collect::<Vec<_>>(),
+        "sections": r.sections.iter().map(|x| json!({
+            "path": x.path, "file": x.file, "status": tr(s, x.status.text_key()), "why": x.why,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// The state the panels show.
+pub fn state(s: &Session) -> Value {
+    json!({
+        "lang": s.lang,
+        "doc": doc(s),
+        "layout": s.layout,
+        "views": s.views.iter().map(|v| json!({
+            "id": v.id.0, "linked": v.linked, "follow": v.follow, "back": v.back.len(), "focus": v.id == s.focus,
+        })).collect::<Vec<_>>(),
+        "time_base": time_base(s.time_base),
+        "markers": markers(s),
+        "snap": s.snap,
+        "measure": measure(s),
+        "search": {"query": s.search.query, "count": s.search.count, "cur": s.search.cur},
+        "lists": lists(s),
+        "item": s.item,
+        "claims": claims(s),
+        "manual": s.manual.iter().map(|b| json!({"protocol": b.protocol, "pins": b.pins, "params": b.params})).collect::<Vec<_>>(),
+        "jobs": jobs(s),
+        "busy": s.busy(),
+        "progress": {
+            "summary": s.progress(wireskein_view::job::JobKind::Summary),
+            "analysis": s.progress(wireskein_view::job::JobKind::Analysis),
+        },
+        "error": s.last_error,
+        "run": run(s),
+    })
+}

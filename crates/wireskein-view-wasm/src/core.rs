@@ -1,0 +1,403 @@
+//! The web's half of a frontend in plain Rust (tested natively): a [`Session`] driven by commands as JSON, its wave
+//! panels' frames as display lists ([`crate::paint`]), their pointer as commands ([`crate::input`]), its state, lists,
+//! palette, keys and texts as JSON. The wasm-bindgen layer ([`crate::web`]) only passes these through.
+//!
+//! Jobs: summaries are stepped here (`step`), a block a step, between frames. Analyze and decode run apart (the
+//! web: a worker of their own, [`Engine`]): `take_remote` hands one out with what it needs, `finish_remote` gives
+//! its document back.
+
+use crate::input::{PointerEvent, WaveInput};
+use crate::paint::{self, Areas};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use wireskein_view::command::{Command, KeyChord, ViewId};
+use wireskein_view::document::Document;
+use wireskein_view::job::{Job, JobOutput};
+use wireskein_view::list::ListId;
+use wireskein_view::session::Outcome;
+use wireskein_view::{MemSize, Session, Viewport};
+
+/// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export or `"ui": name`
+/// for what only the frontend does; `{"ok": false, "error": message}`.
+pub fn outcome_json(r: Result<Outcome, String>) -> Value {
+    match r {
+        Ok(Outcome::None) => json!({"ok": true}),
+        Ok(Outcome::Text { name, mime, text }) => {
+            json!({"ok": true, "text": {"name": name, "mime": mime, "text": text}})
+        }
+        Ok(Outcome::Ui(a)) => json!({"ok": true, "ui": a}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+/// A job handed out to run apart.
+struct Remote {
+    job: Job,
+    request: Value,
+}
+
+/// A frame's numbers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameStats {
+    pub shapes: usize,
+    pub texts: usize,
+}
+
+pub struct Core {
+    pub s: Session,
+    waves: HashMap<u32, WaveInput>,
+    remote: Vec<Remote>,
+    /// the last frame's texts and areas (JSON)
+    pub frame_json: String,
+    pub stats: FrameStats,
+}
+
+impl Default for Core {
+    fn default() -> Self {
+        Core::new()
+    }
+}
+
+impl Core {
+    pub fn new() -> Self {
+        Core {
+            s: Session::new(),
+            waves: HashMap::new(),
+            remote: vec![],
+            frame_json: String::new(),
+            stats: FrameStats::default(),
+        }
+    }
+
+    /// A command applied.
+    pub fn apply(&mut self, cmd: Command) -> Value {
+        let r = self.s.apply(cmd);
+        outcome_json(r)
+    }
+
+    /// A command given as JSON (serde's form of `Command`: `"Fit"`, `{"ZoomAt": {"x": 10, "factor": 2}}`).
+    pub fn apply_json(&mut self, cmd: &str) -> Value {
+        match serde_json::from_str::<Command>(cmd) {
+            Ok(c) => self.apply(c),
+            Err(e) => json!({"ok": false, "error": format!("not a command: {e}")}),
+        }
+    }
+
+    /// A recording's bytes opened (a file chosen or dropped).
+    pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, part: usize) -> Value {
+        let r = Document::from_bytes(name, Arc::new(bytes), part).map(|d| {
+            self.s.run = None;
+            self.s.open(d);
+            Outcome::None
+        });
+        self.s.last_error = r.as_ref().err().cloned();
+        outcome_json(r)
+    }
+
+    /// The command of a catalogue id (a palette entry, a menu), in the session's context, applied.
+    pub fn run_id(&mut self, id: &str) -> Value {
+        match self.s.command_for(id) {
+            Some(c) => self.apply(c),
+            None => json!({"ok": false, "error": format!("{id}: not here")}),
+        }
+    }
+
+    /// A key: the command bound to it applied (`"bound": false` when none is).
+    pub fn key(&mut self, ctrl: bool, shift: bool, alt: bool, key: &str) -> Value {
+        let mut k = KeyChord::new(key);
+        k.ctrl = ctrl;
+        k.shift = shift;
+        k.alt = alt;
+        match self.s.command_for_key(&k) {
+            Some(c) => {
+                let mut v = self.apply(c);
+                v["bound"] = json!(true);
+                v
+            }
+            None => json!({"ok": true, "bound": false, "chord": k.to_string()}),
+        }
+    }
+
+    /// Up to `n` steps of the jobs queued here; true while some are left.
+    pub fn step(&mut self, n: usize) -> bool {
+        self.s.step_jobs(n)
+    }
+
+    /// The next job to run apart: `{"id", "part", "request"}` (the part an index of the recording's parts as
+    /// opened, the request `Document::job_document`'s).
+    pub fn take_remote(&mut self) -> Option<Value> {
+        let part = self.s.doc.as_ref()?.part;
+        let (job, request) = self.s.take_remote_job()?;
+        let v = json!({"id": job.id.0, "part": part, "request": request});
+        self.remote.push(Remote { job, request });
+        Some(v)
+    }
+
+    /// A job run apart given back: `result` is `{"doc": its document}` or `{"error": message}`.
+    pub fn finish_remote(&mut self, id: u64, result: &str) {
+        let Some(i) = self.remote.iter().position(|r| r.job.id.0 == id) else {
+            return;
+        };
+        let Remote { job, request } = self.remote.remove(i);
+        let parsed: Result<Value, String> = serde_json::from_str::<Value>(result)
+            .map_err(|e| e.to_string())
+            .and_then(|v| match v.get("error").and_then(|e| e.as_str()) {
+                Some(e) => Err(e.to_string()),
+                None => Ok(v.get("doc").cloned().unwrap_or(Value::Null)),
+            });
+        let (part, names) = match &self.s.doc {
+            Some(d) => (
+                d.part_number(),
+                d.lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+            ),
+            None => (0, vec![]),
+        };
+        let out = wireskein_view::job::output_of(&request, parsed, part, &names);
+        self.s.finish_job_with(job, Some(JobOutput::Analysis(out)));
+    }
+
+    /// The jobs handed out that were cancelled since (finished here as cancelled): the frontend stops their worker.
+    pub fn take_cancelled_remote(&mut self) -> Vec<u64> {
+        let mut out = vec![];
+        let mut keep = vec![];
+        for r in std::mem::take(&mut self.remote) {
+            if r.job.ctl.is_cancelled() {
+                out.push(r.job.id.0);
+                self.s.finish_job_with(r.job, None);
+            } else {
+                keep.push(r);
+            }
+        }
+        self.remote = keep;
+        out
+    }
+
+    /// Jobs queued or out.
+    pub fn busy(&self) -> bool {
+        self.s.busy()
+    }
+
+    /// The frame of wave view `view` over a panel `w` x `h` CSS px (`char_px`: a character's width in the
+    /// annotations' font; `dt`: seconds since its last frame, for the inertia): the GPU's instances; the texts and
+    /// the panel's areas are in `frame_json`.
+    pub fn frame(&mut self, view: u32, w: f32, h: f32, char_px: f32, dt: f32) -> Vec<f32> {
+        let id = ViewId(view);
+        let has_run = !self.s.run_sections().is_empty();
+        let a = Areas::new(w, h, has_run);
+        let wi = self.waves.entry(view).or_default();
+        wi.areas = Some(a);
+        let coast = wi.coast(dt);
+        if self
+            .s
+            .view_by(id)
+            .is_some_and(|v| (v.vp.width - a.plot_w()).abs() > 0.5)
+        {
+            let _ = self.s.apply(Command::ResizeView {
+                view: id,
+                width: a.plot_w(),
+            });
+        }
+        if let Some(c) = coast {
+            if self.s.focus != id {
+                let _ = self.s.apply(Command::FocusView(id));
+            }
+            let _ = self.s.apply(c);
+        }
+        let Some(scene) = self.s.scene(id, char_px) else {
+            self.frame_json = json!({"areas": a, "texts": [], "open": false}).to_string();
+            self.stats = FrameStats::default();
+            return vec![];
+        };
+        // the lanes' scroll kept inside them
+        let wi = self.waves.entry(view).or_default();
+        let max_scroll = (scene.height - (h - a.lanes_top) + 20.0).max(0.0);
+        wi.ptr.scroll_y = wi.ptr.scroll_y.min(max_scroll);
+        let ptr = wi.ptr;
+        let p = paint::wave(&self.s, &scene, &a, &ptr);
+        self.stats = FrameStats {
+            shapes: p.shapes(),
+            texts: p.texts.len(),
+        };
+        self.frame_json = json!({
+            "areas": a,
+            "texts": p.texts,
+            "open": true,
+            "scroll": ptr.scroll_y,
+            "height": scene.height,
+            "moving": self.waves.get(&view).is_some_and(|w| w.vel != 0.0),
+        })
+        .to_string();
+        p.inst
+    }
+
+    /// A pointer event of wave view `view` (JSON, `input::PointerEvent`): its commands applied; what it asks of the
+    /// frontend (`{"menu": [x, y]}`).
+    pub fn pointer(&mut self, view: u32, ev: &str) -> Value {
+        let ev: PointerEvent = match serde_json::from_str(ev) {
+            Ok(e) => e,
+            Err(e) => return json!({"ok": false, "error": e.to_string()}),
+        };
+        let wi = self.waves.entry(view).or_default();
+        let (cmds, asked) = wi.event(&self.s, ViewId(view), &ev);
+        for c in cmds {
+            let _ = self.s.apply(c);
+        }
+        match asked.menu {
+            Some((x, y)) => json!({"ok": true, "menu": [x, y]}),
+            None => json!({"ok": true}),
+        }
+    }
+
+    /// The bench's view of the focused wave view (the desktop app's `--bench`): zoom `zoom` of the whole about
+    /// 0.37 of the width, moved 7 px a frame for `frame` frames; or the sweep's frame `frame` (6 % a frame).
+    pub fn bench_view(&mut self, zoom: f64, frame: u32, sweep: bool) {
+        let Some(n) = self.s.doc.as_ref().map(|d| d.n_ticks) else {
+            return;
+        };
+        let w = self.s.view().vp.width.max(100.0);
+        let fit = Viewport::fit(n, w);
+        let vp = if sweep {
+            fit.zoomed(1.06f64.powi(frame as i32), w * 0.37)
+        } else {
+            let mut vp = fit.zoomed(zoom, w * 0.37);
+            vp.t0 += frame as f64 * 7.0 * vp.tpp;
+            vp
+        };
+        let _ = self.s.apply(Command::SetViewport(vp.clamped(n)));
+    }
+
+    /// The state the panels show (JSON).
+    pub fn state(&self) -> Value {
+        crate::state::state(&self.s)
+    }
+
+    /// Rows `first..first + count` of list `list`: `{"len", "columns", "rows": [[row, status, hit, selected,
+    /// cells...]], "scroll"}` (`scroll`: a row to bring into view, once).
+    pub fn list(&mut self, list: u32, first: usize, count: usize) -> Value {
+        let id = ListId(list);
+        let len = self.s.list_len(id);
+        let rows: Vec<Value> = self
+            .s
+            .list_rows(id, first, count)
+            .into_iter()
+            .map(|r| {
+                let mut v = vec![json!(r.row), json!(r.status as u8), json!(r.hit), json!(r.selected)];
+                v.extend(r.cells.into_iter().map(Value::String));
+                Value::Array(v)
+            })
+            .collect();
+        json!({
+            "len": len,
+            "columns": self.s.list_columns(id),
+            "first": first,
+            "rows": rows,
+            "scroll": self.s.take_scroll(id),
+        })
+    }
+
+    /// The palette's entries for a query, best first.
+    pub fn palette(&self, q: &str) -> Value {
+        self.s
+            .palette(q)
+            .into_iter()
+            .map(|e| json!({"id": e.id, "label": e.label, "keys": e.keys}))
+            .collect()
+    }
+
+    /// Every command with its label and keys.
+    pub fn keys(&self) -> Value {
+        self.s
+            .keys()
+            .into_iter()
+            .map(|(id, label, keys)| json!({"id": id.0, "label": label, "keys": keys}))
+            .collect()
+    }
+
+    /// The UI's strings in the session's language: {key: text}, the commands' labels under their ids.
+    pub fn texts(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        for (k, _, _) in wireskein_view::text::TEXTS {
+            m.insert((*k).into(), json!(wireskein_view::text::tr(k, self.s.lang)));
+        }
+        for c in wireskein_view::command::CATALOGUE {
+            m.insert(c.id.into(), json!(c.label(self.s.lang)));
+        }
+        Value::Object(m)
+    }
+
+    /// The protocols a bus can be decoded as by hand: name, role sets, settings (with the session's language).
+    pub fn protocols(&self) -> Value {
+        use wireskein_view::protocols::SettingKind;
+        wireskein_view::protocols::protocols()
+            .iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "role_sets": p.role_sets.iter().map(|rs| rs.iter().map(|r| json!({
+                        "name": r.name, "many": r.many, "optional": r.optional,
+                    })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                    "settings": p.settings.iter().map(|st| {
+                        let kind = match &st.kind {
+                            SettingKind::Int { min, max } => json!({"int": [min, max]}),
+                            SettingKind::Float { min, max } => json!({"float": [min, max]}),
+                            SettingKind::Choice(c) => json!({"choice": c}),
+                        };
+                        json!({"key": st.key, "label": st.label(self.s.lang), "kind": kind})
+                    }).collect::<Vec<_>>(),
+                })
+            })
+            .collect()
+    }
+
+    /// The selected range as a WireSkein file: its name and bytes.
+    pub fn range_bytes(&self, id: Option<String>) -> Result<(String, Vec<u8>), String> {
+        self.s.range_bytes(id)
+    }
+
+    /// The bytes the recording's summaries and analog bands take.
+    pub fn summary_bytes(&self) -> usize {
+        self.s
+            .doc
+            .as_ref()
+            .map(|d| {
+                d.lines.iter().map(|l| l.lod().mem_bytes()).sum::<usize>()
+                    + d.analog.iter().map(|a| a.mem_bytes()).sum::<usize>()
+            })
+            .unwrap_or(0)
+    }
+}
+
+/// What the worker that runs analyze and decode holds: the recording's bytes, opened as the session opened them.
+#[derive(Default)]
+pub struct Engine {
+    bytes: Option<(String, Arc<Vec<u8>>)>,
+    doc: Option<(usize, Document)>,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Engine::default()
+    }
+    /// The recording the jobs to come are about.
+    pub fn set_bytes(&mut self, name: &str, bytes: Vec<u8>) {
+        self.bytes = Some((name.into(), Arc::new(bytes)));
+        self.doc = None;
+    }
+    /// A job's request run on part `part`: `{"doc": document}` or `{"error": message}` (JSON).
+    pub fn run(&mut self, part: usize, request: &str) -> String {
+        let r = (|| -> Result<Value, String> {
+            let req: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+            if self.doc.as_ref().map(|d| d.0) != Some(part) {
+                let (name, bytes) = self.bytes.as_ref().ok_or("no recording")?;
+                self.doc = Some((part, Document::from_bytes(name, bytes.clone(), part)?));
+            }
+            let d = &self.doc.as_ref().ok_or("no recording")?.1;
+            d.job_document(&req)
+        })();
+        match r {
+            Ok(doc) => json!({"doc": doc}).to_string(),
+            Err(e) => json!({"error": e}).to_string(),
+        }
+    }
+}

@@ -1,0 +1,276 @@
+//! The web's JSON layer driven as the core worker drives it (natively: the same Rust as the wasm): commands and
+//! pointer events in, frames, state, lists and downloads out; analyze run apart (the engine) and given back.
+
+use serde_json::{Value, json};
+use wireskein_view_wasm::core::{Core, Engine};
+
+fn data(rel: &str) -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data")
+        .join(rel);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+fn state(c: &Core) -> Value {
+    c.state()
+}
+
+/// Every job run here, remote ones through an engine opened on `bytes`.
+fn settle(c: &mut Core, bytes: Option<(&str, &[u8])>) {
+    let mut engine = Engine::new();
+    if let Some((name, b)) = bytes {
+        engine.set_bytes(name, b.to_vec());
+    }
+    for _ in 0..100_000 {
+        while let Some(j) = c.take_remote() {
+            let r = engine.run(j["part"].as_u64().unwrap() as usize, &j["request"].to_string());
+            c.finish_remote(j["id"].as_u64().unwrap(), &r);
+        }
+        if !c.step(64) && !c.busy() {
+            return;
+        }
+    }
+    panic!("jobs never ended");
+}
+
+fn frame(c: &mut Core) -> (Vec<f32>, Value) {
+    let inst = c.frame(1, 1200.0, 600.0, 6.6, 0.016);
+    let j: Value = serde_json::from_str(&c.frame_json).unwrap();
+    (inst, j)
+}
+
+#[test]
+fn commands_as_json() {
+    let mut c = Core::new();
+    assert_eq!(c.apply_json("\"Fit\"")["ok"], json!(false)); // nothing open
+    assert_eq!(c.apply_json("{\"NoSuch\": 1}")["ok"], json!(false));
+    let r = c.apply_json(&json!({"OpenSynth": {"changes": 200_000, "lines": 4}}).to_string());
+    assert_eq!(r, json!({"ok": true}));
+    assert_eq!(c.apply_json("\"Fit\""), json!({"ok": true}));
+    assert_eq!(c.apply_json(&json!({"SetLang": "Ja"}).to_string()), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(s["lang"], json!("Ja"));
+    assert_eq!(s["doc"]["lines"].as_array().unwrap().len(), 4);
+    // a frontend's action comes back as "ui"
+    assert_eq!(c.run_id("app.palette")["ui"], json!("OpenPalette"));
+    assert_eq!(c.run_id("no.such")["ok"], json!(false));
+}
+
+#[test]
+fn a_frame_before_the_jobs_and_after() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 2_000_000, "lines": 8}}).to_string());
+    // drawn at once, nothing summarised yet: the lanes, the ruler and "not summarised" stretches
+    let (inst, j) = frame(&mut c);
+    assert!(inst.len() > 8 * 20, "{} floats", inst.len());
+    assert_eq!(inst.len() % 8, 0);
+    assert_eq!(j["open"], json!(true));
+    assert!(j["areas"]["plot_l"].as_f64().unwrap() > 0.0);
+    let texts = j["texts"].as_array().unwrap();
+    assert!(texts.iter().any(|t| t[2] == json!("D0")), "the lane labels");
+    assert!(
+        texts.iter().any(|t| t[2].as_str().unwrap_or("").contains('%')),
+        "the summaries' progress"
+    );
+    settle(&mut c, None);
+    let (inst2, j2) = frame(&mut c);
+    assert!(!inst2.is_empty());
+    assert!(
+        !j2["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t[2].as_str().unwrap_or("").contains("Summaries"))
+    );
+    let s = state(&c);
+    assert_eq!(s["doc"]["summary"], json!(1.0));
+    assert!(
+        s["claims"]["claims"].as_array().is_some_and(|a| !a.is_empty()),
+        "made-up claims"
+    );
+    // every colour code is a theme entry or 0xRRGGBB
+    for k in inst2.chunks(8) {
+        assert!(
+            k[4] >= -(wireskein_view_wasm::paint::pal::N as f32) && k[4] < 16_777_216.0,
+            "{k:?}"
+        );
+        assert!(k[6] == 0.0 || k[6] == 1.0);
+    }
+}
+
+#[test]
+fn the_pointer_as_commands() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 500_000, "lines": 4}}).to_string());
+    let (_, j) = frame(&mut c);
+    let a = &j["areas"];
+    let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
+    let vp0 = c.s.view().vp;
+    // the wheel zooms in about the pointer
+    let ev = |k: &str, x: f64, y: f64, extra: Value| {
+        let mut e = json!({"k": k, "x": x, "y": y, "t": 0.0});
+        e.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        e.to_string()
+    };
+    c.pointer(1, &ev("move", pl + 300.0, lt + 10.0, json!({})));
+    assert!(c.s.hover.is_some(), "the pointer's tick");
+    c.pointer(1, &ev("wheel", pl + 300.0, lt + 10.0, json!({"dy": -200.0})));
+    let vp1 = c.s.view().vp;
+    assert!(vp1.tpp < vp0.tpp, "zoomed in");
+    // a drag pans
+    c.pointer(1, &ev("down", pl + 400.0, lt + 10.0, json!({"b": 0, "t": 0.0})));
+    c.pointer(1, &ev("move", pl + 300.0, lt + 10.0, json!({"t": 16.0})));
+    c.pointer(1, &ev("move", pl + 200.0, lt + 10.0, json!({"t": 32.0})));
+    c.pointer(1, &ev("up", pl + 200.0, lt + 10.0, json!({"b": 0, "t": 40.0})));
+    let vp2 = c.s.view().vp;
+    assert!(vp2.t0 > vp1.t0, "moved to later times");
+    // and keeps going a little (the inertia, frame by frame)
+    frame(&mut c);
+    assert!(c.s.view().vp.t0 > vp2.t0, "the inertia");
+    // Shift+drag selects a range
+    c.pointer(1, &ev("down", pl + 100.0, lt + 10.0, json!({"b": 0, "shift": true})));
+    c.pointer(1, &ev("move", pl + 300.0, lt + 10.0, json!({"shift": true})));
+    c.pointer(1, &ev("up", pl + 300.0, lt + 10.0, json!({"b": 0})));
+    let (a0, b0) = c.s.selection.expect("a range selected");
+    assert!(b0 > a0);
+    // a right click asks for the menu; a click on the overview centres there
+    c.pointer(1, &ev("down", pl + 50.0, lt + 10.0, json!({"b": 2})));
+    let r = c.pointer(1, &ev("up", pl + 50.0, lt + 10.0, json!({"b": 2})));
+    assert_eq!(r["menu"], json!([pl + 50.0, lt + 10.0]));
+    c.pointer(1, &ev("down", pl + 10.0, 10.0, json!({"b": 0})));
+    c.pointer(1, &ev("up", pl + 10.0, 10.0, json!({"b": 0})));
+    assert!(c.s.view().vp.t0 < vp2.t0, "the overview's click went back to the start");
+}
+
+#[test]
+fn keys_palette_and_texts() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 100_000, "lines": 2}}).to_string());
+    let r = c.key(false, false, false, "f");
+    assert_eq!(r["bound"], json!(true));
+    assert_eq!(c.key(false, false, false, "Q")["bound"], json!(false));
+    c.apply_json(&json!({"SetLang": "Ja"}).to_string());
+    let p = c.palette("zoom in");
+    assert_eq!(p[0]["id"], json!("view.zoom_in"));
+    assert_eq!(p[0]["label"], json!("拡大"));
+    let t = c.texts();
+    assert_eq!(t["panel.wave"], json!("波形"));
+    assert_eq!(t["view.fit"], json!("全体を表示"));
+    assert_eq!(t["web.drop"], json!("落とすと記録を開きます"));
+    let k = c.keys();
+    assert!(
+        k.as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == json!("view.fit") && e["keys"] == json!(["F"]))
+    );
+    assert!(
+        c.protocols()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == json!("i2c"))
+    );
+}
+
+#[test]
+fn analyze_apart_as_here() {
+    let name = "i2c-controller-100k-nack.vcd";
+    let bytes = data(&format!("p4x-i1/{name}"));
+    // in place: the session runs every job itself
+    let mut here = Core::new();
+    assert_eq!(here.open_bytes(name, bytes.clone(), 0)["ok"], json!(true));
+    while here.step(64) {}
+    let a = here.state()["claims"].clone();
+    // apart: analyze handed out to an engine and its document read back
+    let mut c = Core::new();
+    c.open_bytes(name, bytes.clone(), 0);
+    let j = c.take_remote().expect("analyze runs apart");
+    assert_eq!(j["request"], json!({"analyze": {}}));
+    assert!(c.take_remote().is_none());
+    assert_eq!(c.state()["claims"], Value::Null);
+    let mut e = Engine::new();
+    e.set_bytes(name, bytes.clone());
+    let r = e.run(0, &j["request"].to_string());
+    c.finish_remote(j["id"].as_u64().unwrap(), &r);
+    settle(&mut c, None);
+    let b = c.state()["claims"].clone();
+    assert!(a["claims"].as_array().is_some_and(|x| !x.is_empty()), "{a}");
+    assert_eq!(a, b);
+    // the list's rows, exported
+    let l = c.list(1, 0, 10);
+    assert!(l["len"].as_u64().unwrap() > 0, "{l}");
+    assert!(l["rows"][0].as_array().unwrap().len() >= 7);
+    let out = c.apply_json(&json!({"ExportTable": {"list": 1, "format": "Csv"}}).to_string());
+    assert!(out["text"]["name"].as_str().unwrap().ends_with(".csv"));
+    assert!(out["text"]["text"].as_str().unwrap().starts_with("index,"));
+    // a decode by hand runs apart too
+    let roles = a["claims"][0]["roles"].clone();
+    let bus = json!({"AddManualBus": {"protocol": "i2c", "pins": roles, "params": {}}});
+    assert_eq!(c.apply_json(&bus.to_string())["ok"], json!(true), "{bus}");
+    let j = c.take_remote().expect("decode runs apart");
+    assert!(j["request"]["decode"]["buses"].is_array());
+    let r = e.run(0, &j["request"].to_string());
+    c.finish_remote(j["id"].as_u64().unwrap(), &r);
+    assert_eq!(c.state()["claims"]["origin"], json!("Decode"));
+}
+
+#[test]
+fn a_job_out_cancelled() {
+    let name = "i2c-controller-100k-nack.vcd";
+    let mut c = Core::new();
+    c.open_bytes(name, data(&format!("p4x-i1/{name}")), 0);
+    let j = c.take_remote().unwrap();
+    assert!(c.take_cancelled_remote().is_empty());
+    c.apply_json("\"CancelAllJobs\"");
+    assert_eq!(c.take_cancelled_remote(), vec![j["id"].as_u64().unwrap()]);
+    // a result coming back after is dropped
+    c.finish_remote(j["id"].as_u64().unwrap(), "{\"doc\": {}}");
+    assert_eq!(c.state()["claims"], Value::Null);
+    let jobs = c.state()["jobs"].clone();
+    assert!(
+        jobs.as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["state"] == json!("cancelled")),
+        "{jobs}"
+    );
+}
+
+#[test]
+fn a_range_as_a_download() {
+    let name = "mixed-1.wireskein";
+    let mut c = Core::new();
+    c.open_bytes(name, data(&format!("examples/{name}")), 0);
+    let n = c.s.doc.as_ref().unwrap().n_ticks;
+    assert!(c.range_bytes(None).is_err(), "no range selected");
+    c.apply_json(&json!({"SelectRange": {"t0": n / 4, "t1": n / 2}}).to_string());
+    c.apply_json(&json!({"AddMarker": {"t": n / 3, "name": "here"}}).to_string());
+    let (file, bytes) = c.range_bytes(Some("0123456789abcdef0123456789abcdef".into())).unwrap();
+    assert!(file.ends_with(".wireskein"), "{file}");
+    assert_eq!(&bytes[..2], b"PK");
+    // opened again: the range, with its marker moved to the range's start
+    let mut d = Core::new();
+    assert_eq!(d.open_bytes(&file, bytes, 0)["ok"], json!(true));
+    let s = d.state();
+    assert_eq!(s["doc"]["n_ticks"], json!(n / 2 - n / 4));
+    let m = s["markers"].as_array().unwrap();
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0]["name"], json!("here"));
+}
+
+#[test]
+fn the_bench_view() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 1_000_000, "lines": 4}}).to_string());
+    frame(&mut c);
+    let n = c.s.doc.as_ref().unwrap().n_ticks as f64;
+    c.bench_view(1.0, 0, false);
+    let w = c.s.view().vp.width as f64;
+    assert!((c.s.view().vp.tpp - n / w).abs() < 1e-6);
+    c.bench_view(100.0, 10, false);
+    let vp = c.s.view().vp;
+    assert!((vp.tpp - n / w / 100.0).abs() / vp.tpp < 1e-9);
+    c.bench_view(1.0, 20, true);
+    assert!((c.s.view().vp.tpp - n / w / 1.06f64.powi(20)).abs() / c.s.view().vp.tpp < 1e-9);
+}

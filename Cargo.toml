@@ -9,8 +9,9 @@
 resolver = "3"
 members = ["crates/wireskein-core", "crates/wireskein-py", "crates/wireskein-io", "crates/wireskein-analysis",
            "crates/wireskein-cli", "crates/wireskein-verify", "crates/wireskein-oep", "crates/wireskein-capture",
-           "crates/wireskein-sources", "crates/wireskein-view", "crates/wireskein-gui"]
+           "crates/wireskein-sources", "crates/wireskein-view", "crates/wireskein-gui", "crates/wireskein-view-wasm"]
 # wireskein-gui (the desktop app, egui) needs Rust 1.95 (eframe 0.37), its own rust-version; the rest keeps 1.88
+# wireskein-view-wasm: the GUI core for the web app (web/, built for wasm32 by web/build.sh)
 # throwaway prototypes (proto/gui: the app's screens compared) keep a workspace of their own, out of CI
 exclude = ["proto"]
 

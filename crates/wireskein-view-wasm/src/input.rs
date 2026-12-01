@@ -1,0 +1,347 @@
+//! A wave panel's pointer as commands (the desktop app's `wave::input`, event by event): the wheel zooms about the
+//! pointer (over the labels it scrolls the lanes), a drag pans with inertia after it, Shift+drag or a right drag
+//! selects a range (the right one zooms to it), a drag on the overview moves the view, on the ruler it moves a
+//! marker or a cursor, on a label it moves the row; a click on the overview centres there, on a run's section
+//! shows it, on a group's head folds it, on an annotation selects it (a double click shows it); a right click asks
+//! the frontend for its menu. Only what is being dragged, the inertia and the lanes' scroll are kept here.
+
+use crate::paint::{Areas, PointerView};
+use serde::Deserialize;
+use wireskein_view::command::{Command, Cursor, ViewId};
+use wireskein_view::layout::{LaneKind, RowKey};
+use wireskein_view::markers::MarkerId;
+use wireskein_view::search::ItemRef;
+use wireskein_view::{Session, Tick};
+
+/// The pixels a marker or cursor is grabbed across.
+const GRAB_PX: f32 = 5.0;
+/// The pixels a press moves before it is a drag.
+const DRAG_PX: f32 = 3.0;
+
+/// A pointer event of a wave panel, in CSS pixels from its top left.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PointerEvent {
+    /// "move", "down", "up", "wheel", "leave", "dbl"
+    pub k: String,
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    /// 0 the main button, 2 the secondary
+    #[serde(default)]
+    pub b: u8,
+    #[serde(default)]
+    pub shift: bool,
+    /// the wheel's movement (pixels; positive: down / right)
+    #[serde(default)]
+    pub dx: f32,
+    #[serde(default)]
+    pub dy: f32,
+    /// the event's time, ms
+    #[serde(default)]
+    pub t: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grab {
+    Marker(MarkerId),
+    Cursor(Cursor),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Drag {
+    Pan,
+    Overview,
+    Grab(Grab),
+    /// from x of the plot; zoom to it when let go (a right drag)
+    Select(f32, bool),
+    Row(RowKey),
+    Nothing,
+}
+
+/// What a wave panel keeps of its input.
+#[derive(Clone, Debug, Default)]
+pub struct WaveInput {
+    pub areas: Option<Areas>,
+    pub ptr: PointerView,
+    /// pressed at, with which button and Shift
+    press: Option<(f32, f32, u8, bool)>,
+    drag: Option<Drag>,
+    last: (f32, f32),
+    /// inertia after a drag, pixels a second
+    pub vel: f32,
+    hist: Vec<(f64, f32)>,
+    /// the pointer is over this panel's lanes (its Hover is the session's)
+    hovering: bool,
+}
+
+/// What a pointer event asks of the frontend besides the commands.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Asked {
+    /// the panel's menu at this point
+    pub menu: Option<(f32, f32)>,
+}
+
+fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
+    let d = s.doc.as_ref()?;
+    match k {
+        LaneKind::Digital(i) => Some(RowKey::Channel(d.lines.get(*i)?.name.clone())),
+        LaneKind::Analog(i) => Some(RowKey::Channel(d.analog.get(*i)?.name.clone())),
+        LaneKind::Bus(id) => Some(RowKey::Bus(*id)),
+        _ => None,
+    }
+}
+
+/// Where a row dropped at y (of the lanes) goes in the layout's order.
+fn drop_index(s: &Session, y: f32, k: &RowKey) -> Option<usize> {
+    let target = match s.lane_at(y) {
+        Some((lane, _)) => row_key(s, &lane.kind)?,
+        None => return Some(s.layout.order.len()),
+    };
+    if &target == k {
+        return None;
+    }
+    s.layout.order.iter().position(|r| *r == target)
+}
+
+fn grab_at(s: &Session, view: ViewId, x: f32) -> Option<Grab> {
+    let vp = s.view_by(view)?.vp;
+    for (k, c) in [Cursor::A, Cursor::B].into_iter().enumerate() {
+        if let Some(t) = s.cursors[k]
+            && (vp.x_of(t as f64) - x).abs() <= GRAB_PX
+        {
+            return Some(Grab::Cursor(c));
+        }
+    }
+    s.doc
+        .as_ref()?
+        .markers
+        .iter()
+        .find(|m| (vp.x_of(m.t as f64) - x).abs() <= GRAB_PX)
+        .map(|m| Grab::Marker(m.id))
+}
+
+impl WaveInput {
+    /// The commands of an event on view `view`, to apply in turn, and what it asks of the frontend.
+    pub fn event(&mut self, s: &Session, view: ViewId, ev: &PointerEvent) -> (Vec<Command>, Asked) {
+        let mut asked = Asked::default();
+        let Some(a) = self.areas else {
+            return (vec![], asked);
+        };
+        let Some(vp) = s.view_by(view).map(|v| v.vp) else {
+            return (vec![], asked);
+        };
+        let n = s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+        let (x, y) = (ev.x, ev.y);
+        let mut cmds: Vec<Command> = vec![];
+        let lane_y = |y: f32| y - a.lanes_top + self.ptr.scroll_y;
+        let mm_t = |x: f32| ((x - a.plot_l) as f64 / a.plot_w() as f64 * n as f64).clamp(0.0, n as f64);
+        match ev.k.as_str() {
+            "leave" => {
+                self.ptr.at = None;
+                if self.hovering {
+                    self.hovering = false;
+                    cmds.push(Command::HoverEnd);
+                }
+            }
+            "move" | "down" => {
+                self.ptr.at = Some((x, y));
+                if a.in_plot(x, y) {
+                    let t = vp.t_of(x - a.plot_l);
+                    let line = s.lane_at(lane_y(y)).and_then(|l| l.1);
+                    if s.hover != Some((t, line)) {
+                        cmds.push(Command::Hover { t, line });
+                    }
+                    self.hovering = true;
+                } else if self.hovering {
+                    self.hovering = false;
+                    cmds.push(Command::HoverEnd);
+                }
+                if ev.k == "down" {
+                    if s.focus != view {
+                        cmds.push(Command::FocusView(view));
+                    }
+                    self.press = Some((x, y, ev.b, ev.shift));
+                    self.drag = None;
+                    self.vel = 0.0;
+                    self.hist.clear();
+                    self.last = (x, y);
+                } else if let Some((px, py, b, shift)) = self.press {
+                    if self.drag.is_none() && ((x - px).abs() > DRAG_PX || (y - py).abs() > DRAG_PX) {
+                        // the drag starts where it was pressed
+                        let d = if px < a.plot_l && py >= a.lanes_top {
+                            s.lane_at(lane_y(py))
+                                .and_then(|(lane, _)| row_key(s, &lane.kind))
+                                .map(Drag::Row)
+                                .unwrap_or(Drag::Nothing)
+                        } else if py >= a.ruler_t && py < a.ruler_b && px >= a.plot_l {
+                            grab_at(s, view, px - a.plot_l).map(Drag::Grab).unwrap_or(Drag::Nothing)
+                        } else if a.on_overview(px, py) {
+                            Drag::Overview
+                        } else if a.in_plot(px, py) && (b == 2 || shift) {
+                            Drag::Select(px - a.plot_l, b == 2)
+                        } else if a.in_plot(px, py) && b == 0 {
+                            Drag::Pan
+                        } else {
+                            Drag::Nothing
+                        };
+                        if let Drag::Select(x0, _) = d {
+                            self.ptr.select_from = Some(x0);
+                        }
+                        self.drag = Some(d);
+                    }
+                    match &self.drag {
+                        Some(Drag::Overview) => cmds.push(Command::CenterOn { t: mm_t(x) }),
+                        Some(Drag::Grab(g)) => {
+                            let t = vp.t_of(x - a.plot_l).round() as Tick;
+                            cmds.push(match *g {
+                                Grab::Marker(id) => Command::MoveMarker { id, t },
+                                Grab::Cursor(which) => Command::SetCursor { which, t },
+                            });
+                        }
+                        Some(Drag::Pan) => {
+                            let d = x - self.last.0;
+                            if d != 0.0 {
+                                cmds.push(Command::Pan { px: -d });
+                            }
+                            self.hist.push((ev.t, d));
+                            if self.hist.len() > 6 {
+                                self.hist.remove(0);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.last = (x, y);
+                }
+            }
+            "up" => {
+                let pressed = self.press.take();
+                match self.drag.take() {
+                    Some(Drag::Select(x0, zoom)) => {
+                        self.ptr.select_from = None;
+                        let x1 = x - a.plot_l;
+                        if (x1 - x0).abs() > DRAG_PX {
+                            let (t0, t1) = (vp.t_of(x0.min(x1)).round() as Tick, vp.t_of(x0.max(x1)).round() as Tick);
+                            cmds.push(Command::SelectRange { t0, t1 });
+                            if zoom {
+                                cmds.push(Command::ZoomToRange);
+                            }
+                        }
+                    }
+                    Some(Drag::Row(k)) => {
+                        if let Some(to) = drop_index(s, lane_y(y), &k) {
+                            cmds.push(Command::MoveRow { row: k, to });
+                        }
+                    }
+                    Some(Drag::Pan) => {
+                        // let go while moving: it keeps going (unless the pointer stood still a moment)
+                        if self.hist.len() >= 2 && ev.t - self.hist.last().map(|h| h.0).unwrap_or(0.0) < 80.0 {
+                            let (t0, _) = self.hist[0];
+                            let t1 = self.hist.last().map(|h| h.0).unwrap_or(t0);
+                            let sum: f32 = self.hist.iter().skip(1).map(|h| h.1).sum();
+                            if t1 > t0 {
+                                self.vel = -sum / ((t1 - t0) / 1e3) as f32;
+                            }
+                        }
+                        self.hist.clear();
+                    }
+                    Some(_) => {}
+                    None => {
+                        if let Some((_, _, b, _)) = pressed {
+                            if b == 2 {
+                                asked.menu = Some((x, y));
+                            } else if b == 0 {
+                                self.click(s, view, &a, x, y, false, &mut cmds);
+                            }
+                        }
+                    }
+                }
+            }
+            "dbl" => self.click(s, view, &a, x, y, true, &mut cmds),
+            "wheel" => {
+                if x < a.plot_l && y >= a.lanes_top {
+                    self.ptr.scroll_y = (self.ptr.scroll_y + ev.dy).max(0.0);
+                } else {
+                    let f = (-(ev.dy as f64) * 0.002).exp();
+                    if f != 1.0 {
+                        let zx = if y < a.ruler_t { vp.width / 2.0 } else { x - a.plot_l };
+                        cmds.push(Command::ZoomAt { x: zx, factor: f });
+                        self.vel = 0.0;
+                    }
+                    if ev.dx != 0.0 {
+                        cmds.push(Command::Pan { px: ev.dx });
+                    }
+                }
+            }
+            _ => {}
+        }
+        (cmds, asked)
+    }
+
+    /// A click (or a double click) at (x, y).
+    #[allow(clippy::too_many_arguments)]
+    fn click(&self, s: &Session, view: ViewId, a: &Areas, x: f32, y: f32, double: bool, cmds: &mut Vec<Command>) {
+        let Some(vp) = s.view_by(view).map(|v| v.vp) else {
+            return;
+        };
+        let n = s.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+        let lane_y = y - a.lanes_top + self.ptr.scroll_y;
+        if a.on_overview(x, y) {
+            let t = ((x - a.plot_l) as f64 / a.plot_w() as f64 * n as f64).clamp(0.0, n as f64);
+            cmds.push(Command::CenterOn { t });
+        } else if y >= a.sect_t && y < a.sect_b && x >= a.plot_l {
+            let px = x - a.plot_l;
+            let hit = s.run_sections().into_iter().find_map(|(i, sec)| {
+                let (t0, t1) = sec.window.unwrap_or((0, n));
+                (vp.x_of(t0 as f64) <= px && px <= vp.x_of(t1 as f64)).then_some(i)
+            });
+            if let Some(i) = hit {
+                cmds.push(Command::ShowSection(i));
+            }
+        } else if x < a.plot_l && y >= a.lanes_top {
+            if let Some((lane, _)) = s.lane_at(lane_y)
+                && let LaneKind::Group(id) = lane.kind
+            {
+                let collapsed = s.layout.groups.iter().any(|g| g.id == id && g.collapsed);
+                cmds.push(Command::CollapseGroup {
+                    id,
+                    collapsed: !collapsed,
+                });
+            }
+        } else if a.in_plot(x, y) {
+            let t = vp.t_of(x - a.plot_l);
+            if let Some((lane, _)) = s.lane_at(lane_y)
+                && let LaneKind::Ann { claim, layer } = lane.kind
+                && let Some(l) = s.analysis().and_then(|an| an.layer(claim, layer))
+                && let Some(row) = l.track.hit(t as Tick)
+            {
+                let it = *l.track.item(row);
+                cmds.push(Command::SelectItem {
+                    item: ItemRef { claim, layer, row },
+                    from: None,
+                });
+                if double {
+                    let w = (it.e - it.s).max(1) as f64;
+                    cmds.push(Command::ShowRange {
+                        t0: it.s as f64 - w * 0.25,
+                        t1: it.e as f64 + w * 0.25,
+                    });
+                }
+            }
+        }
+    }
+
+    /// The inertia's step over `dt` seconds (a pan while it lasts).
+    pub fn coast(&mut self, dt: f32) -> Option<Command> {
+        if self.vel == 0.0 || self.drag.is_some() {
+            return None;
+        }
+        let dt = dt.clamp(0.0, 0.1);
+        let px = self.vel * dt;
+        self.vel *= (-dt * 4.0).exp();
+        if self.vel.abs() < 20.0 {
+            self.vel = 0.0;
+        }
+        Some(Command::Pan { px })
+    }
+}

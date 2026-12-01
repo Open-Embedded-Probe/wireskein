@@ -1,0 +1,22 @@
+[package]
+name = "wireskein-view-wasm"
+description = "WireSkein's GUI core for the web: wireskein-view wrapped with wasm-bindgen (a session in a Web Worker, its commands as JSON, its frames as shapes for the GPU)"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# without `native`: recordings come as bytes, no paths
+wireskein-view = { path = "../wireskein-view", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# the same version as the wasm-bindgen CLI that makes the JS glue (web/build.sh)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

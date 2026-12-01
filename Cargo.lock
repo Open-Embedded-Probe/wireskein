@@ -3907,6 +3907,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wireskein-view-wasm"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wireskein-view",
+]
+
+[[package]]
 name = "wl-clipboard-rs"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

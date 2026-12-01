@@ -27,6 +27,12 @@ jobs:
           rustup toolchain install 1.88 --profile minimal
           cargo +1.88 check --workspace --exclude wireskein-gui --locked
 
+      # the web app's core (web/build.sh builds it with the wasm-bindgen CLI): its wasm and lints for wasm32
+      - name: The GUI core for the web (wasm32)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy -p wireskein-view-wasm --target wasm32-unknown-unknown --no-deps --locked -- -D warnings
+
   rust-os:
     # the parts of the Rust core that differ by OS (the OEP client's host clock, serial ports, DNS-SD, kept sessions;
     # the capture's thread priority; files): their tests on macOS and Windows, as on Linux in the job above
