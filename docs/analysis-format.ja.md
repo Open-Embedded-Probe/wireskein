@@ -48,12 +48,16 @@ wireskein の中を知らない道具が後で読みます。
 | --- | --- |
 | `format` | `"wireskein-analysis/1"` |
 | `wireskein` | 書いた版。後の版は同じキャプチャをもっとよく復号することがある。作り直せるよう、キャプチャを残す |
-| `spec` | 使った指定（既定値を入れたもの） |
+| `spec` | 使った指定。既定値を入れたもの: `lines`（`[]`）、`devices`（無ければ null）、`depth`、各バスの `params`（`{}`） |
 | `capture.file`、`sha256`、`id` | どのキャプチャか（ファイルの名前、中身のハッシュ、キャプチャの id） |
 | `capture.tick_hz` | 1 秒の刻みの数（分子と分母） |
 | `capture.complete`、`lost` | キャプチャのもの（wireskein-format §3.4）。データが落ちたキャプチャは失敗。取れた区間の結果は参考に残す |
 | `capture.layout`、`parts` | 区間の並べ方と、その数 |
 | `parts[]` | 区間ごとに 1 つ。隙間なく続く区間の並びは、1 つとして読んで 1 つ（wireskein-format §3.4）。解析は隙間をまたがない。変化が `max_edges` より多い区間は区切って読み、`split` が付く（[長いキャプチャ](long-captures.ja.md) §3.2） |
+
+単位: 刻み（`s`、`e`、`t`、`tick`、`*_ticks`、`lines[].edges` の要素。ほかの `edges` は変化の数）はすべて、区間の刻み 0 からのキャプチャの刻み
+（`capture.tick_hz`）の整数。ただし `scl_low_ticks` は中央値なので数（小数のこともある）。`_ns` で終わるキーは
+ナノ秒、`_hz` はヘルツ、`_s` と `analysis_seconds` は秒。バイトは小文字の 16 進の文字列。
 
 ### 2.1 区間
 
@@ -67,7 +71,8 @@ wireskein の中を知らない道具が後で読みます。
 | `start_uncertainty_ns`、`boot_id` | キャプチャの区間が持てば、そのまま（wireskein-format §3.3） |
 | `buses[]` | 指定のバスごとに 1 つ、指定の順（§3） |
 | `lines[]` | `{"pin", "initial", "edges"}`: 区間の前のレベルと、変化ごとの刻み |
-| `undeclared[]` | 指定に無いピンで変化したもの: `{"pin", "edges", "s", "e", "bursts"}`（1 ms より離れたものを別のかたまりとする） |
+| `undeclared[]` | 指定に無いピンで変化したもの: `{"pin", "edges", "s", "e", "bursts"}`（1 ms より離れたものを別のかたまりとする。区切って読んだ区間では `s` と `e` が null のことがある） |
+| `split` | 区切って読んだ区間: どう区切ったか（[長いキャプチャ](long-captures.ja.md) §3.2） |
 | `claims` | 指定に無いピンについての analyze の主張（`analyze` の書き出しと同じ形）。参考。無ければ入れない |
 
 ## 3. バス
@@ -93,7 +98,9 @@ wireskein の中を知らない道具が後で読みます。
   読めない。1 本のピンを 2 つの方式で指定したバスは、分けて解析してそれぞれ読む。
 - `params`: 復号器が選んだもの（標本のエッジ、UART のボーレートなど）。UART の文字の最後のビットがほかのビットの
   パリティになっているときは `parity`（`even` か `odd`）と `data_bits` があり、バイトはパリティを除いたもの（7 ビットと
-  パリティは、パリティのない 8 ビットと同じ長さ。`L` はスタートとストップを含む文字のビット数）。
+  パリティは、パリティのない 8 ビットと同じ長さ。`L` はスタートとストップを含む文字のビット数）。ここと §3.2 に
+  書いたキーが形式のもの。ほかはエンジンごとのもので、エンジンで違う（§5）: Python のエンジンは I2C のバスに
+  `sample_edge` と `declared`、Rust のエンジンは `deglitch` を出す。
 - `fit.score`: 線がどれだけ合ったか（0〜1、analyze の得点）。短いケースでは低い: 測るのは証拠の量で、正しさではない。
 - `fit.claimed`: analyze が自分で探したら、ちょうどこの復号を主張したか。主張したなら `fit.verdict` にその判定
   （`confirmed` / `likely` / `ambiguous`）。
@@ -101,9 +108,11 @@ wireskein の中を知らない道具が後で読みます。
 - `reading`: バスがどう読めたかを、することにつながる数で（[うまく取る](capturing.ja.md)）: `frames`（フレームとして
   読めたもの）、`ok`（検査が合った）、`unanswered`（どの target も答えなかったフレーム）、`restored`、`repaired`
   （抜けたクロックを補って読んだ、ひげのクロックを抜いて読んだフレーム）、`unread` と `unread_edges`（どのフレームとも
-  読めない所とその変化の数）、`rate_ok`（どの速さも十分なサンプリング）。クロックのあるバスでは `glitches`（クロックが
+  読めない所とその変化の数）、`empty_selections`（その数。下）、`rate_ok`（どの速さも十分なサンプリング）。役目 `clk`
+  のあるバス（SPI、RVSWD、SWD など。クロックが `scl` の I2C は含まない）では `glitches`（クロックが
   十分遅く、半周期がそんなに短くない所での、クロックの 1 サンプルのパルス）と `ringing`（データの線 → どのビットも
-  そんなに短くない遅いクロックでの、3 サンプル未満のパルス）、それを数えた変化の数（`clock_edges`、`data_edges`）と
+  そんなに短くない遅いクロックでの、3 サンプル未満のパルス。クロック以外のすべての線で、CS も）、それを数えた変化の数
+  （`clock_edges`、`data_edges`）と
   そのうちノイズの変化の数（`glitch_edges`、`ringing_edges`）、その割合: `glitch_share`、`ringing_share`（データの線 → 割合）、どれかが 1 % を超えると `noisy`。
   ノイズ（反射、隣の線を拾う、グラウンドが遠い）の印。数は記録の長さで増えるので、判断は割合で。I2C では
   `same_sample` も: SDA が SCL の縁と同じサンプルで変わった回数（セットアップかホールドが 1 サンプル未満。無い START
@@ -113,9 +122,12 @@ wireskein の中を知らない道具が後で読みます。
   `e`、`changes`: 前の変化から 2 サンプル以内の変化が 1000 回以上続く）。どちらも動いているバスではなく、入力が固まったか
   振れているか、線が外れたもの。キャプチャがプローブのフィルタを記録していれば、`glitch_filter_ns` も付く（グリッチ
   フィルタは、遅く雑音の乗った縁で固まるか発振することがある）。
-  analyze の主張にも、`unread` を除いて付く。区切って読むと、区切りごとに自分の tick で数えて足す。止まった線は、
+  analyze の主張にも、役目 `clk` のある主張には `unread` を除いて付く（RVSWD と SWIO の主張は `unread` も）。I2C と
+  UART の主張には付かない。区切って読むと、区切りごとに自分の tick で数えて足す。止まった線は、
   最後の変化より後の区切りで判断する。
-- `clock_speeds`（クロックのあるバス）: 読めたフレームから見た、クロックの速さ（フレームごとの `period_ns` と
+- `empty_selections`（CS のある SPI）: `[{"s", "e"}]`。選択（CS が有効なレベル）のうち、中でバスのほかの線が
+  変わらなかったもの。その CS の変化は未解釈に入れない。
+- `clock_speeds`（役目 `clk` のあるバス）: 読めたフレームから見た、クロックの速さ（フレームごとの `period_ns` と
   `high_ns` は、そのクロックの中央値なので反射のひげは数えない。フレームに付く）。周期が、ある速さのいちばん速いものの
   1.25 倍以内のフレームは、どこにあってもその速さ。速い順に、`period_ns`、`freq_hz`、`high_ns`、`low_ns`（中央値）、
   `frames`、`s` と `e`（最初のフレームの始まり、最後のフレームの終わり）、`rate_ok`: high か low が 3 サンプルより
@@ -133,10 +145,10 @@ analyze の書き出し（`--mode final`、`depth` まで）の層。刻みは�
 
 | 方式 | 層 |
 | --- | --- |
-| `i2c` | `transactions`: `s`、`e`、`addr`、`rw`、`addr_ack`、`bytes`（16 進）、`acks`、`start_cond`（S / Sr）、`end_cond`（P / Sr / null: 区間の終わりで開いたまま）、`scl_low_ticks`、`restored`（補ったクロックの tick: 遅い立ち上がりで 1 サンプルより短く切られたもの。読みが 1 つに決まる所に置く）、`scl_waits`（`[{after_word, bit, ticks, s}]`）。区間の終わりで切れたものは `complete: false` と `pending_bits`。1 クロック足りず、中に SCL の待ちがある取引も同じで、`clock_lost`（待ちの tick: クロックを引き延ばすターゲットを待ちきれずに諦めたコントローラが、見えないクロックを打った。待ちのどこかは分からず、その後のビットを両者が別々に数えたかもしれない）を付ける: 待ちの入る語（または待ちの直後の語）から後は読まず、そのビットをサンプルしたまま `pending_bits` に置く。`end_cond` はそのまま |
+| `i2c` | `transactions`: `s`、`e`、`addr`、`rw`、`addr_ack`、`bytes`（16 進）、`acks`、`start_cond`（S / Sr）、`end_cond`（P / Sr / null: 区間の終わりで開いたまま）、`scl_low_ticks`、`restored`（Python のエンジンだけ、§5。補ったクロックの tick: 遅い立ち上がりで 1 サンプルより短く切られたもの。読みが 1 つに決まる所に置く）、`scl_waits`（`[{after_word, bit, ticks, s}]`）。区間の終わりで切れたものは `complete: false` と `pending_bits`。1 クロック足りず、中に SCL の待ちがある取引も同じで、`clock_lost`（待ちの tick: クロックを引き延ばすターゲットを待ちきれずに諦めたコントローラが、見えないクロックを打った。待ちのどこかは分からず、その後のビットを両者が別々に数えたかもしれない）を付ける: 待ちの入る語（または待ちの直後の語）から後は読まず、そのビットをサンプルしたまま `pending_bits` に置く。`end_cond` はそのまま |
 | 独自のプロトコル（[独自のプロトコル](protocols.ja.md)） | バスの下に、その名前で: `{"messages", "checks_passed", "checks_failed"}`。チェックが通ったときに出て、そのときはバスの最終の読み |
-| `spi` | `transfers`: `s`、`e`（最初と最後の標本のビット）と、データのピンごとのバイト（16 進、チャンネルの名前の下）。SD のコマンドを読めたら、横に `sd`（capture-test-guide §4.8）。CS があれば `modes`: SCK の待機のレベルに合う 2 つのモードそれぞれの `readable`（そのサンプルの辺でどのデータ線も変わらない）と、そのモードで読んだ `bytes`（MSB から）。`modes_ok` は読めるもの。読めるモードが 1 つならモードが決まる。読めるモードのバイトが同じなら、見分けなくてよい |
-| `uart` | `nmea`、`modbus_rtu`（チェックサム / CRC が通ったもの）、`lines` か `bytes`（`{"s": [...], "hex"}`。9 データビットなら `hex` は文字ごとの下位 8 ビット、`bit8` は 9 ビット目を `"0"` / `"1"` で順に。マルチドロップではアドレスの印）: 最終の読みは、読めたもののうちこの順で最初のもの（GPS の文は、テキストの行ではなく `nmea`） |
+| `spi` | `transfers`: `s`、`e`（最初と最後の標本のビット）と、データのピンごとのバイト（16 進、チャンネルの名前の下）。SD のコマンドを読めたら、横に `sd`（capture-test-guide §4.8）。CS があれば `modes`: SCK の待機のレベルに合う 2 つのモードそれぞれの `readable`（そのサンプルの辺でどのデータ線も変わらない）と、そのモードで読んだ `bytes`（MSB から）。`modes_ok` は読めるもの。読めるモードが 1 つならモードが決まる。読めるモードのバイトが同じなら、見分けなくてよい。Rust のエンジンが読むデータの線は 2 本まで（§5） |
+| `uart` | `nmea`、`modbus_rtu`（チェックサム / CRC が通ったもの）、`lines`（テキストの行、文字列で、刻みは無い）か `bytes`（`{"s": [...], "hex"}`。9 データビットなら `hex` は文字ごとの下位 8 ビット、`bit8` は 9 ビット目を `"0"` / `"1"` で順に。マルチドロップではアドレスの印）: 最終の読みは、読めたもののうちこの順で最初のもの（GPS の文は、テキストの行ではなく `nmea`）。`--mode all` ではさらに `chars`（`s`、`value`、`ok`: 文字ごと）、`blocks`（`s`、`e`、`unit_samples`: 1 つのビットの長さで読んだ範囲と、そのサンプル数）、`breaks`（その刻み） |
 | `can` | `frames`: `s`、`id`、`ide`（1: 拡張の識別子）、`dlc`、`data`（16 進。DLC が運ぶバイト。CAN FD は 64 まで）、`ack`、`ok`。CAN FD のフレームは `fd: true`、`brs`、`esi` と、BRS のあるものは `data_ratio`（データ相の速さの名目の速さに対する比）も。FD のフレームのある線は `params.fd`、`bitrate`、`data_bitrate`（フレームが 1 つの速さに切り替わるとき） |
 | `dali` | `frames`: `s`、`e`、`kind`（`forward`: コントローラの 16 ビット、`backward`: 機器の 8 ビット）、`data`（コマンドか明るさのバイト、応答）、前向きのフレームは `addr_byte` とその読み `to`（`short` / `group` / `broadcast` / `special`）、`address`、`selector`（`command` / `arc_power`）、`ok`。役割は `dali` |
 | `dcc` | `packets`: `s`、`e`、`bytes`（16 進、最後が誤り検出のバイト）、`address`（1〜127、14 ビットの長いアドレスは `long`、`broadcast`、`idle`、アクセサリのデコーダは最初のバイトと `accessory`）、`ok`（誤り検出のバイトと終わりのビットが合う）。役割は `track` |
@@ -163,8 +175,22 @@ analyze の書き出し（`--mode final`、`depth` まで）の層。刻みは�
 
 上の層を読めても、下の層は横に残す（`sd` と `transfers`）。`depth: "device"` では、`devices` にバスの上で
 合ったデバイスを出す（`analyze --depth device` と同じ）。I2C と SPI のバスでは、`--mode all` で、デバイスパックの
-一致をすべて層 `devices` に出す（`device`、`level`: `identified` / `consistent` / `address_only`、`evidence`、
-`address_only` 以外は `messages`）。ほかの上の段と同じく、バスの層の横に置く（台帳: `i2c_devices`、`spi_devices`）。
+一致をすべて層 `devices` に出す（`device`、`level`: `identified` / `consistent` / `address_only`、
+`address_only` 以外は `messages`。`evidence` は無い: `depth: "device"` のバスの `devices` にはある）。ほかの上の段と
+同じく、バスの層の横に置く（台帳: `i2c_devices`、`spi_devices`）。
+
+クロックのあるバス（I2C、SPI、RVSWD、`sync_unknown`）の下の層。`--mode all` と、指定の `layers` で名指ししたときに出る。
+バスを切った所であって、読んだものではない:
+
+- `bits`: `clock`、`data`（読んだデータの線、順に）、`sample_edge`（`rise` / `fall`）、`t`（標本の辺の刻みのすべて）、
+  `values`（データの線ごとに、各 `t` でのレベル）、`deglitch`（読む前に線をならした幅、刻み。0: 取ったまま。Python の
+  エンジンは代わりに見方の名前を出すことがある。`"i2c_input"` など）
+- `frames`: `s`、`e`（フレームの最初と最後の標本の辺の刻み）、`bits`（その数）
+- `conditions`（I2C）: `kind`（`S`、`Sr`、`P`）、`s`
+- `words`: `pin`、`s`、`e`、`value`: フレームごとのビットを語にしたもの、上位から（I2C: 9 ビット、バイトとその ACK。
+  SPI: 8）
+
+RVSWD は `bits` と `frames` だけ。
 
 ### 3.3 uninterpreted
 
@@ -193,7 +219,7 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
 | キー | 意味 |
 | --- | --- |
 | `part`、`ticks`、`tick0`、`start_ns` など | §2.1 と同じ |
-| `claims[]` | 証拠が支えるもの: `protocol`、`roles`（役割 → チャンネル）、`verdict`（`confirmed` / `likely` / `ambiguous` / `unknown-sync`）、`score`、`margin`、`params`。さらに `result`（`--mode final`、`--depth` まで）、`layers` と `evidence`（`--mode all`）、または `--select` で選んだ層、`devices`（`--depth device`）、`runner_up`（`--alternatives`）。CS ごとに相手のいる 1 つの SPI のバスでは、主張は相手ごとで、同じ `bus` を持つ（共有の CLK とデータ線はどの主張にも入る）。刻みは区間の刻み 0 から |
+| `claims[]` | 証拠が支えるもの: `protocol`、`roles`（役割 → チャンネル）、`verdict`（`confirmed` / `likely` / `ambiguous` / `unknown-sync`）、`score`、`margin`、`params`。さらに `result`（`--mode final`、`--depth` まで）、`layers` と `evidence`（`--mode all`。`evidence` はエンジン自身の測り方で、キーはエンジンで違い、形式のものではない）、または `--select` で選んだ層、`devices`（`--depth device`）、`runner_up`（`--alternatives`）、役目 `clk` のある主張には `reading`、`clock_speeds`、`undersampled`（§3.1）。CS ごとに相手のいる 1 つの SPI のバスでは、主張は相手ごとで、同じ `bus` を持つ（共有の CLK とデータ線はどの主張にも入る）。刻みは区間の刻み 0 から |
 | `relations[]` | 一緒に読む主張の組（コマンドの行とその応答）。`scpi` とその `exchanges`、UART の組の上のほかの人のプロトコル（`uart_pair`、[独自のプロトコル](protocols.ja.md) §3.1）とその `messages`、`checks_passed`、`checks_failed` |
 | `analysis_seconds` | 文書の一番上: 解析にかかった秒（実行ごとに変わる） |
 | `window`、`segment`、`events` | `--window` / `--segment` のとき（1 つの区間の中の範囲。区間が 2 つ以上なら `--part` で選ぶ） |
@@ -201,6 +227,30 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
 試す例は tests/data/examples にあります（WCH-LinkE の SWIO と RVSWD のやりとり、生成した I2C と SPI のバスを並べたもの）。それぞれ、持っているバスを `<名前>.truth.json` に書いてあります: `wireskein analyze tests/data/examples/mixed-0.wireskein`。WireSkein のファイルは区間ごとに解析します。`.sr` と VCD は 1 つの区間です。何をどれだけ確かに
 主張するかは版で変わることがあります（評価のコーパスで調整するため）。キーは保ちます。
 
-## 5. 安定性
+## 5. フィールドの集まりと、2 つのエンジン
+
+[analysis-format.fields.json](analysis-format.fields.json) は、この文書のフィールドの集まりをファイルにしたもの:
+オブジェクトごとに、いつもあるキー、あってよいキーとその型、I2C・SPI・UART の層。tests/test_analysis_format.py が、
+生成したキャプチャで、両方のエンジンの文書（decode、analyze の `--mode final` と `all`）をこれと照らす: 足りない
+キー、違う型、扱うオブジェクトの中の書いていないキーは失敗。文書を変えるときは、このファイルとこのページを一緒に
+変える。ファイルの外（`params` と `evidence` のエンジンごとのキー、ほかのプロトコルの層）は、上の表が説明。
+
+既定は Rust のエンジン。`WIRESKEIN_RUST=none` で Python のエンジンで読む。文書の違い:
+
+- I2C: トランザクションの `restored` は Python だけ（Rust のコアには、1 サンプルより短く切られたクロックを戻す段が
+  無い）。SDA が SCL の立ち上がりと同じサンプルで変わると、Rust はデータのビット、Python は STOP と読む（Rust の方が
+  語が 1 つ多い）。
+- SPI: Rust が読むデータの線は 2 本まで。QSPI の 3 本目と 4 本目は `transfers` にも `modes` にも無い。遅く標本した
+  速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。
+- analyze の主張の SPI の `transfers`: Rust はそれぞれに `period_ns` と `high_ns` を付け、Python は付けない（decode の
+  `result` ではどちらも付ける）。
+- 指定の `layers: ["*"]`: Python は層 `devices` を `result` にも出し、Rust はバスの上だけ。
+- `params` と `evidence`: 書いたキーのほかは、エンジンごと（I2C: Python は `sample_edge`、`declared`、Rust は
+  `deglitch`。SPI: Python はレベルを指定しないと `cs_active` が null、`declared`、`delimiter`、Rust は `cs_active` に
+  読んだレベル、`clean`）。
+- `bits.deglitch`: Python は見方の名前を出すことがある。RVSWD の `frames`: Python はその読みが枠にしたもの、Rust は
+  読んだ START…STOP。
+
+## 6. 安定性
 
 形式の番号は、版 1 まで 1 のまま（互換の無い変更でも）。読み手は `format` を確かめ、知らないキーは無視する。

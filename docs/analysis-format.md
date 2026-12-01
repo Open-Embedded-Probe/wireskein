@@ -48,12 +48,16 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 | --- | --- |
 | `format` | `"wireskein-analysis/1"` |
 | `wireskein` | The version that wrote it. A later version may decode the same capture better: keep the capture to remake it |
-| `spec` | The spec as used (defaults filled in) |
+| `spec` | The spec as used, defaults filled in: `lines` (`[]`), `devices` (null when none), `depth`, each bus's `params` (`{}`) |
 | `capture.file`, `sha256`, `id` | Which capture (its file name, its bytes, its capture id) |
 | `capture.tick_hz` | Ticks a second, as numerator and denominator |
 | `capture.complete`, `lost` | As in the capture (wireskein-format §3.4). A capture that lost data is a failure: the results of the parts taken are kept for reference |
 | `capture.layout`, `parts` | How the parts are laid out, and how many |
 | `parts[]` | One entry a part, or a run of parts that follow on without a gap read as one (wireskein-format §3.4). Analysis never crosses a gap. A part of more changes than the split's `max_edges` is read in pieces and has `split` ([long captures](long-captures.md) §3.2) |
+
+Units: every tick (`s`, `e`, `t`, `tick`, `*_ticks`, the items of `lines[].edges`; elsewhere `edges` counts changes) is an integer count of the capture's ticks
+(`capture.tick_hz`) from the part's tick 0, but for `scl_low_ticks` (a median, a number); a key ending in `_ns` is in
+nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are lower-case hex strings.
 
 ### 2.1 A part
 
@@ -67,7 +71,8 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 | `start_uncertainty_ns`, `boot_id` | As in the capture's part, when given (wireskein-format §3.3) |
 | `buses[]` | One entry a spec bus, in the spec's order (§3) |
 | `lines[]` | `{"pin", "initial", "edges"}`: the level before the part, and each change's tick |
-| `undeclared[]` | Pins the spec does not name that changed: `{"pin", "edges", "s", "e", "bursts"}` (bursts apart by over 1 ms) |
+| `undeclared[]` | Pins the spec does not name that changed: `{"pin", "edges", "s", "e", "bursts"}` (bursts apart by over 1 ms; in a part read in pieces `s` and `e` may be null) |
+| `split` | A part read in pieces: how it was cut ([long captures](long-captures.md) §3.2) |
 | `claims` | analyze's claims on pins the spec does not name, for reference (as `analyze`'s export). Left out when none |
 
 ## 3. A bus
@@ -93,7 +98,9 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
   its lines alone show it. Buses that name one pin under two protocols are each read (analyzed apart).
 - `params`: what the decoder chose (the sampling edge, a UART's baud, ...). A UART whose characters' last bit is the
   parity of the others has `parity` (`even` or `odd`) and `data_bits`, its bytes without the parity (7 data bits and a
-  parity are as long as 8 without one; `L` is the character's length in bits, start and stop included).
+  parity are as long as 8 without one; `L` is the character's length in bits, start and stop included). The keys
+  named here and in §3.2 are the format's; the others are the engine's own and differ between the engines (§5): the
+  Python engine gives an I2C bus `sample_edge` and `declared`, the Rust engine `deglitch`.
 - `fit.score`: how well the lines fit, 0–1 (analyze's score). Low on a short case: it measures evidence, not
   correctness.
 - `fit.claimed`: whether analyze, finding things alone, would have claimed this very decode; `fit.verdict` then
@@ -102,9 +109,11 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
 - `reading`: how well the bus read, in counts one acts on ([capturing](capturing.md)): `frames` (read frame by
   frame), `ok` (their checks held), `unanswered` (a frame no target answered), `restored`, `repaired` (frames read with
   a lost clock restored, with glitch clocks dropped), `unread` and `unread_edges` (stretches no frame read, their
-  changes), `rate_ok` (every clock speed sampled well enough); for a clocked bus also `glitches` (the clock's pulses of
+  changes), `empty_selections` (how many, below), `rate_ok` (every clock speed sampled well enough); for a bus with a
+  `clk` role (SPI, RVSWD, SWD, ...; not I2C, whose clock is `scl`) also `glitches` (the clock's pulses of
   a sample where the clock is slow enough that no half of it is that short) and `ringing` (data line → its pulses
-  under 3 samples at a clock slow enough that no bit is that short), with the changes they are counted in
+  under 3 samples at a clock slow enough that no bit is that short; every line but the clock, a CS too), with the
+  changes they are counted in
   (`clock_edges`, `data_edges`) and the changes in them (`glitch_edges`, `ringing_edges`), and their share:
   `glitch_share`, `ringing_share`
   (data line → share), `noisy` when one is over 1 %: noise, a reflection, a neighbouring line picked up or a ground
@@ -116,9 +125,12 @@ the lines fit, whether analyze would have claimed it, and what was not read or n
   `oscillating` (`line`, `s`, `e`, `changes`: 1000 changes or more in a row, each within 2 samples of the one
   before): neither is a bus at work, but an input stuck or swinging, or a line come loose; `glitch_filter_ns` with
   them when the capture says the probe filtered its lines (a glitch filter can lock up or oscillate on slow, noisy
-  edges). analyze's claims give it too, without `unread`. In pieces, the counts are each piece's in its
+  edges). analyze's claims give it too, without `unread`, where the claim has a `clk` role (and an RVSWD or SWIO
+  claim, with `unread`): not an I2C or UART claim. In pieces, the counts are each piece's in its
   own ticks, summed; a line stopped is judged on the pieces after its last change.
-- `clock_speeds` (a clocked bus): the speeds its clock ran at, from the frames it read (each frame's `period_ns`
+- `empty_selections` (SPI with a CS): `[{"s", "e"}]`, the selections (CS at its active level) with no change on the
+  bus's other lines in them. Their CS changes are not uninterpreted.
+- `clock_speeds` (a bus with a `clk` role): the speeds its clock ran at, from the frames it read (each frame's `period_ns`
   and `high_ns`, medians over its clocks, so a reflection's glitch does not count, are on the frame): frames whose
   periods are within 1.25 times a speed's fastest are that speed, wherever they are. Fastest first, each
   `period_ns`, `freq_hz`, `high_ns`, `low_ns` (medians), `frames`, `s` and `e` (its first frame's start, its last's
@@ -137,10 +149,10 @@ The layers of analyze's export (`--mode final`, at `depth`), with ticks from the
 
 | Protocol | Layers |
 | --- | --- |
-| `i2c` | `transactions`: `s`, `e`, `addr`, `rw`, `addr_ack`, `bytes` (hex), `acks`, `start_cond` (S / Sr), `end_cond` (P / Sr / null: open at the part's end), `scl_low_ticks`, `scl_waits` (`[{after_word, bit, ticks, s}]`), `restored` (the ticks of clocks restored: clipped by a slow rise shorter than a sample, put where one reading is left); `complete: false` and `pending_bits` for one cut by the part's end, and for one a clock short with an SCL wait in it, with `clock_lost` (the wait's tick: a controller that gave up waiting for a target stretching the clock clocked on unseen, where in the wait not known, so the two may have counted the bits after it apart): its words from the one the wait falls in or before are not read, their bits as sampled in `pending_bits`, its `end_cond` kept |
+| `i2c` | `transactions`: `s`, `e`, `addr`, `rw`, `addr_ack`, `bytes` (hex), `acks`, `start_cond` (S / Sr), `end_cond` (P / Sr / null: open at the part's end), `scl_low_ticks`, `scl_waits` (`[{after_word, bit, ticks, s}]`), `restored` (the Python engine only, §5: the ticks of clocks restored: clipped by a slow rise shorter than a sample, put where one reading is left); `complete: false` and `pending_bits` for one cut by the part's end, and for one a clock short with an SCL wait in it, with `clock_lost` (the wait's tick: a controller that gave up waiting for a target stretching the clock clocked on unseen, where in the wait not known, so the two may have counted the bits after it apart): its words from the one the wait falls in or before are not read, their bits as sampled in `pending_bits`, its `end_cond` kept |
 | A protocol of your own ([protocols](protocols.md)) | Under its bus, by its name: `{"messages", "checks_passed", "checks_failed"}`, shown when its checks held, and then the bus's final reading |
-| `spi` | `transfers`: `s`, `e` (the first and last sampled bit), and each data pin's bytes in hex under its channel name. `sd` beside it when SD commands were read (capture-test-guide §4.8). With a CS, `modes`: the two modes of SCK's idle level, each with `readable` (no data line changes at its sampling edges) and the `bytes` it reads (MSB first); `modes_ok` the readable ones. One readable mode tells the mode; readable modes with the same bytes need not be told apart |
-| `uart` | `nmea`, `modbus_rtu` (when their checksums / CRCs held), `lines` or `bytes` (`{"s": [...], "hex"}`; with 9 data bits `hex` holds each character's low 8 and `bit8` its ninth, `"0"` / `"1"` in order: in multidrop use the address flag): the final reading is the first of them read (a GPS's sentences as `nmea`, not as text lines) |
+| `spi` | `transfers`: `s`, `e` (the first and last sampled bit), and each data pin's bytes in hex under its channel name. `sd` beside it when SD commands were read (capture-test-guide §4.8). With a CS, `modes`: the two modes of SCK's idle level, each with `readable` (no data line changes at its sampling edges) and the `bytes` it reads (MSB first); `modes_ok` the readable ones. One readable mode tells the mode; readable modes with the same bytes need not be told apart. The Rust engine reads two data lines at most (§5) |
+| `uart` | `nmea`, `modbus_rtu` (when their checksums / CRCs held), `lines` (the text's lines, as strings, without ticks) or `bytes` (`{"s": [...], "hex"}`; with 9 data bits `hex` holds each character's low 8 and `bit8` its ninth, `"0"` / `"1"` in order: in multidrop use the address flag): the final reading is the first of them read (a GPS's sentences as `nmea`, not as text lines). `--mode all` also has `chars` (`s`, `value`, `ok`: each character), `blocks` (`s`, `e`, `unit_samples`: stretches read at one bit time, its length in samples) and `breaks` (their ticks) |
 | `can` | `frames`: `s`, `id`, `ide` (1: an extended identifier), `dlc`, `data` (hex, the bytes the DLC carries: up to 64 in CAN FD), `ack`, `ok`; a CAN FD frame also `fd: true`, `brs`, `esi` and, with BRS, `data_ratio` (its data phase's rate over the nominal one). A line with an FD frame has `params.fd`, `bitrate` and `data_bitrate` (where its frames switch to one rate) |
 | `dali` | `frames`: `s`, `e`, `kind` (`forward`: the controller's 16 bits, `backward`: a gear's 8), `data` (the command or arc power byte; the answer), a forward frame's `addr_byte` and its reading `to` (`short` / `group` / `broadcast` / `special`), `address`, `selector` (`command` / `arc_power`), `ok`; role `dali` |
 | `dcc` | `packets`: `s`, `e`, `bytes` (hex, the error detection byte last), `address` (1-127, a long one of 14 bits with `long`, `broadcast`, `idle`; an accessory decoder's first byte with `accessory`), `ok` (the error detection byte and the closing bit held); role `track` |
@@ -168,8 +180,21 @@ The layers of analyze's export (`--mode final`, at `depth`), with ticks from the
 A higher reading keeps its lower one beside it (`sd` and `transfers`). With `depth: "device"`, `devices` lists the
 devices matched on the bus (as `analyze --depth device`). On an I2C or SPI bus, `--mode all` has every device pack's
 match as the layer `devices` (`device`, `level`: `identified` / `consistent` / `address_only`, `evidence`, and
-`messages` but for `address_only`), beside the bus's own layers as any upper reading (registry: `i2c_devices`,
-`spi_devices`).
+`messages` but for `address_only`; no `evidence`: the bus's `devices` with `depth: "device"` has it), beside the bus's
+own layers as any upper reading (registry: `i2c_devices`, `spi_devices`).
+
+The lower layers of a clocked bus (I2C, SPI, RVSWD, `sync_unknown`), in `--mode all` and when a spec's `layers` names
+them; where the bus was cut, not what was read:
+
+- `bits`: `clock`, `data` (the data lines read, in order), `sample_edge` (`rise` / `fall`), `t` (every sampling edge's
+  tick), `values` (for each data line, its level at each `t`), `deglitch` (the width the lines were settled by before
+  they were read, in ticks: 0, as captured; the Python engine may give the view's name instead, as `"i2c_input"`)
+- `frames`: `s`, `e` (the ticks of a frame's first and last sampling edge), `bits` (how many)
+- `conditions` (I2C): `kind` (`S`, `Sr`, `P`), `s`
+- `words`: `pin`, `s`, `e`, `value`: each frame's bits in words, most significant first (I2C: 9 bits, the byte and its
+  acknowledge; SPI: 8)
+
+RVSWD has `bits` and `frames` only.
 
 ### 3.3 uninterpreted
 
@@ -198,7 +223,7 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 | Key | Meaning |
 | --- | --- |
 | `part`, `ticks`, `tick0`, `start_ns`, ... | As in §2.1 |
-| `claims[]` | What the evidence carries: `protocol`, `roles` (role → channel), `verdict` (`confirmed` / `likely` / `ambiguous` / `unknown-sync`), `score`, `margin`, `params`, and `result` (`--mode final`, at `--depth`), `layers` and `evidence` (`--mode all`) or the layers `--select` names, `devices` (`--depth device`), `runner_up` (`--alternatives`). On one SPI bus with a target on each CS, a claim per target, all with the same `bus` (the shared CLK and data lines in each). Ticks from the part's tick 0 |
+| `claims[]` | What the evidence carries: `protocol`, `roles` (role → channel), `verdict` (`confirmed` / `likely` / `ambiguous` / `unknown-sync`), `score`, `margin`, `params`, and `result` (`--mode final`, at `--depth`), `layers` and `evidence` (`--mode all`; `evidence` holds the engine's own measures, its keys differ between the engines and are not the format's) or the layers `--select` names, `reading`, `clock_speeds`, `undersampled` (§3.1, on a claim with a `clk` role), `devices` (`--depth device`), `runner_up` (`--alternatives`). On one SPI bus with a target on each CS, a claim per target, all with the same `bus` (the shared CLK and data lines in each). Ticks from the part's tick 0 |
 | `relations[]` | Pairs of claims read together (a command line and its answers): `scpi` with its `exchanges`, and protocols of others on a UART pair (`uart_pair`, [protocols](protocols.md) §3.1) with their `messages`, `checks_passed`, `checks_failed` |
 | `analysis_seconds` | At the top: how long the analysis took (differs every run) |
 | `window`, `segment`, `events` | With `--window` / `--segment` (a range inside one part: `--part` names it when there are several) |
@@ -206,7 +231,32 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 Examples to run it on are in tests/data/examples (a SWIO and an RVSWD session from a WCH-LinkE, and generated I2C and SPI buses side by side), each with the buses it holds in `<name>.truth.json`: `wireskein analyze tests/data/examples/mixed-0.wireskein`. A WireSkein file is analysed part by part; a `.sr` or a VCD is one part. What is claimed, and
 how sure, may change between versions (the analysis is tuned on an evaluation corpus); the keys are kept.
 
-## 5. Stability
+## 5. The field set, and the two engines
+
+[analysis-format.fields.json](analysis-format.fields.json) is the field set of these documents as a file: for each
+object the keys always there, those it may have, and their types, and for I2C, SPI and UART their layers.
+tests/test_analysis_format.py checks the documents of both engines (decode, analyze in `--mode final` and `all`)
+against it on generated captures: a missing key, a wrong type or a key it does not name in an object it covers fails.
+A change to the documents changes that file and these pages together. Outside it (`params`' and `evidence`'s own keys,
+the other protocols' layers) the tables above describe the documents.
+
+Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where they write the documents differently:
+
+- I2C: `restored` on a transaction is Python's only (Rust's core has no step that restores a clock clipped under a
+  sample). Where SDA changes in the same sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one
+  word more).
+- SPI: Rust reads two data lines at most: a QSPI bus's third and fourth lines are in neither its `transfers` nor its
+  `modes`. A fast clock sampled slowly may be read on the other edge (`bits.sample_edge`).
+- SPI `transfers` in analyze's claims: Rust gives each its `period_ns` and `high_ns`, Python does not (both do in a
+  decode's `result`).
+- A decode spec's `layers: ["*"]`: Python gives the `devices` layer in `result` too, Rust on the bus only.
+- `params` and `evidence`: beyond the documented keys, each engine's own (I2C: Python `sample_edge`, `declared`, Rust
+  `deglitch`; SPI: Python `cs_active` null where the level was not told, `declared`, `delimiter`, Rust `cs_active`
+  the level read, `clean`).
+- `bits.deglitch`: Python may give its view's name; RVSWD's `frames`: Python those its reading framed, Rust the
+  START…STOP it read.
+
+## 6. Stability
 
 The format number stays 1 until version 1, also through incompatible changes. A reader checks `format`
 and ignores keys it does not know.

@@ -1,0 +1,156 @@
+{
+  "about": "The field set of wireskein-analysis/1 (docs/analysis-format.md), as tests/test_analysis_format.py checks both engines' documents against it. Types: int, num (int or float), str, bool, null, any, dict (any keys), list (any items); [T] a list of T; {T} a dict of names (channels, lines) to T; A|B either; any other name an object below. An object's `required` keys are always there, its `optional` keys may be; a key in neither is undocumented (an error), unless the object has `rest` (the type of the other keys: an SPI transfer's bytes under its data lines' names). `layers` gives each protocol's layers: under a claim's `layers` (--mode all) the `required` ones are all there; under `result` (final, a decode's bus) any of them may be. A change to the documents changes this file and the docs together.",
+  "objects": {
+    "decode": {
+      "required": {"format": "str", "wireskein": "str", "spec": "spec", "capture": "capture", "parts": "[decode.part]"}
+    },
+    "analyze": {
+      "required": {"format": "str", "wireskein": "str", "hints": "dict|null", "capture": "capture", "parts": "[analyze.part]",
+                   "analysis_seconds": "num"}
+    },
+    "spec": {
+      "required": {"buses": "[spec.bus]", "lines": "[str]", "devices": "list|null", "depth": "str"},
+      "optional": {"split": "any"}
+    },
+    "spec.bus": {
+      "required": {"protocol": "str", "pins": "{str}", "params": "dict"},
+      "optional": {"layers": "[str]", "idle_s": "num"}
+    },
+    "capture": {
+      "required": {"file": "str|null", "sha256": "str|null", "id": "str|null", "tick_hz": "[int]", "complete": "bool",
+                   "layout": "str", "parts": "int"},
+      "optional": {"lost": "[dict]"}
+    },
+    "decode.part": {
+      "required": {"part": "int", "ticks": "int", "buses": "[bus]", "lines": "[line]", "undeclared": "[undeclared]"},
+      "optional": {"parts": "[int]", "tick0": "int", "start_ns": "int", "start_uncertainty_ns": "num", "boot_id": "str",
+                   "claims": "[claim]", "split": "dict"}
+    },
+    "analyze.part": {
+      "required": {"part": "int", "ticks": "int", "claims": "[claim]"},
+      "optional": {"parts": "[int]", "tick0": "int", "start_ns": "int", "start_uncertainty_ns": "num", "boot_id": "str",
+                   "relations": "[dict]", "window": "[int]", "segment": "dict", "events": "list", "split": "dict"}
+    },
+    "line": {
+      "required": {"pin": "str", "initial": "int", "edges": "[int]"}
+    },
+    "undeclared": {
+      "required": {"pin": "str", "edges": "int", "s": "int|null", "e": "int|null", "bursts": "int"}
+    },
+    "bus": {
+      "required": {"protocol": "str", "pins": "{str}", "decoded": "bool", "result": "dict", "uninterpreted": "[span]",
+                   "idle_ticks": "int"},
+      "optional": {"params": "dict", "fit": "fit", "devices": "[device]", "roles_unknown": "roles_unknown",
+                   "empty_selections": "[selection]", "clock_speeds": "[clock_speed]", "undersampled": "undersampled",
+                   "reading": "reading", "shared": "[shared]", "uninterpreted_summary": "dict"}
+    },
+    "fit": {
+      "required": {"score": "num", "claimed": "bool"},
+      "optional": {"verdict": "str", "pieces": "any"}
+    },
+    "roles_unknown": {
+      "required": {"given": "[str]", "roles": "[str]"}
+    },
+    "span": {
+      "required": {"s": "int", "e": "int", "edges": "int"}
+    },
+    "shared": {
+      "required": {"s": "int", "e": "int", "edges": "int", "bus": "int"}
+    },
+    "selection": {
+      "required": {"s": "int", "e": "int"}
+    },
+    "clock_speed": {
+      "required": {"period_ns": "num", "freq_hz": "num", "high_ns": "num", "low_ns": "num", "frames": "int", "s": "int",
+                   "e": "int", "rate_ok": "bool"}
+    },
+    "undersampled": {
+      "required": {"clock": "str", "rate_hz": "num", "frames": "int", "period_ns": "num", "high_ns": "num", "low_ns": "num",
+                   "least_rate_hz": "num", "best_rate_hz": "num"},
+      "optional": {"restored": "int"}
+    },
+    "reading": {
+      "required": {"frames": "int", "ok": "int", "unanswered": "int", "restored": "int", "repaired": "int",
+                   "rate_ok": "bool", "line_changes": "{line_change}"},
+      "optional": {"unread": "int", "unread_edges": "int", "empty_selections": "int", "shared": "int",
+                   "shared_edges": "int", "glitches": "int", "clock_edges": "int", "glitch_edges": "int",
+                   "ringing": "{int}", "data_edges": "{int}", "ringing_edges": "{int}", "glitch_share": "num",
+                   "ringing_share": "{num}", "noisy": "bool", "same_sample": "int", "stopped": "[stopped]",
+                   "oscillating": "[oscillating]", "glitch_filter_ns": "any"}
+    },
+    "line_change": {
+      "required": {"changes": "int", "last": "int|null"}
+    },
+    "stopped": {
+      "required": {"line": "str", "tick": "int", "others_after": "int"}
+    },
+    "oscillating": {
+      "required": {"line": "str", "s": "int", "e": "int", "changes": "int"}
+    },
+    "claim": {
+      "required": {"protocol": "str", "roles": "{str}", "verdict": "str", "score": "num", "margin": "num", "params": "dict"},
+      "optional": {"result": "dict", "layers": "dict", "evidence": "dict", "devices": "[device]", "runner_up": "dict",
+                   "bus": "any", "reading": "reading", "clock_speeds": "[clock_speed]", "undersampled": "undersampled",
+                   "uninterpreted": "[span]", "uninterpreted_summary": "dict|null", "fit_pieces": "any"}
+    },
+    "device": {
+      "required": {"device": "str", "level": "str"},
+      "optional": {"evidence": "dict", "messages": "[dict]"}
+    },
+    "sampled.bits": {
+      "required": {"clock": "str", "data": "[str]", "sample_edge": "str", "t": "[int]", "values": "[[int]]",
+                   "deglitch": "int|str"}
+    },
+    "sampled.frame": {
+      "required": {"s": "int", "e": "int", "bits": "int"}
+    },
+    "sampled.condition": {
+      "required": {"kind": "str", "s": "int"}
+    },
+    "sampled.word": {
+      "required": {"pin": "str", "s": "int", "e": "int", "value": "int"}
+    },
+    "i2c.transaction": {
+      "required": {"s": "int", "e": "int", "addr": "int", "rw": "str", "addr_ack": "bool", "bytes": "str", "acks": "[bool]",
+                   "start_cond": "str", "end_cond": "str|null", "scl_low_ticks": "num", "scl_waits": "[i2c.scl_wait]"},
+      "optional": {"restored": "[int]", "complete": "bool", "pending_bits": "[int]", "clock_lost": "int"}
+    },
+    "i2c.scl_wait": {
+      "required": {"after_word": "int", "bit": "int", "ticks": "int", "s": "int"}
+    },
+    "spi.transfer": {
+      "required": {"s": "int", "e": "int"},
+      "optional": {"period_ns": "num", "high_ns": "num"},
+      "rest": "str"
+    },
+    "spi.mode": {
+      "required": {"mode": "int", "readable": "bool", "bytes": "{str}"}
+    },
+    "uart.bytes": {
+      "required": {"s": "[int]", "hex": "str"},
+      "optional": {"bit8": "str"}
+    },
+    "uart.char": {
+      "required": {"s": "int", "value": "int", "ok": "bool"}
+    },
+    "uart.block": {
+      "required": {"s": "int", "e": "int", "unit_samples": "num"}
+    }
+  },
+  "layers": {
+    "i2c": {
+      "required": {"bits": "sampled.bits", "frames": "[sampled.frame]", "conditions": "[sampled.condition]",
+                   "words": "[sampled.word]", "transactions": "[i2c.transaction]"},
+      "optional": {"devices": "[device]"}
+    },
+    "spi": {
+      "required": {"bits": "sampled.bits", "frames": "[sampled.frame]", "words": "[sampled.word]",
+                   "transfers": "[spi.transfer]"},
+      "optional": {"modes": "[spi.mode]", "modes_ok": "[int]", "sd": "list", "devices": "[device]"}
+    },
+    "uart": {
+      "required": {"bytes": "uart.bytes", "chars": "[uart.char]", "blocks": "[uart.block]"},
+      "optional": {"breaks": "[int]", "lines": "[str]", "nmea": "list", "modbus_rtu": "list"}
+    }
+  }
+}
