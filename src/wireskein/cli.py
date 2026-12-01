@@ -586,6 +586,7 @@ def convert(args) -> None:
                 return
     if cap is None:
         cap = load_file(args.input, part) if part is not None else load(args.input)
+        s0, s1 = 0, cap.n_samples
         if getattr(args, "pins", None):
             from .decode import only
             cap = only(cap, _pins(args.pins))
@@ -600,6 +601,11 @@ def convert(args) -> None:
             cap.meta = {**meta0, "excerpt": {"from_tick": s0, "to_tick": s1}}
             if cap.meta.get("start_ns") is not None:    # the probe clock of the excerpt's own first sample
                 cap.meta["start_ns"] = int(cap.meta["start_ns"] + round(Fraction(s0) / Fraction(cap.meta.get("tick_hz", cap.rate)) * 10**9))
+    if cap.meta.get("extras") and (part is not None or t0 is not None or t1 is not None
+                                   or getattr(args, "pins", None)):
+        # the markers and annotation rows of what is written, at its ticks (wireskein-format §5.4)
+        names = {c.name for c in cap.channels} | {a.name for a in cap.analog} | {t.name for t in cap.events}
+        cap.meta["extras"] = fileformat.cut_extras(cap.meta["extras"], part or 0, s0, s1, names)
     meta = {k: v for k, v in cap.meta.items()
             if k not in ("file", "sr_file", "vcd_file", "tick_hz", "unitsize", "extras", "skipped_channels",
                          "vcd_not_read")}

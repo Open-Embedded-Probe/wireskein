@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::process::ExitCode;
 use wireskein_io::j::{J, py_str};
-use wireskein_io::markers::{entries, extras, read_header};
+use wireskein_io::markers::{cut_extras, entries, extras, read_header};
 use wireskein_io::pyfmt::g;
 use wireskein_io::{Capture, Kind, Line, Part};
 
@@ -511,9 +511,10 @@ fn convert_file(
         && !matches!(ext.as_deref(), Some("sr" | "vcd"))
         && p.analog.is_empty()
         && p.lines.iter().all(|l| l.step == 1 && l.phase == 0);
+    let (mut s0, mut s1) = (0, p.ticks);
     if excerpt {
-        let s0 = (t0.unwrap_or(0.0) * rate).round_ties_even() as i64;
-        let s1 = t1.map_or(p.ticks, |t| p.ticks.min((t * rate).round_ties_even() as i64));
+        s0 = (t0.unwrap_or(0.0) * rate).round_ties_even() as i64;
+        s1 = t1.map_or(p.ticks, |t| p.ticks.min((t * rate).round_ties_even() as i64));
         if !(0 <= s0 && s0 < s1) {
             return Err(format!("--from / --to: no ticks between them in {} ticks", p.ticks));
         }
@@ -606,6 +607,17 @@ fn convert_file(
     let ex = extras(input)?;
     let ex: Vec<(String, Vec<u8>)> = if matches!(ext.as_deref(), Some("vcd")) {
         vec![]
+    } else if part.is_some() || excerpt || pins.is_some() {
+        // the markers and annotation rows of what is written, at its ticks (wireskein-format §5.4)
+        let p = &cap.parts[0];
+        let have: Vec<String> = p
+            .lines
+            .iter()
+            .map(|l| l.name.clone())
+            .chain(p.analog.iter().map(|a| a.name.clone()))
+            .chain(p.events.iter().map(|e| e.name.clone()))
+            .collect();
+        cut_extras(&ex, part.unwrap_or(0) as i64, s0, s1, Some(&have))?
     } else {
         ex
     };

@@ -276,3 +276,228 @@ pub fn add_markers(path: &Path, items: &[J], by: &str) -> Result<(), String> {
     }
     set_markers(path, &all)
 }
+
+pub const ANNOTATIONS: &str = "decode/annotations.json";
+pub const ANNOTATIONS_FORMAT: &str = "wireskein-annotations/1";
+pub const ALIGNMENT: &str = "attach/alignment.json";
+pub const ALIGNMENT_FORMAT: &str = "wireskein-alignment/1";
+
+fn num(v: &J) -> Option<f64> {
+    match v {
+        J::Int(i) => Some(*i as f64),
+        J::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+/// `v - s0`, an int staying an int.
+fn minus(v: &J, s0: i64) -> J {
+    match v {
+        J::Int(i) => J::Int(i - s0),
+        J::Float(f) => J::Float(f - s0 as f64),
+        x => x.clone(),
+    }
+}
+
+/// `max(v, s0) - s0` (`lo`) or `min(v, s1) - s0`, an int staying an int (Python's max / min of the two).
+fn clip(v: &J, s0: i64, s1: i64, lo: bool) -> J {
+    let x = num(v).unwrap_or(0.0);
+    if lo && x < s0 as f64 {
+        J::Int(0)
+    } else if !lo && x > s1 as f64 {
+        J::Int(s1 - s0)
+    } else {
+        minus(v, s0)
+    }
+}
+
+/// The markers of one part cut to a window (`cut_extras`).
+fn cut_markers(doc: &J, part: i64, s0: i64, s1: i64) -> Vec<J> {
+    let inside = |v: &J| num(v).is_some_and(|x| s0 as f64 <= x && x <= s1 as f64);
+    let mut kept = vec![];
+    for m in doc.get("markers").list() {
+        if m.get("part").i().unwrap_or(0) != part || num(m.get("t")).is_none() {
+            continue;
+        }
+        let (t, end) = (m.get("t"), m.get("end"));
+        let mut m = m.clone();
+        match (num(t), num(end)) {
+            (Some(a), Some(b)) if a != b => {
+                let (lo, hi) = if a <= b { (t, end) } else { (end, t) };
+                if !(a.min(b) < s1 as f64 && a.max(b) > s0 as f64) {
+                    continue;
+                }
+                m.set("t", clip(lo, s0, s1, true));
+                m.set("end", clip(hi, s0, s1, false));
+            }
+            (_, b) => {
+                if !inside(t) {
+                    continue;
+                }
+                m.set("t", minus(t, s0));
+                if b.is_some() {
+                    m.set("end", minus(end, s0));
+                }
+            }
+        }
+        if m.has("part") {
+            m.set("part", J::Int(0));
+        }
+        kept.push(m);
+    }
+    kept
+}
+
+/// The annotation rows of one part cut to a window (`cut_extras`).
+fn cut_rows(doc: &J, part: i64, s0: i64, s1: i64, channels: Option<&[String]>) -> Vec<J> {
+    let inside = |v: &J| num(v).is_some_and(|x| s0 as f64 <= x && x <= s1 as f64);
+    let mut rows = vec![];
+    for r in doc.get("rows").list() {
+        if r.get("part").i().unwrap_or(0) != part {
+            continue;
+        }
+        let mut items = vec![];
+        for it in r.get("items").list() {
+            let (s, e) = (it.get("s"), it.get("e"));
+            if inside(s) && (e.is_null() || inside(e)) {
+                let mut it = it.clone();
+                it.set("s", minus(s, s0));
+                if !e.is_null() {
+                    it.set("e", minus(e, s0));
+                }
+                items.push(it);
+            }
+        }
+        let mut r = r.clone();
+        r.set("items", J::List(items));
+        if r.has("part") {
+            r.set("part", J::Int(0));
+        }
+        if let (Some(have), Some(near)) = (channels, r.get("near").s())
+            && !have.iter().any(|c| c == near)
+        {
+            r.set("near", J::Null);
+        }
+        rows.push(r);
+    }
+    rows
+}
+
+/// An alignment's offsets moved to tick s0 of its file (`cut_extras`): a + b t in the source's ticks with
+/// t = t' + s0 gives a' = a + (b - 1) s0 for the file's own ticks (`channels`), a + b s0 for another file's (`files`).
+fn shift_alignment(doc: &mut J, s0: i64) {
+    for (key, back) in [("channels", 1), ("files", 0)] {
+        if let Some(J::Dict(cs)) = doc.get_mut(key) {
+            for (_, c) in cs.iter_mut() {
+                let v = match (c.get("offset_ticks"), c.get("scale")) {
+                    (J::Int(a), J::Int(b)) => J::Int(a + (b - back) * s0),
+                    (a, b) => match (num(a), num(b)) {
+                        (Some(a), Some(b)) => J::Float(a + (b - back as f64) * s0 as f64),
+                        _ => continue,
+                    },
+                };
+                c.set("offset_ticks", v);
+            }
+        }
+    }
+}
+
+/// The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part` (Python's
+/// `_fileformat.cut_extras`, wireskein-format §5.4: `convert --part K`, `--from` / `--to`): the markers and annotation
+/// rows of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from
+/// s0 to s1, both ends in; a marker's span cut to the window when it shares some of it, an annotation item kept only
+/// when it lies wholly inside; a row's `near` naming a channel not written (`channels`) made null;
+/// attach/alignment.json's offsets moved to the new tick 0. Notes, other attachments, entries of a format this
+/// version does not know and unknown entries go as they are.
+pub fn cut_extras(
+    extras: &[(String, Vec<u8>)],
+    part: i64,
+    s0: i64,
+    s1: i64,
+    channels: Option<&[String]>,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = vec![];
+    for (name, data) in extras {
+        let parse = || J::parse(&String::from_utf8_lossy(data)).map_err(|e| format!("{name}: {e}"));
+        let new = match name.as_str() {
+            MARKERS => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(MARKERS_FORMAT)).then(|| {
+                    let kept = cut_markers(&doc, part, s0, s1);
+                    doc.set("markers", J::List(kept));
+                    dumps_indent(&doc).into_bytes()
+                })
+            }
+            ANNOTATIONS => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(ANNOTATIONS_FORMAT)).then(|| {
+                    let rows = cut_rows(&doc, part, s0, s1, channels);
+                    doc.set("rows", J::List(rows));
+                    doc.dumps().into_bytes()
+                })
+            }
+            ALIGNMENT if s0 != 0 => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(ALIGNMENT_FORMAT)).then(|| {
+                    shift_alignment(&mut doc, s0);
+                    dumps_indent(&doc).into_bytes()
+                })
+            }
+            _ => None,
+        };
+        out.push((name.clone(), new.unwrap_or_else(|| data.clone())));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    fn doc(text: &str) -> J {
+        J::parse(text).unwrap()
+    }
+
+    #[test]
+    fn markers_of_the_part_cut_to_the_window() {
+        let d = doc(r#"{"format":"wireskein-markers/1","markers":[
+            {"t":5,"label":"other","part":0},
+            {"t":15,"label":"in","part":1},
+            {"t":5,"label":"before","part":1},
+            {"t":8,"end":30,"label":"span","part":1},
+            {"t":40.5,"end":60,"label":"after","part":1},
+            {"t":20,"end":20,"label":"zero","part":1}]}"#);
+        let got = cut_markers(&d, 1, 10, 40);
+        let labels: Vec<_> = got.iter().map(|m| m.get("label").s().unwrap()).collect();
+        assert_eq!(labels, ["in", "span", "zero"]);
+        assert_eq!(got[0].dumps(), r#"{"t":5,"label":"in","part":0}"#);
+        assert_eq!(got[1].dumps(), r#"{"t":0,"end":20,"label":"span","part":0}"#);
+        assert_eq!(got[2].dumps(), r#"{"t":10,"end":10,"label":"zero","part":0}"#);
+    }
+
+    #[test]
+    fn annotation_items_wholly_inside() {
+        let d = doc(r#"{"format":"wireskein-annotations/1","rows":[
+            {"name":"a","near":"SDA","items":[{"s":5,"e":12,"text":"cut"},{"s":12,"e":20,"text":"in"},
+                                              {"s":40,"text":"pt"}],"part":1},
+            {"name":"b","items":[],"part":0}]}"#);
+        let have = vec!["SCL".to_string()];
+        let got = cut_rows(&d, 1, 10, 40, Some(&have));
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0].dumps(),
+            r#"{"name":"a","near":null,"items":[{"s":2,"e":10,"text":"in"},{"s":30,"text":"pt"}],"part":0}"#
+        );
+    }
+
+    #[test]
+    fn alignment_to_the_new_tick_zero() {
+        let mut d = doc(
+            r#"{"format":"wireskein-alignment/1","channels":{"V":{"offset_ticks":1.5,"scale":2}},
+                            "files":{"x.wireskein":{"offset_ticks":3,"scale":1}}}"#,
+        );
+        shift_alignment(&mut d, 10);
+        assert_eq!(d.get("channels").get("V").get("offset_ticks"), &J::Float(11.5));
+        assert_eq!(d.get("files").get("x.wireskein").get("offset_ticks"), &J::Int(13));
+    }
+}

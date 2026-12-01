@@ -372,7 +372,7 @@ Marker:
 | `part` | integer (optional) | The part (§3.4, from 0) whose ticks these are. Absent: part 0. In a file of two parts or more, writers always give it |
 
 - `t` and `end` are ticks of the `part` (from that part's tick 0). A viewer draws the marker while it shows that part.
-- Readers refuse markers whose `part` the file does not have (writers refuse to write them).
+- Readers refuse markers whose `part` the file does not have (writers refuse to write them). `convert` of one part or an excerpt keeps the markers of what it writes, at its ticks (§5.4).
 - Unlike notes (§5), markers may be rewritten. Rewriting rewrites the whole file (the same as replacing an attachment in §5).
 
 ### 5.3 Decode annotations (`decode/annotations.json`)
@@ -399,8 +399,18 @@ Row:
 | `truncated` | integer (optional) | The row's items were cut to the first 50,000 (more would only draw noise): how many there were |
 
 - Ticks are the ticks of §3, of the row's `part` (from that part's tick 0). Decoding never crosses parts (§3.4), so rows are per part.
-- Readers refuse rows whose `part` the file does not have.
+- Readers refuse rows whose `part` the file does not have. `convert` of one part or an excerpt keeps the rows of what it writes, at its ticks (§5.4).
 - When decoded again, the entry is replaced.
+
+### 5.4 A part or an excerpt written on its own (`convert`)
+
+`wireskein convert --part K`, `--from` / `--to` and `--pins` write one part of the source, ticks [s0, s1] of it (the whole part when there is no window: s0 = 0, s1 its ticks), as a file of one part. The other entries go with it as follows (both `wireskein` and `wireskein-rs`):
+
+- **Markers** (§5.2): only those of part K. Their `part` becomes 0 (when they have one) and `t` and `end` become ticks from s0, so that each points at the same samples as in the source. A point (no `end`, or `end` equal to `t`) is kept when s0 ≤ `t` ≤ s1 (both ends included: tick s1 is the excerpt's end). A span is kept when it shares some of (s0, s1) and is cut to it (`t` at least s0, `end` at most s1); the marker has no key to say it was cut. Others are left out.
+- **Annotation rows** (§5.3): only those of part K (an empty row is kept), `part` 0. An item is kept only when it lies wholly inside: s0 ≤ `s` (and `e`) ≤ s1, moved by s0. An item across the window's edge is left out, not cut: an item has no key to say it was cut, and a cut one would show a decoded thing starting or ending where it does not. `truncated` stays the source row's (the items past its first 50,000 are not in the source either, so the excerpt may lack some). A row whose `near` names a channel not written (`--pins`) gets `near: null`.
+- **Time alignment** (§5.1): with s0 > 0, `attach/alignment.json`'s `offset_ticks` move to the new tick 0: a + (b − 1) × s0 for `channels`, a + b × s0 for `files`. The alignments of other files to this capture (in their own `files`) are not changed; they keep pointing at the source's ticks.
+- **Notes and other attachments**: as they are. A note's layout has no part or ticks (§5); one whose content names ticks still names the source's.
+- Entries of a `format` this version does not know, and unknown entries (§2.2), go as they are.
 
 ## 6. Relation to other formats
 

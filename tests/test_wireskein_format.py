@@ -401,12 +401,6 @@ def _f32(values) -> list[float]:
     return np.asarray(values, np.float32).astype(float).tolist()
 
 
-def not_markers(problems: list[str]) -> list[str]:
-    """The problems but those of the markers' and annotations' parts (convert --part carries them over as they are:
-    test_convert_part_keeps_markers_of_its_part)."""
-    return [x for x in problems if not x.startswith(("marker ", "row "))]
-
-
 # ---------------- the tests ----------------
 
 @pytest.mark.parametrize("layout", ["timeline", "segments"])
@@ -473,7 +467,7 @@ def test_one_part_saved_by_each_writer(tmp_path, writer):
     with rust_parts("none" if writer == "python" else None):
         got = run_cli("convert", src, out, "--part", "1")
     assert got[2] == 0, got
-    assert not_markers(layout_problems(out)) == []
+    assert (layout_problems(out)) == []
     a, b = py_read(src), py_read(out)
     assert b["parts"][0]["lines"] == a["parts"][1]["lines"]
     assert b["parts"][0]["analog"].keys() == a["parts"][1]["analog"].keys()
@@ -550,29 +544,104 @@ def test_wireskein_rs_reads_and_writes_what_python_writes(tmp_path, layout):
     for k in (0, 1):
         q = tmp_path / f"rs{k}.wireskein"
         assert rs("convert", p, q, "--part", k)[2] == 0
-        assert not_markers(layout_problems(q)) == []
+        assert (layout_problems(q)) == []
         assert py_read(q)["parts"][0]["lines"] == py_read(p)["parts"][k]["lines"]
     assert rs("convert", p, tmp_path / "all.wireskein")[2] == 1      # several parts: --part names one
 
 
 
-@pytest.mark.xfail(strict=True, reason="convert --part (and --from / --to) carries markers/markers.json and "
-                   "decode/annotations.json over as they are: their part numbers and ticks are the source's, so a "
-                   "reader refuses the markers of a part the new file does not have (§5.2, §5.3)")
+def _level(lines: dict, name: str, t: int) -> int:
+    """A logic line's level at tick t (py_read's lines; a line at one tick)."""
+    init, edges, step, _ = lines[name]
+    assert step == 1
+    return (init + int(np.searchsorted(edges, t, side="right"))) % 2
+
+
+@pytest.mark.parametrize("window", [None, (200, 700)])
 @pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core),
                                     pytest.param("wireskein-rs", marks=rs_cli)])
-def test_convert_part_keeps_markers_of_its_part(tmp_path, writer):
+def test_convert_part_keeps_markers_of_its_part(tmp_path, writer, window):
+    """convert --part K (and --from / --to) carries the markers and annotation rows of what it writes, at its ticks
+    (§5.4): those of other parts and outside the window left out, the rest of part 0 and pointing at the same samples
+    as in the source; a span cut to the window, an item across its edge left out; attach/alignment.json's offsets at
+    the new tick 0; notes and other attachments as they were."""
     src = synthetic(tmp_path / "src.wireskein")
     with rust_parts("none"):
         add_entries(src, 2)
+        fileformat.add_markers(src, [{"t": 333, "label": "mid", "part": 1},
+                                     {"t": 651, "label": "late", "part": 1},
+                                     {"t": 150, "end": 250, "label": "edge", "part": 1},
+                                     {"t": 900, "label": "out", "part": 1}], by="more")
+        wc.write_annotations(src, {"format": "wireskein-annotations/1", "source": "test", "rows": [
+            {"name": "r", "near": "A", "part": 1, "items": [
+                {"s": 1, "e": 2, "text": "x"}, {"s": 301, "e": 317, "text": "in"},
+                {"s": 690, "e": 710, "text": "across"}, {"s": 455, "text": "point"}]},
+            {"name": "other", "near": None, "part": 0, "items": [{"s": 3, "text": "p0"}]}]})
+        fileformat.attach(src, "alignment.json", {"format": "wireskein-alignment/1", "channels": {
+            "V": {"offset_ticks": 1.5, "scale": 1.25, "reference": "A", "via": "V"}},
+            "files": {"x.wireskein": {"capture_id": "x", "offset_ticks": 7, "scale": 2}}})
     out = tmp_path / "one.wireskein"
+    cut = ["--from", f"{window[0] / TICK:.9f}", "--to", f"{window[1] / TICK:.9f}"] if window else []
     if writer == "wireskein-rs":
-        assert rs("convert", src, out, "--part", "1")[2] == 0
+        got = rs("convert", src, out, "--part", "1", *cut)
     else:
         with rust_parts("none" if writer == "python" else None):
-            assert run_cli("convert", src, out, "--part", "1")[2] == 0
+            got = run_cli("convert", src, out, "--part", "1", *cut)
+    assert got[2] == 0, got
     assert layout_problems(out) == []
-    assert [m["label"] for m in fileformat.markers(out)] == ["start"]
+    s0, s1 = window or (0, py_read(src)["parts"][1]["ticks"])
+    a, b = py_read(src)["parts"][1]["lines"], py_read(out)["parts"][0]["lines"]
+    assert py_read(out)["parts"][0]["ticks"] == s1 - s0
+
+    marks = {m["label"]: m for m in fileformat.markers(out)}         # read without error
+    before = {m["label"]: m for m in fileformat.markers(src) if m.get("part", 0) == 1}
+    assert set(marks) == ({"start", "mid", "late", "edge", "out"} if window is None else {"mid", "late", "edge"})
+    for label, m in marks.items():
+        assert m.get("part", 0) == 0
+        t0 = max(before[label]["t"], s0)
+        assert m["t"] == t0 - s0
+        for name in ("A", "E"):                         # the same samples as in the source
+            assert _level(b, name, m["t"]) == _level(a, name, t0), (label, name)
+    assert marks["edge"]["end"] == 250 - s0                         # a span cut to the window
+    assert marks["mid"]["t"] != before["mid"]["t"] or window is None
+
+    doc = wc.annotations(out)
+    assert [r["name"] for r in doc["rows"]] == ["r"] and doc["rows"][0].get("part", 0) == 0
+    items = {it["text"]: it for it in doc["rows"][0]["items"]}
+    assert set(items) == ({"x", "in", "across", "point"} if window is None else {"in", "point"})
+    src_items = {it["text"]: it for it in wc.annotations(src)["rows"][0]["items"]}
+    for text, it in items.items():
+        for k in ("s", "e"):
+            if k in it:
+                assert it[k] == src_items[text][k] - s0
+                assert _level(b, "A", it[k]) == _level(a, "A", src_items[text][k]), (text, k)
+
+    al = json.loads(fileformat.attachments(out)["alignment.json"])
+    assert al["channels"]["V"]["offset_ticks"] == pytest.approx(1.5 + 0.25 * s0)
+    assert al["files"]["x.wireskein"]["offset_ticks"] == 7 + 2 * s0
+    assert [n["content"] for n in fileformat.notes(out)] == ["first", {"k": [1, 2.5]}]
+    assert fileformat.attachments(out)["d/readme.txt"] == b"hello"
+
+
+@pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core),
+                                    pytest.param("wireskein-rs", marks=rs_cli)])
+def test_convert_pins_leaves_near_of_a_line_not_written(tmp_path, writer):
+    """convert --pins: a row placed under a line not written has no `near` (null, §5.3), the rest as it was."""
+    src = tmp_path / "src.wireskein"
+    wc.write(src, wc.Capture(TICK, [wc.Part(None, _part(0), {})], "timeline", [], {}))
+    wc.write_annotations(src, {"format": "wireskein-annotations/1", "rows": [
+        {"name": "a", "near": "A", "items": [{"s": 4, "text": "x"}]},
+        {"name": "e", "near": "E", "items": [{"s": 5, "text": "y"}]}]})
+    out = tmp_path / "pins.wireskein"
+    if writer == "wireskein-rs":
+        got = rs("convert", src, out, "--pins", "E")
+    else:
+        with rust_parts("none" if writer == "python" else None):
+            got = run_cli("convert", src, out, "--pins", "E")
+    assert got[2] == 0, got
+    assert layout_problems(out) == []
+    assert [(r["name"], r.get("near"), r["items"]) for r in wc.annotations(out)["rows"]] == [
+        ("a", None, [{"s": 4, "text": "x"}]), ("e", "E", [{"s": 5, "text": "y"}])]
 
 
 @pytest.mark.parametrize("io_part", ["none", pytest.param(None, marks=core)])

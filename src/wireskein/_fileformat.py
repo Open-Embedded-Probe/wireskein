@@ -790,6 +790,78 @@ def extras(path: str | Path) -> dict[str, bytes]:
         return {x: z.read(x) for x in z.namelist() if x not in own and not x.endswith("/")}
 
 
+ANNOTATIONS, ANNOTATIONS_FORMAT = "decode/annotations.json", "wireskein-annotations/1"
+ALIGNMENT, ALIGNMENT_FORMAT = "attach/alignment.json", "wireskein-alignment/1"
+
+
+def _in(t, s0, s1) -> bool:
+    return isinstance(t, (int, float)) and not isinstance(t, bool) and s0 <= t <= s1
+
+
+def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
+               channels: set[str] | None = None) -> dict[str, bytes]:
+    """The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part`
+    (wireskein-format §5.4: convert --part K, --from / --to): the markers and annotation rows of that part only, their
+    ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from s0 to s1, both ends in; a
+    marker's span cut to the window when it shares some of it, an annotation item kept only when it lies wholly inside
+    (an item has no way to say it was cut); a row's `near` naming a channel not written (`channels`) made null;
+    attach/alignment.json's offsets moved to the new tick 0. Notes, other attachments, entries of a format this
+    version does not know and unknown entries go as they are."""
+    out = dict(extras)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)   # noqa: E731
+    if MARKERS in out:
+        doc = json.loads(out[MARKERS])
+        if isinstance(doc, dict) and doc.get("format") == MARKERS_FORMAT:
+            kept = []
+            for m in doc.get("markers", []):
+                if m.get("part", 0) != part or not num(m.get("t")):
+                    continue
+                t, end = m["t"], m.get("end")
+                if not num(end) or end == t:
+                    if not _in(t, s0, s1):
+                        continue
+                    m = {**m, "t": t - s0, **({"end": end - s0} if num(end) else {})}
+                else:
+                    lo, hi = min(t, end), max(t, end)
+                    if not (lo < s1 and hi > s0):
+                        continue
+                    m = {**m, "t": max(lo, s0) - s0, "end": min(hi, s1) - s0}
+                if "part" in m:
+                    m["part"] = 0
+                kept.append(m)
+            out[MARKERS] = json.dumps({**doc, "markers": kept}, ensure_ascii=False, indent=1).encode()
+    if ANNOTATIONS in out:
+        doc = json.loads(out[ANNOTATIONS])
+        if isinstance(doc, dict) and doc.get("format") == ANNOTATIONS_FORMAT:
+            rows = []
+            for r in doc.get("rows", []):
+                if r.get("part", 0) != part:
+                    continue
+                items = []
+                for it in r.get("items", []):
+                    s, e = it.get("s"), it.get("e")
+                    if _in(s, s0, s1) and (e is None or _in(e, s0, s1)):
+                        items.append({**it, "s": s - s0, **({"e": e - s0} if e is not None else {})})
+                r = {**r, "items": items}
+                if "part" in r:
+                    r["part"] = 0
+                if channels is not None and r.get("near") is not None and r["near"] not in channels:
+                    r["near"] = None
+                rows.append(r)
+            out[ANNOTATIONS] = json.dumps({**doc, "rows": rows}, ensure_ascii=False, separators=(",", ":")).encode()
+    if ALIGNMENT in out and s0:
+        doc = json.loads(out[ALIGNMENT])
+        if isinstance(doc, dict) and doc.get("format") == ALIGNMENT_FORMAT:
+            # a + b t in the source's ticks; t = t' + s0: a' = a + (b - 1) s0 for the file's own ticks, a + b s0 for
+            # another file's
+            for key, back in (("channels", 1), ("files", 0)):
+                for c in (doc.get(key) or {}).values():
+                    if isinstance(c, dict) and num(c.get("offset_ticks")) and num(c.get("scale")):
+                        c["offset_ticks"] = c["offset_ticks"] + (c["scale"] - back) * s0
+            out[ALIGNMENT] = json.dumps(doc, indent=1).encode()
+    return out
+
+
 def _rewrite(path: str | Path, drop: str) -> None:
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
