@@ -639,6 +639,19 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                 }
             }
             (LaneKind::Unread { .. }, _) => {}
+            // the compared recording's header: a rule over its lanes, its title and alignment across the plot
+            (LaneKind::RefHeader, _) => {
+                p.with_clip(lanes_clip, |p| p.rect(0.0, top, w, top + 1.5, theme(pal::ACCENT), 1.0));
+                p.text(
+                    plot_l + 4.0,
+                    cy,
+                    l.lane.label.clone(),
+                    theme(pal::ACCENT),
+                    LEFT + MIDDLE,
+                    12.0,
+                    1,
+                );
+            }
             (LaneKind::Group(_), LaneContent::Group { collapsed }) => {
                 let arrow = if *collapsed { "▷" } else { "▽" };
                 p.text(

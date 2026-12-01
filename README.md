@@ -195,16 +195,25 @@ sections along the time axis, cursors and their measurements, markers with names
 file, channel names, colours, order, groups and buses, a decode added by hand from the core's list of protocols, a
 search by words over the decoded items, exports (a table as CSV / JSON, the selected range as a recording, the view
 as PNG), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
-Files can be dropped on its window. What it keeps for you (the language, the theme, the recent files, the panels'
-layout, the keys, the channel layout of each recording) is a small file in the OS's config directory
-(`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.37).
+A test run's verification runs in the background with its progress, its captures open meanwhile. A merge of
+decoded items too narrow to tell apart (and the overview) shows the share of them that are errors, doubtful or
+unread, each in its colour as tall as its share, so a few errors among many stay a thin line. A second recording
+can be compared (the Compare panel): its lines are drawn under the main one's on the same time, aligned by an
+alignment either file holds, the probe's clock or the wall clock where both have it, else by a marker in each or by
+hand, and the cursors measure across both (an edge of one to an edge of the other).
+Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
+(`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
+theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
+own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.37).
 
 Capturing (the Capture panel, `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
 the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it
 is and what it can do, and a form built from that (never a screen per device): the lines with their ids and the
 names to record, the rate the device takes with the lines chosen, samples or seconds, one-shot, repeat (segments) or
 stream, a trigger and samples before it where the device has one, the threshold where it sets one, reduced lines,
-stop or go on at a loss, and where to write it. What the device refuses is said on the field it is about, before
+stop or go on at a loss, and where to write it; its analog lines and a trigger on one at a voltage where it has
+them, and the settings it declares beyond these (arming, the trigger's timeout, a glitch filter, hysteresis, a UART
+link's speeds, the analog rate: each drawn from its type, range, default and help, `Caps::options`). What the device refuses is said on the field it is about, before
 anything is sent. While it runs: received bytes, the backlog waiting to be written against its budget, and losses,
 as numbers and bars. The result opens as the recording (a loss shows it as a failure, what came kept), in memory
 until saved as `.wireskein` or written as it ends. Forms are kept as named presets. A device is held only while it
@@ -228,7 +237,8 @@ The same GUI core in the browser: `crates/wireskein-view-wasm` wraps it with was
 Worker (summaries stepped between frames, analyze and decode in a second worker), and the page (Solid, dockview,
 WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It has the desktop app's elements where a
 browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
-the buses found and their confidence, the command palette and keys, English and Japanese; exports are downloads (a
+the buses found and their confidence, a second recording compared under the main one, the command palette and keys,
+English and Japanese; exports are downloads (a
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
 file picker, a drop on the window or a URL; nothing reads a path. Capturing and test runs stay in the desktop app.
 `node tools/smoke.mjs` checks the built app in a headless Chrome. The built files are not in git.

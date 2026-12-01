@@ -744,6 +744,24 @@ fn draw_lanes(
                 }
             }
             (LaneKind::Unread { .. }, _) => {}
+            // the compared recording's header: a rule over its lanes, its title and alignment across the plot
+            (LaneKind::RefHeader, _) => {
+                rect_x(
+                    &mut mesh,
+                    rect.left(),
+                    rect.right(),
+                    lr.top(),
+                    lr.top() + 1.5,
+                    pal.accent,
+                );
+                plot_painter.text(
+                    pos2(plot_l + 4.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    &l.lane.label,
+                    FontId::proportional(12.0),
+                    pal.accent,
+                );
+            }
             (LaneKind::Group(_), LaneContent::Group { collapsed }) => {
                 let arrow = if *collapsed { "▷" } else { "▽" };
                 label_painter.text(

@@ -16,7 +16,8 @@ WireSkein は、機材の種類ごとの **ドライバ** を通して取り込�
 | `Device` | 開いた機材。`close()` まで保持する: `facts()`（型番、シリアル、ファームウェア: 取り込みの `meta.probe`）、`hold()`、`caps()`、`capture(&Request, &Ctl)` |
 | `Hold` | ほかの利用者に対する排他の形: `Lease`（OEP: プローブが持ち、取り込み中は更新し、host が死ねば切れる）、`Lock`（USB のインターフェースの claim、tty のロック、ロックファイル）、`None` |
 | `Caps` | できること: 線、受ける速さ、`stream` と `memory`（どちらか、または両方）とその上限（`RateLimit`: 何本までなら毎秒何サンプルまで。メモリのバイト数。トリガの前を残せるか）、モード、トリガの種類、しきい値、縮約、送る `firmware`。`Caps::check(&Request)` は超える要求を理由付きで断る。`Caps::check_field` は同じ理由を、それがどの欄のことか（`request::Field`: 線、取り方、速さ、長さ、区切り、トリガ、トリガの前、閾値、間引き …）と一緒に返す（フォームがその欄に出す） |
-| `Request` | 何を取るか。どの機材でも同じ（Python の `wireskein.sources.Request`）: 名前と機材の id の組の線、速さ、サンプル数か時間、トリガと pretrigger、モード（`OneShot`、`Repeat`、`Stream`）、損失で止めるか続けるか、ストリームのファイルの置き場、しきい値 |
+| `Request` | 何を取るか。どの機材でも同じ（Python の `wireskein.sources.Request`）: 名前と機材の id の組の線、速さ、サンプル数か時間、トリガと pretrigger、モード（`OneShot`、`Repeat`、`Stream`）、損失で止めるか続けるか、ストリームのファイルの置き場、しきい値。設定を名前で（`set_option`: 自分の項目 `arm_now`、`timeout_s`、`glitch_filter_ns`、`input_hysteresis`、`fast`、`analog_rate_hz`、`analog_samples`、または機材自身のものは `options` に） |
+| `OptionCap` | 共通の欄の外に機材が `Caps::options` で出す設定: キー、名前、種類（`Bool`、範囲付きの `Int` / `Float`、`Choice`、`IntList`）、既定、単位、説明。欄はこれだけから作る（機材ごとの画面は作らない）。`Caps::check_field` は範囲の外の値と、出していない機材自身の設定を断る |
 | `Ctl` | 呼び手が取り込みを握る口: `stop()`（別のスレッドから）、`Progress` を聞くこと（取り中か読み出し中か、受けたバイトとその総数、未処理、損失）、取れたものを見ること（`watching`: 200 ms ほどごとの `live::Live`。下を見てください） |
 | `Acquired` | 組み立てた取り込み: 区画（中に隙間のない ticks の塊）、各区画の線、落ちたもの、meta |
 | `Registry` | プログラムが知る種類。`crates/wireskein-sources::builtin()` が WireSkein のもの（`demo`、`oep`） |
@@ -44,7 +45,7 @@ wireskein-rs capture --list
 1. **専用のクレート**（`crates/wireskein-<kind>`）。`wireskein-capture` に依存する（USB は `nusb`: 純 Rust、libusb なし）。workspace と `wireskein-sources::builtin()` に足す。
 2. **`Driver::list`**: 挿さっているこの種類の機材（VID:PID、インターフェースのクラス、シリアル番号で）を、それぞれ `<kind>:<address>` で。
 3. **`Driver::open`**: アドレスを読み、機材を開き、保持する（USB のインターフェースを claim: `Hold::Lock`）。要るならファームウェアを送る（§3）。機材が自分について言うことを尋ねる。
-4. **`Device::caps`**: 線、`stream` と `memory`（線の本数ごとの上限付き）、トリガ、しきい値。`capture` は `caps.check(req)` から始める: 機材を超える要求は何も送る前に断る。
+4. **`Device::caps`**: 線、`stream` と `memory`（線の本数ごとの上限付き）、トリガ、しきい値、それ以外に受ける設定（`options`: 要求の項目のうち従うもの、たとえば `arm_now` や `glitch_filter_ns`、と機材自身のもの）。`capture` は `caps.check(req)` から始める: 機材を超える要求は何も送る前に断る。demo はアナログの線（`analog=N`）の速さと長さ、メモリ型の `arm_now` と `timeout_s` を、OEP のドライバはトリガの構え方と待つ長さ、グリッチの除去、ヒステリシス、UART のリンクの速さ、アナログの速さと長さを出す。
 5. **`Device::capture`**: 機材を設定し（速さ、線、しきい値、トリガ）、始め、共通の流れでデータを受ける - `stream::pipe(flow)` が受信の側と読む側を作る。受信の側（USB の IN 転送を多数並べたスレッド。`crates/wireskein-oep/src/transport.rs` と同じ形）が転送ごとのバイトをストリームの位置付きで置く。`stream::collect` が、時間・`Ctl::stop`・on-loss stop の損失まで、`Format::Packed` の `SpoolWorker` に読み込む（来たものを `Ctl` の見る口に渡すので、アプリは取りながら描ける）。機材を止め、機材の facts と流れの報告を `meta.probe` に入れた `Acquired` を返す。機材が誤りで止まったら、損失（`stopped`）を足し、取れた所は残す。
 6. **`Device::close`**: 止めて、インターフェースを放す。
 7. **実機なしの試験**: §4 の観察の記録に書いた「機材が送るバイト」を与える代わりの受信の側を `stream::pipe` に通す。試しの機材の試験と同じ（上限の中の止まりは何も落とさない、超えたら損失、落とした塊は損失、誤り停止は取れた所を残す）。実機では `meta.probe` の数字と、既知の信号（プローブ自身の出力、信号発生器）で確かめる。試験対象の機材が「送ったつもり」のものを正解にしない。
