@@ -32,6 +32,57 @@ fn a_summary_built_in_steps_is_the_one_built_at_once() {
     }
 }
 
+/// The summary of `l` built in steps of at most `cap` changes, against the one built at once; the most changes a
+/// step read (its level-0 counts grown).
+fn stepped_as_whole(l: &dyn EdgeSource, s0: u32, cap: usize) -> u64 {
+    let whole = build_lod(l, s0);
+    let mut b = LodBuild::new(l, s0).max_edges(cap);
+    let mut lod = b.empty(l.initial());
+    let (mut most, mut before) = (0u64, 0u64);
+    loop {
+        let more = b.step(l, &mut lod);
+        let now: u64 = lod.levels[0].count.iter().map(|&c| c as u64).sum();
+        // (a step's changes counted once their bucket closes: at most the cap and the bucket left open before)
+        most = most.max(now - before);
+        before = now;
+        if !more {
+            break;
+        }
+    }
+    assert_eq!(lod.built_until, l.n_ticks());
+    assert_eq!(lod.levels.len(), whole.levels.len(), "cap {cap}");
+    for (a, w) in lod.levels.iter().zip(&whole.levels) {
+        assert_eq!(a.count, w.count, "cap {cap}");
+        assert_eq!(a.ends, w.ends, "cap {cap}");
+    }
+    most
+}
+
+#[test]
+fn a_summary_built_in_steps_bounded_by_changes_is_the_same() {
+    // made-up lines: a step stopped at the cap ends at the last change read
+    let (n, lines) = synth_lines(200_000, 3);
+    for l in &lines {
+        let s0 = shift_for(n, l.approx_edges(), 32);
+        for cap in [1, 7, 100, 4096] {
+            let most = stepped_as_whole(l, s0, cap);
+            assert!(most <= cap as u64 + 32 * 8, "cap {cap}: {most}");
+        }
+    }
+    // in memory: a burst in one bucket, changes at one tick (more than the cap: that tick read whole), quiet
+    // stretches
+    let mut edges: Vec<i64> = (0..5000).map(|k| 1000 + k).collect();
+    edges.extend(std::iter::repeat_n(10_000, 50));
+    edges.extend([10_001, 10_002, 10_002, 10_003]);
+    edges.extend((0..2000).map(|k| 50_000 + k * 37));
+    let src = VecEdges::new(1, 200_000, edges);
+    for s0 in [0, 3, 6] {
+        for cap in [1, 2, 49, 50, 51, 1000, usize::MAX] {
+            stepped_as_whole(&src, s0, cap);
+        }
+    }
+}
+
 #[test]
 fn a_view_read_exactly_close_and_by_columns_far() {
     // a change every 10 ticks over 100,000 ticks

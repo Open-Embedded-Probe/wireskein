@@ -391,8 +391,8 @@ pub struct SynthAnalysisWork {
     out: Option<Analysis>,
 }
 
-/// The made-up transactions a step makes.
-pub const SYNTH_STEP: usize = 2048;
+/// The made-up transactions a step makes (about 1 ms natively; 2048 held the web's core worker 20 to 30 ms).
+pub const SYNTH_STEP: usize = 512;
 
 impl SynthAnalysisWork {
     pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {

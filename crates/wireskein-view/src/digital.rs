@@ -393,13 +393,21 @@ pub fn build_lod(src: &dyn EdgeSource, shift0: u32) -> Lod {
     lod
 }
 
+/// Changes read a step while building in steps (`LodBuild`) at most: a step bounded by its work, not by its ticks
+/// alone, so it holds a frame on the web a few ms whatever the line (a line made on the fly makes each change from
+/// a hash, several times the cost of one read from memory; a burst puts many changes in a few buckets).
+pub const STEP_EDGES: usize = 1 << 16;
+
 /// A line's summary built a block at a time (`step`), so a view draws what is built while the rest is read, on any
 /// thread or none: the summary job (`job::SummaryJob`) steps it and hands each block to the summary a view reads.
+/// A block is at most `4 << 14` level-0 buckets and at most `STEP_EDGES` changes; the summary is the same however
+/// it is cut.
 pub struct LodBuild {
     shift0: u32,
     n: Tick,
     t: Tick,
     step: Tick,
+    max_edges: usize,
     builder: LodBuilder,
     buf: Vec<Tick>,
     done: bool,
@@ -415,10 +423,16 @@ impl LodBuild {
             n,
             t: 0,
             step: block_ticks(shift0) * 4,
+            max_edges: STEP_EDGES,
             builder: LodBuilder::new(n, src.initial(), shift0),
             buf: Vec::new(),
             done: false,
         }
+    }
+    /// At most `n` changes read a step (at least 1; `STEP_EDGES` by default).
+    pub fn max_edges(mut self, n: usize) -> Self {
+        self.max_edges = n.max(1);
+        self
     }
     /// The empty summary this build fills.
     pub fn empty(&self, initial: u8) -> Lod {
@@ -436,9 +450,22 @@ impl LodBuild {
             self.done = true;
             return false;
         }
-        let t1 = (self.t + self.step).min(self.n);
+        let mut t1 = (self.t + self.step).min(self.n);
         self.buf.clear();
-        src.edges_in(self.t, t1, usize::MAX, &mut self.buf);
+        if !src.edges_in(self.t, t1, self.max_edges, &mut self.buf) {
+            // stopped at the cap: this block ends at the last change read, which (with any other at its tick) the
+            // next one reads again; changes all at one tick: that tick read whole
+            let last = *self.buf.last().expect("a cap of at least one change");
+            let keep = self.buf.partition_point(|&e| e < last);
+            if keep == 0 {
+                self.buf.clear();
+                src.edges_in(self.t, last + 1, usize::MAX, &mut self.buf);
+                t1 = last + 1;
+            } else {
+                self.buf.truncate(keep);
+                t1 = last;
+            }
+        }
         for &e in &self.buf {
             self.builder.push(e);
         }

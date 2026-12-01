@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 use wireskein_view::analog::AnalogLine;
-use wireskein_view::digital::{EdgeSource, LineView, VecEdges, build_lod, read_view, shift_for};
+use wireskein_view::digital::{EdgeSource, LineView, LodBuild, VecEdges, build_lod, read_view, shift_for};
 use wireskein_view::shapes::digital_segs;
 use wireskein_view::synth::{fake_track, synth_analog, synth_lines};
 use wireskein_view::tiles::{TileCache, tile_viewport, tiles_for};
@@ -154,6 +154,60 @@ fn main() {
     }
     let b = t.elapsed().as_secs_f64() / 100.0 * 1e6;
     println!("  whole view, one line: summary {a:.0} µs, a binary search a pixel {b:.0} µs ({cnt})");
+
+    // jobs in steps as the session steps them (the web steps them between frames: a step holds the frame it runs
+    // in): the whole time and the steps' median, 99th percentile, longest (and the last: a job's finish)
+    let report = |name: &str, total: f64, mut ms: Vec<f64>| {
+        let last = *ms.last().unwrap_or(&0.0);
+        ms.sort_by(f64::total_cmp);
+        let at = |q: f64| ms[((ms.len() - 1) as f64 * q).round() as usize];
+        println!(
+            "{name} in steps: {total:.2} s, {} steps, median {:.2} ms, p99 {:.2} ms, longest {:.2} ms, last {last:.2} ms",
+            ms.len(),
+            at(0.5),
+            at(0.99),
+            at(1.0)
+        );
+    };
+    let stepped = |name: &str, srcs: &[&dyn EdgeSource]| {
+        let t = Instant::now();
+        let mut ms = vec![];
+        for &l in srcs {
+            let mut b = LodBuild::new(l, shift_for(l.n_ticks(), l.approx_edges(), per_bucket));
+            let mut lod = b.empty(l.initial());
+            loop {
+                let ts = Instant::now();
+                let more = b.step(l, &mut lod);
+                ms.push(ts.elapsed().as_secs_f64() * 1e3);
+                if !more {
+                    break;
+                }
+            }
+        }
+        report(name, t.elapsed().as_secs_f64(), ms);
+    };
+    stepped(
+        "summaries, made-up lines",
+        &lines.iter().map(|l| l as &dyn EdgeSource).collect::<Vec<_>>(),
+    );
+    stepped("summary, 1e7 in memory", &[&ve]);
+    // the made-up analysis a synth recording gets (500 000 items for 1e8)
+    {
+        use wireskein_view::job::{JobControl, SynthAnalysisWork, Work};
+        let ctl = JobControl::default();
+        let mut w = SynthAnalysisWork::new(500_000, n, None);
+        let t = Instant::now();
+        let mut ms = vec![];
+        loop {
+            let ts = Instant::now();
+            let more = w.step(&ctl);
+            ms.push(ts.elapsed().as_secs_f64() * 1e3);
+            if !more {
+                break;
+            }
+        }
+        report("made-up analysis", t.elapsed().as_secs_f64(), ms);
+    }
 
     // annotations
     let t = Instant::now();

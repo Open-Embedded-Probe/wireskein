@@ -10,7 +10,7 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | Module | What |
 | --- | --- |
 | `document` | A recording opened (.wireskein, .sr, .vcd through wireskein-io; by path, by its bytes, or made up): the part in view (digital lines with their summaries, analog channels), the parts, gaps and losses of the whole, its markers and notes, the analysis once a job gives it |
-| `job` | Background work as jobs: a line's summary (a block a step, drawn as it grows), analyze ("all" mode, a long part in pieces), decode with a spec's buses (the manual way). Progress and cancel shared with the job wherever it runs |
+| `job` | Background work as jobs: a line's summary (a block a step, at most `digital::STEP_EDGES` changes, drawn as it grows), analyze ("all" mode, a long part in pieces), decode with a spec's buses (the manual way). Progress and cancel shared with the job wherever it runs |
 | `analysis` | Claims and their layers (coarse first) as annotation tracks and list rows; confidence (confirmed / likely / ambiguous / as declared, unread activity, restored clocks, glitches removed, cut short) |
 | `session` | All the state: the recording, the layout, wave views (time window, zoom and pan with limits, going back, linked or not), the time base, the pointer, a pair of cursors, the selected range and item, the search, the results lists, the language, the keymap. Changed only by `apply(Command)` |
 | `command` | Every change as a `Command` (serde, so a session replays from a JSON log); the catalogue of named commands (id, English and Japanese label, default key), `Keymap`, `palette` (fuzzy over both languages) |

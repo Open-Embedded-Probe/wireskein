@@ -228,10 +228,15 @@ function check(ok, what) {
     180000,
   );
   check(done, 'synth-1e8: summarised and analysed');
-  const longest = await page.evaluate(() => window.__wsk.perf.timings.longestStepMs);
-  console.log(`[synth-1e8] the core worker's longest job step: ${longest?.toFixed(1)} ms`);
-  // the made-up analysis made at once held it 887 ms (gui study §18.7); now its steps are a few ms and the longest
-  // are the made-up lines' summary steps (90 to 250 ms here, SwiftShader on a loaded machine)
+  const t = await page.evaluate(() => window.__wsk.perf.timings);
+  const longest = t.longestStepMs;
+  console.log(
+    `[synth-1e8] the core worker's longest job step: ${longest?.toFixed(1)} ms; ${t.stepsOver16Ms} of ${t.steps} steps over 16 ms`,
+  );
+  // the made-up analysis made at once held it 887 ms (gui study §18.7), the made-up lines' summary steps 90 to
+  // 250 ms (§18.9); both are bounded by their work now (§18.10): a few ms a step, under 16 ms on a machine with
+  // room. Times are wall times: where the machine takes the worker away (a loaded machine) a step can take tens of
+  // ms, so only half a second fails here
   check(longest !== null && longest < 500, `synth-1e8: no step holds the frames half a second (${longest?.toFixed(1)} ms)`);
   await page.close();
 }
