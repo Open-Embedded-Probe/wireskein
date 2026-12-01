@@ -147,7 +147,7 @@ analyze の書き出し（`--mode final`、`depth` まで）の層。刻みは�
 | --- | --- |
 | `i2c` | `transactions`: `s`、`e`、`addr`、`rw`、`addr_ack`、`bytes`（16 進）、`acks`、`start_cond`（S / Sr）、`end_cond`（P / Sr / null: 区間の終わりで開いたまま）、`scl_low_ticks`、`restored`（Python のエンジンだけ、§5。補ったクロックの tick: 遅い立ち上がりで 1 サンプルより短く切られたもの。読みが 1 つに決まる所に置く）、`scl_waits`（`[{after_word, bit, ticks, s}]`）。区間の終わりで切れたものは `complete: false` と `pending_bits`。1 クロック足りず、中に SCL の待ちがある取引も同じで、`clock_lost`（待ちの tick: クロックを引き延ばすターゲットを待ちきれずに諦めたコントローラが、見えないクロックを打った。待ちのどこかは分からず、その後のビットを両者が別々に数えたかもしれない）を付ける: 待ちの入る語（または待ちの直後の語）から後は読まず、そのビットをサンプルしたまま `pending_bits` に置く。`end_cond` はそのまま |
 | 独自のプロトコル（[独自のプロトコル](protocols.ja.md)） | バスの下に、その名前で: `{"messages", "checks_passed", "checks_failed"}`。チェックが通ったときに出て、そのときはバスの最終の読み |
-| `spi` | `transfers`: `s`、`e`（最初と最後の標本のビット）と、データのピンごとのバイト（16 進、チャンネルの名前の下）。SD のコマンドを読めたら、横に `sd`（capture-test-guide §4.8）。CS があれば `modes`: SCK の待機のレベルに合う 2 つのモードそれぞれの `readable`（そのサンプルの辺でどのデータ線も変わらない）と、そのモードで読んだ `bytes`（MSB から）。`modes_ok` は読めるもの。読めるモードが 1 つならモードが決まる。読めるモードのバイトが同じなら、見分けなくてよい。Rust のエンジンが読むデータの線は 2 本まで（§5） |
+| `spi` | `transfers`: `s`、`e`（最初と最後の標本のビット）と、データのピンごとのバイト（16 進、チャンネルの名前の下）。SD のコマンドを読めたら、横に `sd`（capture-test-guide §4.8）。CS があれば `modes`: SCK の待機のレベルに合う 2 つのモードそれぞれの `readable`（そのサンプルの辺でどのデータ線も変わらない）と、そのモードで読んだ `bytes`（MSB から）。`modes_ok` は読めるもの。読めるモードが 1 つならモードが決まる。読めるモードのバイトが同じなら、見分けなくてよい |
 | `uart` | `nmea`、`modbus_rtu`（チェックサム / CRC が通ったもの）、`lines`（テキストの行、文字列で、刻みは無い）か `bytes`（`{"s": [...], "hex"}`。9 データビットなら `hex` は文字ごとの下位 8 ビット、`bit8` は 9 ビット目を `"0"` / `"1"` で順に。マルチドロップではアドレスの印）: 最終の読みは、読めたもののうちこの順で最初のもの（GPS の文は、テキストの行ではなく `nmea`）。`--mode all` ではさらに `chars`（`s`、`value`、`ok`: 文字ごと）、`blocks`（`s`、`e`、`unit_samples`: 1 つのビットの長さで読んだ範囲と、そのサンプル数）、`breaks`（その刻み） |
 | `can` | `frames`: `s`、`id`、`ide`（1: 拡張の識別子）、`dlc`、`data`（16 進。DLC が運ぶバイト。CAN FD は 64 まで）、`ack`、`ok`。CAN FD のフレームは `fd: true`、`brs`、`esi` と、BRS のあるものは `data_ratio`（データ相の速さの名目の速さに対する比）も。FD のフレームのある線は `params.fd`、`bitrate`、`data_bitrate`（フレームが 1 つの速さに切り替わるとき） |
 | `dali` | `frames`: `s`、`e`、`kind`（`forward`: コントローラの 16 ビット、`backward`: 機器の 8 ビット）、`data`（コマンドか明るさのバイト、応答）、前向きのフレームは `addr_byte` とその読み `to`（`short` / `group` / `broadcast` / `special`）、`address`、`selector`（`command` / `arc_power`）、`ok`。役割は `dali` |
@@ -241,8 +241,7 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
   1 サンプルがひげのフィルタより短い速さ（40 MS/s 以上）では、Python はその見方だけで読み、Rust はほかの見方と並べて
   読んで、ほかの方がよく読めればそれを残す（そのときは `restored` が無い）。SDA が SCL の立ち上がりと同じサンプルで
   変わると、Rust はデータのビット、Python は STOP と読む（Rust の方が語が 1 つ多い）。
-- SPI: 遅く標本した速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。転送の `s` と `e`: Rust は読んだ窓
-  （CS の窓か、クロックのかたまり）、Python は最初と最後の標本の辺（ビット・語・モードは同じ）。
+- SPI: 遅く標本した速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。
 - `params` と `evidence`: 書いたキーのほかは、エンジンごと（I2C: Python は `sample_edge`、`declared`、Rust は
   `deglitch`、`clean`: I2C の入力が見るとおりの線で読んだときは `i2c_input`、Python の同じ名前の見方。SPI: Python は
   レベルを指定しないと `cs_active` が null、`declared`、`delimiter`、Rust は `cs_active` に読んだレベル、`clean`）。

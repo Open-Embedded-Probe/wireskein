@@ -250,6 +250,8 @@ fn unexplained<'a>(
 struct Pending {
     /// the transfers' frames: [a, b) of the sampling edges
     frames: Vec<(usize, usize)>,
+    /// the transfers' windows (a select's, or a burst of the clock): a target's selections on a shared bus (`shared`)
+    windows: Vec<(i64, i64)>,
     rise: bool,
     des: Vec<Vec<i64>>,
     cpol: u8,
@@ -429,6 +431,7 @@ fn read(
     let mut cut_windows = 0usize; // of those windows, the ones the capture starts or ends in
     let mut values = vec![];
     let mut frames = vec![];
+    let mut spans = vec![];
     for (&(a, b), &(pa, pb)) in w.iter().zip(&ww) {
         let lo = take.partition_point(|&x| x < pa);
         let hi = take.partition_point(|&x| x < pb);
@@ -451,14 +454,17 @@ fn read(
         }
         let t = &take[lo..hi];
         frames.push((lo, hi));
+        spans.push((a, b));
         counts.push(t.len());
         // (a window the capture starts or ends in: its transfer cut, its bits no count of a transfer's - a select's
         // window from the capture's start or to its end, a burst of the clock nearer either than its gaps)
         let edge = if cs.is_some() { 0.0 } else { 4.0 * ck.half };
         cut.push(a as f64 <= edge || b as f64 >= n as f64 - edge);
+        // (its times its first and last sampling edge, as Python's: the window it was read in is the select's, or
+        // the clock's burst, and wider)
         let mut tr = Map::new();
-        tr.insert("s".into(), json!(a));
-        tr.insert("e".into(), json!(b));
+        tr.insert("s".into(), json!(t[0]));
+        tr.insert("e".into(), json!(t[t.len() - 1]));
         for (d, de) in datas.iter().zip(&des) {
             let bits: Vec<u8> = t.iter().map(|&x| level_at(de, d.initial, x)).collect();
             let bytes: Vec<u8> = bits
@@ -682,6 +688,7 @@ fn read(
         },
         Pending {
             frames,
+            windows: spans,
             rise,
             des,
             cpol,
@@ -694,7 +701,9 @@ fn read(
 /// keeping to it best as data (each read alone and the two together), and all the lines keeping to it (QSPI).
 pub fn candidates(view: &View) -> Vec<Candidate> {
     // (each reading kept with its bits and its modes' members, written as JSON for the readings kept only)
-    let mut best: std::collections::BTreeMap<Vec<(String, String)>, (Candidate, Sampled, String)> = Default::default();
+    // (and its transfers' windows, a target's selections where the bus is shared)
+    type Kept = (Candidate, Sampled, String, Vec<(i64, i64)>);
+    let mut best: std::collections::BTreeMap<Vec<(String, String)>, Kept> = Default::default();
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
         .channels
@@ -874,28 +883,29 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     sets.push(set);
                 }
                 for set in sets {
-                    if let Some((mut c, p)) = read(view, clk, ck, cs, &set) {
+                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set) {
                         c.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
                             // (the modes where a select frames the transfers, as Python's)
                             let m = cs.map(|cs| modes(ck, cs, &set, &p, view.n_samples)).unwrap_or_default();
+                            let ws = std::mem::take(&mut p.windows);
                             let bits = bits_of(clk, ck, &set, p, width(how, ck.half));
-                            best.insert(key, (c, bits, m));
+                            best.insert(key, (c, bits, m, ws));
                         }
                     }
                 }
             }
         }
     }
-    let mut out: Vec<Candidate> = best
+    let (mut out, windows): (Vec<Candidate>, Vec<Vec<(i64, i64)>>) = best
         .into_values()
-        .map(|(mut c, bits, m)| {
+        .map(|(mut c, bits, m, ws)| {
             c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
-            c
+            (c, ws)
         })
-        .collect();
-    out.extend(shared(view, &out));
+        .unzip();
+    out.extend(shared(view, &out, &windows));
     out
 }
 
@@ -1035,7 +1045,8 @@ pub const SHARED_FREE: usize = 2; // transfers outside every captured select: a 
 /// shared, each select's own reading counting the other targets' transfers against it. Selections that never
 /// overlap and hold the clock's bursts between them are the bus: one candidate of all its lines, its targets'
 /// readings in its layers (`targets`), each a claim of its own when the bus is chosen.
-fn shared(view: &View, cands: &[Candidate]) -> Vec<Candidate> {
+/// `windows`: each candidate's transfers' windows (its selections; the transfers' own times are their sampling edges').
+fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<Candidate> {
     let mut by: std::collections::BTreeMap<(String, Vec<String>), Vec<&Candidate>> = Default::default();
     // the lines read without a select: a target whose CS is not captured (Python's `free` member)
     let mut nocs: std::collections::BTreeMap<(String, Vec<String>), &Candidate> = Default::default();
@@ -1098,15 +1109,12 @@ fn shared(view: &View, cands: &[Candidate]) -> Vec<Candidate> {
             let out = (f * f * (e("covered") / 0.9).min(1.0) * e("inside") * e("single_window")).max(1e-12);
             (c.score / out).min(0.99)
         };
+        // (a target's selections: the windows its transfers were read in)
         let spans = |c: &Candidate| -> Vec<(i64, i64)> {
-            let v: Value = serde_json::from_str(c.layers.get()).unwrap_or(Value::Null);
-            let mut s: Vec<(i64, i64)> = v["transfers"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|t| Some((t["s"].as_i64()?, t["e"].as_i64()?)))
-                        .collect()
-                })
+            let mut s = cands
+                .iter()
+                .position(|x| std::ptr::eq(x, c))
+                .and_then(|i| windows.get(i).cloned())
                 .unwrap_or_default();
             s.sort();
             s
@@ -1329,6 +1337,12 @@ mod tests {
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         assert_eq!(lay["transfers"][2]["MOSI"], json!("a55a"), "{lay}");
         assert!(c.score > 0.5, "{:?}", c.evidence);
+        // (a transfer's times its first and last sampling edge, as Python's: the rises, not the select's window)
+        let rises: Vec<i64> = clk.iter().step_by(2).copied().collect();
+        for (k, tr) in lay["transfers"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(tr["s"], json!(rises[16 * k]), "{tr}");
+            assert_eq!(tr["e"], json!(rises[16 * k + 15]), "{tr}");
+        }
     }
 
     #[test]

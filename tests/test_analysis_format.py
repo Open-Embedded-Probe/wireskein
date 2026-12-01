@@ -259,6 +259,10 @@ def test_the_engines_differ_only_as_documented(captures, monkeypatch):
         lr = [_keys(c["layers"]) for p in rs["parts"] for c in p["claims"] if c["protocol"] == name]
         if name == "spi":
             assert all({"period_ns", "high_ns"} <= set(x["transfers"]) for x in lp + lr)     # timed by both
+            # (each transfer the same, its s and e its first and last sampling edge in both)
+            tp, tr = ([c["layers"]["transfers"] for p in d["parts"] for c in p["claims"] if c["protocol"] == name]
+                      for d in (py, rs))
+            assert tp and tp == tr
         assert lp and lp == lr, name
         every = {**spec, "buses": [{**b, "layers": ["*"]} for b in spec["buses"]]}
         py, rs = (run(e, lambda p=path, s=every: decode.decode_file(p, s)) for e in ("none", None))
