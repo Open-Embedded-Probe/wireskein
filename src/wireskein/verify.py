@@ -200,8 +200,8 @@ def check_square(cap, x):
     rows = _pulse_rows(ch)
     per = cap.rate / x["freq_hz"]
     bad = np.abs(rows[:, 2] - per) > x["freq_rel"] * per + ch.step + 1
-    if x.get("duty") is not None:
-        bad |= np.abs(rows[:, 1] - x["duty"] * per) > x["duty_abs"] * per + ch.step + 1
+    if x.get("duty") is not None:                   # the duty of each period: its high against its own period
+        bad |= np.abs(rows[:, 1] - x["duty"] * rows[:, 2]) > x["duty_abs"] * rows[:, 2] + ch.step + 1
     out = {**p, "freq_error": ferr, "outliers": int(np.sum(bad))}
     # against an ideal grid: the nominal period from the first rising edge, and the period that fits best
     e = np.asarray(ch.edges)
@@ -2085,8 +2085,12 @@ def check_becomes(cap, x):
         if not len(rows):
             return False, {"edges": int(len(e))}, "no whole period"
         m = np.abs(rows[:, 2] - per) <= ptol
+        # a duty is each period's own (its high against its period, the period within freq_rel); a high time is a time
+        want_high = x["duty"] * rows[:, 2] if x.get("duty") is not None else high
         if high is not None:
-            m &= np.abs(rows[:, 1] - high) <= htol
+            htol = (np.maximum(x["duty_abs"] * rows[:, 2], (x.get("high_rel") or 0) * want_high) + q
+                    if x.get("duty") is not None else htol)
+            m &= np.abs(rows[:, 1] - want_high) <= htol
         k = len(m)
         while k > 0 and m[k - 1]:
             k -= 1                                       # rows[k:] all match: the state reached
@@ -2097,7 +2101,9 @@ def check_becomes(cap, x):
                        freq_hz=rate / float(np.median(tail[:, 2])), high_s=float(np.median(tail[:, 1])) / rate,
                        duty=float(np.median(tail[:, 1] / tail[:, 2])),
                        worst_period_rel=float(np.max(np.abs(tail[:, 2] - per)) / per),
-                       worst_high_s=(float(np.max(np.abs(tail[:, 1] - high))) / rate if high is not None else None))
+                       worst_high_s=(float(np.max(np.abs(tail[:, 1] - (x["duty"] * tail[:, 2] if x.get("duty") is not None
+                                                                      else high)))) / rate
+                                     if high is not None else None))
         if len(tail) < x["min_periods"]:
             bad = rows[k - 1] if k else None
             return False, got, (f"{len(tail)} whole periods in the state at the end, want {x['min_periods']}"

@@ -789,7 +789,8 @@ fn check_square(cap: &Cap, x: &J) -> Out {
         .map(|r| {
             let mut b = (r[2] as f64 - per).abs() > freq_rel * per + tol;
             if let Some(d) = duty {
-                b |= (r[1] as f64 - d * per).abs() > duty_abs * per + tol;
+                // the duty of each period: its high against its own period
+                b |= (r[1] as f64 - d * r[2] as f64).abs() > duty_abs * r[2] as f64 + tol;
             }
             b
         })
@@ -1117,9 +1118,22 @@ fn check_becomes(cap: &Cap, x: &J) -> Out {
         if rows.is_empty() {
             return out(V::Ng, jd! {"edges" => e.len()}, "no whole period");
         }
+        // a duty is each period's own (its high against its period, the period within freq_rel); a high time is a time
+        let duty = x.get("duty").f();
+        let duty_abs = x.get("duty_abs").f().unwrap_or(0.01);
+        let high_rel = x.get("high_rel").f().unwrap_or(0.0);
+        let want = |r: &[i64; 3]| -> Option<(f64, f64)> {
+            match duty {
+                Some(d) => {
+                    let w = d * r[2] as f64;
+                    Some((w, (duty_abs * r[2] as f64).max(high_rel * w) + q))
+                }
+                None => high.map(|h| (h, htol)),
+            }
+        };
         let m: Vec<bool> = rows
             .iter()
-            .map(|r| (r[2] as f64 - per).abs() <= ptol && high.is_none_or(|h| (r[1] as f64 - h).abs() <= htol))
+            .map(|r| (r[2] as f64 - per).abs() <= ptol && want(r).is_none_or(|(w, t)| (r[1] as f64 - w).abs() <= t))
             .collect();
         let mut k = m.len();
         while k > 0 && m[k - 1] {
@@ -1145,7 +1159,12 @@ fn check_becomes(cap: &Cap, x: &J) -> Out {
             got.set(
                 "worst_high_s",
                 match high {
-                    Some(h) => J::Float(p1.iter().map(|v| (v - h).abs()).fold(f64::NEG_INFINITY, f64::max) / rate),
+                    Some(_) => J::Float(
+                        tail.iter()
+                            .map(|r| (r[1] as f64 - want(r).map_or(0.0, |(w, _)| w)).abs())
+                            .fold(f64::NEG_INFINITY, f64::max)
+                            / rate,
+                    ),
                     None => J::Null,
                 },
             );

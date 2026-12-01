@@ -206,3 +206,20 @@ def test_the_state_before_does_not_turn_on_a_rise_at_the_bound(tmp_path):
     for a in (15_000, 14_900):
         r = run(tmp_path / str(a), lv, [("stop", a, 29_000, [becomes("P", level=0)])])["stop"]
         assert r["status"] == "ok" and r["measured"]["before"] == {"period_s": 0.001, "high_s": 0.0005}, (a, r)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("engine", ["none", "verify"])
+def test_a_duty_is_each_periods_own(tmp_path, monkeypatch, engine):
+    """A duty is the high against the period it is in: a PWM 1.3 % fast (an RC oscillator, within freq_rel) at the
+    duty asked for passes, though its high is 1.3 % short of the nominal period's share (2026-12-01, a CH32V003's
+    HSI: 987 us periods with 741 us highs against 1 kHz at 192/255 = 0.7529, duty_abs 0.01). Both engines."""
+    monkeypatch.setenv("WIRESKEIN_RUST", engine)
+    lv = wave([("level", 0, 2000), ("pulses", 741, 987, 40)])
+    r = run(tmp_path, lv, [("b", 1000, 41_000, [becomes("P", freq_hz=1000, duty=192 / 255, freq_rel=0.02, duty_abs=0.01)]),
+                           ("s", 1000, 41_000, [square("P", 1000, 192 / 255, freq_rel=0.02, duty_abs=0.01)])])
+    assert r["b"]["status"] == "ok" and r["s"]["status"] == "ok", (r["b"], r["s"])
+    assert r["s"]["measured"]["outliers"] == 0, r["s"]["measured"]
+    assert r["b"]["measured"]["worst_high_s"] < 5e-6, r["b"]["measured"]   # 743.2 - 741 us (was 11.9 us against the nominal period)
