@@ -255,8 +255,21 @@ fn fits(n: usize) -> bool {
 
 /// The I2C reading of (scl, sda), or None where nothing frames.
 pub fn read(view: &View, scl: &Channel, sda: &Channel) -> Option<Candidate> {
+    read_restored(view, scl, sda, &[])
+}
+
+/// The I2C reading of (scl, sda) where the clocks at `restored` were put back (`i2cin::input`): each transaction
+/// holding one tells it (`restored`, as Python's `_adapt_i2c`).
+fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64]) -> Option<Candidate> {
     let (frs, clear, conds, quiet, lows, moved, near_told, _) = frames(scl, sda);
-    read_frames(view, scl, sda, frs, (clear, conds, quiet, lows, moved, near_told))
+    read_frames(
+        view,
+        scl,
+        sda,
+        frs,
+        (clear, conds, quiet, lows, moved, near_told),
+        restored,
+    )
 }
 
 /// The bits a reading of (scl, sda) sampled, its lines settled by `deglitch` (framed again: for the reading kept
@@ -311,6 +324,7 @@ fn read_frames(
     sda: &Channel,
     frs: Vec<Frame>,
     (clear, conds, quiet, lows, moved, near_told): (usize, usize, usize, usize, usize, usize),
+    restored: &[i64],
 ) -> Option<Candidate> {
     // every frame counts, a START and a STOP with no clock between too: SDA moves while SCL is high only for its
     // conditions on I2C, where another line idling beside SCL makes them by the hundred
@@ -364,9 +378,10 @@ fn read_frames(
             continue;
         }
         let ts = sampled(f);
+        let (s, e) = (ts.first().copied().unwrap_or(f.s), ts.last().copied().unwrap_or(f.e));
         let mut t = Map::new();
-        t.insert("s".into(), json!(ts.first().copied().unwrap_or(f.s)));
-        t.insert("e".into(), json!(ts.last().copied().unwrap_or(f.e)));
+        t.insert("s".into(), json!(s));
+        t.insert("e".into(), json!(e));
         if let Some(&b0) = bytes.first() {
             t.insert("addr".into(), json!(b0 >> 1));
             t.insert("rw".into(), json!(if b0 & 1 == 1 { "read" } else { "write" }));
@@ -403,6 +418,11 @@ fn read_frames(
                     .collect::<Vec<_>>()
             ),
         );
+        // (a clock restored inside it, from its first rise to its last: Python's `_adapt_i2c`)
+        let back: Vec<i64> = restored.iter().copied().filter(|&at| s <= at && at <= e).collect();
+        if !back.is_empty() {
+            t.insert("restored".into(), json!(back));
+        }
         txs.push(Value::Object(t));
     }
     // SDA saying one thing again and again is no data
@@ -614,6 +634,37 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             }
             // (the best reading with the lines it read them on and their settling: its bits sampled at the end)
             let mut best: Option<(Candidate, Vec<i64>, Vec<i64>, i64)> = None;
+            // the lines as an I2C input sees them, a clock clipped shorter than a sample restored where one reading
+            // is left (Python's i2c_input view, where it changes something): read first at a rate that shows t_SP
+            // (2 samples or more in it: Python reads that view alone there, so a reading as good on another view
+            // does not take the restored clocks away), after the width views slower (Python's last view there).
+            // (The other views stay read beside it where t_SP shows: read alone there, as Python's, it read 189 of
+            // Python's 224 restored transactions on tests/data against 31, but an address probed again and again
+            // unanswered - one value - weighs half here (`varied`) and 25 of h417_slow's stream captures fell from
+            // confirmed to ambiguous: bench/notes/2026-11-24-rust-plan.ja.md §55)
+            let input = crate::i2cin::input(
+                (a.edges, a.initial),
+                (b.edges, b.initial),
+                view.rate,
+                crate::i2cin::SPIKE_S,
+                None,
+            );
+            let spike_k = (crate::i2cin::SPIKE_S * view.rate - 1e-9).ceil() as i64;
+            let first = spike_k >= 2;
+            let read_input = |best: &mut Option<(Candidate, Vec<i64>, Vec<i64>, i64)>| {
+                let Some((ea, eb, restored)) = &input else { return };
+                let (ca, cb) = (Channel::new(a.name, a.initial, ea), Channel::new(b.name, b.initial, eb));
+                if let Some(mut c) = read_restored(view, &ca, &cb, restored)
+                    && best.as_ref().is_none_or(|x| c.score > x.0.score)
+                {
+                    c.params.insert("deglitch".into(), json!(spike_k.max(0)));
+                    c.params.insert("clean".into(), json!("i2c_input"));
+                    *best = Some((c, ea.clone(), eb.clone(), spike_k.max(0)));
+                }
+            };
+            if first {
+                read_input(&mut best);
+            }
             for (k, ea, eb) in views(a, b) {
                 let (ca, cb) = (
                     Channel::new(a.name, a.initial, &ea),
@@ -625,6 +676,9 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     c.params.insert("deglitch".into(), json!(k));
                     best = Some((c, ea, eb, k));
                 }
+            }
+            if !first {
+                read_input(&mut best);
             }
             // SCL rebuilt from its period, SDA's bounces merged (Python's rebuilt views of a group, SPI's here): a
             // clock of a few samples a half bouncing through it has no width a filter tells from its own runs (read

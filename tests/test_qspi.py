@@ -141,3 +141,37 @@ def test_hardware_esp_idf_spi_master(name):
     ok, got, why = check_qspi(cap, qspi("sck", "cs", ["io0", "io1", "io2", "io3"], [phases], freq_hz=1e6, freq_rel=0.01))
     assert ok is True, (why, got)
     assert got["clocks"] == [t["transaction"]["sck_clocks_seen"]]
+
+
+# ---- analyze: a bus of four data lines read as one SPI reading by both engines ----
+
+def test_analyze_reads_all_four_lines_alike_in_both_engines(tmp_path, monkeypatch):
+    from wireskein import _engines, _fileformat as fileformat, _rust, decode
+    from wireskein._engine import fileio
+    if not _rust.built():
+        pytest.skip("the Rust core (wireskein._core) not built")
+    rng = np.random.default_rng(5)
+    datas = ["".join(f"{b:02x}" for b in rng.integers(0, 256, 8)) for _ in range(12)]
+    cap = bus([clocks_of([(4, hexbits(d))]) for d in datas])
+    path = tmp_path / "qspi.wireskein"
+    fileformat.write(path, int(cap.rate), parts=[fileformat.Part([fileio.to_channel(c, cap.n_samples)
+                                                                    for c in cap.channels], {"start_ns": 0}, 0)])
+    got = {}
+    for env in ("none", None):
+        monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
+        if env:
+            monkeypatch.setenv(_rust.RUST_ENV, env)
+        else:
+            monkeypatch.delenv(_rust.RUST_ENV, raising=False)
+        (c,) = [c for p in decode.analyze_file(path, mode="all")["parts"] for c in p["claims"] if c["protocol"] == "spi"]
+        lay = c["layers"]
+        # (the transfers' s and e aside: Python's the first and last sampling edge, Rust's the select's window)
+        got[env] = (c["roles"], [{k: v for k, v in t.items() if k.startswith("IO")} for t in lay["transfers"]],
+                    lay["modes"], lay["modes_ok"], lay["words"], lay["bits"]["t"], lay["bits"]["values"])
+    assert got["none"] == got[None]
+    roles, transfers = got[None][:2]
+    assert roles == {"clk": "SCK", "cs": "CS", "data0": "IO0", "data1": "IO1", "data2": "IO2", "data3": "IO3"}
+    # each line its own bits of the nibbles: IO3 the top one of each
+    assert len(transfers) == len(datas) and all(set(t) == set(IO) for t in transfers)
+    bits = "".join(f"{int(h, 16):04b}" for h in datas[0])
+    assert transfers[0]["IO3"] == f"{int(bits[0::4], 2):04x}" and transfers[0]["IO0"] == f"{int(bits[3::4], 2):04x}"

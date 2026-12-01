@@ -94,3 +94,48 @@ def test_local_period_s_quartile_is_np_percentile_to_the_bit():
         for q in (0, 10, 25, 50, 75, 90, 100):
             x = rng.integers(1, 10**6, (2000, m)).astype(np.float64)
             assert np.array_equal(_percentile_rows(x, q), np.percentile(x, q, axis=1)), (m, q)
+
+
+def test_both_engines_restore_the_same_clocks(tmp_path, monkeypatch):
+    """analyze --mode all at 50 MS/s (a rate that shows t_SP): a clock taken out of a transaction in four, each one
+    restored, in the same transactions at the same ticks by both engines, the bytes the generator sent."""
+    import pytest
+    from wireskein import _engines, _fileformat as fileformat, _rust, decode
+    from wireskein._engine import fileio
+    if not _rust.built():
+        pytest.skip("the Rust core (wireskein._core) not built")
+    rng = np.random.default_rng(3)
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    tx = [{"addr": int(rng.integers(8, 120)), "rw": "write", "bytes": rng.integers(0, 256, 3).tolist()}
+          for _ in range(12)]
+    spans, t = [], 20e-6
+    for x in tx:
+        end = gen.i2c(scl, sda, t, [x], 100e3)
+        spans.append((t, end))
+        t = end + 20e-6
+    rate = 50e6
+    cap = gen.quantize({"SCL": scl, "SDA": sda}, rate, t + 20e-6, rng)
+    ch = cap.channel("SCL")
+    e = np.asarray(ch.edges, np.int64)
+    rise = (np.arange(len(e)) % 2 == 0) == (ch.initial == 0)
+    drop = []
+    for i in range(0, len(tx), 4):                       # a rise and its fall of the second byte: one clock gone
+        a, b = int(spans[i][0] * rate), int(spans[i][1] * rate)
+        k = [j for j in np.flatnonzero((e > a) & (e < b)) if rise[j]][18 + i % 8]
+        drop += [k, k + 1]
+    chans = [Channel("SCL", ch.initial, np.delete(e, drop)), cap.channel("SDA")]
+    path = tmp_path / "i2c.wireskein"
+    fileformat.write(path, int(rate), parts=[fileformat.Part([fileio.to_channel(c, cap.n_samples) for c in chans],
+                                                             {"start_ns": 0}, 0)])
+    got = {}
+    for env in ("none", None):
+        monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
+        if env:
+            monkeypatch.setenv(_rust.RUST_ENV, env)
+        else:
+            monkeypatch.delenv(_rust.RUST_ENV, raising=False)
+        (c,) = [c for p in decode.analyze_file(path, mode="all")["parts"] for c in p["claims"] if c["protocol"] == "i2c"]
+        got[env] = c["layers"]["transactions"]
+    assert got["none"] == got[None]
+    assert [i for i, x in enumerate(got[None]) if "restored" in x] == [0, 4, 8]
+    assert [(x["addr"], x["bytes"]) for x in got[None]] == [(x["addr"], bytes(x["bytes"]).hex()) for x in tx]

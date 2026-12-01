@@ -242,17 +242,20 @@ the other protocols' layers) the tables above describe the documents.
 
 Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where they write the documents differently:
 
-- I2C: `restored` on a transaction is Python's only (Rust's core has no step that restores a clock clipped under a
-  sample). Where SDA changes in the same sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one
-  word more).
-- SPI: Rust reads two data lines at most: a QSPI bus's third and fourth lines are in neither its `transfers` nor its
-  `modes`. A fast clock sampled slowly may be read on the other edge (`bits.sample_edge`).
+- I2C: both read the lines as an I2C input sees them, a clock clipped shorter than a sample restored (`restored`), but
+  where a sample is shorter than the spike filter (40 MS/s and over) Python reads that view alone and Rust beside its
+  other views, keeping one of those where it reads better (then without `restored`). Where SDA changes in the same
+  sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one word more).
+- SPI: a fast clock sampled slowly may be read on the other edge (`bits.sample_edge`). A transfer's `s` and `e`: Rust
+  the window it read (a select's, or a burst of the clock), Python its first and last sampling edge (the bits, words
+  and modes the same).
 - SPI `transfers` in analyze's claims: Rust gives each its `period_ns` and `high_ns`, Python does not (both do in a
   decode's `result`).
 - A decode spec's `layers: ["*"]`: Python gives the `devices` layer in `result` too, Rust on the bus only.
 - `params` and `evidence`: beyond the documented keys, each engine's own (I2C: Python `sample_edge`, `declared`, Rust
-  `deglitch`; SPI: Python `cs_active` null where the level was not told, `declared`, `delimiter`, Rust `cs_active`
-  the level read, `clean`).
+  `deglitch`, `clean`: `i2c_input` where read on the lines as an I2C input sees them, as Python's view of that name;
+  SPI: Python `cs_active` null where the level was not told, `declared`, `delimiter`, Rust `cs_active` the level
+  read, `clean`).
 - `bits.deglitch`: Python may give its view's name; RVSWD's `frames`: Python those its reading framed, Rust the
   START…STOP it read.
 

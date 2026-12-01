@@ -17,6 +17,7 @@ pub mod dht;
 pub mod duplex;
 pub mod features;
 pub mod i2c;
+pub mod i2cin;
 pub mod i2s;
 pub mod irnec;
 pub mod j1850;

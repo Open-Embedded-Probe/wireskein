@@ -1,5 +1,5 @@
 //! SPI (R2 of bench/notes/2026-11-24-rust-plan.ja.md), after the idea of Python's declared SPI (`decl/spi.toml`) and
-//! the bench's light reader: a clock, a select or none (the clock's bursts then), one or two data lines keeping to the
+//! the bench's light reader: a clock, a select or none (the clock's bursts then), one or more data lines keeping to the
 //! clock; each window's bits sampled on the edge away from where the data changes, MSB first. The evidence is windows
 //! of whole bytes, the clock's edges inside the windows, the data changing inside them once a bit, data that is no
 //! one value, and how many windows.
@@ -27,6 +27,7 @@ pub const SELECTED: f64 = 0.95; // a line changing inside a select's windows thi
 pub const SELECTED_MIN: usize = 8; // ... with this many changes at least, ...
 pub const SELECTED_FAST: f64 = 3.0; // ... beside a clock of this half period at most (too few phases to keep to)
 pub const SELECT_MIN_BITS: usize = 2; // sampling edges a select's window holds at least for a transfer
+pub const DATA_MAX: usize = 8; // data lines read together at most (QSPI's 4, an octal SPI's 8)
 
 pub(crate) struct Clock {
     pub(crate) edges: Vec<i64>,
@@ -690,7 +691,7 @@ fn read(
 }
 
 /// The SPI readings of a part: each clock with no select or each line changing far less, and the one or two lines
-/// keeping to it best as data (each read alone and the two together).
+/// keeping to it best as data (each read alone and the two together), and all the lines keeping to it (QSPI).
 pub fn candidates(view: &View) -> Vec<Candidate> {
     // (each reading kept with its bits and its modes' members, written as JSON for the readings kept only)
     let mut best: std::collections::BTreeMap<Vec<(String, String)>, (Candidate, Sampled, String)> = Default::default();
@@ -853,15 +854,24 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     }
                     keep.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
                 }
-                let ds: Vec<&Channel> = keep
+                let all: Vec<&Channel> = keep
                     .iter()
                     .map(|&(_, d)| d)
                     .filter(|d| cs.is_none_or(|c| c.name != d.name))
-                    .take(2)
+                    .take(DATA_MAX)
                     .collect();
+                let ds = &all[..all.len().min(2)];
                 let mut sets: Vec<Vec<&Channel>> = ds.iter().map(|d| vec![*d]).collect();
                 if ds.len() == 2 {
-                    sets.push(ds.clone());
+                    sets.push(ds.to_vec());
+                }
+                // (and every line keeping to it together: a bus of more data lines, QSPI's four - Python's group of
+                // all the clock's data partners)
+                // (its roles in the lines' names' order, as Python's sorted group: QSPI's IO0..IO3 as data0..data3)
+                if all.len() > 2 {
+                    let mut set = all.clone();
+                    set.sort_by_key(|d| d.name);
+                    sets.push(set);
                 }
                 for set in sets {
                     if let Some((mut c, p)) = read(view, clk, ck, cs, &set) {

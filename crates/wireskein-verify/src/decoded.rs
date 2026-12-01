@@ -10,6 +10,7 @@ use crate::jd;
 use crate::pyfmt::round;
 use crate::report::push_notice;
 use crate::timing::{self, median, median_i};
+use wireskein_core::i2cin;
 
 pub fn run(kind: &str, cap: &Cap, x: &J) -> Out {
     match kind {
@@ -62,284 +63,49 @@ fn s<'a>(x: &'a J, k: &str) -> &'a str {
     x.get(k).s().unwrap_or("")
 }
 
-// ---------------- the I2C input (timing.py) ----------------
+// ---------------- the I2C input (timing.py, wireskein_core::i2cin) ----------------
 
-pub const I2C_SPIKE_S: f64 = 50e-9;
-pub const I2C_RISE_S: f64 = 1000e-9;
-const CLIPPED_LOW: f64 = 0.7;
-const CLIPPED_LOW_MAX: f64 = 4.0;
-const RESTORE_LOW_MAX: f64 = 2.0 * CLIPPED_LOW_MAX; // a longer SCL low is a wait: no clock restored in it
+pub const I2C_SPIKE_S: f64 = i2cin::SPIKE_S;
 const SCL_WAIT: f64 = 4.0; // an SCL low longer than this many times the frame's median low is a wait (`typed.SCL_WAIT`)
-const I2C_INPUT_PASSES: usize = 3;
-
-/// numpy's percentile of a short row (its `_lerp`).
-fn percentile_row(v: &[f64], q: f64) -> f64 {
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let m = s.len();
-    let pos = q / 100.0 * (m - 1) as f64;
-    let lo = pos.floor() as usize;
-    let hi = (lo + 1).min(m - 1);
-    let t = pos - lo as f64;
-    let (a, b) = (s[lo], s[hi]);
-    let d = b - a;
-    if t >= 0.5 { b - d * (1.0 - t) } else { a + d * t }
-}
-
-/// The clock's period around each tick of `at` (`kernels.local_period`, w 8, q 25).
-fn local_period(ticks: &[i64], at: &[i64]) -> Vec<f64> {
-    if ticks.len() < 2 || at.is_empty() {
-        return vec![0.0; at.len()];
-    }
-    let n = ticks.len() - 1;
-    let m = 8.min(n);
-    let iv = |j0: usize| -> f64 {
-        let row: Vec<f64> = (j0..j0 + m).map(|k| (ticks[k + 1] - ticks[k]) as f64).collect();
-        percentile_row(&row, 25.0)
-    };
-    let mut memo: std::collections::HashMap<isize, f64> = std::collections::HashMap::new();
-    at.iter()
-        .map(|&t| {
-            let j = ticks.partition_point(|&x| x <= t) as isize - 1;
-            *memo.entry(j).or_insert_with(|| {
-                let a = (j - m as isize).clamp(0, (n - m) as isize) as usize;
-                let b = (j + 1).clamp(0, (n - m) as isize) as usize;
-                iv(a).min(iv(b))
-            })
-        })
-        .collect()
-}
-
-/// For each i, the upper quartile of d[i - 4 .. i + 4] (`timing.upper_quartiles_around`).
-fn upper_quartiles_around(d: &[f64]) -> Vec<f64> {
-    (0..d.len())
-        .map(|i| {
-            let w = &d[i.saturating_sub(4)..(i + 5).min(d.len())];
-            if w.len() == 9 {
-                let mut s = w.to_vec();
-                s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                s[6]
-            } else {
-                let mut s = w.to_vec();
-                s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                wireskein_core::kernels::quantile(&s, 0.75)
-            }
-        })
-        .collect()
-}
+const I2C_INPUT_PASSES: usize = i2cin::PASSES;
 
 /// How far one edge's crossings may spread, per edge of `at` (`timing.i2c_burst_ticks`).
 fn i2c_burst_ticks(cap: &Cap, scl: &str, freq: Option<f64>, at: &[i64]) -> Vec<i64> {
-    let rate = cap.rate;
-    let tr = I2C_RISE_S * rate;
-    let zero = vec![0; at.len()];
-    if tr < 5.0 {
-        return zero;
+    match cap.ch(scl) {
+        Some(ch) => i2cin::burst_ticks((&ch.edges, ch.initial), cap.rate, freq, at),
+        None => i2cin::burst_ticks((&[], 0), cap.rate, freq, at),
     }
-    if let Some(f) = freq.filter(|&f| f != 0.0) {
-        return vec![tr.min(rate / (2.0 * f) / 3.0) as i64; at.len()];
-    }
-    let Some(ch) = cap.ch(scl) else { return zero };
-    let rises = ch.rises();
-    if rises.len() < 3 {
-        return zero;
-    }
-    let d: Vec<f64> = rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
-    let m = upper_quartiles_around(&d);
-    let keep: Vec<i64> = if d.iter().zip(&m).all(|(a, b)| *a >= b / 4.0) {
-        rises.clone()
-    } else {
-        let mut k = vec![rises[0]];
-        for (r, mi) in rises[1..].iter().zip(&m) {
-            if (r - k[k.len() - 1]) as f64 >= mi / 4.0 {
-                k.push(*r);
-            }
-        }
-        k
-    };
-    if keep.len() < 3 {
-        return zero;
-    }
-    local_period(&keep, at)
-        .iter()
-        .map(|p| (p / 6.0).min(tr) as i64)
-        .collect()
 }
 
-/// Runs of changes each within w of the one before, an odd number of 3 or more: (first, last) (`timing.edge_bursts`).
-fn edge_bursts(e: &[i64], w: &[i64]) -> Vec<(usize, usize)> {
-    if e.len() < 3 {
-        return vec![];
-    }
-    let close: Vec<bool> = (1..e.len()).map(|k| e[k] - e[k - 1] <= w[k]).collect();
-    let mut out = vec![];
-    let mut k = 0;
-    while k < close.len() {
-        if close[k] {
-            let i = k;
-            while k < close.len() && close[k] {
-                k += 1;
-            }
-            if (k - i) % 2 == 0 {
-                out.push((i, k));
-            }
-        } else {
-            k += 1;
-        }
-    }
-    out
-}
-
-/// SCL's highs shorter than k that are clocks, not spikes: per edge, whether it may cancel (`timing.clipped_clocks`).
-fn clipped_clocks(e: &[i64], initial: u8, k: i64) -> Vec<bool> {
-    let mut allow = vec![true; e.len()];
-    if e.len() < 6 {
-        return allow;
-    }
-    let lv: Vec<u8> = (0..e.len()).map(|i| initial ^ (((i + 1) & 1) as u8)).collect();
-    let d: Vec<i64> = e.windows(2).map(|w| w[1] - w[0]).collect();
-    let lows: Vec<f64> = (0..d.len())
-        .filter(|&i| lv[i] == 0 && d[i] >= k)
-        .map(|i| d[i] as f64)
-        .collect();
-    if lows.len() < 4 {
-        return allow;
-    }
-    let usual = median(&lows);
-    for i in 1..e.len().saturating_sub(2) {
-        if lv[i] == 1 && d[i] < k {
-            let (a, b) = (d[i - 1] as f64, d[i + 1] as f64);
-            if a.min(b) >= CLIPPED_LOW * usual && a.max(b) <= CLIPPED_LOW_MAX * usual {
-                allow[i + 1] = false;
-            }
-        }
-    }
-    allow
-}
-
-/// A clock clipped shorter than a sample restored where one reading is left (`timing.i2c_restore`).
-fn i2c_restore(cap: &Cap, scl: &str, sda: &str) -> (Option<Cap>, Vec<i64>) {
+/// The two lines as an I2C input sees them (`timing.i2c_input`): (the capture, whether anything changed); the clocks
+/// restored in its meta's `i2c_restored`.
+fn i2c_input(cap: &Cap, scl: &str, sda: &str, spike_s: f64, freq: Option<f64>) -> (Cap, bool) {
     let (Some(s), Some(d)) = (cap.ch(scl), cap.ch(sda)) else {
-        return (None, vec![]);
+        return (cap.clone(), false);
     };
-    let (e, de) = (&s.edges, &d.edges);
-    if e.len() < 10 || de.len() < 2 || s.step != 1 {
-        return (None, vec![]);
+    let (se, de, any, add) = i2cin::pass(
+        (&s.edges, s.initial),
+        (&d.edges, d.initial),
+        cap.rate,
+        spike_s,
+        freq,
+        (s.step == 1, d.step == 1),
+    );
+    if !any {
+        return (cap.clone(), false);
     }
-    let lv: Vec<u8> = (0..e.len()).map(|i| s.after(i)).collect();
-    let gaps: Vec<i64> = e.windows(2).map(|w| w[1] - w[0]).collect();
-    let lows: Vec<f64> = (0..gaps.len())
-        .filter(|&i| lv[i] == 0)
-        .map(|i| gaps[i] as f64)
-        .collect();
-    let usual = median(&lows);
-    let starts: Vec<i64> = de
-        .iter()
-        .copied()
-        .filter(|&t| s.level_at(t) == 1 && d.level_at(t) == 0)
-        .collect();
-    let stops: Vec<i64> = de
-        .iter()
-        .copied()
-        .filter(|&t| s.level_at(t) == 1 && d.level_at(t) == 1)
-        .collect();
-    let mut rise_cum = vec![0usize];
-    for &l in &lv {
-        rise_cum.push(rise_cum[rise_cum.len() - 1] + (l == 1) as usize);
-    }
-    let long_low: Vec<bool> = (0..gaps.len())
-        .map(|i| lv[i] == 0 && gaps[i] as f64 > 1.5 * usual)
-        .collect();
-    let mut long_cum = vec![0usize];
-    for &l in &long_low {
-        long_cum.push(long_cum[long_cum.len() - 1] + l as usize);
-    }
-    let where_: Vec<usize> = (0..long_low.len()).filter(|&i| long_low[i]).collect();
-    let mut add = vec![];
-    for &st in &starts {
-        let ns = stops.partition_point(|&x| x <= st);
-        let nt = starts.partition_point(|&x| x <= st);
-        let end = stops
-            .get(ns)
-            .copied()
-            .unwrap_or(i64::MAX)
-            .min(starts.get(nt).copied().unwrap_or(i64::MAX));
-        if end == i64::MAX {
-            continue;
-        }
-        let ia = e.partition_point(|&x| x <= st);
-        let ib = e.partition_point(|&x| x < end);
-        let rises = rise_cum[ib] - rise_cum[ia.min(ib)];
-        let hi = ib.min(e.len() - 1);
-        let longs = if ia < hi {
-            long_cum[hi] - long_cum[ia.min(hi)]
-        } else {
-            0
-        };
-        if !(rises >= 9 && rises.is_multiple_of(9) && longs == 1) {
-            continue;
-        }
-        let i = where_[where_.partition_point(|&w| w < ia)];
-        if gaps[i] as f64 > RESTORE_LOW_MAX * usual {
-            continue; // (a wait's: a clock lost in it may have been anywhere, i2c_transactions leaves it unread)
-        }
-        let at = (e[i] as f64 + 0.9 * usual) as i64;
-        let lo_t = e[i] as f64 + 0.6 * usual;
-        if de.partition_point(|&x| x <= at) == de.partition_point(|&x| (x as f64) <= lo_t) {
-            add.push(at);
-        }
-    }
-    if add.is_empty() {
-        return (None, vec![]);
-    }
-    let mut ne = e.clone();
-    ne.extend(&add);
-    ne.extend(add.iter().map(|a| a + 1));
-    ne.sort_unstable();
     let mut out = cap.clone();
     for c in out.channels.iter_mut() {
         if c.name == scl {
-            c.edges = ne.clone();
+            c.edges = se.clone();
+        } else if c.name == sda {
+            c.edges = de.clone();
         }
     }
-    out.meta.set("i2c_restored", J::from(add.clone()));
-    (Some(out), add)
-}
-
-/// The two lines as an I2C input sees them (`timing.i2c_input`): (the capture, whether anything changed).
-fn i2c_input(cap: &Cap, scl: &str, sda: &str, spike_s: f64, freq: Option<f64>) -> (Cap, bool) {
-    let k = (spike_s * cap.rate - 1e-9).ceil() as i64;
-    let mut changed = false;
-    let mut out = cap.clone();
-    for c in out.channels.iter_mut() {
-        if (c.name == scl || c.name == sda) && c.step == 1 {
-            let mut e = c.edges.clone();
-            if k >= 2 {
-                let keep = if c.name == scl {
-                    Some(clipped_clocks(&e, c.initial, k))
-                } else {
-                    None
-                };
-                e = wireskein_core::kernels::deglitch_allow(&e, k, keep.as_deref());
-            }
-            let w = i2c_burst_ticks(cap, scl, freq, &e);
-            let b = edge_bursts(&e, &w);
-            if !b.is_empty() {
-                let mut keep = vec![true; e.len()];
-                for (i, j) in b {
-                    keep[i..j].iter_mut().for_each(|v| *v = false);
-                }
-                e = e.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| *v).collect();
-            }
-            if e.len() != c.edges.len() {
-                changed = true;
-                c.edges = e;
-            }
-        }
+    if !add.is_empty() {
+        out.meta.set("i2c_restored", J::from(add));
     }
-    let (restored, add) = i2c_restore(&out, scl, sda);
-    let any = changed || !add.is_empty();
-    (restored.unwrap_or(out), any)
+    (out, true)
 }
 
 // ---------------- I2C read as the engine does for the check ----------------
@@ -352,7 +118,7 @@ fn deglitch_slow(e: &[i64], k: i64, clock: &[i64]) -> Vec<i64> {
     let mut allow = vec![false; e.len()];
     let near: Vec<usize> = (1..e.len()).filter(|&i| e[i] - e[i - 1] < k).collect();
     let at: Vec<i64> = near.iter().map(|&i| e[i]).collect();
-    let lp = local_period(clock, &at);
+    let lp = i2cin::local_period(clock, &at);
     for (q, &i) in near.iter().enumerate() {
         allow[i] = lp[q] >= 3.0 * k as f64;
     }
@@ -761,7 +527,7 @@ fn i2c_notices(cap: &Cap, scl: &Ch, sda: &Ch, spike_s: f64, stretch: f64, burst:
         }
         let e = &ch.edges;
         let w = i2c_burst_ticks(cap, &scl.name, burst, e);
-        for (i, j) in edge_bursts(e, &w) {
+        for (i, j) in i2cin::edge_bursts(e, &w) {
             out.push(
                 jd! {"kind" => "slow_edge", "tick" => e[i], "line" => name, "changes" => j - i + 1,
                 "span_ticks" => e[j] - e[i], "to" => ((ch.initial as usize + j + 1) & 1) as i64},
