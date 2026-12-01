@@ -105,3 +105,14 @@ What `wireskein-rs` does not have yet, and where its text is shorter. The conven
 | A usage error's first line | argparse's full usage | `usage: wireskein-rs CMD ... (see wireskein-rs --help)` (the error line has the same form) |
 | `CMD -h` | Each option with what it means | The options it takes, and a pointer to `wireskein CMD -h` and this document |
 | The engine | Rust's by default; Python's with `WIRESKEIN_ENGINE=python` or `WIRESKEIN_RUST` | Rust's always |
+
+## 7. The apps
+
+| App | What it is | Status |
+| --- | --- | --- |
+| `wireskein-gui [FILE \| RUN_DIR]` | The desktop app (crates/wireskein-gui, egui), in each release's app archive beside `wireskein-rs`. Opens a recording (`.wireskein`, `.sr`, `.vcd`) or a test run. `--part K`, `--lang en\|ja`, `--light` / `--dark`, `--version`, `-h` | S (the command, FILE, `--part`, `--lang`, `--version`); P (the screens, the rest) |
+| | Its bench and development options: `--synth N`, `--lines L`, `--bench FILE`, `--shot FILE`, `--size WxH`, `--backend`, `--present`, `--latency`, `--layout`, `--no-config` | P (for measuring; their report lines may change) |
+| | Its settings: `gui.json` in the OS's configuration directory (`$XDG_CONFIG_HOME/wireskein/` or `~/.config/wireskein/`, `%APPDATA%\wireskein\`, `~/Library/Application Support/wireskein/`): language, theme, recent files, layouts, keys | P |
+| The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL. No capture, no test runs (they read folders) | P (the URL parameters: `?file=` S; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
+
+Both are frontends of one core (crates/wireskein-view): what they show and the commands they take are the same. A view's channel layout is kept in the recording (`view/layout.json`, [file format](wireskein-format.md) §5.5).

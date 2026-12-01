@@ -105,3 +105,14 @@
 | 使い方の誤りの 1 行目 | argparse の全部の使い方 | `usage: wireskein-rs CMD ... (see wireskein-rs --help)`（誤りの行は同じ形） |
 | `CMD -h` | 各オプションとその意味 | 受け取るオプションと、`wireskein CMD -h` とこの文書への案内 |
 | エンジン | 既定は Rust。`WIRESKEIN_ENGINE=python` や `WIRESKEIN_RUST` で Python | 常に Rust |
+
+## 7. アプリ
+
+| アプリ | 何か | 状態 |
+| --- | --- | --- |
+| `wireskein-gui [FILE \| RUN_DIR]` | デスクトップのアプリ（crates/wireskein-gui、egui）。リリースのアプリのアーカイブに `wireskein-rs` と並んで入る。記録（`.wireskein`、`.sr`、`.vcd`）か試験の run を開く。`--part K`、`--lang en\|ja`、`--light` / `--dark`、`--version`、`-h` | S（コマンド、FILE、`--part`、`--lang`、`--version`）。P（画面、ほか） |
+| | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
+| | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー | P |
+| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開く。取り込みと試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
+
+どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。
