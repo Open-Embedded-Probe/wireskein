@@ -9,7 +9,7 @@ import pytest
 from wireskein import _fileformat as fileformat
 from wireskein._engine.analog import schmitt, to_logic
 from wireskein._engine.model import AnalogTrace
-from wireskein.runlog import Recorder, level, pulses, square, uart, voltage
+from wireskein.runlog import Recorder, level, pulses, rs485, square, uart, voltage
 from wireskein.verify import verify
 
 RNG = np.random.default_rng(7)
@@ -92,6 +92,29 @@ def test_uart_through_an_adc(tmp_path):
               chans, rate)
     assert got[0][:2] == ("uart", True), got[0]
     assert got[1][1] is True
+
+
+@pytest.mark.parametrize("engine", ["python", "rust"])
+def test_rs485_through_an_adc(tmp_path, monkeypatch, engine):
+    """rs485 (as can and qspi) takes threshold= like the other logic checks: TX and DE seen only by an ADC are read
+    as logic lines, by either engine's verify."""
+    if engine == "python":
+        monkeypatch.setenv("WIRESKEIN_RUST", "none")
+    rate, baud = 1_000_000, 9600
+    bits = [1] * 200
+    for byte in b"OK":
+        bits += [0] + [(byte >> k) & 1 for k in range(8)] + [1]
+    bits += [1] * 20
+    de = [0] * 100 + [1] * (len(bits) - 110) + [0] * 10              # active from before the first start to after the stop
+    per = rate / baud
+    idx = (np.arange(int(len(bits) * per)) / per).astype(int)
+    tx = np.array(bits)[idx] * 3.3 + RNG.normal(0, 0.05, len(idx))
+    dv = np.array(de)[idx] * 3.3 + RNG.normal(0, 0.05, len(idx))
+    chans = [fileformat.analog_volts("TX", tx.tolist(), rate), fileformat.analog_volts("DE", dv.tolist(), rate)]
+    got = run(tmp_path, [rs485("TX", "DE", baud, data="4f4b", threshold=(1.0, 2.3)), rs485("TX", "DE", baud)],
+              chans, rate)
+    assert got[0][:2] == ("rs485", True), got[0]
+    assert got[1][1] is None and "threshold=" in got[1][2]               # analog without a threshold: unchecked
 
 
 def test_edges_are_placed_between_samples():

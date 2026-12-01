@@ -190,7 +190,7 @@ pub fn pins_of(x: &J) -> BTreeSet<String> {
     out
 }
 
-const LOGIC: [&str; 22] = [
+const LOGIC: [&str; 25] = [
     "protocol",
     "becomes",
     "square",
@@ -213,6 +213,9 @@ const LOGIC: [&str; 22] = [
     "quadrature",
     "sd_spi",
     "spdif",
+    "can",
+    "rs485",
+    "qspi",
 ];
 const EVENT_CHECKS: [&str; 5] = ["level", "ends", "starts", "pulses", "only_moving"];
 pub const CHECKS: [&str; 27] = [

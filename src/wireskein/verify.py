@@ -2330,7 +2330,8 @@ def _notices(ok, why: str, got: dict, x: dict, cap) -> tuple:
 
 
 LOGIC = {"protocol", "becomes", "square", "level", "ends", "starts", "pulses", "i2c", "spi", "uart", "phase", "skew", "dead_time",
-         "i2c_timing", "rgb_led", "onewire", "ir", "lin", "i2s", "quadrature", "sd_spi", "spdif"}   # checks that read logic levels
+         "i2c_timing", "rgb_led", "onewire", "ir", "lin", "i2s", "quadrature", "sd_spi", "spdif",
+         "can", "rs485", "qspi"}   # checks that read logic levels
 
 
 def _as_logic(cap: Capture, x: dict) -> tuple[Capture | None, str]:
