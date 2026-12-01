@@ -822,8 +822,15 @@ class DeclarativePlugin:
              **({"select_boundary": evidence["select_boundary"]} if "select_boundary" in evidence else {})}
         if sp["frame"].get("tells_fit"):
             # the frames of the length rule, beside the frames: how much of what it framed the reading read
-            # (decode.read_fit)
-            m["frames_fit"] = int(fits.sum())
+            # (decode.read_fit). Of the frames the capture holds whole (frames_whole): a select's window or a burst
+            # the capture cuts holds a part of its transfer, its length no sign of how it was read (SPI)
+            cut = getattr(fr, "cut", None)
+            if cut is not None and len(cut) == len(keep):
+                whole = ~cut[keep]
+                m["frames_whole"] = int(whole.sum())
+                m["frames_fit"] = int(fits[whole].sum())
+            else:
+                m["frames_fit"] = int(fits.sum())
         return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}, roles,
                      Stream("records", records), m, layer_score=score, total=score)]
 

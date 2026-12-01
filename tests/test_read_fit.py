@@ -169,3 +169,57 @@ def test_memory_runs_that_do_not_hold_together_hold_the_claim(erased_slow, env):
 def test_memory_runs_read_whole_hold_together(env):
     c = _rvswd(ERASED, env)
     assert c["reading"]["dm_checked"] >= 10 and c["reading"]["dm_broken"] == 0 and c["verdict"] == "confirmed"
+
+
+def _spi(path, env):
+    doc = _with(env, lambda: analyze_file(path, mode="all"))
+    return [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
+
+
+@pytest.fixture(scope="module")
+def spi_bus(tmp_path_factory):
+    """A 1 MHz SPI (mode 0, MOSI and MISO, CS) of 40 transfers of 4 bytes taken at 20 MS/s (the repository's
+    generator); the same taken from inside its first transfer (the capture cuts its window); and the same with a clock
+    pulse in 3 of its transfers shorter than a sample (a clock too fast for the capture's rate there): lost between
+    samples, those transfers read a bit short."""
+    d = tmp_path_factory.mktemp("spi")
+    rate = 20e6
+
+    def make(name, lose=(), t_start=0.0):
+        clk, mosi, miso, cs = gen.Wave(0), gen.Wave(0), gen.Wave(0), gen.Wave(1)
+        rng = np.random.default_rng(0)
+        frames = [(bytes(rng.integers(0, 256, 4).tolist()), bytes(rng.integers(0, 256, 4).tolist()))
+                  for _ in range(40)]
+        t = gen.spi(clk, mosi, miso, cs, 20e-6, frames, 1e6, gap=10e-6)
+        for f in lose:
+            i = f * 64 + 26                       # the 14th clock pulse of transfer f: its rise, its fall moved to
+            clk.times[i + 1] = clk.times[i] + 0.3 / rate      # under a sample after it
+        waves = {"SCK": clk, "MOSI": mosi, "MISO": miso, "CS": cs}
+        return fileio.save(d / name, gen.quantize(waves, rate, t + 20e-6, np.random.default_rng(0), t_start=t_start))
+
+    return make("clean.wireskein"), make("cut.wireskein", t_start=30e-6), make("lost.wireskein", lose=(3, 17, 31))
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_spi_read_whole_tells_its_windows_and_stays_confirmed(spi_bus, env):
+    (c,) = _spi(spi_bus[0], env)
+    assert c["reading"]["framed"] == c["reading"]["fit"] == 40
+    assert c["verdict"] == "confirmed"
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_spi_window_the_capture_cuts_is_no_frame_to_tell_its_reading_by(spi_bus, env):
+    # the capture starts inside the first transfer: its window holds a part of it, not counted (both engines alike)
+    (c,) = _spi(spi_bus[1], env)
+    assert c["reading"]["framed"] == c["reading"]["fit"] == 39
+    assert c["verdict"] == "confirmed"
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_spi_losing_clocks_between_samples_is_held_to_likely(spi_bus, env):
+    # 37 of 40 windows of whole bytes: the score and margin confirm, under 95 % of the windows read whole
+    (c,) = _spi(spi_bus[2], env)
+    r = c["reading"]
+    assert c["score"] >= 0.85 and c["margin"] >= 0.15
+    assert (r["framed"], r["fit"]) == (40, 37)
+    assert c["verdict"] == "likely" and decode.held_by_reading(r)

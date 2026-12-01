@@ -17,6 +17,10 @@ fields = [ { name = "byte", bits = "7:0" } ]
 
 [frame]
 length = "8n"
+# the reading tells its frames (the select's windows, or the clock's bursts), those the capture holds whole (a window it
+# starts or ends in left out: frames_whole) and of them those of the length rule (frames_fit): under 95 % of them read,
+# analyze holds the claim to likely (docs/design.md §3.3)
+tells_fit = true
 per_data_pin = true
 rest = { name = "bytes", from = "byte", role = "data" }
 

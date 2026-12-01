@@ -524,10 +524,12 @@ READ_FIT = 0.95      # a claim whose reader read less than this of the frames it
 
 
 def read_fit(c: dict, n) -> None:
-    """A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP)
-    tells, from its own measures (the engine's `frames`, and `matched` or `frames_fit`, and `bit_coverage`), how many
-    it cut (`reading.framed`), how many fit a frame of the protocol and were read (`reading.fit`), and the share of
-    the bits inside the frames its reading explains (`reading.bit_coverage`). A reading of RISC-V DMI accesses (RVSWD,
+    """A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP; SPI:
+    a select's windows, or the clock's bursts) tells, from its own measures (the engine's `frames`, or `frames_whole`
+    where the capture cuts some of them - an SPI transfer it holds a part of, no frame to tell a reading by - and
+    `matched` or `frames_fit`, and `bit_coverage`), how many it cut (`reading.framed`), how many fit a frame of the
+    protocol and were read (`reading.fit`), and the share of the bits inside the frames its reading explains
+    (`reading.bit_coverage`). A reading of RISC-V DMI accesses (RVSWD,
     SWIO) tells too how far they hold together as the Debug Module runs them (`reading.dm_checked`, `dm_broken`:
     riscv_dm.address_runs). Under READ_FIT of any, a confirmed claim is held to likely (held_by_reading): the lines
     are the protocol's, but its contents were not read whole (a clock lost between samples drops frames, and misreads
@@ -538,8 +540,9 @@ def read_fit(c: dict, n) -> None:
         return
     told = {}
     fit = m.get("matched", m.get("frames_fit"))
-    if isinstance(m.get("frames"), (int, np.integer)) and isinstance(fit, (int, np.integer)):
-        told["framed"], told["fit"] = int(m["frames"]), int(fit)
+    framed = m.get("frames_whole", m.get("frames"))
+    if isinstance(framed, (int, np.integer)) and isinstance(fit, (int, np.integer)):
+        told["framed"], told["fit"] = int(framed), int(fit)
         if isinstance(m.get("bit_coverage"), (int, float, np.floating)):
             told["bit_coverage"] = float(m["bit_coverage"])
     if c.get("protocol") in ("rvswd", "swio"):

@@ -669,6 +669,16 @@ fn read(
         evidence.insert("reading_only".into(), json!(true));
     }
     evidence.insert("windows".into(), json!(counts.len()));
+    // (its frames, those the capture holds whole and of them those of whole bytes: the reading's framing as
+    // `wireskein_analysis::read_fit` tells it, Python's `frames`, `frames_whole` and `frames_fit` - a window the capture
+    // cuts holds a part of its transfer, its length no sign of how it was read)
+    let whole_n: Vec<usize> = counts.iter().zip(&cut).filter(|(_, c)| !**c).map(|(&k, _)| k).collect();
+    evidence.insert("frames".into(), json!(counts.len()));
+    evidence.insert("frames_whole".into(), json!(whole_n.len()));
+    evidence.insert(
+        "frames_fit".into(),
+        json!(whole_n.iter().filter(|&&c| c % 8 == 0).count()),
+    );
     evidence.insert("unexplained".into(), json!(unexplained));
     if let Some(l) = left_out {
         evidence.insert("unexplained_line".into(), json!(l));

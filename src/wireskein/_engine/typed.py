@@ -89,12 +89,16 @@ class Frames:
     events: list = field(default_factory=list)  # startstop: ("S"/"Sr"/"P", time)
     open_tail: bool = False     # startstop: the last frame has no STOP/Sr (the capture ended inside it)
     conds: list = field(default_factory=list)   # startstop: per frame (how it began "S"/"Sr", how it ended "P"/"Sr"/None)
+    # select / gap: per frame, whether the capture cuts it (a select's window from the capture's start or to its end, a
+    # burst of the clock nearer either than CUT_HALVES half periods): it holds a part of its transfer only. None: none
+    cut: np.ndarray | None = None
 
     def closed(self) -> "Frames":
         """Without the open last frame (for consumers that only take whole frames)."""
         if not self.open_tail:
             return self
-        return Frames(self.source, self.delimiter, self.bounds[:-1], self.events, conds=self.conds[:-1])
+        return Frames(self.source, self.delimiter, self.bounds[:-1], self.events, conds=self.conds[:-1],
+                      cut=None if self.cut is None else self.cut[:-1])
 
     def nbytes(self) -> int:
         # the bits inside frames (packed, all data pins) + the frame table + events
@@ -277,7 +281,7 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
         s = replace(s, edges=V.gated(s.edges, max(2.0, ci.period / V.GATE)))
     start, length, level = s.runs(cap.n_samples)
     inside, k, win = select_level(start, length, level, sb.t, cap.n_samples)[1:]
-    bounds = []
+    bounds, cuts = [], []
     if inside.any():
         ks = k[inside]
         idx = np.flatnonzero(inside)
@@ -287,18 +291,28 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
             # AT25SF041 at its end: 16 such "frames" took its length fit to 0.4)
             if seg[-1] + 1 - seg[0] >= SELECT_MIN_BITS:
                 bounds.append((seg[0], seg[-1] + 1))
-    return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2))
+                # (a window from the capture's start or to its end: its transfer cut)
+                a, b = win[k[seg[0]]]
+                cuts.append(bool(a <= 0 or b >= cap.n_samples))
+    return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), cut=np.asarray(cuts, bool))
 
 
 SELECT_MIN_BITS = 2     # bits a select's window holds at least for a frame
+CUT_HALVES = 4          # half periods of its clock: a burst nearer the capture's start or end than this is cut by it
 
 
-def frames_gap(sb: SyncBits, ratio: float | None = None) -> Frames:
+def frames_gap(sb: SyncBits, ratio: float | None = None, n: int | None = None) -> Frames:
     """Frames at idle gaps of the sampling clock. `ratio`: an interval longer
-    than ratio x both neighbours is a gap (default: the burst split of SyncBits)."""
+    than ratio x both neighbours is a gap (default: the burst split of SyncBits). `n`: the capture's samples, to tell
+    the bursts it cuts (nearer its start or end than CUT_HALVES half periods of the sampling edges' median interval)."""
     starts = sb.burst_start if ratio is None else K.burst_split(sb.t, ratio)
     b = np.concatenate((starts, [len(sb.t)]))
-    fr = Frames(sb, "gap", np.stack([b[:-1], b[1:]], 1))
+    bounds = np.stack([b[:-1], b[1:]], 1)
+    cut = None
+    if n is not None and len(sb.t) > 1 and len(bounds):
+        near = CUT_HALVES * float(np.median(np.diff(sb.t))) / 2
+        cut = (sb.t[bounds[:, 0]] <= near) | (sb.t[bounds[:, 1] - 1] >= n - near)
+    fr = Frames(sb, "gap", bounds, cut=cut)
     fr.ratio = ratio or 3.0
     return fr
 

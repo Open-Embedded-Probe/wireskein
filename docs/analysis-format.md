@@ -130,8 +130,10 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   piece's in its own ticks, summed; a line stopped is judged on the pieces after its last change.
   analyze's claims of a reader that cuts frames before reading them also give `framed` (the frames it cut; RVSWD: the
   clock's bursts between idles; I2C: START to STOP or a repeated START, the one the capture ends in left out; UART: the
-  characters from their start bits), `fit` (those that fit a frame of the protocol and were read: RVSWD a form's
-  length, I2C 9n or 9n + 1 clocks, UART a stop bit at the stop bit's place) and, for RVSWD, `bit_coverage` (the share
+  characters from their start bits; SPI: the select's windows, or the clock's bursts without one, a window the capture
+  starts or ends in - or a burst nearer either end than four half periods of the clock - left out), `fit` (those that
+  fit a frame of the protocol and were read: RVSWD a form's length, I2C 9n or 9n + 1 clocks, UART a stop bit at the
+  stop bit's place, SPI 8n sampling edges) and, for RVSWD, `bit_coverage` (the share
   of the bits inside the frames the reading explains, 0-1). An RVSWD or SWIO claim gives `dm_checked` and `dm_broken`:
   the debugger's runs of memory accesses (an Access Memory command with aampostincrement, run again at each access of
   data0 with autoexec) whose next address it wrote or read back, and those where that address is not the one the

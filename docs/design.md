@@ -69,8 +69,9 @@ Decisions and reasons:
 - **Avoiding false confirmation is the top priority.** Holding back when a correct answer exists is more acceptable than a false confirmation.
   - The thresholds (confirmed at 0.85 with a margin of 0.15) were checked by calibration on the bench (2026-11-16, 2804 cases): the wrong confirmations were incomplete claims at high scores (a CS missed, a baud rate a few percent off), not a protocol mistaken, so raising the thresholds hardly helped, and lowering them confirmed wrong claims on the held-out real captures. What is fixed is the claim's content, not the threshold.
 - **A claim whose contents were not read is not confirmed.** A reader that cuts frames before reading them (RVSWD:
-  the clock's bursts between idles; I2C: START to STOP; UART: a character from its start bit) tells how many it cut,
-  how many it read (fitting the protocol's frame: its length, a character's stop bit) and, where it measures them, the
+  the clock's bursts between idles; I2C: START to STOP; UART: a character from its start bit; SPI: a select's windows,
+  or the clock's bursts without one, a window the capture cuts left out) tells how many it cut, how many it read
+  (fitting the protocol's frame: its length, a character's stop bit, SPI's whole bytes) and, where it measures them, the
   share of the bits in them its reading explains (`reading.framed`, `fit`, `bit_coverage`); a reading of RISC-V DMI
   accesses (RVSWD, SWIO) tells too how many of the debugger's memory runs it checked and how many do not hold together
   (`dm_checked`, `dm_broken`: an Access Memory command with postincrement moves data1 on by its size each time it

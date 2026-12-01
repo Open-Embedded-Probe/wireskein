@@ -338,8 +338,9 @@ pub fn relations_shaped(relations: Vec<Value>, shape: &Shape) -> Vec<Value> {
 pub const READ_FIT: f64 = 0.95;
 
 /// What a claim's reading tells of how much of it was read (Python's `decode.read_fit`): a reader that cuts frames
-/// before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP) tells, from its own measures
-/// (`frames`, and `matched` or `frames_fit`, and `bit_coverage`), how many it cut (`framed`), how many fit a frame of
+/// before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP; SPI: a select's windows, or the
+/// clock's bursts) tells, from its own measures (`frames`, or `frames_whole` where the capture cuts some of them, and
+/// `matched` or `frames_fit`, and `bit_coverage`), how many it cut (`framed`), how many fit a frame of
 /// the protocol and were read (`fit`) and the share of the bits inside the frames its reading explains
 /// (`bit_coverage`); a reading of RISC-V DMI accesses (RVSWD, SWIO) how far they hold together as the Debug Module
 /// runs them (`dm_checked`, `dm_broken`: `address_runs`). Empty when it tells none.
@@ -349,7 +350,12 @@ pub fn read_fit(protocol: &str, evidence: &Map<String, Value>, lay: &Map<String,
         .get("matched")
         .or_else(|| evidence.get("frames_fit"))
         .and_then(|v| v.as_u64());
-    if let (Some(framed), Some(fit)) = (evidence.get("frames").and_then(|v| v.as_u64()), fit) {
+    // (of the frames the capture holds whole, where it cuts some: an SPI transfer it holds a part of)
+    let framed = evidence
+        .get("frames_whole")
+        .or_else(|| evidence.get("frames"))
+        .and_then(|v| v.as_u64());
+    if let (Some(framed), Some(fit)) = (framed, fit) {
         r.insert("framed".into(), json!(framed));
         r.insert("fit".into(), json!(fit));
         if let Some(cov) = evidence.get("bit_coverage").and_then(|v| v.as_f64()) {
@@ -914,6 +920,14 @@ mod tests {
         assert_eq!((i2c["framed"].clone(), i2c["fit"].clone()), (json!(20), json!(18)));
         assert!(held_by_reading(&i2c));
         assert!(read_fit("uart", &ev(json!({"chars": 10})), &no).is_empty());
+        // (SPI: of the windows the capture holds whole, a window it cuts no frame to tell a reading by)
+        let spi = read_fit(
+            "spi",
+            &ev(json!({"frames": 21, "frames_whole": 20, "frames_fit": 19})),
+            &no,
+        );
+        assert_eq!((spi["framed"].clone(), spi["fit"].clone()), (json!(20), json!(19)));
+        assert!(!held_by_reading(&spi));
         // the memory runs: 19 of 20 holding together keeps it, 18 not
         assert!(!held_by_reading(&ev(json!({"dm_checked": 20, "dm_broken": 1}))));
         assert!(held_by_reading(&ev(json!({"dm_checked": 20, "dm_broken": 2}))));

@@ -1472,7 +1472,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 else:
                     # gap threshold is undecidable here (a slow clock with short idle
                     # gaps between frames): both views are siblings, deduplicated
-                    g3, g18 = typed.frames_gap(sb), typed.frames_gap(sb, 1.8)
+                    g3, g18 = typed.frames_gap(sb, n=view_cap.n_samples), typed.frames_gap(sb, 1.8, view_cap.n_samples)
                     streams.append(("frames.gap", g3))
                     if len(g18.bounds) != len(g3.bounds):
                         streams.append(("frames.gap", g18))
