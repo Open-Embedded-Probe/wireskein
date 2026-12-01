@@ -1,0 +1,574 @@
+"""The .wireskein layout (docs/wireskein-format.md) checked on what each writer writes, and each reader on what the
+other writes.
+
+The writers: Python's (`wireskein.capture.write`, `_fileformat.write`; `fileio.save` under WIRESKEIN_RUST=none;
+attach, note, markers and annotations added), the Rust core's (`fileio.save` and attach / note through
+wireskein._core), and `wireskein-rs` (`convert --part`, `note`, `attach`, `annotate --save`, `capture` from the demo
+device with a loss). The layout is checked with the standard library only (zipfile, json), as another language would
+read the file; the readers are Python's (`wireskein.capture.read`, `_fileformat.read_parts`) and Rust's
+(`wireskein._core.read_file`, `wireskein-rs info`). The Rust parts are skipped where they are not built.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from wireskein import _fileformat as fileformat, _rust, capture as wc, cli
+
+ROOT = Path(__file__).resolve().parent.parent
+HAS_CORE = importlib.util.find_spec("wireskein._core") is not None
+core = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
+
+
+def _binary() -> str | None:
+    if os.environ.get("WIRESKEIN_RS"):
+        return os.environ["WIRESKEIN_RS"]
+    dirs = [Path(os.environ["CARGO_TARGET_DIR"])] if os.environ.get("CARGO_TARGET_DIR") else []
+    for d in [*dirs, ROOT / "target"]:
+        for kind in ("release", "debug"):
+            if (d / kind / "wireskein-rs").is_file():
+                return str(d / kind / "wireskein-rs")
+    return shutil.which("wireskein-rs")
+
+
+RS = _binary()
+rs_cli = pytest.mark.skipif(RS is None, reason="wireskein-rs not built (cargo build -p wireskein-cli)")
+
+
+# ---------------- the layout, as the document states it (standard library only) ----------------
+
+MAX_TERM = 2**53 - 1
+PART_META = ("start_ns", "start_uncertainty_ns", "trigger_tick", "time_base_slipped")
+TIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?([+-]\d\d:\d\d|Z)$")     # ISO 8601 with its offset
+
+
+def _fraction_ok(x, signed=False) -> bool:
+    return (isinstance(x, list) and len(x) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in x)
+            and x[1] >= 1 and x[1] <= MAX_TERM and abs(x[0]) <= MAX_TERM and (signed or x[0] >= 0))
+
+
+def _int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _events_count(data: bytes) -> int:
+    """Events in an `events` channel's data (§4.4: a LEB128 gap, then one byte each)."""
+    i = k = 0
+    while i < len(data):
+        while data[i] & 0x80:
+            i += 1
+        i += 2
+        k += 1
+    assert i == len(data), "an event cut short"
+    return k
+
+
+def layout_problems(path) -> list[str]:
+    """What breaks docs/wireskein-format.md §2 - §5 in a WireSkein file, as a reader in any language would see it."""
+    bad = []
+    with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+        names = [i.filename for i in infos]
+        if len(set(names)) != len(names):
+            bad.append("two entries of one name (§5)")
+        # §2.1: wireskein.json first, stored, {"format": "wireskein/1"}
+        if not infos or infos[0].filename != "wireskein.json" or infos[0].compress_type != zipfile.ZIP_STORED:
+            bad.append("wireskein.json is not the first entry, stored (§2.1)")
+        if json.loads(z.read("wireskein.json")) != {"format": "wireskein/1"}:
+            bad.append("wireskein.json is not {\"format\": \"wireskein/1\"} (§2.1)")
+        if (infos[0].header_offset, len(infos[0].filename)) != (0, len("wireskein.json")):
+            bad.append("wireskein.json's name not at byte 30 (§2.1)")
+        bad += [f"{i.filename}: compression {i.compress_type} (§2: deflate or stored)" for i in infos
+                if i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)]
+        # §3: capture.json
+        head = json.loads(z.read("capture.json"))
+        if not (isinstance(head.get("id"), str) and re.fullmatch(r"[0-9a-f]{32}", head["id"])):
+            bad.append(f"id {head.get('id')!r}: 32 lowercase hex digits (§3)")
+        if not _fraction_ok(head.get("tick_hz")) or head["tick_hz"][0] == 0:
+            bad.append(f"tick_hz {head.get('tick_hz')!r} (§3)")
+        layout = head.get("layout")
+        if layout not in ("timeline", "segments"):
+            bad.append(f"layout {layout!r} (§3)")
+        if not isinstance(head.get("complete"), bool):
+            bad.append("complete is not a boolean (§3.4)")
+        parts = head.get("parts")
+        if not isinstance(parts, list) or not parts:
+            return bad + ["no parts (§3)"]
+        if not isinstance(head.get("meta"), dict):
+            bad.append("the capture's meta is not an object (§3)")
+        # §3.4: losses
+        lost = head.get("lost")
+        if head.get("complete") is True and lost is not None:
+            bad.append("lost in a complete capture (§3.4: a writer does not put it)")
+        if head.get("complete") is False and not (isinstance(lost, list) and lost):
+            bad.append("an incomplete capture without its losses (§3.4)")
+        for x in lost or []:
+            if not (_int(x.get("after_part")) and -1 <= x["after_part"] < len(parts)):
+                bad.append(f"loss {x}: after_part (§3.4)")
+            if not isinstance(x.get("reason"), str) or not isinstance(x.get("stopped"), bool):
+                bad.append(f"loss {x}: reason and stopped (§3.4)")
+            if "ticks" in x and not (_int(x["ticks"]) and x["ticks"] >= 0):
+                bad.append(f"loss {x}: ticks (§3.4)")
+        files, names0 = set(), None
+        for k, p in enumerate(parts):
+            if not _int(p.get("ticks")) or p["ticks"] < 0:
+                bad.append(f"part {k}: ticks (§3)")
+                continue
+            if layout == "timeline" and not _int(p.get("tick0")):
+                bad.append(f"part {k}: a timeline part without its tick0 (§3.4)")
+            if not isinstance(p.get("meta"), dict):
+                bad.append(f"part {k}: meta is not an object (§3)")
+            chans = p.get("channels", [])
+            cn = [c.get("name") for c in chans]
+            if len(set(cn)) != len(cn):
+                bad.append(f"part {k}: channel names repeat (§3)")
+            if names0 is not None and set(cn) != names0:
+                bad.append(f"part {k}: channels {sorted(cn)}, part 0 has {sorted(names0)} (§3)")
+            names0 = set(cn)
+            ends, logic_starts = [], []
+            for c in chans:
+                bad += [f"part {k} {c.get('name')}: {m}" for m in _channel_problems(z, c, head["tick_hz"], ends,
+                                                                                     logic_starts)]
+                files.add(c.get("file"))
+            if ends and p["ticks"] > max(ends):
+                bad.append(f"part {k}: {p['ticks']} ticks, its channels end at {max(ends)} (§3)")
+            if ends and p["ticks"] < max(ends) and any(s >= p["ticks"] for s in logic_starts):
+                bad.append(f"part {k}: a logic sample begins at or after its {p['ticks']} ticks (§3)")
+        # §2, §2.4, §5: every other entry is a defined one
+        for n in names:
+            if n in ("wireskein.json", "capture.json") or n in files:
+                continue
+            if n.startswith("attach/"):
+                if n == "attach/" or n.startswith("attach//") or ".." in n.split("/"):
+                    bad.append(f"{n}: a bad attachment name (§5)")
+            elif n.startswith("notes/"):
+                if not re.fullmatch(r"notes/\d{4,}\.json", n):
+                    bad.append(f"{n}: a note's name (§5)")
+                    continue
+                note = json.loads(z.read(n))
+                if not (isinstance(note.get("time"), str) and TIME.match(note["time"]) and "content" in note):
+                    bad.append(f"{n}: a note needs time (ISO 8601 with its offset) and content (§5)")
+            elif n == "markers/markers.json":
+                bad += _markers_problems(json.loads(z.read(n)), len(parts))
+            elif n == "decode/annotations.json":
+                bad += _annotations_problems(json.loads(z.read(n)), len(parts))
+            else:
+                bad.append(f"{n}: not an entry this version defines (§2.4: reserved or unknown)")
+        notes = sorted(int(n[6:-5]) for n in names if re.fullmatch(r"notes/\d{4,}\.json", n))
+        if notes != list(range(1, len(notes) + 1)):
+            bad.append(f"notes numbered {notes} (§5: from 0001, one more each)")
+    return bad
+
+
+def _channel_problems(z, c, tick_hz, ends, logic_starts) -> list[str]:
+    bad = []
+    enc, n, f = c.get("encoding"), c.get("n"), c.get("file")
+    if not isinstance(c.get("name"), str) or not isinstance(f, str) or not _int(n) or n < 0:
+        return ["name, file and n (§3)"]
+    if f not in z.namelist():
+        return [f"its data {f} is not in the zip (§3)"]
+    data = z.read(f)
+    if "acquisition" in c and not isinstance(c["acquisition"], dict):
+        bad.append("acquisition is not an object (§3.1.1)")
+    if enc in ("bits", "events", "any_high", "any_low", "change_latch"):
+        step, phase = c.get("step"), c.get("phase")
+        if not (_int(step) and step >= 1 and _int(phase) and phase >= 0):
+            return bad + ["step and phase (§3)"]
+        ends.append(phase + n * step)
+        if n:
+            logic_starts.append(phase + (n - 1) * step)
+        if enc == "bits":
+            if len(data) != (n + 7) // 8:
+                bad.append(f"{len(data)} bytes for {n} samples (§4.1)")
+            elif n % 8 and data[-1] >> (n % 8):
+                bad.append("bits past n are not 0 (§4.1)")
+        elif enc == "events":
+            if c.get("start_level") not in (0, 1) or not _int(c.get("events")):
+                bad.append("start_level and events (§4.4)")
+            elif _events_count(data) != c["events"]:
+                bad.append(f"{_events_count(data)} events in the data, {c['events']} in the header (§4.4)")
+        else:
+            b = 2 if enc == "change_latch" else 1
+            if len(data) != (n * b + 7) // 8:
+                bad.append(f"{len(data)} bytes for {n} intervals of {b} bits (§4.5)")
+            if enc == "change_latch" and c.get("start_level") not in (0, 1):
+                bad.append("change_latch without its start_level (§4.5)")
+    elif enc in ("analog", "analog-f32"):
+        rate, t0 = c.get("rate_hz"), c.get("t0_ticks")
+        if not (_fraction_ok(rate) and rate[0] > 0 and _fraction_ok(t0, signed=True)):
+            return bad + ["rate_hz and t0_ticks (§3.1)"]
+        width = c.get("width") if enc == "analog" else 32
+        if enc == "analog" and width not in (8, 16, 32):
+            return bad + [f"width {width!r} (§4.2)"]
+        if len(data) != n * width // 8:
+            bad.append(f"{len(data)} bytes for {n} samples of {width} bits (§4.2, §4.3)")
+        tick = Fraction(*tick_hz)
+        ends.append(math.ceil(Fraction(*t0) + n * tick / Fraction(*rate)))
+    else:
+        bad.append(f"encoding {enc!r}: not one this version writes (§4)")
+    return bad
+
+
+def _markers_problems(doc, n_parts) -> list[str]:
+    bad = [] if doc.get("format") == "wireskein-markers/1" else ["markers format (§5.2)"]
+    for m in doc.get("markers", []):
+        if not (isinstance(m.get("t"), (int, float)) and isinstance(m.get("label"), str)):
+            bad.append(f"marker {m}: t and label (§5.2)")
+        part = m.get("part", None if n_parts > 1 else 0)
+        if not (_int(part) and 0 <= part < n_parts):
+            bad.append(f"marker {m}: its part (§5.2: always given in a file of two parts or more)")
+    return bad
+
+
+def _annotations_problems(doc, n_parts) -> list[str]:
+    bad = [] if doc.get("format") == "wireskein-annotations/1" else ["annotations format (§5.3)"]
+    for r in doc.get("rows", []):
+        if not (isinstance(r.get("name"), str) and isinstance(r.get("items"), list)):
+            bad.append(f"row {r.get('name')!r}: name and items (§5.3)")
+        part = r.get("part", None if n_parts > 1 else 0)
+        if not (_int(part) and 0 <= part < n_parts):
+            bad.append(f"row {r.get('name')!r}: its part (§5.3: always given in a file of two parts or more)")
+        for it in r.get("items", []):
+            if not (_int(it.get("s")) and isinstance(it.get("text"), str)):
+                bad.append(f"row {r.get('name')!r}: item {it}: s and text (§5.3)")
+                break
+    return bad
+
+
+# ---------------- a synthetic capture of every kind of channel ----------------
+
+TICK = Fraction(1_000_000)
+
+
+def _part(k: int):
+    """One part of 1000 ticks: bits at one tick and at a step of its own, events at one tick and at 4 ticks, the three
+    reductions, raw and volts analog. k shifts the waveforms so that the parts differ."""
+    rng = np.random.default_rng(10 + k)
+    a = (np.arange(1000) // (7 + k) % 2).astype(np.uint8)
+    e_ticks = sorted({int(x) for x in rng.integers(1, 1000, 40)})
+    c_quanta = sorted({int(x) for x in rng.integers(0, 250, 30)})
+    s = (np.arange(124) // 3 % 2).astype(np.uint8)
+    hi = (rng.random(100) < 0.3).astype(np.uint8)
+    lo = (rng.random(100) < 0.7).astype(np.uint8)
+    lvl = np.cumsum(rng.random(100) < 0.2) % 2
+    latch = (lvl | (np.diff(np.concatenate(([0], lvl))) != 0) << 1).astype(np.uint8)
+    raw = (np.arange(100) * (37 + k) % 4096).astype("<u2")
+    raw[:2] = [0, 4095]                                          # clipped at both ends
+    lv = 0
+    levels = []
+    for _ in c_quanta:
+        lv ^= 1
+        levels.append(lv)
+    return [fileformat.Channel("A", fileformat.pack(a.tobytes()), 1000, acquisition={"pin": 3}),
+            fileformat.events("E", e_ticks, [(i + 1) % 2 for i in range(len(e_ticks))], [1] * len(e_ticks), 1000),
+            fileformat.events("C", c_quanta, levels, [1] * len(c_quanta), 250, step=4),
+            fileformat.Channel("S", fileformat.pack(s.tobytes()), 124, step=8, phase=3),
+            fileformat.reduced("H", "any_high", hi, 10),
+            fileformat.reduced("L", "any_low", lo, 10),
+            fileformat.reduced("Q", "change_latch", latch, 10),
+            fileformat.AnalogChannel("V", raw.tobytes(), 100, Fraction(100_000), Fraction(0), "analog", 16, 12, 2048,
+                                     805664, "V", {"pin": 7, "attenuation_db": 11}),
+            fileformat.analog_volts("F", np.linspace(0, 3.3, 50).tolist(), Fraction(50_000), t0_ticks=Fraction(3, 2))]
+
+
+def synthetic(path, layout="timeline", lost=True) -> Path:
+    """Two parts (a timeline with a gap of 500 ticks, or segments), a loss between them, meta of the capture and of
+    each part."""
+    parts = [wc.Part(None, _part(k), {"start_ns": 10_000 + k * 1_500_000, "start_uncertainty_ns": 250,
+                                      **({"trigger_tick": 100} if k == 0 else {"time_base_slipped": True}),
+                                      "boot_id": 77},
+                     tick0=(0, 1500)[k] if layout == "timeline" else None) for k in range(2)]
+    cap = wc.Capture(TICK, parts, layout,
+                     [{"after_part": 0, "ticks": 500, "reason": "synthetic: the probe dropped a segment",
+                       "stopped": False}] if lost else [],
+                     {"source": "synthetic", "probe": {"model": "none", "clock": {"before": {"host_ns": 1}}},
+                      "label": "\u00fcn\u00efcode"})
+    return wc.write(path, cap)
+
+
+@contextlib.contextmanager
+def rust_parts(value: str | None):
+    """WIRESKEIN_RUST set (None: unset, the default: every part Rust's where the core is built)."""
+    old = os.environ.get(_rust.RUST_ENV)
+    if value is None:
+        os.environ.pop(_rust.RUST_ENV, None)
+    else:
+        os.environ[_rust.RUST_ENV] = value
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop(_rust.RUST_ENV, None)
+        else:
+            os.environ[_rust.RUST_ENV] = old
+
+
+def add_entries(path, n_parts: int) -> None:
+    """An attachment, two notes, markers and annotations added to a file (by the attach and note switched on)."""
+    fileformat.attach(path, "setup.json", {"rate": "1M"})
+    fileformat.attach(path, "d/readme.txt", "hello")
+    fileformat.note(path, "first")
+    fileformat.note(path, {"k": [1, 2.5]}, kind="analysis")
+    fileformat.add_markers(path, [{"t": 5, "label": "start", "part": n_parts - 1},
+                                  {"t": 10, "end": 20, "label": "span", "part": 0}], by="test")
+    wc.write_annotations(path, {"format": "wireskein-annotations/1", "source": "test",
+                                "rows": [{"name": "r", "items": [{"s": 1, "e": 2, "text": "x", "level": "ok"}],
+                                          "part": n_parts - 1}]})
+
+
+def run_cli(*args) -> tuple[str, str, int]:
+    """`wireskein ARGS` in this process: (stdout, stderr, exit code)."""
+    out, err, code, old = io.StringIO(), io.StringIO(), 0, sys.argv
+    sys.argv = ["wireskein", *map(str, args)]
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                cli.main()
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else 1
+                if not isinstance(e.code, int) and e.code is not None:
+                    err.write(f"{e.code}\n")
+    finally:
+        sys.argv = old
+    return out.getvalue(), err.getvalue(), code
+
+
+def rs(*args) -> tuple[str, str, int]:
+    r = subprocess.run([RS, *map(str, args)], capture_output=True, text=True, cwd=ROOT)
+    return r.stdout, r.stderr, r.returncode
+
+
+# ---------------- what the readers read, side by side ----------------
+
+def py_read(path) -> dict:
+    """Python's reader (standard library and numpy, wireskein.capture): per part its ticks, tick0, meta (the capture's
+    and the part's), each logic line's (level before, changes, step, phase) and each analog channel's values."""
+    cap = wc.read(path)
+    out = {"tick_hz": cap.tick_hz, "layout": cap.layout, "complete": cap.complete, "lost": cap.lost,
+           "meta": cap.meta, "id": cap.id, "parts": []}
+    for p in cap.parts:
+        lines, analog = {}, {}
+        for c in p.channels:
+            if isinstance(c, wc.Analog):
+                analog[c.name] = (c.encoding, [float(v) for v in c.values()], c.rate_hz, c.t0_ticks)
+            else:
+                init, edges = c.changes()
+                lines[c.name] = (int(init), [int(x) for x in edges], c.step, c.phase)
+        out["parts"].append({"ticks": p.ticks, "tick0": p.tick0, "meta": p.meta, "lines": lines, "analog": analog})
+    return out
+
+
+def rust_read(path) -> dict:
+    """The Rust reader (wireskein-io through wireskein._core), each part on its own, in py_read's shape."""
+    from wireskein import _core
+    got = _core.read_file(str(path), join=False)
+    out = {"tick_hz": Fraction(*got["tick_hz"]), "layout": got["layout"], "complete": got["complete"],
+           "lost": got["lost"], "meta": got["meta"], "id": got["id"], "parts": []}
+    for p in got["parts"]:
+        lines = {x["name"]: (int(x["initial"]), [int(e) for e in x["edges"]], x["step"], x["phase"])
+                 for x in p["lines"]}
+        analog = {a["name"]: (a["encoding"], [float(v) for v in a["values"]], Fraction(*a["rate_hz"]),
+                              Fraction(*a["t0_ticks"])) for a in p["analog"]}
+        out["parts"].append({"ticks": p["ticks"], "tick0": p["tick0"], "meta": p["meta"], "lines": lines,
+                             "analog": analog})
+    return out
+
+
+def _merged(d: dict) -> dict:
+    """py_read with each part's meta as the capture's and the part's together (as the Rust reader gives it)."""
+    return {**d, "parts": [{**p, "meta": {**d["meta"], **p["meta"]}} for p in d["parts"]]}
+
+
+def _changes(lines: dict) -> dict:
+    """Each line's level before, changes and step (what both readers give alike)."""
+    return {k: v[:3] for k, v in lines.items()}
+
+
+def _f32(values) -> list[float]:
+    return np.asarray(values, np.float32).astype(float).tolist()
+
+
+def not_markers(problems: list[str]) -> list[str]:
+    """The problems but those of the markers' and annotations' parts (convert --part carries them over as they are:
+    test_convert_part_keeps_markers_of_its_part)."""
+    return [x for x in problems if not x.startswith(("marker ", "row "))]
+
+
+# ---------------- the tests ----------------
+
+@pytest.mark.parametrize("layout", ["timeline", "segments"])
+def test_python_writer_follows_the_layout(tmp_path, layout):
+    p = synthetic(tmp_path / "py.wireskein", layout)
+    with rust_parts("none"):
+        add_entries(p, 2)
+    assert layout_problems(p) == []
+    head = fileformat.read_header(p)
+    assert head["complete"] is False and head["lost"][0]["after_part"] == 0
+    assert [c["encoding"] for c in head["parts"][0]["channels"]] == [
+        "bits", "events", "events", "bits", "any_high", "any_low", "change_latch", "analog", "analog-f32"]
+    assert all(set(PART_META) & set(x["meta"]) for x in head["parts"]) and not set(PART_META) & set(head["meta"])
+    assert [n for n in zipfile.ZipFile(p).namelist() if n.startswith("part/0/")][:2] == ["part/0/ch/0.bits",
+                                                                                       "part/0/ch/1.events"]
+
+
+def test_a_layout_problem_is_seen(tmp_path):
+    """The check itself: a file that breaks the layout is caught."""
+    p = synthetic(tmp_path / "a.wireskein")
+    q = tmp_path / "b.wireskein"
+    with zipfile.ZipFile(p) as src, zipfile.ZipFile(q, "w") as dst:
+        for i in src.infolist():
+            data = src.read(i)
+            if i.filename == "capture.json":
+                head = json.loads(data)
+                head["complete"] = True
+                del head["parts"][1]["tick0"]
+                data = json.dumps(head).encode()
+            dst.writestr(i, data)
+        dst.writestr("view/state.json", b"{}")
+    got = layout_problems(q)
+    assert any("lost in a complete capture" in x for x in got) and any("tick0" in x for x in got)
+    assert any("view/state.json" in x for x in got)
+
+
+@core
+@pytest.mark.parametrize("layout", ["timeline", "segments"])
+def test_the_rust_reader_reads_what_python_writes(tmp_path, layout):
+    p = synthetic(tmp_path / "py.wireskein", layout)
+    with rust_parts("none"):
+        add_entries(p, 2)
+    a, b = _merged(py_read(p)), rust_read(p)
+    assert {k: a[k] for k in a if k != "parts"} == {k: b[k] for k in b if k != "parts"}
+    for pa, pb in zip(a["parts"], b["parts"], strict=True):
+        assert (pa["ticks"], pa["tick0"], pa["meta"]) == (pb["ticks"], pb["tick0"], pb["meta"])
+        # (a line kept at a coarser step: Rust's view gives its phase as the tick its changes are read at)
+        assert _changes(pa["lines"]) == _changes(pb["lines"])
+        assert pa["analog"].keys() == pb["analog"].keys()
+        for name, (enc, values, rate, t0) in pa["analog"].items():
+            assert pb["analog"][name][0] == enc and pb["analog"][name][2:] == (rate, t0)
+            got = pb["analog"][name][1]
+            assert (_f32(got) == _f32(values)) if enc == "analog-f32" else (got == values)
+
+
+@pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core)])
+def test_one_part_saved_by_each_writer(tmp_path, writer):
+    """`wireskein convert --part K` writes through fileio.save: Python's writer under WIRESKEIN_RUST=none, the Rust
+    core's (wireskein-io) by default. Both follow the layout and read back as the part they came from."""
+    src = synthetic(tmp_path / "src.wireskein")
+    with rust_parts("none"):
+        add_entries(src, 2)
+    out = tmp_path / f"{writer}.wireskein"
+    with rust_parts("none" if writer == "python" else None):
+        got = run_cli("convert", src, out, "--part", "1")
+    assert got[2] == 0, got
+    assert not_markers(layout_problems(out)) == []
+    a, b = py_read(src), py_read(out)
+    assert b["parts"][0]["lines"] == a["parts"][1]["lines"]
+    assert b["parts"][0]["analog"].keys() == a["parts"][1]["analog"].keys()
+    assert b["parts"][0]["ticks"] == a["parts"][1]["ticks"] and b["tick_hz"] == TICK and b["id"] == a["id"]
+    # the part's own facts in the part's meta, the capture's in the capture's
+    assert set(PART_META) & set(b["parts"][0]["meta"]) and not set(PART_META) & set(b["meta"])
+    names = zipfile.ZipFile(out).namelist()
+    assert "attach/setup.json" in names and "notes/0002.json" in names    # carried over as they are (§2.2)
+
+
+@pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core),
+                                    pytest.param("wireskein-rs", marks=rs_cli)])
+def test_entries_added_by_each_writer(tmp_path, writer):
+    """attach and note by Python's code, by the Rust core's (the default where it is built) and by wireskein-rs; the
+    markers and annotations by Python's (and annotate --save by wireskein-rs). The capture itself is untouched."""
+    p = synthetic(tmp_path / "f.wireskein")
+    before = {n: zipfile.ZipFile(p).read(n) for n in zipfile.ZipFile(p).namelist()}
+    if writer == "wireskein-rs":
+        for args in (["attach", p, "setup.json", "--text", '{"rate": "1M"}'], ["attach", p, "d/readme.txt", "--text",
+                     "hello"], ["note", p, "first"], ["note", p, '{"k": [1, 2.5]}', "--json", "--kind", "analysis"],
+                     ["annotate", p, "--save"]):
+            assert rs(*args)[2] == 0, args
+        fileformat.add_markers(p, [{"t": 5, "label": "start", "part": 1}], by="test")
+    else:
+        with rust_parts("none" if writer == "python" else None):
+            add_entries(p, 2)
+    assert layout_problems(p) == []
+    after = zipfile.ZipFile(p)
+    assert all(after.read(n) == v for n, v in before.items())
+    assert [n["content"] for n in fileformat.notes(p)] == ["first", {"k": [1, 2.5]}]
+    assert fileformat.notes(p)[1]["kind"] == "analysis"
+    assert fileformat.attachments(p)["d/readme.txt"] == b"hello"
+
+
+@rs_cli
+def test_rust_capture_with_a_loss(tmp_path):
+    """wireskein-rs capture from the demo device (no hardware), its stream dropping a chunk: parts of a timeline, the
+    loss recorded (§3.4), the layout kept; Python's reader reads the counter the device sends (line k is bit k of
+    the sample's index), in every part at its tick0."""
+    out = tmp_path / "demo.wireskein"
+    got = rs("capture", "--source", "demo:?lines=8&drop=3&chunk=16k", "--channels", "A=D0,B=D5", "--rate", "1M",
+             "--mode", "stream", "--duration", "100ms", "--on-loss", "continue", "-o", out)
+    assert got[2] == 1 and "INCOMPLETE" in got[1], got           # kept what was taken; the capture failed
+    assert layout_problems(out) == []
+    head = fileformat.read_header(out)
+    assert head["complete"] is False and head["layout"] == "timeline" and len(head["parts"]) >= 2
+    gap = head["parts"][1]["tick0"] - head["parts"][0]["tick0"] - head["parts"][0]["ticks"]
+    assert head["lost"][0]["after_part"] == 0 and head["lost"][0]["ticks"] == gap > 0
+    cap = wc.read(out)
+    first = cap.meta.get("counter_start", 0)
+    for p in cap.parts:
+        ticks = np.arange(p.ticks)
+        for name, bit in (("A", 0), ("B", 5)):
+            init, edges = p.channel(name).changes()
+            level = (init + np.searchsorted(edges, ticks, side="right")) % 2
+            assert (level == ((first + p.tick0 + ticks) >> bit) & 1).all(), (p.tick0, name)
+    if HAS_CORE:
+        a, b = _merged(py_read(out)), rust_read(out)
+        assert [_changes(x["lines"]) for x in a["parts"]] == [_changes(x["lines"]) for x in b["parts"]]
+        assert (a["lost"], a["complete"]) == (b["lost"], b["complete"])
+
+
+@rs_cli
+@pytest.mark.parametrize("layout", ["timeline", "segments"])
+def test_wireskein_rs_reads_and_writes_what_python_writes(tmp_path, layout):
+    """wireskein-rs info reads Python's file (the loss shown at the top, exit 0), and convert --part writes a file
+    of the layout that Python's reader reads as the part it came from."""
+    p = synthetic(tmp_path / "py.wireskein", layout)
+    with rust_parts("none"):
+        add_entries(p, 2)
+    out, err, code = rs("info", p)
+    assert code == 0 and out.splitlines()[1].startswith("INCOMPLETE: 1 loss"), (out, err)
+    for k in (0, 1):
+        q = tmp_path / f"rs{k}.wireskein"
+        assert rs("convert", p, q, "--part", k)[2] == 0
+        assert not_markers(layout_problems(q)) == []
+        assert py_read(q)["parts"][0]["lines"] == py_read(p)["parts"][k]["lines"]
+    assert rs("convert", p, tmp_path / "all.wireskein")[2] == 1      # several parts: --part names one
+
+
+
+@pytest.mark.xfail(strict=True, reason="convert --part (and --from / --to) carries markers/markers.json and "
+                   "decode/annotations.json over as they are: their part numbers and ticks are the source's, so a "
+                   "reader refuses the markers of a part the new file does not have (§5.2, §5.3)")
+@pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core),
+                                    pytest.param("wireskein-rs", marks=rs_cli)])
+def test_convert_part_keeps_markers_of_its_part(tmp_path, writer):
+    src = synthetic(tmp_path / "src.wireskein")
+    with rust_parts("none"):
+        add_entries(src, 2)
+    out = tmp_path / "one.wireskein"
+    if writer == "wireskein-rs":
+        assert rs("convert", src, out, "--part", "1")[2] == 0
+    else:
+        with rust_parts("none" if writer == "python" else None):
+            assert run_cli("convert", src, out, "--part", "1")[2] == 0
+    assert layout_problems(out) == []
+    assert [m["label"] for m in fileformat.markers(out)] == ["start"]
