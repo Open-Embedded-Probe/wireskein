@@ -1260,6 +1260,34 @@ impl Session {
             }
 
             C::SetLang(l) => self.lang = l,
+            C::SetLayout(mut l) => {
+                if let Some(d) = &self.doc {
+                    let names: Vec<&str> = d
+                        .lines
+                        .iter()
+                        .map(|l| l.name.as_str())
+                        .chain(d.analog.iter().map(|a| a.name.as_str()))
+                        .collect();
+                    l.channels.retain(|c| names.contains(&c.key.as_str()));
+                    l.order.retain(|r| match r {
+                        crate::layout::RowKey::Channel(k) => names.contains(&k.as_str()),
+                        crate::layout::RowKey::Bus(_) => true,
+                    });
+                    l.buses.retain(|b| b.lines.iter().all(|x| names.contains(&x.as_str())));
+                    let buses: Vec<_> = l.buses.iter().map(|b| b.id).collect();
+                    l.order
+                        .retain(|r| !matches!(r, crate::layout::RowKey::Bus(id) if !buses.contains(id)));
+                    for g in &mut l.groups {
+                        g.members.retain(|m| names.contains(&m.as_str()));
+                    }
+                    l.sync(d);
+                }
+                self.layout = l;
+            }
+            C::SetKeymap(mut k) => {
+                k.bindings.retain(|(_, id)| command::info(&id.0).is_some());
+                self.keymap = k;
+            }
             C::BindKey { chord, id } => {
                 command::info(&id.0).ok_or(format!("no command {}", id.0))?;
                 self.keymap.bind(chord, id);

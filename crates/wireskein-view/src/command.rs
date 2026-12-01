@@ -351,6 +351,11 @@ pub enum Command {
 
     // the app
     SetLang(Lang),
+    /// a channel layout put in place (one kept for this recording): kept to the recording's channels, the ones it
+    /// does not name added
+    SetLayout(crate::layout::Layout),
+    /// the keys bound as given (a keymap kept), ids no command has dropped
+    SetKeymap(Keymap),
     BindKey {
         chord: KeyChord,
         id: CommandId,
