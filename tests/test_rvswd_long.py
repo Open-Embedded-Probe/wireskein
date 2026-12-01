@@ -1,7 +1,8 @@
 """RVSWD's long form and the RISC-V Debug Module above it, on a WCH-LinkE and a CH32V103 (tests/data/rvswd_long_truth,
-from wch-protocols experiments/e173). The truth is ch32rv's output on the LinkE (<name>.json): the chip id, the uid,
-the option bytes and the registers it printed, read here from the wire as the debugger's memory and register reads.
-The V103 has no Access Memory: the LinkE reads memory with programs in the program buffer, which the analysis runs.
+from wireskein-captures v103-linke-long-2026-11-06). The truth is ch32rv's output on the LinkE (<name>.json): the chip
+id, the uid, the option bytes and the registers it printed, read here from the wire as the debugger's memory and
+register reads. The V103 has no Access Memory: the LinkE reads memory with programs in the program buffer, which the
+analysis runs.
 
 The Debug Module's reading is also checked on DMI accesses written here (no capture): abstract commands, a program
 buffer, autoexec."""
@@ -118,7 +119,7 @@ def test_autoexec_reruns_the_command_and_a_dm_without_it_reads_back_zero():
     assert [e[1:3] for e in without if e[0] == "MEMR"] == [[0x1FFFF800, 0xA], [0x1FFFF804, None]]
 
 
-# ---- a short-form session on a CH32L103 (from wch-protocols), read by decode from its .sr ----
+# ---- a short-form session on a CH32L103 (wireskein-captures wire-linke-p4-2026-09-25), read by decode from its .sr
 
 @pytest.mark.parametrize("name", ["linke_l103_target_info", "linke_v203_100mhz_target_info"])
 def test_short_frames_read_by_decode_from_a_sr(name):
@@ -187,7 +188,8 @@ def test_a_line_with_no_start_has_no_frames():
     assert reframe_startstop(typed.frames_gap(sb), cap) == []
 
 
-# ---- SWIO: a CH32V003's ram read by a LinkE (wch-protocols' fixture), the bytes ch32rv wrote as the truth ----
+# ---- SWIO: a CH32V003's ram read by a LinkE (wireskein-captures wire-linke-p4-2026-09-25), the bytes ch32rv wrote
+# as the truth ----
 
 def test_swio_bulk_read_with_continuations_is_the_bytes_ch32rv_read():
     # the LinkE reads 16 words a time: one read of data0, 14 continuations (33 pulses) with autoexec on, the last
@@ -248,7 +250,8 @@ def test_burst_reads_are_the_flash_ch32rv_read():
 def test_data_ringing_at_the_clock_edge_is_read_as_it_settles():
     # a tap's reflection rings SWDIO for a few samples right at SWCLK's rising edge (a change launched by that edge):
     # read at the edge itself, the first query's host data changed run to run (0x11, 0x10, 0x01, 0x18); read as it
-    # settles it is 0x19 in every run, as wch-protocols' rvswd.py (with its hold filter) reads it
+    # settles it is 0x19 in every run, as wch-protocols' captures/tools/rvswd.py (at 419cc3d, with its hold filter)
+    # reads it
     from wireskein.decode import decode_file
     doc = decode_file(D / "linke_l103_repeat1_target_info.sr",
                       {"buses": [{"protocol": "rvswd", "pins": {"clk": "SWCLK", "dio": "SWDIO"}}]})
@@ -258,9 +261,10 @@ def test_data_ringing_at_the_clock_edge_is_read_as_it_settles():
 
 
 def test_ringing_data_does_not_let_a_view_without_a_short_clock_win():
-    # wch-protocols e163 preff (LinkE speed setting 0xff): SWDIO rings for 1-3 samples while SWCLK is high and one
-    # clock's low is only 6 samples; read raw the bits rang, and a view with short pulses filtered out (that clock
-    # gone) won with 52-bit frames that passed by chance (dmstatus 0x704). Read as the data settles: 53 bits, 0x382
+    # wireskein-captures linke-speed-codes-2026-09-25 preff (LinkE speed setting 0xff): SWDIO rings for 1-3 samples
+    # while SWCLK is high and one clock's low is only 6 samples; read raw the bits rang, and a view with short pulses
+    # filtered out (that clock gone) won with 52-bit frames that passed by chance (dmstatus 0x704). Read as the data
+    # settles: 53 bits, 0x382
     from wireskein.decode import decode_file
     doc = decode_file(D / "linke_l103_e163_preff.sr",
                       {"buses": [{"protocol": "rvswd", "pins": {"clk": "SWCLK", "dio": "SWDIO"}}]})

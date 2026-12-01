@@ -1,11 +1,11 @@
 """Copy what the bench needs of two data repositories into bench/data/, once: the bench reads nothing outside this
 repository (on GitHub's runners as here). Run again only to take a newer version of the sources.
 
-    uv run python bench/data/extract.py --wch ~/dev_wch/wch-protocols --ebdd ~/dev/EmbedBenchDeviceData
+    uv run python bench/data/extract.py --captures ../wireskein-captures --ebdd ../EmbedBenchDeviceData
 
-wch-protocols (MIT, CH32 RISC-V User Group): the LinkE fixture captures/fixtures/wire-linke-p4-2026-09-25, of the
-sub-directories the suites read (l103, v203, v003, v203-100mhz, extra/l103) the captures of 300 kB or less as sigrok
-files (the flash writes, a million edges, left out), each saved as a .wireskein (the same edges: checked) with its
+wireskein-captures (MIT): the LinkE fixture wire-linke-p4-2026-09-25 (moved there unchanged from wch-protocols, CH32
+RISC-V User Group, captures/fixtures/wire-linke-p4-2026-09-25, at 419cc3d), of the sub-directories the suites read
+(l103, v203, v003, v203-100mhz, extra/l103) the captures of 300 kB or less as sigrok files (the flash writes, a million edges, left out), each saved as a .wireskein (the same edges: checked) with its
 reference decoder's output <op>.dmi.txt beside it as it is (the truth: wsbench/data.py reads it), and for a read
 operation what ch32rv read, <op>.bin (256 bytes or more). A v203-100mhz operation without its own .dmi.txt takes the
 50 MHz run's (v203/<op>.dmi.txt), copied too.
@@ -29,7 +29,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WCH_FIXTURE = "captures/fixtures/wire-linke-p4-2026-09-25"
+WCH_FIXTURE = "wire-linke-p4-2026-09-25"     # in wireskein-captures (wch-protocols' captures/fixtures/ until 419cc3d)
 WCH_SUBS = ["l103", "v203", "v003", "v203-100mhz", "extra/l103"]
 WCH_MAX_BYTES = 300_000
 WCH_OUT = HERE / "wch-linke-p4-2026-09-25"
@@ -140,13 +140,13 @@ def ebdd(repo: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--wch", type=Path, help="a checkout of wch-protocols")
+    ap.add_argument("--captures", type=Path, help="a checkout of wireskein-captures")
     ap.add_argument("--ebdd", type=Path, help="a checkout of EmbedBenchDeviceData")
     args = ap.parse_args()
-    if not (args.wch or args.ebdd):
-        ap.error("--wch and / or --ebdd")
-    if args.wch:
-        wch(args.wch.expanduser())
+    if not (args.captures or args.ebdd):
+        ap.error("--captures and / or --ebdd")
+    if args.captures:
+        wch(args.captures.expanduser())
     if args.ebdd:
         ebdd(args.ebdd.expanduser())
 

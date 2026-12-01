@@ -1,4 +1,4 @@
-"""The examples in tests/data/examples, as analyze reads them: real RVSWD / SWIO from a WCH-LinkE (wch-protocols) and
+"""The examples in tests/data/examples, as analyze reads them: real RVSWD / SWIO from a WCH-LinkE (wireskein-captures) and
 generated mixed buses, each with the buses it holds (truth.json). analysis-format §4 points at them."""
 
 import json

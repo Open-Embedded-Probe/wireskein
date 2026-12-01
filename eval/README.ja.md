@@ -50,7 +50,7 @@ SHA-256）です。正解は評価だけが読みます。
 
 | 場所 | 中身 |
 | --- | --- |
-| `corpus/real/` | 実記録。`i2cdb-*`: I²C 100 kHz（SHT30 / QMP6988）と UART 115200 のマーカー。正解は復号済みの `.jsonl` から。`wch-*-target-info`、`wch-*-flash-pattern4k`: WCH の RVSWD（L103 / V203、50、100、160 MHz）と SWIO（V003）。正解はチャンネル名と wch-protocols から。UART / I²C / SPI の負例も兼ねる。`flash-pattern4k` は 100 万エッジを超えるので、`--large` と `large_eval.py` だけが使う |
+| `corpus/real/` | 実記録。`i2cdb-*`: I²C 100 kHz（SHT30 / QMP6988）と UART 115200 のマーカー。正解は復号済みの `.jsonl` から。`wch-*-target-info`、`wch-*-flash-pattern4k`: WCH の RVSWD（L103 / V203、50、100、160 MHz）と SWIO（V003）。正解はチャンネル名と wch-protocols の復号器から（記録は今は wireskein-captures にある）。UART / I²C / SPI の負例も兼ねる。`flash-pattern4k` は 100 万エッジを超えるので、`--large` と `large_eval.py` だけが使う |
 | `corpus/synth/<組>/` | 生成した組を凍結したもの（`manifest.json` に seed の範囲）: `tuning`（seed 0 から、調整に使う）、`heldout`（seed 1000 から、調整に使わない）、負荷の組、`uartlike`、`duplex`、`upper`。ほかの言語で作り直した実装も、同じ入力で回帰の試験ができる |
 | `raw/`、`work/` | git に入れない: 集めた元のファイル（`collect.py`）、評価の結果 |
 
@@ -62,7 +62,10 @@ cd eval && uv run python convert_real.py      # raw/ -> corpus/real/
 cd eval && uv run python export_synth.py      # 生成器（synth.py、seed で決まる）-> corpus/synth/
 ```
 
-元の場所が違うときは `collect.py --i2c-root DIR --wch-root DIR`。I²C のケースは I2CDeviceDB から取りました。今は
+WCH の記録は、このリポジトリの隣の wireskein-captures から読みます。元の場所が違うときは
+`collect.py --i2c-root DIR --captures-root DIR`。`convert_real.py` は、`WIRESKEIN_WCH_TOOLS` がそのディレクトリを
+指すときだけ、wch-protocols の SWIO の復号器（captures/tools/swio.py、419cc3d の時点）の読みを正解に加えます。
+I²C のケースは I2CDeviceDB から取りました。今は
 アーカイブされています（読むだけ。作り直すために残す）。`corpus/real/` には、正解ごと変換したものが入っているので、
 評価するのに集め直す必要はありません。新しいケースの正解は、確立した道具（WireSkein の外の復号器やドライバ）か、
 合成したキャプチャ（`synth.py`）から取り、WireSkein 自身の出力からは取りません。EmbedBenchDeviceData の runs/ は

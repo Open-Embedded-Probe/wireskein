@@ -107,9 +107,9 @@
 
 | 場所 | 中身 | 状態 |
 | --- | --- | --- |
-| wch-protocols の `captures/fixtures/wire-linke-p4-2026-09-25` | L103 / V203 / V003 の 12 操作、`extra/`（LinkE の速度、クロックの設定、誤った操作）、`more/` | 300 kB 以下の記録を `bench/data/wch-linke-p4-2026-09-25` にコピー済み、`wchfix:` で読める（L103 は DMI の正解付き、V203 は参照の復号器が読めず正解なし、V003 は参照の復号器 `swio.py` が wch-protocols から消えていて正解なし）。`more/`、100 万エッジの書き込み、`v203-160mhz` はコピーしていない |
-| wch-protocols の `experiments/e163_linke_speed_codes` | LinkE の速度の設定ごとの SWCLK（L103 / V203、50 MS/s） | 未使用 |
-| wch-protocols の `experiments/e173_oep_tap_linke_v103_long` | CH32V103（長い形式）を LinkE の速度 3 段で、80 MS/s。ch32rv の出力付き | 未使用。ch32rv の出力（チップの ID、UID）から正解を作れる |
+| wch-protocols の `captures/fixtures/wire-linke-p4-2026-09-25`（今は wireskein-captures の `wire-linke-p4-2026-09-25`） | L103 / V203 / V003 の 12 操作、`extra/`（LinkE の速度、クロックの設定、誤った操作）、`more/` | 300 kB 以下の記録を `bench/data/wch-linke-p4-2026-09-25` にコピー済み、`wchfix:` で読める（L103 は DMI の正解付き、V203 は参照の復号器が読めず正解なし、V003 は参照の復号器 `swio.py` が wch-protocols から消えていて正解なし）。`more/`、100 万エッジの書き込み、`v203-160mhz` はコピーしていない |
+| wch-protocols の `experiments/e163_linke_speed_codes`（今は wireskein-captures の `linke-speed-codes-2026-09-25`） | LinkE の速度の設定ごとの SWCLK（L103 / V203、50 MS/s） | 未使用 |
+| wch-protocols の `experiments/e173_oep_tap_linke_v103_long`（今は wireskein-captures の `v103-linke-long-2026-11-06`） | CH32V103（長い形式）を LinkE の速度 3 段で、80 MS/s。ch32rv の出力付き | 未使用。ch32rv の出力（チップの ID、UID）から正解を作れる |
 | EmbedBenchDeviceData の `runs/` | 実機の I2C 35 本（2 MS/s） | `bench/data/embedbench-device-data` にコピー済み、`ebdd:` で読める（`real-ebdd`、確認用） |
 | `tests/data/i2c_bench/{x035_100k,x035_12k5,v205_contract,h417_a,h417_b}` | 弱いプルアップの I2C の試験の記録（run.json の期待値付き） | 未使用。run.json の `expect` の照合を正解にできる |
 | `tests/data/{qspi_truth,rs485_truth,uart_truth,can_truth,rvswd_long_truth}` | 製品のテストの正解付きの記録 | 未使用。中身を確かめて、測定台の元にできるか見る |

@@ -4,8 +4,8 @@ riscv_dm.py reads as the RISC-V Debug Module (the same above both).
 RVSWD frames are declared in decl/rvswd.toml; this module gives the framing the declaration names
 (frame.reframe = "rvswd_stop"): from START to STOP, or at stop intervals for captures that hide them.
 
-The short form (53 clocks, from wch-protocols captures/tools/rvswd.py): addr7, R/W (1 = write), header parity,
-park, ctl4, data32, data parity, park, status2, pad2, stop. A 54-clock frame is a read with one extra turnaround
+The short form (53 clocks, from wch-protocols captures/tools/rvswd.py at 419cc3d): addr7, R/W (1 = write), header
+parity, park, ctl4, data32, data parity, park, status2, pad2, stop. A 54-clock frame is a read with one extra turnaround
 clock (data at bits 15..46). The long form (85 clocks) is in decl/rvswd.toml.
 """
 

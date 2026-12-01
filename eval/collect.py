@@ -4,7 +4,10 @@ raw/ is not tracked by Git. Each collected file is recorded in
 raw/manifest.json with its origin, source repository commit and SHA-256,
 so the set can be rebuilt or audited later. Source files are only read.
 
-    python3 eval/collect.py [--i2c-root DIR] [--wch-root DIR]
+    python3 eval/collect.py [--i2c-root DIR] [--captures-root DIR]
+
+The WCH LinkE captures come from wireskein-captures (wire-linke-p4-2026-09-25, once wch-protocols'
+captures/fixtures/), by default the checkout beside this repository's.
 
 I2CDeviceDB is archived: read from the archive, only to rebuild corpus/real (which already holds its cases with
 their truth). EmbedBenchDeviceData keeps no record of the bus host's transfers, so its runs give no truth.
@@ -74,7 +77,8 @@ def copy(src: Path, dest_rel: str, origin: str, entries: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--i2c-root", type=Path, default=Path.home() / "dev/I2CDeviceDB")
-    ap.add_argument("--wch-root", type=Path, default=Path.home() / "dev_wch/wch-protocols")
+    ap.add_argument("--captures-root", type=Path, default=HERE.parent.parent / "wireskein-captures",
+                    help="a checkout of wireskein-captures (default: beside this repository)")
     args = ap.parse_args()
 
     entries: list[dict] = []
@@ -85,18 +89,18 @@ def main() -> None:
         for name in names:
             copy(args.i2c_root / "observations" / chip / f"{name}.yaml", f"i2cdevicedb/observations/{name}.yaml", "i2cdevicedb", entries)
 
-    linke = args.wch_root / "captures/fixtures/wire-linke-p4-2026-09-25"
+    linke = args.captures_root / "wire-linke-p4-2026-09-25"
     for target, op in WCH_LINKE:
         for suffix in [".sr", *WCH_SIDECARS]:
             src = linke / target / f"{op}{suffix}"
             if src.exists():
-                copy(src, f"wch-linke/{target}/{op}{suffix}", "wch-protocols", entries)
-    copy(linke / "README.ja.md", "wch-linke/README.ja.md", "wch-protocols", entries)
+                copy(src, f"wch-linke/{target}/{op}{suffix}", "wireskein-captures", entries)
+    copy(linke / "README.ja.md", "wch-linke/README.ja.md", "wireskein-captures", entries)
 
     manifest = {
         "sources": {
             "i2cdevicedb": {"root": str(args.i2c_root), **git_head(args.i2c_root)},
-            "wch-protocols": {"root": str(args.wch_root), **git_head(args.wch_root)},
+            "wireskein-captures": {"root": str(args.captures_root), **git_head(args.captures_root)},
         },
         "files": entries,
     }

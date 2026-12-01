@@ -50,7 +50,7 @@ SHA-256), which only the evaluation reads.
 
 | Place | Contents |
 | --- | --- |
-| `corpus/real/` | Real records. `i2cdb-*`: I²C 100 kHz (SHT30 / QMP6988) and UART 115200 markers, truth from the decoded `.jsonl`. `wch-*-target-info`, `wch-*-flash-pattern4k`: WCH RVSWD (L103 / V203, 50, 100, 160 MHz) and SWIO (V003), truth from the channel names and wch-protocols, also negative examples for UART / I²C / SPI. `flash-pattern4k` has over a million edges: only `--large` and `large_eval.py` take it |
+| `corpus/real/` | Real records. `i2cdb-*`: I²C 100 kHz (SHT30 / QMP6988) and UART 115200 markers, truth from the decoded `.jsonl`. `wch-*-target-info`, `wch-*-flash-pattern4k`: WCH RVSWD (L103 / V203, 50, 100, 160 MHz) and SWIO (V003), truth from the channel names and wch-protocols' decoders (the captures now in wireskein-captures), also negative examples for UART / I²C / SPI. `flash-pattern4k` has over a million edges: only `--large` and `large_eval.py` take it |
 | `corpus/synth/<set>/` | Generated sets, frozen (`manifest.json`: their seeds): `tuning` (seeds from 0, used for tuning), `heldout` (seeds from 1000, never tuned on), the stress sets, `uartlike`, `duplex`, `upper`. A reimplementation in another language can run on the same input |
 | `raw/`, `work/` | Not in git: the collected originals (`collect.py`), the evaluation results |
 
@@ -62,7 +62,10 @@ cd eval && uv run python convert_real.py      # raw/ -> corpus/real/
 cd eval && uv run python export_synth.py      # the generator (synth.py, seeded) -> corpus/synth/
 ```
 
-If the sources live elsewhere: `collect.py --i2c-root DIR --wch-root DIR`. The I²C cases come from I2CDeviceDB, now
+The WCH captures are read from a checkout of wireskein-captures beside this repository's; if the sources live
+elsewhere: `collect.py --i2c-root DIR --captures-root DIR`. `convert_real.py` adds wch-protocols' SWIO decoder's
+reading (captures/tools/swio.py, at 419cc3d) as truth only where `WIRESKEIN_WCH_TOOLS` names that directory.
+The I²C cases come from I2CDeviceDB, now
 archived (read only, kept for rebuilding); `corpus/real/` already holds them converted, with their truth, so
 nothing needs collecting to evaluate. Truth for new cases comes from an established tool (a decoder or driver
 outside WireSkein) or from synthetic captures (`synth.py`), never from WireSkein's own output: EmbedBenchDeviceData's

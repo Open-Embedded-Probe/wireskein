@@ -10,9 +10,10 @@ was measured:
                 gen:<profile>[/<stress>][a:b][@<rate>]   eval/synth.py's scenarios of seeds a..b, sampled at <rate>
                                   (the same traffic whatever the rate: a base for decimate, sweeping the rate), or at
                                   the scenario's own
-                wchfix:<sub>[a:b]   wch-protocols' LinkE fixture, as copied to bench/data/wire-linke-p4-2026-09-25
+                wchfix:<sub>[a:b]   the LinkE fixture (wireskein-captures wire-linke-p4-2026-09-25, once
+                                  wch-protocols'), as copied to bench/data/wch-linke-p4-2026-09-25
                                   (<sub>: l103, v203, v203-100mhz, v003, extra/l103; the captures of 300 kB or less):
-                                  real RVSWD / SWIO with truth from wch-protocols' own decoder (.dmi.txt)
+                                  real RVSWD / SWIO with truth from wch-protocols' own decoder (.dmi.txt, in the fixture)
                 ebdd:<name>[/tune|/holdout][a:b]  EmbedBenchDeviceData's runs, as copied to bench/data/<name>/runs
                                   (/tune, /holdout: half set aside by the case's name) (real I2C taken by
                                   an OEP probe): truth the bus (SDA / SCL renamed D0 / D1), its rate (from the run's
@@ -210,11 +211,11 @@ def _inside(d: Path) -> Path:
     return d
 
 
-WCH_FIXTURE = DATA / "wch-linke-p4-2026-09-25"    # wch-protocols' captures/fixtures/wire-linke-p4-2026-09-25, in part
+WCH_FIXTURE = DATA / "wch-linke-p4-2026-09-25"    # wireskein-captures wire-linke-p4-2026-09-25 (once wch-protocols'), in part
 
 
 def _dmi_rows(dmi: Path) -> list:
-    """wch-protocols' tools/dmi_decode.py output, as eval/convert_real.py reads it: [W|R, register, data]."""
+    """wch-protocols' tools/dmi_decode.py (at 419cc3d) output, as eval/convert_real.py reads it: [W|R, register, data]."""
     rows = []
     for line in dmi.read_text().splitlines():
         f = line.split()
@@ -228,7 +229,7 @@ def _wchfix(path: Path) -> tuple[Capture, dict]:
     (not WireSkein): RVSWD's DMI accesses from <op>.dmi.txt (where only the 50 MHz run of the same operation has one -
     v203-100mhz - that one, marked cross-session: ch32rv's steps are fixed, a polling count may differ). A .dmi.txt
     whose decoder left over 10 % of its frames unread is no truth. SWIO has no DMI reference (wch-protocols' swio.py
-    is gone from it). A read operation's <op>.bin (what ch32rv read: read_flash_4k, read_ram_256) is truth for RVSWD
+    was gone from it when the fixture was copied). A read operation's <op>.bin (what ch32rv read: read_flash_4k, read_ram_256) is truth for RVSWD
     and SWIO alike, the reading measured by it (eval: expect.read_bytes). Channels renamed D0.. in an order from the file's name (the sigrok
     file's, <op>.sr, as before the copy: the same cases, the same input_sha)."""
     from wireskein import decode as _decode
@@ -271,8 +272,10 @@ def _wchfix(path: Path) -> tuple[Capture, dict]:
     if expect:
         bus["expect"], bus["expect_source"] = expect, source
     truth = {"id": "wchfix-" + str(rel.with_suffix("")).replace("/", "-"),
-             "source": {"path": str(path.relative_to(REPO)), "repo": "wch-protocols", "file": str(rel)},
-             "buses": [bus], "decoys": [], "notes": "real LinkE <-> target capture (wch-protocols fixture 2026-09-25)"}
+             "source": {"path": str(path.relative_to(REPO)), "repo": "wireskein-captures",
+                        "file": "wire-linke-p4-2026-09-25/" + str(rel)},
+             "buses": [bus], "decoys": [],
+             "notes": "real LinkE <-> target capture (the fixture wire-linke-p4-2026-09-25, once wch-protocols')"}
     return Capture(cap.rate, cap.n_samples, chans), truth
 
 

@@ -1,5 +1,5 @@
 {
- "source": "wch-protocols captures/fixtures/wire-linke-p4-2026-09-25/v203-100mhz/target_info.sr: ch32rv target info on a WCH-LinkE (fw 2.22) and a CH32V203C8T6, taken at 100 MHz by an OEP probe; uid and flash from ch32rv's stdout (that fixture's target_info.json)",
+ "source": "wireskein-captures wire-linke-p4-2026-09-25/v203-100mhz/target_info.sr: ch32rv target info on a WCH-LinkE (fw 2.22) and a CH32V203C8T6, taken at 100 MHz by an OEP probe; uid and flash from ch32rv's stdout (that fixture's target_info.json)",
  "roles": {
   "clk": "SWCLK",
   "dio": "SWDIO"
@@ -15,5 +15,5 @@
   "short": 126,
   "long": 202
  },
- "note": "SWCLK's high is 2-3 samples and reflections put glitches on it: the bits are read from the lines as they are; the short-frame count is also what wch-protocols' rvswd.py reads (--k 1 --k-frame 3)"
+ "note": "SWCLK's high is 2-3 samples and reflections put glitches on it: the bits are read from the lines as they are; the short-frame count is also what wch-protocols' captures/tools/rvswd.py (at 419cc3d) reads (--k 1 --k-frame 3)"
 }

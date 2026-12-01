@@ -84,7 +84,7 @@ def comb(cap, lines, max_mult):
     swept), `i2cbench:h417_slow/stream[a:b]` (real captures of `tests/data/i2c_bench`: I2C through weak pull-ups,
     50 times "S, 0x13 write, NACK, P"; truth made on reading, SCL / SDA renamed D0 / D1, the address's ACK compared
     too: the truth's `expect.compare_ack`, which eval's generated cases do not set)
-  - Other repositories' records, copied: `wchfix:<sub>[a:b]` (wch-protocols' LinkE fixture: real RVSWD / SWIO, truth
+  - Other repositories' records, copied: `wchfix:<sub>[a:b]` (the LinkE fixture wire-linke-p4-2026-09-25, from wch-protocols, now in wireskein-captures: real RVSWD / SWIO, truth
     from its reference decoder's `.dmi.txt`), `ebdd:<name>[/tune|/holdout][a:b]` (EmbedBenchDeviceData's runs: real I2C, truth the
     firmware's own lines; `embedbench-device-data` those taken at 2 MS/s and below, `embedbench-device-data-50m` the
     ENV III at 50 MS/s with the bus at 100 k / 400 k / 1 MHz; `/tune`, `/holdout`: half set aside by the case's name)

@@ -83,7 +83,7 @@ def comb(cap, lines, max_mult):
     速度を振れます）、`i2cbench:h417_slow/stream[a:b]`（`tests/data/i2c_bench` の実機の記録。弱いプルアップの I2C
     に「S, 0x13 書き込み, NACK, P」が 50 回。正解は読むときに作る。SCL と SDA は D0 と D1 に付け替える。アドレスの
     ACK / NACK まで比べる（正解の `expect.compare_ack`。eval の生成データは比べない）
-  - ほかのリポジトリの記録（コピー）: `wchfix:<サブディレクトリ>[a:b]`（wch-protocols の LinkE の fixture。実機の
+  - ほかのリポジトリの記録（コピー）: `wchfix:<サブディレクトリ>[a:b]`（LinkE の fixture の wire-linke-p4-2026-09-25。wch-protocols から wireskein-captures に移った。実機の
     RVSWD / SWIO、正解は参照の復号器の `.dmi.txt`）、`ebdd:<名前>[/tune|/holdout][a:b]`（EmbedBenchDeviceData の記録。実機の I2C、
     正解はファームウェアの出力。`embedbench-device-data` は 2 MS/s 以下で取ったもの、`embedbench-device-data-50m` は
     ENV III を 50 MS/s で、バスは 100 k / 400 k / 1 MHz。`/tune`、`/holdout` はケースの名前で半分を確認用に取り分ける）

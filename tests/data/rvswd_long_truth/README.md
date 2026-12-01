@@ -1,7 +1,8 @@
 # rvswd_long_truth
 
-WCH-LinkE captures of RVSWD and SWIO (wch-protocols experiments/e173 and captures/fixtures/wire-linke-p4-2026-09-25),
-with the truth from ch32rv: what it printed (`<name>.truth.json`, `<name>.json`) or wrote (`<name>.bin`).
+WCH-LinkE captures of RVSWD and SWIO (from wireskein-captures: v103-linke-long-2026-11-06, wire-linke-p4-2026-09-25,
+linke-speed-codes-2026-09-25; once wch-protocols' experiments/e173, captures/fixtures, experiments/e163), with the
+truth from ch32rv: what it printed (`<name>.truth.json`, `<name>.json`) or wrote (`<name>.bin`).
 
 ## Bad data, kept on purpose
 

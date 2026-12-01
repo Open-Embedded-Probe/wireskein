@@ -13,8 +13,8 @@ from wireskein.decode import analyze_file, decode_file
 
 D = Path(__file__).parent / "data" / "rvswd_long_truth"
 RVSWD = {"buses": [{"protocol": "rvswd", "pins": {"clk": "SWCLK", "dio": "SWDIO"}}]}
-# a WCH-LinkE polling a CH32L103's SDI, 2 s at 25 MHz (wch-protocols' captures/fixtures/wire-linke-p4-2026-09-25/more/
-# l103/monitor_sdi.wireskein): used where WIRESKEIN_LINKE_MONITOR names it, skipped where not
+# a WCH-LinkE polling a CH32L103's SDI, 2 s at 25 MHz (wireskein-captures wire-linke-p4-2026-09-25/more/l103/
+# monitor_sdi.wireskein): used where WIRESKEIN_LINKE_MONITOR names it, skipped where not
 MONITOR = Path(os.environ.get("WIRESKEIN_LINKE_MONITOR", "")) if os.environ.get("WIRESKEIN_LINKE_MONITOR") \
     else Path("monitor_sdi.wireskein.missing")
 
@@ -211,12 +211,13 @@ def test_a_piece_the_roles_read_badly_is_told():
 def test_a_data_line_ringing_at_a_slow_enough_clock_still_pairs_with_it(tmp_path):
     # 0.1 s of a LinkE's SDI monitor (25 MHz: SWCLK's period 10 samples, SWDIO ringing 1-2 samples at its edges):
     # the ringing scattered SWDIO's changes over the period and the two never formed a bus; read as they settle,
-    # analyze finds RVSWD. (An excerpt of wch-protocols' more/l103/monitor_sdi, made here from a piece of it.)
+    # analyze finds RVSWD. (An excerpt of wireskein-captures' wire-linke-p4-2026-09-25/more/l103/monitor_sdi, made
+    # here from a piece of it.)
     import argparse
     from wireskein import cli
     src = MONITOR
     if not src.exists():
-        pytest.skip("WIRESKEIN_LINKE_MONITOR (wch-protocols' monitor_sdi.wireskein) is not given")
+        pytest.skip("WIRESKEIN_LINKE_MONITOR (wireskein-captures' monitor_sdi.wireskein) is not given")
     out = tmp_path / "m.wireskein"
     cli.convert(argparse.Namespace(input=src, output=out, part=None, from_s=1.0, to_s=1.05, pins=None))
     (c,) = [c for c in analyze_file(out)["parts"][0]["claims"] if c["protocol"] == "rvswd"]
@@ -319,7 +320,7 @@ def test_dio_ringing_inside_a_held_clock_is_no_stop(tmp_path):
     import argparse
     from wireskein import cli
     if not MONITOR.exists():
-        pytest.skip("WIRESKEIN_LINKE_MONITOR (wch-protocols' monitor_sdi.wireskein) is not given")
+        pytest.skip("WIRESKEIN_LINKE_MONITOR (wireskein-captures' monitor_sdi.wireskein) is not given")
     out = tmp_path / "m.wireskein"
     cli.convert(argparse.Namespace(input=MONITOR, output=out, part=None, from_s=0.354, to_s=0.356, pins=None))
     dmi = decode_file(out, RVSWD, split="off")["parts"][0]["buses"][0]["result"]["dmi"]

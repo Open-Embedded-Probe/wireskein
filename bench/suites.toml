@@ -116,7 +116,7 @@ transforms = ["", "decimate:2", "decimate:4", "decimate:8"]
 [suite.wch-fixture]
 trials_in_all = false
 role = "tune"
-about = "wch-protocols' LinkE fixture (2026-09-25), the operations under 300 kB: L103 / V203 RVSWD and V003 SWIO at 50 MS/s, V203 at 100 MS/s (truth from the 50 MHz run), extra L103 operations (LinkE speeds, clocks, errors); truth from wch-protocols' decoders"
+about = "the LinkE fixture wire-linke-p4-2026-09-25 (wch-protocols', now in wireskein-captures), the operations under 300 kB: L103 / V203 RVSWD and V003 SWIO at 50 MS/s, V203 at 100 MS/s (truth from the 50 MHz run), extra L103 operations (LinkE speeds, clocks, errors); truth from wch-protocols' decoders (.dmi.txt)"
 sources = ["wchfix:l103", "wchfix:v203", "wchfix:v003", "wchfix:v203-100mhz", "wchfix:extra/l103"]
 transforms = [""]
 

@@ -38,9 +38,13 @@ def i2c_transactions(jsonl: Path) -> list[dict]:
 
 
 def swio_reference(sr: Path) -> dict:
-    """DMI transactions from the wch-protocols SWIO decoder, if that repository is available."""
+    """DMI transactions from the wch-protocols SWIO decoder (captures/tools/swio.py, at 419cc3d), if its directory
+    is given in WIRESKEIN_WCH_TOOLS (a checkout of wch-protocols: <root>/captures/tools); without it, none."""
+    import os
     import sys
-    tools = Path.home() / "dev_wch/wch-protocols/captures/tools"
+    if not os.environ.get("WIRESKEIN_WCH_TOOLS"):
+        return {}
+    tools = Path(os.environ["WIRESKEIN_WCH_TOOLS"]).expanduser()
     if not tools.exists():
         return {}
     sys.path.insert(0, str(tools))

@@ -1,5 +1,5 @@
 {
- "source": "ch32rv 0.29.1 on a WCH-LinkE (fw 2.22) and a CH32V103C8T6 (wch-protocols experiments/e173): its output, in <name>.json",
+ "source": "ch32rv 0.29.1 on a WCH-LinkE (fw 2.22) and a CH32V103C8T6 (wireskein-captures v103-linke-long-2026-11-06): its output, in <name>.json",
  "roles": {
   "clk": "swclk",
   "dio": "swdio"

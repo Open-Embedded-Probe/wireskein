@@ -50,7 +50,7 @@ def suite_datasets(name: str) -> list[str]:
 
 
 def has_data(name: str) -> bool:
-    """Whether every source of a suite is on this machine (EmbedBenchDeviceData and wch-protocols are local
+    """Whether every source of a suite is on this machine (EmbedBenchDeviceData and wireskein-captures are local
     repositories, not in GitHub's runners)."""
     from . import data
     try:

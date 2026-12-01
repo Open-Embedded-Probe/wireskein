@@ -1,4 +1,4 @@
-# WCH RVSWD short frames (from wch-protocols tools/dmi_decode.py).
+# WCH RVSWD short frames (from wch-protocols tools/dmi_decode.py, at 419cc3d).
 # Frame boundaries need a core kernel (stop-interval re-framing); the layout is declarative.
 format = "wireskein-protocol/1"
 
