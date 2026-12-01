@@ -863,6 +863,7 @@ fn views_resized_each_by_its_id() {
     );
 }
 
+#[cfg(feature = "native")] // a run is read from its directory on disk
 #[test]
 fn a_test_run_opened_with_its_results_and_sections() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/i2c_bench/x035_100k");
