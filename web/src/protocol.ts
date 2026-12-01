@@ -1,0 +1,86 @@
+// The messages between the screen's thread and the core worker.
+
+/** A command as serde writes crates/wireskein-view's `Command` ("Fit", {"ZoomAt": {"x": 1, "factor": 2}}). */
+export type Cmd = string | Record<string, unknown>;
+
+export interface PointerEv {
+  k: 'move' | 'down' | 'up' | 'wheel' | 'leave' | 'dbl';
+  x: number;
+  y: number;
+  b?: number;
+  shift?: boolean;
+  dx?: number;
+  dy?: number;
+  t?: number;
+}
+
+export interface FrameRequest {
+  seq: number;
+  charPx: number;
+  views: { id: number; w: number; h: number; dt: number }[];
+  lists: { id: number; first: number; count: number }[];
+  bench?: { zoom: number; frame: number; sweep: boolean }[];
+}
+
+export type ToCore = { id?: number } & (
+  | { t: 'cmd'; cmd: Cmd }
+  | { t: 'run'; cmd: string }
+  | { t: 'key'; ctrl: boolean; shift: boolean; alt: boolean; key: string }
+  | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number }
+  | { t: 'ptr'; view: number; ev: PointerEv }
+  | { t: 'frame'; req: FrameRequest }
+  | { t: 'palette'; q: string }
+  | { t: 'keys' }
+  | { t: 'texts' }
+  | { t: 'protocols' }
+  | { t: 'range'; capId: string }
+  | { t: 'state' }
+);
+
+export interface FrameReply {
+  t: 'frame';
+  seq: number;
+  views: { id: number; inst: Float32Array; json: string }[];
+  lists: { id: number; json: string }[];
+  /** the state when it changed since the last frame */
+  state: string | null;
+  busy: boolean;
+  ms: { worker: number; wasm: number };
+  mem: { wasm: number; summaries: number };
+  timings: Record<string, number | null>;
+}
+
+/** What a command gives back (crates/wireskein-view-wasm core.rs `outcome_json`). */
+export interface Outcome {
+  ok: boolean;
+  error?: string;
+  text?: { name: string; mime: string; text: string };
+  ui?: string;
+  bound?: boolean;
+  menu?: [number, number];
+}
+
+/** A wave panel's frame: its areas and texts (paint.rs). */
+export interface Areas {
+  w: number;
+  h: number;
+  plot_l: number;
+  mm_t: number;
+  mm_b: number;
+  strip_b: number;
+  ruler_t: number;
+  ruler_b: number;
+  sect_t: number;
+  sect_b: number;
+  lanes_top: number;
+}
+/** [x, y, text, color, align, font, clip, max width, ground] */
+export type Text = [number, number, string, number, number, number, number, number, number | null];
+export interface FrameJson {
+  areas: Areas;
+  texts: Text[];
+  open: boolean;
+  scroll?: number;
+  height?: number;
+  moving?: boolean;
+}

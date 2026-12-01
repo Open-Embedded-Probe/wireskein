@@ -1,0 +1,561 @@
+// The panels beside the waveform, each a view of the core's state (state.rs) whose changes are the core's commands:
+// measure, markers, channels, buses found, search, background work, the recording, a decode by hand, keys, capture
+// (the desktop app's for now), the test run, frame times.
+
+import { For, Show, createResource, createSignal } from 'solid-js';
+import { cmd, keysList, perf, protocols, runId, st, t, type Protocol } from './core';
+import { capture } from './capture';
+import { gpuInfo } from './gpu';
+import { benchText } from './bench';
+
+const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
+const rgbOf = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).concat([255]);
+const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
+const None = () => <p class="dim">{t('doc.none')}</p>;
+
+export function MeasurePanel() {
+  const m = () => st()?.measure;
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <h4>{t('ui.pointer')}</h4>
+      <Show when={m()?.pointer} fallback={<Dim>{t('msg.hover_measure')}</Dim>}>
+        {(p) => (
+          <table class="kv">
+            <tbody>
+              <tr><td>{t('ui.line')}</td><td>{p().line} · {p().at}</td></tr>
+              <tr><td>{t('ui.level')}</td><td>{p().level}</td></tr>
+              <Show when={p().width}><tr><td>{t('m.width')}</td><td>{p().width}</td></tr></Show>
+              <Show when={p().period}><tr><td>{t('m.period')}</td><td>{p().period}</td></tr><tr><td>{t('m.freq')}</td><td>{p().freq}</td></tr></Show>
+              <Show when={p().duty}><tr><td>{t('m.duty')}</td><td>{p().duty}</td></tr></Show>
+            </tbody>
+          </table>
+        )}
+      </Show>
+      <h4>{t('ui.cursors')}</h4>
+      <div class="row">
+        <span class="cur-a">A</span> {m()?.cursors?.[0] ?? '–'} <span class="cur-b">B</span> {m()?.cursors?.[1] ?? '–'}{' '}
+        <button onClick={() => cmd('ClearCursors')}>{t('ui.clear')}</button>
+      </div>
+      <Dim>{t('ui.cursor_hint')}</Dim>
+      <Show when={m()?.pair}>
+        {(p) => (
+          <>
+            <table class="kv">
+              <tbody>
+                <tr><td>{t('m.delta')}</td><td>{p().dt}</td></tr>
+                <tr><td>{t('m.freq')}</td><td>{p().freq}</td></tr>
+              </tbody>
+            </table>
+            <table class="grid">
+              <thead>
+                <tr><For each={['ui.line', 'm.edges', 'm.rising', 'm.falling', 'm.duty']}>{(k) => <th>{t(k)}</th>}</For></tr>
+              </thead>
+              <tbody>
+                <For each={p().lines}>
+                  {(l: Record<string, string>) => (
+                    <tr><td>{l.name}</td><td>{l.edges}</td><td>{l.rising}</td><td>{l.falling}</td><td>{l.duty}</td></tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </>
+        )}
+      </Show>
+      <Show when={m()?.selection}>
+        {(s) => (
+          <>
+            <h4>{t('ui.selection')}</h4>
+            <p>{s().from} – {s().to} ({s().length})</p>
+          </>
+        )}
+      </Show>
+    </Show>
+  );
+}
+
+export function MarkersPanel() {
+  const sel = () => st()?.measure?.selection;
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <button onClick={() => cmd({ AddMarker: { t: null, name: null } })}>{t('ui.add_marker')}</button>
+        <Show when={sel()}>
+          <button onClick={() => cmd({ AddSpanMarker: { t0: sel().t0, t1: sel().t1, name: null } })}>{t('ui.span_marker')}</button>
+        </Show>
+        <label>
+          <input type="checkbox" checked={st()?.snap} onChange={(e) => cmd({ SetSnap: e.currentTarget.checked })} />
+          {t('ui.snap')}
+        </label>
+      </div>
+      <Dim>{t('ui.marker_hint')}</Dim>
+      <Dim>{t('web.markers_kept')}</Dim>
+      <For each={st()?.markers ?? []}>
+        {(m: { id: number; name: string; note: string; color: string | null; at: string; span: string | null; zero: boolean }) => (
+          <div class="marker">
+            <div class="row">
+              <input type="color" value={m.color ?? '#f2a63b'} onChange={(e) => cmd({ SetMarkerColor: { id: m.id, color: rgbOf(e.currentTarget.value) } })} />
+              <input class="name" value={m.name} onChange={(e) => cmd({ RenameMarker: { id: m.id, name: e.currentTarget.value } })} />
+              <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ JumpMarker: m.id }))}>
+                {m.at}
+                {m.span ? ` +${m.span}` : ''}
+              </a>
+              <button classList={{ on: m.zero }} title={t('tb.marker')} onClick={() => cmd({ SetTimeBase: m.zero ? 'Start' : { Marker: m.id } })}>t=0</button>
+              <button title={t('ui.snap_now')} onClick={() => cmd({ SnapMarker: { id: m.id, line: null } })}>→</button>
+              <button title={t('ui.remove')} onClick={() => cmd({ RemoveMarker: m.id })}>×</button>
+            </div>
+            <textarea rows={1} placeholder={t('ui.note')} value={m.note} onChange={(e) => cmd({ SetMarkerNote: { id: m.id, note: e.currentTarget.value } })} />
+          </div>
+        )}
+      </For>
+    </Show>
+  );
+}
+
+export function ChannelsPanel() {
+  const [picked, setPicked] = createSignal<string[]>([]);
+  const lay = () => st()?.layout;
+  const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
+  const toggle = (k: string, on: boolean) => setPicked(on ? [...picked(), k] : picked().filter((x) => x !== k));
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <span>{t('ui.radix')}</span>
+        <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>
+          {(r) => (
+            <button classList={{ on: lay()?.radix === r }} onClick={() => cmd({ SetRadix: r })}>
+              {t(`radix.${r.toLowerCase()}`)}
+            </button>
+          )}
+        </For>
+        <span>{t('ui.ann_layers')}</span>
+        <input type="number" min={0} max={8} style={{ width: '4em' }} value={lay()?.ann_layers ?? 0} onChange={(e) => cmd({ SetAnnLayers: Number(e.currentTarget.value) })} />
+      </div>
+      <Dim>{t('ui.channels_hint')}</Dim>
+      <table class="grid channels">
+        <thead>
+          <tr><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th>{t('ui.shown')}</th><th /></tr>
+        </thead>
+        <tbody>
+          <For each={lay()?.order ?? []}>
+            {(row: { Channel?: string; Bus?: number }, i) => {
+              const up = () => cmd({ MoveRow: { row, to: Math.max(0, i() - 1) } });
+              const down = () => cmd({ MoveRow: { row, to: i() + 1 } });
+              if (row.Channel !== undefined) {
+                const k = row.Channel;
+                const c = () => style(k);
+                return (
+                  <tr>
+                    <td><input type="checkbox" checked={picked().includes(k)} onChange={(e) => toggle(k, e.currentTarget.checked)} /></td>
+                    <td><input type="color" value={c() ? hexOf(c().color) : '#888888'} onChange={(e) => cmd({ SetChannelColor: { key: k, color: rgbOf(e.currentTarget.value) } })} /></td>
+                    <td><input class="name" value={c()?.label ?? k} placeholder={k} onChange={(e) => cmd({ RenameChannel: { key: k, name: e.currentTarget.value || null } })} /></td>
+                    <td><input type="number" min={8} max={600} style={{ width: '4.5em' }} value={c()?.height ?? 22} onChange={(e) => cmd({ SetChannelHeight: { key: k, height: Number(e.currentTarget.value) } })} /></td>
+                    <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>
+                    <td><button onClick={up}>▲</button><button onClick={down}>▼</button></td>
+                  </tr>
+                );
+              }
+              const b = () => (lay()?.buses ?? []).find((x: { id: number }) => x.id === row.Bus);
+              return (
+                <tr class="bus">
+                  <td />
+                  <td>{t('ui.bus')}</td>
+                  <td>{b()?.name} ({(b()?.lines ?? []).join(' ')})</td>
+                  <td colSpan={2}>
+                    <select value={b()?.radix} onChange={(e) => cmd({ SetBusRadix: { id: row.Bus, radix: e.currentTarget.value } })}>
+                      <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
+                    </select>
+                  </td>
+                  <td><button onClick={up}>▲</button><button onClick={down}>▼</button><button onClick={() => cmd({ RemoveBus: row.Bus })}>×</button></td>
+                </tr>
+              );
+            }}
+          </For>
+        </tbody>
+      </table>
+      <div class="row wrap">
+        <span class="dim">{t('ui.picked')}: {picked().join(', ') || '–'}</span>
+        <button disabled={!picked().length} onClick={() => (cmd({ AddGroup: { name: `${t('ui.group')} ${(lay()?.groups.length ?? 0) + 1}`, members: picked() } }), setPicked([]))}>
+          {t('ui.make_group')}
+        </button>
+        <button
+          disabled={!picked().length}
+          title={t('ui.make_bus_tip')}
+          onClick={() => (cmd({ AddBus: { name: `${t('ui.bus')} ${(lay()?.buses.length ?? 0) + 1}`, lines: picked(), radix: lay()?.radix ?? 'Hex' } }), setPicked([]))}
+        >
+          {t('ui.make_bus')}
+        </button>
+      </div>
+      <For each={lay()?.groups ?? []}>
+        {(g: { id: number; name: string; members: string[]; collapsed: boolean }) => (
+          <div class="row">
+            <b>{g.name}</b> <span class="dim">{g.members.join(' ')}</span>
+            <label>
+              <input type="checkbox" checked={g.collapsed} onChange={(e) => cmd({ CollapseGroup: { id: g.id, collapsed: e.currentTarget.checked } })} />
+              {t('ui.folded')}
+            </label>
+            <button onClick={() => cmd({ RemoveGroup: g.id })}>×</button>
+          </div>
+        )}
+      </For>
+    </Show>
+  );
+}
+
+const VERDICT = ['pass', 'likely', 'doubt', 'doubt', 'doubt'];
+
+export function ClaimsPanel() {
+  const a = () => st()?.claims;
+  return (
+    <Show when={a()} fallback={<p class="dim">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</p>}>
+      <Show when={a().error}><p class="err">{a().error}</p></Show>
+      <Show when={!a().claims.length}><p>{t('msg.no_claims')}</p></Show>
+      <For each={a().claims}>
+        {(c: { title: string; status: number; verdict: string; score: number; flags: string[]; layers: { name: string; len: number }[]; hidden: boolean }, i) => (
+          <div class="claim">
+            <div class="row">
+              <span class={`dot v-${VERDICT[c.status] ?? 'doubt'}`} />
+              <b>{c.title}</b>
+              <span class="dim">{c.verdict} · {c.score.toFixed(2)}</span>
+            </div>
+            <Show when={c.flags.length}><div class="warn small">{c.flags.join(' · ')}</div></Show>
+            <div class="small">{c.layers.map((l) => `${l.name} ${l.len}`).join(' · ')}</div>
+            <div class="row">
+              <button onClick={() => cmd({ GroupClaim: i() })}>{t('ui.as_group')}</button>
+              <label>
+                <input type="checkbox" checked={!c.hidden} onChange={(e) => cmd({ HideClaim: { claim: i(), hidden: !e.currentTarget.checked } })} />
+                {t('ui.on_wave')}
+              </label>
+              <button onClick={() => cmd({ ListShow: { list: st()?.lists?.[0]?.id ?? 1, claim: i(), layer: 0 } })}>{t('ui.in_list')}</button>
+            </div>
+          </div>
+        )}
+      </For>
+      <Show when={st()?.manual?.length}><Dim>{t('ui.manual_note')}</Dim></Show>
+      <button onClick={() => cmd({ Analyze: { hints: {} } })}>{t('ui.analyze_again')}</button>
+    </Show>
+  );
+}
+
+export let focusSearch: () => void = () => {};
+
+export function SearchPanel() {
+  const [q, setQ] = createSignal(st()?.search?.query ?? '');
+  let input!: HTMLInputElement;
+  focusSearch = () => input?.focus();
+  const s = () => st()?.search;
+  return (
+    <div>
+      <div class="row">
+        <input
+          ref={input}
+          class="grow"
+          placeholder={t('msg.search_hint')}
+          value={q()}
+          onInput={(e) => setQ(e.currentTarget.value)}
+          // the query goes when it is committed (Enter), so a word in conversion (IME) is not searched half-made
+          onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && cmd({ Search: q() })}
+        />
+        <button onClick={() => cmd({ Search: q() })}>▶</button>
+      </div>
+      <Show when={s()?.query}>
+        <div class="row">
+          {s().count} {t('ui.hits')}
+          <button title={t('ui.prev')} onClick={() => cmd('SearchPrev')}>◀</button>
+          <button title={t('ui.next')} onClick={() => cmd('SearchNext')}>▶</button>
+        </div>
+      </Show>
+      <Dim>{t('ui.search_help')}</Dim>
+      <div class="row wrap">
+        <For each={[['error.prev', '◀ '], ['error.next', '▶ '], ['edge.prev', '◀ '], ['edge.next', '▶ '], ['glitch.prev', '◀ '], ['glitch.next', '▶ ']]}>
+          {([id, a]) => <button onClick={() => runId(id)}>{a + t(id)}</button>}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+export function JobsPanel() {
+  return (
+    <div>
+      <Show when={(st()?.jobs ?? []).length} fallback={<p class="dim">{t('ui.no_jobs')}</p>}>
+        <For each={st()?.jobs ?? []}>
+          {(j: { id: number; kind: string; label: string; state: string; live: boolean; error: string | null; progress: number }) => (
+            <div class="row">
+              <span class="job">{j.kind} {j.label}</span>
+              <progress max={1} value={j.progress} />
+              <span class="dim small">{j.state}{j.error ? `: ${j.error}` : ''}</span>
+              <Show when={j.live}><button title={t('ui.cancel')} onClick={() => cmd({ CancelJob: j.id })}>×</button></Show>
+            </div>
+          )}
+        </For>
+      </Show>
+    </div>
+  );
+}
+
+export function RecordingPanel() {
+  const d = () => st()?.doc;
+  return (
+    <Show when={d()} fallback={<None />}>
+      <table class="kv">
+        <tbody>
+          <tr><td>{t('ui.file')}</td><td>{d().title}</td></tr>
+          <tr><td>{t('ui.rate')}</td><td>{d().rate}</td></tr>
+          <tr><td>{t('ui.lines')}</td><td>{d().lines.length} + {d().analog.length}</td></tr>
+          <tr><td>{t('ui.changes')}</td><td>{d().changes}</td></tr>
+          <tr><td>{t('ui.length')}</td><td>{d().length}</td></tr>
+          <Show when={d().wall}><tr><td>{t('tb.wall')}</td><td>{d().wall}</td></tr></Show>
+          <tr>
+            <td>{t('doc.part')}</td>
+            <td>
+              <For each={d().parts}>
+                {(n: number, i) => (
+                  <button classList={{ on: i() === d().part }} onClick={() => i() !== d().part && cmd({ OpenPart: i() })}>
+                    {n}
+                  </button>
+                )}
+              </For>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <Show when={d().failed}>
+        <p class="err">{t('doc.lost')}</p>
+        <For each={d().losses}>{(l: { after_part: number; reason: string }) => <p>{t('doc.loss')} {l.after_part}: {l.reason}</p>}</For>
+      </Show>
+      <details>
+        <summary>meta</summary>
+        <pre class="small">{d().meta}</pre>
+      </details>
+      <h4>{t('panel.notes')}</h4>
+      <For each={d().notes}>{(n: { time: string; text: string }) => <p><span class="dim small">{n.time}</span><br />{n.text}</p>}</For>
+      <Dim>{t('web.notes_native')}</Dim>
+    </Show>
+  );
+}
+
+interface Form {
+  protocol: string;
+  set: number;
+  pins: Record<string, string>;
+  settings: Record<string, string>;
+}
+
+/** The bus the form describes (its settings as numbers where they take numbers), or what is wrong with it. */
+function formBus(p: Protocol, f: Form): { bus?: object; error?: string } {
+  const params: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(f.settings)) {
+    if (!v.trim()) continue;
+    const s = p.settings.find((x) => x.key === k);
+    if (!s) return { error: `no setting ${k}` };
+    if (s.kind.int) {
+      const n = Number(v);
+      if (!Number.isInteger(n)) return { error: `${k}: ${v}` };
+      params[k] = n;
+    } else if (s.kind.float) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return { error: `${k}: ${v}` };
+      params[k] = n;
+    } else params[k] = s.kind.choice?.find((c) => String(c) === v) ?? v;
+  }
+  const pins = Object.entries(f.pins).filter(([, l]) => l);
+  return { bus: { protocol: p.name, pins, params } };
+}
+
+export function DecodePanel() {
+  const [ps] = createResource(protocols);
+  const [f, setF] = createSignal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
+  const [err, setErr] = createSignal('');
+  const proto = () => (ps() ?? []).find((p) => p.name === f().protocol) ?? ps()?.[0];
+  const lines = () => (st()?.doc?.lines ?? []) as string[];
+  const add = async () => {
+    const p = proto();
+    if (!p) return;
+    const r = formBus(p, f());
+    if (r.error) return setErr(r.error);
+    const o = await cmd({ AddManualBus: r.bus });
+    setErr(o.ok ? '' : (o.error ?? ''));
+  };
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <Dim>{t('ui.decode_hint')}</Dim>
+      <table class="kv">
+        <tbody>
+          <tr>
+            <td>{t('ui.protocol')}</td>
+            <td>
+              <select value={proto()?.name} onChange={(e) => setF({ protocol: e.currentTarget.value, set: 0, pins: {}, settings: {} })}>
+                <For each={ps() ?? []}>{(p) => <option value={p.name}>{p.name}</option>}</For>
+              </select>
+            </td>
+          </tr>
+          <Show when={(proto()?.role_sets.length ?? 0) > 1}>
+            <tr>
+              <td>{t('ui.roles')}</td>
+              <td>
+                <For each={proto()!.role_sets}>
+                  {(rs, k) => (
+                    <button classList={{ on: f().set === k() }} onClick={() => setF({ ...f(), set: k(), pins: {} })}>
+                      {rs.map((r) => r.name).join(' ')}
+                    </button>
+                  )}
+                </For>
+              </td>
+            </tr>
+          </Show>
+          <For each={proto()?.role_sets[Math.min(f().set, (proto()?.role_sets.length ?? 1) - 1)] ?? []}>
+            {(r) => (
+              <tr>
+                <td>{r.name}{r.optional ? ' ?' : ''}</td>
+                <td>
+                  <select value={f().pins[r.name] ?? ''} onChange={(e) => setF({ ...f(), pins: { ...f().pins, [r.name]: e.currentTarget.value } })}>
+                    <option value="">–</option>
+                    <For each={lines()}>{(l) => <option value={l}>{l}</option>}</For>
+                  </select>
+                </td>
+              </tr>
+            )}
+          </For>
+          <For each={proto()?.settings ?? []}>
+            {(s) => (
+              <tr>
+                <td>{s.label}</td>
+                <td>
+                  <Show
+                    when={s.kind.choice}
+                    fallback={
+                      <input
+                        placeholder={s.kind.int ? `${s.kind.int[0]}…${s.kind.int[1]}` : s.kind.float ? `${s.kind.float[0]}…${s.kind.float[1]}` : ''}
+                        value={f().settings[s.key] ?? ''}
+                        onInput={(e) => setF({ ...f(), settings: { ...f().settings, [s.key]: e.currentTarget.value } })}
+                      />
+                    }
+                  >
+                    <select value={f().settings[s.key] ?? ''} onChange={(e) => setF({ ...f(), settings: { ...f().settings, [s.key]: e.currentTarget.value } })}>
+                      <option value="">–</option>
+                      <For each={s.kind.choice}>{(c) => <option value={String(c)}>{String(c)}</option>}</For>
+                    </select>
+                  </Show>
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <Show when={err()}><p class="warn">{err()}</p></Show>
+      <button onClick={add}>{t('ui.add_decode')}</button>
+      <h4>{t('ui.manual_buses')}</h4>
+      <For each={st()?.manual ?? []} fallback={<Dim>{t('ui.auto_analysis')}</Dim>}>
+        {(b: { protocol: string; pins: [string, string][]; params: object }, i) => (
+          <div class="row">
+            {b.protocol} ({b.pins.map(([r, l]) => `${r}=${l}`).join(' ')}) <span class="small">{Object.keys(b.params).length ? JSON.stringify(b.params) : ''}</span>
+            <button onClick={() => cmd({ RemoveManualBus: i() })}>×</button>
+          </div>
+        )}
+      </For>
+    </Show>
+  );
+}
+
+export const [binding, setBinding] = createSignal<string | null>(null);
+
+export function KeysPanel() {
+  const [rows, { refetch }] = createResource(() => [st()?.lang, JSON.stringify(st()?.layout?.radix)], () => keysList());
+  // the list again when a key is bound or the language changes (each change gives a new state)
+  const again = (p: Promise<unknown>) => p.then(() => refetch());
+  return (
+    <div>
+      <Show when={binding()} fallback={<Dim>{t('ui.keys_hint')}</Dim>}>
+        <p class="accent">{t('ui.press_key')} {binding()} (Esc)</p>
+      </Show>
+      <table class="grid">
+        <thead>
+          <tr><th>{t('ui.command')}</th><th>{t('ui.key')}</th><th /></tr>
+        </thead>
+        <tbody>
+          <For each={rows() ?? []}>
+            {(r) => (
+              <tr>
+                <td title={r.id}>{r.label}</td>
+                <td class="mono">{r.keys.join(', ')}</td>
+                <td>
+                  <button onClick={() => setBinding(r.id)}>{t('ui.bind')}</button>
+                  <For each={r.keys}>{(k) => <button onClick={() => again(cmd({ UnbindKey: chord(k) }))}>× {k}</button>}</For>
+                  <button title={t('ui.run')} onClick={() => runId(r.id)}>▶</button>
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <button onClick={() => again(cmd({ SetKeymap: { bindings: defaultBindings } }))}>{t('ui.default_keys')}</button>
+    </div>
+  );
+}
+
+/** "Ctrl+Shift+N" as the core's KeyChord. */
+export function chord(s: string) {
+  const parts = s === '+' ? ['+'] : s.split('+');
+  const key = parts.pop() ?? '';
+  const m = parts.map((x) => x.toLowerCase());
+  return { ctrl: m.includes('ctrl'), shift: m.includes('shift'), alt: m.includes('alt'), key };
+}
+/** The keymap as it starts (the core's defaults: the first `keys` list seen). */
+export let defaultBindings: unknown[] = [];
+export async function rememberDefaultKeys() {
+  const rows = await keysList();
+  defaultBindings = rows.flatMap((r) => r.keys.map((k) => [chord(k), r.id]));
+}
+
+export function CapturePanel() {
+  return (
+    <div>
+      <h4>{t('panel.capture')}</h4>
+      <p>{t('web.capture_native')}</p>
+      <p class="dim small">{t('ui.capture_meanwhile')}</p>
+      <p class="dim small">
+        {t('web.webusb')} {capture.available() ? '(WebUSB: ✓)' : '(WebUSB: –)'}
+      </p>
+    </div>
+  );
+}
+
+export function RunPanel() {
+  const r = () => st()?.run;
+  return (
+    <Show when={r()} fallback={<><p class="dim">{t('ui.no_run')}</p><p class="dim small">{t('web.run_native')}</p></>}>
+      <p>{r().summary}</p>
+      <table class="grid">
+        <thead><tr><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('col.status')}</th><th>{t('ui.reason')}</th></tr></thead>
+        <tbody>
+          <For each={r().results}>
+            {(x: { path: string; check: string; status: string; ng: boolean; reason: string }) => (
+              <tr classList={{ ng: x.ng }}><td>{x.path}</td><td>{x.check}</td><td>{x.status}</td><td>{x.reason}</td></tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </Show>
+  );
+}
+
+export function PerfPanel() {
+  const [tick, setTick] = createSignal(0);
+  setInterval(() => setTick(tick() + 1), 500);
+  return (
+    <div>
+      {(tick(), '')}
+      <table class="kv">
+        <tbody>
+          <tr><td>GPU</td><td>{gpuInfo || '–'}</td></tr>
+          <tr><td>frame (worker / wasm)</td><td>{perf.last.worker.toFixed(2)} / {perf.last.wasm.toFixed(2)} ms</td></tr>
+          <tr><td>round trip</td><td>{perf.last.roundTrip.toFixed(2)} ms</td></tr>
+          <tr><td>draw (GPU + texts)</td><td>{perf.last.draw.toFixed(2)} ms, {perf.last.shapes} shapes</td></tr>
+          <tr><td>memory</td><td>core wasm {(perf.mem.wasm / 1e6).toFixed(0)} MB, summaries {(perf.mem.summaries / 1e6).toFixed(0)} MB</td></tr>
+          <tr><td>first paint</td><td>{perf.firstPaint?.toFixed(0) ?? '–'} ms</td></tr>
+        </tbody>
+      </table>
+      <Show when={benchText()}><pre class="small">{benchText()}</pre></Show>
+    </div>
+  );
+}

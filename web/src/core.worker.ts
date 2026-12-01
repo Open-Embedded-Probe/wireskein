@@ -1,0 +1,206 @@
+// The core worker: the session (crates/wireskein-view through wasm-bindgen) lives here, so the screen's thread never
+// waits on it. It applies the commands and pointer events the screen sends, steps the summary jobs a few ms at a
+// time between messages, hands analyze and decode to a worker of their own (engine.worker.ts: the frames go on
+// while they run) and answers each frame request with the wave panels' shapes, the lists' rows and the state.
+
+import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
+import type { FrameReply, FrameRequest, ToCore } from './protocol';
+
+const post = (m: unknown, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
+let core: WebCore;
+let memory: WebAssembly.Memory | null = null;
+const queue: ToCore[] = [];
+let readyDone = false;
+
+// the engine: analyze and decode apart
+let engine: Worker | null = null;
+let engineBytes: { name: string; bytes: ArrayBuffer } | null = null;
+const out = new Map<number, number>(); // job id -> when sent
+
+function newEngine() {
+  engine?.terminate();
+  engine = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+  engine.onmessage = (e: MessageEvent) => {
+    const m = e.data as { id: number; result: string; ms: number; mem: number };
+    if (!out.has(m.id)) return;
+    out.delete(m.id);
+    timings.engineMem = m.mem;
+    const t0 = performance.now();
+    core.finish_remote(m.id, m.result);
+    timings.analysisTakeMs = performance.now() - t0;
+    timings.analysisMs = m.ms;
+    schedule();
+  };
+  if (engineBytes) engine.postMessage({ t: 'bytes', name: engineBytes.name, bytes: engineBytes.bytes.slice(0) });
+}
+
+const timings: Record<string, number | null> = { openMs: null, analysisMs: null, analysisTakeMs: null, engineMem: null };
+
+// the jobs between messages: a slice of a few ms, then the event loop (frame requests come in between)
+const chan = new MessageChannel();
+let scheduled = false;
+function schedule() {
+  if (!scheduled) {
+    scheduled = true;
+    chan.port2.postMessage(0);
+  }
+}
+chan.port1.onmessage = () => {
+  scheduled = false;
+  pump();
+};
+
+function pump() {
+  if (!readyDone) return;
+  for (;;) {
+    const r = core.take_remote();
+    if (!r) break;
+    const j = JSON.parse(r) as { id: number; part: number; request: unknown };
+    if (!engine) newEngine();
+    out.set(j.id, performance.now());
+    engine!.postMessage({ t: 'run', id: j.id, part: j.part, request: JSON.stringify(j.request) });
+  }
+  const t0 = performance.now();
+  let more = false;
+  while (performance.now() - t0 < 6) {
+    more = core.step(1);
+    if (!more) break;
+  }
+  if (more) schedule();
+}
+
+function cancelled() {
+  if (core.take_cancelled_remote().length) {
+    out.clear();
+    newEngine();
+  }
+}
+
+let lastState = '';
+function frame(req: FrameRequest) {
+  const t0 = performance.now();
+  for (const b of req.bench ?? []) core.bench_view(b.zoom, b.frame, b.sweep);
+  const views: FrameReply['views'] = [];
+  const tr: Transferable[] = [];
+  let wasmMs = 0;
+  for (const v of req.views) {
+    const a = performance.now();
+    const inst = core.frame(v.id, v.w, v.h, req.charPx, v.dt);
+    const json = core.frame_json();
+    wasmMs += performance.now() - a;
+    views.push({ id: v.id, inst, json });
+    tr.push(inst.buffer);
+  }
+  const lists = req.lists.map((l) => ({ id: l.id, json: core.list(l.id, l.first, l.count) }));
+  const st = core.state();
+  const state = st !== lastState ? st : null;
+  lastState = st;
+  const reply: FrameReply = {
+    t: 'frame',
+    seq: req.seq,
+    views,
+    lists,
+    state,
+    busy: core.busy() || out.size > 0,
+    ms: { worker: performance.now() - t0, wasm: wasmMs },
+    mem: { wasm: memory?.buffer.byteLength ?? 0, summaries: core.summary_bytes() },
+    timings,
+  };
+  post(reply, tr);
+}
+
+function handle(m: ToCore) {
+  const reply = (v: unknown, t: Transferable[] = []) => {
+    if (m.id !== undefined) post({ t: 'res', id: m.id, v }, t);
+  };
+  switch (m.t) {
+    case 'cmd': {
+      const r = JSON.parse(core.apply(JSON.stringify(m.cmd)));
+      opened(m.cmd);
+      reply(r);
+      break;
+    }
+    case 'run': {
+      const r = JSON.parse(core.run_id(m.cmd));
+      reply(r);
+      break;
+    }
+    case 'key':
+      reply(JSON.parse(core.key(m.ctrl, m.shift, m.alt, m.key)));
+      break;
+    case 'open': {
+      const t0 = performance.now();
+      const r = JSON.parse(core.open_bytes(m.name, new Uint8Array(m.bytes), m.part ?? 0));
+      timings.openMs = performance.now() - t0;
+      if (r.ok) {
+        engineBytes = { name: m.name, bytes: m.bytes };
+        out.clear();
+        newEngine();
+        openedNow();
+      }
+      reply(r);
+      break;
+    }
+    case 'ptr':
+      reply(JSON.parse(core.pointer(m.view, JSON.stringify(m.ev))));
+      break;
+    case 'frame':
+      frame(m.req);
+      break;
+    case 'palette':
+      reply(JSON.parse(core.palette(m.q)));
+      break;
+    case 'keys':
+      reply(JSON.parse(core.keys()));
+      break;
+    case 'texts':
+      reply(JSON.parse(core.texts()));
+      break;
+    case 'protocols':
+      reply(JSON.parse(core.protocols()));
+      break;
+    case 'range': {
+      try {
+        const bytes = core.range_bytes(m.capId);
+        reply({ ok: true, name: core.range_name(), bytes: bytes.buffer }, [bytes.buffer]);
+      } catch (e) {
+        reply({ ok: false, error: String((e as Error).message ?? e) });
+      }
+      break;
+    }
+    case 'state':
+      reply(JSON.parse(core.state()));
+      break;
+  }
+  cancelled();
+  schedule();
+}
+
+function openedNow() {
+  timings.analysisMs = null;
+  timings.analysisTakeMs = null;
+}
+function opened(cmd: unknown) {
+  if (cmd && typeof cmd === 'object' && ('OpenSynth' in cmd || 'OpenPart' in cmd)) {
+    if ('OpenSynth' in cmd) {
+      engineBytes = null;
+      out.clear();
+    }
+    openedNow();
+  }
+}
+
+self.onmessage = (e: MessageEvent) => {
+  const m = e.data as ToCore;
+  if (!readyDone) queue.push(m);
+  else handle(m);
+};
+
+init().then((w) => {
+  memory = w.memory;
+  core = new WebCore();
+  readyDone = true;
+  post({ t: 'ready' });
+  for (const m of queue.splice(0)) handle(m);
+});
+

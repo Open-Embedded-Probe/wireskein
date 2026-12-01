@@ -1,0 +1,213 @@
+// The panels' dock (dockview-core, MIT): split, tabs, sizes, floating groups, several of a kind, a group popped out
+// to a browser window of its own (dockview moves the elements; Solid's delegated events set up in the new document),
+// three layouts to start from and layouts saved by name (localStorage). A wave panel shows a view of the session and
+// a list panel a list of it: a new one takes one not shown yet or asks the core for another (`AddView`, `AddList`).
+
+import { createDockview, themeDark, themeLight, type DockviewApi, type IContentRenderer, type DockviewPanelApi } from 'dockview-core';
+import { delegateEvents, render } from 'solid-js/web';
+import { createEffect } from 'solid-js';
+import { WavePanel, viewForPanel } from './wave';
+import { ListPanel, listForPanel } from './list';
+import * as P from './panels';
+import { cmd, dark, st, t } from './core';
+import dockviewCss from 'virtual:dockview-css';
+
+export let dockApi: DockviewApi | null = null;
+let nextId = 0;
+
+export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf'] as const;
+export type Kind = (typeof KINDS)[number];
+const TITLE: Record<Kind, string> = {
+  wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
+  claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
+  keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', perf: 'panel.perf',
+};
+const DELEGATED = ['click', 'input', 'change', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'dblclick', 'contextmenu', 'compositionstart', 'compositionend'];
+
+const kindOf = (id: string) => id.split('-')[0] as Kind;
+const title = (k: Kind) => t(TITLE[k]);
+
+function makePanel(name: string): IContentRenderer {
+  const element = document.createElement('div');
+  element.className = 'panel';
+  let dispose: (() => void) | null = null;
+  let closing: (() => void) | null = null;
+  return {
+    element,
+    init(p) {
+      const api = p.api as DockviewPanelApi;
+      const params = (p.params ?? {}) as Record<string, number | undefined>;
+      const kind = name as Kind;
+      const mount = (f: () => unknown) => (dispose = render(f as () => never, element));
+      if (kind === 'wave') {
+        viewForPanel(params.view ?? null).then((view) => {
+          api.updateParameters({ view });
+          closing = () => {
+            if ((st()?.views?.length ?? 1) > 1) cmd({ CloseView: view });
+          };
+          mount(() => <WavePanel view={view} onClose={() => api.close()} />);
+        });
+      } else if (kind === 'list') {
+        listForPanel(params.list ?? null).then((list) => {
+          api.updateParameters({ list });
+          closing = () => {
+            if ((st()?.lists?.length ?? 1) > 1) cmd({ CloseList: list });
+          };
+          mount(() => <ListPanel list={list} onDetach={() => popout(api.id)} />);
+        });
+      } else {
+        const C = {
+          measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
+          search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
+          capture: P.CapturePanel, run: P.RunPanel, perf: P.PerfPanel,
+        }[kind as Exclude<Kind, 'wave' | 'list'>];
+        mount(() => (
+          <div class="pad">
+            <C />
+          </div>
+        ));
+      }
+    },
+    dispose() {
+      dispose?.();
+      if (!switching) closing?.();
+    },
+  };
+}
+
+/** Layouts being switched: the panels' views and lists are kept for the new ones. */
+let switching = false;
+
+export function popout(panelId: string) {
+  const p = dockApi?.getPanel(panelId);
+  if (!p || !dockApi) return;
+  dockApi.addPopoutGroup(p, {
+    popoutUrl: './popout.html',
+    position: { left: window.screenX + window.outerWidth - 40, top: window.screenY + 40, width: 640, height: 760 },
+    onDidOpen: (e) => {
+      delegateEvents(DELEGATED, e.window.document);
+      e.window.document.documentElement.dataset.theme = dark() ? 'dark' : 'light';
+      for (const s of document.querySelectorAll('style')) e.window.document.head.appendChild(s.cloneNode(true));
+      e.window.document.title = title(kindOf(panelId));
+    },
+  });
+}
+
+export function addPanel(kind: Kind, params: object = {}, position?: object) {
+  if (!dockApi) return;
+  const existing = dockApi.panels.find((p) => kindOf(p.id) === kind);
+  if (existing && kind !== 'wave' && kind !== 'list') return existing;
+  nextId++;
+  const id = `${kind}-${nextId}`;
+  return dockApi.addPanel({
+    id,
+    component: kind,
+    title: title(kind),
+    params,
+    ...(position ? { position } : {}),
+  } as Parameters<DockviewApi['addPanel']>[0]);
+}
+
+/** A panel brought to the front (added beside the others when it is not there). */
+export function showPanel(kind: Kind) {
+  const p = dockApi?.panels.find((x) => kindOf(x.id) === kind) ?? addPanel(kind);
+  p?.api.setActive();
+  return p;
+}
+
+export const PRESETS = ['standard', 'list', 'two'] as const;
+
+export function presetLayout(kind: string) {
+  const api = dockApi!;
+  switching = true;
+  api.clear();
+  switching = false;
+  nextId = 0;
+  const w = api.width || window.innerWidth;
+  const h = api.height || window.innerHeight;
+  const side = (ref: { group: unknown }, kinds: Kind[]) => kinds.forEach((k) => addPanel(k, {}, { referenceGroup: ref.group }));
+  if (kind === 'list') {
+    const wave = addPanel('wave')!;
+    const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'below' })!;
+    const rest = addPanel('measure', {}, { referencePanel: list.id, direction: 'right' })!;
+    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'capture', 'perf']);
+    rest.group.api.setSize({ width: w * 0.36 });
+    wave.group.api.setSize({ height: h * 0.5 });
+    rest.api.setActive();
+  } else if (kind === 'two') {
+    const w1 = addPanel('wave')!;
+    const w2 = addPanel('wave', {}, { referencePanel: w1.id, direction: 'below' })!;
+    const list = addPanel('list', {}, { referencePanel: w1.id, direction: 'right' })!;
+    side(list, ['search', 'measure', 'markers']);
+    list.group.api.setSize({ width: w * 0.3 });
+    w1.group.api.setSize({ height: h * 0.45 });
+    list.api.setActive();
+    void w2;
+  } else {
+    const wave = addPanel('wave')!;
+    const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'right' })!;
+    side(list, ['search', 'claims']);
+    const m = addPanel('measure', {}, { referencePanel: list.id, direction: 'below' })!;
+    side(m, ['markers', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'capture', 'perf']);
+    list.group.api.setSize({ width: w * 0.34 });
+    m.group.api.setSize({ height: h * 0.42 });
+    list.api.setActive();
+    m.api.setActive();
+  }
+}
+
+const KEY = 'wireskein-web-layouts';
+export function savedLayouts(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+export function saveLayout(name: string) {
+  if (!dockApi) return;
+  const all = savedLayouts();
+  all[name] = JSON.stringify(dockApi.toJSON());
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    /* storage refused: the layout is not kept */
+  }
+}
+export function deleteSaved(name: string) {
+  const all = savedLayouts();
+  delete all[name];
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    /* storage refused */
+  }
+}
+export function loadLayout(name: string): boolean {
+  const j = savedLayouts()[name];
+  if (!j || !dockApi) return false;
+  switching = true;
+  dockApi.fromJSON(JSON.parse(j));
+  switching = false;
+  nextId = Math.max(0, ...dockApi.panels.map((p) => Number(p.id.split('-')[1] ?? 0))) + 1;
+  return true;
+}
+
+export function mountDock(el: HTMLElement, layout: string) {
+  const style = document.createElement('style');
+  style.textContent = dockviewCss;
+  document.head.prepend(style);
+  dockApi = createDockview(el, {
+    createComponent: (o) => makePanel(o.name),
+    theme: dark() ? themeDark : themeLight,
+    popoutUrl: './popout.html',
+  });
+  createEffect(() => dockApi!.updateOptions({ theme: dark() ? themeDark : themeLight }));
+  // the tabs' titles in the session's language
+  createEffect(() => {
+    t('panel.wave');
+    for (const p of dockApi!.panels) p.api.setTitle(title(kindOf(p.id)));
+  });
+  if (!loadLayout(layout)) presetLayout(PRESETS.includes(layout as never) ? layout : 'standard');
+  return dockApi;
+}

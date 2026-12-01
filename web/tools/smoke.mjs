@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// A smoke test of the built app (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine): it serves
+// dist/ with tests/data, opens a made-up recording and a recording file, waits until each is drawn, summarised and
+// analysed, works the screen a little (keys, the wheel, a drag, a list row, the palette, Japanese, a second view,
+// a CSV export) and fails on any error in the page's console, a page error, or a waveform that did not draw.
+//
+//   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S]
+//
+// WebGL2 (?gpu=webgl2): headless Chrome leaves WebGPU canvases out of its screenshots, and the check reads pixels.
+
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+let chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
+let shots = null;
+let timeoutS = 240;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--chrome') chrome = args[++i];
+  else if (args[i] === '--shot') shots = args[++i];
+  else if (args[i] === '--timeout') timeoutS = Number(args[++i]);
+}
+if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
+  console.error('no dist/: build the app first (./build.sh)');
+  process.exit(2);
+}
+const port = 18000 + Math.floor(Math.random() * 1000);
+const server = spawn(process.execPath, [path.join(here, 'serve.mjs'), '--port', String(port), '--files', path.join(here, '..', '..', 'tests', 'data')], {
+  stdio: ['ignore', 'pipe', 'inherit'],
+});
+await new Promise((r) => server.stdout.once('data', r));
+const base = `http://127.0.0.1:${port}/`;
+
+const problems = [];
+const browser = await puppeteer.launch({
+  executablePath: chrome,
+  headless: true,
+  defaultViewport: { width: 1400, height: 860 },
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-popup-blocking'],
+});
+const kill = () => {
+  server.kill();
+  return browser.close();
+};
+setTimeout(() => {
+  console.log(`timed out after ${timeoutS} s; so far:\n${problems.join('\n')}`);
+  server.kill();
+  browser.process()?.kill('SIGKILL');
+  process.exit(1);
+}, timeoutS * 1000).unref();
+
+async function open(url, name) {
+  const page = await browser.newPage();
+  page.on('console', (m) => {
+    const line = `[${name}] ${m.type()}: ${m.text()}`;
+    if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) problems.push(line);
+    else if (m.type() === 'warning') console.log(line);
+  });
+  page.on('pageerror', (e) => problems.push(`[${name}] page error: ${e.message}`));
+  page.on('requestfailed', (r) => problems.push(`[${name}] request failed: ${r.url()}`));
+  const t0 = Date.now();
+  await page.goto(base + url, { waitUntil: 'load' });
+  await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
+  console.log(`[${name}] ready after ${((Date.now() - t0) / 1e3).toFixed(1)} s`);
+  return page;
+}
+
+/** How many different colours the first waveform's GPU canvas holds (a drawn waveform has many). */
+async function colours(page) {
+  return page.evaluate(() => {
+    const c = document.querySelector('.canvas-box canvas');
+    if (!c) return 0;
+    const o = document.createElement('canvas');
+    o.width = c.width;
+    o.height = c.height;
+    const x = o.getContext('2d');
+    x.drawImage(c, 0, 0);
+    const d = x.getImageData(0, 0, o.width, o.height).data;
+    const seen = new Set();
+    for (let i = 0; i < d.length; i += 4 * 97) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+    return seen.size;
+  });
+}
+const status = (page) => page.evaluate(() => document.querySelector('.status')?.textContent ?? '');
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+function check(ok, what) {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) problems.push(what);
+}
+
+// 1. a made-up recording, worked a little
+{
+  const page = await open('?synth=1e6&gpu=webgl2&lang=en', 'synth');
+  await pause(500);
+  check((await colours(page)) > 4, 'synth: the waveform is drawn');
+  const box = await page.$('.canvas-box');
+  const r = await box.boundingBox();
+  await page.mouse.move(r.x + r.width * 0.6, r.y + r.height * 0.5);
+  await page.mouse.wheel({ deltaY: -400 });
+  await page.keyboard.press('F');
+  await page.keyboard.press('Equal');
+  await page.mouse.move(r.x + r.width * 0.5, r.y + r.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.6, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press('Digit1');
+  await page.keyboard.press('KeyM');
+  await pause(300);
+  const markers = await page.evaluate(() => window.__wsk.state().markers.length);
+  const cursor = await page.evaluate(() => window.__wsk.state().measure.cursors[0]);
+  check(markers >= 1, 'synth: M put a marker');
+  check(!!cursor, `synth: 1 put cursor A (${cursor})`);
+  // the palette (Ctrl+Shift+P), a command by name
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyP');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Control');
+  await pause(200);
+  check(await page.evaluate(() => !!document.querySelector('.palette input')), 'synth: Ctrl+Shift+P opens the palette');
+  await page.keyboard.type('show all');
+  await pause(200);
+  await page.keyboard.press('Enter');
+  // Japanese, from the core's catalogue
+  await page.evaluate(() => [...document.querySelectorAll('header button')].find((b) => b.textContent === '日本語')?.click());
+  await pause(500);
+  const tabs = await page.evaluate(() => [...document.querySelectorAll('.dv-default-tab')].map((t) => t.textContent).join('|'));
+  check(tabs.includes('波形') && tabs.includes('結果の一覧'), `synth: the tabs in Japanese (${tabs})`);
+  // a list row chosen
+  const row = await page.$('.lrow');
+  if (row) await row.click();
+  check(!!row, 'synth: the results list has rows');
+  await pause(300);
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-synth.png') });
+  check((await colours(page)) > 4, 'synth: still drawn after the input');
+  await page.close();
+}
+
+// 2. a recording file: read, analysed in the engine's worker, a list exported as CSV
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=ja&layout=two', 'mixed-1');
+  await pause(500);
+  check((await colours(page)) > 4, 'mixed-1: the waveform is drawn');
+  const claims = await page.evaluate(() => document.querySelectorAll('.lrow').length);
+  check(claims > 0, `mixed-1: the analysis' rows are listed (${claims} in view)`);
+  const views = await page.evaluate(() => document.querySelectorAll('.canvas-box').length);
+  check(views === 2, 'mixed-1: two waveform views (layout=two)');
+  const client = await page.createCDPSession();
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+  await page.evaluate(() => [...document.querySelectorAll('.list .bar button')].find((b) => b.textContent === 'CSV')?.click());
+  await pause(1000);
+  const files = fs.readdirSync(dl);
+  check(files.some((f) => f.endsWith('.csv')), `mixed-1: CSV downloaded (${files.join(', ')})`);
+  fs.rmSync(dl, { recursive: true, force: true });
+  console.log(`[mixed-1] status: ${await status(page)}`);
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-mixed-1.png') });
+  await page.close();
+}
+
+await kill();
+if (problems.length) {
+  console.log(`\n${problems.length} problem(s):\n${problems.join('\n')}`);
+  process.exit(1);
+}
+console.log('\nsmoke: no errors');

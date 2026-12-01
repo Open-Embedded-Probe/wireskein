@@ -1,0 +1,26 @@
+{
+  "name": "wireskein-web",
+  "private": true,
+  "version": "0.1.1",
+  "description": "WireSkein's web app: a frontend of the GUI core (crates/wireskein-view through wasm-bindgen) in Solid, dockview and WebGPU",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "serve": "node tools/serve.mjs --files ../tests/data",
+    "bench": "node tools/bench.mjs",
+    "smoke": "node tools/smoke.mjs"
+  },
+  "dependencies": {
+    "dockview-core": "8.9.1",
+    "solid-js": "1.9.20"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.74",
+    "puppeteer-core": "25.18.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vite-plugin-solid": "2.11.17"
+  }
+}

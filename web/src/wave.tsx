@@ -1,0 +1,284 @@
+// A waveform panel: a bar (time base, linked, back, zoom, the view's close) over a canvas drawn by the GPU with a 2D
+// canvas laid over it for the texts. What it draws is the core's frame (crates/wireskein-view-wasm paint.rs): the
+// overview, ruler, lanes, markers, cursors and the pointer's pulse; the pointer's events go to the core as they come
+// (input.rs turns them into commands). The panel keeps nothing of the model.
+
+import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { addWave, cmd, dark, perf, pointer, runId, st, stateNow, t } from './core';
+import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
+import type { FrameJson, Text } from './protocol';
+import { showMenu } from './menu';
+import { savePng } from './files';
+
+/** The wave views shown in a panel (a view of the session is in one panel at most). */
+const shown = new Set<number>();
+
+/** A view of the session for a new panel: one not shown yet, else a new one (`AddView`). */
+let picking: Promise<unknown> = Promise.resolve();
+export function viewForPanel(want: number | null): Promise<number> {
+  // one at a time, each marked shown at once (two panels made together take two)
+  const p = picking.then(async () => {
+    const have: { id: number }[] = st()?.views ?? [{ id: 1 }];
+    let id: number;
+    if (want !== null && have.some((v) => v.id === want) && !shown.has(want)) id = want;
+    else {
+      const free = have.find((v) => !shown.has(v.id));
+      if (free) id = free.id;
+      else {
+        await cmd('AddView');
+        const s = await stateNow();
+        id = s.views.find((v: { focus: boolean }) => v.focus)?.id ?? 1;
+      }
+    }
+    shown.add(id);
+    return id;
+  });
+  picking = p;
+  return p;
+}
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK JP", monospace';
+
+function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: number) {
+  const pal = dark() ? DARK : LIGHT;
+  const a = fj.areas;
+  c.clearRect(0, 0, w, h);
+  const clips: [number, number, number, number][] = [
+    [0, 0, w, h],
+    [a.plot_l, a.lanes_top, w, h],
+    [0, a.lanes_top, a.plot_l - 2, h],
+    [0, 0, w, h],
+    [a.plot_l, a.ruler_t, w, h],
+  ];
+  let font = '';
+  let clip = -1;
+  for (const tx of fj.texts as Text[]) {
+    const [x, y, text, color, align, size, cl, maxw, bg] = tx;
+    const f = `${Math.abs(size)}px ${size < 0 ? MONO : FONT}`;
+    if (f !== font) {
+      c.font = f;
+      font = f;
+    }
+    if (cl !== clip) {
+      if (clip !== -1) c.restore();
+      c.save();
+      const r = clips[cl] ?? clips[0];
+      c.beginPath();
+      c.rect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+      c.clip();
+      clip = cl;
+    }
+    const lines = text.split('\n');
+    const lh = Math.abs(size) * 1.3;
+    const widths = lines.map((l) => c.measureText(l).width);
+    const tw = Math.max(...widths);
+    if (maxw > 0 && tw > maxw) continue;
+    const hz = align % 3;
+    const vt = Math.floor(align / 3);
+    const th = lh * lines.length;
+    let x0 = hz === 0 ? x : hz === 1 ? x - tw / 2 : x - tw;
+    let y0 = vt === 0 ? y : vt === 1 ? y - th / 2 : y - th;
+    if (cl === 3) {
+      // a tip: kept inside the panel
+      x0 = Math.max(2, Math.min(x0, w - tw - 6));
+      y0 = Math.max(2, Math.min(y0, h - th - 4));
+    }
+    if (bg !== null) {
+      c.fillStyle = cssColor(bg, pal);
+      const pad = cl === 3 ? 3 : 2;
+      c.globalAlpha = cl === 3 ? 0.94 : 1;
+      c.fillRect(x0 - pad, y0 - (cl === 3 ? pad : 0), tw + pad * 2, th + (cl === 3 ? pad * 2 : 0));
+      c.globalAlpha = 1;
+      if (cl === 3) {
+        c.strokeStyle = pal.grid;
+        c.strokeRect(x0 - pad + 0.5, y0 - pad + 0.5, tw + pad * 2 - 1, th + pad * 2 - 1);
+      }
+    }
+    c.fillStyle = cssColor(color, pal);
+    c.textBaseline = 'middle';
+    lines.forEach((l, i) => c.fillText(l, x0, y0 + lh * i + lh / 2));
+  }
+  if (clip !== -1) c.restore();
+}
+
+export function WavePanel(props: { view: number; onClose?: () => void }) {
+  const id = props.view;
+  shown.add(id);
+  let box!: HTMLDivElement;
+  let gpuCanvas!: HTMLCanvasElement;
+  let textCanvas!: HTMLCanvasElement;
+  let renderer: Renderer | null = null;
+  let size = { w: 0, h: 0 };
+  let pngWanted: ((c: HTMLCanvasElement) => void) | null = null;
+  const [gpuKind, setGpuKind] = createSignal('');
+  const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
+  const doc = () => st()?.doc;
+
+  const resize = () => {
+    const r = box.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    size = { w: Math.floor(r.width), h: Math.floor(r.height) };
+    for (const c of [gpuCanvas, textCanvas]) {
+      c.width = Math.max(1, Math.round(size.w * dpr));
+      c.height = Math.max(1, Math.round(size.h * dpr));
+      c.style.width = `${size.w}px`;
+      c.style.height = `${size.h}px`;
+    }
+  };
+
+  onMount(async () => {
+    resize();
+    const ro = new (box.ownerDocument.defaultView ?? window).ResizeObserver(() => resize());
+    ro.observe(box);
+    onCleanup(() => ro.disconnect());
+    renderer = await makeRenderer(gpuCanvas);
+    setGpuKind(renderer.kind);
+    const unreg = addWave({
+      id,
+      size: () => (renderer ? size : null),
+      draw: (inst, json) => {
+        if (!renderer) return;
+        const t0 = performance.now();
+        const n = inst.length / 8;
+        renderer.draw(inst, n, size.w, size.h, paletteFloats(dark() ? DARK : LIGHT));
+        const fj = JSON.parse(json) as FrameJson;
+        const c = textCanvas.getContext('2d')!;
+        const dpr = window.devicePixelRatio || 1;
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawTexts(c, fj, size.w, size.h);
+        perf.last.shapes = n;
+        perf.last.draw = performance.now() - t0;
+        if (fj.open && perf.firstPaint === null) perf.firstPaint = performance.now();
+        if (pngWanted) {
+          const out = document.createElement('canvas');
+          out.width = gpuCanvas.width;
+          out.height = gpuCanvas.height;
+          const o = out.getContext('2d')!;
+          o.drawImage(gpuCanvas, 0, 0);
+          o.drawImage(textCanvas, 0, 0);
+          const f = pngWanted;
+          pngWanted = null;
+          f(out);
+        }
+      },
+    });
+    onCleanup(() => {
+      unreg();
+      renderer?.dispose();
+      shown.delete(id);
+      exportPng.delete(id);
+    });
+  });
+
+  // the panel as a PNG: the next frame, its GPU canvas and its texts together
+  exportPng.set(id, () => {
+    pngWanted = (c) => savePng(c, `${doc()?.title ?? 'wireskein'}-view${id}.png`);
+    cmd({ FocusView: id });
+  });
+
+  const pos = (e: PointerEvent | MouseEvent | WheelEvent) => {
+    const r = box.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onDown = (e: PointerEvent) => {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    box.focus();
+    pointer(id, { k: 'down', ...pos(e), b: e.button, shift: e.shiftKey, t: e.timeStamp });
+  };
+  const onMove = (e: PointerEvent) => pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, t: e.timeStamp });
+  const onUp = async (e: PointerEvent) => {
+    const p = pos(e);
+    const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, t: e.timeStamp });
+    if (o.menu) waveMenu(e.clientX, e.clientY);
+  };
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+    pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey });
+  };
+
+  function waveMenu(x: number, y: number) {
+    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'view.zoom_range', 'range.clear', 'export.range', 'export.png', 'view.fit', 'view.add'];
+    const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
+    const sel = st()?.measure?.selection;
+    if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });
+    showMenu(x, y, items);
+  }
+  const runIdHere = async (i: string) => {
+    if (!view()?.focus) await cmd({ FocusView: id });
+    if (i === 'export.png') return exportPng.get(id)?.();
+    runId(i);
+  };
+  const spanMarker = () => {
+    const sel = st()?.measure?.selection;
+    if (sel) cmd({ AddSpanMarker: { t0: sel.t0, t1: sel.t1, name: null } });
+  };
+
+  const timeBases = () => {
+    const d = doc();
+    const out: [string, unknown][] = [['tb.start', 'Start']];
+    if (d?.trigger) out.push(['tb.trigger', 'Trigger']);
+    if (d?.clock) out.push(['tb.clock', 'Clock']);
+    if (d?.wall) out.push(['tb.wall', 'Wall']);
+    for (const m of st()?.markers ?? []) out.push([`${t('tb.marker')}: ${m.name}`, { Marker: m.id }]);
+    return out;
+  };
+  const tbValue = () => JSON.stringify(st()?.time_base ?? 'Start');
+
+  return (
+    <div class="wave">
+      <div class="bar">
+        <select
+          title={t('ui.layout')}
+          value={tbValue()}
+          onChange={(e) => cmd({ SetTimeBase: JSON.parse(e.currentTarget.value) })}
+        >
+          <For each={timeBases()}>{([k, v]) => <option value={JSON.stringify(v)}>{t(k)}</option>}</For>
+        </select>
+        <label title={t('ui.linked_tip')}>
+          <input type="checkbox" checked={view()?.linked ?? true} onChange={(e) => cmd({ LinkView: { view: id, linked: e.currentTarget.checked } })} />
+          {t('ui.linked')}
+        </label>
+        <button title={t('view.back')} disabled={!view()?.back} onClick={() => cmd({ FocusView: id }).then(() => cmd('ViewBack'))}>↶</button>
+        <button title={t('view.zoom_out')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomOut'))}>−</button>
+        <button title={t('view.zoom_in')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomIn'))}>+</button>
+        <button title={t('view.fit')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Fit'))}>⤢</button>
+        <span class="grow" />
+        <Show when={view()?.focus}>
+          <span class="dim small">●</span>
+        </Show>
+        <span class="dim small">{gpuKind()}</span>
+        <Show when={(st()?.views?.length ?? 1) > 1 && props.onClose}>
+          <button title={t('ui.close_view')} onClick={() => props.onClose?.()}>×</button>
+        </Show>
+      </div>
+      <div
+        class="canvas-box"
+        ref={box}
+        tabIndex={0}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerLeave={(e) => pointer(id, { k: 'leave', ...pos(e) })}
+        onDblClick={(e) => pointer(id, { k: 'dbl', ...pos(e) })}
+        onWheel={onWheel}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <canvas ref={gpuCanvas} class="layer" />
+        <canvas ref={textCanvas} class="layer" />
+        <Show when={st() && !doc()}>
+          <div class="empty">
+            <h2>{t('doc.none')}</h2>
+            <p>{t('web.open_hint')}</p>
+            <button onClick={() => runId('app.open')}>{t('ui.open')}</button>{' '}
+            <button onClick={() => cmd({ OpenSynth: { changes: 1e6, lines: 8 } })}>{t('ui.synth')}</button>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+/** Each view's way to save itself as a PNG. */
+export const exportPng = new Map<number, () => void>();
