@@ -307,4 +307,7 @@ pub fn nicer(n: i32) {
         // SAFETY: the calling thread's pseudo handle
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), p) };
     }
+    // elsewhere (wasm, other systems): nothing to set
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let _ = n;
 }
