@@ -20,7 +20,7 @@ use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
 use wireskein_view::list::ListId;
-use wireskein_view::session::{Answer, Then};
+use wireskein_view::session::{Answer, Reason, Then};
 use wireskein_view::text::tr;
 use wireskein_view::{Lang, Outcome, Session};
 
@@ -1424,28 +1424,56 @@ impl App {
     }
 
     /// The session's question about a recording kept nowhere else: save (a capture to a file named here), discard
+    /// or cancel; or, when a save found the file changed on the disk since it was read (`Reason::Changed`, nothing
+    /// written): overwrite it anyway, save a copy (the file as it is now with these markers, at a path named here)
     /// or cancel. What waited (opening another, a new capture, closing) goes on once answered.
     fn unsaved(&mut self, ctx: &egui::Context) {
         let Some(c) = self.s.confirm().cloned() else {
             self.u.unsaved_path = None;
             return;
         };
+        let changed = c.reason == Reason::Changed;
         let lang = self.s.lang;
         let t = |k: &'static str| tr(k, lang);
-        let mut path = self.u.unsaved_path.clone().unwrap_or_else(|| {
-            let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
-            default_dir()
-                .join(format!("{}.wireskein", name.trim_matches('-')))
-                .to_string_lossy()
-                .into()
+        let opened = self.s.doc.as_ref().and_then(|d| match &d.source {
+            wireskein_view::document::Source::Path(p) => Some(p.clone()),
+            _ => None,
+        });
+        let mut path = self.u.unsaved_path.clone().unwrap_or_else(|| match (&opened, changed) {
+            // a copy beside the file that changed
+            (Some(p), true) => {
+                let stem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                p.with_file_name(format!("{stem}-copy.wireskein"))
+                    .to_string_lossy()
+                    .into()
+            }
+            _ => {
+                let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
+                default_dir()
+                    .join(format!("{}.wireskein", name.trim_matches('-')))
+                    .to_string_lossy()
+                    .into()
+            }
         });
         let mut answer = None;
         let dialogs = self.u.dialogs;
         let pal = self.u.pal;
         egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
             ui.set_max_width(560.0);
-            ui.heading(t("unsaved.title"));
+            ui.heading(t(if changed {
+                "unsaved.changed_title"
+            } else {
+                "unsaved.title"
+            }));
             ui.label(RichText::new(&c.unsaved.title).strong());
+            if changed {
+                ui.label(RichText::new(t("unsaved.changed")).color(pal.warn));
+                ui.label(t("unsaved.changed_ask"));
+                ui.label(RichText::new(t("unsaved.save_copy_hint")).small());
+            }
             if c.unsaved.capture {
                 ui.label(RichText::new(t("unsaved.capture")).color(pal.warn));
             }
@@ -1455,8 +1483,10 @@ impl App {
             if c.then == Then::OpenCaptured {
                 ui.label(t("unsaved.captured"));
             }
-            ui.label(t("unsaved.ask"));
-            if c.unsaved.capture {
+            if !changed {
+                ui.label(t("unsaved.ask"));
+            }
+            if c.unsaved.capture || changed {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
                     if dialogs && ui.button(t("ui.browse")).clicked() {
@@ -1475,13 +1505,24 @@ impl App {
                 });
             }
             ui.horizontal(|ui| {
-                if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
-                    answer = Some(Answer::Save {
-                        path: c.unsaved.capture.then(|| path.clone()),
-                    });
-                }
-                if ui.button(t("unsaved.discard")).clicked() {
-                    answer = Some(Answer::Discard);
+                if changed {
+                    if ui.button(t("unsaved.overwrite")).clicked() {
+                        answer = Some(Answer::Overwrite);
+                    }
+                    if ui.button(RichText::new(t("unsaved.save_copy")).strong()).clicked() {
+                        answer = Some(Answer::SaveCopy {
+                            path: Some(path.clone()),
+                        });
+                    }
+                } else {
+                    if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
+                        answer = Some(Answer::Save {
+                            path: c.unsaved.capture.then(|| path.clone()),
+                        });
+                    }
+                    if ui.button(t("unsaved.discard")).clicked() {
+                        answer = Some(Answer::Discard);
+                    }
                 }
                 if c.can_cancel()
                     && (ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))

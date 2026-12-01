@@ -137,6 +137,106 @@ fn the_question_saves_the_first_recording_to_its_own_origin() {
     assert_eq!(s.doc.as_ref().unwrap().origin.as_deref(), Some("/files/b.wireskein"));
 }
 
+/// The server refused the write (the file changed there since it was fetched: 412): what the save took as kept is
+/// unsaved again and the question asked (`Reason::Changed`): overwrite (the file again, `overwrite`: `If-Match: *`),
+/// a download (no origin) or cancel (still unsaved); refused for a recording no longer open (the web downloads).
+#[test]
+fn a_write_refused_for_a_changed_file_is_asked_about() {
+    use wireskein_view::session::{Reason, Then};
+    let mut s = Session::new();
+    open_from(&mut s, "/files/a.wireskein");
+    s.apply(Command::AddMarker {
+        t: Some(100),
+        name: Some("here".into()),
+    })
+    .unwrap();
+    let Outcome::File { overwrite, .. } = s.apply(Command::SaveMarkers).unwrap() else {
+        panic!("a file to keep")
+    };
+    assert!(!overwrite && s.unsaved().is_none());
+    // the frontend's PUT answered 412
+    assert!(
+        s.apply(Command::SaveRefused {
+            origin: "/files/b.wireskein".into()
+        })
+        .is_err(),
+        "not the recording open"
+    );
+    s.apply(Command::SaveRefused {
+        origin: "/files/a.wireskein".into(),
+    })
+    .unwrap();
+    let c = s.confirm().unwrap().clone();
+    assert_eq!((c.reason, &c.then), (Reason::Changed, &Then::Stay));
+    assert!(c.unsaved.markers && !c.unsaved.notes && c.can_cancel());
+    assert!(s.unsaved().unwrap().markers, "unsaved again");
+    // asked once at a time
+    assert!(
+        s.apply(Command::SaveRefused {
+            origin: "/files/a.wireskein".into()
+        })
+        .is_err()
+    );
+    // cancelled: nothing given, still unsaved
+    assert_eq!(s.apply(Command::Unsaved(Answer::Cancel)).unwrap(), Outcome::None);
+    assert!(s.confirm().is_none() && s.unsaved().unwrap().markers);
+    // a download: the file without its origin (the one where it was left as the other tool wrote it)
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::SaveRefused {
+        origin: "/files/a.wireskein".into(),
+    })
+    .unwrap();
+    let Outcome::File {
+        origin,
+        overwrite,
+        bytes,
+        ..
+    } = s.apply(Command::Unsaved(Answer::SaveCopy { path: None })).unwrap()
+    else {
+        panic!("a download")
+    };
+    assert_eq!((origin, overwrite), (None, false));
+    assert_eq!(
+        Document::from_bytes("a", Arc::new(bytes.to_vec()), 0)
+            .unwrap()
+            .markers
+            .len(),
+        1
+    );
+    assert!(s.confirm().is_none() && s.unsaved().is_none());
+    // overwrite anyway: back to the origin, written over whatever is there
+    s.apply(Command::AddNoteAt {
+        text: "a note".into(),
+        time: "t0".into(),
+    })
+    .unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::SaveRefused {
+        origin: "/files/a.wireskein".into(),
+    })
+    .unwrap();
+    let c = s.confirm().unwrap();
+    assert!(c.unsaved.notes && !c.unsaved.markers, "what was unsaved, as it was");
+    let Outcome::File { origin, overwrite, .. } = s.apply(Command::Unsaved(Answer::Overwrite)).unwrap() else {
+        panic!("a file to keep")
+    };
+    assert_eq!((origin.as_deref(), overwrite), (Some("/files/a.wireskein"), true));
+    assert!(s.confirm().is_none() && s.unsaved().is_none());
+    // the question before letting go, saved, refused after the recording went: an error (the web downloads)
+    s.apply(Command::AddMarker { t: Some(5), name: None }).unwrap();
+    s.apply(Command::Close).unwrap();
+    let Outcome::File { .. } = s.apply(Command::Unsaved(Answer::Save { path: None })).unwrap() else {
+        panic!("a file to keep")
+    };
+    assert!(s.doc.is_none());
+    assert!(
+        s.apply(Command::SaveRefused {
+            origin: "/files/a.wireskein".into()
+        })
+        .is_err()
+    );
+}
+
 #[test]
 fn notes_added_go_with_the_file() {
     let mut s = Session::new();

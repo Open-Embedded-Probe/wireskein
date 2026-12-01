@@ -96,6 +96,12 @@ pub enum Command {
     Quit,
     /// the answer to the question about an unsaved recording (`Session::confirm`)
     Unsaved(crate::session::Answer),
+    /// the file given back to keep (`Outcome::File`) could not be written where it came from, `origin`: it changed
+    /// there since it was fetched (the web: `wireskein gui` answered 412). What the save took as kept is unsaved
+    /// again and the question is asked (`Reason::Changed`); an error when the recording from there is not open.
+    SaveRefused {
+        origin: String,
+    },
     /// a test run (its directory or its run.json, feature `native`): verified, its sections placed on its captures,
     /// capture `capture` of it opened (the first when None)
     OpenRun {

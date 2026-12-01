@@ -310,8 +310,14 @@ pub fn state(s: &Session) -> Value {
         "reference": reference(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
         "confirm": s.confirm().map(|c| {
-            use wireskein_view::session::Then;
+            use wireskein_view::session::{Reason, Then};
             json!({
+                // why: "unsaved" (save / discard / cancel) or "changed" (the file changed where it is since it was
+                // fetched: overwrite / a download / cancel)
+                "reason": match c.reason {
+                    Reason::Unsaved => "unsaved",
+                    Reason::Changed => "changed",
+                },
                 "title": c.unsaved.title,
                 "capture": c.unsaved.capture,
                 "markers": c.unsaved.markers,
@@ -321,6 +327,7 @@ pub fn state(s: &Session) -> Value {
                     Then::Quit => "quit",
                     Then::OpenCaptured => "captured",
                     Then::Command(_) => "command",
+                    Then::Stay => "stay",
                 },
             })
         }),

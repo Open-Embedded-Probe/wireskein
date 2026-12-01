@@ -431,8 +431,35 @@ fn served_a_save_goes_back_and_a_run_is_given() {
     assert_eq!(s["doc"]["notes"][0]["text"], json!("a note"));
     let r = c.run_id("marker.save");
     assert_eq!(r["file"]["origin"], json!(url), "{r}");
+    assert_eq!(r["file"]["overwrite"], json!(false), "{r}");
     assert!(c.take_file().is_some());
     assert_eq!(state(&c)["unsaved"], Value::Null);
+
+    // the server refused it (412: the file changed there): unsaved again, the question about the changed file;
+    // overwrite anyway gives it back to be written over (`If-Match: *`), a download without its origin
+    let refused = json!({"SaveRefused": {"origin": url}}).to_string();
+    assert_eq!(c.apply_json(&refused), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(s["unsaved"]["notes"], json!(true));
+    assert_eq!(
+        (&s["confirm"]["reason"], &s["confirm"]["then"], &s["confirm"]["cancel"]),
+        (&json!("changed"), &json!("stay"), &json!(true))
+    );
+    let r = c.apply_json(&json!({"Unsaved": "Overwrite"}).to_string());
+    assert_eq!(
+        (&r["file"]["origin"], &r["file"]["overwrite"]),
+        (&json!(url), &json!(true)),
+        "{r}"
+    );
+    assert!(c.take_file().is_some() && state(&c)["confirm"].is_null());
+    c.apply_json(&refused);
+    let r = c.apply_json(&json!({"Unsaved": {"SaveCopy": {"path": null}}}).to_string());
+    assert_eq!(
+        (&r["file"]["origin"], &r["file"]["overwrite"]),
+        (&Value::Null, &json!(false)),
+        "{r}"
+    );
+    assert!(c.take_file().is_some() && state(&c)["unsaved"].is_null());
 
     // a run given: its captures at once, its capture from bytes, its verification later
     let run = json!({"OpenRunGiven": {"dir": "x035_100k", "captures": ["c0001.wireskein"]}});

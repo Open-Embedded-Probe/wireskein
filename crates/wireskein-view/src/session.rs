@@ -55,6 +55,9 @@ pub enum Outcome {
         /// where the recording's bytes came from (`Document::origin`: the web served by `wireskein gui`, its URL):
         /// the frontend writes the file back there; None: a download
         origin: Option<String>,
+        /// written back even when the file there changed since it was fetched (`Answer::Overwrite`: the web sends
+        /// `If-Match: *`); false: only when it is as fetched (the web sends the ETag it got with it)
+        overwrite: bool,
     },
 }
 
@@ -78,16 +81,32 @@ pub enum Then {
     Command(Box<Command>),
     /// the app closing
     Quit,
+    /// nothing: a save asked on its own (`Command::SaveMarkers`, `Command::SaveRefused`) found the file changed
+    Stay,
     /// a capture's recording that ended while another recording was open (`Session::finish_capture_task`): it is
     /// opened once answered; it cannot be cancelled (the capture's recording has to go somewhere)
     OpenCaptured,
 }
 
-/// The session asks before an unsaved recording is let go (`Session::confirm`).
+/// Why the session asks (`Confirm::reason`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reason {
+    /// the recording is about to be let go with something unsaved: save / discard / cancel
+    #[default]
+    Unsaved,
+    /// a save would write over a file another tool changed since the recording was read from it (a note added, a
+    /// capture written over it): overwrite it anyway (`Answer::Overwrite`) / save a copy (`Answer::SaveCopy`: the
+    /// web, a download; native, another file) / cancel. Nothing is written until answered.
+    Changed,
+}
+
+/// The session asks before an unsaved recording is let go, or before a save writes over a changed file
+/// (`Session::confirm`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
     pub unsaved: Unsaved,
     pub then: Then,
+    pub reason: Reason,
 }
 
 impl Confirm {
@@ -106,6 +125,12 @@ pub enum Answer {
     Discard,
     /// nothing done: the recording stays
     Cancel,
+    /// (`Reason::Changed`) written over the file anyway (what the other tool wrote in it is lost), then what waited
+    Overwrite,
+    /// (`Reason::Changed`) kept elsewhere, the file left as the other tool wrote it: the web, a download of the
+    /// recording with its markers and notes (`path` not used); native, a copy of the file as it is now with the
+    /// markers written in, at `path`; then what waited
+    SaveCopy { path: Option<String> },
 }
 
 struct JobEntry {
@@ -749,6 +774,7 @@ impl Session {
                     self.confirm = Some(Confirm {
                         unsaved: u,
                         then: Then::OpenCaptured,
+                        reason: Reason::Unsaved,
                     });
                     return false;
                 }
@@ -945,15 +971,28 @@ impl Session {
                     self.discard_ok = Some(d.generation);
                 }
             }
-            Answer::Save { path } => {
-                if c.unsaved.capture {
-                    let p = path.filter(|p| !p.trim().is_empty());
-                    let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
-                    self.save_captured(p.trim())?;
-                } else if c.unsaved.markers || c.unsaved.notes {
-                    saved = self.save_markers()?;
+            Answer::Save { path } | Answer::SaveCopy { path } if c.unsaved.capture => {
+                let p = path.filter(|p| !p.trim().is_empty());
+                let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
+                self.save_captured(p.trim())?;
+            }
+            Answer::Save { .. } => {
+                if c.unsaved.markers || c.unsaved.notes || c.reason == Reason::Changed {
+                    match self.save_markers(false)? {
+                        Some(o) => saved = o,
+                        None => {
+                            // the file changed since it was read: asked again, nothing written, nothing let go
+                            self.confirm = Some(Confirm {
+                                reason: Reason::Changed,
+                                ..c
+                            });
+                            return Ok(Outcome::None);
+                        }
+                    }
                 }
             }
+            Answer::Overwrite => saved = self.save_markers(true)?.unwrap_or(Outcome::None),
+            Answer::SaveCopy { path } => saved = self.save_markers_copy(path)?,
         }
         self.confirm = None;
         let then = match c.then {
@@ -961,6 +1000,7 @@ impl Session {
                 self.quit = true;
                 Ok(Outcome::None)
             }
+            Then::Stay => Ok(Outcome::None),
             Then::Command(cmd) => self.apply_inner(*cmd),
             Then::OpenCaptured => {
                 if let Some(d) = self.captured.take() {
@@ -984,10 +1024,43 @@ impl Session {
     }
 
     /// The markers written back: to the file on a disk (feature `native`), or, for a recording opened from bytes,
-    /// into a file given back to keep (`Outcome::File`).
-    fn save_markers(&mut self) -> Result<Outcome, String> {
+    /// into a file given back to keep (`Outcome::File`; `overwrite` goes with it, the frontend's write is checked
+    /// where the file is). None: nothing written, the file on the disk changed since it was read and `overwrite`
+    /// is not given (the caller asks: `Reason::Changed`).
+    fn save_markers(&mut self, overwrite: bool) -> Result<Option<Outcome>, String> {
         let lang = self.lang;
         // the channel layout goes with them (`view/layout.json`)
+        let layout = serde_json::to_value(&self.layout).ok();
+        let layout = layout.as_ref();
+        let d = self.doc_mut()?;
+        if matches!(d.source, crate::document::Source::Bytes { .. }) {
+            let (name, bytes) = d.save_markers_bytes(layout)?;
+            return Ok(Some(Outcome::File {
+                name,
+                mime: "application/zip",
+                bytes,
+                origin: d.origin.clone(),
+                overwrite,
+            }));
+        }
+        #[cfg(feature = "native")]
+        {
+            let _ = lang;
+            if !overwrite && d.disk_changed() {
+                return Ok(None);
+            }
+            d.save_markers(layout)?;
+            Ok(Some(Outcome::None))
+        }
+        #[cfg(not(feature = "native"))]
+        Err(crate::text::tr("msg.native_only", lang).into())
+    }
+
+    /// The markers kept elsewhere than the file that changed (`Answer::SaveCopy`): for a recording opened from
+    /// bytes, a file given to the user (`Outcome::File` without its origin: a download); on a disk (feature
+    /// `native`), a copy of the file as it is now with them written in, at `path`.
+    fn save_markers_copy(&mut self, path: Option<String>) -> Result<Outcome, String> {
+        let lang = self.lang;
         let layout = serde_json::to_value(&self.layout).ok();
         let layout = layout.as_ref();
         let d = self.doc_mut()?;
@@ -997,17 +1070,38 @@ impl Session {
                 name,
                 mime: "application/zip",
                 bytes,
-                origin: d.origin.clone(),
+                origin: None,
+                overwrite: false,
             });
         }
         #[cfg(feature = "native")]
         {
-            let _ = lang;
-            d.save_markers(layout)?;
+            let p = path.filter(|p| !p.trim().is_empty());
+            let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", lang).to_string())?;
+            d.save_markers_copy(std::path::Path::new(p.trim()), layout)?;
             Ok(Outcome::None)
         }
         #[cfg(not(feature = "native"))]
-        Err(crate::text::tr("msg.native_only", lang).into())
+        {
+            let _ = path;
+            Err(crate::text::tr("msg.native_only", lang).into())
+        }
+    }
+
+    /// Asked before a save writes over a file changed since it was read (`Reason::Changed`); `then` waits for it.
+    fn ask_changed(&mut self, then: Then) {
+        let Some(d) = self.doc.as_ref() else { return };
+        let unsaved = self.unsaved().unwrap_or_else(|| Unsaved {
+            title: d.title.clone(),
+            capture: false,
+            markers: d.markers.dirty,
+            notes: d.notes_dirty,
+        });
+        self.confirm = Some(Confirm {
+            unsaved,
+            then,
+            reason: Reason::Changed,
+        });
     }
 
     /// Every capture task queued, run here in turn (a test, or a frontend without threads): true when a recording
@@ -1437,6 +1531,7 @@ impl Session {
                     C::Quit => Then::Quit,
                     c => Then::Command(Box::new(c)),
                 },
+                reason: Reason::Unsaved,
             });
             return Ok(Outcome::None);
         }
@@ -1836,7 +1931,30 @@ impl Session {
                 let t = self.doc()?.markers.next_from(here, fwd).ok_or("no more markers")?.t;
                 self.go_to(t);
             }
-            C::SaveMarkers => return self.save_markers(),
+            C::SaveMarkers => {
+                return match self.save_markers(false)? {
+                    Some(o) => Ok(o),
+                    None => {
+                        self.ask_changed(Then::Stay);
+                        Ok(Outcome::None)
+                    }
+                };
+            }
+            C::SaveRefused { origin } => {
+                // the frontend could not write the file back: it changed where it is since it was fetched
+                let lang = self.lang;
+                if self.confirm.is_some() {
+                    return Err(crate::text::tr("unsaved.answer_first", lang).into());
+                }
+                let d = self
+                    .doc
+                    .as_mut()
+                    .filter(|d| d.origin.as_deref() == Some(origin.as_str()))
+                    .ok_or_else(|| crate::text::tr("unsaved.changed_gone", lang).to_string())?;
+                d.unkeep();
+                self.discard_ok = None;
+                self.ask_changed(Then::Stay);
+            }
             C::AddNote { text } => {
                 let d = self.doc_mut()?;
                 if matches!(d.source, crate::document::Source::Bytes { .. }) {

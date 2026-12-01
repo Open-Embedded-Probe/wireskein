@@ -453,6 +453,86 @@ fn a_recording_not_saved_is_asked_about_save_discard_cancel() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file another tool wrote after it was opened: the markers' save asks (overwrite anyway / save a copy / cancel)
+/// and writes nothing until answered.
+#[test]
+fn a_file_changed_on_the_disk_is_asked_about_before_a_save() {
+    use wireskein_view::document::Document;
+    let dir = std::env::temp_dir().join(format!("wsk-gui-changed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+        ),
+        &path,
+    )
+    .unwrap();
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut()
+        .s
+        .apply(Command::OpenPath {
+            path: path.to_string_lossy().into(),
+            part: 0,
+        })
+        .unwrap();
+    settle(&mut h);
+    let mark = |h: &mut Harness<'static, App>, t: i64| {
+        h.state_mut()
+            .s
+            .apply(Command::AddMarker {
+                t: Some(t),
+                name: Some("mine".into()),
+            })
+            .unwrap();
+    };
+    // another tool writes the file (its time moved on)
+    let touch = |p: &std::path::Path| {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        let t = f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(5);
+        f.set_modified(t).unwrap();
+    };
+    let markers = |p: &std::path::Path| Document::open_path(p, 0).unwrap().markers.len();
+    let n0 = markers(&path);
+    mark(&mut h, 100);
+    touch(&path);
+    let theirs = std::fs::read(&path).unwrap();
+    let save = |h: &mut Harness<'static, App>| {
+        let save = h.state().s.command_for("marker.save").unwrap();
+        h.state_mut().s.apply(save).unwrap();
+        h.run_steps(2);
+    };
+    // asked; cancelled: nothing written, still unsaved
+    save(&mut h);
+    h.get_by_label("The file changed");
+    h.get_by_label("Overwrite anyway");
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    // a copy beside it (the path the question offers): the file left as it was
+    save(&mut h);
+    let copy = dir.join("a-copy.wireskein");
+    assert_eq!(h.state().u.unsaved_path.as_deref(), Some(&*copy.to_string_lossy()));
+    h.get_by_label("Save a copy").click();
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    assert_eq!((markers(&copy), markers(&path)), (n0 + 1, n0));
+    // in Japanese, overwritten anyway
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    mark(&mut h, 200);
+    save(&mut h);
+    h.get_by_label("ファイルが変わっています");
+    h.get_by_label("それでも上書きする").click();
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
+    assert_eq!(markers(&path), n0 + 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_recording_compared_under_the_main_one() {
     use wireskein_view::compare::AlignBy;

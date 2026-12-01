@@ -135,6 +135,40 @@ pub struct Document {
     pub origin: Option<String>,
     /// notes added to a recording held in memory (`add_note_bytes`) and not given back yet (`save_markers_bytes`)
     pub notes_dirty: bool,
+    /// the file on a disk as it was read or last written here (feature `native`, `Source::Path`): a save that
+    /// rewrites it asks first when it is not so any more (`disk_changed`: another tool wrote it since); None: not
+    /// known (no check)
+    pub disk: Option<DiskStamp>,
+    /// what the last save into the bytes (`save_markers_bytes`) took as given back: changed markers, added notes
+    /// (`unkeep` puts them back when the frontend could not keep the file)
+    pub given: (bool, bool),
+}
+
+/// A file's size and modification time: how a file read is told from the same file written by another tool since
+/// (a write in place changes its time, and nearly always its size; a file put in its place by a rename has its
+/// own time). A content hash would read the whole recording (up to gigabytes) at every opening and save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskStamp {
+    pub size: u64,
+    /// nanoseconds since 1970 (as the file system keeps them)
+    pub mtime_ns: i128,
+}
+
+impl DiskStamp {
+    /// The file's stamp now (None: it cannot be read).
+    #[cfg(feature = "native")]
+    pub fn of(path: &std::path::Path) -> Option<DiskStamp> {
+        let m = std::fs::metadata(path).ok()?;
+        let t = m.modified().ok()?;
+        let mtime_ns = match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => d.as_nanos() as i128,
+            Err(e) => -(e.duration().as_nanos() as i128),
+        };
+        Some(DiskStamp {
+            size: m.len(),
+            mtime_ns,
+        })
+    }
 }
 
 fn loss_of(v: &Value) -> Loss {
@@ -209,6 +243,8 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            disk: None,
+            given: (false, false),
             title: title.into(),
             source,
             kind: Some(cap.kind),
@@ -271,9 +307,31 @@ impl Document {
         Ok(d)
     }
 
+    /// Whether the file on a disk is not as it was read or last written here (another tool wrote it since: a note
+    /// added, a capture written over it), or is gone. False when not a file on a disk or its stamp is not known.
+    #[cfg(feature = "native")]
+    pub fn disk_changed(&self) -> bool {
+        match (&self.source, self.disk) {
+            (Source::Path(p), Some(s)) => DiskStamp::of(p) != Some(s),
+            _ => false,
+        }
+    }
+
+    /// What the last save into the bytes took as given back (`given`) is unsaved again: the frontend could not keep
+    /// the file (the server refused it: the file changed on its disk). Markers stand for a save of nothing changed
+    /// (the layout only), so that it is still asked about.
+    pub fn unkeep(&mut self) {
+        let (markers, notes) = self.given;
+        self.markers.dirty |= markers || !notes;
+        self.notes_dirty |= notes;
+        self.given = (false, false);
+    }
+
     /// A recording on a disk: part `part`, its markers and notes.
     #[cfg(feature = "native")]
     pub fn open_path(path: &std::path::Path, part: usize) -> Result<Document, String> {
+        // the file's stamp before it is read: a change while it is read is a change too
+        let disk = DiskStamp::of(path);
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment) = (None, None);
@@ -295,6 +353,7 @@ impl Document {
         let mut d = Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)?;
         d.view_layout = view_layout;
         d.alignment = alignment;
+        d.disk = disk;
         Ok(d)
     }
 
@@ -357,6 +416,8 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            disk: None,
+            given: (false, false),
         }
     }
 
@@ -518,6 +579,34 @@ impl Document {
         let entries = self.saved_entries(n, part, layout)?;
         let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
         wireskein_io::markers::put_all(path, &refs)?;
+        self.disk = DiskStamp::of(path);
+        self.markers.dirty = false;
+        if let Some(l) = layout {
+            self.view_layout = Some(l.clone());
+        }
+        Ok(())
+    }
+
+    /// The markers (and the channel layout when given) written into a copy of the file as it is on the disk now,
+    /// at `to` (feature `native`): the answer to a file that changed since it was read (`Answer::SaveCopy`), which
+    /// leaves the file as the other tool wrote it. The recording stays the one opened (a later save asks again).
+    #[cfg(feature = "native")]
+    pub fn save_markers_copy(&mut self, to: &std::path::Path, layout: Option<&Value>) -> Result<(), String> {
+        let Source::Path(path) = &self.source else {
+            return Err("not a file on a disk".into());
+        };
+        if self.kind != Some(wireskein_io::Kind::WireSkein) {
+            return Err("markers are kept in a WireSkein file only".into());
+        }
+        if to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(path).ok() {
+            return Err(format!("{}: the file it was opened from (give another)", to.display()));
+        }
+        std::fs::copy(path, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let part = (self.n_file_parts() > 1).then(|| self.part_number());
+        let n = wireskein_io::markers::n_parts(to)?;
+        let entries = self.saved_entries(n, part, layout)?;
+        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+        wireskein_io::markers::put_all(to, &refs)?;
         self.markers.dirty = false;
         if let Some(l) = layout {
             self.view_layout = Some(l.clone());
@@ -565,6 +654,7 @@ impl Document {
         };
         let new = Arc::new(wireskein_io::markers::put_all_bytes(bytes, name, &refs)?);
         *bytes = new.clone();
+        self.given = (self.markers.dirty, self.notes_dirty);
         self.markers.dirty = false;
         self.notes_dirty = false;
         if let Some(l) = layout {
@@ -590,8 +680,14 @@ impl Document {
         if self.kind != Some(wireskein_io::Kind::WireSkein) {
             return Err("notes are kept in a WireSkein file only".into());
         }
+        // a note is added to the file as it is now (nothing of another tool's is written over); the stamp follows
+        // only when the file was as read, so that a change by another tool is still told at the next save
+        let was = !self.disk_changed();
         wireskein_io::attach::note(path, &J::from(text), &[("by".into(), J::from("viewer"))])
             .map_err(|e| e.to_string())?;
+        if was {
+            self.disk = DiskStamp::of(path);
+        }
         self.notes = wireskein_io::attach::notes(path)?.iter().map(Note::from_j).collect();
         Ok(())
     }

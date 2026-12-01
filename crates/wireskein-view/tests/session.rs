@@ -772,6 +772,107 @@ fn markers_and_notes_kept_in_the_file_and_a_range_written() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A file another tool changed after it was opened is not written over by a save: the question (`Reason::Changed`,
+/// nothing written until answered): cancel keeps the markers unsaved, a copy leaves the file as the other tool
+/// wrote it, overwrite writes; the question before letting go asks it too and keeps what waited.
+#[cfg(feature = "native")]
+#[test]
+fn a_file_changed_on_the_disk_is_asked_about_before_a_save() {
+    use wireskein_view::session::{Answer, Reason, Then};
+    let dir = std::env::temp_dir().join(format!("wireskein-view-changed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(!s.doc.as_ref().unwrap().disk_changed());
+    s.apply(Command::AddMarker {
+        t: Some(5000),
+        name: Some("mine".into()),
+    })
+    .unwrap();
+    // a note our own adds the file follows (no question after it)
+    s.apply(Command::AddNote { text: "mine".into() }).unwrap();
+    assert!(!s.doc.as_ref().unwrap().disk_changed());
+    // another tool writes a note into the file
+    let other = |p: &std::path::Path| {
+        wireskein_io::attach::note(p, &wireskein_io::j::J::from("theirs"), &[]).unwrap();
+    };
+    other(&path);
+    let theirs = std::fs::read(&path).unwrap();
+    assert!(s.doc.as_ref().unwrap().disk_changed());
+    assert_eq!(s.apply(Command::SaveMarkers).unwrap(), Outcome::None);
+    let c = s.confirm().unwrap().clone();
+    assert_eq!((c.reason, &c.then), (Reason::Changed, &Then::Stay));
+    assert!(c.unsaved.markers && c.can_cancel());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs, "nothing written");
+    // cancelled: still unsaved, the file as it was
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    assert!(s.confirm().is_none() && s.unsaved().unwrap().markers);
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    // a copy: the file as it is now with the markers written in; the file left as the other tool wrote it
+    s.apply(Command::SaveMarkers).unwrap();
+    let copy = dir.join("a-copy.wireskein");
+    assert!(
+        s.apply(Command::Unsaved(Answer::SaveCopy { path: None })).is_err(),
+        "a path is needed"
+    );
+    assert!(s.confirm().is_some(), "still asked");
+    s.apply(Command::Unsaved(Answer::SaveCopy {
+        path: Some(copy.to_string_lossy().into()),
+    }))
+    .unwrap();
+    assert!(s.confirm().is_none() && s.unsaved().is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    let m = wireskein_io::markers::markers(&copy).unwrap();
+    assert_eq!(m.len(), 1);
+    let notes = wireskein_io::attach::notes(&copy).unwrap();
+    assert_eq!(notes.len(), 2, "ours and theirs, in the copy");
+    assert!(wireskein_io::markers::markers(&path).unwrap().is_empty());
+    // the recording stays the one opened: the next save asks again; overwritten, written
+    s.apply(Command::AddMarker {
+        t: Some(6000),
+        name: Some("two".into()),
+    })
+    .unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Changed);
+    s.apply(Command::Unsaved(Answer::Overwrite)).unwrap();
+    assert!(s.confirm().is_none() && s.unsaved().is_none());
+    assert_eq!(wireskein_io::markers::markers(&path).unwrap().len(), 2);
+    assert!(
+        !s.doc.as_ref().unwrap().disk_changed(),
+        "the stamp follows our own write"
+    );
+    s.apply(Command::SaveMarkers).unwrap();
+    assert!(s.confirm().is_none(), "unchanged since: written without asking");
+    // the question before letting go: a save that finds the file changed asks again, and what waited waits
+    s.apply(Command::AddMarker {
+        t: Some(7000),
+        name: None,
+    })
+    .unwrap();
+    other(&path);
+    s.apply(Command::OpenSynth { changes: 100, lines: 1 }).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Unsaved);
+    s.apply(Command::Unsaved(Answer::Save { path: None })).unwrap();
+    let c = s.confirm().unwrap().clone();
+    assert_eq!(c.reason, Reason::Changed);
+    assert!(matches!(c.then, Then::Command(_)));
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Path(_)), "not let go");
+    s.apply(Command::Unsaved(Answer::Overwrite)).unwrap();
+    assert!(
+        matches!(s.doc.as_ref().unwrap().source, Source::Synth { .. }),
+        "then what waited"
+    );
+    assert_eq!(wireskein_io::markers::markers(&path).unwrap().len(), 3);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_wall_clock_from_the_probe_clock_reading() {
     // tick 0 at the probe's 5 s; the host's wall clock read when the probe was at 4 s: 2026-12-01 09:30:00 UTC

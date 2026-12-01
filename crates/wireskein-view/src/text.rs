@@ -612,6 +612,32 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Notes were added and not written back.",
         "メモを足して、まだファイルに書き戻していません。",
     ),
+    // a save that would write over a file another tool changed (`Reason::Changed`)
+    ("unsaved.changed_title", "The file changed", "ファイルが変わっています"),
+    (
+        "unsaved.changed",
+        "The file was changed by something else after it was opened here (a note added, a capture written over it). \
+         Nothing has been written yet.",
+        "ここで開いた後に、ほかのものがファイルを変えています（メモの追加、取り込みの上書きなど）。まだ何も書いていません。",
+    ),
+    (
+        "unsaved.changed_ask",
+        "Overwrite it, losing that change, or keep this one elsewhere?",
+        "その変更を消して上書きしますか、それともこちらを別に残しますか？",
+    ),
+    ("unsaved.overwrite", "Overwrite anyway", "それでも上書きする"),
+    ("unsaved.save_download", "Save as a download", "ダウンロードで保存する"),
+    ("unsaved.save_copy", "Save a copy", "コピーに保存する"),
+    (
+        "unsaved.save_copy_hint",
+        "A copy of the file as it is now, with these markers written in; the file stays as the other tool wrote it",
+        "今のファイルのコピーにこのマーカーを書き込みます。ファイルはほかのものが書いたままです",
+    ),
+    (
+        "unsaved.changed_gone",
+        "The file changed where it is and the recording from there is no longer open: it was downloaded instead",
+        "元のファイルが変わっていて、その記録はもう開いていないので、代わりにダウンロードしました",
+    ),
     (
         "web.capture_native",
         "Capturing from a device runs in the desktop app and the command line, not in the browser yet.",

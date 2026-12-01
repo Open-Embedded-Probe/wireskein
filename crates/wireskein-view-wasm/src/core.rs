@@ -19,8 +19,8 @@ use wireskein_view::session::Outcome;
 use wireskein_view::{MemSize, Session, Viewport};
 
 /// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export, `"file": {name,
-/// mime, origin}` for a file to keep (its bytes apart: `Core::take_file`; `origin`: where to write it back, else
-/// null: a download) or `"ui": name` for what only the frontend does;
+/// mime, origin, overwrite}` for a file to keep (its bytes apart: `Core::take_file`; `origin`: where to write it
+/// back, else null: a download; `overwrite`: even when it changed there since it was fetched) or `"ui": name` for what only the frontend does;
 /// `{"ok": false, "error": message}`.
 pub fn outcome_json(r: Result<Outcome, String>) -> Value {
     match r {
@@ -28,8 +28,14 @@ pub fn outcome_json(r: Result<Outcome, String>) -> Value {
         Ok(Outcome::Text { name, mime, text }) => {
             json!({"ok": true, "text": {"name": name, "mime": mime, "text": text}})
         }
-        Ok(Outcome::File { name, mime, origin, .. }) => {
-            json!({"ok": true, "file": {"name": name, "mime": mime, "origin": origin}})
+        Ok(Outcome::File {
+            name,
+            mime,
+            origin,
+            overwrite,
+            ..
+        }) => {
+            json!({"ok": true, "file": {"name": name, "mime": mime, "origin": origin, "overwrite": overwrite}})
         }
         Ok(Outcome::Ui(a)) => json!({"ok": true, "ui": a}),
         Err(e) => json!({"ok": false, "error": e}),

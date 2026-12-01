@@ -345,6 +345,8 @@ impl LiveBuild {
             capture_id: None,
             origin: None,
             notes_dirty: false,
+            disk: None,
+            given: (false, false),
             alignment: None,
         };
         let b = LiveBuild {
