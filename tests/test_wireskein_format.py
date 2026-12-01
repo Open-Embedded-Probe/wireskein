@@ -572,3 +572,16 @@ def test_convert_part_keeps_markers_of_its_part(tmp_path, writer):
             assert run_cli("convert", src, out, "--part", "1")[2] == 0
     assert layout_problems(out) == []
     assert [m["label"] for m in fileformat.markers(out)] == ["start"]
+
+
+@pytest.mark.parametrize("io_part", ["none", pytest.param(None, marks=core)])
+def test_a_part_the_file_does_not_have(tmp_path, io_part):
+    """--part K past the file's parts: said as wireskein-rs says it (exit 1), not a traceback; never another part."""
+    src = synthetic(tmp_path / "src.wireskein")
+    for k in ("2", "-1"):
+        with rust_parts(io_part):
+            out, err, code = run_cli("convert", src, tmp_path / "o.wireskein", "--part", k)
+        assert code == 1 and err == f"wireskein convert: {src}: part {k} of 2\n", err
+        if RS is not None and k == "2":
+            assert rs("convert", src, tmp_path / "r.wireskein", "--part", k)[1:] == (
+                f"wireskein-rs convert: {src}: part {k} of 2\n", 1)

@@ -900,6 +900,8 @@ def read(path: str | Path, analog: bool = True, part: int | None = None,
         if n > 1:
             raise ValueError(f"{path}: {n} parts ({raw.get('layout')}): read one with part=, or all with read_parts()")
         part = 0
+    if not 0 <= part < n:
+        raise ValueError(f"{path}: part {part} of {n}")
     head = part_view(raw, part)
     chans = []
     with zipfile.ZipFile(path) as z:
