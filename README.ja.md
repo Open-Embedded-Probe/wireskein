@@ -182,24 +182,26 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 ## ブラウザでキャプチャを見る
 
 ```sh
-wireskein gui capture.wireskein    # そのキャプチャをブラウザで開く（.sr と .vcd はその場で変換）
-wireskein gui runs/                # runs/ の下のキャプチャと記録の一覧のページ
+wireskein gui capture.wireskein    # その記録をブラウザで開く（.wireskein、.sr、.vcd）
+wireskein gui runs/run1/           # 記録した run: その最初のキャプチャ（web のアプリは run を開かない）
+wireskein gui runs/                # runs/ の下の記録と run の一覧のページ
 ```
 
-ビューアは [wireskein-web](https://github.com/Open-Embedded-Probe/wireskein-web) で、wheel に同梱しています（ブラウザでファイルを開くだけなら [GitHub Pages](https://open-embedded-probe.github.io/wireskein-web/) でも使えます）。次のものを表示します。
+下の「web のアプリ」（wheel に同梱）をローカルのサーバーで出し、記録をそこで開きます（`?file=`）。
 
-- 時間軸つきのロジックとアナログの行。マウスを重ねると、パルスの幅、周期、周波数、デューティを示します（アナログは値）。Shift + ホイールで時間方向に移動します。
-- プローブが実際に取ったサンプル（間引いたチャンネルは自分のサンプルだけ）、トリガの位置。時刻の合わせ込みがファイルにあれば、アナログを合わせた時刻で描きます。
-- 復号の注釈（I2C の取引、UART の文字など）を、データの線の下に示します。ファイルに入っていればそれを（`wireskein annotate --save`）、なければその場で復号し、ファイルに入れるボタンも出します。
-- マーカー: M でマウスの位置に付け、ファイルに保存できます。
-- 記録した run の中のキャプチャなら、その照合の結果（OK / NG と理由）。
-- メタ情報、取得の設定、添付、メモ。メモを追記する欄もあります。
-
-サーバーは 127.0.0.1 にだけ開き、起動ごとのトークン付きの URL を表示します。
-
-- トークンのない要求や、別のホスト名への要求は断ります。
+- サーバーは 127.0.0.1 にだけ開き、起動ごとのトークン付きの URL を表示します。トークンのない要求や、別のホスト名への要求は断ります。
 - ベンチのマシンで動かすときは、ポートを転送し（`ssh -L ポート:127.0.0.1:ポート ベンチ`）、表示された URL を開きます。
-- 返すのは、ビューアと、指定したディレクトリの下のキャプチャのファイルだけです。
+- 返すのは、web のアプリと、指定したディレクトリの下の記録のファイルだけです。
+- run を照合の結果と一緒に見るのと、取り込みは、デスクトップのアプリで。
+
+ソースのチェックアウトでは（ビルドしたアプリは git に入れない）、web のアプリを一度ビルドすれば `wireskein gui` が `web/dist` を出します。
+
+```sh
+sh web/build.sh          # wasm-bindgen CLI と Node.js が要る: 下の「web のアプリ」
+uv run wireskein gui capture.wireskein
+```
+
+手元で作る wheel に入れるには、先に `web/dist` を `src/wireskein/web/` に写します（Build のワークフローと同じ）。
 
 ## デスクトップのアプリ（wireskein-gui、作成中）
 

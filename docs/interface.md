@@ -34,7 +34,7 @@ The two are compared side by side in tests/test_rust_cli.py: the same stdout, st
 | `annotate FILE` | The decoding as rows for the viewer (`decode/annotations.json`) | `--save`, `--hint`, `--threshold` | P |
 | `align FILE` | Aligns analog tracks to the logic ticks, or the file onto another (`attach/alignment.json`) | `--reference CH` (required), `--via CH` (required), `--to OTHER`, `--threshold`, `--max-ppm X`, `--max-offset T`, `--apply-to A,B`, `--save` | P |
 | `capture` | Captures from a device into a file | `--source KIND:ADDRESS` (required), `-o`/`--output OUT` (required), `--list` (the devices the drivers see now, `SOURCE<TAB>LABEL`; `--source KIND` narrows; nothing else needed), `--threshold VOLTS` (the logic threshold, for a device that sets one: the Rust drivers), `--channels`, `--analog`, `--rate`, `--samples`, `--analog-rate`, `--analog-samples`, `--trigger`, `--pretrigger`, `--arm pretrigger\|now`, `--mode oneshot\|stream\|repeat`, `--segments K`, `--duration T`, `--on-loss stop\|continue`, `--glitch-filter NS`, `--timeout S`, `--fast RATES`, `--note TEXT` | S (command, `--source`, `-o`, `--channels`, `--rate`, `--samples`, `--trigger`, `--pretrigger`, `--mode`, `--duration`, `--on-loss`, `--note`); P (the rest, with `--list` and `--threshold`; the source kinds and their addresses) |
-| `gui [PATH]` | The viewer in the browser (a local server) | `--port N`, `--no-browser` | P (the viewer is being redesigned) |
+| `gui [PATH]` | The web app (§7) in the browser, on a local server (127.0.0.1, a token per start). PATH: a recording (`.wireskein`, `.sr`, `.vcd`) opened as the app's `?file=`; a run's directory opens its first capture (the web app does not open runs; said on stderr); another directory, a page listing the recordings below it | `--port N`, `--no-browser` | P (the GUI is being redesigned) |
 
 Global options, before the subcommand:
 
@@ -73,7 +73,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | `WIRESKEIN_CAPTURE_FLOW` (`WIRESKEIN_OEP_FLOW` the older name) | Rust capture | The shape of a stream's flow, e.g. `budget=MIB` ([devices](devices.md)) | P |
 | `WIRESKEIN_FIRMWARE_<KIND>`, `WIRESKEIN_FIRMWARE_DIR` | Rust capture | Where a device's firmware file is looked for ([devices](devices.md)) | P |
 | `WIRESKEIN_I2CDB` | `wireskein` (Python engine) | An I2CDeviceDB `chips/` folder for address-only device candidates | P |
-| `WIRESKEIN_WEB_DIR` | `wireskein gui` | Another build of the viewer | P |
+| `WIRESKEIN_WEB_DIR` | `wireskein gui` | Another build of the web app (a `web/dist`); without it, the wheel's, else a checkout's `web/dist` | P |
 | `OEP_BROKER` | `wireskein capture` | OEP's own (the host guide §7.2), not WireSkein's: when set, a broker serves the probe, and the capture goes through oep-client-python | not part of the interface |
 | `WIRESKEIN_BENCH_DIR`, `WIRESKEIN_RS`, `CARGO_TARGET_DIR` | benches and tests | Where bench files go; which `wireskein-rs` the tests run | not part of the interface |
 
@@ -113,6 +113,6 @@ What `wireskein-rs` does not have yet, and where its text is shorter. The conven
 | `wireskein-gui [FILE \| RUN_DIR]` | The desktop app (crates/wireskein-gui, egui), in each release's app archive beside `wireskein-rs`. Opens a recording (`.wireskein`, `.sr`, `.vcd`) or a test run. `--part K`, `--lang en\|ja`, `--light` / `--dark`, `--version`, `-h` | S (the command, FILE, `--part`, `--lang`, `--version`); P (the screens, the rest) |
 | | Its bench and development options: `--synth N`, `--lines L`, `--bench FILE`, `--shot FILE`, `--size WxH`, `--backend`, `--present`, `--latency`, `--layout`, `--no-config` | P (for measuring; their report lines may change) |
 | | Its settings: `gui.json` in the OS's configuration directory (`$XDG_CONFIG_HOME/wireskein/` or `~/.config/wireskein/`, `%APPDATA%\wireskein\`, `~/Library/Application Support/wireskein/`): language, theme, recent files, layouts, keys | P |
-| The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL. No capture, no test runs (they read folders) | P (the URL parameters: `?file=` S; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
+| The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server), and in the wheel, served by `wireskein gui` (§2). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL. No capture, no test runs (they read folders) | P (the URL parameters: `?file=` S; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
 
 Both are frontends of one core (crates/wireskein-view): what they show and the commands they take are the same. A view's channel layout is kept in the recording (`view/layout.json`, [file format](wireskein-format.md) §5.5).

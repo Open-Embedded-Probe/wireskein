@@ -24,6 +24,7 @@ permissions:
 
 jobs:
   wheels:
+    needs: web
     strategy:
       fail-fast: false
       matrix:
@@ -45,8 +46,12 @@ jobs:
         with:
           python-version: "3.11"   # the oldest the abi3 wheel serves
 
-      - name: Fetch the viewer (wireskein-web, pinned in tools/web.json)
-        run: python tools/fetch_web.py
+      # the web app `wireskein gui` serves (the web job's web/dist), carried by the wheel (pyproject's include)
+      - name: Take the web app
+        uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: src/wireskein/web
 
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
@@ -55,7 +60,7 @@ jobs:
           manylinux: ${{ matrix.manylinux }}
           args: --release --locked --out dist
 
-      - name: Smoke test (install, the Rust core the default, the CLI)
+      - name: Smoke test (install, the Rust core the default, the CLI, the web app)
         if: matrix.smoke
         shell: bash
         run: |
@@ -65,6 +70,7 @@ jobs:
           "$B/python" -m pip install dist/*.whl
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/$B/python" -c "import wireskein, wireskein._core as c; from wireskein import _engines, _rust; print(wireskein.__version__, c.__version__, c.__file__); assert c.__version__ == wireskein.__version__; assert _engines.engine() == 'rust' and _rust.parts() == set(_rust.PARTS)"
+          "$GITHUB_WORKSPACE/$B/python" -c "from wireskein import gui; d = gui.web_dir(); assert d == gui.PACKAGED and (d / 'index.html').is_file(), d; print('web app', d)"
           "$GITHUB_WORKSPACE/$B/wireskein" --help > /dev/null
 
       - uses: actions/upload-artifact@v7
@@ -74,6 +80,7 @@ jobs:
           if-no-files-found: error
 
   sdist:
+    needs: web
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -85,8 +92,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Fetch the viewer (wireskein-web, pinned in tools/web.json)
-        run: python tools/fetch_web.py
+      - name: Take the web app
+        uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: src/wireskein/web
 
       - name: Build the sdist
         uses: PyO3/maturin-action@v1
@@ -101,6 +111,7 @@ jobs:
           .smoke/bin/python -m pip install dist/*.tar.gz
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/.smoke/bin/python" -c "import wireskein, wireskein._core as c; print(wireskein.__version__, c.__version__)"
+          "$GITHUB_WORKSPACE/.smoke/bin/python" -c "from wireskein import gui; d = gui.web_dir(); assert d == gui.PACKAGED and (d / 'index.html').is_file(), d; print('web app', d)"
 
       - uses: actions/upload-artifact@v7
         with:

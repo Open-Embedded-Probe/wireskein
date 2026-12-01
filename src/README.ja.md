@@ -12,7 +12,7 @@ Python の package `wireskein` です（`pip install wireskein` で入るもの�
 | `wireskein/decode.py`、`annotate.py` | 復号（`wireskein analyze`、`wireskein decode`）と、復号の注釈の保存 |
 | `wireskein/align.py` | アナログやほかのファイルとの時刻の合わせ込み（`wireskein align`） |
 | `wireskein/sources/` | 取得元（`oep:`、`sigrok:`） |
-| `wireskein/gui.py` | ビューアのサーバー（`wireskein gui`）。ビューアの本体 `wireskein/web/` は git に入れず、`tools/fetch_web.py` で取ってきて wheel に入れる |
+| `wireskein/gui.py` | web のアプリのローカルのサーバー（`wireskein gui`）。アプリの本体 `wireskein/web/` は git に入れず、Build のワークフローが web/dist をそこに置いて wheel に入れる。ソースのチェックアウトでは web/dist を出す（`sh web/build.sh`） |
 | `wireskein/cli.py` | コマンドの入口 |
 | `wireskein/decl/` | 方式（`*.toml`）、デバイス（`devices/`）、マーカーの方言（`markers/`）の定義 |
 | `wireskein/_engine/` | 内部: 解析のエンジン（段構成、TOML の解釈器、`.sr` と VCD の入出力など）。API として約束しない |

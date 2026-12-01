@@ -1,16 +1,18 @@
-"""`wireskein gui`: the viewer (wireskein-web) on a local web server.
+"""`wireskein gui`: the web app (web/, built into web/dist) on a local web server.
 
-    wireskein gui capture.wireskein    # opens the browser on that capture (a .sr or VCD is converted on the fly)
-    wireskein gui runs/                # a page listing the captures and runs below that directory
+    wireskein gui capture.wireskein    # opens the browser on that recording (.wireskein, .sr or .vcd)
+    wireskein gui runs/run1/           # a run's directory: its first capture (the web app does not open runs)
+    wireskein gui runs/                # another directory: a page listing the recordings below it
 
 The server listens on 127.0.0.1 only (a remote bench: `ssh -L PORT:127.0.0.1:PORT bench` and open the printed
 URL). Every start makes a token; the URL printed carries it once, the browser keeps it as a cookie, and requests
 without it, or with a Host other than the local one, are refused - another web page cannot read local files
-through it. It serves only the viewer and the WireSkein, .sr and VCD files below the directory given (told apart
-by their content, not their names).
+through it. It serves only the web app and the WireSkein, .sr and VCD files below the directory given (told apart
+by their content, not their names); the app reads all three itself. A recording opens as the app's `?file=URL`.
 
-The viewer comes with the wheel (src/wireskein/web, the pinned wireskein-web release, tools/fetch_web.py);
-WIRESKEIN_WEB_DIR points it at another build (development of wireskein-web).
+The web app comes with the wheel (src/wireskein/web: web/dist as the Build workflow's `web` job built it). In a
+source checkout, `sh web/build.sh` builds web/dist, which is served when the package has none;
+WIRESKEIN_WEB_DIR points at another build.
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ import json
 import mimetypes
 import os
 import secrets
-import tempfile
+import shutil
+import sys
 import threading
 import urllib.parse
 import webbrowser
@@ -28,45 +31,69 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, _fileformat as fileformat, formats
+from . import __version__, formats
 
-API = 1
 COOKIE = "wireskein_token"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
+# the page cross-origin isolated, as web/vite.config.ts and web/tools/serve.mjs serve it (precise timers, memory
+# measuring; SharedArrayBuffer if the wasm ever runs threads)
+ISOLATE = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp",
+           "Cross-Origin-Resource-Policy": "same-origin"}
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".wasm": "application/wasm",
+         ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+         ".woff2": "font/woff2", ".woff": "font/woff", ".otf": "font/otf", ".ttf": "font/ttf"}
+PACKAGED = Path(__file__).resolve().parent / "web"
+CHECKOUT = Path(__file__).resolve().parents[2] / "web"         # a source checkout's web/ (an editable install)
 
 
 def web_dir() -> Path:
+    """The built web app: WIRESKEIN_WEB_DIR, else the package's (the wheel's), else a checkout's web/dist."""
     env = os.environ.get("WIRESKEIN_WEB_DIR")
-    d = Path(env) if env else Path(__file__).resolve().parent / "web"
-    if not (d / "index.html").exists():
-        raise FileNotFoundError(f"the viewer is not at {d} (run tools/fetch_web.py, or set WIRESKEIN_WEB_DIR "
-                                f"to a wireskein-web site/ directory)")
-    return d
+    if env:
+        d = Path(env)
+        if not (d / "index.html").is_file():
+            raise FileNotFoundError(f"WIRESKEIN_WEB_DIR={env}: no index.html there (a built web app, web/dist)")
+        return d
+    for d in (PACKAGED, CHECKOUT / "dist"):
+        if (d / "index.html").is_file():
+            return d
+    if (CHECKOUT / "build.sh").is_file():
+        raise FileNotFoundError(f"the web app is not built: run `sh web/build.sh` in {CHECKOUT.parent} (it builds "
+                                f"web/dist; README: 'The web app'), or set WIRESKEIN_WEB_DIR to a built one")
+    raise FileNotFoundError(f"the web app is not in this installation ({PACKAGED}): a wheel carries it; set "
+                            f"WIRESKEIN_WEB_DIR to a built one (web/dist of a checkout, or a release's "
+                            f"wireskein-web zip's dist/)")
 
 
-def web_version(d: Path) -> str | None:
-    v = d / "VERSION"
-    return v.read_text().strip() if v.exists() else None
+def is_run(d: Path) -> bool:
+    return (d / "run.json").is_file()
 
 
-def _part(query: dict) -> int | None:
-    """?part=K (a part of a file of several, from 0), or None."""
-    v = query.get("part", [None])[0]
-    if v is None:
-        return None
-    if not v.isdigit():
-        raise ValueError(f"part {v!r}: a number from 0")
-    return int(v)
+def first_capture(run: Path) -> Path:
+    """A run's first capture: the first of run.json's captures that is there, else the first recording in it."""
+    try:
+        doc = json.loads((run / "run.json").read_text())
+        names = [c["file"] for c in doc.get("captures", []) if isinstance(c, dict) and isinstance(c.get("file"), str)]
+    except (OSError, ValueError):
+        names = []
+    for n in names:
+        p = run / n
+        if p.is_file() and formats.kind(p):
+            return p
+    for p in sorted(run.iterdir()):
+        if p.is_file() and p.name != "run.json" and formats.kind(p):
+            return p
+    raise FileNotFoundError(f"{run}: a run with no capture to open")
 
 
 class Gui:
-    """The server. root: the directory whose captures it may serve."""
+    """The server. root: the directory whose recordings it may serve; web: the built web app."""
 
     def __init__(self, root: Path, host: str = "127.0.0.1", port: int = 0, web: Path | None = None):
         self.root = root.resolve()
         self.web = (web or web_dir()).resolve()
         self.token = secrets.token_urlsafe(24)
-        self.cache: dict = {}                    # (file, mtime) -> annotations computed on request
         gui = self
 
         class Handler(_Handler):
@@ -80,13 +107,12 @@ class Gui:
         return f"http://127.0.0.1:{self.port}{path}{sep}token={self.token}"
 
     def page_for(self, target: Path) -> str:
-        """The page showing a capture or a directory."""
+        """The page showing a recording (the app's ?file=), or a directory's list."""
         target = target.resolve()
         if target.is_dir():
             return "/browse" + ("?dir=" + urllib.parse.quote(str(target.relative_to(self.root)))
                                 if target != self.root else "")
-        rel = urllib.parse.quote(target.relative_to(self.root).as_posix())
-        return f"/?file=/files/{rel}"
+        return "/?file=" + urllib.parse.quote("/files/" + target.relative_to(self.root).as_posix())
 
     def serve(self) -> None:
         self.httpd.serve_forever()
@@ -120,72 +146,31 @@ class _Handler(BaseHTTPRequestHandler):
         got = cookie[COOKIE].value if COOKIE in cookie else query.get("token", [None])[0]
         return got is not None and secrets.compare_digest(got, self.server_gui.token)
 
-    def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8", extra: dict | None = None):
+    def _head(self, code: int, ctype: str, length: int, extra: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        for k, v in (extra or {}).items():
+        for k, v in {**ISOLATE, **(extra or {})}.items():
             self.send_header(k, v)
         self.end_headers()
+
+    def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8", extra: dict | None = None):
+        self._head(code, ctype, len(body), extra)
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def _send_file(self, p: Path, ctype: str) -> None:
+        with p.open("rb") as f:
+            self._head(200, ctype, os.fstat(f.fileno()).st_size)
+            if self.command != "HEAD":
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     # ---- routes ----
 
     def do_HEAD(self):
         self.do_GET()
-
-    def _origin_ok(self) -> bool:
-        """A write must come from this server's own page (a browser sends Origin on POST / PUT)."""
-        origin = self.headers.get("Origin")
-        if origin is None:
-            return False
-        o = urllib.parse.urlsplit(origin)
-        return o.scheme == "http" and o.hostname in LOCAL and o.port == self.server_gui.port
-
-    def _write(self, method: str):
-        url = urllib.parse.urlsplit(self.path)
-        query = urllib.parse.parse_qs(url.query)
-        if not self._host_ok() or not self._token_ok({}) or not self._origin_ok():
-            return self._send(403, b"writes need this server's page (token cookie, localhost, same origin)\n")
-        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
-            return self._send(415, b"send application/json\n")
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 4 << 20:
-            return self._send(413, b"too large\n")
-        try:
-            body = json.loads(self.rfile.read(n) or b"{}")
-            p = self._capture_path(query.get("file", [""])[0])
-            if fileformat.sniff(p) != "wireskein":
-                raise PermissionError("only WireSkein files can be written to (convert a .sr / .vcd first)")
-            path = urllib.parse.unquote(url.path)
-            if method == "POST" and path == "/api/note":
-                if not isinstance(body.get("text"), str) or not body["text"].strip():
-                    raise ValueError("give text")
-                return self._json({"note": fileformat.note(p, body["text"], by="viewer")})
-            if method == "PUT" and path == "/api/markers":
-                fileformat.set_markers(p, body.get("markers", []))
-                return self._json({"markers": len(body.get("markers", []))})
-            if method == "POST" and path == "/api/annotations":       # every part's, each row naming its part
-                from . import annotate
-                doc = annotate.build_file(p)
-                annotate.save(p, doc)
-                return self._json(doc)
-            return self._send(404, b"no such API\n")
-        except FileNotFoundError as e:
-            return self._send(404, f"{e}\n".encode())
-        except PermissionError as e:
-            return self._send(403, f"{e}\n".encode())
-        except ValueError as e:
-            return self._send(422, f"{e}\n".encode())
-
-    def do_POST(self):
-        self._write("POST")
-
-    def do_PUT(self):
-        self._write("PUT")
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
@@ -201,27 +186,15 @@ class _Handler(BaseHTTPRequestHandler):
                 "Set-Cookie": f"{COOKIE}={self.server_gui.token}; Path=/; HttpOnly; SameSite=Strict"})
         path = urllib.parse.unquote(url.path)
         try:
-            if path == "/api/version":
-                return self._json({"wireskein": __version__, "web": web_version(self.server_gui.web), "api": API})
             if path.startswith("/files/"):
                 return self._capture(path[len("/files/"):])
             if path == "/browse":
                 return self._browse(query.get("dir", [""])[0])
-            if path == "/api/annotations":
-                return self._annotations(query.get("file", [""])[0], _part(query))
-            if path == "/api/checks":
-                return self._checks(query.get("file", [""])[0], _part(query))
             return self._static(path)
         except FileNotFoundError as e:
             return self._send(404, f"{e}\n".encode())
         except PermissionError as e:
             return self._send(403, f"{e}\n".encode())
-        except ValueError as e:
-            return self._send(422, f"{e}\n".encode())
-
-    def _json(self, obj) -> None:
-        from ._engine.export import dumps
-        self._send(200, dumps(obj).encode(), "application/json")
 
     def _inside(self, base: Path, rel: str) -> Path:
         p = (base / rel.lstrip("/")).resolve()
@@ -236,62 +209,15 @@ class _Handler(BaseHTTPRequestHandler):
             p = p / "index.html"
         if not p.is_file():
             raise FileNotFoundError(path)
-        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-        if p.suffix == ".js":
-            ctype = "text/javascript"
-        self._send(200, p.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
+        ctype = TYPES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        self._send_file(p, ctype)
 
-    def _capture_path(self, rel: str) -> Path:
+    def _capture(self, rel: str) -> None:
+        """A recording as it is: the web app reads .wireskein, .sr and .vcd (by their content)."""
         p = self._inside(self.server_gui.root, rel)
         if not p.is_file() or formats.kind(p) is None:
             raise FileNotFoundError(rel)
-        return p
-
-    def _annotations(self, rel: str, part: int | None = None) -> None:
-        """The file's decode/annotations.json (every part's), or the analysis run now (not stored): of `part` for a
-        file of several parts (each row naming it, wireskein-format §5.3), of every part when not given."""
-        from . import annotate
-        p = self._capture_path(rel)
-        stored = annotate.load(p) if fileformat.sniff(p) == "wireskein" else None
-        if stored is not None:
-            return self._json({**stored, "stored": True})
-        key = (str(p), p.stat().st_mtime_ns, part)
-        cache = self.server_gui.cache
-        if key not in cache:
-            cache[key] = annotate.build_file(p, part=part)
-        return self._json({**cache[key], "stored": False})
-
-    def _checks(self, rel: str, part: int | None = None) -> None:
-        """The run's check results for this capture (when it belongs to a recorded run): of `part` when the file has
-        several (verify names them FILE#partK, K from 0 as here)."""
-        from . import verify
-        p = self._capture_path(rel)
-        run = p.parent / "run.json"
-        if not run.is_file():
-            return self._json({"run": None, "results": []})
-        rep = verify.verify(p.parent)
-        names = {p.name} if part is None else {f"{p.name}#part{part}", p.name}   # the capture's own (a loss): any part
-        mine = [r for r in rep["results"] if r.get("capture") in names]
-        keep = ("path", "check", "status", "ok", "reason", "expected", "measured")
-        return self._json({"run": p.parent.name, "summary": rep["summary"],
-                           "results": json.loads(verify.dumps([{k: r.get(k) for k in keep} for r in mine]))})
-
-    def _capture(self, rel: str) -> None:
-        p = self._inside(self.server_gui.root, rel)
-        kind = formats.kind(p) if p.is_file() else None
-        if kind is None:
-            raise FileNotFoundError(rel)
-        if kind == "wireskein":
-            return self._send(200, p.read_bytes(), "application/octet-stream")
-        # a .sr or VCD is shown as the WireSkein file it converts to (slow channels get their real rate back when it came from one)
-        from .decode import _load as load, _save as save
-        cap = load(p)
-        meta = {k: v for k, v in cap.meta.items()
-                if k not in ("file", "sr_file", "vcd_file", "vcd_not_read", "tick_hz", "unitsize", "extras",
-                             "skipped_channels")}
-        with tempfile.TemporaryDirectory() as d:
-            out = save(Path(d) / (p.stem + fileformat.SUFFIX), cap, **meta)
-            self._send(200, out.read_bytes(), "application/octet-stream")
+        self._send_file(p, "application/octet-stream")
 
     def _browse(self, rel: str) -> None:
         root = self.server_gui.root
@@ -304,29 +230,18 @@ class _Handler(BaseHTTPRequestHandler):
                 continue
             r = p.relative_to(root).as_posix()
             if p.is_file() and p.name != "run.json" and formats.kind(p):
-                link = "/?file=/files/" + urllib.parse.quote(r)
-                rows.append(f'<li><input type="checkbox" value="/files/{html.escape(urllib.parse.quote(r))}"> '
-                            f'<a href="{html.escape(link)}">{html.escape(r)}</a> '
+                link = "/?file=" + urllib.parse.quote("/files/" + r)
+                rows.append(f'<li><a href="{html.escape(link)}">{html.escape(r)}</a> '
                             f'<small>{p.stat().st_size:,} bytes</small></li>')
             elif p.is_file() and p.name == "run.json":
                 rows.append(f"<li><b>{html.escape(p.parent.relative_to(root).as_posix() or '.')}</b> "
-                            f"<small>recorded run (its captures are listed here too)</small></li>")
-        title = html.escape(str(base))
+                            f"<small>recorded run: its captures open one at a time here (the run itself: "
+                            f"wireskein-gui or wireskein verify)</small></li>")
         body = (f"<!doctype html><meta charset=utf-8><title>wireskein gui</title>"
                 f"<style>body{{font:14px system-ui;margin:20px}}small{{color:#777}}</style>"
-                f"<h1>{title}</h1><ul>{''.join(rows) or '<li>no WireSkein, .sr or VCD files here</li>'}</ul>"
-                f"<p><button id=together disabled>Open the checked ones together</button> "
-                f"<small>the first checked is the time reference; the others are drawn on its time "
-                f"(aligned with <code>wireskein align --to</code>)</small></p>"
-                f"<script>const boxes=[...document.querySelectorAll('input[type=checkbox]')];"
-                f"const b=document.getElementById('together');"
-                f"const picked=()=>boxes.filter(x=>x.checked).map(x=>x.value);"
-                f"boxes.forEach(x=>x.addEventListener('change',()=>{{b.disabled=picked().length<2;}}));"
-                f"b.addEventListener('click',()=>{{const [first,...rest]=picked();"
-                f"location.href='/?file='+encodeURIComponent(first)+rest.map(r=>'&with='+encodeURIComponent(r)).join('');}});"
-                f"</script>"
-                f"<p><small>wireskein {__version__} · wireskein-web {web_version(self.server_gui.web) or '(dev)'}"
-                f"</small></p>")
+                f"<h1>{html.escape(str(base))}</h1>"
+                f"<ul>{''.join(rows) or '<li>no WireSkein, .sr or VCD files here</li>'}</ul>"
+                f"<p><small>wireskein {__version__}</small></p>")
         self._send(200, body.encode(), "text/html; charset=utf-8")
 
 
@@ -334,9 +249,16 @@ def main(path: Path, port: int = 0, open_browser: bool = True) -> None:
     path = path.resolve()
     if not path.exists():
         raise FileNotFoundError(path)
+    web = web_dir()
     root = path if path.is_dir() else path.parent
-    gui = Gui(root, port=port)
-    url = gui.url(gui.page_for(path))
+    target = path
+    if path.is_dir() and is_run(path):
+        target = first_capture(path)
+        print(f"wireskein gui: {path} is a recorded run; the web app does not open runs, so it opens its first "
+              f"capture, {target.name} (the others: /browse on the same server; the run with its checks: "
+              f"wireskein-gui {path.name})", file=sys.stderr, flush=True)
+    gui = Gui(root, port=port, web=web)
+    url = gui.url(gui.page_for(target))
     print(f"wireskein gui: {url}", flush=True)
     print(f"  serving {root} on 127.0.0.1:{gui.port} (a remote bench: ssh -L {gui.port}:127.0.0.1:{gui.port} HOST)", flush=True)
     print("  Ctrl-C stops it", flush=True)

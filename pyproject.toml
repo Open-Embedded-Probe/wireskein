@@ -46,7 +46,8 @@ manifest-path = "crates/wireskein-py/Cargo.toml"
 python-source = "src"
 module-name = "wireskein._core"
 features = ["pyo3/extension-module"]
-# the viewer: not in git (so not picked up by maturin, which follows .gitignore), fetched by tools/fetch_web.py
+# the web app `wireskein gui` serves: not in git (so not picked up by maturin, which follows .gitignore); web/dist
+# (sh web/build.sh, the Build workflow's web job) copied here before the wheel and the sdist are built
 include = [{ path = "src/wireskein/web/**/*", format = ["wheel", "sdist"] }]
 
 [tool.uv]

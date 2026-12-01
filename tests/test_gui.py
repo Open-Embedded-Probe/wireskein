@@ -1,27 +1,27 @@
-"""`wireskein gui`: the local server around the viewer (wireskein-web)."""
+"""`wireskein gui`: the local server around the web app (web/dist)."""
 
 import http.client
-import json
 import urllib.parse
+from pathlib import Path
 
 import pytest
 
-from wireskein import _fileformat as fileformat
+from wireskein import _fileformat as fileformat, gui as guimod
 from wireskein.gui import Gui
 
 
 @pytest.fixture
 def served(tmp_path):
-    web = tmp_path / "web"                     # a stand-in for the wireskein-web site
-    web.mkdir()
-    (web / "index.html").write_text("<!doctype html><title>viewer</title>")
-    (web / "app.js").write_text("export {};")
-    (web / "VERSION").write_text("9.9.9\n")
+    web = tmp_path / "web"                     # a stand-in for web/dist
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<!doctype html><title>WireSkein</title>")
+    (web / "assets" / "index.js").write_text("export {};")
+    (web / "assets" / "core.wasm").write_bytes(b"\0asm\1\0\0\0")
     data = tmp_path / "data"
     (data / "run1").mkdir(parents=True)
     fileformat.write(data / "a.wireskein", 1000, [fileformat.Channel("P0", fileformat.pack(bytes([0, 1] * 8)), 16)])
     fileformat.write(data / "run1" / "c0001.wireskein", 1000, [fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
-    (data / "run1" / "run.json").write_text("{}")
+    (data / "run1" / "run.json").write_text('{"captures": [{"file": "c0001.wireskein"}]}')
     (tmp_path / "secret.wireskein").write_bytes(b"outside")
     gui = Gui(data, web=web)
     gui.start()
@@ -60,15 +60,27 @@ def test_only_localhost_hosts(served):
     assert get(gui, "/", host=f"[::1]:{gui.port}", cookie=cookie(gui))[0] == 200
 
 
-def test_viewer_and_captures(served):
-    gui, data = served
-    status, headers, body = get(gui, "/app.js", cookie=cookie(gui))
+def test_the_web_app(served):
+    gui, _ = served
+    status, headers, body = get(gui, "/?file=%2Ffiles%2Fa.wireskein", cookie=cookie(gui))
+    assert status == 200 and body.startswith(b"<!doctype html>") and headers["Content-Type"].startswith("text/html")
+    # cross-origin isolated, as web/tools/serve.mjs serves it
+    assert headers["Cross-Origin-Opener-Policy"] == "same-origin"
+    assert headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+    status, headers, _ = get(gui, "/assets/index.js", cookie=cookie(gui))
     assert status == 200 and headers["Content-Type"].startswith("text/javascript")
-    status, _, body = get(gui, "/files/a.wireskein", cookie=cookie(gui))
+    status, headers, body = get(gui, "/assets/core.wasm", cookie=cookie(gui))
+    assert status == 200 and headers["Content-Type"] == "application/wasm" and body.startswith(b"\0asm")
+    assert get(gui, "/nothing.js", cookie=cookie(gui))[0] == 404
+
+
+def test_recordings(served):
+    gui, data = served
+    status, headers, body = get(gui, "/files/a.wireskein", cookie=cookie(gui))
     assert status == 200 and body == (data / "a.wireskein").read_bytes()
+    assert headers["Content-Length"] == str(len(body))
     assert get(gui, "/files/run1/c0001.wireskein", cookie=cookie(gui))[0] == 200
-    version = json.loads(get(gui, "/api/version", cookie=cookie(gui))[2])
-    assert version["web"] == "9.9.9" and version["api"] == 1
+    assert get(gui, "/files/run1/run.json", cookie=cookie(gui))[0] == 404
 
 
 @pytest.mark.parametrize("path", ["/files/../secret.wireskein", "/files/%2e%2e/secret.wireskein", "/../secret.wireskein"])
@@ -77,36 +89,23 @@ def test_nothing_outside_the_served_directories(served, path):
     assert get(gui, path, cookie=cookie(gui))[0] in (403, 404)
 
 
-def test_only_capture_files(served):
-    gui, _ = served
-    assert get(gui, "/files/run1/run.json", cookie=cookie(gui))[0] == 404
-
-
-def test_sr_is_served_as_wsc(served, tmp_path):
+def test_sr_and_vcd_are_served_as_they_are(served):
+    """The web app reads .sr and VCD itself (wireskein-io in the wasm core): no conversion on the way."""
     gui, data = served
     from wireskein.decode import _load as load, _save as save
     save(data / "b.sr", load(data / "a.wireskein"))
-    status, _, body = get(gui, "/files/b.sr", cookie=cookie(gui))
-    assert status == 200
-    (tmp_path / "back.wireskein").write_bytes(body)
-    head, chans = fileformat.read(tmp_path / "back.wireskein")
-    assert [c.name for c in chans] == ["P0"] and fileformat.unpack(chans[0]) == bytes([0, 1] * 8)
+    save(data / "v.vcd", load(data / "a.wireskein"))
+    for name in ("b.sr", "v.vcd"):
+        status, _, body = get(gui, f"/files/{name}", cookie=cookie(gui))
+        assert status == 200 and body == (data / name).read_bytes()
 
 
-def test_browse_lists_captures_and_runs(served):
+def test_browse_lists_recordings_and_runs(served):
     gui, _ = served
     status, _, body = get(gui, "/browse", cookie=cookie(gui))
     text = body.decode()
     assert status == 200 and "a.wireskein" in text and "run1/c0001.wireskein" in text and "recorded run" in text
-    assert urllib.parse.quote("/files/run1/c0001.wireskein", safe="/") in text
-
-
-def test_page_for(served):
-    gui, data = served
-    assert gui.page_for(data / "a.wireskein") == "/?file=/files/a.wireskein"
-    assert gui.page_for(data) == "/browse"
-    assert gui.page_for(data / "run1") == "/browse?dir=run1"
-    assert gui.url("/browse").endswith(f"/browse?token={gui.token}")
+    assert 'href="/?file=/files/run1/c0001.wireskein"' in text
 
 
 def test_captures_are_found_by_content(served):
@@ -122,100 +121,74 @@ def test_captures_are_found_by_content(served):
     assert get(gui, "/files/other.wireskein", cookie=cookie(gui))[0] == 404
 
 
-def call(gui, method, path, body, origin=None, ctype="application/json"):
-    c = http.client.HTTPConnection("127.0.0.1", gui.port, timeout=30)
-    headers = {"Host": f"127.0.0.1:{gui.port}", "Cookie": cookie(gui), "Content-Type": ctype,
-               "Origin": origin or f"http://127.0.0.1:{gui.port}"}
-    c.request(method, path, body=json.dumps(body), headers=headers)
-    r = c.getresponse()
-    return r.status, r.read()
-
-
-def test_notes_and_markers_from_the_viewer(served):
+def test_page_for(served):
     gui, data = served
-    assert call(gui, "POST", "/api/note?file=a.wireskein", {"text": "seen in the viewer"})[0] == 200
-    assert fileformat.notes(data / "a.wireskein")[-1]["content"] == "seen in the viewer"
-    assert fileformat.notes(data / "a.wireskein")[-1]["by"] == "viewer"
-    marks = [{"t": 3, "label": "start"}, {"t": 5, "end": 9, "label": "burst", "by": "viewer"}]
-    assert call(gui, "PUT", "/api/markers?file=a.wireskein", {"markers": marks})[0] == 200
-    assert fileformat.markers(data / "a.wireskein") == marks
-    assert call(gui, "PUT", "/api/markers?file=a.wireskein", {"markers": [{"t": "x"}]})[0] == 422
+    assert gui.page_for(data / "a.wireskein") == "/?file=/files/a.wireskein"
+    assert gui.page_for(data / "a b.wireskein") == "/?file=/files/a%20b.wireskein"
+    assert gui.page_for(data) == "/browse"
+    assert gui.page_for(data / "run1") == "/browse?dir=run1"
+    assert gui.url("/browse").endswith(f"/browse?token={gui.token}")
 
 
-def test_writes_need_the_page_itself(served):
-    gui, data = served
-    body = {"text": "x"}
-    assert call(gui, "POST", "/api/note?file=a.wireskein", body, origin="http://evil.example")[0] == 403
-    assert call(gui, "POST", "/api/note?file=a.wireskein", body, ctype="text/plain")[0] == 415
-    assert call(gui, "POST", "/api/note?file=../secret.wireskein", body)[0] in (403, 404)
-    assert fileformat.notes(data / "a.wireskein") == []
+def test_a_run_opens_its_first_capture(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    for n in ("c0001.wireskein", "c0002.wireskein"):
+        fileformat.write(run / n, 1000, [fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
+    (run / "run.json").write_text('{"captures": [{"file": "gone.wireskein"}, {"file": "c0002.wireskein"}]}')
+    assert guimod.is_run(run) and guimod.first_capture(run) == run / "c0002.wireskein"
+    (run / "run.json").write_text("{}")                                 # none named: the first recording there
+    assert guimod.first_capture(run) == run / "c0001.wireskein"
 
 
-def test_annotations_and_checks(served, tmp_path):
-    gui, data = served
-    from wireskein.runlog import Recorder, level
-    rec = Recorder(data / "run2")
-    with rec.section(1, "t", expect=[level("P0", 0), level("P0", 1)]):
-        rec.capture(rec.armed(), 1000, channels=[fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
-    rec.close()
-    doc = json.loads(get(gui, "/api/checks?file=run2/c0001.wireskein", cookie=cookie(gui))[2])
-    assert [(r["check"], r["ok"]) for r in doc["results"]] == [("level", True), ("level", False)]
-    assert json.loads(get(gui, "/api/checks?file=a.wireskein", cookie=cookie(gui))[2]) == {"run": None, "results": []}
-    ann = json.loads(get(gui, "/api/annotations?file=a.wireskein", cookie=cookie(gui))[2])
-    assert ann["format"] == "wireskein-annotations/1" and ann["stored"] is False
-    assert call(gui, "POST", "/api/annotations?file=a.wireskein", {})[0] == 200
-    assert json.loads(get(gui, "/api/annotations?file=a.wireskein", cookie=cookie(gui))[2])["stored"] is True
+def test_a_run_is_said_on_stderr(tmp_path, monkeypatch, capsys):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html>")
+    monkeypatch.setenv("WIRESKEIN_WEB_DIR", str(web))
+    run = tmp_path / "run"
+    run.mkdir()
+    fileformat.write(run / "c0001.wireskein", 1000, [fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
+    (run / "run.json").write_text('{"captures": [{"file": "c0001.wireskein"}]}')
+    monkeypatch.setattr(Gui, "serve", lambda self: None)                # print the URL, then stop
+    guimod.main(run, open_browser=False)
+    out, err = capsys.readouterr()
+    assert "does not open runs" in err and "c0001.wireskein" in err
+    assert "/?file=/files/c0001.wireskein&token=" in out
 
 
-def test_annotations_of_a_capture_in_parts(served):
-    """Each part decoded on its own (analysis never crosses parts): ?part=K decodes that one, its rows naming it;
-    storing decodes every part."""
-    gui, data = served
-    bits = [1] * 160
-    for byte in b"0123456789abcdef" * 4:                                       # 8N1, 8 ticks a bit
-        bits += [b for v in [0, *((byte >> i) & 1 for i in range(8)), 1] for b in [v] * 8] + [1] * 40
-    parts = [fileformat.Part([fileformat.Channel("TX", fileformat.pack(bytes(bits)), len(bits))], {}, k * 2 * len(bits))
-             for k in range(2)]
-    fileformat.write(data / "p.wireskein", 1_000_000, parts=parts, layout="timeline")
-    doc = json.loads(get(gui, "/api/annotations?file=p.wireskein&part=1", cookie=cookie(gui))[2])
-    assert doc["stored"] is False and doc["rows"] and {r["part"] for r in doc["rows"]} == {1}
-    assert get(gui, "/api/annotations?file=p.wireskein&part=x", cookie=cookie(gui))[0] == 422
-    assert get(gui, "/api/annotations?file=p.wireskein&part=5", cookie=cookie(gui))[0] == 422
-    assert call(gui, "POST", "/api/annotations?file=p.wireskein", {})[0] == 200
-    stored = json.loads(get(gui, "/api/annotations?file=p.wireskein", cookie=cookie(gui))[2])
-    assert stored["stored"] is True and {r["part"] for r in stored["rows"]} == {0, 1}
+def test_a_missing_build_says_how_to_build_it(tmp_path, monkeypatch):
+    monkeypatch.delenv("WIRESKEIN_WEB_DIR", raising=False)
+    monkeypatch.setattr(guimod, "PACKAGED", tmp_path / "pkg" / "web")
+    checkout = tmp_path / "checkout" / "web"
+    checkout.mkdir(parents=True)
+    (checkout / "build.sh").write_text("")
+    monkeypatch.setattr(guimod, "CHECKOUT", checkout)
+    with pytest.raises(FileNotFoundError, match=r"sh web/build\.sh"):
+        guimod.web_dir()
+    (checkout / "dist").mkdir()                                         # a checkout's build is taken
+    (checkout / "dist" / "index.html").write_text("<!doctype html>")
+    assert guimod.web_dir() == checkout / "dist"
+    monkeypatch.setenv("WIRESKEIN_WEB_DIR", str(tmp_path / "nowhere"))
+    with pytest.raises(FileNotFoundError, match="WIRESKEIN_WEB_DIR"):
+        guimod.web_dir()
 
 
-def test_vcd_is_served_as_wireskein(served, tmp_path):
-    gui, data = served
-    from wireskein.decode import _load as load, _save as save
-    save(data / "v.vcd", load(data / "a.wireskein"))
-    assert "v.vcd" in get(gui, "/browse", cookie=cookie(gui))[2].decode()
-    status, _, body = get(gui, "/files/v.vcd", cookie=cookie(gui))
-    assert status == 200
-    (tmp_path / "back.wireskein").write_bytes(body)
-    _, chans = fileformat.read(tmp_path / "back.wireskein")
-    assert fileformat.unpack(chans[0]) == bytes([0, 1] * 8)
+def test_the_cli_says_it(tmp_path, monkeypatch):
+    """`wireskein gui` without a build: the message, not a traceback."""
+    import subprocess
+    import sys
+    env = {**__import__("os").environ, "WIRESKEIN_WEB_DIR": str(tmp_path / "nowhere")}
+    r = subprocess.run([sys.executable, "-m", "wireskein", "gui", str(tmp_path), "--no-browser"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode != 0 and "wireskein gui:" in r.stderr and "Traceback" not in r.stderr
 
 
-def test_browse_can_open_files_together(served):
-    gui, _ = served
-    text = get(gui, "/browse", cookie=cookie(gui))[2].decode()
-    assert 'type="checkbox" value="/files/a.wireskein"' in text and 'id=together' in text and "&with=" in text
-
-
-def test_the_bundled_viewer_reads_what_wireskein_writes():
-    # the pinned wireskein-web (tools/web.json, fetched by tools/fetch_web.py) declares the formats it reads; every
-    # one must be the number this wireskein writes
-    import re
-    from pathlib import Path
-
-    from wireskein import align, annotate
-
-    src = Path(__file__).parents[1] / "src" / "wireskein" / "web" / "src"
-    if not src.is_dir():
-        pytest.skip("the viewer is not fetched (python tools/fetch_web.py)")
-    text = "".join(p.read_text() for p in src.glob("*.js"))
-    declared = dict(re.findall(r"\b((?:ALIGNMENT_|ANNOTATIONS_|MARKERS_)?FORMAT)\s*=\s*'([^']+)'", text))
-    assert declared == {"FORMAT": fileformat.FORMAT, "ALIGNMENT_FORMAT": align.FORMAT,
-                        "ANNOTATIONS_FORMAT": annotate.FORMAT, "MARKERS_FORMAT": fileformat.MARKERS_FORMAT}
+def test_the_wheel_takes_the_web_app():
+    """pyproject's include carries src/wireskein/web (git ignores it, so maturin would leave it out)."""
+    import tomllib
+    root = Path(__file__).parents[1]
+    include = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["maturin"]["include"]
+    assert {"path": "src/wireskein/web/**/*", "format": ["wheel", "sdist"]} in include
+    assert guimod.PACKAGED == root / "src" / "wireskein" / "web" and guimod.CHECKOUT == root / "web"
+    assert "src/wireskein/web/" in (root / ".gitignore").read_text().splitlines()

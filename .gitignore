@@ -16,7 +16,7 @@ uv.lock
 src/wireskein/_core*.so
 src/wireskein/_core*.pyd
 
-# the viewer, fetched by tools/fetch_web.py (in the wheel, not in git)
+# the web app (web/dist) copied in for the wheel (`wireskein gui`; in the wheel, not in git)
 src/wireskein/web/
 
 # the bench: every item of a run (the ledger, bench/results/ledger.jsonl, is in git)

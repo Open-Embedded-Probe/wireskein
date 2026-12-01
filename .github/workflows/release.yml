@@ -56,9 +56,6 @@ jobs:
           LEVEL: ${{ github.event.inputs.version_level }}
         run: uv run python tools/prepare_release.py --version "$VERSION" --level "$LEVEL" --github-output "$GITHUB_OUTPUT"
 
-      - name: Fetch the viewer (wireskein-web, pinned in tools/web.json)
-        run: python tools/fetch_web.py
-
       # (uv run builds the Rust core in place first)
       - name: Run tests
         run: uv run pytest tests

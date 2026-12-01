@@ -9,7 +9,7 @@
                       [--trigger NAME:rise|fall|both|high|low | NAME:rise|fall|high|low:VOLTS] [--pretrigger N]
                       [--note TEXT] -o OUT.wireskein
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
-    wireskein gui [FILE | DIR] [--port N] [--no-browser]   the viewer in the browser (localhost only)
+    wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
     wireskein attach FILE.wireskein NAME [SRC | --text TEXT] [--replace]
     wireskein annotate FILE.wireskein [--save] [--hint JSON]   decoding results as rows for the viewer
@@ -839,8 +839,8 @@ def main() -> None:
     cp.add_argument("--threshold", type=_volts, default=None, metavar="VOLTS",
                     help="the logic threshold, for a device that sets one (the Rust drivers; e.g. 1.4 or 1.4V)")
     cp.add_argument("-o", "--output", type=Path, default=None, help="OUT.wireskein (or OUT.sr)")
-    gp = sub.add_parser("gui", help="show captures in the browser (a local server, 127.0.0.1 only)")
-    gp.add_argument("path", type=Path, nargs="?", default=Path("."), help="a WireSkein or .sr file, or a directory (default: .)")
+    gp = sub.add_parser("gui", help="show recordings in the web app, in the browser (a local server, 127.0.0.1 only)")
+    gp.add_argument("path", type=Path, nargs="?", default=Path("."), help="a recording (.wireskein, .sr, .vcd), a run's directory (its first capture) or a directory to list (default: .)")
     gp.add_argument("--port", type=int, default=0, help="default: any free port")
     gp.add_argument("--no-browser", action="store_true", help="only print the URL")
     st = sub.add_parser("states", help="each logic line as its stretches (levels, waves) and the odd pulses between them")

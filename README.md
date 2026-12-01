@@ -158,26 +158,25 @@ The file keeps the rate the device actually used, plus what the source knows: th
 ## Viewing captures in the browser
 
 ```sh
-wireskein gui capture.wireskein    # opens the browser on that capture (a .sr or .vcd is converted on the fly)
-wireskein gui runs/                # a page listing the captures and recorded runs below runs/
+wireskein gui capture.wireskein    # opens the browser on that recording (.wireskein, .sr or .vcd)
+wireskein gui runs/run1/           # a recorded run: its first capture (the web app does not open runs)
+wireskein gui runs/                # a page listing the recordings and recorded runs below runs/
 ```
 
-The viewer is [wireskein-web](https://github.com/Open-Embedded-Probe/wireskein-web), shipped in the wheel (also on
-[GitHub Pages](https://open-embedded-probe.github.io/wireskein-web/) for files opened in the browser). It shows:
+It serves the [web app](#the-web-app-web-in-development) (shipped in the wheel) on a local server and opens the
+recording in it (`?file=`). The server listens on 127.0.0.1 only and prints a URL with a one-time token; requests
+without it, or for another host name, are refused. For a bench machine, forward the port
+(`ssh -L PORT:127.0.0.1:PORT bench`) and open the printed URL. It serves nothing but the web app and the recordings
+below the directory given. A run with its checks, and capturing, are in the desktop app.
 
-- logic and analog lanes on a time axis; hover to measure pulse widths, period, frequency and duty (analog: the value);
-  Shift + wheel scrolls in time;
-- the samples the probe really took (a decimated channel shows only its own), the trigger, and analog on the aligned
-  time when the file has an alignment;
-- decoding annotations (I2C transactions, UART characters, ...) under their data line: from the file
-  (`wireskein annotate --save`), or decoded on request with a button to store them;
-- markers: M puts one at the mouse, and they are saved into the file;
-- for a capture of a recorded run, the run's check results (OK / NG and why);
-- the metadata, acquisition settings, attachments and notes, with a form that appends a note.
+From a source checkout (the built app is not in git), build the web app once and `wireskein gui` serves `web/dist`:
 
-The server listens on 127.0.0.1 only and prints a URL with a one-time token; requests without it, or for another host
-name, are refused. For a bench machine, forward the port (`ssh -L PORT:127.0.0.1:PORT bench`) and open the printed URL.
-It serves nothing but the viewer and the capture files below the directory given.
+```sh
+sh web/build.sh          # needs the wasm-bindgen CLI and Node.js: see "The web app" below
+uv run wireskein gui capture.wireskein
+```
+
+A wheel built locally carries it when `web/dist` is copied to `src/wireskein/web/` first (as the Build workflow does).
 
 ## The desktop app (wireskein-gui, in development)
 
