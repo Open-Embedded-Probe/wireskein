@@ -250,7 +250,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
 
 /// Every reading, UART lines in `bauds` read at the baud given.
 pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f64>) -> Vec<Candidate> {
-    candidates_of(view, bauds, &Default::default())
+    candidates_of(view, bauds, &Default::default(), &[])
 }
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
@@ -261,11 +261,13 @@ pub const ALONE: [&str; 23] = [
 ];
 
 /// The readings of the protocols named (none: all). Where every one named stands alone, only their readers read (a
-/// decode spec of one RVSWD bus reads no UART on its two million changes); else every reader does.
+/// decode spec of one RVSWD bus reads no UART on its two million changes); else every reader does. `i2c_named`: the
+/// (SCL, SDA) pairs named as I2C (`Hints::i2c_named`).
 pub fn candidates_of(
     view: &View,
     bauds: &std::collections::BTreeMap<String, f64>,
     only: &std::collections::BTreeSet<String>,
+    i2c_named: &[(String, String)],
 ) -> Vec<Candidate> {
     if !only.is_empty() && only.iter().all(|p| ALONE.contains(&p.as_str())) {
         let want = |p: &str| only.contains(p);
@@ -308,7 +310,7 @@ pub fn candidates_of(
             .collect();
     }
     let mut cands = uart::candidates_with(view, bauds);
-    cands.extend(i2c::candidates(view));
+    cands.extend(i2c::candidates_named(view, i2c_named));
     cands.extend(spi::candidates(view));
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
@@ -417,6 +419,9 @@ pub struct Hints {
     pub protocols: std::collections::BTreeSet<String>,
     pub pins: std::collections::BTreeMap<String, PinHint>,
     pub exclude: std::collections::BTreeSet<String>,
+    /// The (SCL, SDA) pairs named as I2C buses (a decode spec's, or a pin hint's one SCL and SDA): read whether or
+    /// not SDA keeps to SCL as data (Python's `staged._hinted_groups`)
+    pub i2c_named: Vec<(String, String)>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -451,6 +456,33 @@ impl Hints {
                 h.pins.insert(pin.clone(), p);
             }
         }
+        // the I2C buses named: each of `buses` (a decode spec's), else the one SCL and the SDAs of the pin hints
+        let mut named: Vec<(String, String)> = v["buses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["protocol"] == "i2c")
+            .filter_map(|b| {
+                Some((
+                    b["pins"]["scl"].as_str()?.to_string(),
+                    b["pins"]["sda"].as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        if named.is_empty() {
+            let of = |role: &str| -> Vec<String> {
+                h.pins
+                    .iter()
+                    .filter(|(_, p)| p.protocol.as_deref() == Some("i2c") && p.role.as_deref() == Some(role))
+                    .map(|(n, _)| n.clone())
+                    .collect()
+            };
+            let (scl, sda) = (of("scl"), of("sda"));
+            if scl.len() == 1 {
+                named = sda.into_iter().map(|d| (scl[0].clone(), d)).collect();
+            }
+        }
+        h.i2c_named = named;
         h
     }
 
@@ -526,7 +558,7 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
         .iter()
         .filter_map(|(p, i)| i.baud.map(|b| (p.clone(), b)))
         .collect();
-    let mut cands = candidates_of(&kept, &bauds, &h.protocols);
+    let mut cands = candidates_of(&kept, &bauds, &h.protocols, &h.i2c_named);
     cands.retain(|c| h.allows(c));
     cands
 }

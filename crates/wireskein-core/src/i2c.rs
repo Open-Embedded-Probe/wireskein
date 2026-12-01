@@ -10,6 +10,7 @@ use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
 pub const CHANCE: f64 = 0.3; // a frame's chance to fit
+pub const ABOVE: f64 = 2.0 / 9.0; // the rule's own chance (9n + 1: 2 in 9): the share fitting counted above it
 pub const SOFT: f64 = 0.25; // the side terms weigh this much
 pub const MAX_CLOCK_HZ: f64 = 5e6;
 pub const FREE_CLOCK: f64 = 0.5; // a free clock's edges inside chance "frames": about half of them (none counts) ...
@@ -53,19 +54,10 @@ fn soft(x: f64) -> f64 {
 }
 
 /// The frames on (scl, sda), and the side measures: (frames, conditions clear of SCL's edges, conditions, SCL lows
-/// with at most two SDA changes, SCL lows inside frames, SDA's changes while SCL is low inside frames, conditions near
+/// with at most two SDA changes, SCL lows inside frames, conditions near
 /// SCL's edges where the clock's half is wide enough in samples to tell, the conditions themselves - every change of
 /// SDA while SCL is high, "S" / "Sr" / "P" and its tick).
-type Framed = (
-    Vec<Frame>,
-    usize,
-    usize,
-    usize,
-    usize,
-    usize,
-    usize,
-    Vec<(&'static str, i64)>,
-);
+type Framed = (Vec<Frame>, usize, usize, usize, usize, usize, Vec<(&'static str, i64)>);
 fn frames(scl: &Channel, sda: &Channel) -> Framed {
     let (ce, de) = (scl.edges, sda.edges);
     let (mut i, mut j) = (0usize, 0usize);
@@ -74,7 +66,6 @@ fn frames(scl: &Channel, sda: &Channel) -> Framed {
     let mut cur: Option<Frame> = None;
     let (mut clear, mut conds, mut quiet, mut lows) = (0usize, 0usize, 0usize, 0usize);
     let mut sda_in_low = 0usize;
-    let mut moved = 0usize;
     let mut near_told = 0usize;
     let mut events: Vec<(&'static str, i64)> = vec![];
     let near = |t: i64| -> (bool, bool) {
@@ -153,16 +144,13 @@ fn frames(scl: &Channel, sda: &Channel) -> Framed {
                 }
             } else {
                 sda_in_low += 1;
-                if cur.is_some() {
-                    moved += 1;
-                }
             }
         }
     }
     if let Some(f) = cur.take() {
         out.push(f);
     }
-    (out, clear, conds, quiet, lows, moved, near_told, events)
+    (out, clear, conds, quiet, lows, near_told, events)
 }
 
 pub const BUS_FREE_ALLOW: usize = 2; // SCL's changes after a STOP before the next START, at most (a spike)
@@ -177,8 +165,7 @@ fn rests_at_high(c: &Channel, n: i64) -> bool {
 }
 
 pub const STATIC_SHARE: f64 = 0.95; // one value this share of the words at least ...
-pub const STATIC_DATA: f64 = 0.1; // ... all 0s or all 1s: the reading keeps this share of its score
-pub const STATIC_BITS: usize = 20; // or SDA changing less than once in this many bits inside the frames
+pub const STATIC_DATA: f64 = 0.1; // ... a line held: the reading keeps this share of its score
 pub const REST: f64 = 8.0; // half periods: a high run this long is a rest (a bounced clock's runs merge to a few)
 
 /// Whether a clock has a high run of REST times its half period or more (the capture's ends included).
@@ -261,15 +248,8 @@ pub fn read(view: &View, scl: &Channel, sda: &Channel) -> Option<Candidate> {
 /// The I2C reading of (scl, sda) where the clocks at `restored` were put back (`i2cin::input`): each transaction
 /// holding one tells it (`restored`, as Python's `_adapt_i2c`).
 fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64]) -> Option<Candidate> {
-    let (frs, clear, conds, quiet, lows, moved, near_told, _) = frames(scl, sda);
-    read_frames(
-        view,
-        scl,
-        sda,
-        frs,
-        (clear, conds, quiet, lows, moved, near_told),
-        restored,
-    )
+    let (frs, clear, conds, quiet, lows, near_told, _) = frames(scl, sda);
+    read_frames(view, scl, sda, frs, (clear, conds, quiet, lows, near_told), restored)
 }
 
 /// The bits a reading of (scl, sda) sampled, its lines settled by `deglitch` (framed again: for the reading kept
@@ -323,25 +303,31 @@ fn read_frames(
     scl: &Channel,
     sda: &Channel,
     frs: Vec<Frame>,
-    (clear, conds, quiet, lows, moved, near_told): (usize, usize, usize, usize, usize, usize),
+    (clear, conds, quiet, lows, near_told): (usize, usize, usize, usize, usize),
     restored: &[i64],
 ) -> Option<Candidate> {
-    // every frame counts, a START and a STOP with no clock between too: SDA moves while SCL is high only for its
-    // conditions on I2C, where another line idling beside SCL makes them by the hundred
     let used: Vec<&Frame> = frs.iter().collect();
     if used.iter().all(|f| f.bits.is_empty()) {
         return None;
     }
-    // (a transfer the capture ends in counts beside ended ones only: alone, a START and a line held low after it -
-    // a select beside a free clock - is no evidence of a length)
-    let any_ended = used.iter().any(|f| f.end_cond.is_some());
-    let ended: Vec<&&Frame> = used.iter().filter(|f| any_ended || f.end_cond.is_some()).collect();
-    let ended: Vec<&&Frame> = if any_ended { ended } else { vec![] };
+    // the frames counted, as Python's declared I2C counts them (`decl/i2c.toml`, `count = "binomial"`): those ended
+    // (a transfer the capture ends in is no evidence of a length) holding a bit at least (a START and a STOP with no
+    // clock between is no frame of any length)
+    let ended: Vec<&&Frame> = used
+        .iter()
+        .filter(|f| f.end_cond.is_some() && !f.bits.is_empty())
+        .collect();
     let n = ended.len();
     let k = ended.iter().filter(|f| fits(f.bits.len())).count();
+    // the share fitting above the rule's own chance (ABOVE), times how unlikely that many fit by chance (Python's
+    // `frame_score`: a few frames short of the rule tell a reading from a better one however many fit)
     // (no frame fitting: a reading of no weight, kept for what reads a named bus whatever its score - a decode
     // spec's, its lines told stopped or oscillating)
-    let fit = if k == 0 { 0.0 } else { 1.0 - tail(n, k, CHANCE) };
+    let fit = if k == 0 {
+        0.0
+    } else {
+        ((k as f64 / n as f64 - ABOVE) / (1.0 - ABOVE)).max(0.0) * (1.0 - tail(n, k, CHANCE))
+    };
     // SCL's rate inside the frames
     let mut per: Vec<f64> = vec![];
     for f in &used {
@@ -362,7 +348,6 @@ fn read_frames(
     let once = if lows > 0 { quiet as f64 / lows as f64 } else { 0.0 };
     // the transactions
     let mut txs = vec![];
-    let mut values = vec![];
     for f in &frs {
         let lost = lost_in_wait(scl, f);
         // (cut at a clock lost in a wait: the words from there not read)
@@ -371,10 +356,11 @@ fn read_frames(
             .map(|w| f.bits[w * 9..w * 9 + 8].iter().fold(0u8, |a, &b| (a << 1) | b))
             .collect();
         let acks: Vec<bool> = (0..words).map(|w| f.bits[w * 9 + 8] == 0).collect();
-        values.extend(bytes.iter().map(|&b| b as i64));
         // (as Python's: a closed frame without a whole word is no transaction; its times the first and the last
         // rise of SCL in it, the extra clock before a STOP too - the conditions a clock and less around them)
-        if words == 0 && f.end_cond.is_some() && lost.is_none() {
+        // (nor one the capture ends in before a clock: Python's frames end at its last sampling rise, and a START
+        // with none after it is none)
+        if (words == 0 && f.end_cond.is_some() && lost.is_none()) || f.rises.is_empty() {
             continue;
         }
         let ts = sampled(f);
@@ -462,26 +448,32 @@ fn read_frames(
             .count() as f64
             / stops.len() as f64
     };
-    // every word one value, all 0s or all 1s (Python's static_data): a data line held low or high while a clock
-    // runs - a select beside a free clock, one long "frame" of a START and a STOP - reads nothing
+    // the words of one value, a line held low or high - the 9 bits with the ACK all 0s (0x000) or all 1s (0x1FF) -
+    // STATIC_SHARE of 4 or more words of the ended frames (Python's static_data on the declared I2C's 9-bit words): a
+    // data line held while a clock runs reads nothing. (Python counts 0x0FF too, the 8-bit words' all 1s: for I2C an
+    // address 0x3F read unanswered, a bus as any other - bench/notes/2026-11-24-rust-plan.ja.md §57)
     let stat = {
+        let words: Vec<u16> = frs
+            .iter()
+            .filter(|f| f.end_cond.is_some())
+            .flat_map(|f| {
+                f.bits
+                    .as_chunks::<9>()
+                    .0
+                    .iter()
+                    .map(|w| w.iter().fold(0u16, |a, &b| (a << 1) | b as u16))
+            })
+            .collect();
         let mut c = std::collections::HashMap::new();
-        for &v in &values {
+        for &v in &words {
             *c.entry(v).or_insert(0usize) += 1;
         }
-        let top = c.iter().max_by_key(|(_, n)| **n).map(|(&v, &n)| (v, n));
-        match top {
-            Some((v, n))
-                if values.len() >= 4 && n as f64 >= STATIC_SHARE * values.len() as f64 && (v == 0 || v == 0xFF) =>
+        match c.iter().max_by_key(|(_, n)| **n) {
+            Some((&v, &n))
+                if words.len() >= 4 && n as f64 >= STATIC_SHARE * words.len() as f64 && (v == 0 || v == 0x1FF) =>
             {
                 STATIC_DATA
             }
-            // (a word or a few, each 0x00 or each 0xFF: no address but the general call's or a reserved one, written
-            // to with nothing - a select framing a data line's run of a sample or two by chance)
-            Some((v, n)) if n == values.len() && (v == 0 || v == 0xFF) => STATIC_DATA,
-            // (however the words go: SDA hardly moving while SCL is low inside the frames - less than once in
-            // STATIC_BITS bits, the address and the acknowledges with them - is a line held, no data)
-            _ if lows >= 9 && moved * STATIC_BITS < lows => STATIC_DATA,
             _ => 1.0,
         }
     };
@@ -578,8 +570,15 @@ fn views(scl: &Channel, sda: &Channel) -> Vec<(i64, Vec<i64>, Vec<i64>)> {
 }
 
 /// The I2C readings of a part: every two lines both idling high, SCL changing no less than half as often as SDA (a
-/// clock stopped part way: a glitch filter locked), each read on its views, the best kept.
+/// clock stopped part way: a glitch filter locked) and SDA keeping to it as data (`sync::pair_data_better`, as
+/// Python's survey groups the lines), each read on its views, the best kept.
 pub fn candidates(view: &View) -> Vec<Candidate> {
+    candidates_named(view, &[])
+}
+
+/// As `candidates`, the (SCL, SDA) pairs `named` as I2C buses (a decode spec's) read whether or not SDA keeps to SCL
+/// (Python's `staged._hinted_groups`: a bus a hint names whole is tried though the survey did not group it).
+pub fn candidates_named(view: &View, named: &[(String, String)]) -> Vec<Candidate> {
     let mut out = vec![];
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     // each line as it settles (pulses under 4 samples out: spikes, crosstalk) and its idle level, for the pairing
@@ -625,6 +624,12 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             // byte - or resting high at its longest run - a piece of a busy bus, SDA low more than high)
             let high = |i: usize, c: &Channel| settled[i].1 == 1 || c.initial == 1 || rests_at_high(c, view.n_samples);
             if ia == ib || fewer || !high(ia, a) || !high(ib, b) {
+                continue;
+            }
+            // SDA keeping to SCL as data, KEEPS_MIN or more (Python reads I2C on the survey's groups only: a clock and
+            // the lines keeping to it as data, taxonomy's DATA_PAIR or more, as `survey.better_relation` scores them)
+            let named = named.iter().any(|(c, d)| c == a.name && d == b.name);
+            if !named && crate::sync::pair_data_better(b.edges, a) < crate::clocked::KEEPS_MIN {
                 continue;
             }
             // (the best reading with the lines it read them on and their settling: its bits sampled at the end)
@@ -730,6 +735,11 @@ mod tests {
 
     /// I2C writes: (addr, bytes), SCL period 2 * h ticks.
     fn i2c(txs: &[(u8, &[u8])], h: i64) -> (Vec<i64>, Vec<i64>, i64) {
+        i2c_as(txs, h, 0, 0)
+    }
+
+    /// As `i2c`, the address byte's R/W bit `rw` and every acknowledge `ack` (1: none answers).
+    fn i2c_as(txs: &[(u8, &[u8])], h: i64, rw: u8, ack: u8) -> (Vec<i64>, Vec<i64>, i64) {
         let (mut scl, mut sda, mut t) = (vec![], vec![], 100i64);
         let (mut lc, mut ld) = (1u8, 1u8);
         let set = |v: &mut Vec<i64>, l: &mut u8, x: u8, t: i64| {
@@ -742,9 +752,9 @@ mod tests {
             set(&mut sda, &mut ld, 0, t); // START
             t += h;
             set(&mut scl, &mut lc, 0, t);
-            let bytes: Vec<u8> = std::iter::once(addr << 1).chain(data.iter().copied()).collect();
+            let bytes: Vec<u8> = std::iter::once((addr << 1) | rw).chain(data.iter().copied()).collect();
             for b in bytes {
-                for k in (0..8).map(|k| (b >> (7 - k)) & 1).chain([0]) {
+                for k in (0..8).map(|k| (b >> (7 - k)) & 1).chain([ack]) {
                     t += h / 2;
                     set(&mut sda, &mut ld, k, t);
                     t += h / 2;
@@ -762,6 +772,24 @@ mod tests {
             t += 4 * h;
         }
         (scl, sda, t + 10 * h)
+    }
+
+    #[test]
+    fn a_line_held_is_static_an_unanswered_address_is_not() {
+        // words of one value weigh little where they are a line held - the 9 bits with the acknowledge all 0s or all
+        // 1s - as Python's static_data on its 9-bit words; an address 0x3F read unanswered (0x0FF), the general call
+        // unanswered (0x001) and 0x7F read and answered (0x1FE) are buses as any other
+        let score = |addr: u8, rw: u8, ack: u8| {
+            let (scl, sda, n) = i2c_as(&[(addr, &[][..]); 8], 10, rw, ack);
+            let v = View::new(2e6, n, vec![Channel::new("SCL", 1, &scl), Channel::new("SDA", 1, &sda)]).unwrap();
+            let cs = candidates(&v);
+            cs.iter().find(|c| c.roles["scl"] == "SCL").map_or(0.0, |c| c.score)
+        };
+        assert!(score(0x00, 0, 0) < 0.2, "0x000");
+        assert!(score(0x7F, 1, 1) < 0.2, "0x1FF");
+        for (addr, rw, ack) in [(0x3F, 1, 1), (0x00, 0, 1), (0x7F, 1, 0)] {
+            assert!(score(addr, rw, ack) > 0.8, "{addr:#x} {rw} {ack}");
+        }
     }
 
     #[test]
@@ -783,11 +811,20 @@ mod tests {
         let none: &[u8] = &[];
         let (scl, sda, n) = i2c(&[(0x13u8, none); 8], 10);
         let v = View::new(2e6, n, vec![Channel::new("SCL", 1, &scl), Channel::new("SDA", 1, &sda)]).unwrap();
-        let c = candidates(&v).into_iter().find(|c| c.roles["scl"] == "SCL").expect("an I2C reading");
+        let c = candidates(&v)
+            .into_iter()
+            .find(|c| c.roles["scl"] == "SCL")
+            .expect("an I2C reading");
         assert!(c.score > 0.9, "{} {:?}", c.score, c.evidence);
         let lay: Value = serde_json::from_str(c.layers.get()).unwrap();
         assert_eq!(lay["transactions"].as_array().unwrap().len(), 8);
-        assert!(lay["transactions"].as_array().unwrap().iter().all(|t| t["addr"] == json!(0x13)));
+        assert!(
+            lay["transactions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["addr"] == json!(0x13))
+        );
     }
 
     #[test]

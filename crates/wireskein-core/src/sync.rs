@@ -200,6 +200,159 @@ pub fn tight_windows(line: &Channel, idle: u8, clock: &[i64], period: f64) -> f6
     held.len() as f64 / ws.len() as f64
 }
 
+pub const SPIKE_IDLE: f64 = 4.0; // a clock's run this many times its median or longer: idle (a pulse between two: a spike)
+pub const BURST_GAP: f64 = 3.0; // an interval of the clock's rises over this many times both neighbours: a gap
+pub const GATE: f64 = 4.0; // a line's changes closer than a quarter of the clock's period are one, in its gated view
+pub const GATE_KEEPS: usize = 3; // a line keeping under a third of its changes through the gate: measured without it
+
+/// A clock's rises and each burst's (start, end).
+type Bursts = (Vec<i64>, Vec<(i64, i64)>);
+
+/// A clock's rises and bursts, as Python's `survey.clock_info` has them: the rises with the clock's spikes in its
+/// idle taken out (a run of a sample between two of SPIKE_IDLE times its median run or longer), split where an
+/// interval is over BURST_GAP times both neighbours (`kernels.burst_split`), each burst widened by half the interval
+/// at each end. None under 4 rises.
+fn clock_bursts(clock: &Channel) -> Option<Bursts> {
+    let e = clock.edges;
+    let rising = |e: &[i64]| -> Vec<i64> {
+        e.iter()
+            .enumerate()
+            .filter(|&(k, _)| clock.initial ^ (((k + 1) & 1) as u8) == 1)
+            .map(|(_, &x)| x)
+            .collect()
+    };
+    let mut r = rising(e);
+    if r.len() < 4 {
+        return None;
+    }
+    if e.len() > 4 {
+        let runs: Vec<f64> = e.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+        let med = crate::kernels::median(&runs);
+        let idle: Vec<bool> = runs.iter().map(|&x| x >= SPIKE_IDLE * med).collect();
+        let spike: Vec<usize> = (1..runs.len().saturating_sub(1))
+            .filter(|&i| runs[i] <= 1.0 && idle[i - 1] && idle[i + 1])
+            .collect();
+        if !spike.is_empty() {
+            let mut drop = vec![false; e.len()];
+            for &k in &spike {
+                drop[k] = true;
+                drop[k + 1] = true;
+            }
+            let d: Vec<i64> = e.iter().zip(&drop).filter(|(_, x)| !**x).map(|(&v, _)| v).collect();
+            let rd = rising(&d);
+            if rd.len() >= 4 {
+                r = rd;
+            }
+        }
+    }
+    let iv: Vec<f64> = r.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let mut starts = vec![0usize];
+    for i in 0..iv.len() {
+        let prev = if i > 0 { iv[i - 1] } else { f64::INFINITY };
+        let nxt = if i + 1 < iv.len() { iv[i + 1] } else { f64::INFINITY };
+        if iv[i] > BURST_GAP * prev.min(nxt) {
+            starts.push(i + 1);
+        }
+    }
+    let bursts = starts
+        .iter()
+        .enumerate()
+        .map(|(q, &s)| {
+            let end = starts.get(q + 1).map_or(r.len() - 1, |&n| n - 1);
+            let m0 = if s < iv.len() { iv[s] } else { iv[iv.len() - 1] } / 2.0;
+            let m1 = if end > 0 { iv[end - 1] } else { iv[0] } / 2.0;
+            // (as the windows Python takes them: the bounds truncated to ticks)
+            ((r[s] as f64 - m0) as i64, (r[end] as f64 + m1) as i64)
+        })
+        .collect();
+    Some((r, bursts))
+}
+
+/// How a line keeps to a clock as its data, as Python's `survey.pair_relation` scores it (`data_score`): the share of
+/// the line's changes (as it settles: ringing and crosstalk at a slow clock's edges out) inside the clock's bursts,
+/// the gathering of those at one phase of the clock's rises or falls (none for changes crowding a period, a pulse
+/// train of its own or a faster line), and their number (a few gather by chance). (`keeping` is SPI's and the
+/// clocked groups' own measure of the same, simpler.)
+pub fn pair_data(line: &[i64], clock: &Channel) -> f64 {
+    let Some((_, bursts)) = clock_bursts(clock) else {
+        return 0.0;
+    };
+    let rise = edges_to(clock, 1);
+    let fall = edges_to(clock, 0);
+    let de = spikes_out_where_slow(&spikes_out_where_slow(line, RING, &rise), 2, &rise);
+    if de.is_empty() {
+        return 0.0;
+    }
+    let starts: Vec<i64> = bursts.iter().map(|b| b.0).collect();
+    let di: Vec<i64> = de
+        .iter()
+        .copied()
+        .filter(|&x| {
+            let k = starts.partition_point(|&s| s <= x);
+            k > 0 && x < bursts[k - 1].1
+        })
+        .collect();
+    let (mut pr, mut pf) = if di.len() >= 2 && rise.len() > 2 {
+        (phase_concentration(&di, &rise), phase_concentration(&di, &fall))
+    } else {
+        (0.0, 0.0)
+    };
+    if !di.is_empty() && rise.len() > 2 {
+        let per_len: Vec<f64> = rise.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+        let med = crate::kernels::median(&per_len);
+        let mut per = vec![0usize; rise.len() + 1];
+        for &x in &di {
+            let j = rise.partition_point(|&e| e < x);
+            if j > 0 && j < rise.len() && per_len[j - 1] <= 2.0 * med {
+                per[j] += 1;
+            }
+        }
+        let crowded = per.iter().filter(|&&p| p > DATA_PER_PERIOD).sum::<usize>() as f64 / di.len() as f64;
+        pr *= 1.0 - crowded;
+        pf *= 1.0 - crowded;
+        let active: Vec<usize> = per[..rise.len()].iter().copied().filter(|&p| p > 0).collect();
+        let periods = per_len.iter().filter(|&&p| p <= 2.0 * med).count();
+        if active.len() >= DATA_DENSE_PERIODS {
+            let mean = active.iter().sum::<usize>() as f64 / active.len() as f64;
+            let faster = active.iter().filter(|&&p| p >= 3).count() as f64 / active.len() as f64;
+            if (mean > DATA_DENSE && active.len() as f64 >= DATA_DENSE_SPREAD * periods as f64) || faster >= DATA_FASTER
+            {
+                pr = 0.0;
+                pf = 0.0;
+            }
+        }
+    }
+    let co = di.len() as f64 / de.len() as f64;
+    let quantity = 1.0 - (-(di.len() as f64) / 8.0).exp();
+    co * pr.max(pf) * quantity
+}
+
+/// `pair_data` on the lines as they are and on the clock's gated view (every line's changes closer than a quarter of
+/// the clock's period merged: a bounce's, a spike's), the better (Python's `survey.better_relation` for the line as
+/// data): the gated view only where it changes a line, the clock has 8 changes or more in it, and the line keeps a
+/// third of its changes through it or more (those of a couple of ticks aside). A clock too fast for a quarter of its
+/// period to reach two ticks is measured as it is.
+pub fn pair_data_better(line: &[i64], clock: &Channel) -> f64 {
+    let raw = pair_data(line, clock);
+    let Some((r, _)) = clock_bursts(clock) else {
+        return raw;
+    };
+    let iv: Vec<f64> = r.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let w = crate::kernels::median(&iv) / GATE;
+    if w < 2.0 {
+        return raw;
+    }
+    let (gc, gd) = (crate::kernels::gated(clock.edges, w), crate::kernels::gated(line, w));
+    if gc.len() < 8 || (gc.len() == clock.edges.len() && gd.len() == line.len()) {
+        return raw;
+    }
+    let vc = Channel::new(clock.name, clock.initial, &gc);
+    if clock_bursts(&vc).is_none() || gd.len() * GATE_KEEPS < crate::kernels::gated(line, 3.0).len() {
+        return raw;
+    }
+    raw.max(pair_data(&gd, &vc))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +369,8 @@ mod tests {
         let c = Channel::new("C", 0, &clk);
         assert!(keeping(&data, &c) > 0.9, "{}", keeping(&data, &c));
         assert!(keeping(&lone, &c) < 0.3, "{}", keeping(&lone, &c));
+        // and as Python's survey scores the pair (pair_data: DATA_PAIR 0.3 groups them)
+        assert!(pair_data_better(&data, &c) > 0.9, "{}", pair_data_better(&data, &c));
+        assert!(pair_data_better(&lone, &c) < 0.3, "{}", pair_data_better(&lone, &c));
     }
 }
