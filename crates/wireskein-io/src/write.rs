@@ -400,6 +400,32 @@ fn entries(p: &Part, k: usize, tick: (i64, i64)) -> Result<Vec<Entry>, String> {
 /// the keys of its meta that differ from the capture's, in the part's meta; the capture's PART_META go to the first
 /// part's), and entries carried from another file (attachments, notes) as they are.
 pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
+    write_wireskein_with(
+        || {
+            let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(std::io::BufWriter::new(f))
+        },
+        cap,
+        extras,
+    )
+}
+
+/// A WireSkein file written into `w` (as [`write_wireskein`]: a file in memory where there is no disk, the web).
+/// A capture without an id gets a new one from the clock, which wasm32-unknown-unknown lacks: give it one there.
+pub fn write_wireskein_to<W: std::io::Write + std::io::Seek>(
+    w: W,
+    cap: &Capture,
+    extras: &[(String, Vec<u8>)],
+) -> Result<(), String> {
+    write_wireskein_with(|| Ok(w), cap, extras)
+}
+
+/// The file opened by `open` once the capture is found fit to write.
+fn write_wireskein_with<W: std::io::Write + std::io::Seek>(
+    open: impl FnOnce() -> Result<W, String>,
+    cap: &Capture,
+    extras: &[(String, Vec<u8>)],
+) -> Result<(), String> {
     let tick = cap.tick_hz;
     if tick.0 <= 0 || tick.1 <= 0 {
         return Err(format!("tick_hz {}/{}: must be > 0", tick.0, tick.1));
@@ -523,8 +549,7 @@ pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)])
         }
     }
     head.set("meta", meta);
-    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut z = ZipWriter::new(std::io::BufWriter::new(f));
+    let mut z = ZipWriter::new(open()?);
     z.start_file(crate::wsk::IDENT, opts(CompressionMethod::Stored, None, false))
         .map_err(zip_err)?;
     z.write_all(br#"{"format": "wireskein/1"}"#).map_err(zip_err)?;

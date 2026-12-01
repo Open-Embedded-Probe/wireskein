@@ -509,12 +509,36 @@ impl Session {
         Some(job)
     }
 
+    /// The next queued job that can run apart from the session (`Job::request`), with its request: the web runs
+    /// analyze and decode in a worker of its own (`Document::job_document` there, `job::output_of` here) and gives
+    /// the job back with `finish_job_with`. The other jobs stay queued.
+    pub fn take_remote_job(&mut self) -> Option<(Job, serde_json::Value)> {
+        let i = self.jobs.iter().position(|j| j.request().is_some())?;
+        let job = self.jobs.remove(i)?;
+        let req = job.request()?;
+        if let Some(e) = self.entry(job.id) {
+            e.info.state = JobState::Running;
+        }
+        Some((job, req))
+    }
+
+    /// A job taken by `take_remote_job` given back with the output worked out elsewhere (None: it was not run);
+    /// as `finish_job`.
+    pub fn finish_job_with(&mut self, job: Job, out: Option<JobOutput>) {
+        let cancelled = job.ctl.is_cancelled();
+        self.finish_output(job.id, job.generation, cancelled, if cancelled { None } else { out });
+    }
+
     /// A job given back (run to its end, or cancelled): its result applied, unless the recording it was made for
     /// is no longer open.
     pub fn finish_job(&mut self, job: Job) {
         let (id, generation) = (job.id, job.generation);
         let cancelled = job.ctl.is_cancelled();
         let out = if cancelled { None } else { job.output() };
+        self.finish_output(id, generation, cancelled, out);
+    }
+
+    fn finish_output(&mut self, id: JobId, generation: u64, cancelled: bool, out: Option<JobOutput>) {
         let current = self.doc.as_ref().is_some_and(|d| d.generation == generation);
         let mut state = if cancelled { JobState::Cancelled } else { JobState::Done };
         if let Some(out) = out.filter(|_| current) {
@@ -1435,6 +1459,18 @@ impl Session {
         let name =
             format!("{}-{}-{}.{ext}", doc.title, c.protocol, c.layers[model.layer].name).replace(['/', '\\', ' '], "_");
         Ok(Outcome::Text { name, mime, text })
+    }
+
+    /// The selected range as the bytes of a WireSkein file, with a file name to offer (where there is no disk to
+    /// write to: the web's download). `id`: the new capture's id (`export::range_bytes`).
+    pub fn range_bytes(&self, id: Option<String>) -> Result<(String, Vec<u8>), String> {
+        let (a, b) = self
+            .selection
+            .ok_or_else(|| crate::text::tr("msg.no_range", self.lang).to_string())?;
+        let d = self.doc()?;
+        let bytes = crate::export::range_bytes(d, a, b, id)?;
+        let stem = d.title.rsplit_once('.').map(|x| x.0).unwrap_or(&d.title);
+        Ok((format!("{stem}-{a}-{b}.wireskein"), bytes))
     }
 
     /// Rows of a list for display: rows `first..first + count` of those it shows.

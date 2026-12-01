@@ -94,6 +94,12 @@ pub trait Work: Send {
     fn step(&mut self, ctl: &JobControl) -> bool;
     /// The output, once the steps are done.
     fn finish(self: Box<Self>) -> JobOutput;
+    /// What it does as a value, for a frontend that runs it elsewhere (the web: analyze and decode in a worker of
+    /// their own through `Document::job_document`, the result given back with `Session::finish_job_with`); None:
+    /// it runs only here.
+    fn request(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// A job: its work and what the session knows of it.
@@ -140,6 +146,10 @@ impl Job {
     }
     pub fn is_done(&self) -> bool {
         self.done
+    }
+    /// What it does as a value (`Work::request`), when it can run elsewhere.
+    pub fn request(&self) -> Option<Value> {
+        self.work.request()
     }
     /// Its output (None when it was cancelled).
     pub fn output(self) -> Option<JobOutput> {
@@ -234,7 +244,8 @@ impl AnalysisWork {
             out: None,
         }
     }
-    fn run(&self) -> Result<Value, String> {
+    /// The analysis document of the part ("all" mode; `analysis::from_document` reads it).
+    pub fn document(&self) -> Result<Value, String> {
         let p = &self.input;
         let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
         let mut claims: Option<Vec<Value>> = None;
@@ -286,11 +297,16 @@ impl AnalysisWork {
 impl Work for AnalysisWork {
     fn step(&mut self, _ctl: &JobControl) -> bool {
         let names = self.input.names();
-        self.out = Some(match self.run() {
-            Ok(doc) => analysis::from_document(&doc, self.input.part, &names),
-            Err(e) => Analysis::failed(Origin::Analyze, e),
-        });
+        self.out = Some(output_of(
+            &json!({"analyze": {}}),
+            self.document(),
+            self.input.part,
+            &names,
+        ));
         false
+    }
+    fn request(&self) -> Option<Value> {
+        Some(json!({"analyze": self.hints}))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(
@@ -314,28 +330,48 @@ impl DecodeWork {
     }
 }
 
+impl DecodeWork {
+    /// The decode document of the part (`decode::part`'s; `analysis::from_decode` reads it).
+    pub fn document(&self) -> Result<Value, String> {
+        let p = &self.input;
+        let spec = wireskein_analysis::decode::Spec::of(&self.spec)?;
+        let gf = glitch_filter(&p.meta);
+        let m = wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
+        Ok(Value::Object(m))
+    }
+}
+
 impl Work for DecodeWork {
     fn step(&mut self, _ctl: &JobControl) -> bool {
-        let p = &self.input;
-        let names = p.names();
-        let run = || -> Result<Value, String> {
-            let spec = wireskein_analysis::decode::Spec::of(&self.spec)?;
-            let gf = glitch_filter(&p.meta);
-            let m =
-                wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
-            Ok(Value::Object(m))
-        };
-        self.out = Some(match run() {
-            Ok(doc) => analysis::from_decode(&doc, &names),
-            Err(e) => Analysis::failed(Origin::Decode, e),
-        });
+        let names = self.input.names();
+        self.out = Some(output_of(
+            &json!({"decode": {}}),
+            self.document(),
+            self.input.part,
+            &names,
+        ));
         false
+    }
+    fn request(&self) -> Option<Value> {
+        Some(json!({"decode": self.spec}))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(
             self.out
                 .unwrap_or_else(|| Analysis::failed(Origin::Decode, "not run".into())),
         )
+    }
+}
+
+/// The analysis of a request's document (`Work::request`: {"analyze": hints} or {"decode": spec}; the document
+/// made by `AnalysisWork::document` / `DecodeWork::document`, here or elsewhere) for part `part` of these lines.
+pub fn output_of(request: &Value, doc: Result<Value, String>, part: usize, line_names: &[String]) -> Analysis {
+    let decode = request.get("decode").is_some();
+    match (doc, decode) {
+        (Ok(d), false) => analysis::from_document(&d, part, line_names),
+        (Ok(d), true) => analysis::from_decode(&d, line_names),
+        (Err(e), false) => Analysis::failed(Origin::Analyze, e),
+        (Err(e), true) => Analysis::failed(Origin::Decode, e),
     }
 }
 

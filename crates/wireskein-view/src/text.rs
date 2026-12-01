@@ -463,6 +463,38 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("radix.dec", "Decimal", "10 進"),
     ("radix.bin", "Binary", "2 進"),
     ("radix.ascii", "ASCII", "ASCII"),
+    // the web app (no disk: files come as bytes and leave as downloads)
+    (
+        "web.open_hint",
+        "A recording (.wireskein, .sr, .vcd): choose it, or drop it on the window",
+        "記録（.wireskein・.sr・.vcd）を選ぶか、窓に落としてください",
+    ),
+    ("web.drop", "Drop a recording to open it", "落とすと記録を開きます"),
+    (
+        "web.markers_kept",
+        "In the browser the markers are not written into the file: they go with a range saved as a recording",
+        "ブラウザではマーカーをファイルに書き込みません。範囲を記録として保存すると一緒に入ります",
+    ),
+    (
+        "web.notes_native",
+        "Notes are added in the desktop app (they are written into the file)",
+        "メモはデスクトップのアプリで足します（ファイルに書き込むため）",
+    ),
+    (
+        "web.capture_native",
+        "Capturing from a device runs in the desktop app and the command line, not in the browser yet.",
+        "機材からの取り込みはデスクトップのアプリとコマンドラインで行います（ブラウザではまだできません）。",
+    ),
+    (
+        "web.webusb",
+        "A device reached over WebUSB is for later.",
+        "WebUSB で機材につなぐのは後の段です。",
+    ),
+    (
+        "web.run_native",
+        "A test run is opened in the desktop app (it reads the run's folder)",
+        "試験の run はデスクトップのアプリで開きます（run のフォルダを読むため）",
+    ),
 ];
 
 /// The string of `key` in `lang` (the key itself when no table holds it).

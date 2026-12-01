@@ -165,3 +165,28 @@ pub fn write_range(doc: &Document, a: Tick, b: Tick, path: &std::path::Path) -> 
     };
     wireskein_io::write::write(path, &cap, &extras)
 }
+
+/// The part's ticks [a, b] as the bytes of a WireSkein file (the web: no disk, the frontend offers it as a
+/// download), with the session's markers of that range kept as `convert` keeps them. `id`: the new capture's id (32
+/// lowercase hex digits; None makes one from the clock, which wasm32-unknown-unknown lacks).
+pub fn range_bytes(doc: &Document, a: Tick, b: Tick, id: Option<String>) -> Result<Vec<u8>, String> {
+    use wireskein_io::j::J;
+    use wireskein_io::markers::{MARKERS, MARKERS_FORMAT, dumps_indent};
+    let mut cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
+    cap.id = id;
+    let (a, b) = (a.min(b).max(0), a.max(b).min(doc.n_ticks));
+    let extras = if doc.markers.is_empty() {
+        vec![]
+    } else {
+        let part = doc.part_number();
+        let mk = J::Dict(vec![
+            ("format".into(), J::from(MARKERS_FORMAT)),
+            ("markers".into(), J::List(doc.markers.to_file(Some(part)))),
+        ]);
+        let ex = vec![(MARKERS.to_string(), dumps_indent(&mk).into_bytes())];
+        wireskein_io::markers::cut_extras(&ex, part as i64, a, b, None)?
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    wireskein_io::write::write_wireskein_to(&mut out, &cap, &extras)?;
+    Ok(out.into_inner())
+}

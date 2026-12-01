@@ -399,6 +399,19 @@ impl Document {
         Job::new(JobKind::Analysis, &self.title, self.generation, work)
     }
 
+    /// The document a job's request (`Job::request`: {"analyze": hints} or {"decode": spec}) makes of this part,
+    /// worked out here: where the job runs apart from the session (the web: a worker opens the same recording,
+    /// `job::output_of` reads the document back into the session's).
+    pub fn job_document(&self, request: &Value) -> Result<Value, String> {
+        if let Some(spec) = request.get("decode") {
+            DecodeWork::new(self.part_input(), spec.clone()).document()
+        } else if let Some(hints) = request.get("analyze") {
+            AnalysisWork::new(self.part_input(), hints.clone()).document()
+        } else {
+            Err(format!("not a job's request: {request}"))
+        }
+    }
+
     /// The job that decodes the part with a spec's buses (the manual way).
     pub fn decode_job(&self, spec: Value) -> Job {
         let label = spec["buses"]
