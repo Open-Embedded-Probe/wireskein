@@ -42,6 +42,16 @@ impl WebCore {
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, part: usize) -> String {
         self.core.open_bytes(name, bytes, part).to_string()
     }
+    pub fn open_bytes_from(&mut self, name: &str, bytes: Vec<u8>, part: usize, origin: &str) -> String {
+        self.core.open_bytes_from(name, bytes, part, origin).to_string()
+    }
+    /// Capture `capture` of the run open (`part`: the part's number in the file, negative for the first).
+    pub fn open_run_capture_bytes(&mut self, capture: usize, bytes: Vec<u8>, part: i32, origin: &str) -> String {
+        let part = usize::try_from(part).ok();
+        self.core
+            .open_run_capture_bytes(capture, bytes, part, origin)
+            .to_string()
+    }
     pub fn open_reference_bytes(&mut self, name: &str, bytes: Vec<u8>) -> String {
         self.core.open_reference_bytes(name, bytes).to_string()
     }

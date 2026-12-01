@@ -75,6 +75,14 @@ pub enum Command {
         bytes: Vec<u8>,
         part: usize,
     },
+    /// a recording's bytes fetched from `origin` (the web: its URL; served by `wireskein gui`, a save goes back
+    /// there: `Outcome::File`'s `origin`)
+    OpenBytesFrom {
+        name: String,
+        bytes: Vec<u8>,
+        part: usize,
+        origin: String,
+    },
     /// a made-up recording
     OpenSynth {
         changes: u64,
@@ -96,6 +104,32 @@ pub enum Command {
     },
     /// another capture of the run open
     OpenRunCapture(usize),
+    /// a test run given by the frontend (the web served by `wireskein gui`, which reads the run directory for it):
+    /// its directory as named there and its captures' files (run.json's, in order), not verified until
+    /// `RunVerified`; no capture opened (the frontend fetches one: `OpenRunCaptureBytes`)
+    OpenRunGiven {
+        dir: String,
+        captures: Vec<String>,
+    },
+    /// the verification of the run given (`OpenRunGiven`, the same `dir`): verify's JSON report and the run's
+    /// sections (`run::RunView::given_report`), or why it could not be made (`error`)
+    RunVerified {
+        dir: String,
+        #[serde(default)]
+        report: Value,
+        #[serde(default)]
+        sections: Value,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// capture `capture` of the run open from its bytes (the web fetches them): its part `part` (the part's number
+    /// in the file; None: the first), `origin` where they came from (a save goes back there)
+    OpenRunCaptureBytes {
+        capture: usize,
+        bytes: Vec<u8>,
+        part: Option<usize>,
+        origin: Option<String>,
+    },
     CloseRun,
     /// the next / previous section of the run on this recording whose result is NG
     NextNg,
@@ -256,9 +290,16 @@ pub enum Command {
     PrevMarker,
     /// the markers written to the file (feature `native`)
     SaveMarkers,
-    /// a note appended to the file's log (feature `native`)
+    /// a note appended to the file's log (feature `native`; a recording held in memory: written into its bytes,
+    /// given back with the markers)
     AddNote {
         text: String,
+    },
+    /// the same at a time the frontend gives (the web: the core has no clock there), as the log writes it
+    /// ("2026-12-02T10:00:00+09:00")
+    AddNoteAt {
+        text: String,
+        time: String,
     },
 
     // search

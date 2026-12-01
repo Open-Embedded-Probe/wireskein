@@ -132,6 +132,68 @@ impl RunView {
         Ok(r)
     }
 
+    /// A run given by the frontend (the web served by `wireskein gui`, which reads the run directory for it): its
+    /// directory as the frontend names it and its captures' files (run.json's, in order), not verified yet
+    /// (`given_report` gives the verification when it comes).
+    pub fn given(dir: &str, captures: Vec<String>) -> RunView {
+        RunView {
+            dir: dir.into(),
+            captures,
+            results: vec![],
+            sections: vec![],
+            summary: String::new(),
+            verified: false,
+            error: None,
+        }
+    }
+
+    /// The verification given (`Command::RunVerified`): verify's JSON report (its `results`, each with path,
+    /// capture, check, status and reason, and its `summary`) and the run's sections as `wireskein verify`'s
+    /// `sections` gives them (path, file, part, window as ticks of that part or null, why), each placed with the
+    /// worst of its results as `place_sections` places them.
+    pub fn given_report(&mut self, report: &serde_json::Value, sections: &serde_json::Value) {
+        let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let results: Vec<RunResult> = report["results"]
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|r| RunResult {
+                path: s(&r["path"]),
+                capture: r["capture"].as_str().map(String::from),
+                check: s(&r["check"]),
+                status: RunStatus::of(r["status"].as_str().unwrap_or("")),
+                reason: s(&r["reason"]),
+            })
+            .collect();
+        self.sections = sections
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(|x| {
+                let path = s(&x["path"]);
+                let file = x["file"].as_str().map(String::from);
+                let window = match x["window"].as_array().map(|w| w.as_slice()) {
+                    Some([a, b]) => a.as_i64().zip(b.as_i64()),
+                    _ => None,
+                };
+                RunSection {
+                    status: section_status(&results, &path, file.as_deref()),
+                    path,
+                    file,
+                    part: x["part"].as_i64().unwrap_or(0).max(0) as usize,
+                    window,
+                    why: s(&x["why"]),
+                }
+            })
+            .collect();
+        self.summary = summary_line(&report["summary"]);
+        self.results = results;
+        self.verified = true;
+        self.error = None;
+    }
+
     /// The sections on part `part` (its number in the file) of capture `file`.
     pub fn sections_on<'a>(&'a self, file: &'a str, part: usize) -> impl Iterator<Item = &'a RunSection> + 'a {
         self.sections
@@ -177,12 +239,7 @@ pub fn place_sections(dir: &std::path::Path, results: &[RunResult]) -> Result<Ve
                 [a, b] => a.i().zip(b.i()),
                 _ => None,
             };
-            let status = results
-                .iter()
-                .filter(|r| r.path == s.path && (r.capture.is_none() || r.capture == s.file))
-                .map(|r| r.status)
-                .max()
-                .unwrap_or(RunStatus::None);
+            let status = section_status(results, &s.path, s.file.as_deref());
             sections.push(RunSection {
                 path: s.path,
                 file: s.file,
@@ -194,4 +251,35 @@ pub fn place_sections(dir: &std::path::Path, results: &[RunResult]) -> Result<Ve
         }
         Ok(sections)
     }
+}
+
+/// The worst status of a section's results on capture `file` (the results of no capture of their own count on each).
+fn section_status(results: &[RunResult], path: &str, file: Option<&str>) -> RunStatus {
+    results
+        .iter()
+        .filter(|r| r.path == path && (r.capture.is_none() || r.capture.as_deref() == file))
+        .map(|r| r.status)
+        .max()
+        .unwrap_or(RunStatus::None)
+}
+
+/// verify's summary line of a report's `summary` (as `wireskein_verify::summary_line` and Python's
+/// `verify.summary_line` write it).
+pub fn summary_line(s: &serde_json::Value) -> String {
+    let n = |k: &str| s[k].as_i64().unwrap_or(0);
+    let nn = n("notices");
+    format!(
+        "{} ok, {} ng, {} unchecked, {} measured{} ({} segments, {} captures)",
+        n("ok"),
+        n("ng"),
+        n("unchecked"),
+        n("measured"),
+        if nn > 0 {
+            format!(", {nn} notice{}", if nn != 1 { "s" } else { "" })
+        } else {
+            String::new()
+        },
+        n("segments"),
+        n("captures")
+    )
 }

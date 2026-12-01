@@ -52,6 +52,9 @@ pub enum Outcome {
         name: String,
         mime: &'static str,
         bytes: Arc<Vec<u8>>,
+        /// where the recording's bytes came from (`Document::origin`: the web served by `wireskein gui`, its URL):
+        /// the frontend writes the file back there; None: a download
+        origin: Option<String>,
     },
 }
 
@@ -64,6 +67,8 @@ pub struct Unsaved {
     pub capture: bool,
     /// markers changed and not written back to the file (or, for a capture in memory, with it)
     pub markers: bool,
+    /// notes added to a recording held in memory and not given back (`Document::add_note_bytes`)
+    pub notes: bool,
 }
 
 /// What waits for the answer about an unsaved recording.
@@ -878,10 +883,12 @@ impl Session {
             _ => false,
         };
         let markers = keeps && d.markers.dirty;
-        (capture || markers).then(|| Unsaved {
+        let notes = keeps && d.notes_dirty;
+        (capture || markers || notes).then(|| Unsaved {
             title: d.title.clone(),
             capture,
             markers,
+            notes,
         })
     }
 
@@ -902,10 +909,12 @@ impl Session {
         match cmd {
             C::OpenPath { .. }
             | C::OpenBytes { .. }
+            | C::OpenBytesFrom { .. }
             | C::OpenSynth { .. }
             | C::Close
             | C::OpenRun { .. }
             | C::OpenRunCapture(_)
+            | C::OpenRunCaptureBytes { .. }
             | C::Quit => true,
             // a capture's recording replaces the one open
             C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
@@ -941,7 +950,7 @@ impl Session {
                     let p = path.filter(|p| !p.trim().is_empty());
                     let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
                     self.save_captured(p.trim())?;
-                } else if c.unsaved.markers {
+                } else if c.unsaved.markers || c.unsaved.notes {
                     saved = self.save_markers()?;
                 }
             }
@@ -988,6 +997,7 @@ impl Session {
                 name,
                 mime: "application/zip",
                 bytes,
+                origin: d.origin.clone(),
             });
         }
         #[cfg(feature = "native")]
@@ -1458,6 +1468,17 @@ impl Session {
                 self.drop_run();
                 self.open(d);
             }
+            C::OpenBytesFrom {
+                name,
+                bytes,
+                part,
+                origin,
+            } => {
+                let mut d = Document::from_bytes(&name, Arc::new(bytes), part)?;
+                d.origin = Some(origin);
+                self.drop_run();
+                self.open(d);
+            }
             C::OpenSynth { changes, lines } => self.open(Document::synth(changes, lines)),
             C::OpenPart(k) => {
                 let d = self.doc()?.reopen(k)?;
@@ -1520,6 +1541,41 @@ impl Session {
                     let _ = k;
                     return Err(crate::text::tr("msg.native_only", self.lang).into());
                 }
+            }
+            C::OpenRunGiven { dir, captures } => {
+                self.drop_run();
+                self.run = Some(crate::run::RunView::given(&dir, captures));
+            }
+            C::RunVerified {
+                dir,
+                report,
+                sections,
+                error,
+            } => {
+                let run = self.run.as_mut().filter(|r| r.dir == dir).ok_or("not the run open")?;
+                match error {
+                    Some(e) => run.error = Some(e),
+                    None => run.given_report(&report, &sections),
+                }
+                self.tiles.clear();
+            }
+            C::OpenRunCaptureBytes {
+                capture,
+                bytes,
+                part,
+                origin,
+            } => {
+                let run = self.run.as_ref().ok_or("no run open")?;
+                let name = run.captures.get(capture).ok_or("the run has no such capture")?.clone();
+                let mut d = Document::from_bytes(&name, Arc::new(bytes), 0)?;
+                d.origin = origin;
+                if let Some(k) = part
+                    .and_then(|n| d.parts.iter().position(|p| p.number == n))
+                    .filter(|&k| k != 0)
+                {
+                    d = d.reopen(k)?;
+                }
+                self.open(d);
             }
             C::CloseRun => self.drop_run(),
             C::OpenReference { path } => {
@@ -1782,12 +1838,46 @@ impl Session {
             }
             C::SaveMarkers => return self.save_markers(),
             C::AddNote { text } => {
-                #[cfg(feature = "native")]
-                self.doc_mut()?.add_note(&text)?;
-                #[cfg(not(feature = "native"))]
-                {
-                    let _ = text;
-                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                let d = self.doc_mut()?;
+                if matches!(d.source, crate::document::Source::Bytes { .. }) {
+                    // a recording held in memory: written into its bytes at the time now (a wasm core has no
+                    // clock: the web gives it, `AddNoteAt`)
+                    #[cfg(feature = "native")]
+                    d.add_note_bytes(&text, &wireskein_io::attach::now_local())?;
+                    #[cfg(not(feature = "native"))]
+                    return Err("AddNoteAt: the time is the frontend's here".into());
+                } else {
+                    #[cfg(feature = "native")]
+                    d.add_note(&text)?;
+                    #[cfg(not(feature = "native"))]
+                    {
+                        let _ = text;
+                        return Err(crate::text::tr("msg.native_only", self.lang).into());
+                    }
+                }
+            }
+            C::AddNoteAt { text, time } => {
+                if text.trim().is_empty() {
+                    return Err("an empty note".into());
+                }
+                let d = self.doc_mut()?;
+                match &d.source {
+                    crate::document::Source::Bytes { .. } => d.add_note_bytes(&text, &time)?,
+                    #[cfg(feature = "native")]
+                    crate::document::Source::Path(path) => {
+                        if d.kind != Some(wireskein_io::Kind::WireSkein) {
+                            return Err("notes are kept in a WireSkein file only".into());
+                        }
+                        let path = path.clone();
+                        let by = [("by".to_string(), wireskein_io::j::J::from("viewer"))];
+                        wireskein_io::attach::note_at(&path, &wireskein_io::j::J::from(text.as_str()), &by, &time)
+                            .map_err(|e| e.to_string())?;
+                        d.notes = wireskein_io::attach::notes(&path)?
+                            .iter()
+                            .map(crate::markers::Note::from_j)
+                            .collect();
+                    }
+                    _ => return Err("notes are kept in a WireSkein file only".into()),
                 }
             }
 

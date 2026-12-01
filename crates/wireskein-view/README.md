@@ -66,8 +66,14 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
    `ask_unsaved` is on by default (both frontends draw the question; turn it off only for a frontend that cannot).
    A capture that ends while another recording with something unsaved is open asks too (`Then::OpenCaptured`):
    its recording waits in the session until the answer, which cannot be cancel (`Confirm::can_cancel`), and
-   nothing else lets the open one go meanwhile. On the web, markers of a WireSkein file opened from bytes count as
-   unsaved: saving them gives the file back with them (`Outcome::File`).
+   nothing else lets the open one go meanwhile. On the web, markers and notes of a WireSkein file opened from bytes
+   count as unsaved: saving them gives the file back with them (`Outcome::File`; its `origin` the URL the bytes came
+   from, `Command::OpenBytesFrom`, where a frontend served by `wireskein gui` writes it back; none: a download).
+6. **A run the frontend reads** (the web served by `wireskein gui`, which has no disk of its own):
+   `Command::OpenRunGiven { dir, captures }` with run.json's captures, `OpenRunCaptureBytes` for each capture it
+   fetches (the run kept, as `OpenRunCapture` keeps it), `RunVerified { dir, report, sections }` with the
+   verification it was given (verify's JSON report and the run's sections) or its `error`. Sections, bands, NG and
+   `ShowSection` on the capture open then work as for a run read from a disk.
 
 Nothing in the core waits on a clock or a thread, so a session is tested without a screen (`tests/session.rs`).
 
@@ -75,8 +81,10 @@ Nothing in the core waits on a clock or a thread, so a session is tested without
 
 `native` (on by default): paths on a disk (`Command::OpenPath`, `SaveMarkers`, `AddNote`, `ExportRange`, `OpenRun`
 through wireskein-verify). Without
-it (`--no-default-features`, the web) recordings come as bytes (`OpenBytes`) and those commands answer that they
-need a file. Both build for `wasm32-unknown-unknown`.
+it (`--no-default-features`, the web) recordings come as bytes (`OpenBytes`, `OpenBytesFrom`), markers and notes are
+written into them (`SaveMarkers`, `AddNoteAt` with the frontend's time: no clock there), a run comes from the
+frontend (`OpenRunGiven`, `RunVerified`), and the commands that need a file answer so. Both build for
+`wasm32-unknown-unknown`.
 
 ## Bench
 

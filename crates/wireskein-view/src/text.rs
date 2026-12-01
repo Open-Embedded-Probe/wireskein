@@ -579,9 +579,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("web.drop", "Drop a recording to open it", "落とすと記録を開きます"),
     (
         "web.markers_kept",
-        "In the browser the markers are kept by saving the recording again with them (a download, Ctrl+S); a range \
-         saved as a recording takes its markers too",
-        "ブラウザでは、マーカーを入れた記録をもう一度保存して残します（ダウンロード、Ctrl+S）。範囲を記録として保存しても一緒に入ります",
+        "In the browser the markers are kept by saving the recording with them (Ctrl+S): served by wireskein gui, \
+         written back to its file; otherwise a download. A range saved as a recording takes its markers too",
+        "ブラウザでは、マーカーを入れて記録を保存して残します（Ctrl+S）。wireskein gui から開いたときはそのファイルに書き戻し、\
+         ほかはダウンロードです。範囲を記録として保存しても一緒に入ります",
     ),
     (
         "web.save_download",
@@ -589,9 +590,27 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "「保存する」で、マーカーを書き込んだ記録をダウンロードします。",
     ),
     (
-        "web.notes_native",
-        "Notes are added in the desktop app (they are written into the file)",
-        "メモはデスクトップのアプリで足します（ファイルに書き込むため）",
+        "web.save_in_place",
+        "Save writes the recording back to its file, with its markers, notes and channel layout (wireskein gui).",
+        "「保存する」で、マーカー・メモ・チャンネルの並びを入れて、記録を元のファイルに書き戻します（wireskein gui）。",
+    ),
+    ("web.saved", "Saved to", "保存しました:"),
+    (
+        "web.save_failed",
+        "Could not write it back, so it was downloaded instead",
+        "書き戻せなかったので、代わりにダウンロードしました",
+    ),
+    (
+        "web.notes_kept",
+        "A note goes into the recording and is kept by saving it (served by wireskein gui: back to its file; \
+         otherwise a download); notes are added, never rewritten",
+        "メモは記録に書き込み、記録を保存して残します（wireskein gui から開いたときは元のファイルへ、ほかはダウンロード）。\
+         メモは足すだけで書き換えません",
+    ),
+    (
+        "unsaved.notes",
+        "Notes were added and not written back.",
+        "メモを足して、まだファイルに書き戻していません。",
     ),
     (
         "web.capture_native",
@@ -605,8 +624,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "web.run_native",
-        "A test run is opened in the desktop app (it reads the run's folder)",
-        "試験の run はデスクトップのアプリで開きます（run のフォルダを読むため）",
+        "A test run opens when the app is served by wireskein gui (wireskein gui RUN_DIR; it reads the run's \
+         folder), or in the desktop app",
+        "試験の run は、wireskein gui から開いたときに開けます（wireskein gui RUN_DIR。run のフォルダを読むため）。\
+         デスクトップのアプリでも開けます",
+    ),
+    (
+        "web.run_browse",
+        "The recordings and runs served here",
+        "ここで開ける記録と run の一覧",
     ),
 ];
 

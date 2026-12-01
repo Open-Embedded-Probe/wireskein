@@ -410,3 +410,68 @@ fn a_recording_compared_from_its_bytes() {
     assert_eq!(c.apply_json("\"CloseReference\"")["ok"], json!(true));
     assert_eq!(state(&c)["reference"], Value::Null);
 }
+
+/// Served by `wireskein gui`: a recording fetched from its URL gives its file back with that URL (written back there),
+/// a note added goes with it, and a run given as JSON (run.json's captures, the verification the server made) shows
+/// its results, each with the section it shows.
+#[test]
+fn served_a_save_goes_back_and_a_run_is_given() {
+    let bytes = data("i2c_bench/x035_100k/c0001.wireskein");
+    let mut c = Core::new();
+    let url = "/files/i2c_bench/x035_100k/c0001.wireskein";
+    assert_eq!(
+        c.open_bytes_from("c0001.wireskein", bytes.clone(), 0, url),
+        json!({"ok": true})
+    );
+    assert_eq!(state(&c)["doc"]["origin"], json!(url));
+    let note = json!({"AddNoteAt": {"text": "a note", "time": "2026-12-02T10:00:00+09:00"}});
+    assert_eq!(c.apply_json(&note.to_string()), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(s["unsaved"]["notes"], json!(true));
+    assert_eq!(s["doc"]["notes"][0]["text"], json!("a note"));
+    let r = c.run_id("marker.save");
+    assert_eq!(r["file"]["origin"], json!(url), "{r}");
+    assert!(c.take_file().is_some());
+    assert_eq!(state(&c)["unsaved"], Value::Null);
+
+    // a run given: its captures at once, its capture from bytes, its verification later
+    let run = json!({"OpenRunGiven": {"dir": "x035_100k", "captures": ["c0001.wireskein"]}});
+    assert_eq!(c.apply_json(&run.to_string()), json!({"ok": true}));
+    assert_eq!(c.open_run_capture_bytes(0, bytes, None, url), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(s["run"]["dir"], json!("x035_100k"));
+    assert_eq!(s["run"]["verified"], json!(false));
+    assert_eq!(s["run"]["here"], json!("c0001.wireskein"));
+    let report = json!({
+        "results": [
+            {"path": "t/a", "capture": "c0001.wireskein", "check": "i2c", "status": "ng", "reason": "no ack"},
+            {"path": "t/b", "capture": null, "check": "level", "status": "ok", "reason": ""},
+        ],
+        "summary": {"ok": 1, "ng": 1, "unchecked": 0, "measured": 0, "segments": 2, "captures": 1},
+    });
+    let sections = json!([
+        {"path": "t/a", "file": "c0001.wireskein", "part": 0, "window": [10, 2000], "why": ""},
+        {"path": "t/b", "file": null, "part": null, "window": null, "why": "no capture inside the segment"},
+    ]);
+    let verified = json!({"RunVerified": {"dir": "x035_100k", "report": report, "sections": sections}});
+    assert_eq!(c.apply_json(&verified.to_string()), json!({"ok": true}));
+    let s = state(&c);
+    let r = &s["run"];
+    assert_eq!(r["verified"], json!(true));
+    assert_eq!(
+        r["summary"],
+        json!("1 ok, 1 ng, 0 unchecked, 0 measured (2 segments, 1 captures)")
+    );
+    assert_eq!(r["ng"], json!(true));
+    assert_eq!(r["results"][0]["section"], json!(0));
+    assert_eq!(r["results"][1]["section"], Value::Null);
+    assert_eq!(r["sections"][0]["ng"], json!(true));
+    assert_eq!(r["sections"][0]["part"], json!(0));
+    // the NG band on the recording: the previous NG shows it
+    let _ = frame(&mut c);
+    assert_eq!(c.run_id("run.prev_ng")["ok"], json!(true)); // the view fitted: the band is before its centre
+    assert_eq!(
+        c.apply_json(&json!({"ShowSection": 0}).to_string()),
+        json!({"ok": true})
+    );
+}

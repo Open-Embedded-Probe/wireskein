@@ -130,6 +130,11 @@ pub struct Document {
     pub capture_id: Option<String>,
     /// the file's `attach/alignment.json` (its `files`: alignments to other recordings, §5.1.1)
     pub alignment: Option<Value>,
+    /// where the frontend fetched the recording's bytes (the web served by `wireskein gui`: its URL), so that a save
+    /// goes back there (`Outcome::File`'s `origin`); None: a file chosen or dropped, or not from bytes
+    pub origin: Option<String>,
+    /// notes added to a recording held in memory (`add_note_bytes`) and not given back yet (`save_markers_bytes`)
+    pub notes_dirty: bool,
 }
 
 fn loss_of(v: &Value) -> Loss {
@@ -202,6 +207,8 @@ impl Document {
             view_layout: None,
             capture_id,
             alignment: None,
+            origin: None,
+            notes_dirty: false,
             title: title.into(),
             source,
             kind: Some(cap.kind),
@@ -348,6 +355,8 @@ impl Document {
             view_layout: None,
             capture_id: None,
             alignment: None,
+            origin: None,
+            notes_dirty: false,
         }
     }
 
@@ -356,7 +365,12 @@ impl Document {
         match &self.source {
             #[cfg(feature = "native")]
             Source::Path(p) => Document::open_path(p, part),
-            Source::Bytes { name, bytes } => Document::from_bytes(name, bytes.clone(), part),
+            Source::Bytes { name, bytes } => {
+                // its notes and markers as the bytes hold them; where it came from kept (a save goes back there)
+                let mut d = Document::from_bytes(name, bytes.clone(), part)?;
+                d.origin = self.origin.clone();
+                Ok(d)
+            }
             Source::Memory(cap) => {
                 let file = self.markers.to_file(None);
                 Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &[])
@@ -552,6 +566,7 @@ impl Document {
         let new = Arc::new(wireskein_io::markers::put_all_bytes(bytes, name, &refs)?);
         *bytes = new.clone();
         self.markers.dirty = false;
+        self.notes_dirty = false;
         if let Some(l) = layout {
             self.view_layout = Some(l.clone());
         }
@@ -578,6 +593,35 @@ impl Document {
         wireskein_io::attach::note(path, &J::from(text), &[("by".into(), J::from("viewer"))])
             .map_err(|e| e.to_string())?;
         self.notes = wireskein_io::attach::notes(path)?.iter().map(Note::from_j).collect();
+        Ok(())
+    }
+
+    /// A note added to a WireSkein file held in memory (the web): `notes/NNNN.json` written into its bytes as
+    /// `attach::note` writes it on a disk (`{"time", "content", "by": "viewer"}`; `time` the frontend's, a wasm
+    /// core has no clock of its own), kept until given back with the markers (`save_markers_bytes`).
+    pub fn add_note_bytes(&mut self, text: &str, time: &str) -> Result<(), String> {
+        if self.kind != Some(wireskein_io::Kind::WireSkein) {
+            return Err("notes are kept in a WireSkein file only".into());
+        }
+        let Source::Bytes { name, bytes } = &mut self.source else {
+            return Err("not a file held in memory".into());
+        };
+        let n = wireskein_io::wsk::names(&bytes[..])?
+            .iter()
+            .filter(|x| x.starts_with("notes/"))
+            .count()
+            + 1;
+        let entry = J::Dict(vec![
+            ("time".into(), J::from(time)),
+            ("content".into(), J::from(text)),
+            ("by".into(), J::from("viewer")),
+        ]);
+        let data = entry.dumps_py();
+        let entry_name = format!("notes/{n:04}.json");
+        let new = wireskein_io::markers::put_all_bytes(&bytes[..], name, &[(entry_name.as_str(), data.as_bytes())])?;
+        *bytes = Arc::new(new);
+        self.notes.push(Note::from_j(&entry));
+        self.notes_dirty = true;
         Ok(())
     }
 

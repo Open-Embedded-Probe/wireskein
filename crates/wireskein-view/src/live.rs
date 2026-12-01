@@ -343,6 +343,8 @@ impl LiveBuild {
             generation: crate::document::next_generation(),
             view_layout: None,
             capture_id: None,
+            origin: None,
+            notes_dirty: false,
             alignment: None,
         };
         let b = LiveBuild {

@@ -39,6 +39,8 @@ fn doc(s: &Session) -> Value {
         "clock": d.part_info().start_ns.is_some(),
         "summary": d.summary_progress(),
         "markers_dirty": d.markers.dirty,
+        "notes_dirty": d.notes_dirty,
+        "origin": d.origin,
     })
 }
 
@@ -254,18 +256,27 @@ fn reference(s: &Session) -> Value {
 fn run(s: &Session) -> Value {
     let Some(r) = &s.run else { return Value::Null };
     json!({
+        "dir": r.dir,
         "summary": r.summary,
+        "worst": tr(s, r.worst().text_key()),
+        "ng": r.worst() == wireskein_view::run::RunStatus::Ng,
         "verified": r.verified,
         "verifying": s.run_progress(),
         "error": r.error,
         "captures": r.captures,
         "here": s.file_name(),
+        // each result with the section it shows (an index of "sections": on its capture, as the desktop app's
+        // table finds it), the section with its capture's file and part (another capture to open first)
         "results": r.results.iter().map(|x| json!({
             "path": x.path, "capture": x.capture, "check": x.check, "status": tr(s, x.status.text_key()),
             "ng": x.status == wireskein_view::run::RunStatus::Ng, "reason": x.reason,
+            "section": r.sections.iter().position(|sc| {
+                sc.path == x.path && (x.capture.is_none() || sc.file == x.capture) && sc.file.is_some()
+            }),
         })).collect::<Vec<_>>(),
         "sections": r.sections.iter().map(|x| json!({
-            "path": x.path, "file": x.file, "status": tr(s, x.status.text_key()), "why": x.why,
+            "path": x.path, "file": x.file, "part": x.part, "status": tr(s, x.status.text_key()), "why": x.why,
+            "ng": x.status == wireskein_view::run::RunStatus::Ng,
         })).collect::<Vec<_>>(),
     })
 }
@@ -297,13 +308,14 @@ pub fn state(s: &Session) -> Value {
         "error": s.last_error,
         "run": run(s),
         "reference": reference(s),
-        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers})),
+        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
         "confirm": s.confirm().map(|c| {
             use wireskein_view::session::Then;
             json!({
                 "title": c.unsaved.title,
                 "capture": c.unsaved.capture,
                 "markers": c.unsaved.markers,
+                "notes": c.unsaved.notes,
                 "cancel": c.can_cancel(),
                 "then": match &c.then {
                     Then::Quit => "quit",

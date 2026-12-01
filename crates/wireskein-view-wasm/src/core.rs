@@ -19,7 +19,8 @@ use wireskein_view::session::Outcome;
 use wireskein_view::{MemSize, Session, Viewport};
 
 /// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export, `"file": {name,
-/// mime}` for a file to keep (its bytes apart: `Core::take_file`) or `"ui": name` for what only the frontend does;
+/// mime, origin}` for a file to keep (its bytes apart: `Core::take_file`; `origin`: where to write it back, else
+/// null: a download) or `"ui": name` for what only the frontend does;
 /// `{"ok": false, "error": message}`.
 pub fn outcome_json(r: Result<Outcome, String>) -> Value {
     match r {
@@ -27,7 +28,9 @@ pub fn outcome_json(r: Result<Outcome, String>) -> Value {
         Ok(Outcome::Text { name, mime, text }) => {
             json!({"ok": true, "text": {"name": name, "mime": mime, "text": text}})
         }
-        Ok(Outcome::File { name, mime, .. }) => json!({"ok": true, "file": {"name": name, "mime": mime}}),
+        Ok(Outcome::File { name, mime, origin, .. }) => {
+            json!({"ok": true, "file": {"name": name, "mime": mime, "origin": origin}})
+        }
         Ok(Outcome::Ui(a)) => json!({"ok": true, "ui": a}),
         Err(e) => json!({"ok": false, "error": e}),
     }
@@ -149,6 +152,33 @@ impl Core {
             name: name.into(),
             bytes,
             part,
+        })
+    }
+
+    /// A recording's bytes fetched from `origin` (its URL: a save goes back there), opened as `open_bytes` opens.
+    pub fn open_bytes_from(&mut self, name: &str, bytes: Vec<u8>, part: usize, origin: &str) -> Value {
+        self.apply(Command::OpenBytesFrom {
+            name: name.into(),
+            bytes,
+            part,
+            origin: origin.into(),
+        })
+    }
+
+    /// Capture `capture` of the run open from its bytes (fetched from `origin`, when not empty): its part numbered
+    /// `part` in the file (None: the first).
+    pub fn open_run_capture_bytes(
+        &mut self,
+        capture: usize,
+        bytes: Vec<u8>,
+        part: Option<usize>,
+        origin: &str,
+    ) -> Value {
+        self.apply(Command::OpenRunCaptureBytes {
+            capture,
+            bytes,
+            part,
+            origin: (!origin.is_empty()).then(|| origin.to_string()),
         })
     }
 
