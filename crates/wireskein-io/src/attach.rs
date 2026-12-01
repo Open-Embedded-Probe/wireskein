@@ -149,8 +149,8 @@ pub fn note(path: &Path, content: &J, fields: &[(String, J)]) -> Result<usize, F
 
 /// `note` at a given time (its text as the entry keeps it).
 pub fn note_at(path: &Path, content: &J, fields: &[(String, J)], time: &str) -> Result<usize, FileError> {
-    let n = open_checked(path)?
-        .file_names()
+    let n = crate::zip_names(&open_checked(path)?)
+        .iter()
         .filter(|x| x.starts_with(NOTES))
         .count()
         + 1;
@@ -168,10 +168,9 @@ pub fn note_at(path: &Path, content: &J, fields: &[(String, J)], time: &str) -> 
 /// The notes of a WireSkein file, in their numbers' order (Python's `_fileformat.notes`).
 pub fn notes(path: &Path) -> Result<Vec<J>, String> {
     let mut z = open_checked(path).map_err(|e| e.to_string())?;
-    let mut names: Vec<String> = z
-        .file_names()
+    let mut names: Vec<String> = crate::zip_names(&z)
+        .into_iter()
         .filter(|x| x.starts_with(NOTES))
-        .map(String::from)
         .collect();
     names.sort();
     let mut out = vec![];

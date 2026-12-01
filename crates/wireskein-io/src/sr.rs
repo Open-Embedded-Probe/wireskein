@@ -81,8 +81,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         .get("total probes")
         .and_then(|v| v.parse().ok())
         .unwrap_or(unitsize * 8);
-    let mut chunks: Vec<(i64, String)> = z
-        .file_names()
+    let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
+        .into_iter()
         .filter(|n| *n == prefix || n.starts_with(&format!("{prefix}-")))
         .map(|n| {
             let k = if n == prefix {
@@ -215,8 +215,8 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         None => (rate.round_ties_even() as i64, 1),
     };
     for (idx, name) in &analog {
-        let mut parts: Vec<(i64, String)> = z
-            .file_names()
+        let mut parts: Vec<(i64, String)> = crate::zip_names(&z)
+            .into_iter()
             .filter_map(|n| {
                 let k = n.strip_prefix(&format!("analog-1-{idx}-"))?.parse::<i64>().ok()?;
                 Some((k, n.to_string()))
@@ -244,7 +244,7 @@ pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
         };
         let file = info["file"]
             .as_str()
-            .filter(|f| z.file_names().any(|n| n == *f))
+            .filter(|f| crate::zip_names(&z).iter().any(|n| n == f))
             .map(String::from);
         let trace = if let (Some(f), true) = (file, info.is_object()) {
             // written by WireSkein: the raw values come back

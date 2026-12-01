@@ -16,7 +16,7 @@ fn archive(bytes: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>, String> {
 /// The names of a zip's entries.
 pub fn names(bytes: &[u8]) -> Result<Vec<String>, String> {
     let z = archive(bytes)?;
-    Ok(z.file_names().map(String::from).collect())
+    Ok(crate::zip_names(&z))
 }
 
 /// One entry of a zip, read whole.

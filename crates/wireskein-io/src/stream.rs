@@ -300,8 +300,8 @@ pub fn sr_source(path: &Path, pins: Option<&[String]>) -> Result<Option<SrSource
         .get("total probes")
         .and_then(|v| v.parse().ok())
         .unwrap_or(unitsize * 8);
-    let mut chunks: Vec<(i64, String)> = z
-        .file_names()
+    let mut chunks: Vec<(i64, String)> = crate::zip_names(&z)
+        .into_iter()
         .filter(|n| *n == prefix || n.starts_with(&format!("{prefix}-")))
         .map(|n| {
             let k = if n == prefix {

@@ -710,7 +710,7 @@ pub fn sha256_of(path: &Path) -> Result<String, String> {
         }
         h.update(&buf[..k]);
     }
-    Ok(format!("{:x}", h.finalize()))
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// "300us", "1.5ms", "2s", "0.001" as seconds.

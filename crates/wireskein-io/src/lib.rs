@@ -24,6 +24,12 @@ pub mod vcd;
 pub mod write;
 pub mod wsk;
 
+/// A zip's entry names, in its order. A name the zip crate cannot read as text is left out: it is no name a
+/// WireSkein file or a sigrok session uses, and readers pass over names they do not know (wireskein-format §2.3).
+pub fn zip_names<R: std::io::Read + std::io::Seek>(z: &zip::ZipArchive<R>) -> Vec<String> {
+    z.file_names().filter_map(|n| n.ok().map(|n| n.into_owned())).collect()
+}
+
 use serde_json::{Map, Value};
 use std::path::Path;
 
@@ -194,7 +200,7 @@ pub fn sniff_path(path: &Path) -> Option<Kind> {
         return sniff(&head);
     }
     let mut z = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let names: Vec<String> = z.file_names().map(String::from).collect();
+    let names: Vec<String> = zip_names(&z);
     if names.iter().any(|n| n == wsk::IDENT) {
         let mut s = String::new();
         z.by_name(wsk::IDENT).ok()?.read_to_string(&mut s).ok()?;

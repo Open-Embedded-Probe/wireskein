@@ -353,19 +353,20 @@ fn opts(method: CompressionMethod, level: Option<i64>, large: bool) -> SimpleFil
 }
 
 /// deflate, or stored for data that does not shrink (a noisy or floating line: deflating it takes long and saves
-/// nothing).
+/// nothing). Level 2: zip 9's deflate is zlib-rs, whose level 1 is its quick method (a counter's lines twice the size
+/// of miniz's level 1); at 2, the 12 largest files of tests/data come to 70 % of zip 2's level 1, in less time.
 fn data_opts(data: &[u8]) -> SimpleFileOptions {
     let large = data.len() as u64 >= 1 << 31;
     if data.len() < TRY_BYTES {
-        return opts(CompressionMethod::Deflated, Some(1), large);
+        return opts(CompressionMethod::Deflated, Some(2), large);
     }
-    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(1));
+    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(2));
     let _ = e.write_all(&data[..TRY_BYTES]);
     let got = e.finish().map(|v| v.len()).unwrap_or(0);
     if got as f64 > 0.9 * TRY_BYTES as f64 {
         opts(CompressionMethod::Stored, None, large)
     } else {
-        opts(CompressionMethod::Deflated, Some(1), large)
+        opts(CompressionMethod::Deflated, Some(2), large)
     }
 }
 

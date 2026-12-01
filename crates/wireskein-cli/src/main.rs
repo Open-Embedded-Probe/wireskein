@@ -249,7 +249,11 @@ fn print_usage(takes: &Takes) {
 
 /// A usage error (argparse's): exit 2.
 pub fn usage_error(cmd: &str, msg: &str) -> ExitCode {
-    let at = if cmd.is_empty() { PROG.to_string() } else { format!("{PROG} {cmd}") };
+    let at = if cmd.is_empty() {
+        PROG.to_string()
+    } else {
+        format!("{PROG} {cmd}")
+    };
     eprintln!("usage: {at} ... (see {PROG} --help)");
     eprintln!("{at}: error: {msg}");
     ExitCode::from(2)

@@ -45,10 +45,9 @@ pub fn read_header(path: &Path) -> Result<J, String> {
 /// The entries whose names start with `prefix`, in the zip's order (Python's `attachments` with "attach/").
 pub fn entries(path: &Path, prefix: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut z = open(path)?;
-    let names: Vec<String> = z
-        .file_names()
+    let names: Vec<String> = crate::zip_names(&z)
+        .into_iter()
         .filter(|n| n.starts_with(prefix))
-        .map(String::from)
         .collect();
     let mut order: Vec<(usize, String)> = names
         .into_iter()
@@ -205,7 +204,7 @@ pub fn put(path: &Path, entry: &str, data: &[u8]) -> Result<(), String> {
         let mut w = zip::ZipWriter::new(f);
         for i in 0..z.len() {
             let f = z.by_index_raw(i).map_err(|e| e.to_string())?;
-            if f.name() == entry {
+            if f.name().is_ok_and(|n| n == entry) {
                 continue;
             }
             w.raw_copy_file(f).map_err(|e| e.to_string())?;

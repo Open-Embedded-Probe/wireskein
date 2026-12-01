@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) The Rust core on the latest majors of its dependencies: zip 9 (was 2), toml 1 (0.8), sha2 0.11 (0.10). zip 9 deflates with zlib-rs, so a channel's data is deflated at level 2 (was 1): on the 12 largest files of tests/data a WireSkein file comes to 70 % of the size it had, in less time; a .sr a little smaller.
+- (JA) Rust のコアの依存を最新のメジャー版に: zip 9（2 から）、toml 1（0.8）、sha2 0.11（0.10）。zip 9 の deflate は zlib-rs なので、チャンネルのデータを level 2（1 だった）で縮める。tests/data の大きい 12 ファイルで、WireSkein のファイルは前の 70 % の大きさ、時間は短く、.sr も少し小さい。
 - (EN) A loss after the last part is written `stopped: true` by both writers, whatever the source said: no part follows it (wireskein-format §3.4). A stream whose end was dropped was `stopped: false`.
 - (JA) 最後の区間の後の欠落は、取り込み元が何と言っても、両方の書き手が `stopped: true` と書く。その後に区間は無いため（wireskein-format §3.4）。末尾が落ちたストリームは `stopped: false` だった。
 - (EN) Fixed: a part's meta keys other than `start_ns`, `start_uncertainty_ns`, `trigger_tick` and `time_base_slipped` (e.g. `boot_id`, `probe.generation`, which wireskein-format §3.3 allows in a part) were dropped by the Rust core's writer; now kept, and the capture's own keys are not repeated in each part. Python's `capture.write` with parts put `start_ns` and the like given in the capture's meta in the capture's; now in the first part's, as §3.3 says and the Rust writer does.
