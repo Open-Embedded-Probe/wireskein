@@ -179,6 +179,26 @@ The server listens on 127.0.0.1 only and prints a URL with a one-time token; req
 name, are refused. For a bench machine, forward the port (`ssh -L PORT:127.0.0.1:PORT bench`) and open the printed URL.
 It serves nothing but the viewer and the capture files below the directory given.
 
+## The desktop app (wireskein-gui, in development)
+
+```sh
+wireskein-gui capture.wireskein        # a recording (.wireskein, .sr, .vcd); a run's folder or run.json opens the run
+wireskein-gui --synth 1e8              # a made-up recording of 10^8 changes, to try it
+wireskein-gui --synth 1e8 --bench out.txt   # its bench: zooms and a sweep, the numbers to out.txt
+```
+
+The native app (egui on wgpu), in each release's `wireskein-rs` archive beside `wireskein-rs`. A frontend of the GUI
+core `crates/wireskein-view`, it opens a recording without waiting for it to be read (summaries first, the analysis
+in the background) and shows the buses found with their confidence, the results apart from the waveform (as many
+lists as wanted, in windows of their own), errors, losses, gaps and parts and a test run's NG on the overview, a run's
+sections along the time axis, cursors and their measurements, markers with names, notes and colours kept in the
+file, channel names, colours, order, groups and buses, a decode added by hand from the core's list of protocols, a
+search by words over the decoded items, exports (a table as CSV / JSON, the selected range as a recording, the view
+as PNG), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
+Files can be dropped on its window. What it keeps for you (the language, the theme, the recent files, the panels'
+layout, the keys, the channel layout of each recording) is a small file in the OS's config directory
+(`wireskein/gui.json`). Capturing from it is the next stage. It needs Rust 1.95 to build (eframe 0.37).
+
 ## WireSkein files (.wireskein) and conversion
 
 A WireSkein file (`.wireskein`, a zip) holds a capture and what goes with it: attachments, notes, markers and decode annotations. Tools tell it apart by its content, not its name. A capture keeps each channel at its own sample rate. A probe that decimates some channels to fit its link (every 32nd sample, say) stores only the samples it took, with `step=32`. Nothing is repeated to fill the gaps, so a viewer can show exactly the samples that exist. The module `wireskein.capture` reads and writes it with the standard library only (numpy only to turn a line into its changes):
