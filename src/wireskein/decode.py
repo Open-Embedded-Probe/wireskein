@@ -500,6 +500,7 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
         else:
             un = None
         if not clk or n is None:
+            read_fit(c, n)
             continue
         frames = _frame_items(_exp.layers_of(n), n)
         frame_clocks(cap, clk, frames)
@@ -515,6 +516,38 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
         us = undersampled(cap, speeds, clk)
         if us:
             c["undersampled"] = us
+        read_fit(c, n)
+
+
+READ_FIT = 0.95      # a claim whose reader read less than this of the frames it cut, or of the bits in them, is at most
+                     # likely
+
+
+def read_fit(c: dict, n) -> None:
+    """A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles) tells, from its own
+    measures (the engine's `frames`, `matched`, `bit_coverage`), how many it cut (`reading.framed`), how many fit a
+    frame of the protocol and were read (`reading.fit`), and the share of the bits inside the frames its reading
+    explains (`reading.bit_coverage`). Under READ_FIT of either, a confirmed claim is held to likely: the lines are
+    the protocol's, but its contents were not read whole (a clock lost between samples drops frames, and misreads more
+    its checks do not catch: the L103 taken at 6.25 MS/s read 0.48-0.91 of its frames and 0.06-0.80 of its accesses
+    right, confirmed)."""
+    m = getattr(n, "metrics", None) if n is not None else None
+    r = c.get("reading")
+    if not m or not isinstance(r, dict) or not isinstance(m.get("frames"), (int, np.integer)) or "matched" not in m:
+        return
+    r["framed"], r["fit"] = int(m["frames"]), int(m["matched"])
+    if isinstance(m.get("bit_coverage"), (int, float, np.floating)):
+        r["bit_coverage"] = float(m["bit_coverage"])
+    if c.get("verdict") == "confirmed" and held_by_reading(r):
+        c["verdict"] = "likely"
+
+
+def held_by_reading(r: dict) -> bool:
+    """Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, or of the bits in
+    them explained."""
+    if not r.get("framed"):
+        return False
+    return r.get("fit", 0) < READ_FIT * r["framed"] or r.get("bit_coverage", 1.0) < READ_FIT
 
 
 def selections(cap: Capture, select: str, pins: list[str], items: list[tuple[int, int]]) -> tuple[np.ndarray, list]:

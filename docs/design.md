@@ -68,6 +68,13 @@ Decisions and reasons:
   - The margin is measured against the best explanation that forbids hypotheses equivalent to the claim. Comparing only within the same set of lines makes the margin 0 for hypotheses that differ only in the presence of CS or in bit order.
 - **Avoiding false confirmation is the top priority.** Holding back when a correct answer exists is more acceptable than a false confirmation.
   - The thresholds (confirmed at 0.85 with a margin of 0.15) were checked by calibration on the bench (2026-11-16, 2804 cases): the wrong confirmations were incomplete claims at high scores (a CS missed, a baud rate a few percent off), not a protocol mistaken, so raising the thresholds hardly helped, and lowering them confirmed wrong claims on the held-out real captures. What is fixed is the claim's content, not the threshold.
+- **A claim whose contents were not read is not confirmed.** A reader that cuts frames before reading them (RVSWD
+  today: the clock's bursts between idles) tells how many it cut, how many it read and the share of the bits in them
+  its reading explains (`reading.framed`, `fit`, `bit_coverage`); under 95 % of either, the claim is at most likely,
+  whatever its score. The lines can still score as the protocol while a clock
+  lost between samples drops frames and misreads others past the frame's checks (a CH32L103 taken at 6.25 MS/s: 48-91 %
+  of its frames read, 6-80 % of its accesses right, confirmed before); what the capture shows of itself (noise,
+  samples a bit) did not tell these apart, the bus's own count did.
 - **The amount of evidence is included in the score.** For each check, the "probability of passing by chance" is estimated and counted as its information content. This keeps a run with only a few frames from mistaking a chance match for confirmation.
 - **Upper-layer support is returned to the lower layer, but absence of support is not penalized.** This lets raw binary with no upper layer still be confirmed.
   - The upper stage (text lines, NMEA, Modbus RTU, SCPI on a UART pair, device packs, devices on I²C, SD on SPI, the RISC-V Debug Module, protocols of your own) runs after the engine has chosen its claims, on each claim as the analysis exports it (its bytes, transactions, transfers, DMI accesses), whichever engine read it (`wireskein/_upper.py`). A check that holds raises the claim's score by one formula (s + 0.5 (1 − s) · support · s), its margin as much, and the verdict is made again by the engine's rule.

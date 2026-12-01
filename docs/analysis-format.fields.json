@@ -76,7 +76,7 @@
                    "shared_edges": "int", "glitches": "int", "clock_edges": "int", "glitch_edges": "int",
                    "ringing": "{int}", "data_edges": "{int}", "ringing_edges": "{int}", "glitch_share": "num",
                    "ringing_share": "{num}", "noisy": "bool", "same_sample": "int", "stopped": "[stopped]",
-                   "oscillating": "[oscillating]", "glitch_filter_ns": "any"}
+                   "oscillating": "[oscillating]", "glitch_filter_ns": "any", "framed": "int", "fit": "int", "bit_coverage": "num"}
     },
     "line_change": {
       "required": {"changes": "int", "last": "int|null"}

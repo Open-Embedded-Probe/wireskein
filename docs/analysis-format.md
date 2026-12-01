@@ -128,6 +128,10 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   edges). analyze's claims give it too, without `unread`, where the claim has a `clk` role (and an RVSWD or SWIO
   claim, with `unread`): not an I2C or UART claim. In pieces, the counts are each piece's in its
   own ticks, summed; a line stopped is judged on the pieces after its last change.
+  analyze's claims of a reader that cuts frames before reading them also give `framed` (the frames it cut; RVSWD: the
+  clock's bursts between idles), `fit` (those that fit a frame of the protocol and were read) and `bit_coverage` (the
+  share of the bits inside the frames the reading explains, 0-1). Under 95 % of either, the claim is at most
+  `likely`, whatever its score ([design](design.md) §3.3).
 - `empty_selections` (SPI with a CS): `[{"s", "e"}]`, the selections (CS at its active level) with no change on the
   bus's other lines in them. Their CS changes are not uninterpreted.
 - `clock_speeds` (a bus with a `clk` role): the speeds its clock ran at, from the frames it read (each frame's `period_ns`

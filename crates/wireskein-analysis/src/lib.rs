@@ -218,11 +218,18 @@ pub fn claim_doc_shaped(
     } else {
         order::layers_without(&c.layers, order::sampled_layers(&c.protocol))
     };
-    let notes = if notes {
+    let mut notes = if notes {
         note(c, &mut lay, lines, rate, n)
     } else {
         Map::new()
     };
+    // (a claim whose reader read too little of what it framed is held from confirmed: `read_fit`)
+    if let Some(Value::Object(r)) = notes.get_mut("reading")
+        && read_fit(r, &c.evidence)
+        && c.verdict == "confirmed"
+    {
+        out.insert("verdict".into(), json!("likely"));
+    }
     if let Some((s0, s1)) = window {
         lay = windowed(lay, s0, s1);
     }
@@ -317,6 +324,41 @@ pub fn relations_shaped(relations: Vec<Value>, shape: &Shape) -> Vec<Value> {
                 .any(|s| fnmatch(p, s.split_once('.').map_or(s.as_str(), |x| x.0)))
         })
         .collect()
+}
+
+/// A claim whose reader read less than this of the frames it cut, or of the bits in them, is at most likely
+/// (Python's `decode.READ_FIT`).
+pub const READ_FIT: f64 = 0.95;
+
+/// A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles) tells, from its own
+/// measures (`frames`, `matched`, `bit_coverage`), how many it cut (`framed`), how many fit a frame of the protocol and
+/// were read (`fit`) and the share of the bits inside the frames its reading explains (`bit_coverage`); true when
+/// under READ_FIT of either: the claim is then held from confirmed (Python's `decode.read_fit`).
+pub fn read_fit(r: &mut Map<String, Value>, evidence: &Map<String, Value>) -> bool {
+    let (Some(framed), Some(fit)) = (
+        evidence.get("frames").and_then(|v| v.as_u64()),
+        evidence.get("matched").and_then(|v| v.as_u64()),
+    ) else {
+        return false;
+    };
+    r.insert("framed".into(), json!(framed));
+    r.insert("fit".into(), json!(fit));
+    if let Some(cov) = evidence.get("bit_coverage").and_then(|v| v.as_f64()) {
+        r.insert("bit_coverage".into(), json!(cov));
+    }
+    held_by_reading(r)
+}
+
+/// Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, or of the bits in
+/// them explained (Python's `decode.held_by_reading`).
+pub fn held_by_reading(r: &Map<String, Value>) -> bool {
+    let framed = r.get("framed").and_then(|v| v.as_u64()).unwrap_or(0);
+    if framed == 0 {
+        return false;
+    }
+    let fit = r.get("fit").and_then(|v| v.as_u64()).unwrap_or(0);
+    let cov = r.get("bit_coverage").and_then(|v| v.as_f64()).unwrap_or(1.0);
+    (fit as f64) < READ_FIT * framed as f64 || cov < READ_FIT
 }
 
 /// What analyze tells beside a claim (Python's `decode._note_undersampled`): an RVSWD or SWIO claim's unread
@@ -756,5 +798,24 @@ mod tests {
         assert_eq!(lay.keys().collect::<Vec<_>>(), ["devices", "transactions"]);
         assert_eq!(lay["transactions"], json!([{"s": 0, "e": 3}]));
         assert_eq!(order::layers_without(&raw, &[]).len(), 5);
+    }
+
+    #[test]
+    fn a_reading_of_fewer_frames_than_it_cut_holds_the_claim() {
+        // (Python's `decode.read_fit`: the counts from the reader's own `frames` and `matched`)
+        let ev = |f: u64, m: u64| -> Map<String, Value> {
+            serde_json::from_value(json!({"frames": f, "matched": m, "parity_ok": 1.0})).unwrap()
+        };
+        let mut r = Map::new();
+        assert!(!read_fit(&mut r, &ev(100, 95)));
+        assert_eq!((r["framed"].clone(), r["fit"].clone()), (json!(100), json!(95)));
+        assert!(read_fit(&mut r, &ev(100, 94)));
+        let mut thin: Map<String, Value> =
+            serde_json::from_value(json!({"frames": 100, "matched": 100, "bit_coverage": 0.94})).unwrap();
+        assert!(read_fit(&mut Map::new(), &thin));
+        thin.insert("bit_coverage".into(), json!(0.95));
+        assert!(!read_fit(&mut Map::new(), &thin));
+        let mut none = Map::new();
+        assert!(!read_fit(&mut none, &Map::new()) && none.is_empty());
     }
 }
