@@ -777,9 +777,11 @@ class DeclarativePlugin:
             def one(v):
                 # (that value all 0s or all 1s: a line held low or high. A device polled for one register gives one
                 # value too, and is read: the h417 captures)
+                # (all 1s of the word's own width: 0x1FF for I2C's 9 bits. 0x0FF there is a byte 0x7F and a NACK, a
+                # value a device gives, not a line held: synthetic reads of 0x3F unanswered were missed by it)
                 vals_, cnt = np.unique(v, return_counts=True)
                 top = int(vals_[np.argmax(cnt)])
-                return cnt.max() >= STATIC_SHARE * len(v) and top in (0, 0xFF, 0x1FF)
+                return cnt.max() >= STATIC_SHARE * len(v) and top in (0, (1 << size) - 1)
             if vals and all(one(v) for v in vals) and sum(len(v) for v in vals) >= 4:
                 score *= STATIC_DATA
                 evidence["static_data"] = True

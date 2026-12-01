@@ -246,8 +246,6 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
   項（ときどきでも ACK があるか）で Rust と別の見方を残すことがある。
 - I2C は、どちらも SDA がデータとして SCL に合うときに読み、Python はさらにその下調べが SCL をクロックと取るときだけ
   読む: SCL がそう取られない取引 1 つの記録は、Rust だけが読む。
-- I2C の語が全部 1 つの値の読みは、どちらも止まった線（ACK も入れた 9 ビットが全部 0 か全部 1）なら軽い。Python は
-  0x0FF（答えのないアドレス 0x3F の読み出し）もそう取る。
 - SPI: 遅く標本した速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。
 - `params` と `evidence`: 書いたキーのほかは、エンジンごと（I2C: Python は `sample_edge`、`declared`、Rust は
   `deglitch`、`clean`: I2C の入力が見るとおりの線で読んだときは `i2c_input`、Python の同じ名前の見方。SPI: Python は
