@@ -29,7 +29,7 @@
 //! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify.
 //! Not here (Python's only, `wireskein`): gui, a definitions directory with declared protocols (protocols/*.toml)
 //! or marker dialects (markers/*.toml); capture from sigrok, of analog channels, or from a probe the Rust OEP
-//! client does not open (a serial port, HID, a line label).
+//! client does not open (HID outside Linux, a line label).
 
 mod analyze;
 mod capture;

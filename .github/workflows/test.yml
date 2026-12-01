@@ -26,6 +26,25 @@ jobs:
           rustup toolchain install 1.88 --profile minimal
           cargo +1.88 check --workspace --locked
 
+  rust-os:
+    # the parts of the Rust core that differ by OS (the OEP client's host clock, serial ports, DNS-SD, kept sessions;
+    # the capture's thread priority; files): their tests on macOS and Windows, as on Linux in the job above
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: clippy / test
+        shell: bash
+        run: |
+          rustup component add clippy
+          cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings
+          cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked
+
   test:
     runs-on: ubuntu-latest
     strategy:
