@@ -1149,7 +1149,17 @@ impl App {
                 }
             }
             if let Some(r) = &self.s.run {
-                ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
+                if let Some(p) = self.s.run_progress() {
+                    ui.label(
+                        RichText::new(format!("{} {:.0} %", tr("job.verify", lang), p * 100.0))
+                            .color(pal.dim)
+                            .small(),
+                    );
+                } else if r.error.is_some() {
+                    ui.label(RichText::new(tr("ui.run_failed", lang)).color(pal.fail).small());
+                } else {
+                    ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
+                }
             }
             if let Some(m) = crate::meter::rss_mb() {
                 ui.label(RichText::new(format!("{m:.0} MB")).color(pal.dim).small());

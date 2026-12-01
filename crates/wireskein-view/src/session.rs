@@ -345,6 +345,15 @@ impl Session {
         }
     }
 
+    /// The open run's verification while it runs: how far, 0 to 1 (None: none running).
+    pub fn run_progress(&self) -> Option<f64> {
+        let e = self
+            .entries
+            .iter()
+            .find(|e| e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running))?;
+        Some(e.ctl.progress())
+    }
+
     /// The overview at `width` pixels (with the run's NG sections on this recording).
     pub fn overview(&self, width: usize) -> Option<Overview> {
         let d = self.doc.as_ref()?;
@@ -355,11 +364,11 @@ impl Session {
             if s.status == crate::run::RunStatus::Ng {
                 let (a, b) = s.window.unwrap_or((0, d.n_ticks));
                 let x0 = fit.x_of(a as f64);
-                o.marks.push(crate::overview::Mark {
+                o.marks.push(crate::overview::Mark::new(
                     x0,
-                    x1: fit.x_of(b as f64).max(x0 + 1.0),
-                    kind: crate::overview::MarkKind::Ng,
-                });
+                    fit.x_of(b as f64).max(x0 + 1.0),
+                    crate::overview::MarkKind::Ng,
+                ));
             }
         }
         Some(o)
@@ -614,9 +623,25 @@ impl Session {
     fn finish_output(&mut self, id: JobId, generation: u64, cancelled: bool, out: Option<JobOutput>) {
         let current = self.doc.as_ref().is_some_and(|d| d.generation == generation);
         let mut state = if cancelled { JobState::Cancelled } else { JobState::Done };
+        // a run's verification is not tied to a recording: it goes to the run open, if it is still that run
+        let out = match out {
+            Some(JobOutput::Run { dir, run }) => {
+                if let Err(e) = &run {
+                    state = JobState::Failed(e.clone());
+                }
+                if let Some(open) = self.run.as_mut().filter(|r| r.dir == dir) {
+                    match run {
+                        Ok(r) => *open = r,
+                        Err(e) => open.error = Some(e),
+                    }
+                }
+                None
+            }
+            o => o,
+        };
         if let Some(out) = out.filter(|_| current) {
             match out {
-                JobOutput::Summary { .. } => {}
+                JobOutput::Summary { .. } | JobOutput::Run { .. } => {}
                 JobOutput::Analysis(a) => {
                     if let Some(e) = &a.error {
                         state = JobState::Failed(e.clone());
@@ -667,7 +692,7 @@ impl Session {
                     });
                     return false;
                 }
-                self.run = None;
+                self.drop_run();
                 self.open(c.doc);
                 true
             }
@@ -875,7 +900,7 @@ impl Session {
             Then::Command(cmd) => self.apply_inner(*cmd),
             Then::OpenCaptured => {
                 if let Some(d) = self.captured.take() {
-                    self.run = None;
+                    self.drop_run();
                     self.open(d);
                 }
                 Ok(Outcome::None)
@@ -972,15 +997,37 @@ impl Session {
     }
 
     fn cancel_all(&mut self) {
+        self.cancel_where(|_| true);
+    }
+
+    /// The jobs of the recording open cancelled (another is opened): a run's verification goes on (the run's
+    /// captures are opened in turn while it runs).
+    fn cancel_doc_jobs(&mut self) {
+        self.cancel_where(|k| k != JobKind::Verify);
+    }
+
+    /// The run let go: its verification cancelled.
+    fn drop_run(&mut self) {
+        self.run = None;
+        self.cancel_where(|k| k == JobKind::Verify);
+    }
+
+    fn cancel_where(&mut self, which: impl Fn(JobKind) -> bool) {
         for e in &self.entries {
-            if matches!(e.info.state, JobState::Pending | JobState::Running) {
+            if which(e.info.kind) && matches!(e.info.state, JobState::Pending | JobState::Running) {
                 e.ctl.cancel();
             }
         }
         // the queued ones finish here (cancelled); those on a thread when they come back
+        let mut keep = VecDeque::new();
         while let Some(j) = self.jobs.pop_front() {
-            self.finish_job(j);
+            if which(j.kind) {
+                self.finish_job(j);
+            } else {
+                keep.push_back(j);
+            }
         }
+        self.jobs = keep;
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -994,7 +1041,7 @@ impl Session {
 
     /// `open`, its jobs queued or not; the recording before given back.
     fn open_inner(&mut self, doc: Document, jobs: bool) -> Option<Document> {
-        self.cancel_all();
+        self.cancel_doc_jobs();
         self.entries
             .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
         let same = self
@@ -1286,7 +1333,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|r| p.parent().is_some_and(|d| d == std::path::Path::new(&r.dir)));
                     if !in_run {
-                        self.run = None;
+                        self.drop_run();
                     }
                     self.open(d);
                 }
@@ -1298,7 +1345,7 @@ impl Session {
             }
             C::OpenBytes { name, bytes, part } => {
                 let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
-                self.run = None;
+                self.drop_run();
                 self.open(d);
             }
             C::OpenSynth { changes, lines } => self.open(Document::synth(changes, lines)),
@@ -1325,18 +1372,23 @@ impl Session {
             C::Close => {
                 self.cancel_all();
                 self.doc = None;
-                self.run = None;
+                self.drop_run();
                 self.tiles.clear();
             }
             C::OpenRun { path, capture } => {
                 #[cfg(feature = "native")]
                 {
-                    let run = crate::run::RunView::open(std::path::Path::new(&path))?;
+                    // run.json read and the capture opened at once; the verification (every capture judged) is a
+                    // job: its results and sections come to the run when it is done
+                    let p = std::path::Path::new(&path);
+                    let run = crate::run::RunView::read(p)?;
                     let k = capture.unwrap_or(0);
                     let file = run.captures.get(k).ok_or("the run has no such capture")?;
                     let d = Document::open_path(&std::path::Path::new(&run.dir).join(file), 0)?;
+                    self.drop_run();
                     self.run = Some(run);
                     self.open(d);
+                    self.queue(crate::job::VerifyWork::job(p));
                 }
                 #[cfg(not(feature = "native"))]
                 {
@@ -1358,7 +1410,7 @@ impl Session {
                     return Err(crate::text::tr("msg.native_only", self.lang).into());
                 }
             }
-            C::CloseRun => self.run = None,
+            C::CloseRun => self.drop_run(),
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
             C::ShowSection(i) => self.show_section(i)?,

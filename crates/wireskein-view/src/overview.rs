@@ -6,7 +6,7 @@
 //! What it shows that common logic analyzers leave out: errors, doubtful readings and losses placed along the
 //! whole capture, so a long recording's trouble is found without scrolling it.
 
-use crate::ann::{AnnShape, Status};
+use crate::ann::{AnnShape, Status, Tally};
 use crate::digital::{LineView, read_view};
 use crate::document::Document;
 use crate::{Tick, Viewport};
@@ -36,6 +36,21 @@ pub struct Mark {
     pub x0: f32,
     pub x1: f32,
     pub kind: MarkKind,
+    /// of the analysis's items in the stretch, the share that are of this kind (0 to 1: a frontend draws it as
+    /// tall as its share, so a few errors among many items stay a thin line); 1 for the other kinds
+    pub share: f32,
+}
+
+impl Mark {
+    /// A mark of a whole kind (share 1).
+    pub fn new(x0: f32, x1: f32, kind: MarkKind) -> Mark {
+        Mark {
+            x0,
+            x1,
+            kind,
+            share: 1.0,
+        }
+    }
 }
 
 /// The overview of the part in view.
@@ -87,20 +102,24 @@ impl Overview {
                 if let Some(l) = c.layers.first() {
                     l.track.layout(fit, 7.0, &mut shapes);
                     for s in &shapes {
-                        let (x0, x1, st) = match *s {
-                            AnnShape::Busy { x0, x1, status, .. } => (x0, x1, status),
-                            AnnShape::Box { x0, x1, status, .. } => (x0, x1, status),
+                        // each bad status with its share of the stretch's items
+                        let (x0, x1, shares) = match *s {
+                            AnnShape::Busy { x0, x1, n, tally, .. } => (x0, x1, tally.shares(n)),
+                            AnnShape::Box { x0, x1, status, .. } => (x0, x1, Tally::of(status).shares(1)),
                         };
-                        let kind = match st {
-                            Status::Error => MarkKind::Error,
-                            Status::Warn => MarkKind::Warn,
-                            _ => continue,
-                        };
-                        out.push(Mark {
-                            x0,
-                            x1: x1.max(x0 + 1.0),
-                            kind,
-                        });
+                        for (st, share) in shares {
+                            let kind = match st {
+                                Status::Error => MarkKind::Error,
+                                Status::Warn => MarkKind::Warn,
+                                _ => MarkKind::Unread,
+                            };
+                            out.push(Mark {
+                                x0,
+                                x1: x1.max(x0 + 1.0),
+                                kind,
+                                share,
+                            });
+                        }
                     }
                 }
                 if let Some(u) = &c.unread {
@@ -109,39 +128,23 @@ impl Overview {
                         let (x0, x1) = match *s {
                             AnnShape::Busy { x0, x1, .. } | AnnShape::Box { x0, x1, .. } => (x0, x1),
                         };
-                        out.push(Mark {
-                            x0,
-                            x1: x1.max(x0 + 1.0),
-                            kind: MarkKind::Unread,
-                        });
+                        out.push(Mark::new(x0, x1.max(x0 + 1.0), MarkKind::Unread));
                     }
                 }
             }
         }
         for &t in hits {
             let (x0, x1) = span(t as f64, t as f64);
-            out.push(Mark {
-                x0,
-                x1,
-                kind: MarkKind::Hit,
-            });
+            out.push(Mark::new(x0, x1, MarkKind::Hit));
         }
         for m in doc.markers.iter() {
             let (a, b) = m.range();
             let (x0, x1) = span(a as f64, b as f64);
-            out.push(Mark {
-                x0,
-                x1,
-                kind: MarkKind::Marker,
-            });
+            out.push(Mark::new(x0, x1, MarkKind::Marker));
         }
         if let Some((a, b)) = selection {
             let (x0, x1) = span(a as f64, b as f64);
-            out.push(Mark {
-                x0,
-                x1,
-                kind: MarkKind::Selection,
-            });
+            out.push(Mark::new(x0, x1, MarkKind::Selection));
         }
         out
     }

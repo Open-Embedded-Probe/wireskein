@@ -719,7 +719,15 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
     };
     let mut cmds = vec![];
     ui.label(RichText::new(&r.dir).small());
-    ui.colored_label(pal.run(r.worst()), &r.summary);
+    if let Some(e) = &r.error {
+        ui.colored_label(pal.fail, format!("{}: {e}", tr(cx, "ui.run_failed")));
+    } else if !r.verified {
+        // verified in the background (a job): the captures can be looked at meanwhile
+        ui.label(RichText::new(tr(cx, "ui.run_verifying")).color(pal.dim));
+        ui.add(egui::ProgressBar::new(cx.s.run_progress().unwrap_or(0.0) as f32).animate(true));
+    } else {
+        ui.colored_label(pal.run(r.worst()), &r.summary);
+    }
     let file = cx.s.file_name();
     ui.horizontal_wrapped(|ui| {
         for (i, c) in r.captures.iter().enumerate() {

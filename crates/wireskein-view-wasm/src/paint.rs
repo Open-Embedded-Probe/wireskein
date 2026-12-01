@@ -338,12 +338,14 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 );
             }
         }
+        // a stretch's share of errors as tall as it is (at least a line): a few among many stay thin
+        let tall = |share: f32, most: f32| (most * share.sqrt()).max(1.5);
         for m in &o.marks {
             let (x0, x1) = (plot_l + m.x0, plot_l + m.x1.max(m.x0 + 1.5));
             let (y0, y1, c, al) = match m.kind {
-                MarkKind::Error => (a.mm_t + 1.0, a.mm_t + 7.0, pal::FAIL, 1.0),
-                MarkKind::Warn => (a.mm_t + 1.0, a.mm_t + 7.0, pal::OK + 2, 1.0),
-                MarkKind::Unread => (a.mm_t + 7.0, a.mm_t + 10.0, pal::ERROR, 0.8),
+                MarkKind::Error => (a.mm_t + 1.0, a.mm_t + 1.0 + tall(m.share, 6.0), pal::FAIL, 1.0),
+                MarkKind::Warn => (a.mm_t + 1.0, a.mm_t + 1.0 + tall(m.share, 6.0), pal::OK + 2, 1.0),
+                MarkKind::Unread => (a.mm_t + 7.0, a.mm_t + 7.0 + tall(m.share, 3.0), pal::ERROR, 0.8),
                 MarkKind::Ng => (a.mm_t + 1.0, a.mm_b - 1.0, pal::FAIL, 0.35),
                 MarkKind::Hit => (a.mm_b - 6.0, a.mm_b, pal::ACCENT, 1.0),
                 MarkKind::Marker => (a.mm_t, a.mm_b, pal::MARKER, 0.8),
@@ -736,7 +738,18 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                         p.rect(x0, y0, x1, y1, fill, 1.0);
                         p.rect(x0, y0, x0 + 1.0, y1, theme(pal::TEXT), 0.35);
                     } else {
-                        p.rect(x0, y0 + 3.0, x1.max(x0 + 1.0), y1 - 3.0, fill, 0.85);
+                        // a merge: drawn as read well, its bad items' share in their colours from the bottom, each
+                        // as tall as its share (at least a line)
+                        let x1 = x1.max(x0 + 1.0);
+                        let (b0, b1) = (y0 + 3.0, y1 - 3.0);
+                        let base = if b.tally.bad() == b.count { fill } else { status(Status::Ok) };
+                        p.rect(x0, b0, x1, b1, base, 0.85);
+                        let mut bottom = b1;
+                        for (st, share) in b.tally.shares(b.count) {
+                            let h = ((b1 - b0) * share).max(1.5).min(bottom - b0);
+                            p.rect(x0, bottom - h, x1, bottom, status(st), 1.0);
+                            bottom -= h;
+                        }
                     }
                     if b.hit {
                         p.outline(x0, y0, x1, y1, theme(pal::ACCENT), 1.0, 2.0);

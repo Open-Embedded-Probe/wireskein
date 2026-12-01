@@ -37,6 +37,72 @@ impl Status {
     }
 }
 
+/// How many of a merge's items read badly, by how: what a frontend shows of it is its share of the merge (a
+/// half-percent of errors among half a million items is a thin line, not a band all red).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Tally {
+    /// doubtful
+    pub warn: u32,
+    /// a check failed
+    pub error: u32,
+    /// activity no item read
+    pub unread: u32,
+}
+
+impl Tally {
+    /// One item's.
+    pub fn of(s: Status) -> Tally {
+        let mut t = Tally::default();
+        t.add(s, 1);
+        t
+    }
+    /// `n` items of status `s` counted.
+    pub fn add(&mut self, s: Status, n: u32) {
+        match s {
+            Status::Warn => self.warn += n,
+            Status::Error => self.error += n,
+            Status::Unread => self.unread += n,
+            Status::Ok | Status::Note => {}
+        }
+    }
+    /// Another's counted in.
+    pub fn merge(&mut self, o: Tally) {
+        self.warn += o.warn;
+        self.error += o.error;
+        self.unread += o.unread;
+    }
+    /// The items that read badly.
+    pub fn bad(&self) -> u32 {
+        self.warn + self.error + self.unread
+    }
+    /// The worst status among them (Ok: none).
+    pub fn worst(&self) -> Status {
+        if self.unread > 0 {
+            Status::Unread
+        } else if self.error > 0 {
+            Status::Error
+        } else if self.warn > 0 {
+            Status::Warn
+        } else {
+            Status::Ok
+        }
+    }
+    /// Each bad status with its share of `n` items (0 to 1), worst first; the ones of none left out. What a
+    /// frontend draws in each status's colour, as tall (or as wide) as its share.
+    pub fn shares(&self, n: u32) -> Vec<(Status, f32)> {
+        let n = n.max(self.bad()).max(1) as f32;
+        [
+            (Status::Unread, self.unread),
+            (Status::Error, self.error),
+            (Status::Warn, self.warn),
+        ]
+        .into_iter()
+        .filter(|&(_, k)| k > 0)
+        .map(|(s, k)| (s, k as f32 / n))
+        .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Item {
     pub s: Tick,
@@ -57,6 +123,9 @@ pub struct Track {
     max_e: Vec<Tick>,
     /// indices of the items whose status is Warn or worse, in order
     bad: Vec<u32>,
+    /// of those, the ones whose status is Error, and Unread (a stretch's tally by four binary searches)
+    errs: Vec<u32>,
+    unread: Vec<u32>,
 }
 
 /// An item or a merge of items laid out in a view.
@@ -70,8 +139,14 @@ pub enum AnnShape {
         fit: Fit,
         status: Status,
     },
-    /// items too narrow to tell apart: how many, the worst status among them
-    Busy { x0: f32, x1: f32, n: u32, status: Status },
+    /// items too narrow to tell apart: how many, the worst status among them, and how many of them read badly
+    Busy {
+        x0: f32,
+        x1: f32,
+        n: u32,
+        status: Status,
+        tally: Tally,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,9 +172,7 @@ impl Track {
             };
             m = m.max(it.e);
             t.max_e.push(m);
-            if it.status >= Status::Warn {
-                t.bad.push(i as u32);
-            }
+            index_bad(&mut t.bad, &mut t.errs, &mut t.unread, i, it.status);
             t.items.push(it);
             t.off.push(t.buf.len() as u32);
             t.buf.push_str(&full);
@@ -125,13 +198,11 @@ impl Track {
         );
         let mut m = Tick::MIN;
         let mut max_e = Vec::with_capacity(items.len());
-        let mut bad = vec![];
+        let (mut bad, mut errs, mut unread) = (vec![], vec![], vec![]);
         for (i, it) in items.iter().enumerate() {
             m = m.max(it.e);
             max_e.push(m);
-            if it.status >= Status::Warn {
-                bad.push(i as u32);
-            }
+            index_bad(&mut bad, &mut errs, &mut unread, i, it.status);
         }
         Track {
             name: name.into(),
@@ -140,6 +211,18 @@ impl Track {
             off,
             max_e,
             bad,
+            errs,
+            unread,
+        }
+    }
+    /// The tally of items [i0, i1) (in order of start): how many of them read badly, by how.
+    pub fn tally(&self, i0: usize, i1: usize) -> Tally {
+        let count = |v: &[u32]| (v.partition_point(|&b| (b as usize) < i1) - v.partition_point(|&b| (b as usize) < i0)) as u32;
+        let (bad, error, unread) = (count(&self.bad), count(&self.errs), count(&self.unread));
+        Tally {
+            warn: bad - error - unread,
+            error,
+            unread,
         }
     }
     pub fn len(&self) -> usize {
@@ -202,7 +285,18 @@ impl Track {
             self.layout_dense(vp, out);
             return;
         }
-        let mut busy: Option<(f32, f32, u32, Status)> = None;
+        let mut busy: Option<(f32, f32, u32, Status, Tally)> = None;
+        let flush = |busy: &mut Option<(f32, f32, u32, Status, Tally)>, out: &mut Vec<AnnShape>| {
+            if let Some((a, b, n, st, tally)) = busy.take() {
+                out.push(AnnShape::Busy {
+                    x0: a,
+                    x1: b,
+                    n,
+                    status: st,
+                    tally,
+                });
+            }
+        };
         for i in r {
             let it = &self.items[i];
             if it.e as f64 <= vp.t0 {
@@ -212,33 +306,20 @@ impl Track {
             let x1 = vp.x_of(it.e as f64).min(width + 1.0);
             if x1 - x0 < 2.0 {
                 match &mut busy {
-                    Some((_, bx1, n, st)) if x0 <= *bx1 + 1.0 => {
+                    Some((_, bx1, n, st, tally)) if x0 <= *bx1 + 1.0 => {
                         *bx1 = bx1.max(x1.max(x0 + 1.0));
                         *n += 1;
                         *st = (*st).max(it.status);
+                        tally.add(it.status, 1);
                     }
                     _ => {
-                        if let Some((a, b, n, st)) = busy.take() {
-                            out.push(AnnShape::Busy {
-                                x0: a,
-                                x1: b,
-                                n,
-                                status: st,
-                            });
-                        }
-                        busy = Some((x0, x1.max(x0 + 1.0), 1, it.status));
+                        flush(&mut busy, out);
+                        busy = Some((x0, x1.max(x0 + 1.0), 1, it.status, Tally::of(it.status)));
                     }
                 }
                 continue;
             }
-            if let Some((a, b, n, st)) = busy.take() {
-                out.push(AnnShape::Busy {
-                    x0: a,
-                    x1: b,
-                    n,
-                    status: st,
-                });
-            }
+            flush(&mut busy, out);
             let w = x1 - x0 - 6.0;
             let fit = if self.text(i).chars().count() as f32 * char_px <= w {
                 Fit::Full
@@ -255,84 +336,69 @@ impl Track {
                 status: it.status,
             });
         }
-        if let Some((a, b, n, st)) = busy.take() {
-            out.push(AnnShape::Busy {
-                x0: a,
-                x1: b,
-                n,
-                status: st,
-            });
-        }
+        flush(&mut busy, out);
     }
 
-    /// Far more items than pixels: each pixel's items counted by two searches, the worst status from the bad index.
+    /// Far more items than pixels: each pixel's items counted by two searches, its tally (and so its worst status)
+    /// by the bad indices. Pixels with nothing bad are merged; a pixel with something bad stays its own, so its
+    /// share is its own.
     fn layout_dense(&self, vp: &Viewport, out: &mut Vec<AnnShape>) {
         let w = vp.width.ceil() as usize;
-        let mut cur: Option<(f32, f32, u32, Status)> = None;
+        let mut cur: Option<(f32, f32, u32, Tally)> = None;
+        let flush = |cur: &mut Option<(f32, f32, u32, Tally)>, out: &mut Vec<AnnShape>| {
+            if let Some((a, b, k, tally)) = cur.take() {
+                out.push(AnnShape::Busy {
+                    x0: a,
+                    x1: b,
+                    n: k,
+                    status: tally.worst(),
+                    tally,
+                });
+            }
+        };
         let mut i0 = self.items.partition_point(|it| (it.s as f64) < vp.t0);
         for x in 0..w {
             let tb = vp.t_of(x as f32 + 1.0);
             let i1 = self.items.partition_point(|it| (it.s as f64) < tb);
             let n = (i1 - i0) as u32;
             if n == 0 {
-                if let Some((a, b, k, st)) = cur.take() {
-                    out.push(AnnShape::Busy {
-                        x0: a,
-                        x1: b,
-                        n: k,
-                        status: st,
-                    });
-                }
+                flush(&mut cur, out);
                 i0 = i1;
                 continue;
             }
-            // the worst: any bad item among [i0, i1)
-            let k = self.bad.partition_point(|&b| (b as usize) < i0);
-            let st = match self.bad.get(k) {
-                Some(&b) if (b as usize) < i1 => {
-                    // the worst of the bad ones in the pixel (few)
-                    let mut s = Status::Warn;
-                    for &bb in self.bad[k..].iter().take_while(|&&bb| (bb as usize) < i1).take(16) {
-                        s = s.max(self.items[bb as usize].status);
-                    }
-                    s
-                }
-                _ => Status::Ok,
-            };
+            let tally = self.tally(i0, i1);
             match &mut cur {
-                Some((_, b, k, s)) if *s == st => {
+                Some((_, b, k, t)) if t.bad() == 0 && tally.bad() == 0 => {
                     *b = x as f32 + 1.0;
                     *k += n;
                 }
                 _ => {
-                    if let Some((a, b, k, s)) = cur.take() {
-                        out.push(AnnShape::Busy {
-                            x0: a,
-                            x1: b,
-                            n: k,
-                            status: s,
-                        });
-                    }
-                    cur = Some((x as f32, x as f32 + 1.0, n, st));
+                    flush(&mut cur, out);
+                    cur = Some((x as f32, x as f32 + 1.0, n, tally));
                 }
             }
             i0 = i1;
         }
-        if let Some((a, b, k, s)) = cur.take() {
-            out.push(AnnShape::Busy {
-                x0: a,
-                x1: b,
-                n: k,
-                status: s,
-            });
-        }
+        flush(&mut cur, out);
     }
 
     pub fn mem_bytes(&self) -> usize {
         self.items.capacity() * std::mem::size_of::<Item>()
             + self.max_e.capacity() * 8
-            + self.bad.capacity() * 4
+            + (self.bad.capacity() + self.errs.capacity() + self.unread.capacity()) * 4
             + self.buf.capacity()
             + self.off.capacity() * 4
+    }
+}
+
+/// Item `i` of status `s` put in the bad indices (Warn or worse; Error; Unread).
+fn index_bad(bad: &mut Vec<u32>, errs: &mut Vec<u32>, unread: &mut Vec<u32>, i: usize, s: Status) {
+    if s >= Status::Warn {
+        bad.push(i as u32);
+    }
+    match s {
+        Status::Error => errs.push(i as u32),
+        Status::Unread => unread.push(i as u32),
+        _ => {}
     }
 }

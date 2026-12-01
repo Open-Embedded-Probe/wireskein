@@ -484,6 +484,14 @@ fn synth_recording_lists_filters_sorts_and_exports() {
             .iter()
             .any(|m| m.kind == wireskein_view::overview::MarkKind::Error)
     );
+    // the analysis's marks carry their share of the stretch's items; the others are whole
+    for m in &ov.marks {
+        use wireskein_view::overview::MarkKind as K;
+        match m.kind {
+            K::Error | K::Warn | K::Unread => assert!(m.share > 0.0 && m.share <= 1.0, "{m:?}"),
+            _ => assert_eq!(m.share, 1.0),
+        }
+    }
     assert!(
         ov.marks
             .iter()
@@ -874,7 +882,28 @@ fn a_test_run_opened_with_its_results_and_sections() {
     })
     .unwrap();
     s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    // read and its capture open at once; verified by a job
     let run = s.run.as_ref().unwrap();
+    assert_eq!(run.captures, ["c0001.wireskein"]);
+    assert!(!run.verified && run.results.is_empty() && run.summary.is_empty());
+    assert!(s.doc.is_some());
+    let verify = |s: &Session| {
+        s.jobs()
+            .into_iter()
+            .find(|j| j.kind == wireskein_view::job::JobKind::Verify)
+    };
+    assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Pending);
+    // opening the run's capture again (another of its captures) leaves the verification going
+    s.apply(Command::OpenRunCapture(0)).unwrap();
+    assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Pending);
+    // a frontend with threads: taken, run, given back
+    while let Some(mut j) = s.take_job() {
+        j.run();
+        s.finish_job(j);
+    }
+    assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Done);
+    let run = s.run.as_ref().unwrap();
+    assert!(run.verified && run.error.is_none());
     assert_eq!(run.captures, ["c0001.wireskein"]);
     assert!(!run.results.is_empty());
     assert!(run.summary.contains("ok"), "{}", run.summary);
@@ -911,6 +940,46 @@ fn a_test_run_opened_with_its_results_and_sections() {
     .unwrap();
     assert!(s.run.is_none());
     assert!(s.run_sections().is_empty());
+
+    // a verification still running when the run is let go is cancelled, and its result goes nowhere
+    s.apply(Command::OpenRun {
+        path: dir.into(),
+        capture: Some(0),
+    })
+    .unwrap();
+    assert!(!s.run.as_ref().unwrap().verified);
+    s.apply(Command::CloseRun).unwrap();
+    assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Cancelled);
+    assert!(s.run.is_none());
+    // stepped in the frame as the other jobs (a frontend without threads), the same run
+    s.apply(Command::OpenRun {
+        path: dir.into(),
+        capture: None,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let r = s.run.as_ref().unwrap();
+    assert!(r.verified);
+    assert_eq!(r.sections.len(), wireskein_view::run::RunView::open(std::path::Path::new(dir)).unwrap().sections.len());
+    // a run whose verification fails keeps its captures and says why
+    let bad = std::env::temp_dir().join(format!("wireskein-view-badrun-{}", std::process::id()));
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::copy(format!("{dir}/c0001.wireskein"), bad.join("c0001.wireskein")).unwrap();
+    std::fs::write(
+        bad.join("run.json"),
+        r#"{"format": "wireskein-run/0", "captures": [{"file": "c0001.wireskein"}]}"#,
+    )
+    .unwrap();
+    s.apply(Command::OpenRun {
+        path: bad.to_string_lossy().into(),
+        capture: None,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let r = s.run.as_ref().unwrap();
+    assert!(!r.verified && r.error.is_some(), "{r:?}");
+    assert!(matches!(verify(&s).unwrap().state, wireskein_view::job::JobState::Failed(_)));
+    let _ = std::fs::remove_dir_all(&bad);
 }
 
 #[test]

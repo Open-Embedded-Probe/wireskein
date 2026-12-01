@@ -31,6 +31,8 @@ pub enum JobKind {
     Summary,
     Analysis,
     Decode,
+    /// a test run's verification (`Command::OpenRun`)
+    Verify,
 }
 
 impl JobKind {
@@ -40,6 +42,7 @@ impl JobKind {
             JobKind::Summary => "job.summary",
             JobKind::Analysis => "job.analysis",
             JobKind::Decode => "job.decode",
+            JobKind::Verify => "job.verify",
         }
     }
 }
@@ -86,6 +89,11 @@ pub enum JobOutput {
     Summary { line: usize },
     /// the claims of analyze or decode
     Analysis(Analysis),
+    /// a test run verified (its directory: the run it is for)
+    Run {
+        dir: String,
+        run: Result<crate::run::RunView, String>,
+    },
 }
 
 /// The work of a job: steps until it is done, then its output.
@@ -418,5 +426,76 @@ impl Work for SynthAnalysisWork {
             self.out
                 .unwrap_or_else(|| Analysis::failed(Origin::Synth, "not run".into())),
         )
+    }
+}
+
+/// A test run's verification (feature `native`): every expectation judged on its captures, then its sections
+/// placed; two steps (the first is the long one). Not tied to a recording: the run's captures may be opened in
+/// turn while it runs, and its result goes to the run open when it comes back (`Session::finish_job`).
+#[cfg(feature = "native")]
+pub struct VerifyWork {
+    dir: std::path::PathBuf,
+    results: Option<(Vec<crate::run::RunResult>, String)>,
+    out: Option<Result<crate::run::RunView, String>>,
+}
+
+#[cfg(feature = "native")]
+impl VerifyWork {
+    /// The verification of the run in `dir` (its directory or its run.json).
+    pub fn new(dir: &std::path::Path) -> Self {
+        VerifyWork {
+            dir: crate::run::run_dir(dir).to_path_buf(),
+            results: None,
+            out: None,
+        }
+    }
+    /// The job of it (its label the run's directory).
+    pub fn job(dir: &std::path::Path) -> Job {
+        let w = VerifyWork::new(dir);
+        let label = w.dir.to_string_lossy().to_string();
+        Job::new(JobKind::Verify, &label, 0, Box::new(w))
+    }
+}
+
+#[cfg(feature = "native")]
+impl Work for VerifyWork {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        if self.out.is_some() {
+            return false;
+        }
+        match self.results.take() {
+            None => match crate::run::verify_results(&self.dir) {
+                Ok(r) => {
+                    self.results = Some(r);
+                    // the judging done; placing the sections is short
+                    ctl.set_progress(0.9);
+                    true
+                }
+                Err(e) => {
+                    self.out = Some(Err(e));
+                    false
+                }
+            },
+            Some((results, summary)) => {
+                self.out = Some(
+                    crate::run::place_sections(&self.dir, &results).and_then(|sections| {
+                        let mut r = crate::run::RunView::read(&self.dir)?;
+                        r.results = results;
+                        r.sections = sections;
+                        r.summary = summary;
+                        r.verified = true;
+                        Ok(r)
+                    }),
+                );
+                false
+            }
+        }
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        let dir = self.dir.to_string_lossy().to_string();
+        JobOutput::Run {
+            dir,
+            run: self.out.unwrap_or_else(|| Err("not run".into())),
+        }
     }
 }

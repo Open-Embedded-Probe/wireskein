@@ -196,6 +196,9 @@ fn run(s: &Session) -> Value {
     let Some(r) = &s.run else { return Value::Null };
     json!({
         "summary": r.summary,
+        "verified": r.verified,
+        "verifying": s.run_progress(),
+        "error": r.error,
         "captures": r.captures,
         "here": s.file_name(),
         "results": r.results.iter().map(|x| json!({

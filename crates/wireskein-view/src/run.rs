@@ -75,19 +75,81 @@ pub struct RunView {
     pub captures: Vec<String>,
     pub results: Vec<RunResult>,
     pub sections: Vec<RunSection>,
-    /// "3 ok, 1 ng, ..." (verify's summary line)
+    /// "3 ok, 1 ng, ..." (verify's summary line; empty until verified)
     pub summary: String,
+    /// its verification is done (`results`, `sections` and `summary` are its); false while the job runs
+    /// (`Command::OpenRun` reads run.json at once and verifies in the background: `job::VerifyWork`)
+    pub verified: bool,
+    /// the verification failed: why (the run's captures can still be opened)
+    pub error: Option<String>,
+}
+
+/// The run directory of a path: the directory itself, or the one holding its run.json.
+#[cfg(feature = "native")]
+pub fn run_dir(path: &std::path::Path) -> &std::path::Path {
+    if path.file_name().is_some_and(|n| n == "run.json") {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    }
 }
 
 impl RunView {
-    /// A run directory (its run.json) verified and its sections placed.
+    /// A run directory (its run.json) read, not verified yet: its captures (cheap, as opening it goes).
+    #[cfg(feature = "native")]
+    pub fn read(dir: &std::path::Path) -> Result<RunView, String> {
+        let dir = run_dir(dir);
+        let path = dir.join("run.json");
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let doc = wireskein_io::j::J::parse(&text)?;
+        let captures = doc
+            .get("captures")
+            .list()
+            .iter()
+            .filter_map(|c| c.get("file").s().map(String::from))
+            .collect();
+        Ok(RunView {
+            dir: dir.to_string_lossy().into(),
+            captures,
+            results: vec![],
+            sections: vec![],
+            summary: String::new(),
+            verified: false,
+            error: None,
+        })
+    }
+
+    /// A run directory (its run.json) verified and its sections placed, at once (`read`, then what the verify job
+    /// does).
     #[cfg(feature = "native")]
     pub fn open(dir: &std::path::Path) -> Result<RunView, String> {
-        let dir = if dir.file_name().is_some_and(|n| n == "run.json") {
-            dir.parent().unwrap_or(dir)
-        } else {
-            dir
-        };
+        let mut r = RunView::read(dir)?;
+        let (results, summary) = verify_results(run_dir(dir))?;
+        r.sections = place_sections(run_dir(dir), &results)?;
+        r.results = results;
+        r.summary = summary;
+        r.verified = true;
+        Ok(r)
+    }
+
+    /// The sections on part `part` (its number in the file) of capture `file`.
+    pub fn sections_on<'a>(&'a self, file: &'a str, part: usize) -> impl Iterator<Item = &'a RunSection> + 'a {
+        self.sections
+            .iter()
+            .filter(move |s| s.file.as_deref() == Some(file) && s.part == part)
+    }
+
+    /// The worst status of the whole run.
+    pub fn worst(&self) -> RunStatus {
+        self.results.iter().map(|r| r.status).max().unwrap_or(RunStatus::None)
+    }
+}
+
+/// The run's verification (the long part: every expectation judged on its captures): its results and verify's
+/// summary line.
+#[cfg(feature = "native")]
+pub fn verify_results(dir: &std::path::Path) -> Result<(Vec<RunResult>, String), String> {
+    {
         let rep = wireskein_verify::verify(dir)?;
         let results: Vec<RunResult> = rep
             .get("results")
@@ -101,6 +163,14 @@ impl RunView {
                 reason: r.get("reason").s().unwrap_or("").into(),
             })
             .collect();
+        Ok((results, wireskein_verify::summary_line(&rep)))
+    }
+}
+
+/// The run's sections placed on its captures, each with the worst of its results there.
+#[cfg(feature = "native")]
+pub fn place_sections(dir: &std::path::Path, results: &[RunResult]) -> Result<Vec<RunSection>, String> {
+    {
         let mut sections = vec![];
         for s in wireskein_verify::report::sections(dir)? {
             let window = match s.window.list() {
@@ -122,32 +192,6 @@ impl RunView {
                 why: s.why,
             });
         }
-        let text = std::fs::read_to_string(dir.join("run.json")).map_err(|e| e.to_string())?;
-        let doc = wireskein_io::j::J::parse(&text)?;
-        let captures = doc
-            .get("captures")
-            .list()
-            .iter()
-            .filter_map(|c| c.get("file").s().map(String::from))
-            .collect();
-        Ok(RunView {
-            dir: dir.to_string_lossy().into(),
-            captures,
-            results,
-            sections,
-            summary: wireskein_verify::summary_line(&rep),
-        })
-    }
-
-    /// The sections on part `part` (its number in the file) of capture `file`.
-    pub fn sections_on<'a>(&'a self, file: &'a str, part: usize) -> impl Iterator<Item = &'a RunSection> + 'a {
-        self.sections
-            .iter()
-            .filter(move |s| s.file.as_deref() == Some(file) && s.part == part)
-    }
-
-    /// The worst status of the whole run.
-    pub fn worst(&self) -> RunStatus {
-        self.results.iter().map(|r| r.status).max().unwrap_or(RunStatus::None)
+        Ok(sections)
     }
 }

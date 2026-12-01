@@ -31,6 +31,9 @@ pub struct AnnBox {
     /// the item's row (None: a merge of `count` items)
     pub row: Option<usize>,
     pub count: u32,
+    /// how many of its items read badly, by how (a merge's share of errors is drawn in their colours, as tall as
+    /// their share: `Tally::shares(count)`)
+    pub tally: crate::ann::Tally,
     pub hit: bool,
     pub selected: bool,
 }
@@ -272,13 +275,20 @@ impl Session {
                                         text,
                                         row: Some(i),
                                         count: 1,
+                                        tally: crate::ann::Tally::of(status),
                                         hit: self.search.is_hit(*claim, *layer, i),
                                         selected: self
                                             .item
                                             .is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, *layer, i)),
                                     }
                                 }
-                                AnnShape::Busy { x0, x1, n, status } => {
+                                AnnShape::Busy {
+                                    x0,
+                                    x1,
+                                    n,
+                                    status,
+                                    tally,
+                                } => {
                                     let t = n.to_string();
                                     let text = (t.len() as f32 * char_px <= x1 - x0 - 4.0).then_some(t);
                                     AnnBox {
@@ -288,6 +298,7 @@ impl Session {
                                         text,
                                         row: None,
                                         count: n,
+                                        tally,
                                         hit: false,
                                         selected: false,
                                     }

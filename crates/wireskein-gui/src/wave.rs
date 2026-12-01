@@ -203,12 +203,18 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                 );
             }
         }
+        // a stretch's share of errors as tall as it is (at least a line): a few among many stay thin
+        let tall = |share: f32, most: f32| (most * share.sqrt()).max(1.5);
         for m in &o.marks {
             let (a, b) = (mm.left() + m.x0, mm.left() + m.x1.max(m.x0 + 1.5));
             let (y0, y1, c) = match m.kind {
-                MarkKind::Error => (mm.top() + 1.0, mm.top() + 7.0, pal.fail),
-                MarkKind::Warn => (mm.top() + 1.0, mm.top() + 7.0, pal.warn),
-                MarkKind::Unread => (mm.top() + 7.0, mm.top() + 10.0, pal.error.gamma_multiply(0.8)),
+                MarkKind::Error => (mm.top() + 1.0, mm.top() + 1.0 + tall(m.share, 6.0), pal.fail),
+                MarkKind::Warn => (mm.top() + 1.0, mm.top() + 1.0 + tall(m.share, 6.0), pal.warn),
+                MarkKind::Unread => (
+                    mm.top() + 7.0,
+                    mm.top() + 7.0 + tall(m.share, 3.0),
+                    pal.error.gamma_multiply(0.8),
+                ),
                 MarkKind::Ng => (mm.top() + 1.0, mm.bottom() - 1.0, pal.fail.gamma_multiply(0.35)),
                 MarkKind::Hit => (mm.bottom() - 6.0, mm.bottom(), pal.accent),
                 MarkKind::Marker => (mm.top(), mm.bottom(), pal.marker.gamma_multiply(0.8)),
@@ -860,14 +866,18 @@ fn draw_lanes(
                         rect_x(&mut mesh, a, e, y0, y1, fill);
                         rect_x(&mut mesh, a, a + 1.0, y0, y1, pal.text.gamma_multiply(0.35));
                     } else {
-                        rect_x(
-                            &mut mesh,
-                            a,
-                            e.max(a + 1.0),
-                            y0 + 3.0,
-                            y1 - 3.0,
-                            fill.gamma_multiply(0.85),
-                        );
+                        // a merge: drawn as read well, its bad items' share in their colours from the bottom,
+                        // each as tall as its share (at least a line)
+                        let e = e.max(a + 1.0);
+                        let (b0, b1) = (y0 + 3.0, y1 - 3.0);
+                        let base = if b.tally.bad() == b.count { fill } else { pal.status(Status::Ok) };
+                        rect_x(&mut mesh, a, e, b0, b1, base.gamma_multiply(0.85));
+                        let mut bottom = b1;
+                        for (st, share) in b.tally.shares(b.count) {
+                            let h = ((b1 - b0) * share).max(1.5).min(bottom - b0);
+                            rect_x(&mut mesh, a, e, bottom - h, bottom, pal.status(st));
+                            bottom -= h;
+                        }
                     }
                     let r = Rect::from_min_max(pos2(a, y0), pos2(e, y1));
                     if b.hit {

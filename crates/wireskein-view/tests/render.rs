@@ -200,3 +200,100 @@ fn analog_points_close_and_bands_far() {
         x => panic!("{x:?}"),
     }
 }
+
+#[test]
+fn merged_annotations_tell_their_share_of_errors() {
+    use wireskein_view::ann::Tally;
+    // 100 000 items, every 200th an error (0.5 %), every 1000th doubtful, every 5000th unread
+    let status = |i: usize| {
+        if i % 5000 == 7 {
+            Status::Unread
+        } else if i % 1000 == 3 {
+            Status::Warn
+        } else if i % 200 == 0 {
+            Status::Error
+        } else if i % 10 == 1 {
+            Status::Note
+        } else {
+            Status::Ok
+        }
+    };
+    let n = 100_000usize;
+    let items: Vec<(Item, String, String)> = (0..n)
+        .map(|i| {
+            let s = i as i64 * 10;
+            (
+                Item {
+                    s,
+                    e: s + 8,
+                    status: status(i),
+                    id: i as u32,
+                },
+                String::new(),
+                String::new(),
+            )
+        })
+        .collect();
+    let t = Track::new("tx", items);
+    let brute = |i0: usize, i1: usize| {
+        let mut x = Tally::default();
+        for i in i0..i1 {
+            x.add(status(i), 1);
+        }
+        x
+    };
+    for (i0, i1) in [(0, 0), (0, 1), (0, n), (199, 201), (1000, 7000), (4999, 5008), (n - 3, n)] {
+        assert_eq!(t.tally(i0, i1), brute(i0, i1), "{i0}..{i1}");
+    }
+    let whole = brute(0, n);
+    assert_eq!((whole.error, whole.warn, whole.unread), (500, 100, 20));
+    let mut out = vec![];
+    // dense (far more items than pixels) and merged by the plain way (a few items a merge): every item counted
+    // once, the tallies add up to the whole, a merge's worst status is its tally's
+    for vp in [Viewport::fit(n as i64 * 10, 300.0), Viewport::new(0.0, 6.0, 2000.0)] {
+        t.layout(&vp, 7.0, &mut out);
+        let mut sum = Tally::default();
+        let mut items = 0;
+        for s in &out {
+            match *s {
+                AnnShape::Busy { n, status, tally, .. } => {
+                    items += n;
+                    sum.merge(tally);
+                    assert!(tally.bad() <= n);
+                    assert_eq!(status.max(Status::Note), tally.worst().max(Status::Note), "{s:?}");
+                }
+                AnnShape::Box { status, .. } => {
+                    items += 1;
+                    sum.add(status, 1);
+                }
+            }
+        }
+        let shown = t.range(vp.t0 as i64, vp.t1().ceil() as i64);
+        assert_eq!(items as usize, shown.len(), "{vp:?}");
+        assert_eq!(sum, brute(shown.start, shown.end), "{vp:?}");
+    }
+    // at the whole, a merge's share of errors is about the 0.5 % it holds: a thin line, not all red
+    t.layout(&Viewport::fit(n as i64 * 10, 300.0), 7.0, &mut out);
+    let shares: Vec<f32> = out
+        .iter()
+        .filter_map(|s| match *s {
+            AnnShape::Busy { n, tally, .. } => {
+                tally.shares(n).into_iter().find(|x| x.0 == Status::Error).map(|x| x.1)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!shares.is_empty());
+    assert!(shares.iter().all(|&s| s > 0.0 && s < 0.02), "{shares:?}");
+    let shares = Tally {
+        warn: 1,
+        error: 2,
+        unread: 3,
+    }
+    .shares(10);
+    assert_eq!(
+        shares,
+        vec![(Status::Unread, 0.3), (Status::Error, 0.2), (Status::Warn, 0.1)]
+    );
+    assert!(Tally::default().shares(5).is_empty());
+}
