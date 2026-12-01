@@ -6,7 +6,8 @@
 //! - [`app`]: the app, its panels' dock, the menus and status line, the jobs' threads, files dropped and recent,
 //!   the open / save prompts, PNG of a view, lists in windows of their own;
 //! - [`wave`]: a waveform view (overview, ruler, run sections, lanes, markers, cursors, input);
-//! - [`list`]: a results list; [`panels`]: the other panels and the command palette;
+//! - [`list`]: a results list; [`capture`]: the capture panel and its threads; [`panels`]: the other panels and the
+//!   command palette;
 //! - [`keys`]: keys as the core names them; [`theme`]: colours and fonts (a Japanese one carried as a fallback);
 //! - [`config`]: what is kept for the user between runs; [`args`]: the command line;
 //! - [`bench`], [`meter`], [`prof`]: `--bench`, the prototype's bench on this app.
@@ -14,6 +15,7 @@
 pub mod app;
 pub mod args;
 pub mod bench;
+pub mod capture;
 pub mod config;
 pub mod keys;
 pub mod list;

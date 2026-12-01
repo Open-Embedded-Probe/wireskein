@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
 use wireskein_view::list::ListId;
@@ -134,9 +135,17 @@ pub enum Prompt {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaveWhat {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     Range,
-    Png { rgba: Arc<Vec<u8>>, w: u32, h: u32 },
+    Png {
+        rgba: Arc<Vec<u8>>,
+        w: u32,
+        h: u32,
+    },
+    /// the recording a capture gave (in memory)
+    Recording,
 }
 
 /// The frontend's state the panels share (none of it is the recording's or how it is looked at: that is the
@@ -165,6 +174,8 @@ pub struct Ui {
     /// screenshots as the integration gives them back
     pub shots: Arc<Mutex<Vec<Arc<egui::ColorImage>>>>,
     pub decode: crate::panels::DecodeForm,
+    /// what the capture panel keeps while it is typed
+    pub capture: crate::capture::CaptureUi,
     pub perf: Perf,
     pub actions: Vec<UiAction>,
     pub detach: Vec<u32>,
@@ -304,6 +315,8 @@ pub struct App {
     config_dirty: bool,
     config_saved: Instant,
     workers: Option<Workers>,
+    /// capture tasks on threads of their own (None: run in the frame, the tests)
+    capture_threads: Option<crate::capture::CaptureThreads>,
     pub opening: Opening,
     pub args: Args,
     pub bench: Option<crate::bench::Bench>,
@@ -419,6 +432,8 @@ impl App {
     pub fn headless(args: Args) -> App {
         let ctx = egui::Context::default();
         let mut a = App::with(&ctx, args, JpFont::Carried, false, None);
+        // the demo device only: a test never lists or opens a real probe
+        a.s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo)));
         a.u.dialogs = false;
         a.pending_init = true;
         a
@@ -429,6 +444,7 @@ impl App {
         let font = theme::install_fonts(&cc.egui_ctx, true);
         let path = if args.no_config { None } else { crate::config::path() };
         let mut a = App::with(&cc.egui_ctx, args, font, true, path);
+        a.s.set_capture_registry(wireskein_sources::builtin());
         if let Some(rs) = &cc.wgpu_render_state {
             let i = rs.adapter.get_info();
             a.gpu = format!(
@@ -460,6 +476,11 @@ impl App {
             let _ = s.apply(Command::SetKeymap(k.clone()));
         }
         let _ = s.apply(Command::SetSnap(config.snap));
+        s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
+        let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
+        if let Some(f) = &config.capture_form {
+            let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
+        }
         let dark = args.dark.or(config.dark).unwrap_or(true);
         ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
         let named = args.layout.clone();
@@ -496,6 +517,7 @@ impl App {
             shot_wanted: None,
             shots: Default::default(),
             decode: Default::default(),
+            capture: Default::default(),
             perf: Perf::default(),
             actions: vec![],
             detach: vec![],
@@ -512,6 +534,7 @@ impl App {
             config_dirty: false,
             config_saved: Instant::now(),
             workers: threads.then(|| Workers::new(2, Some(ctx.clone()))),
+            capture_threads: threads.then(|| crate::capture::CaptureThreads::new(Some(ctx.clone()))),
             opening: Opening::default(),
             args,
             bench,
@@ -582,6 +605,30 @@ impl App {
             self.config_dirty = true;
         }
         let _ = self.s.apply(Command::Fit);
+    }
+
+    /// A capture's recording opened by the session: drawn afresh, as a recording opened by hand.
+    fn captured(&mut self) {
+        self.opening = Opening {
+            at: Some(Instant::now()),
+            ..Default::default()
+        };
+        self.u.perf.drawn = 0;
+        self.u.waves.clear();
+        let _ = self.s.apply(Command::Fit);
+    }
+
+    /// The capture panel's presets and form kept for the user (when they changed).
+    fn keep_capture(&mut self) {
+        let m = &self.s.capture;
+        if self.config.capture_presets != m.presets {
+            self.config.capture_presets = m.presets.clone();
+            self.config_dirty = true;
+        }
+        if !m.settings.source.is_empty() && self.config.capture_form.as_ref() != Some(&m.settings) {
+            self.config.capture_form = Some(m.settings.clone());
+            self.config_dirty = true;
+        }
     }
 
     /// The recording's path on a disk, if it has one.
@@ -817,6 +864,10 @@ impl App {
                     "file.close",
                     "file.prev_part",
                     "file.next_part",
+                    "app.capture",
+                    "capture.start",
+                    "capture.stop",
+                    "capture.repeat",
                 ] {
                     if ui.button(label(id)).clicked() {
                         cmds.push(id.into());
@@ -1033,6 +1084,23 @@ impl App {
                     let _ = self.s.apply(Command::CancelAllJobs);
                 }
             }
+            if let Some(p) = self.s.capture.progress()
+                && self.s.capture.capturing()
+            {
+                ui.spinner();
+                let at = p.fraction.map(|f| format!(" ({:.0}%)", f * 100.0)).unwrap_or_default();
+                ui.label(
+                    RichText::new(format!(
+                        "{}{at} · {}",
+                        tr("cap.state_running", lang),
+                        crate::capture::fmt_bytes(p.bytes)
+                    ))
+                    .color(if p.losses > 0 { pal.fail } else { pal.accent }),
+                );
+                if ui.small_button("■").on_hover_text(tr("cap.stop", lang)).clicked() {
+                    let _ = self.s.apply(Command::Capture(CaptureCmd::Stop));
+                }
+            }
             if let Some(d) = &self.s.doc {
                 ui.label(
                     RichText::new(format!(
@@ -1088,6 +1156,14 @@ impl App {
                 self.s.step_jobs(64);
             }
         }
+        let captured = match &mut self.capture_threads {
+            Some(c) => c.pump(&mut self.s),
+            None => self.s.step_capture_tasks(),
+        };
+        if captured {
+            self.captured();
+        }
+        self.keep_capture();
         self.track_opening();
 
         // files dropped on the window
@@ -1160,7 +1236,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
-        if self.u.bench_running || self.s.busy() {
+        if self.u.bench_running || self.s.busy() || self.s.capture.busy() {
             ctx.request_repaint();
         }
         if self.config_dirty && self.config_saved.elapsed().as_secs() >= 2 {
@@ -1288,6 +1364,10 @@ impl App {
         let r = match what {
             SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
             SaveWhat::Range => self.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
+            SaveWhat::Recording => self
+                .s
+                .apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
+                .map(|_| ()),
             SaveWhat::Png { rgba, w, h } => {
                 std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
             }

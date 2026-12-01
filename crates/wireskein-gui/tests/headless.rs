@@ -215,3 +215,64 @@ fn a_test_run_and_a_decode_by_hand() {
     );
     show_each(&mut h);
 }
+
+#[test]
+fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages() {
+    use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, RunState};
+    let mut h = harness(App::headless(args()));
+    // F5 with no device: refused, said on its field
+    h.key_press(Key::F5);
+    h.run_steps(2);
+    assert_eq!(h.state().s.capture.refused.as_ref().unwrap().field, Field::Device);
+    // the panel brought forward lists the devices (the demo only in a test)
+    h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+    h.run_steps(4);
+    assert!(h.state().dock.find_tab(&Tab::Capture).is_some());
+    assert!(h.state().s.capture.listed, "listed on the panel's first frame");
+    assert_eq!(h.state().s.capture.devices[0].source, "demo:counter");
+    // a device that drops a chunk, opened; the form fitted and drawn; a problem shown on its field
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    cap(&mut h, K::OpenDevice("demo:counter?lines=8&chunk=4096&drop=3".into()));
+    h.run_steps(3);
+    assert!(h.state().s.capture.device.is_some());
+    cap(&mut h, K::SetRate(300_000_000));
+    h.run_steps(2);
+    let f = h.state().s.capture.form(Lang::En);
+    assert_eq!(f.problem.unwrap().field, Field::Rate);
+    cap(&mut h, K::SetRate(1_000_000));
+    cap(&mut h, K::SetMode(CaptureMode::Stream));
+    cap(&mut h, K::SetLength(Length::Seconds(0.3)));
+    h.run_steps(2);
+    // F5: captured in the frame, opened, the loss shown (the panel, the status line)
+    h.key_press(Key::F5);
+    h.run_steps(4);
+    let s = &h.state().s;
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 1 });
+    assert!(s.doc.as_ref().unwrap().failed());
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(3);
+    // a memory device with its trigger, in Japanese; again as last time with Ctrl+F5
+    cap(&mut h, K::OpenDevice("demo:?type=memory&lines=8".into()));
+    h.run_steps(3);
+    assert!(h.state().s.capture.form(Lang::Ja).pretrigger);
+    cap(&mut h, K::SetLength(Length::Samples(20_000)));
+    cap(&mut h, K::Start);
+    h.run_steps(3);
+    assert_eq!(
+        h.state().s.capture.run.as_ref().unwrap().state,
+        RunState::Done { lost: 0 }
+    );
+    let n0 = h.state().s.capture.run.as_ref().unwrap().id;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F5);
+    h.run_steps(3);
+    assert!(h.state().s.capture.run.as_ref().unwrap().id > n0, "captured again");
+    // a preset kept, and a firmware the device needs and lacks
+    h.state_mut().u.capture.preset = "mem".into();
+    cap(&mut h, K::SavePreset("mem".into()));
+    cap(&mut h, K::OpenDevice("demo:?firmware=wsk-gui-test-absent.bin".into()));
+    h.run_steps(3);
+    assert!(h.state().s.capture.open_error.is_some());
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.run_steps(3);
+}

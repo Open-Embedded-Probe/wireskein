@@ -1,7 +1,8 @@
 //! What the app keeps for its user between runs, in a small JSON file in the OS's config directory
 //! (`$XDG_CONFIG_HOME/wireskein/gui.json` or `~/.config/...` on Linux, `%APPDATA%\wireskein\gui.json` on Windows,
 //! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
-//! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen.
+//! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
+//! the capture form and its presets.
 //! A file that cannot be read is left alone and the defaults are used.
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct Config {
     pub snap: bool,
     /// a recording's channel layout (names, colours, order, groups, buses) by its path, the latest last
     pub channels: Vec<(String, serde_json::Value)>,
+    /// the capture forms kept by name
+    pub capture_presets: Vec<wireskein_view::capture::Preset>,
+    /// the capture form as it was left
+    pub capture_form: Option<wireskein_view::capture::Settings>,
 }
 
 /// The config file's path (None where the OS gives no place for it).

@@ -1,6 +1,6 @@
 //! The panels beside the waveform and the lists: measurements, markers, channels, the buses found, the search, the
-//! background work, the recording and its notes, the test run, a decode added by hand, the keys, the capture (next
-//! stage), the frame's numbers; and the command palette. Each reads the session and sends commands.
+//! background work, the recording and its notes, the test run, a decode added by hand, the keys, the frame's numbers;
+//! and the command palette (the capture panel is `capture`). Each reads the session and sends commands.
 
 use crate::app::{Ctx, Tab};
 use crate::theme::{rgba, to_rgba};
@@ -174,7 +174,7 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Run => run(ui, cx),
         Tab::Decode => decode(ui, cx),
         Tab::Keys => keys(ui, cx),
-        Tab::Capture => capture(ui, cx),
+        Tab::Capture => crate::capture::show(ui, cx),
         Tab::Perf => perf(ui, cx),
         Tab::Measure => measure(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}
@@ -1046,17 +1046,6 @@ fn keys(ui: &mut egui::Ui, cx: &mut Ctx) {
     for c in cmds {
         cx.run(c);
     }
-}
-
-/// The capture panel's place: stage 3 comes next (its form is built from a device's capabilities).
-fn capture(ui: &mut egui::Ui, cx: &mut Ctx) {
-    ui.heading(tr(cx, "panel.capture"));
-    ui.label(tr(cx, "ui.capture_next"));
-    ui.label(
-        RichText::new(tr(cx, "ui.capture_meanwhile"))
-            .color(cx.u.pal.dim)
-            .small(),
-    );
 }
 
 fn perf(ui: &mut egui::Ui, cx: &mut Ctx) {
