@@ -1166,6 +1166,8 @@ impl Run<'_> {
             ),
             self.hst.link.t.flow.clone(),
         );
+        // a watcher (a window drawing the stream as it comes) told what the spool puts together at each poll
+        spool.watch(&self.ctl);
         let mut col = Collector::default();
         let fn_ = self.logic.fn_;
         let mut ag = Received::default();

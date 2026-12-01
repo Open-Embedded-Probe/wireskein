@@ -6,6 +6,8 @@
 //!   stream), stop (`Ctl`), close; the firmware a device needs found where its user keeps it (`find_firmware`)
 //! - `request`: what to capture, the same for every device (Python's wireskein.sources.Request)
 //! - `flow`, `stream`: the received bytes within one budget, the IN side never waiting for the host (§42)
+//! - `live`: what a capture has taken so far, handed to a watcher as it runs (`Ctl::watching`), never holding it
+//!   back
 //! - `spool`: the bytes put together in order of their positions, a skipped position a loss (on_loss stop /
 //!   continue), each line's bits to disk
 //! - `packed`: samples of 1, 2, 4 bytes (or any width) into each line's bits and its changes
@@ -17,6 +19,7 @@ pub mod demo;
 pub mod driver;
 pub mod error;
 pub mod flow;
+pub mod live;
 pub mod packed;
 pub mod parts;
 pub mod ratio;
@@ -28,6 +31,7 @@ pub mod stream;
 
 pub use driver::{Caps, Ctl, Device, Driver, Found, Hold, Open, Progress};
 pub use error::{Error, Result};
+pub use live::{Live, LiveQueue};
 pub use parts::{Acquired, AnalogChan, Chan, Data, Loss, Part};
 pub use request::{Mode, Request};
 pub use save::{fmt_g, to_capture, to_doc};

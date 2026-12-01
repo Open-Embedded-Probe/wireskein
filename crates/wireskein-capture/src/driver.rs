@@ -11,7 +11,8 @@
 
 use crate::error::{Error, Result};
 use crate::parts::Acquired;
-use crate::request::{Mode, Request};
+pub use crate::request::Field;
+use crate::request::{Mode, Refused, Request};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -215,76 +216,99 @@ impl Caps {
 
     /// Whether `req` is within what it can do: Error::Value with the reason when not.
     pub fn check(&self, req: &Request) -> Result<()> {
-        req.check()?;
+        self.check_field(req).map_err(Error::from)
+    }
+
+    /// The same checks (the request's own first), the reason with the field it is about (a form shows it there).
+    pub fn check_field(&self, req: &Request) -> std::result::Result<(), Refused> {
+        req.check_field()?;
         let known: Vec<&str> = self.lines.iter().filter(|l| !l.analog).map(|l| l.id.as_str()).collect();
         for (name, id) in &req.channels {
             if !known.contains(&id.as_str()) {
-                return Err(Error::Value(format!(
-                    "{name}={id}: no such line on this device (its lines: {})",
-                    known.join(", ")
-                )));
+                return Err(Refused::new(
+                    Field::Lines,
+                    format!(
+                        "{name}={id}: no such line on this device (its lines: {})",
+                        known.join(", ")
+                    ),
+                ));
             }
         }
         let aknown: Vec<&str> = self.lines.iter().filter(|l| l.analog).map(|l| l.id.as_str()).collect();
         for (name, id, _) in &req.analog {
             if !aknown.contains(&id.as_str()) {
-                return Err(Error::Value(format!(
-                    "{name}={id}: no such analog line on this device{}",
-                    if aknown.is_empty() {
-                        " (it has none)".to_string()
-                    } else {
-                        format!(" (its analog lines: {})", aknown.join(", "))
-                    }
-                )));
+                return Err(Refused::new(
+                    Field::Lines,
+                    format!(
+                        "{name}={id}: no such analog line on this device{}",
+                        if aknown.is_empty() {
+                            " (it has none)".to_string()
+                        } else {
+                            format!(" (its analog lines: {})", aknown.join(", "))
+                        }
+                    ),
+                ));
             }
         }
         if !self.modes.contains(&req.mode) {
             let can: Vec<&str> = self.modes.iter().map(|m| m.name()).collect();
-            return Err(Error::Value(format!(
-                "mode {}: this device does {}",
-                req.mode.name(),
-                can.join(", ")
-            )));
+            return Err(Refused::new(
+                Field::Mode,
+                format!("mode {}: this device does {}", req.mode.name(), can.join(", ")),
+            ));
         }
         let stream = req.mode == Mode::Stream;
         let n = req.channels.len();
         if n > 0 {
             match self.max_rate(n, stream) {
                 None => {
-                    return Err(Error::Value(format!(
-                        "{n} lines: more than this device takes{}",
-                        if stream { " streaming" } else { "" }
-                    )));
+                    return Err(Refused::new(
+                        Field::Lines,
+                        format!(
+                            "{n} lines: more than this device takes{}",
+                            if stream { " streaming" } else { "" }
+                        ),
+                    ));
                 }
                 Some(max) if req.rate_hz > max => {
-                    return Err(Error::Value(format!(
-                        "{} Hz with {n} lines: this device takes {max} Hz at most{}",
-                        req.rate_hz,
-                        if stream { " streaming" } else { "" }
-                    )));
+                    return Err(Refused::new(
+                        Field::Rate,
+                        format!(
+                            "{} Hz with {n} lines: this device takes {max} Hz at most{}",
+                            req.rate_hz,
+                            if stream { " streaming" } else { "" }
+                        ),
+                    ));
                 }
                 _ => {}
             }
             if !self.rates.is_empty() && !self.rates.contains(&req.rate_hz) {
-                return Err(Error::Value(format!(
-                    "{} Hz: this device takes {}",
-                    req.rate_hz,
-                    self.rates.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", ")
-                )));
+                return Err(Refused::new(
+                    Field::Rate,
+                    format!(
+                        "{} Hz: this device takes {}",
+                        req.rate_hz,
+                        self.rates.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", ")
+                    ),
+                ));
             }
         }
         if !stream && let Some(m) = &self.memory {
             let most = m.samples_for(n);
             let want = req.samples * req.segments.unwrap_or(1);
             if want > most {
-                return Err(Error::Value(format!(
-                    "{want} samples of {n} lines: this device keeps {most} at most ({} bytes of memory)",
-                    m.bytes
-                )));
+                return Err(Refused::new(
+                    Field::Length,
+                    format!(
+                        "{want} samples of {n} lines: this device keeps {most} at most ({} bytes of memory)",
+                        m.bytes
+                    ),
+                ));
             }
             if req.pretrigger.is_some_and(|p| p > 0) && !m.pretrigger {
-                return Err(Error::Value(
-                    "a pretrigger: this device keeps no samples before its trigger".into(),
+                return Err(Refused::new(
+                    Field::Pretrigger,
+                    "a pretrigger: this device keeps no samples before its trigger",
                 ));
             }
         }
@@ -292,20 +316,24 @@ impl Caps {
             && req.trigger_volts.is_none()
             && !self.triggers.contains(kind)
         {
-            return Err(Error::Value(format!(
-                "trigger {kind}: this device {}",
-                if self.triggers.is_empty() {
-                    "has no trigger".to_string()
-                } else {
-                    format!("takes {}", self.triggers.join(", "))
-                }
-            )));
+            return Err(Refused::new(
+                Field::Trigger,
+                format!(
+                    "trigger {kind}: this device {}",
+                    if self.triggers.is_empty() {
+                        "has no trigger".to_string()
+                    } else {
+                        format!("takes {}", self.triggers.join(", "))
+                    }
+                ),
+            ));
         }
         for (name, (mode, _)) in &req.resolution {
             if !self.reductions.contains(mode) {
-                return Err(Error::Value(format!(
-                    "{name}: this device does not reduce a line ({mode})"
-                )));
+                return Err(Refused::new(
+                    Field::Reductions,
+                    format!("{name}: this device does not reduce a line ({mode})"),
+                ));
             }
         }
         if let Some(v) = req.threshold_v {
@@ -315,14 +343,17 @@ impl Caps {
                 Thresholds::Range { min, max, .. } => *min <= v && v <= *max,
             };
             if !ok {
-                return Err(Error::Value(format!(
-                    "threshold {v} V: this device {}",
-                    match &self.thresholds {
-                        Thresholds::Fixed => "sets none".to_string(),
-                        Thresholds::Steps(s) => format!("takes {s:?} V"),
-                        Thresholds::Range { min, max, .. } => format!("takes {min} to {max} V"),
-                    }
-                )));
+                return Err(Refused::new(
+                    Field::Threshold,
+                    format!(
+                        "threshold {v} V: this device {}",
+                        match &self.thresholds {
+                            Thresholds::Fixed => "sets none".to_string(),
+                            Thresholds::Steps(s) => format!("takes {s:?} V"),
+                            Thresholds::Range { min, max, .. } => format!("takes {min} to {max} V"),
+                        }
+                    ),
+                ));
             }
         }
         Ok(())
@@ -377,13 +408,18 @@ pub struct Progress {
 }
 
 type Hear = Arc<dyn Fn(&Progress) + Send + Sync>;
+/// A watcher of what a capture has taken (`Ctl::watching`).
+pub type Watch = Arc<dyn Fn(&crate::live::Live) + Send + Sync>;
 
-/// The caller's hold on a capture as it runs: stop it (from another thread: Ctrl-C, a window's button) and hear how
-/// it goes.
+/// The caller's hold on a capture as it runs: stop it (from another thread: Ctrl-C, a window's button), hear how
+/// it goes, and watch what it has taken.
 #[derive(Clone, Default)]
 pub struct Ctl {
     stop: Arc<AtomicBool>,
     hear: Option<Hear>,
+    watch: Option<Watch>,
+    /// the takes watched so far (`Live::run`)
+    runs: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Ctl {
@@ -393,6 +429,23 @@ impl Ctl {
     pub fn hearing(mut self, f: impl Fn(&Progress) + Send + Sync + 'static) -> Ctl {
         self.hear = Some(Arc::new(f));
         self
+    }
+    /// What the capture has taken, as it comes (`live`): about every 200 ms, what came since the last call, per
+    /// part and line (the changes, or bins of them when many). Called on a thread of its own, never on the
+    /// capture's: a watcher slower than the capture misses some (`Live::missed`), the capture never waits for it.
+    /// A driver whose samples go through the shared spool (`stream::collect`, or `spool::SpoolWorker::watch` for
+    /// a loop of its own) gives it without more; another calls it itself (`Ctl::watcher`).
+    pub fn watching(mut self, f: impl Fn(&crate::live::Live) + Send + Sync + 'static) -> Ctl {
+        self.watch = Some(Arc::new(f));
+        self
+    }
+    /// The watcher, if any.
+    pub fn watcher(&self) -> Option<Watch> {
+        self.watch.clone()
+    }
+    /// The next take's number (a `Live`'s `run`), counted from 0.
+    pub fn next_run(&self) -> u64 {
+        self.runs.fetch_add(1, Ordering::SeqCst)
     }
     /// Stop the capture (what was taken so far is kept: a stream ends as at its duration, a memory still read out).
     pub fn stop(&self) {

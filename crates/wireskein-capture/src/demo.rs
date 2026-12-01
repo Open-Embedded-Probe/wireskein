@@ -1123,6 +1123,152 @@ mod tests {
         assert_eq!(reg().list(None).unwrap().0[0].source, "demo:counter");
     }
 
+    /// Every `Live` a watcher was given, in order (run, its spans), checked against the capture's parts: the spans of
+    /// a part follow on from its first sample to its last, a line's changes told one by one are the part's own, and
+    /// one told in bins has in each bin the part's changes and levels.
+    fn check_live(lives: &[crate::live::Live], a: &Acquired) {
+        use crate::live::Changes;
+        let parts = a.all_parts();
+        assert!(lives.last().is_some_and(|l| l.last), "the take's last Live");
+        assert!(lives.iter().all(|l| l.missed == 0));
+        let spans: Vec<_> = lives.iter().flat_map(|l| l.spans.iter()).collect();
+        assert_eq!(spans.last().unwrap().part + 1, parts.len(), "every part told");
+        for (k, p) in parts.iter().enumerate() {
+            let mine: Vec<_> = spans.iter().filter(|s| s.part == k).collect();
+            let mut at = 0;
+            for s in &mine {
+                assert_eq!((s.first, s.tick0), (at, p.tick0.unwrap_or(0)), "part {k}");
+                at += s.samples;
+            }
+            assert_eq!(at, p.channels[0].end(), "part {k}: all its samples");
+            for (c, ch) in p.channels.iter().enumerate() {
+                let Chan::Bits { data, n, .. } = ch else { panic!("bits") };
+                let bits = data.bytes().unwrap();
+                let (first, edges) = crate::packed::changes(&bits, *n as usize, 1, 0);
+                let edges: Vec<u64> = edges.into_iter().map(|e| e as u64).collect();
+                let level = |i: u64| first ^ (edges.partition_point(|&e| e <= i) & 1) as u8;
+                let within =
+                    |a: u64, b: u64| &edges[edges.partition_point(|&e| e < a)..edges.partition_point(|&e| e < b)];
+                let mut told = vec![];
+                for s in &mine {
+                    let l = &s.lines[c];
+                    assert_eq!(l.name, ch.name());
+                    let want = if s.first == 0 { first } else { level(s.first - 1) };
+                    assert_eq!(l.before, want, "part {k} line {c} at {}", s.first);
+                    let (a0, a1) = (s.first, s.first + s.samples);
+                    match &l.changes {
+                        Changes::Edges(e) => told.extend_from_slice(e),
+                        Changes::Bins {
+                            shift,
+                            first: j0,
+                            count,
+                            ends,
+                        } => {
+                            for (i, (&cnt, &e)) in count.iter().zip(ends).enumerate() {
+                                let j = j0 + i as u64;
+                                let (b0, b1) = ((j << shift).max(a0), ((j + 1) << shift).min(a1));
+                                let n = within(b0, b1).len() as u32;
+                                assert_eq!(cnt, n, "part {k} line {c} bin {j}");
+                                let before = if b0 == 0 { first } else { level(b0 - 1) };
+                                assert_eq!(e, before | (level(b1 - 1) << 1), "part {k} line {c} bin {j}");
+                            }
+                            told.extend_from_slice(within(a0, a1));
+                        }
+                        Changes::Unknown => panic!("a raw line"),
+                    }
+                }
+                assert_eq!(told, edges, "part {k} line {c}: its changes");
+            }
+        }
+    }
+
+    fn watched() -> (Ctl, Arc<Mutex<Vec<crate::live::Live>>>) {
+        let got = Arc::new(Mutex::new(vec![]));
+        let g = got.clone();
+        (Ctl::new().watching(move |l| g.lock().unwrap().push(l.clone())), got)
+    }
+
+    #[test]
+    fn a_watcher_is_told_every_change_the_capture_keeps() {
+        // a one-shot in memory with nothing lost; D0 changes at every sample (bins), D8 and D11 seldom (one by one)
+        let lines = [0, 8, 11];
+        let (ctl, got) = watched();
+        let r = req(&lines, 1_000_000, 1_000_003);
+        let a = reg()
+            .capture("demo:?lines=16&pace=fast&chunk=65536", &r, &Open::new("t"), &ctl)
+            .unwrap();
+        assert!(a.lost.is_empty());
+        let lives = got.lock().unwrap().clone();
+        check_live(&lives, &a);
+        let d8 = lives.iter().flat_map(|l| &l.spans).map(|s| &s.lines[1].changes);
+        assert!(d8.clone().all(|c| matches!(c, crate::live::Changes::Edges(_))));
+        assert!(
+            lives
+                .iter()
+                .flat_map(|l| &l.spans)
+                .any(|s| matches!(s.lines[0].changes, crate::live::Changes::Bins { .. }))
+        );
+        // a stream to disk that loses chunks 3 and 7 and goes on: three parts, each told as it is kept
+        let dir = scratch("live");
+        let (ctl, got) = watched();
+        let r = stream_req(&lines, 1_000_000, 0.6, &dir);
+        let a = reg()
+            .capture(
+                "demo:?lines=16&pace=fast&chunk=65536&drop=3,7",
+                &r,
+                &Open::new("t"),
+                &ctl,
+            )
+            .unwrap();
+        assert_eq!(a.lost.len(), 2);
+        assert_eq!(a.all_parts().len(), 3);
+        check_live(&got.lock().unwrap(), &a);
+        // a repeat: a take each, in order
+        let (ctl, got) = watched();
+        let mut r = req(&lines, 1_000_000, 5000);
+        r.mode = Mode::Repeat;
+        r.segments = Some(3);
+        reg().capture("demo:?pace=fast", &r, &Open::new("t"), &ctl).unwrap();
+        let runs: Vec<u64> = got.lock().unwrap().iter().filter(|l| l.last).map(|l| l.run).collect();
+        assert_eq!(runs, [0, 1, 2]);
+        if let Some(d) = &a.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slow_watcher_never_holds_the_capture_back() {
+        // a stream at its real pace (4 MB/s for 2.5 s) and a watcher that takes 2 s over its first Live: the device
+        // drops nothing and nothing is lost; the watcher misses what its queue could not hold, and the capture ends
+        // without waiting for it to catch up
+        let dir = scratch("slow");
+        let got = Arc::new(Mutex::new(vec![]));
+        let g = got.clone();
+        let ctl = Ctl::new().watching(move |l| {
+            let first = g.lock().unwrap().is_empty();
+            g.lock().unwrap().push((l.missed, l.last));
+            if first {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        let r = stream_req(&[0, 3], 4_000_000, 2.5, &dir);
+        let t = Instant::now();
+        let a = reg().capture("demo:?lines=8", &r, &Open::new("t"), &ctl).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
+        assert!(a.lost.is_empty(), "{:?}", a.lost);
+        assert_eq!(drops(&a), 0);
+        check_counter(&a, &[0, 3]);
+        let seen = got.lock().unwrap().clone();
+        let missed: u64 = seen.iter().map(|x| x.0).sum();
+        assert!(missed > 0, "{seen:?}");
+        assert!(seen.last().is_some_and(|x| x.1), "the last one told: {seen:?}");
+        if let Some(d) = &a.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The whole flow's speed: 16 lines at 200 MHz (2 bytes a sample, 400 MB/s) as fast as the host takes it,
     /// through the budget, the spool and its files (cargo test --release -p wireskein-capture -- --ignored
     /// --nocapture flow_speed; WIRESKEIN_BENCH_DIR: where the files go, not a memory /tmp).

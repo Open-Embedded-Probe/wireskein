@@ -34,6 +34,56 @@ impl Mode {
     }
 }
 
+/// What a reason for refusing a request is about: the field of a form it belongs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Field {
+    /// the lines: their names, the device's ids, how many (analog lines too)
+    Lines,
+    Mode,
+    Rate,
+    /// how long: samples, a stream's duration, a memory's room
+    Length,
+    Segments,
+    Trigger,
+    Pretrigger,
+    Threshold,
+    /// lines kept reduced over intervals
+    Reductions,
+    GlitchFilter,
+    /// anything else a device refuses
+    Other,
+}
+
+/// A request refused: the reason (as the CLI says it) and the field it is about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refused {
+    pub field: Field,
+    pub reason: String,
+}
+
+impl Refused {
+    pub fn new(field: Field, reason: impl Into<String>) -> Refused {
+        Refused {
+            field,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Value(r.reason)
+    }
+}
+
 /// What to capture.
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -103,8 +153,13 @@ impl Request {
         self.analog.iter().map(|(n, _, _)| n.as_str()).collect()
     }
 
-    /// acquire.Request's checks.
+    /// acquire.Request's checks: Error::Value with the reason when it is refused.
     pub fn check(&self) -> Result<()> {
+        self.check_field().map_err(Error::from)
+    }
+
+    /// The same checks, the reason with the field it is about.
+    pub fn check_field(&self) -> std::result::Result<(), Refused> {
         let names: Vec<&str> = self.channels.iter().map(|(n, _)| n.as_str()).collect();
         let anames = self.analog_names();
         let mut all: Vec<&str> = names.iter().chain(anames.iter()).copied().collect();
@@ -112,28 +167,35 @@ impl Request {
         all.sort();
         all.dedup();
         if given.is_empty() || all.len() != given.len() {
-            return Err(Error::Value(format!(
-                "channel names must be given and differ: {given:?}"
-            )));
+            return Err(Refused::new(
+                Field::Lines,
+                format!("channel names must be given and differ: {given:?}"),
+            ));
         }
         if let Some((name, kind)) = &self.trigger {
             if anames.contains(&name.as_str()) {
                 if !ANALOG_TRIGGERS.contains(&kind.as_str()) || self.trigger_volts.is_none() {
-                    return Err(Error::Value(format!(
-                        "trigger {name}:{kind}: an analog channel takes {} and the volts it crosses or stays beyond \
+                    return Err(Refused::new(
+                        Field::Trigger,
+                        format!(
+                            "trigger {name}:{kind}: an analog channel takes {} and the volts it crosses or stays beyond \
                          ({name}:fall:2.9)",
-                        ANALOG_TRIGGERS.join("/")
-                    )));
+                            ANALOG_TRIGGERS.join("/")
+                        ),
+                    ));
                 }
             } else if !names.contains(&name.as_str())
                 || !TRIGGERS.contains(&kind.as_str())
                 || self.trigger_volts.is_some()
             {
-                return Err(Error::Value(format!(
-                    "trigger {name}:{kind}: the channel must be one captured, the kind one of {} (volts only for an \
+                return Err(Refused::new(
+                    Field::Trigger,
+                    format!(
+                        "trigger {name}:{kind}: the channel must be one captured, the kind one of {} (volts only for an \
                      analog channel)",
-                    TRIGGERS.join(", ")
-                )));
+                        TRIGGERS.join(", ")
+                    ),
+                ));
             }
         }
         if self.mode == Mode::Repeat
@@ -141,35 +203,42 @@ impl Request {
             && self.segments.is_some_and(|s| s >= 1)
             && self.samples > 0
         {
-            return Err(Error::Value("repeat: logic channels only".into()));
+            return Err(Refused::new(Field::Lines, "repeat: logic channels only"));
         }
         match self.mode {
             Mode::Repeat if !self.segments.is_some_and(|s| s >= 1) || self.samples == 0 => {
-                return Err(Error::Value(
-                    "repeat needs samples and segments (how many acquisitions, 1 or more)".into(),
+                return Err(Refused::new(
+                    Field::Segments,
+                    "repeat needs samples and segments (how many acquisitions, 1 or more)",
                 ));
             }
             Mode::OneShot | Mode::Stream if self.segments.is_some() => {
-                return Err(Error::Value("segments is for repeat only".into()));
+                return Err(Refused::new(Field::Segments, "segments is for repeat only"));
             }
             Mode::Stream if !self.duration_s.is_some_and(|d| d > 0.0) => {
-                return Err(Error::Value("a stream needs duration_s (how long)".into()));
+                return Err(Refused::new(Field::Length, "a stream needs duration_s (how long)"));
             }
             Mode::Stream if self.trigger.is_some() => {
-                return Err(Error::Value("a stream is started at once: no trigger".into()));
+                return Err(Refused::new(Field::Trigger, "a stream is started at once: no trigger"));
             }
             _ => {}
         }
         if self.glitch_filter_ns == Some(0) {
-            return Err(Error::Value("glitch_filter_ns 0: 1 or more (None: no filter)".into()));
+            return Err(Refused::new(
+                Field::GlitchFilter,
+                "glitch_filter_ns 0: 1 or more (None: no filter)",
+            ));
         }
         for (name, (mode, d)) in &self.resolution {
             if !names.contains(&name.as_str()) || !REDUCTIONS.contains(&mode.as_str()) || *d < 2 {
-                return Err(Error::Value(format!(
-                    "{name}=({mode:?}, {d}): a resolution is for a logic channel captured, (one of {}, 2 or more \
+                return Err(Refused::new(
+                    Field::Reductions,
+                    format!(
+                        "{name}=({mode:?}, {d}): a resolution is for a logic channel captured, (one of {}, 2 or more \
                      samples)",
-                    REDUCTIONS.join(", ")
-                )));
+                        REDUCTIONS.join(", ")
+                    ),
+                ));
             }
         }
         Ok(())

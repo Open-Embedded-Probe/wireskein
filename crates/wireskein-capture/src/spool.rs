@@ -227,6 +227,8 @@ pub struct Spool {
     /// the stream's counts (a spool on a worker's thread)
     pub flow: Option<Arc<Flow>>,
     writer: Option<Arc<Writer>>,
+    /// what was put together since the last poll, for a watcher (`watch`)
+    live: Option<crate::live::LiveAcc>,
 }
 
 impl Spool {
@@ -260,6 +262,20 @@ impl Spool {
             bytes: 0,
             flow: None,
             writer: None,
+            live: None,
+        }
+    }
+
+    /// Each line's changes in what it puts together counted for a watcher: handed to `queue` as a `Live` of take
+    /// `run` at each poll (`live_flush`).
+    pub fn watch(&mut self, run: u64, queue: Arc<crate::live::LiveQueue>) {
+        self.live = Some(crate::live::LiveAcc::new(self.names.clone(), run, queue));
+    }
+
+    /// What was put together since the last time, to the watcher (`last`: the take's end).
+    pub fn live_flush(&mut self, last: bool) {
+        if let Some(l) = self.live.as_mut() {
+            l.flush(last);
         }
     }
 
@@ -358,6 +374,10 @@ impl Spool {
             .map(|k| positions.get(k).copied().unwrap_or(k))
             .collect();
         let cols = packed::columns(&self.pending[..n * b], width, &pos, n);
+        if let Some(l) = self.live.as_mut() {
+            let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
+            l.put(self.parts.len(), cur.tick0, cur.samples, n as u64, &bits);
+        }
         for (s, col) in cur.sinks.iter_mut().zip(cols) {
             s.append(&col, n)?;
         }
@@ -434,6 +454,16 @@ impl Spool {
                 }
             };
             let cur = self.cur.as_mut().expect("open");
+            if let Some(l) = self.live.as_mut() {
+                let bits: Vec<Option<&[u8]>> = cols
+                    .iter()
+                    .map(|c| match c {
+                        Column::Raw(b) => Some(&b[..]),
+                        Column::Reduced(_) => None,
+                    })
+                    .collect();
+                l.put(self.parts.len(), cur.tick0, cur.samples, samples, &bits);
+            }
             for (c, col) in cols.into_iter().enumerate() {
                 match col {
                     Column::Raw(bits) => cur.sinks[c].append(&bits, samples as usize)?,
@@ -605,7 +635,9 @@ impl Spool {
     /// The end: everything put together (`write_pos`: an error stop's, nothing at or past it is data).
     pub fn finish(&mut self, write_pos: Option<u64>) -> Result<()> {
         self.work(true, write_pos)?;
-        self.close(false)
+        self.close(false)?;
+        self.live_flush(true);
+        Ok(())
     }
 
     /// (parts, losses)
@@ -631,7 +663,9 @@ impl Feed for Spool {
         Spool::run(self, p0, &data)
     }
     fn work(&mut self) -> Result<()> {
-        Spool::work(self, false, None)
+        Spool::work(self, false, None)?;
+        self.live_flush(false);
+        Ok(())
     }
     fn lost_any(&self) -> bool {
         Spool::lost_any(self)
@@ -642,6 +676,7 @@ enum Job {
     Segment(SegmentInfo),
     Run(u64, Vec<u8>),
     Work,
+    Watch(u64, Arc<crate::live::LiveQueue>),
 }
 
 /// A spool on a thread of its own (acquire._Spool's worker): the reader hands the pushes over and goes on reading.
@@ -652,7 +687,19 @@ pub struct SpoolWorker {
     thread: Option<std::thread::JoinHandle<Result<Spool>>>,
     lost: Arc<std::sync::atomic::AtomicBool>,
     flow: Arc<Flow>,
+    /// a watcher's queue and the thread that calls it (`watch`)
+    watcher: Option<Watcher>,
 }
+
+/// A watcher's queue, the thread that calls it, and word of its end.
+type Watcher = (
+    Arc<crate::live::LiveQueue>,
+    std::thread::JoinHandle<()>,
+    std::sync::mpsc::Receiver<()>,
+);
+
+/// How long the end of a capture waits for its watcher to take what is queued (then it goes on without it).
+const WATCH_END: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl SpoolWorker {
     /// A worker with counts of its own (a test's, or a spool apart from a transport).
@@ -690,7 +737,11 @@ impl SpoolWorker {
                             fl.taken(d.len() as u64);
                             r?
                         }
-                        Job::Work => spool.work(false, None)?,
+                        Job::Work => {
+                            spool.work(false, None)?;
+                            spool.live_flush(false);
+                        }
+                        Job::Watch(run, q) => spool.watch(run, q),
                     }
                     fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
                     Flow::longest(&fl.work_max_us, t);
@@ -706,6 +757,43 @@ impl SpoolWorker {
             thread: Some(thread),
             lost,
             flow,
+            watcher: None,
+        }
+    }
+
+    /// `ctl`'s watcher (if any) told what the spool puts together from now on, at each poll (`Feed::work`) and at
+    /// the end, on a thread of its own behind a bounded queue: the spool never waits for it (`live`). Before the
+    /// first bytes; once.
+    pub fn watch(&mut self, ctl: &crate::driver::Ctl) {
+        let Some(f) = ctl.watcher() else { return };
+        if self.watcher.is_some() {
+            return;
+        }
+        let q: Arc<crate::live::LiveQueue> = Arc::new(crate::live::LiveQueue::new(crate::live::QUEUE));
+        let q2 = q.clone();
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        let th = std::thread::Builder::new()
+            .name("capture-live".into())
+            .spawn(move || {
+                let _done = done;
+                while let Some((mut l, missed)) = q2.pop_wait() {
+                    l.missed = missed;
+                    f(&l);
+                }
+            })
+            .expect("a thread");
+        self.watcher = Some((q.clone(), th, ended));
+        let _ = self.send(Job::Watch(ctl.next_run(), q));
+    }
+
+    /// The watcher told the rest and let go: its thread ends once it took what is queued, waited for a while
+    /// (`WATCH_END`: a watcher that keeps up has the last `Live` before the capture's result), never longer.
+    fn end_watch(&mut self) {
+        if let Some((q, th, ended)) = self.watcher.take() {
+            q.close();
+            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = ended.recv_timeout(WATCH_END) {
+                let _ = th.join();
+            }
         }
     }
 
@@ -747,10 +835,18 @@ impl SpoolWorker {
         self.tx = None;
         let mut spool = match self.thread.take().map(|t| t.join()) {
             Some(Ok(Ok(s))) => s,
-            Some(Ok(Err(e))) => return Err(e),
-            _ => return Err(Error::Runtime("the stream's spool stopped".into())),
+            Some(Ok(Err(e))) => {
+                self.end_watch();
+                return Err(e);
+            }
+            _ => {
+                self.end_watch();
+                return Err(Error::Runtime("the stream's spool stopped".into()));
+            }
         };
-        spool.finish(write_pos)?;
+        let done = spool.finish(write_pos);
+        self.end_watch();
+        done?;
         Ok(spool.take())
     }
 }
@@ -763,6 +859,7 @@ impl Drop for SpoolWorker {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        self.end_watch();
         self.flow.behind.store(0, Ordering::Relaxed);
         self.flow.behind_n.store(0, Ordering::Relaxed);
         self.flow.pending.store(0, Ordering::Relaxed);

@@ -15,9 +15,9 @@ WireSkein は、機材の種類ごとの **ドライバ** を通して取り込�
 | `Driver` | 機材の種類: `kind()`（取り込み元の頭の名前）、`about()`、`list()`（いま見える機材。それぞれ取り込み元付きの `Found`）、`open(address, &Open)` |
 | `Device` | 開いた機材。`close()` まで保持する: `facts()`（型番、シリアル、ファームウェア: 取り込みの `meta.probe`）、`hold()`、`caps()`、`capture(&Request, &Ctl)` |
 | `Hold` | ほかの利用者に対する排他の形: `Lease`（OEP: プローブが持ち、取り込み中は更新し、host が死ねば切れる）、`Lock`（USB のインターフェースの claim、tty のロック、ロックファイル）、`None` |
-| `Caps` | できること: 線、受ける速さ、`stream` と `memory`（どちらか、または両方）とその上限（`RateLimit`: 何本までなら毎秒何サンプルまで。メモリのバイト数。トリガの前を残せるか）、モード、トリガの種類、しきい値、縮約、送る `firmware`。`Caps::check(&Request)` は超える要求を理由付きで断る |
+| `Caps` | できること: 線、受ける速さ、`stream` と `memory`（どちらか、または両方）とその上限（`RateLimit`: 何本までなら毎秒何サンプルまで。メモリのバイト数。トリガの前を残せるか）、モード、トリガの種類、しきい値、縮約、送る `firmware`。`Caps::check(&Request)` は超える要求を理由付きで断る。`Caps::check_field` は同じ理由を、それがどの欄のことか（`request::Field`: 線、取り方、速さ、長さ、区切り、トリガ、トリガの前、閾値、間引き …）と一緒に返す（フォームがその欄に出す） |
 | `Request` | 何を取るか。どの機材でも同じ（Python の `wireskein.sources.Request`）: 名前と機材の id の組の線、速さ、サンプル数か時間、トリガと pretrigger、モード（`OneShot`、`Repeat`、`Stream`）、損失で止めるか続けるか、ストリームのファイルの置き場、しきい値 |
-| `Ctl` | 呼び手が取り込みを握る口: `stop()`（別のスレッドから）と、`Progress` を聞くこと（取り中か読み出し中か、受けたバイトとその総数、未処理、損失） |
+| `Ctl` | 呼び手が取り込みを握る口: `stop()`（別のスレッドから）、`Progress` を聞くこと（取り中か読み出し中か、受けたバイトとその総数、未処理、損失）、取れたものを見ること（`watching`: 200 ms ほどごとの `live::Live`。下を見てください） |
 | `Acquired` | 組み立てた取り込み: 区画（中に隙間のない ticks の塊）、各区画の線、落ちたもの、meta |
 | `Registry` | プログラムが知る種類。`crates/wireskein-sources::builtin()` が WireSkein のもの（`demo`、`oep`） |
 
@@ -26,6 +26,7 @@ WireSkein は、機材の種類ごとの **ドライバ** を通して取り込�
 - **受信の側は host を待たない**（`stream::Inlet`）。受けたものは、受けてまだ書き出していないもの全体に対する **バイト数の上限 1 本** の中でメモリで待つ（既定 512 MiB、`WIRESKEIN_CAPTURE_FLOW=budget=MIB`）。止まったディスクや混んだ host は未処理を増やすだけ。上限を超えると、流し続ける機材は自分のバッファに入る分だけ持ち、残りを落とす（`Inlet::try_put`）。それはストリームの位置の飛びとして見える。host の速さで読み出す機材は待つ（`Inlet::put`）。
 - **隙間は損失**（`spool::Spool`）。バイトはストリームの位置付きで来る。位置が飛んだら区画を閉じ、損失として記録する。損失があれば取り込みは失敗で、取れた所は保存する（`--on-loss stop` が既定で最初の損失で止まる、`continue` は最後まで）。1 つのファイルに複数の区画を持てる。
 - **詰めたサンプルを線に**（`packed`）。多くのロジアナは N 本の線を 1 サンプル 1・2・4 バイトに詰めて送る。`Format::Packed { width, positions }` が各線のビットを取り出し（8×8 のビットの転置。幅はいくつでもよく、バイト単位が速い）、spool が来るそばからディスクに書く。独自の並びの機材（OEP の形式 1）は `spool::BlockLayout` を渡す。
+- **取りながら見る**（`live`、`Ctl::watching`）。取り込み中に描く呼び手（デスクトップのアプリの波形）は `Ctl` に見る口を渡す。spool はまとめた分の各線の変化を数え、`stream::collect` の見回り（200 ms ほどごと）と終わりに `Live` を渡す: 区画（`part`、その `tick0`、サンプル `[first, first + samples)`）と線ごとに、前のレベルと、4096 個までなら変化そのもの、多ければ 2^shift サンプルの箱（箱の中の変化の数と両端のレベル。4096 箱まで。ビューの要約の層と同じ形）。64 サンプルの語ごとにビットをなめるだけで、仕事はデータの量に比例する。見る口は上限つきの列（`live::LiveQueue`、8）の後ろの専用のスレッドで呼ばれ、取り込みより遅いときは古い `Live` を捨てて数える（`Live::missed`）。受信の側と spool は見る口を待たない。取り込みはどちらにしても全部残る。**`stream::collect` を通るドライバは何もせずに持つ**。`SpoolWorker` を自分のループで回すドライバは最初のバイトの前に `spool.watch(ctl)` を 1 回呼ぶ（OEP の流しがそう）。共通の spool を使わないドライバは自分で `ctl.watcher()` を呼ぶ（受信の側では呼ばない）。
 - **書き出し** は wireskein-io（`save::to_capture`、`save::save`）。流れの数字は `meta.probe.link.flow`。
 
 ## 2. ドライバの足し方
@@ -44,7 +45,7 @@ wireskein-rs capture --list
 2. **`Driver::list`**: 挿さっているこの種類の機材（VID:PID、インターフェースのクラス、シリアル番号で）を、それぞれ `<kind>:<address>` で。
 3. **`Driver::open`**: アドレスを読み、機材を開き、保持する（USB のインターフェースを claim: `Hold::Lock`）。要るならファームウェアを送る（§3）。機材が自分について言うことを尋ねる。
 4. **`Device::caps`**: 線、`stream` と `memory`（線の本数ごとの上限付き）、トリガ、しきい値。`capture` は `caps.check(req)` から始める: 機材を超える要求は何も送る前に断る。
-5. **`Device::capture`**: 機材を設定し（速さ、線、しきい値、トリガ）、始め、共通の流れでデータを受ける - `stream::pipe(flow)` が受信の側と読む側を作る。受信の側（USB の IN 転送を多数並べたスレッド。`crates/wireskein-oep/src/transport.rs` と同じ形）が転送ごとのバイトをストリームの位置付きで置く。`stream::collect` が、時間・`Ctl::stop`・on-loss stop の損失まで、`Format::Packed` の `SpoolWorker` に読み込む。機材を止め、機材の facts と流れの報告を `meta.probe` に入れた `Acquired` を返す。機材が誤りで止まったら、損失（`stopped`）を足し、取れた所は残す。
+5. **`Device::capture`**: 機材を設定し（速さ、線、しきい値、トリガ）、始め、共通の流れでデータを受ける - `stream::pipe(flow)` が受信の側と読む側を作る。受信の側（USB の IN 転送を多数並べたスレッド。`crates/wireskein-oep/src/transport.rs` と同じ形）が転送ごとのバイトをストリームの位置付きで置く。`stream::collect` が、時間・`Ctl::stop`・on-loss stop の損失まで、`Format::Packed` の `SpoolWorker` に読み込む（来たものを `Ctl` の見る口に渡すので、アプリは取りながら描ける）。機材を止め、機材の facts と流れの報告を `meta.probe` に入れた `Acquired` を返す。機材が誤りで止まったら、損失（`stopped`）を足し、取れた所は残す。
 6. **`Device::close`**: 止めて、インターフェースを放す。
 7. **実機なしの試験**: §4 の観察の記録に書いた「機材が送るバイト」を与える代わりの受信の側を `stream::pipe` に通す。試しの機材の試験と同じ（上限の中の止まりは何も落とさない、超えたら損失、落とした塊は損失、誤り停止は取れた所を残す）。実機では `meta.probe` の数字と、既知の信号（プローブ自身の出力、信号発生器）で確かめる。試験対象の機材が「送ったつもり」のものを正解にしない。
 

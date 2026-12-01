@@ -128,6 +128,7 @@ pub struct Until {
 
 /// Read what `outlet` brings into `spool` until `until` (or the caller stops it, or a loss with on_loss stop); then
 /// tell the IN side to stop and take what it still sends (it ends by dropping its Inlet), and put it all together.
+/// `ctl`'s watcher (`Ctl::watching`) is told what came at each poll (about every 200 ms) and at the end.
 /// `write_pos`: the end of the data when the device stopped in error (nothing at or past it is data).
 pub fn collect(
     outlet: &Outlet,
@@ -137,6 +138,8 @@ pub fn collect(
     write_pos: impl FnOnce() -> Option<u64>,
 ) -> Result<Collected> {
     let t0 = Instant::now();
+    // a watcher sees what the spool puts together at each poll (never on this thread: the reading never waits)
+    spool.watch(ctl);
     let (mut chunks, mut bytes, mut end) = (0u64, 0u64, None);
     let mut last_work = Instant::now();
     let mut stopped = false;
