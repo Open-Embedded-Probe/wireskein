@@ -503,6 +503,10 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
             continue
         frames = _frame_items(_exp.layers_of(n), n)
         frame_clocks(cap, clk, frames)
+        k = _exp.LOWER.get(c["protocol"], "")
+        for own in (c.get(k), (c.get("layers") or {}).get(k)):     # the claim's frames as exported (final, all):
+            if isinstance(own, list) and own is not frames:          # their clocks too, as decode's
+                frame_clocks(cap, clk, own)
         speeds = clock_speeds(float(cap.rate), frames)
         c["reading"] = reading({"clock_speeds": speeds, **({"uninterpreted": un} if un is not None else {})}, frames,
                                cap, {"pins": c.get("roles") or {}, "protocol": c["protocol"]})
@@ -625,7 +629,8 @@ def _bus(res, cap: Capture, b: dict, depth: str, claimed: list) -> dict:
                 if ds:
                     out["devices"] = ds
         for k in (lay if "*" in b.get("layers", ()) else b.get("layers", ())):
-            if k in lay:                               # lower layers asked for by name (a pulse, a sampling edge)
+            if k in lay and k != "devices":            # lower layers asked for by name (a pulse, a sampling edge);
+                # the devices are the bus's own (depth device), not a layer of its result
                 out["result"][k] = lay[k]
         if b["protocol"] == "spi" and b["params"].get("bit_order") == "lsb":
             _lsb_first(out, b)

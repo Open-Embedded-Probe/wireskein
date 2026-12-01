@@ -242,8 +242,8 @@ def _keys(lay: dict) -> dict:
 @pytest.mark.skipif(not _rust.built(), reason="the Rust core (wireskein._core) not built")
 def test_the_engines_differ_only_as_documented(captures, monkeypatch):
     """docs/analysis-format.md §5's differences that these captures show, so that a change to either engine that
-    ends one comes back to the docs: SPI transfers in analyze's claims timed by Rust only, a decode's `devices`
-    layer in `result` from Python only (layers: ["*"]), and otherwise the same layers with the same keys."""
+    ends one comes back to the docs; and that the SPI transfers in analyze's claims are timed by both, a decode's
+    `devices` is the bus's and in neither's `result` (layers: ["*"]), otherwise the same layers with the same keys."""
     def run(env, fn):
         monkeypatch.delenv(_engines.ENGINE_ENV, raising=False)
         if env:
@@ -258,13 +258,10 @@ def test_the_engines_differ_only_as_documented(captures, monkeypatch):
         lp = [_keys(c["layers"]) for p in py["parts"] for c in p["claims"] if c["protocol"] == name]
         lr = [_keys(c["layers"]) for p in rs["parts"] for c in p["claims"] if c["protocol"] == name]
         if name == "spi":
-            for x in lr:
-                assert {"period_ns", "high_ns"} <= set(x["transfers"])
-                x["transfers"] = [k for k in x["transfers"] if k not in ("period_ns", "high_ns")]
+            assert all({"period_ns", "high_ns"} <= set(x["transfers"]) for x in lp + lr)     # timed by both
         assert lp and lp == lr, name
         every = {**spec, "buses": [{**b, "layers": ["*"]} for b in spec["buses"]]}
         py, rs = (run(e, lambda p=path, s=every: decode.decode_file(p, s)) for e in ("none", None))
         for bp, br in zip((b for p in py["parts"] for b in p["buses"]), (b for p in rs["parts"] for b in p["buses"])):
-            assert ("devices" in bp["result"]) == ("devices" in bp) and "devices" not in br["result"]
-            bp["result"].pop("devices", None)
+            assert "devices" not in bp["result"] and "devices" not in br["result"]     # the bus's own, not a layer
             assert _keys(bp["result"]) == _keys(br["result"]), name

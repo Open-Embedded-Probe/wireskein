@@ -243,9 +243,6 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
   変わると、Rust はデータのビット、Python は STOP と読む（Rust の方が語が 1 つ多い）。
 - SPI: 遅く標本した速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。転送の `s` と `e`: Rust は読んだ窓
   （CS の窓か、クロックのかたまり）、Python は最初と最後の標本の辺（ビット・語・モードは同じ）。
-- analyze の主張の SPI の `transfers`: Rust はそれぞれに `period_ns` と `high_ns` を付け、Python は付けない（decode の
-  `result` ではどちらも付ける）。
-- 指定の `layers: ["*"]`: Python は層 `devices` を `result` にも出し、Rust はバスの上だけ。
 - `params` と `evidence`: 書いたキーのほかは、エンジンごと（I2C: Python は `sample_edge`、`declared`、Rust は
   `deglitch`、`clean`: I2C の入力が見るとおりの線で読んだときは `i2c_input`、Python の同じ名前の見方。SPI: Python は
   レベルを指定しないと `cs_active` が null、`declared`、`delimiter`、Rust は `cs_active` に読んだレベル、`clean`）。

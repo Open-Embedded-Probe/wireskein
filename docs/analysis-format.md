@@ -249,9 +249,6 @@ Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where t
 - SPI: a fast clock sampled slowly may be read on the other edge (`bits.sample_edge`). A transfer's `s` and `e`: Rust
   the window it read (a select's, or a burst of the clock), Python its first and last sampling edge (the bits, words
   and modes the same).
-- SPI `transfers` in analyze's claims: Rust gives each its `period_ns` and `high_ns`, Python does not (both do in a
-  decode's `result`).
-- A decode spec's `layers: ["*"]`: Python gives the `devices` layer in `result` too, Rust on the bus only.
 - `params` and `evidence`: beyond the documented keys, each engine's own (I2C: Python `sample_edge`, `declared`, Rust
   `deglitch`, `clean`: `i2c_input` where read on the lines as an I2C input sees them, as Python's view of that name;
   SPI: Python `cs_active` null where the level was not told, `declared`, `delimiter`, Rust `cs_active` the level

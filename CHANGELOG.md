@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) The two engines' documents agree in two more places: Python's analyze gives an SPI claim's `transfers` their `period_ns` and `high_ns` as Rust's does (and as both did in decode); a decode spec's `layers: ["*"]` no longer puts `devices` in a bus's `result` in Python (the bus's own `devices`, at depth device, as Rust's). docs/analysis-format.md §5 lists neither now.
+- (JA) 2 つのエンジンの文書が、さらに 2 か所でそろった: Python の analyze も、SPI の主張の `transfers` に `period_ns` と `high_ns` を Rust と同じく付ける（decode ではもともと両方付けていた）。decode の指定の `layers: ["*"]` で、Python がバスの `result` に `devices` を入れなくなった（深さ device のバス自身の `devices`。Rust と同じ）。docs/analysis-format.md §5 から両方を外した。
 - (EN) The Rust core on the latest majors of its dependencies: zip 9 (was 2), toml 1 (0.8), sha2 0.11 (0.10). zip 9 deflates with zlib-rs, so a channel's data is deflated at level 2 (was 1): on the 12 largest files of tests/data a WireSkein file comes to 70 % of the size it had, in less time; a .sr a little smaller.
 - (JA) Rust のコアの依存を最新のメジャー版に: zip 9（2 から）、toml 1（0.8）、sha2 0.11（0.10）。zip 9 の deflate は zlib-rs なので、チャンネルのデータを level 2（1 だった）で縮める。tests/data の大きい 12 ファイルで、WireSkein のファイルは前の 70 % の大きさ、時間は短く、.sr も少し小さい。
 - (EN) A loss after the last part is written `stopped: true` by both writers, whatever the source said: no part follows it (wireskein-format §3.4). A stream whose end was dropped was `stopped: false`.
