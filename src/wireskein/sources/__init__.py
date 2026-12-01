@@ -71,6 +71,8 @@ class Request:
                                              # client's record of this port and probe; []: keep the boot speed)
     glitch_filter_ns: int | None = None      # oep: the probe's glitch filter on every logic line: pulses shorter than
                                              # this dropped (the width it used: meta.probe.glitch_filter_ns)
+    threshold_v: float | None = None         # the logic threshold in volts, for a device that sets one (the Rust
+                                             # drivers; meta.probe.threshold_v)
 
     def __post_init__(self):
         names = [n for n, _ in self.channels] + [n for n, *_ in self.analog]

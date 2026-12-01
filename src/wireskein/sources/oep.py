@@ -26,6 +26,9 @@ def capture(target: str, req: Request) -> Result:
     from .. import _rust
     if _rust.captures(target, req):                     # WIRESKEIN_RUST=capture (wireskein._rust): wireskein-oep
         return _from_rust(*_rust.source_capture("oep:" + target, req))
+    if getattr(req, "threshold_v", None) is not None:
+        raise ValueError("--threshold is set by the Rust driver (wireskein-oep): this route goes through "
+                         "oep-client-python, which does not set one")
     try:
         from oep_client import acquire
     except ImportError as e:

@@ -172,6 +172,10 @@ impl Args {
                 out.pos.push(a.clone());
                 continue;
             }
+            if a == "-h" || a == "--help" {
+                print_usage(takes);
+                std::process::exit(0);
+            }
             let (name, inline) = match a.split_once('=') {
                 Some((n, v)) if n.starts_with("--") => (n.to_string(), Some(v.to_string())),
                 _ => (a.clone(), None),
@@ -213,10 +217,41 @@ impl Args {
     }
 }
 
+/// A subcommand's -h / --help: what it takes, on stdout (exit 0, as argparse's).
+fn print_usage(takes: &Takes) {
+    let mut it = std::env::args().skip(1);
+    let mut cmd = String::new();
+    while let Some(a) = it.next() {
+        if a == "--definitions" {
+            it.next();
+        } else if !a.starts_with("--definitions=") {
+            cmd = a;
+            break;
+        }
+    }
+    println!("usage: {PROG} {cmd} [options] ...");
+    let mut opts: Vec<String> = takes.flags.iter().map(|f| f.to_string()).collect();
+    opts.extend(takes.values.iter().map(|v| format!("{v} VALUE")));
+    opts.extend(takes.lists.iter().map(|(l, n)| match n {
+        Some(n) => format!("{l} VALUE x{n}"),
+        None => format!("{l} VALUE ..."),
+    }));
+    if !opts.is_empty() {
+        println!();
+        println!("options:");
+        for o in opts {
+            println!("  {o}");
+        }
+    }
+    println!();
+    println!("What each one means: `wireskein {cmd} -h` and docs/interface.md.");
+}
+
 /// A usage error (argparse's): exit 2.
 pub fn usage_error(cmd: &str, msg: &str) -> ExitCode {
-    eprintln!("usage: {PROG} {cmd} ... (see {PROG} --help)");
-    eprintln!("{PROG} {cmd}: error: {msg}");
+    let at = if cmd.is_empty() { PROG.to_string() } else { format!("{PROG} {cmd}") };
+    eprintln!("usage: {at} ... (see {PROG} --help)");
+    eprintln!("{at}: error: {msg}");
     ExitCode::from(2)
 }
 
@@ -334,16 +369,12 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     let run = std::path::Path::new(run);
     let mut rep = match wireskein_verify::verify(run) {
         Ok(r) => r,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
+        Err(e) => return fail("verify", &e.to_string()),
     };
     if a.has("--mark")
         && let Err(e) = wireskein_verify::mark(run, &rep)
     {
-        eprintln!("{e}");
-        return ExitCode::from(2);
+        return fail("verify", &e.to_string());
     }
     if !a.has("--log") {
         rep.remove("log");
@@ -364,14 +395,12 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     if let Some(f) = a.get("--json")
         && let Err(e) = write(f, rep.dumps())
     {
-        eprintln!("{e}");
-        return ExitCode::from(2);
+        return fail("verify", &e);
     }
     if let Some(f) = a.get("--junit")
         && let Err(e) = write(f, wireskein_verify::junit(&rep, allow))
     {
-        eprintln!("{e}");
-        return ExitCode::from(2);
+        return fail("verify", &e);
     }
     if wireskein_verify::failed(&rep, allow) {
         ExitCode::FAILURE
@@ -414,8 +443,7 @@ fn main() -> ExitCode {
         }
     }
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
-        help();
-        return ExitCode::from(2);
+        return usage_error("", "the following arguments are required: cmd");
     };
     let rest = &args[1..];
     match cmd {

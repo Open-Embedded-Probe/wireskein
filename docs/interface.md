@@ -4,7 +4,7 @@
 
 This document states what WireSkein offers its users to build on: the `wireskein` and `wireskein-rs` commands (subcommands, options, exit codes, stdout and stderr, environment variables) and the public Python API. The file formats have their own documents ([file format](wireskein-format.md), [run format](run-format.md), [analysis format](analysis-format.md)).
 
-> **Status: a proposal for the maintainer to review.** Each item is marked **S** (stable: to be kept for 1.0) or **P** (provisional: may change before or after 1.0). The split is proposed from how well each item is already documented (README, docs/) and tested (tests/); it has not been decided. The facts are those of version 0.1.1.
+> **Status: the contract for 1.0.** Each item is marked **S** (stable: kept for 1.0) or **P** (provisional: may change before or after 1.0). An item is S when it is documented (README, docs/) and tested (tests/), and is not being redesigned; the rest is P. The facts are those of the current version; `tests/test_cli_contract.py` checks the conventions of §3 on both commands.
 
 What "stable" would mean: from 1.0, a stable item is not removed or changed in meaning within a major version. Additions (a new subcommand, option, JSON key, check, protocol) are not changes. Until 1.0, incompatible changes are allowed ([design decisions](design.md) §1), so S here is the list to settle before 1.0, not a promise for 0.x.
 
@@ -33,7 +33,7 @@ The two are compared side by side in tests/test_rust_cli.py: the same stdout, st
 | `attach FILE NAME [SRC]` | Stores a file as `attach/NAME` | `--text TEXT`, `--replace` | S |
 | `annotate FILE` | The decoding as rows for the viewer (`decode/annotations.json`) | `--save`, `--hint`, `--threshold` | P |
 | `align FILE` | Aligns analog tracks to the logic ticks, or the file onto another (`attach/alignment.json`) | `--reference CH` (required), `--via CH` (required), `--to OTHER`, `--threshold`, `--max-ppm X`, `--max-offset T`, `--apply-to A,B`, `--save` | P |
-| `capture` | Captures from a device into a file | `--source KIND:ADDRESS` (required), `-o`/`--output OUT` (required), `--channels`, `--analog`, `--rate`, `--samples`, `--analog-rate`, `--analog-samples`, `--trigger`, `--pretrigger`, `--arm pretrigger\|now`, `--mode oneshot\|stream\|repeat`, `--segments K`, `--duration T`, `--on-loss stop\|continue`, `--glitch-filter NS`, `--timeout S`, `--fast RATES`, `--note TEXT` | S (command, `--source`, `-o`, `--channels`, `--rate`, `--samples`, `--trigger`, `--pretrigger`, `--mode`, `--duration`, `--on-loss`, `--note`); P (the rest; the source kinds and their addresses) |
+| `capture` | Captures from a device into a file | `--source KIND:ADDRESS` (required), `-o`/`--output OUT` (required), `--list` (the devices the drivers see now, `SOURCE<TAB>LABEL`; `--source KIND` narrows; nothing else needed), `--threshold VOLTS` (the logic threshold, for a device that sets one: the Rust drivers), `--channels`, `--analog`, `--rate`, `--samples`, `--analog-rate`, `--analog-samples`, `--trigger`, `--pretrigger`, `--arm pretrigger\|now`, `--mode oneshot\|stream\|repeat`, `--segments K`, `--duration T`, `--on-loss stop\|continue`, `--glitch-filter NS`, `--timeout S`, `--fast RATES`, `--note TEXT` | S (command, `--source`, `-o`, `--channels`, `--rate`, `--samples`, `--trigger`, `--pretrigger`, `--mode`, `--duration`, `--on-loss`, `--note`); P (the rest, with `--list` and `--threshold`; the source kinds and their addresses) |
 | `gui [PATH]` | The viewer in the browser (a local server) | `--port N`, `--no-browser` | P (the viewer is being redesigned) |
 
 Global options, before the subcommand:
@@ -51,7 +51,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 
 | Code | When |
 | --- | --- |
-| 0 | Done (for `verify`: no result fails) |
+| 0 | Done (for `verify`: no result fails); `-h` / `--help` (on stdout) |
 | 1 | The command failed: an error said on stderr as `PROG CMD: MESSAGE` (a file not found, not readable, refused); `verify` with a result that fails (`ng`, or `unchecked` without `--allow-unchecked`); `capture` that lost data (the file is kept, the losses said on stderr); `segments` with no marker stream |
 | 2 | A usage error: an unknown subcommand or option, a missing argument, a value not among the choices (`PROG CMD: error: MESSAGE` on stderr) |
 
@@ -86,7 +86,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | Module | Names | Status |
 | --- | --- | --- |
 | `wireskein.capture` | `read`, `write`, `Capture`, `Part`, `Channel`, `Events`, `Reduced`, `Analog`, `logic`, `events`, `analog_raw`, `analog_volts`, `from_interleaved`, `pack`, `attach`, `attachments`, `note`, `notes`, `markers`, `add_markers`, `annotations`, `write_annotations` (its `__all__`). Standard library only for reading and writing | S |
-| `wireskein.runlog` | `Recorder` (and its `section`, `heading`, `capture`, `armed`, `expect`, `result`, `probe_lines`, `use_clock`, `close`), the check builders (`becomes`, `square`, `level`, `starts`, `ends`, `only_moving`, `pulses`, `i2c`, `i2c_timing`, `spi`, `qspi`, `uart`, `rs485`, `can`, `lin`, `onewire`, `ir`, `rgb_led`, `i2s`, `spdif`, `quadrature`, `sd_spi`, `phase`, `skew`, `dead_time`, `voltage`, `protocol`, `trim`), `FORMAT`. Standard library only | S (`Recorder`, the builders documented in [capture-test-guide](capture-test-guide.md) §4); P (builders added since: `can`, `rs485`, `qspi`, `protocol`) |
+| `wireskein.runlog` | `Recorder` (and its `section`, `heading`, `capture`, `armed`, `expect`, `result`, `probe_lines`, `use_clock`, `close`), the check builders (`becomes`, `square`, `level`, `starts`, `ends`, `only_moving`, `pulses`, `i2c`, `i2c_timing`, `spi`, `qspi`, `uart`, `rs485`, `can`, `lin`, `onewire`, `ir`, `rgb_led`, `i2s`, `spdif`, `quadrature`, `sd_spi`, `phase`, `skew`, `dead_time`, `voltage`, `protocol`, `trim`), `FORMAT`. Standard library only | S (`Recorder` and every builder, as [capture-test-guide](capture-test-guide.md) §4 and [protocols](protocols.md) document them) |
 | `wireskein.verify` | `verify`, `sections`, `failed`, `dumps`, `junit`, `summary_line`, `REPORT_FORMAT`; `lines` (its text is for people) | S; `lines`' text P |
 | `wireskein.decode` | `analyze_file`, `decode_file`, `analyze`, `export`, `dumps`, `annotations`, `annotations_file`, `as_logic`, `states`, `states_file` | S (`analyze_file`, `decode_file`, `analyze` + `export`); P (the rest; the keyword arguments for splitting, items and depth) |
 | `wireskein.sources` | `Request`, `Result`, `capture`, `run`; the source kinds `oep:`, `sigrok:`, `demo:` | P (devices are being added: [devices](devices.md)) |
@@ -95,18 +95,13 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 
 ## 6. Where the two command lines differ
 
-As found at 0.1.1. Each is either a part `wireskein-rs` does not have yet or a difference to settle before 1.0.
+What `wireskein-rs` does not have yet, and where its text is shorter. The conventions of §3 (exit codes, stdout and stderr, `-` for stdout) are the same in both.
 
 | Where | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
 | `gui` | The viewer | Exit 2: "gui is not in the Rust command line yet: use `wireskein gui`" |
 | `--definitions DIR` with declared protocols (`protocols/*.toml`) or marker dialects (`markers/*.toml`) | Read | Exit 2 ("read by Python's wireskein only"); only `devices/` is read |
 | `capture` sources | `oep:` (through the Rust client where it can, else oep-client-python: a broker, `tcp://HOST` without a port, ...), `sigrok:`, `demo:` | `oep:` (USB bulk, HID, CDC, TCP, DNS-SD, a serial port) and `demo:`; the others refused with a pointer to `wireskein capture` |
-| `capture --list` | Not an option (exit 2) | Lists the sources it can see (`SOURCE<TAB>LABEL`), `--source KIND` to narrow |
-| `capture --threshold V` | Not an option (exit 2) | The logic threshold, for a device that sets one |
-| `verify` of a run that cannot be read (no directory, no `run.json`) | The message, exit 1 | The message, exit 2 |
-| `verify --json -`, `--junit -` | Writes a file named `-` | Writes to stdout |
-| No subcommand | Usage and error on stderr, exit 2 | Its help on stdout, exit 2 |
-| `CMD -h` | The subcommand's help, exit 0 | A usage error, exit 2 (`wireskein-rs -h` prints the help) |
 | A usage error's first line | argparse's full usage | `usage: wireskein-rs CMD ... (see wireskein-rs --help)` (the error line has the same form) |
+| `CMD -h` | Each option with what it means | The options it takes, and a pointer to `wireskein CMD -h` and this document |
 | The engine | Rust's by default; Python's with `WIRESKEIN_ENGINE=python` or `WIRESKEIN_RUST` | Rust's always |

@@ -712,6 +712,7 @@ def _request_doc(req) -> dict:
            "timeout_s": float(req.timeout_s), "resolution": {k: [m, int(d)] for k, (m, d) in req.resolution.items()},
            "mode": req.mode, "duration_s": req.duration_s, "segments": req.segments, "on_loss": req.on_loss,
            "spool_dir": req.spool_dir, "glitch_filter_ns": req.glitch_filter_ns,
+           "threshold_v": getattr(req, "threshold_v", None),
            "analog": [[n, cid, fe] for n, cid, fe in req.analog], "analog_rate_hz": req.analog_rate_hz,
            "analog_samples": req.analog_samples, "fast": None if req.fast is None else [int(r) for r in req.fast]}
 
@@ -727,6 +728,12 @@ def oep_capture(target: str, req) -> tuple[dict, list]:
     """One capture from an OEP probe by wireskein-oep (as oep-client-python's acquire.capture_at), the oep kind's
     driver: (the document, the channels' data)."""
     return source_capture("oep:" + target, req)
+
+
+def source_list(kind: str | None = None) -> dict:
+    """The devices the Rust drivers see now ({"found": [{source, label, ...}], "failed": [[kind, error]]}), of one
+    kind or all (`wireskein capture --list`)."""
+    return json.loads(core().source_list(kind))
 
 
 def source_kinds() -> list[str]:

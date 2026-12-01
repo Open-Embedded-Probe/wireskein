@@ -4,7 +4,7 @@
 
 この文書は、WireSkein が利用者に、その上に組み立ててよいものとして出すものを書きます: `wireskein` と `wireskein-rs` のコマンド（サブコマンド、オプション、終了コード、標準出力と標準エラー、環境変数）と、公開の Python の API です。ファイルの形式は、それぞれの文書にあります（[ファイル形式](wireskein-format.ja.md)、[記録の形式](run-format.ja.md)、[分析の形式](analysis-format.ja.md)）。
 
-> **状態: 保守者が見直すための提案です。** 各項目に **S**（安定: 1.0 に向けて保つ）か **P**（暫定: 1.0 の前にも後にも変わりうる）を付けました。分け方は、それぞれが今どれだけ文書（README、docs/）に書かれ、試験（tests/）されているかから提案したもので、決まったものではありません。事実は版 0.1.1 のものです。
+> **状態: 1.0 に向けた約束です。** 各項目に **S**（安定: 1.0 に向けて保つ）か **P**（暫定: 1.0 の前にも後にも変わりうる）を付けました。文書（README、docs/）に書かれ、試験（tests/）があり、作り直しの途中でないものを S、ほかを P にしています。事実は今の版のものです。§3 の決まりは `tests/test_cli_contract.py` が両方のコマンドで確かめます。
 
 「安定」の意味（案）: 1.0 から、安定の項目は、同じ大きい版の中で消したり意味を変えたりしません。足すこと（新しいサブコマンド、オプション、JSON のキー、検査、プロトコル）は変更ではありません。1.0 までは互換のない変更をしてよいので（[設計の決定](design.ja.md) §1）、ここの S は 1.0 の前に固める一覧で、0.x の間の約束ではありません。
 
@@ -33,7 +33,7 @@
 | `attach FILE NAME [SRC]` | ファイルを `attach/NAME` として入れる | `--text TEXT`、`--replace` | S |
 | `annotate FILE` | 復号をビューア用の行にする（`decode/annotations.json`） | `--save`、`--hint`、`--threshold` | P |
 | `align FILE` | アナログの線をロジックの刻みに、またはファイルを別のファイルに合わせる（`attach/alignment.json`） | `--reference CH`（必須）、`--via CH`（必須）、`--to OTHER`、`--threshold`、`--max-ppm X`、`--max-offset T`、`--apply-to A,B`、`--save` | P |
-| `capture` | 機材から取ってファイルにする | `--source KIND:ADDRESS`（必須）、`-o`/`--output OUT`（必須）、`--channels`、`--analog`、`--rate`、`--samples`、`--analog-rate`、`--analog-samples`、`--trigger`、`--pretrigger`、`--arm pretrigger\|now`、`--mode oneshot\|stream\|repeat`、`--segments K`、`--duration T`、`--on-loss stop\|continue`、`--glitch-filter NS`、`--timeout S`、`--fast RATES`、`--note TEXT` | S（コマンド、`--source`、`-o`、`--channels`、`--rate`、`--samples`、`--trigger`、`--pretrigger`、`--mode`、`--duration`、`--on-loss`、`--note`）。P（ほか。取り込み元の種類とそのアドレス） |
+| `capture` | 機材から取ってファイルにする | `--source KIND:ADDRESS`（必須）、`-o`/`--output OUT`（必須）、`--list`（今ドライバから見える機材を `SOURCE<TAB>LABEL` で。`--source KIND` で絞る。ほかは要らない）、`--threshold VOLTS`（ロジックの閾値。閾値を設定できる機材、Rust のドライバ）、`--channels`、`--analog`、`--rate`、`--samples`、`--analog-rate`、`--analog-samples`、`--trigger`、`--pretrigger`、`--arm pretrigger\|now`、`--mode oneshot\|stream\|repeat`、`--segments K`、`--duration T`、`--on-loss stop\|continue`、`--glitch-filter NS`、`--timeout S`、`--fast RATES`、`--note TEXT` | S（コマンド、`--source`、`-o`、`--channels`、`--rate`、`--samples`、`--trigger`、`--pretrigger`、`--mode`、`--duration`、`--on-loss`、`--note`）。P（ほか。`--list` と `--threshold`、取り込み元の種類とそのアドレス） |
 | `gui [PATH]` | ブラウザのビューア（手元のサーバ） | `--port N`、`--no-browser` | P（ビューアは作り直し中） |
 
 全体のオプション（サブコマンドの前）:
@@ -51,7 +51,7 @@
 
 | コード | いつ |
 | --- | --- |
-| 0 | 済んだ（`verify` では、落ちる結果が無い） |
+| 0 | 済んだ（`verify` では、落ちる結果が無い）。`-h` / `--help`（標準出力に） |
 | 1 | コマンドが失敗した: 誤りを標準エラーに `PROG CMD: MESSAGE` と出す（ファイルが無い、読めない、断った）。`verify` で落ちる結果がある（`ng`、または `--allow-unchecked` なしの `unchecked`）。`capture` でデータが落ちた（ファイルは残し、欠落を標準エラーに出す）。`segments` でマーカーの流れが無い |
 | 2 | 使い方の誤り: 知らないサブコマンドやオプション、足りない引数、選択肢に無い値（標準エラーに `PROG CMD: error: MESSAGE`） |
 
@@ -86,7 +86,7 @@
 | モジュール | 名前 | 状態 |
 | --- | --- | --- |
 | `wireskein.capture` | `read`、`write`、`Capture`、`Part`、`Channel`、`Events`、`Reduced`、`Analog`、`logic`、`events`、`analog_raw`、`analog_volts`、`from_interleaved`、`pack`、`attach`、`attachments`、`note`、`notes`、`markers`、`add_markers`、`annotations`、`write_annotations`（その `__all__`）。読み書きは標準ライブラリだけ | S |
-| `wireskein.runlog` | `Recorder`（と、その `section`、`heading`、`capture`、`armed`、`expect`、`result`、`probe_lines`、`use_clock`、`close`）、検査を作る関数（`becomes`、`square`、`level`、`starts`、`ends`、`only_moving`、`pulses`、`i2c`、`i2c_timing`、`spi`、`qspi`、`uart`、`rs485`、`can`、`lin`、`onewire`、`ir`、`rgb_led`、`i2s`、`spdif`、`quadrature`、`sd_spi`、`phase`、`skew`、`dead_time`、`voltage`、`protocol`、`trim`）、`FORMAT`。標準ライブラリだけ | S（`Recorder`、[キャプチャで試験する](capture-test-guide.ja.md) §4 に書いた関数）。P（後から足した `can`、`rs485`、`qspi`、`protocol`） |
+| `wireskein.runlog` | `Recorder`（と、その `section`、`heading`、`capture`、`armed`、`expect`、`result`、`probe_lines`、`use_clock`、`close`）、検査を作る関数（`becomes`、`square`、`level`、`starts`、`ends`、`only_moving`、`pulses`、`i2c`、`i2c_timing`、`spi`、`qspi`、`uart`、`rs485`、`can`、`lin`、`onewire`、`ir`、`rgb_led`、`i2s`、`spdif`、`quadrature`、`sd_spi`、`phase`、`skew`、`dead_time`、`voltage`、`protocol`、`trim`）、`FORMAT`。標準ライブラリだけ | S（`Recorder` と検査を作る関数の全部。[キャプチャで試験する](capture-test-guide.ja.md) §4 と [プロトコル](protocols.ja.md) のとおり） |
 | `wireskein.verify` | `verify`、`sections`、`failed`、`dumps`、`junit`、`summary_line`、`REPORT_FORMAT`。`lines`（文面は人のため） | S。`lines` の文面は P |
 | `wireskein.decode` | `analyze_file`、`decode_file`、`analyze`、`export`、`dumps`、`annotations`、`annotations_file`、`as_logic`、`states`、`states_file` | S（`analyze_file`、`decode_file`、`analyze` と `export`）。P（ほか。分けて読む、項目、深さのキーワード引数） |
 | `wireskein.sources` | `Request`、`Result`、`capture`、`run`。取り込み元の種類 `oep:`、`sigrok:`、`demo:` | P（機材を足していく途中: [取り込み機材](devices.ja.md)） |
@@ -95,18 +95,13 @@
 
 ## 6. 二つのコマンドラインの違い
 
-0.1.1 で見つけたもの。どれも、`wireskein-rs` にまだ無い部分か、1.0 の前に決める違いです。
+`wireskein-rs` にまだ無いものと、その文言が短いところです。§3 の決まり（終了コード、標準出力と標準エラー、`-` で標準出力）は両方で同じです。
 
 | どこ | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
 | `gui` | ビューア | 終了コード 2: 「gui is not in the Rust command line yet: use `wireskein gui`」 |
 | 宣言したプロトコル（`protocols/*.toml`）やマーカーの方言（`markers/*.toml`）を持つ `--definitions DIR` | 読む | 終了コード 2（「read by Python's wireskein only」）。`devices/` だけ読む |
 | `capture` の取り込み元 | `oep:`（できれば Rust のクライアント、ほかは oep-client-python: ブローカー、ポートなしの `tcp://HOST` など）、`sigrok:`、`demo:` | `oep:`（USB bulk、HID、CDC、TCP、DNS-SD、シリアルポート）と `demo:`。ほかは `wireskein capture` を指して断る |
-| `capture --list` | オプションに無い（終了コード 2） | 見える取り込み元を並べる（`SOURCE<TAB>LABEL`）。`--source KIND` で絞る |
-| `capture --threshold V` | オプションに無い（終了コード 2） | ロジックの閾値（閾値を設定できる機材） |
-| 読めない記録の `verify`（ディレクトリが無い、`run.json` が無い） | 文言、終了コード 1 | 文言、終了コード 2 |
-| `verify --json -`、`--junit -` | `-` という名前のファイルに書く | 標準出力に書く |
-| サブコマンドなし | 使い方と誤りを標準エラーに、終了コード 2 | ヘルプを標準出力に、終了コード 2 |
-| `CMD -h` | サブコマンドのヘルプ、終了コード 0 | 使い方の誤り、終了コード 2（`wireskein-rs -h` はヘルプを出す） |
 | 使い方の誤りの 1 行目 | argparse の全部の使い方 | `usage: wireskein-rs CMD ... (see wireskein-rs --help)`（誤りの行は同じ形） |
+| `CMD -h` | 各オプションとその意味 | 受け取るオプションと、`wireskein CMD -h` とこの文書への案内 |
 | エンジン | 既定は Rust。`WIRESKEIN_ENGINE=python` や `WIRESKEIN_RUST` で Python | 常に Rust |

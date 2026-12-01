@@ -400,8 +400,36 @@ def gui_cmd(args) -> None:
     gui.main(args.path, args.port, not args.no_browser)
 
 
+def _usage_error(cmd: str, msg: str) -> int:
+    """A usage error found after parsing (argparse's form and exit code 2)."""
+    print(f"usage: wireskein {cmd} ... (see wireskein {cmd} -h)\nwireskein {cmd}: error: {msg}", file=sys.stderr)
+    return 2
+
+
+def _volts(text: str) -> float:
+    try:
+        return float(text.rstrip("Vv"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid volts: {text!r}") from None
+
+
 def capture_cmd(args) -> None:
     from . import sources
+    if args.list:
+        from . import _rust
+        kind = args.source.split(":", 1)[0] if args.source else None
+        if not _rust.built():
+            raise RuntimeError("--list asks the Rust drivers, and this install has no Rust core")
+        doc = _rust.source_list(kind)
+        for f in doc["found"]:
+            print(f"{f['source']}\t{f['label']}")
+        for k, e in doc["failed"]:
+            print(f"{k}: {e}", file=sys.stderr)
+        return
+    if not args.source or not args.output:
+        raise SystemExit(_usage_error("capture", "the following arguments are required: "
+                                      + ", ".join(n for n, v in (("--source", args.source), ("-o/--output", args.output))
+                                                  if not v)))
     logic = sources.parse_channels(args.channels or "")
     rate = args.rate or (args.analog_rate if not logic else None)        # analog only: its own rate / samples do
     samples = args.samples or (args.analog_samples if not logic else None)
@@ -421,7 +449,8 @@ def capture_cmd(args) -> None:
         analog=sources.parse_analog(args.analog) if args.analog else [],
         analog_rate_hz=sources.parse_count(args.analog_rate) if args.analog_rate else None,
         analog_samples=sources.parse_count(args.analog_samples) if args.analog_samples else None,
-        resolution=sources.parse_resolution(args.channels or ""), fast=sources.parse_fast(args.fast), glitch_filter_ns=args.glitch_filter)
+        resolution=sources.parse_resolution(args.channels or ""), fast=sources.parse_fast(args.fast), glitch_filter_ns=args.glitch_filter,
+        threshold_v=args.threshold)
     out = sources.capture(args.source, req, args.output)
     if args.note:
         from . import _fileformat as fileformat
@@ -672,10 +701,13 @@ def verify_cmd(args) -> None:
     for line in verify.lines(rep, ok=True, notices=args.verbose):
         print(line)
     print(verify.summary_line(rep))
-    if args.json:
-        args.json.write_text(verify.dumps(rep))
-    if args.junit:
-        args.junit.write_text(verify.junit(rep, args.allow_unchecked))
+    for f, text in ((args.json, lambda: verify.dumps(rep)), (args.junit, lambda: verify.junit(rep, args.allow_unchecked))):
+        if f is None:
+            continue
+        if str(f) == "-":                                   # stdout, after the lines (as wireskein-rs)
+            print(text())
+        else:
+            f.write_text(text())
     sys.exit(1 if verify.failed(rep, args.allow_unchecked) else 0)
 
 
@@ -733,8 +765,8 @@ def main() -> None:
     sg.add_argument("--out", type=Path, default=None)
     vf = sub.add_parser("verify", help="check a recorded run (wireskein.runlog) against its expectations")
     vf.add_argument("run", type=Path, help="run directory with run.json")
-    vf.add_argument("--junit", type=Path, default=None, help="also write JUnit XML")
-    vf.add_argument("--json", type=Path, default=None, help="write the full report (with measured values)")
+    vf.add_argument("--junit", type=Path, default=None, help="also write JUnit XML; - for stdout")
+    vf.add_argument("--json", type=Path, default=None, help="write the full report (with measured values); - for stdout")
     vf.add_argument("--log", action="store_true", help="include the host log (markers, commands, replies) in --json")
     vf.add_argument("--allow-unchecked", action="store_true",
                     help="checks that could not be made (a pin not captured, ...) do not fail the run")
@@ -762,7 +794,9 @@ def main() -> None:
                     help="of a capture in parts (wireskein-format §3.4): write this one (from 0) on its own; .sr and "
                          "VCD hold one gapless run")
     cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)")
-    cp.add_argument("--source", required=True, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
+    cp.add_argument("--list", action="store_true", help="list the devices the Rust drivers see now "
+                    "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")
+    cp.add_argument("--source", default=None, help="oep:<address> (oep://UNIT_ID[?via=usb|cdc|net|tcp:HOST:PORT|"
                          "tty:PATH], a serial port, tcp://HOST:PORT), sigrok:<driver> or demo:<options> (the demo "
                          "device, no hardware: the Rust core's)")
     cp.add_argument("--fast", default=None, help="oep: the rates a UART probe's link is raised to for reading back "
@@ -799,7 +833,9 @@ def main() -> None:
                          "it) or at once (an early trigger leaves fewer; OEP trigger_opts arm 0)")
     cp.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for the capture")
     cp.add_argument("--note", default=None, help="a note stored with the capture")
-    cp.add_argument("-o", "--output", type=Path, required=True, help="OUT.wireskein (or OUT.sr)")
+    cp.add_argument("--threshold", type=_volts, default=None, metavar="VOLTS",
+                    help="the logic threshold, for a device that sets one (the Rust drivers; e.g. 1.4 or 1.4V)")
+    cp.add_argument("-o", "--output", type=Path, default=None, help="OUT.wireskein (or OUT.sr)")
     gp = sub.add_parser("gui", help="show captures in the browser (a local server, 127.0.0.1 only)")
     gp.add_argument("path", type=Path, nargs="?", default=Path("."), help="a WireSkein or .sr file, or a directory (default: .)")
     gp.add_argument("--port", type=int, default=0, help="default: any free port")
