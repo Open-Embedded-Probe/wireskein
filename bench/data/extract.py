@@ -95,7 +95,8 @@ def wch(repo: Path) -> None:
                 shutil.copyfile(dmi, to)
                 files[str(to.relative_to(WCH_OUT))] = {"from": str(dmi.relative_to(repo)), "sha256": _sha(dmi)}
     _prune(WCH_OUT, set(files))
-    shutil.copyfile(repo / "LICENSE", WCH_OUT / "LICENSE")
+    # the fixture's own licence (its authors', kept when it moved to wireskein-captures), else the repository's
+    shutil.copyfile(src / "LICENSE" if (src / "LICENSE").exists() else repo / "LICENSE", WCH_OUT / "LICENSE")
     (WCH_OUT / "SOURCE.json").write_text(json.dumps(
         {"repository": _repo(repo), "fixture": WCH_FIXTURE, "subdirs": WCH_SUBS, "max_sr_bytes": WCH_MAX_BYTES,
          "files": files}, indent=1) + "\n")
