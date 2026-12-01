@@ -229,6 +229,10 @@ wireskein-gui --synth 1e8 --bench out.txt   # ベンチ: 拡大と掃引、数�
 
 ## web のアプリ（web/、作成中）
 
+リリースごとに、ビルドしたものを `wireskein-web-版.zip`（と `.sha256`）としてアプリのアーカイブと並べて置く。展開して配る
+（展開したフォルダで `node tools/serve.mjs`、Node.js 22.12 以降、http://127.0.0.1:8080/ を開く。または `dist/` をどの静的な
+web サーバーに置いてもよい。ページは http(s) で開く。ディスクのファイルとしては開けない）。ソースからビルドするには:
+
 ```sh
 cargo install --locked wasm-bindgen-cli --version 0.2.130   # 初めに一度。rustup target add wasm32-unknown-unknown も
 web/build.sh                                  # コアを wasm32 に、JS の糊、npm ci、vite → web/dist

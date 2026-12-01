@@ -7,7 +7,7 @@
 #
 # Needs: rustup target add wasm32-unknown-unknown; the wasm-bindgen CLI of the same version as Cargo.lock's
 # wasm-bindgen (cargo install --locked wasm-bindgen-cli --version 0.2.130; WASM_BINDGEN=/path/to/wasm-bindgen to
-# use another); Node.js 20 or later. JOBS=N passes -jN to cargo.
+# use another); Node.js 22.12 or later (package.json's engines). JOBS=N passes -jN to cargo.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)

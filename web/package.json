@@ -5,6 +5,9 @@
   "description": "WireSkein's web app: a frontend of the GUI core (crates/wireskein-view through wasm-bindgen) in Solid, dockview and WebGPU",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

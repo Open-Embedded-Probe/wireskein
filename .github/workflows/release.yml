@@ -1,9 +1,9 @@
 name: Release
 
 # One release for everything (bench/notes/2026-11-24-rust-plan.ja.md §51): the version bumped and tagged (prepare),
-# then built from that tag (build.yml: the wheels with the Rust core built in and the sdist, the app's archives),
-# the GitHub release with the app's archives, and PyPI with the wheels and the sdist. An app unchanged since the last
-# release is released again under the new version.
+# then built from that tag (build.yml: the wheels with the Rust core built in and the sdist, the app's archives, the
+# web app), the GitHub release with the app's archives and the web app's zip, and PyPI with the wheels and the sdist.
+# An app unchanged since the last release is released again under the new version.
 
 on:
   workflow_dispatch:
@@ -155,6 +155,28 @@ jobs:
           pattern: app-*
           merge-multiple: true
           path: app
+
+      - name: Fetch the web app
+        uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: web-dist
+
+      # the web app as a zip beside the app's archives (wireskein-web-VERSION/: dist/, tools/serve.mjs to serve it,
+      # the licence), and its sha256
+      - name: Package the web app
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          name="wireskein-web-$VERSION"
+          mkdir -p "$name/tools"
+          cp -r web-dist "$name/dist"
+          cp web/tools/serve.mjs "$name/tools/"
+          cp LICENSE "$name/"
+          zip -qr "app/$name.zip" "$name"
+          cd app
+          sha256sum "$name.zip" > "$name.zip.sha256"
+          ls -l
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

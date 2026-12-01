@@ -213,6 +213,10 @@ captures (an OEP probe's lease included). The waveform while it captures is the 
 
 ## The web app (web/, in development)
 
+Each release has it built as `wireskein-web-VERSION.zip` (with its `.sha256`), beside the app's archives: unzip it
+and serve it (`node tools/serve.mjs` in the folder, Node.js 22.12 or later, then http://127.0.0.1:8080/; or put its
+`dist/` on any static web server: the page needs http(s), not a file opened from disk). To build it from source:
+
 ```sh
 cargo install --locked wasm-bindgen-cli --version 0.2.130   # once; and rustup target add wasm32-unknown-unknown
 web/build.sh                                  # the core for wasm32, its JS glue, npm ci, vite -> web/dist

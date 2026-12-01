@@ -1,6 +1,7 @@
 # Everything a release ships, built from source (bench/notes/2026-11-24-rust-plan.ja.md §51), nothing kept in git:
 #   - wireskein's wheels, its Rust core built in (abi3, CPython 3.11 and later), one per target, and the sdist
 #   - the apps (the Rust CLI wireskein-rs and the desktop app wireskein-gui), one archive per target with its sha256
+#   - the web app (web/dist, built once for every browser; the release zips it)
 # The targets are ch32rv's, on GitHub's hosted runners; the x86_64 macOS ones are cross-built on Apple Silicon and
 # not run here. Called by the release workflow on its tag; run by hand to check the builds (the artifacts only).
 name: Build
@@ -166,4 +167,60 @@ jobs:
         with:
           name: app-${{ matrix.target }}
           path: app/*
+          if-no-files-found: error
+
+  web:
+    # the web app (web/): the GUI core for wasm32, its JS glue by the wasm-bindgen CLI, the screens by vite into
+    # web/dist (web/build.sh)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Node (web/package.json's engines)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # the version web/build.sh asks for (Cargo.lock's wasm-bindgen)
+      - name: The wasm-bindgen CLI's version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^want=//p' web/build.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ steps.bindgen.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install the wasm-bindgen CLI
+        if: steps.bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version "${{ steps.bindgen.outputs.version }}"
+
+      - name: Build
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh web/build.sh
+
+      # the built app in a headless Chrome (smoke.mjs takes /usr/bin/google-chrome unless told: GitHub's ubuntu
+      # runners have it); skipped where there is none
+      - name: Smoke test
+        working-directory: web
+        run: |
+          chrome=/usr/bin/google-chrome
+          if [ -x "$chrome" ]; then
+            "$chrome" --version
+            node tools/smoke.mjs --chrome "$chrome"
+          else
+            echo "no Chrome at $chrome: the smoke test skipped"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: web/dist
           if-no-files-found: error
