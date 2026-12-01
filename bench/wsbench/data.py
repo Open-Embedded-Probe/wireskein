@@ -17,7 +17,8 @@ was measured:
                 ebdd:<name>[/tune|/holdout][a:b]  EmbedBenchDeviceData's runs, as copied to bench/data/<name>/runs
                                   (/tune, /holdout: half set aside by the case's name) (real I2C taken by
                                   an OEP probe): truth the bus (SDA / SCL renamed D0 / D1), its rate (from the run's
-                                  name) and the bytes the firmware said it read (its dut lines: bytes=.. crc=1, data=..)
+                                  name) and the bytes the firmware said it read (its dut lines: bytes=.. crc=1, data=..,
+                                  chip_id= status= f3_f5=)
                 linke:<dir>[/rate]/<tune|holdout>[a:b]   runs of bench/data/<dir> (/rate: the same operations taken at
                                   rates from 160 MHz to 627 kHz, whole and fractional dividers of 160 MHz) (wireskein-run/1 + truth.json: a LinkE's
                                   RVSWD taken at 160 MS/s by an OEP probe, one ch32rv operation each), the half
@@ -292,12 +293,17 @@ def _wchfix(path: Path) -> tuple[Capture, dict]:
 
 
 _DUT_READ = re.compile(r"(?:^|\s)(?:bytes|data)=([0-9a-fA-F]+)(?:\s|$)")
+# the registers the firmware names as it read them (QMP6988: CHIP_ID 0xD1, STATUS 0xF3, the three from 0xF3): one
+# read's payload each, as bytes= is (not the values it wrote: ctrl_meas=, iir=)
+_DUT_REG = re.compile(r"(?:^|\s)(?:chip_id|status|f3_f5)=(?:0x)?([0-9a-fA-F]+)(?:\s|$)")
 
 
 def _ebdd(run: Path) -> tuple[Capture, dict]:
     """An EmbedBenchDeviceData run: one capture of SDA and SCL, and the firmware's own lines (src dut) saying what it
-    read. Truth: the bus, its rate (the run's name: i2c-100k), the payloads read (a CRC that failed, crc=0, left
-    out). Not the decode beside it (c0001.i2c.json is WireSkein's)."""
+    read. Truth: the bus, its rate (the run's name: i2c-100k), the payloads read (bytes=, data=, and the registers it
+    names as read: chip_id=, status=, f3_f5=; a CRC that failed, crc=0, left out). A run whose lines name no payload
+    (answers= of NACKed tries, temperatures and pressures worked out, found addresses) has none: its decode match is
+    None, not 0 (no truth to read against). Not the decode beside it (c0001.i2c.json is WireSkein's)."""
     meta = json.loads((run / "run.json").read_text())
     capf = run / meta["captures"][0]["file"]
     cap = _capture.read(capf).parts[0].view()
@@ -315,7 +321,7 @@ def _ebdd(run: Path) -> tuple[Capture, dict]:
     for x in meta.get("log", []):
         if x.get("src") != "dut" or "crc=0" in x["text"]:
             continue
-        reads += [h.lower() for h in _DUT_READ.findall(x["text"])]
+        reads += [h.lower() for h in _DUT_READ.findall(x["text"]) + _DUT_REG.findall(x["text"])]
     truth = {"id": f"ebdd-{run.name}", "source": {"path": str(run.relative_to(REPO)), "repo": "EmbedBenchDeviceData"},
              "buses": [{"protocol": "i2c", "roles": {"scl": new["SCL"], "sda": new["SDA"]},
                         "params": {"clock_hz": hz},
