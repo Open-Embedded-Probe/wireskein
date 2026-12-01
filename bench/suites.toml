@@ -311,6 +311,20 @@ sources = ["gen:spivar[1000:1100]"]
 transforms = ["", "xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]   # each case clean and with crosstalk (a tick after the neighbour's edge, or in its sample or the next)
 
+[suite.spi-checked]
+role = "tune"
+about = "SPI whose upper reading checks what it read (eval/synth.py's sdspi: an SD card in SPI mode, CRC on, every command its CRC7 and every data block its CRC16, fixed content; spinor: a JEDEC flash, a device pack's commands, half the cases another SPI), clean and with data bits flipped at the clock's edges (dflip: the frames whole, the values wrong): what an upper reading's checks tell of a reading (L7, rust plan notes §61)"
+sources = ["gen:sdspi[0:40]", "gen:spinor[0:40]"]
+transforms = ["", "dflip:0.0005", "dflip:0.003"]
+cycle = [["dflip:0.0005", "dflip:0.003"]]   # each case clean and with one strength of flips
+
+[suite.spi-checked-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:sdspi[1000:1040]", "gen:spinor[1000:1040]"]
+transforms = ["", "dflip:0.0005", "dflip:0.003"]
+cycle = [["dflip:0.0005", "dflip:0.003"]]
+
 [suite.uartlike]
 role = "tune"
 about = "UART, LIN and DMX512 side by side (eval/synth.py's uartlike: a LIN of 3-9 frames at 9600-19200 baud, a DMX512 of 2-5 packets), clean and with noise: the only LIN and DMX512 buses with a truth on the bench (before it, those protocols were only ever claimed wrongly here)"

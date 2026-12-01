@@ -14,6 +14,20 @@ fn pct(x: f64, prec: usize) -> String {
     format!("{:.*}%", prec, x * 100.0)
 }
 
+/// The checks an upper reading made of what a claim read (`wireskein_analysis::read_fit`), as a line tells them
+/// (Python's `cli._upper_checks`).
+fn upper_checks(r: &J) -> String {
+    if !r.get("upper_checked").truthy() {
+        return String::new();
+    }
+    let broken = if r.has("upper_broken") {
+        py_str(r.get("upper_broken"))
+    } else {
+        "0".into()
+    };
+    format!(", {broken} of {} upper checks failed", py_str(r.get("upper_checked")))
+}
+
 /// How each bus (decode) or claim (analyze) read, a line each on stderr, and what to do when it did not read well
 /// (Python's `cli._warn_undersampled`). order: a bus's pins in the order its spec gave them.
 fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
@@ -46,11 +60,16 @@ fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
         }
         if !r.has("frames") {
             // (a reading of its framing only: I2C, UART - `wireskein_analysis::read_fit`)
-            eprintln!(
-                "{name}: {} of {} frames fit",
-                py_str(r.get("fit")),
-                py_str(r.get("framed"))
-            );
+            let line = if r.has("framed") {
+                format!(
+                    "{name}: {} of {} frames fit",
+                    py_str(r.get("fit")),
+                    py_str(r.get("framed"))
+                )
+            } else {
+                format!("{name}:")
+            };
+            eprintln!("{line}{}", upper_checks(r));
             continue;
         }
         let mut line = format!(
@@ -67,6 +86,7 @@ fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
                 line += &format!(", {} {w}", py_str(r.get(k)));
             }
         }
+        line += &upper_checks(r);
         if r.has("unread") {
             line += &if r.get("unread").truthy() {
                 format!(

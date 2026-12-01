@@ -233,6 +233,11 @@ def decode_cmd(args) -> None:
         print(text)
 
 
+def _upper_checks(r: dict) -> str:
+    """The checks an upper reading made of what a claim read (decode.read_fit), as a line tells them."""
+    return f", {r.get('upper_broken', 0)} of {r['upper_checked']} upper checks failed" if r.get("upper_checked") else ""
+
+
 def _warn_undersampled(doc: dict, items: list) -> None:
     """How each bus (decode) or claim (analyze) read, a line each on stderr, and what to do when it did not read
     well: a clock too fast for the rate (capture faster), or noise (docs/capturing.md)."""
@@ -248,12 +253,14 @@ def _warn_undersampled(doc: dict, items: list) -> None:
                 print(f"{name}: not read", file=sys.stderr)        # a bus the spec names: said, never left out
             continue
         if "frames" not in r:                   # a reading of its framing only (I2C, UART: decode.read_fit)
-            print(f"{name}: {r['fit']} of {r['framed']} frames fit", file=sys.stderr)
+            line = f"{name}: {r['fit']} of {r['framed']} frames fit" if "framed" in r else f"{name}:"
+            print(line + _upper_checks(r), file=sys.stderr)
             continue
         line = f"{name}: {r['frames']} frames read, {r['ok']} ok"
         line += "".join(f", {r[k]} {w}" for k, w in (("unanswered", "unanswered"),
                                                        ("restored", "with a lost clock restored"),
                                                        ("repaired", "with glitch clocks dropped")) if r.get(k))
+        line += _upper_checks(r)
         if "unread" in r:
             line += f"; {r['unread']} stretches unread ({r['unread_edges']} changes)" if r["unread"] else \
                 "; nothing unread"

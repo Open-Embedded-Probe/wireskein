@@ -646,12 +646,17 @@ class DeclarativePlugin:
             return []
         rule = sp["frame"]["length"]
         fits = _lengths_ok(rule, lens[keep])
-        fit = float(fits.mean()) if len(fits) else 0.0
+        # the length rule asked of the frames the capture holds whole, where it holds any (a select's window or a
+        # burst it starts or ends in holds a part of its transfer, its length no sign of how it was read: the Rust
+        # core's whole_bytes, its windows not cut)
+        cut = getattr(fr, "cut", None)
+        whole = ~cut[keep] if cut is not None and len(cut) == len(keep) and not cut[keep].all() else slice(None)
+        fit = float(fits[whole].mean()) if len(fits) else 0.0
         fit_evidence = fit
         if sp.get("score", {}).get("count_frames"):
             # each fitting frame is evidence of its own: one frame fits a length rule by chance (1/8 for "8n"), k frames
             # all by chance only (1/8)^k - so one CS window holding a whole other bus does not tie with the real framing
-            fit_evidence *= 1 - _chance(rule) ** int(fits.sum())
+            fit_evidence *= 1 - _chance(rule) ** int(fits[whole].sum())
         checks = [f for f in sp["word"].get("fields", []) if "expect" in f]
         rows = range(len(sb.data)) if sp["frame"].get("per_data_pin") else [0]
         records, n_words, check_hits, check_total = [], 0, 0, 0

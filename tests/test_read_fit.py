@@ -223,3 +223,140 @@ def test_an_spi_losing_clocks_between_samples_is_held_to_likely(spi_bus, env):
     assert c["score"] >= 0.85 and c["margin"] >= 0.15
     assert (r["framed"], r["fit"]) == (40, 37)
     assert c["verdict"] == "likely" and decode.held_by_reading(r)
+
+
+@pytest.mark.parametrize("env", ENGINES[:2], ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_spi_window_the_capture_cuts_is_left_out_of_the_score_too(spi_bus, env):
+    # the length rule's share in the score of the windows the capture holds whole, in both engines (Python's
+    # length_fit counted the cut window and scored 39 / 40, Rust's whole_bytes 39 / 39)
+    (c,) = _spi(spi_bus[1], env)
+    ev = c["evidence"]
+    assert ev.get("length_fit", ev.get("whole_bytes")) == 1.0
+
+
+@pytest.fixture(scope="module")
+def shared_bus(tmp_path_factory):
+    """One SPI bus (1 MHz, mode 0, MOSI and MISO) with two targets: the first's CS captured, the second's not (a target
+    whose select is not on the probe), their transfers in turn: 12 of 3 bytes each, taken at 20 MS/s."""
+    clk, mosi, miso, cs0, cs1 = gen.Wave(0), gen.Wave(0), gen.Wave(0), gen.Wave(1), gen.Wave(1)
+    rng = np.random.default_rng(3)
+    sent: list[list] = [[], []]
+    t = 20e-6
+    for i in range(24):
+        fr = (bytes(rng.integers(0, 256, 3).tolist()), bytes(rng.integers(0, 256, 3).tolist()))
+        sent[i % 2].append(fr)
+        t = gen.spi(clk, mosi, miso, (cs0, cs1)[i % 2], t, [fr], 1e6, gap=15e-6)
+    waves = {"SCK": clk, "MOSI": mosi, "MISO": miso, "CS0": cs0}
+    path = tmp_path_factory.mktemp("shared") / "shared.wireskein"
+    return fileio.save(path, gen.quantize(waves, 20e6, t + 20e-6, np.random.default_rng(0))), sent
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_a_target_whose_select_is_not_captured_claims_its_own_transfers_only(shared_bus, env):
+    # the lines read without a select hold every transfer; the target's claim is those outside the captured
+    # selections (the others are the first target's, read by its own claim)
+    path, sent = shared_bus
+    claims = {("cs" in c["roles"]): c for c in _spi(path, env)}
+    assert set(claims) == {True, False}
+    for has_cs, k in ((True, 0), (False, 1)):
+        c = claims[has_cs]
+        tr = c["layers"]["transfers"]
+        mosi, miso = c["roles"]["data0"], c["roles"]["data1"]
+        got = sorted(([x[mosi] for x in tr], [x[miso] for x in tr]))
+        want = sorted(([f[0].hex() for f in sent[k]], [f[1].hex() for f in sent[k]]))
+        assert got == want
+    r = claims[False]["reading"]
+    assert r["framed"] == r["fit"] == 12
+
+
+def _sd_card() -> tuple[dict, list, float]:
+    """An SD card in SPI mode, CRC on (CMD0, CMD8, CMD59, CMD55 / ACMD41, CMD58, CMD16, then 6 single-block reads of
+    16-byte blocks, each its CRC16): the waves, the transfers (MOSI, MISO) and the end."""
+    from wireskein._engine.periph import crc7, crc16
+    ff = b"\xff"
+
+    def cmd(i, arg):
+        head = bytes([0x40 | i]) + arg.to_bytes(4, "big")
+        return head + bytes([crc7(head) << 1 | 1])
+
+    frames = []
+
+    def ask(i, arg, answer, mo_after=b"", mi_after=b""):
+        mo = cmd(i, arg) + ff * (1 + len(answer)) + mo_after
+        mi = ff * 7 + answer + mi_after
+        frames.append((mo + ff * (len(mi) - len(mo)), mi + ff * (len(mo) - len(mi))))
+
+    ask(0, 0, b"\x01")
+    ask(8, 0x1AA, b"\x01\x00\x00\x01\xaa")
+    ask(59, 1, b"\x01")
+    ask(55, 0, b"\x01")
+    ask(41, 0x40000000, b"\x00")
+    ask(58, 0, b"\x00\xc0\xff\x80\x00")
+    ask(16, 16, b"\x00")
+    for k in range(6):
+        data = bytes((k * 16 + j) & 0xFF for j in range(16))
+        c = crc16(data)
+        block = b"\xfe" + data + bytes([c >> 8, c & 0xFF])
+        ask(17, k, b"\x00", ff * (2 + len(block)), ff * 2 + block)
+    clk, mosi, miso, cs = gen.Wave(0), gen.Wave(1), gen.Wave(1), gen.Wave(1)
+    t = gen.spi(clk, mosi, miso, cs, 20e-6, frames, 1e6, gap=15e-6)
+    return {"SCK": clk, "MOSI": mosi, "MISO": miso, "CS": cs}, frames, t
+
+
+@pytest.fixture(scope="module")
+def sd_card(tmp_path_factory):
+    """The SD card above taken at 20 MS/s: as sent, and with a bit of two of its six data blocks the other way on MISO
+    (from 6 samples before its sampling rise to 6 after: longer than the clock's half, no reader's view drops it as a
+    glitch): every frame whole, two blocks' CRC16 failing."""
+    from dataclasses import replace
+    d = tmp_path_factory.mktemp("sd")
+    waves, frames, t = _sd_card()
+    clean = gen.quantize(waves, 20e6, t + 20e-6, np.random.default_rng(0))
+    ch = {c.name: c for c in clean.channels}
+    rises = np.asarray(ch["SCK"].edges, np.int64)[0::2]
+    flips = []
+    for f in (9, 11):
+        # the 5th data byte of the block (after the command, NCR, R1, two bytes of NAC and the token), its 4th bit
+        k = sum(8 * len(frames[j][0]) for j in range(f)) + 8 * (6 + 1 + 1 + 2 + 1 + 4) + 3
+        flips += [rises[k] - 6, rises[k] + 6]
+    e = np.concatenate([np.asarray(ch["MISO"].edges, np.int64), np.asarray(flips, np.int64)])
+    u, n = np.unique(e, return_counts=True)
+    bad = replace(clean, channels=[replace(c, edges=u[n % 2 == 1]) if c.name == "MISO" else c for c in clean.channels])
+    return fileio.save(d / "sd.wireskein", clean), fileio.save(d / "sd-flipped.wireskein", bad)
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_sd_cards_crcs_holding_keep_its_spi_confirmed(sd_card, env):
+    (c,) = _spi(sd_card[0], env)
+    r = c["reading"]
+    # CMD0's and CMD8's CRC7, then (CRC on) the 10 commands after CMD59 and the 6 blocks' CRC16
+    assert (r["upper_checked"], r["upper_broken"]) == (2 + 10 + 6, 0)
+    assert r["framed"] == r["fit"] == 13
+    assert c["verdict"] == "confirmed" and not decode.held_by_reading(r)
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_sd_cards_blocks_read_wrong_hold_its_spi_to_likely(sd_card, env):
+    # every window whole bytes (the frames all read), two blocks' CRC16 failing: 16 of 18 checks hold, under 95 %
+    (c,) = _spi(sd_card[1], env)
+    r = c["reading"]
+    assert r["framed"] == r["fit"] == 13
+    assert (r["upper_checked"], r["upper_broken"]) == (18, 2)
+    assert c["score"] >= 0.85 and c["margin"] >= 0.15
+    assert c["verdict"] == "likely" and decode.held_by_reading(r)
+
+
+def test_an_upper_readings_checks_are_counted_where_the_device_checks():
+    from wireskein._upper import checks
+    sd = [{"cmd": "CMD0", "arg": 0, "r1": 1, "crc_ok": True},
+          {"cmd": "CMD13", "arg": 0, "r1": 1, "crc_ok": False},          # CRC off: not the card's to check
+          {"cmd": "CMD59", "arg": 1, "r1": 1, "crc_ok": False},          # its own CRC checked as CRC was (off)
+          {"cmd": "CMD17", "arg": 9, "r1": 0, "crc_ok": True,
+           "blocks": [{"token": 254, "len": 512, "crc_ok": False}, {"token": 254, "len": 3, "crc_ok": None}]}]
+    assert checks({"sd": sd}) == (3, 1)
+    dev = {"device": "SHT3x", "level": "identified",
+           "evidence": {"known_commands": 18, "unknown_commands": 1, "crc_passed": 20, "crc_failed": 1}}
+    assert checks({"devices": [dev]}) == (40, 2)
+    assert checks({"devices": [{**dev, "level": "address_only"}]}) == (0, 0)
+    assert not decode.held_by_reading({"framed": 10, "fit": 10, "upper_checked": 40, "upper_broken": 2})
+    assert decode.held_by_reading({"framed": 10, "fit": 10, "upper_checked": 40, "upper_broken": 3})

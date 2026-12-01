@@ -197,6 +197,45 @@ def sd_spi(r: dict):
     return best
 
 
+CHECKED_LEVELS = ("identified", "consistent")    # the device packs whose checks are the bus's (a pack the bus fits)
+
+
+def checks(layers: dict) -> tuple[int, int]:
+    """The checks an upper reading makes of what the bus read, and how many failed: (checked, broken). A bus's words
+    carry no check of their own (SPI); its upper readings do, and a value read wrong breaks them where the framing
+    holds (decode.read_fit, docs/design.md §3.3):
+    - SD on SPI (`sd`): each command's CRC7 where the card checks it (CMD0 and CMD8 always; every command once CMD59
+      turned CRC on and was answered without error) and, CRC on, each whole data block's CRC16.
+    - device packs (`devices`) the bus fits (identified or consistent): each command the pack's table names or not (a
+      command that is no command of the device), each CRC of its answers."""
+    checked = broken = 0
+    on = False
+    for c in layers.get("sd") or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get("cmd") in ("CMD0", "CMD8") or on:
+            if isinstance(c.get("crc_ok"), bool):
+                checked += 1
+                broken += not c["crc_ok"]
+        if on:
+            for b in c.get("blocks") or []:
+                if isinstance(b.get("crc_ok"), bool):
+                    checked += 1
+                    broken += not b["crc_ok"]
+        r1 = c.get("r1")
+        if c.get("cmd") == "CMD59" and isinstance(r1, int) and r1 & 0xFE == 0:
+            on = bool(int(c.get("arg") or 0) & 1)
+    for m in layers.get("devices") or []:
+        if not isinstance(m, dict) or m.get("level") not in CHECKED_LEVELS:
+            continue
+        ev = m.get("evidence") or {}
+        known, unknown = int(ev.get("known_commands") or 0), int(ev.get("unknown_commands") or 0)
+        passed, failed = int(ev.get("crc_passed") or 0), int(ev.get("crc_failed") or 0)
+        checked += known + unknown + passed + failed
+        broken += unknown + failed
+    return checked, broken
+
+
 def riscv_dm(r: dict):
     """RISC-V's debug module on the DMI accesses (RVSWD, SWIO): (score, accesses) or None."""
     from ._engine.riscv_dm import NAMES, accesses

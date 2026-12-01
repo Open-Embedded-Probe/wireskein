@@ -37,6 +37,8 @@ was measured:
                 samples the faster it is taken, missed when shorter than a sample and no sample falls in it
                 odslow:NS: an open-drain bus (I2C) through a weak pull-up: each rise NS x U(0.6, 1) ns late, a high
                 shorter than that gone (clocks clipped to nothing, as on tests/data/i2c_bench's bench)
+                dflip:L: at a share L of an SPI bus's clock edges (the truth's), a data line's level the other
+                                  way from a tick before the edge to two after: bits read flipped, frames whole
 
 Every source is a file of this repository (bench/data/ holds the copies of other repositories' records the suites
 use: bench/data/extract.py): the bench reads nothing else, on GitHub's runners as here.
@@ -565,6 +567,29 @@ def resample(cap: Capture, rate_hz: float) -> Capture:
     return Capture(float(cap.rate * q), int(cap.n_samples * q), out)
 
 
+def noise_dflip(cap: Capture, lvl: float, rng, pairs: list) -> Capture:
+    """At a share lvl of a clock's edges, a pulse of the other level on one of its data lines (`pairs`: (clock,
+    [data lines]) of the truth's clocked buses) from a tick before the edge to two after: a sample taken at the edge
+    reads the bit flipped, the frames as they were (the clock coupled into a data line, a bounce at its edge). The
+    truth stays what was sent: a reading's values wrong where its framing holds, for an upper reading's checks (SD's
+    CRCs, a device's commands) to tell."""
+    by = {ch.name: ch for ch in cap.channels}
+    extra: dict[str, list] = {}
+    for clk, data in pairs:
+        if clk not in by or not data:
+            continue
+        ce = np.asarray(by[clk].edges, np.int64)
+        at = ce[rng.random(len(ce)) < lvl]
+        which = rng.integers(0, len(data), len(at))
+        for k, d in enumerate(data):
+            a = at[which == k]
+            a = a[(a >= 1) & (a + 2 < cap.n_samples)]
+            extra.setdefault(d, []).append(np.concatenate([a - 1, a + 2]))
+    out = [replace(ch, edges=_toggle(np.asarray(ch.edges, np.int64), np.concatenate(extra[ch.name])))
+           if ch.name in extra else ch for ch in cap.channels]
+    return Capture(cap.rate, cap.n_samples, out)
+
+
 NOISE = {"spike": noise_spike, "bounce": noise_bounce, "xtalk": noise_xtalk}
 TIMED_NOISE = {"pspike": noise_pspike, "pbounce": noise_pbounce}
 
@@ -577,6 +602,11 @@ def apply(cap: Capture, clean: Capture | None, chain: str, case_id: str,
             lines = {b["roles"][r] for b in (truth or {}).get("buses", []) for r in OPEN_DRAIN.get(b["protocol"], ())
                      if r in b["roles"]}
             cap = noise_odslow(cap, float(args[0]), _rng(case_id, spec), lines)
+        elif kind == "dflip":
+            pairs = [(b["roles"]["clk"], [v for k, v in b["roles"].items() if k in ("mosi", "miso") or
+                                          k.startswith("data")])
+                     for b in (truth or {}).get("buses", []) if b.get("protocol") == "spi" and "clk" in b["roles"]]
+            cap = noise_dflip(cap, float(args[0]), _rng(case_id, spec), pairs)
         elif kind == "xtalk" and len(args) > 1:
             cap = noise_xtalk(cap, float(args[0]), _rng(case_id, spec), args[1])
         elif kind in NOISE:
@@ -593,7 +623,7 @@ def apply(cap: Capture, clean: Capture | None, chain: str, case_id: str,
             cap = resample(cap, float(args[0]))
             clean = resample(clean, float(args[0])) if clean else None
         else:
-            raise ValueError(f"transform {spec!r}: spike:L, bounce:L, xtalk:L, pspike:L:NS, pbounce:L:NS, odslow:NS, "
+            raise ValueError(f"transform {spec!r}: spike:L, bounce:L, xtalk:L, dflip:L, pspike:L:NS, pbounce:L:NS, odslow:NS, "
                              "crop:A:B, decimate:K or resample:HZ")
     return cap, clean
 
@@ -677,6 +707,8 @@ def noise_span_s(chain: str, rate0: float, open_drain: bool = False) -> float:
             span = max(span, 7 / rate)           # pulses 1-3 ticks wide within 4 ticks of the edge
         elif kind in ("spike", "xtalk"):
             span = max(span, 1 / rate)
+        elif kind == "dflip":
+            span = max(span, 3 / rate)           # a pulse from a tick before a clock's edge to two after
         elif kind == "odslow" and open_drain:
             span = max(span, float(a[0]) * 1e-9)
     return span

@@ -252,6 +252,9 @@ struct Pending {
     frames: Vec<(usize, usize)>,
     /// the transfers' windows (a select's, or a burst of the clock): a target's selections on a shared bus (`shared`)
     windows: Vec<(i64, i64)>,
+    /// each window's sampling edges and whether the capture cuts it (its frame counts again where `shared` leaves
+    /// some of its transfers to other targets)
+    shape: Vec<(usize, bool)>,
     rise: bool,
     des: Vec<Vec<i64>>,
     cpol: u8,
@@ -699,6 +702,7 @@ fn read(
         Pending {
             frames,
             windows: spans,
+            shape: counts.iter().copied().zip(cut.iter().copied()).collect(),
             rise,
             des,
             cpol,
@@ -712,7 +716,7 @@ fn read(
 pub fn candidates(view: &View) -> Vec<Candidate> {
     // (each reading kept with its bits and its modes' members, written as JSON for the readings kept only)
     // (and its transfers' windows, a target's selections where the bus is shared)
-    type Kept = (Candidate, Sampled, String, Vec<(i64, i64)>);
+    type Kept = (Candidate, Sampled, String, Win);
     let mut best: std::collections::BTreeMap<Vec<(String, String)>, Kept> = Default::default();
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
@@ -899,7 +903,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
                             // (the modes where a select frames the transfers, as Python's)
                             let m = cs.map(|cs| modes(ck, cs, &set, &p, view.n_samples)).unwrap_or_default();
-                            let ws = std::mem::take(&mut p.windows);
+                            let ws = (std::mem::take(&mut p.windows), std::mem::take(&mut p.shape));
                             let bits = bits_of(clk, ck, &set, p, width(how, ck.half));
                             best.insert(key, (c, bits, m, ws));
                         }
@@ -908,7 +912,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             }
         }
     }
-    let (mut out, windows): (Vec<Candidate>, Vec<Vec<(i64, i64)>>) = best
+    let (mut out, windows): (Vec<Candidate>, Vec<Win>) = best
         .into_values()
         .map(|(mut c, bits, m, ws)| {
             c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
@@ -1044,6 +1048,9 @@ pub fn partial(view: &View, cands: &[Candidate]) -> Vec<Candidate> {
 /// A target of a shared bus: its reading, its selections' spans, its score with the others' transfers not counted.
 type Target<'a> = (&'a Candidate, Vec<(i64, i64)>, f64);
 
+/// A reading's transfers' windows, and each window's sampling edges and whether the capture cuts it.
+type Win = (Vec<(i64, i64)>, Vec<(usize, bool)>);
+
 pub const SHARED_COVER: f64 = 0.95; // the targets' selections together hold this share of the clock's bursts or more
 pub const SHARED_SNUG: f64 = 0.5; // each target's select snug round its bursts this share at least
 pub const SHARED_MAX: usize = 8; // select lines on one clock tried in sets for one bus of targets
@@ -1056,7 +1063,7 @@ pub const SHARED_FREE: usize = 2; // transfers outside every captured select: a 
 /// overlap and hold the clock's bursts between them are the bus: one candidate of all its lines, its targets'
 /// readings in its layers (`targets`), each a claim of its own when the bus is chosen.
 /// `windows`: each candidate's transfers' windows (its selections; the transfers' own times are their sampling edges').
-fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<Candidate> {
+fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
     let mut by: std::collections::BTreeMap<(String, Vec<String>), Vec<&Candidate>> = Default::default();
     // the lines read without a select: a target whose CS is not captured (Python's `free` member)
     let mut nocs: std::collections::BTreeMap<(String, Vec<String>), &Candidate> = Default::default();
@@ -1124,7 +1131,7 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<
             let mut s = cands
                 .iter()
                 .position(|x| std::ptr::eq(x, c))
-                .and_then(|i| windows.get(i).cloned())
+                .and_then(|i| windows.get(i).map(|w| w.0.clone()))
                 .unwrap_or_default();
             s.sort();
             s
@@ -1216,6 +1223,8 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<
         // the bursts no captured select holds, read by the lines without one: a target whose CS is not on the probe
         // (SHARED_FREE of its transfers or more, all of them framed by that reading)
         let mut members: Vec<(&Candidate, f64)> = best.1.iter().map(|&i| (list[i].0, list[i].2)).collect();
+        // (the target read without its select: its windows inside the captured selections, left to their targets)
+        let mut outside: Option<(*const Candidate, Vec<bool>)> = None;
         // (the bursts outside the selections another target's only where the selections end with their transfers:
         // a select held on after them - or a line changing at random, whose windows hold a few bursts by chance - says
         // nothing of the bursts beyond; each window's margin after the clock's last edge in it no longer than a
@@ -1247,6 +1256,12 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<
             if rest >= SHARED_FREE && both >= SHARED_COVER {
                 members.push((f, f.score));
                 cover = both;
+                let taken: Vec<(i64, i64)> = best.1.iter().flat_map(|&i| list[i].1.iter().copied()).collect();
+                let own = cands
+                    .iter()
+                    .position(|x| std::ptr::eq(x, f))
+                    .and_then(|i| windows.get(i));
+                outside = own.map(|w| (f as *const Candidate, outside_of(w, &taken)));
             }
         }
         if cover < SHARED_COVER || members.len() < 2 {
@@ -1275,9 +1290,19 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<
                 roles.insert(if k == 0 { "cs".to_string() } else { format!("cs{k}") }, cs.clone());
                 k += 1;
             }
-            let lay: Value = serde_json::from_str(c.layers.get()).unwrap_or(Value::Null);
+            let mut lay: Value = serde_json::from_str(c.layers.get()).unwrap_or(Value::Null);
+            let mut evidence = c.evidence.clone();
+            if let Some((p, gone)) = &outside
+                && std::ptr::eq(*p, c)
+                && let Some(w) = cands
+                    .iter()
+                    .position(|x| std::ptr::eq(x, c))
+                    .and_then(|i| windows.get(i))
+            {
+                trim(&mut lay, &mut evidence, w, gone);
+            }
             targets.push(
-                json!({"roles": c.roles, "score": score, "params": c.params, "evidence": c.evidence, "layers": lay}),
+                json!({"roles": c.roles, "score": score, "params": c.params, "evidence": evidence, "layers": lay}),
             );
         }
         let mut params = Map::new();
@@ -1295,6 +1320,60 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Vec<(i64, i64)>]) -> Vec<
         });
     }
     out
+}
+
+/// Which of a reading's windows lie inside the spans `taken` (their middles): the transfers a target read without
+/// its select leaves to the targets whose selections were captured.
+fn outside_of(w: &Win, taken: &[(i64, i64)]) -> Vec<bool> {
+    w.0.iter()
+        .map(|&(a, b)| {
+            let m = (a + b) / 2;
+            taken.iter().any(|&(s, e)| s <= m && m <= e)
+        })
+        .collect()
+}
+
+/// A target read without its select, as its claim on a shared bus (Python's `staged._outside`): its transfers in
+/// the windows `gone` left out (another target's, read by its own claim), its lower layers' items inside them too,
+/// its frame counts (`frames`, `frames_whole`, `frames_fit`: `wireskein_analysis::read_fit`) of the windows kept.
+fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[bool]) {
+    if !gone.iter().any(|&g| g) {
+        return;
+    }
+    let dropped: Vec<(i64, i64)> = w.0.iter().zip(gone).filter(|(_, g)| **g).map(|(&x, _)| x).collect();
+    let inside = |v: &Value| {
+        let (Some(s), Some(e)) = (v.get("s").and_then(|x| x.as_i64()), v.get("e").and_then(|x| x.as_i64())) else {
+            return false;
+        };
+        let m = (s + e) / 2;
+        dropped.iter().any(|&(a, b)| a <= m && m <= b)
+    };
+    if let Some(Value::Array(tr)) = lay.get_mut("transfers") {
+        // (a transfer a window: in the windows' order)
+        if tr.len() == gone.len() {
+            let mut k = 0;
+            tr.retain(|_| {
+                k += 1;
+                !gone[k - 1]
+            });
+        } else {
+            tr.retain(|x| !inside(x));
+        }
+    }
+    for key in ["frames", "words"] {
+        if let Some(Value::Array(xs)) = lay.get_mut(key) {
+            xs.retain(|x| !inside(x));
+        }
+    }
+    let kept: Vec<(usize, bool)> = w.1.iter().zip(gone).filter(|(_, g)| !**g).map(|(&x, _)| x).collect();
+    let whole: Vec<usize> = kept.iter().filter(|(_, c)| !*c).map(|&(k, _)| k).collect();
+    evidence.insert("windows".into(), json!(kept.len()));
+    evidence.insert("frames".into(), json!(kept.len()));
+    evidence.insert("frames_whole".into(), json!(whole.len()));
+    evidence.insert(
+        "frames_fit".into(),
+        json!(whole.iter().filter(|&&k| k % 8 == 0).count()),
+    );
 }
 
 #[cfg(test)]

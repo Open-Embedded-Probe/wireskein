@@ -77,11 +77,12 @@
                    "ringing": "{int}", "data_edges": "{int}", "ringing_edges": "{int}", "glitch_share": "num",
                    "ringing_share": "{num}", "noisy": "bool", "same_sample": "int", "stopped": "[stopped]",
                    "oscillating": "[oscillating]", "glitch_filter_ns": "any", "framed": "int", "fit": "int", "bit_coverage": "num",
-                   "dm_checked": "int", "dm_broken": "int"}
+                   "dm_checked": "int", "dm_broken": "int", "upper_checked": "int", "upper_broken": "int"}
     },
     "read_fit": {
       "required": {"framed": "int", "fit": "int"},
-      "optional": {"bit_coverage": "num", "dm_checked": "int", "dm_broken": "int"}
+      "optional": {"bit_coverage": "num", "dm_checked": "int", "dm_broken": "int", "upper_checked": "int",
+                   "upper_broken": "int"}
     },
     "line_change": {
       "required": {"changes": "int", "last": "int|null"}

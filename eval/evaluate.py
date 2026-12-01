@@ -97,7 +97,8 @@ def reading_brief(claim: dict) -> dict | None:
         return None
     changes = sum(int(v.get("changes", 0)) for v in (r.get("line_changes") or {}).values())
     return {k: r[k] for k in ("frames", "ok", "unanswered", "restored", "repaired", "unread", "unread_edges",
-                              "rate_ok", "noisy", "framed", "fit", "bit_coverage", "dm_checked", "dm_broken") if k in r} | {
+                              "rate_ok", "noisy", "framed", "fit", "bit_coverage", "dm_checked", "dm_broken",
+                              "upper_checked", "upper_broken") if k in r} | {
         "changes": changes, "undersampled": bool(claim.get("undersampled")),
         "noise_share": max([r.get("glitch_share", 0.0), *(r.get("ringing_share") or {}).values()], default=0.0)} | {
         # the engine's own measures (evidence: mode "all"), where it has them: frames framed and those read, bits

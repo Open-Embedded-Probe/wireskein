@@ -75,7 +75,11 @@ Decisions and reasons:
   share of the bits in them its reading explains (`reading.framed`, `fit`, `bit_coverage`); a reading of RISC-V DMI
   accesses (RVSWD, SWIO) tells too how many of the debugger's memory runs it checked and how many do not hold together
   (`dm_checked`, `dm_broken`: an Access Memory command with postincrement moves data1 on by its size each time it
-  runs, and where the debugger writes or reads data1 again, the address must be where the accesses read leave it).
+  runs, and where the debugger writes or reads data1 again, the address must be where the accesses read leave it);
+  a reading whose upper readings check its contents tells how many checks they made and how many failed
+  (`upper_checked`, `upper_broken`: SD on SPI's CRC7 on the commands the card checks and CRC16 on its data blocks, a
+  device pack's commands its table does not name and its CRCs - a bus's words that carry no check of their own, SPI's,
+  are read wrong where the framing holds, a bit flipped by a bounce at the clock's edge).
   Under 95 % of any, the claim is at most likely, whatever its score. The lines can still score as the protocol while
   a clock lost between samples drops frames and misreads others past the frame's checks (a CH32L103 taken at 6.25
   MS/s: 48-91 % of its frames read, 6-80 % of its accesses right, confirmed before); what the capture shows of itself

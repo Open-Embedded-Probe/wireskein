@@ -343,7 +343,9 @@ pub const READ_FIT: f64 = 0.95;
 /// `matched` or `frames_fit`, and `bit_coverage`), how many it cut (`framed`), how many fit a frame of
 /// the protocol and were read (`fit`) and the share of the bits inside the frames its reading explains
 /// (`bit_coverage`); a reading of RISC-V DMI accesses (RVSWD, SWIO) how far they hold together as the Debug Module
-/// runs them (`dm_checked`, `dm_broken`: `address_runs`). Empty when it tells none.
+/// runs them (`dm_checked`, `dm_broken`: `address_runs`); a reading its upper readings check (SD on SPI's CRCs, a
+/// device pack's commands and CRCs) how many checks they made of it and how many failed (`upper_checked`,
+/// `upper_broken`: `upper_checks`). Empty when it tells none.
 pub fn read_fit(protocol: &str, evidence: &Map<String, Value>, lay: &Map<String, Value>) -> Map<String, Value> {
     let mut r = Map::new();
     let fit = evidence
@@ -369,7 +371,56 @@ pub fn read_fit(protocol: &str, evidence: &Map<String, Value>, lay: &Map<String,
         r.insert("dm_checked".into(), json!(checked));
         r.insert("dm_broken".into(), json!(broken));
     }
+    let (checked, broken) = upper_checks(lay);
+    if checked > 0 {
+        r.insert("upper_checked".into(), json!(checked));
+        r.insert("upper_broken".into(), json!(broken));
+    }
     r
+}
+
+/// The device packs whose checks are the bus's (a pack the bus fits; Python's `_upper.CHECKED_LEVELS`).
+pub const CHECKED_LEVELS: [&str; 2] = ["identified", "consistent"];
+
+/// The checks a reading's upper readings make of what it read, and how many failed: (checked, broken) (Python's
+/// `_upper.checks`). SD on SPI (`sd`): each command's CRC7 where the card checks it (CMD0 and CMD8 always; every
+/// command once CMD59 turned CRC on and was answered without error) and, CRC on, each whole data block's CRC16.
+/// Device packs (`devices`) the bus fits: each command the pack's table names or not, each CRC of its answers.
+pub fn upper_checks(lay: &Map<String, Value>) -> (u64, u64) {
+    let (mut checked, mut broken, mut on) = (0u64, 0u64, false);
+    let count = |ok: Option<bool>, checked: &mut u64, broken: &mut u64| {
+        if let Some(ok) = ok {
+            *checked += 1;
+            *broken += u64::from(!ok);
+        }
+    };
+    for c in lay.get("sd").and_then(|v| v.as_array()).into_iter().flatten() {
+        let cmd = c.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+        if cmd == "CMD0" || cmd == "CMD8" || on {
+            count(c.get("crc_ok").and_then(|v| v.as_bool()), &mut checked, &mut broken);
+        }
+        if on {
+            for b in c.get("blocks").and_then(|v| v.as_array()).into_iter().flatten() {
+                count(b.get("crc_ok").and_then(|v| v.as_bool()), &mut checked, &mut broken);
+            }
+        }
+        if cmd == "CMD59"
+            && let Some(r1) = c.get("r1").and_then(|v| v.as_u64())
+            && r1 & 0xFE == 0
+        {
+            on = c.get("arg").and_then(|v| v.as_u64()).unwrap_or(0) & 1 == 1;
+        }
+    }
+    for m in lay.get("devices").and_then(|v| v.as_array()).into_iter().flatten() {
+        let level = m.get("level").and_then(|v| v.as_str()).unwrap_or("");
+        if !CHECKED_LEVELS.contains(&level) {
+            continue;
+        }
+        let n = |k: &str| m["evidence"].get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+        checked += n("known_commands") + n("unknown_commands") + n("crc_passed") + n("crc_failed");
+        broken += n("unknown_commands") + n("crc_failed");
+    }
+    (checked, broken)
 }
 
 /// How far RISC-V DMI accesses hold together as the Debug Module runs them (Python's `riscv_dm.address_runs`):
@@ -444,13 +495,17 @@ pub fn address_runs(dmi: &[Value]) -> (u64, u64) {
 }
 
 /// Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, of the bits in them
-/// explained, or of the DMI accesses' memory runs checked holding together (Python's `decode.held_by_reading`).
+/// explained, or of the checks made of what it read holding (the DMI accesses' memory runs, an upper reading's CRCs
+/// and commands; Python's `decode.held_by_reading`).
 pub fn held_by_reading(r: &Map<String, Value>) -> bool {
-    // (the DMI accesses' memory runs: under READ_FIT of those checked holding together)
-    let dm = r.get("dm_checked").and_then(|v| v.as_u64()).unwrap_or(0);
-    let broken = r.get("dm_broken").and_then(|v| v.as_u64()).unwrap_or(0);
-    if dm > 0 && ((dm - broken.min(dm)) as f64) < READ_FIT * dm as f64 {
-        return true;
+    // (the checks made of what it read: the DMI accesses' memory runs, an upper reading's CRCs and commands - under
+    // READ_FIT of those checked holding, each alike: Python's `decode.CHECKS`)
+    for k in ["dm", "upper"] {
+        let n = r.get(&format!("{k}_checked")).and_then(|v| v.as_u64()).unwrap_or(0);
+        let broken = r.get(&format!("{k}_broken")).and_then(|v| v.as_u64()).unwrap_or(0);
+        if n > 0 && ((n - broken.min(n)) as f64) < READ_FIT * n as f64 {
+            return true;
+        }
     }
     let framed = r.get("framed").and_then(|v| v.as_u64()).unwrap_or(0);
     if framed == 0 {
@@ -963,5 +1018,39 @@ mod tests {
         let mut far = run(0x0800_0000, 15);
         far.push(json!({"op": "W", "addr": 0x05, "data": 0x2000_0000u64, "ok": true}));
         assert_eq!(address_runs(&far), (0, 0));
+    }
+
+    #[test]
+    fn an_upper_readings_checks_hold_the_claim_as_the_dms_do() {
+        // (Python's `_upper.checks`: SD's CRC7 on CMD0 / CMD8, and on everything once CMD59 turned CRC on; a device
+        // pack the bus fits: its commands known or not, its CRCs)
+        let sd = |crc: [bool; 4], block: bool| {
+            serde_json::from_value::<Map<String, Value>>(json!({"sd": [
+                {"cmd": "CMD0", "arg": 0, "r1": 1, "crc_ok": crc[0]},
+                {"cmd": "CMD13", "arg": 0, "r1": 1, "crc_ok": crc[1]},
+                {"cmd": "CMD59", "arg": 1, "r1": 1, "crc_ok": crc[2]},
+                {"cmd": "CMD17", "arg": 9, "r1": 0, "crc_ok": crc[3],
+                 "blocks": [{"token": 254, "len": 512, "crc_ok": block}, {"token": 254, "len": 3, "crc_ok": null}]},
+            ]}))
+            .unwrap()
+        };
+        // (CMD13's CRC before CRC is on, and CMD59's own, are not the card's to check)
+        assert_eq!(upper_checks(&sd([true, false, false, true], true)), (3, 0));
+        assert_eq!(upper_checks(&sd([true, true, true, false], false)), (3, 2));
+        let r = read_fit("spi", &Map::new(), &sd([true, true, true, false], false));
+        assert_eq!(
+            (r["upper_checked"].clone(), r["upper_broken"].clone()),
+            (json!(3), json!(2))
+        );
+        assert!(held_by_reading(&r));
+        let dev = |level: &str| {
+            serde_json::from_value::<Map<String, Value>>(json!({"devices": [{"device": "SHT3x", "level": level,
+                "evidence": {"known_commands": 18, "unknown_commands": 1, "crc_passed": 20, "crc_failed": 1}}]}))
+            .unwrap()
+        };
+        assert_eq!(upper_checks(&dev("identified")), (40, 2));
+        assert_eq!(upper_checks(&dev("address_only")), (0, 0));
+        assert!(!held_by_reading(&read_fit("i2c", &Map::new(), &dev("identified"))));
+        assert!(read_fit("i2c", &Map::new(), &dev("none")).is_empty());
     }
 }

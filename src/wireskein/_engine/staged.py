@@ -1248,34 +1248,49 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             sp = sp[np.argsort(sp[:, 0])]
             k = np.searchsorted(sp[:, 0], mid, side="right") - 1
             return (k >= 0) & (mid <= sp[np.maximum(k, 0), 1])
-        held_by = [holds(sp) for _, sp, _ in cands]
 
         def apart(a, b):
             return not any(((a[:, 0] <= e) & (a[:, 1] >= s)).any() for s, e in b)
-        # every set of targets whose selections never overlap: the one holding the most bursts, then scoring best
-        # (a decoy select-like line taken first would keep the real ones out)
-        best: list = [(-1, -1.0), ()]
 
-        def dfs(i, chosen, held):
-            if i == len(cands):
-                if len(chosen) >= (1 if free is not None else 2):
-                    key = (int(held.sum()), sum(cands[j][2] for j in chosen))
-                    if key > best[0]:
-                        best[:] = [key, tuple(chosen)]
-                return
-            dfs(i + 1, chosen, held)
-            if all(apart(cands[j][1], cands[i][1]) for j in chosen):
-                dfs(i + 1, chosen + [i], held | held_by[i])
-        dfs(0, [], np.zeros(len(mid), bool))
+        def tight(n):
+            return _tight_windows(cap.channel(n.roles["cs"]), sv.features[n.roles["cs"]].idle_level, sv,
+                                  cap.n_samples) >= SHARED_SNUG
+
+        def choose(cands):
+            """Every set of targets whose selections never overlap: the one holding the most bursts, then scoring
+            best (a decoy select-like line taken first would keep the real ones out): (bursts held, the set)."""
+            held_by = [holds(sp) for _, sp, _ in cands]
+            best: list = [(-1, -1.0), ()]
+
+            def dfs(i, chosen, held):
+                if i == len(cands):
+                    if len(chosen) >= (1 if free is not None else 2):
+                        key = (int(held.sum()), sum(cands[j][2] for j in chosen))
+                        if key > best[0]:
+                            best[:] = [key, tuple(chosen)]
+                    return
+                dfs(i + 1, chosen, held)
+                if all(apart(cands[j][1], cands[i][1]) for j in chosen):
+                    dfs(i + 1, chosen + [i], held | held_by[i])
+            dfs(0, [], np.zeros(len(mid), bool))
+            return best, held_by
+        best, held_by = choose(cands)
         if not best[1]:
             continue
         cover = best[0][0] / len(mid)
-        chosen = [(cands[j][0], cands[j][2]) for j in best[1]]
         # (each captured select snug round its bursts, as a CS is: a line toggling on its own - a decoy, a tied or
         # slow line - frames some bursts by chance, and the rest read without it was a second target of no one)
-        snug = cap is not None and all(
-            _tight_windows(cap.channel(n.roles["cs"]), sv.features[n.roles["cs"]].idle_level, sv, cap.n_samples)
-            >= SHARED_SNUG for n, _ in chosen)
+        snug = cap is not None and all(tight(cands[j][0]) for j in best[1])
+        if cover < SHARED_COVER and free is not None and cap is not None and not snug:
+            # (the set again of the snug selects only: a decoy line whose wide windows held more bursts than the real
+            # select was chosen in its place, and the bus, its select not snug, was none - the lines read without a
+            # select kept the captured target's transfers too: spi-shapes' uncaptured)
+            cands = [x for x in cands if tight(x[0])]
+            best, held_by = choose(cands)
+            if not best[1]:
+                continue
+            cover, snug = best[0][0] / len(mid), True
+        chosen = [(cands[j][0], cands[j][2]) for j in best[1]]
         if cover < SHARED_COVER and free is not None and snug:
             # the bursts no captured select holds, read by the lines without one: a target whose CS is not on the
             # probe (two or more of its transfers, all of them framed by that reading)
@@ -1284,7 +1299,9 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
                 held |= held_by[j]
             rest = ~held & holds(spans(free)) if len(spans(free)) else np.zeros(len(mid), bool)
             if int(rest.sum()) >= SHARED_FREE and (held | rest).mean() >= SHARED_COVER:
-                chosen.append((free, float(free.total)))
+                # (its claim the transfers outside the captured selections only: the others are their targets')
+                taken = np.concatenate([cands[j][1] for j in best[1]])
+                chosen.append((_outside(free, taken), float(free.total)))
                 cover = float((held | rest).mean())
         if cover < SHARED_COVER or len(chosen) < 2:
             continue
@@ -1298,6 +1315,53 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
         bus.members = chosen
         out.append(bus)
     return out
+
+
+def _outside(free: Node, taken: np.ndarray) -> Node:
+    """A reading without a select (a target whose CS is not captured) as its claim on a shared bus: its frames inside
+    the captured targets' selections (`taken`: their spans) left out - those transfers are the other targets', read
+    by their own claims. Its frame counts (frames, frames_whole, frames_fit: decode.read_fit) of the frames kept; the
+    reading itself (bits, score) as it is."""
+    import copy
+    from .declarative import _lengths_ok
+    fr, sb = free.layers["frames"], free.layers["bits"]
+    b = np.asarray(fr.bounds, np.int64).reshape(-1, 2)
+    t = np.asarray(sb.t, np.int64)
+    real = b[:, 1] > b[:, 0]
+    mid = np.zeros(len(b), np.int64)
+    mid[real] = (t[b[real, 0]] + t[b[real, 1] - 1]) // 2
+    gone = real.copy()
+    gone[real] = _inside(mid[real], taken)
+    if not gone.any():
+        return free
+    nb = b.copy()
+    nb[gone, 1] = nb[gone, 0]                        # an empty frame: not exported, the frames' order kept
+    fr2 = copy.copy(fr)
+    fr2.bounds = nb
+    out = copy.copy(free)
+    out.layers = {**free.layers, "frames": fr2}
+    m = dict(free.metrics)
+    lens = np.diff(nb, axis=1).ravel()
+    keep = lens > 0
+    fits = _lengths_ok("8n", lens[keep])
+    m["frames"] = int(keep.sum())
+    cut = getattr(fr, "cut", None)
+    if "frames_whole" in m and cut is not None and len(cut) == len(keep):
+        whole = ~np.asarray(cut, bool)[keep]
+        m["frames_whole"], m["frames_fit"] = int(whole.sum()), int(fits[whole].sum())
+    elif "frames_fit" in m:
+        m["frames_fit"] = int(fits.sum())
+    out.metrics = m
+    return out
+
+
+def _inside(x: np.ndarray, spans: np.ndarray) -> np.ndarray:
+    """Whether each of x lies inside one of spans ([s, e], any order)."""
+    if not len(spans):
+        return np.zeros(len(x), bool)
+    sp = spans[np.argsort(spans[:, 0])]
+    k = np.searchsorted(sp[:, 0], x, side="right") - 1
+    return (k >= 0) & (x <= sp[np.maximum(k, 0), 1])
 
 
 def _hinted(hints: dict | None):

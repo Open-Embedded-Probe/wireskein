@@ -486,10 +486,12 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
     """analyze's claims on a clock sampled too slowly: told as `undersampled` (as decode's buses), judged on the
     claim's frames (its lower layers, whatever the export gives); and how an RVSWD or SWIO claim read (`reading`,
     with what it did not read: unread, unread_edges)."""
-    nodes = {(c.protocol, tuple(sorted(c.roles.items()))): c.node for c in res.claims}
+    by = {(c.protocol, tuple(sorted(c.roles.items()))): c for c in res.claims}
     for c in claims:
         clk = (c.get("roles") or {}).get("clk")
-        n = nodes.get((c["protocol"], tuple(sorted((c.get("roles") or {}).items()))))
+        cl = by.get((c["protocol"], tuple(sorted((c.get("roles") or {}).items()))))
+        n = cl.node if cl is not None else None
+        up = getattr(cl, "upper", None)
         if n is not None and c["protocol"] in ("rvswd", "swio"):
             # what the claim did not read, told as decode tells it (RVSWD and SWIO: frame by frame)
             pins = list((c.get("roles") or {}).values())
@@ -500,7 +502,7 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
         else:
             un = None
         if not clk or n is None:
-            read_fit(c, n)
+            read_fit(c, n, up)
             continue
         frames = _frame_items(_exp.layers_of(n), n)
         frame_clocks(cap, clk, frames)
@@ -516,14 +518,14 @@ def _note_undersampled(claims: list, cap: Capture, res) -> None:
         us = undersampled(cap, speeds, clk)
         if us:
             c["undersampled"] = us
-        read_fit(c, n)
+        read_fit(c, n, up)
 
 
 READ_FIT = 0.95      # a claim whose reader read less than this of the frames it cut, or of the bits in them, is at most
                      # likely
 
 
-def read_fit(c: dict, n) -> None:
+def read_fit(c: dict, n, up=None) -> None:
     """A reader that cuts frames before reading them (RVSWD: the clock's bursts between idles; I2C: START to STOP; SPI:
     a select's windows, or the clock's bursts) tells, from its own measures (the engine's `frames`, or `frames_whole`
     where the capture cuts some of them - an SPI transfer it holds a part of, no frame to tell a reading by - and
@@ -531,7 +533,9 @@ def read_fit(c: dict, n) -> None:
     protocol and were read (`reading.fit`), and the share of the bits inside the frames its reading explains
     (`reading.bit_coverage`). A reading of RISC-V DMI accesses (RVSWD,
     SWIO) tells too how far they hold together as the Debug Module runs them (`reading.dm_checked`, `dm_broken`:
-    riscv_dm.address_runs). Under READ_FIT of any, a confirmed claim is held to likely (held_by_reading): the lines
+    riscv_dm.address_runs), and a reading an upper stage checks (`up`: SD on SPI's CRC7 and CRC16, a device pack's
+    commands and CRCs) how many of those checks there were and how many failed (`reading.upper_checked`,
+    `upper_broken`: _upper.checks). Under READ_FIT of any, a confirmed claim is held to likely (held_by_reading): the lines
     are the protocol's, but its contents were not read whole (a clock lost between samples drops frames, and misreads
     more its checks do not catch: the L103 taken at 6.25 MS/s read 0.48-0.91 of its frames and 0.06-0.80 of its
     accesses right, confirmed)."""
@@ -550,6 +554,11 @@ def read_fit(c: dict, n) -> None:
         dmi = _exp.layers_of(n).get("dmi")
         if isinstance(dmi, list):
             told["dm_checked"], told["dm_broken"] = address_runs(dmi)
+    if up is not None:
+        from ._upper import checks
+        k, b = checks(up.layers)
+        if k:
+            told["upper_checked"], told["upper_broken"] = k, b
     if not told:
         return
     r = c.get("reading")
@@ -560,11 +569,17 @@ def read_fit(c: dict, n) -> None:
         c["verdict"] = "likely"
 
 
+CHECKS = ("dm", "upper")   # the checks a reading tells (`<name>_checked`, `<name>_broken`), each under the same rule
+
+
 def held_by_reading(r: dict) -> bool:
     """Whether a claim's reading keeps it from confirmed: under READ_FIT of the frames it cut read, of the bits in
-    them explained, or of the DMI accesses' memory runs checked holding together."""
-    if r.get("dm_checked") and r["dm_checked"] - r.get("dm_broken", 0) < READ_FIT * r["dm_checked"]:
-        return True
+    them explained, or of the checks made of what it read holding (the DMI accesses' memory runs, an upper reading's
+    CRCs and commands: CHECKS)."""
+    for k in CHECKS:
+        n = r.get(f"{k}_checked")
+        if n and n - r.get(f"{k}_broken", 0) < READ_FIT * n:
+            return True
     if not r.get("framed"):
         return False
     return r.get("fit", 0) < READ_FIT * r["framed"] or r.get("bit_coverage", 1.0) < READ_FIT

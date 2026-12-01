@@ -137,8 +137,12 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   of the bits inside the frames the reading explains, 0-1). An RVSWD or SWIO claim gives `dm_checked` and `dm_broken`:
   the debugger's runs of memory accesses (an Access Memory command with aampostincrement, run again at each access of
   data0 with autoexec) whose next address it wrote or read back, and those where that address is not the one the
-  accesses read leave it at (a burst read short or not at all, a read lost or made up). Under 95 % of any (frames
-  fitting, bits explained, runs holding together), the claim is at most `likely`, whatever its score
+  accesses read leave it at (a burst read short or not at all, a read lost or made up). A claim whose upper readings
+  check what it read gives `upper_checked` and `upper_broken`: the checks made and those that failed - SD on SPI
+  (`sd`): each command's CRC7 where the card checks it (CMD0 and CMD8, and every command once CMD59 turned CRC on),
+  and with CRC on each whole data block's CRC16; a device pack the bus fits (`identified` or `consistent`): each
+  command its table names or not, and each CRC of its answers. Under 95 % of any (frames fitting, bits explained, runs
+  holding together, upper checks holding), the claim is at most `likely`, whatever its score
   ([design](design.md) §3.3).
 - `empty_selections` (SPI with a CS): `[{"s", "e"}]`, the selections (CS at its active level) with no change on the
   bus's other lines in them. Their CS changes are not uninterpreted.

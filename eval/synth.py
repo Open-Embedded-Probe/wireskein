@@ -379,6 +379,93 @@ class Builder:
         self.fastest = max(self.fastest, freq)
         self.t_end = max(self.t_end, t)
 
+    def add_sdspi(self, idx: int) -> None:
+        """A host talking to an SD card in SPI mode, CRC turned on (CMD59, as Linux's mmc_spi does): CMD0, CMD8,
+        CMD59, CMD55 / ACMD41 until ready, CMD58, CMD9 / CMD10 (the CSD's and CID's blocks), single-block reads
+        (CMD17) and writes (CMD24), CMD13. Each command and its answer one selection; every command its real CRC7,
+        every data block its CRC16 - fixed content (a boot sector, a directory, text), so that an upper reading can
+        check what was read."""
+        from wireskein._engine.periph import crc7, crc16
+        r = self.rng
+        freq = float(r.choice([400e3, 1e6, 4e6, 8e6])) * (1 + r.uniform(-0.02, 0.02))
+        mode = int(r.choice([0, 0, 3]))
+        clk, mosi = self.wave(f"sd{idx}_clk", mode >> 1), self.wave(f"sd{idx}_mosi", 1)
+        miso, cs = self.wave(f"sd{idx}_miso", 1), self.wave(f"sd{idx}_cs", 1)
+        FF = b"\xff"
+
+        def cmd(i: int, arg: int) -> bytes:
+            head = bytes([0x40 | i]) + arg.to_bytes(4, "big")
+            return head + bytes([crc7(head) << 1 | 1])
+
+        def block(data: bytes) -> bytes:
+            c = crc16(data)
+            return b"\xfe" + data + bytes([c >> 8, c & 0xFF])
+
+        frames = []
+        names = []
+
+        def ask(i, arg, answer: bytes, acmd=False, after_mo=b"", after_mi=b""):
+            """A command, NCR (1-3 bytes), its answer; then what follows in the same selection."""
+            ncr = int(r.integers(1, 4))
+            mo = cmd(i, arg) + FF * (ncr + len(answer)) + after_mo
+            mi = FF * (6 + ncr) + answer + after_mi
+            n = max(len(mo), len(mi))
+            frames.append((mo + FF * (n - len(mo)), mi + FF * (n - len(mi))))
+            names.append(("ACMD" if acmd else "CMD") + str(i))
+
+        def read(i, arg, data):
+            nac = int(r.integers(1, 6))
+            b = block(data)
+            ask(i, arg, b"\x00", after_mo=FF * (nac + len(b)), after_mi=FF * nac + b)
+
+        boot = bytearray(512)
+        boot[0:3] = b"\xeb\x3c\x90"
+        boot[3:11] = b"MSDOS5.0"
+        boot[11:13] = (512).to_bytes(2, "little")
+        boot[13], boot[14] = 8, 1
+        boot[71:82] = b"NO NAME    "
+        boot[82:90] = b"FAT32   "
+        boot[510:512] = b"\x55\xaa"
+        text = (b"The quick brown fox jumps over the lazy dog. 0123456789\r\n" * 10)[:512]
+        dirent = b"".join(n.ljust(11).encode() + bytes([0x20]) + bytes(20) for n in
+                          ("README  TXT", "LOG     CSV", "CONFIG  INI", "DATA    BIN")) + bytes(512 - 128)
+        csd = bytes.fromhex("400e00325b590000ee7f7f800a4000") + bytes([crc7(bytes.fromhex("400e00325b590000ee7f7f800a4000")) << 1 | 1])
+        cid = b"\x03SDSU32G\x80" + bytes(r.integers(0, 256, 4, dtype=np.uint8)) + b"\x01\x23"
+        cid = cid + bytes([crc7(cid) << 1 | 1])
+        ask(0, 0, b"\x01")
+        ask(8, 0x1AA, b"\x01\x00\x00\x01\xaa")
+        ask(59, 1, b"\x01")
+        for k in range(int(r.integers(1, 4))):
+            ask(55, 0, b"\x01")
+            ask(41, 0x40000000, b"\x01" if k < 2 else b"\x00", acmd=True)
+        ask(55, 0, b"\x01")
+        ask(41, 0x40000000, b"\x00", acmd=True)
+        ask(58, 0, b"\x00\xc0\xff\x80\x00")
+        read(9, 0, csd)
+        read(10, 0, cid)
+        contents = [boot, text, dirent]
+        for _ in range(int(r.integers(2, 5))):
+            if r.random() < 0.7:
+                lba = int(r.integers(0, 3))
+                read(17, 2048 + lba, bytes(contents[lba]))
+            else:
+                lba = int(r.integers(3, 8))
+                data = (text[lba:] + text[:lba])
+                b = block(data)
+                busy = int(r.integers(1, 6))
+                ask(24, 2048 + lba, b"\x00", after_mo=FF + b + FF * (1 + busy + 1),
+                    after_mi=FF * (1 + len(b)) + b"\xe5" + bytes(busy) + FF)
+            ask(13, 0, b"\x00\x00")
+        t = gen.spi(clk, mosi, miso, cs, r.uniform(0.1e-3, 0.5e-3), frames, freq, mode, "msb",
+                    gap=r.uniform(8, 60) / freq)
+        self.buses.append({"protocol": "spi", "roles": {"clk": f"sd{idx}_clk", "mosi": f"sd{idx}_mosi",
+                                                        "miso": f"sd{idx}_miso", "cs": f"sd{idx}_cs"},
+                           "params": {"clock_hz": freq, "mode": mode, "bit_order": "msb"},
+                           "expect": {"mosi": [f[0].hex() for f in frames], "miso": [f[1].hex() for f in frames]},
+                           "device": {"name": "SD card (SPI mode)", "commands": names}})
+        self.fastest = max(self.fastest, freq)
+        self.t_end = max(self.t_end, t)
+
     def add_lin(self, idx: int) -> None:
         r = self.rng
         baud = float(r.choice([9600, 19200, 10417])) * (1 + r.uniform(-0.01, 0.01))
@@ -879,7 +966,7 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     b._deferred = []
     kinds = {"mixed": ["uart", "i2c", "spi"], "uart": ["uart"], "i2c": ["i2c"], "spi": ["spi"],
              "uartlike": ["uart", "lin", "dmx"], "duplex": ["scpi", "scpi", "uart"],
-             "upper": ["uart_upper"], "spinor": ["spinor", "spi"],
+             "upper": ["uart_upper"], "spinor": ["spinor", "spi"], "sdspi": ["sdspi"],
              "swd": ["swd"], "can": ["can"], "swdcan": ["swd", "can", "spi", "uart"],
              "pulse": ["onewire", "rgb", "uart"], "ir": ["nec"],
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
