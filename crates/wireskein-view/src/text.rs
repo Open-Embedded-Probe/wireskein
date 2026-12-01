@@ -402,8 +402,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.load", "Load", "読む"),
     (
         "cap.live_next",
-        "The waveform while it captures comes next; the numbers above are what the device tells as it goes.",
-        "取りながら波形を見るのは次の段です。上の数字は機材が取り込み中に知らせるものです。",
+        "The waveform grows as the device sends; the numbers above are what the device tells as it goes.",
+        "波形は機材が送るそばから描きます。上の数字は機材が取り込み中に知らせるものです。",
     ),
     (
         "cap.native_only",
@@ -456,6 +456,36 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "cap.save_memory_only",
         "Only a capture taken here (in memory) is saved this way",
         "この保存はここで取り込んだ（メモリの中の）記録だけです",
+    ),
+    ("cap.follow", "Follow the end", "終わりに付いていく"),
+    (
+        "cap.live_missed",
+        "skipped while drawing (the drawing fell behind; the capture keeps everything)",
+        "描くのが追い付かず飛ばした分（取り込みは全部残します）",
+    ),
+    // a recording not saved
+    ("unsaved.title", "Not saved", "保存していません"),
+    (
+        "unsaved.capture",
+        "This capture is held in memory only: it was never written to a file.",
+        "この取り込みはメモリの中だけにあり、まだファイルに書いていません。",
+    ),
+    (
+        "unsaved.markers",
+        "Its markers were changed and not written back.",
+        "マーカーを変えて、まだファイルに書き戻していません。",
+    ),
+    (
+        "unsaved.ask",
+        "Save it before it is let go?",
+        "手放す前に保存しますか？",
+    ),
+    ("unsaved.save", "Save", "保存する"),
+    ("unsaved.discard", "Discard", "保存しない"),
+    (
+        "unsaved.need_path",
+        "Give a file to save the capture to",
+        "保存先のファイルを決めてください",
     ),
     ("ui.font", "Japanese font", "日本語のフォント"),
     // radix

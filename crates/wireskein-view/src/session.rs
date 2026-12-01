@@ -18,6 +18,7 @@ use crate::text::Lang;
 use crate::tiles::TileCache;
 use crate::time::{TimeAxis, TimeBase};
 use crate::{Tick, Viewport};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -46,6 +47,44 @@ pub enum Outcome {
     },
     /// something only the frontend does
     Ui(UiAction),
+}
+
+/// What a recording has that is kept nowhere else (the data-loss policy: what was taken is never lost silently).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unsaved {
+    /// the recording's title
+    pub title: String,
+    /// a capture taken here, in memory, never written to a file
+    pub capture: bool,
+    /// markers changed and not written back to the file (or, for a capture in memory, with it)
+    pub markers: bool,
+}
+
+/// What waits for the answer about an unsaved recording.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Then {
+    /// a command that would have let the recording go (open another, a new capture, close)
+    Command(Box<Command>),
+    /// the app closing
+    Quit,
+}
+
+/// The session asks before an unsaved recording is let go (`Session::confirm`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Confirm {
+    pub unsaved: Unsaved,
+    pub then: Then,
+}
+
+/// The answer to `Session::confirm` (`Command::Unsaved`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Answer {
+    /// saved first (a capture in memory to `path`; markers back to their file), then what waited
+    Save { path: Option<String> },
+    /// let go, then what waited
+    Discard,
+    /// nothing done: the recording stays
+    Cancel,
 }
 
 struct JobEntry {
@@ -93,6 +132,16 @@ pub struct Session {
     pub run: Option<crate::run::RunView>,
     /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
     pub capture: crate::capture::CaptureModel,
+    /// ask before a recording with something unsaved is let go (`confirm`): a frontend that draws the question
+    /// turns it on (off: as before, the recording goes)
+    pub ask_unsaved: bool,
+    confirm: Option<Confirm>,
+    /// the recording the user agreed to let go (its generation)
+    discard_ok: Option<u64>,
+    /// the app may close (`Command::Quit` with nothing unsaved, or once answered)
+    quit: bool,
+    /// the recording open before a capture began (back if the capture fails with nothing taken)
+    live_before: Option<Document>,
     jobs: VecDeque<Job>,
     entries: Vec<JobEntry>,
     next_job: u64,
@@ -137,6 +186,11 @@ impl Session {
             manual: vec![],
             run: None,
             capture: Default::default(),
+            ask_unsaved: false,
+            confirm: None,
+            discard_ok: None,
+            quit: false,
+            live_before: None,
             jobs: VecDeque::new(),
             entries: vec![],
             next_job: 0,
@@ -573,15 +627,213 @@ impl Session {
         self.capture.take_task()
     }
 
-    /// A capture task given back: a listing or a device's caps kept, a capture's recording opened (true then).
+    /// A capture task given back: a listing or a device's caps kept, a capture's recording opened (true then, in
+    /// place of its growing one).
     pub fn finish_capture_task(&mut self, task: CaptureTask) -> bool {
-        match self.capture.finish(task) {
+        let out = self.capture.finish(task);
+        let ended = self.capture.ended.take();
+        match out {
             Some(c) => {
+                self.live_before = None;
                 self.run = None;
                 self.open(c.doc);
                 true
             }
-            None => false,
+            None => {
+                if let Some(l) = ended {
+                    self.live_ended(l);
+                }
+                false
+            }
+        }
+    }
+
+    /// A capture that failed or was stopped before it began: its growing recording kept as far as it came (marked
+    /// failed), or, with nothing taken, the recording open before it back.
+    fn live_ended(&mut self, mut l: crate::capture::LiveState) {
+        let mine = self.doc.as_ref().is_some_and(|d| d.generation == l.build.generation);
+        if !mine {
+            self.live_before = None;
+            return;
+        }
+        // what was still on its way
+        let (lives, missed) = l.inbox.drain();
+        l.build.missed += missed;
+        for x in &lives {
+            l.build.put(x);
+        }
+        if l.build.n_ticks == 0 {
+            self.doc = None;
+            match self.live_before.take() {
+                Some(d) => {
+                    let _ = self.open_inner(d, false);
+                }
+                None => self.tiles.clear(),
+            }
+            return;
+        }
+        self.live_before = None;
+        if let Some(d) = self.doc.as_mut() {
+            l.build.update(d);
+            d.complete = false;
+            d.title = format!(
+                "{} ({})",
+                d.title.trim_end_matches(" …"),
+                crate::text::tr("cap.state_failed", self.lang)
+            );
+        }
+        self.tiles.clear();
+    }
+
+    /// What the capture running has taken since the last call put into its growing recording (the frontend calls
+    /// it each frame while a capture runs; true when something came). The views follow its end unless one was
+    /// moved (`CaptureCmd::FollowLive`).
+    pub fn pump_live(&mut self) -> bool {
+        let Some(l) = self.capture.live.as_mut() else {
+            return false;
+        };
+        let (lives, missed) = l.inbox.drain();
+        l.build.missed += missed;
+        let Some(d) = self.doc.as_mut().filter(|d| d.generation == l.build.generation) else {
+            return false;
+        };
+        if lives.is_empty() {
+            return false;
+        }
+        for x in &lives {
+            l.build.put(x);
+        }
+        l.build.update(d);
+        self.tiles.clear();
+        // a view moved along time at the same zoom since the session last put it: the user's, no more following
+        for v in &self.views {
+            if let Some((_, r)) = l.followed.iter().find(|(id, _)| *id == v.id)
+                && r.tpp == v.vp.tpp
+                && (r.t0 - v.vp.t0).abs() > 0.5
+            {
+                l.follow = false;
+            }
+        }
+        if l.follow {
+            let end = l.build.n_ticks as f64;
+            l.followed.clear();
+            for v in &mut self.views {
+                if end > v.vp.t1() {
+                    v.vp.t0 = end - v.vp.span();
+                    v.vp = v.vp.clamped(d.n_ticks);
+                }
+                l.followed.push((v.id, v.vp));
+            }
+        }
+        true
+    }
+
+    /// A capture's growing recording opened in place of the one before (kept aside until the capture ends: back
+    /// if it fails with nothing taken). No jobs: its summaries grow as it comes, its analysis is the capture's.
+    fn open_live(&mut self, doc: Document) {
+        let expected = doc.n_ticks;
+        let before = self.open_inner(doc, false);
+        // a growing recording before (a capture that ended oddly) is not kept
+        self.live_before = before.filter(|d| !matches!(d.source, crate::document::Source::Live { .. }));
+        for v in &mut self.views {
+            v.vp = Viewport::fit(expected, v.vp.width);
+        }
+        if let Some(l) = self.capture.live.as_mut() {
+            l.followed = self.views.iter().map(|v| (v.id, v.vp)).collect();
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // what is unsaved
+
+    /// What the recording open has that is kept nowhere else (None: nothing): a capture held in memory, markers
+    /// not written back. A growing capture is not (its recording comes when it ends); nor are markers that could
+    /// not be kept anyway (a recording read from bytes, a made-up one, .sr / .vcd).
+    pub fn unsaved(&self) -> Option<Unsaved> {
+        let d = self.doc.as_ref()?;
+        if self.discard_ok == Some(d.generation) {
+            return None;
+        }
+        use crate::document::Source;
+        let capture = matches!(d.source, Source::Memory(_));
+        let keeps = match &d.source {
+            Source::Memory(_) => true,
+            #[cfg(feature = "native")]
+            Source::Path(_) => d.kind == Some(wireskein_io::Kind::WireSkein),
+            _ => false,
+        };
+        let markers = keeps && d.markers.dirty;
+        (capture || markers).then(|| Unsaved {
+            title: d.title.clone(),
+            capture,
+            markers,
+        })
+    }
+
+    /// The question waiting for an answer (`Command::Unsaved`): what is unsaved and what waits for it. A frontend
+    /// shows it as a dialog: save / discard / cancel.
+    pub fn confirm(&self) -> Option<&Confirm> {
+        self.confirm.as_ref()
+    }
+
+    /// Whether the app may close now (`Command::Quit` with nothing unsaved, or answered); asked once.
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.quit)
+    }
+
+    /// Whether `cmd` lets the recording open go.
+    fn lets_go(&self, cmd: &Command) -> bool {
+        use Command as C;
+        match cmd {
+            C::OpenPath { .. }
+            | C::OpenBytes { .. }
+            | C::OpenSynth { .. }
+            | C::Close
+            | C::OpenRun { .. }
+            | C::OpenRunCapture(_)
+            | C::Quit => true,
+            // a capture's recording replaces the one open
+            C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
+            // another part read again from its source: the markers not written back go
+            C::OpenPart(_) => self
+                .doc
+                .as_ref()
+                .is_some_and(|d| d.markers.dirty && !matches!(d.source, crate::document::Source::Memory(_))),
+            _ => false,
+        }
+    }
+
+    /// The answer to the question: saved or let go, then what waited; or nothing.
+    fn answer(&mut self, a: Answer) -> Result<Outcome, String> {
+        let c = self.confirm.clone().ok_or("nothing asked")?;
+        match a {
+            Answer::Cancel => {
+                self.confirm = None;
+                return Ok(Outcome::None);
+            }
+            Answer::Discard => {
+                if let Some(d) = &self.doc {
+                    self.discard_ok = Some(d.generation);
+                }
+            }
+            Answer::Save { path } => {
+                if c.unsaved.capture {
+                    let p = path.filter(|p| !p.trim().is_empty());
+                    let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
+                    self.save_captured(p.trim())?;
+                } else if c.unsaved.markers {
+                    #[cfg(feature = "native")]
+                    self.doc_mut()?.save_markers()?;
+                }
+            }
+        }
+        self.confirm = None;
+        match c.then {
+            Then::Quit => {
+                self.quit = true;
+                Ok(Outcome::None)
+            }
+            Then::Command(cmd) => self.apply_inner(*cmd),
         }
     }
 
@@ -657,6 +909,11 @@ impl Session {
     /// A recording opened in place of the one before: its layout kept when it has the same channels, its views
     /// fit, its summaries and analysis queued.
     pub fn open(&mut self, doc: Document) {
+        let _ = self.open_inner(doc, true);
+    }
+
+    /// `open`, its jobs queued or not; the recording before given back.
+    fn open_inner(&mut self, doc: Document, jobs: bool) -> Option<Document> {
         self.cancel_all();
         self.entries
             .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
@@ -690,21 +947,25 @@ impl Session {
             l.invalidate();
         }
         self.tiles.clear();
-        let jobs = doc.summary_jobs();
         let names: Vec<String> = doc.lines.iter().map(|l| l.name.clone()).collect();
         if self.manual.iter().any(|b| crate::protocols::check(b, &names).is_some()) {
             self.manual.clear();
         }
+        if !jobs {
+            return self.doc.replace(doc);
+        }
+        let summaries = doc.summary_jobs();
         let analysis = if self.manual.is_empty() {
             doc.analysis_job(serde_json::json!({}))
         } else {
             doc.decode_job(crate::protocols::spec(&self.manual))
         };
-        self.doc = Some(doc);
-        for j in jobs {
+        let before = self.doc.replace(doc);
+        for j in summaries {
             self.queue(j);
         }
         self.queue(analysis);
+        before
     }
 
     /// The buses asked for by hand decoded (or the automatic analysis when none is left).
@@ -914,7 +1175,23 @@ impl Session {
 
     fn apply_inner(&mut self, cmd: Command) -> Result<Outcome, String> {
         use Command as C;
+        if self.ask_unsaved
+            && self.lets_go(&cmd)
+            && let Some(u) = self.unsaved()
+        {
+            // asked first (`confirm`); the command waits for the answer
+            self.confirm = Some(Confirm {
+                unsaved: u,
+                then: match cmd {
+                    C::Quit => Then::Quit,
+                    c => Then::Command(Box::new(c)),
+                },
+            });
+            return Ok(Outcome::None);
+        }
         match cmd {
+            C::Quit => self.quit = true,
+            C::Unsaved(a) => return self.answer(a),
             C::OpenPath { path, part } => {
                 #[cfg(feature = "native")]
                 {
@@ -947,7 +1224,18 @@ impl Session {
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
             C::Capture(c) => {
                 let lang = self.lang;
-                self.capture.apply(c, lang)?;
+                let follow = matches!(c, CaptureCmd::FollowLive(true));
+                let r = self.capture.apply(c, lang);
+                if let Some(d) = self.capture.live_doc.take() {
+                    self.open_live(d);
+                }
+                if let Some(l) = self.capture.ended.take() {
+                    self.live_ended(l);
+                }
+                r?;
+                if follow {
+                    self.pump_live();
+                }
             }
             C::Close => {
                 self.cancel_all();

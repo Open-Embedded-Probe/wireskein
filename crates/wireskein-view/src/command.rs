@@ -81,6 +81,11 @@ pub enum Command {
     /// another part of the recording open
     OpenPart(usize),
     Close,
+    /// the app is to close: at once, or once the question about an unsaved recording is answered
+    /// (`Session::take_quit`, `Session::confirm`)
+    Quit,
+    /// the answer to the question about an unsaved recording (`Session::confirm`)
+    Unsaved(crate::session::Answer),
     /// a test run (its directory or its run.json, feature `native`): verified, its sections placed on its captures,
     /// capture `capture` of it opened (the first when None)
     OpenRun {

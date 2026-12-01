@@ -20,8 +20,12 @@
 //! probe's lease included).
 //!
 //! What a capture's form checks: its own first (a line chosen, names given and different, a rate and a length, the
-//! trigger on a line taken), then the device's `Caps::check`, whose reason is shown on the field it is about
+//! trigger on a line taken), then the device's `Caps::check_field`, whose reason comes with the field it is about
 //! ([`Field`]).
+//!
+//! While a capture runs, its waveform grows as the device sends (`Ctl::watching`, [`crate::live`]): the session
+//! opens the growing recording when the capture starts and the frontend pumps what came each frame
+//! ([`crate::Session::pump_live`]); the view follows its end until moved ([`CaptureCmd::FollowLive`]).
 
 use crate::document::{Document, Source};
 use crate::text::{Lang, tr};
@@ -191,27 +195,23 @@ pub struct Problem {
     pub text: String,
 }
 
-/// The field a reason of `Request::check` or `Caps::check` is about (their reasons name what they refuse first).
-pub fn field_of(reason: &str) -> Field {
-    let r = reason;
-    if r.starts_with("threshold") {
-        Field::Threshold
-    } else if r.starts_with("a pretrigger") {
-        Field::Pretrigger
-    } else if r.starts_with("trigger") || r.contains("no trigger") {
-        Field::Trigger
-    } else if r.starts_with("mode ") {
-        Field::Mode
-    } else if r.contains("segments") {
-        Field::Segments
-    } else if r.contains(" Hz") {
-        Field::Rate
-    } else if r.contains("samples of") || r.contains("duration") {
-        Field::Length
-    } else if r.contains("resolution") || r.contains("reduce") {
-        Field::Reductions
-    } else {
-        Field::Lines
+impl Field {
+    /// The field of the form a device's reason is about (`Caps::check_field`).
+    pub fn of(f: wireskein_capture::driver::Field) -> Field {
+        use wireskein_capture::driver::Field as F;
+        match f {
+            F::Lines => Field::Lines,
+            F::Mode => Field::Mode,
+            F::Rate => Field::Rate,
+            F::Length => Field::Length,
+            F::Segments => Field::Segments,
+            F::Trigger => Field::Trigger,
+            F::Pretrigger => Field::Pretrigger,
+            F::Threshold => Field::Threshold,
+            F::Reductions => Field::Reductions,
+            // not in the form: the device's
+            F::GlitchFilter | F::Other => Field::Device,
+        }
     }
 }
 
@@ -307,6 +307,9 @@ pub enum CaptureCmd {
     RemovePreset(String),
     /// the presets the app kept, put in place
     SetPresets(Vec<Preset>),
+    /// the waveform of the capture running follows its end (true), or stays where it was put (false; moving or
+    /// zooming a view while it captures does that too)
+    FollowLive(bool),
 }
 
 /// What a capture task does.
@@ -354,6 +357,22 @@ pub struct CaptureRun {
     ctl: Ctl,
 }
 
+/// What a capture's watcher hands over, waiting for the session (`Session::pump_live`) at most.
+pub const LIVE_INBOX: usize = 64;
+
+/// The capture running's growing recording: what its watcher handed over (waiting for the session), the recording
+/// it goes into, whether the view follows its end.
+pub struct LiveState {
+    pub run: u64,
+    pub inbox: Arc<wireskein_capture::LiveQueue>,
+    pub build: crate::live::LiveBuild,
+    pub follow: bool,
+    /// about how many ticks it will have (the view's first width)
+    pub expected: crate::Tick,
+    /// the windows the session last gave each view while following (moved since: the user's)
+    pub followed: Vec<(crate::command::ViewId, crate::Viewport)>,
+}
+
 impl CaptureRun {
     /// What was heard of it so far.
     pub fn heard(&self) -> Heard {
@@ -377,6 +396,8 @@ pub struct ProgressView {
     pub backlog_max: u64,
     pub budget: u64,
     pub losses: usize,
+    /// what the waveform drawn while it captures missed (the watcher fell behind): coarser, never slower
+    pub live_missed: u64,
 }
 
 impl ProgressView {
@@ -563,6 +584,12 @@ pub struct CaptureModel {
     pub last: Option<Settings>,
     /// the capture running, or the last one
     pub run: Option<CaptureRun>,
+    /// the capture running's growing recording
+    pub live: Option<LiveState>,
+    /// the growing recording of a capture just started, for the session to open
+    pub(crate) live_doc: Option<Document>,
+    /// the growing recording of a capture that ended (for the session: kept or let go)
+    pub(crate) ended: Option<LiveState>,
     pending: VecDeque<CaptureTask>,
     /// tasks taken by the frontend and not yet given back
     out: Vec<(u64, TaskKind)>,
@@ -584,6 +611,9 @@ impl Default for CaptureModel {
             presets: vec![],
             last: None,
             run: None,
+            live: None,
+            live_doc: None,
+            ended: None,
             pending: VecDeque::new(),
             out: vec![],
             next: 0,
@@ -781,15 +811,12 @@ impl CaptureModel {
                 .map(|d| d.to_path_buf());
         }
         let checked = match self.device_for(&s.source) {
-            Some(d) => d.caps.check(&req),
-            None => req.check(),
+            Some(d) => d.caps.check_field(&req),
+            None => req.check_field(),
         };
-        checked.map_err(|e| {
-            let text = e.to_string();
-            Problem {
-                field: field_of(&text),
-                text,
-            }
+        checked.map_err(|r| Problem {
+            field: Field::of(r.field),
+            text: r.reason,
         })?;
         Ok(req)
     }
@@ -947,6 +974,12 @@ impl CaptureModel {
             }
             C::RemovePreset(name) => self.presets.retain(|p| p.name != name),
             C::SetPresets(p) => self.presets = p,
+            C::FollowLive(on) => {
+                if let Some(l) = self.live.as_mut() {
+                    l.follow = on;
+                    l.followed.clear();
+                }
+            }
         }
         // the problem a start was refused for stands until the form changes or a start is taken
         if self.settings != before || self.capturing() {
@@ -979,15 +1012,37 @@ impl CaptureModel {
         let save_to = Some(s.save_to.trim().to_string()).filter(|p| !p.is_empty());
         let heard = Arc::new(Mutex::new(Heard::default()));
         let h = heard.clone();
-        let ctl = Ctl::new().hearing(move |p| {
-            if let Ok(mut h) = h.lock() {
-                h.backlog_max = h.backlog_max.max(p.backlog);
-                h.times += 1;
-                h.last = Some(p.clone());
-            }
-        });
+        // what it takes, as it comes: put on a bounded queue (the oldest dropped), never waiting
+        let inbox = Arc::new(wireskein_capture::LiveQueue::new(LIVE_INBOX));
+        let ib = inbox.clone();
+        let ctl = Ctl::new()
+            .hearing(move |p| {
+                if let Ok(mut h) = h.lock() {
+                    h.backlog_max = h.backlog_max.max(p.backlog);
+                    h.times += 1;
+                    h.last = Some(p.clone());
+                }
+            })
+            .watching(move |l| ib.push(l.clone()));
         self.next += 1;
         let run = self.next;
+        let names: Vec<String> = req.channels.iter().map(|(n, _)| n.clone()).collect();
+        let expected = match s.mode {
+            CaptureMode::Stream => s.length.samples(s.rate_hz),
+            CaptureMode::Repeat => req.samples.saturating_mul(s.segments.max(1)),
+            CaptureMode::OneShot => req.samples,
+        } as crate::Tick;
+        let title = format!("{} ({run}) …", s.source);
+        let (build, doc) = crate::live::LiveBuild::new(&names, (s.rate_hz as i64, 1), expected, &title, &s.source);
+        self.live = Some(LiveState {
+            run,
+            inbox,
+            build,
+            follow: true,
+            expected,
+            followed: vec![],
+        });
+        self.live_doc = Some(doc);
         self.run = Some(CaptureRun {
             id: run,
             settings: s.clone(),
@@ -1024,6 +1079,7 @@ impl CaptureModel {
             if let Some(r) = self.run.as_mut() {
                 r.state = RunState::Failed("stopped before it began".into());
             }
+            self.ended = self.live.take();
         }
     }
 
@@ -1072,6 +1128,9 @@ impl CaptureModel {
                     return None;
                 };
                 let cur = self.run.as_mut().filter(|x| x.id == run)?;
+                if self.live.as_ref().is_some_and(|l| l.run == run) {
+                    self.ended = self.live.take();
+                }
                 match r {
                     Ok(c) => {
                         cur.losses = c.doc.losses.clone();
@@ -1121,6 +1180,12 @@ impl CaptureModel {
                 RunState::Done { lost } => lost,
                 _ => last.map(|p| p.losses).unwrap_or(0),
             },
+            live_missed: self
+                .live
+                .as_ref()
+                .filter(|l| l.run == r.id)
+                .map(|l| l.build.missed + l.inbox.dropped())
+                .unwrap_or(0),
         })
     }
 }
@@ -1138,34 +1203,9 @@ mod tests {
 
     #[test]
     fn a_reason_is_put_on_its_field() {
-        for (r, f) in [
-            ("threshold 7 V: this device takes 0 to 5 V", Field::Threshold),
-            (
-                "a pretrigger: this device keeps no samples before its trigger",
-                Field::Pretrigger,
-            ),
-            ("trigger rise: this device has no trigger", Field::Trigger),
-            ("a stream is started at once: no trigger", Field::Trigger),
-            ("mode stream: this device does oneshot, repeat", Field::Mode),
-            (
-                "repeat needs samples and segments (how many acquisitions, 1 or more)",
-                Field::Segments,
-            ),
-            (
-                "300000000 Hz with 2 lines: this device takes 200000000 Hz at most",
-                Field::Rate,
-            ),
-            ("5 Hz: this device takes 1000, 2000", Field::Rate),
-            (
-                "70000000 samples of 8 lines: this device keeps 67108864 at most (1 bytes of memory)",
-                Field::Length,
-            ),
-            ("a stream needs duration_s (how long)", Field::Length),
-            ("A: this device does not reduce a line (any_high)", Field::Reductions),
-            ("A=D40: no such line on this device (its lines: D0)", Field::Lines),
-            ("40 lines: more than this device takes", Field::Lines),
-        ] {
-            assert_eq!(field_of(r), f, "{r}");
-        }
+        use wireskein_capture::driver::Field as F;
+        assert_eq!(Field::of(F::Rate), Field::Rate);
+        assert_eq!(Field::of(F::Reductions), Field::Reductions);
+        assert_eq!(Field::of(F::GlitchFilter), Field::Device);
     }
 }

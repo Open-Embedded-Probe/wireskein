@@ -55,6 +55,11 @@ pub enum Source {
         changes: u64,
         lines: usize,
     },
+    /// a capture's recording as it grows (`live`), from the capture's source; replaced by the capture's recording
+    /// once it is done
+    Live {
+        source: String,
+    },
 }
 
 /// A part of the recording (or a run of parts that follow on, read as one).
@@ -85,6 +90,11 @@ pub struct Loss {
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// A new opening's number (`Document::generation`).
+pub(crate) fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A recording opened.
 pub struct Document {
@@ -304,6 +314,7 @@ impl Document {
                 let file = self.markers.to_file(None);
                 Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &[])
             }
+            Source::Live { .. } => Err("a capture still running: its parts come when it is done".into()),
             Source::Synth { changes, lines } => {
                 if part == 0 {
                     Ok(Document::synth(*changes, *lines))

@@ -26,6 +26,7 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | `protocols` | The protocols a bus can be decoded as by hand, for a form: each one's roles (from WireSkein's ledger, `src/wireskein/registry.toml`) and the settings a decode spec passes on; `check` says what a bus asked for lacks, `spec` makes the decode spec (`Command::AddManualBus`) |
 | `run` | A test run opened (`Command::OpenRun`, feature `native`): its verification's results and its sections placed on its captures (bands in the scene, NG on the overview, `NextNg`, `ShowSection`) |
 | `capture` | The capture panel's model (`Command::Capture`): the devices the frontend's registry sees (and the kinds that could not look), a device opened for its facts and `Caps` then let go, the form fitted to those caps (lines with ids and names, rate, samples or seconds, one-shot / repeat / stream, trigger and pretrigger, threshold, reductions, on-loss, where to write), its problems on their fields (its own checks, then `Caps::check`), a capture as a task with its progress (stage, bytes, backlog against the budget, losses) and stop, the result opened as the recording (in memory, or written as it ends; `Save` later), the last one again, presets by name |
+| `live` | A capture's recording as it grows: what the capture's watcher (`Ctl::watching`) hands over, put into lines whose summaries grow as it comes; opened when a capture starts, replaced by its recording when it ends |
 | `ext` | Extension points left open: derived channels (math, FFT), a device's `Caps` as a generic list of fields, two recordings aligned in time |
 | `digital`, `analog`, `ann`, `shapes`, `tiles`, `time` | The drawing parts (from proto/gui/view-core): summary layers read per pixel, min / max / mean bands, annotations indexed by time and folded, 256 px tiles at a power-of-two zoom, the time base and ruler |
 | `synth` | Made-up recordings (1e9 changes on the fly, an I2C bus) for tests, benches and a demo |
@@ -52,6 +53,12 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
    test, none on the web, where the panel says capturing needs the native app). Then `take_capture_task()` →
    `task.run()` on a thread of its own → `finish_capture_task(task)` (true: the capture's recording was opened), or
    `step_capture_tasks()` in place. A capture is not a job: it lasts as long as asked and never waits behind one.
+   While one runs, call `session.pump_live()` each frame: the growing recording takes what came, and the views
+   follow its end (until one is moved along time; `CaptureCmd::FollowLive`).
+5. **Ask before a recording kept nowhere else goes** (a capture in memory, markers not written back): set
+   `session.ask_unsaved = true`; a command that would let it go (open another, a new capture, close, `Command::Quit`)
+   then waits, `session.confirm()` says what is unsaved and what waits, and the frontend shows it and sends
+   `Command::Unsaved(Answer::Save { path } | Discard | Cancel)`; `take_quit()` says when the app may close.
 
 Nothing in the core waits on a clock or a thread, so a session is tested without a screen (`tests/session.rs`).
 
