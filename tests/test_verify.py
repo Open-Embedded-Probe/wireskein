@@ -73,3 +73,13 @@ def test_no_select_window_is_nothing_inside():
     from wireskein._engine import kernels
     inside, k = kernels.in_windows(np.zeros((0, 2), np.int64), np.array([1, 5, 9]))
     assert not inside.any() and list(k) == [-1, -1, -1]
+
+
+def test_cli_a_path_that_is_not_a_run(tmp_path):
+    """A file, or nothing at all, where a run's directory is wanted: one line on stderr and exit 1, no traceback."""
+    f = tmp_path / "x.wireskein"
+    f.write_bytes(b"not a run")
+    for p in (f, tmp_path / "missing"):
+        r = subprocess.run([sys.executable, "-m", "wireskein", "verify", str(p)], capture_output=True, text=True)
+        assert r.returncode == 1 and r.stderr.startswith("wireskein verify: "), r.stderr
+        assert "Traceback" not in r.stderr

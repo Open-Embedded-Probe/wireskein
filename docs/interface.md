@@ -104,7 +104,7 @@ As found at 0.1.1. Each is either a part `wireskein-rs` does not have yet or a d
 | `capture` sources | `oep:` (through the Rust client where it can, else oep-client-python: a broker, `tcp://HOST` without a port, ...), `sigrok:`, `demo:` | `oep:` (USB bulk, HID, CDC, TCP, DNS-SD, a serial port) and `demo:`; the others refused with a pointer to `wireskein capture` |
 | `capture --list` | Not an option (exit 2) | Lists the sources it can see (`SOURCE<TAB>LABEL`), `--source KIND` to narrow |
 | `capture --threshold V` | Not an option (exit 2) | The logic threshold, for a device that sets one |
-| `verify` of a run that cannot be read (no directory, no `run.json`) | A Python traceback, exit 1 | The message, exit 2 |
+| `verify` of a run that cannot be read (no directory, no `run.json`) | The message, exit 1 | The message, exit 2 |
 | `verify --json -`, `--junit -` | Writes a file named `-` | Writes to stdout |
 | No subcommand | Usage and error on stderr, exit 2 | Its help on stdout, exit 2 |
 | `CMD -h` | The subcommand's help, exit 0 | A usage error, exit 2 (`wireskein-rs -h` prints the help) |

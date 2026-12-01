@@ -520,6 +520,7 @@ def test_rust_capture_with_a_loss(tmp_path):
     assert layout_problems(out) == []
     head = fileformat.read_header(out)
     assert head["complete"] is False and head["layout"] == "timeline" and len(head["parts"]) >= 2
+    assert all([c["acquisition"]["pin"] for c in part["channels"]] == [0, 5] for part in head["parts"])   # Dk: pin k
     gap = head["parts"][1]["tick0"] - head["parts"][0]["tick0"] - head["parts"][0]["ticks"]
     assert head["lost"][0]["after_part"] == 0 and head["lost"][0]["ticks"] == gap > 0
     cap = wc.read(out)

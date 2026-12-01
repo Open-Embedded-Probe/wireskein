@@ -473,7 +473,7 @@ impl DemoDevice {
         let spool = SpoolWorker::start_with(
             Spool::new(
                 req.channels.iter().map(|(n, _)| n.clone()).collect(),
-                vec![],
+                self.positions(req).iter().map(|&k| k as u16).collect(), // the pins: Dk is pin k
                 (req.rate_hz, 1),
                 Format::Packed {
                     width: p.width,
@@ -688,7 +688,7 @@ impl DemoDevice {
         let spool = SpoolWorker::start_with(
             Spool::new(
                 req.channels.iter().map(|(n, _)| n.clone()).collect(),
-                vec![],
+                self.positions(req).iter().map(|&k| k as u16).collect(),
                 (req.rate_hz, 1),
                 Format::Packed {
                     width: p.width,

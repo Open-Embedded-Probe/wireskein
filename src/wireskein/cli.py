@@ -867,7 +867,10 @@ def main() -> None:
         except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
             sys.exit(f"wireskein segments: {e}")
     if args.cmd == "verify":
-        return verify_cmd(args)
+        try:
+            return verify_cmd(args)
+        except (ValueError, FileNotFoundError, NotADirectoryError, zipfile.BadZipFile) as e:
+            sys.exit(f"wireskein verify: {e}")
     if args.cmd == "decode":
         return decode_cmd(args)
 

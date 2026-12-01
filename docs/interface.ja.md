@@ -104,7 +104,7 @@
 | `capture` の取り込み元 | `oep:`（できれば Rust のクライアント、ほかは oep-client-python: ブローカー、ポートなしの `tcp://HOST` など）、`sigrok:`、`demo:` | `oep:`（USB bulk、HID、CDC、TCP、DNS-SD、シリアルポート）と `demo:`。ほかは `wireskein capture` を指して断る |
 | `capture --list` | オプションに無い（終了コード 2） | 見える取り込み元を並べる（`SOURCE<TAB>LABEL`）。`--source KIND` で絞る |
 | `capture --threshold V` | オプションに無い（終了コード 2） | ロジックの閾値（閾値を設定できる機材） |
-| 読めない記録の `verify`（ディレクトリが無い、`run.json` が無い） | Python のトレースバック、終了コード 1 | 文言、終了コード 2 |
+| 読めない記録の `verify`（ディレクトリが無い、`run.json` が無い） | 文言、終了コード 1 | 文言、終了コード 2 |
 | `verify --json -`、`--junit -` | `-` という名前のファイルに書く | 標準出力に書く |
 | サブコマンドなし | 使い方と誤りを標準エラーに、終了コード 2 | ヘルプを標準出力に、終了コード 2 |
 | `CMD -h` | サブコマンドのヘルプ、終了コード 0 | 使い方の誤り、終了コード 2（`wireskein-rs -h` はヘルプを出す） |
