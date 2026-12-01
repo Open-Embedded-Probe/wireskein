@@ -17,13 +17,18 @@ runs):
     GET  /api/info                     {"wireskein", "api", "save", "runs"}: the app is served here
     PUT  /api/file?path=/files/REL     the recording's bytes written back to that WireSkein file, atomically (a
                                        temporary file beside it, then renamed over it): the markers, notes and
-                                       channel layout the app wrote into them
+                                       channel layout the app wrote into them. With `If-Match: ETAG` (the ETag
+                                       its GET gave) only while the file is still that one, else 412 and nothing
+                                       written; `If-Match: *` (or none): written over whatever is there. The
+                                       answer carries the file's new ETag
     GET  /api/run?dir=REL              a run at once: run.json's captures and their URLs
     GET  /api/run/report?dir=REL       its verification (verify's results and summary, by the engine in use) and
                                        its sections, or {"error"}
 
 Every answer carries `X-WireSkein-Gui: API` (the app's page tells it so, and it asks /api/info only then). A write
-needs the token's cookie (not the URL's), the local Host and this server's own page as its Origin.
+needs the token's cookie (not the URL's), the local Host and this server's own page as its Origin. A recording
+(GET /files/...) comes with an ETag made of the file's inode, size and modification time (`etag`), so that a save
+does not silently write over what another tool wrote into the file after the app read it.
 
 The web app comes with the wheel (src/wireskein/web: web/dist as the Build workflow's `web` job built it). In a
 source checkout, `sh web/build.sh` builds web/dist, which is served when the package has none;
@@ -48,7 +53,7 @@ from pathlib import Path
 
 from . import __version__, formats
 
-API = 2
+API = 3
 COOKIE = "wireskein_token"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 # the page cross-origin isolated, as web/vite.config.ts and web/tools/serve.mjs serve it (precise timers, memory
@@ -121,10 +126,33 @@ def run_report(run: Path) -> dict:
     return json.loads(verify.dumps(out))
 
 
-def write_back(p: Path, body, n: int) -> None:
+def etag(st: os.stat_result) -> str:
+    """A file's validator (an HTTP ETag, quoted): its inode, size and modification time in nanoseconds. Any write
+    changes it: in place (the time, nearly always the size) or by a file renamed over it (the inode; this server's
+    own writes too). Not a hash of the content: a recording can be gigabytes, read again at every fetch and every
+    save; the stat is free. What it misses is a write in place of the same size within one tick of the file
+    system's clock (a few milliseconds), which nothing writing a recording does."""
+    return f'"{st.st_ino:x}-{st.st_size:x}-{st.st_mtime_ns:x}"'
+
+
+def if_match(header: str | None, current: str) -> bool:
+    """Whether a write is allowed under `If-Match` (RFC 9110 §13.1.1): none or `*` (the file exists: it is served),
+    or one of the ETags given, compared strongly (a weak `W/` one never matches)."""
+    if header is None or header.strip() == "*":
+        return True
+    return any(t.strip() == current for t in header.split(","))
+
+
+# one write at a time: the check of If-Match and the rename that follows it are not split by another save here
+_WRITE = threading.Lock()
+
+
+def write_back(p: Path, body, n: int, expect=None) -> None:
     """`n` bytes of `body` (a stream) in place of WireSkein file `p`, atomically: written to a temporary file beside
     it, flushed to the disk, checked to be a WireSkein file this version reads, then renamed over it (its mode kept).
-    A body short or not a WireSkein file leaves `p` as it was."""
+    A body short or not a WireSkein file leaves `p` as it was. `expect` (called with `p`'s stat, False: it changed)
+    is asked again just before the rename, so that a change while the body came in is not written over either
+    (`Changed`)."""
     from . import _fileformat as fileformat
     fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=p.parent)
     try:
@@ -142,10 +170,16 @@ def write_back(p: Path, body, n: int) -> None:
             raise ValueError("not a WireSkein file")
         fileformat.read_header(tmp)
         shutil.copymode(p, tmp)
+        if expect is not None and not expect(os.stat(p)):
+            raise Changed(f"{p.name} changed while it was sent")
         os.replace(tmp, p)
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+class Changed(Exception):
+    """The file is not the one the app read (If-Match): 412, nothing written."""
 
 
 class Gui:
@@ -242,9 +276,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj).encode(), "application/json")
 
-    def _send_file(self, p: Path, ctype: str) -> None:
+    def _send_file(self, p: Path, ctype: str, tag: bool = False) -> None:
         with p.open("rb") as f:
-            self._head(200, ctype, os.fstat(f.fileno()).st_size)
+            st = os.fstat(f.fileno())
+            self._head(200, ctype, st.st_size, {"ETag": etag(st)} if tag else None)
             if self.command != "HEAD":
                 shutil.copyfileobj(f, self.wfile, 1 << 20)
 
@@ -308,8 +343,18 @@ class _Handler(BaseHTTPRequestHandler):
             if formats.kind(p) != "wireskein":
                 raise PermissionError(f"{p.name}: only a WireSkein file is written back (a .sr or VCD keeps no "
                                       f"markers)")
-            write_back(p, self.rfile, int(n))
-            return self._json({"saved": p.relative_to(self.server_gui.root).as_posix(), "bytes": int(n)})
+            want = self.headers.get("If-Match")
+            with _WRITE:
+                # refused before the body is read, and asked again just before the rename
+                if not if_match(want, etag(os.stat(p))):
+                    raise Changed(f"{p.name} changed since the app read it")
+                write_back(p, self.rfile, int(n), expect=lambda st: if_match(want, etag(st)))
+                tag = etag(os.stat(p))
+            body = json.dumps({"saved": p.relative_to(self.server_gui.root).as_posix(), "bytes": int(n),
+                               "etag": tag}).encode()
+            return self._send(200, body, "application/json", {"ETag": tag})
+        except Changed as e:
+            return self._send(412, f"{e}: not written (the app asks what to do)\n".encode())
         except FileNotFoundError as e:
             return self._send(404, f"{e}\n".encode())
         except PermissionError as e:
@@ -340,8 +385,9 @@ class _Handler(BaseHTTPRequestHandler):
         return p
 
     def _capture(self, rel: str) -> None:
-        """A recording as it is: the web app reads .wireskein, .sr and .vcd (by their content)."""
-        self._send_file(self._capture_path(rel), "application/octet-stream")
+        """A recording as it is: the web app reads .wireskein, .sr and .vcd (by their content). Its ETag with it (a
+        save back sends it as If-Match)."""
+        self._send_file(self._capture_path(rel), "application/octet-stream", tag=True)
 
     def _run_dir(self, rel: str) -> Path:
         d = self._inside(self.server_gui.root, rel)

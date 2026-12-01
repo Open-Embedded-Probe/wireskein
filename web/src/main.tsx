@@ -135,6 +135,7 @@ function UnsavedQuestion() {
   return (
     <Show when={c()}>
       <div class="modal-back">
+        <Show when={c().reason !== 'changed'} fallback={<ChangedQuestion />}>
         <div class="modal unsaved" role="dialog" aria-modal="true">
           <h3>{t('unsaved.title')}</h3>
           <b>{c().title}</b>
@@ -160,8 +161,34 @@ function UnsavedQuestion() {
             </Show>
           </div>
         </div>
+        </Show>
       </div>
     </Show>
+  );
+}
+
+/** The core's question when a save found its file changed where it is since it was fetched (`wireskein gui`
+ * answered 412, nothing written): overwrite it anyway (`If-Match: *`), keep this one as a download (the file stays
+ * as the other tool wrote it), or cancel (still unsaved). */
+function ChangedQuestion() {
+  const c = () => st()?.confirm;
+  const answer = (a: unknown) => cmd({ Unsaved: a });
+  return (
+    <div class="modal unsaved changed" role="dialog" aria-modal="true">
+      <h3>{t('unsaved.changed_title')}</h3>
+      <b>{c()?.title}</b>
+      <p class="warn">{t('unsaved.changed')}</p>
+      <p>{t('unsaved.changed_ask')}</p>
+      <div class="row">
+        <button data-answer="overwrite" onClick={() => answer('Overwrite')}>{t('unsaved.overwrite')}</button>
+        <button class="primary" data-answer="download" onClick={() => answer({ SaveCopy: { path: null } })}>
+          {t('unsaved.save_download')}
+        </button>
+        <Show when={c()?.cancel}>
+          <button data-answer="cancel" onClick={() => answer('Cancel')}>{t('ui.cancel')}</button>
+        </Show>
+      </div>
+    </div>
   );
 }
 

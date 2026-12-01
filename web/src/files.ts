@@ -57,12 +57,25 @@ export function originOf(url: string): string | undefined {
 
 const nameOf = (url: string) => decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'recording');
 
+/** The ETag each recording came with (by its origin, `Document::origin`: `wireskein gui` gives one with a
+ * recording), sent back as `If-Match` when it is saved there, so that a file another tool changed since is not
+ * written over (412: the core asks, `Reason::Changed`); a save written there gives the next one. */
+const etags = new Map<string, string>();
+
+/** The ETag of a recording fetched from this page's server kept for its save. */
+function keepEtag(url: string, r: Response) {
+  const o = originOf(url);
+  const tag = r.headers.get('ETag');
+  if (o && tag) etags.set(o, tag);
+}
+
 export async function openUrl(url: string, part = 0) {
   const r = await fetch(url);
   if (!r.ok) {
     setLastError(`${url}: ${r.status}`);
     return;
   }
+  keepEtag(url, r);
   return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url));
 }
 
@@ -78,20 +91,43 @@ export async function openReferenceUrl(url: string) {
 
 /** A file the core gave back to keep (a recording with its markers, notes and layout written in): written back to
  * the file it came from when the app is served by `wireskein gui` (`PUT /api/file`: atomically, on the server);
- * otherwise, or when that fails, a download (what was saved is never lost). */
-export async function keepFile(f: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null }) {
+ * otherwise, or when that fails, a download (what was saved is never lost). Only while the file is as it was
+ * fetched (`If-Match`, its ETag): when another tool changed it since, the server writes nothing (412) and the core
+ * asks (`SaveRefused`: overwrite anyway, `If-Match: *` / a download / cancel). */
+export async function keepFile(f: {
+  name: string;
+  mime: string;
+  bytes: ArrayBuffer;
+  origin: string | null;
+  overwrite?: boolean;
+}) {
   if (served()?.save && f.origin?.startsWith('/files/')) {
+    const origin = f.origin;
     try {
-      const r = await fetch('/api/file?path=' + encodeURIComponent(f.origin), {
+      const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
+      const tag = f.overwrite ? '*' : etags.get(origin);
+      if (tag) headers['If-Match'] = tag;
+      const r = await fetch('/api/file?path=' + encodeURIComponent(origin), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream' },
+        headers,
         body: f.bytes,
         credentials: 'same-origin',
       });
       if (r.ok) {
         const j = await r.json();
+        const now = r.headers.get('ETag') ?? j.etag;
+        if (now) etags.set(origin, now);
         setLastError(null);
         setNotice(`${t('web.saved')} ${j.saved}`);
+        return;
+      }
+      if (r.status === 412) {
+        // changed on the server's disk since it was fetched: nothing written; the core asks what to do
+        const o = await cmd({ SaveRefused: { origin } });
+        if (o.ok) return;
+        // the recording from there is no longer open (or another question waits): kept as a download
+        setLastError(`${t('web.save_failed')}: ${o.error ?? r.status}`);
+        download(f.name, f.bytes, f.mime);
         return;
       }
       setLastError(`${t('web.save_failed')}: ${r.status} ${(await r.text()).trim()}`);
@@ -152,6 +188,7 @@ export async function openRunCapture(k: number, part = -1) {
     setLastError(`${run.captures[k]}: ${r.status}`);
     return;
   }
+  keepEtag(url, r);
   return openRunCaptureBytes(k, run.captures[k], await r.arrayBuffer(), part, originOf(url) ?? '');
 }
 

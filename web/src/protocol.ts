@@ -58,8 +58,9 @@ export interface Outcome {
   error?: string;
   text?: { name: string; mime: string; text: string };
   /** a file to keep (a recording with its markers written in), its bytes with it; `origin`: the URL it was
-   * fetched from (served by `wireskein gui`, written back there), null: a download */
-  file?: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null };
+   * fetched from (served by `wireskein gui`, written back there), null: a download; `overwrite`: written back even
+   * when the file changed there since it was fetched (the question's "overwrite anyway": `If-Match: *`) */
+  file?: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null; overwrite?: boolean };
   ui?: string;
   bound?: boolean;
   menu?: [number, number];

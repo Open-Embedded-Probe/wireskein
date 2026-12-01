@@ -244,7 +244,8 @@ def test_a_recording_is_written_back_in_place(served, tmp_path):
     p = data / "a.wireskein"
     new = with_marker(p, tmp_path)
     status, body = api(gui, "PUT", "/api/file?path=/files/a.wireskein", new)
-    assert status == 200 and json.loads(body) == {"saved": "a.wireskein", "bytes": len(new)}
+    assert status == 200 and json.loads(body) == {"saved": "a.wireskein", "bytes": len(new),
+                                                  "etag": guimod.etag(p.stat())}
     assert p.read_bytes() == new and [m["label"] for m in fileformat.markers(p)] == ["here"]
     assert sorted(x.name for x in data.iterdir()) == ["a.wireskein", "run1"]      # no temporary file left
     # a name quoted, in a directory below
@@ -325,6 +326,93 @@ def test_write_back_is_atomic(tmp_path):
     assert p.read_bytes() == before and [x.name for x in d.iterdir()] == ["x.wireskein"]
     guimod.write_back(p, io.BytesIO(new), len(new))
     assert p.read_bytes() == new and p.stat().st_mode & 0o777 == 0o640
+    assert [x.name for x in d.iterdir()] == ["x.wireskein"]
+
+
+# ---------------------------------------------------------------------------------------------- a file changed since
+
+
+def api_h(gui, path, body=b"", headers=None):
+    """A PUT from the app's page, with the answer's headers."""
+    c = http.client.HTTPConnection("127.0.0.1", gui.port, timeout=30)
+    h = {"Host": f"127.0.0.1:{gui.port}", "Content-Type": "application/octet-stream", "Cookie": cookie(gui),
+         "Origin": f"http://127.0.0.1:{gui.port}"}
+    h.update(headers or {})
+    c.request("PUT", path, body=body, headers=h)
+    r = c.getresponse()
+    return r.status, dict(r.getheaders()), r.read()
+
+
+def test_a_recording_comes_with_its_etag(served):
+    gui, data = served
+    status, headers, _ = get(gui, "/files/a.wireskein", cookie=cookie(gui))
+    tag = headers["ETag"]
+    assert status == 200 and tag == guimod.etag((data / "a.wireskein").stat()) and tag.startswith('"')
+    assert get(gui, "/files/a.wireskein", cookie=cookie(gui))[1]["ETag"] == tag        # the same while unchanged
+
+
+def test_a_write_on_a_matching_etag_gives_its_new_etag(served, tmp_path):
+    gui, data = served
+    p = data / "a.wireskein"
+    tag = get(gui, "/files/a.wireskein", cookie=cookie(gui))[1]["ETag"]
+    new = with_marker(p, tmp_path)
+    status, headers, body = api_h(gui, "/api/file?path=/files/a.wireskein", new, {"If-Match": tag})
+    j = json.loads(body)
+    assert status == 200 and p.read_bytes() == new
+    assert headers["ETag"] == j["etag"] == guimod.etag(p.stat()) != tag
+    # the next save with the new one is written; with the old one it is not
+    newer = with_marker(p, tmp_path, "again")
+    assert api_h(gui, "/api/file?path=/files/a.wireskein", newer, {"If-Match": tag})[0] == 412
+    assert p.read_bytes() == new
+    assert api_h(gui, "/api/file?path=/files/a.wireskein", newer, {"If-Match": j["etag"]})[0] == 200
+    assert p.read_bytes() == newer
+
+
+def test_a_changed_file_is_refused_with_412(served, tmp_path):
+    """Another tool wrote the file after the app read it (a note added): 412, nothing written, no temporary file."""
+    gui, data = served
+    p = data / "a.wireskein"
+    tag = get(gui, "/files/a.wireskein", cookie=cookie(gui))[1]["ETag"]
+    new = with_marker(p, tmp_path)
+    fileformat.note(p, "written by another tool")
+    theirs = p.read_bytes()
+    for t in (tag, "W/" + tag, '"nothing"'):
+        status, _, body = api_h(gui, "/api/file?path=/files/a.wireskein", new, {"If-Match": t})
+        assert status == 412 and b"changed" in body
+        assert p.read_bytes() == theirs
+    assert sorted(x.name for x in data.iterdir()) == ["a.wireskein", "run1"]
+    # one of several ETags matching is enough (RFC 9110)
+    now = guimod.etag(p.stat())
+    assert api_h(gui, "/api/file?path=/files/a.wireskein", new, {"If-Match": f"{tag}, {now}"})[0] == 200
+
+
+def test_if_match_star_overwrites(served, tmp_path):
+    """The app's "overwrite anyway": `If-Match: *` writes over whatever is there (as none does)."""
+    gui, data = served
+    p = data / "a.wireskein"
+    new = with_marker(p, tmp_path)
+    fileformat.note(p, "written by another tool")
+    status, headers, _ = api_h(gui, "/api/file?path=/files/a.wireskein", new, {"If-Match": "*"})
+    assert status == 200 and p.read_bytes() == new and headers["ETag"] == guimod.etag(p.stat())
+
+
+def test_a_change_while_the_body_comes_is_not_written_over(tmp_path):
+    """The check is asked again just before the rename (`expect`)."""
+    d = tmp_path / "d"
+    d.mkdir()
+    p = d / "x.wireskein"
+    fileformat.write(p, 1000, [fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
+    tag = guimod.etag(p.stat())
+    new = with_marker(p, tmp_path)
+
+    class Body(io.BytesIO):
+        def read(self, n=-1):
+            if self.tell() == 0:
+                fileformat.note(p, "meanwhile")                 # another tool, while the body comes in
+            return super().read(n)
+    with pytest.raises(guimod.Changed):
+        guimod.write_back(p, Body(new), len(new), expect=lambda st: guimod.if_match(tag, guimod.etag(st)))
+    assert [n["content"] for n in fileformat.notes(p)] == ["meanwhile"]
     assert [x.name for x in d.iterdir()] == ["x.wireskein"]
 
 

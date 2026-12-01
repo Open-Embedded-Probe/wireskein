@@ -45,6 +45,9 @@ await new Promise((r) => server.stdout.once('data', r));
 const base = `http://127.0.0.1:${port}/`;
 
 const problems = [];
+/** The browser's console lines for a save the server refused (412: the file changed on its disk), which the test
+ * makes on purpose: counted, not problems. */
+const refused = [];
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: true,
@@ -68,7 +71,8 @@ async function open(url, name, full = null, ready = true) {
   const page = await browser.newPage();
   page.on('console', (m) => {
     const line = `[${name}] ${m.type()}: ${m.text()}`;
-    if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) problems.push(line);
+    if (m.type() === 'error' && /status of 412/.test(m.text())) refused.push(line);
+    else if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) problems.push(line);
     else if (m.type() === 'warning') console.log(line);
   });
   page.on('pageerror', (e) => problems.push(`[${name}] page error: ${e.message}`));
@@ -326,6 +330,58 @@ if (python) {
     await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('kept.wireskein')));
     const again = readBack(path.join(tmp, 'kept.wireskein'));
     check(again?.markers.length === 2, `served: the question's save wrote back in place (${JSON.stringify(again?.markers)})`);
+
+    // the file changed on the disk after it was opened (another tool added a note): the save writes nothing and
+    // asks; cancel keeps it unsaved, "download" leaves the file as the other tool wrote it, overwrite writes
+    const other = path.join(tmp, 'other.wireskein');
+    const client = await page.createCDPSession();
+    const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+    await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
+    await page.keyboard.press('KeyM');
+    await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
+    const noteCode = 'import sys; from wireskein import _fileformat as f; f.note(sys.argv[1], "another tool")';
+    const r = spawnSync(python, ['-c', noteCode, other], { encoding: 'utf8' });
+    check(r.status === 0, `served-changed: another tool wrote a note (${r.stderr})`);
+    const theirs = fs.readFileSync(other);
+    const changedAsked = () => page.evaluate(() => !!document.querySelector('.modal.unsaved.changed'));
+    const answerChanged = (a) =>
+      page.evaluate((a) => document.querySelector(`.modal.unsaved.changed [data-answer="${a}"]`)?.click(), a);
+    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    check(await until(changedAsked), 'served-changed: the save asks (the file changed)');
+    check(fs.readFileSync(other).equals(theirs), 'served-changed: nothing written while asked');
+    await answerChanged('cancel');
+    check(await until(async () => !(await changedAsked())), 'served-changed: cancel closes the question');
+    check(await page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true), 'served-changed: still unsaved');
+    check(fs.readFileSync(other).equals(theirs), 'served-changed: cancel writes nothing');
+    // a download: the recording with its marker, the file left as the other tool wrote it
+    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    check(await until(changedAsked), 'served-changed: asked again');
+    await answerChanged('download');
+    const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
+    const kept = files ? files.find((f) => f.endsWith('.wireskein')) : null;
+    check(!!kept, `served-changed: "download" downloads it (${files ? files.join(', ') : ''})`);
+    if (kept) check(readBack(path.join(dl, kept))?.markers.length === 1, 'served-changed: the download has the marker');
+    check(fs.readFileSync(other).equals(theirs), 'served-changed: the file on the disk is as the other tool wrote it');
+    check(readBack(other)?.notes.includes('another tool'), "served-changed: the other tool's note kept");
+    check(await page.evaluate(() => !window.__wsk.state()?.unsaved && !window.__wsk.state()?.confirm), 'served-changed: nothing left to ask');
+    fs.rmSync(dl, { recursive: true, force: true });
+    // overwrite anyway: written over (If-Match: *); the next save, with the new ETag, asks nothing
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
+    await page.keyboard.press('KeyM');
+    await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
+    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    check(await until(changedAsked), 'served-changed: asked before overwriting');
+    await answerChanged('overwrite');
+    check(await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('other.wireskein'))), 'served-changed: overwritten');
+    check(readBack(other)?.markers.length === 2, `served-changed: the file has the markers (${JSON.stringify(readBack(other)?.markers)})`);
+    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5);
+    await page.keyboard.press('KeyM');
+    await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
+    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served-changed: the next save written');
+    check(!(await changedAsked()) && readBack(other)?.markers.length === 3, 'served-changed: without asking, with the new ETag');
+    check(refused.length === 3, `served-changed: the server refused the three saves asked about (${refused.length})`);
     await page.close();
   }
 
