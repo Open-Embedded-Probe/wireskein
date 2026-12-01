@@ -912,3 +912,42 @@ fn a_test_run_opened_with_its_results_and_sections() {
     assert!(s.run.is_none());
     assert!(s.run_sections().is_empty());
 }
+
+#[test]
+fn the_made_up_analysis_made_in_steps_as_at_once() {
+    use wireskein_view::synth::{FakeAnalysis, fake_analysis, fake_track};
+    let (n, ticks) = (10_000, 7_000_000);
+    let whole = fake_analysis(n, ticks, Some(1));
+    let mut b = FakeAnalysis::new(n, ticks, Some(1));
+    let mut steps = 0;
+    while b.step(777) {
+        steps += 1;
+        assert!(b.fraction() < 1.0);
+    }
+    assert_eq!(steps, n / 777);
+    let stepped = b.finish();
+    let (a, b) = (&whole.claims[0].layers[0], &stepped.claims[0].layers[0]);
+    let track = fake_track("t", n, ticks);
+    assert_eq!(a.len(), n);
+    assert_eq!(b.len(), n);
+    let key = |t: &wireskein_view::ann::Track| t.items().iter().map(|i| (i.s, i.e, i.status, i.id)).collect::<Vec<_>>();
+    assert!(key(&a.track) == key(&track));
+    assert!(key(&b.track) == key(&track));
+    for i in (0..n).step_by(97) {
+        assert_eq!(a.value(i), b.value(i));
+        assert_eq!(b.track.text(i), track.text(i));
+        assert_eq!(b.track.short(i), track.short(i));
+        // the row says what the text says
+        let v = b.value(i);
+        let it = track.items()[i];
+        assert_eq!((v["s"].as_i64(), v["e"].as_i64()), (Some(it.s), Some(it.e - 1)));
+        let addr = format!("0x{:02x}", v["addr"].as_u64().unwrap());
+        let text = track.text(i);
+        assert!(text.contains(&addr), "{text} {v}");
+        assert_eq!(text.starts_with('W'), v["rw"] == "write");
+        assert_eq!(text.ends_with("NACK"), v["addr_ack"] == false);
+        let hex: String = text.split(' ').skip(2).filter(|x| x.len() == 2).collect();
+        assert_eq!(v["bytes"], hex.as_str());
+    }
+    assert_eq!(whole.claims[0].anchor, Some(1));
+}

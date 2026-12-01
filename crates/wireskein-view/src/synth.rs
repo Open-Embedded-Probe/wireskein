@@ -123,40 +123,66 @@ pub fn synth_lines(total: u64, n_lines: usize) -> (Tick, Vec<SynthEdges>) {
 /// `n` items evenly over [0, n_ticks) (60 % of their slot each), texts like a bus's transactions; a few NACKs and
 /// errors.
 pub fn fake_track(name: &str, n: usize, n_ticks: Tick) -> Track {
-    let slot = (n_ticks / n.max(1) as Tick).max(2);
-    let mut items = Vec::with_capacity(n);
-    for i in 0..n {
-        let h = mix(i as u64 ^ 0xA5A5);
-        let s = i as Tick * slot + (h % (slot as u64 / 4).max(1)) as Tick;
-        let e = s + slot * 6 / 10;
-        let addr = [0x48u8, 0x50, 0x68, 0x3c][(h >> 8) as usize % 4];
-        let rw = if (h >> 12) & 1 == 0 { 'W' } else { 'R' };
-        let nb = 1 + (h >> 16) as usize % 4;
-        let bytes: Vec<String> = (0..nb).map(|k| format!("{:02x}", (h >> (20 + 8 * k)) as u8)).collect();
-        let status = match (h >> 56) % 200 {
-            0 => Status::Error,
-            1..=4 => Status::Note,
-            5 => Status::Warn,
-            _ => Status::Ok,
-        };
-        let full = format!(
-            "{rw} 0x{addr:02x} {}{}",
-            bytes.join(" "),
-            if status == Status::Note { " NACK" } else { "" }
-        );
-        let short = format!("{rw}{addr:02x}");
-        items.push((
-            Item {
-                s,
-                e,
-                status,
-                id: i as u32,
-            },
-            full,
-            short,
-        ));
-    }
+    let slot = fake_slot(n, n_ticks);
+    let items = (0..n)
+        .map(|i| {
+            let f = fake_item(i, slot);
+            (f.item, f.full, f.short)
+        })
+        .collect();
     Track::new(name, items)
+}
+
+/// The ticks an item of `fake_track` has.
+fn fake_slot(n: usize, n_ticks: Tick) -> Tick {
+    (n_ticks / n.max(1) as Tick).max(2)
+}
+
+/// An item of `fake_track` and what it stands for.
+struct FakeItem {
+    item: Item,
+    full: String,
+    short: String,
+    addr: u8,
+    write: bool,
+    /// its bytes in hex, one after another
+    bytes: String,
+}
+
+/// Item `i` of `fake_track` (items in order of start, each in a slot of its own).
+fn fake_item(i: usize, slot: Tick) -> FakeItem {
+    let h = mix(i as u64 ^ 0xA5A5);
+    let s = i as Tick * slot + (h % (slot as u64 / 4).max(1)) as Tick;
+    let e = s + slot * 6 / 10;
+    let addr = [0x48u8, 0x50, 0x68, 0x3c][(h >> 8) as usize % 4];
+    let rw = if (h >> 12) & 1 == 0 { 'W' } else { 'R' };
+    let nb = 1 + (h >> 16) as usize % 4;
+    let bytes: Vec<String> = (0..nb).map(|k| format!("{:02x}", (h >> (20 + 8 * k)) as u8)).collect();
+    let status = match (h >> 56) % 200 {
+        0 => Status::Error,
+        1..=4 => Status::Note,
+        5 => Status::Warn,
+        _ => Status::Ok,
+    };
+    let full = format!(
+        "{rw} 0x{addr:02x} {}{}",
+        bytes.join(" "),
+        if status == Status::Note { " NACK" } else { "" }
+    );
+    let short = format!("{rw}{addr:02x}");
+    FakeItem {
+        item: Item {
+            s,
+            e: e.max(s + 1),
+            status,
+            id: i as u32,
+        },
+        full,
+        short,
+        addr,
+        write: rw == 'W',
+        bytes: bytes.concat(),
+    }
 }
 
 /// A made-up analog channel: a slow sine with a fast ripple and noise, `n` samples.
@@ -270,22 +296,73 @@ pub fn uart_bytes(r: &mut Recorder, line: usize, mut t: Tick, bit: f64, data: &[
 /// `n_items` made-up transactions over [0, n_ticks) as the analysis of one I2C-like claim (its rows as the engine's
 /// document gives them), its annotations under line `anchor`.
 pub fn fake_analysis(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> crate::analysis::Analysis {
+    let mut b = FakeAnalysis::new(n_items, n_ticks, anchor);
+    while b.step(usize::MAX) {}
+    b.finish()
+}
+
+/// `fake_analysis` made a slice of items at a time (a job's steps: the web's core worker draws frames between
+/// them).
+pub struct FakeAnalysis {
+    n: usize,
+    slot: Tick,
+    anchor: Option<usize>,
+    items: Vec<Item>,
+    buf: String,
+    off: Vec<u32>,
+    rows: Vec<serde_json::Value>,
+}
+
+impl FakeAnalysis {
+    pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {
+        FakeAnalysis {
+            n: n_items,
+            slot: fake_slot(n_items, n_ticks),
+            anchor,
+            items: Vec::with_capacity(n_items),
+            buf: String::new(),
+            off: Vec::with_capacity(2 * n_items + 1),
+            rows: Vec::with_capacity(n_items),
+        }
+    }
+    /// Up to `k` items more; false once all are made.
+    pub fn step(&mut self, k: usize) -> bool {
+        let end = self.n.min(self.items.len().saturating_add(k));
+        for i in self.items.len()..end {
+            let f = fake_item(i, self.slot);
+            let it = f.item;
+            self.rows
+                .push(serde_json::json!({"s": it.s, "e": it.e - 1, "addr": f.addr,
+                "rw": if f.write {"write"} else {"read"}, "addr_ack": it.status != Status::Note, "bytes": f.bytes,
+                "ok": it.status != Status::Error}));
+            self.off.push(self.buf.len() as u32);
+            self.buf.push_str(&f.full);
+            self.off.push(self.buf.len() as u32);
+            self.buf.push_str(&f.short);
+            self.items.push(it);
+        }
+        self.items.len() < self.n
+    }
+    /// How far it is, 0 to 1.
+    pub fn fraction(&self) -> f64 {
+        if self.n == 0 {
+            1.0
+        } else {
+            self.items.len() as f64 / self.n as f64
+        }
+    }
+    /// The analysis of the items made (all of them once `step` gave false).
+    pub fn finish(mut self) -> crate::analysis::Analysis {
+        self.off.push(self.buf.len() as u32);
+        self.buf.shrink_to_fit();
+        let track = Track::from_parts("transactions", self.items, self.buf, self.off);
+        fake_analysis_of(track, self.rows, self.anchor)
+    }
+}
+
+/// The analysis of one made-up claim: its transactions' track and rows.
+fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<usize>) -> crate::analysis::Analysis {
     use crate::analysis::{Analysis, Claim, Layer, Origin, Rows, Verdict};
-    let track = fake_track("transactions", n_items, n_ticks);
-    let rows: Vec<serde_json::Value> = track
-        .items()
-        .iter()
-        .enumerate()
-        .map(|(i, it)| {
-            let txt = track.text(i);
-            let mut w = txt.split(' ');
-            let rw = w.next().unwrap_or("W");
-            let addr = i64::from_str_radix(w.next().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0);
-            let bytes: String = w.filter(|x| x.len() == 2).collect();
-            serde_json::json!({"s": it.s, "e": it.e - 1, "addr": addr, "rw": if rw == "W" {"write"} else {"read"},
-                "addr_ack": it.status != Status::Note, "bytes": bytes, "ok": it.status != Status::Error})
-        })
-        .collect();
     let layer = Layer {
         name: "transactions".into(),
         rows: Rows::Json(rows),

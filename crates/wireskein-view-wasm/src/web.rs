@@ -1,7 +1,8 @@
 //! The wasm-bindgen layer: [`WebCore`] (the session, in the web's core worker) and [`WebEngine`] (analyze and
 //! decode, in a worker of their own). JSON in and out, the frame's shapes as a Float32Array.
 
-use crate::core::{Core, Engine};
+use crate::core::{Core, Engine, EngineChange};
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -20,6 +21,8 @@ pub fn start() {
 pub struct WebCore {
     core: Core,
     range_name: String,
+    /// the bytes `engine_change` found new, for `engine_bytes`
+    engine: Option<(String, Arc<Vec<u8>>)>,
 }
 
 #[wasm_bindgen]
@@ -29,6 +32,7 @@ impl WebCore {
         WebCore {
             core: Core::new(),
             range_name: String::new(),
+            engine: None,
         }
     }
     /// A command (serde's JSON of `Command`); the outcome as JSON.
@@ -111,6 +115,45 @@ impl WebCore {
     }
     pub fn summary_bytes(&self) -> f64 {
         self.core.summary_bytes() as f64
+    }
+    /// The bytes of the last outcome's file (its `"file"`: name and type), once; empty when there is none.
+    pub fn take_file(&mut self) -> Vec<u8> {
+        self.core.take_file().map(|b| b.to_vec()).unwrap_or_default()
+    }
+    /// The recording open (its generation), -1 for none.
+    pub fn generation(&self) -> f64 {
+        self.core.generation().map(|g| g as f64).unwrap_or(-1.0)
+    }
+    /// What the engine's worker is to hold since the last call: 0 as it was, 1 new bytes (`engine_name`,
+    /// `engine_bytes`), 2 none.
+    pub fn engine_change(&mut self) -> u8 {
+        match self.core.engine_change() {
+            EngineChange::Same => 0,
+            EngineChange::Bytes(n, b) => {
+                self.engine = Some((n, b));
+                1
+            }
+            EngineChange::None => {
+                self.engine = None;
+                2
+            }
+        }
+    }
+    /// The name of the bytes `engine_change` gave 1 for.
+    pub fn engine_name(&self) -> String {
+        self.engine.as_ref().map(|e| e.0.clone()).unwrap_or_default()
+    }
+    /// The bytes `engine_change` gave 1 for, once: a copy when `copy` (false: the frontend has them already).
+    pub fn engine_bytes(&mut self, copy: bool) -> Vec<u8> {
+        self.engine
+            .take()
+            .filter(|_| copy)
+            .map(|e| e.1.to_vec())
+            .unwrap_or_default()
+    }
+    /// A question about the recording open waits for its answer.
+    pub fn asking(&self) -> bool {
+        self.core.s.confirm().is_some()
     }
 }
 

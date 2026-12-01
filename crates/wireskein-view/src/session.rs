@@ -47,6 +47,12 @@ pub enum Outcome {
     },
     /// something only the frontend does
     Ui(UiAction),
+    /// a file made for the user to keep (the web: a download): a recording with its markers written in
+    File {
+        name: String,
+        mime: &'static str,
+        bytes: Arc<Vec<u8>>,
+    },
 }
 
 /// What a recording has that is kept nowhere else (the data-loss policy: what was taken is never lost silently).
@@ -67,6 +73,9 @@ pub enum Then {
     Command(Box<Command>),
     /// the app closing
     Quit,
+    /// a capture's recording that ended while another recording was open (`Session::finish_capture_task`): it is
+    /// opened once answered; it cannot be cancelled (the capture's recording has to go somewhere)
+    OpenCaptured,
 }
 
 /// The session asks before an unsaved recording is let go (`Session::confirm`).
@@ -74,6 +83,13 @@ pub enum Then {
 pub struct Confirm {
     pub unsaved: Unsaved,
     pub then: Then,
+}
+
+impl Confirm {
+    /// Whether the question offers to cancel (not when a capture's recording waits to be opened).
+    pub fn can_cancel(&self) -> bool {
+        self.then != Then::OpenCaptured
+    }
 }
 
 /// The answer to `Session::confirm` (`Command::Unsaved`).
@@ -132,10 +148,12 @@ pub struct Session {
     pub run: Option<crate::run::RunView>,
     /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
     pub capture: crate::capture::CaptureModel,
-    /// ask before a recording with something unsaved is let go (`confirm`): a frontend that draws the question
-    /// turns it on (off: as before, the recording goes)
+    /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
+    /// the question; off: the recording goes without a word)
     pub ask_unsaved: bool,
     confirm: Option<Confirm>,
+    /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
+    captured: Option<Document>,
     /// the recording the user agreed to let go (its generation)
     discard_ok: Option<u64>,
     /// the app may close (`Command::Quit` with nothing unsaved, or once answered)
@@ -186,8 +204,9 @@ impl Session {
             manual: vec![],
             run: None,
             capture: Default::default(),
-            ask_unsaved: false,
+            ask_unsaved: true,
             confirm: None,
+            captured: None,
             discard_ok: None,
             quit: false,
             live_before: None,
@@ -628,13 +647,26 @@ impl Session {
     }
 
     /// A capture task given back: a listing or a device's caps kept, a capture's recording opened (true then, in
-    /// place of its growing one).
+    /// place of its growing one). A capture that ends while another recording with something unsaved is open (one
+    /// opened while it ran) asks first (`confirm`, `Then::OpenCaptured`: save or discard, no cancel), as opening
+    /// it by hand would; its recording is opened once answered (false here then).
     pub fn finish_capture_task(&mut self, task: CaptureTask) -> bool {
         let out = self.capture.finish(task);
         let ended = self.capture.ended.take();
         match out {
             Some(c) => {
                 self.live_before = None;
+                if self.ask_unsaved
+                    && let Some(u) = self.unsaved()
+                {
+                    // a question asked before (about a command) gives way: that command is not done
+                    self.captured = Some(c.doc);
+                    self.confirm = Some(Confirm {
+                        unsaved: u,
+                        then: Then::OpenCaptured,
+                    });
+                    return false;
+                }
                 self.run = None;
                 self.open(c.doc);
                 true
@@ -747,8 +779,9 @@ impl Session {
     // what is unsaved
 
     /// What the recording open has that is kept nowhere else (None: nothing): a capture held in memory, markers
-    /// not written back. A growing capture is not (its recording comes when it ends); nor are markers that could
-    /// not be kept anyway (a recording read from bytes, a made-up one, .sr / .vcd).
+    /// not written back (to the file on a disk, or for a recording opened from bytes into a file given to the user).
+    /// A growing capture is not (its recording comes when it ends); nor are markers that could not be kept anyway
+    /// (a made-up recording, .sr / .vcd).
     pub fn unsaved(&self) -> Option<Unsaved> {
         let d = self.doc.as_ref()?;
         if self.discard_ok == Some(d.generation) {
@@ -758,6 +791,8 @@ impl Session {
         let capture = matches!(d.source, Source::Memory(_));
         let keeps = match &d.source {
             Source::Memory(_) => true,
+            // the web: written into the bytes and given to the user to keep (`Outcome::File`)
+            Source::Bytes { .. } => d.kind == Some(wireskein_io::Kind::WireSkein),
             #[cfg(feature = "native")]
             Source::Path(_) => d.kind == Some(wireskein_io::Kind::WireSkein),
             _ => false,
@@ -803,11 +838,16 @@ impl Session {
         }
     }
 
-    /// The answer to the question: saved or let go, then what waited; or nothing.
+    /// The answer to the question: saved or let go, then what waited; or nothing. A save that makes a file for
+    /// the user (markers of a recording opened from bytes) is the outcome (`Outcome::File`).
     fn answer(&mut self, a: Answer) -> Result<Outcome, String> {
         let c = self.confirm.clone().ok_or("nothing asked")?;
+        let mut saved = Outcome::None;
         match a {
             Answer::Cancel => {
+                if !c.can_cancel() {
+                    return Err(crate::text::tr("unsaved.no_cancel", self.lang).into());
+                }
                 self.confirm = None;
                 return Ok(Outcome::None);
             }
@@ -822,19 +862,59 @@ impl Session {
                     let p = p.ok_or_else(|| crate::text::tr("unsaved.need_path", self.lang).to_string())?;
                     self.save_captured(p.trim())?;
                 } else if c.unsaved.markers {
-                    #[cfg(feature = "native")]
-                    self.doc_mut()?.save_markers()?;
+                    saved = self.save_markers()?;
                 }
             }
         }
         self.confirm = None;
-        match c.then {
+        let then = match c.then {
             Then::Quit => {
                 self.quit = true;
                 Ok(Outcome::None)
             }
             Then::Command(cmd) => self.apply_inner(*cmd),
+            Then::OpenCaptured => {
+                if let Some(d) = self.captured.take() {
+                    self.run = None;
+                    self.open(d);
+                }
+                Ok(Outcome::None)
+            }
+        };
+        match (saved, then) {
+            (Outcome::None, r) => r,
+            (file, Ok(_)) => Ok(file),
+            (_, Err(e)) => {
+                // the file made was not given to the user: its markers are still to keep
+                if let Some(d) = self.doc.as_mut() {
+                    d.markers.dirty = true;
+                }
+                Err(e)
+            }
         }
+    }
+
+    /// The markers written back: to the file on a disk (feature `native`), or, for a recording opened from bytes,
+    /// into a file given back to keep (`Outcome::File`).
+    fn save_markers(&mut self) -> Result<Outcome, String> {
+        let lang = self.lang;
+        let d = self.doc_mut()?;
+        if matches!(d.source, crate::document::Source::Bytes { .. }) {
+            let (name, bytes) = d.save_markers_bytes()?;
+            return Ok(Outcome::File {
+                name,
+                mime: "application/zip",
+                bytes,
+            });
+        }
+        #[cfg(feature = "native")]
+        {
+            let _ = lang;
+            d.save_markers()?;
+            Ok(Outcome::None)
+        }
+        #[cfg(not(feature = "native"))]
+        Err(crate::text::tr("msg.native_only", lang).into())
     }
 
     /// Every capture task queued, run here in turn (a test, or a frontend without threads): true when a recording
@@ -1175,6 +1255,10 @@ impl Session {
 
     fn apply_inner(&mut self, cmd: Command) -> Result<Outcome, String> {
         use Command as C;
+        if self.captured.is_some() && self.lets_go(&cmd) {
+            // a capture's recording waits for the answer about the one open
+            return Err(crate::text::tr("unsaved.answer_first", self.lang).into());
+        }
         if self.ask_unsaved
             && self.lets_go(&cmd)
             && let Some(u) = self.unsaved()
@@ -1214,6 +1298,7 @@ impl Session {
             }
             C::OpenBytes { name, bytes, part } => {
                 let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
+                self.run = None;
                 self.open(d);
             }
             C::OpenSynth { changes, lines } => self.open(Document::synth(changes, lines)),
@@ -1491,12 +1576,7 @@ impl Session {
                 let t = self.doc()?.markers.next_from(here, fwd).ok_or("no more markers")?.t;
                 self.go_to(t);
             }
-            C::SaveMarkers => {
-                #[cfg(feature = "native")]
-                self.doc_mut()?.save_markers()?;
-                #[cfg(not(feature = "native"))]
-                return Err(crate::text::tr("msg.native_only", self.lang).into());
-            }
+            C::SaveMarkers => return self.save_markers(),
             C::AddNote { text } => {
                 #[cfg(feature = "native")]
                 self.doc_mut()?.add_note(&text)?;

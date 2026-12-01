@@ -20,7 +20,7 @@ use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
 use wireskein_view::list::ListId;
-use wireskein_view::session::Answer;
+use wireskein_view::session::{Answer, Then};
 use wireskein_view::text::tr;
 use wireskein_view::{Lang, Outcome, Session};
 
@@ -147,6 +147,10 @@ pub enum SaveWhat {
     },
     /// the recording a capture gave (in memory)
     Recording,
+    /// a file the core made (`Outcome::File`)
+    Bytes {
+        bytes: Arc<Vec<u8>>,
+    },
 }
 
 /// The frontend's state the panels share (none of it is the recording's or how it is looked at: that is the
@@ -211,6 +215,14 @@ impl Ctx<'_> {
                 let path = default_dir().join(name).to_string_lossy().to_string();
                 self.u.prompt = Some(Prompt::Save {
                     what: SaveWhat::Text { text },
+                    path,
+                });
+                true
+            }
+            Ok(Outcome::File { name, bytes, .. }) => {
+                let path = default_dir().join(name).to_string_lossy().to_string();
+                self.u.prompt = Some(Prompt::Save {
+                    what: SaveWhat::Bytes { bytes },
                     path,
                 });
                 true
@@ -1420,6 +1432,9 @@ impl App {
             if c.unsaved.markers {
                 ui.label(RichText::new(t("unsaved.markers")).color(pal.warn));
             }
+            if c.then == Then::OpenCaptured {
+                ui.label(t("unsaved.captured"));
+            }
             ui.label(t("unsaved.ask"));
             if c.unsaved.capture {
                 ui.horizontal(|ui| {
@@ -1448,7 +1463,9 @@ impl App {
                 if ui.button(t("unsaved.discard")).clicked() {
                     answer = Some(Answer::Discard);
                 }
-                if ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if c.can_cancel()
+                    && (ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
+                {
                     answer = Some(Answer::Cancel);
                 }
             });
@@ -1486,6 +1503,7 @@ impl App {
     fn save(&mut self, what: SaveWhat, path: &str) {
         let r = match what {
             SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
+            SaveWhat::Bytes { bytes } => std::fs::write(path, &bytes[..]).map_err(|e| e.to_string()),
             SaveWhat::Range => self.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
             SaveWhat::Recording => self
                 .s

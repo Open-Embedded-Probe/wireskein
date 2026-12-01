@@ -239,7 +239,9 @@ fn a_capture_not_saved_is_asked_about_before_it_goes() {
     let dir = std::env::temp_dir().join(format!("wsk-view-unsaved-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = session();
-    // off (as before): a capture in memory goes without a word
+    // off: a capture in memory goes without a word
+    assert!(s.ask_unsaved, "on by default");
+    s.ask_unsaved = false;
     open(&mut s, "demo:?lines=8&pace=fast", &["D3"]);
     cap(&mut s, K::SetLength(Length::Samples(5000))).unwrap();
     cap(&mut s, K::Start).unwrap();
@@ -310,4 +312,98 @@ fn a_capture_not_saved_is_asked_about_before_it_goes() {
     s.apply(Command::Quit).unwrap();
     assert!(s.confirm().is_none() && s.take_quit());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A WireSkein file's bytes (an I2C recording), as the web opens a file.
+fn wireskein_bytes() -> Vec<u8> {
+    let cap = wireskein_view::synth::i2c_capture(20, 1);
+    let mut out = std::io::Cursor::new(vec![]);
+    wireskein_io::write::write_wireskein_to(&mut out, &cap, &[]).unwrap();
+    out.into_inner()
+}
+
+/// A capture started, then a file opened while it runs (`open_other`), then the capture run to its end and given
+/// back: whether its recording was opened at once.
+fn capture_ending_over(s: &mut Session, mark: bool) -> bool {
+    open(s, "demo:?lines=8&pace=fast", &["D3"]);
+    cap(s, K::SetLength(Length::Samples(5000))).unwrap();
+    cap(s, K::Start).unwrap();
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Live { .. }));
+    let mut t = s.take_capture_task().unwrap();
+    // a growing capture is not asked about: the file opens over it
+    s.apply(Command::OpenBytes {
+        name: "other.wireskein".into(),
+        bytes: wireskein_bytes(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(s.confirm().is_none());
+    assert_eq!(s.doc.as_ref().unwrap().title, "other.wireskein");
+    if mark {
+        s.apply(Command::AddMarker {
+            t: Some(100),
+            name: Some("mine".into()),
+        })
+        .unwrap();
+        assert!(s.unsaved().unwrap().markers);
+    }
+    t.run();
+    s.finish_capture_task(t)
+}
+
+#[test]
+fn a_capture_ending_over_another_recording_asks_as_opening_would() {
+    use wireskein_view::session::{Answer, Outcome, Then};
+    // nothing unsaved in the recording open: the capture's recording replaces it (as opening another would)
+    let mut s = session();
+    assert!(capture_ending_over(&mut s, false));
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Memory(_)));
+    assert!(s.confirm().is_none());
+
+    // markers not saved: asked when the capture ends; no cancel (its recording has to go somewhere)
+    let mut s = session();
+    assert!(!capture_ending_over(&mut s, true));
+    let c = s.confirm().unwrap().clone();
+    assert_eq!(c.then, Then::OpenCaptured);
+    assert!(c.unsaved.markers && !c.unsaved.capture && !c.can_cancel());
+    assert_eq!(s.doc.as_ref().unwrap().title, "other.wireskein", "nothing let go yet");
+    assert!(s.apply(Command::Unsaved(Answer::Cancel)).is_err());
+    assert!(s.confirm().is_some(), "still asked");
+    // nothing else lets the recording go meanwhile (the capture's recording waits)
+    assert!(s.apply(Command::OpenSynth { changes: 100, lines: 1 }).is_err());
+    assert!(s.apply(Command::Close).is_err());
+    assert!(s.apply(Command::Capture(K::Start)).is_err());
+    assert_eq!(s.doc.as_ref().unwrap().title, "other.wireskein");
+    // save: the file with its marker given back to keep, then the capture's recording opened
+    let out = s.apply(Command::Unsaved(Answer::Save { path: None })).unwrap();
+    let Outcome::File { name, bytes, .. } = out else {
+        panic!("a file to keep: {out:?}")
+    };
+    assert_eq!(name, "other.wireskein");
+    let back = wireskein_view::Document::from_bytes(&name, bytes, 0).unwrap();
+    assert_eq!(back.markers.len(), 1);
+    assert!(s.confirm().is_none());
+    let d = s.doc.as_ref().unwrap();
+    assert!(matches!(d.source, Source::Memory(_)));
+    assert_eq!(d.lines.len(), 1);
+    assert!(s.unsaved().unwrap().capture, "the capture itself is still to save");
+
+    // discard: the capture's recording opened, the markers gone
+    let mut s = session();
+    assert!(!capture_ending_over(&mut s, true));
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(s.confirm().is_none());
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Memory(_)));
+    // and then the next commands go as before
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap_err();
+    s.apply(Command::OpenSynth { changes: 100, lines: 1 }).unwrap();
+    assert!(s.confirm().is_some(), "the capture in memory asked about");
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Synth { .. }));
+
+    // off: replaced without a word (as before)
+    let mut s = session();
+    s.ask_unsaved = false;
+    assert!(capture_ending_over(&mut s, true));
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Memory(_)));
 }

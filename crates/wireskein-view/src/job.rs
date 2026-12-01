@@ -383,29 +383,35 @@ fn glitch_filter(meta: &Map<String, Value>) -> Option<Value> {
         .cloned()
 }
 
-/// Made-up transactions over a made-up recording (the list and the annotations measured without an engine).
+/// Made-up transactions over a made-up recording (the list and the annotations measured without an engine), made
+/// `SYNTH_STEP` at a time: a step stays short where the session steps it between frames (the web's core worker;
+/// 500 000 made at once held it 0.9 s).
 pub struct SynthAnalysisWork {
-    pub n_items: usize,
-    pub n_ticks: Tick,
-    pub anchor: Option<usize>,
+    build: Option<crate::synth::FakeAnalysis>,
     out: Option<Analysis>,
 }
+
+/// The made-up transactions a step makes.
+pub const SYNTH_STEP: usize = 2048;
 
 impl SynthAnalysisWork {
     pub fn new(n_items: usize, n_ticks: Tick, anchor: Option<usize>) -> Self {
         SynthAnalysisWork {
-            n_items,
-            n_ticks,
-            anchor,
+            build: Some(crate::synth::FakeAnalysis::new(n_items, n_ticks, anchor)),
             out: None,
         }
     }
 }
 
 impl Work for SynthAnalysisWork {
-    fn step(&mut self, _ctl: &JobControl) -> bool {
-        self.out = Some(crate::synth::fake_analysis(self.n_items, self.n_ticks, self.anchor));
-        false
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let Some(b) = self.build.as_mut() else { return false };
+        let more = b.step(SYNTH_STEP);
+        ctl.set_progress(b.fraction());
+        if !more && let Some(b) = self.build.take() {
+            self.out = Some(b.finish());
+        }
+        more
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(

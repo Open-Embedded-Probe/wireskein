@@ -15,6 +15,8 @@ fn demo() -> wireskein_capture::Registry {
 
 fn session() -> Session {
     let mut s = Session::new();
+    // captures one after another, each let go unsaved (the question is tested in tests/live.rs)
+    s.ask_unsaved = false;
     s.set_capture_registry(demo());
     s
 }

@@ -487,6 +487,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Give a file to save the capture to",
         "保存先のファイルを決めてください",
     ),
+    (
+        "unsaved.captured",
+        "A capture has ended: its recording opens in place of this one once you answer.",
+        "取り込みが終わりました。答えると、この記録に代わって取り込みの記録を開きます。",
+    ),
+    (
+        "unsaved.no_cancel",
+        "A capture's recording waits to be opened: save or discard the one open",
+        "取り込みの記録が開くのを待っています。開いている記録を保存するか、保存しないかを選んでください",
+    ),
+    (
+        "unsaved.answer_first",
+        "Answer the question about the recording open first",
+        "先に開いている記録についての問いに答えてください",
+    ),
     ("ui.font", "Japanese font", "日本語のフォント"),
     // radix
     ("radix.hex", "Hex", "16 進"),
@@ -502,8 +517,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("web.drop", "Drop a recording to open it", "落とすと記録を開きます"),
     (
         "web.markers_kept",
-        "In the browser the markers are not written into the file: they go with a range saved as a recording",
-        "ブラウザではマーカーをファイルに書き込みません。範囲を記録として保存すると一緒に入ります",
+        "In the browser the markers are kept by saving the recording again with them (a download, Ctrl+S); a range \
+         saved as a recording takes its markers too",
+        "ブラウザでは、マーカーを入れた記録をもう一度保存して残します（ダウンロード、Ctrl+S）。範囲を記録として保存しても一緒に入ります",
+    ),
+    (
+        "web.save_download",
+        "Save downloads the recording with its markers written in.",
+        "「保存する」で、マーカーを書き込んだ記録をダウンロードします。",
     ),
     (
         "web.notes_native",

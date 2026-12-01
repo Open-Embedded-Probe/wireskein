@@ -12,23 +12,36 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use wireskein_view::command::{Command, KeyChord, ViewId};
-use wireskein_view::document::Document;
+use wireskein_view::document::{Document, Source};
 use wireskein_view::job::{Job, JobOutput};
 use wireskein_view::list::ListId;
 use wireskein_view::session::Outcome;
 use wireskein_view::{MemSize, Session, Viewport};
 
-/// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export or `"ui": name`
-/// for what only the frontend does; `{"ok": false, "error": message}`.
+/// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export, `"file": {name,
+/// mime}` for a file to keep (its bytes apart: `Core::take_file`) or `"ui": name` for what only the frontend does;
+/// `{"ok": false, "error": message}`.
 pub fn outcome_json(r: Result<Outcome, String>) -> Value {
     match r {
         Ok(Outcome::None) => json!({"ok": true}),
         Ok(Outcome::Text { name, mime, text }) => {
             json!({"ok": true, "text": {"name": name, "mime": mime, "text": text}})
         }
+        Ok(Outcome::File { name, mime, .. }) => json!({"ok": true, "file": {"name": name, "mime": mime}}),
         Ok(Outcome::Ui(a)) => json!({"ok": true, "ui": a}),
         Err(e) => json!({"ok": false, "error": e}),
     }
+}
+
+/// What the engine's worker is to hold since it was last asked (`Core::engine_change`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum EngineChange {
+    /// as it was
+    Same,
+    /// the bytes of the recording open now (a recording opened from bytes, or its markers written into them)
+    Bytes(String, Arc<Vec<u8>>),
+    /// none: the recording open has no bytes (a made-up one) or none is open
+    None,
 }
 
 /// A job handed out to run apart.
@@ -48,6 +61,11 @@ pub struct Core {
     pub s: Session,
     waves: HashMap<u32, WaveInput>,
     remote: Vec<Remote>,
+    /// the last `Outcome::File`'s bytes, for the frontend to take
+    file: Option<Arc<Vec<u8>>>,
+    /// the bytes the engine was last told of: the recording's generation and their address (a new recording may
+    /// get the address of bytes let go)
+    engine_bytes: Option<(u64, usize)>,
     /// the last frame's texts and areas (JSON)
     pub frame_json: String,
     pub stats: FrameStats,
@@ -65,6 +83,8 @@ impl Core {
             s: Session::new(),
             waves: HashMap::new(),
             remote: vec![],
+            file: None,
+            engine_bytes: None,
             frame_json: String::new(),
             stats: FrameStats::default(),
         }
@@ -73,7 +93,45 @@ impl Core {
     /// A command applied.
     pub fn apply(&mut self, cmd: Command) -> Value {
         let r = self.s.apply(cmd);
+        self.outcome(r)
+    }
+
+    /// An outcome as JSON, a file's bytes kept for `take_file`.
+    fn outcome(&mut self, r: Result<Outcome, String>) -> Value {
+        if let Ok(Outcome::File { bytes, .. }) = &r {
+            self.file = Some(bytes.clone());
+        }
         outcome_json(r)
+    }
+
+    /// The bytes of the last outcome's file (`"file"` in its JSON), once.
+    pub fn take_file(&mut self) -> Option<Arc<Vec<u8>>> {
+        self.file.take()
+    }
+
+    /// The recording open (its `generation`), to see that another was opened since.
+    pub fn generation(&self) -> Option<u64> {
+        self.s.doc.as_ref().map(|d| d.generation)
+    }
+
+    /// What the engine's worker is to hold since the last call: the bytes of the recording open when they are new
+    /// to it (opened now, or once a question about the one before was answered; its markers written in), none
+    /// when the recording open has none.
+    pub fn engine_change(&mut self) -> EngineChange {
+        let now = match self.s.doc.as_ref().map(|d| &d.source) {
+            Some(Source::Bytes { name, bytes }) => Some((name.clone(), bytes.clone())),
+            _ => None,
+        };
+        let g = self.generation().unwrap_or(0);
+        let key = now.as_ref().map(|(_, b)| (g, Arc::as_ptr(b) as usize));
+        if key == self.engine_bytes {
+            return EngineChange::Same;
+        }
+        self.engine_bytes = key;
+        match now {
+            Some((n, b)) => EngineChange::Bytes(n, b),
+            None => EngineChange::None,
+        }
     }
 
     /// A command given as JSON (serde's form of `Command`: `"Fit"`, `{"ZoomAt": {"x": 10, "factor": 2}}`).
@@ -84,15 +142,14 @@ impl Core {
         }
     }
 
-    /// A recording's bytes opened (a file chosen or dropped).
+    /// A recording's bytes opened (a file chosen or dropped); asked about first when the one open has something
+    /// unsaved (`Session::confirm`: opened once answered).
     pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, part: usize) -> Value {
-        let r = Document::from_bytes(name, Arc::new(bytes), part).map(|d| {
-            self.s.run = None;
-            self.s.open(d);
-            Outcome::None
-        });
-        self.s.last_error = r.as_ref().err().cloned();
-        outcome_json(r)
+        self.apply(Command::OpenBytes {
+            name: name.into(),
+            bytes,
+            part,
+        })
     }
 
     /// The command of a catalogue id (a palette entry, a menu), in the session's context, applied.

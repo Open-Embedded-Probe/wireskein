@@ -457,6 +457,29 @@ impl Document {
         Ok(())
     }
 
+    /// The markers written into a WireSkein file held in memory (opened from bytes: the web, which has no disk):
+    /// its name and its new bytes, which the recording now comes from (another part opened again keeps them).
+    /// The frontend gives them to the user to keep (a download).
+    pub fn save_markers_bytes(&mut self) -> Result<(String, Arc<Vec<u8>>), String> {
+        let part = (self.n_file_parts() > 1).then(|| self.part_number());
+        let items = self.markers.to_file(part);
+        let Source::Bytes { name, bytes } = &mut self.source else {
+            return Err("not a file held in memory".into());
+        };
+        if self.kind != Some(wireskein_io::Kind::WireSkein) {
+            return Err("markers are kept in a WireSkein file only".into());
+        }
+        let new = Arc::new(wireskein_io::markers::set_markers_bytes(bytes, name, &items)?);
+        *bytes = new.clone();
+        self.markers.dirty = false;
+        let file = if name.to_ascii_lowercase().ends_with(".wireskein") {
+            name.clone()
+        } else {
+            format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
+        };
+        Ok((file, new))
+    }
+
     /// A note appended to the file's log (feature `native`, a WireSkein file on a disk; notes are never rewritten).
     #[cfg(feature = "native")]
     pub fn add_note(&mut self, text: &str) -> Result<(), String> {

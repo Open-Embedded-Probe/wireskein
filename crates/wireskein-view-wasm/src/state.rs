@@ -234,5 +234,20 @@ pub fn state(s: &Session) -> Value {
         },
         "error": s.last_error,
         "run": run(s),
+        "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers})),
+        "confirm": s.confirm().map(|c| {
+            use wireskein_view::session::Then;
+            json!({
+                "title": c.unsaved.title,
+                "capture": c.unsaved.capture,
+                "markers": c.unsaved.markers,
+                "cancel": c.can_cancel(),
+                "then": match &c.then {
+                    Then::Quit => "quit",
+                    Then::OpenCaptured => "captured",
+                    Then::Command(_) => "command",
+                },
+            })
+        }),
     })
 }

@@ -36,8 +36,9 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 1. **Hold a `Session` and send every change as a `Command`.** Input (keys, the wheel, a drag, a click in a list)
    becomes a command: `session.apply(Command::ZoomAt { x, factor })`, `Command::SelectItem { .. }`,
    `session.command_for_key(&chord)` for a key, `session.command_for(id)` for a palette entry. An error leaves the
-   state as it was. `Outcome::Text` is an export to save; `Outcome::Ui` is for the frontend alone (open the
-   palette, a file dialog, the theme).
+   state as it was. `Outcome::Text` is an export to save; `Outcome::File` a file to keep (the web: a recording
+   opened from bytes with its markers written in, from `SaveMarkers` or a save answered); `Outcome::Ui` is for the
+   frontend alone (open the palette, a file dialog, the theme).
 2. **Draw what the session gives, each frame.** `session.scene(view, char_px)` for a wave view (`Resize` it to the
    panel's width first; `lane_at(y)` turns a pointer's y into the line for `Hover`), `session.overview(width)` and
    `part_strip(width)` for the minimap, `list_len` / `list_rows(list, first, count)` / `take_scroll` for a list
@@ -55,10 +56,15 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
    `step_capture_tasks()` in place. A capture is not a job: it lasts as long as asked and never waits behind one.
    While one runs, call `session.pump_live()` each frame: the growing recording takes what came, and the views
    follow its end (until one is moved along time; `CaptureCmd::FollowLive`).
-5. **Ask before a recording kept nowhere else goes** (a capture in memory, markers not written back): set
-   `session.ask_unsaved = true`; a command that would let it go (open another, a new capture, close, `Command::Quit`)
+5. **Ask before a recording kept nowhere else goes** (a capture in memory, markers not written back): with
+   `session.ask_unsaved`, a command that would let it go (open another, a new capture, close, `Command::Quit`)
    then waits, `session.confirm()` says what is unsaved and what waits, and the frontend shows it and sends
    `Command::Unsaved(Answer::Save { path } | Discard | Cancel)`; `take_quit()` says when the app may close.
+   `ask_unsaved` is on by default (both frontends draw the question; turn it off only for a frontend that cannot).
+   A capture that ends while another recording with something unsaved is open asks too (`Then::OpenCaptured`):
+   its recording waits in the session until the answer, which cannot be cancel (`Confirm::can_cancel`), and
+   nothing else lets the open one go meanwhile. On the web, markers of a WireSkein file opened from bytes count as
+   unsaved: saving them gives the file back with them (`Outcome::File`).
 
 Nothing in the core waits on a clock or a thread, so a session is tested without a screen (`tests/session.rs`).
 

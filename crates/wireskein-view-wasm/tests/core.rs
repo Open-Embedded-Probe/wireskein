@@ -274,3 +274,89 @@ fn the_bench_view() {
     c.bench_view(1.0, 20, true);
     assert!((c.s.view().vp.tpp - n / w / 1.06f64.powi(20)).abs() / c.s.view().vp.tpp < 1e-9);
 }
+
+#[test]
+fn markers_not_saved_are_asked_about_and_saved_as_a_download() {
+    use wireskein_view_wasm::core::EngineChange;
+    let name = "mixed-1.wireskein";
+    let bytes = data(&format!("examples/{name}"));
+    let mut c = Core::new();
+    assert_eq!(c.engine_change(), EngineChange::Same, "nothing open, nothing told");
+    c.open_bytes(name, bytes.clone(), 0);
+    let first = c.generation().unwrap();
+    assert!(matches!(c.engine_change(), EngineChange::Bytes(n, _) if n == name));
+    assert_eq!(c.engine_change(), EngineChange::Same);
+    let s = state(&c);
+    assert!(s["unsaved"].is_null() && s["confirm"].is_null());
+    let n = c.s.doc.as_ref().unwrap().n_ticks;
+    c.apply_json(&json!({"AddMarker": {"t": n / 3, "name": "kept"}}).to_string());
+    assert_eq!(state(&c)["unsaved"]["markers"], json!(true));
+
+    // another file: asked first; cancel keeps the first
+    let other = data("examples/mixed-0.wireskein");
+    assert_eq!(c.open_bytes("mixed-0.wireskein", other.clone(), 0)["ok"], json!(true));
+    let q = state(&c)["confirm"].clone();
+    assert_eq!(q["title"], json!(name));
+    assert_eq!(q["markers"], json!(true));
+    assert_eq!(q["cancel"], json!(true));
+    assert_eq!(q["then"], json!("command"));
+    assert_eq!(c.generation(), Some(first), "nothing let go yet");
+    assert_eq!(c.engine_change(), EngineChange::Same);
+    c.apply_json(&json!({"Unsaved": "Cancel"}).to_string());
+    assert!(state(&c)["confirm"].is_null());
+    assert_eq!(c.generation(), Some(first));
+
+    // asked again; save: the recording with its marker as a file, then the other opened
+    c.open_bytes("mixed-0.wireskein", other, 0);
+    let r = c.apply_json(&json!({"Unsaved": {"Save": {"path": null}}}).to_string());
+    assert_eq!(r["file"]["name"], json!(name), "{r}");
+    assert_eq!(r["file"]["mime"], json!("application/zip"));
+    let file = c.take_file().unwrap();
+    assert!(c.take_file().is_none(), "once");
+    assert_eq!(c.s.doc.as_ref().unwrap().title, "mixed-0.wireskein");
+    assert!(matches!(c.engine_change(), EngineChange::Bytes(n, _) if n == "mixed-0.wireskein"));
+    let mut d = Core::new();
+    d.open_bytes(name, file.to_vec(), 0);
+    assert!(matches!(d.engine_change(), EngineChange::Bytes(..)));
+    let m = state(&d)["markers"].clone();
+    assert_eq!(m.as_array().unwrap().len(), 1, "{m}");
+    assert_eq!(m[0]["name"], json!("kept"));
+    // the rest of the file as it was: the same analysis
+    settle(&mut d, Some((name, &file)));
+    let mut e = Core::new();
+    e.open_bytes(name, bytes.clone(), 0);
+    settle(&mut e, Some((name, &bytes)));
+    assert_eq!(state(&d)["claims"], state(&e)["claims"]);
+
+    // saved by hand (Ctrl+S): a file, nothing unsaved after, the engine told of the new bytes
+    d.apply_json(&json!({"AddMarker": {"t": 5, "name": "two"}}).to_string());
+    assert!(d.engine_change() == EngineChange::Same, "told when it was opened");
+    let r = d.run_id("marker.save");
+    assert_eq!(r["file"]["name"], json!(name), "{r}");
+    assert!(d.take_file().is_some());
+    assert!(state(&d)["unsaved"].is_null());
+    assert!(matches!(d.engine_change(), EngineChange::Bytes(..)));
+    // a made-up recording has no bytes; nothing to ask about
+    d.apply_json(&json!({"OpenSynth": {"changes": 1000, "lines": 2}}).to_string());
+    assert!(state(&d)["confirm"].is_null());
+    assert_eq!(d.engine_change(), EngineChange::None);
+}
+
+#[test]
+fn a_made_up_analysis_in_short_steps() {
+    // the core worker steps the jobs between frames: no step of the made-up analysis may hold it long
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 10_000_000, "lines": 4}}).to_string());
+    let mut steps = 0;
+    let mut longest = std::time::Duration::ZERO;
+    while c.s.analysis().is_none() {
+        let t = std::time::Instant::now();
+        assert!(c.step(1) || c.s.analysis().is_some(), "jobs ended without an analysis");
+        longest = longest.max(t.elapsed());
+        steps += 1;
+    }
+    let rows = c.s.analysis().unwrap().claims[0].layers[0].len();
+    assert_eq!(rows, 50_000);
+    assert!(steps > 50_000 / wireskein_view::job::SYNTH_STEP, "{steps} steps");
+    eprintln!("made-up analysis of {rows}: {steps} steps (with the summaries'), the longest {longest:?}");
+}

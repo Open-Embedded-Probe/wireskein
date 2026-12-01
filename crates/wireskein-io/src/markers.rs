@@ -181,11 +181,39 @@ pub fn dumps_indent(v: &J) -> String {
 
 /// Store one entry (not the capture itself) in place of an older one, the others carried over as they are.
 pub fn put(path: &Path, entry: &str, data: &[u8]) -> Result<(), String> {
+    let mut z = open(path)?;
+    check_entry(&mut z, path, entry)?;
+    let tmp = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()
+    ));
+    {
+        let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        copy_with(&mut z, entry, data, f)?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `put` of a file held in memory (the web: a recording opened from bytes): the new file's bytes. `name` is the
+/// file's name in messages.
+pub fn put_bytes(bytes: &[u8], name: &str, entry: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut z = open_bytes(bytes, name)?;
+    check_entry(&mut z, Path::new(name), entry)?;
+    let mut out = std::io::Cursor::new(Vec::with_capacity(bytes.len() + data.len() + 1024));
+    copy_with(&mut z, entry, data, &mut out)?;
+    Ok(out.into_inner())
+}
+
+fn open_bytes<'a>(bytes: &'a [u8], name: &str) -> Result<zip::ZipArchive<std::io::Cursor<&'a [u8]>>, String> {
+    zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("{name}: not a zip: {e}"))
+}
+
+/// An entry a file may be given in place of an older one: a plain name, not the capture itself.
+fn check_entry<R: Read + std::io::Seek>(z: &mut zip::ZipArchive<R>, path: &Path, entry: &str) -> Result<(), String> {
     if entry.is_empty() || entry.starts_with('/') || entry.split('/').any(|x| x == "..") || entry.ends_with('/') {
         return Err(format!("bad entry name {entry:?}"));
     }
-    let mut z = open(path)?;
-    let head = header(&mut z, path)?;
+    let head = header(z, path)?;
     let own: Vec<&str> = head
         .get("parts")
         .list()
@@ -195,26 +223,29 @@ pub fn put(path: &Path, entry: &str, data: &[u8]) -> Result<(), String> {
     if entry == IDENT || entry == CAPTURE || own.contains(&entry) {
         return Err(format!("{entry} is part of the capture itself"));
     }
-    let tmp = path.with_file_name(format!(
-        "{}.tmp",
-        path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default()
-    ));
-    {
-        let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let mut w = zip::ZipWriter::new(f);
-        for i in 0..z.len() {
-            let f = z.by_index_raw(i).map_err(|e| e.to_string())?;
-            if f.name().is_ok_and(|n| n == entry) {
-                continue;
-            }
-            w.raw_copy_file(f).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The entries of `z` but `entry` copied to `w` as they are, then `entry` with `data`.
+fn copy_with<R: Read + std::io::Seek, W: Write + std::io::Seek>(
+    z: &mut zip::ZipArchive<R>,
+    entry: &str,
+    data: &[u8],
+    w: W,
+) -> Result<(), String> {
+    let mut w = zip::ZipWriter::new(w);
+    for i in 0..z.len() {
+        let f = z.by_index_raw(i).map_err(|e| e.to_string())?;
+        if f.name().is_ok_and(|n| n == entry) {
+            continue;
         }
-        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        w.start_file(entry, o).map_err(|e| e.to_string())?;
-        w.write_all(data).map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
+        w.raw_copy_file(f).map_err(|e| e.to_string())?;
     }
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    w.start_file(entry, o).map_err(|e| e.to_string())?;
+    w.write_all(data).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Replace the markers (Python's `set_markers`): each needs a number "t" and a text "label"; "end" a number; "part"
@@ -224,6 +255,21 @@ pub fn set_markers(path: &Path, items: &[J]) -> Result<(), String> {
         let mut z = open(path)?;
         header(&mut z, path)?.get("parts").list().len() as i64
     };
+    put(path, MARKERS, markers_doc(n, items)?.as_bytes())
+}
+
+/// `set_markers` of a file held in memory (the web: a recording opened from bytes): the new file's bytes. `name`
+/// is the file's name in messages.
+pub fn set_markers_bytes(bytes: &[u8], name: &str, items: &[J]) -> Result<Vec<u8>, String> {
+    let n = header(&mut open_bytes(bytes, name)?, Path::new(name))?
+        .get("parts")
+        .list()
+        .len() as i64;
+    put_bytes(bytes, name, MARKERS, markers_doc(n, items)?.as_bytes())
+}
+
+/// markers.json of `items` for a file of `n` parts, checked and cleaned as `set_markers` says.
+fn markers_doc(n: i64, items: &[J]) -> Result<String, String> {
     let num = |v: &J| matches!(v, J::Int(_) | J::Float(_));
     let mut clean = vec![];
     for m in items {
@@ -255,7 +301,7 @@ pub fn set_markers(path: &Path, items: &[J]) -> Result<(), String> {
         ("format".into(), J::from(MARKERS_FORMAT)),
         ("markers".into(), J::List(clean)),
     ]);
-    put(path, MARKERS, dumps_indent(&doc).as_bytes())
+    Ok(dumps_indent(&doc))
 }
 
 /// Put markers of one's own ("by": a tool's name) in place of that one's earlier ones; others' markers stay.
