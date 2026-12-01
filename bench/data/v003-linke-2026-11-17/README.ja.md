@@ -27,4 +27,4 @@ LinkE が接続のときに 2 線で問い合わせる所（SWCLK も動く約 1
 
 ## 読みについて
 
-ch32rv の DMI の操作は、123 本すべてで 160 MS/s の読みの中に順にすべて見つかります（`truth.json` の `agreement_160M`。WireSkein の SWIO の直しの後に bench/data/refresh_linke.py で作り直した: bench/notes/2026-11-17-test-plan の穴 b。それまでは、短い操作 22 本で、接続のときの LinkE の 2 線の問い合わせのパルスが SWIO 自身のパルスより多く、フレームが読めなかった）。正解は ch32rv の DMI の操作と読み出しの結果、遅く取ったものには 160 MS/s の読みです。
+ch32rv の DMI の操作は、123 本すべてで 160 MS/s の読みの中に順にすべて見つかります（`truth.json` の `agreement_160M`。WireSkein の SWIO の直しの後に bench/data/refresh_linke.py で作り直した。それまでは、短い操作 22 本で、接続のときの LinkE の 2 線の問い合わせのパルスが SWIO 自身のパルスより多く、フレームが読めなかった）。正解は ch32rv の DMI の操作と読み出しの結果、遅く取ったものには 160 MS/s の読みです。

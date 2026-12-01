@@ -52,3 +52,8 @@ The half set aside for checking (holdout) was chosen when it was taken, by a has
 - Taken down (`decimate`, `resample`): also the same run's 160 MS/s reading (`reading.json` `dmi`), only where every
   DmiOp is found in it in order (`agreement_160M.usable`).
 - The probe's own lower-rate captures (`rate/`): `read_bytes` and `dmi_ops` only (their own reading is never truth).
+
+A capture the probe took slowly reads as the 160 MS/s one taken down to that rate does (150 to 8 MHz: the share of
+DmiOps found, the frames answered, the spikes and the ringing alike within a few percent; `rate_compare.py`), a
+fractional divider's as samples spaced unevenly on 160 MHz's ticks. Below 4 MHz both read next to nothing. So the
+bench makes its lower rates from the 160 MS/s records (`decimate`, `resample`), with their truth.

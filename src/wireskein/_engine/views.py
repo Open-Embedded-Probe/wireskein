@@ -1,5 +1,6 @@
 """L1: a line's views - its changes with one kind of noise taken out. Stages and protocols pick a view here by name
-and take its widths from these constants; none makes its own (bench/notes/2026-11-19-structure-plan.ja.md, stage A).
+and take its widths from these constants; none makes its own (they were in nine places, and a fix put in one of them
+missed the others).
 
 The kinds of view (each a function of the changes alone: no protocol, no state):
 
@@ -18,7 +19,12 @@ And what tells the kinds of noise apart on a line (bounces_paired, noise_runs).
 
 Widths in ticks. Two windows merge a bounce today, as the stages had them: BOUNCE_MERGE (5 ticks: the survey's and
 the pulse protocols') and BOUNCE_MERGE_WIDE (8: the async lines' views and the sample edge's second look); making
-them one changes outputs (stage B).
+them one changes outputs.
+
+No rule from the shape alone tells a short run as the line's own or noise run by run: those tried (breaking the
+period, regularity, the run's length against the line's) each misread about one run in ten one way or the other,
+counted against generated captures before their noise (2026-11-22). So the cleaned views stay siblings, read side by
+side; own_short_runs only says whether a clock's runs of a sample, taken together, are its own.
 """
 from __future__ import annotations
 

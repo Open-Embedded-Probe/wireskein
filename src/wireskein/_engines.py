@@ -1,5 +1,5 @@
 """The analysis: WireSkein's engine reads the buses, then the upper stage (wireskein._upper) reads what rides on the
-claims it chose (bench/notes/2026-11-23-extension-spec.ja.md).
+claims it chose (docs/design.md §3.3).
 
 The engine is the Rust core's (wireskein._core, built into the wheel: bench/notes/2026-11-24-rust-plan.ja.md §51)
 unless WIRESKEIN_ENGINE=python names Python's (kept to compare the two and as a way out), or WIRESKEIN_RUST names

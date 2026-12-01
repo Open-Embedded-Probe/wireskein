@@ -1,5 +1,5 @@
 """Engines of other directions (bench/engines), judged as the main engine is: kept side by side to learn from each
-other's weak points (bench/notes/2026-11-22-structure-experiments.ja.md). Trials: none is meant to replace the
+other's weak points (what they showed: bench/engines/__init__.py). Trials: none is meant to replace the
 main engine as it stands."""
 
 from wsbench import algorithm

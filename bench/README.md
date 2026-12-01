@@ -124,11 +124,27 @@ def comb(cap, lines, max_mult):
   `false_confirmed_aliased` (wrong confirmations using an aliasing line). The rules' version is `HARDNESS` (kept in
   each run's env: the readable counts move with it). **False confirmations count in the total
   on any data**: a confident wrong claim harms a user however hard the capture.
-- **A suite is not changed once it has results** (`suites.toml`); a changed one gets a new name (`noise-v2`).
+- **A case answers one question**: does it read a protocol (each of its shapes), does it keep from claiming what is
+  not there (other protocols' lines, decoys, unreadable lines), does it hold on under bad conditions (noise, slow
+  rises, low rates, a capture starting midway), does it read real captures, how do time and memory grow. Its length
+  is what that question needs: long only where the length is part of it (the `scale` suite's lengths, a real long
+  operation run once as taken in the `*-real` suites), never by chance (a decoy clock over the whole capture:
+  `eval/synth.py`'s `DECOY_MAX`). A transform is put on the cases it asks about, strengths of one question by turns
+  (`cycle`), not every transform on every case. Every protocol WireSkein reads has cases of its own, and its lines
+  are decoys in others: a protocol the bench lacks shows its wrong claims only by chance on CI.
+- **A suite is changed where that makes its data mean more** (`suites.toml`): what the data shows matters, not that
+  the ledger's numbers stay comparable (a run's `bench_sha` tells which definitions it ran).
 - **Tune and holdout are kept apart.** Algorithms are never adjusted on what a holdout suite (the generated heldout
   seeds, the real records) shows.
 - **Truth comes from outside WireSkein**: the generator, an established decoder, what a test's firmware sent. Never
-  WireSkein's own output.
+  WireSkein's own output. Best is what the device did (what ch32rv read, the firmware's log); another decoder's
+  output comes second. Where a case scores low, doubt the truth first: a reference decoder once dropped burst reads
+  and scored a full, right reading 0.487.
+- **A real record is taken at the probe's fastest rate, slower ones made from it** (`decimate`, `resample`; the other
+  way is impossible). Taken in the same run, the truth holds as it is; on the L103, captures the probe took slowly
+  read as the 160 MS/s ones taken down do (`bench/data/l103-linke-2026-11-17`). A record and its truth come from the
+  same run: two runs of one operation differ (V203 writes: 0.83 alike). The half set aside for checking is chosen
+  when the record is taken, by its name's hash, and never looked into.
 
 ### 1.5 The ledger, and taking a trial in
 
@@ -203,6 +219,13 @@ For e2e it also compares switching on what each output itself says (its claims b
 If `oracle` is well above the best `fixed` and `dispatch` or `confidence` come close to it, switching is worth
 building; if not, one algorithm is enough. `--by <key>` adds a table of which algorithm wins on each group.
 
+What it showed (2026-11-16, e2e: the main algorithm, better scores, gated relations, both, and two whole-capture
+cleanings): switching by what the capture shows (`dispatch:obs*`) was the steadiest, as good as the best `fixed` on
+each suite or better. `cascade` hardly helped: the main algorithm's errors were confident ones. `most_confirmed`
+made six times the errors under noise: confidence is no stand-in for being right. A whole-capture cleaning did best
+on generated tick noise but cut real short pulses (clipped real I2C clocks, one-sample bits of a slow capture), so it
+is no default.
+
 ### 1.9 Where to measure
 
 Scores are deterministic (the same cases, seeds and algorithm give the same values), so they are the same wherever
@@ -213,6 +236,7 @@ they are measured. Costs are not.
 | Scores of whole suites | GitHub Actions | Start "Bench" by hand (stages, suites, algorithms, jobs, note, whether to commit). Stages, suites and algorithms are dropdowns: by default stage `e2e`, algorithm `wireskein`, suites `all` (the check of a commit on main: main alone, so no gate runs); `engine` runs every engine of `bench/engines`; to measure every trial, pick `(status main,trial)` and the stages (`all` for every stage); `(other)` takes the suites or algorithms from the field `other` (both `(other)`: `suites | algorithms`). `tune` leaves the holdouts out. The cases are split over parallel jobs (every algorithm of a case in the same job), merged at the end, and the ledger's new lines committed to the branch it ran on (on the branch as it is just before the push, added again; again if another push came first). The items are kept as the artifact `bench-<run id>`; here with `uv run python bench/merge.py --import <unpacked dir>`. The input `gate` (on by default) first runs the `scale` suite (the LinkE runs' long operations cropped to 1-30 %: sizes spread) with 120 s an algorithm a case, and leaves out of the run the algorithms that timed out, take 5 times the main one's CPU time or more (`cost.vs_main`), or grow with the data faster than the main one (`cost.scaling` 0.5 above it) (`bench/gate.py`, `run.py --skip-from`; what was left out and why in the summary and the artifact `bench-gate`; left out to keep the run going, made faster and put back). The input `timeout` (300 s by default) stops one algorithm on one case past it, counted as timed out in the ledger (a line's `timeouts`). A ledger line also names its slowest case (`seconds_max`, `slowest`: its origin within the repository and its transforms). A suite with `trials_in_all = false` (the real RVSWD / SWIO captures, `scale`) runs the main algorithms only in a run of `all` / `tune` (the trials there change other protocols' scores); to try a trial on it, name the suite (a named suite runs every algorithm asked for). A suite with `in_all = false` is left out of `all` / `tune` and runs when named |
 | Costs | a machine that counts instructions (native Ubuntu) | the `cost` suite with `--memory`, one job fewer than the cores |
 | Quick tries | here | `smoke`, `rate-smoke` ...; another ledger with `WSBENCH_RESULTS` |
+| A change, as it is made | here | `pytest -m 'not slow'` (the tests over about 5 s left out) and the quick suites `--suite quick --suite quick-noise --suite quick-odslow --suite quick-rate` (minutes); a change that can move verdicts then goes to CI, whole suites |
 
 - Costs on a machine that counts instructions:
 
@@ -232,7 +256,9 @@ they are measured. Costs are not.
 - Ubuntu's default (`kernel.perf_event_paranoid=4`) lets no user count instructions;
   `sudo sysctl kernel.perf_event_paranoid=2` lets a user count their own processes' user space.
 
-Notes on what was measured go in `bench/notes/` (e.g. [2026-11-16, the detection reviewed from zero](notes/2026-11-16-detection-review.ja.md), in Japanese).
+`bench/notes/` (in Japanese) keeps the plans being followed and dated records of what was measured. A record's
+conclusions that still hold go to this README, `docs/` or the code where they belong, and the record is then
+deleted.
 
 ## 2. Adding a stage
 

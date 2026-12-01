@@ -11,11 +11,12 @@ This document collects the decisions made for the implementation, with their rea
 
 ## 2. Implementation language and location
 
-- **The reference implementation is developed in Python.** Its only dependency is numpy. The file format and the run format are defined as language-independent specifications, and other languages may implement them as long as they are compatible.
-  - Reason: for verification in tests (given pins and protocol, read short segments), Python and numpy are enough. The only slow part is Python loops that step through one bit at a time; those are moved to numpy batch processing (kernels).
-  - In the Python implementation, run logging and saving (`wireskein.runlog`, `wireskein.capture`) work with the standard library only, so that test scripts can import them as they are.
-- **A native implementation (Rust etc.), if made, goes in a separate repository.** It is not added to this repository. The shared assets are the TOML definitions (`decl/`) and the evaluation corpus with ground truth (`eval/corpus/`: WireSkein files with their truth).
-  - For this reason, TOML expressions are not defined as "Python eval" (they are a restricted syntax, §3.2).
+- **The file format, the run format and the analysis format are language-independent specifications.** Other implementations may read and write them as long as they are compatible.
+- **The core is Rust, in this repository (`crates/`), built into the Python package's wheels** (`wireskein._core`; abi3 for CPython 3.11 and later, built for Linux x86_64 and aarch64, macOS arm64 and x86_64 and Windows x86_64, elsewhere from the sdist with a Rust toolchain). The analysis is the Rust engine's by default; the Python engine stays to compare the two and as a way out (`WIRESKEIN_ENGINE=python`, `wireskein/_engines.py`).
+  - Reason: one core serves the app, the web (wasm) and Python (PyO3); one repository and one version keep the implementations and the specifications from drifting apart. The Rust engine has to read as well as the Python one or better on the bench, not the same byte for byte.
+  - Python keeps the public API (`capture`, `runlog`, `verify`, `decode`, `sources`) and its output formats. Run logging and saving (`wireskein.runlog`, `wireskein.capture`) work with the standard library only, so that test scripts can import them as they are.
+  - TOML expressions are not defined as "Python eval" (they are a restricted syntax, §3.2), so every implementation reads the same definitions.
+- **numba is not used.** Tried on the Python engine (2026-11-18): rewriting the hot loops into numpy array operations gave most of the speed (a long RVSWD analysis 13–28 % faster); numba added about 4 % more, against about 190 MB of dependencies, a compile on the first call, an upper bound on numpy, no macOS x86_64 wheel, and a second way of writing the kernels where it helps most.
 
 ## 3. Decoding (`wireskein analyze`)
 
@@ -58,12 +59,15 @@ Decisions and reasons:
 - **Anything with state or syntax spanning frames is written in Python.** For example, the RISC-V Debug Module (abstract commands on top of DMI, and the program buffer run on what the wire shows) and SCPI.
 - **A vendor's transport and the standard above it are kept apart.** RVSWD and SWIO are WCH's; the DMI accesses they carry and the Debug Module above are RISC-V's (`_engine/riscv_dm.py`), read the same whatever carries them.
 - Embedded scripting languages (JS, Lua, WASM, etc.) are not adopted. TOML and Python are enough, and this avoids the cost of learning a third language.
+- **What a user adds is tables (a definitions directory) and data in and out through the documented formats; there is no way in for code** ([Your own analysis](extending.md)).
+  - Reason: a table works the same in Rust, on the web and in Python. The ways in for code (`register_*`, entry points, `--plugin`) were used by no repository outside this one, and were taken out on 2026-11-24.
 
 ### 3.3 Verdicts
 
 - **Confirmed / likely / ambiguous** (`confirmed` / `likely` / `ambiguous`) is decided by the score and the difference from second place (the margin). It is not decided by the top score alone.
   - The margin is measured against the best explanation that forbids hypotheses equivalent to the claim. Comparing only within the same set of lines makes the margin 0 for hypotheses that differ only in the presence of CS or in bit order.
 - **Avoiding false confirmation is the top priority.** Holding back when a correct answer exists is more acceptable than a false confirmation.
+  - The thresholds (confirmed at 0.85 with a margin of 0.15) were checked by calibration on the bench (2026-11-16, 2804 cases): the wrong confirmations were incomplete claims at high scores (a CS missed, a baud rate a few percent off), not a protocol mistaken, so raising the thresholds hardly helped, and lowering them confirmed wrong claims on the held-out real captures. What is fixed is the claim's content, not the threshold.
 - **The amount of evidence is included in the score.** For each check, the "probability of passing by chance" is estimated and counted as its information content. This keeps a run with only a few frames from mistaking a chance match for confirmation.
 - **Upper-layer support is returned to the lower layer, but absence of support is not penalized.** This lets raw binary with no upper layer still be confirmed.
   - The upper stage (text lines, NMEA, Modbus RTU, SCPI on a UART pair, device packs, devices on I²C, SD on SPI, the RISC-V Debug Module, protocols of your own) runs after the engine has chosen its claims, on each claim as the analysis exports it (its bytes, transactions, transfers, DMI accesses), whichever engine read it (`wireskein/_upper.py`). A check that holds raises the claim's score by one formula (s + 0.5 (1 − s) · support · s), its margin as much, and the verdict is made again by the engine's rule.

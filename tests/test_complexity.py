@@ -1,8 +1,9 @@
-"""G5 (bench/notes/2026-11-21-test-plan.ja.md): the analysis' time grows with the capture about in proportion, on the
+"""The analysis' time grows with the capture about in proportion, on the
 shapes that make it heavy (tests/complexity_shapes.py). A capture of each shape at n and 4n changes: the time's ratio
 8 at most (linear is 4, quadratic 16), and the larger one's time a change under a cap (a few times what this version
 takes). 907bb3d's Modbus RTU split, quadratic, took 251 s on uart_gappy at 20k changes (12.5 ms a change), and fails
-both."""
+both. Here, in the quick local run, such a blow-up shows in seconds; before, it showed first as timeouts in the
+bench on CI."""
 import signal
 import time
 

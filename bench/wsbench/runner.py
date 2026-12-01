@@ -259,7 +259,9 @@ def run(stage_names: list[str], algos_by_stage: dict[str, list], dsets: list[tup
         named: set[str] | None = None, max_timeouts: int = MAX_TIMEOUTS) -> str:
     """Run the cases (of one shard: every n-th from the i-th, all algorithms of a case in the same worker, so that
     against-main costs pair up) and write their items; without a shard, add the results to the ledger too (with
-    shards, merge.py does once all are in)."""
+    shards, merge.py does once all are in). Every n-th in order, not dealt heaviest first by an estimate: tried on a
+    whole run (2026-11-17), the estimate (the ledger's median time per dataset times the case's size) foresaw no
+    extreme case and the slowest shard went from 223 to 303 min. A run waits on its slowest case: make that faster."""
     git = git_state()
     run_id = run_id or new_run_id(git)
     plan, work, meta_ds = plan_work(stage_names, algos_by_stage, dsets, memory, named)

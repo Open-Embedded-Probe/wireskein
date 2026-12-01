@@ -49,3 +49,8 @@ WCH-LinkE → CH32L103C8T6 の RVSWD を、OEP のプローブで LinkE の側�
 - 遅く取ったもの（`decimate`、`resample`）: それに加えて、同じ回の 160 MS/s の読み（`reading.json` の `dmi`）。
   ch32rv の DmiOp がすべて順に見つかる回（`agreement_160M.usable`）だけ。
 - `rate/` の本物の遅い取り込み: `read_bytes` と `dmi_ops` だけ（その記録の読みは正解にしない）。
+
+プローブが遅く取った記録は、160 MS/s の記録をその速さに取り直したものと同じに読めます（150〜8 MHz で、DmiOp の
+見つかる割合、応答のあったフレームの数、ひげとリンギングの割合が数 % 以内で一致。`rate_compare.py`）。分数分周は、
+160 MHz の刻みの上に不揃いに並んだサンプルとして作れば合います。4 MHz 以下はどちらもほとんど読めません。そのため
+測定台は、遅い速さを 160 MS/s の記録から正解ごと作ります（`decimate`、`resample`）。

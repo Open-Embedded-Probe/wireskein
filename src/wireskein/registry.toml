@@ -1,4 +1,4 @@
-# WireSkein's own protocol names: the one ledger of them (bench/notes/2026-11-23-extension-spec.ja.md §4). A name here
+# WireSkein's own protocol names: the one ledger of them (docs/extending.md §2). A name here
 # is WireSkein's; one from outside takes its owner's namespace ("acme.link") and never one of these.
 #
 # kind: bus (read from the lines by an engine) or upper (read from a bus's output, above any engine)

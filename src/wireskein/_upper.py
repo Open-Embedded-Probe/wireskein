@@ -1,7 +1,8 @@
 """The upper stage: what reads the buses' output rather than the lines - upper layers on byte streams (lines, NMEA,
 Modbus RTU, marker dialects), a UART pair's exchanges (SCPI, protocols of others on a pair), device packs on I2C and
 SPI, SD on SPI, RISC-V's debug module on RVSWD / SWIO, protocols of others on a bus (wireskein.plugins)
-- apart from the engine that found the buses (bench/notes/2026-11-23-extension-spec.ja.md §1, §3.1, §3.3).
+- apart from the engine that found the buses (docs/design.md §3.3). A bus's own evidence (an I2C reading's few,
+repeated addresses) is no upper layer: it writes nothing out, and stays in the engine (staged.i2c_addresses).
 
 It reads a bus as the analysis exports it (a reading: protocol, roles, params, score and its layers, the lowest
 ones: bytes, transactions, transfers, dmi ...), whichever engine read it, and never the engine's insides. What it gives

@@ -1,5 +1,5 @@
 """Engines of other directions than WireSkein's own, kept side by side to learn from each other's weak points
-(bench/notes/2026-11-22-structure-experiments.ja.md): each maps a capture (a part's changes view) to claims in the
+(what they showed: below): each maps a capture (a part's changes view) to claims in the
 analysis format (protocol, roles, verdict, score, margin, params, evidence, layers), judged by the bench as the main
 engine is (bench/algos/e2e/engines.py registers them as trials).
 
@@ -24,6 +24,30 @@ engine is (bench/algos/e2e/engines.py registers them as trials).
 - rust:     WireSkein's core in Rust (crates/), built up a part at a time (rust.py; needs the Rust core, wireskein._core)
 - open:     the views engine with shapes that explain a line without naming a protocol (a pulse code) among the
             candidates: they take lines and are not shown (shapes.py)
+
+What they showed (2026-11-22 to 23, the bench's suites, tune and holdout):
+
+- The readers and the views decide what is found; how the claims are chosen hardly does. A small learnt model
+  choosing over the main engine's own claims was as right as its hand-made verdicts; the light engines top out at
+  their readers whatever chooses.
+- Noise is met best in one thin common layer (runs short against the line's own half period or bit taken out) and
+  by reading a fixed family of views, the best per candidate, not by rules per protocol.
+- A closed world's errors (a line of a protocol the engine does not know read as UART) do not go with a threshold on
+  the score, but with another explanation taking the line: shapes.opened after any engine kept every bus read and
+  cut the wrong claims by about 70 %, on the same views its readers use (on the lines as captured, noise broke the
+  shapes). A line it takes is no rival in the verdict, as the main engine's unknown-sync explains only what no known
+  protocol does.
+- Few protocols is not light: the cost is in the line combinations tried, and the main engine is faster for its
+  survey narrowing them first. light_open first and the main engine where unsure (cascade) took about twice the time
+  for the same result; grouping lines by coarse co-activity first, or reading the protocols of distinctive timing
+  first (two tiers), lost buses: comparing all at once is better.
+- One reader swapped at a time (light_main_<protocol>): UART's and I2C's gap to the main engine is mostly the reader
+  (UART's specificity: clock_like, fixed_bits, two_values against decoys); SPI's mostly the candidates made robust to
+  noise and the choice.
+- The main engine's stages (views, edge choice, bits, frames, score) are entangled: swapping the views changed which
+  edge a bus was read on. Parts can be swapped only where each stage hands the next an explicit result.
+- Learnt line roles and line relations from the survey's numbers matched or beat the hand rules on the holdout,
+  except the rare select role, which needs a threshold of its own.
 """
 from __future__ import annotations
 
