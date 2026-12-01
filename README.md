@@ -57,6 +57,8 @@ Python 3.11 or newer. The only dependency is numpy. The wheel has WireSkein's en
 
 The command-line tool in Rust alone, `wireskein-rs` (no Python), is attached to each GitHub release for the same platforms.
 
+Capturing from an OEP probe works the same on Linux, macOS and Windows (in `wireskein-rs capture` and in the wheel): USB vendor bulk, the probe's USB serial port found by its unit id, a serial port by its name (`/dev/ttyACM0`, `/dev/cu.usbmodem...`, `COM3`), TCP and DNS-SD. The host times kept with a capture use the same clock as Python's `time.monotonic_ns()` on each system, so a test run's log and the capture line up. HID is read on Linux only. On macOS and Windows the system's HID driver holds that interface, so the open says so and `usb` goes on to the serial port. On Windows, vendor bulk needs the WinUSB driver on that interface.
+
 ## Checking a test run
 
 A test records a run with `wireskein.runlog`. This module uses only the standard library.

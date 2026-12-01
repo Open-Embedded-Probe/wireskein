@@ -950,8 +950,10 @@ dependencies = [
 name = "wireskein-capture"
 version = "0.1.1"
 dependencies = [
+ "libc",
  "rustix",
  "serde_json",
+ "windows-sys",
  "wireskein-io",
 ]
 
@@ -993,9 +995,13 @@ dependencies = [
 name = "wireskein-oep"
 version = "0.1.1"
 dependencies = [
+ "core-foundation",
+ "io-kit-sys",
+ "libc",
  "nusb",
  "rustix",
  "serde_json",
+ "windows-sys",
  "wireskein-capture",
  "wireskein-io",
 ]

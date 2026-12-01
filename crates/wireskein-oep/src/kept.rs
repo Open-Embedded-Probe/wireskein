@@ -10,9 +10,11 @@
 //! The file is `<directory>/<unit_id>.session`: the id and the reserved corr as hex (`ssssssss cccc`), empty when no
 //! session is open. The directory is $OEP_SESSION_DIR, else $XDG_RUNTIME_DIR/oep-client, else the user's cache
 //! directory (%LOCALAPPDATA%\oep-client\sessions on Windows, $XDG_CACHE_HOME or ~/.cache /oep-client/sessions
-//! elsewhere). While a host keeps the file it holds an exclusive lock on it (flock, as Python's fcntl.flock), dropped
-//! when the file is let go or the process ends however it ends; a file another live process holds is left alone.
-//! On a system without flock here (Windows) nothing is kept.
+//! elsewhere). While a host keeps the file it holds an exclusive lock on it, dropped when the file is let go or the
+//! process ends however it ends; a file another live process holds is left alone. The lock is Python's on each
+//! system, so either client sees the other's: flock (fcntl.flock) on Linux and macOS, a lock on the byte at
+//! `WIN_LOCK_AT` (msvcrt.locking) on Windows. The directory is made private (0700, the file 0600) on Linux and macOS;
+//! on Windows %LOCALAPPDATA% is the user's own already, and the new directory and file inherit its access.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -60,7 +62,51 @@ fn lock(f: &File) -> bool {
     rustix::fs::flock(f, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok()
 }
 
-#[cfg(not(unix))]
+/// Windows: oep-client-python's msvcrt.locking(fd, LK_NBLCK, 1) at this byte, past any content, so either client
+/// sees the other's lock (a byte range lock: exclusive, per handle, dropped when the handle closes).
+pub const WIN_LOCK_AT: u64 = 1 << 20;
+
+#[cfg(windows)]
+fn lock(f: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // SAFETY: an OVERLAPPED of zeros but the offset, valid for the call; the handle is f's, open
+    unsafe {
+        let mut ov: OVERLAPPED = std::mem::zeroed();
+        ov.Anonymous.Anonymous.Offset = WIN_LOCK_AT as u32;
+        ov.Anonymous.Anonymous.OffsetHigh = (WIN_LOCK_AT >> 32) as u32;
+        LockFileEx(
+            f.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut ov,
+        ) != 0
+    }
+}
+
+/// The lock given back before the file closes (Windows lets a closed handle's locks go only some time later).
+#[cfg(windows)]
+fn unlock(f: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // SAFETY: as in lock
+    unsafe {
+        let mut ov: OVERLAPPED = std::mem::zeroed();
+        ov.Anonymous.Anonymous.Offset = WIN_LOCK_AT as u32;
+        ov.Anonymous.Anonymous.OffsetHigh = (WIN_LOCK_AT >> 32) as u32;
+        UnlockFileEx(f.as_raw_handle() as _, 0, 1, 0, &mut ov);
+    }
+}
+
+/// flock's lock goes with the file's last descriptor.
+#[cfg(not(windows))]
+fn unlock(_: &File) {}
+
+#[cfg(not(any(unix, windows)))]
 fn lock(_: &File) -> bool {
     false
 }
@@ -189,7 +235,9 @@ impl KeptSession {
 
     /// Let the file go (the id stays in it for the next run when a session is still open).
     pub fn release(&mut self) {
-        self.file = None;
+        if let Some(f) = self.file.take() {
+            unlock(&f);
+        }
         self.done = false;
     }
 }
@@ -249,7 +297,7 @@ mod tests {
         assert_eq!(text, "1234abcd 0407\n");
         // another host of this process cannot take the file while it is kept (flock is per open file)
         let mut other = KeptSession::new(Some(dir.clone()));
-        if cfg!(unix) {
+        if cfg!(any(unix, windows)) {
             assert_eq!(other.take_file(Some("abc-1"), None), None);
             assert!(other.why_not.contains("another running host"));
         }

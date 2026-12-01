@@ -76,16 +76,69 @@ impl ClockReading {
     }
 }
 
-/// Nanoseconds on the system's monotonic clock (CLOCK_MONOTONIC: Python's time.monotonic_ns, so the host times in
-/// meta.probe.clock compare with a recorder's).
-#[cfg(target_os = "linux")]
+/// Nanoseconds on the system's monotonic clock, the one CPython's time.monotonic_ns reads on this system (its
+/// time.get_clock_info("monotonic")), so the host times in meta.probe.clock compare with a recorder's in another
+/// process (run-format §2.4): CLOCK_MONOTONIC on Linux and the other POSIX systems.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 pub fn monotonic_ns() -> i128 {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     t.tv_sec as i128 * 1_000_000_000 + t.tv_nsec as i128
 }
 
-/// Nanoseconds on this process's monotonic clock.
-#[cfg(not(target_os = "linux"))]
+/// `ticks` of a clock whose tick is `numer / denom` ns, in ns rounded down (CPython's _PyTime_MulDiv for the same).
+#[cfg(any(test, target_vendor = "apple", windows))]
+fn ticks_ns(ticks: i128, numer: i128, denom: i128) -> i128 {
+    (ticks * numer).div_euclid(denom)
+}
+
+/// macOS: mach_absolute_time() scaled by mach_timebase_info() (CPython's time.monotonic there).
+#[cfg(target_vendor = "apple")]
+pub fn monotonic_ns() -> i128 {
+    use std::sync::OnceLock;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+    unsafe extern "C" {
+        safe fn mach_absolute_time() -> u64;
+        fn mach_timebase_info(info: *mut Timebase) -> i32;
+    }
+    static BASE: OnceLock<(i128, i128)> = OnceLock::new();
+    let (numer, denom) = *BASE.get_or_init(|| {
+        let mut tb = Timebase::default();
+        // SAFETY: tb is a valid mach_timebase_info_data_t to fill
+        let ok = unsafe { mach_timebase_info(&mut tb) } == 0 && tb.denom != 0;
+        if ok {
+            (tb.numer as i128, tb.denom as i128)
+        } else {
+            (1, 1)
+        }
+    });
+    ticks_ns(mach_absolute_time() as i128, numer, denom)
+}
+
+/// Windows: QueryPerformanceCounter() scaled by QueryPerformanceFrequency() (CPython's time.monotonic there, 3.12 on).
+#[cfg(windows)]
+pub fn monotonic_ns() -> i128 {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+    static FREQ: OnceLock<i128> = OnceLock::new();
+    let freq = *FREQ.get_or_init(|| {
+        let mut f = 0i64;
+        // SAFETY: f is a valid LARGE_INTEGER to fill; it never fails from Windows XP on
+        unsafe { QueryPerformanceFrequency(&mut f) };
+        f.max(1) as i128
+    });
+    let mut t = 0i64;
+    // SAFETY: as above
+    unsafe { QueryPerformanceCounter(&mut t) };
+    ticks_ns(t as i128, 1_000_000_000, freq)
+}
+
+/// Nanoseconds on this process's monotonic clock (a system with none of the above).
+#[cfg(not(any(unix, windows)))]
 pub fn monotonic_ns() -> i128 {
     use std::sync::OnceLock;
     static T0: OnceLock<Instant> = OnceLock::new();
@@ -1036,5 +1089,42 @@ mod tests {
         assert_eq!(h.link.reopens, 1);
         let ops: Vec<u8> = log.lock().unwrap().iter().map(|x| x.0).collect();
         assert_eq!(ops, vec![OP_CONFIRM, OP_LOCK_STATE, OP_CONFIRM, OP_LOCK_STATE]);
+    }
+
+    /// The clock never goes back and counts nanoseconds: a 50 ms sleep is 50 ms on it, as on std's Instant.
+    #[test]
+    fn the_monotonic_clock_is_in_nanoseconds() {
+        let mut last = monotonic_ns();
+        for _ in 0..1000 {
+            let t = monotonic_ns();
+            assert!(t >= last);
+            last = t;
+        }
+        let (a, i) = (monotonic_ns(), Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+        let (b, j) = (monotonic_ns(), Instant::now());
+        let d = (b - a) - j.duration_since(i).as_nanos() as i128;
+        assert!(b - a >= 50_000_000, "{}", b - a);
+        assert!(d.abs() < 5_000_000, "the clock and Instant differ by {d} ns over 50 ms");
+    }
+
+    /// The scaling of macOS's and Windows' tick counts, as CPython's: rounded down, exact on whole seconds.
+    #[test]
+    fn ticks_scale_as_cpythons() {
+        // Apple silicon: 125/3 ns a tick (24 MHz)
+        assert_eq!(ticks_ns(24_000_000, 125, 3), 1_000_000_000);
+        assert_eq!(ticks_ns(1, 125, 3), 41);
+        assert_eq!(ticks_ns(2, 125, 3), 83);
+        // Intel macs: 1/1
+        assert_eq!(ticks_ns(123_456_789, 1, 1), 123_456_789);
+        // Windows' usual 10 MHz performance counter, and a 3 579 545 Hz one a year and a tick on
+        assert_eq!(ticks_ns(10_000_000, 1_000_000_000, 10_000_000), 1_000_000_000);
+        assert_eq!(
+            ticks_ns(3_579_545 * 86_400 * 365 + 1, 1_000_000_000, 3_579_545),
+            31_536_000_000_000_279
+        );
+        // no overflow at a century of uptime
+        let year = 86_400i128 * 365 * 24_000_000;
+        assert_eq!(ticks_ns(100 * year, 125, 3), 100 * 86_400 * 365 * 1_000_000_000);
     }
 }

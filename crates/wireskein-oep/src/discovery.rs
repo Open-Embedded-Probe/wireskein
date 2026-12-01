@@ -247,9 +247,19 @@ impl Browser {
     }
 }
 
-/// This machine's IPv4 interface addresses (Linux: the kernel's local host routes), 127.0.0.1 last.
+/// `ip` added to the interface addresses once, unless loopback (added last by the caller) or link-local (no DHCP:
+/// nothing there).
+fn add_interface(out: &mut Vec<Ipv4Addr>, ip: Ipv4Addr) {
+    if !out.contains(&ip) && !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+        out.push(ip);
+    }
+}
+
+/// This machine's IPv4 interface addresses, 127.0.0.1 last: on Linux the kernel's local host routes, on macOS
+/// getifaddrs (the interfaces up), on Windows GetAdaptersAddresses (the adapters up).
 pub fn interface_addresses() -> Vec<Ipv4Addr> {
     let mut out: Vec<Ipv4Addr> = vec![];
+    #[cfg(target_os = "linux")]
     if let Ok(t) = std::fs::read_to_string("/proc/net/fib_trie") {
         let mut last: Option<Ipv4Addr> = None;
         for line in t.lines() {
@@ -258,16 +268,162 @@ pub fn interface_addresses() -> Vec<Ipv4Addr> {
                 last = ip.parse().ok();
             } else if l.contains("/32 host LOCAL")
                 && let Some(ip) = last
-                && !out.contains(&ip)
-                && !ip.is_loopback()
-                && !ip.is_link_local()
             {
-                out.push(ip);
+                add_interface(&mut out, ip);
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    mac_interfaces(&mut out);
+    #[cfg(windows)]
+    win::interfaces(&mut out);
     out.push(Ipv4Addr::LOCALHOST);
     out
+}
+
+#[cfg(target_os = "macos")]
+fn mac_interfaces(out: &mut Vec<Ipv4Addr>) {
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills list, walked while it lives and freed once
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return;
+        }
+        let mut p = list;
+        while !p.is_null() {
+            let a = &*p;
+            let up = a.ifa_flags & libc::IFF_UP as u32 != 0;
+            if up && !a.ifa_addr.is_null() && (*a.ifa_addr).sa_family as i32 == libc::AF_INET {
+                let sin = &*(a.ifa_addr as *const libc::sockaddr_in);
+                add_interface(out, Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+            }
+            p = a.ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::os::windows::io::{AsRawSocket, FromRawSocket};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
+        IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET, IN_ADDR, IN_ADDR_0, INVALID_SOCKET, IP_MULTICAST_IF, IPPROTO_IP, IPPROTO_UDP, SO_REUSEADDR,
+        SOCK_DGRAM, SOCKADDR, SOCKADDR_IN, SOL_SOCKET, WSADATA, WSAStartup, bind, setsockopt, socket,
+    };
+
+    pub fn interfaces(out: &mut Vec<Ipv4Addr>) {
+        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        // u64 for the structures' alignment; 15 kB as Microsoft advises, more if it says so
+        let mut buf: Vec<u64> = vec![0; 2048];
+        // SAFETY: the buffer's size in bytes given; the list it fills walked only while buf lives
+        unsafe {
+            let mut size = (buf.len() * 8) as u32;
+            let mut r = GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null(),
+                buf.as_mut_ptr() as _,
+                &mut size,
+            );
+            if r == windows_sys::Win32::Foundation::ERROR_BUFFER_OVERFLOW {
+                buf = vec![0; (size as usize).div_ceil(8)];
+                r = GetAdaptersAddresses(
+                    AF_INET as u32,
+                    flags,
+                    std::ptr::null(),
+                    buf.as_mut_ptr() as _,
+                    &mut size,
+                );
+            }
+            if r != 0 {
+                return;
+            }
+            let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+            while !a.is_null() {
+                if (*a).OperStatus == IfOperStatusUp {
+                    let mut u = (*a).FirstUnicastAddress;
+                    while !u.is_null() {
+                        let sa = (*u).Address.lpSockaddr;
+                        if !sa.is_null() && (*sa).sa_family == AF_INET {
+                            let sin = &*(sa as *const SOCKADDR_IN);
+                            add_interface(out, Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr)));
+                        }
+                        u = (*u).Next;
+                    }
+                }
+                a = (*a).Next;
+            }
+        }
+    }
+
+    fn in_addr(ip: Ipv4Addr) -> IN_ADDR {
+        IN_ADDR {
+            S_un: IN_ADDR_0 {
+                S_addr: u32::from(ip).to_be(),
+            },
+        }
+    }
+
+    /// The socket on the mDNS port shared with others (SO_REUSEADDR before the bind, as Python's), joined to the
+    /// group on each interface that takes it.
+    pub fn group_socket(ifs: &[Ipv4Addr]) -> Option<UdpSocket> {
+        // SAFETY: plain Winsock calls on a socket owned by the UdpSocket from its creation on
+        unsafe {
+            let mut wsa: WSADATA = std::mem::zeroed();
+            if WSAStartup(0x0202, &mut wsa) != 0 {
+                return None;
+            }
+            let s = socket(AF_INET as i32, SOCK_DGRAM, IPPROTO_UDP);
+            if s == INVALID_SOCKET {
+                return None;
+            }
+            let sock = UdpSocket::from_raw_socket(s as _);
+            let one: i32 = 1;
+            if setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one as *const i32 as *const u8, 4) != 0 {
+                return None;
+            }
+            let addr = SOCKADDR_IN {
+                sin_family: AF_INET,
+                sin_port: PORT.to_be(),
+                sin_addr: in_addr(Ipv4Addr::UNSPECIFIED),
+                sin_zero: [0; 8],
+            };
+            if bind(
+                s,
+                &addr as *const SOCKADDR_IN as *const SOCKADDR,
+                std::mem::size_of::<SOCKADDR_IN>() as i32,
+            ) != 0
+            {
+                return None;
+            }
+            let joined = ifs
+                .iter()
+                .filter(|ip| sock.join_multicast_v4(&GROUP, ip).is_ok())
+                .count();
+            (joined > 0).then_some(sock)
+        }
+    }
+
+    /// The interface multicasts go out of (IP_MULTICAST_IF).
+    pub fn set_multicast_if(q: &UdpSocket, ip: Ipv4Addr) -> bool {
+        let a = in_addr(ip);
+        // SAFETY: q's socket; a 4-byte IN_ADDR as the option takes it
+        unsafe {
+            setsockopt(
+                q.as_raw_socket() as _,
+                IPPROTO_IP,
+                IP_MULTICAST_IF,
+                &a as *const IN_ADDR as *const u8,
+                std::mem::size_of::<IN_ADDR>() as i32,
+            ) == 0
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -284,7 +440,12 @@ fn group_socket(ifs: &[Ipv4Addr]) -> Option<UdpSocket> {
     (joined > 0).then(|| UdpSocket::from(s))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn group_socket(ifs: &[Ipv4Addr]) -> Option<UdpSocket> {
+    win::group_socket(ifs)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn group_socket(_ifs: &[Ipv4Addr]) -> Option<UdpSocket> {
     None
 }
@@ -304,7 +465,24 @@ fn send_query(q: &UdpSocket, packet: &[u8], ifs: &[Ipv4Addr]) -> usize {
     sent
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn send_query(q: &UdpSocket, packet: &[u8], ifs: &[Ipv4Addr]) -> usize {
+    let mut sent = 0;
+    for ip in ifs {
+        if win::set_multicast_if(q, *ip) && q.send_to(packet, SocketAddrV4::new(GROUP, PORT)).is_ok() {
+            sent += 1;
+        }
+    }
+    if sent == 0
+        && win::set_multicast_if(q, Ipv4Addr::UNSPECIFIED)
+        && q.send_to(packet, SocketAddrV4::new(GROUP, PORT)).is_ok()
+    {
+        sent = 1;
+    }
+    sent
+}
+
+#[cfg(not(any(unix, windows)))]
 fn send_query(q: &UdpSocket, packet: &[u8], _ifs: &[Ipv4Addr]) -> usize {
     q.send_to(packet, SocketAddrV4::new(GROUP, PORT))
         .map(|_| 1)
@@ -421,6 +599,25 @@ pub fn find_unit(unit: &str) -> Result<(String, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interface_addresses_once_no_loopback_or_link_local_but_127_0_0_1_last() {
+        let mut out = vec![];
+        for ip in [
+            "192.168.1.5",
+            "127.0.0.1",
+            "169.254.3.4",
+            "0.0.0.0",
+            "10.0.0.2",
+            "192.168.1.5",
+        ] {
+            add_interface(&mut out, ip.parse().unwrap());
+        }
+        assert_eq!(out, [Ipv4Addr::new(192, 168, 1, 5), Ipv4Addr::new(10, 0, 0, 2)]);
+        let all = interface_addresses();
+        assert_eq!(all.last(), Some(&Ipv4Addr::LOCALHOST));
+        assert_eq!(all.iter().filter(|ip| ip.is_loopback()).count(), 1);
+    }
 
     #[test]
     fn a_host_s_port_by_its_name_or_address() {

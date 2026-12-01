@@ -57,6 +57,8 @@ Python 3.11 以上が要ります。依存は numpy だけです。wheel には 
 
 Rust だけで動くコマンド `wireskein-rs`（Python 不要）を、同じ環境ぶん GitHub のリリースに付けています。
 
+OEP のプローブからの取り込みは、Linux・macOS・Windows で同じに動きます（`wireskein-rs capture` でも wheel でも）。USB の vendor bulk、unit id で見つけるプローブの USB シリアルの口、名前で指すシリアルポート（`/dev/ttyACM0`、`/dev/cu.usbmodem...`、`COM3`）、TCP、DNS-SD が使えます。取り込みに残す host の時刻は、どの OS でも Python の `time.monotonic_ns()` と同じ時計なので、テストの記録と取り込みの時刻が揃います。HID を読むのは Linux だけです。macOS と Windows では OS の HID ドライバがそのインターフェースを持っているので、開くときにそう言い、`usb` はシリアルの口に進みます。Windows の vendor bulk には、そのインターフェースに WinUSB ドライバが要ります。
+
 ## テストの記録を照合する
 
 テストは、`wireskein.runlog` で記録します。このモジュールは、標準ライブラリだけで動きます。

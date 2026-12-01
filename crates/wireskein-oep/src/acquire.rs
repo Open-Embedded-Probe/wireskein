@@ -116,7 +116,7 @@ fn tcp_short(text: &str) -> Result<Address> {
 /// An address as oep-client-python's `open_host` takes it: an OEP address (oep://UNIT_ID[?via=...], host guide
 /// §5.3), or a tool's short forms for a probe whose unit_id is not known - tcp://HOST[:PORT] (without a port, the one
 /// DNS-SD finds on that host), a bare `usb` (the one probe on the project's VID:PID) and anything else a serial port by
-/// its path (/dev/ttyACM0; COM3 on Windows, which this client does not open). `tcp:...` and `usb:...` are refused
+/// its path (/dev/ttyACM0, /dev/cu.usbmodem...; COM3 on Windows). `tcp:...` and `usb:...` are refused
 /// (an OEP address names them). Some always (the Option is for a form this client may leave to another).
 pub fn parse_address(text: &str) -> Result<Option<Address>> {
     let Some(rest) = text
@@ -362,12 +362,18 @@ pub fn usb_probes() -> Result<Vec<(UsbProbe, nusb::DeviceInfo)>> {
         };
         let unit_id = d.serial_number().filter(|s| !s.is_empty()).map(str::to_string);
         let ports = unit_id.as_deref().map(transport::cdc_ports).unwrap_or_default();
-        #[cfg(target_os = "linux")]
+        // bus-ports.ports: the bus as Linux numbers it (sysfs's "3-1.4"), else nusb's bus id (macOS: the location
+        // id's top byte in hex; Windows: the root hub's place from its location paths)
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         let location = (!d.port_chain().is_empty()).then(|| {
+            #[cfg(target_os = "linux")]
+            let bus = d.busnum().to_string();
+            #[cfg(not(target_os = "linux"))]
+            let bus = d.bus_id().to_string();
             let chain: Vec<String> = d.port_chain().iter().map(|p| p.to_string()).collect();
-            format!("{}-{}", d.busnum(), chain.join("."))
+            format!("{bus}-{}", chain.join("."))
         });
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let location = None;
         let p = UsbProbe {
             ways: ["vendor", "hid", "cdc"].into_iter().filter(|w| has(w)).collect(),

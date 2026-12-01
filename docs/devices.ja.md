@@ -48,6 +48,8 @@ wireskein-rs capture --list
 6. **`Device::close`**: 止めて、インターフェースを放す。
 7. **実機なしの試験**: §4 の観察の記録に書いた「機材が送るバイト」を与える代わりの受信の側を `stream::pipe` に通す。試しの機材の試験と同じ（上限の中の止まりは何も落とさない、超えたら損失、落とした塊は損失、誤り停止は取れた所を残す）。実機では `meta.probe` の数字と、既知の信号（プローブ自身の出力、信号発生器）で確かめる。試験対象の機材が「送ったつもり」のものを正解にしない。
 
+ドライバは、WireSkein をビルドするどの環境（Linux・macOS・Windows）でも動かす。nusb は 3 つとも動くが、Windows で vendor のインターフェースに届くのは、そこに WinUSB ドライバが付いているときだけ。OS で違うところ（機材のシリアルの口を見つける、開く、ロック、時計）は、関数 1 つの後ろに OS ごとの `#[cfg]` の中身として置く（`crates/wireskein-oep` の `transport::cdc_ports`、`transport::open_serial`、`host::monotonic_ns` のように）。同じものが無い OS では、誤りの文言でそう言う。黙って動きを変えることはしない。OS の呼び出しでない処理（名前、解析）は `#[cfg]` の外に置き、その試験を Linux で回す。ほかの環境は `cargo check --target x86_64-pc-windows-gnu` と `--target aarch64-apple-darwin` で確かめる。
+
 Python からは、どの Rust のドライバも `wireskein_core.capture_source(source, request, owner)` で呼ぶ。Python の実装のない種類（試しの機材）は、`src/wireskein/sources/` の下にそれを呼ぶモジュールを置く。
 
 ## 3. ほかの 2 つの型

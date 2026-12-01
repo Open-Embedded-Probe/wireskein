@@ -276,13 +276,35 @@ pub fn deliver<T>(tx: &Sender<T>, item: T, n: u64, flow: &Flow, held: &AtomicU64
     true
 }
 
-/// The calling thread `n` nicer (Linux: a thread has its own nice value; elsewhere nothing).
+/// The calling thread `n` nicer, below the threads that receive. Linux: a thread has its own nice value, `n` added
+/// to it. macOS: the thread's QoS class to utility (the system's class for work a user does not wait on; a thread
+/// has no nice value of its own there). Windows: the thread's priority one step below normal, two from n >= 10.
+/// Elsewhere nothing.
 pub fn nicer(n: i32) {
+    if n <= 0 {
+        return;
+    }
     #[cfg(target_os = "linux")]
-    if n > 0 {
+    {
         let now = rustix::process::getpriority_process(None).unwrap_or(0);
         let _ = rustix::process::setpriority_process(None, (now + n).min(19));
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = n;
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: sets the calling thread's own QoS class; no pointers
+        let _ = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST,
+        };
+        let p = if n >= 10 {
+            THREAD_PRIORITY_LOWEST
+        } else {
+            THREAD_PRIORITY_BELOW_NORMAL
+        };
+        // SAFETY: the calling thread's pseudo handle
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), p) };
+    }
 }

@@ -16,3 +16,27 @@ nusb = "0.2.9"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "time", "fs", "termios", "process", "net"] }
+
+# Both below are the versions nusb itself uses on that system (nothing new in Cargo.lock).
+[target.'cfg(target_os = "macos")'.dependencies]
+# a probe's serial ports by IOKit; the interface addresses by getifaddrs
+core-foundation = "0.10"
+io-kit-sys = "0.5"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# COM ports and how they are found, the monotonic clock, the kept file's lock, the mDNS sockets and addresses
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Devices_Communication",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }

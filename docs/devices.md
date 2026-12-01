@@ -48,6 +48,8 @@ To add a kind:
 6. **`Device::close`**: stop it, let the interface go.
 7. **Tests without the device**: a stand-in IN side that gives the bytes your protocol notes (§4) say the device sends, through `stream::pipe`, as the demo's tests do (a stall within the budget loses nothing, past it is a loss, a drop is a loss, an error stop keeps what came). With the device: the counts in `meta.probe` and a known signal (a probe's own output, a signal generator), never the device under test's own idea of what it sent.
 
+A driver runs on every platform WireSkein is built for (Linux, macOS, Windows). nusb works on all three; on Windows it reaches a vendor interface only when the WinUSB driver is bound to it. Put what differs by OS (finding a device's serial port, opening one, a lock, the clock) behind one function with a `#[cfg]` body for each OS, as `crates/wireskein-oep` does (`transport::cdc_ports`, `transport::open_serial`, `host::monotonic_ns`). Where an OS has no equivalent, the error says so. The behaviour never changes silently. Keep the logic that is not an OS call (names, parsing) outside the `#[cfg]` so its tests run on Linux, and check the other targets with `cargo check --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`.
+
 Python reaches every Rust driver through `wireskein_core.capture_source(source, request, owner)`; a kind with no Python implementation (the demo) is a module under `src/wireskein/sources/` that calls it.
 
 ## 3. Two other shapes of device

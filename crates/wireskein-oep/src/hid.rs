@@ -10,7 +10,8 @@
 //! The interface is OEP's when its report descriptor has a report of usage page 0xFF4F, usage 0x45 with input and
 //! output of 3 bytes or more (another vendor HID is not taken). Reached by nusb's interrupt transfers: the interface
 //! is taken from the kernel's HID driver (Linux; given back when closed) and claimed, so no other program reads it
-//! meanwhile.
+//! meanwhile. On macOS and Windows the system's HID driver keeps the interface (nusb cannot take it): the open fails
+//! and says so, and a bare `usb` or an oep:// address goes on to the CDC port.
 
 use crate::flow::Flow;
 use crate::msg::{Error, Result};
@@ -380,8 +381,20 @@ pub fn open_hid(info: &nusb::DeviceInfo) -> Result<Transport> {
         t.report_losses = Some(losses);
         return Ok(t);
     }
-    Err(Error::NotFound(format!("no OEP HID interface ({})", why.join("; "))))
+    Err(Error::NotFound(format!(
+        "no OEP HID interface ({}){}",
+        why.join("; "),
+        NOT_THIS_OS
+    )))
 }
+
+/// What a failed HID open adds where the system's own HID driver keeps the interface (nusb takes it from the
+/// kernel's driver on Linux only).
+#[cfg(target_os = "linux")]
+const NOT_THIS_OS: &str = "";
+#[cfg(not(target_os = "linux"))]
+const NOT_THIS_OS: &str = "; on this system the OS's HID driver keeps a HID interface and this client reads HID on \
+                           Linux only: open the probe by via=bulk or via=cdc, or by Python's `wireskein capture`";
 
 #[allow(clippy::too_many_arguments)]
 fn hid_in(

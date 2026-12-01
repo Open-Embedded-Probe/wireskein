@@ -2,7 +2,7 @@
 //! KIND:ADDRESS`, `cli.capture_cmd`), the kind choosing the driver (wireskein-sources: `oep`, `demo`). An OEP probe
 //! opened by an OEP address on USB (oep://UNIT_ID[?via=usb|bulk|hid|cdc]: vendor bulk, HID, its CDC port), DNS-SD
 //! (oep://UNIT_ID not on USB, ?via=net), TCP (oep://UNIT_ID?via=tcp:HOST:PORT, tcp://HOST:PORT) or a serial port
-//! (/dev/..., oep://UNIT_ID?via=tty:PATH; its link raised as --fast asks, by default as the record of the port and
+//! (/dev/..., COMn, oep://UNIT_ID?via=tty:PATH; its link raised as --fast asks, by default as the record of the port and
 //! probe says); its lines by the probe's channel names or their labels (S.N, S@P). What the Rust client does not do
 //! (sigrok, a broker) is refused with a pointer to `wireskein capture`. `--list` lists the devices that can be seen.
 

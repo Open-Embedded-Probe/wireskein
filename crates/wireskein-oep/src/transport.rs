@@ -555,7 +555,7 @@ impl<F: FnMut(&[u8]) -> Vec<Vec<u8>> + Send> Sink for ScriptSink<F> {
 pub const PROJECT_VID_PID: (u16, u16) = (0x1209, 0x4F45);
 
 /// The serial ports (CDC) of the USB device whose serial number is `unit_id`, on the project's VID:PID, as paths
-/// (/dev/ttyACM0): Linux's sysfs under `root` (/sys normally). Elsewhere none (oep-client-python finds them).
+/// (/dev/ttyACM0): Linux's sysfs under `root` (/sys normally; `cdc_ports` finds them on each system).
 pub fn cdc_ports_in(root: &std::path::Path, unit_id: &str) -> Vec<String> {
     let mut out = vec![];
     let Ok(dir) = std::fs::read_dir(root.join("class/tty")) else {
@@ -583,18 +583,219 @@ pub fn cdc_ports_in(root: &std::path::Path, unit_id: &str) -> Vec<String> {
         let (Ok(v), Ok(p)) = (u16::from_str_radix(&vid, 16), u16::from_str_radix(&pid, 16)) else {
             continue;
         };
-        if (v, p) == PROJECT_VID_PID && serial.eq_ignore_ascii_case(unit_id) {
+        if is_the_probe(v, p, &serial, unit_id) {
             out.push(format!("/dev/{name}"));
         }
     }
     out
 }
 
+/// The serial ports of the probe with USB serial `unit_id` (its CDC functions), in order: on Linux by sysfs
+/// (/dev/ttyACMn), on macOS by IOKit (each IOSerialBSDClient's callout device, /dev/cu.usbmodem..., under the USB
+/// device), on Windows by the configuration manager (the PortName of the device's functions, COMn).
 pub fn cdc_ports(unit_id: &str) -> Vec<String> {
-    if cfg!(target_os = "linux") {
-        cdc_ports_in(std::path::Path::new("/sys"), unit_id)
-    } else {
+    #[cfg(target_os = "linux")]
+    return cdc_ports_in(std::path::Path::new("/sys"), unit_id);
+    #[cfg(target_os = "macos")]
+    return mac::cdc_ports(unit_id);
+    #[cfg(windows)]
+    return win::cdc_ports(unit_id);
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = unit_id;
         vec![]
+    }
+}
+
+/// Whether a USB device of `vid`:`pid` with serial `serial` is the probe `unit_id` (the serial's case aside).
+pub fn is_the_probe(vid: u16, pid: u16, serial: &str, unit_id: &str) -> bool {
+    (vid, pid) == PROJECT_VID_PID && serial.eq_ignore_ascii_case(unit_id)
+}
+
+/// Windows: the device instance id of the probe `unit_id` as a whole (USB\VID_1209&PID_4F45\<serial>).
+pub fn windows_instance_id(unit_id: &str) -> String {
+    let (v, p) = PROJECT_VID_PID;
+    format!("USB\\VID_{v:04X}&PID_{p:04X}\\{}", unit_id.to_ascii_uppercase())
+}
+
+/// Windows: a COM port's name as CreateFile opens it (COM10 and up need the device namespace, `\\.\COM10`; a
+/// path already in a namespace, or anything not COMn, as given).
+pub fn windows_device_path(path: &str) -> String {
+    let is_com =
+        path.len() > 3 && path[..3].eq_ignore_ascii_case("COM") && path[3..].bytes().all(|b| b.is_ascii_digit());
+    if is_com {
+        format!("\\\\.\\{}", path.to_ascii_uppercase())
+    } else {
+        path.to_string()
+    }
+}
+
+/// Ports in order: COM2 before COM10, the rest by name.
+pub fn port_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let num = |s: &str| {
+        s.get(..3)
+            .filter(|p| p.eq_ignore_ascii_case("COM"))
+            .and_then(|_| s[3..].parse::<u32>().ok())
+    };
+    match (num(a), num(b)) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => a.cmp(b),
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use core_foundation::base::{CFType, TCFType, kCFAllocatorDefault};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use io_kit_sys::types::{io_iterator_t, io_object_t};
+    use io_kit_sys::*;
+
+    const SERVICE_PLANE: &std::ffi::CStr = c"IOService";
+    /// kIORegistryIterateRecursively | kIORegistryIterateParents
+    const UP: u32 = 0x1 | 0x2;
+
+    /// `key` of `entry` (`up`: of it or the nearest entry above it that has it).
+    fn prop(entry: io_object_t, key: &str, up: bool) -> Option<CFType> {
+        let k = CFString::new(key);
+        // SAFETY: entry is a live registry entry; k a CFString; the result is ours (create rule) or null
+        let r = unsafe {
+            if up {
+                IORegistryEntrySearchCFProperty(
+                    entry,
+                    SERVICE_PLANE.as_ptr(),
+                    k.as_concrete_TypeRef(),
+                    kCFAllocatorDefault,
+                    UP,
+                )
+            } else {
+                IORegistryEntryCreateCFProperty(entry, k.as_concrete_TypeRef(), kCFAllocatorDefault, 0)
+            }
+        };
+        // SAFETY: a +1 reference from a Create/Search call
+        (!r.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(r) })
+    }
+
+    fn text(v: Option<CFType>) -> Option<String> {
+        v?.downcast::<CFString>().map(|s| s.to_string())
+    }
+
+    fn number(v: Option<CFType>) -> Option<u16> {
+        v?.downcast::<CFNumber>()?.to_i64().and_then(|n| u16::try_from(n).ok())
+    }
+
+    pub fn cdc_ports(unit_id: &str) -> Vec<String> {
+        let mut out = vec![];
+        // SAFETY: IOServiceMatching's dictionary is consumed by IOServiceGetMatchingServices; every object taken from
+        // the iterator, and the iterator, released
+        unsafe {
+            let matching = IOServiceMatching(c"IOSerialBSDClient".as_ptr());
+            if matching.is_null() {
+                return out;
+            }
+            let mut iter: io_iterator_t = 0;
+            // 0: the default main port (kIOMainPortDefault)
+            if IOServiceGetMatchingServices(0, matching as _, &mut iter) != 0 {
+                return out;
+            }
+            loop {
+                let s = IOIteratorNext(iter);
+                if s == 0 {
+                    break;
+                }
+                let path = text(prop(s, "IOCalloutDevice", false));
+                let serial = text(prop(s, "USB Serial Number", true));
+                let vid = number(prop(s, "idVendor", true));
+                let pid = number(prop(s, "idProduct", true));
+                IOObjectRelease(s);
+                if let (Some(path), Some(serial), Some(v), Some(p)) = (path, serial, vid, pid)
+                    && super::is_the_probe(v, p, &serial, unit_id)
+                {
+                    out.push(path);
+                }
+            }
+            IOObjectRelease(iter);
+        }
+        out.sort();
+        out
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_Child, CM_Get_Sibling, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CM_Open_DevNode_Key,
+        CM_REGISTRY_HARDWARE, CR_SUCCESS, RegDisposition_OpenExisting,
+    };
+    use windows_sys::Win32::System::Registry::{HKEY, KEY_READ, REG_SZ, RegCloseKey, RegQueryValueExW};
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// A device node's PortName (a serial port's COMn), from its hardware key ("Device Parameters").
+    fn port_name(dev: u32) -> Option<String> {
+        let mut key: HKEY = std::ptr::null_mut();
+        // SAFETY: key filled by the call and closed below; the value read into a buffer of the size given
+        unsafe {
+            if CM_Open_DevNode_Key(
+                dev,
+                KEY_READ,
+                0,
+                RegDisposition_OpenExisting,
+                &mut key,
+                CM_REGISTRY_HARDWARE,
+            ) != CR_SUCCESS
+            {
+                return None;
+            }
+            let name = wide("PortName");
+            let mut buf = [0u16; 64];
+            let mut size = std::mem::size_of_val(&buf) as u32;
+            let mut kind = 0u32;
+            let r = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                buf.as_mut_ptr() as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(key);
+            if r != 0 || kind != REG_SZ {
+                return None;
+            }
+            let n = (size as usize / 2).min(buf.len());
+            let s = String::from_utf16_lossy(&buf[..n]);
+            let s = s.trim_end_matches('\0').to_string();
+            (!s.is_empty()).then_some(s)
+        }
+    }
+
+    /// The probe's device node (present only), and its functions' (usbccgp's children: a CDC function's serial
+    /// port is one of them, or the device itself when it has one function).
+    pub fn cdc_ports(unit_id: &str) -> Vec<String> {
+        let id = wide(&super::windows_instance_id(unit_id));
+        let mut dev = 0u32;
+        let mut out = vec![];
+        // SAFETY: id is NUL-terminated; each call fills a u32 it is given
+        unsafe {
+            if CM_Locate_DevNodeW(&mut dev, id.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+                return out;
+            }
+            out.extend(port_name(dev));
+            let mut child = 0u32;
+            let mut ok = CM_Get_Child(&mut child, dev, 0) == CR_SUCCESS;
+            while ok {
+                out.extend(port_name(child));
+                let mut next = 0u32;
+                ok = CM_Get_Sibling(&mut next, child, 0) == CR_SUCCESS;
+                child = next;
+            }
+        }
+        out.sort_by(|a, b| super::port_order(a, b));
+        out.dedup();
+        out
     }
 }
 
@@ -612,12 +813,30 @@ fn termios_at(f: &std::fs::File, baud: u32) -> Result<()> {
     t.control_modes -= ControlModes::CRTSCTS | ControlModes::CSTOPB | ControlModes::PARENB;
     t.special_codes[SpecialCodeIndex::VMIN] = 0;
     t.special_codes[SpecialCodeIndex::VTIME] = 1; // a read returns after 100 ms with nothing
-    t.set_speed(baud)
-        .map_err(|e| Error::Value(format!("serial port: {baud} baud: {e}")))?;
-    termios::tcsetattr(f, OptionalActions::Now, &t)
-        .map_err(|e| Error::Value(format!("serial port: {baud} baud: {e}")))?;
+    let mut plain = t.clone();
+    let set = plain
+        .set_speed(baud)
+        .and_then(|_| termios::tcsetattr(f, OptionalActions::Now, &plain));
+    #[cfg(target_os = "macos")]
+    let set = set.or_else(|e| mac_speed(f, t, baud).map_err(|_| e));
+    set.map_err(|e| Error::Value(format!("serial port: {baud} baud: {e}")))?;
     let _ = termios::tcflush(f, termios::QueueSelector::IFlush);
     Ok(())
+}
+
+/// macOS: a rate termios does not take, by IOSSIOSPEED after the rest is set at 9600 (Apple's way for any rate;
+/// pyserial's on macOS).
+#[cfg(target_os = "macos")]
+fn mac_speed(f: &std::fs::File, mut t: rustix::termios::Termios, baud: u32) -> rustix::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    /// _IOW('T', 2, speed_t)
+    const IOSSIOSPEED: libc::c_ulong = 0x8008_5402;
+    t.set_speed(9600)?;
+    rustix::termios::tcsetattr(f, rustix::termios::OptionalActions::Now, &t)?;
+    let speed: libc::speed_t = baud as libc::speed_t;
+    // SAFETY: f is an open tty; the argument is a speed_t the call reads
+    let r = unsafe { libc::ioctl(f.as_raw_fd(), IOSSIOSPEED, &speed) };
+    if r == -1 { Err(rustix::io::Errno::INVAL) } else { Ok(()) }
 }
 
 #[cfg(unix)]
@@ -714,11 +933,269 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
     })
 }
 
-#[cfg(not(unix))]
+/// Windows: a DCB's flag bits for a raw 8N1 port: fBinary (bit 0); DTR and RTS asserted while the port is open
+/// (fDtrControl, bits 4-5, and fRtsControl, bits 12-13, ENABLE: transports §4, as pyserial and a POSIX open do); no
+/// parity check, no flow control (CTS, DSR, XON/XOFF), no abort on an error.
+pub const DCB_RAW_FLAGS: u32 = 1 | (1 << 4) | (1 << 12);
+
+#[cfg(windows)]
+mod com {
+    use super::*;
+    use std::fs::File;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Devices::Communication::{
+        COMMTIMEOUTS, DCB, GetCommState, NOPARITY, ONESTOPBIT, PURGE_RXCLEAR, PurgeComm, SetCommState, SetCommTimeouts,
+    };
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
+    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::Threading::CreateEventW;
+
+    fn handle(f: &File) -> HANDLE {
+        f.as_raw_handle() as HANDLE
+    }
+
+    /// A manual-reset event, one thread's overlapped I/O's.
+    pub struct Event(HANDLE);
+    // SAFETY: an event handle may be used from any thread
+    unsafe impl Send for Event {}
+
+    impl Event {
+        pub fn new() -> std::io::Result<Event> {
+            // SAFETY: no attributes, no name
+            let h = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+            if h.is_null() {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(Event(h))
+            }
+        }
+    }
+
+    impl Drop for Event {
+        fn drop(&mut self) {
+            // SAFETY: ours, closed once
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// One overlapped read (`read`) or write of `len` bytes at `buf` on `f`, waited for: how many moved. The port
+    /// is opened overlapped so that its reader's wait never holds a write back (a handle opened for synchronous
+    /// I/O runs one call at a time).
+    pub fn io(f: &File, ev: &Event, buf: *mut u8, len: usize, read: bool) -> std::io::Result<usize> {
+        let h = handle(f);
+        let len = len.min(u32::MAX as usize) as u32;
+        // SAFETY: buf holds len bytes for the call's whole life (waited for below); ov lives as long
+        unsafe {
+            let mut ov: OVERLAPPED = std::mem::zeroed();
+            ov.hEvent = ev.0;
+            let ok = if read {
+                ReadFile(h, buf, len, std::ptr::null_mut(), &mut ov)
+            } else {
+                WriteFile(h, buf, len, std::ptr::null_mut(), &mut ov)
+            };
+            if ok == 0 {
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                    return Err(e);
+                }
+            }
+            let mut n = 0u32;
+            if GetOverlappedResult(h, &ov, &mut n, 1) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(n as usize)
+        }
+    }
+
+    /// 8N1 at `baud`, DTR and RTS asserted, no flow control; a read returns what has come, or after 100 ms
+    /// with nothing (termios's VMIN 0, VTIME 1); a write waits until it is all out. Input waiting is dropped.
+    pub fn comm_at(f: &File, baud: u32) -> Result<()> {
+        let h = handle(f);
+        // SAFETY: d and t are valid structures for the calls; h is f's, open
+        unsafe {
+            let mut d: DCB = std::mem::zeroed();
+            d.DCBlength = std::mem::size_of::<DCB>() as u32;
+            if GetCommState(h, &mut d) == 0 {
+                return Err(Error::Io(format!("serial port: {}", std::io::Error::last_os_error())));
+            }
+            d.BaudRate = baud;
+            d.ByteSize = 8;
+            d.Parity = NOPARITY;
+            d.StopBits = ONESTOPBIT;
+            d._bitfield = DCB_RAW_FLAGS;
+            // SetCommState refuses equal ones even unused (pyserial sets these too)
+            d.XonChar = 0x11;
+            d.XoffChar = 0x13;
+            if SetCommState(h, &d) == 0 {
+                return Err(Error::Value(format!(
+                    "serial port: {baud} baud: {}",
+                    std::io::Error::last_os_error()
+                )));
+            }
+            let t = COMMTIMEOUTS {
+                ReadIntervalTimeout: u32::MAX,
+                ReadTotalTimeoutMultiplier: u32::MAX,
+                ReadTotalTimeoutConstant: 100,
+                WriteTotalTimeoutMultiplier: 0,
+                WriteTotalTimeoutConstant: 0,
+            };
+            if SetCommTimeouts(h, &t) == 0 {
+                return Err(Error::Io(format!("serial port: {}", std::io::Error::last_os_error())));
+            }
+            PurgeComm(h, PURGE_RXCLEAR);
+        }
+        Ok(())
+    }
+
+    pub struct ComSink {
+        pub f: File,
+        pub ev: Event,
+    }
+
+    impl Sink for ComSink {
+        fn send(&mut self, data: &[u8]) -> Result<()> {
+            let mut done = 0;
+            while done < data.len() {
+                let rest = &data[done..];
+                let n = io(&self.f, &self.ev, rest.as_ptr() as *mut u8, rest.len(), false)
+                    .map_err(|e| Error::Io(format!("serial port write: {e}")))?;
+                if n == 0 {
+                    return Err(Error::Io("serial port write: nothing went out".into()));
+                }
+                done += n;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Windows: a COM port (COM3, or \\.\COM12) opened exclusively (Windows opens a COM port for one handle only: a
+/// second open fails), 8N1, no flow control, DTR and RTS asserted, at `baud`, read on a thread of its own: as the
+/// POSIX one.
+#[cfg(windows)]
+pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OVERLAPPED)
+        .open(windows_device_path(path))
+        .map_err(|e| {
+            let busy = [ERROR_ACCESS_DENIED as i32, ERROR_SHARING_VIOLATION as i32];
+            match e.kind() {
+                std::io::ErrorKind::NotFound => Error::NotFound(format!("{path}: {e}")),
+                _ if e.raw_os_error().is_some_and(|c| busy.contains(&c)) => {
+                    Error::Io(format!("{path}: the port is in use (another process holds it): {e}"))
+                }
+                _ => Error::Io(format!("{path}: {e}")),
+            }
+        })?;
+    com::comm_at(&f, baud)?;
+    let r = f.try_clone()?;
+    let sink = com::ComSink {
+        f: f.try_clone()?,
+        ev: com::Event::new()?,
+    };
+    let rev = com::Event::new()?;
+    let (tx, rx) = channel::<Vec<u8>>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stats = Arc::new(Stats::default());
+    let flow = Arc::new(Flow::default());
+    let (st, stats2, flow2) = (stop.clone(), stats.clone(), flow.clone());
+    let thread = std::thread::Builder::new()
+        .name("oep-serial-in".into())
+        .spawn(move || {
+            let mut buf = vec![0u8; 16 * 1024];
+            while !st.load(Ordering::SeqCst) {
+                match com::io(&r, &rev, buf.as_mut_ptr(), buf.len(), true) {
+                    Ok(0) => continue,
+                    Ok(n) => {
+                        stats2.bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        if !deliver(&tx, buf[..n].to_vec(), &flow2, &stats2, &st) {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        })?;
+    let setter = f;
+    Ok(Transport {
+        rx: Incoming {
+            rx,
+            flow: flow.clone(),
+            counted: true,
+        },
+        flow,
+        out: Box::new(sink),
+        stop,
+        thread: Some(thread),
+        shutdown: None,
+        reader: "rust-serial",
+        keeps_boundaries: false,
+        stats,
+        depth: 0,
+        port_path: Some(path.to_string()),
+        set_baud: Some(Box::new(move |b| com::comm_at(&setter, b))),
+        whole_frames: false,
+        report_losses: None,
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn open_serial(path: &str, _baud: u32) -> Result<Transport> {
     Err(Error::Value(format!(
-        "{path}: serial ports are oep-client-python's on this system"
+        "{path}: serial ports are not opened on this system"
     )))
+}
+
+#[cfg(test)]
+mod port_names {
+    use super::*;
+
+    #[test]
+    fn com_ports_open_in_the_device_namespace() {
+        assert_eq!(windows_device_path("COM3"), r"\\.\COM3");
+        assert_eq!(windows_device_path("com12"), r"\\.\COM12");
+        assert_eq!(windows_device_path(r"\\.\COM12"), r"\\.\COM12");
+        assert_eq!(windows_device_path("COM"), "COM");
+        assert_eq!(windows_device_path("COM1x"), "COM1x");
+        assert_eq!(windows_device_path("/dev/ttyACM0"), "/dev/ttyACM0");
+    }
+
+    #[test]
+    fn ports_in_order_and_the_probe_by_its_serial() {
+        let mut v: Vec<String> = ["COM10", "COM2", "COM1"].iter().map(|s| s.to_string()).collect();
+        v.sort_by(|a, b| port_order(a, b));
+        assert_eq!(v, ["COM1", "COM2", "COM10"]);
+        assert_eq!(
+            windows_instance_id("30eda0ea068b"),
+            r"USB\VID_1209&PID_4F45\30EDA0EA068B"
+        );
+        assert!(is_the_probe(0x1209, 0x4f45, "30EDA0EA068B", "30eda0ea068b"));
+        assert!(!is_the_probe(0x303a, 0x1001, "30EDA0EA068B", "30eda0ea068b"));
+        assert!(!is_the_probe(0x1209, 0x4f45, "30EDA0EA068C", "30eda0ea068b"));
+    }
+
+    /// The DCB bits (winbase.h's order): fBinary 0, fParity 1, fOutxCtsFlow 2, fOutxDsrFlow 3, fDtrControl 4-5,
+    /// fDsrSensitivity 6, fTXContinueOnXoff 7, fOutX 8, fInX 9, fErrorChar 10, fNull 11, fRtsControl 12-13,
+    /// fAbortOnError 14.
+    #[test]
+    fn a_raw_port_s_dcb_flags() {
+        let f = DCB_RAW_FLAGS;
+        assert_eq!(f & 1, 1);
+        assert_eq!((f >> 4) & 3, 1, "DTR_CONTROL_ENABLE");
+        assert_eq!((f >> 12) & 3, 1, "RTS_CONTROL_ENABLE");
+        for bit in [1, 2, 3, 6, 7, 8, 9, 10, 11, 14] {
+            assert_eq!(f & (1 << bit), 0, "bit {bit}");
+        }
+        assert_eq!(f >> 15, 0);
+    }
 }
 
 #[cfg(all(test, unix))]

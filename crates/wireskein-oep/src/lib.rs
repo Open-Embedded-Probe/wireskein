@@ -14,8 +14,11 @@
 //! oep-client-python's open_host opens them. Formats 2-4 (analog blocks, timed states, the test counter) are read
 //! (`formats`), though no WireSkein request asks for them yet.
 //!
-//! Not here (oep-client-python's, which wireskein's Python source keeps using for them): brokers; HID and CDC off
-//! Linux, serial ports off POSIX.
+//! It runs the same on Linux, macOS and Windows: a probe's CDC ports found by its unit_id (sysfs, IOKit, the
+//! configuration manager), serial ports (termios; COMn), the host clock as Python's time.monotonic_ns there, the
+//! kept session's lock as Python's, DNS-SD on every interface. Not here (oep-client-python's, which wireskein's
+//! Python source keeps using for them): brokers; HID off Linux (the system's HID driver keeps the interface there:
+//! the open says so).
 //!
 //! ```no_run
 //! let req = wireskein_oep::Request::new(vec![("A".into(), "GPIO30".into())], 20_000_000, 100_000);
