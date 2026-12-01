@@ -1259,6 +1259,11 @@ mod tests {
         assert!(a.lost.is_empty(), "{:?}", a.lost);
         assert_eq!(drops(&a), 0);
         check_counter(&a, &[0, 3]);
+        // the capture returned without waiting for the watcher (at most 1 s): the last Live still reaches it after
+        let until = Instant::now() + Duration::from_secs(5);
+        while !got.lock().unwrap().last().is_some_and(|x: &(u64, bool)| x.1) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let seen = got.lock().unwrap().clone();
         let missed: u64 = seen.iter().map(|x| x.0).sum();
         assert!(missed > 0, "{seen:?}");
