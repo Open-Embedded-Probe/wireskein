@@ -35,6 +35,23 @@ def _ratio(a, b) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def in_order(want: list, got: list) -> int:
+    """How many of `want` are found in `got` in order: the longest common subsequence's length (bit-parallel, Allison
+    and Dix's: a column of `want` as one integer). difflib's matching blocks are not that: they take the longest run
+    first and the rest on either side of it, and over a periodic sequence (a pattern of i mod 256 bytes repeats every
+    64 words) with a burst missing, that run lines up a period off and leaves most words unmatched (the L103's
+    read_pattern4k taken every 20th sample: 989 of the 1024 words read in order, scored 0.374)."""
+    masks: dict = {}
+    for i, x in enumerate(want):
+        masks[x] = masks.get(x, 0) | (1 << i)
+    full = (1 << len(want)) - 1
+    v = full
+    for y in got:
+        u = v & masks.get(y, 0)
+        v = ((v + u) | (v - u)) & full
+    return len(want) - bin(v).count("1")
+
+
 def decoded(claim: dict) -> object:
     lay = claim["layers"]
     if claim["protocol"] == "uart":
@@ -80,7 +97,7 @@ def reading_brief(claim: dict) -> dict | None:
         return None
     changes = sum(int(v.get("changes", 0)) for v in (r.get("line_changes") or {}).values())
     return {k: r[k] for k in ("frames", "ok", "unanswered", "restored", "repaired", "unread", "unread_edges",
-                              "rate_ok", "noisy", "framed", "fit", "bit_coverage") if k in r} | {
+                              "rate_ok", "noisy", "framed", "fit", "bit_coverage", "dm_checked", "dm_broken") if k in r} | {
         "changes": changes, "undersampled": bool(claim.get("undersampled")),
         "noise_share": max([r.get("glitch_share", 0.0), *(r.get("ringing_share") or {}).values()], default=0.0)} | {
         # the engine's own measures (evidence: mode "all"), where it has them: frames framed and those read, bits
@@ -152,8 +169,7 @@ def match(bus: dict, claim: dict) -> dict:
             mem = bytes.fromhex(bus["expect"]["read_bytes"])
             words = [int.from_bytes(mem[i:i + 4], "little") for i in range(0, len(mem) - 3, 4)]
             vals = [g[2] for g in got if g[0] == "R" and g[1] == 0x04 and isinstance(g[2], int)]
-            blocks = SequenceMatcher(None, words, vals, autojunk=False).get_matching_blocks()
-            r["decode"] = sum(b.size for b in blocks) / len(words) if words else None
+            r["decode"] = in_order(words, vals) / len(words) if words else None
         elif bus["protocol"] == "swio" and "expect" in bus and "dmi_addr" in bus["expect"]:
             r["decode"] = _ratio([tuple(x) for x in bus["expect"]["dmi_addr"]], got)
         elif bus["protocol"] in ("rvswd", "swio") and "expect" in bus and "dmi" in bus["expect"]:
@@ -164,21 +180,15 @@ def match(bus: dict, claim: dict) -> dict:
                 # a reference that labels some writes R (wch-protocols' dmi_decode.py at 419cc3d splits frames by idle time:
                 # its values and addresses match, its R / W does not always): compared on address and data
                 want, got = [w[1:] for w in want], [g[1:] for g in got]
-            r["decode"] = _ratio(want, got)
+            # (difflib's ratio on its matching blocks, not the accesses in order: in_order)
+            r["decode"] = 2 * in_order(want, got) / (len(want) + len(got)) if want or got else 1.0
         elif bus["protocol"] in ("rvswd", "swio") and "expect" in bus and "dmi_ops" in bus["expect"]:
             # the DMI operations the debugger sent over USB (ch32rv's record: one frame on the wire each), a part of
             # what the wire holds (the probe's own accesses are not on USB): the share of them found in order among
             # the accesses read, each matched on R / W, address and data
             want = [(o["op"], o["addr"], o["data"]) for o in bus["expect"]["dmi_ops"]]
-            k = n = 0
-            for w in want:
-                while k < len(got) and got[k] != w:
-                    k += 1
-                if k == len(got):
-                    break
-                n += 1
-                k += 1
-            r["decode"] = n / len(want) if want else None
+            # (in_order: a greedy walk stopped at the first one not read, and counted none after it)
+            r["decode"] = in_order(want, got) / len(want) if want else None
         else:
             r["decode"] = None
     elif bus["protocol"] in ("lin", "dmx512"):
