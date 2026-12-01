@@ -608,13 +608,20 @@ fn probe_info(hst: &mut Host, boot_id: Option<u32>, addr: &Address) -> Map<Strin
 /// meta.probe.clock: each reading, and the probe clock's rate against the host's when both are of one boot.
 fn clock_info(before: Option<ClockReading>, after: Option<ClockReading>) -> Map<String, Value> {
     let mut out = Map::new();
+    // the host's wall clock at each reading: the monotonic clock's offset from it now (within microseconds; a wall
+    // clock stepped during the capture moves both readings alike)
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i128 - crate::host::monotonic_ns())
+        .ok();
     for (name, r) in [("before", before), ("after", after)] {
         if let Some(r) = r {
-            out.insert(
-                name.into(),
-                json!({"host_ns": r.host_ns() as i64, "uptime_ns": r.uptime_ns, "boot_id": r.boot_id,
-                       "uncertainty_ns": r.uncertainty_ns() as i64}),
-            );
+            let mut v = json!({"host_ns": r.host_ns() as i64, "uptime_ns": r.uptime_ns, "boot_id": r.boot_id,
+                               "uncertainty_ns": r.uncertainty_ns() as i64});
+            if let Some(off) = wall {
+                v["unix_ns"] = json!((r.host_ns() + off) as i64);
+            }
+            out.insert(name.into(), v);
         }
     }
     if let (Some(b), Some(a)) = (before, after)
@@ -2816,6 +2823,29 @@ fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each clock reading carries the host's wall clock at it (unix_ns), as far from now as its host_ns is.
+    #[test]
+    fn a_clock_reading_has_the_wall_clock_at_it() {
+        let now = crate::host::monotonic_ns();
+        let r = |back: i128| ClockReading {
+            before_ns: now - back - 10,
+            after_ns: now - back + 10,
+            uptime_ns: 5,
+            boot_id: 1,
+        };
+        let m = clock_info(Some(r(2_000_000_000)), Some(r(0)));
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i64;
+        let (b, a) = (
+            m["before"]["unix_ns"].as_i64().unwrap(),
+            m["after"]["unix_ns"].as_i64().unwrap(),
+        );
+        assert!((a - b - 2_000_000_000).abs() < 1_000, "{a} {b}");
+        assert!((wall - a).abs() < 1_000_000_000, "{wall} {a}");
+    }
 
     /// The short forms as oep-client-python's open_host reads them: tcp://HOST with or without a port ([v6]:PORT, an
     /// IPv6 address without brackets has none), a bare usb, anything else a serial port by its path; tcp:/usb:
