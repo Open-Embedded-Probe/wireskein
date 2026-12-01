@@ -5,10 +5,10 @@ Standard library only, like wireskein.runlog, so anything holding samples can
 save them without numpy. A .wireskein is a zip:
 
     wireskein.json  {"format": "wireskein/1"}: what the file is (first entry, stored)
-    capture.json    also the capture id, carried through conversions
-    capture.json    tick clock, channels, capture metadata
-    ch/0.bits       channel 0: one bit per sample, least significant bit first
-    ch/1.bits       ...
+    capture.json    the capture id (carried through conversions), the tick clock, the parts and their channels,
+                    what was lost, the capture's metadata
+    part/0/ch/0.bits    part 0's channel 0 (its `file`): one bit per sample, least significant bit first
+    part/0/ch/1.events  ... (.events, .any_high, .any_low, .change_latch, .raw, .f32 by its encoding)
     attach/<name>   free-form files: acquisition settings, analysis results,
                     anything (text, JSON, bytes); attach() adds or replaces one
     notes/<n>.json  an append-only log: note() adds one entry, with its time
@@ -22,7 +22,7 @@ some channels (keeps every 32nd sample to fit its link) stores those with
 step=32 and only the samples it really took. Nothing is repeated to fill the
 gaps, so a viewer can show exactly the samples that exist.
 
-    from wireskein import _fileformat as fileformat as wf
+    from wireskein import _fileformat as wf
     wf.write("c.wireskein", 100_000_000,
              [wf.Channel("PA5", wf.pack(samples_pa5), n),                   # samples: 0/1 per byte
               wf.Channel("PB0", wf.pack(samples_pb0), n // 32, step=32)],
@@ -813,7 +813,7 @@ def sniff(path: str | Path) -> str | None:
             return "vcd" if re.match(r"\$(date|version|timescale|comment|scope|var)\b", text) else None
         with zipfile.ZipFile(path) as z:
             names = set(z.namelist())
-            if IDENT in names:          # (a .sr written by wireskein has one too, "wireskein-sr-extra/1")
+            if IDENT in names:
                 fmt = json.loads(z.read(IDENT)).get("format", "")
                 if isinstance(fmt, str) and fmt.startswith("wireskein/"):
                     return "wireskein"

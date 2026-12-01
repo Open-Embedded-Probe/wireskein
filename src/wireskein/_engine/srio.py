@@ -1,7 +1,7 @@
 """sigrok session files (.sr) <-> the edge-list model.
 
 A .sr has one sample rate for all channels. A channel sampled slower (step > 1)
-is written repeated to the tick rate, and wireskein.json inside the zip keeps
+is written repeated to the tick rate, and wireskein/sr-extra.json inside the zip keeps
 each channel's step / phase and the exact tick clock; sigrok ignores the file,
 read_sr uses it to give those channels their own step again.
 """
@@ -134,9 +134,9 @@ CHUNK = 4 << 20             # ticks per logic-1-N / analog-1-K-N file
 
 def write_sr(path: Path, cap: Capture, **meta) -> Path:
     """Channels in the order given, one bit each; slow channels repeated to the
-    tick rate (wireskein.json keeps their real step). Analog channels are
+    tick rate (wireskein/sr-extra.json keeps their real step). Analog channels are
     written as volts when their samples land on ticks (repeated to the tick
-    rate, NaN outside them); raw values and settings go into wireskein.json and
+    rate, NaN outside them); raw values and settings go into wireskein/sr-extra.json and
     wireskein/analog-K.raw, so reading the .sr back restores them."""
     if _rust.on("write"):                       # WIRESKEIN_RUST=write (wireskein._rust)
         return _rust.write(path, cap, meta, "sr")
