@@ -197,7 +197,19 @@ search by words over the decoded items, exports (a table as CSV / JSON, the sele
 as PNG), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
 Files can be dropped on its window. What it keeps for you (the language, the theme, the recent files, the panels'
 layout, the keys, the channel layout of each recording) is a small file in the OS's config directory
-(`wireskein/gui.json`). Capturing from it is the next stage. It needs Rust 1.95 to build (eframe 0.37).
+(`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.37).
+
+Capturing (the Capture panel, `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
+the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it
+is and what it can do, and a form built from that (never a screen per device): the lines with their ids and the
+names to record, the rate the device takes with the lines chosen, samples or seconds, one-shot, repeat (segments) or
+stream, a trigger and samples before it where the device has one, the threshold where it sets one, reduced lines,
+stop or go on at a loss, and where to write it. What the device refuses is said on the field it is about, before
+anything is sent. While it runs: received bytes, the backlog waiting to be written against its budget, and losses,
+as numbers and bars. The result opens as the recording (a loss shows it as a failure, what came kept), in memory
+until saved as `.wireskein` or written as it ends. Forms are kept as named presets. A device is held only while it
+captures (an OEP probe's lease included). The waveform while it captures is the next step. Try it without hardware:
+`demo:counter`, or `demo:counter?drop=3` for a loss.
 
 ## WireSkein files (.wireskein) and conversion
 
