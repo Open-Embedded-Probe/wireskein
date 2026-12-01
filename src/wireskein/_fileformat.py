@@ -571,6 +571,8 @@ def write(path: str | Path, tick_hz: int | float | Fraction | tuple[int, int],
         if not isinstance(x.get("after_part"), int) or not -1 <= x["after_part"] < len(parts) or "reason" not in x:
             raise ValueError(f"a loss needs after_part (-1 .. {len(parts) - 1}) and a reason: {x!r}")
         x.setdefault("stopped", False)
+        if x["after_part"] == len(parts) - 1:          # no part follows: the capture stopped there (§3.4)
+            x["stopped"] = True
     head = {"id": capture_id or new_id(), "tick_hz": _terms(tick, "tick_hz"), "layout": layout,
             "complete": not lost, **({"lost": lost} if lost else {}), "parts": out_parts, "meta": meta}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:

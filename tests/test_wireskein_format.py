@@ -122,6 +122,8 @@ def layout_problems(path) -> list[str]:
                 bad.append(f"loss {x}: reason and stopped (§3.4)")
             if "ticks" in x and not (_int(x["ticks"]) and x["ticks"] >= 0):
                 bad.append(f"loss {x}: ticks (§3.4)")
+            if x.get("after_part") == len(parts) - 1 and x.get("stopped") is not True:
+                bad.append(f"loss {x}: after the last part, so stopped (§3.4: no part follows)")
         files, names0 = set(), None
         for k, p in enumerate(parts):
             if not _int(p.get("ticks")) or p["ticks"] < 0:
@@ -478,6 +480,20 @@ def test_one_part_saved_by_each_writer(tmp_path, writer):
     assert {**h["meta"], **h["parts"][0]["meta"]}["boot_id"] == 77
     names = zipfile.ZipFile(out).namelist()
     assert "attach/setup.json" in names and "notes/0002.json" in names    # carried over as they are (§2.2)
+
+
+def test_a_loss_after_the_last_part_is_stopped(tmp_path):
+    """A loss after the last part (a stream's end dropped) is written stopped: true, whatever the source said: no part
+    follows it (§3.4). One before another part keeps what the source said. (The Rust writer's: wireskein-io's
+    tests/write.rs.)"""
+    src = synthetic(tmp_path / "src.wireskein")
+    cap = wc.read(src)
+    cap.lost = [{"after_part": 0, "reason": "a", "stopped": False}, {"after_part": 1, "reason": "b", "stopped": False}]
+    with rust_parts("none"):
+        out = wc.write(tmp_path / "py.wireskein", cap)
+    assert layout_problems(out) == []
+    lost = fileformat.read_header(out)["lost"]
+    assert [x["stopped"] for x in lost] == [False, True]
 
 
 def test_a_parts_own_facts_given_with_the_capture_go_to_its_first_part(tmp_path):

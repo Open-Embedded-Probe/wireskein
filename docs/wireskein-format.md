@@ -186,7 +186,7 @@ A **part** is a block of samples with contiguous ticks: inside a part, no channe
   | `after_part` | integer | After which part it was lost (the part's number, from 0); −1 before the first part |
   | `ticks` | integer (optional) | How long was lost, in ticks; only when known |
   | `reason` | string | What happened (e.g. `"probe dropped a segment (no room)"`, `"link lost"`) |
-  | `stopped` | boolean | `true`: the capture stopped there (no part follows). `false`: it went on. Writers always write it (`false` when the source does not say) |
+  | `stopped` | boolean | `true`: the capture stopped there (no part follows). `false`: it went on. Writers always write it: `true` after the last part, else as the source says (`false` when it does not say) |
 
 - **A capture with a loss is a failure.** Readers show the loss so that the user sees it (`wireskein info` prints it near the top). Checks report the capture as failed (NG, the reason from `lost`), with the results on the parts that were taken alongside, for reference. They MUST NOT pass a capture by looking only at what was taken.
 - A writer does not put `lost` in a capture without a loss. `complete` is always written (a file without the key is wrong).

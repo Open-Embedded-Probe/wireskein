@@ -234,3 +234,26 @@ fn a_parts_meta_written_as_its_own() {
     assert_eq!(head["meta"], json!({"probe": "x"}));
     std::fs::remove_file(p).ok();
 }
+
+/// A loss after the last part is written stopped: true whatever the source said (no part follows it, §3.4); one
+/// before another part as the source said.
+#[test]
+fn a_loss_after_the_last_part_is_stopped() {
+    let mut cap = capture();
+    let mut second = cap.parts[0].clone();
+    second.part = 1;
+    second.tick0 = Some(30_000);
+    cap.parts.push(second);
+    cap.n_parts = 2;
+    cap.complete = false;
+    cap.lost = vec![
+        json!({"after_part": 0, "reason": "a", "stopped": false}),
+        json!({"after_part": 1, "reason": "b"}),
+    ];
+    let p = dir().join("lost.wireskein");
+    write::write(&p, &cap, &[]).unwrap();
+    let got = read(&p).unwrap();
+    let stopped: Vec<&Value> = got.lost.iter().map(|x| &x["stopped"]).collect();
+    assert_eq!(stopped, [&json!(false), &json!(true)]);
+    std::fs::remove_file(p).ok();
+}

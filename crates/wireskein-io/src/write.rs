@@ -502,7 +502,9 @@ pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)])
             ));
         }
         let mut l = j_of(x);
-        if !l.has("stopped") {
+        if x["after_part"].as_i64() == Some(cap.parts.len() as i64 - 1) {
+            l.set("stopped", true); // no part follows: the capture stopped there (§3.4)
+        } else if !l.has("stopped") {
             l.set("stopped", false);
         }
         lost.push(l);
