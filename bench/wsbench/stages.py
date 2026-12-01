@@ -233,6 +233,7 @@ class E2E(Stage):
         # each truth bus with its hardness tags (data.hardness: judge keeps the truth's order)
         detail = [{"protocol": b["protocol"], "outcome": b["outcome"], "tags": t, "decode": b.get("decode"),
                    **({"unread": b["unread"]} if "unread" in b else {}),
+                   **({"reading": b["reading"]} if b.get("reading") else {}),
                    # the protocol of a wrong claim on its lines (bench/confusion.py: protocols taken for each other)
                    **({"taken_by": b["wrong_claim"]["label"].split("(")[0]} if b.get("wrong_claim") else {})}
                   for b, t in zip(rec["buses"], case.bus_tags or [[]] * len(rec["buses"]))
@@ -261,6 +262,8 @@ class E2E(Stage):
                                  else wrong_kind(out[i], case.truth, case.aliased),
                                  c["runner_up"].split("(")[0] if c.get("runner_up") else None]
                                 for i, c in enumerate(rec["claims"])],
+                 # each claim's reading as it told it (evaluate.reading_brief; None without one), beside claim_list
+                 "claim_reading": [evaluate.reading_brief(o) for o in out],
                  # wrong confirmed claims by why (wrong_kind): the protocol named wrongly, or told incompletely
                  "false_confirmed_kinds": dict(Counter(
                      wrong_kind(out[i], case.truth, case.aliased) for i, c in enumerate(rec["claims"])

@@ -70,6 +70,24 @@ def _match_fields(bus: dict, claim: dict) -> dict:
     return r
 
 
+def reading_brief(claim: dict) -> dict | None:
+    """A claim's `reading` in the numbers that say how well it read (the analysis format's keys, both engines'):
+    frames and those whose checks held, restored and repaired, unread stretches and their changes against the bus
+    lines' changes, frames framed and read and the bits covered (a reader that frames first: decode.read_fit), the
+    noise's largest share, whether every clock speed was sampled well enough."""
+    r = claim.get("reading")
+    if not isinstance(r, dict):
+        return None
+    changes = sum(int(v.get("changes", 0)) for v in (r.get("line_changes") or {}).values())
+    return {k: r[k] for k in ("frames", "ok", "unanswered", "restored", "repaired", "unread", "unread_edges",
+                              "rate_ok", "noisy", "framed", "fit", "bit_coverage") if k in r} | {
+        "changes": changes, "undersampled": bool(claim.get("undersampled")),
+        "noise_share": max([r.get("glitch_share", 0.0), *(r.get("ringing_share") or {}).values()], default=0.0)} | {
+        # the engine's own measures (evidence: mode "all"), where it has them: frames framed and those read, bits
+        f"ev_{k}": v for k, v in (claim.get("evidence") or {}).items()
+        if k in ("frames", "matched", "bit_coverage", "checked_frames", "parity_ok") and isinstance(v, (int, float))}
+
+
 def match(bus: dict, claim: dict) -> dict:
     """Compare one true bus with one claim (analyze's export, mode "all"). Returns role/param/decode agreement."""
     r = {"roles": False, "params": False, "decode": 0.0}
@@ -268,6 +286,8 @@ def judge(cap, truth: dict, claims: list[dict], seconds: float = 0.0) -> dict:
                 b["decode"] = m["decode"]
                 if isinstance(c.get("reading"), dict) and "unread" in c["reading"]:
                     b["unread"] = c["reading"]["unread"]     # what the claim said it did not read (RVSWD, SWIO)
+                if isinstance(c.get("reading"), dict):
+                    b["reading"] = reading_brief(c)          # how the claim said it read (bench: what predicts a bad read)
                 b["margin"] = c["margin"]
                 b["bit_order_ok"] = m.get("bit_order_ok")
                 claimed_correct.add(ci)

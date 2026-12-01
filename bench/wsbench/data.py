@@ -215,12 +215,18 @@ WCH_FIXTURE = DATA / "wch-linke-p4-2026-09-25"    # wireskein-captures wire-link
 
 
 def _dmi_rows(dmi: Path) -> list:
-    """wch-protocols' tools/dmi_decode.py (at 419cc3d) output, as eval/convert_real.py reads it: [W|R, register, data]."""
+    """wch-protocols' tools/dmi_decode.py (at 419cc3d) output, as eval/convert_real.py reads it: [W|R, register, data].
+    A burst (`BURSTn hdr=<14 bits> <n words>`: auto-executed reads of one register, its address the header's first 7
+    bits) is a read of each word: left out before 2026-12-02, which took the 945 words of verify_pattern4k's 63 bursts
+    out of its truth and scored a whole reading 0.49."""
     rows = []
     for line in dmi.read_text().splitlines():
         f = line.split()
         if len(f) >= 4 and f[1] in ("W", "R"):
             rows.append([f[1], f[2], int(f[3], 16)])
+        elif len(f) >= 3 and f[1].startswith("BURST") and f[2].startswith("hdr="):
+            reg = f"0x{int(f[2][4:11], 2):02x}"
+            rows += [["R", reg, int(w, 16)] for w in f[3:]]
     return rows
 
 
@@ -253,7 +259,11 @@ def _wchfix(path: Path) -> tuple[Capture, dict]:
             # SWCLK reflections leave 4, 322, 17171 ... (target_info 0 accesses read against L103's 132): no truth
             # then, the bus's lines only
             unread = sum(1 for n in re.findall(r"RAW(\d+)", dmi.read_text()) if not (80 <= int(n) <= 86 or int(n) == 99))
-            if rows and unread <= 0.1 * (len(rows) + unread):
+            # (against the accesses it listed, a burst one line as before its words were read: a burst's words
+            # do not make a listing that left frames unread a truth; V203's 50 MHz verify_pattern4k reads data0 as
+            # 0x42 and holds 80 of the 1024 words written)
+            listed = sum(1 for ln in dmi.read_text().splitlines() if re.match(r"\s*\S+\s+(?:[WR]|BURST\d+)\s", ln))
+            if rows and unread <= 0.1 * (listed + unread):
                 expect["dmi"] = rows
                 # its R / W is not always right (it splits frames by idle time: the fixture's README), its
                 # addresses and data are
@@ -641,7 +651,7 @@ def input_sha(cap: Capture) -> str:
 # Decided before looking at any algorithm's result on a case, and never from one: a bus tagged is still scored (how
 # far an algorithm gets is worth knowing), and apart.
 
-HARDNESS = 3          # the version of the rules below (kept with each run: counts of readable buses move with them)
+HARDNESS = 4          # the version of the rules below (kept with each run: counts of readable buses move with them)
 TOO_SHORT = 20        # a bus whose lines change fewer times than this in the capture: no frame of any protocol fits
                       # (an I2C byte and its acknowledge take 18 clock edges): too short to read
 UNDER_PERIOD = 4      # a clocked bus under 4 samples a clock period (2 a half): each half seen as one sample or less
@@ -700,6 +710,21 @@ def clock_phase_s(cap: Capture, name: str) -> float | None:
     return float(np.percentile(runs, 2)) / float(cap.rate) if len(runs) else None
 
 
+PULSE_ROLES = {"swio": "dio"}     # a one-wire bus of pulses whose truth gives no rate: its line, as a clock's
+
+
+def pulse_phase_s(cap: Capture, name: str) -> float | None:
+    """The shortest pulse a line of pulses holds (SWIO: a 1's short low, about 200 ns from a WCH-LinkE), in seconds,
+    read from the capture as recorded: the 2nd percentile of its runs between edges, idle gaps (over 20 x the median
+    run) and runs of 2 samples or less (glitches at the rate it was taken at: no SWIO pulse is that short) left out."""
+    e = np.asarray(cap.channel(name).edges, np.int64)
+    if len(e) < 16:
+        return None
+    runs = np.diff(e)
+    runs = runs[(runs <= 20 * np.median(runs)) & (runs > 2)]
+    return float(np.percentile(runs, 2)) / float(cap.rate) if len(runs) else None
+
+
 def hardness(truth: dict, cap: Capture, chain: str, rate0: float, orig: Capture | None = None) -> tuple[list, set]:
     """(per truth bus the reasons it is hard to read, the lines that alias). orig: the capture before the transforms
     (a clock's shortest phase where the truth gives no rate)."""
@@ -736,6 +761,13 @@ def hardness(truth: dict, cap: Capture, chain: str, rate0: float, orig: Capture 
                 t.add("noise_over_bit")
         elif orig is not None and (clk := next((b["roles"][r] for r in CLOCK_ROLES if r in b.get("roles", {})), None)):
             phase = clock_phase_s(orig, clk)
+            if phase:
+                if rate * phase < UNDER_PERIOD / 2:
+                    t.add("undersampled")
+                if span and span >= NOISE_REACH * phase:
+                    t.add("noise_over_bit")
+        elif orig is not None and (line := (b.get("roles") or {}).get(PULSE_ROLES.get(b["protocol"], ""))):
+            phase = pulse_phase_s(orig, line)
             if phase:
                 if rate * phase < UNDER_PERIOD / 2:
                     t.add("undersampled")
