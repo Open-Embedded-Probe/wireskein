@@ -505,10 +505,16 @@ fn the_differences_of_the_two_found_stepped_through_and_on_the_overview() {
         vp.t0 <= 6000.0 && vp.t1() >= 6050.0 && vp.t1() - vp.t0 < 1000.0,
         "{vp:?}"
     );
-    assert!(s.apply(Command::NextDifference).is_err());
+    // past the last: round to the first; before the first: round to the last
+    s.apply(Command::NextDifference).unwrap();
+    assert_eq!(s.difference, Some(0));
+    s.apply(Command::NextDifference).unwrap();
     s.apply(Command::PrevDifference).unwrap();
     assert_eq!(s.difference, Some(0));
-    assert!(s.apply(Command::PrevDifference).is_err());
+    s.apply(Command::PrevDifference).unwrap();
+    assert_eq!(s.difference, Some(1));
+    s.apply(Command::NextDifference).unwrap();
+    assert_eq!(s.difference, Some(0));
     // from the view's centre again once the one shown is out of view
     s.apply(Command::ShowRange { t0: 8000.0, t1: 9000.0 }).unwrap();
     s.apply(Command::PrevDifference).unwrap();

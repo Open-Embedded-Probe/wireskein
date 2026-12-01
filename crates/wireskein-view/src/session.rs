@@ -1273,7 +1273,7 @@ impl Session {
     }
 
     /// The differences of the two (`Command::NextDifference`): the next or previous from the one shown, else from
-    /// the view's centre.
+    /// the view's centre; past the last, the first again (and before the first, the last).
     fn jump_difference(&mut self, forward: bool) -> Result<(), String> {
         let v = self.view().vp;
         let c = v.t_of(v.width / 2.0);
@@ -1287,9 +1287,18 @@ impl Session {
                 .get(i)
                 .is_some_and(|x| (x.t1 as f64) >= v.t0 && (x.t0 as f64) <= v.t1())
         });
-        let i = d
-            .next_from(c, shown, forward)
-            .ok_or_else(|| crate::text::tr("ref.no_more_diffs", self.lang).to_string())?;
+        // past the last (or before the first) it goes round to the other end, as a search does; none at all: said
+        let i = match d.next_from(c, shown, forward) {
+            Some(i) => i,
+            None if !d.items.is_empty() => {
+                if forward {
+                    0
+                } else {
+                    d.items.len() - 1
+                }
+            }
+            None => return Err(crate::text::tr("ref.no_more_diffs", self.lang).to_string()),
+        };
         self.show_difference(i)
     }
 
