@@ -10,6 +10,7 @@
 | [設計の決定と理由](design.ja.md) | 版と互換性、実装の言語、復号の段の構成と判定、照合の方針、評価 |
 | [WireSkein のファイル形式](wireskein-format.ja.md) | `.wireskein` の仕様: 入れ物、`capture.json`、チャンネルの `encoding`、添付・メモ・マーカー・注釈、`.sr` と VCD との関係 |
 | [記録の形式](run-format.ja.md) | 試験の記録（`run.json`）と照合の結果の仕様 |
+| [コマンドラインと Python の API](interface.ja.md) | `wireskein` と `wireskein-rs`（サブコマンド、オプション、終了コード、標準出力と標準エラー、環境変数、二つの違い）と公開の Python のモジュール。それぞれに安定か暫定かの印（1.0 に向けた提案） |
 | [分析の形式](analysis-format.ja.md) | `wireskein-analysis/1`: `decode` と `analyze` が書くもの |
 | [独自の分析](extending.ja.md) | WireSkein に無いものを足す方法の選び方（プロトコル、定義、デバイスの定義、マーカーの方言、検査、試験の判定）、どの追加も守ること、結果をビューアに出す方法 |
 | [独自のプロトコル](protocols.ja.md) | プロトコルを分析と検査に足す: UART、SPI、I2C に乗るもの（Python）、線そのものの上のもの（TOML の定義）。それぞれ見本つき |
