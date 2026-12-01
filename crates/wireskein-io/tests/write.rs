@@ -208,3 +208,29 @@ fn markers_written_in_place_of_the_earlier_ones() {
     );
     std::fs::remove_file(p).ok();
 }
+
+/// A part's meta (wireskein-format §3.3): its own keys of any name in the part's meta; what it holds of the capture's
+/// meta (as a part read from a file does) only in the capture's; the capture's start_ns in the first part's.
+#[test]
+fn a_parts_meta_written_as_its_own() {
+    let mut cap = capture();
+    let mut second = cap.parts[0].clone();
+    second.part = 1;
+    second.tick0 = Some(30_000);
+    second.meta.insert("boot_id".into(), json!(5));
+    second.meta.insert("probe".into(), json!("x"));
+    second.meta.insert("start_ns".into(), json!(99));
+    cap.parts[0].meta.insert("probe".into(), json!("x"));
+    cap.parts.push(second);
+    cap.n_parts = 2;
+    let p = dir().join("meta.wireskein");
+    write::write(&p, &cap, &[]).unwrap();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&p).unwrap()).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("capture.json").unwrap(), &mut text).unwrap();
+    let head: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(head["parts"][0]["meta"], json!({"start_ns": 12}));
+    assert_eq!(head["parts"][1]["meta"], json!({"boot_id": 5, "start_ns": 99}));
+    assert_eq!(head["meta"], json!({"probe": "x"}));
+    std::fs::remove_file(p).ok();
+}

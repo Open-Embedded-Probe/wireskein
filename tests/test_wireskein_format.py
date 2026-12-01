@@ -474,8 +474,24 @@ def test_one_part_saved_by_each_writer(tmp_path, writer):
     assert b["parts"][0]["ticks"] == a["parts"][1]["ticks"] and b["tick_hz"] == TICK and b["id"] == a["id"]
     # the part's own facts in the part's meta, the capture's in the capture's
     assert set(PART_META) & set(b["parts"][0]["meta"]) and not set(PART_META) & set(b["meta"])
+    h = fileformat.read_header(out)          # a key of no fixed place kept, in the one part's meta or the capture's
+    assert {**h["meta"], **h["parts"][0]["meta"]}["boot_id"] == 77
     names = zipfile.ZipFile(out).namelist()
     assert "attach/setup.json" in names and "notes/0002.json" in names    # carried over as they are (§2.2)
+
+
+def test_a_parts_own_facts_given_with_the_capture_go_to_its_first_part(tmp_path):
+    """start_ns and the like given in the capture's meta with parts go to the first part's meta (§3.3), as the Rust
+    writer puts them; the other parts' meta, of any keys, is written as it is (the Rust writer's: in
+    test_one_part_saved_by_each_writer)."""
+    parts = [wc.Part(None, _part(k), {"boot_id": 5} if k else {}, tick0=(0, 1500)[k]) for k in range(2)]
+    cap = wc.Capture(TICK, parts, "timeline", [], {"start_ns": 123, "trigger_tick": 9, "probe": {"model": "none"}})
+    out = wc.write(tmp_path / "x.wireskein", cap)
+    assert layout_problems(out) == []
+    head = fileformat.read_header(out)
+    assert head["parts"][0]["meta"] == {"start_ns": 123, "trigger_tick": 9}
+    assert head["parts"][1]["meta"] == {"boot_id": 5}
+    assert head["meta"] == {"probe": {"model": "none"}}
 
 
 @pytest.mark.parametrize("writer", ["python", pytest.param("rust", marks=core),

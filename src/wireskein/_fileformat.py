@@ -515,7 +515,8 @@ def write(path: str | Path, tick_hz: int | float | Fraction | tuple[int, int],
     """Write a .wireskein file (any name; SUFFIX is the usual one). tick_hz is the tick clock (a Fraction keeps an exact rate
     such as 160 MHz / 3). Either `channels` (one part) or `parts` (wireskein-format §3.4, with `layout`
     "timeline" or "segments"). meta: small JSON-able facts about the capture, e.g. probe; with `channels`,
-    start_ns / start_uncertainty_ns / trigger_tick / time_base_slipped go to the part (PART_META).
+    start_ns / start_uncertainty_ns / trigger_tick / time_base_slipped go to the part (PART_META; with `parts`, to
+    the first part when it has none of its own).
     `ticks`: with `channels`, the part's length when not the latest channel end (Part.ticks).
     `lost`: what was lost while capturing ({"after_part", "reason", "stopped", "ticks"?}); any makes the capture
     incomplete (a failure, §3.4).
@@ -529,6 +530,9 @@ def write(path: str | Path, tick_hz: int | float | Fraction | tuple[int, int],
         raise ValueError("give channels (one part) or parts")
     if parts is None:
         parts = [Part(channels, {k: meta.pop(k) for k in PART_META if k in meta}, 0, ticks)]
+    elif any(k in meta for k in PART_META):           # a part's own facts in the capture's meta: the first part's
+        parts = [Part(parts[0].channels, {**{k: meta.pop(k) for k in PART_META if k in meta}, **parts[0].meta},
+                      parts[0].tick0, parts[0].ticks), *parts[1:]]
     if layout not in LAYOUTS or not parts:
         raise ValueError(f"layout {layout!r}: one of {', '.join(LAYOUTS)}, with one part or more")
     names0 = None

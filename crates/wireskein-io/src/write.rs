@@ -395,8 +395,9 @@ fn entries(p: &Part, k: usize, tick: (i64, i64)) -> Result<Vec<Entry>, String> {
 }
 
 /// A WireSkein file written (Python's `fileio.save` / `_fileformat.write`): the capture's parts (a timeline's each at
-/// its tick0), its id (a new one when it has none), what was lost, its meta (a part's own facts, PART_META, in the
-/// part's meta), and entries carried from another file (attachments, notes) as they are.
+/// its tick0), its id (a new one when it has none), what was lost, its meta (each part's own facts, PART_META, and
+/// the keys of its meta that differ from the capture's, in the part's meta; the capture's PART_META go to the first
+/// part's), and entries carried from another file (attachments, notes) as they are.
 pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
     let tick = cap.tick_hz;
     if tick.0 <= 0 || tick.1 <= 0 {
@@ -459,11 +460,22 @@ pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)])
             ("timeline", None) => Some(0),
             (_, t) => t,
         };
-        // the part's own facts: its meta's, the capture's for the first part
+        // the part's meta (any keys, §3.3): its own facts (PART_META), and what differs from the capture's meta (a
+        // part read from a file holds the capture's meta with its own); for the first part, the part's own facts the
+        // capture's meta holds
         let mut meta = J::dict();
-        for key in PART_META {
-            if let Some(v) = p.meta.get(key).or(if k == 0 { cap.meta.get(key) } else { None }) {
+        for (key, v) in &p.meta {
+            if PART_META.contains(&key.as_str()) || cap.meta.get(key) != Some(v) {
                 meta.set(key, j_of(v));
+            }
+        }
+        if k == 0 {
+            for key in PART_META {
+                if !p.meta.contains_key(key)
+                    && let Some(v) = cap.meta.get(key)
+                {
+                    meta.set(key, j_of(v));
+                }
             }
         }
         let mut h = jd! {"ticks" => ticks};
