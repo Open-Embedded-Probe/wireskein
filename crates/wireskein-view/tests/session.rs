@@ -1248,3 +1248,59 @@ fn the_channel_layout_kept_in_the_file_with_the_markers() {
     assert_eq!(x.layout.style("clk").unwrap().height, 77.0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A copy saved when the file holds another recording now (a capture written over it): the recording as it was
+/// read, from memory, with the session's markers, never the markers put into the other recording.
+#[cfg(feature = "native")]
+#[test]
+fn a_copy_over_another_recording_is_the_one_read() {
+    use wireskein_view::session::{Answer, Reason};
+    let dir = std::env::temp_dir().join(format!("wireskein-view-replaced-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    let mut first = clock_and_glitch();
+    first.id = Some("a".repeat(32));
+    wireskein_io::write::write(&path, &first, &[]).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::AddMarker {
+        t: Some(5000),
+        name: Some("mine".into()),
+    })
+    .unwrap();
+    // another recording written over the file (a new capture: another id, other edges)
+    let mut other = clock_and_glitch();
+    other.id = Some("b".repeat(32));
+    for l in &mut other.parts[0].lines {
+        l.edges.retain(|&e| e % 3 != 0);
+    }
+    wireskein_io::write::write(&path, &other, &[]).unwrap();
+    let theirs = std::fs::read(&path).unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Changed);
+    let copy = dir.join("a-copy.wireskein");
+    s.apply(Command::Unsaved(Answer::SaveCopy {
+        path: Some(copy.to_string_lossy().into()),
+    }))
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        theirs,
+        "the other recording left as it is"
+    );
+    let got = wireskein_io::read(&copy).unwrap();
+    for (g, w) in got.parts[0].lines.iter().zip(&first.parts[0].lines) {
+        assert_eq!(
+            (g.name.as_str(), &g.edges),
+            (w.name.as_str(), &w.edges),
+            "the recording read, not the other"
+        );
+    }
+    let m = wireskein_io::markers::markers(&copy).unwrap();
+    assert_eq!(m.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

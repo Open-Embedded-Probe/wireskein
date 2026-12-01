@@ -601,6 +601,21 @@ impl Document {
         if to.exists() && std::fs::canonicalize(to).ok() == std::fs::canonicalize(path).ok() {
             return Err(format!("{}: the file it was opened from (give another)", to.display()));
         }
+        let same_recording = wireskein_io::markers::read_header(path)
+            .ok()
+            .and_then(|h| h.get("id").s().map(str::to_string))
+            .is_some_and(|id| self.capture_id.as_deref() == Some(id.as_str()));
+        if self.disk_changed() && !same_recording {
+            // the file holds another recording now (a capture written over it): the copy is the recording as it
+            // was read here - the part open, from memory - with the session's markers, never the markers put into
+            // another recording's file. (The same recording with an entry added - a note - is copied as it is now.)
+            let bytes = crate::export::range_bytes(self, 0, self.n_ticks, None)?;
+            let tmp = to.with_extension("wireskein.part");
+            std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, to).map_err(|e| format!("{}: {e}", to.display()))?;
+            self.markers.dirty = false;
+            return Ok(());
+        }
         std::fs::copy(path, to).map_err(|e| format!("{}: {e}", to.display()))?;
         let part = (self.n_file_parts() > 1).then(|| self.part_number());
         let n = wireskein_io::markers::n_parts(to)?;

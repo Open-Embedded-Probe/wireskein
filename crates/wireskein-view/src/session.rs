@@ -1058,7 +1058,8 @@ impl Session {
 
     /// The markers kept elsewhere than the file that changed (`Answer::SaveCopy`): for a recording opened from
     /// bytes, a file given to the user (`Outcome::File` without its origin: a download); on a disk (feature
-    /// `native`), a copy of the file as it is now with them written in, at `path`.
+    /// `native`), at `path`: a copy of the file with them written in, or, when the file changed since it was read,
+    /// the part open as it was read (from memory) with them.
     fn save_markers_copy(&mut self, path: Option<String>) -> Result<Outcome, String> {
         let lang = self.lang;
         let layout = serde_json::to_value(&self.layout).ok();
