@@ -42,6 +42,8 @@ pub mod list;
 pub mod markers;
 pub mod measure;
 pub mod overview;
+pub mod protocols;
+pub mod run;
 pub mod scene;
 pub mod search;
 pub mod session;

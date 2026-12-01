@@ -122,6 +122,19 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("tb.trigger", "From the trigger", "トリガから"),
     ("tb.marker", "From a marker", "マーカーから"),
     ("tb.clock", "Probe clock", "プローブの時計"),
+    ("tb.wall", "Wall clock (UTC)", "壁時計（UTC）"),
+    (
+        "msg.no_wall",
+        "This recording has no wall-clock reading (meta.probe.clock's unix_ns)",
+        "この記録には壁時計の読み（meta.probe.clock の unix_ns）がありません",
+    ),
+    // a test run
+    ("run.none", "no check", "確かめなし"),
+    ("run.measured", "measured", "測っただけ"),
+    ("run.ok", "OK", "OK"),
+    ("run.unchecked", "unchecked", "確かめられず"),
+    ("run.ng", "NG", "NG"),
+    ("panel.run", "Test run", "試験の run"),
     // radix
     ("radix.hex", "Hex", "16 進"),
     ("radix.dec", "Decimal", "10 進"),

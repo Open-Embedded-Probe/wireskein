@@ -1,0 +1,153 @@
+//! A test run opened (docs/run-format.md): its verification's results (OK / NG / unchecked / measured by section and
+//! check) and its sections placed on the captures that hold them, so a frontend shows the run beside the
+//! recording: the sections as bands on the time axis, each with its worst result, and NG on the overview.
+//!
+//! Read with wireskein-verify (`verify` and `sections`, as `wireskein verify` and `wireskein states --section` read a
+//! run). Feature `native`: a run is a directory on a disk.
+
+use crate::Tick;
+
+/// A result's status (run-format §3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunStatus {
+    /// no check of its own
+    None,
+    Measured,
+    Ok,
+    Unchecked,
+    Ng,
+}
+
+impl RunStatus {
+    pub fn of(s: &str) -> RunStatus {
+        match s {
+            "ok" => RunStatus::Ok,
+            "ng" => RunStatus::Ng,
+            "unchecked" => RunStatus::Unchecked,
+            "measured" => RunStatus::Measured,
+            _ => RunStatus::None,
+        }
+    }
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            RunStatus::None => "run.none",
+            RunStatus::Measured => "run.measured",
+            RunStatus::Ok => "run.ok",
+            RunStatus::Unchecked => "run.unchecked",
+            RunStatus::Ng => "run.ng",
+        }
+    }
+}
+
+/// A result of the run's verification.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunResult {
+    /// the section's path ("test/step")
+    pub path: String,
+    /// the capture it was checked on
+    pub capture: Option<String>,
+    pub check: String,
+    pub status: RunStatus,
+    pub reason: String,
+}
+
+/// A section of the run on a capture that holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunSection {
+    pub path: String,
+    /// the capture file (None: no capture holds it, `why` says so)
+    pub file: Option<String>,
+    /// the capture's part (its number in the file)
+    pub part: usize,
+    /// its ticks in that part (None: the whole part)
+    pub window: Option<(Tick, Tick)>,
+    /// the worst status of its results on this capture
+    pub status: RunStatus,
+    pub why: String,
+}
+
+/// A run opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunView {
+    pub dir: String,
+    /// its captures' files, in order
+    pub captures: Vec<String>,
+    pub results: Vec<RunResult>,
+    pub sections: Vec<RunSection>,
+    /// "3 ok, 1 ng, ..." (verify's summary line)
+    pub summary: String,
+}
+
+impl RunView {
+    /// A run directory (its run.json) verified and its sections placed.
+    #[cfg(feature = "native")]
+    pub fn open(dir: &std::path::Path) -> Result<RunView, String> {
+        let dir = if dir.file_name().is_some_and(|n| n == "run.json") {
+            dir.parent().unwrap_or(dir)
+        } else {
+            dir
+        };
+        let rep = wireskein_verify::verify(dir)?;
+        let results: Vec<RunResult> = rep
+            .get("results")
+            .list()
+            .iter()
+            .map(|r| RunResult {
+                path: r.get("path").s().unwrap_or("").into(),
+                capture: r.get("capture").s().map(String::from),
+                check: r.get("check").s().unwrap_or("").into(),
+                status: RunStatus::of(r.get("status").s().unwrap_or("")),
+                reason: r.get("reason").s().unwrap_or("").into(),
+            })
+            .collect();
+        let mut sections = vec![];
+        for s in wireskein_verify::report::sections(dir)? {
+            let window = match s.window.list() {
+                [a, b] => a.i().zip(b.i()),
+                _ => None,
+            };
+            let status = results
+                .iter()
+                .filter(|r| r.path == s.path && (r.capture.is_none() || r.capture == s.file))
+                .map(|r| r.status)
+                .max()
+                .unwrap_or(RunStatus::None);
+            sections.push(RunSection {
+                path: s.path,
+                file: s.file,
+                part: s.part.i().unwrap_or(0).max(0) as usize,
+                window,
+                status,
+                why: s.why,
+            });
+        }
+        let text = std::fs::read_to_string(dir.join("run.json")).map_err(|e| e.to_string())?;
+        let doc = wireskein_io::j::J::parse(&text)?;
+        let captures = doc
+            .get("captures")
+            .list()
+            .iter()
+            .filter_map(|c| c.get("file").s().map(String::from))
+            .collect();
+        Ok(RunView {
+            dir: dir.to_string_lossy().into(),
+            captures,
+            results,
+            sections,
+            summary: wireskein_verify::summary_line(&rep),
+        })
+    }
+
+    /// The sections on part `part` (its number in the file) of capture `file`.
+    pub fn sections_on<'a>(&'a self, file: &'a str, part: usize) -> impl Iterator<Item = &'a RunSection> + 'a {
+        self.sections
+            .iter()
+            .filter(move |s| s.file.as_deref() == Some(file) && s.part == part)
+    }
+
+    /// The worst status of the whole run.
+    pub fn worst(&self) -> RunStatus {
+        self.results.iter().map(|r| r.status).max().unwrap_or(RunStatus::None)
+    }
+}

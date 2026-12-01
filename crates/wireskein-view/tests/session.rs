@@ -763,3 +763,151 @@ fn markers_and_notes_kept_in_the_file_and_a_range_written() {
     assert_eq!(v, [1000, 1002]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_wall_clock_from_the_probe_clock_reading() {
+    // tick 0 at the probe's 5 s; the host's wall clock read when the probe was at 4 s: 2026-12-01 09:30:00 UTC
+    // (the part's meta holds the capture's, as wireskein-io reads a file)
+    let mut cap = clock_and_glitch();
+    let unix_ns = 1_796_117_400_000_000_000i64;
+    cap.parts[0]
+        .meta
+        .insert("start_ns".into(), serde_json::json!(5_000_000_000i64));
+    cap.parts[0].meta.insert(
+        "probe".into(),
+        serde_json::json!({"clock": {
+            "before": {"host_ns": 100, "uptime_ns": 4_000_000_000i64, "unix_ns": unix_ns, "boot_id": 7},
+            "after": {"host_ns": 900, "uptime_ns": 3_000_000_000i64, "boot_id": 7}}}),
+    );
+    let mut s = open(cap.clone());
+    assert_eq!(s.doc.as_ref().unwrap().wall_ns(), Some(unix_ns + 1_000_000_000));
+    s.apply(Command::SetTimeBase(TimeBase::Wall)).unwrap();
+    // 1 MHz ticks: tick 250000 is 0.25 s after 09:30:01
+    assert_eq!(s.axis().label(250_000.0), "09:30:01.250000000");
+    assert_eq!(s.axis().date_label(0.0).unwrap(), "2026-12-01 09:30:01.000000000 UTC");
+    s.apply(Command::ShowRange { t0: 0.0, t1: 10_000.0 }).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(
+        sc.ruler.iter().any(|t| t.major && t.label.starts_with("09:30:01")),
+        "{:?}",
+        sc.ruler
+    );
+    // the probe's clock 1000 ppm fast: the probe's 1 s after its reading is 0.999 s of the host's
+    if let Some(serde_json::Value::Object(p)) = cap.parts[0].meta.get_mut("probe") {
+        p["clock"]["rate_ppm"] = serde_json::json!(1000.0);
+    }
+    let s = open(cap.clone());
+    assert_eq!(s.doc.as_ref().unwrap().wall_ns(), Some(unix_ns + 999_000_999));
+    // without unix_ns: no wall clock, the probe's clock as before
+    let mut s = open(clock_and_glitch());
+    assert!(s.apply(Command::SetTimeBase(TimeBase::Wall)).is_err());
+    assert_eq!(s.time_base, TimeBase::Start);
+    assert!(s.command_for("time.wall").is_some());
+}
+
+#[test]
+fn a_bus_added_by_hand_from_the_protocols_form() {
+    let mut s = open(wireskein_view::synth::i2c_capture(40, 7));
+    run_jobs(&mut s);
+    let i2c = wireskein_view::protocols::protocol("i2c").unwrap();
+    let roles: Vec<&str> = i2c.role_sets[0].iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(roles, ["scl", "sda"]);
+    let bus = |pins: &[(&str, &str)], params: serde_json::Value| wireskein_view::protocols::ManualBus {
+        protocol: "i2c".into(),
+        pins: pins.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect(),
+        params: params.as_object().cloned().unwrap_or_default(),
+    };
+    // a role without its line, a line the recording has not: refused, nothing queued
+    assert!(
+        s.apply(Command::AddManualBus(bus(&[("scl", "scl")], serde_json::json!({}))))
+            .is_err()
+    );
+    assert!(
+        s.apply(Command::AddManualBus(bus(
+            &[("scl", "scl"), ("sda", "nope")],
+            serde_json::json!({})
+        )))
+        .is_err()
+    );
+    assert!(s.manual.is_empty());
+    s.apply(Command::AddManualBus(bus(
+        &[("scl", "scl"), ("sda", "sda")],
+        serde_json::json!({"freq_hz": 100000.0}),
+    )))
+    .unwrap();
+    run_jobs(&mut s);
+    let a = s.analysis().unwrap();
+    assert_eq!(a.origin, wireskein_view::analysis::Origin::Decode);
+    assert_eq!(a.claims.len(), 1);
+    assert!(a.claims[0].layers.iter().any(|l| l.len() == 40));
+    // dropped: the automatic analysis again
+    s.apply(Command::RemoveManualBus(0)).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.analysis().unwrap().origin, wireskein_view::analysis::Origin::Analyze);
+}
+
+#[test]
+fn views_resized_each_by_its_id() {
+    let mut s = open(clock_and_glitch());
+    s.apply(Command::AddView).unwrap();
+    let second = s.focus;
+    s.apply(Command::ResizeView { view: V, width: 500.0 }).unwrap();
+    assert_eq!(s.focus, second);
+    assert_eq!(s.view_by(V).unwrap().vp.width, 500.0);
+    assert!(
+        s.apply(Command::ResizeView {
+            view: ViewId(99),
+            width: 1.0
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn a_test_run_opened_with_its_results_and_sections() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/i2c_bench/x035_100k");
+    let mut s = Session::new();
+    s.apply(Command::OpenRun {
+        path: format!("{dir}/run.json"),
+        capture: None,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    let run = s.run.as_ref().unwrap();
+    assert_eq!(run.captures, ["c0001.wireskein"]);
+    assert!(!run.results.is_empty());
+    assert!(run.summary.contains("ok"), "{}", run.summary);
+    let on: Vec<(usize, wireskein_view::run::RunSection)> =
+        s.run_sections().into_iter().map(|(i, x)| (i, x.clone())).collect();
+    assert!(!on.is_empty());
+    // each section on this recording has its band in the scene, its status the worst of its results
+    s.apply(Command::Fit).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    assert_eq!(sc.sections.len(), on.len());
+    let ng = on
+        .iter()
+        .filter(|(_, x)| x.status == wireskein_view::run::RunStatus::Ng)
+        .count();
+    let marks = s.overview(800).unwrap().marks;
+    let ng_marks = marks
+        .iter()
+        .filter(|m| m.kind == wireskein_view::overview::MarkKind::Ng)
+        .count();
+    assert_eq!(ng_marks, ng);
+    // a section shown: the view on its window
+    let (i, sec) = on.iter().find(|(_, x)| x.window.is_some()).unwrap();
+    s.apply(Command::ShowSection(*i)).unwrap();
+    let (a, b) = sec.window.unwrap();
+    let vp = s.view().vp;
+    assert!(vp.t0 <= a as f64 + 1.0 && vp.t1() >= b as f64 - 1.0, "{vp:?} {a} {b}");
+    // a file opened from elsewhere leaves the run
+    let other = std::env::temp_dir().join(format!("wireskein-view-run-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&other, &clock_and_glitch(), &[]).unwrap();
+    s.apply(Command::OpenPath {
+        path: other.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(s.run.is_none());
+    assert!(s.run_sections().is_empty());
+}

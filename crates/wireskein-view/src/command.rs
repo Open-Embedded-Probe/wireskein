@@ -46,6 +46,16 @@ pub enum UiAction {
     ToggleTheme,
     FocusSearch,
     DetachList,
+    /// the form that adds a decode by hand (lines, protocol, settings: `protocols`)
+    AddAnalysis,
+    /// the view saved as an image
+    ExportPng,
+    /// the selected range saved as a recording (asks where: `ExportRange`)
+    ExportRange,
+    /// a test run to open (asks which: `OpenRun`)
+    OpenRun,
+    /// the capture panel (stage 3)
+    Capture,
 }
 
 /// A change of a session's state.
@@ -71,6 +81,20 @@ pub enum Command {
     /// another part of the recording open
     OpenPart(usize),
     Close,
+    /// a test run (its directory or its run.json, feature `native`): verified, its sections placed on its captures,
+    /// capture `capture` of it opened (the first when None)
+    OpenRun {
+        path: String,
+        capture: Option<usize>,
+    },
+    /// another capture of the run open
+    OpenRunCapture(usize),
+    CloseRun,
+    /// the next / previous section of the run on this recording whose result is NG
+    NextNg,
+    PrevNg,
+    /// a section of the run shown (an index of `RunView::sections`)
+    ShowSection(usize),
 
     // background work
     /// analyze the part (hints as analyze takes them; `{}` for none)
@@ -83,6 +107,11 @@ pub enum Command {
     },
     CancelJob(JobId),
     CancelAllJobs,
+    /// a bus decoded by hand (lines, protocol and settings chosen; `protocols::check` says what is wrong): the
+    /// buses asked for so far decoded together in place of the automatic analysis
+    AddManualBus(crate::protocols::ManualBus),
+    /// a bus asked for by hand dropped (the automatic analysis again when none is left)
+    RemoveManualBus(usize),
 
     // the focused wave view
     ZoomIn,
@@ -112,6 +141,11 @@ pub enum Command {
     SetViewport(Viewport),
     /// the view's width in pixels (the frontend's panel)
     Resize {
+        width: f32,
+    },
+    /// a view's width in pixels, focused or not
+    ResizeView {
+        view: ViewId,
         width: f32,
     },
     AddView,
@@ -374,7 +408,29 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("file.close", "Close the recording", "記録を閉じる", Some("Ctrl+W")),
     c("file.next_part", "Next part", "次の区画", Some("Ctrl+PageDown")),
     c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
+    c("app.open_run", "Open a test run…", "試験の run を開く…", None),
+    c("app.capture", "Capture…", "取り込み…", None),
     c("analysis.run", "Analyze again", "解析し直す", Some("Ctrl+R")),
+    c(
+        "analysis.manual",
+        "Add a decode by hand…",
+        "手で解析を足す…",
+        Some("Ctrl+D"),
+    ),
+    c("run.next_ng", "Next NG of the run", "run の次の NG", Some("Alt+N")),
+    c(
+        "run.prev_ng",
+        "Previous NG of the run",
+        "run の前の NG",
+        Some("Alt+Shift+N"),
+    ),
+    c("export.png", "Save the view as PNG…", "表示を PNG で保存…", None),
+    c(
+        "export.range",
+        "Save the selection as a recording…",
+        "選んだ範囲を記録として保存…",
+        None,
+    ),
     c("job.cancel_all", "Cancel background work", "裏の仕事を取り消す", None),
     c("view.zoom_in", "Zoom in", "拡大", Some("=")),
     c("view.zoom_out", "Zoom out", "縮小", Some("-")),
@@ -413,6 +469,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "time.clock",
         "Time on the probe's clock",
         "時刻をプローブの時計で",
+        None,
+    ),
+    c(
+        "time.wall",
+        "Time on the wall clock (UTC)",
+        "時刻を壁時計で（UTC）",
         None,
     ),
     c("cursor.a", "Cursor A here", "カーソル A をここに", Some("1")),

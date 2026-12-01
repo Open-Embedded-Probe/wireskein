@@ -10,8 +10,9 @@ repository.workspace = true
 
 [features]
 default = ["native"]
-# paths on a disk: a recording opened by its path, its markers and notes kept in the file, a range written as a file
-native = []
+# paths on a disk: a recording opened by its path, its markers and notes kept in the file, a range written as a file,
+# a test run opened (its directory verified)
+native = ["dep:wireskein-verify"]
 
 [dependencies]
 wireskein-core = { path = "../wireskein-core" }
@@ -20,3 +21,5 @@ wireskein-analysis = { path = "../wireskein-analysis" }
 wireskein-capture = { path = "../wireskein-capture" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "1"
+wireskein-verify = { path = "../wireskein-verify", optional = true }

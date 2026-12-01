@@ -322,6 +322,25 @@ impl Document {
     pub fn line_index(&self, name: &str) -> Option<usize> {
         self.lines.iter().position(|l| l.name == name)
     }
+    /// The wall clock at the part's tick 0, ns since 1970-01-01 UTC: from a reading of `meta.probe.clock` (`before`
+    /// or `after`, the nearer to the part's start) that has the host's `unix_ns` beside the probe's `uptime_ns`,
+    /// as unix_ns + (start_ns − uptime_ns), the probe's ns turned into the host's by `rate_ppm` when given
+    /// (wireskein-format §3.3). None without `unix_ns` or `start_ns`.
+    pub fn wall_ns(&self) -> Option<i64> {
+        let start = self.part_info().start_ns?;
+        let clock = self.meta.get("probe")?.get("clock")?;
+        let reading = ["before", "after"]
+            .iter()
+            .filter_map(|k| {
+                let r = clock.get(*k)?;
+                Some((r.get("unix_ns")?.as_i64()?, r.get("uptime_ns")?.as_i64()?))
+            })
+            .min_by_key(|&(_, up)| (start - up).unsigned_abs())?;
+        let ppm = clock.get("rate_ppm").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let probe_ns = (start - reading.1) as f64;
+        Some(reading.0 + (probe_ns / (1.0 + ppm * 1e-6)).round() as i64)
+    }
+
     /// Whether the recording is a failure (data lost while capturing).
     pub fn failed(&self) -> bool {
         !self.complete || !self.losses.is_empty()

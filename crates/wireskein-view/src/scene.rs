@@ -75,6 +75,17 @@ pub struct MarkerShape {
     pub zero: bool,
 }
 
+/// A section of the test run open, on this recording, in view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionShape {
+    /// its index in `RunView::sections` (`Command::ShowSection`)
+    pub index: usize,
+    pub x0: f32,
+    pub x1: f32,
+    pub path: String,
+    pub status: crate::run::RunStatus,
+}
+
 /// What a wave view draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -91,6 +102,8 @@ pub struct Scene {
     pub trigger: Option<f32>,
     /// the summaries' progress (the right of the view may still be drawn "not summarised")
     pub summary_progress: f64,
+    /// the test run's sections on this recording in view, as bands along the time axis
+    pub sections: Vec<SectionShape>,
 }
 
 /// The shapes of line `line` in view `vp`, through the tiles (cached while whole).
@@ -167,7 +180,25 @@ impl Session {
         let out = self.scene_of(&doc, axis, view, char_px);
         self.doc = Some(doc);
         self.tiles.sweep(2);
-        out
+        let mut out = out?;
+        let vp = out.viewport;
+        let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(0);
+        out.sections = self
+            .run_sections()
+            .into_iter()
+            .filter_map(|(index, s)| {
+                let (a, b) = s.window.unwrap_or((0, n));
+                let (x0, x1) = (vp.x_of(a as f64), vp.x_of(b as f64));
+                (x1 >= 0.0 && x0 <= vp.width).then(|| SectionShape {
+                    index,
+                    x0,
+                    x1,
+                    path: s.path.clone(),
+                    status: s.status,
+                })
+            })
+            .collect();
+        Some(out)
     }
 
     fn scene_of(&mut self, doc: &Document, axis: crate::time::TimeAxis, view: ViewId, char_px: f32) -> Option<Scene> {
@@ -331,6 +362,7 @@ impl Session {
                 .filter(|(a, b)| inside(*a, *b)),
             trigger: doc.part_info().trigger_tick.map(x).filter(|px| inside(*px, *px)),
             summary_progress: doc.summary_progress(),
+            sections: vec![],
         })
     }
 

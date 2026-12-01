@@ -1047,10 +1047,12 @@ version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
+ "toml",
  "wireskein-analysis",
  "wireskein-capture",
  "wireskein-core",
  "wireskein-io",
+ "wireskein-verify",
 ]
 
 [[package]]

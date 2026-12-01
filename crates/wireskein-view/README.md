@@ -23,6 +23,8 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | `scene` | What a wave view draws in a frame: lanes with their shapes in pixels (digital runs, edges, busy blocks and not-yet-summarised stretches through cached tiles; analog bands; bus values; annotation boxes with the text that fits), the ruler, markers, cursors, pointer, selection, trigger |
 | `text` | The UI's strings in English and Japanese (`tr(key, lang)`) |
 | `export` | A results list as CSV or JSON; a range as a recording (wireskein-io's writers, markers and annotations cut as `convert` cuts them) |
+| `protocols` | The protocols a bus can be decoded as by hand, for a form: each one's roles (from WireSkein's ledger, `src/wireskein/registry.toml`) and the settings a decode spec passes on; `check` says what a bus asked for lacks, `spec` makes the decode spec (`Command::AddManualBus`) |
+| `run` | A test run opened (`Command::OpenRun`, feature `native`): its verification's results and its sections placed on its captures (bands in the scene, NG on the overview, `NextNg`, `ShowSection`) |
 | `ext` | Extension points left open: derived channels (math, FFT), the capture form from a device's `Caps` (stage 3), two recordings aligned in time |
 | `digital`, `analog`, `ann`, `shapes`, `tiles`, `time` | The drawing parts (from proto/gui/view-core): summary layers read per pixel, min / max / mean bands, annotations indexed by time and folded, 256 px tiles at a power-of-two zoom, the time base and ruler |
 | `synth` | Made-up recordings (1e9 changes on the fly, an I2C bus) for tests, benches and a demo |
@@ -49,7 +51,8 @@ Nothing in the core waits on a clock or a thread, so a session is tested without
 
 ## Features
 
-`native` (on by default): paths on a disk (`Command::OpenPath`, `SaveMarkers`, `AddNote`, `ExportRange`). Without
+`native` (on by default): paths on a disk (`Command::OpenPath`, `SaveMarkers`, `AddNote`, `ExportRange`, `OpenRun`
+through wireskein-verify). Without
 it (`--no-default-features`, the web) recordings come as bytes (`OpenBytes`) and those commands answer that they
 need a file. Both build for `wasm32-unknown-unknown`.
 

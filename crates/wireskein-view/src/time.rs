@@ -1,9 +1,10 @@
 //! Time as the screen shows it: the time base (where t = 0 is), times and frequencies as text, the ruler's ticks.
 //!
 //! Ticks are what the recording holds; seconds are ticks / tick_hz. A base moves the zero: the part's start, its
-//! trigger (`meta.trigger_tick`), a marker, or the probe's clock (`meta.start_ns`: tick 0 is that many ns after the
-//! probe's boot). The format holds no wall-clock time of day (wireskein-format §3.3: `start_ns` and
-//! `meta.probe.clock` are monotonic clocks), so the clock base shows the probe's clock.
+//! trigger (`meta.trigger_tick`), a marker, the probe's clock (`meta.start_ns`: tick 0 is that many ns after the
+//! probe's boot), or the wall clock: a recording whose `meta.probe.clock` reading has the host's `unix_ns`
+//! (wireskein-format §3.3) dates its part's tick 0 as unix_ns + (start_ns − uptime_ns), the probe's ns turned into
+//! the host's by `rate_ppm` when given ([`crate::document::Document::wall_ns`]). Times of day are shown in UTC.
 
 use crate::Viewport;
 use crate::markers::MarkerId;
@@ -21,6 +22,8 @@ pub enum TimeBase {
     Marker(MarkerId),
     /// the probe's clock (`meta.start_ns`; the start when it is not known)
     Clock,
+    /// the wall clock (UTC), when the recording's clock reading has the host's `unix_ns`
+    Wall,
 }
 
 /// Ticks to seconds as text, under a base.
@@ -29,8 +32,10 @@ pub struct TimeAxis {
     pub tick_hz: f64,
     /// the tick shown as 0 (the clock base: the part's start)
     pub origin: f64,
-    /// the clock base: seconds at the origin
+    /// the clock base: seconds at the origin (the wall clock: since the day's midnight, UTC)
     pub offset_s: f64,
+    /// the wall clock: the day of the origin (days since 1970-01-01), times shown as times of day
+    pub wall_day: Option<i64>,
 }
 
 impl TimeAxis {
@@ -39,7 +44,16 @@ impl TimeAxis {
             tick_hz: tick_hz.max(1e-12),
             origin: 0.0,
             offset_s: 0.0,
+            wall_day: None,
         }
+    }
+    /// The axis of a wall clock: tick 0 at `unix_ns` (ns since 1970-01-01 UTC).
+    pub fn wall(tick_hz: f64, unix_ns: i64) -> Self {
+        let day = unix_ns.div_euclid(86_400_000_000_000);
+        let mut a = TimeAxis::new(tick_hz);
+        a.offset_s = unix_ns.rem_euclid(86_400_000_000_000) as f64 * 1e-9;
+        a.wall_day = Some(day);
+        a
     }
     /// Seconds at tick t.
     pub fn secs(&self, t: f64) -> f64 {
@@ -51,7 +65,9 @@ impl TimeAxis {
     }
     /// The time at tick t as text.
     pub fn label(&self, t: f64) -> String {
-        if self.offset_s != 0.0 {
+        if self.wall_day.is_some() {
+            fmt_day_time(self.secs(t), 9)
+        } else if self.offset_s != 0.0 {
             fmt_clock(self.secs(t))
         } else {
             fmt_time(self.secs(t))
@@ -82,6 +98,45 @@ pub fn fmt_time(s: f64) -> String {
 /// Seconds on a clock (to the ns).
 pub fn fmt_clock(s: f64) -> String {
     format!("{s:.9} s")
+}
+
+impl TimeAxis {
+    /// The date and time of day (UTC) at tick t, when the axis is a wall clock ("2026-12-01 09:30:00.000000000").
+    pub fn date_label(&self, t: f64) -> Option<String> {
+        let day = self.wall_day?;
+        let s = self.secs(t);
+        let d = day + s.div_euclid(86_400.0) as i64;
+        let (y, m, dd) = civil(d);
+        Some(format!("{y:04}-{m:02}-{dd:02} {} UTC", fmt_day_time(s, 9)))
+    }
+}
+
+/// Days since 1970-01-01 to (year, month, day) (Howard Hinnant's algorithm).
+pub fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Seconds since midnight as a time of day ("09:30:00.000"), `digits` after the second.
+pub fn fmt_day_time(s: f64, digits: usize) -> String {
+    let s = s.rem_euclid(86_400.0);
+    let scale = 10f64.powi(digits as i32);
+    let total = (s * scale).round() as i64;
+    let whole = total / scale as i64;
+    let frac = total % scale as i64;
+    let (h, m, sec) = (whole / 3600 % 24, whole / 60 % 60, whole % 60);
+    if digits == 0 {
+        format!("{h:02}:{m:02}:{sec:02}")
+    } else {
+        format!("{h:02}:{m:02}:{sec:02}.{frac:0digits$}")
+    }
 }
 
 /// A frequency as text (Hz, kHz, MHz).
@@ -150,7 +205,11 @@ pub fn ruler(vp: &Viewport, axis: &TimeAxis, min_px: f32) -> Vec<RulerTick> {
         let x = vp.x_of(axis.tick(s));
         if (0.0..=vp.width).contains(&x) {
             let major = k.rem_euclid(5) == 0;
-            let label = if major { fmt_ruler(s, step) } else { String::new() };
+            let label = match (major, axis.wall_day) {
+                (false, _) => String::new(),
+                (true, Some(_)) => fmt_day_time(s, (-step.log10()).ceil().max(0.0) as usize),
+                (true, None) => fmt_ruler(s, step),
+            };
             out.push(RulerTick { x, major, label });
         }
         k += 1;
@@ -187,5 +246,25 @@ mod tests {
         let zero = r.iter().find(|t| t.major && (t.x - 500.0).abs() < 0.01).unwrap();
         assert_eq!(zero.label, "0 µs");
         assert!(axis.label(0.0).starts_with('-'));
+    }
+
+    #[test]
+    fn wall_clock_times_of_day() {
+        // 2026-12-01 09:30:00.5 UTC at tick 0, 1 MHz ticks
+        let ns = 1_796_117_400_500_000_000i64;
+        let a = TimeAxis::wall(1e6, ns);
+        assert_eq!(civil(ns.div_euclid(86_400_000_000_000)), (2026, 12, 1));
+        assert_eq!(a.label(0.0), "09:30:00.500000000");
+        assert_eq!(a.label(250_000.0), "09:30:00.750000000");
+        assert_eq!(a.date_label(0.0).unwrap(), "2026-12-01 09:30:00.500000000 UTC");
+        let vp = Viewport::new(0.0, 1000.0, 1000.0); // 1 s across
+        let r = ruler(&vp, &a, 80.0);
+        let first = r.iter().find(|t| t.major).unwrap();
+        assert!(
+            first.label.starts_with("09:30:00.") || first.label.starts_with("09:30:01"),
+            "{}",
+            first.label
+        );
+        assert_eq!(fmt_day_time(3661.25, 2), "01:01:01.25");
     }
 }

@@ -86,6 +86,10 @@ pub struct Session {
     pub log: Vec<Command>,
     /// the message of the last command that could not be done
     pub last_error: Option<String>,
+    /// buses asked for by hand (decoded together in place of the automatic analysis while any is left)
+    pub manual: Vec<crate::protocols::ManualBus>,
+    /// the test run open, if any (its captures are the recordings opened from it)
+    pub run: Option<crate::run::RunView>,
     jobs: VecDeque<Job>,
     entries: Vec<JobEntry>,
     next_job: u64,
@@ -127,6 +131,8 @@ impl Session {
             recording: false,
             log: vec![],
             last_error: None,
+            manual: vec![],
+            run: None,
             jobs: VecDeque::new(),
             entries: vec![],
             next_job: 0,
@@ -196,6 +202,11 @@ impl Session {
                     a.offset_s = ns as f64 * 1e-9;
                 }
             }
+            TimeBase::Wall => {
+                if let Some(ns) = d.wall_ns() {
+                    a = TimeAxis::wall(d.tick_hz, ns);
+                }
+            }
         }
         a
     }
@@ -257,11 +268,50 @@ impl Session {
         }
     }
 
-    /// The overview at `width` pixels.
+    /// The overview at `width` pixels (with the run's NG sections on this recording).
     pub fn overview(&self, width: usize) -> Option<Overview> {
         let d = self.doc.as_ref()?;
         let vps: Vec<Viewport> = self.views.iter().map(|v| v.vp).collect();
-        Some(Overview::build(d, width, &self.search.ticks, self.selection, &vps))
+        let mut o = Overview::build(d, width, &self.search.ticks, self.selection, &vps);
+        let fit = Viewport::fit(d.n_ticks, o.width as f32);
+        for (_, s) in self.run_sections() {
+            if s.status == crate::run::RunStatus::Ng {
+                let (a, b) = s.window.unwrap_or((0, d.n_ticks));
+                let x0 = fit.x_of(a as f64);
+                o.marks.push(crate::overview::Mark {
+                    x0,
+                    x1: fit.x_of(b as f64).max(x0 + 1.0),
+                    kind: crate::overview::MarkKind::Ng,
+                });
+            }
+        }
+        Some(o)
+    }
+
+    /// The file name of the recording open (the name a run's captures go by).
+    pub fn file_name(&self) -> Option<String> {
+        let d = self.doc.as_ref()?;
+        match &d.source {
+            #[cfg(feature = "native")]
+            crate::document::Source::Path(p) => p.file_name().map(|n| n.to_string_lossy().to_string()),
+            _ => Some(d.title.clone()),
+        }
+    }
+
+    /// The run's sections on the recording open (their index in `RunView::sections`), in time order.
+    pub fn run_sections(&self) -> Vec<(usize, &crate::run::RunSection)> {
+        let (Some(run), Some(d), Some(file)) = (&self.run, &self.doc, self.file_name()) else {
+            return vec![];
+        };
+        let part = d.part_number();
+        let mut v: Vec<(usize, &crate::run::RunSection)> = run
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.file.as_deref() == Some(file.as_str()) && s.part == part)
+            .collect();
+        v.sort_by_key(|(_, s)| s.window.map(|w| w.0).unwrap_or(0));
+        v
     }
     /// The whole recording's parts, gaps and losses along `width` pixels.
     pub fn part_strip(&self, width: f32) -> Option<PartStrip> {
@@ -308,6 +358,13 @@ impl Session {
             "app.lang_en" => Command::SetLang(Lang::En),
             "app.lang_ja" => Command::SetLang(Lang::Ja),
             "file.close" => Command::Close,
+            "app.open_run" => Command::Ui(UiAction::OpenRun),
+            "app.capture" => Command::Ui(UiAction::Capture),
+            "analysis.manual" => Command::Ui(UiAction::AddAnalysis),
+            "run.next_ng" => Command::NextNg,
+            "run.prev_ng" => Command::PrevNg,
+            "export.png" => Command::Ui(UiAction::ExportPng),
+            "export.range" => Command::Ui(UiAction::ExportRange),
             "file.next_part" => Command::OpenPart(part + 1),
             "file.prev_part" => Command::OpenPart(part.checked_sub(1)?),
             "analysis.run" => Command::Analyze {
@@ -336,6 +393,7 @@ impl Session {
                 Command::SetTimeBase(TimeBase::Marker(m.id))
             }
             "time.clock" => Command::SetTimeBase(TimeBase::Clock),
+            "time.wall" => Command::SetTimeBase(TimeBase::Wall),
             "cursor.a" => Command::CursorHere(Cursor::A),
             "cursor.b" => Command::CursorHere(Cursor::B),
             "cursor.clear" => Command::ClearCursors,
@@ -522,7 +580,8 @@ impl Session {
             query: self.search.query.clone(),
             ..Default::default()
         };
-        if let TimeBase::Marker(_) = self.time_base {
+        if matches!(self.time_base, TimeBase::Marker(_)) || self.time_base == TimeBase::Wall && doc.wall_ns().is_none()
+        {
             self.time_base = TimeBase::Start;
         }
         for l in &mut self.lists {
@@ -530,12 +589,84 @@ impl Session {
         }
         self.tiles.clear();
         let jobs = doc.summary_jobs();
-        let analysis = doc.analysis_job(serde_json::json!({}));
+        let names: Vec<String> = doc.lines.iter().map(|l| l.name.clone()).collect();
+        if self.manual.iter().any(|b| crate::protocols::check(b, &names).is_some()) {
+            self.manual.clear();
+        }
+        let analysis = if self.manual.is_empty() {
+            doc.analysis_job(serde_json::json!({}))
+        } else {
+            doc.decode_job(crate::protocols::spec(&self.manual))
+        };
         self.doc = Some(doc);
         for j in jobs {
             self.queue(j);
         }
         self.queue(analysis);
+    }
+
+    /// The buses asked for by hand decoded (or the automatic analysis when none is left).
+    fn decode_manual(&mut self) -> Result<(), String> {
+        let d = self.doc()?;
+        let j = if self.manual.is_empty() {
+            d.analysis_job(serde_json::json!({}))
+        } else {
+            d.decode_job(crate::protocols::spec(&self.manual))
+        };
+        self.queue(j);
+        Ok(())
+    }
+
+    /// The next / previous NG section of the run on this recording from the view's centre, shown.
+    fn jump_ng(&mut self, forward: bool) -> Result<(), String> {
+        let v = self.view().vp;
+        let c = v.t_of(v.width / 2.0);
+        let n = self.doc()?.n_ticks;
+        let ng: Vec<(usize, (Tick, Tick))> = self
+            .run_sections()
+            .into_iter()
+            .filter(|(_, s)| s.status == crate::run::RunStatus::Ng)
+            .map(|(i, s)| (i, s.window.unwrap_or((0, n))))
+            .collect();
+        let mid = |w: &(Tick, Tick)| (w.0 + w.1) as f64 / 2.0;
+        let pick = if forward {
+            ng.iter().find(|(_, w)| mid(w) > c + v.tpp)
+        } else {
+            ng.iter().rev().find(|(_, w)| mid(w) < c - v.tpp)
+        };
+        let (i, _) = pick.ok_or("no more NG")?;
+        self.show_section(*i)
+    }
+
+    /// A section of the run shown (its capture opened when another is open).
+    fn show_section(&mut self, i: usize) -> Result<(), String> {
+        let s = self
+            .run
+            .as_ref()
+            .and_then(|r| r.sections.get(i))
+            .ok_or("no such section")?;
+        let file = s.file.clone().ok_or_else(|| s.why.clone())?;
+        let (part, window) = (s.part, s.window);
+        let here = self.file_name().as_deref() == Some(file.as_str()) && self.doc()?.part_number() == part;
+        if !here {
+            #[cfg(feature = "native")]
+            {
+                let dir = self.run.as_ref().map(|r| r.dir.clone()).unwrap_or_default();
+                let mut d = Document::open_path(&std::path::Path::new(&dir).join(&file), 0)?;
+                if let Some(k) = d.parts.iter().position(|p| p.number == part).filter(|&k| k != 0) {
+                    d = d.reopen(k)?;
+                }
+                self.open(d);
+            }
+            #[cfg(not(feature = "native"))]
+            return Err(crate::text::tr("msg.native_only", self.lang).into());
+        }
+        let n = self.doc()?.n_ticks;
+        let (a, b) = window.unwrap_or((0, n));
+        let pad = ((b - a) as f64 * 0.05).max(1.0);
+        let w = self.view().vp.width;
+        self.set_view(Viewport::showing(a as f64 - pad, b as f64 + pad, w), true);
+        Ok(())
     }
 
     /// The focused view set (kept inside the part), the one before kept to go back to; linked views follow.
@@ -685,7 +816,15 @@ impl Session {
             C::OpenPath { path, part } => {
                 #[cfg(feature = "native")]
                 {
-                    let d = Document::open_path(std::path::Path::new(&path), part)?;
+                    let p = std::path::Path::new(&path);
+                    let d = Document::open_path(p, part)?;
+                    let in_run = self
+                        .run
+                        .as_ref()
+                        .is_some_and(|r| p.parent().is_some_and(|d| d == std::path::Path::new(&r.dir)));
+                    if !in_run {
+                        self.run = None;
+                    }
                     self.open(d);
                 }
                 #[cfg(not(feature = "native"))]
@@ -706,11 +845,62 @@ impl Session {
             C::Close => {
                 self.cancel_all();
                 self.doc = None;
+                self.run = None;
                 self.tiles.clear();
             }
+            C::OpenRun { path, capture } => {
+                #[cfg(feature = "native")]
+                {
+                    let run = crate::run::RunView::open(std::path::Path::new(&path))?;
+                    let k = capture.unwrap_or(0);
+                    let file = run.captures.get(k).ok_or("the run has no such capture")?;
+                    let d = Document::open_path(&std::path::Path::new(&run.dir).join(file), 0)?;
+                    self.run = Some(run);
+                    self.open(d);
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = (path, capture);
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+            C::OpenRunCapture(k) => {
+                #[cfg(feature = "native")]
+                {
+                    let run = self.run.as_ref().ok_or("no run open")?;
+                    let file = run.captures.get(k).ok_or("the run has no such capture")?;
+                    let d = Document::open_path(&std::path::Path::new(&run.dir).join(file), 0)?;
+                    self.open(d);
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = k;
+                    return Err(crate::text::tr("msg.native_only", self.lang).into());
+                }
+            }
+            C::CloseRun => self.run = None,
+            C::NextNg => self.jump_ng(true)?,
+            C::PrevNg => self.jump_ng(false)?,
+            C::ShowSection(i) => self.show_section(i)?,
             C::Analyze { hints } => {
                 let j = self.doc()?.analysis_job(hints);
+                self.manual.clear();
                 self.queue(j);
+            }
+            C::AddManualBus(bus) => {
+                let names: Vec<String> = self.doc()?.lines.iter().map(|l| l.name.clone()).collect();
+                if let Some(e) = crate::protocols::check(&bus, &names) {
+                    return Err(e);
+                }
+                self.manual.push(bus);
+                self.decode_manual()?;
+            }
+            C::RemoveManualBus(i) => {
+                if i >= self.manual.len() {
+                    return Err(format!("no bus {i} asked for"));
+                }
+                self.manual.remove(i);
+                self.decode_manual()?;
             }
             C::Decode { spec } => {
                 let j = self.doc()?.decode_job(spec);
@@ -787,6 +977,16 @@ impl Session {
                 v.vp.width = width.max(1.0);
                 v.vp = v.vp.clamped(n);
             }
+            C::ResizeView { view, width } => {
+                let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
+                let v = self
+                    .views
+                    .iter_mut()
+                    .find(|v| v.id == view)
+                    .ok_or(format!("no view {}", view.0))?;
+                v.vp.width = width.max(1.0);
+                v.vp = v.vp.clamped(n);
+            }
             C::AddView => {
                 let id = ViewId(self.fresh());
                 let mut v = self.view().clone();
@@ -820,6 +1020,9 @@ impl Session {
             C::SetTimeBase(tb) => {
                 if let TimeBase::Marker(id) = tb {
                     self.doc()?.markers.get(id).ok_or("no such marker")?;
+                }
+                if tb == TimeBase::Wall && self.doc()?.wall_ns().is_none() {
+                    return Err(crate::text::tr("msg.no_wall", self.lang).into());
                 }
                 self.time_base = tb;
             }
