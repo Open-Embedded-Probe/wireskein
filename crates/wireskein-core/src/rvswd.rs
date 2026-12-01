@@ -649,7 +649,14 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
         0.0
     };
     let cover = (reading.explained as f64 / inside.max(1) as f64).min(1.0);
-    let score = par * par * (0.5 + 0.5 * cover) * (1.0 - 0.5f64.powf(reading.checked_frames as f64 / 2.0));
+    // (frames START and STOP delimit count what was read too, as Python's `_run_layout`: a view of the lines that
+    // cuts the frames it cannot read shorter explains more of what is inside, not more frames)
+    let held = if ss.is_empty() {
+        cover
+    } else {
+        cover.min(reading.matched as f64 / ss.len() as f64)
+    };
+    let score = par * par * (0.5 + 0.5 * held) * (1.0 - 0.5f64.powf(reading.checked_frames as f64 / 2.0));
     let ev = obj(vec![
         (
             "frames",

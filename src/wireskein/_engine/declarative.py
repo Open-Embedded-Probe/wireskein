@@ -965,8 +965,13 @@ class DeclarativePlugin:
         parity = passed / checked if checked else 0.0
         total_bits = inside or int(np.diff(fr.bounds, axis=1).sum()) or 1
         cover = min(1.0, explained / total_bits)
-        # the checked frames are the evidence; frames of a known structure only add coverage
-        score = parity ** 2 * (0.5 + 0.5 * cover) * (1 - 0.5 ** (checked_frames / 2))
+        # the checked frames are the evidence; frames of a known structure only add coverage. Frames its own START and
+        # STOP delimit are the same whatever view of the lines reads them, so what it read is counted by them too: a
+        # view that drops a fast clock's short highs as glitches cuts the frames it cannot read shorter, and the bits
+        # it explains look more of what is inside (the V203's target_info: 311 of 328 read and 0.993 of the bits, where
+        # the lines as they are read 318 and 0.979)
+        held = min(cover, matched / total) if inside is not None and total else cover
+        score = parity ** 2 * (0.5 + 0.5 * held) * (1 - 0.5 ** (checked_frames / 2))
         roles = {sp["roles"]["clock"]: sb.clock, sp["roles"]["data"]: sb.data[0]}
         m = {"frames": total, "matched": matched, "checked_frames": checked_frames, "parity_ok": parity,
              "bit_coverage": cover}
