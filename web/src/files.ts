@@ -1,8 +1,10 @@
 // Files in and out without paths: a recording chosen (the file picker), dropped on the window or fetched by URL
 // (`?file=`) goes to the core as bytes (`Document::from_bytes`); an export comes back as a download (a list as CSV
-// or JSON, the selected range as a .wireskein, a view as PNG).
+// or JSON, the selected range as a .wireskein, a view as PNG). Served by `wireskein gui`, a recording fetched from
+// it is saved back to its file (`PUT /api/file`) and a run is given by the server (`?run=`: run.json's captures,
+// then its verification).
 
-import { openBytes, openReference, rangeBytes, setLastError, t } from './core';
+import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -47,14 +49,110 @@ export function pickReference() {
   i.click();
 }
 
+/** The path of a URL on this page's server (where a save goes back), or undefined for another server's. */
+export function originOf(url: string): string | undefined {
+  const u = new URL(url, location.href);
+  return u.origin === location.origin ? u.pathname : undefined;
+}
+
+const nameOf = (url: string) => decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'recording');
+
 export async function openUrl(url: string, part = 0) {
   const r = await fetch(url);
   if (!r.ok) {
     setLastError(`${url}: ${r.status}`);
     return;
   }
-  const name = decodeURIComponent(url.split('/').pop() ?? 'recording');
-  return openBytes(name, await r.arrayBuffer(), part);
+  return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url));
+}
+
+/** A recording fetched from a URL opened as the reference beside the one open (`?ref=`, the list's compare). */
+export async function openReferenceUrl(url: string) {
+  const r = await fetch(url);
+  if (!r.ok) {
+    setLastError(`${url}: ${r.status}`);
+    return;
+  }
+  return openReference(nameOf(url), await r.arrayBuffer());
+}
+
+/** A file the core gave back to keep (a recording with its markers, notes and layout written in): written back to
+ * the file it came from when the app is served by `wireskein gui` (`PUT /api/file`: atomically, on the server);
+ * otherwise, or when that fails, a download (what was saved is never lost). */
+export async function keepFile(f: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null }) {
+  if (served()?.save && f.origin?.startsWith('/files/')) {
+    try {
+      const r = await fetch('/api/file?path=' + encodeURIComponent(f.origin), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: f.bytes,
+        credentials: 'same-origin',
+      });
+      if (r.ok) {
+        const j = await r.json();
+        setLastError(null);
+        setNotice(`${t('web.saved')} ${j.saved}`);
+        return;
+      }
+      setLastError(`${t('web.save_failed')}: ${r.status} ${(await r.text()).trim()}`);
+    } catch (e) {
+      setLastError(`${t('web.save_failed')}: ${e}`);
+    }
+  }
+  download(f.name, f.bytes, f.mime);
+}
+
+// ------------------------------------------------------------------------------------------------ a test run
+
+/** The run open (served by `wireskein gui`): its captures' URLs. */
+let run: { dir: string; captures: string[]; urls: (string | null)[] } | null = null;
+
+/** A run served by `wireskein gui` (`?run=DIR`): run.json's captures at once and the first opened; the verification
+ * the server makes (the long part) given to the core when it comes, as the desktop app verifies in the background. */
+export async function openRun(dir: string) {
+  if (!served()?.runs) {
+    setLastError(t('web.run_native'));
+    return;
+  }
+  const q = '?dir=' + encodeURIComponent(dir);
+  const r = await fetch('/api/run' + q);
+  const j = r.ok || r.status === 422 ? await r.json().catch(() => null) : null;
+  if (!j || j.error) {
+    setLastError(`${dir}: ${j?.error ?? r.status}`);
+    return;
+  }
+  const o = await cmd({ OpenRunGiven: { dir: j.dir, captures: j.captures } });
+  if (!o.ok) return;
+  run = { dir: j.dir, captures: j.captures, urls: j.urls };
+  if (j.first !== null) await openRunCapture(j.first);
+  fetch('/api/run/report' + q)
+    .then((x) => (x.ok ? x.json() : { error: `${x.status}` }))
+    .catch((e) => ({ error: String(e) }))
+    .then((rep) =>
+      cmd({
+        RunVerified: {
+          dir: j.dir,
+          report: { results: rep.results ?? [], summary: rep.summary ?? {} },
+          sections: rep.sections ?? [],
+          error: rep.error ?? null,
+        },
+      }),
+    );
+}
+
+/** Capture `k` of the run open (its part numbered `part` in the file; the first when not given). */
+export async function openRunCapture(k: number, part = -1) {
+  const url = run?.urls[k];
+  if (!run || !url) {
+    setLastError(t('web.run_native'));
+    return;
+  }
+  const r = await fetch(url);
+  if (!r.ok) {
+    setLastError(`${run.captures[k]}: ${r.status}`);
+    return;
+  }
+  return openRunCaptureBytes(k, run.captures[k], await r.arrayBuffer(), part, originOf(url) ?? '');
 }
 
 /** Files dropped anywhere on the window are opened (the first recording of them). */

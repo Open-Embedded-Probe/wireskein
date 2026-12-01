@@ -3,8 +3,8 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createResource, createSignal } from 'solid-js';
-import { cmd, keysList, perf, protocols, runId, st, t, type Protocol } from './core';
-import { pickReference } from './files';
+import { cmd, keysList, perf, protocols, runId, served, st, t, type Protocol } from './core';
+import { openRunCapture, pickReference } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
 import { benchText } from './bench';
@@ -103,7 +103,7 @@ export function MarkersPanel() {
           <input type="checkbox" checked={st()?.snap} onChange={(e) => cmd({ SetSnap: e.currentTarget.checked })} />
           {t('ui.snap')}
         </label>
-        <Show when={st()?.unsaved?.markers}>
+        <Show when={st()?.unsaved?.markers || st()?.unsaved?.notes}>
           <button title={t('web.markers_kept')} onClick={() => runId('marker.save')}>{t('marker.save')}</button>
         </Show>
       </div>
@@ -349,8 +349,37 @@ export function RecordingPanel() {
       </details>
       <h4>{t('panel.notes')}</h4>
       <For each={d().notes}>{(n: { time: string; text: string }) => <p><span class="dim small">{n.time}</span><br />{n.text}</p>}</For>
-      <Dim>{t('web.notes_native')}</Dim>
+      <Show when={d().kind === 'WireSkein'}>
+        <NoteForm />
+        <Dim>{t('web.notes_kept')}</Dim>
+      </Show>
     </Show>
+  );
+}
+
+/** The time now as the notes' log writes it ("2026-12-02T10:00:00+09:00"): the browser's clock and zone. */
+function isoLocal(d = new Date()) {
+  const p = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+    `${off >= 0 ? '+' : '-'}${p(off / 60)}:${p(off % 60)}`
+  );
+}
+
+/** A note added to the recording (written into it; kept with it when saved). */
+function NoteForm() {
+  const [text, setText] = createSignal('');
+  return (
+    <div class="note-form">
+      <textarea rows={2} placeholder={t('ui.note_hint')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+      <button
+        disabled={!text().trim()}
+        onClick={() => cmd({ AddNoteAt: { text: text(), time: isoLocal() } }).then((o) => o.ok && setText(''))}
+      >
+        {t('ui.add_note')}
+      </button>
+    </div>
   );
 }
 
@@ -540,17 +569,83 @@ export function CapturePanel() {
   );
 }
 
+interface RunSection {
+  path: string;
+  file: string | null;
+  part: number;
+  ng: boolean;
+}
+interface RunResult {
+  path: string;
+  check: string;
+  status: string;
+  ng: boolean;
+  reason: string;
+  section: number | null;
+}
+
+/** A result's section shown: its capture (and part) opened first when another is open, as the desktop app does. */
+async function showResult(x: RunResult) {
+  const r = st()?.run;
+  if (!r || x.section === null) return;
+  const sec: RunSection = r.sections[x.section];
+  const d = st()?.doc;
+  const here = sec.file === r.here && d && d.parts[d.part] === sec.part;
+  if (!here) {
+    const k = r.captures.indexOf(sec.file);
+    if (k < 0) return;
+    await openRunCapture(k, sec.part);
+    if (st()?.confirm) return; // asked first about the one open: shown once answered and asked again
+  }
+  cmd({ ShowSection: x.section });
+}
+
+/** The test run (served by `wireskein gui`, or none): its summary, its captures, the NG steps, its results (a click
+ * shows the section); its sections are the bands on the time axis. */
 export function RunPanel() {
   const r = () => st()?.run;
   return (
-    <Show when={r()} fallback={<><p class="dim">{t('ui.no_run')}</p><p class="dim small">{t('web.run_native')}</p></>}>
-      <p>{r().summary}</p>
+    <Show
+      when={r()}
+      fallback={
+        <>
+          <p class="dim">{t('ui.no_run')}</p>
+          <Show when={served()?.runs} fallback={<p class="dim small">{t('web.run_native')}</p>}>
+            <p class="small"><a href="/browse" target="_blank">{t('web.run_browse')}</a></p>
+          </Show>
+        </>
+      }
+    >
+      <p class="small dim">{r().dir}</p>
+      <Show when={r().error}>
+        <p class="err">{t('ui.run_failed')}: {r().error}</p>
+      </Show>
+      <Show when={!r().error && !r().verified}>
+        <p class="dim">{t('ui.run_verifying')}</p>
+      </Show>
+      <Show when={r().verified}>
+        <p classList={{ ng: r().ng }} data-run-summary>{r().summary}</p>
+      </Show>
+      <div class="row wrap">
+        <For each={r().captures}>
+          {(c: string, k) => (
+            <button classList={{ on: c === r().here }} onClick={() => c !== r().here && openRunCapture(k())}>{c}</button>
+          )}
+        </For>
+      </div>
+      <div class="row">
+        <button onClick={() => runId('run.prev_ng')}>{t('run.prev_ng')}</button>
+        <button onClick={() => runId('run.next_ng')}>{t('run.next_ng')}</button>
+        <button onClick={() => cmd('CloseRun')}>{t('ui.close_run')}</button>
+      </div>
       <table class="grid">
-        <thead><tr><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('col.status')}</th><th>{t('ui.reason')}</th></tr></thead>
+        <thead><tr><th>{t('col.status')}</th><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('ui.reason')}</th></tr></thead>
         <tbody>
           <For each={r().results}>
-            {(x: { path: string; check: string; status: string; ng: boolean; reason: string }) => (
-              <tr classList={{ ng: x.ng }}><td>{x.path}</td><td>{x.check}</td><td>{x.status}</td><td>{x.reason}</td></tr>
+            {(x: RunResult) => (
+              <tr classList={{ ng: x.ng, link: x.section !== null }} onClick={() => showResult(x)}>
+                <td>{x.status}</td><td>{x.path}</td><td>{x.check}</td><td>{x.reason}</td>
+              </tr>
             )}
           </For>
         </tbody>

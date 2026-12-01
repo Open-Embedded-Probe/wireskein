@@ -3,16 +3,17 @@
 // command, every panel shows the core's state, every string is the core's catalogue (English and Japanese), the keys
 // are the core's keymap and the palette its command list.
 //
-// URL parameters: file=URL (a recording to fetch), part=K, synth=1e8 (a made-up recording; lines=16), lang=ja|en,
+// URL parameters: file=URL (a recording to fetch), part=K, ref=URL (a second recording beside it, compared), run=DIR
+// (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=ja|en,
 // light=1, layout=standard|list|two|a saved name, gpu=webgl2, bench=1 (the bench on the first view), report=1.
 
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { cmd, dark, keysList, lastError, openBytes, perf, ready, requestDraw, runId, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
+import { cmd, dark, keysList, lastError, notice, openBytes, perf, probeServer, ready, requestDraw, runId, served, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, download, exportRange, openUrl, pickFile, pickReference } from './files';
+import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference } from './files';
 import { exportPng } from './wave';
 import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
@@ -25,7 +26,8 @@ const params = new URLSearchParams(location.search);
 
 function outcome(o: Outcome) {
   if (o.text) download(o.text.name, o.text.text, o.text.mime);
-  if (o.file) download(o.file.name, o.file.bytes, o.file.mime);
+  // a recording given back to keep: to its file when served by `wireskein gui`, else a download
+  if (o.file) keepFile(o.file);
   switch (o.ui) {
     case 'OpenPalette':
       return setPaletteOpen(true);
@@ -122,6 +124,9 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
+/** Whether a save of the recording open goes back to its file (served by `wireskein gui`, fetched from it). */
+const inPlace = () => !!served()?.save && !!st()?.doc?.origin?.startsWith('/files/');
+
 /** The core's question before a recording with something unsaved is let go (opening another, closing): save (the
  * recording with its markers as a download), discard or cancel; what waited goes on once answered. */
 function UnsavedQuestion() {
@@ -139,11 +144,14 @@ function UnsavedQuestion() {
           <Show when={c().markers}>
             <p class="warn">{t('unsaved.markers')}</p>
           </Show>
+          <Show when={c().notes}>
+            <p class="warn">{t('unsaved.notes')}</p>
+          </Show>
           <Show when={c().then === 'captured'}>
             <p>{t('unsaved.captured')}</p>
           </Show>
           <p>{t('unsaved.ask')}</p>
-          <p class="dim small">{t('web.save_download')}</p>
+          <p class="dim small">{t(inPlace() ? 'web.save_in_place' : 'web.save_download')}</p>
           <div class="row">
             <button class="primary" data-answer="save" onClick={() => answer({ Save: { path: null } })}>{t('unsaved.save')}</button>
             <button data-answer="discard" onClick={() => answer('Discard')}>{t('unsaved.discard')}</button>
@@ -195,6 +203,14 @@ function App() {
           <option value="">{t('ui.synth')}…</option>
           <For each={['1e6', '1e8', '1e9']}>{(n) => <option value={n}>{n}</option>}</For>
         </select>
+        <button
+          data-save
+          onClick={() => runId('marker.save')}
+          disabled={!(st()?.unsaved?.markers || st()?.unsaved?.notes)}
+          title={t(inPlace() ? 'web.save_in_place' : 'web.save_download')}
+        >
+          {t('unsaved.save')}
+        </button>
         <button onClick={() => runId('analysis.run')} disabled={!doc()}>{t('ui.analyze_again')}</button>
         <button onClick={() => runId('analysis.manual')} disabled={!doc()}>{t('panel.decode')}</button>
         <button onClick={() => runId('app.capture')}>{t('panel.capture')}</button>
@@ -251,7 +267,7 @@ function App() {
           )}
         </For>
         <span class="grow" />
-        <Show when={lastError()}>
+        <Show when={lastError()} fallback={<Show when={notice()}><span class="notice">{notice()}</span></Show>}>
           <span class="err">{lastError()}</span>
         </Show>
       </footer>
@@ -267,6 +283,7 @@ function App() {
 // ------------------------------------------------------------------------------------------------ what the URL asks
 
 async function start() {
+  await probeServer();
   await rememberDefaultKeys();
   const lang = params.get('lang') ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en');
   await cmd({ SetLang: lang === 'ja' ? 'Ja' : 'En' });
@@ -276,12 +293,23 @@ async function start() {
   if (params.get('bench') === '1') startBench(renderer);
   const file = params.get('file');
   const synth = params.get('synth');
-  if (file) {
+  const run = params.get('run');
+  if (run) {
+    opening.t0 = performance.now();
+    showPanel('run');
+    await openRun(run);
+  } else if (file) {
     opening.t0 = performance.now();
     const r = await fetch(file);
     const bytes = await r.arrayBuffer();
     opening.readMs = performance.now() - opening.t0;
-    await openBytes(decodeURIComponent(file.split('/').pop() ?? 'recording'), bytes, Number(params.get('part') ?? 0));
+    const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
+    await openBytes(name, bytes, Number(params.get('part') ?? 0), originOf(file));
+    const ref = params.get('ref');
+    if (ref) {
+      showPanel('compare');
+      await openReferenceUrl(ref);
+    }
   } else if (synth) {
     opening.t0 = performance.now();
     await cmd({ OpenSynth: { changes: Number(synth), lines: Number(params.get('lines') ?? 16) } });
@@ -289,6 +317,6 @@ async function start() {
 }
 
 // for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it
-(window as unknown as { __wsk: object }).__wsk = { state: st, openUrl, perf };
+(window as unknown as { __wsk: object }).__wsk = { state: st, openUrl, perf, served, notice, showPanel };
 
 render(() => <App />, document.getElementById('app')!);

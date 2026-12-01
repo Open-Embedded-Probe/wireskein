@@ -154,7 +154,19 @@ function handle(m: ToCore) {
     case 'open': {
       const t0 = performance.now();
       pendingOpen = { name: m.name, bytes: m.bytes };
-      const r = core.open_bytes(m.name, new Uint8Array(m.bytes), m.part ?? 0);
+      // fetched from a URL: the core keeps it, and a save gives the file back to be written there
+      const r = m.origin
+        ? core.open_bytes_from(m.name, new Uint8Array(m.bytes), m.part ?? 0, m.origin)
+        : core.open_bytes(m.name, new Uint8Array(m.bytes), m.part ?? 0);
+      timings.openMs = performance.now() - t0;
+      replyOutcome(r);
+      break;
+    }
+    case 'runCapture': {
+      // a capture of the run open (the core names it as run.json does; `part`: its number in the file, -1 the first)
+      const t0 = performance.now();
+      pendingOpen = { name: m.name, bytes: m.bytes };
+      const r = core.open_run_capture_bytes(m.capture, new Uint8Array(m.bytes), m.part, m.origin);
       timings.openMs = performance.now() - t0;
       replyOutcome(r);
       break;
@@ -203,7 +215,8 @@ function handle(m: ToCore) {
  * and the engine given its bytes when they are new to it. */
 function opened() {
   const g = core.generation();
-  if (g !== lastGen) {
+  const same = g === lastGen;
+  if (!same) {
     lastGen = g;
     timings.longestStepMs = null;
     timings.steps = null;
@@ -217,8 +230,15 @@ function opened() {
       const mine = pendingOpen && pendingOpen.name === name ? pendingOpen : null;
       const bytes = mine ? mine.bytes : (core.engine_bytes(true).buffer as ArrayBuffer);
       if (mine) core.engine_bytes(false);
+      const kept = same && engine && engineBytes?.name === name;
       engineBytes = { name, bytes };
       pendingOpen = null;
+      if (kept) {
+        // the same recording, its markers or notes written into its bytes: its lines as they were, so the engine
+        // takes the new bytes and the jobs it runs go on
+        engine!.postMessage({ t: 'bytes', name, bytes: bytes.slice(0) });
+        break;
+      }
       out.clear();
       newEngine();
       break;

@@ -26,7 +26,8 @@ export type ToCore = { id?: number } & (
   | { t: 'cmd'; cmd: Cmd }
   | { t: 'run'; cmd: string }
   | { t: 'key'; ctrl: boolean; shift: boolean; alt: boolean; key: string }
-  | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number }
+  | { t: 'open'; name: string; bytes: ArrayBuffer; part?: number; origin?: string }
+  | { t: 'runCapture'; capture: number; name: string; bytes: ArrayBuffer; part: number; origin: string }
   | { t: 'reference'; name: string; bytes: ArrayBuffer }
   | { t: 'ptr'; view: number; ev: PointerEv }
   | { t: 'frame'; req: FrameRequest }
@@ -56,8 +57,9 @@ export interface Outcome {
   ok: boolean;
   error?: string;
   text?: { name: string; mime: string; text: string };
-  /** a file to keep (a recording with its markers written in), its bytes with it */
-  file?: { name: string; mime: string; bytes: ArrayBuffer };
+  /** a file to keep (a recording with its markers written in), its bytes with it; `origin`: the URL it was
+   * fetched from (served by `wireskein gui`, written back there), null: a download */
+  file?: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null };
   ui?: string;
   bound?: boolean;
   menu?: [number, number];

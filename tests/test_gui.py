@@ -1,6 +1,9 @@
 """`wireskein gui`: the local server around the web app (web/dist)."""
 
 import http.client
+import io
+import json
+import shutil
 import urllib.parse
 from pathlib import Path
 
@@ -106,6 +109,9 @@ def test_browse_lists_recordings_and_runs(served):
     text = body.decode()
     assert status == 200 and "a.wireskein" in text and "run1/c0001.wireskein" in text and "recorded run" in text
     assert 'href="/?file=/files/run1/c0001.wireskein"' in text
+    assert 'href="/?run=run1"' in text                                  # the run opens as a run
+    # two recordings checked open together: the first, the second as the comparison reference
+    assert 'type="checkbox" value="/files/a.wireskein"' in text and "&ref=" in text
 
 
 def test_captures_are_found_by_content(served):
@@ -126,7 +132,9 @@ def test_page_for(served):
     assert gui.page_for(data / "a.wireskein") == "/?file=/files/a.wireskein"
     assert gui.page_for(data / "a b.wireskein") == "/?file=/files/a%20b.wireskein"
     assert gui.page_for(data) == "/browse"
-    assert gui.page_for(data / "run1") == "/browse?dir=run1"
+    assert gui.page_for(data / "run1") == "/?run=run1"
+    (data / "sub").mkdir()
+    assert gui.page_for(data / "sub") == "/browse?dir=sub"
     assert gui.url("/browse").endswith(f"/browse?token={gui.token}")
 
 
@@ -141,7 +149,7 @@ def test_a_run_opens_its_first_capture(tmp_path):
     assert guimod.first_capture(run) == run / "c0001.wireskein"
 
 
-def test_a_run_is_said_on_stderr(tmp_path, monkeypatch, capsys):
+def test_a_run_opens_as_a_run(tmp_path, monkeypatch, capsys):
     web = tmp_path / "web"
     web.mkdir()
     (web / "index.html").write_text("<!doctype html>")
@@ -152,9 +160,8 @@ def test_a_run_is_said_on_stderr(tmp_path, monkeypatch, capsys):
     (run / "run.json").write_text('{"captures": [{"file": "c0001.wireskein"}]}')
     monkeypatch.setattr(Gui, "serve", lambda self: None)                # print the URL, then stop
     guimod.main(run, open_browser=False)
-    out, err = capsys.readouterr()
-    assert "does not open runs" in err and "c0001.wireskein" in err
-    assert "/?file=/files/c0001.wireskein&token=" in out
+    out, _ = capsys.readouterr()
+    assert "/?run=.&token=" in out
 
 
 def test_a_missing_build_says_how_to_build_it(tmp_path, monkeypatch):
@@ -192,3 +199,178 @@ def test_the_wheel_takes_the_web_app():
     assert {"path": "src/wireskein/web/**/*", "format": ["wheel", "sdist"]} in include
     assert guimod.PACKAGED == root / "src" / "wireskein" / "web" and guimod.CHECKOUT == root / "web"
     assert "src/wireskein/web/" in (root / ".gitignore").read_text().splitlines()
+
+
+# ---------------------------------------------------------------------------------------------- what the app asks
+
+
+def api(gui, method, path, body=b"", headers=None, cookie_=True, origin=True, host=None):
+    c = http.client.HTTPConnection("127.0.0.1", gui.port, timeout=30)
+    h = {"Host": host or f"127.0.0.1:{gui.port}", "Content-Type": "application/octet-stream"}
+    if cookie_:
+        h["Cookie"] = cookie(gui)
+    if origin:
+        h["Origin"] = origin if isinstance(origin, str) else f"http://127.0.0.1:{gui.port}"
+    h.update(headers or {})
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    return r.status, r.read()
+
+
+def test_info_says_the_app_is_served_here(served):
+    gui, _ = served
+    assert get(gui, "/api/info")[0] == 403                              # the token, as everywhere
+    status, headers, body = get(gui, "/api/info", cookie=cookie(gui))
+    info = json.loads(body)
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert info["api"] == guimod.API and info["save"] and info["runs"]
+    # the app's page says it comes from here, so the app asks /api/info only then (a static host has none)
+    assert get(gui, "/", cookie=cookie(gui))[1]["X-WireSkein-Gui"] == str(guimod.API)
+    assert get(gui, "/api/nothing", cookie=cookie(gui))[0] == 404       # not the app's page
+
+
+def with_marker(p: Path, where: Path, label="here") -> bytes:
+    """The bytes the app would send: the file with a marker written in (as the core writes it)."""
+    q = where / ("edited-" + p.name)
+    shutil.copy(p, q)
+    fileformat.set_markers(q, [{"t": 3, "label": label}])
+    out = q.read_bytes()
+    q.unlink()
+    return out
+
+
+def test_a_recording_is_written_back_in_place(served, tmp_path):
+    gui, data = served
+    p = data / "a.wireskein"
+    new = with_marker(p, tmp_path)
+    status, body = api(gui, "PUT", "/api/file?path=/files/a.wireskein", new)
+    assert status == 200 and json.loads(body) == {"saved": "a.wireskein", "bytes": len(new)}
+    assert p.read_bytes() == new and [m["label"] for m in fileformat.markers(p)] == ["here"]
+    assert sorted(x.name for x in data.iterdir()) == ["a.wireskein", "run1"]      # no temporary file left
+    # a name quoted, in a directory below
+    q = data / "run1" / "c0001.wireskein"
+    status, _ = api(gui, "PUT", "/api/file?path=" + urllib.parse.quote("/files/run1/c0001.wireskein"),
+                    with_marker(q, tmp_path, "in run"))
+    assert status == 200 and fileformat.markers(q)[0]["label"] == "in run"
+
+
+@pytest.mark.parametrize("why, kw, code", [
+    ("no cookie", {"cookie_": False}, 403),
+    ("no Origin", {"origin": False}, 403),
+    ("another page", {"origin": "http://evil.example"}, 403),
+    ("another port", {"origin": "http://127.0.0.1:1"}, 403),
+    ("another Host", {"host": "evil.example"}, 403),
+    ("a form's body", {"headers": {"Content-Type": "text/plain"}}, 415),
+])
+def test_a_write_from_elsewhere_is_refused(served, tmp_path, why, kw, code):
+    gui, data = served
+    p = data / "a.wireskein"
+    before = p.read_bytes()
+    status, _ = api(gui, "PUT", "/api/file?path=/files/a.wireskein", with_marker(p, tmp_path), **kw)
+    assert status == code, why
+    assert p.read_bytes() == before
+
+
+def test_the_token_in_the_url_does_not_write(served, tmp_path):
+    gui, data = served
+    p = data / "a.wireskein"
+    before = p.read_bytes()
+    status, _ = api(gui, "PUT", f"/api/file?path=/files/a.wireskein&token={gui.token}", with_marker(p, tmp_path),
+                    cookie_=False)
+    assert status == 403 and p.read_bytes() == before
+    assert api(gui, "PUT", "/api/file?path=/files/a.wireskein", with_marker(p, tmp_path),
+               headers={"Cookie": "wireskein_token=wrong"}, cookie_=False)[0] == 403
+
+
+@pytest.mark.parametrize("target", ["/files/../secret.wireskein", "/files/%2e%2e/secret.wireskein",
+                                    "/files/new.wireskein", "/secret.wireskein", "../secret.wireskein",
+                                    "/files/run1"])
+def test_nothing_is_written_outside_what_is_served(served, tmp_path, target):
+    gui, data = served
+    secret = tmp_path / "secret.wireskein"
+    status, _ = api(gui, "PUT", "/api/file?path=" + urllib.parse.quote(target),
+                    with_marker(data / "a.wireskein", tmp_path))
+    assert status in (403, 404)
+    assert secret.read_bytes() == b"outside" and not (data / "new.wireskein").exists()
+
+
+def test_only_a_wireskein_file_is_written_and_only_with_one(served, tmp_path):
+    gui, data = served
+    from wireskein.decode import _load as load, _save as save
+    save(data / "b.sr", load(data / "a.wireskein"))
+    sr = (data / "b.sr").read_bytes()
+    assert api(gui, "PUT", "/api/file?path=/files/b.sr", with_marker(data / "a.wireskein", tmp_path))[0] == 403
+    assert (data / "b.sr").read_bytes() == sr
+    p = data / "a.wireskein"
+    before = p.read_bytes()
+    for bad in (b"not a recording", sr, before[: len(before) // 2]):
+        assert api(gui, "PUT", "/api/file?path=/files/a.wireskein", bad)[0] == 422
+        assert p.read_bytes() == before
+    assert sorted(x.name for x in data.iterdir()) == ["a.wireskein", "b.sr", "run1"]
+
+
+def test_write_back_is_atomic(tmp_path):
+    """A body that ends short, or is not a WireSkein file, leaves the file as it was and no temporary file."""
+    d = tmp_path / "d"
+    d.mkdir()
+    p = d / "x.wireskein"
+    fileformat.write(p, 1000, [fileformat.Channel("P0", fileformat.pack(bytes(8)), 8)])
+    p.chmod(0o640)
+    before = p.read_bytes()
+    new = with_marker(p, tmp_path)
+    with pytest.raises(ValueError, match="short"):
+        guimod.write_back(p, io.BytesIO(new[:100]), len(new))
+    with pytest.raises(ValueError, match="not a WireSkein"):
+        guimod.write_back(p, io.BytesIO(b"x" * 10), 10)
+    assert p.read_bytes() == before and [x.name for x in d.iterdir()] == ["x.wireskein"]
+    guimod.write_back(p, io.BytesIO(new), len(new))
+    assert p.read_bytes() == new and p.stat().st_mode & 0o777 == 0o640
+    assert [x.name for x in d.iterdir()] == ["x.wireskein"]
+
+
+RUN = Path(__file__).parent / "data" / "i2c_bench" / "x035_100k"
+
+
+@pytest.fixture
+def run_served(tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html>")
+    data = tmp_path / "data"
+    shutil.copytree(RUN, data / "bench" / "x035")
+    gui = Gui(data, web=web)
+    gui.start()
+    yield gui, data
+    gui.stop()
+
+
+def test_a_run_and_its_report(run_served):
+    gui, data = run_served
+    status, _, body = get(gui, "/api/run?dir=bench/x035", cookie=cookie(gui))
+    run = json.loads(body)
+    assert status == 200
+    assert run == {"dir": "bench/x035", "captures": ["c0001.wireskein"],
+                   "urls": ["/files/bench/x035/c0001.wireskein"], "first": 0}
+    assert get(gui, run["urls"][0], cookie=cookie(gui))[0] == 200
+    # the verification: verify's results and summary (the engine in use), the run's sections
+    from wireskein import verify
+    status, _, body = get(gui, "/api/run/report?dir=bench/x035", cookie=cookie(gui))
+    rep = json.loads(body)
+    want = json.loads(verify.dumps(verify.verify(data / "bench" / "x035")))
+    assert status == 200 and "error" not in rep
+    assert rep["summary"] == want["summary"]
+    assert rep["results"] == [{k: r.get(k) for k in ("path", "capture", "check", "status", "reason")}
+                              for r in want["results"]]
+    assert rep["sections"] and all(set(s) == {"path", "file", "part", "window", "why"} for s in rep["sections"])
+    assert any(s["file"] == "c0001.wireskein" for s in rep["sections"])
+
+
+def test_a_run_refused_or_failed(run_served):
+    gui, data = run_served
+    assert get(gui, "/api/run?dir=bench", cookie=cookie(gui))[0] == 404             # not a run
+    assert get(gui, "/api/run?dir=../..", cookie=cookie(gui))[0] == 403             # outside
+    assert get(gui, "/api/run/report?dir=../..", cookie=cookie(gui))[0] == 403
+    assert get(gui, "/api/run?dir=bench/x035")[0] == 403                            # no token
+    (data / "bench" / "x035" / "run.json").write_text('{"format": "nothing/1", "captures": []}')
+    status, _, body = get(gui, "/api/run/report?dir=bench/x035", cookie=cookie(gui))
+    assert status == 200 and "nothing/1" in json.loads(body)["error"]               # the run panel says why

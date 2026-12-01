@@ -50,8 +50,41 @@ export const cmd = (c: Cmd) => request<Outcome>({ t: 'cmd', cmd: c }).then(took)
 export const runId = (id: string) => request<Outcome>({ t: 'run', cmd: id }).then(took);
 export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
-export const openBytes = (name: string, bytes: ArrayBuffer, part = 0) =>
-  request<Outcome>({ t: 'open', name, bytes, part }, [bytes]).then(took);
+/** A recording's bytes opened; `origin`: the URL they were fetched from (a save goes back there when served by
+ * `wireskein gui`). */
+export const openBytes = (name: string, bytes: ArrayBuffer, part = 0, origin?: string) =>
+  request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+/** Capture `capture` of the run open, from its bytes (`part`: its number in the file, -1 the first). */
+export const openRunCaptureBytes = (capture: number, name: string, bytes: ArrayBuffer, part: number, origin: string) =>
+  request<Outcome>({ t: 'runCapture', capture, name, bytes, part, origin }, [bytes]).then(took);
+
+/** What the server that serves the app answers (`wireskein gui`'s /api/info): it writes a recording back and gives
+ * runs; null: a static host (saves are downloads, no runs). */
+export interface Served {
+  wireskein: string;
+  api: number;
+  save: boolean;
+  runs: boolean;
+}
+export const [served, setServed] = createSignal<Served | null>(null);
+export async function probeServer() {
+  try {
+    // the page's own answer says whether it came from `wireskein gui` (a static host has no /api/ to ask)
+    const head = await fetch(location.pathname, { method: 'HEAD', credentials: 'same-origin' });
+    if (!head.headers.get('x-wireskein-gui')) {
+      setServed(null);
+      return null;
+    }
+    const r = await fetch('/api/info', { credentials: 'same-origin' });
+    const j = r.ok && (r.headers.get('content-type') ?? '').startsWith('application/json') ? await r.json() : null;
+    setServed(j && typeof j.api === 'number' ? (j as Served) : null);
+  } catch {
+    setServed(null);
+  }
+  return served();
+}
+/** A message that is not an error (a file saved). */
+export const [notice, setNotice] = createSignal<string | null>(null);
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
 export const openReference = (name: string, bytes: ArrayBuffer) =>
   request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);

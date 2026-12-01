@@ -4,14 +4,16 @@
 // analysed, works the screen a little (keys, the wheel, a drag, a list row, the palette, Japanese, a second view,
 // a CSV export), asks about a marker not saved before another file opens (cancel, Esc, save as a download), times
 // the core worker's longest job step on a made-up 1e8, and fails on any error in the page's console, a page error,
-// or a waveform that did not draw.
+// or a waveform that did not draw. With a Python that has wireskein, the app served by `wireskein gui` too: a marker
+// and a note saved back into a temporary copy of a recording (read back with Python), a run opened with the
+// server's verification, two recordings compared from the list.
 //
-//   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S]
+//   node tools/smoke.mjs [--chrome PATH] [--shot DIR] [--timeout S] [--python PATH]
 //
 // WebGL2 (?gpu=webgl2): headless Chrome leaves WebGPU canvases out of its screenshots, and the check reads pixels.
 
 import puppeteer from 'puppeteer-core';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,10 +24,14 @@ const args = process.argv.slice(2);
 let chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 let shots = null;
 let timeoutS = 240;
+// a Python with wireskein (for `wireskein gui`, section 5): --python, WIRESKEIN_PYTHON, else the checkout's .venv
+const venv = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.venv', 'bin', 'python');
+let python = process.env.WIRESKEIN_PYTHON ?? (fs.existsSync(venv) ? venv : null);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--chrome') chrome = args[++i];
   else if (args[i] === '--shot') shots = args[++i];
   else if (args[i] === '--timeout') timeoutS = Number(args[++i]);
+  else if (args[i] === '--python') python = args[++i];
 }
 if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
   console.error('no dist/: build the app first (./build.sh)');
@@ -56,7 +62,9 @@ setTimeout(() => {
   process.exit(1);
 }, timeoutS * 1000).unref();
 
-async function open(url, name) {
+/** A page of the app (`url` on the static server, or `full`: a whole URL), once its recording is ready (`ready`
+ * false: as soon as it loads). */
+async function open(url, name, full = null, ready = true) {
   const page = await browser.newPage();
   page.on('console', (m) => {
     const line = `[${name}] ${m.type()}: ${m.text()}`;
@@ -66,7 +74,8 @@ async function open(url, name) {
   page.on('pageerror', (e) => problems.push(`[${name}] page error: ${e.message}`));
   page.on('requestfailed', (r) => problems.push(`[${name}] request failed: ${r.url()}`));
   const t0 = Date.now();
-  await page.goto(base + url, { waitUntil: 'load' });
+  await page.goto(full ?? base + url, { waitUntil: 'load' });
+  if (!ready) return page;
   await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
   console.log(`[${name}] ready after ${((Date.now() - t0) / 1e3).toFixed(1)} s`);
   return page;
@@ -139,8 +148,9 @@ function check(ok, what) {
   await page.keyboard.press('Enter');
   // Japanese, from the core's catalogue
   await page.evaluate(() => [...document.querySelectorAll('header button')].find((b) => b.textContent === '日本語')?.click());
-  await pause(500);
-  const tabs = await page.evaluate(() => [...document.querySelectorAll('.dv-default-tab')].map((t) => t.textContent).join('|'));
+  const tabText = () => page.evaluate(() => [...document.querySelectorAll('.dv-default-tab')].map((t) => t.textContent).join('|'));
+  await until(async () => (await tabText()).includes('波形'));
+  const tabs = await tabText();
   check(tabs.includes('波形') && tabs.includes('結果の一覧'), `synth: the tabs in Japanese (${tabs})`);
   // a list row chosen
   const row = await page.$('.lrow');
@@ -240,6 +250,120 @@ function check(ok, what) {
   check(longest !== null && longest < 500, `synth-1e8: no step holds the frames half a second (${longest?.toFixed(1)} ms)`);
   await page.close();
 }
+
+// 5. served by `wireskein gui` (Python's server, the app as dist/): a temporary copy of a recording given a marker
+// and a note and saved back in place (read back with Python), a run opened with its verification, two recordings
+// compared from the list's choice
+if (python) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-gui-'));
+  const data = path.join(here, '..', '..', 'tests', 'data');
+  fs.copyFileSync(path.join(data, 'examples', 'mixed-1.wireskein'), path.join(tmp, 'kept.wireskein'));
+  fs.copyFileSync(path.join(data, 'examples', 'mixed-0.wireskein'), path.join(tmp, 'other.wireskein'));
+  fs.cpSync(path.join(data, 'i2c_bench', 'x035_100k'), path.join(tmp, 'run1'), { recursive: true });
+  const gui = spawn(python, ['-m', 'wireskein', 'gui', tmp, '--no-browser'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, WIRESKEIN_WEB_DIR: path.join(here, '..', 'dist') },
+  });
+  const first = await new Promise((res) => {
+    let out = '';
+    gui.stdout.on('data', (d) => {
+      out += d;
+      const m = /wireskein gui: (http\S+)/.exec(out);
+      if (m) res(m[1]);
+    });
+    gui.on('exit', () => res(null));
+  });
+  check(!!first, `served: wireskein gui started (${first})`);
+  const u = new URL(first);
+  const token = u.searchParams.get('token');
+  const at = (p) => `${u.origin}${p}${p.includes('?') ? '&' : '?'}token=${token}&gpu=webgl2&lang=en`;
+  /** Python's own reading of a file (the markers' labels, the notes' contents). */
+  const readBack = (file) => {
+    const code = 'import json,sys; from wireskein import _fileformat as f; p=sys.argv[1]; '
+      + 'print(json.dumps({"markers": [m["label"] for m in f.markers(p)], "notes": [n["content"] for n in f.notes(p)]}))';
+    const r = spawnSync(python, ['-c', code, file], { encoding: 'utf8' });
+    if (r.status !== 0) problems.push(`served: python read back: ${r.stderr}`);
+    return r.status === 0 ? JSON.parse(r.stdout) : null;
+  };
+
+  // saved in place: a marker and a note, Save, then the file read back
+  {
+    const page = await open('', 'served', at('/?file=/files/kept.wireskein'));
+    check(await page.evaluate(() => window.__wsk.served()?.save === true), 'served: the app knows it is served here');
+    const box = await (await page.$('.canvas-box')).boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.keyboard.press('KeyM');
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true)), 'served: a marker put');
+    // the note: the recording panel's form
+    await page.evaluate(() => window.__wsk.showPanel('info'));
+    const noted = await until(() =>
+      page.evaluate(() => {
+        const ta = document.querySelector('.note-form textarea');
+        if (!ta) return false;
+        ta.value = 'smoke note';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.note-form button')?.click();
+        return true;
+      }),
+    );
+    check(noted, 'served: the note form is there');
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.notes === true)), 'served: a note added');
+    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    check(await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('kept.wireskein'))), 'served: saved in place');
+    check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served: nothing left unsaved');
+    const back = readBack(path.join(tmp, 'kept.wireskein'));
+    check(back?.markers.length === 1, `served: Python reads the marker back (${JSON.stringify(back?.markers)})`);
+    check(back?.notes.includes('smoke note'), `served: and the note (${JSON.stringify(back?.notes)})`);
+    check(fs.readdirSync(tmp).sort().join(',') === 'kept.wireskein,other.wireskein,run1', 'served: no temporary file left');
+    // the question's save goes back in place too: another marker, another file asked for
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await page.keyboard.press('KeyM');
+    await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
+    await page.evaluate(() => window.__wsk.openUrl('/files/other.wireskein'));
+    check(await until(() => page.evaluate(() => !!document.querySelector('.modal.unsaved'))), 'served: asked before another opens');
+    await page.evaluate(() => document.querySelector('.modal.unsaved [data-answer="save"]')?.click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.doc?.title === 'other.wireskein')), 'served: then the other opened');
+    await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('kept.wireskein')));
+    const again = readBack(path.join(tmp, 'kept.wireskein'));
+    check(again?.markers.length === 2, `served: the question's save wrote back in place (${JSON.stringify(again?.markers)})`);
+    await page.close();
+  }
+
+  // a run: its capture open, verified by the server, its sections on the recording
+  {
+    const page = await open('', 'served-run', at('/?run=run1'));
+    const run = await until(
+      () => page.evaluate(() => {
+        const r = window.__wsk.state()?.run;
+        return r && (r.verified || r.error) ? r : null;
+      }),
+      60000,
+    );
+    check(!!run && run.verified && !run.error, `served-run: verified by the server (${run?.summary ?? run?.error})`);
+    check(run?.here === 'c0001.wireskein', `served-run: its capture open (${run?.here})`);
+    check(run?.results.length > 0 && run?.sections.some((s) => s.file === 'c0001.wireskein'), 'served-run: results and sections');
+    check(await page.evaluate(() => !!document.querySelector('[data-run-summary]')), 'served-run: the run panel shows it');
+    await page.close();
+  }
+
+  // two recordings compared, as the list's two checked open them
+  {
+    const page = await open('', 'served-compare', at('/browse'), false);
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'load' }),
+      page.evaluate(() => {
+        for (const b of document.querySelectorAll('input[type=checkbox]')) if (/kept|other/.test(b.value)) b.click();
+        document.getElementById('compare').click();
+      }),
+    ]);
+    await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
+    const ref = await until(() => page.evaluate(() => window.__wsk.state()?.reference?.title));
+    check(ref === 'other.wireskein', `served-compare: the second checked is the reference (${ref})`);
+    await page.close();
+  }
+  gui.kill();
+  fs.rmSync(tmp, { recursive: true, force: true });
+} else console.log('(no Python with wireskein: --python PATH or WIRESKEIN_PYTHON; served by wireskein gui not tried)');
 
 await kill();
 if (problems.length) {

@@ -34,7 +34,7 @@
 | `annotate FILE` | 復号をビューア用の行にする（`decode/annotations.json`） | `--save`、`--hint`、`--threshold` | P |
 | `align FILE` | アナログの線をロジックの刻みに、またはファイルを別のファイルに合わせる（`attach/alignment.json`） | `--reference CH`（必須）、`--via CH`（必須）、`--to OTHER`、`--threshold`、`--max-ppm X`、`--max-offset T`、`--apply-to A,B`、`--save` | P |
 | `capture` | 機材から取ってファイルにする | `--source KIND:ADDRESS`（必須）、`-o`/`--output OUT`（必須）、`--list`（今ドライバから見える機材を `SOURCE<TAB>LABEL` で。`--source KIND` で絞る。ほかは要らない）、`--threshold VOLTS`（ロジックの閾値。閾値を設定できる機材、Rust のドライバ）、`--channels`、`--analog`、`--rate`、`--samples`、`--analog-rate`、`--analog-samples`、`--trigger`、`--pretrigger`、`--arm pretrigger\|now`、`--mode oneshot\|stream\|repeat`、`--segments K`、`--duration T`、`--on-loss stop\|continue`、`--glitch-filter NS`、`--timeout S`、`--fast RATES`、`--note TEXT` | S（コマンド、`--source`、`-o`、`--channels`、`--rate`、`--samples`、`--trigger`、`--pretrigger`、`--mode`、`--duration`、`--on-loss`、`--note`）。P（ほか。`--list` と `--threshold`、取り込み元の種類とそのアドレス） |
-| `gui [PATH]` | ブラウザのビューア（手元のサーバ） | `--port N`、`--no-browser` | P（ビューアは作り直し中） |
+| `gui [PATH]` | web のアプリ（§7）をブラウザで。手元のサーバ（127.0.0.1、起動ごとのトークン）。PATH: 記録（`.wireskein`、`.sr`、`.vcd`）はアプリの `?file=` で開く。run のディレクトリはアプリの `?run=` で開く（サーバが照合した run）。ほかのディレクトリは、その下の記録と run の一覧のページ（2 つ選ぶと比べる、`&ref=`）。アプリはこのサーバを通して記録を元のファイルに保存する（§7） | `--port N`、`--no-browser` | P（GUI は作り直し中） |
 
 全体のオプション（サブコマンドの前）:
 
@@ -113,6 +113,7 @@
 | `wireskein-gui [FILE \| RUN_DIR]` | デスクトップのアプリ（crates/wireskein-gui、egui）。リリースのアプリのアーカイブに `wireskein-rs` と並んで入る。記録（`.wireskein`、`.sr`、`.vcd`）か試験の run を開く。`--part K`、`--lang en\|ja`、`--light` / `--dark`、`--version`、`-h` | S（コマンド、FILE、`--part`、`--lang`、`--version`）。P（画面、ほか） |
 | | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
 | | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー | P |
-| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開く。取り込みと試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
+| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&ref=`、`?run=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
+| | `wireskein gui` から開いたとき（ページの応答に `X-WireSkein-Gui` が付く）: 保存は、取ってきたファイルに記録を書き戻す（マーカー、メモ、`view/layout.json`。サーバが一度に書き換える、`PUT /api/file`）。保存していない記録の問いの「保存する」もそこへ。`?run=DIR` で run を開く: run.json のキャプチャ（`GET /api/run`）、サーバが `wireskein verify` のエンジンで作る照合と区間（`GET /api/run/report`）、帯・OK / NG・run のパネル。サーバの API はアプリのためのもの（`wireskein.gui`）で、ほかのプログラム向けではない | P |
 
 どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。

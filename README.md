@@ -159,7 +159,7 @@ The file keeps the rate the device actually used, plus what the source knows: th
 
 ```sh
 wireskein gui capture.wireskein    # opens the browser on that recording (.wireskein, .sr or .vcd)
-wireskein gui runs/run1/           # a recorded run: its first capture (the web app does not open runs)
+wireskein gui runs/run1/           # a recorded run: its sections, OK / NG and the run panel
 wireskein gui runs/                # a page listing the recordings and recorded runs below runs/
 ```
 
@@ -167,7 +167,17 @@ It serves the [web app](#the-web-app-web-in-development) (shipped in the wheel) 
 recording in it (`?file=`). The server listens on 127.0.0.1 only and prints a URL with a one-time token; requests
 without it, or for another host name, are refused. For a bench machine, forward the port
 (`ssh -L PORT:127.0.0.1:PORT bench`) and open the printed URL. It serves nothing but the web app and the recordings
-below the directory given. A run with its checks, and capturing, are in the desktop app.
+below the directory given. Served this way, the app does more than it can from a static host:
+
+- **Save writes back in place.** Markers, notes and the channel layout are written into the file it was opened from
+  (the server writes a temporary file beside it and renames it over the old one); elsewhere a save is a download.
+- **Runs.** A run's directory opens as a run: its captures, its verification (made by the server with
+  `wireskein verify`'s engine), its sections as bands with OK / NG on the time axis, and the run panel (results, the
+  next NG, the captures).
+- **Two recordings compared.** On the list page, check two recordings and press *Compare*: the second opens beside
+  the first as the comparison reference (`?file=…&ref=…`).
+
+Capturing is in the desktop app.
 
 From a source checkout (the built app is not in git), build the web app once and `wireskein gui` serves `web/dist`:
 
@@ -239,7 +249,9 @@ browser allows them: channel layout, markers, time bases, cursors and measuremen
 the buses found and their confidence, a second recording compared under the main one, the command palette and keys,
 English and Japanese; exports are downloads (a
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
-file picker, a drop on the window or a URL; nothing reads a path. Capturing and test runs stay in the desktop app.
+file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
+in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.
+Capturing is in the desktop app.
 `node tools/smoke.mjs` checks the built app in a headless Chrome. The built files are not in git.
 
 ## WireSkein files (.wireskein) and conversion

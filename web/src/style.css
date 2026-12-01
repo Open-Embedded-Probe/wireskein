@@ -198,8 +198,26 @@ table.grid td {
   padding: 2px 6px;
   text-align: left;
 }
-table.grid tr.ng td {
+table.grid tr.ng td,
+p.ng {
   color: var(--err);
+}
+table.grid tr.link {
+  cursor: pointer;
+}
+table.grid tr.link:hover td {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.notice {
+  color: var(--dim);
+}
+.note-form {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.note-form textarea {
+  flex: 1;
 }
 table.channels input.name {
   width: 9em;
