@@ -6,6 +6,7 @@ from a capture). Both engines, and the Rust analysis whole, alike."""
 
 import importlib.util
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ import pytest
 
 from wireskein import _engines, _rust, decode
 from wireskein._engine import fileio, gen
+from wireskein._engine.model import Capture
 from wireskein._engine.riscv_dm import address_runs
 from wireskein.decode import analyze_file
 
@@ -108,6 +110,54 @@ def test_an_i2c_taken_too_slowly_reads_frames_short_and_is_held_to_likely(i2c_bu
     r = c["reading"]
     assert c["score"] >= 0.85 and c["margin"] >= 0.15
     assert r["fit"] < decode.READ_FIT * r["framed"]
+    assert c["verdict"] == "likely" and decode.held_by_reading(r)
+
+
+@pytest.fixture(scope="module")
+def i2c_broken(tmp_path_factory, i2c_bus):
+    """The clean 400 kHz I2C above with every condition after the 11th START gone (SDA's changes while SCL is high:
+    its other changes as they were): 10 transactions framed, each the right length, then a START never closed and
+    the clock of 70 transactions running on in it to 50 us before the capture's end, as a probe whose glitch filter
+    locked took real-i2c's fexp2 and hys captures (7-11 of 50 transactions framed, every frame fitting)."""
+    cap = fileio.load(i2c_bus[0])
+    scl, sda = cap.channel("SCL"), cap.channel("SDA")
+    e = np.asarray(sda.edges, np.int64)
+    cond = np.flatnonzero(scl.level_at(e) == 1)
+    assert len(cond) == 160                      # a START and a STOP each
+    drop = cond[21:]
+    chans = [replace(sda, edges=np.delete(e, drop)) if ch.name == "SDA" else ch for ch in cap.channels]
+    out = tmp_path_factory.mktemp("i2c-broken") / "broken.wireskein"
+    return fileio.save(out, Capture(cap.rate, cap.n_samples, chans))
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_i2c_read_whole_frames_every_clock_of_the_bus(i2c_bus, env):
+    (c,) = _i2c(i2c_bus[0], env)
+    assert c["reading"]["bit_coverage"] == 1.0
+    assert c["verdict"] == "confirmed" and not decode.held_by_reading(c["reading"])
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_i2c_transfer_the_capture_ends_in_leaves_no_clock_unread(i2c_bus, tmp_path, env):
+    # the clean bus cut in its last transaction's clock: that START never closed is left out, as `framed` leaves it
+    cap = fileio.load(i2c_bus[0])
+    scl = np.asarray(cap.channel("SCL").edges, np.int64)
+    n = int(scl[-12]) + 5
+    chans = [replace(ch, edges=np.asarray(ch.edges)[np.asarray(ch.edges) < n]) for ch in cap.channels]
+    (c,) = _i2c(fileio.save(tmp_path / "cut.wireskein", Capture(cap.rate, n, chans)), env)
+    assert c["reading"]["framed"] == c["reading"]["fit"] == 79 and c["reading"]["bit_coverage"] == 1.0
+    assert c["verdict"] == "confirmed"
+
+
+@pytest.mark.parametrize("env", ENGINES, ids=lambda e: ",".join(f"{k}={v}" for k, v in e.items()))
+def test_an_i2c_whose_clock_runs_mostly_outside_its_frames_is_held_to_likely(i2c_broken, env):
+    # every frame cut fits (the reading's fit is whole), the score confirms, but most of SCL's clock pulses are in no
+    # frame (the START never closed is no transfer the capture cut: the clock stops long before its end)
+    (c,) = _i2c(i2c_broken, env)
+    r = c["reading"]
+    assert r["framed"] == r["fit"] == 10
+    assert r["bit_coverage"] < 0.2
+    assert c["score"] >= 0.85 and c["margin"] >= 0.15
     assert c["verdict"] == "likely" and decode.held_by_reading(r)
 
 

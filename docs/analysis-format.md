@@ -133,8 +133,12 @@ nanoseconds, `_hz` in hertz, `_s` and `analysis_seconds` in seconds. Bytes are l
   characters from their start bits; SPI: the select's windows, or the clock's bursts without one, a window the capture
   starts or ends in - or a burst nearer either end than four half periods of the clock - left out), `fit` (those that
   fit a frame of the protocol and were read: RVSWD a form's length, I2C 9n or 9n + 1 clocks, UART a stop bit at the
-  stop bit's place, SPI 8n sampling edges) and, for RVSWD, `bit_coverage` (the share
-  of the bits inside the frames the reading explains, 0-1). An RVSWD or SWIO claim gives `dm_checked` and `dm_broken`:
+  stop bit's place, SPI 8n sampling edges) and, for RVSWD and I2C, `bit_coverage` (RVSWD: the share of the bits
+  inside the frames the reading explains; I2C: of SCL's clock pulses - a rise after a low and before a high each at least
+  half their median in the frames, no spike's - from the first START or STOP on, the share inside the frames it
+  counts; a START never closed is left out where SCL runs to within four half periods of the capture's end (a
+  transfer the capture cut), else its pulses are in no frame: a clock run where the conditions were lost is unread;
+  0-1). An RVSWD or SWIO claim gives `dm_checked` and `dm_broken`:
   the debugger's runs of memory accesses (an Access Memory command with aampostincrement, run again at each access of
   data0 with autoexec) whose next address it wrote or read back, and those where that address is not the one the
   accesses read leave it at (a burst read short or not at all, a read lost or made up). A claim whose upper readings

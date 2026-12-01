@@ -144,6 +144,55 @@ def _gated_clock(e: dict, cap, sb) -> np.ndarray:
     return collapse(ce, ci.period / GATE) if ci is not None and ci.period else ce
 
 
+CLOCK_SHARE = 0.5   # of the clock's median high and low inside its frames: a rise between a low and a high this long
+                    # is a clock's, a spike's or a crosstalk pulse's is not (I2C's coverage of its clock)
+
+
+def startstop_coverage(fr, view) -> float | None:
+    """Of a START / STOP framing (I2C), the share of the bus's clock its frames explain (`bit_coverage`,
+    decode.read_fit): of the clock's rises in `view` after a low and before a high of CLOCK_SHARE of their medians
+    inside the frames or longer (a clock's: a spike or a crosstalk pulse makes a short one), those from the condition
+    opening a frame to the one closing it, of the frames a STOP or a repeated START closed holding a clock (those
+    `frames` counts), over those from the first condition on (before it: a transfer the capture starts in). A START
+    never closed is a transfer the capture ends in where the clock runs to within CUT_HALVES of its half periods (half
+    the median between its rises) of the end: its rises left out, as `frames` leaves it out; else (the clock gone
+    quiet long before the end) its rises are in no frame. A clean bus clocks inside its frames only; a capture that
+    lost most of its conditions (a probe's glitch filter locked) frames a few of its transfers and clocks the rest
+    outside any frame, unread, though every frame it cut fits. None: no clock in a frame, or not a START / STOP
+    framing. (The Rust core's `i2c::coverage`.)"""
+    if getattr(fr, "delimiter", None) != "startstop" or not fr.events:
+        return None
+    sb = fr.source
+    t_ev = np.array([t for _, t in fr.events], np.int64)
+    start = np.array([n in ("S", "Sr") for n, _ in fr.events])
+    close = np.flatnonzero(np.concatenate(([False], start[:-1])))      # the events closing a frame, in its order
+    lens = np.diff(fr.bounds[:len(close)], axis=1).ravel()
+    spans = np.stack([t_ev[close - 1], t_ev[close]], 1)[lens > 0]
+    ch = view.channel(sb.clock)
+    ce = np.asarray(ch.edges, np.int64)
+    up = np.flatnonzero(K.edge_levels(ce, ch.initial) == 1)            # the rises, by their index among the changes
+    if not len(up) or not len(spans):
+        return None
+    rises = ce[up]
+    high = np.where(up + 1 < len(ce), ce[np.minimum(up + 1, len(ce) - 1)], view.n_samples) - rises
+    low = np.where(up > 0, rises - ce[np.maximum(up - 1, 0)], np.iinfo(np.int64).max)
+    k = np.searchsorted(spans[:, 0], rises, side="right") - 1
+    inside = (k >= 0) & (rises <= spans[np.maximum(k, 0), 1])
+    if not inside.any():
+        return None
+    clock = (high >= CLOCK_SHARE * np.median(high[inside])) & (low >= CLOCK_SHARE * np.median(low[inside]))
+    hi = np.iinfo(np.int64).max
+    if start[-1]:
+        last = max(int(t_ev[-1]), int(ce[-1]))
+        near = typed.CUT_HALVES * float(np.median(np.diff(rises))) / 2 if len(rises) > 1 else 0.0
+        if view.n_samples - last <= near:
+            hi = int(t_ev[-1])                # a transfer the capture ends in: no frame to tell a reading by
+    counted = clock & (rises >= t_ev[0]) & (rises < hi)
+    if not counted.any():
+        return None
+    return float((counted & inside).sum()) / float(counted.sum())
+
+
 def startstop_clearance(e: dict, share: float = 0.15) -> float | None:
     """Of the frames' START / Sr / STOP events (the data line changing while the clock is high), the share at least
     `share` of the local clock half away from any clock change. I2C's are (t_SU;STA, t_HD;STA, t_SU;STO: well into the
@@ -639,7 +688,7 @@ class DeclarativePlugin:
         sb = fr.source
         sp = self.spec
         tail = bool(getattr(fr, "open_tail", False))
-        fr = fr.closed()                     # the evidence: closed frames only (the adapter sees the open one)
+        whole_fr, fr = fr, fr.closed()       # the evidence: closed frames only (the adapter sees the open one)
         lens = np.diff(fr.bounds, axis=1).ravel()
         keep = lens > 0
         if not keep.any() and not tail:
@@ -836,6 +885,9 @@ class DeclarativePlugin:
                 m["frames_fit"] = int(fits[whole].sum())
             else:
                 m["frames_fit"] = int(fits.sum())
+            cov = startstop_coverage(whole_fr, getattr(sb, "view", c.cap))
+            if cov is not None:
+                m["bit_coverage"] = cov
         return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}, roles,
                      Stream("records", records), m, layer_score=score, total=score)]
 

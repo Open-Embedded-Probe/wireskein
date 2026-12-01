@@ -236,6 +236,93 @@ fn lost_in_wait(scl: &Channel, f: &Frame) -> Option<(usize, i64)> {
     Some(((after + 1) as usize, s))
 }
 
+pub const CUT_HALVES: f64 = 4.0; // half periods of SCL: a START never closed this near the capture's end, a transfer cut
+pub const CLOCK_SHARE: f64 = 0.5; // of SCL's median high and low in its frames: a rise between ones this long, a clock's
+
+/// Of the bus's clock, the share its frames explain (`bit_coverage`, Python's `declarative.startstop_coverage`): of
+/// SCL's rises after a low and before a high of CLOCK_SHARE of their medians inside the frames or longer (a clock's: a
+/// spike or a crosstalk pulse makes a short one), those from the condition opening a frame to the one closing it, of
+/// the frames a STOP or a repeated START closed holding a clock (those `frames` counts), over those from the first
+/// condition (`first`) on (before it: a transfer the capture starts in). A START never closed is a transfer the
+/// capture ends in where SCL runs to within CUT_HALVES of its half periods (Python's `typed.CUT_HALVES`, the half
+/// period half the median between its rises) of the end: its rises left out, as `frames` leaves it out; else (the
+/// clock gone quiet long before the end) its rises are in no frame. A clean bus clocks inside its frames only; a
+/// capture that lost most of its conditions (a probe's glitch filter locked) frames a few of its transfers and clocks
+/// the rest outside any frame, unread, though every frame it cut fits. None: no clock in a frame.
+fn coverage(view: &View, scl: &Channel, frs: &[Frame], first: Option<i64>) -> Option<f64> {
+    let first = first?;
+    let spans: Vec<(i64, i64)> = frs
+        .iter()
+        .filter(|f| f.end_cond.is_some() && !f.rises.is_empty())
+        .map(|f| (f.s, f.e))
+        .collect();
+    let e = scl.edges;
+    // each rise: its tick, the high after it and the low before it (none before: as long as can be)
+    let rises: Vec<(i64, f64, f64)> = (0..e.len())
+        .filter(|&q| scl.initial ^ (((q + 1) & 1) as u8) == 1)
+        .map(|q| {
+            let high = e.get(q + 1).copied().unwrap_or(view.n_samples) - e[q];
+            let low = if q > 0 {
+                (e[q] - e[q - 1]) as f64
+            } else {
+                i64::MAX as f64
+            };
+            (e[q], high as f64, low)
+        })
+        .collect();
+    let inside: Vec<bool> = rises
+        .iter()
+        .map(|&(t, ..)| {
+            // (the last span starting at or before it: frames follow one another, a repeated START's ending where
+            // the next starts)
+            let k = spans.partition_point(|&(s, _)| s <= t);
+            k > 0 && t <= spans[k - 1].1
+        })
+        .collect();
+    let of = |f: fn(&(i64, f64, f64)) -> f64| -> Vec<f64> {
+        rises
+            .iter()
+            .zip(&inside)
+            .filter(|(_, i)| **i)
+            .map(|(r, _)| f(r))
+            .collect()
+    };
+    let (highs, lows) = (of(|r| r.1), of(|r| r.2));
+    if highs.is_empty() {
+        return None;
+    }
+    let (mh, ml) = (CLOCK_SHARE * median(&highs), CLOCK_SHARE * median(&lows));
+    let hi = match frs.last() {
+        Some(f) if f.end_cond.is_none() => {
+            let near = if rises.len() > 1 {
+                let d: Vec<f64> = rises.windows(2).map(|w| (w[1].0 - w[0].0) as f64).collect();
+                CUT_HALVES * median(&d) / 2.0
+            } else {
+                0.0
+            };
+            let last = f.s.max(e.last().copied().unwrap_or(0));
+            if ((view.n_samples - last) as f64) <= near {
+                f.s
+            } else {
+                i64::MAX
+            }
+        }
+        _ => i64::MAX,
+    };
+    let (mut all, mut held) = (0usize, 0usize);
+    for (&(t, high, low), &i) in rises.iter().zip(&inside) {
+        if t < first || t >= hi || high < mh || low < ml {
+            continue;
+        }
+        all += 1;
+        held += i as usize;
+    }
+    if all == 0 {
+        return None;
+    }
+    Some(held as f64 / all as f64)
+}
+
 fn fits(n: usize) -> bool {
     n >= 9 && (n.is_multiple_of(9) || n % 9 == 1)
 }
@@ -248,8 +335,17 @@ pub fn read(view: &View, scl: &Channel, sda: &Channel) -> Option<Candidate> {
 /// The I2C reading of (scl, sda) where the clocks at `restored` were put back (`i2cin::input`): each transaction
 /// holding one tells it (`restored`, as Python's `_adapt_i2c`).
 fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64]) -> Option<Candidate> {
-    let (frs, clear, conds, quiet, lows, near_told, _) = frames(scl, sda);
-    read_frames(view, scl, sda, frs, (clear, conds, quiet, lows, near_told), restored)
+    let (frs, clear, conds, quiet, lows, near_told, events) = frames(scl, sda);
+    let cov = coverage(view, scl, &frs, events.first().map(|&(_, t)| t));
+    read_frames(
+        view,
+        scl,
+        sda,
+        frs,
+        (clear, conds, quiet, lows, near_told),
+        restored,
+        cov,
+    )
 }
 
 /// The bits a reading of (scl, sda) sampled, its lines settled by `deglitch` (framed again: for the reading kept
@@ -305,6 +401,7 @@ fn read_frames(
     frs: Vec<Frame>,
     (clear, conds, quiet, lows, near_told): (usize, usize, usize, usize, usize),
     restored: &[i64],
+    coverage: Option<f64>,
 ) -> Option<Candidate> {
     let used: Vec<&Frame> = frs.iter().collect();
     if used.iter().all(|f| f.bits.is_empty()) {
@@ -522,6 +619,9 @@ fn read_frames(
     }
     evidence.insert("frames".into(), json!(n));
     evidence.insert("frames_fit".into(), json!(k));
+    if let Some(c) = coverage {
+        evidence.insert("bit_coverage".into(), json!(c));
+    }
     if let Some(d) = addresses {
         evidence.insert("addresses".into(), json!((d * 1e4).round() / 1e4));
     }

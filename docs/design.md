@@ -72,7 +72,9 @@ Decisions and reasons:
   the clock's bursts between idles; I2C: START to STOP; UART: a character from its start bit; SPI: a select's windows,
   or the clock's bursts without one, a window the capture cuts left out) tells how many it cut, how many it read
   (fitting the protocol's frame: its length, a character's stop bit, SPI's whole bytes) and, where it measures them, the
-  share of the bits in them its reading explains (`reading.framed`, `fit`, `bit_coverage`); a reading of RISC-V DMI
+  share of the bits in them its reading explains (`reading.framed`, `fit`, `bit_coverage`; I2C's: the share of SCL's
+  clock pulses inside its frames, a clock run where the capture lost the conditions - a probe's glitch filter locked
+  - being in none, every frame it did cut fitting); a reading of RISC-V DMI
   accesses (RVSWD, SWIO) tells too how many of the debugger's memory runs it checked and how many do not hold together
   (`dm_checked`, `dm_broken`: an Access Memory command with postincrement moves data1 on by its size each time it
   runs, and where the debugger writes or reads data1 again, the address must be where the accesses read leave it);
