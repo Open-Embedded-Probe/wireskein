@@ -3,6 +3,7 @@
 //! [`Session::list_rows`], ...) and runs its jobs.
 
 use crate::analysis::Analysis;
+use crate::capture::{CaptureCmd, CaptureTask};
 use crate::command::{self, Command, CommandId, Cursor, TableFormat, UiAction, ViewId};
 use crate::document::Document;
 use crate::job::{Job, JobId, JobInfo, JobKind, JobOutput, JobState};
@@ -90,6 +91,8 @@ pub struct Session {
     pub manual: Vec<crate::protocols::ManualBus>,
     /// the test run open, if any (its captures are the recordings opened from it)
     pub run: Option<crate::run::RunView>,
+    /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
+    pub capture: crate::capture::CaptureModel,
     jobs: VecDeque<Job>,
     entries: Vec<JobEntry>,
     next_job: u64,
@@ -133,6 +136,7 @@ impl Session {
             last_error: None,
             manual: vec![],
             run: None,
+            capture: Default::default(),
             jobs: VecDeque::new(),
             entries: vec![],
             next_job: 0,
@@ -360,6 +364,10 @@ impl Session {
             "file.close" => Command::Close,
             "app.open_run" => Command::Ui(UiAction::OpenRun),
             "app.capture" => Command::Ui(UiAction::Capture),
+            "capture.start" => Command::Capture(CaptureCmd::Start),
+            "capture.stop" => Command::Capture(CaptureCmd::Stop),
+            "capture.repeat" => Command::Capture(CaptureCmd::RepeatLast),
+            "capture.refresh" => Command::Capture(CaptureCmd::Refresh),
             "analysis.manual" => Command::Ui(UiAction::AddAnalysis),
             "run.next_ng" => Command::NextNg,
             "run.prev_ng" => Command::PrevNg,
@@ -523,6 +531,76 @@ impl Session {
         if let Some(e) = self.entry(id) {
             e.info.state = state;
             e.info.progress = 1.0;
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // capture
+
+    /// The kinds of capture device the panel knows (the native app: wireskein-sources' `builtin()`; a test: the
+    /// demo; the web: none yet).
+    pub fn set_capture_registry(&mut self, r: wireskein_capture::Registry) {
+        self.capture.set_registry(r);
+    }
+
+    /// The next capture task (a listing, a device opened, a capture), for the frontend to run on a thread of its
+    /// own (`CaptureTask::run`) and give back with `finish_capture_task`.
+    pub fn take_capture_task(&mut self) -> Option<CaptureTask> {
+        self.capture.take_task()
+    }
+
+    /// A capture task given back: a listing or a device's caps kept, a capture's recording opened (true then).
+    pub fn finish_capture_task(&mut self, task: CaptureTask) -> bool {
+        match self.capture.finish(task) {
+            Some(c) => {
+                self.run = None;
+                self.open(c.doc);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every capture task queued, run here in turn (a test, or a frontend without threads): true when a recording
+    /// was opened.
+    pub fn step_capture_tasks(&mut self) -> bool {
+        let mut opened = false;
+        while let Some(mut t) = self.take_capture_task() {
+            t.run();
+            opened |= self.finish_capture_task(t);
+        }
+        opened
+    }
+
+    /// The recording a capture gave (in memory) written to a file and kept there (its markers with it).
+    fn save_captured(&mut self, path: &str) -> Result<(), String> {
+        #[cfg(feature = "native")]
+        {
+            let lang = self.lang;
+            let d = self.doc_mut()?;
+            let crate::document::Source::Memory(cap) = &d.source else {
+                return Err(crate::text::tr("cap.save_memory_only", lang).into());
+            };
+            let p = std::path::PathBuf::from(path);
+            wireskein_io::write::write(&p, cap, &[]).map_err(|e| format!("{path}: {e}"))?;
+            d.kind = std::fs::read(&p).ok().and_then(|b| wireskein_io::sniff(&b));
+            d.source = crate::document::Source::Path(p.clone());
+            d.title = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !d.markers.is_empty() && d.kind == Some(wireskein_io::Kind::WireSkein) {
+                d.save_markers()?;
+            }
+            if let Some(r) = self.capture.run.as_mut().filter(|r| r.saved.is_none()) {
+                r.saved = Some(path.into());
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = path;
+            Err(crate::text::tr("msg.native_only", self.lang).into())
         }
     }
 
@@ -841,6 +919,11 @@ impl Session {
             C::OpenPart(k) => {
                 let d = self.doc()?.reopen(k)?;
                 self.open(d);
+            }
+            C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
+            C::Capture(c) => {
+                let lang = self.lang;
+                self.capture.apply(c, lang)?;
             }
             C::Close => {
                 self.cancel_all();

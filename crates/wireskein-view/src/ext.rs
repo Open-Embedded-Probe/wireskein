@@ -4,8 +4,9 @@
 //! - [`Derived`]: a channel made from others (math on analog channels, a threshold, an FFT later). A derived channel
 //!   gives a digital line (an [`EdgeSource`]) or an analog one ([`AnalogLine`]), so it draws, measures and
 //!   searches as any other.
-//! - [`CaptureForm`]: the capture panel's model (stage 3), built from a device's [`Caps`] (wireskein-capture) so no
-//!   device needs a screen of its own: its lines, rates, modes, triggers and thresholds as fields of a form.
+//! - [`CaptureForm`]: a device's [`Caps`] (wireskein-capture) as a generic list of fields. The capture panel's
+//!   model itself is [`crate::capture`] (stage 3: devices, the form fitted to a device's caps, checks, the capture
+//!   as a task, presets); this list stays for a frontend that draws fields without knowing what they are.
 //! - [`Comparison`]: two recordings aligned in time (the same test run twice, two probes), to show side by side
 //!   and look at their difference.
 
@@ -54,8 +55,8 @@ pub enum Field {
     },
 }
 
-/// The capture panel's model (stage 3): the fields a device's capabilities give. Only the lines, rates, modes and
-/// triggers are read here so far.
+/// The fields a device's capabilities give, generically (the lines, rates, modes and triggers; the panel's model is
+/// [`crate::capture::CaptureModel`]).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CaptureForm {
     pub fields: Vec<Field>,

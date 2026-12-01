@@ -1,0 +1,1171 @@
+//! The capture panel's model (bench/notes/2026-11-25-gui-study.ja.md §18.3 step 3, §18.6): the devices that can be
+//! seen, one opened for what it is and what it can do, a form built from its [`Caps`] (never a screen per device),
+//! the capture run as a task with its progress and a stop, the result opened as the recording, and named presets of
+//! the form.
+//!
+//! The model lives in the session ([`crate::Session::capture`]) and is changed only by [`CaptureCmd`]s
+//! (`Command::Capture`), as everything else. The kinds of device are the frontend's to give
+//! ([`crate::Session::set_capture_registry`]): the native app gives wireskein-sources' `builtin()` (the demo and OEP);
+//! a test gives the demo alone; the web gives none for now (no driver runs in a browser), and the panel says that
+//! capturing needs the native app.
+//!
+//! Talking to a device blocks (listing, opening, a capture that lasts as long as asked), so each is a
+//! [`CaptureTask`]: the frontend takes it ([`crate::Session::take_capture_task`]), runs it on a thread of its own
+//! ([`CaptureTask::run`]) and gives it back ([`crate::Session::finish_capture_task`]), or runs them in place
+//! ([`crate::Session::step_capture_tasks`], a test). A capture is not one of the session's jobs: it lasts as long as
+//! the user asks, and its device waits for nobody, so it never queues behind an analysis.
+//!
+//! A device is opened only to read what it is and what it can do, then let go; the capture opens it again (the
+//! drivers' `Registry::capture`: opened, captured, closed), so no device is held while the form is edited (an OEP
+//! probe's lease included).
+//!
+//! What a capture's form checks: its own first (a line chosen, names given and different, a rate and a length, the
+//! trigger on a line taken), then the device's `Caps::check`, whose reason is shown on the field it is about
+//! ([`Field`]).
+
+use crate::document::{Document, Source};
+use crate::text::{Lang, tr};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use wireskein_capture::driver::{FirmwareNeed, Stage, Thresholds};
+use wireskein_capture::request::{Mode, Request};
+use wireskein_capture::{Caps, Ctl, Found, Hold, Open, Progress, Registry};
+
+/// How a capture runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CaptureMode {
+    /// once (after its trigger when it has one)
+    #[default]
+    OneShot,
+    /// several captures of the same length, one after another (segments)
+    Repeat,
+    /// sent as taken, for as long as asked (the host keeps up)
+    Stream,
+}
+
+impl CaptureMode {
+    pub const ALL: [CaptureMode; 3] = [CaptureMode::OneShot, CaptureMode::Repeat, CaptureMode::Stream];
+    pub fn of(m: Mode) -> CaptureMode {
+        match m {
+            Mode::OneShot => CaptureMode::OneShot,
+            Mode::Repeat => CaptureMode::Repeat,
+            Mode::Stream => CaptureMode::Stream,
+        }
+    }
+    pub fn mode(self) -> Mode {
+        match self {
+            CaptureMode::OneShot => Mode::OneShot,
+            CaptureMode::Repeat => Mode::Repeat,
+            CaptureMode::Stream => Mode::Stream,
+        }
+    }
+    /// The text key of its name.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            CaptureMode::OneShot => "cap.mode_oneshot",
+            CaptureMode::Repeat => "cap.mode_repeat",
+            CaptureMode::Stream => "cap.mode_stream",
+        }
+    }
+}
+
+/// How long a capture is: samples, or seconds (turned into samples at the rate, or a stream's duration).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Length {
+    Samples(u64),
+    Seconds(f64),
+}
+
+impl Default for Length {
+    fn default() -> Self {
+        Length::Samples(100_000)
+    }
+}
+
+impl Length {
+    /// Samples at `rate_hz`.
+    pub fn samples(self, rate_hz: u64) -> u64 {
+        match self {
+            Length::Samples(n) => n,
+            Length::Seconds(s) => (s.max(0.0) * rate_hz as f64).round() as u64,
+        }
+    }
+    /// Seconds at `rate_hz`.
+    pub fn seconds(self, rate_hz: u64) -> f64 {
+        match self {
+            Length::Samples(n) => n as f64 / rate_hz.max(1) as f64,
+            Length::Seconds(s) => s,
+        }
+    }
+}
+
+/// A line of the device in the form: its id (as the device names it), the name it is recorded by, taken or not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineChoice {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+}
+
+/// A trigger on a logic line (its device id): one of the device's kinds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trigger {
+    pub line: String,
+    pub kind: String,
+}
+
+/// A line kept reduced over intervals of `every` samples (one of the device's reductions).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reduction {
+    pub line: String,
+    pub kind: String,
+    pub every: u64,
+}
+
+/// The form: what to capture from which device, the same for every device (each device's `Caps` says which
+/// values it takes). Kept as a preset by name, and as the last one started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// `<kind>:<address>` (`demo:counter`, `demo:?type=memory`, `oep:oep://...`)
+    pub source: String,
+    pub lines: Vec<LineChoice>,
+    pub rate_hz: u64,
+    pub length: Length,
+    pub mode: CaptureMode,
+    /// repeat: how many captures
+    pub segments: u64,
+    pub trigger: Option<Trigger>,
+    /// samples kept before the trigger (a device that keeps them)
+    pub pretrigger: u64,
+    /// the logic lines' threshold, volts (None: the device's own)
+    pub threshold_v: Option<f64>,
+    pub reductions: Vec<Reduction>,
+    /// stop at the first loss (else go on to the end; what was taken is kept either way)
+    pub on_loss_stop: bool,
+    /// where the capture is written as it ends (empty: kept in memory until saved)
+    pub save_to: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            source: String::new(),
+            lines: vec![],
+            rate_hz: 1_000_000,
+            length: Length::default(),
+            mode: CaptureMode::OneShot,
+            segments: 2,
+            trigger: None,
+            pretrigger: 0,
+            threshold_v: None,
+            reductions: vec![],
+            on_loss_stop: true,
+            save_to: String::new(),
+        }
+    }
+}
+
+/// A field of the form (where a problem is shown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Field {
+    Device,
+    Lines,
+    Rate,
+    Length,
+    Mode,
+    Segments,
+    Trigger,
+    Pretrigger,
+    Threshold,
+    Reductions,
+    SaveTo,
+}
+
+/// What is wrong with the form, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub field: Field,
+    pub text: String,
+}
+
+/// The field a reason of `Request::check` or `Caps::check` is about (their reasons name what they refuse first).
+pub fn field_of(reason: &str) -> Field {
+    let r = reason;
+    if r.starts_with("threshold") {
+        Field::Threshold
+    } else if r.starts_with("a pretrigger") {
+        Field::Pretrigger
+    } else if r.starts_with("trigger") || r.contains("no trigger") {
+        Field::Trigger
+    } else if r.starts_with("mode ") {
+        Field::Mode
+    } else if r.contains("segments") {
+        Field::Segments
+    } else if r.contains(" Hz") {
+        Field::Rate
+    } else if r.contains("samples of") || r.contains("duration") {
+        Field::Length
+    } else if r.contains("resolution") || r.contains("reduce") {
+        Field::Reductions
+    } else {
+        Field::Lines
+    }
+}
+
+/// A device opened for what it is and what it can do (then let go).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceInfo {
+    pub source: String,
+    /// model, serial, firmware, ... (the capture's meta.probe)
+    pub facts: Map<String, Value>,
+    pub caps: Caps,
+    pub hold: Hold,
+}
+
+/// The form a device's caps give, for the settings as they are: what each field offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormView {
+    /// the rates to offer (the device's own list, or 1-2-5 steps up to the fastest)
+    pub rates: Vec<u64>,
+    /// any rate up to `rate_max` (the device has no list of its own)
+    pub rate_free: bool,
+    /// the fastest with the lines chosen, in the mode chosen
+    pub rate_max: Option<u64>,
+    pub modes: Vec<CaptureMode>,
+    /// trigger kinds (empty: no trigger in this mode or on this device)
+    pub triggers: Vec<String>,
+    /// samples kept before a trigger
+    pub pretrigger: bool,
+    /// the most samples a memory keeps with the lines chosen
+    pub max_samples: Option<u64>,
+    pub thresholds: Thresholds,
+    pub reductions: Vec<String>,
+    /// files the device needs sent at each open
+    pub firmware: Vec<FirmwareNeed>,
+    /// the first thing wrong (None: ready to start)
+    pub problem: Option<Problem>,
+}
+
+/// A preset: the form kept by name (in the user's settings, which the app keeps).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub settings: Settings,
+}
+
+/// A change of the capture model (`Command::Capture`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CaptureCmd {
+    /// the devices that can be seen, listed again
+    Refresh,
+    /// a device opened for its facts and caps (the form fitted to them)
+    OpenDevice(String),
+    /// the whole form in place (a frontend's own copy, a preset, the settings kept)
+    Set(Settings),
+    SetLine {
+        id: String,
+        on: bool,
+    },
+    NameLine {
+        id: String,
+        name: String,
+    },
+    /// every line on or off
+    AllLines(bool),
+    SetRate(u64),
+    SetLength(Length),
+    SetMode(CaptureMode),
+    SetSegments(u64),
+    SetTrigger(Option<Trigger>),
+    SetPretrigger(u64),
+    SetThreshold(Option<f64>),
+    /// a line kept reduced (kind, every so many samples), or not
+    SetReduction {
+        line: String,
+        reduction: Option<(String, u64)>,
+    },
+    SetOnLoss {
+        stop: bool,
+    },
+    SetSaveTo(String),
+    /// the capture of the form started (checked first: the problem is given back, and kept on its field)
+    Start,
+    /// the capture running stopped (what was taken is kept)
+    Stop,
+    /// the last capture started again, with its settings
+    RepeatLast,
+    /// the recording a capture gave (in memory) written to a file (feature `native`; .wireskein, .sr or .vcd by
+    /// the path's extension), then kept there
+    Save {
+        path: String,
+    },
+    SavePreset(String),
+    LoadPreset(String),
+    RemovePreset(String),
+    /// the presets the app kept, put in place
+    SetPresets(Vec<Preset>),
+}
+
+/// What a capture task does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    List,
+    Open,
+    Capture,
+}
+
+/// Where a capture is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RunState {
+    /// waiting for the frontend to run it
+    Queued,
+    Running,
+    /// ended, its recording opened (`lost`: the losses, a failure when any)
+    Done {
+        lost: usize,
+    },
+    Failed(String),
+}
+
+/// What the capture's progress was heard to be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub last: Option<Progress>,
+    pub backlog_max: u64,
+    pub times: u64,
+}
+
+/// A capture started from the panel.
+#[derive(Clone)]
+pub struct CaptureRun {
+    pub id: u64,
+    pub settings: Settings,
+    pub state: RunState,
+    /// a stop was asked for
+    pub stopping: bool,
+    /// where it was written (None: in memory)
+    pub saved: Option<String>,
+    /// its losses, once done (reason, stopped there)
+    pub losses: Vec<crate::document::Loss>,
+    heard: Arc<Mutex<Heard>>,
+    ctl: Ctl,
+}
+
+impl CaptureRun {
+    /// What was heard of it so far.
+    pub fn heard(&self) -> Heard {
+        self.heard.lock().map(|h| h.clone()).unwrap_or_default()
+    }
+}
+
+/// A capture's progress as a panel shows it: numbers and bars.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressView {
+    pub state: RunState,
+    /// None before the device first says how it goes
+    pub stage: Option<Stage>,
+    pub elapsed_s: f64,
+    pub bytes: u64,
+    pub of_bytes: Option<u64>,
+    /// how far, 0 to 1, when it can be told (bytes of a known total, a stream's time of its duration)
+    pub fraction: Option<f64>,
+    /// bytes received and not yet put together, the most so far, and the budget they wait within
+    pub backlog: u64,
+    pub backlog_max: u64,
+    pub budget: u64,
+    pub losses: usize,
+}
+
+impl ProgressView {
+    /// The backlog's share of its budget, 0 to 1.
+    pub fn backlog_fraction(&self) -> f64 {
+        (self.backlog as f64 / self.budget.max(1) as f64).clamp(0.0, 1.0)
+    }
+}
+
+/// What a finished capture gave.
+pub struct Captured {
+    pub doc: Document,
+    pub saved: Option<String>,
+}
+
+enum TaskWhat {
+    List,
+    Open {
+        source: String,
+        owner: String,
+    },
+    Capture {
+        run: u64,
+        source: String,
+        req: Box<Request>,
+        save_to: Option<String>,
+        owner: String,
+        ctl: Ctl,
+    },
+}
+
+enum TaskOut {
+    Listed(Result<wireskein_capture::source::Listed, String>),
+    Opened(Result<DeviceInfo, String>),
+    Captured(Result<Captured, String>),
+}
+
+/// Blocking work with a device, for the frontend to run on a thread of its own and give back.
+pub struct CaptureTask {
+    pub id: u64,
+    what: TaskWhat,
+    registry: Arc<Registry>,
+    out: Option<TaskOut>,
+}
+
+impl CaptureTask {
+    pub fn kind(&self) -> TaskKind {
+        match self.what {
+            TaskWhat::List => TaskKind::List,
+            TaskWhat::Open { .. } => TaskKind::Open,
+            TaskWhat::Capture { .. } => TaskKind::Capture,
+        }
+    }
+
+    /// Its work, to the end (it blocks: a capture lasts as long as asked, or until stopped).
+    pub fn run(&mut self) {
+        if self.out.is_some() {
+            return;
+        }
+        let reg = &*self.registry;
+        self.out = Some(match &self.what {
+            TaskWhat::List => TaskOut::Listed(reg.list(None).map_err(|e| e.to_string())),
+            TaskWhat::Open { source, owner } => TaskOut::Opened(open_device(reg, source, owner)),
+            TaskWhat::Capture {
+                run,
+                source,
+                req,
+                save_to,
+                owner,
+                ctl,
+            } => TaskOut::Captured(take(reg, *run, source, req, save_to.as_deref(), owner, ctl)),
+        });
+    }
+}
+
+fn open_device(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, String> {
+    let mut dev = reg.open(source, &Open::new(owner)).map_err(|e| e.to_string())?;
+    let caps = dev.caps();
+    let facts = dev.facts();
+    let hold = dev.hold();
+    let closed = dev.close();
+    let caps = caps.map_err(|e| e.to_string())?;
+    closed.map_err(|e| e.to_string())?;
+    Ok(DeviceInfo {
+        source: source.into(),
+        facts,
+        caps,
+        hold,
+    })
+}
+
+/// One capture: taken, put together as a recording (in memory, or written to `save_to`), the device's files on disk
+/// removed.
+fn take(
+    reg: &Registry,
+    run: u64,
+    source: &str,
+    req: &Request,
+    save_to: Option<&str>,
+    owner: &str,
+    ctl: &Ctl,
+) -> Result<Captured, String> {
+    let got = reg
+        .capture(source, req, &Open::new(owner), ctl)
+        .map_err(|e| e.to_string())?;
+    let mut extra = Map::new();
+    extra.insert("source".into(), json!(source));
+    extra.insert("requested_rate".into(), json!(req.rate_hz));
+    let cap = wireskein_capture::to_capture(&got, &extra).map_err(|e| e.to_string());
+    if let Some(d) = &got.temp_dir {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    let cap = cap?;
+    let title = format!("{source} ({run})");
+    match save_to {
+        Some(path) => {
+            #[cfg(feature = "native")]
+            {
+                let p = std::path::PathBuf::from(path);
+                wireskein_io::write::write(&p, &cap, &[]).map_err(|e| format!("{path}: {e}"))?;
+                let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(title);
+                let doc = Document::from_capture(cap, &name, Source::Path(p), 0, &[], &[])?;
+                Ok(Captured {
+                    doc,
+                    saved: Some(path.into()),
+                })
+            }
+            #[cfg(not(feature = "native"))]
+            {
+                let _ = path;
+                Err("a capture is written to a file by the native app".into())
+            }
+        }
+        None => {
+            let doc = Document::from_capture(cap.clone(), &title, Source::Memory(Arc::new(cap)), 0, &[], &[])?;
+            Ok(Captured { doc, saved: None })
+        }
+    }
+}
+
+/// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
+pub fn rate_steps(max: u64) -> Vec<u64> {
+    let mut out = vec![];
+    let mut base = 1_000u64;
+    'o: loop {
+        for m in [1, 2, 5] {
+            let r = base * m;
+            if r > max {
+                break 'o;
+            }
+            out.push(r);
+        }
+        base = match base.checked_mul(10) {
+            Some(b) => b,
+            None => break,
+        };
+    }
+    if max > 0 && out.last() != Some(&max) {
+        out.push(max);
+    }
+    out
+}
+
+/// The capture panel's model.
+pub struct CaptureModel {
+    registry: Arc<Registry>,
+    /// who holds a device while it captures (an OEP lease's owner)
+    pub owner: String,
+    /// the devices seen at the last listing
+    pub devices: Vec<Found>,
+    /// the kinds that could not look, with why
+    pub failures: Vec<(String, String)>,
+    /// a listing was given back at least once
+    pub listed: bool,
+    /// the device opened for the form (None: none yet, or it could not be opened: `open_error`)
+    pub device: Option<DeviceInfo>,
+    pub open_error: Option<String>,
+    /// the form
+    pub settings: Settings,
+    /// the problem the last `Start` was refused for
+    pub refused: Option<Problem>,
+    pub presets: Vec<Preset>,
+    /// the settings of the last capture started (`RepeatLast`)
+    pub last: Option<Settings>,
+    /// the capture running, or the last one
+    pub run: Option<CaptureRun>,
+    pending: VecDeque<CaptureTask>,
+    /// tasks taken by the frontend and not yet given back
+    out: Vec<(u64, TaskKind)>,
+    next: u64,
+}
+
+impl Default for CaptureModel {
+    fn default() -> Self {
+        CaptureModel {
+            registry: Arc::new(Registry::new()),
+            owner: "wireskein-view".into(),
+            devices: vec![],
+            failures: vec![],
+            listed: false,
+            device: None,
+            open_error: None,
+            settings: Settings::default(),
+            refused: None,
+            presets: vec![],
+            last: None,
+            run: None,
+            pending: VecDeque::new(),
+            out: vec![],
+            next: 0,
+        }
+    }
+}
+
+impl CaptureModel {
+    /// The kinds of device it knows (the frontend's registry).
+    pub fn set_registry(&mut self, r: Registry) {
+        self.registry = Arc::new(r);
+        self.devices.clear();
+        self.failures.clear();
+        self.listed = false;
+    }
+    /// The kinds it knows, by name.
+    pub fn kinds(&self) -> Vec<&'static str> {
+        self.registry.kinds()
+    }
+    /// Why nothing can be captured here (None: it can): no kind of device known; in a browser, that capturing needs
+    /// the native app (no driver runs there yet).
+    pub fn unavailable(&self, lang: Lang) -> Option<&'static str> {
+        if !self.registry.drivers().is_empty() {
+            return None;
+        }
+        Some(if cfg!(target_arch = "wasm32") {
+            tr("cap.native_only", lang)
+        } else {
+            tr("cap.no_kinds", lang)
+        })
+    }
+    /// Whether a task is queued or out (a frontend draws again while so).
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty() || !self.out.is_empty()
+    }
+    /// Whether a task of this kind is queued or out.
+    pub fn busy_with(&self, k: TaskKind) -> bool {
+        self.pending.iter().any(|t| t.kind() == k) || self.out.iter().any(|(_, x)| *x == k)
+    }
+    /// Whether a capture is queued or running.
+    pub fn capturing(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, RunState::Queued | RunState::Running))
+    }
+
+    fn queue(&mut self, what: TaskWhat) -> u64 {
+        self.next += 1;
+        self.pending.push_back(CaptureTask {
+            id: self.next,
+            what,
+            registry: self.registry.clone(),
+            out: None,
+        });
+        self.next
+    }
+
+    /// The next task, for the frontend's thread.
+    pub fn take_task(&mut self) -> Option<CaptureTask> {
+        let t = self.pending.pop_front()?;
+        self.out.push((t.id, t.kind()));
+        if let TaskWhat::Capture { run, .. } = t.what
+            && let Some(r) = self.run.as_mut().filter(|r| r.id == run)
+        {
+            r.state = RunState::Running;
+        }
+        Some(t)
+    }
+
+    /// The device of the form, if the one opened is it.
+    fn device_for(&self, source: &str) -> Option<&DeviceInfo> {
+        self.device.as_ref().filter(|d| d.source == source)
+    }
+
+    /// What the form offers for the device opened and the settings as they are, and what is wrong.
+    pub fn form(&self, lang: Lang) -> FormView {
+        let s = &self.settings;
+        let n = s.lines.iter().filter(|l| l.on).count();
+        let stream = s.mode == CaptureMode::Stream;
+        let Some(d) = self.device_for(&s.source) else {
+            return FormView {
+                rates: rate_steps(200_000_000),
+                rate_free: true,
+                rate_max: None,
+                modes: CaptureMode::ALL.to_vec(),
+                triggers: vec![],
+                pretrigger: false,
+                max_samples: None,
+                thresholds: Thresholds::Fixed,
+                reductions: vec![],
+                firmware: vec![],
+                problem: Some(Problem {
+                    field: Field::Device,
+                    text: tr("cap.open_first", lang).into(),
+                }),
+            };
+        };
+        let c = &d.caps;
+        let rate_max = c.max_rate(n.max(1), stream);
+        let rates = if c.rates.is_empty() {
+            rate_steps(rate_max.unwrap_or(0))
+        } else {
+            c.rates
+                .iter()
+                .copied()
+                .filter(|r| rate_max.is_none_or(|m| *r <= m))
+                .collect()
+        };
+        let memory = c.memory.as_ref().filter(|_| !stream);
+        FormView {
+            rates,
+            rate_free: c.rates.is_empty(),
+            rate_max,
+            modes: CaptureMode::ALL
+                .into_iter()
+                .filter(|m| c.modes.contains(&m.mode()))
+                .collect(),
+            triggers: if stream { vec![] } else { c.triggers.clone() },
+            pretrigger: memory.is_some_and(|m| m.pretrigger),
+            max_samples: memory.map(|m| m.samples_for(n.max(1))),
+            thresholds: c.thresholds.clone(),
+            reductions: c.reductions.clone(),
+            firmware: c.firmware.clone(),
+            problem: self.check(lang).err(),
+        }
+    }
+
+    /// The request the form makes, or the first problem with it (the form's own checks, then the device's).
+    pub fn check(&self, lang: Lang) -> Result<Request, Problem> {
+        let s = &self.settings;
+        let p = |field: Field, key: &str| Problem {
+            field,
+            text: tr(key, lang).into(),
+        };
+        if s.source.trim().is_empty() {
+            return Err(p(Field::Device, "cap.open_first"));
+        }
+        let on: Vec<&LineChoice> = s.lines.iter().filter(|l| l.on).collect();
+        if on.is_empty() {
+            return Err(p(Field::Lines, "cap.no_lines"));
+        }
+        let mut names: Vec<&str> = on.iter().map(|l| l.name.trim()).collect();
+        if names.iter().any(|n| n.is_empty()) {
+            return Err(p(Field::Lines, "cap.empty_name"));
+        }
+        names.sort();
+        if names.windows(2).any(|w| w[0] == w[1]) {
+            return Err(p(Field::Lines, "cap.same_name"));
+        }
+        if s.rate_hz == 0 {
+            return Err(p(Field::Rate, "cap.no_rate"));
+        }
+        let samples = s.length.samples(s.rate_hz);
+        if samples == 0 {
+            return Err(p(Field::Length, "cap.no_length"));
+        }
+        let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
+        let mut req = Request::new(
+            on.iter().map(|l| (l.name.trim().to_string(), l.id.clone())).collect(),
+            s.rate_hz,
+            samples,
+        );
+        req.mode = s.mode.mode();
+        req.on_loss_stop = s.on_loss_stop;
+        match s.mode {
+            CaptureMode::Stream => {
+                req.samples = 0;
+                req.duration_s = Some(s.length.seconds(s.rate_hz));
+            }
+            CaptureMode::Repeat => req.segments = Some(s.segments),
+            CaptureMode::OneShot => {}
+        }
+        if let Some(t) = &s.trigger
+            && s.mode != CaptureMode::Stream
+        {
+            let name = name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?;
+            req.trigger = Some((name, t.kind.clone()));
+            if s.pretrigger > 0 {
+                req.pretrigger = Some(s.pretrigger);
+            }
+        } else if s.pretrigger > 0 && s.mode != CaptureMode::Stream {
+            return Err(p(Field::Pretrigger, "cap.pretrigger_alone"));
+        }
+        for r in &s.reductions {
+            let name = name_of(&r.line).ok_or_else(|| p(Field::Reductions, "cap.reduction_off"))?;
+            req.resolution.push((name, (r.kind.clone(), r.every)));
+        }
+        req.threshold_v = s.threshold_v;
+        if s.mode == CaptureMode::Stream && !s.save_to.trim().is_empty() {
+            // a stream's lines are put together beside where it is written (as `wireskein capture` does)
+            let full = std::path::Path::new(s.save_to.trim());
+            req.spool_dir = full
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| d.to_path_buf());
+        }
+        let checked = match self.device_for(&s.source) {
+            Some(d) => d.caps.check(&req),
+            None => req.check(),
+        };
+        checked.map_err(|e| {
+            let text = e.to_string();
+            Problem {
+                field: field_of(&text),
+                text,
+            }
+        })?;
+        Ok(req)
+    }
+
+    /// The form fitted to a device's caps: lines by its ids (names and choices kept for the ids it shares with the
+    /// form before), a rate it takes, a mode it has, its trigger kinds, reductions and threshold.
+    fn fit(&mut self, d: &DeviceInfo) {
+        let c = &d.caps;
+        let s = &mut self.settings;
+        s.source = d.source.clone();
+        let before = std::mem::take(&mut s.lines);
+        let shared = before.iter().any(|b| c.lines.iter().any(|l| l.id == b.id));
+        s.lines = c
+            .lines
+            .iter()
+            .filter(|l| !l.analog)
+            .enumerate()
+            .map(|(k, l)| match before.iter().find(|b| b.id == l.id) {
+                Some(b) => b.clone(),
+                None => LineChoice {
+                    id: l.id.clone(),
+                    name: l.id.clone(),
+                    on: !shared && k < 4,
+                },
+            })
+            .collect();
+        if !c.modes.is_empty() && !c.modes.contains(&s.mode.mode()) {
+            s.mode = CaptureMode::of(c.modes[0]);
+        }
+        let n = s.lines.iter().filter(|l| l.on).count().max(1);
+        let max = c.max_rate(n, s.mode == CaptureMode::Stream);
+        if let Some(m) = max
+            && s.rate_hz > m
+        {
+            s.rate_hz = m;
+        }
+        if s.rate_hz == 0 {
+            s.rate_hz = max.unwrap_or(1_000_000).min(1_000_000);
+        }
+        if !c.rates.is_empty() && !c.rates.contains(&s.rate_hz) {
+            s.rate_hz = c
+                .rates
+                .iter()
+                .copied()
+                .filter(|r| *r <= s.rate_hz)
+                .max()
+                .or_else(|| c.rates.iter().copied().min())
+                .unwrap_or(s.rate_hz);
+        }
+        if s.trigger.as_ref().is_some_and(|t| !c.triggers.contains(&t.kind)) {
+            s.trigger = None;
+        }
+        if !c.memory.as_ref().is_some_and(|m| m.pretrigger) {
+            s.pretrigger = 0;
+        }
+        s.reductions.retain(|r| c.reductions.contains(&r.kind));
+        if s.threshold_v.is_some() && c.thresholds == Thresholds::Fixed {
+            s.threshold_v = None;
+        }
+    }
+
+    /// A change of the model. A device's work is queued as a task; the rest changes the form.
+    pub fn apply(&mut self, cmd: CaptureCmd, lang: Lang) -> Result<(), String> {
+        use CaptureCmd as C;
+        let needs_device = matches!(cmd, C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast);
+        let before = self.settings.clone();
+        if needs_device && let Some(why) = self.unavailable(lang) {
+            return Err(why.into());
+        }
+        match cmd {
+            C::Refresh => {
+                if !self.busy_with(TaskKind::List) {
+                    self.queue(TaskWhat::List);
+                }
+            }
+            C::OpenDevice(source) => {
+                let source = source.trim().to_string();
+                wireskein_capture::source::split(&source).map_err(|e| e.to_string())?;
+                self.settings.source = source.clone();
+                self.open_error = None;
+                self.queue(TaskWhat::Open {
+                    source,
+                    owner: self.owner.clone(),
+                });
+            }
+            C::Set(s) => {
+                let other = s.source != self.settings.source;
+                self.settings = s;
+                if other && let Some(d) = self.device_for(&self.settings.source).cloned() {
+                    self.fit(&d);
+                }
+            }
+            C::SetLine { id, on } => self.line(&id)?.on = on,
+            C::NameLine { id, name } => self.line(&id)?.name = name,
+            C::AllLines(on) => self.settings.lines.iter_mut().for_each(|l| l.on = on),
+            C::SetRate(r) => self.settings.rate_hz = r,
+            C::SetLength(l) => self.settings.length = l,
+            C::SetMode(m) => {
+                self.settings.mode = m;
+                if m == CaptureMode::Stream && matches!(self.settings.length, Length::Samples(_)) {
+                    let secs = self.settings.length.seconds(self.settings.rate_hz);
+                    self.settings.length = Length::Seconds(secs);
+                }
+            }
+            C::SetSegments(n) => self.settings.segments = n,
+            C::SetTrigger(t) => self.settings.trigger = t,
+            C::SetPretrigger(n) => self.settings.pretrigger = n,
+            C::SetThreshold(v) => self.settings.threshold_v = v,
+            C::SetReduction { line, reduction } => {
+                self.settings.reductions.retain(|r| r.line != line);
+                if let Some((kind, every)) = reduction {
+                    self.settings.reductions.push(Reduction { line, kind, every });
+                }
+            }
+            C::SetOnLoss { stop } => self.settings.on_loss_stop = stop,
+            C::SetSaveTo(p) => self.settings.save_to = p,
+            C::Start => self.start(lang)?,
+            C::Stop => self.stop(),
+            C::RepeatLast => {
+                let last = self.last.clone().ok_or(tr("cap.no_last", lang))?;
+                self.settings = last;
+                self.start(lang)?;
+            }
+            C::Save { .. } => unreachable!("the session saves the recording"),
+            C::SavePreset(name) => {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    return Err(tr("cap.preset_name", lang).into());
+                }
+                let p = Preset {
+                    name: name.clone(),
+                    settings: self.settings.clone(),
+                };
+                match self.presets.iter_mut().find(|p| p.name == name) {
+                    Some(x) => *x = p,
+                    None => self.presets.push(p),
+                }
+            }
+            C::LoadPreset(name) => {
+                let p = self
+                    .presets
+                    .iter()
+                    .find(|p| p.name == name)
+                    .ok_or(format!("{}: {name}", tr("cap.no_preset", lang)))?;
+                let s = p.settings.clone();
+                let open = self.device_for(&s.source).is_none() && !s.source.is_empty();
+                self.settings = s;
+                if open && self.unavailable(lang).is_none() {
+                    self.open_error = None;
+                    self.queue(TaskWhat::Open {
+                        source: self.settings.source.clone(),
+                        owner: self.owner.clone(),
+                    });
+                }
+            }
+            C::RemovePreset(name) => self.presets.retain(|p| p.name != name),
+            C::SetPresets(p) => self.presets = p,
+        }
+        // the problem a start was refused for stands until the form changes or a start is taken
+        if self.settings != before || self.capturing() {
+            self.refused = None;
+        }
+        Ok(())
+    }
+
+    fn line(&mut self, id: &str) -> Result<&mut LineChoice, String> {
+        self.settings
+            .lines
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or(format!("{id}: no such line on the device"))
+    }
+
+    fn start(&mut self, lang: Lang) -> Result<(), String> {
+        if self.capturing() {
+            return Err(tr("cap.running", lang).into());
+        }
+        let req = match self.check(lang) {
+            Ok(r) => r,
+            Err(p) => {
+                let text = p.text.clone();
+                self.refused = Some(p);
+                return Err(text);
+            }
+        };
+        let s = self.settings.clone();
+        let save_to = Some(s.save_to.trim().to_string()).filter(|p| !p.is_empty());
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let h = heard.clone();
+        let ctl = Ctl::new().hearing(move |p| {
+            if let Ok(mut h) = h.lock() {
+                h.backlog_max = h.backlog_max.max(p.backlog);
+                h.times += 1;
+                h.last = Some(p.clone());
+            }
+        });
+        self.next += 1;
+        let run = self.next;
+        self.run = Some(CaptureRun {
+            id: run,
+            settings: s.clone(),
+            state: RunState::Queued,
+            stopping: false,
+            saved: None,
+            losses: vec![],
+            heard,
+            ctl: ctl.clone(),
+        });
+        self.queue(TaskWhat::Capture {
+            run,
+            source: s.source.clone(),
+            req: Box::new(req),
+            save_to,
+            owner: self.owner.clone(),
+            ctl,
+        });
+        self.last = Some(s);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        let Some(r) = self.run.as_mut() else { return };
+        if !matches!(r.state, RunState::Queued | RunState::Running) {
+            return;
+        }
+        r.stopping = true;
+        r.ctl.stop();
+        if r.state == RunState::Queued {
+            let id = r.id;
+            self.pending
+                .retain(|t| !matches!(t.what, TaskWhat::Capture { run, .. } if run == id));
+            if let Some(r) = self.run.as_mut() {
+                r.state = RunState::Failed("stopped before it began".into());
+            }
+        }
+    }
+
+    /// A task given back: its result kept; a capture's recording handed back to be opened.
+    pub fn finish(&mut self, mut task: CaptureTask) -> Option<Captured> {
+        self.out.retain(|(id, _)| *id != task.id);
+        task.run();
+        match task.out.take()? {
+            TaskOut::Listed(r) => {
+                self.listed = true;
+                match r {
+                    Ok((found, failed)) => {
+                        self.devices = found;
+                        self.failures = failed.into_iter().map(|(k, e)| (k, e.to_string())).collect();
+                    }
+                    Err(e) => {
+                        self.devices.clear();
+                        self.failures = vec![(String::new(), e)];
+                    }
+                }
+                None
+            }
+            TaskOut::Opened(r) => {
+                let TaskWhat::Open { source, .. } = &task.what else {
+                    return None;
+                };
+                // an answer for a device the form has left since is dropped
+                if *source != self.settings.source {
+                    return None;
+                }
+                match r {
+                    Ok(d) => {
+                        self.open_error = None;
+                        self.fit(&d);
+                        self.device = Some(d);
+                    }
+                    Err(e) => {
+                        self.device = None;
+                        self.open_error = Some(e);
+                    }
+                }
+                None
+            }
+            TaskOut::Captured(r) => {
+                let TaskWhat::Capture { run, .. } = task.what else {
+                    return None;
+                };
+                let cur = self.run.as_mut().filter(|x| x.id == run)?;
+                match r {
+                    Ok(c) => {
+                        cur.losses = c.doc.losses.clone();
+                        cur.saved = c.saved.clone();
+                        cur.state = RunState::Done {
+                            lost: c.doc.losses.len(),
+                        };
+                        Some(c)
+                    }
+                    Err(e) => {
+                        cur.state = RunState::Failed(e);
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// The capture's progress as numbers (None: no capture started).
+    pub fn progress(&self) -> Option<ProgressView> {
+        let r = self.run.as_ref()?;
+        let h = r.heard();
+        let last = h.last.as_ref();
+        let stage = last.map(|p| p.stage);
+        let fraction = match (last, r.settings.mode) {
+            (_, _) if matches!(r.state, RunState::Done { .. }) => Some(1.0),
+            (Some(p), _) if p.of_bytes.is_some_and(|o| o > 0) => {
+                Some((p.bytes as f64 / p.of_bytes.unwrap_or(1) as f64).clamp(0.0, 1.0))
+            }
+            (Some(p), CaptureMode::Stream) => {
+                let d = r.settings.length.seconds(r.settings.rate_hz);
+                (d > 0.0).then(|| (p.elapsed_s / d).clamp(0.0, 1.0))
+            }
+            _ => None,
+        };
+        Some(ProgressView {
+            state: r.state.clone(),
+            stage,
+            elapsed_s: last.map(|p| p.elapsed_s).unwrap_or(0.0),
+            bytes: last.map(|p| p.bytes).unwrap_or(0),
+            of_bytes: last.and_then(|p| p.of_bytes),
+            fraction,
+            backlog: last.map(|p| p.backlog).unwrap_or(0),
+            backlog_max: h.backlog_max,
+            budget: wireskein_capture::flow::Shape::from_env().budget,
+            losses: match r.state {
+                RunState::Done { lost } => lost,
+                _ => last.map(|p| p.losses).unwrap_or(0),
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_in_steps_up_to_the_fastest() {
+        assert_eq!(rate_steps(10_000), [1_000, 2_000, 5_000, 10_000]);
+        assert_eq!(rate_steps(30_000), [1_000, 2_000, 5_000, 10_000, 20_000, 30_000]);
+        assert!(rate_steps(0).is_empty());
+    }
+
+    #[test]
+    fn a_reason_is_put_on_its_field() {
+        for (r, f) in [
+            ("threshold 7 V: this device takes 0 to 5 V", Field::Threshold),
+            (
+                "a pretrigger: this device keeps no samples before its trigger",
+                Field::Pretrigger,
+            ),
+            ("trigger rise: this device has no trigger", Field::Trigger),
+            ("a stream is started at once: no trigger", Field::Trigger),
+            ("mode stream: this device does oneshot, repeat", Field::Mode),
+            (
+                "repeat needs samples and segments (how many acquisitions, 1 or more)",
+                Field::Segments,
+            ),
+            (
+                "300000000 Hz with 2 lines: this device takes 200000000 Hz at most",
+                Field::Rate,
+            ),
+            ("5 Hz: this device takes 1000, 2000", Field::Rate),
+            (
+                "70000000 samples of 8 lines: this device keeps 67108864 at most (1 bytes of memory)",
+                Field::Length,
+            ),
+            ("a stream needs duration_s (how long)", Field::Length),
+            ("A: this device does not reduce a line (any_high)", Field::Reductions),
+            ("A=D40: no such line on this device (its lines: D0)", Field::Lines),
+            ("40 lines: more than this device takes", Field::Lines),
+        ] {
+            assert_eq!(field_of(r), f, "{r}");
+        }
+    }
+}

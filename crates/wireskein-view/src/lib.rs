@@ -21,6 +21,8 @@
 //! - the state: [`session`] (all of it, changed by [`command`]s), [`layout`] (the channels' names, colours, order,
 //!   groups, buses and radix), [`markers`], [`measure`] (cursors, edges and glitches), [`search`], [`list`] (a
 //!   results list's model), [`overview`] (the minimap's model);
+//! - capturing: [`capture`] (the capture panel's model: devices, the form from a device's caps, the capture as a
+//!   task the frontend runs on a thread, presets);
 //! - around it: [`command`] (ids, labels in English and Japanese, keys, the palette), [`text`] (the UI's strings),
 //!   [`export`] (tables as CSV / JSON, a range as a recording), [`ext`] (extension points left open);
 //! - [`synth`]: made-up captures, for tests, benches and a demo.
@@ -31,6 +33,7 @@
 pub mod analog;
 pub mod analysis;
 pub mod ann;
+pub mod capture;
 pub mod command;
 pub mod digital;
 pub mod document;

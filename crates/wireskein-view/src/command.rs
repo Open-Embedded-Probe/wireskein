@@ -106,6 +106,8 @@ pub enum Command {
         spec: Value,
     },
     CancelJob(JobId),
+    /// the capture panel: devices, the form, start / stop, presets (`crate::capture`)
+    Capture(crate::capture::CaptureCmd),
     CancelAllJobs,
     /// a bus decoded by hand (lines, protocol and settings chosen; `protocols::check` says what is wrong): the
     /// buses asked for so far decoded together in place of the automatic analysis
@@ -415,6 +417,20 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
     c("app.open_run", "Open a test run…", "試験の run を開く…", None),
     c("app.capture", "Capture…", "取り込み…", None),
+    c("capture.start", "Start the capture", "取り込みを始める", Some("F5")),
+    c("capture.stop", "Stop the capture", "取り込みを止める", Some("Shift+F5")),
+    c(
+        "capture.repeat",
+        "Capture again as last time",
+        "前回と同じに取り込む",
+        Some("Ctrl+F5"),
+    ),
+    c(
+        "capture.refresh",
+        "List the capture devices again",
+        "取り込みの機材を一覧し直す",
+        None,
+    ),
     c("analysis.run", "Analyze again", "解析し直す", Some("Ctrl+R")),
     c(
         "analysis.manual",

@@ -177,6 +177,10 @@ impl Document {
             analog.push(AnalogLine::new(&a.name, unit, t0, tick_hz / rate, vals));
         }
         let number = parts[part].number;
+        // the capture's meta under the part's own, as a file's reader gives a part (a capture taken here comes with
+        // its meta at the capture's level only)
+        let mut meta = cap.meta;
+        meta.extend(std::mem::take(&mut p.meta));
         Ok(Document {
             title: title.into(),
             source,
@@ -192,7 +196,7 @@ impl Document {
             lines,
             io_lines,
             analog,
-            meta: p.meta,
+            meta,
             markers: MarkerSet::from_file(markers, number),
             notes: notes.iter().map(Note::from_j).collect(),
             analysis: None,

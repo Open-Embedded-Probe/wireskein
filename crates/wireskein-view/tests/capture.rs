@@ -1,0 +1,422 @@
+//! The capture panel's model driven only by commands, against the demo device (no hardware; never an OEP probe):
+//! list → open → the form fitted to the caps → its problems on their fields → capture → the result opened → a loss
+//! shown; a device that keeps its samples in memory, a stall within the budget, a firmware not there, a stop,
+//! presets, saving, repeating the last.
+
+use wireskein_capture::driver::Stage;
+use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, RunState, TaskKind, Trigger};
+use wireskein_view::command::Command;
+use wireskein_view::overview::SpanKind;
+use wireskein_view::{Lang, Session};
+
+fn demo() -> wireskein_capture::Registry {
+    wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo))
+}
+
+fn session() -> Session {
+    let mut s = Session::new();
+    s.set_capture_registry(demo());
+    s
+}
+
+fn cap(s: &mut Session, c: K) -> Result<(), String> {
+    s.apply(Command::Capture(c)).map(|_| ())
+}
+
+/// A device opened (its task run here) and the lines D0 and D3 taken as A and B.
+fn open(s: &mut Session, source: &str) {
+    cap(s, K::OpenDevice(source.into())).unwrap();
+    s.step_capture_tasks();
+    assert!(s.capture.open_error.is_none(), "{:?}", s.capture.open_error);
+    assert_eq!(s.capture.device.as_ref().unwrap().source, source);
+}
+
+fn lines_a_b(s: &mut Session) {
+    cap(s, K::AllLines(false)).unwrap();
+    for (id, name) in [("D0", "A"), ("D3", "B")] {
+        cap(
+            s,
+            K::SetLine {
+                id: id.into(),
+                on: true,
+            },
+        )
+        .unwrap();
+        cap(
+            s,
+            K::NameLine {
+                id: id.into(),
+                name: name.into(),
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(feature = "native")]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("wsk-view-cap-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn list_open_form_check_capture_and_a_loss_shown() {
+    // nothing known: said, not a panic
+    let mut s = Session::new();
+    let e = cap(&mut s, K::Refresh).unwrap_err();
+    assert!(e.contains("No kind"), "{e}");
+
+    let mut s = session();
+    assert_eq!(s.capture.kinds(), ["demo"]);
+    cap(&mut s, K::Refresh).unwrap();
+    assert!(s.capture.busy_with(TaskKind::List));
+    s.step_capture_tasks();
+    assert!(s.capture.listed && s.capture.failures.is_empty());
+    assert_eq!(s.capture.devices[0].source, "demo:counter");
+
+    // no device yet: the form says so on its device field, and Start is refused there
+    let f = s.capture.form(Lang::En);
+    assert_eq!(f.problem.unwrap().field, Field::Device);
+    assert!(cap(&mut s, K::Start).is_err());
+    assert_eq!(s.capture.refused.as_ref().unwrap().field, Field::Device);
+
+    // opened: its facts and caps, the form fitted (its 8 lines by their ids, the first 4 on)
+    open(&mut s, "demo:counter?lines=8&chunk=4096");
+    let d = s.capture.device.clone().unwrap();
+    assert_eq!(d.facts["model"], "demo counter");
+    assert_eq!(d.caps.lines.len(), 8);
+    let st = &s.capture.settings;
+    assert_eq!(st.lines.len(), 8);
+    assert_eq!(st.lines.iter().filter(|l| l.on).count(), 4);
+    assert_eq!(st.lines[2].name, "D2");
+    let f = s.capture.form(Lang::En);
+    assert!(f.problem.is_none(), "{:?}", f.problem);
+    assert_eq!(f.rate_max, Some(200_000_000));
+    assert!(f.rate_free && f.rates.contains(&1_000_000) && f.rates.last() == Some(&200_000_000));
+    assert_eq!(f.modes, CaptureMode::ALL);
+    assert!(f.triggers.is_empty(), "a streaming demo has no trigger");
+    assert!(f.max_samples.is_none());
+
+    // each problem on its field, the device's reasons as it gives them
+    lines_a_b(&mut s);
+    let problem = |s: &Session| s.capture.check(Lang::En).unwrap_err();
+    cap(&mut s, K::SetRate(300_000_000)).unwrap();
+    let p = problem(&s);
+    assert_eq!(p.field, Field::Rate);
+    assert!(p.text.contains("200000000 Hz at most"), "{}", p.text);
+    cap(&mut s, K::SetRate(1_000_000)).unwrap();
+    cap(&mut s, K::SetThreshold(Some(7.0))).unwrap();
+    assert_eq!(problem(&s).field, Field::Threshold);
+    cap(&mut s, K::SetThreshold(Some(3.3))).unwrap();
+    cap(
+        &mut s,
+        K::SetTrigger(Some(Trigger {
+            line: "D0".into(),
+            kind: "rise".into(),
+        })),
+    )
+    .unwrap();
+    let p = problem(&s);
+    assert_eq!(p.field, Field::Trigger);
+    assert!(p.text.contains("has no trigger"), "{}", p.text);
+    cap(&mut s, K::SetTrigger(None)).unwrap();
+    cap(
+        &mut s,
+        K::NameLine {
+            id: "D3".into(),
+            name: "A".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(problem(&s).field, Field::Lines);
+    cap(
+        &mut s,
+        K::NameLine {
+            id: "D3".into(),
+            name: "B".into(),
+        },
+    )
+    .unwrap();
+    cap(&mut s, K::AllLines(false)).unwrap();
+    let p = problem(&s);
+    assert_eq!((p.field, p.text.as_str()), (Field::Lines, "Choose at least one line"));
+    lines_a_b(&mut s);
+    cap(&mut s, K::SetMode(CaptureMode::Repeat)).unwrap();
+    cap(&mut s, K::SetSegments(0)).unwrap();
+    assert_eq!(problem(&s).field, Field::Segments);
+    cap(&mut s, K::SetMode(CaptureMode::OneShot)).unwrap();
+    cap(&mut s, K::SetLength(Length::Samples(0))).unwrap();
+    assert_eq!(problem(&s).field, Field::Length);
+    // in Japanese, the form's own checks
+    cap(&mut s, K::SetLength(Length::Samples(100_000))).unwrap();
+    cap(&mut s, K::SetRate(0)).unwrap();
+    assert_eq!(s.capture.check(Lang::Ja).unwrap_err().text, "速さを決めてください");
+    cap(&mut s, K::SetRate(1_000_000)).unwrap();
+
+    // a one-shot: taken, opened as the recording, nothing lost
+    assert!(s.capture.form(Lang::En).problem.is_none());
+    cap(&mut s, K::Start).unwrap();
+    assert!(s.capture.capturing());
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Queued);
+    assert!(cap(&mut s, K::Start).unwrap_err().contains("running"));
+    assert!(s.step_capture_tasks());
+    let r = s.capture.run.as_ref().unwrap();
+    assert_eq!(r.state, RunState::Done { lost: 0 });
+    let doc = s.doc.as_ref().unwrap();
+    assert_eq!(
+        doc.lines.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+    assert_eq!(doc.n_ticks, 100_000);
+    assert_eq!(doc.tick_hz, 1e6);
+    assert!(!doc.failed());
+    assert_eq!(doc.meta["source"], "demo:counter?lines=8&chunk=4096");
+    // D3 is a square wave of 16 samples: its first changes at 8 and 16
+    assert_eq!(&doc.io_lines[1].edges[..2], &[8, 16]);
+    let p = s.capture.progress().unwrap();
+    assert_eq!(p.fraction, Some(1.0));
+    assert_eq!(p.losses, 0);
+    assert!(p.bytes > 0 && p.budget > 0);
+
+    // a stream through a device that drops chunk 3: the loss stops it, what came is kept and the recording is a
+    // failure (the panel and the minimap show it)
+    open(&mut s, "demo:counter?lines=8&chunk=4096&drop=3");
+    assert_eq!(s.capture.settings.lines[3].name, "B", "names kept for the same ids");
+    cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
+    assert_eq!(s.capture.settings.length, Length::Seconds(0.1));
+    cap(&mut s, K::SetLength(Length::Seconds(0.5))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    let r = s.capture.run.as_ref().unwrap();
+    assert_eq!(r.state, RunState::Done { lost: 1 });
+    assert!(r.losses[0].stopped, "{:?}", r.losses);
+    assert_eq!(s.capture.progress().unwrap().losses, 1);
+    let doc = s.doc.as_ref().unwrap();
+    assert!(doc.failed());
+    assert_eq!(doc.n_ticks, 3 * 4096);
+    let strip = s.part_strip(400.0).unwrap();
+    assert!(
+        strip.spans.iter().any(|x| matches!(x.kind, SpanKind::Loss { .. })),
+        "the loss is on the minimap's strip"
+    );
+}
+
+#[test]
+fn a_memory_device_its_trigger_and_what_it_refuses() {
+    let mut s = session();
+    open(&mut s, "demo:?type=memory&lines=8&read=20M&chunk=8192");
+    // a mode it does not have is fitted away; its memory and trigger are offered
+    cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
+    assert_eq!(s.capture.check(Lang::En).unwrap_err().field, Field::Mode);
+    cap(&mut s, K::SetMode(CaptureMode::OneShot)).unwrap();
+    lines_a_b(&mut s);
+    let f = s.capture.form(Lang::En);
+    assert_eq!(f.modes, [CaptureMode::OneShot, CaptureMode::Repeat]);
+    assert!(f.triggers.contains(&"fall".to_string()) && f.pretrigger);
+    assert_eq!(f.max_samples, Some(64 << 20));
+    cap(&mut s, K::SetLength(Length::Samples(70_000_000))).unwrap();
+    let p = s.capture.check(Lang::En).unwrap_err();
+    assert_eq!(p.field, Field::Length);
+    assert!(p.text.contains("keeps 67108864 at most"), "{}", p.text);
+    // a pretrigger without a trigger, a trigger on a line not taken
+    cap(&mut s, K::SetLength(Length::Samples(50_000))).unwrap();
+    cap(&mut s, K::SetPretrigger(10)).unwrap();
+    assert_eq!(s.capture.check(Lang::En).unwrap_err().field, Field::Pretrigger);
+    cap(
+        &mut s,
+        K::SetTrigger(Some(Trigger {
+            line: "D4".into(),
+            kind: "fall".into(),
+        })),
+    )
+    .unwrap();
+    assert_eq!(s.capture.check(Lang::En).unwrap_err().field, Field::Trigger);
+    cap(
+        &mut s,
+        K::SetLine {
+            id: "D4".into(),
+            on: true,
+        },
+    )
+    .unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    let p = s.capture.progress().unwrap();
+    assert_eq!(p.stage, Some(Stage::Reading), "read out last");
+    assert_eq!(p.of_bytes, Some(50_000));
+    let doc = s.doc.as_ref().unwrap();
+    assert_eq!(doc.n_ticks, 50_000);
+    assert_eq!(doc.meta["trigger_sample"], 10);
+    // D4 falls at the trigger's sample (10)
+    let d4 = doc.line_index("D4").unwrap();
+    assert!(doc.io_lines[d4].edges.contains(&10));
+}
+
+#[test]
+fn a_stall_within_the_budget_loses_nothing_and_its_backlog_is_shown() {
+    let mut s = session();
+    // the spool held until 1 MiB waits behind it (an event, not a time: the same on a busy host)
+    open(&mut s, "demo:?lines=8&chunk=16384&stall=backlog:1048576&budget=64");
+    lines_a_b(&mut s);
+    cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
+    cap(&mut s, K::SetRate(4_000_000)).unwrap();
+    cap(&mut s, K::SetLength(Length::Seconds(0.6))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    let doc = s.doc.as_ref().unwrap();
+    assert!(!doc.failed());
+    let flow = &doc.meta["probe"]["link"]["flow"];
+    assert!(flow["backlog_max"].as_u64().unwrap() >= 1 << 20, "{flow}");
+}
+
+#[test]
+fn a_firmware_not_there_is_said_on_opening() {
+    let mut s = session();
+    cap(&mut s, K::OpenDevice("demo:?firmware=wsk-view-test-absent.bin".into())).unwrap();
+    s.step_capture_tasks();
+    let e = s.capture.open_error.clone().unwrap();
+    assert!(
+        e.contains("wsk-view-test-absent.bin") && e.contains("WIRESKEIN_FIRMWARE_DEMO"),
+        "{e}"
+    );
+    assert!(s.capture.device.is_none());
+    assert_eq!(s.capture.form(Lang::En).problem.unwrap().field, Field::Device);
+    // a source that is no source
+    assert!(cap(&mut s, K::OpenDevice("nothing".into())).is_err());
+    cap(&mut s, K::OpenDevice("nope:x".into())).unwrap();
+    s.step_capture_tasks();
+    assert!(s.capture.open_error.as_ref().unwrap().contains("unknown source 'nope'"));
+}
+
+#[test]
+fn a_stream_stopped_ends_complete_and_is_opened() {
+    let mut s = session();
+    open(&mut s, "demo:?lines=8");
+    lines_a_b(&mut s);
+    cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
+    cap(&mut s, K::SetLength(Length::Seconds(30.0))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    // the frontend's thread runs it; the panel stops it
+    let mut t = s.take_capture_task().unwrap();
+    assert_eq!(t.kind(), TaskKind::Capture);
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Running);
+    let th = std::thread::spawn(move || {
+        t.run();
+        t
+    });
+    let t0 = std::time::Instant::now();
+    while s.capture.progress().unwrap().stage.is_none() && t0.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let p = s.capture.progress().unwrap();
+    assert_eq!(p.stage, Some(Stage::Taking));
+    assert!(p.fraction.is_some_and(|f| f < 0.5), "{p:?}");
+    cap(&mut s, K::Stop).unwrap();
+    assert!(s.capture.run.as_ref().unwrap().stopping);
+    let t = th.join().unwrap();
+    assert!(t0.elapsed().as_secs() < 10);
+    assert!(s.finish_capture_task(t));
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    assert!(!s.doc.as_ref().unwrap().failed());
+}
+
+/// (feature `native`: saving to a file)
+#[cfg(feature = "native")]
+#[test]
+fn presets_saving_repeating_and_the_commands() {
+    use wireskein_view::capture::{Preset, Settings};
+    let dir = scratch("save");
+    let mut s = session();
+    open(&mut s, "demo:?lines=8&pace=fast");
+    lines_a_b(&mut s);
+    cap(&mut s, K::SetLength(Length::Samples(5000))).unwrap();
+    cap(&mut s, K::SavePreset("two lines".into())).unwrap();
+    let kept = s.capture.settings.clone();
+    cap(&mut s, K::SetRate(2_000_000)).unwrap();
+    cap(&mut s, K::LoadPreset("two lines".into())).unwrap();
+    assert_eq!(s.capture.settings, kept);
+    assert!(cap(&mut s, K::SavePreset(" ".into())).is_err());
+    assert!(cap(&mut s, K::LoadPreset("nope".into())).is_err());
+    // as the app keeps them: serde, and put back
+    let json = serde_json::to_string(&s.capture.presets).unwrap();
+    let back: Vec<Preset> = serde_json::from_str(&json).unwrap();
+    let mut s2 = session();
+    s2.apply(Command::Capture(K::SetPresets(back))).unwrap();
+    // a preset of a device not open opens it
+    cap(&mut s2, K::LoadPreset("two lines".into())).unwrap();
+    assert!(s2.capture.busy_with(TaskKind::Open));
+    s2.step_capture_tasks();
+    assert_eq!(
+        s2.capture.settings, kept,
+        "the preset kept as loaded once its device was opened"
+    );
+    cap(&mut s, K::RemovePreset("two lines".into())).unwrap();
+    assert!(s.capture.presets.is_empty());
+    // a form as a command: a log replays it
+    let c = Command::Capture(K::Set(Settings {
+        rate_hz: 500_000,
+        ..kept.clone()
+    }));
+    let c2: Command = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    s.apply(c2).unwrap();
+    assert_eq!(s.capture.settings.rate_hz, 500_000);
+
+    // repeat last: nothing yet, then the last one's settings again
+    assert!(cap(&mut s, K::RepeatLast).is_err());
+    assert_eq!(s.command_for("capture.start"), Some(Command::Capture(K::Start)));
+    let f5 = wireskein_view::KeyChord::parse("F5").unwrap();
+    s.apply(s.command_for_key(&f5).unwrap()).unwrap();
+    s.step_capture_tasks();
+    assert_eq!(s.doc.as_ref().unwrap().n_ticks, 5000);
+    cap(&mut s, K::SetRate(1_000_000)).unwrap();
+    let again = s.command_for("capture.repeat").unwrap();
+    s.apply(again).unwrap();
+    s.step_capture_tasks();
+    assert_eq!(s.capture.settings.rate_hz, 500_000);
+    assert_eq!(s.doc.as_ref().unwrap().tick_hz, 500_000.0);
+
+    // in memory, then saved as .wireskein, and markers with it
+    s.apply(Command::AddMarker {
+        t: Some(100),
+        name: Some("here".into()),
+    })
+    .unwrap();
+    let out = dir.join("taken.wireskein");
+    cap(
+        &mut s,
+        K::Save {
+            path: out.to_string_lossy().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().title, "taken.wireskein");
+    assert_eq!(
+        s.capture.run.as_ref().unwrap().saved.as_deref(),
+        Some(out.to_str().unwrap())
+    );
+    let back = wireskein_view::Document::open_path(&out, 0).unwrap();
+    assert_eq!(back.n_ticks, 5000);
+    assert_eq!(back.markers.len(), 1);
+    // a recording from a file is not saved this way
+    assert!(
+        cap(
+            &mut s,
+            K::Save {
+                path: out.to_string_lossy().into()
+            }
+        )
+        .is_err()
+    );
+
+    // written as it ends
+    let out2 = dir.join("direct.wireskein");
+    cap(&mut s, K::SetSaveTo(out2.to_string_lossy().into())).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    assert!(out2.exists());
+    assert_eq!(s.doc.as_ref().unwrap().title, "direct.wireskein");
+    let _ = std::fs::remove_dir_all(&dir);
+}
