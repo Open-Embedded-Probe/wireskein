@@ -407,6 +407,31 @@ fn a_recording_compared_from_its_bytes() {
     let n = c.s.doc.as_ref().unwrap().n_ticks;
     c.apply_json(&json!({"SetCursor": {"which": "B", "t": n}}).to_string());
     assert!(state(&c)["measure"]["ref_pair"].is_array());
+    // the differences of the two, as the panel lists them, stepped through and with another tolerance
+    let main = c.s.doc.as_ref().unwrap();
+    let rf = c.s.reference.as_ref().unwrap();
+    let want = wireskein_view::compare::DiffWork::new(main, rf, None).run();
+    settle(&mut c, None);
+    let d = state(&c)["reference"]["differences"].clone();
+    assert_eq!(d["finding"], json!(false), "{d}");
+    assert_eq!(d["default"], json!(true));
+    assert_eq!(d["count"], json!(want.items.len()), "{d}");
+    if want.items.is_empty() {
+        assert!(d["why"].is_string(), "{d}");
+    } else {
+        assert_eq!(d["items"][0]["name"], json!(want.items[0].name));
+        assert_eq!(c.apply_json("\"NextDifference\"")["ok"], json!(true));
+        assert!(state(&c)["reference"]["differences"]["shown"].is_number());
+    }
+    let r = c.apply_json(&json!({"SetDiffTolerance": {"seconds": 1.0}}).to_string());
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(state(&c)["reference"]["differences"]["finding"], json!(true));
+    settle(&mut c, None);
+    let d = state(&c)["reference"]["differences"].clone();
+    assert_eq!(
+        (d["default"].clone(), d["tolerance_s"].clone()),
+        (json!(false), json!(1.0))
+    );
     assert_eq!(c.apply_json("\"CloseReference\"")["ok"], json!(true));
     assert_eq!(state(&c)["reference"], Value::Null);
 }

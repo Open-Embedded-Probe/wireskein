@@ -79,6 +79,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("job.analysis", "Analysis", "解析"),
     ("job.decode", "Decode", "デコード"),
     ("job.verify", "Verify the run", "run の確かめ"),
+    ("job.compare", "Compare the recordings", "記録を比べる"),
     // the recording compared (a reference beside the main one)
     ("panel.compare", "Compare", "比べる"),
     ("ref.title", "Compared:", "比べる記録:"),
@@ -111,6 +112,44 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("ref.open", "Open…", "開く…"),
     ("ref.close", "Close", "閉じる"),
+    // the differences of the two
+    // the file open changed on its disk
+    (
+        "disk.changed",
+        "The file changed on disk since it was read",
+        "読んだ後にファイルがディスクで変わりました",
+    ),
+    ("disk.reload", "Reload", "読み直す"),
+    ("disk.keep", "Keep this one", "このままにする"),
+    (
+        "disk.not_a_file",
+        "The recording open is not a file on a disk",
+        "開いている記録はディスクのファイルではありません",
+    ),
+    ("ref.diffs", "Differences", "違い"),
+    (
+        "ref.diff_hint",
+        "Where a line of the same name in both is at another level for longer than the tolerance, after alignment",
+        "合わせた後、両方にある同じ名前の線のレベルが許す長さより長く違う所",
+    ),
+    ("ref.diff_tol", "Tolerance (s)", "許す長さ（秒）"),
+    ("ref.diff_default", "Default", "既定"),
+    ("ref.diff_finding", "Looking for the differences", "違いを探しています"),
+    ("ref.no_diffs", "No differences", "違いはありません"),
+    (
+        "ref.no_common",
+        "No line of the same name in both",
+        "同じ名前の線がありません",
+    ),
+    (
+        "ref.no_overlap",
+        "The two do not overlap in time",
+        "2 つの時刻が重なりません",
+    ),
+    ("ref.diffs_more", "more not looked for", "その先は探していません"),
+    ("ref.no_more_diffs", "No more differences", "違いはもうありません"),
+    ("ref.prev_diff", "◀ Previous", "◀ 前へ"),
+    ("ref.next_diff", "Next ▶", "次へ ▶"),
     ("web.ref_open", "Open a recording to compare", "比べる記録を開く"),
     ("job.pending", "waiting", "待ち"),
     ("job.running", "running", "実行中"),
@@ -323,6 +362,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Verifying the run: its results and sections come when it is done",
         "run を確かめています。終わると結果と区間が出ます",
     ),
+    ("ui.run_judged", "sections judged", "確かめた区間"),
     (
         "ui.run_failed",
         "The run could not be verified",

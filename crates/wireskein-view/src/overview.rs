@@ -28,6 +28,8 @@ pub enum MarkKind {
     Marker,
     /// the selected range
     Selection,
+    /// a difference of the main recording and the reference (`compare::Differences`)
+    Difference,
 }
 
 /// A mark of the overview, in its pixels.
@@ -64,11 +66,63 @@ pub struct Overview {
     pub marks: Vec<Mark>,
     /// each wave view's window (x0, x1)
     pub windows: Vec<(f32, f32)>,
+    /// the reference recording on the same pixels (`Session::overview` with a reference open)
+    pub reference: Option<RefOverview>,
+}
+
+/// The reference recording on the main one's overview: its activity on the main one's time, and where it lies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RefOverview {
+    /// as `Overview::density`, a pixel of the main one's overview each (0 where the reference has nothing)
+    pub density: Vec<f32>,
+    /// pixels of it not summarised yet
+    pub unknown: Vec<bool>,
+    /// the pixels it spans (x0 to x1, cut to the overview)
+    pub x0: f32,
+    pub x1: f32,
+}
+
+impl RefOverview {
+    /// The reference across the main recording's `width` pixels.
+    pub fn build(main: &Document, r: &crate::compare::Reference, width: usize) -> RefOverview {
+        let width = width.max(1);
+        let fit = Viewport::fit(main.n_ticks, width as f32);
+        let (a, b) = (fit.x_of(r.to_main(0.0)), fit.x_of(r.to_main(r.doc.n_ticks as f64)));
+        let (x0, x1) = (a.clamp(0.0, width as f32), b.clamp(0.0, width as f32));
+        let mut density = vec![0.0; width];
+        let mut unknown = vec![false; width];
+        let (p0, p1) = (x0.floor() as usize, (x1.ceil() as usize).min(width));
+        if p1 > p0 {
+            // the reference's ticks under pixels p0..p1, as a view of its own
+            let vp = Viewport {
+                t0: r.to_ref(fit.t_of(p0 as f32)),
+                tpp: fit.tpp / r.scale,
+                width: (p1 - p0) as f32,
+            };
+            let (acc, unk) = activity_in(&r.doc, &vp, p1 - p0);
+            let max = acc.iter().copied().max().unwrap_or(0).max(1) as f32;
+            for (k, (&c, &u)) in acc.iter().zip(&unk).enumerate() {
+                density[p0 + k] = if c == 0 { 0.0 } else { (c as f32 / max).sqrt().max(0.08) };
+                unknown[p0 + k] = u;
+            }
+        }
+        RefOverview {
+            density,
+            unknown,
+            x0,
+            x1: x1.max(x0 + 1.0),
+        }
+    }
 }
 
 /// The activity of a part across `width` pixels: changes a pixel, and which pixels are not summarised yet.
 pub fn activity(doc: &Document, width: usize) -> (Vec<u64>, Vec<bool>) {
-    let fit = Viewport::fit(doc.n_ticks, width as f32);
+    activity_in(doc, &Viewport::fit(doc.n_ticks, width as f32), width)
+}
+
+/// The activity of a part across the `width` pixels of `fit`.
+pub fn activity_in(doc: &Document, fit: &Viewport, width: usize) -> (Vec<u64>, Vec<bool>) {
+    let fit = *fit;
     let mut acc = vec![0u64; width];
     let mut unknown = vec![false; width];
     let mut lv = LineView::default();
@@ -171,6 +225,7 @@ impl Overview {
             unknown,
             marks: Overview::marks(doc, &fit, hits, selection),
             windows: windows.iter().map(|v| (fit.x_of(v.t0), fit.x_of(v.t1()))).collect(),
+            reference: None,
         }
     }
 }

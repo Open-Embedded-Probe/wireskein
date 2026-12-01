@@ -204,12 +204,18 @@ sections along the time axis, cursors and their measurements, markers with names
 file, channel names, colours, order, groups and buses, a decode added by hand from the core's list of protocols, a
 search by words over the decoded items, exports (a table as CSV / JSON, the selected range as a recording, the view
 as PNG), every command in a palette (English or Japanese names) and on keys of your own, in English or Japanese.
-A test run's verification runs in the background with its progress, its captures open meanwhile. A merge of
+A test run's verification runs in the background, its progress moving a section at a time (the sections judged
+counted), its captures open meanwhile. A merge of
 decoded items too narrow to tell apart (and the overview) shows the share of them that are errors, doubtful or
 unread, each in its colour as tall as its share, so a few errors among many stay a thin line. A second recording
 can be compared (the Compare panel): its lines are drawn under the main one's on the same time, aligned by an
 alignment either file holds, the probe's clock or the wall clock where both have it, else by a marker in each or by
-hand, and the cursors measure across both (an edge of one to an edge of the other).
+hand, and the cursors measure across both (an edge of one to an edge of the other). It shows on the overview too,
+with the differences of the two: where a line of the same name in both is at another level for longer than a
+tolerance you set (by default 3 samples of the coarser rate), found from both recordings' edges, listed in the
+Compare panel and stepped through (`Alt+D`, `Alt+Shift+D`). When another tool writes the open file, a bar says so at
+once (the app looks at the file's size and time every second): reload it (what is unsaved is asked about first) or
+keep this one.
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its

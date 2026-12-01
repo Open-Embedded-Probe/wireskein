@@ -91,6 +91,12 @@ pub enum Command {
     /// another part of the recording open
     OpenPart(usize),
     Close,
+    /// the recording open read again from its file (feature `native`): another tool changed it on its disk
+    /// (`Session::file_changed_on_disk`). Its part and views kept; what is unsaved is asked about first
+    Reload,
+    /// the recording open kept as it is although its file changed on its disk: not told again until the file
+    /// changes again (a save still asks before writing over it)
+    KeepOpenVersion,
     /// the app is to close: at once, or once the question about an unsaved recording is answered
     /// (`Session::take_quit`, `Session::confirm`)
     Quit,
@@ -155,6 +161,16 @@ pub enum Command {
     CloseReference,
     /// the reference aligned again, another way (a pair of markers, an offset by hand)
     AlignReference(crate::compare::AlignBy),
+    /// how long the main recording and the reference may disagree on a line before it is a difference, in seconds
+    /// (None: `compare::DIFF_TOLERANCE_SAMPLES` of the coarser rate); the differences found again
+    SetDiffTolerance {
+        seconds: Option<f64>,
+    },
+    /// the next / previous difference of the two (from the one shown, else from the view's centre) shown
+    NextDifference,
+    PrevDifference,
+    /// a difference shown (an index of `Session::differences`' items)
+    ShowDifference(usize),
 
     // background work
     /// analyze the part (hints as analyze takes them; `{}` for none)
@@ -485,6 +501,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("app.lang_en", "Show in English", "英語で表示", None),
     c("app.lang_ja", "Show in Japanese", "日本語で表示", None),
     c("file.close", "Close the recording", "記録を閉じる", Some("Ctrl+W")),
+    c(
+        "file.reload",
+        "Read the recording again from its file",
+        "記録をファイルから読み直す",
+        None,
+    ),
     c("file.next_part", "Next part", "次の区画", Some("Ctrl+PageDown")),
     c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
     c("app.open_run", "Open a test run…", "試験の run を開く…", None),
@@ -506,6 +528,18 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "Align the compared recording again",
         "比べる記録を合わせ直す",
         None,
+    ),
+    c(
+        "reference.next_diff",
+        "Next difference from the compared recording",
+        "比べる記録との次の違い",
+        Some("Alt+D"),
+    ),
+    c(
+        "reference.prev_diff",
+        "Previous difference from the compared recording",
+        "比べる記録との前の違い",
+        Some("Alt+Shift+D"),
     ),
     c("capture.start", "Start the capture", "取り込みを始める", Some("F5")),
     c("capture.stop", "Stop the capture", "取り込みを止める", Some("Shift+F5")),

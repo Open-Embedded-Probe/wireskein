@@ -873,6 +873,92 @@ fn a_file_changed_on_the_disk_is_asked_about_before_a_save() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The file open changed on its disk is told at once (`file_changed_on_disk`, as a frontend polls it): reloaded
+/// (the unsaved markers asked about first; its part and views kept) or kept as it is (not told again until it
+/// changes again); our own writes are not a change.
+#[cfg(feature = "native")]
+#[test]
+fn a_file_changed_on_the_disk_told_reloaded_or_kept() {
+    use wireskein_view::session::{Answer, Reason, Then};
+    let dir = std::env::temp_dir().join(format!("wireskein-view-reload-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let mut s = Session::new();
+    // not a file: never changed
+    assert!(!s.file_changed_on_disk());
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    assert!(!s.file_changed_on_disk());
+    // our own markers and note: not a change
+    s.apply(Command::AddMarker {
+        t: Some(5000),
+        name: Some("mine".into()),
+    })
+    .unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::AddNote { text: "mine".into() }).unwrap();
+    assert!(!s.file_changed_on_disk());
+    // another tool: told; kept as it is, not told again until it changes again
+    let other = |text: &str| {
+        wireskein_io::attach::note(&path, &wireskein_io::j::J::from(text), &[]).unwrap();
+    };
+    other("theirs");
+    assert!(s.file_changed_on_disk());
+    s.apply(Command::KeepOpenVersion).unwrap();
+    assert!(!s.file_changed_on_disk());
+    // a save still asks before writing over it
+    s.apply(Command::AddMarker {
+        t: Some(6000),
+        name: None,
+    })
+    .unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    assert_eq!(s.confirm().unwrap().reason, Reason::Changed);
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    // it changes again (a different stamp: a later time or another size): told again
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    other("theirs again");
+    assert!(s.file_changed_on_disk());
+    // reloaded with a marker unsaved: asked first, cancel keeps it all
+    s.apply(Command::ShowRange { t0: 2000.0, t1: 3000.0 }).unwrap();
+    s.apply(Command::Reload).unwrap();
+    let c = s.confirm().unwrap().clone();
+    assert_eq!(
+        (c.reason, &c.then),
+        (Reason::Unsaved, &Then::Command(Box::new(Command::Reload)))
+    );
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().markers.iter().count(), 2);
+    assert!(s.file_changed_on_disk());
+    // discarded: read again, the file's markers and notes (theirs too), the view where it was, nothing to tell
+    s.apply(Command::Reload).unwrap();
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.markers.iter().count(), 1, "the unsaved marker let go");
+    assert_eq!(wireskein_io::attach::notes(&path).unwrap().len(), 3);
+    assert!(!s.file_changed_on_disk() && s.unsaved().is_none());
+    let vp = s.view().vp;
+    assert!((vp.t0 - 2000.0).abs() < 1.0 && (vp.t1() - 3000.0).abs() < 1.0, "{vp:?}");
+    // the file gone: told; a reload says why it could not and keeps the recording open
+    std::fs::rename(&path, dir.join("b.wireskein")).unwrap();
+    assert!(s.file_changed_on_disk());
+    s.apply(Command::KeepOpenVersion).unwrap();
+    assert!(s.file_changed_on_disk(), "a file gone is still told");
+    assert!(s.apply(Command::Reload).is_err());
+    assert!(s.doc.is_some());
+    // a recording not on a disk cannot be reloaded
+    let mut m = open(clock_and_glitch());
+    assert!(!m.file_changed_on_disk());
+    assert!(m.apply(Command::Reload).is_err());
+    assert_eq!(m.command_for("file.reload"), Some(Command::Reload));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_wall_clock_from_the_probe_clock_reading() {
     // tick 0 at the probe's 5 s; the host's wall clock read when the probe was at 4 s: 2026-12-01 09:30:00 UTC
@@ -994,6 +1080,8 @@ fn a_test_run_opened_with_its_results_and_sections() {
             .find(|j| j.kind == wireskein_view::job::JobKind::Verify)
     };
     assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Pending);
+    assert_eq!(s.run_progress(), Some(0.0));
+    assert_eq!(s.run_sections_judged(), None);
     // opening the run's capture again (another of its captures) leaves the verification going
     s.apply(Command::OpenRunCapture(0)).unwrap();
     assert_eq!(verify(&s).unwrap().state, wireskein_view::job::JobState::Pending);
@@ -1090,6 +1178,66 @@ fn a_test_run_opened_with_its_results_and_sections() {
         wireskein_view::job::JobState::Failed(_)
     ));
     let _ = std::fs::remove_dir_all(&bad);
+}
+
+/// A run's verification moves a section at a time: run on a thread, its progress read meanwhile never goes back,
+/// its count of sections judged ends at all of run.json's expected sections, and its run is `RunView::open`'s.
+#[cfg(feature = "native")]
+#[test]
+fn a_runs_verification_reports_each_section() {
+    use wireskein_view::job::{JobOutput, VerifyWork};
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/i2c_bench/v205_contract");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(format!("{dir}/run.json")).unwrap()).unwrap();
+    let expected = doc["expect"].as_object().unwrap().len();
+    assert!(expected > 2);
+    let mut job = VerifyWork::job(std::path::Path::new(dir));
+    let ctl = job.ctl.clone();
+    assert_eq!((ctl.progress(), ctl.count()), (0.0, None));
+    let t = std::thread::spawn(move || {
+        job.run();
+        job
+    });
+    let mut seen = vec![];
+    while !t.is_finished() {
+        seen.push((ctl.progress(), ctl.count()));
+        std::thread::yield_now();
+    }
+    let job = t.join().unwrap();
+    seen.push((ctl.progress(), ctl.count()));
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "the progress went back");
+    for (p, c) in &seen {
+        if let Some((d, n)) = c {
+            assert!(*d <= *n && *n == expected, "{d} of {n}");
+            // judging is the first part of the progress
+            assert!(
+                *p <= wireskein_view::job::JUDGED + 1e-9 || *d == *n,
+                "{p} at {d} of {n}"
+            );
+        }
+    }
+    assert_eq!(seen.last().unwrap(), &(1.0, Some((expected, expected))));
+    let Some(JobOutput::Run { run, .. }) = job.output() else {
+        panic!("no run")
+    };
+    let run = run.unwrap();
+    let whole = wireskein_view::run::RunView::open(std::path::Path::new(dir)).unwrap();
+    assert_eq!(run.results, whole.results);
+    assert_eq!(run.sections, whole.sections);
+    assert_eq!(run.summary, whole.summary);
+    // cancelled while it judges: it stops at the next section and gives nothing
+    let mut job = VerifyWork::job(std::path::Path::new(dir));
+    let ctl = job.ctl.clone();
+    let t = std::thread::spawn(move || {
+        job.run();
+        job
+    });
+    while ctl.count().is_none_or(|(d, _)| d < 1) && !t.is_finished() {
+        std::thread::yield_now();
+    }
+    ctl.cancel();
+    let job = t.join().unwrap();
+    assert!(job.output().is_none());
 }
 
 #[test]

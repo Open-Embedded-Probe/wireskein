@@ -250,7 +250,62 @@ fn reference(s: &Session) -> Value {
         "scale": r.scale,
         "markers": marks(&r.doc.markers),
         "main_markers": s.doc.as_ref().map(|d| marks(&d.markers)).unwrap_or_default(),
+        "differences": differences(s, r),
     })
+}
+
+/// The differences of the two (`compare::Differences`): the tolerance (the user's or the default), how many, the
+/// one shown, why there are none, and at most `DIFF_ROWS` of them for the list (around the one shown).
+fn differences(s: &Session, r: &wireskein_view::compare::Reference) -> Value {
+    const DIFF_ROWS: usize = 200;
+    let Some(main) = s.doc.as_ref() else { return Value::Null };
+    let default_s = wireskein_view::compare::default_tolerance_s(main, &r.doc);
+    let progress = s
+        .jobs()
+        .into_iter()
+        .find(|j| j.kind == wireskein_view::job::JobKind::Compare)
+        .filter(|j| matches!(j.state, JobState::Pending | JobState::Running))
+        .map(|j| j.progress);
+    let axis = s.axis();
+    let head = json!({
+        "tolerance_s": s.diff_tolerance_s.unwrap_or(default_s),
+        "default": s.diff_tolerance_s.is_none(),
+        "finding": s.differences.is_none(),
+        "progress": progress,
+    });
+    let Some(d) = &s.differences else { return head };
+    let why = if d.lines.is_empty() {
+        Some("ref.no_common")
+    } else if d.span.is_none() {
+        Some("ref.no_overlap")
+    } else if d.items.is_empty() {
+        Some("ref.no_diffs")
+    } else {
+        None
+    };
+    let from = s.difference.unwrap_or(0).saturating_sub(DIFF_ROWS / 2);
+    let mut out = head;
+    let o = out.as_object_mut().expect("an object");
+    o.insert("count".into(), json!(d.items.len()));
+    o.insert("truncated".into(), json!(d.truncated));
+    o.insert("shown".into(), json!(s.difference));
+    o.insert("why".into(), json!(why.map(|k| tr(s, k))));
+    o.insert("from".into(), json!(from));
+    o.insert(
+        "items".into(),
+        d.items
+            .iter()
+            .enumerate()
+            .skip(from)
+            .take(DIFF_ROWS)
+            .map(|(i, x)| {
+                json!({"i": i, "name": x.name, "at": axis.label(x.t0 as f64),
+                       "len": axis.duration((x.t1 - x.t0) as f64)})
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    out
 }
 
 fn run(s: &Session) -> Value {

@@ -338,8 +338,37 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 );
             }
         }
+        // the reference: its activity hanging from the top, a line along where it lies
+        if let Some(r) = &o.reference {
+            let half = (a.mm_b - a.mm_t - 4.0) / 2.0;
+            for (x, &dn) in r.density.iter().enumerate() {
+                let xx = plot_l + x as f32;
+                if r.unknown.get(x).copied().unwrap_or(false) {
+                    p.rect(xx, a.mm_t + 2.0, xx + 1.0, a.mm_t + 2.0 + half, theme(pal::UNREAD), 0.2);
+                }
+                if dn > 0.0 {
+                    p.rect(
+                        xx,
+                        a.mm_t + 2.0,
+                        xx + 1.0,
+                        a.mm_t + 2.0 + dn * half,
+                        theme(pal::ACCENT),
+                        0.35,
+                    );
+                }
+            }
+            p.rect(
+                plot_l + r.x0,
+                a.mm_t,
+                plot_l + r.x1,
+                a.mm_t + 1.5,
+                theme(pal::ACCENT),
+                0.7,
+            );
+        }
         // a stretch's share of errors as tall as it is (at least a line): a few among many stay thin
         let tall = |share: f32, most: f32| (most * share.sqrt()).max(1.5);
+        let mid = (a.mm_t + a.mm_b) / 2.0;
         for m in &o.marks {
             let (x0, x1) = (plot_l + m.x0, plot_l + m.x1.max(m.x0 + 1.5));
             let (y0, y1, c, al) = match m.kind {
@@ -350,6 +379,8 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 MarkKind::Hit => (a.mm_b - 6.0, a.mm_b, pal::ACCENT, 1.0),
                 MarkKind::Marker => (a.mm_t, a.mm_b, pal::MARKER, 0.8),
                 MarkKind::Selection => (a.mm_t, a.mm_b, pal::ACCENT, 0.25),
+                // a difference of the two: across the middle, where the two halves meet
+                MarkKind::Difference => (mid - 4.0, mid + 4.0, pal::OK + 2, 1.0),
             };
             let x1 = if m.kind == MarkKind::Marker { x0 + 1.0 } else { x1 };
             p.rect(x0, y0, x1, y1, theme(c), al);

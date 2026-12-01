@@ -205,6 +205,14 @@ p.ng {
 table.grid tr.link {
   cursor: pointer;
 }
+table.grid tr.on td {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+table.grid.diffs {
+  display: block;
+  max-height: 180px;
+  overflow-y: auto;
+}
 table.grid tr.link:hover td {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }

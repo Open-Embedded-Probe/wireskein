@@ -211,8 +211,18 @@ impl RunView {
 /// summary line.
 #[cfg(feature = "native")]
 pub fn verify_results(dir: &std::path::Path) -> Result<(Vec<RunResult>, String), String> {
+    verify_results_with(dir, |_, _| true)
+}
+
+/// `verify_results` an expected section at a time (`wireskein_verify::verify_with`): `step(done, total)` before
+/// the first section and after each; false stops it (`Err(wireskein_verify::report::CANCELLED)`).
+#[cfg(feature = "native")]
+pub fn verify_results_with(
+    dir: &std::path::Path,
+    step: impl FnMut(usize, usize) -> bool,
+) -> Result<(Vec<RunResult>, String), String> {
     {
-        let rep = wireskein_verify::verify(dir)?;
+        let rep = wireskein_verify::verify_with(dir, step)?;
         let results: Vec<RunResult> = rep
             .get("results")
             .list()
@@ -232,9 +242,20 @@ pub fn verify_results(dir: &std::path::Path) -> Result<(Vec<RunResult>, String),
 /// The run's sections placed on its captures, each with the worst of its results there.
 #[cfg(feature = "native")]
 pub fn place_sections(dir: &std::path::Path, results: &[RunResult]) -> Result<Vec<RunSection>, String> {
+    place_sections_with(dir, results, |_, _| true)
+}
+
+/// `place_sections` a segment of the run at a time (`wireskein_verify::report::sections_with`), `step` as
+/// `verify_results_with` calls it.
+#[cfg(feature = "native")]
+pub fn place_sections_with(
+    dir: &std::path::Path,
+    results: &[RunResult],
+    step: impl FnMut(usize, usize) -> bool,
+) -> Result<Vec<RunSection>, String> {
     {
         let mut sections = vec![];
-        for s in wireskein_verify::report::sections(dir)? {
+        for s in wireskein_verify::report::sections_with(dir, step)? {
             let window = match s.window.list() {
                 [a, b] => a.i().zip(b.i()),
                 _ => None,

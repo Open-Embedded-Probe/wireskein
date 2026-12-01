@@ -182,6 +182,17 @@ pub struct Session {
     pub reference: Option<crate::compare::Reference>,
     /// the reference's line under the pointer (`Command::HoverReference`; `hover` holds the tick)
     pub hover_ref: Option<usize>,
+    /// the differences of the main recording and the reference, once found (a `JobKind::Compare` job, again each
+    /// time either is opened or the reference aligned again; None meanwhile and without a reference)
+    pub differences: Option<crate::compare::Differences>,
+    /// the tolerance of the differences the user set, seconds (None: the default)
+    pub diff_tolerance_s: Option<f64>,
+    /// the difference shown last (`NextDifference`, `ShowDifference`)
+    pub difference: Option<usize>,
+    /// the file's stamp the user chose to keep the recording open over (`Command::KeepOpenVersion`): not told
+    /// again until it changes again
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    disk_kept: Option<crate::document::DiskStamp>,
     /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
     pub capture: crate::capture::CaptureModel,
     /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
@@ -241,6 +252,10 @@ impl Session {
             run: None,
             reference: None,
             hover_ref: None,
+            differences: None,
+            diff_tolerance_s: None,
+            difference: None,
+            disk_kept: None,
             capture: Default::default(),
             ask_unsaved: true,
             confirm: None,
@@ -429,10 +444,19 @@ impl Session {
 
     /// The open run's verification while it runs: how far, 0 to 1 (None: none running).
     pub fn run_progress(&self) -> Option<f64> {
-        let e = self.entries.iter().find(|e| {
-            e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running)
-        })?;
-        Some(e.ctl.progress())
+        Some(self.verify_entry()?.ctl.progress())
+    }
+
+    /// The open run's verification while it runs: the expected sections judged and in all (None: none running, or
+    /// not counted yet).
+    pub fn run_sections_judged(&self) -> Option<(usize, usize)> {
+        self.verify_entry()?.ctl.count()
+    }
+
+    fn verify_entry(&self) -> Option<&JobEntry> {
+        self.entries
+            .iter()
+            .find(|e| e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running))
     }
 
     /// The overview at `width` pixels (with the run's NG sections on this recording).
@@ -449,6 +473,26 @@ impl Session {
                     x0,
                     fit.x_of(b as f64).max(x0 + 1.0),
                     crate::overview::MarkKind::Ng,
+                ));
+            }
+        }
+        if let Some(r) = &self.reference {
+            o.reference = Some(crate::overview::RefOverview::build(d, r, o.width));
+        }
+        // the differences of the two, each at least a pixel (many in a pixel: one mark)
+        if let Some(df) = &self.differences {
+            let mut last: Option<(f32, f32)> = None;
+            for x in &df.items {
+                let x0 = fit.x_of(x.t0 as f64);
+                let x1 = fit.x_of(x.t1 as f64).max(x0 + 1.0);
+                if last.is_some_and(|(a, b)| x0 >= a && x1 <= b) {
+                    continue;
+                }
+                last = Some((x0.floor(), x1.ceil()));
+                o.marks.push(crate::overview::Mark::new(
+                    x0,
+                    x1,
+                    crate::overview::MarkKind::Difference,
                 ));
             }
         }
@@ -530,6 +574,9 @@ impl Session {
             "reference.open" => Command::Ui(UiAction::OpenReference),
             "reference.close" => Command::CloseReference,
             "reference.align" => Command::AlignReference(crate::compare::AlignBy::Auto),
+            "file.reload" => Command::Reload,
+            "reference.next_diff" => Command::NextDifference,
+            "reference.prev_diff" => Command::PrevDifference,
             "capture.start" => Command::Capture(CaptureCmd::Start),
             "capture.stop" => Command::Capture(CaptureCmd::Stop),
             "capture.repeat" => Command::Capture(CaptureCmd::RepeatLast),
@@ -727,6 +774,10 @@ impl Session {
         if let Some(out) = out.filter(|_| current) {
             match out {
                 JobOutput::Summary { .. } | JobOutput::Run { .. } => {}
+                JobOutput::Differences(d) => {
+                    self.differences = Some(d);
+                    self.difference = None;
+                }
                 JobOutput::Analysis(a) => {
                     if let Some(e) = &a.error {
                         state = JobState::Failed(e.clone());
@@ -918,6 +969,24 @@ impl Session {
         })
     }
 
+    /// Whether the file of the recording open changed on its disk since it was read or written here (another tool
+    /// wrote it, or it is gone), and the user has not kept the recording over this change (`KeepOpenVersion`).
+    /// A stat of the file: a frontend asks every second or so and offers `Command::Reload` / `KeepOpenVersion`.
+    /// False when not a file on a disk (the web) or its stamp is not known.
+    pub fn file_changed_on_disk(&self) -> bool {
+        #[cfg(feature = "native")]
+        {
+            let Some(d) = self.doc.as_ref() else { return false };
+            let (crate::document::Source::Path(p), Some(read)) = (&d.source, d.disk) else {
+                return false;
+            };
+            let now = crate::document::DiskStamp::of(p);
+            now != Some(read) && (now.is_none() || now != self.disk_kept)
+        }
+        #[cfg(not(feature = "native"))]
+        false
+    }
+
     /// The question waiting for an answer (`Command::Unsaved`): what is unsaved and what waits for it. A frontend
     /// shows it as a dialog: save / discard / cancel.
     pub fn confirm(&self) -> Option<&Confirm> {
@@ -933,6 +1002,8 @@ impl Session {
     fn lets_go(&self, cmd: &Command) -> bool {
         use Command as C;
         match cmd {
+            // read again only from a file on a disk (else refused without asking)
+            C::Reload => self.doc.as_ref().is_some_and(|d| d.disk.is_some()),
             C::OpenPath { .. }
             | C::OpenBytes { .. }
             | C::OpenBytesFrom { .. }
@@ -1185,6 +1256,54 @@ impl Session {
             self.cancel_where(|_, x| x == g);
         }
         self.hover_ref = None;
+        self.cancel_where(|k, _| k == JobKind::Compare);
+        self.differences = None;
+        self.difference = None;
+    }
+
+    /// The differences of the main recording and the reference looked for again (the ones before let go).
+    fn compare_again(&mut self) {
+        self.cancel_where(|k, _| k == JobKind::Compare);
+        self.differences = None;
+        self.difference = None;
+        if let (Some(d), Some(r)) = (&self.doc, &self.reference) {
+            let j = crate::job::CompareWork::job(d, r, self.diff_tolerance_s);
+            self.queue(j);
+        }
+    }
+
+    /// The differences of the two (`Command::NextDifference`): the next or previous from the one shown, else from
+    /// the view's centre.
+    fn jump_difference(&mut self, forward: bool) -> Result<(), String> {
+        let v = self.view().vp;
+        let c = v.t_of(v.width / 2.0);
+        let d = self
+            .differences
+            .as_ref()
+            .ok_or_else(|| crate::text::tr("ref.diff_finding", self.lang).to_string())?;
+        // the one shown counts only while it is still in view
+        let shown = self.difference.filter(|&i| {
+            d.items
+                .get(i)
+                .is_some_and(|x| (x.t1 as f64) >= v.t0 && (x.t0 as f64) <= v.t1())
+        });
+        let i = d
+            .next_from(c, shown, forward)
+            .ok_or_else(|| crate::text::tr("ref.no_more_diffs", self.lang).to_string())?;
+        self.show_difference(i)
+    }
+
+    /// A difference shown: the view on it with as much again on each side (at least the tolerance's 20 times, so a
+    /// short one is seen with the edges around it).
+    fn show_difference(&mut self, i: usize) -> Result<(), String> {
+        let d = self.differences.as_ref().ok_or("no differences")?;
+        let x = d.items.get(i).ok_or("no such difference")?;
+        let len = (x.t1 - x.t0) as f64;
+        let pad = len.max(d.tolerance * 10.0).max(8.0);
+        let w = self.view().vp.width;
+        self.set_view(Viewport::showing(x.t0 as f64 - pad, x.t1 as f64 + pad, w), true);
+        self.difference = Some(i);
+        Ok(())
     }
 
     /// A recording opened as the reference (in place of one before), aligned to the main one, its summaries queued.
@@ -1198,6 +1317,7 @@ impl Session {
         for j in jobs {
             self.queue(j);
         }
+        self.compare_again();
         Ok(())
     }
 
@@ -1285,6 +1405,9 @@ impl Session {
                 let _ = r.align(&doc, &crate::compare::AlignBy::Auto);
             }
         }
+        // the differences were the recording before's (found again below with the jobs)
+        self.differences = None;
+        self.difference = None;
         if !jobs {
             return self.doc.replace(doc);
         }
@@ -1299,6 +1422,9 @@ impl Session {
             self.queue(j);
         }
         self.queue(analysis);
+        if self.reference.is_some() {
+            self.compare_again();
+        }
         before
     }
 
@@ -1559,6 +1685,37 @@ impl Session {
                     return Err(crate::text::tr("msg.native_only", self.lang).into());
                 }
             }
+            C::Reload => {
+                #[cfg(feature = "native")]
+                {
+                    let d = self.doc()?;
+                    let crate::document::Source::Path(p) = &d.source else {
+                        return Err(crate::text::tr("disk.not_a_file", self.lang).into());
+                    };
+                    let p = p.clone();
+                    // the same part when the file still has it
+                    let nd = Document::open_path(&p, d.part).or_else(|_| Document::open_path(&p, 0))?;
+                    let views: Vec<Viewport> = self.views.iter().map(|v| v.vp).collect();
+                    self.open(nd);
+                    self.disk_kept = None;
+                    // the views where they were (as far as the file now goes)
+                    let n = self.doc()?.n_ticks;
+                    for (v, vp) in self.views.iter_mut().zip(views) {
+                        v.vp = vp.clamped(n);
+                    }
+                }
+                #[cfg(not(feature = "native"))]
+                return Err(crate::text::tr("msg.native_only", self.lang).into());
+            }
+            C::KeepOpenVersion => {
+                #[cfg(feature = "native")]
+                {
+                    let d = self.doc()?;
+                    if let crate::document::Source::Path(p) = &d.source {
+                        self.disk_kept = crate::document::DiskStamp::of(p);
+                    }
+                }
+            }
             C::OpenBytes { name, bytes, part } => {
                 let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
                 self.drop_run();
@@ -1704,7 +1861,20 @@ impl Session {
                     .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
                 r.align(main, &by)?;
                 self.tiles.clear();
+                self.compare_again();
             }
+            C::SetDiffTolerance { seconds } => {
+                if seconds.is_some_and(|t| !t.is_finite() || t < 0.0) {
+                    return Err("a tolerance of 0 s or more".into());
+                }
+                self.diff_tolerance_s = seconds;
+                if self.reference.is_some() {
+                    self.compare_again();
+                }
+            }
+            C::NextDifference => self.jump_difference(true)?,
+            C::PrevDifference => self.jump_difference(false)?,
+            C::ShowDifference(i) => self.show_difference(i)?,
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
             C::ShowSection(i) => self.show_section(i)?,

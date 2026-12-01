@@ -596,3 +596,161 @@ fn a_recording_compared_under_the_main_one() {
     h.run_steps(3);
     assert!(h.state().s.reference.is_none());
 }
+
+/// A recording compared with itself moved by hand: its differences in the compare panel, stepped through by its
+/// buttons, on the overview; the same with none, in both languages.
+#[test]
+fn the_differences_of_two_recordings_in_the_compare_panel() {
+    use wireskein_view::compare::AlignBy;
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+    );
+    let mut a = args();
+    a.file = Some(file.into());
+    let mut app = App::headless(a);
+    // the waveform and the compare panel beside it, tall enough to show its list
+    let v = app.s.views[0].id.0;
+    let mut d = DockState::new(vec![Tab::Wave(v)]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.5, vec![Tab::Compare]);
+    app.dock = d;
+    let mut h = harness(app);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    settle(&mut h);
+    h.state_mut()
+        .s
+        .apply(Command::OpenReference { path: file.into() })
+        .unwrap();
+    settle(&mut h);
+    let app = h.state_mut();
+    if let Some(i) = app.dock.find_tab(&Tab::Compare) {
+        let _ = app.dock.set_active_tab(i);
+    }
+    h.run_steps(2);
+    // the same file on the same clock: none
+    let d = h.state().s.differences.clone().expect("compared");
+    assert!(!d.lines.is_empty() && d.items.is_empty(), "{d:?}");
+    h.get_by_label("No differences");
+    // moved by hand by 20 µs: its edges differ
+    h.state_mut()
+        .s
+        .apply(Command::AlignReference(AlignBy::Offset { seconds: 2e-5 }))
+        .unwrap();
+    settle(&mut h);
+    let n = h.state().s.differences.as_ref().unwrap().items.len();
+    assert!(n > 2, "{n}");
+    let o = h.state().s.overview(800).unwrap();
+    assert!(o.reference.is_some());
+    assert!(
+        o.marks
+            .iter()
+            .any(|m| m.kind == wireskein_view::overview::MarkKind::Difference)
+    );
+    h.get_by_label("Next ▶").click();
+    h.run_steps(2);
+    let first = h
+        .state()
+        .s
+        .difference
+        .unwrap_or_else(|| panic!("none shown: {:?}", h.state().s.last_error));
+    h.get_by_label("Next ▶").click();
+    h.run_steps(2);
+    assert_eq!(h.state().s.difference, Some(first + 1));
+    h.get_by_label("◀ Previous").click();
+    h.run_steps(2);
+    assert_eq!(h.state().s.difference, Some(first));
+    // the tolerance as the form sends it: wide enough, none
+    h.state_mut()
+        .s
+        .apply(Command::SetDiffTolerance { seconds: Some(1.0) })
+        .unwrap();
+    settle(&mut h);
+    assert!(h.state().s.differences.as_ref().unwrap().items.is_empty());
+    h.get_by_label("Default").click();
+    settle(&mut h);
+    assert_eq!(h.state().s.differences.as_ref().unwrap().items.len(), n);
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(3);
+    h.get_by_label("次へ ▶");
+    show_each(&mut h);
+}
+
+/// The file open written by another tool: the bar says so at once (without a save), reload / keep this one; kept,
+/// not told again until it changes again; reloaded, the unsaved marker asked about first.
+#[test]
+fn the_file_changed_on_the_disk_is_told_at_once() {
+    let dir = std::env::temp_dir().join(format!("wsk-gui-disk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+        ),
+        &path,
+    )
+    .unwrap();
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut()
+        .s
+        .apply(Command::OpenPath {
+            path: path.to_string_lossy().into(),
+            part: 0,
+        })
+        .unwrap();
+    settle(&mut h);
+    assert!(!h.state().u.disk_changed);
+    // another tool writes the file (its time moved on); looked at on the next poll (forced here, not a second)
+    let touch = |p: &std::path::Path, s: u64| {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        let t = f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(s);
+        f.set_modified(t).unwrap();
+    };
+    let poll = |h: &mut Harness<'static, App>| {
+        h.state_mut().u.disk_checked = None;
+        h.run_steps(2);
+    };
+    touch(&path, 5);
+    poll(&mut h);
+    assert!(h.state().u.disk_changed);
+    h.get_by_label("The file changed on disk since it was read");
+    h.get_by_label("Keep this one").click();
+    h.run_steps(2);
+    poll(&mut h);
+    assert!(!h.state().u.disk_changed);
+    assert!(h.query_by_label("Keep this one").is_none());
+    // changed again: told again; reloaded with a marker unsaved: asked first, discarded, read again
+    h.state_mut()
+        .s
+        .apply(Command::AddMarker {
+            t: Some(100),
+            name: Some("mine".into()),
+        })
+        .unwrap();
+    touch(&path, 10);
+    poll(&mut h);
+    assert!(h.state().u.disk_changed);
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(2);
+    h.get_by_label("読み直す").click();
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_some());
+    h.get_by_label("保存しない").click();
+    h.run_steps(2);
+    poll(&mut h);
+    assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
+    assert!(!h.state().u.disk_changed);
+    assert!(
+        h.state()
+            .s
+            .doc
+            .as_ref()
+            .unwrap()
+            .markers
+            .iter()
+            .all(|m| m.name != "mine")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

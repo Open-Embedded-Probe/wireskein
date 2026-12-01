@@ -220,6 +220,8 @@ pub struct CompareForm {
     pub offset: Option<f64>,
     pub main_marker: Option<wireskein_view::markers::MarkerId>,
     pub ref_marker: Option<wireskein_view::markers::MarkerId>,
+    /// the differences' tolerance typed, seconds (None: the session's as it is)
+    pub tol: Option<f64>,
 }
 
 /// A second recording beside the main one: open it, see how it is aligned, align it another way.
@@ -350,9 +352,104 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::AlignReference(AlignBy::Markers { main: a, reference: b }));
         }
     });
+    differences(ui, cx, &mut cmds);
     for c in cmds {
         cx.run(c);
     }
+}
+
+/// The differences of the main recording and the reference: the tolerance, how many, a step to the next or the
+/// previous, and the list (a click shows one).
+fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
+    let lang = cx.s.lang;
+    let t = |k: &'static str| wireskein_view::text::tr(k, lang);
+    let pal = cx.u.pal;
+    let (Some(main), Some(r)) = (cx.s.doc.as_ref(), cx.s.reference.as_ref()) else {
+        return;
+    };
+    let def = wireskein_view::compare::default_tolerance_s(main, &r.doc);
+    heading(ui, t("ref.diffs"));
+    ui.label(RichText::new(t("ref.diff_hint")).color(pal.dim).small());
+    let set = cx.s.diff_tolerance_s;
+    ui.horizontal(|ui| {
+        ui.label(t("ref.diff_tol"));
+        let mut v = cx.u.compare.tol.unwrap_or(set.unwrap_or(def));
+        let resp = ui.add(
+            egui::DragValue::new(&mut v)
+                .speed(1e-7)
+                .max_decimals(9)
+                .range(0.0..=f64::MAX),
+        );
+        if resp.changed() {
+            cx.u.compare.tol = Some(v);
+        }
+        if (resp.lost_focus() || resp.drag_stopped())
+            && let Some(v) = cx.u.compare.tol.take()
+        {
+            cmds.push(Command::SetDiffTolerance { seconds: Some(v) });
+        }
+        if set.is_some() && ui.small_button(t("ref.diff_default")).clicked() {
+            cmds.push(Command::SetDiffTolerance { seconds: None });
+        }
+    });
+    let axis = cx.s.axis();
+    let Some(d) = cx.s.differences.as_ref() else {
+        ui.label(RichText::new(t("ref.diff_finding")).color(pal.dim));
+        let p =
+            cx.s.jobs()
+                .into_iter()
+                .find(|j| j.kind == wireskein_view::job::JobKind::Compare)
+                .map(|j| j.progress)
+                .unwrap_or(0.0);
+        ui.add(egui::ProgressBar::new(p as f32).animate(true));
+        return;
+    };
+    let why = if d.lines.is_empty() {
+        Some("ref.no_common")
+    } else if d.span.is_none() {
+        Some("ref.no_overlap")
+    } else if d.items.is_empty() {
+        Some("ref.no_diffs")
+    } else {
+        None
+    };
+    if let Some(k) = why {
+        ui.label(RichText::new(t(k)).color(pal.dim));
+        return;
+    }
+    ui.horizontal(|ui| {
+        let n = d.items.len();
+        let at = cx.s.difference.map(|i| format!("{} / ", i + 1)).unwrap_or_default();
+        ui.label(RichText::new(format!("{at}{n}")).color(pal.warn).strong());
+        if d.truncated {
+            ui.label(RichText::new(t("ref.diffs_more")).color(pal.dim).small());
+        }
+        if ui.small_button(t("ref.prev_diff")).clicked() {
+            cmds.push(Command::PrevDifference);
+        }
+        if ui.small_button(t("ref.next_diff")).clicked() {
+            cmds.push(Command::NextDifference);
+        }
+    });
+    let shown = cx.s.difference;
+    let row_h = ui.text_style_height(&egui::TextStyle::Body);
+    egui::ScrollArea::vertical()
+        .id_salt("ref-diffs")
+        .max_height(180.0)
+        .show_rows(ui, row_h, d.items.len(), |ui, rows| {
+            for i in rows {
+                let x = &d.items[i];
+                let text = format!(
+                    "{}  {}  ({})",
+                    x.name,
+                    axis.label(x.t0 as f64),
+                    axis.duration((x.t1 - x.t0) as f64)
+                );
+                if ui.selectable_label(shown == Some(i), text).clicked() {
+                    cmds.push(Command::ShowDifference(i));
+                }
+            }
+        });
 }
 
 fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
@@ -898,7 +995,12 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
     } else if !r.verified {
         // verified in the background (a job): the captures can be looked at meanwhile
         ui.label(RichText::new(tr(cx, "ui.run_verifying")).color(pal.dim));
-        ui.add(egui::ProgressBar::new(cx.s.run_progress().unwrap_or(0.0) as f32).animate(true));
+        let bar = egui::ProgressBar::new(cx.s.run_progress().unwrap_or(0.0) as f32).animate(true);
+        // the expected sections judged so far, as verify goes a section at a time
+        ui.add(match cx.s.run_sections_judged() {
+            Some((d, n)) => bar.text(format!("{d} / {n} {}", tr(cx, "ui.run_judged"))),
+            None => bar,
+        });
     } else {
         ui.colored_label(pal.run(r.worst()), &r.summary);
     }

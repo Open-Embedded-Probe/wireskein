@@ -241,3 +241,323 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
 pub fn ref_span(r: &Reference, a: Tick, b: Tick) -> (Tick, Tick) {
     (r.to_ref(a as f64).round() as Tick, r.to_ref(b as f64).round() as Tick)
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// the differences between the two
+
+/// The default tolerance of the differences, in samples of the coarser of the two recordings' rates: an edge that
+/// one recording has this much later than the other is the same edge.
+pub const DIFF_TOLERANCE_SAMPLES: f64 = 3.0;
+/// At most this many differences are kept (`Differences::truncated` past them).
+pub const MAX_DIFFERENCES: usize = 100_000;
+/// The changes a step of the differences' work reads (both recordings together).
+pub const DIFF_STEP_EDGES: usize = 1 << 16;
+
+/// A stretch where a line of the main recording and the reference's line of the same name are at different
+/// levels for longer than the tolerance, after alignment: ticks [t0, t1) of the main recording.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Difference {
+    /// the line's name (the same in both)
+    pub name: String,
+    /// the main recording's line and the reference's (`Document::lines` indices)
+    pub line: usize,
+    pub ref_line: usize,
+    pub t0: Tick,
+    pub t1: Tick,
+}
+
+/// The differences of the main recording and the reference: their lines of the same name compared level for level
+/// where both were taken (`span`), on the main one's time. A stretch where they disagree for no longer than the
+/// tolerance is not one (an edge a little earlier in one, a narrow glitch). Made from both recordings' changes as
+/// they are: nothing is tuned to a protocol.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Differences {
+    /// in time order (then by line)
+    pub items: Vec<Difference>,
+    /// how long a disagreement is let pass, in the main recording's ticks, and in seconds
+    pub tolerance: f64,
+    pub tolerance_s: f64,
+    /// the names of the lines compared (in the main recording's order)
+    pub lines: Vec<String>,
+    /// the main recording's ticks both recordings hold (None: they do not overlap)
+    pub span: Option<(Tick, Tick)>,
+    /// more than `MAX_DIFFERENCES`: the rest not looked for
+    pub truncated: bool,
+}
+
+impl Differences {
+    /// The difference after (`forward`) or before main tick `t` (None: none). From `current` (the one shown), the
+    /// next or previous in the list, so differences that start together are stepped through one by one.
+    pub fn next_from(&self, t: f64, current: Option<usize>, forward: bool) -> Option<usize> {
+        let mid = |d: &Difference| (d.t0 + d.t1) as f64 / 2.0;
+        if let Some(i) = current.filter(|&i| i < self.items.len()) {
+            return if forward {
+                (i + 1 < self.items.len()).then_some(i + 1)
+            } else {
+                i.checked_sub(1)
+            };
+        }
+        if forward {
+            self.items.iter().position(|d| mid(d) > t)
+        } else {
+            self.items.iter().rposition(|d| mid(d) < t)
+        }
+    }
+}
+
+/// The tolerance of the differences by default: `DIFF_TOLERANCE_SAMPLES` of the coarser rate, in seconds.
+pub fn default_tolerance_s(main: &Document, r: &Document) -> f64 {
+    DIFF_TOLERANCE_SAMPLES / main.tick_hz.min(r.tick_hz).max(f64::MIN_POSITIVE)
+}
+
+/// A line's changes read in blocks, in order, with its level after each.
+struct Stream {
+    src: std::sync::Arc<dyn crate::digital::EdgeSource>,
+    end: Tick,
+    buf: Vec<Tick>,
+    i: usize,
+    /// the last change taken and how many changes at its tick were taken (a tick may hold several)
+    last: Tick,
+    at_last: usize,
+    more: bool,
+    level: u8,
+}
+
+impl Stream {
+    /// The changes of `src` from `start` (from 0 when its level there is not known without reading) up to `end`.
+    fn new(src: std::sync::Arc<dyn crate::digital::EdgeSource>, start: Tick, end: Tick) -> Stream {
+        let start = start.max(0);
+        let (start, level) = match src.level_before(start) {
+            Some(l) => (start, l),
+            None => (0, src.initial()),
+        };
+        Stream {
+            src,
+            end,
+            buf: vec![],
+            i: 0,
+            last: start,
+            at_last: 0,
+            more: start < end,
+            level,
+        }
+    }
+    fn peek(&mut self) -> Option<Tick> {
+        while self.i >= self.buf.len() {
+            if !self.more {
+                return None;
+            }
+            self.refill();
+        }
+        Some(self.buf[self.i])
+    }
+    fn refill(&mut self) {
+        let mut cap = DIFF_STEP_EDGES / 2;
+        loop {
+            self.buf.clear();
+            let whole = self.src.edges_in(self.last, self.end, cap, &mut self.buf);
+            // the changes at the last tick already taken are read again: passed over
+            let skip = self
+                .buf
+                .iter()
+                .take(self.at_last)
+                .take_while(|&&e| e == self.last)
+                .count();
+            if skip == self.buf.len() && !whole {
+                cap *= 2; // more changes at one tick than a block holds
+                continue;
+            }
+            self.i = skip;
+            self.more = !whole;
+            return;
+        }
+    }
+    fn take(&mut self) {
+        let e = self.buf[self.i];
+        self.i += 1;
+        self.level ^= 1;
+        if e == self.last {
+            self.at_last += 1;
+        } else {
+            self.last = e;
+            self.at_last = 1;
+        }
+    }
+}
+
+/// Two lines of the same name compared.
+struct Pair {
+    name: String,
+    line: usize,
+    ref_line: usize,
+    main: Stream,
+    rf: Stream,
+    /// the disagreement open since (main ticks)
+    since: Option<f64>,
+}
+
+/// The differences of the main recording and the reference found as a job (`job::JobKind::Compare`): a block of
+/// changes a step, line after line; what it reads is shared (`Send`), as the other jobs'.
+pub struct DiffWork {
+    pairs: Vec<Pair>,
+    k: usize,
+    offset: f64,
+    scale: f64,
+    lo: f64,
+    hi: f64,
+    out: Differences,
+}
+
+impl DiffWork {
+    /// The work of comparing `main` and the reference, `tolerance_s` seconds let pass (None: the default).
+    pub fn new(main: &Document, r: &Reference, tolerance_s: Option<f64>) -> DiffWork {
+        let tol_s = tolerance_s
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .unwrap_or_else(|| default_tolerance_s(main, &r.doc));
+        let lo = r.to_main(0.0).max(0.0);
+        let hi = r.to_main(r.doc.n_ticks as f64).min(main.n_ticks as f64);
+        let span = (lo < hi).then(|| (lo.floor() as Tick, hi.ceil() as Tick));
+        let mut pairs = vec![];
+        let mut lines = vec![];
+        for (i, l) in main.lines.iter().enumerate() {
+            let Some(j) = r.doc.line_index(&l.name) else { continue };
+            lines.push(l.name.clone());
+            if span.is_none() {
+                continue;
+            }
+            // each read from a little before the span (its level there) to a little after
+            let main = Stream::new(l.src.clone(), lo as Tick - 1, (hi.ceil() as Tick + 1).min(main.n_ticks));
+            let rf = Stream::new(
+                r.doc.lines[j].src.clone(),
+                r.to_ref(lo).floor() as Tick - 1,
+                (r.to_ref(hi).ceil() as Tick + 1).min(r.doc.n_ticks),
+            );
+            // where each starts it is before the span: a disagreement from there is cut to the span
+            let since = (main.level != rf.level).then_some(f64::NEG_INFINITY);
+            pairs.push(Pair {
+                name: l.name.clone(),
+                line: i,
+                ref_line: j,
+                main,
+                rf,
+                since,
+            });
+        }
+        DiffWork {
+            pairs,
+            k: 0,
+            offset: r.offset,
+            scale: r.scale,
+            lo,
+            hi,
+            out: Differences {
+                items: vec![],
+                tolerance: tol_s * main.tick_hz,
+                tolerance_s: tol_s,
+                lines,
+                span,
+                truncated: false,
+            },
+        }
+    }
+
+    /// Up to `budget` changes read; false when it is done.
+    pub fn step(&mut self, budget: usize) -> bool {
+        let (lo, hi, tol) = (self.lo, self.hi, self.out.tolerance);
+        let (offset, scale) = (self.offset, self.scale);
+        let mut left = budget.max(1);
+        let close = |a: f64, b: f64, p: &Pair, out: &mut Vec<Difference>| {
+            let (a, b) = (a.max(lo), b.min(hi));
+            if b - a > tol {
+                out.push(Difference {
+                    name: p.name.clone(),
+                    line: p.line,
+                    ref_line: p.ref_line,
+                    t0: a.floor() as Tick,
+                    t1: b.ceil() as Tick,
+                });
+            }
+        };
+        while let Some(p) = self.pairs.get_mut(self.k) {
+            let mut ended = false;
+            while left > 0 {
+                if self.out.items.len() >= MAX_DIFFERENCES {
+                    self.out.truncated = true;
+                    ended = true;
+                    break;
+                }
+                let a = p.main.peek().map(|e| e as f64);
+                let b = p.rf.peek().map(|e| offset + scale * e as f64);
+                let t = match (a, b) {
+                    (None, None) => {
+                        ended = true;
+                        break;
+                    }
+                    (Some(a), Some(b)) if a <= b => {
+                        p.main.take();
+                        a
+                    }
+                    (Some(a), None) => {
+                        p.main.take();
+                        a
+                    }
+                    (_, Some(b)) => {
+                        p.rf.take();
+                        b
+                    }
+                };
+                left -= 1;
+                if t >= hi {
+                    ended = true;
+                    break;
+                }
+                match (p.main.level != p.rf.level, p.since) {
+                    (true, None) => p.since = Some(t),
+                    (false, Some(s)) => {
+                        p.since = None;
+                        close(s, t, p, &mut self.out.items);
+                    }
+                    _ => {}
+                }
+            }
+            if !ended {
+                return true;
+            }
+            if let Some(s) = p.since.take()
+                && !self.out.truncated
+            {
+                close(s, hi, p, &mut self.out.items);
+            }
+            self.k = if self.out.truncated {
+                self.pairs.len()
+            } else {
+                self.k + 1
+            };
+        }
+        self.out.items.sort_by_key(|x| (x.t0, x.line, x.t1));
+        false
+    }
+
+    /// How far it is, 0 to 1.
+    pub fn fraction(&self) -> f64 {
+        let n = self.pairs.len();
+        if n == 0 || self.k >= n {
+            return 1.0;
+        }
+        let p = &self.pairs[self.k];
+        let span = (self.hi - self.lo).max(1.0);
+        let at = ((p.main.last as f64 - self.lo) / span).clamp(0.0, 1.0);
+        (self.k as f64 + at) / n as f64
+    }
+
+    /// The differences found (all of them once `step` gave false).
+    pub fn finish(self) -> Differences {
+        self.out
+    }
+
+    /// Every difference at once (a test, a frontend that does not step it).
+    pub fn run(mut self) -> Differences {
+        while self.step(DIFF_STEP_EDGES) {}
+        self.finish()
+    }
+}

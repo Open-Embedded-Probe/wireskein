@@ -248,3 +248,67 @@ fn the_repositorys_bench_runs() {
         );
     }
 }
+
+/// `verify_with` and `sections_with` step a section at a time: their results are `verify`'s and `sections`'
+/// (the same report, byte for byte), each call (done, total) in turn from (0, total) to (total, total), and a step
+/// that answers false stops them with `CANCELLED`.
+#[test]
+fn verify_a_section_at_a_time() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/i2c_bench");
+    for name in ["h417_a", "v205_contract", "x035_100k"] {
+        let dir = root.join(name);
+        let whole = wireskein_verify::verify(&dir).unwrap();
+        let mut calls = vec![];
+        let stepped = wireskein_verify::verify_with(&dir, |d, t| {
+            calls.push((d, t));
+            true
+        })
+        .unwrap();
+        assert_eq!(stepped.dumps(), whole.dumps(), "{name}");
+        let total = calls[0].1;
+        assert!(total > 0, "{name}");
+        assert_eq!(calls, (0..=total).map(|d| (d, total)).collect::<Vec<_>>(), "{name}");
+        // stopped at once, half way, at the end
+        for stop in [0, total / 2, total] {
+            let mut n = 0;
+            let r = wireskein_verify::verify_with(&dir, |d, _| {
+                n += 1;
+                d < stop
+            });
+            assert_eq!(r.unwrap_err(), wireskein_verify::report::CANCELLED, "{name} {stop}");
+            assert_eq!(n, stop + 1);
+        }
+        let whole = wireskein_verify::report::sections(&dir).unwrap();
+        let mut calls = vec![];
+        let stepped = wireskein_verify::report::sections_with(&dir, |d, t| {
+            calls.push((d, t));
+            true
+        })
+        .unwrap();
+        let key = |s: &[wireskein_verify::report::Section]| {
+            s.iter()
+                .map(|s| {
+                    let (l, w, p) = (s.label.repr(), s.window.repr(), s.part.repr());
+                    format!("{} {:?} {l} {w} {p} {}", s.path, s.file, s.why)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(key(&stepped), key(&whole), "{name}");
+        let total = calls[0].1;
+        assert_eq!(calls, (0..=total).map(|d| (d, total)).collect::<Vec<_>>(), "{name}");
+        assert!(wireskein_verify::report::sections_with(&dir, |_, _| false).is_err());
+    }
+    // a run that expects nothing: one call, (0, 0)
+    let d = scratch("nothing");
+    let run = json!({"format": "wireskein-run/1", "meta": {}, "log": [], "captures": [], "expect": {}});
+    std::fs::write(d.join("run.json"), serde_json::to_vec(&run).unwrap()).unwrap();
+    let mut calls = vec![];
+    let rep = wireskein_verify::verify_with(&d, |a, b| {
+        calls.push((a, b));
+        true
+    })
+    .unwrap();
+    assert_eq!(rep.dumps(), wireskein_verify::verify(&d).unwrap().dumps());
+    assert_eq!(calls, vec![(0, 0)]);
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -72,6 +72,9 @@ impl Perf {
     }
 }
 
+/// How often the open file's stamp on its disk is looked at.
+pub const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A panel of the dock.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tab {
@@ -197,6 +200,10 @@ pub struct Ui {
     /// a path being opened when the session asked about the recording open (its opening finished once answered)
     pub after_confirm: Option<String>,
     pub bench_running: bool,
+    /// when the open file's stamp on the disk was last looked at, and whether it changed then (the bar: reload /
+    /// keep this one)
+    pub disk_checked: Option<Instant>,
+    pub disk_changed: bool,
 }
 
 impl Ui {
@@ -551,6 +558,8 @@ impl App {
             dialogs: true,
             unsaved_path: None,
             after_confirm: None,
+            disk_checked: None,
+            disk_changed: false,
             bench_running: bench.is_some(),
         };
         let mut app = App {
@@ -1161,9 +1170,12 @@ impl App {
             if let Some(r) = &self.s.run {
                 if let Some(p) = self.s.run_progress() {
                     ui.label(
-                        RichText::new(format!("{} {:.0} %", tr("job.verify", lang), p * 100.0))
-                            .color(pal.dim)
-                            .small(),
+                        RichText::new(match self.s.run_sections_judged() {
+                            Some((d, n)) => format!("{} {:.0} % ({d} / {n})", tr("job.verify", lang), p * 100.0),
+                            None => format!("{} {:.0} %", tr("job.verify", lang), p * 100.0),
+                        })
+                        .color(pal.dim)
+                        .small(),
                     );
                 } else if r.error.is_some() {
                     ui.label(RichText::new(tr("ui.run_failed", lang)).color(pal.fail).small());
@@ -1258,8 +1270,12 @@ impl App {
         }
         self.shot(&ctx);
 
+        self.watch_disk(&ctx);
         let t_bars = Instant::now();
         egui::Panel::top("bar").show(ui, |ui| self.top_bar(ui));
+        if self.u.disk_changed {
+            egui::Panel::top("disk").show(ui, |ui| self.disk_bar(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.u.perf.acc[P_BARS] += t_bars.elapsed().as_secs_f64() * 1e3;
 
@@ -1308,6 +1324,44 @@ impl App {
         self.u.perf.acc[P_APP] += now.elapsed().as_secs_f64() * 1e3;
         if let Some(b) = &mut self.bench {
             b.after_frame(&ctx, self.u.perf.wave_vertices);
+        }
+    }
+
+    /// The open file's stamp on its disk looked at about every second (a stat: another tool may write the file
+    /// while it is open); the frame asked for again by then, so a change is told without input.
+    fn watch_disk(&mut self, ctx: &egui::Context) {
+        let on_disk = self.s.doc.as_ref().is_some_and(|d| d.disk.is_some());
+        if !on_disk {
+            self.u.disk_changed = false;
+            return;
+        }
+        if self.u.disk_checked.is_none_or(|t| t.elapsed() >= DISK_POLL) {
+            self.u.disk_changed = self.s.file_changed_on_disk();
+            self.u.disk_checked = Some(Instant::now());
+        }
+        ctx.request_repaint_after(DISK_POLL);
+    }
+
+    /// The bar that tells the open file changed on its disk: reload (what is unsaved asked about first) or keep
+    /// this one.
+    fn disk_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.s.lang;
+        let t = |k: &'static str| tr(k, lang);
+        let mut cmd = None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("disk.changed")).color(self.u.pal.warn).strong());
+            if ui.button(t("disk.reload")).clicked() {
+                cmd = Some(Command::Reload);
+            }
+            if ui.button(t("disk.keep")).clicked() {
+                cmd = Some(Command::KeepOpenVersion);
+            }
+        });
+        if let Some(c) = cmd {
+            self.ctx().run(c);
+            // looked at again at once (the question may wait; a reload read the file)
+            self.u.disk_checked = None;
+            self.u.disk_changed = self.s.file_changed_on_disk();
         }
     }
 

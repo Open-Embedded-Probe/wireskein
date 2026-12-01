@@ -240,6 +240,12 @@ pub struct Section {
 /// Every segment of a run with the captures that hold it, cut to it (Python's `verify.sections`), for analysis
 /// without expectations (`wireskein states --section`).
 pub fn sections(run_dir: &Path) -> Result<Vec<Section>, String> {
+    sections_with(run_dir, |_, _| true)
+}
+
+/// `sections` a segment at a time: `step(done, total)` as `verify_with` calls it, over the run's segments (the
+/// root's excepted). The sections are the same as `sections`'.
+pub fn sections_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -> Result<Vec<Section>, String> {
     let text = std::fs::read_to_string(run_dir.join("run.json")).map_err(|e| format!("{}: {e}", run_dir.display()))?;
     let doc = J::parse(&text).map_err(|e| format!("{}/run.json: {e}", run_dir.display()))?;
     if doc.get("format").s() != Some(RUN_FORMAT) {
@@ -256,9 +262,11 @@ pub fn sections(run_dir: &Path) -> Result<Vec<Section>, String> {
         cache: BTreeMap::new(),
     };
     let mut out = vec![];
-    for i in t.walk() {
-        if t.segs[i].root {
-            continue;
+    let walk: Vec<usize> = t.walk().into_iter().filter(|&i| !t.segs[i].root).collect();
+    let total = walk.len();
+    for (done, i) in walk.into_iter().enumerate() {
+        if !step(done, total) {
+            return Err(CANCELLED.into());
         }
         let path = t.path(i);
         let (loaded, why) = segment_captures(&mut ctx, &doc, &t, &path, i)?;
@@ -296,6 +304,9 @@ pub fn sections(run_dir: &Path) -> Result<Vec<Section>, String> {
             });
         }
     }
+    if !step(total, total) {
+        return Err(CANCELLED.into());
+    }
     Ok(out)
 }
 
@@ -316,6 +327,17 @@ fn py_path(p: &Path) -> String {
 
 /// The report of a run directory.
 pub fn verify(run_dir: &Path) -> Result<J, String> {
+    verify_with(run_dir, |_, _| true)
+}
+
+/// Why `verify_with` or `sections_with` stopped when their callback asked them to.
+pub const CANCELLED: &str = "cancelled";
+
+/// The report of a run directory as `verify` makes it, an expectation's section at a time: `step(done, total)` is
+/// called before the first (0, total) and after each section of `expect` (its captures loaded and its checks
+/// judged), `total` the number of sections expected (0 for a run without; then it is called once, with (0, 0)).
+/// When `step` gives false, it stops there and gives `Err(CANCELLED)`. The report is the same as `verify`'s.
+pub fn verify_with(run_dir: &Path, mut step: impl FnMut(usize, usize) -> bool) -> Result<J, String> {
     let text = std::fs::read_to_string(run_dir.join("run.json")).map_err(|e| format!("{}: {e}", run_dir.display()))?;
     let doc = J::parse(&text).map_err(|e| format!("{}/run.json: {e}", run_dir.display()))?;
     if doc.get("format").s() != Some(RUN_FORMAT) {
@@ -344,7 +366,14 @@ pub fn verify(run_dir: &Path) -> Result<J, String> {
         cache: BTreeMap::new(),
     };
     let mut results: Vec<Res> = vec![];
-    for (path, spec) in doc.get("expect").items() {
+    let total = doc.get("expect").items().len();
+    if !step(0, total) {
+        return Err(CANCELLED.into());
+    }
+    for (done, (path, spec)) in doc.get("expect").items().iter().enumerate() {
+        if done > 0 && !step(done, total) {
+            return Err(CANCELLED.into());
+        }
         let Some(seg) = seg_of(path) else {
             results.push(Res::new(
                 path,
@@ -510,6 +539,9 @@ pub fn verify(run_dir: &Path) -> Result<J, String> {
                 results.push(r);
             }
         }
+    }
+    if total > 0 && !step(total, total) {
+        return Err(CANCELLED.into());
     }
     for tr in doc.get("results").list() {
         let st = tr.get("status").s().unwrap_or("");

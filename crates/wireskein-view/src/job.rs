@@ -33,6 +33,8 @@ pub enum JobKind {
     Decode,
     /// a test run's verification (`Command::OpenRun`)
     Verify,
+    /// the differences of the main recording and the reference (`compare::DiffWork`)
+    Compare,
 }
 
 impl JobKind {
@@ -43,6 +45,7 @@ impl JobKind {
             JobKind::Analysis => "job.analysis",
             JobKind::Decode => "job.decode",
             JobKind::Verify => "job.verify",
+            JobKind::Compare => "job.compare",
         }
     }
 }
@@ -65,6 +68,10 @@ pub struct JobControl {
     cancel: AtomicBool,
     /// f64 bits, 0 to 1
     progress: AtomicU64,
+    /// the units of work done and in all, for a job that counts them (a run's verification: its sections; total
+    /// 0: none counted)
+    done: AtomicU64,
+    total: AtomicU64,
 }
 
 impl JobControl {
@@ -81,6 +88,16 @@ impl JobControl {
     pub fn progress(&self) -> f64 {
         f64::from_bits(self.progress.load(Ordering::Relaxed))
     }
+    /// `done` units of `total` (a job that counts what it does).
+    pub fn set_count(&self, done: usize, total: usize) {
+        self.done.store(done as u64, Ordering::Relaxed);
+        self.total.store(total as u64, Ordering::Relaxed);
+    }
+    /// The units done and in all, when the job counts them and has some.
+    pub fn count(&self) -> Option<(usize, usize)> {
+        let total = self.total.load(Ordering::Relaxed) as usize;
+        (total > 0).then(|| (self.done.load(Ordering::Relaxed) as usize, total))
+    }
 }
 
 /// What a finished job gives the session.
@@ -89,6 +106,8 @@ pub enum JobOutput {
     Summary { line: usize },
     /// the claims of analyze or decode
     Analysis(Analysis),
+    /// the differences of the main recording and the reference
+    Differences(crate::compare::Differences),
     /// a test run verified (its directory: the run it is for)
     Run {
         dir: String,
@@ -429,15 +448,54 @@ impl Work for SynthAnalysisWork {
     }
 }
 
+/// The differences of the main recording and the reference (`compare::DiffWork`), a block of changes a step.
+pub struct CompareWork(Option<crate::compare::DiffWork>, Option<crate::compare::Differences>);
+
+impl CompareWork {
+    /// The job of it, for the main recording's generation (its result dropped when another is open).
+    pub fn job(main: &crate::document::Document, r: &crate::compare::Reference, tolerance_s: Option<f64>) -> Job {
+        let w = crate::compare::DiffWork::new(main, r, tolerance_s);
+        Job::new(
+            JobKind::Compare,
+            &r.doc.title,
+            main.generation,
+            Box::new(CompareWork(Some(w), None)),
+        )
+    }
+}
+
+impl Work for CompareWork {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let Some(w) = self.0.as_mut() else { return false };
+        if w.step(crate::compare::DIFF_STEP_EDGES) {
+            ctl.set_progress(w.fraction());
+            return true;
+        }
+        self.1 = self.0.take().map(|w| w.finish());
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Differences(self.1.unwrap_or_default())
+    }
+}
+
 /// A test run's verification (feature `native`): every expectation judged on its captures, then its sections
-/// placed; two steps (the first is the long one). Not tied to a recording: the run's captures may be opened in
-/// turn while it runs, and its result goes to the run open when it comes back (`Session::finish_job`).
+/// placed; two steps, each going a section at a time inside (`wireskein_verify::verify_with`, `sections_with`): the
+/// progress moves with each section judged (to `JUDGED`) and each segment placed (to 1), the sections judged are
+/// counted (`JobControl::count`), and a cancel stops it at the next section. Not tied to a recording: the run's
+/// captures may be opened in turn while it runs, and its result goes to the run open when it comes back
+/// (`Session::finish_job`).
 #[cfg(feature = "native")]
 pub struct VerifyWork {
     dir: std::path::PathBuf,
     results: Option<(Vec<crate::run::RunResult>, String)>,
     out: Option<Result<crate::run::RunView, String>>,
 }
+
+/// The progress of a run's verification when its expectations are judged (placing the sections, which reads the
+/// captures again for every segment, the rest).
+#[cfg(feature = "native")]
+pub const JUDGED: f64 = 0.75;
 
 #[cfg(feature = "native")]
 impl VerifyWork {
@@ -464,11 +522,16 @@ impl Work for VerifyWork {
             return false;
         }
         match self.results.take() {
-            None => match crate::run::verify_results(&self.dir) {
+            None => match crate::run::verify_results_with(&self.dir, |done, total| {
+                ctl.set_count(done, total);
+                if total > 0 {
+                    ctl.set_progress(JUDGED * done as f64 / total as f64);
+                }
+                !ctl.is_cancelled()
+            }) {
                 Ok(r) => {
                     self.results = Some(r);
-                    // the judging done; placing the sections is short
-                    ctl.set_progress(0.9);
+                    ctl.set_progress(JUDGED);
                     true
                 }
                 Err(e) => {
@@ -477,7 +540,13 @@ impl Work for VerifyWork {
                 }
             },
             Some((results, summary)) => {
-                self.out = Some(crate::run::place_sections(&self.dir, &results).and_then(|sections| {
+                let placed = crate::run::place_sections_with(&self.dir, &results, |done, total| {
+                    if total > 0 {
+                        ctl.set_progress(JUDGED + (1.0 - JUDGED) * done as f64 / total as f64);
+                    }
+                    !ctl.is_cancelled()
+                });
+                self.out = Some(placed.and_then(|sections| {
                     let mut r = crate::run::RunView::read(&self.dir)?;
                     r.results = results;
                     r.sections = sections;

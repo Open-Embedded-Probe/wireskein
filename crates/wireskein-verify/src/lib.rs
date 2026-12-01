@@ -18,5 +18,5 @@ pub mod tree;
 
 pub use j::J;
 pub use mark::mark;
-pub use report::{failed, junit, lines, summary_line, verify};
+pub use report::{failed, junit, lines, summary_line, verify, verify_with};
 pub use wireskein_io::{j, jd, pyfmt};

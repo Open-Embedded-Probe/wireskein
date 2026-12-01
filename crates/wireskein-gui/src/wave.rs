@@ -63,6 +63,10 @@ struct OverviewKey {
     markers: (usize, i64),
     selection: Option<(Tick, Tick)>,
     run: usize,
+    /// the reference: its generation, summaries, offset and scale
+    reference: Option<(u64, u32, u64, u64)>,
+    /// the differences found (their number + 1) and their tolerance
+    differences: (usize, u64),
     dark: bool,
 }
 
@@ -169,6 +173,19 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
         ),
         selection: s.selection,
         run: s.run.as_ref().map(|r| r.sections.len() + 1).unwrap_or(0),
+        reference: s.reference.as_ref().map(|r| {
+            (
+                r.doc.generation,
+                (r.doc.summary_progress() * 4096.0) as u32,
+                r.offset.to_bits(),
+                r.scale.to_bits(),
+            )
+        }),
+        differences: s
+            .differences
+            .as_ref()
+            .map(|d| (d.items.len() + 1, d.tolerance.to_bits()))
+            .unwrap_or((0, 0)),
         dark,
     })
 }
@@ -203,6 +220,41 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                 );
             }
         }
+        // the reference: its activity hanging from the top, a line along where it lies
+        if let Some(r) = &o.reference {
+            let half = (mm.height() - 4.0) / 2.0;
+            for (x, &dn) in r.density.iter().enumerate() {
+                let x = mm.left() + x as f32;
+                if r.unknown.get((x - mm.left()) as usize).copied().unwrap_or(false) {
+                    rect_x(
+                        &mut mesh,
+                        x,
+                        x + 1.0,
+                        mm.top() + 2.0,
+                        mm.top() + 2.0 + half,
+                        pal.unread.gamma_multiply(0.2),
+                    );
+                }
+                if dn > 0.0 {
+                    rect_x(
+                        &mut mesh,
+                        x,
+                        x + 1.0,
+                        mm.top() + 2.0,
+                        mm.top() + 2.0 + dn * half,
+                        pal.accent.gamma_multiply(0.35),
+                    );
+                }
+            }
+            rect_x(
+                &mut mesh,
+                mm.left() + r.x0,
+                mm.left() + r.x1,
+                mm.top(),
+                mm.top() + 1.5,
+                pal.accent.gamma_multiply(0.7),
+            );
+        }
         // a stretch's share of errors as tall as it is (at least a line): a few among many stay thin
         let tall = |share: f32, most: f32| (most * share.sqrt()).max(1.5);
         for m in &o.marks {
@@ -219,6 +271,8 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                 MarkKind::Hit => (mm.bottom() - 6.0, mm.bottom(), pal.accent),
                 MarkKind::Marker => (mm.top(), mm.bottom(), pal.marker.gamma_multiply(0.8)),
                 MarkKind::Selection => (mm.top(), mm.bottom(), pal.accent.gamma_multiply(0.25)),
+                // a difference of the two: across the middle, where the two halves meet
+                MarkKind::Difference => (mm.center().y - 4.0, mm.center().y + 4.0, pal.warn),
             };
             let b = if m.kind == MarkKind::Marker { a + 1.0 } else { b };
             rect_x(&mut mesh, a, b, y0, y1, c);

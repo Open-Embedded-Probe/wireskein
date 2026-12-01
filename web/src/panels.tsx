@@ -719,8 +719,68 @@ export function ComparePanel() {
                 {t('ref.align')}
               </button>
             </div>
+            <Differences d={x().differences} />
           </>
         )}
+      </Show>
+    </Show>
+  );
+}
+
+/** A difference of the two recordings as the core's state lists it. */
+interface DiffRow {
+  i: number;
+  name: string;
+  at: string;
+  len: string;
+}
+
+/** The differences of the two recordings: the tolerance, how many, the next / previous, the list (a click shows one). */
+function Differences(p: { d: any }) {
+  const d = () => p.d;
+  return (
+    <Show when={d()}>
+      <h4>{t('ref.diffs')}</h4>
+      <Dim>{t('ref.diff_hint')}</Dim>
+      <div class="row">
+        {t('ref.diff_tol')}{' '}
+        <input
+          class="diff-tol"
+          type="number"
+          min="0"
+          step="0.000001"
+          value={d().tolerance_s}
+          onChange={(e) => {
+            const v = Number(e.currentTarget.value);
+            if (Number.isFinite(v) && v >= 0) cmd({ SetDiffTolerance: { seconds: v } });
+          }}
+        />{' '}
+        <Show when={!d().default}>
+          <button onClick={() => cmd({ SetDiffTolerance: { seconds: null } })}>{t('ref.diff_default')}</button>
+        </Show>
+      </div>
+      <Show when={!d().finding} fallback={
+        <p class="dim">{t('ref.diff_finding')}{d().progress != null ? ` ${Math.round(d().progress * 100)} %` : ''}</p>
+      }>
+        <Show when={!d().why} fallback={<p class="dim">{d().why}</p>}>
+          <div class="row diffs-head">
+            <b class="warn">{d().shown != null ? `${d().shown + 1} / ` : ''}{d().count}</b>{' '}
+            <Show when={d().truncated}><span class="dim small">{t('ref.diffs_more')}</span>{' '}</Show>
+            <button onClick={() => cmd('PrevDifference')}>{t('ref.prev_diff')}</button>
+            <button class="next-diff" onClick={() => cmd('NextDifference')}>{t('ref.next_diff')}</button>
+          </div>
+          <table class="grid diffs">
+            <tbody>
+              <For each={d().items}>
+                {(x: DiffRow) => (
+                  <tr class="link" classList={{ on: d().shown === x.i }} onClick={() => cmd({ ShowDifference: x.i })}>
+                    <td>{x.name}</td><td>{x.at}</td><td>{x.len}</td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </Show>
       </Show>
     </Show>
   );

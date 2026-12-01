@@ -415,6 +415,23 @@ if (python) {
     await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
     const ref = await until(() => page.evaluate(() => window.__wsk.state()?.reference?.title));
     check(ref === 'other.wireskein', `served-compare: the second checked is the reference (${ref})`);
+    // their differences found by the core's job, listed and stepped through in the compare panel
+    const diffs = await until(() =>
+      page.evaluate(() => {
+        const d = window.__wsk.state()?.reference?.differences;
+        return d && !d.finding ? d : null;
+      }),
+    );
+    check(!!diffs && (diffs.count > 0 || !!diffs.why), `served-compare: differences found (${diffs?.count ?? diffs?.why})`);
+    if (diffs?.count > 1) {
+      // the panel draws its list once the state has it: its first row shown, then the next one
+      const shownIs = (k) => until(() => page.evaluate((k) => window.__wsk.state()?.reference?.differences?.shown === k, k));
+      await until(() => page.evaluate(() => !!document.querySelector('table.diffs tr')));
+      await page.evaluate(() => document.querySelector('table.diffs tr')?.click());
+      check(await shownIs(0), 'served-compare: a difference of the list shown');
+      await page.evaluate(() => document.querySelector('button.next-diff')?.click());
+      check(await shownIs(1), `served-compare: the next one shown (${await page.evaluate(() => window.__wsk.state()?.error)})`);
+    }
     await page.close();
   }
   gui.kill();
