@@ -218,6 +218,10 @@ wireskein-gui --synth 1e8              # 10^8 の変化の合成の記録で試�
 wireskein-gui --synth 1e8 --bench out.txt   # ベンチ: 拡大と掃引、数字を out.txt に
 ```
 
+ワークフロー「GUI bench」が、このベンチと web のアプリ・GUI のコアのベンチを GitHub の Linux と Windows のランナーで流す（GUI に
+触れる main への push か手で。GPU がないので CPU の側の数字）。報告と summary.json は artifact の `gui-bench-<run id>` に入り、
+展開した 2 つを `python bench/gui_compare.py OLD_DIR NEW_DIR` で比べる。
+
 ネイティブのアプリ（egui、wgpu）。リリースごとの `wireskein-rs` のアーカイブに `wireskein-rs` と並べて入れる。GUI のコア
 `crates/wireskein-view` の描く側で、記録を読み終わるのを待たずに開き（要約から描き、解析は裏で）、見つけたバスとその確からしさ、
 波形から独立した結果の一覧（いくつでも、別の窓にも）、誤り・データ落ち・隙間・区画と試験の NG を載せた全体の地図、試験の区間の

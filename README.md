@@ -197,6 +197,10 @@ wireskein-gui --synth 1e8              # a made-up recording of 10^8 changes, to
 wireskein-gui --synth 1e8 --bench out.txt   # its bench: zooms and a sweep, the numbers to out.txt
 ```
 
+The "GUI bench" workflow runs this bench, the web app's and the GUI core's on GitHub's Linux and Windows runners
+(on a push to main touching the GUI, or by hand; CPU-side numbers, no GPU there), its reports and a summary.json in the
+artifact `gui-bench-<run id>`; `python bench/gui_compare.py OLD_DIR NEW_DIR` compares two of them unpacked.
+
 The native app (egui on wgpu), in each release's `wireskein-rs` archive beside `wireskein-rs`. A frontend of the GUI
 core `crates/wireskein-view`, it opens a recording without waiting for it to be read (summaries first, the analysis
 in the background) and shows the buses found with their confidence, the results apart from the waveform (as many

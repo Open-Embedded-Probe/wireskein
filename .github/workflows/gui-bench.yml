@@ -1,0 +1,226 @@
+name: GUI bench
+
+# The GUI's bench on GitHub's runners (bench/notes/2026-11-25-gui-study.ja.md §18.16), so a change is compared with the
+# runs before it without the maintainer's machine: the desktop app's `--bench` (Linux under Xvfb with Mesa's lavapipe
+# Vulkan and llvmpipe GL, Windows on DX12's WARP), the web app's bench in a headless Chrome (SwiftShader), the core's
+# examples/view_bench; each scenario warmed up once, then repeated (bench/gui_bench.py). There is no GPU on the
+# runners: the numbers to compare are CPU-side (the frame's main-thread CPU, the waveform's CPU, the opening's times,
+# memory, the core's parts); fps there are a software renderer's. Every report and summary.json (each metric's median
+# per machine and scenario, the runner's CPU and OS) go into the artifact gui-bench-<UTC time>-<commit>-gh<run id>;
+# python bench/gui_compare.py OLD NEW compares two of them unpacked. Started by hand, and on a push to main that
+# touches the GUI (memory: heavy runs on main, not on branches).
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: "Runs of each scenario after the warm-up (medians over them)"
+        default: "3"
+      note:
+        description: "Why this run (kept in summary.json)"
+        default: ""
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/wireskein-view/**"
+      - "crates/wireskein-view-wasm/**"
+      - "crates/wireskein-gui/**"
+      - "web/**"
+      - "bench/gui_bench.py"
+      - ".github/workflows/gui-bench.yml"
+
+# one run at a time; a newer push replaces one still waiting
+concurrency:
+  group: gui-bench-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REPEATS: ${{ inputs.repeats || '3' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.plan.outputs.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Plan
+        id: plan
+        run: echo "run_id=$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short=7 HEAD)-gh${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    # the desktop app and the core's view_bench on each OS (one runner: the same machine for both)
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: no screen, Xvfb; Mesa's lavapipe (Vulkan) and llvmpipe (GL) draw on the CPU
+          - os: ubuntu-24.04
+            label: ubuntu-24.04
+            exe: target/release/wireskein-gui
+            core: target/release/examples/view_bench
+            xvfb: "--xvfb"
+            scenarios: >-
+              --scenario "synth1e8-vulkan=--synth 1e8 --backend vulkan"
+              --scenario "synth1e9-vulkan=--synth 1e9 --backend vulkan"
+              --scenario "synth1e8-gl=--synth 1e8 --backend gl"
+          # Windows: the runner's session has a desktop; DX12 gets WARP (Microsoft Basic Render Driver, the only
+          # adapter there: wgpu takes a CPU adapter when it is the only one). No Vulkan driver (no ICD) and no GL
+          # 3.3 there: those legs are off.
+          - os: windows-latest
+            label: windows-latest
+            exe: target/release/wireskein-gui.exe
+            core: target/release/examples/view_bench.exe
+            xvfb: ""
+            scenarios: >-
+              --scenario "synth1e8-dx12=--synth 1e8 --backend dx12"
+              --scenario "synth1e9-dx12=--synth 1e9 --backend dx12"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Xvfb and Mesa (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb xauth mesa-vulkan-drivers libvulkan1 \
+            libegl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p wireskein-gui --bin wireskein-gui -p wireskein-view --example view_bench
+
+      - name: Desktop app
+        shell: bash
+        run: |
+          python bench/gui_bench.py machine --out "reports/${{ matrix.label }}"
+          python bench/gui_bench.py desktop --out "reports/${{ matrix.label }}" --exe "${{ matrix.exe }}" \
+            --repeats "$REPEATS" ${{ matrix.xvfb }} ${{ matrix.scenarios }}
+
+      - name: Core (view_bench)
+        shell: bash
+        run: python bench/gui_bench.py core --out "reports/${{ matrix.label }}" --exe "${{ matrix.core }}" --repeats "$REPEATS"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-bench-part-${{ matrix.label }}
+          path: reports/
+          retention-days: 1
+
+  web:
+    # the web app built as Build's web job builds it (web/build.sh), its bench in the runner's Chrome
+    needs: plan
+    runs-on: ubuntu-24.04
+    # synth 1e8 on SwiftShader is slow (96 frames at each zoom at 1-5 fps: 12 min a run on a busy 4-core machine)
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Setup Node (web/package.json's engines)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: The wasm-bindgen CLI's version
+        id: bindgen
+        run: echo "version=$(sed -n 's/^want=//p' web/build.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the wasm-bindgen CLI
+        id: bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ steps.bindgen.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install the wasm-bindgen CLI
+        if: steps.bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version "${{ steps.bindgen.outputs.version }}"
+
+      - name: Build
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh web/build.sh
+
+      # Ubuntu 24.04 keeps unprivileged user namespaces from programs without an AppArmor profile; Chrome's sandbox
+      # needs them (puppeteer's advice for these runners)
+      - name: Let Chrome's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Web app
+        run: |
+          chrome=/usr/bin/google-chrome
+          "$chrome" --version
+          python bench/gui_bench.py web --out reports/ubuntu-24.04 --web web --files tests/data --chrome "$chrome" \
+            --repeats "$REPEATS" \
+            --scenario "vcd=file=files/p4x-i1/i2c-controller-400k-nack.vcd" \
+            --scenario "mixed1=file=files/examples/mixed-1.wireskein" \
+            --scenario "synth1e8=synth=1e8"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-bench-part-web
+          path: reports/
+          retention-days: 1
+
+  collect:
+    # every part into one artifact with summary.json; the job fails when a run failed (after keeping the artifact)
+    needs: [plan, desktop, web]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      RUN_ID: ${{ needs.plan.outputs.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Fetch the parts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: gui-bench-part-*
+          merge-multiple: true
+          path: reports/
+
+      - name: Summary
+        env:
+          NOTE: ${{ inputs.note }}
+        run: |
+          python3 bench/gui_bench.py summary reports --out reports/summary.json --run-id "$RUN_ID" --note "$NOTE"
+          echo "compare: python bench/gui_compare.py OLD_DIR NEW_DIR (the artifacts gui-bench-<run id> unpacked)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the run
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-bench-${{ needs.plan.outputs.run_id }}
+          path: reports/
+          retention-days: 90
+
+      - name: Fail on a failed run
+        run: |
+          python3 -c "import json, sys; f = json.load(open('reports/summary.json'))['failed']; [print(x['machine'], x['scenario'], x['run'], x['error'], x.get('tail', ''), sep='\n  ') for x in f]; sys.exit(1 if f else 0)"
+          test "${{ needs.desktop.result }}" = success -a "${{ needs.web.result }}" = success
