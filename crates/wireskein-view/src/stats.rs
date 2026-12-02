@@ -739,6 +739,27 @@ impl AnalogScan {
 pub enum LineStats {
     Digital(DigitalStats),
     Analog(AnalogStats),
+    /// a bus's value (`busval`): over each stretch of a parallel bus, or each word of a layer
+    Bus(BusStats),
+}
+
+/// A bus's values over a range: one a stretch of a parallel bus (between its changes), or one a word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BusStats {
+    pub value: Stat,
+    /// words of a layer (else stretches of a parallel bus)
+    pub words: bool,
+}
+
+/// A bus measured, as a table's key holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum KeyBus {
+    Lines(Vec<usize>),
+    Words {
+        claim: usize,
+        layer: usize,
+        field: Option<String>,
+    },
 }
 
 /// The measurements of the lines chosen over a range.
@@ -775,6 +796,9 @@ pub(crate) struct MeasureKey {
     levels: Levels,
     limits: Vec<(String, Quantity, Limit)>,
     tick_hz: f64,
+    /// the buses measured: their names on the screen and where their values come from
+    buses: Vec<(String, KeyBus)>,
+    analysis_gen: u64,
 }
 
 /// The measurements table's settings and what it found (`Session::measures`).
@@ -837,6 +861,11 @@ pub enum MeasureCmd {
     },
     /// what is shown and the limits of every line at once
     Setup(MeasureSetup),
+    /// a bus's value measured (a row of its own, named as `Session::bus_label` calls it) or not; kept in the setup
+    Bus {
+        source: crate::busval::BusSource,
+        on: bool,
+    },
     /// the next / previous failure of a limit (from the one gone to last, else from the view's centre) shown
     NextFail,
     PrevFail,
@@ -857,6 +886,84 @@ pub struct MeasureWork {
 enum Item {
     Digital(Box<PulseScan>),
     Analog(Box<AnalogScan>),
+    Bus(Box<BusScan>),
+}
+
+/// A bus's values over a range, each checked against its limit.
+struct BusScan {
+    scan: Option<crate::busval::StretchScan>,
+    a: Tick,
+    acc: Acc,
+    words: bool,
+    limit: Option<Limit>,
+    checked: u64,
+    failed: u64,
+    fails: Vec<(Tick, Tick, u64)>,
+}
+
+impl BusScan {
+    fn new(doc: &Document, bus: &KeyBus, a: Tick, b: Tick, limit: Option<Limit>) -> BusScan {
+        let mut s = BusScan {
+            scan: None,
+            a,
+            acc: Acc::default(),
+            words: matches!(bus, KeyBus::Words { .. }),
+            limit,
+            checked: 0,
+            failed: 0,
+            fails: vec![],
+        };
+        match bus {
+            KeyBus::Lines(ls) => s.scan = Some(crate::busval::StretchScan::new(doc, ls, a, b)),
+            KeyBus::Words { claim, layer, field } => {
+                let words = doc
+                    .analysis
+                    .as_ref()
+                    .and_then(|an| crate::busval::words_of(an, *claim, *layer, field.as_deref()).ok())
+                    .unwrap_or_default();
+                for w in words.iter().filter(|w| w.s >= a && w.s < b) {
+                    s.take(w.s, w.e, w.v);
+                }
+            }
+        }
+        s
+    }
+    fn take(&mut self, t0: Tick, t1: Tick, v: u64) {
+        self.acc.push(v as f64);
+        if let Some(l) = self.limit {
+            self.checked += 1;
+            if !l.holds(v as f64) {
+                self.failed += 1;
+                if self.fails.len() < crate::limits::MAX_FAILS {
+                    self.fails.push((t0, t1, v));
+                }
+            }
+        }
+    }
+    fn step(&mut self, budget: usize) -> usize {
+        let Some(mut sc) = self.scan.take() else { return 0 };
+        let mut got = vec![];
+        let n = sc.step(budget, &mut |t0, t1, v| got.push((t0, t1, v)));
+        for (t0, t1, v) in got {
+            self.take(t0, t1, v);
+        }
+        if !sc.done() {
+            self.scan = Some(sc);
+        }
+        n
+    }
+    fn is_done(&self) -> bool {
+        self.scan.is_none()
+    }
+    fn fraction(&self) -> f64 {
+        self.scan.as_ref().map(|s| s.fraction(self.a)).unwrap_or(1.0)
+    }
+    fn stats(&self) -> BusStats {
+        BusStats {
+            value: self.acc.stat(),
+            words: self.words,
+        }
+    }
 }
 
 impl MeasureWork {
@@ -899,6 +1006,14 @@ impl MeasureWork {
                 }
                 items.push((l.name.clone(), l.unit.clone(), Item::Analog(Box::new(sc))));
             }
+        }
+        for (name, bus) in &key.buses {
+            let limit = lim(name, Quantity::Value, 1.0);
+            items.push((
+                name.clone(),
+                String::new(),
+                Item::Bus(Box::new(BusScan::new(doc, bus, a, b, limit))),
+            ));
         }
         MeasureWork {
             range: key.range,
@@ -972,6 +1087,27 @@ impl MeasureWork {
                             _ => {}
                         }
                     }
+                    Item::Bus(s) => {
+                        if q != Quantity::Value || s.limit.is_none() {
+                            continue;
+                        }
+                        total += s.failed;
+                        checks.push(Check {
+                            line: name.clone(),
+                            quantity: q,
+                            limit,
+                            checked: s.checked,
+                            failed: s.failed,
+                        });
+                        fails.extend(s.fails.iter().map(|&(t0, t1, v)| Fail {
+                            line: name.clone(),
+                            quantity: q,
+                            t0,
+                            t1,
+                            at: t0,
+                            value: v as f64,
+                        }));
+                    }
                     Item::Analog(s) => {
                         let a = s.stats();
                         let has = a.n > 0;
@@ -1021,6 +1157,7 @@ impl MeasureWork {
             let (read, done) = match &mut self.items[self.k].2 {
                 Item::Digital(s) => (s.step(left), s.is_done()),
                 Item::Analog(s) => (s.step(left), s.is_done()),
+                Item::Bus(s) => (s.step(left), s.is_done()),
             };
             left = left.saturating_sub(read.max(1));
             if done {
@@ -1044,6 +1181,7 @@ impl MeasureWork {
                         let st = match it {
                             Item::Digital(s) => LineStats::Digital(s.stats()),
                             Item::Analog(s) => LineStats::Analog(s.stats()),
+                            Item::Bus(s) => LineStats::Bus(s.stats()),
                         };
                         (n.clone(), u.clone(), st)
                     })
@@ -1057,6 +1195,7 @@ impl MeasureWork {
         let cur = match self.items.get(self.k).map(|x| &x.2) {
             Some(Item::Digital(s)) => s.fraction(),
             Some(Item::Analog(s)) => s.fraction(),
+            Some(Item::Bus(s)) => s.fraction(),
             None => 0.0,
         };
         (self.k as f64 + cur) / n
@@ -1271,7 +1410,46 @@ impl Session {
             levels: m.levels,
             limits,
             tick_hz: d.tick_hz,
+            buses: self.key_buses(&|_| true),
+            analysis_gen: self.analysis_gen,
         })
+    }
+
+    /// The buses measured (the setup's) as a table's key holds them, those `pick` keeps by name; one that cannot
+    /// be read now (no such bus, no analysis yet) left out.
+    fn key_buses(&self, pick: &dyn Fn(&str) -> bool) -> Vec<(String, KeyBus)> {
+        let Some(d) = self.doc.as_ref() else { return vec![] };
+        self.measures
+            .setup
+            .buses
+            .iter()
+            .filter_map(|src| {
+                let name = self.bus_label(src);
+                if !pick(&name) {
+                    return None;
+                }
+                let k = match src {
+                    crate::busval::BusSource::Parallel(n) => {
+                        KeyBus::Lines(crate::busval::parallel_lines(d, &self.layout, n).ok()?)
+                    }
+                    crate::busval::BusSource::Words { claim, layer, field } => {
+                        let a = d.analysis.as_ref()?;
+                        crate::busval::value_field(a, *claim, *layer, field.as_deref()).ok()?;
+                        KeyBus::Words {
+                            claim: *claim,
+                            layer: *layer,
+                            field: field.clone(),
+                        }
+                    }
+                };
+                Some((name, k))
+            })
+            .collect()
+    }
+
+    /// The names of the buses measured (the setup's), as the table names their rows.
+    pub fn measured_buses(&self) -> Vec<String> {
+        self.measures.setup.buses.iter().map(|b| self.bus_label(b)).collect()
     }
 
     fn period_key(&self) -> Option<PeriodKey> {
@@ -1339,10 +1517,11 @@ impl Session {
     /// long is measured with the table on, as a job).
     pub fn measure_once(&self, range: (Tick, Tick), lines: Option<Vec<String>>) -> Result<MeasureTable, String> {
         let d = self.doc.as_ref().ok_or("no recording open")?;
+        let buses = self.measured_buses();
         if let Some(ls) = &lines
             && let Some(n) = ls
                 .iter()
-                .find(|n| d.line_index(n).is_none() && !d.analog.iter().any(|a| &a.name == *n))
+                .find(|n| d.line_index(n).is_none() && !d.analog.iter().any(|a| &a.name == *n) && !buses.contains(n))
         {
             return Err(format!("no line {n}"));
         }
@@ -1362,6 +1541,8 @@ impl Session {
                 .flat_map(|(n, l)| l.limits.iter().map(|(q, x)| (n.clone(), *q, *x)))
                 .collect(),
             tick_hz: d.tick_hz,
+            buses: self.key_buses(&pick),
+            analysis_gen: self.analysis_gen,
         };
         let mut w = MeasureWork::new(d, &key);
         if w.advance(ONCE_MAX) {
@@ -1421,13 +1602,15 @@ impl Session {
         self.measures.cur_fail = None;
     }
 
-    /// The names of the recording's lines (digital then analog), and whether `name` is analog (None: no such line).
-    fn line_kind(&self, name: &str) -> Result<bool, String> {
+    /// The quantities of a line (digital, analog) or a bus measured, by its name.
+    fn line_quantities(&self, name: &str) -> Result<&'static [Quantity], String> {
         let d = self.doc.as_ref().ok_or("no recording open")?;
         if d.lines.iter().any(|l| l.name == name) {
-            Ok(false)
+            Ok(&Quantity::DIGITAL)
         } else if d.analog.iter().any(|l| l.name == name) {
-            Ok(true)
+            Ok(&Quantity::ANALOG)
+        } else if self.measured_buses().iter().any(|b| b == name) {
+            Ok(&Quantity::BUS)
         } else {
             Err(format!("no line {name}"))
         }
@@ -1503,20 +1686,13 @@ impl Session {
                 m.levels = l;
             }
             MeasureCmd::Shown { line, quantities } => {
-                let analog = self.line_kind(&line)?;
-                let qs = quantities.map(|qs| {
-                    Quantity::of(analog)
-                        .iter()
-                        .copied()
-                        .filter(|q| qs.contains(q))
-                        .collect::<Vec<_>>()
-                });
+                let all = self.line_quantities(&line)?;
+                let qs = quantities.map(|qs| all.iter().copied().filter(|q| qs.contains(q)).collect::<Vec<_>>());
                 self.measures.setup.line_mut(&line).show = qs;
                 self.measure_setup_changed();
             }
             MeasureCmd::Show { line, quantity, on } => {
-                let analog = self.line_kind(&line)?;
-                let all = Quantity::of(analog);
+                let all = self.line_quantities(&line)?;
                 if !all.contains(&quantity) {
                     return Err(format!("{line} has no {}", quantity.key()));
                 }
@@ -1531,8 +1707,7 @@ impl Session {
                 self.measure_setup_changed();
             }
             MeasureCmd::Limit { line, quantity, limit } => {
-                let analog = self.line_kind(&line)?;
-                if !Quantity::of(analog).contains(&quantity) {
+                if !self.line_quantities(&line)?.contains(&quantity) {
                     return Err(format!("{line} has no {}", quantity.key()));
                 }
                 let limit = limit.filter(|l| !l.is_empty());
@@ -1569,6 +1744,18 @@ impl Session {
                     }
                 }
                 self.measures.setup = s;
+                self.measure_setup_changed();
+            }
+            MeasureCmd::Bus { source, on } => {
+                if on {
+                    // read now, so a bus that cannot be is refused
+                    self.resolve_bus(&source)?;
+                }
+                let b = &mut self.measures.setup.buses;
+                b.retain(|x| *x != source);
+                if on {
+                    b.push(source);
+                }
                 self.measure_setup_changed();
             }
             MeasureCmd::NextFail | MeasureCmd::PrevFail => {
@@ -1709,14 +1896,21 @@ impl Session {
         };
         for (name, unit, st) in &t.lines {
             let analog = matches!(st, LineStats::Analog(_));
+            let bus = matches!(st, LineStats::Bus(_));
+            let all: &[Quantity] = match st {
+                LineStats::Digital(_) => &Quantity::DIGITAL,
+                LineStats::Analog(_) => &Quantity::ANALOG,
+                LineStats::Bus(_) => &Quantity::BUS,
+            };
             let shows = |q: Quantity| setup.shows(name, q);
             let mut l = MeasureLineView {
                 name: name.clone(),
                 analog,
+                bus,
                 values: vec![],
                 stats: vec![],
                 value_checks: vec![],
-                quantities: Quantity::of(analog)
+                quantities: all
                     .iter()
                     .map(|&q| {
                         let lim = setup.limit(name, q).unwrap_or_default();
@@ -1769,6 +1963,17 @@ impl Session {
                     if shows(Quantity::Duty) {
                         l.stats
                             .push(row(name, Quantity::Duty, &d.duty, &|x| format!("{:.2} %", x * 100.0)));
+                    }
+                }
+                LineStats::Bus(b) => {
+                    value(None, b.value.n.to_string(), &mut l);
+                    if let Some(x) = l.values.last_mut() {
+                        x.0 = tr(if b.words { "stats.words" } else { "stats.stretches" });
+                    }
+                    if shows(Quantity::Value) {
+                        l.stats.push(row(name, Quantity::Value, &b.value, &|x| {
+                            fmt_quantity(Quantity::Value, x, "")
+                        }));
                     }
                 }
                 LineStats::Analog(a) => {
@@ -1933,6 +2138,16 @@ pub fn fmt_quantity(q: Quantity, x: f64, unit: &str) -> String {
         Unit::Share => format!("{:.2} %", x * 100.0),
         Unit::Seconds => crate::time::fmt_time(x),
         Unit::Value => fmt_value(x, unit),
+        Unit::Number => fmt_number(x),
+    }
+}
+
+/// A bus's value as text: a whole number in decimal and hex ("80 (0x50)"), else as it is ("80.25").
+pub fn fmt_number(x: f64) -> String {
+    if x.fract() == 0.0 && (0.0..1.8e19).contains(&x) {
+        format!("{} (0x{:x})", x as u64, x as u64)
+    } else {
+        format!("{x:.2}")
     }
 }
 
@@ -1959,6 +2174,8 @@ pub struct MeasureView {
 pub struct MeasureLineView {
     pub name: String,
     pub analog: bool,
+    /// a bus's value (`MeasureCmd::Bus`)
+    pub bus: bool,
     /// single values: (what, value)
     pub values: Vec<(String, String)>,
     /// values with min / mean / max / σ

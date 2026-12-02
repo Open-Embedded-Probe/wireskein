@@ -110,6 +110,8 @@ pub struct Scene {
     /// the reference recording's markers in view, on the main one's time (read only: a frontend draws them in a
     /// colour of their own and does not move them)
     pub ref_markers: Vec<MarkerShape>,
+    /// the tools' findings in view as bands along the time axis (`bands`; a row a kind)
+    pub bands: Vec<crate::bands::BandShape>,
 }
 
 /// The shapes of line `line` in view `vp`, through the tiles (cached while whole).
@@ -209,6 +211,7 @@ impl Session {
                 })
             })
             .collect();
+        out.bands = self.bands_in(&vp);
         Some(out)
     }
 
@@ -329,6 +332,7 @@ impl Session {
             trigger: doc.part_info().trigger_tick.map(x).filter(|px| inside(*px, *px)),
             summary_progress: doc.summary_progress(),
             sections: vec![],
+            bands: vec![],
             ref_markers: vec![],
         })
     }

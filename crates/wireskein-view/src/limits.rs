@@ -41,6 +41,8 @@ pub enum Quantity {
     /// each rise / fall between the two levels, seconds
     Rise,
     Fall,
+    /// a bus's value (`busval`): each stretch of a parallel bus, each word of a layer
+    Value,
 }
 
 /// The unit of a quantity's values and limits.
@@ -54,6 +56,8 @@ pub enum Unit {
     Seconds,
     /// the analog line's own unit
     Value,
+    /// a number (a bus's value: typed in decimal, 0x hex, 0b binary)
+    Number,
 }
 
 impl Quantity {
@@ -79,6 +83,8 @@ impl Quantity {
         Quantity::Rise,
         Quantity::Fall,
     ];
+    /// A bus's quantities.
+    pub const BUS: [Quantity; 1] = [Quantity::Value];
     /// The quantities of a line (digital or analog).
     pub fn of(analog: bool) -> &'static [Quantity] {
         if analog { &Self::ANALOG } else { &Self::DIGITAL }
@@ -90,13 +96,30 @@ impl Quantity {
             Quantity::HighShare | Quantity::Duty => Unit::Share,
             Quantity::Period | Quantity::High | Quantity::Low | Quantity::Rise | Quantity::Fall => Unit::Seconds,
             Quantity::Min | Quantity::Max | Quantity::Mean | Quantity::Rms | Quantity::Pp => Unit::Value,
+            Quantity::Value => Unit::Number,
+        }
+    }
+    /// Its unit as a symbol ("s", "Hz", "" for a count, a share or a number; "" for an analog line's, which the
+    /// line has).
+    pub fn unit_symbol(self) -> &'static str {
+        match self.unit() {
+            Unit::Seconds => "s",
+            Unit::Hertz => "Hz",
+            Unit::Share => "share",
+            _ => "",
         }
     }
     /// Measured on each pulse or cycle (each one outside its limits is a failure), or once over the range.
     pub fn each(self) -> bool {
         matches!(
             self,
-            Quantity::Period | Quantity::High | Quantity::Low | Quantity::Duty | Quantity::Rise | Quantity::Fall
+            Quantity::Period
+                | Quantity::High
+                | Quantity::Low
+                | Quantity::Duty
+                | Quantity::Rise
+                | Quantity::Fall
+                | Quantity::Value
         )
     }
     /// The text key of its name (`text::tr`).
@@ -116,6 +139,7 @@ impl Quantity {
             Quantity::Pp => "stats.pp",
             Quantity::Rise => "stats.rise",
             Quantity::Fall => "stats.fall",
+            Quantity::Value => "stats.value",
         }
     }
     /// Its name as JSON writes it ("high_share").
@@ -135,6 +159,7 @@ impl Quantity {
             Quantity::Pp => "pp",
             Quantity::Rise => "rise",
             Quantity::Fall => "fall",
+            Quantity::Value => "value",
         }
     }
 }
@@ -201,6 +226,9 @@ impl LineSetup {
 pub struct MeasureSetup {
     #[serde(default)]
     pub lines: BTreeMap<String, LineSetup>,
+    /// the buses whose value is measured too (`busval`; their rows named as the screen names them)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<crate::busval::BusSource>,
 }
 
 impl MeasureSetup {
@@ -221,7 +249,7 @@ impl MeasureSetup {
         self.lines.retain(|_, l| !l.is_empty());
     }
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+        self.lines.is_empty() && self.buses.is_empty()
     }
     /// Whether any limit is set.
     pub fn has_limits(&self) -> bool {
@@ -278,6 +306,11 @@ pub fn parse_value(q: Quantity, text: &str) -> Result<Option<f64>, String> {
             }
         }
         Unit::Count => t.parse::<f64>().map(Some).map_err(|_| bad()),
+        Unit::Number => crate::busval::parse_u64(t)
+            .map(|v| v as f64)
+            .or_else(|| t.parse::<f64>().ok())
+            .map(Some)
+            .ok_or_else(bad),
         Unit::Hertz | Unit::Value => parse_si(t).map(Some).ok_or_else(bad),
     }
 }

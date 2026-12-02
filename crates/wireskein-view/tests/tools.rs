@@ -424,6 +424,7 @@ fn pattern_search_levels_edges_and_widths() {
             },
         ],
         width: None,
+        bus: None,
     })))
     .unwrap();
     s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
@@ -499,6 +500,7 @@ fn pattern_search_levels_edges_and_widths() {
             a: 1.5e-3,
             b: 0.0,
         }),
+        bus: None,
     })))
     .unwrap();
     s.apply(Command::Pattern(PatternCmd::Run)).unwrap();

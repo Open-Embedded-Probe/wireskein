@@ -14,6 +14,9 @@
 //!   of a range, in SI units, with the limits set checked and their failures;
 //! - `GET /api/periods`, `/api/delays`, `/api/pattern`: what those panels show now;
 //! - `GET /api/commands`: the catalogue (ids, labels, keys);
+//! - `GET /api/export?table=measures|limit_fails|periods|delays|pattern|terminal&format=csv|json` (`term=ID` for a
+//!   terminal): a tool's table as text (`tables`);
+//! - `GET /api/buses`: the buses whose value a pattern or a limit can read (`busval`);
 //! - `POST /api/command` with a `Command` as JSON (`"ZoomIn"`, `{"ShowRange": {"t0": 0, "t1": 1000}}`), or
 //!   `{"command": C, "wait": true, "save_to": PATH}` (answered once the jobs it started are done; an export or a
 //!   file it made written to PATH, feature `native`), or a list of commands applied in turn: the outcome.
@@ -147,6 +150,16 @@ pub fn handle(s: &mut Session, req: &Request) -> Reply {
                 .map(|c| json!({"id": c.id, "en": c.en, "ja": c.ja, "keys": s.keymap.keys_of(c.id).iter().map(|k| k.to_string()).collect::<Vec<_>>()}))
                 .collect::<Vec<_>>()
         )),
+        ("GET", "/api/export") => match export(s, q) {
+            Ok(v) => Reply::ok(v),
+            Err(e) => Reply::error(400, e),
+        },
+        ("GET", "/api/buses") => Reply::ok(json!(
+            s.bus_sources()
+                .into_iter()
+                .map(|(src, label)| json!({"source": src, "label": label}))
+                .collect::<Vec<_>>()
+        )),
         ("POST", "/api/command") => command(s, req.body),
         (_, p) if p.starts_with("/api/") => Reply::error(404, format!("no {} {p}", req.method)),
         _ => Reply::error(404, "not found"),
@@ -252,6 +265,7 @@ pub fn state(s: &Session) -> Value {
             "busy": s.pattern.job.is_some(),
             "stages": 1 + s.pattern.stages.len(),
         },
+        "bands": s.bands,
         "measures": {
             "on": s.measures.on,
             "scope": s.measures.scope,
@@ -448,6 +462,10 @@ pub fn quantities(st: &LineStats, tick_hz: f64) -> Value {
             m.insert("rising".into(), json!(d.rising));
             m.insert("falling".into(), json!(d.falling));
         }
+        LineStats::Bus(b) => {
+            m.insert(if b.words { "words" } else { "stretches" }.into(), json!(b.value.n));
+            put(&mut m, Quantity::Value, stat_json(&b.value, 1.0));
+        }
         LineStats::Analog(a) => {
             m.insert("samples".into(), json!(a.n));
             if a.n > 0 {
@@ -476,7 +494,7 @@ pub fn table_json(s: &Session, t: &crate::stats::MeasureTable) -> Value {
         "tick_hz": hz,
         "lines": t.lines.iter().map(|(name, unit, st)| json!({
             "name": name,
-            "kind": if matches!(st, LineStats::Analog(_)) { "analog" } else { "digital" },
+            "kind": match st { LineStats::Analog(_) => "analog", LineStats::Bus(_) => "bus", LineStats::Digital(_) => "digital" },
             "unit": unit,
             "values": quantities(st, hz),
         })).collect::<Vec<_>>(),
@@ -508,6 +526,36 @@ fn measure(s: &mut Session, q: &str) -> Result<Value, String> {
     let lines = query_value(q, "lines").map(|v| v.split(',').map(|x| x.trim().to_string()).collect());
     let t = s.measure_once(range, lines)?;
     Ok(table_json(s, &t))
+}
+
+/// A tool's table as text.
+fn export(s: &mut Session, q: &str) -> Result<Value, String> {
+    use crate::tables::ToolTable as T;
+    let table = match query_value(q, "table").as_deref() {
+        Some("measures") => T::Measures,
+        Some("limit_fails") => T::LimitFails,
+        Some("periods") => T::Periods,
+        Some("delays") => T::Delays,
+        Some("pattern") => T::PatternHits,
+        Some("terminal") => T::Terminal(crate::terminal::TermId(
+            query_value(q, "term").and_then(|x| x.parse().ok()).ok_or("term=ID")?,
+        )),
+        x => {
+            return Err(format!(
+                "table: measures, limit_fails, periods, delays, pattern or terminal, not {}",
+                x.unwrap_or("none")
+            ));
+        }
+    };
+    let format = match query_value(q, "format").as_deref() {
+        None | Some("csv") => crate::command::TableFormat::Csv,
+        Some("json") => crate::command::TableFormat::Json,
+        Some(x) => return Err(format!("format: csv or json, not {x}")),
+    };
+    match s.apply(Command::ExportTool { table, format })? {
+        Outcome::Text { name, mime, text } => Ok(json!({"name": name, "mime": mime, "text": text})),
+        _ => Err("nothing written".into()),
+    }
 }
 
 fn pattern(s: &Session) -> Value {

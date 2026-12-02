@@ -542,6 +542,17 @@ pub enum Command {
     ExportRange {
         path: String,
     },
+    /// a waveform tool's table (the measurements, the limits' failures, every period, the delays, the pattern's
+    /// hits, a terminal's lines) as text, given back as `Outcome::Text` (`tables`)
+    ExportTool {
+        table: crate::tables::ToolTable,
+        format: TableFormat,
+    },
+    /// a kind of the tools' findings drawn as bands along the time axis or not (`bands`)
+    SetBands {
+        kind: crate::bands::BandKind,
+        on: bool,
+    },
 
     // the app
     SetLang(Lang),
@@ -765,6 +776,54 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "Previous pattern hit",
         "パターンの前の当たり",
         Some("Shift+F4"),
+    ),
+    c(
+        "stats.export_csv",
+        "Export the measurements as CSV",
+        "測定の表を CSV で書き出す",
+        None,
+    ),
+    c(
+        "stats.export_fails_csv",
+        "Export the limits' failures as CSV",
+        "限界の外れを CSV で書き出す",
+        None,
+    ),
+    c(
+        "periods.export_csv",
+        "Export every period as CSV",
+        "全周期を CSV で書き出す",
+        None,
+    ),
+    c(
+        "delays.export_csv",
+        "Export the delays as CSV",
+        "線の間の遅れを CSV で書き出す",
+        None,
+    ),
+    c(
+        "pattern.export_csv",
+        "Export the pattern's hits as CSV",
+        "パターンの当たりを CSV で書き出す",
+        None,
+    ),
+    c(
+        "bands.limits",
+        "Bands: the limits' failures on the waveform",
+        "帯: 限界の外れを波形に",
+        None,
+    ),
+    c(
+        "bands.pattern",
+        "Bands: the pattern's hits on the waveform",
+        "帯: パターンの当たりを波形に",
+        None,
+    ),
+    c(
+        "bands.delays",
+        "Bands: the delays out of line on the waveform",
+        "帯: 外れた遅れを波形に",
+        None,
     ),
     c("tab.new", "New tab", "新しいタブ", Some("Alt+T")),
     c("tab.close", "Close the tab", "タブを閉じる", Some("Alt+W")),

@@ -827,6 +827,7 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_tools::TEXTS)
         .chain(TEXTS_ANALYSIS)
         .chain(crate::text_checks::TEXTS)
+        .chain(crate::text_more::TEXTS)
 }
 
 /// The string of `key` in `lang` (the key itself when no table holds it).

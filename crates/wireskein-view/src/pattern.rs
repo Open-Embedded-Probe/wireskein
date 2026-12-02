@@ -19,11 +19,13 @@
 //! within that stage's time when it has one. The next sequence starts after the last one's end, so they do not
 //! overlap. Its span runs from the first stage's hit to the last's; the cursors go to both ends.
 
+use crate::busval::{BusCond, BusSource, Resolved, ValueCmp, Word};
 use crate::document::{DLine, Document};
 use crate::job::{Job, JobControl, JobId, JobKind, JobOutput, Work};
 use crate::stats::{Scope, scope_range};
 use crate::{Session, Tick};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The hits kept (more are counted).
 pub const MAX_HITS: usize = 2_000_000;
@@ -104,6 +106,9 @@ impl WidthCond {
 pub struct Pattern {
     pub terms: Vec<Term>,
     pub width: Option<WidthCond>,
+    /// a bus's value asked for (`busval`): a parallel bus's at the hit, or the word spanning it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<BusCond>,
 }
 
 impl Pattern {
@@ -113,7 +118,9 @@ impl Pattern {
     }
     /// Whether it asks for anything.
     pub fn is_empty(&self) -> bool {
-        self.width.is_none() && self.terms.iter().all(|t| t.level == Level::X && t.edge == Edge::None)
+        self.width.is_none()
+            && self.bus.is_none()
+            && self.terms.iter().all(|t| t.level == Level::X && t.edge == Edge::None)
     }
 }
 
@@ -205,6 +212,20 @@ pub enum PatternCmd {
     },
     /// the stages after the first at once
     SetStages(Vec<Stage>),
+    /// the bus's value the first stage asks for (None: none)
+    Bus(Option<BusCond>),
+    /// a stage's after the first
+    StageBus {
+        stage: usize,
+        bus: Option<BusCond>,
+    },
+    /// the same typed (`ValueCmp::parse`: "0x50", "!=5", "0x10..0x1f", "!16..31"; empty, or no source: none), for
+    /// the first stage (None) or a stage after it
+    BusText {
+        stage: Option<usize>,
+        source: Option<BusSource>,
+        text: String,
+    },
 }
 
 /// The hits of a search in stages: each stage's hits (sorted by where they are) made into sequences.
@@ -270,11 +291,23 @@ pub struct PatternWork {
     merged: Vec<(Tick, usize)>,
     a: Tick,
     done: bool,
+    /// a parallel bus's lines (indices of `lines`, the most significant first) and the value asked of them
+    bus_k: Vec<usize>,
+    bus_cmp: Option<ValueCmp>,
+    /// words whose value is asked for at each hit
+    words: Option<(Arc<Vec<Word>>, ValueCmp)>,
 }
 
 impl PatternWork {
-    /// The search of `p` over [a, b) of a recording (its lines checked).
-    pub fn new(doc: &Document, p: &Pattern, a: Tick, b: Tick) -> Result<PatternWork, String> {
+    /// The search of `p` over [a, b) of a recording (its lines checked); `bus`: its bus condition resolved
+    /// (`Session::resolve_bus`).
+    pub fn new(
+        doc: &Document,
+        p: &Pattern,
+        bus: Option<(Resolved, ValueCmp)>,
+        a: Tick,
+        b: Tick,
+    ) -> Result<PatternWork, String> {
         if p.is_empty() {
             return Err("the pattern asks for nothing".into());
         }
@@ -321,6 +354,71 @@ impl PatternWork {
                 WidthOf::Gap => None,
             };
             width = Some((line, wt));
+        }
+        let mut bus_k = vec![];
+        let mut bus_cmp = None;
+        let mut words = None;
+        match bus {
+            Some((Resolved::Lines(ls), cmp)) => {
+                for i in ls {
+                    let k = match idx.iter().position(|&x| x == i) {
+                        Some(k) => k,
+                        None => {
+                            idx.push(i);
+                            want_level.push(None);
+                            want_edge.push(Edge::None);
+                            idx.len() - 1
+                        }
+                    };
+                    bus_k.push(k);
+                }
+                bus_cmp = Some(cmp);
+            }
+            Some((Resolved::Words(w), cmp)) => words = Some((w, cmp)),
+            None => {}
+        }
+        // words alone: each word in the range whose value holds
+        if idx.is_empty()
+            && width.is_none()
+            && let Some((w, cmp)) = &words
+        {
+            let mut out = PatternHits {
+                range: (a, b),
+                ..Default::default()
+            };
+            for x in w.iter().filter(|x| x.s >= a && x.s < b && cmp.holds(x.v)) {
+                out.count += 1;
+                if out.hits.len() < MAX_HITS {
+                    out.hits.push(Hit {
+                        t0: x.s,
+                        t1: x.e,
+                        at: x.s,
+                    });
+                }
+            }
+            return Ok(PatternWork {
+                lines: vec![],
+                want_level: vec![],
+                want_edge: vec![],
+                edge_terms: vec![],
+                width: None,
+                b,
+                pos: b,
+                span: 1,
+                levels: vec![],
+                last: vec![],
+                last_any: None,
+                was_ok: false,
+                open: None,
+                out,
+                buf: vec![],
+                merged: vec![],
+                a,
+                done: true,
+                bus_k,
+                bus_cmp,
+                words: None,
+            });
         }
         if idx.is_empty() {
             // a gap alone: on every line
@@ -369,6 +467,9 @@ impl PatternWork {
             merged: vec![],
             a,
             done: b <= a,
+            bus_k,
+            bus_cmp,
+            words,
         };
         w.was_ok = w.levels_ok();
         Ok(w)
@@ -379,9 +480,17 @@ impl PatternWork {
             .iter()
             .zip(&self.levels)
             .all(|(w, &l)| w.is_none_or(|v| v == l))
+            && self
+                .bus_cmp
+                .is_none_or(|c| c.holds(crate::busval::value_of(self.bus_k.iter().map(|&k| self.levels[k]))))
     }
 
     fn hit(&mut self, t0: Tick, t1: Tick, at: Tick) {
+        if let Some((w, cmp)) = &self.words
+            && !crate::busval::word_at(w, at).is_some_and(|x| cmp.holds(x.v))
+        {
+            return;
+        }
         self.out.count += 1;
         if self.out.hits.len() < MAX_HITS {
             self.out.hits.push(Hit { t0, t1, at });
@@ -611,6 +720,24 @@ impl Session {
                 p.stages[k].within = within;
             }
             PatternCmd::SetStages(s) => p.stages = s,
+            PatternCmd::Bus(b) => p.pattern.bus = b,
+            PatternCmd::StageBus { stage: k, bus } => {
+                stage(p, k)?;
+                p.stages[k].pattern.bus = bus;
+            }
+            PatternCmd::BusText { stage: k, source, text } => {
+                let bus = match source {
+                    Some(source) if !text.trim().is_empty() => Some(BusCond {
+                        source,
+                        cmp: ValueCmp::parse(&text)?,
+                    }),
+                    _ => None,
+                };
+                return self.apply_pattern(match k {
+                    None => PatternCmd::Bus(bus),
+                    Some(stage) => PatternCmd::StageBus { stage, bus },
+                });
+            }
             PatternCmd::Width(w) => p.pattern.width = w,
             PatternCmd::Scope(s) => p.scope = s,
             PatternCmd::Set(pat) => p.pattern = pat,
@@ -626,14 +753,22 @@ impl Session {
             PatternCmd::Run => {
                 let d = self.doc.as_ref().ok_or("no recording open")?;
                 let (a, b) = scope_range(self, self.pattern.scope).ok_or("no range to search")?;
-                let w = PatternWork::new(d, &self.pattern.pattern, a, b)?;
+                let bus_of = |p: &Pattern| -> Result<Option<(Resolved, ValueCmp)>, String> {
+                    match &p.bus {
+                        Some(c) => Ok(Some((self.resolve_bus(&c.source)?, c.cmp))),
+                        None => Ok(None),
+                    }
+                };
+                let w = PatternWork::new(d, &self.pattern.pattern, bus_of(&self.pattern.pattern)?, a, b)?;
                 let job = if self.pattern.stages.is_empty() {
                     Job::new(JobKind::Pattern, "", d.generation, Box::new(PatternJob(Some(w), None)))
                 } else {
                     let mut works = vec![w];
                     let mut within = vec![None];
                     for (k, st) in self.pattern.stages.iter().enumerate() {
-                        let w = PatternWork::new(d, &st.pattern, a, b).map_err(|e| format!("stage {}: {e}", k + 2))?;
+                        let w = bus_of(&st.pattern)
+                            .and_then(|bus| PatternWork::new(d, &st.pattern, bus, a, b))
+                            .map_err(|e| format!("stage {}: {e}", k + 2))?;
                         works.push(w);
                         within.push(st.within.map(|s| (s * d.tick_hz).round() as Tick));
                     }

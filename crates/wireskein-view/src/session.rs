@@ -231,6 +231,10 @@ pub struct Session {
     pub pattern: crate::pattern::PatternSearch,
     /// the delay between two lines: its settings and what it found (`Command::Delays`, `delay_view`, `delay_rows`)
     pub delays: crate::delay::Delays,
+    /// which of the tools' findings are drawn as bands along the waveform's time axis (`Command::SetBands`)
+    pub bands: crate::bands::BandsShown,
+    /// counts the analyses put in place (what reads an analysis's words knows it changed)
+    pub analysis_gen: u64,
     confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     captured: Option<Document>,
@@ -300,6 +304,8 @@ impl Session {
             periods: Default::default(),
             pattern: Default::default(),
             delays: Default::default(),
+            bands: Default::default(),
+            analysis_gen: 0,
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -833,6 +839,37 @@ impl Session {
             "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),
             "delays.show" => Command::Ui(UiAction::ShowDelays),
             "tab.rename" => Command::Ui(UiAction::RenameTab),
+            "stats.export_csv" => Command::ExportTool {
+                table: crate::tables::ToolTable::Measures,
+                format: TableFormat::Csv,
+            },
+            "stats.export_fails_csv" => Command::ExportTool {
+                table: crate::tables::ToolTable::LimitFails,
+                format: TableFormat::Csv,
+            },
+            "periods.export_csv" => Command::ExportTool {
+                table: crate::tables::ToolTable::Periods,
+                format: TableFormat::Csv,
+            },
+            "delays.export_csv" => Command::ExportTool {
+                table: crate::tables::ToolTable::Delays,
+                format: TableFormat::Csv,
+            },
+            "pattern.export_csv" => Command::ExportTool {
+                table: crate::tables::ToolTable::PatternHits,
+                format: TableFormat::Csv,
+            },
+            "bands.limits" | "bands.pattern" | "bands.delays" => {
+                let kind = match id {
+                    "bands.limits" => crate::bands::BandKind::Limits,
+                    "bands.pattern" => crate::bands::BandKind::Pattern,
+                    _ => crate::bands::BandKind::Delays,
+                };
+                Command::SetBands {
+                    kind,
+                    on: !self.bands.get(kind),
+                }
+            }
             "pattern.show" => Command::Ui(UiAction::ShowPattern),
             "pattern.next" => Command::Pattern(crate::pattern::PatternCmd::Next),
             "pattern.prev" => Command::Pattern(crate::pattern::PatternCmd::Prev),
@@ -1522,6 +1559,7 @@ impl Session {
     fn set_analysis(&mut self, a: Analysis) {
         let Some(d) = self.doc.as_mut() else { return };
         d.analysis = Some(a);
+        self.analysis_gen += 1;
         self.item = None;
         for l in &mut self.lists {
             l.invalidate();
@@ -2973,6 +3011,8 @@ impl Session {
             C::ListRadix { list, radix } => self.list_mut(list)?.radix = radix,
 
             C::ExportTable { list, format } => return self.export_table(list, format),
+            C::ExportTool { table, format } => return self.export_tool(table, format),
+            C::SetBands { kind, on } => self.bands.set(kind, on),
             C::ExportRange { path } => {
                 #[cfg(feature = "native")]
                 {
