@@ -414,12 +414,17 @@ fn unknown(known: &[Candidate], unk: Vec<Candidate>) -> Vec<Candidate> {
 }
 
 /// What the analysis is told (Python's `staged._hinted`): the protocols to read (none: all), each pin's protocol,
-/// role and baud, the pins left out.
+/// role and baud, the pins left out, the readings refused and the lines that are one bus.
 #[derive(Debug, Default, Clone)]
 pub struct Hints {
     pub protocols: std::collections::BTreeSet<String>,
     pub pins: std::collections::BTreeMap<String, PinHint>,
     pub exclude: std::collections::BTreeSet<String>,
+    /// readings refused (`reject`: [{"protocol", "lines": [...]}], a GUI's "not this"): a reading of that protocol on
+    /// exactly those lines is not tried
+    pub reject: Vec<(String, std::collections::BTreeSet<String>)>,
+    /// lines that are one bus (`groups`: [[...]]): a reading takes all its lines from inside a group or none
+    pub groups: Vec<std::collections::BTreeSet<String>>,
     /// The (SCL, SDA) pairs named as I2C buses (a decode spec's, or a pin hint's one SCL and SDA): read whether or
     /// not SDA keeps to SCL as data (Python's `staged._hinted_groups`)
     pub i2c_named: Vec<(String, String)>,
@@ -442,6 +447,24 @@ impl Hints {
         };
         h.protocols = strs(&v["protocols"]).into_iter().collect();
         h.exclude = strs(&v["exclude_pins"]).into_iter().collect();
+        for r in v["reject"].as_array().into_iter().flatten() {
+            let Some(p) = r["protocol"].as_str() else { continue };
+            // the lines as a list, or as a reading's roles ({role: line})
+            let lines: std::collections::BTreeSet<String> = match r["pins"].as_object() {
+                Some(m) => m.values().filter_map(|x| x.as_str().map(String::from)).collect(),
+                None => strs(&r["lines"]).into_iter().collect(),
+            };
+            if !lines.is_empty() {
+                h.reject.push((p.to_string(), lines));
+            }
+        }
+        h.groups = v["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| strs(g).into_iter().collect::<std::collections::BTreeSet<String>>())
+            .filter(|g| !g.is_empty())
+            .collect();
         if let Some(m) = v["pins"].as_object() {
             for (pin, i) in m {
                 let p = PinHint {
@@ -493,6 +516,19 @@ impl Hints {
         if !self.protocols.is_empty() && !self.protocols.contains(&c.protocol) {
             return false;
         }
+        if !self.reject.is_empty() || !self.groups.is_empty() {
+            let lines: std::collections::BTreeSet<String> = c.roles.values().cloned().collect();
+            if self.reject.iter().any(|(p, ls)| *p == c.protocol && *ls == lines) {
+                return false;
+            }
+            if self
+                .groups
+                .iter()
+                .any(|g| !g.is_disjoint(&lines) && !lines.is_subset(g))
+            {
+                return false;
+            }
+        }
         c.roles.iter().all(|(role, pin)| match self.pins.get(pin) {
             None => true,
             Some(h) => {
@@ -542,7 +578,11 @@ pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
 pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
     let h = Hints::from_json(hints);
     if h.protocols.is_empty() && h.pins.is_empty() && h.exclude.is_empty() {
-        return candidates(view);
+        let mut cands = candidates(view);
+        if !h.reject.is_empty() || !h.groups.is_empty() {
+            cands.retain(|c| h.allows(c));
+        }
+        return cands;
     }
     let kept = View {
         rate: view.rate,
@@ -584,6 +624,30 @@ mod tests {
             layers: claim::raw("{}".into()),
         };
         assert!(h.allows(&c("uart", "data")) && !h.allows(&c("i2c", "sda")) && !h.allows(&c("uart", "tx")));
+    }
+
+    #[test]
+    fn readings_refused_and_lines_kept_together() {
+        let h = Hints::from_json(&serde_json::json!({
+            "reject": [{"protocol": "uart", "lines": ["A"]}, {"protocol": "spi", "pins": {"clk": "C", "data0": "D"}}],
+            "groups": [["C", "D", "E"]]
+        }));
+        let c = |p: &str, roles: &[(&str, &str)]| Candidate {
+            protocol: p.into(),
+            roles: roles.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect(),
+            score: 0.9,
+            alt: None,
+            params: Default::default(),
+            evidence: Default::default(),
+            layers: claim::raw("{}".into()),
+        };
+        assert!(!h.allows(&c("uart", &[("data", "A")])));
+        assert!(h.allows(&c("uart", &[("data", "B")])) && h.allows(&c("dmx512", &[("data", "A")])));
+        assert!(!h.allows(&c("spi", &[("clk", "C"), ("data0", "D")])));
+        assert!(h.allows(&c("spi", &[("clk", "C"), ("data0", "D"), ("cs", "E")])));
+        // a reading across the group's edge: some of its lines in it, some not
+        assert!(!h.allows(&c("i2c", &[("scl", "C"), ("sda", "F")])));
+        assert!(h.allows(&c("uart", &[("data", "E")])));
     }
 
     #[test]

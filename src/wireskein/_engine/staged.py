@@ -1415,6 +1415,26 @@ def _hinted(hints: dict | None):
     return allowed, pins, set(h.get("exclude_pins") or [])
 
 
+def _refused(hints: dict | None):
+    """The readings the hints refuse ([(protocol, lines)]: `reject`'s, each with `lines` or a reading's `pins`) and
+    the lines they name one bus ([lines]: `groups`)."""
+    h = hints or {}
+    rejects = []
+    for r in h.get("reject") or []:
+        pins = r.get("pins")
+        lines = set(pins.values()) if isinstance(pins, dict) else set(r.get("lines") or [])
+        if r.get("protocol") and lines:
+            rejects.append((r["protocol"], lines))
+    return rejects, [set(g) for g in h.get("groups") or [] if g]
+
+
+def _hint_keeps(protocol: str, lines: set, rejects: list, groups: list) -> bool:
+    """Whether a reading of `protocol` on `lines` keeps to the refusals and groups (`_refused`)."""
+    if any(p == protocol and ls == lines for p, ls in rejects):
+        return False
+    return not any(g & lines and not lines <= g for g in groups)
+
+
 def _hinted_groups(pin_hint: dict, sv, have: list, buses: list | None = None) -> list:
     """A bus whose clock and data pins are all named by the hints is tried even
     when the survey did not group it (a few clocks only: one byte, a transfer cut
@@ -1446,7 +1466,8 @@ def _hinted_groups(pin_hint: dict, sv, have: list, buses: list | None = None) ->
 
 def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     """hints (all optional): {"protocols": [...], "pins": {pin: {"protocol", "role", "baud"}},
-    "buses": [{"protocol", "pins": {role: pin}}], "exclude_pins": [...], "devices": ["i2c/**", ...]} restrict what is tried; nothing is decided by a hint alone,
+    "buses": [{"protocol", "pins": {role: pin}}], "exclude_pins": [...], "devices": ["i2c/**", ...],
+    "reject": [{"protocol", "lines": [...]}], "groups": [[...]]} restrict what is tried; nothing is decided by a hint alone,
     the plugins' checks still score every hypothesis."""
     t = {}
     allowed, pin_hint, excluded = _hinted(hints)
@@ -1694,6 +1715,11 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         if k:
                             n.params["deglitch"] = k
                         roots.append(n)
+    # readings refused by the hints ("reject": that protocol on exactly those lines, a viewer's "not this") and lines
+    # named one bus ("groups": a reading takes all its lines from inside a group or none)
+    rejects, groups = _refused(hints)
+    if rejects or groups:
+        roots = [n for n in roots if _hint_keeps(n.analyzer, set(n.roles.values()), rejects, groups)]
     # an I2C bus's own evidence beyond its frames: a real bus talks to few addresses, repeatedly, acknowledged
     # (i2c_addresses); it lifts a weak reading before the claims are chosen. The upper stage (upper layers, a UART
     # pair's exchanges, device packs, SD on SPI, RISC-V's DM, protocols of others) reads the claims chosen here,

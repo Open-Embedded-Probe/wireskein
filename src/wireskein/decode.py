@@ -118,7 +118,8 @@ def as_logic(cap, thresholds: dict) -> Capture:
 def analyze(cap, hints: dict | None = None):
     """What a part holds. cap: a wireskein.capture.Capture of one part, one of its parts (a Part), or a part's
     changes view (Part.view, as_logic). hints (all optional): {"protocols": [...], "pins": {pin: {"protocol", "role",
-    "baud"}}, "exclude_pins": [...], "devices": ["i2c/**", ...]} restrict what is tried. The part is analysed whole:
+    "baud"}}, "exclude_pins": [...], "devices": ["i2c/**", ...], "reject": [{"protocol", "lines"}], "groups": [[...]]}
+    restrict what is tried. The part is analysed whole:
     one of more than WHOLE_EDGES changes says on stderr that analyze_file reads a file in pieces (time and memory
     bounded whatever its length, docs/long-captures.md)."""
     v = _load(cap)
