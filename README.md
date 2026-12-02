@@ -224,6 +224,19 @@ you set (by default 3 samples of the coarser rate), found from both recordings' 
 and stepped through (`Alt+D`, `Alt+Shift+D`). When another tool writes the open file, a bar says so at
 once (the app looks at the file's size and time every second): reload it (what is unsaved is asked about first) or
 keep this one.
+Waveform tools: a measurements table (the Measurements panel: per line chosen, over the view, the selection or the
+whole part, a digital line's edges, frequency, period, duty and high and low widths with min / mean / max / σ, an
+analog line's min, max, mean, RMS, peak-to-peak and its frequency and rise / fall times between two levels you set,
+10-90 % of its range by default; it follows the view as it moves, a long range worked out in the background), every
+period of a line (the Every period panel: each cycle as a row, a click shows it with the cursors on its edges, the
+jitter as σ and peak-to-peak, a histogram of the periods or the high or low widths with the outliers marked and gone
+through), a pattern search on the lines themselves (the Pattern search panel: per line a level 0 / 1 / X and an edge
+rising / falling / either, a width condition on a line's pulse or the gap before; the hits counted, marked on the
+overview and stepped through with `F4` / `Shift+F4`), and the view set by typing a span in its bar (`1ms..2ms`,
+`1ms+500us`, `10us`; on the chosen time base; `Ctrl+G`). Several recordings open as tabs (a recording opened goes to
+a tab of its own; each tab keeps its own views, markers, compared recording and settings, its jobs going on behind;
+the keys, theme and language are shared; closing a tab with something unsaved asks first; `Alt+T`, `Alt+W`,
+`Alt+PageDown` / `Alt+PageUp`).
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
@@ -261,8 +274,9 @@ Worker (jobs stepped between frames, frames first; made-up lines' summaries in w
 decode in another), and the page (Solid, dockview,
 WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It has the desktop app's elements where a
 browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
-the buses found and their confidence, a second recording compared under the main one, the command palette and keys,
-English and Japanese; exports are downloads (a
+the buses found and their confidence, a second recording compared under the main one, the measurements table, every
+period with its histogram, the pattern search, a span typed in a view's bar, several recordings as tabs (a core worker
+each), the command palette and keys, English and Japanese; exports are downloads (a
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
 file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
 in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.
