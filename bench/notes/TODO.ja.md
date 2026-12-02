@@ -67,6 +67,12 @@
   ebdd の env の 1 MHz で SDA が動かないまま SCL だけが回る区間（ファームウェアの側の記録で何かを確かめる）、
   nack-answers・env・wire-scan の正解（行から読みの中身を作れない）。
   uartlike の DMX512 11 本。メモリを読まない RVSWD の操作で枠を 95〜98 % 読み decode 0.90〜0.95 のもの。
+- （済み、2026-12-02、rust-plan §65）**ベンチの `engine.rust` を製品の道筋で**: `_core.analyze` を直に呼んで読みの上限を
+  通っていなかった（§64）。`wireskein._core.analyze_part`（wireskein-analysis が区画を丸ごと読んだときの主張、
+  添えるものと上限まで）に替え、spi-checked の Rust の確定の < 0.95 は 33 → 10（§61 と同じ）、wch-ladder と
+  linke-l103-core は Python と同じ確定の数に。直のものは `engine.rust_core`（名前で頼んだときだけ）。
+  **残り**: nack・odslow・noise の SPI / I2C で Rust の確定の < 0.95 が Python より多い（18 / 19 / 20 対 15 / 5 / 13）:
+  エンジンの読みの差として見る。
 - **Rust の SPI の 3 本以上のデータ線の組に、おとりの線が入る**（rust plan notes §64）: spivar-1036 + xtalk:0.3
   （確かめの組）で、隣の SPI のクロックの縁でクロストークを受けるおとりのクロックが、その見え方でクロックに付き
   `all` の組の 3 本目になって確定（点数は 2 本の読みと同じ 1.0、ロールが 1 つ多いだけ主張の値が大きい）。§64 では

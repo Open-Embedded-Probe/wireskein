@@ -316,6 +316,52 @@ pub fn claim_doc_shaped(
     Some(Value::Object(out))
 }
 
+/// A part's claims as the document gives them (`claim_doc_shaped` with what analyze tells beside each: its notes and
+/// the read-fit cap), a target's claim with its bus.
+pub fn claims_shaped(
+    claims: &[wireskein_core::Claim],
+    shape: &Shape,
+    lines: &[wireskein_io::Line],
+    rate: f64,
+    n: i64,
+    window: Option<(i64, i64)>,
+) -> Vec<Value> {
+    claims
+        .iter()
+        .filter_map(|c| {
+            let mut d = claim_doc_shaped(c, shape, lines, rate, n, window, true)?;
+            if let Some(b) = &c.bus {
+                // a target's claim: the claims with the same bus share its lines
+                d["bus"] = json!(b);
+            }
+            Some(d)
+        })
+        .collect()
+}
+
+/// What analyze finds in one part's lines held in memory, as `analyze_file_asked` gives a part read whole (not in
+/// pieces, no window, no segment): the core's claims after the upper stage, shaped (`claims_shaped`), and the
+/// relations the shape keeps. For a caller holding the lines and not the file (the bench's engine.rust: what the
+/// Rust default gives a user).
+pub fn analyze_lines(
+    lines: &[wireskein_io::Line],
+    rate: f64,
+    n: i64,
+    hints: &Value,
+    shape: &Shape,
+) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let chans: Vec<Channel> = lines
+        .iter()
+        .map(|l| Channel::new(&l.name, l.initial, &l.edges))
+        .collect();
+    let view = View::new(rate, n, chans)?;
+    let (claims, relations) = wireskein_core::analyze_full(&view, hints);
+    Ok((
+        claims_shaped(&claims, shape, lines, rate, n, None),
+        relations_shaped(relations, shape),
+    ))
+}
+
 /// The relations a shape keeps: in select mode only those of a protocol the paths name.
 pub fn relations_shaped(relations: Vec<Value>, shape: &Shape) -> Vec<Value> {
     if shape.mode != "select" {
@@ -837,19 +883,7 @@ pub fn analyze_file_asked(
         let mut d = head;
         d.insert(
             "claims".into(),
-            Value::Array(
-                claims
-                    .iter()
-                    .filter_map(|c| {
-                        let mut d = claim_doc_shaped(c, &shape, lines, rate, p.ticks, window, true)?;
-                        if let Some(b) = &c.bus {
-                            // a target's claim: the claims with the same bus share its lines
-                            d["bus"] = json!(b);
-                        }
-                        Some(d)
-                    })
-                    .collect(),
-            ),
+            Value::Array(claims_shaped(&claims, &shape, lines, rate, p.ticks, window)),
         );
         if let Some((a, b)) = window {
             d.insert("window".into(), json!([a, b]));

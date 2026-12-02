@@ -13,7 +13,7 @@ from wsbench import algorithm
                      "views_upper": {"name": "views_upper"},
                      **{f"{k}_open": {"name": f"{k}_open"} for k in ("light", "declarative", "synth", "learned")},
                      "cascade": {"name": "cascade"}, "light_surveyed": {"name": "light_surveyed"},
-                     "rust": {"name": "rust"}})
+                     "rust": {"name": "rust"}, "rust_core": {"name": "rust_core"}})
 def engine(cap, name):
     import engines
     return engines.ENGINES[name](cap)

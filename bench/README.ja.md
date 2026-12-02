@@ -56,6 +56,13 @@ uv run python bench/confusion.py 実行のディレクトリ...             # �
   （`deglitch.k2`、`deglitch.k3`）。
 - **状態は 3 つ。** `main`（本命: 今の WireSkein のやり方。段ごとに 1 つ）、`trial`（試行中）、`retired`
   （引退）。
+- **e2e の 2 つのエンジンは、使う人が受け取る形で測る。** `wireskein`（本命）は Python のエンジンを
+  `wireskein analyze` が主張を返す形で（decode.analyze、export、主張の横に analyze が添えるものと読みの上限: ベンチは
+  wireskein 自身の呼び出しを Python のままにする）。`engine.rust`（全スイートで走る試行）はパッケージの既定の Rust の
+  コアを同じ製品の道筋で: wireskein-analysis が 1 つの区画を丸ごと読んだときの主張（`wireskein._core.analyze_part`:
+  エンジン、上の段、添えるものと読みの上限）。これで 2 つを同じ条件で比べられます。`engine.rust_core` は Rust の
+  エンジンと上の段だけ（`_core.analyze`、上限なし）で、エンジンの選び方を詰めるとき用です。名前で頼んだときと、
+  全エンジン（`engine`）のときだけ走ります。
 - **消さずに引退させる。** うまくいかなかった方式も `status="retired", reason="..."` にして残します。何を試して、
   なぜやめたかが後から読めるようにするためです。引退した方式は、名前で頼んだときだけ走ります。
 - **同じ入力には同じ出力を返す。** 乱数が要るなら、入力から種を作ります。

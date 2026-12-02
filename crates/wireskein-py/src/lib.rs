@@ -5,9 +5,10 @@
 //! WIRESKEIN_RUST=none for Python's). The changes of each line are read in place (a C-contiguous int64 array
 //! borrowed as a slice; another copied once); the claims come back as the analysis format's JSON. Beside the engine,
 //! the parts around it: a capture file read (`read_file`), a recorded run verified (`verify`), a capture file's
-//! analysis document (`analyze_file`), a line's states (`states_of_line`), a capture's overview (`survey_file`), a
-//! capture written (`write_file`), a file's annotations (`annotations_file`), a decode spec's document
-//! (`decode_file`), a part's lines a block at a time (`file_blocks`, `sr_blocks`), verify's markers written (`mark`),
+//! analysis document (`analyze_file`; a part's lines held in memory: `analyze_part`), a line's states
+//! (`states_of_line`), a capture's overview (`survey_file`), a capture written (`write_file`), a file's annotations
+//! (`annotations_file`), a decode spec's document (`decode_file`), a part's lines a block at a time (`file_blocks`,
+//! `sr_blocks`), verify's markers written (`mark`),
 //! a note or an attachment stored (`note`, `attach`), a capture from an OEP probe (`oep_capture`, wireskein-oep).
 
 mod oep;
@@ -106,6 +107,44 @@ fn analyze_with_relations(
         ws_core::claim::to_json(&claims),
         serde_json::Value::Array(rel)
     ))
+}
+
+/// analyze_part(rate, n_samples, channels, hints_json="null", mode="all") -> {"claims": [...], "relations": [...]}
+/// as JSON: one part's claims as `analyze_file` gives a part read whole (wireskein-analysis's `analyze_lines`: the
+/// engine, the upper stage, each claim with what analyze tells beside it and the read-fit cap), for lines held in
+/// memory (the bench's engine.rust measures the Rust default's product path through it).
+#[pyfunction]
+#[pyo3(signature = (rate, n_samples, channels, hints_json="null", mode="all"))]
+fn analyze_part(
+    py: Python<'_>,
+    rate: f64,
+    n_samples: i64,
+    channels: Vec<(String, u8, PyReadonlyArray1<'_, i64>)>,
+    hints_json: &str,
+    mode: &str,
+) -> PyResult<String> {
+    let hints: serde_json::Value =
+        serde_json::from_str(hints_json).map_err(|e| PyValueError::new_err(format!("hints: {e}")))?;
+    if !matches!(mode, "final" | "all") {
+        return Err(PyValueError::new_err(format!("mode {mode:?}: final or all")));
+    }
+    let lines: Vec<wireskein_io::Line> = channels
+        .iter()
+        .map(|(name, initial, a)| wireskein_io::Line {
+            name: name.clone(),
+            initial: *initial,
+            edges: i64s(a).into_owned(),
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        })
+        .collect();
+    let shape = wireskein_analysis::Shape::of(mode);
+    let (claims, relations) = py
+        .detach(|| wireskein_analysis::analyze_lines(&lines, rate, n_samples, &hints, &shape))
+        .map_err(PyValueError::new_err)?;
+    Ok(serde_json::json!({"claims": claims, "relations": relations}).to_string())
 }
 
 /// candidates(rate, n_samples, channels) -> every reading before the claims are chosen, as JSON (for development:
@@ -953,6 +992,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_file, m)?)?;
     m.add_function(wrap_pyfunction!(analyze, m)?)?;
     m.add_function(wrap_pyfunction!(analyze_with_relations, m)?)?;
+    m.add_function(wrap_pyfunction!(analyze_part, m)?)?;
     m.add_function(wrap_pyfunction!(candidates, m)?)?;
     m.add_function(wrap_pyfunction!(readings, m)?)?;
     Ok(())

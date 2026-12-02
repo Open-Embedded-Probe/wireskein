@@ -209,6 +209,21 @@ def test_analyze_document_as_python_with_the_rust_engine(clean, f):
 
 @rust_only
 @pytest.mark.parametrize("f", EXAMPLES, ids=lambda f: f.name)
+def test_analyze_part_as_analyze_file(clean, f):
+    """wireskein._core.analyze_part (a part's lines held in memory: the bench's engine.rust) gives each part's claims
+    and relations as the Rust document of the file read whole gives them (the notes and the read-fit cap too)."""
+    from wireskein import _core
+    doc = _with({"WIRESKEIN_RUST": "analyze"}, lambda: decode.analyze_file(f, mode="all", split="off"))
+    for k, part in enumerate(doc["parts"]):
+        cap = fileio.load(f, k)
+        chans = [(c.name, int(c.initial), np.ascontiguousarray(c.edges, dtype=np.int64)) for c in cap.channels]
+        got = json.loads(_core.analyze_part(float(cap.rate), int(cap.n_samples), chans, "null", "all"))
+        assert got["claims"] == part["claims"]
+        assert got["relations"] == part.get("relations", [])
+
+
+@rust_only
+@pytest.mark.parametrize("f", EXAMPLES, ids=lambda f: f.name)
 def test_analyze_claims_the_truth_as_python(clean, f):
     """Against the Python engine (the claims' params, margins and items may differ: the engines are compared on the
     bench): the same buses confirmed on the same lines, every bus the example's truth names among them, or held to

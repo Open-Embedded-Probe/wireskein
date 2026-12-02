@@ -21,7 +21,10 @@ engine is (bench/algos/e2e/engines.py registers them as trials).
 - light_main_<protocol>: light with WireSkein's own engine as its reader of that protocol (the candidates light's)
 - cascade:  light_open first, WireSkein's own engine where it leaves an active line without a confirmed claim
 - views_upper: the views engine's claims through WireSkein's upper stage (wireskein._upper), as the main engine's
-- rust:     WireSkein's core in Rust (crates/), built up a part at a time (rust.py; needs the Rust core, wireskein._core)
+- rust:     WireSkein's core in Rust (crates/), as the package's default gives it: a part's claims as `wireskein
+            analyze` does (the engine, the upper stage, the read-fit cap; rust.py; needs the Rust core, wireskein._core)
+- rust_core: the Rust engine and upper stage alone, without what analyze tells beside a claim (no read-fit cap): for
+            work on the engine's choice, run when named (or with every engine)
 - open:     the views engine with shapes that explain a line without naming a protocol (a pulse code) among the
             candidates: they take lines and are not shown (shapes.py)
 
@@ -291,8 +294,13 @@ def _rust(cap):
     return importlib.import_module(__name__ + ".rust").engine(cap)
 
 
-ENGINES = {"light": light, "rust": _rust, "views": views, "declarative": _declarative, "learned": _learned, "synth": _synth,
-           "synth_gated": _synth_gated,
+def _rust_core(cap):
+    import importlib
+    return importlib.import_module(__name__ + ".rust").engine_core(cap)
+
+
+ENGINES = {"light": light, "rust": _rust, "rust_core": _rust_core, "views": views, "declarative": _declarative,
+           "learned": _learned, "synth": _synth, "synth_gated": _synth_gated,
            "nulled": _nulled, "open": _open, "views_upper": _views_upper, "open2": _open2,
            "cascade": cascade, "light_surveyed": light_surveyed, "light_main_i2c": light_with("i2c"),
            "light_main_i2c_all": light_with("i2c", every_pair=True),

@@ -56,6 +56,13 @@ python bench/...`, 1.9).
 - **One idea, one file** (`algos/<stage>/<name>.py`); parameter variants as `variants` (`deglitch.k2`,
   `deglitch.k3`).
 - **Three statuses:** `main` (what WireSkein does today; one per stage), `trial`, `retired`.
+- **e2e's two engines, as a user gets them.** `wireskein` (main) is the Python engine as `wireskein analyze` gives
+  its claims (decode.analyze, export, and what analyze tells beside each claim with the read-fit cap: the bench keeps
+  wireskein's own calls Python's). `engine.rust` (a trial run on every suite) is the package's default, the Rust core,
+  through the same product path: wireskein-analysis's claims of a part read whole (`wireskein._core.analyze_part`:
+  the engine, the upper stage, the notes and the read-fit cap), so the two compare like for like.
+  `engine.rust_core` is the Rust engine and upper stage alone (`_core.analyze`, no cap), for work on the engine's
+  choice; it runs only when named or with every engine (`engine`).
 - **Retired, never deleted.** An idea that did not work stays with `status="retired", reason="..."`, so what was
   tried and why it was dropped can be read later. Retired algorithms run only when asked by name.
 - **The same input gives the same output.** An algorithm that needs random numbers seeds them from its input.
