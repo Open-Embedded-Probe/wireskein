@@ -38,6 +38,7 @@ A zip file. The extension is `.wireskein`. Its contents are:
 | `decode/annotations.json` | Optional | Decode annotations (§5.3) |
 | `view/layout.json` | Optional | A viewer's channel layout (§5.5) |
 | `view/hints.json` | Optional | The hints a viewer steered the analysis with (§5.6) |
+| `view/measures.json` | Optional | The measurements a viewer shows of each channel and their pass / fail limits (§5.7) |
 | `verify/`, the rest of `view/` | — | Reserved (§2.4) |
 
 - Compression is zip deflate or stored, per entry; readers MUST read both. Writers store `wireskein.json` as stored. A channel's data is deflated unless it does not shrink (writers try its first MiB and store data that does not shrink by a tenth: a noisy or floating line), and the other entries are deflated.
@@ -82,6 +83,7 @@ Writers choose the output format by extension (`.sr` for sigrok, anything else f
 | `verify/` | Reserved | Check results (expected and actual, pass/fail) |
 | `view/layout.json` | Defined (§5.5) | A viewer's channel layout (names, colours, order, groups, buses) |
 | `view/hints.json` | Defined (§5.6) | The hints a viewer steered the analysis with |
+| `view/measures.json` | Defined (§5.7) | The measurements a viewer shows and their pass / fail limits |
 | `view/` (other names) | Reserved | Viewer display state |
 
 - The contents of a reserved name are decided when it is defined. Writers MUST NOT use these names before they are defined.
@@ -415,7 +417,7 @@ Row:
 - **Time alignment** (§5.1): with s0 > 0, `attach/alignment.json`'s `offset_ticks` move to the new tick 0: a + (b − 1) × s0 for `channels`, a + b × s0 for `files`. The alignments of other files to this capture (in their own `files`) are not changed; they keep pointing at the source's ticks.
 - **Notes and other attachments**: as they are. A note's layout has no part or ticks (§5); one whose content names ticks still names the source's.
 - Entries of a `format` this version does not know, and unknown entries (§2.2), go as they are.
-- **The viewer's layout and hints** (§5.5, §5.6): as they are (they name channels, not ticks).
+- **The viewer's layout, hints and measurements' limits** (§5.5, §5.6, §5.7): as they are (they name channels, not ticks).
 
 ### 5.5 A viewer's channel layout (`view/layout.json`)
 
@@ -444,6 +446,32 @@ A UTF-8 JSON object.
 
 - It names channels by their names in `capture.json`. A viewer leaves out a hint that names a channel the file does not have.
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once hints were given, and reads it when the file is opened (the first analysis reads with them). The `hints` object written to a file of its own is what `wireskein analyze FILE --hint @hints.json` takes.
+
+### 5.7 The measurements a viewer shows and their limits (`view/measures.json`)
+
+Which measurements a viewer's table shows of each channel, and the pass / fail limits set on them, kept with the recording so the next one who opens it checks it the same way. It is optional and only a viewer reads it: the capture's meaning does not depend on it, and readers that do not know it ignore it (§2.2). Defining it does not change `format` (§7).
+
+A UTF-8 JSON object.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | `"wireskein-view-measures/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
+| `measures` | object | `{"lines": {CHANNEL: {"show": [QUANTITY, ...], "limits": {QUANTITY: {"min": X, "max": Y}}}}}`: by channel name, the quantities shown (absent: all of them) and a limit per quantity (`min`, `max` or both) |
+
+The quantities and the unit of their limits:
+
+| Quantity | Channels | Unit | Checked |
+| --- | --- | --- | --- |
+| `edges` | logic | a count | once over the range measured |
+| `frequency` | both | Hz (logic: 1 / the mean period; analog: the crossings of the levels' middle) | once |
+| `high_share` | logic | a share, 0 to 1 (the time high) | once |
+| `period`, `high`, `low` | logic | seconds | each period (rising edge to rising edge), each high and low pulse |
+| `duty` | logic | a share, 0 to 1 | each period |
+| `min`, `max`, `mean`, `rms`, `pp` | analog | the channel's unit | once (a failed `min` or `max` is shown at its sample) |
+| `period`, `rise`, `fall` | analog | seconds (between the two levels the viewer sets: 10 % and 90 % by default) | each one |
+
+- It names channels by their names in `capture.json`; a quantity a channel's kind has not is not used.
+- WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once something was set, and reads it when the file is opened. Another recording opened with the same channels keeps the setup it had; one of other channels starts with none.
 
 ## 6. Relation to other formats
 

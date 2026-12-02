@@ -92,6 +92,7 @@
 | `wireskein.sources` | `Request`、`Result`、`capture`、`run`。取り込み元の種類 `oep:`、`sigrok:`、`demo:` | P（機材を足していく途中: [取り込み機材](devices.ja.md)） |
 | `wireskein.plugins` | `add_definitions`、`remove_definitions`。`definitions`、`protocols`、`buses`、`registry` | S（[独自の分析](extending.ja.md) に書いた `add_definitions`、`remove_definitions`）。P（ほか） |
 | `wireskein.states`、`wireskein.survey`、`wireskein.annotate`、`wireskein.align` | 同じ名前のサブコマンドが使うもの | P |
+| `wireskein.gui_remote` | `Client`（`state`、`claims`、`rows`、`measure`、`periods`、`delays`、`pattern`、`commands`、`command`、`open`、`tabs`、`tab`、`info`）、`connect`、`RemoteError`: デスクトップのアプリの自動化の API（§7.1）を Python から。標準ライブラリだけ | P |
 
 ## 6. 二つのコマンドラインの違い
 
@@ -112,8 +113,62 @@
 | --- | --- | --- |
 | `wireskein-gui [FILE \| RUN_DIR]` | デスクトップのアプリ（crates/wireskein-gui、egui）。リリースのアプリのアーカイブに `wireskein-rs` と並んで入る。記録（`.wireskein`、`.sr`、`.vcd`）か試験の run を開く。`--part K`、`--lang en\|ja`、`--light` / `--dark`、`--version`、`-h` | S（コマンド、FILE、`--part`、`--lang`、`--version`）。P（画面、ほか） |
 | | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
+| | 自動化の API（§7.1）: `--listen`（または ファイル → 「ローカルの API を開く」、gui.json に残る）、`--port N`、`--listen-file PATH` | P |
 | | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー、解析が読む定義のディレクトリ（その `devices/`。設定が無いときは `WIRESKEIN_DEFINITIONS`。宣言した方式とマーカーの方言は §6 のとおり Python だけが読み、設定の画面でそう示す） | P |
 | web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&ref=`、`?run=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
 | | `wireskein gui` から開いたとき（ページの応答に `X-WireSkein-Gui` が付く）: 保存は、取ってきたファイルに記録を書き戻す（マーカー、メモ、`view/layout.json`。サーバが一度に書き換える、`PUT /api/file`）。保存していない記録の問いの「保存する」もそこへ。書くのはファイルが取ってきたときのままのときだけ（サーバが ETag を付けて返し、アプリが `If-Match` で送り返す）。ほかのものがその後に変えていたら何も書かず（412）、アプリが「それでも上書きする（`If-Match: *`）/ ダウンロードで保存する / やめる」を聞く（デスクトップのアプリも、開いたときのファイルの大きさと更新時刻から同じことを聞く）。`?run=DIR` で run を開く: run.json のキャプチャ（`GET /api/run`）、サーバが `wireskein verify` のエンジンで作る照合と区間（`GET /api/run/report`）、帯・OK / NG・run のパネル。サーバの API はアプリのためのもの（`wireskein.gui`）で、ほかのプログラム向けではない | P |
 
-どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。解析に与えたヒントも残ります（`view/hints.json`、§5.6。`--hint` と同じ形、[分析の形式](analysis-format.ja.md) §4.1）。どちらからも、見ている区間の解析を `wireskein analyze --mode all` と同じ文書で書き出し、注釈の行を `wireskein annotate --save` と同じにファイルに残せます。
+どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。測定の表に出す項目と合否の限界も記録に残ります（`view/measures.json`、[ファイル形式](wireskein-format.ja.md) §5.7）。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。解析に与えたヒントも残ります（`view/hints.json`、§5.6。`--hint` と同じ形、[分析の形式](analysis-format.ja.md) §4.1）。どちらからも、見ている区間の解析を `wireskein analyze --mode all` と同じ文書で書き出し、注釈の行を `wireskein annotate --save` と同じにファイルに残せます。
+
+### 7.1 デスクトップのアプリの自動化の API（P）
+
+同じコンピュータのほかのプログラムや AI のエージェントが、デスクトップのアプリが見せているものを読み、コアのコマンドそのままで操作する口です。127.0.0.1 の HTTP。暫定（P）で、パスと答えは 1.0 の前にも後にも変わりえます（答えの `api` が出している版）。
+
+**開き方。** `wireskein-gui --listen`（`--port N` でポート。既定は空いているどれか）、または ファイル → 「ローカルの API を開く」（gui.json に残る）。始めるたびに新しいトークンを作り、`{"app", "api", "url", "port", "token", "pid"}` を gui.json の隣の `gui-remote.json`（別の場所は `--listen-file PATH` か `WIRESKEIN_GUI_REMOTE`）に書きます。ファイルは利用者だけが読め、止めると消します。どこで開いているかは状態の行に出ます。
+
+**入れるもの。** ソケットは 127.0.0.1 だけで待ちます。要るのは、トークン（`Authorization: Bearer TOKEN` か `X-WireSkein-Token: TOKEN`）、`127.0.0.1:PORT` か `localhost:PORT` の `Host`、そして `Origin` が無く `Sec-Fetch-Site` が `none` 以外でないこと。ブラウザのページは断ります（CORS にも答えない）。ほかの Web サイトが自分の名前を使うなどしてここへ届かないように。本体は 64 MiB まで。答えは JSON で、誤りは `{"ok": false, "error": メッセージ}` と 400（分からない要求）、401（トークンなし）、403（Host、Origin）、404、422（コアが断ったコマンド。その前にしたものは `done`）。
+
+**タブ。** 下のパスはどれも `?tab=I`（`GET /api/tabs` の番号。既定は前のタブ）を取ります。
+
+| 要求 | 答え |
+| --- | --- |
+| `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
+| `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved` |
+| `POST /api/tab` | `{"new": true}`、`{"switch": I}`、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`。タブの一覧を返す |
+| `POST /api/open` | `{"path": FILE, "wait": true}`: 記録か run をアプリと同じに開く（前のタブが空でなければ新しいタブ）。`wait` なら読み終えて解析し終えてから答える |
+| `GET /api/state` | 記録（`title`、`file`、`part`、`parts`、`ticks`、`tick_hz`、`seconds`、`lines`、`analog`）、時刻の基準、表示（`focused` と各ビューの `from` / `to`、範囲の欄の書き方の `text`）、カーソル（`a`、`b`、`delta_s`）、選んだ範囲、マーカー、選んだ項目、検索とパターンの当たり、測定の設定と外れ、解析、ヒント、一覧、仕事、`busy`、`unsaved`、待っている問い（`confirm`）、最後の誤り |
+| `GET /api/claims` | 解析の主張: `index`、`title`、`protocol`、`verdict`、`score`、`roles`、`bus`、`params`、`hidden`、`confidence`、`layers`（`index`、`name`、`rows`、`columns`）。`relations` |
+| `GET /api/rows?claim=C&layer=L&t0=&t1=&first=&count=` | 層の行のうち刻み [t0, t1)（または時刻の基準の時刻 `from` / `to`: `1ms`）にあるものの `first` から `count`（既定 1000、多くて 100 000）: `row`、`t0`、`t1`、`s0`、`s1`、`label`、`status`、`text`、`fields`。`total` |
+| `GET /api/rows?list=ID&first=&count=` | 結果の一覧の行を、一覧の見せ方（絞り込み・並べ替え）のまま: `columns`、`rows`（`cells`、`status`、`hit`、`selected`）、`total` |
+| `GET /api/measure?scope=view\|selection\|whole`（または `t0` / `t1`、`from` / `to`。`lines=A,B`） | 範囲の測定をその場で、SI の単位（秒、ヘルツ、0〜1 の割合、チャンネルの単位）で: 線ごとの項目の `values`（`period` などは `n`、`min`、`mean`、`max`、`sd`）、決めた限界の確かめ（`checks`）と外れ（`fails`、刻み付き） |
+| `GET /api/periods`、`GET /api/delays?first=&count=`、`GET /api/pattern` | それぞれのパネルが見せているもの: 全周期の統計とヒストグラム、遅れ（行は刻みの `[from, to]`）、パターンとその段と当たり |
+| `GET /api/commands` | コマンドの一覧: `id`、`en`、`ja`、`keys` |
+| `POST /api/command` | コアの JSON のコマンド（`"ZoomIn"`、`{"ShowRange": {"t0": 0, "t1": 1000}}`）、その並び（順に）、または `{"command": C, "wait": true, "timeout": 秒, "save_to": PATH}`。答えは `{"ok": true, "outcomes": [...]}` で、それぞれ `{"kind": "none"}`、`{"kind": "text", "name", "mime", "text"}`（書き出し）、`{"kind": "file", "name", "mime", "size"}`（マーカー入りの記録）、`{"kind": "ui", "action"}`（アプリがする: パネルを前に）。`save_to` なら文字やファイルをそこに書く。`wait` ならそのタブの仕事が終わってから（多くて 600 秒）、仕事が作ったもの（`deliveries`: 書き出した解析の文字）と一緒に答える |
+
+コマンドはアプリのボタンとキーが出すものと同じ（crates/wireskein-view の `Command`、serde の JSON: 欄のない形はその名前、欄のある形は `{"名前": {...}}`、値 1 つは `{"名前": 値}`）。例: `{"OpenPath": {"path": "a.wireskein", "part": 0}}`、`{"ViewTimeText": "1ms..2ms"}`、`{"AddMarker": {"t": 1500, "name": "here"}}`、`{"SetCursor": {"which": "A", "t": 1000}}`、`{"SelectRange": {"t0": 0, "t1": 5000}}`、`{"Analyze": {"hints": {"reject": [{"protocol": "spi", "lines": ["D0", "D1"]}]}}}`、`{"Search": "nack"}`、`{"Measure": {"LimitText": {"line": "clk", "quantity": "period", "min": "", "max": "21us"}}}`、`{"Delays": {"From": {"line": "data", "edge": "Any"}}}`、`"ExportAnalysis"`、`"SaveMarkers"`、`{"Unsaved": "Discard"}`（待っている問いへの答え）。
+
+```sh
+F=~/.config/wireskein/gui-remote.json          # Windows は %APPDATA%\wireskein\
+URL=$(jq -r .url "$F"); TOKEN=$(jq -r .token "$F")
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/state" | jq .view
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"ShowRange": {"t0": 0, "t1": 100000}}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": {"Analyze": {"hints": {}}}, "wait": true}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/rows?claim=0&layer=1&from=1ms&to=2ms" | jq '.rows[].text'
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/measure?scope=whole&lines=clk" | jq '.lines[0].values.period'
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": "ExportAnalysis", "wait": true, "save_to": "/tmp/a.json"}' "$URL/api/command"
+```
+
+Python から（標準ライブラリだけ）: `wireskein.gui_remote`。
+
+```python
+from wireskein.gui_remote import connect
+app = connect()                      # トークンのファイルの URL とトークン
+app.command({"ShowRange": {"t0": 0, "t1": 100000}})
+print(app.state()["cursors"])
+app.command({"Analyze": {"hints": {}}}, wait=True)
+for c in app.claims()["claims"]:
+    print(c["title"], c["verdict"])
+print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency"])
+```
+
+web のアプリにこの API はありません（ブラウザのページはサーバになれない）。`wireskein gui` のサーバの API は web のアプリのためのものです（上）。

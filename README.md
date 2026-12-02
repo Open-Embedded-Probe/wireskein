@@ -236,7 +236,18 @@ overview and stepped through with `F4` / `Shift+F4`), and the view set by typing
 `1ms+500us`, `10us`; on the chosen time base; `Ctrl+G`). Several recordings open as tabs (a recording opened goes to
 a tab of its own; each tab keeps its own views, markers, compared recording and settings, its jobs going on behind;
 the keys, theme and language are shared; closing a tab with something unsaved asks first; `Alt+T`, `Alt+W`,
-`Alt+PageDown` / `Alt+PageUp`).
+`Alt+PageDown` / `Alt+PageUp`; a double click renames a tab, a drag along the bar moves it).
+The measurements table shows the quantities you pick for each line and checks pass / fail limits you type in their
+units (`20us`, `45 %`, `50 kHz`, `3.3 V`): a period, a pulse width, a duty, an analog rise or fall fails at each one
+outside, the others once over the range; each row shows its limit with ✓ or × and how many failed, the failures are
+marked on the overview and gone through (`Alt+L` / `Alt+Shift+L`), and the limits are kept in the recording
+(`view/measures.json`). The Delay between lines panel tables each edge of one line to the next edge of another
+(rising, falling or either) with statistics and a histogram; a limit makes it a setup / hold check. A pattern search
+can be in stages: a pattern, then another within a time of it (or at any time later), and so on.
+The desktop app can serve an automation API on 127.0.0.1 (`wireskein-gui --listen`, or File → Serve the local API;
+provisional): another program or an AI agent reads its state (the recording, the view, cursors, markers, claims, a
+list's rows in a range, the measurements of a range) and gives it the core's commands as JSON, with a token from a
+file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`).
 The automatic reading can be corrected: on a claim (the Buses panel, a results list row's menu, the waveform band's
 menu) "Not this" reads the part again without that reading, "It is…" fills the decode form with it to say the
 protocol, lines and baud rate as a hint, "One bus" keeps readings from crossing its lines' edge (the Channels panel's

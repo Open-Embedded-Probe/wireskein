@@ -92,6 +92,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | `wireskein.sources` | `Request`, `Result`, `capture`, `run`; the source kinds `oep:`, `sigrok:`, `demo:` | P (devices are being added: [devices](devices.md)) |
 | `wireskein.plugins` | `add_definitions`, `remove_definitions`; `definitions`, `protocols`, `buses`, `registry` | S (`add_definitions`, `remove_definitions`, as [extending](extending.md) documents them); P (the rest) |
 | `wireskein.states`, `wireskein.survey`, `wireskein.annotate`, `wireskein.align` | What the subcommands of the same names use | P |
+| `wireskein.gui_remote` | `Client` (`state`, `claims`, `rows`, `measure`, `periods`, `delays`, `pattern`, `commands`, `command`, `open`, `tabs`, `tab`, `info`), `connect`, `RemoteError`: the desktop app's automation API (§7.1) from Python. Standard library only | P |
 
 ## 6. Where the two command lines differ
 
@@ -112,8 +113,62 @@ What `wireskein-rs` does not have yet, and where its text is shorter. The conven
 | --- | --- | --- |
 | `wireskein-gui [FILE \| RUN_DIR]` | The desktop app (crates/wireskein-gui, egui), in each release's app archive beside `wireskein-rs`. Opens a recording (`.wireskein`, `.sr`, `.vcd`) or a test run. `--part K`, `--lang en\|ja`, `--light` / `--dark`, `--version`, `-h` | S (the command, FILE, `--part`, `--lang`, `--version`); P (the screens, the rest) |
 | | Its bench and development options: `--synth N`, `--lines L`, `--bench FILE`, `--shot FILE`, `--size WxH`, `--backend`, `--present`, `--latency`, `--layout`, `--no-config` | P (for measuring; their report lines may change) |
+| | The automation API (§7.1): `--listen` (or File → "Serve the local API", kept in gui.json), `--port N`, `--listen-file PATH` | P |
 | | Its settings: `gui.json` in the OS's configuration directory (`$XDG_CONFIG_HOME/wireskein/` or `~/.config/wireskein/`, `%APPDATA%\wireskein\`, `~/Library/Application Support/wireskein/`): language, theme, recent files, layouts, keys, the definitions directories its analysis reads (their `devices/`; `WIRESKEIN_DEFINITIONS` when none are set; declared protocols and marker dialects are Python's only, as in §6, and the settings panel says so) | P |
 | The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server), and in the wheel, served by `wireskein gui` (§2). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL, `&ref=URL` a second beside it (compared). No capture. From a static host a save is a download and there are no test runs (they read folders) | P (the URL parameters: `?file=` S; `&ref=`, `?run=` P; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
 | | Served by `wireskein gui` (the page's answers carry `X-WireSkein-Gui`): a save writes the recording back to the file it was fetched from (markers, notes, `view/layout.json`; the server writes it atomically, `PUT /api/file`), the question about an unsaved recording saves there too; only while the file is as it was fetched (the server gives an ETag with it and the app sends it back as `If-Match`): when another tool changed it since, nothing is written (412) and the app asks: overwrite anyway (`If-Match: *`), save as a download, or cancel (the desktop app asks the same, from the file's size and modification time when it opened it); `?run=DIR` opens a run: run.json's captures (`GET /api/run`), the verification and sections the server makes with `wireskein verify`'s engine (`GET /api/run/report`), the bands, OK / NG and the run panel. The server API is the app's own (`wireskein.gui`), not for other programs | P |
 
-Both are frontends of one core (crates/wireskein-view): what they show and the commands they take are the same. A view's channel layout is kept in the recording (`view/layout.json`, [file format](wireskein-format.md) §5.5), and so are the hints the analysis was steered with (`view/hints.json`, §5.6; as `--hint` takes them, [analysis format](analysis-format.md) §4.1). From either, the analysis of the part shown can be exported as `wireskein analyze --mode all` writes it, and its annotation rows kept in the file as `wireskein annotate --save` writes them.
+Both are frontends of one core (crates/wireskein-view): what they show and the commands they take are the same. The measurements' quantities shown and pass / fail limits are kept in the recording too (`view/measures.json`, [file format](wireskein-format.md) §5.7). A view's channel layout is kept in the recording (`view/layout.json`, [file format](wireskein-format.md) §5.5), and so are the hints the analysis was steered with (`view/hints.json`, §5.6; as `--hint` takes them, [analysis format](analysis-format.md) §4.1). From either, the analysis of the part shown can be exported as `wireskein analyze --mode all` writes it, and its annotation rows kept in the file as `wireskein annotate --save` writes them.
+
+### 7.1 The desktop app's automation API (P)
+
+Another program or an AI agent on the same computer reads what the desktop app shows and drives it with the core's own commands, over HTTP on 127.0.0.1. It is provisional: its paths and answers may change before or after 1.0 (`api` in the answers says which version is served).
+
+**Turning it on.** `wireskein-gui --listen` (`--port N`: the port; any free one by default), or File → "Serve the local API" (kept on in gui.json). Each start makes a new token and writes `{"app", "api", "url", "port", "token", "pid"}` to `gui-remote.json` beside gui.json (`--listen-file PATH`, or `WIRESKEIN_GUI_REMOTE`, for another place), a file only the user can read; the file is taken away when the app stops serving. The status line says where it serves.
+
+**What is let in.** The socket listens on 127.0.0.1 only. A request needs the token (`Authorization: Bearer TOKEN`, or `X-WireSkein-Token: TOKEN`), a `Host` of `127.0.0.1:PORT` or `localhost:PORT`, and neither `Origin` nor a `Sec-Fetch-Site` other than `none`: a page in a browser is refused (the API answers no CORS), so that another web site cannot reach it, through a name of its own or otherwise. Bodies up to 64 MiB. Answers are JSON; an error is `{"ok": false, "error": MESSAGE}` with 400 (a request not understood), 401 (no token), 403 (a Host, an Origin), 404, 422 (a command refused by the core: what was done before it in `done`).
+
+**The tabs.** Every path below takes `?tab=I` (an index of `GET /api/tabs`; the tab in front by default).
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
+| `GET /api/tabs` | each tab: `index`, `key`, `title`, `name`, `recording`, `file`, `front`, `busy`, `unsaved` |
+| `POST /api/tab` | `{"new": true}`, `{"switch": I}`, `{"close": I}` (something unsaved: the app's question waits in that tab), `{"rename": I, "name": S}`, `{"move": I, "to": J}`; the tabs |
+| `POST /api/open` | `{"path": FILE, "wait": true}`: a recording or a run opened as the app opens one (a tab of its own unless the one in front is empty); with `wait`, answered once it is read and analysed |
+| `GET /api/state` | the recording (`title`, `file`, `part`, `parts`, `ticks`, `tick_hz`, `seconds`, `lines`, `analog`), the time base, the view (`focused` and every view's `from` / `to`, `text` as the span field writes it), the cursors (`a`, `b`, `delta_s`), the selection, the markers, the item chosen, the search's and the pattern's hits, the measurements' setup and failures, the analysis, the hints, the lists, the jobs, `busy`, `unsaved`, a question waiting (`confirm`), the last error |
+| `GET /api/claims` | the analysis's claims: `index`, `title`, `protocol`, `verdict`, `score`, `roles`, `bus`, `params`, `hidden`, `confidence`, `layers` (`index`, `name`, `rows`, `columns`); `relations` |
+| `GET /api/rows?claim=C&layer=L&t0=&t1=&first=&count=` | a layer's rows over ticks [t0, t1) (or `from` / `to` as times on the time base: `1ms`), `first` and `count` (1000 by default, 100 000 at most) of them: `row`, `t0`, `t1`, `s0`, `s1`, `label`, `status`, `text`, `fields`; `total` |
+| `GET /api/rows?list=ID&first=&count=` | a results list's rows as it shows them (filtered and sorted): `columns`, `rows` (`cells`, `status`, `hit`, `selected`), `total` |
+| `GET /api/measure?scope=view\|selection\|whole` (or `t0` / `t1`, `from` / `to`; `lines=A,B`) | the measurements of a range worked out at once, in SI units (seconds, hertz, shares 0 to 1, the channel's unit): each line's `values` by quantity (`period` etc. with `n`, `min`, `mean`, `max`, `sd`), the limits set checked (`checks`) and their failures (`fails`, each with its ticks) |
+| `GET /api/periods`, `GET /api/delays?first=&count=`, `GET /api/pattern` | what those panels show: every period's statistics and histogram, the delays (with their rows as `[from, to]` ticks), the pattern, its stages and hits |
+| `GET /api/commands` | the catalogue: `id`, `en`, `ja`, `keys` |
+| `POST /api/command` | a command as the core's JSON (`"ZoomIn"`, `{"ShowRange": {"t0": 0, "t1": 1000}}`), a list of them (applied in turn), or `{"command": C, "wait": true, "timeout": SECONDS, "save_to": PATH}`. The answer: `{"ok": true, "outcomes": [...]}`, each `{"kind": "none"}`, `{"kind": "text", "name", "mime", "text"}` (an export), `{"kind": "file", "name", "mime", "size"}` (a recording with its markers) or `{"kind": "ui", "action"}` (done by the app: a panel brought forward); `save_to` writes a text or a file there. With `wait`, answered once the tab's jobs are done (600 s at most), with what they made (`deliveries`: an exported analysis's text) |
+
+The commands are those the app's own buttons and keys give (crates/wireskein-view `Command`, serde's JSON: a variant without fields as its name, one with fields as `{"Name": {...}}`, one with a value as `{"Name": value}`). Some: `{"OpenPath": {"path": "a.wireskein", "part": 0}}`, `{"ViewTimeText": "1ms..2ms"}`, `{"AddMarker": {"t": 1500, "name": "here"}}`, `{"SetCursor": {"which": "A", "t": 1000}}`, `{"SelectRange": {"t0": 0, "t1": 5000}}`, `{"Analyze": {"hints": {"reject": [{"protocol": "spi", "lines": ["D0", "D1"]}]}}}`, `{"Search": "nack"}`, `{"Measure": {"LimitText": {"line": "clk", "quantity": "period", "min": "", "max": "21us"}}}`, `{"Delays": {"From": {"line": "data", "edge": "Any"}}}`, `"ExportAnalysis"`, `"SaveMarkers"`, `{"Unsaved": "Discard"}` (the answer to a question waiting).
+
+```sh
+F=~/.config/wireskein/gui-remote.json          # %APPDATA%\wireskein\ on Windows
+URL=$(jq -r .url "$F"); TOKEN=$(jq -r .token "$F")
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/state" | jq .view
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"ShowRange": {"t0": 0, "t1": 100000}}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": {"Analyze": {"hints": {}}}, "wait": true}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/rows?claim=0&layer=1&from=1ms&to=2ms" | jq '.rows[].text'
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/measure?scope=whole&lines=clk" | jq '.lines[0].values.period'
+curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": "ExportAnalysis", "wait": true, "save_to": "/tmp/a.json"}' "$URL/api/command"
+```
+
+From Python (standard library only): `wireskein.gui_remote`.
+
+```python
+from wireskein.gui_remote import connect
+app = connect()                      # the token file's URL and token
+app.command({"ShowRange": {"t0": 0, "t1": 100000}})
+print(app.state()["cursors"])
+app.command({"Analyze": {"hints": {}}}, wait=True)
+for c in app.claims()["claims"]:
+    print(c["title"], c["verdict"])
+print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency"])
+```
+
+The web app has no such API (a page in a browser cannot serve); `wireskein gui`'s server API is the web app's own (above).
