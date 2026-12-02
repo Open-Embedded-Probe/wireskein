@@ -243,11 +243,19 @@ outside, the others once over the range; each row shows its limit with ✓ or ×
 marked on the overview and gone through (`Alt+L` / `Alt+Shift+L`), and the limits are kept in the recording
 (`view/measures.json`). The Delay between lines panel tables each edge of one line to the next edge of another
 (rising, falling or either) with statistics and a histogram; a limit makes it a setup / hold check. A pattern search
-can be in stages: a pattern, then another within a time of it (or at any time later), and so on.
+can be in stages: a pattern, then another within a time of it (or at any time later), and so on. A stage can ask
+for a bus's value (a parallel bus of the channels, or the values of an analysis's layer: `0x50`, `!=5`, `0x10..0x1f`),
+and a bus's value can be a row of the measurements with its own limits. Each tool's table (the measurements with
+their verdicts, the limits' failures, every period, the delays, the pattern's hits, a terminal's lines) is saved as
+CSV or JSON, and the limits' failures, the pattern's hits and the delays out of line are drawn as bands under the
+ruler (a click shows one; each kind turned on or off from the View menu). A tab's name is kept with its recording.
 The desktop app can serve an automation API on 127.0.0.1 (`wireskein-gui --listen`, or File → Serve the local API;
 provisional): another program or an AI agent reads its state (the recording, the view, cursors, markers, claims, a
 list's rows in a range, the measurements of a range) and gives it the core's commands as JSON, with a token from a
-file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`).
+file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`). `wireskein mcp`
+is an MCP server over stdio that gives an AI agent the same as tools (the view and cursors, claims, rows, measurements
+with limits, periods, delays, a pattern, commands, markers and notes, exports), and analyses a file without the app
+too ([interface](docs/interface.md) §7.2; register it as `{"command": "wireskein", "args": ["mcp"]}`).
 The automatic reading can be corrected: on a claim (the Buses panel, a results list row's menu, the waveform band's
 menu) "Not this" reads the part again without that reading, "It is…" fills the decode form with it to say the
 protocol, lines and baud rate as a hint, "One bus" keeps readings from crossing its lines' edge (the Channels panel's

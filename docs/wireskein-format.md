@@ -456,7 +456,7 @@ A UTF-8 JSON object.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | `"wireskein-view-measures/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
-| `measures` | object | `{"lines": {CHANNEL: {"show": [QUANTITY, ...], "limits": {QUANTITY: {"min": X, "max": Y}}}}}`: by channel name, the quantities shown (absent: all of them) and a limit per quantity (`min`, `max` or both) |
+| `measures` | object | `{"lines": {CHANNEL: {"show": [QUANTITY, ...], "limits": {QUANTITY: {"min": X, "max": Y}}}}, "buses": [BUS, ...]}`: by channel name, the quantities shown (absent: all of them) and a limit per quantity (`min`, `max` or both); `buses` (optional): the buses whose value is measured too, `{"Parallel": NAME}` (a bus of the viewer's channel layout, §5.5) or `{"Words": {"claim": C, "layer": L, "field": F}}` (the values of a layer of the viewer's analysis), their rows in `lines` under the names the viewer gives them |
 
 The quantities and the unit of their limits:
 
@@ -469,6 +469,7 @@ The quantities and the unit of their limits:
 | `duty` | logic | a share, 0 to 1 | each period |
 | `min`, `max`, `mean`, `rms`, `pp` | analog | the channel's unit | once (a failed `min` or `max` is shown at its sample) |
 | `period`, `rise`, `fall` | analog | seconds (between the two levels the viewer sets: 10 % and 90 % by default) | each one |
+| `value` | a bus | a number | each stretch of one value (a parallel bus), each word (a layer) |
 
 - It names channels by their names in `capture.json`; a quantity a channel's kind has not is not used.
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once something was set, and reads it when the file is opened. Another recording opened with the same channels keeps the setup it had; one of other channels starts with none.
