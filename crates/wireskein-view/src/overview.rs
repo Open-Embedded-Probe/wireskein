@@ -32,6 +32,8 @@ pub enum MarkKind {
     Difference,
     /// a hit of the pattern searched for on the waveform (`pattern`)
     Pattern,
+    /// a failure of a measurement's limit (`limits`)
+    Limit,
 }
 
 /// A mark of the overview, in its pixels.

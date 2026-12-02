@@ -145,6 +145,9 @@ pub struct Document {
     /// the hints kept in the file (`view/hints.json`'s: an analyze hints object, wireskein-format §5.6), and the
     /// ones written with the markers at the next save (the session keeps them here as they change)
     pub view_hints: Option<Value>,
+    /// the measurements' quantities shown and limits kept in the file (`view/measures.json`'s, wireskein-format §5.7:
+    /// `limits::MeasureSetup` as JSON), and the ones written with the markers at the next save
+    pub view_measures: Option<Value>,
     /// the capture's losses as its file gives them (`capture.json`'s `lost`, §3.4: the analysis document's)
     pub lost_doc: Vec<Value>,
 }
@@ -245,6 +248,7 @@ impl Document {
         Ok(Document {
             view_layout: None,
             view_hints: None,
+            view_measures: None,
             lost_doc: cap.lost.clone(),
             capture_id,
             alignment: None,
@@ -296,6 +300,7 @@ impl Document {
             }
         }
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
+        let mut view_measures = None;
         if cap.kind == wireskein_io::Kind::WireSkein {
             view_layout = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_LAYOUT)
                 .ok()
@@ -303,6 +308,9 @@ impl Document {
             view_hints = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_HINTS)
                 .ok()
                 .and_then(|d| hints_value(&d));
+            view_measures = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_MEASURES)
+                .ok()
+                .and_then(|d| measures_value(&d));
             alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok());
@@ -314,6 +322,7 @@ impl Document {
         let mut d = Document::from_capture(cap, name, source, part, &markers, &notes)?;
         d.view_layout = view_layout;
         d.view_hints = view_hints;
+        d.view_measures = view_measures;
         d.alignment = alignment;
         Ok(d)
     }
@@ -346,6 +355,7 @@ impl Document {
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
+        let mut view_measures = None;
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
@@ -354,6 +364,8 @@ impl Document {
                     view_layout = layout_value(&data);
                 } else if name == wireskein_io::markers::VIEW_HINTS {
                     view_hints = hints_value(&data);
+                } else if name == wireskein_io::markers::VIEW_MEASURES {
+                    view_measures = measures_value(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
                 }
@@ -366,6 +378,7 @@ impl Document {
         let mut d = Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)?;
         d.view_layout = view_layout;
         d.view_hints = view_hints;
+        d.view_measures = view_measures;
         d.alignment = alignment;
         d.disk = disk;
         Ok(d)
@@ -427,6 +440,7 @@ impl Document {
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             view_layout: None,
             view_hints: None,
+            view_measures: None,
             lost_doc: vec![],
             capture_id: None,
             alignment: None,
@@ -789,6 +803,14 @@ impl Document {
                 wireskein_io::markers::view_hints_entry(&j),
             ));
         }
+        // the measurements' quantities and limits (§5.7), when there are or were some
+        if let Some(m) = &self.view_measures {
+            let j = J::parse(&m.to_string())?;
+            out.push((
+                wireskein_io::markers::VIEW_MEASURES,
+                wireskein_io::markers::view_measures_entry(&j),
+            ));
+        }
         Ok(out)
     }
 
@@ -891,6 +913,12 @@ impl Document {
 /// A `view/hints.json` entry's hints as JSON (None: not one this version reads).
 fn hints_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_hints_of(data)?;
+    serde_json::from_str(&j.dumps()).ok()
+}
+
+/// A `view/measures.json` entry's setup as JSON (None: not one this version reads).
+fn measures_value(data: &[u8]) -> Option<Value> {
+    let j = wireskein_io::markers::view_measures_of(data)?;
     serde_json::from_str(&j.dumps()).ok()
 }
 

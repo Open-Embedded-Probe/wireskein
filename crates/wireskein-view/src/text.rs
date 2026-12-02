@@ -822,7 +822,11 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
 
 /// Every string: this table's, the waveform tools' (`crate::text_tools`) and the analysis steered's.
 pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
-    TEXTS.iter().chain(crate::text_tools::TEXTS).chain(TEXTS_ANALYSIS)
+    TEXTS
+        .iter()
+        .chain(crate::text_tools::TEXTS)
+        .chain(TEXTS_ANALYSIS)
+        .chain(crate::text_checks::TEXTS)
 }
 
 /// The string of `key` in `lang` (the key itself when no table holds it).

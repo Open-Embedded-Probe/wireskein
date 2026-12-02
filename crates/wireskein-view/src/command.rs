@@ -66,6 +66,10 @@ pub enum UiAction {
     ShowPeriods,
     /// the pattern search's panel brought forward
     ShowPattern,
+    /// the delay between two lines' panel brought forward
+    ShowDelays,
+    /// the tab in front renamed (the frontend asks for its name)
+    RenameTab,
     /// the tabs (several recordings open, a session each: the frontend holds them)
     NewTab,
     CloseTab,
@@ -228,6 +232,8 @@ pub enum Command {
     Periods(crate::stats::PeriodCmd),
     /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
     Pattern(crate::pattern::PatternCmd),
+    /// the delay of each edge of a line to the next edge of another: its lines, scope, limit; a row shown (`delay`)
+    Delays(crate::delay::DelayCmd),
 
     // the focused wave view
     ZoomIn,
@@ -730,6 +736,24 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("periods.show", "Every period of a line", "線の全周期", None),
     c("periods.next_outlier", "Next outlier period", "次の外れた周期", None),
     c(
+        "stats.next_fail",
+        "Next failure of a measurement's limit",
+        "測定の限界の次の外れ",
+        Some("Alt+L"),
+    ),
+    c(
+        "stats.prev_fail",
+        "Previous failure of a measurement's limit",
+        "測定の限界の前の外れ",
+        Some("Alt+Shift+L"),
+    ),
+    c(
+        "delays.show",
+        "Delay between two lines (setup / hold)",
+        "2 つの線の間の遅れ（セットアップ / ホールド）",
+        None,
+    ),
+    c(
         "pattern.show",
         "Search a pattern on the waveform…",
         "波形のパターンを探す…",
@@ -746,6 +770,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("tab.close", "Close the tab", "タブを閉じる", Some("Alt+W")),
     c("tab.next", "Next tab", "次のタブ", Some("Alt+PageDown")),
     c("tab.prev", "Previous tab", "前のタブ", Some("Alt+PageUp")),
+    c("tab.rename", "Rename the tab…", "タブの名前を変える…", None),
     c("time.start", "Time from the start", "時刻を先頭から", None),
     c(
         "time.trigger",

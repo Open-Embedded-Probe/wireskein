@@ -278,6 +278,8 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                 MarkKind::Difference => (mm.center().y - 4.0, mm.center().y + 4.0, pal.warn),
                 // a hit of the pattern searched for: above the search's hits, in cursor A's colour (it goes there)
                 MarkKind::Pattern => (mm.bottom() - 12.0, mm.bottom() - 6.0, pal.cursor[0]),
+                // a failure of a measurement's limit: above the pattern's hits, in the colour of a failure
+                MarkKind::Limit => (mm.bottom() - 18.0, mm.bottom() - 12.0, pal.fail),
             };
             let b = if m.kind == MarkKind::Marker { a + 1.0 } else { b };
             rect_x(&mut mesh, a, b, y0, y1, c);

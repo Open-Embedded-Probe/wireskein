@@ -229,6 +229,8 @@ pub struct Session {
     pub periods: crate::stats::Periods,
     /// the pattern searched for on the waveform and its hits (`Command::Pattern`)
     pub pattern: crate::pattern::PatternSearch,
+    /// the delay between two lines: its settings and what it found (`Command::Delays`, `delay_view`, `delay_rows`)
+    pub delays: crate::delay::Delays,
     confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     captured: Option<Document>,
@@ -297,6 +299,7 @@ impl Session {
             measures: Default::default(),
             periods: Default::default(),
             pattern: Default::default(),
+            delays: Default::default(),
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -595,6 +598,26 @@ impl Session {
         if let Some(r) = &self.reference {
             o.reference = Some(crate::overview::RefOverview::build(d, r, o.width));
         }
+        // the failures of the measurements' limits, each at least a pixel (many in a pixel: one mark)
+        if let Some(t) = self.measures.table.as_ref().filter(|_| self.measures.on) {
+            let mut last: Option<(f32, f32)> = None;
+            for f in &t.fails {
+                // a value of the whole range: a mark where it is shown (its start, an analog extreme's sample)
+                let (a, b) = if (f.t0, f.t1) == t.range {
+                    (f.at, f.at)
+                } else {
+                    (f.t0, f.t1)
+                };
+                let x0 = fit.x_of(a as f64);
+                let x1 = fit.x_of(b as f64).max(x0 + 1.0);
+                if last.is_some_and(|(a, b)| x0 >= a && x1 <= b) {
+                    continue;
+                }
+                last = Some((x0.floor(), x1.ceil()));
+                o.marks
+                    .push(crate::overview::Mark::new(x0, x1, crate::overview::MarkKind::Limit));
+            }
+        }
         // the pattern's hits, each at least a pixel (many in a pixel: one mark)
         if let Some(f) = &self.pattern.found {
             let mut last: Option<(f32, f32)> = None;
@@ -806,6 +829,10 @@ impl Session {
             "stats.show" => Command::Ui(UiAction::ShowStats),
             "periods.show" => Command::Ui(UiAction::ShowPeriods),
             "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
+            "stats.next_fail" => Command::Measure(crate::stats::MeasureCmd::NextFail),
+            "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),
+            "delays.show" => Command::Ui(UiAction::ShowDelays),
+            "tab.rename" => Command::Ui(UiAction::RenameTab),
             "pattern.show" => Command::Ui(UiAction::ShowPattern),
             "pattern.next" => Command::Pattern(crate::pattern::PatternCmd::Next),
             "pattern.prev" => Command::Pattern(crate::pattern::PatternCmd::Prev),
@@ -951,6 +978,7 @@ impl Session {
                 JobOutput::Summary { .. } | JobOutput::Run { .. } => {}
                 JobOutput::Measures(t) => self.take_measures(id, t),
                 JobOutput::Periods(t) => self.take_periods(id, t),
+                JobOutput::Delays(t) => self.take_delays(id, t),
                 JobOutput::Pattern(h) => self.take_pattern(id, h),
                 JobOutput::Differences(d) => {
                     self.differences = Some(d);
@@ -980,7 +1008,8 @@ impl Session {
         }
         // the measurements follow the view: their jobs come and go with it, the done ones not kept in the list
         self.entries.retain(|e| {
-            !(matches!(e.info.kind, JobKind::Measure | JobKind::Periods) && e.info.state == JobState::Done)
+            !(matches!(e.info.kind, JobKind::Measure | JobKind::Periods | JobKind::Delays)
+                && e.info.state == JobState::Done)
         });
     }
 
@@ -1680,6 +1709,12 @@ impl Session {
         self.pattern.cur = None;
         self.pattern.job = None;
         self.periods.shown = None;
+        self.delays.shown = None;
+        // the measurements' quantities and limits: the file's, else the ones before for the same lines
+        self.measure_setup_on_open(doc.view_measures.as_ref(), same, again);
+        if !self.measures.setup.is_empty() || doc.view_measures.is_some() {
+            doc.view_measures = serde_json::to_value(&self.measures.setup).ok();
+        }
         if matches!(self.time_base, TimeBase::Marker(_)) || self.time_base == TimeBase::Wall && doc.wall_ns().is_none()
         {
             self.time_base = TimeBase::Start;
@@ -2539,6 +2574,7 @@ impl Session {
             C::Measure(m) => self.apply_measure(m)?,
             C::Periods(p) => self.apply_periods(p)?,
             C::Pattern(p) => self.apply_pattern(p)?,
+            C::Delays(p) => self.apply_delays(p)?,
             C::ViewTime { start, end, width } => self.view_time(start, end, width)?,
             C::ViewTimeText(text) => {
                 let (start, end, width) = crate::time::parse_span(&text, self.axis().wall_day.is_some())?;

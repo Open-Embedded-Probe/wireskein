@@ -15,6 +15,10 @@ pub const VIEW_LAYOUT_FORMAT: &str = "wireskein-view-layout/1";
 /// The hints a viewer steered the analysis with (wireskein-format §5.6): optional, as the layout.
 pub const VIEW_HINTS: &str = "view/hints.json";
 pub const VIEW_HINTS_FORMAT: &str = "wireskein-view-hints/1";
+/// The measurements a viewer shows of each line and the pass / fail limits set on them (wireskein-format §5.7):
+/// optional, as the layout.
+pub const VIEW_MEASURES: &str = "view/measures.json";
+pub const VIEW_MEASURES_FORMAT: &str = "wireskein-view-measures/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -260,6 +264,24 @@ pub fn view_hints_entry(hints: &J) -> String {
     let doc = J::Dict(vec![
         ("format".into(), J::from(VIEW_HINTS_FORMAT)),
         ("hints".into(), hints.clone()),
+    ]);
+    dumps_indent(&doc)
+}
+
+/// The measurements' setup a viewer kept with a recording (`view/measures.json`'s `measures`: `{"lines": {NAME:
+/// {"show": [...], "limits": {QUANTITY: {"min", "max"}}}}}`), when the entry is there and of a format this version
+/// reads; else None.
+pub fn view_measures_of(data: &[u8]) -> Option<J> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_MEASURES_FORMAT) && matches!(doc.get("measures"), J::Dict(_)))
+        .then(|| doc.get("measures").clone())
+}
+
+/// `view/measures.json` holding the measurements' setup of a viewer.
+pub fn view_measures_entry(measures: &J) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_MEASURES_FORMAT)),
+        ("measures".into(), measures.clone()),
     ]);
     dumps_indent(&doc)
 }

@@ -1,0 +1,99 @@
+//! The strings of the measurements' limits, the delay between two lines, the pattern in stages, the tabs' names
+//! and the automation API, in English and Japanese, as [`crate::text::TEXTS`] holds the rest: `text::tr` looks in
+//! every table.
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    // the measurements' quantities and limits
+    ("limits.edit", "Quantities and limits…", "項目と限界…"),
+    ("limits.title", "Quantities and limits", "項目と合否の限界"),
+    ("limits.col", "Limit", "限界"),
+    ("limits.shown", "Shown", "表示"),
+    ("limits.lo", "Min", "下限"),
+    ("limits.hi", "Max", "上限"),
+    ("limits.set", "Set", "設定"),
+    ("limits.clear", "Clear", "消す"),
+    ("limits.pass", "Pass", "合格"),
+    ("limits.fail", "Fail", "不合格"),
+    ("limits.fails", "Failures", "外れ"),
+    ("limits.next", "Next failure", "次の外れ"),
+    ("limits.prev", "Previous failure", "前の外れ"),
+    (
+        "limits.no_fails",
+        "No failure of the limits",
+        "限界を外れた所はありません",
+    ),
+    (
+        "limits.hint",
+        "In the quantity's unit: 20us, 45 %, 50 kHz, 3.3 V; empty: none. A pulse's or cycle's quantity fails at each \
+         one outside; the others once over the range.",
+        "項目の単位で: 20us、45 %、50 kHz、3.3 V。空なら限界なし。パルスや周期ごとの項目は外れた 1 つずつが、ほかは\
+         範囲で 1 つが外れになります。",
+    ),
+    (
+        "limits.whole_hint",
+        "To step through every failure of a recording, measure the whole part.",
+        "記録のすべての外れを順に見るには、区画全体を測ってください。",
+    ),
+    // the delay between two lines
+    ("panel.delays", "Delay between lines", "線の間の遅れ"),
+    ("job.delays", "Delay between lines", "線の間の遅れ"),
+    ("delay.from", "From", "元"),
+    ("delay.to", "To the next", "次の"),
+    ("delay.rising", "rising", "立ち上がり"),
+    ("delay.falling", "falling", "立ち下がり"),
+    ("delay.any", "either", "どちらでも"),
+    ("delay.delay", "Delay", "遅れ"),
+    ("delay.unmatched", "No edge after", "後にエッジなし"),
+    ("delay.limit", "Limit", "限界"),
+    ("delay.fails", "Outside the limit", "限界の外"),
+    ("delay.next_fail", "Next outside", "次の外れ"),
+    ("delay.prev_fail", "Previous outside", "前の外れ"),
+    (
+        "delay.pick",
+        "Choose the two lines (A's edges, each to B's next)",
+        "2 つの線を選んでください（A のエッジから B の次のエッジまで）",
+    ),
+    (
+        "delay.hint",
+        "Setup: data (either) to the clock's next rising edge, min = the setup time. Hold: the clock's rising edge to \
+         the data's next change (either), min = the hold time.",
+        "セットアップ: データ（どちらでも）からクロックの次の立ち上がりまで、下限 = セットアップ時間。ホールド: \
+         クロックの立ち上がりからデータの次の変化（どちらでも）まで、下限 = ホールド時間。",
+    ),
+    // the pattern in stages
+    ("pattern.stage", "Stage", "段"),
+    ("pattern.add_stage", "Then another pattern", "その後に別のパターン"),
+    ("pattern.remove_stage", "Remove the stage", "段を消す"),
+    ("pattern.within", "Within", "以内"),
+    ("pattern.any_time", "at any time later", "後ならいつでも"),
+    (
+        "pattern.stages_hint",
+        "A hit is stage 1, then each next stage's first hit after the one before (within its time when set)",
+        "当たりは段 1 の後、次の段ごとにその前の段より後の最初の当たり（時間を決めればその中）",
+    ),
+    // the tabs
+    ("tab.rename", "Rename", "名前を変える"),
+    (
+        "tab.name",
+        "The tab's name (empty: the recording's)",
+        "タブの名前（空なら記録の名前）",
+    ),
+    // the automation API
+    ("remote.menu", "Automation (local API)", "自動化（ローカルの API）"),
+    ("remote.on", "Serve the local API", "ローカルの API を開く"),
+    ("remote.off", "Stop the local API", "ローカルの API を止める"),
+    (
+        "remote.serving",
+        "Serving the local API at",
+        "ローカルの API を開いています:",
+    ),
+    ("remote.token_file", "Its token is in", "トークンのファイル:"),
+    (
+        "remote.hint",
+        "Programs and AI agents on this computer read and drive the app through it (127.0.0.1 only, with the token \
+         in the file, which only you can read). Provisional.",
+        "このコンピュータのプログラムや AI のエージェントが、これを通してアプリの状態を読み、操作します（127.0.0.1 \
+         だけ、ファイルのトークンが要ります。ファイルはあなただけが読めます）。暫定の口です。",
+    ),
+];

@@ -16,6 +16,7 @@
 use crate::digital::EdgeSource;
 use crate::document::{DLine, Document};
 use crate::job::{Job, JobControl, JobId, JobKind, JobOutput, Work};
+use crate::limits::{AnalogChecks, Check, Fail, Limit, MeasureSetup, PulseChecks, Quantity};
 use crate::time::fmt_freq;
 use crate::{Session, Tick};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,8 @@ use std::sync::Arc;
 pub const INLINE_EDGES: usize = 200_000;
 /// The analog samples read at once before a measurement goes on as a job.
 pub const INLINE_SAMPLES: usize = 400_000;
+/// The changes (or samples) a measurement worked out at once reads at most (`Session::measure_once`).
+pub const ONCE_MAX: usize = 20_000_000;
 /// The changes (or samples) a job's step reads.
 pub const STEP_EDGES: usize = 1 << 20;
 /// The rows of every period kept (the statistics and histograms go on over all of them).
@@ -319,6 +322,8 @@ pub struct PulseScan {
     hist: Option<[Histogram; 3]>,
     buf: Vec<Tick>,
     done: bool,
+    /// the limits checked on each pulse and cycle, and the failures found (`limits`)
+    pub checks: Option<Box<crate::limits::PulseChecks>>,
 }
 
 impl PulseScan {
@@ -343,6 +348,7 @@ impl PulseScan {
             hist: None,
             buf: vec![],
             done: b <= a,
+            checks: None,
         }
     }
     /// The same scan again, its widths put into histograms made for the statistics a first scan found.
@@ -385,9 +391,15 @@ impl PulseScan {
             self.st.rising += 1;
             if let Some(f) = self.last_fall {
                 self.width(Width::Low, e - f);
+                if let Some(c) = &mut self.checks {
+                    c.check(Quantity::Low, f, e, (e - f) as f64);
+                }
             }
             if let Some(r) = self.last_rise {
                 self.width(Width::Period, e - r);
+                if let Some(c) = &mut self.checks {
+                    c.check(Quantity::Period, r, e, (e - r) as f64);
+                }
                 if let Some(f) = self.last_fall.filter(|&f| f > r) {
                     let c = Cycle {
                         start: r,
@@ -396,7 +408,11 @@ impl PulseScan {
                         period: e - r,
                     };
                     if self.hist.is_none() {
-                        self.acc[3].push(c.high as f64 / c.period.max(1) as f64);
+                        let duty = c.high as f64 / c.period.max(1) as f64;
+                        self.acc[3].push(duty);
+                        if let Some(k) = &mut self.checks {
+                            k.check(Quantity::Duty, r, e, duty);
+                        }
                     }
                     if let Some(rows) = &mut self.rows {
                         if rows.len() < MAX_ROWS {
@@ -412,6 +428,9 @@ impl PulseScan {
             self.st.falling += 1;
             if let Some(r) = self.last_rise {
                 self.width(Width::High, e - r);
+                if let Some(c) = &mut self.checks {
+                    c.check(Quantity::High, r, e, (e - r) as f64);
+                }
             }
             self.last_fall = Some(e);
         }
@@ -531,6 +550,11 @@ pub struct AnalogScan {
     rise: Acc,
     fall: Acc,
     period: Acc,
+    /// the samples of the minimum and the maximum
+    argmin: usize,
+    argmax: usize,
+    /// the limits checked on each rise, fall and period, and the failures found (`limits`)
+    pub checks: Option<Box<AnalogChecks>>,
 }
 
 impl AnalogScan {
@@ -560,7 +584,18 @@ impl AnalogScan {
             rise: Acc::default(),
             fall: Acc::default(),
             period: Acc::default(),
+            argmin: 0,
+            argmax: 0,
+            checks: None,
         })
+    }
+    /// The tick of sample i (of the range's).
+    pub fn tick_of(&self, i: usize) -> f64 {
+        self.t0 + i as f64 * self.dt
+    }
+    /// The samples of the minimum and the maximum (once read).
+    pub fn extremes(&self) -> (usize, usize) {
+        (self.argmin, self.argmax)
     }
     pub fn len(&self) -> usize {
         self.values.len()
@@ -595,10 +630,17 @@ impl AnalogScan {
         while self.pass < 2 && read < budget {
             let end = (self.i + budget - read).min(n);
             if self.pass == 0 {
-                for &v in &self.values[self.i..end] {
+                for (k, &v) in self.values[self.i..end].iter().enumerate() {
                     if v.is_finite() {
-                        self.acc.push(v as f64);
-                        self.sumsq += v as f64 * v as f64;
+                        let x = v as f64;
+                        if self.acc.n == 0 || x < self.acc.min {
+                            self.argmin = self.i + k;
+                        }
+                        if self.acc.n == 0 || x > self.acc.max {
+                            self.argmax = self.i + k;
+                        }
+                        self.acc.push(x);
+                        self.sumsq += x * x;
                     }
                 }
             } else {
@@ -639,10 +681,17 @@ impl AnalogScan {
             }
             if v0 < self.hi && v1 >= self.hi {
                 if let Some(t) = self.lo_up.take() {
-                    self.rise.push(at(self.hi) - t);
+                    let th = at(self.hi);
+                    self.rise.push(th - t);
+                    if let Some(c) = &mut self.checks {
+                        c.check(Quantity::Rise, t, th);
+                    }
                     if let Some(m) = self.mid_up {
                         if let Some(p) = self.last_rise_mid {
                             self.period.push(m - p);
+                            if let Some(c) = &mut self.checks {
+                                c.check(Quantity::Period, p, m);
+                            }
                         }
                         self.last_rise_mid = Some(m);
                     }
@@ -655,7 +704,11 @@ impl AnalogScan {
             }
             if v0 > self.lo && v1 <= self.lo {
                 if let Some(t) = self.hi_down.take() {
-                    self.fall.push(at(self.lo) - t);
+                    let tl = at(self.lo);
+                    self.fall.push(tl - t);
+                    if let Some(c) = &mut self.checks {
+                        c.check(Quantity::Fall, t, tl);
+                    }
                 }
                 self.lo_up = None;
             }
@@ -694,9 +747,25 @@ pub struct MeasureTable {
     pub range: (Tick, Tick),
     /// (the line's name, its unit (analog), what it did)
     pub lines: Vec<(String, String, LineStats)>,
+    /// each limit set on a line measured, checked (`limits`)
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    /// the failures of the limits in time (up to `limits::MAX_FAILS`)
+    #[serde(default)]
+    pub fails: Vec<Fail>,
+    /// every failure counted
+    #[serde(default)]
+    pub fails_total: u64,
 }
 
-/// What a measurements table is worked out for: the recording, the range, the lines, the levels.
+impl MeasureTable {
+    /// The check of a line's quantity, if a limit is set on it.
+    pub fn check(&self, line: &str, q: Quantity) -> Option<&Check> {
+        self.checks.iter().find(|c| c.line == line && c.quantity == q)
+    }
+}
+
+/// What a measurements table is worked out for: the recording, the range, the lines, the levels, the limits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MeasureKey {
     generation: u64,
@@ -704,6 +773,8 @@ pub(crate) struct MeasureKey {
     digital: Vec<usize>,
     analog: Vec<usize>,
     levels: Levels,
+    limits: Vec<(String, Quantity, Limit)>,
+    tick_hz: f64,
 }
 
 /// The measurements table's settings and what it found (`Session::measures`).
@@ -720,6 +791,10 @@ pub struct Measures {
     pub(crate) key: Option<MeasureKey>,
     /// the job working the table out, if any
     pub job: Option<JobId>,
+    /// the quantities shown of each line and the limits set (kept with the recording: `view/measures.json`)
+    pub setup: MeasureSetup,
+    /// the failure gone to last (an index of the table's `fails`)
+    pub cur_fail: Option<usize>,
 }
 
 /// A change of the measurements table (`Command::Measure`).
@@ -736,6 +811,37 @@ pub enum MeasureCmd {
         on: bool,
     },
     Levels(Levels),
+    /// the quantities shown of a line (None: all of them)
+    Shown {
+        line: String,
+        quantities: Option<Vec<Quantity>>,
+    },
+    /// a quantity of a line shown or not
+    Show {
+        line: String,
+        quantity: Quantity,
+        on: bool,
+    },
+    /// a limit of a line's quantity, in its unit (None: none)
+    Limit {
+        line: String,
+        quantity: Quantity,
+        limit: Option<Limit>,
+    },
+    /// the same typed ("20us", "45 %", "50 kHz", "3.3 V"; empty: no minimum / maximum)
+    LimitText {
+        line: String,
+        quantity: Quantity,
+        min: String,
+        max: String,
+    },
+    /// what is shown and the limits of every line at once
+    Setup(MeasureSetup),
+    /// the next / previous failure of a limit (from the one gone to last, else from the view's centre) shown
+    NextFail,
+    PrevFail,
+    /// a failure (an index of the table's `fails`) shown
+    ShowFail(usize),
 }
 
 /// The measurements of some lines over a range, a line at a time (a job's work, or read at once).
@@ -744,6 +850,8 @@ pub struct MeasureWork {
     items: Vec<(String, String, Item)>,
     k: usize,
     out: Option<MeasureTable>,
+    limits: Vec<(String, Quantity, Limit)>,
+    tick_hz: f64,
 }
 
 enum Item {
@@ -754,18 +862,41 @@ enum Item {
 impl MeasureWork {
     fn new(doc: &Document, key: &MeasureKey) -> MeasureWork {
         let (a, b) = key.range;
+        let hz = key.tick_hz;
+        let lim = |name: &str, q: Quantity, k: f64| {
+            key.limits
+                .iter()
+                .find(|(n, x, _)| n == name && *x == q)
+                .map(|(_, _, l)| l.scaled(k))
+        };
         let mut items = vec![];
         for &i in &key.digital {
             let l = &doc.lines[i];
-            items.push((
-                l.name.clone(),
-                String::new(),
-                Item::Digital(Box::new(PulseScan::new(l, a, b, false))),
-            ));
+            let mut scan = PulseScan::new(l, a, b, false);
+            let checks = PulseChecks {
+                period: lim(&l.name, Quantity::Period, hz),
+                high: lim(&l.name, Quantity::High, hz),
+                low: lim(&l.name, Quantity::Low, hz),
+                duty: lim(&l.name, Quantity::Duty, 1.0),
+                ..Default::default()
+            };
+            if checks.any() {
+                scan.checks = Some(Box::new(checks));
+            }
+            items.push((l.name.clone(), String::new(), Item::Digital(Box::new(scan))));
         }
         for &i in &key.analog {
-            if let Some(sc) = AnalogScan::new(doc, i, a, b, key.levels) {
+            if let Some(mut sc) = AnalogScan::new(doc, i, a, b, key.levels) {
                 let l = &doc.analog[i];
+                let checks = AnalogChecks {
+                    rise: lim(&l.name, Quantity::Rise, hz),
+                    fall: lim(&l.name, Quantity::Fall, hz),
+                    period: lim(&l.name, Quantity::Period, hz),
+                    ..Default::default()
+                };
+                if checks.rise.is_some() || checks.fall.is_some() || checks.period.is_some() {
+                    sc.checks = Some(Box::new(checks));
+                }
                 items.push((l.name.clone(), l.unit.clone(), Item::Analog(Box::new(sc))));
             }
         }
@@ -774,7 +905,114 @@ impl MeasureWork {
             items,
             k: 0,
             out: None,
+            limits: key.limits.clone(),
+            tick_hz: hz,
         }
+    }
+
+    /// Each limit of the lines measured checked, and the failures in time.
+    fn checked(&self) -> (Vec<Check>, Vec<Fail>, u64) {
+        let hz = self.tick_hz.max(f64::MIN_POSITIVE);
+        let (ra, rb) = self.range;
+        let mut checks = vec![];
+        let mut fails = vec![];
+        let mut total = 0;
+        for (name, _, it) in &self.items {
+            for &(_, q, limit) in self.limits.iter().filter(|(n, _, _)| n == name) {
+                // a value of the whole range (None: none to measure, which fails)
+                let mut whole = |x: Option<f64>, at: Tick| {
+                    let ok = x.is_some_and(|x| limit.holds(x));
+                    checks.push(Check {
+                        line: name.clone(),
+                        quantity: q,
+                        limit,
+                        checked: 1,
+                        failed: (!ok) as u64,
+                    });
+                    if !ok {
+                        fails.push(Fail {
+                            line: name.clone(),
+                            quantity: q,
+                            t0: ra,
+                            t1: rb,
+                            at,
+                            value: x.unwrap_or(f64::NAN),
+                        });
+                    }
+                    (!ok) as u64
+                };
+                match it {
+                    Item::Digital(s) => {
+                        let d = s.stats();
+                        match q {
+                            Quantity::Edges => total += whole(Some(d.edges as f64), ra),
+                            Quantity::Frequency => total += whole(d.frequency(hz), ra),
+                            Quantity::HighShare => total += whole((d.span > 0).then(|| d.high_share()), ra),
+                            Quantity::Period | Quantity::High | Quantity::Low | Quantity::Duty => {
+                                let Some(c) = &s.checks else { continue };
+                                let (checked, failed) = c.counts(q);
+                                total += failed;
+                                checks.push(Check {
+                                    line: name.clone(),
+                                    quantity: q,
+                                    limit,
+                                    checked,
+                                    failed,
+                                });
+                                let k = if q == Quantity::Duty { 1.0 } else { hz };
+                                fails.extend(c.fails.iter().filter(|f| f.0 == q).map(|&(_, t0, t1, x)| Fail {
+                                    line: name.clone(),
+                                    quantity: q,
+                                    t0,
+                                    t1,
+                                    at: t0,
+                                    value: x / k,
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                    Item::Analog(s) => {
+                        let a = s.stats();
+                        let has = a.n > 0;
+                        let (imin, imax) = s.extremes();
+                        let at_of = |i: usize| (s.tick_of(i).round() as Tick).clamp(ra, rb);
+                        match q {
+                            Quantity::Min => total += whole(has.then_some(a.min), at_of(imin)),
+                            Quantity::Max => total += whole(has.then_some(a.max), at_of(imax)),
+                            Quantity::Mean => total += whole(has.then_some(a.mean), ra),
+                            Quantity::Rms => total += whole(has.then_some(a.rms), ra),
+                            Quantity::Pp => total += whole(has.then_some(a.pp()), ra),
+                            Quantity::Frequency => total += whole(a.frequency(hz), ra),
+                            Quantity::Rise | Quantity::Fall | Quantity::Period => {
+                                let Some(c) = &s.checks else { continue };
+                                let (checked, failed) = c.counts(q);
+                                total += failed;
+                                checks.push(Check {
+                                    line: name.clone(),
+                                    quantity: q,
+                                    limit,
+                                    checked,
+                                    failed,
+                                });
+                                fails.extend(c.fails.iter().filter(|f| f.0 == q).map(|&(_, t0, t1, x)| Fail {
+                                    line: name.clone(),
+                                    quantity: q,
+                                    t0: t0.round() as Tick,
+                                    t1: t1.round() as Tick,
+                                    at: t0.round() as Tick,
+                                    value: x / hz,
+                                }));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        fails.sort_by_key(|f| (f.at, f.t1));
+        fails.truncate(crate::limits::MAX_FAILS);
+        (checks, fails, total)
     }
     /// Up to about `budget` changes / samples read; false once done.
     fn advance(&mut self, budget: usize) -> bool {
@@ -793,8 +1031,12 @@ impl MeasureWork {
             return true;
         }
         if self.out.is_none() {
+            let (checks, fails, fails_total) = self.checked();
             self.out = Some(MeasureTable {
                 range: self.range,
+                checks,
+                fails,
+                fails_total,
                 lines: self
                     .items
                     .iter()
@@ -1014,12 +1256,21 @@ impl Session {
         let d = self.doc.as_ref()?;
         let range = scope_range(self, m.scope)?;
         let pick = |name: &str| m.lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
+        let limits = m
+            .setup
+            .lines
+            .iter()
+            .filter(|(n, _)| pick(n))
+            .flat_map(|(n, l)| l.limits.iter().map(|(q, x)| (n.clone(), *q, *x)))
+            .collect();
         Some(MeasureKey {
             generation: d.generation,
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
             analog: (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect(),
             levels: m.levels,
+            limits,
+            tick_hz: d.tick_hz,
         })
     }
 
@@ -1052,10 +1303,10 @@ impl Session {
                         let job = Job::new(JobKind::Measure, "", d.generation, Box::new(MeasureJob(w)));
                         self.measures.job = Some(self.queue_job(job));
                     } else {
-                        self.measures.table = w.out;
+                        self.set_measure_table(w.out);
                     }
                 }
-                _ => self.measures.table = None,
+                _ => self.set_measure_table(None),
             }
         }
         let key = self.period_key();
@@ -1079,14 +1330,133 @@ impl Session {
                 _ => self.periods.table = None,
             }
         }
+        // the delay between two lines likewise (`delay`)
+        self.refresh_delays();
+    }
+
+    /// The measurements of a range worked out now, apart from the table's (the automation API's): the lines named
+    /// (None: every line), the levels and limits set. Refused past `ONCE_MAX` changes and samples (a range that
+    /// long is measured with the table on, as a job).
+    pub fn measure_once(&self, range: (Tick, Tick), lines: Option<Vec<String>>) -> Result<MeasureTable, String> {
+        let d = self.doc.as_ref().ok_or("no recording open")?;
+        if let Some(ls) = &lines
+            && let Some(n) = ls
+                .iter()
+                .find(|n| d.line_index(n).is_none() && !d.analog.iter().any(|a| &a.name == *n))
+        {
+            return Err(format!("no line {n}"));
+        }
+        let pick = |name: &str| lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
+        let key = MeasureKey {
+            generation: d.generation,
+            range,
+            digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
+            analog: (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect(),
+            levels: self.measures.levels,
+            limits: self
+                .measures
+                .setup
+                .lines
+                .iter()
+                .filter(|(n, _)| pick(n))
+                .flat_map(|(n, l)| l.limits.iter().map(|(q, x)| (n.clone(), *q, *x)))
+                .collect(),
+            tick_hz: d.tick_hz,
+        };
+        let mut w = MeasureWork::new(d, &key);
+        if w.advance(ONCE_MAX) {
+            return Err(format!(
+                "more than {ONCE_MAX} changes to measure: narrow the range, or turn the measurements on"
+            ));
+        }
+        w.out.ok_or_else(|| "nothing measured".into())
     }
 
     /// A measurements job's table, when it is the one still asked for.
     pub(crate) fn take_measures(&mut self, id: JobId, t: MeasureTable) {
         if self.measures.job == Some(id) {
             self.measures.job = None;
-            self.measures.table = Some(t);
+            self.set_measure_table(Some(t));
         }
+    }
+
+    /// A new measurements table: the failure gone to last found again in it (the same line, quantity and tick).
+    fn set_measure_table(&mut self, t: Option<MeasureTable>) {
+        let m = &mut self.measures;
+        let was = m
+            .cur_fail
+            .and_then(|k| m.table.as_ref()?.fails.get(k))
+            .map(|f| (f.line.clone(), f.quantity, f.at));
+        m.cur_fail = was.and_then(|(l, q, at)| {
+            t.as_ref()?
+                .fails
+                .iter()
+                .position(|f| f.line == l && f.quantity == q && f.at == at)
+        });
+        m.table = t;
+    }
+
+    /// The measurements' setup changed: kept with the recording (written with its markers, `view/measures.json`).
+    fn measure_setup_changed(&mut self) {
+        self.measures.setup.tidy();
+        let entry = serde_json::to_value(&self.measures.setup).ok();
+        if let Some(d) = self.doc.as_mut()
+            && (d.view_measures.is_some() || !self.measures.setup.is_empty())
+        {
+            d.view_measures = entry;
+        }
+    }
+
+    /// The setup of the recording opened: the one kept in its file, else the one before when the lines are the
+    /// same (another capture of the same thing), else none.
+    pub(crate) fn measure_setup_on_open(&mut self, kept: Option<&serde_json::Value>, same_lines: bool, again: bool) {
+        if again {
+            return;
+        }
+        match kept.and_then(|v| serde_json::from_value::<MeasureSetup>(v.clone()).ok()) {
+            Some(s) => self.measures.setup = s,
+            None if same_lines => {}
+            None => self.measures.setup = MeasureSetup::default(),
+        }
+        self.measures.cur_fail = None;
+    }
+
+    /// The names of the recording's lines (digital then analog), and whether `name` is analog (None: no such line).
+    fn line_kind(&self, name: &str) -> Result<bool, String> {
+        let d = self.doc.as_ref().ok_or("no recording open")?;
+        if d.lines.iter().any(|l| l.name == name) {
+            Ok(false)
+        } else if d.analog.iter().any(|l| l.name == name) {
+            Ok(true)
+        } else {
+            Err(format!("no line {name}"))
+        }
+    }
+
+    fn show_fail(&mut self, k: usize) -> Result<(), String> {
+        let f = self
+            .measures
+            .table
+            .as_ref()
+            .and_then(|t| t.fails.get(k))
+            .cloned()
+            .ok_or(format!("no failure {k}"))?;
+        self.measures.cur_fail = Some(k);
+        let whole = scope_range(self, Scope::Whole).is_some_and(|(a, b)| f.t0 <= a && f.t1 >= b);
+        if whole || f.t1 <= f.t0 {
+            self.cursors = [Some(f.at), None];
+        } else {
+            self.cursors = [Some(f.t0), Some(f.t1)];
+        }
+        let v = self.view().vp;
+        let span = (f.t1 - f.t0) as f64;
+        if !whole && span > v.span() * 0.8 {
+            let pad = (span * 0.5).max(2.0);
+            self.show_ticks(f.t0 as f64 - pad, f.t1 as f64 + pad);
+        } else {
+            self.center_on(f.at as f64);
+        }
+        Ok(())
     }
 
     /// A periods job's table, when it is the one still asked for.
@@ -1132,6 +1502,99 @@ impl Session {
                 }
                 m.levels = l;
             }
+            MeasureCmd::Shown { line, quantities } => {
+                let analog = self.line_kind(&line)?;
+                let qs = quantities.map(|qs| {
+                    Quantity::of(analog)
+                        .iter()
+                        .copied()
+                        .filter(|q| qs.contains(q))
+                        .collect::<Vec<_>>()
+                });
+                self.measures.setup.line_mut(&line).show = qs;
+                self.measure_setup_changed();
+            }
+            MeasureCmd::Show { line, quantity, on } => {
+                let analog = self.line_kind(&line)?;
+                let all = Quantity::of(analog);
+                if !all.contains(&quantity) {
+                    return Err(format!("{line} has no {}", quantity.key()));
+                }
+                let l = self.measures.setup.line_mut(&line);
+                let mut qs: Vec<Quantity> = l.show.clone().unwrap_or_else(|| all.to_vec());
+                qs.retain(|q| *q != quantity);
+                if on {
+                    qs.push(quantity);
+                }
+                qs.sort_by_key(|q| all.iter().position(|a| a == q));
+                l.show = if qs.len() == all.len() { None } else { Some(qs) };
+                self.measure_setup_changed();
+            }
+            MeasureCmd::Limit { line, quantity, limit } => {
+                let analog = self.line_kind(&line)?;
+                if !Quantity::of(analog).contains(&quantity) {
+                    return Err(format!("{line} has no {}", quantity.key()));
+                }
+                let limit = limit.filter(|l| !l.is_empty());
+                if let Some(l) = &limit {
+                    l.check()?;
+                }
+                let ls = &mut self.measures.setup.line_mut(&line).limits;
+                match limit {
+                    Some(l) => ls.insert(quantity, l),
+                    None => ls.remove(&quantity),
+                };
+                self.measure_setup_changed();
+            }
+            MeasureCmd::LimitText {
+                line,
+                quantity,
+                min,
+                max,
+            } => {
+                let limit = Limit {
+                    min: crate::limits::parse_value(quantity, &min)?,
+                    max: crate::limits::parse_value(quantity, &max)?,
+                };
+                return self.apply_measure(MeasureCmd::Limit {
+                    line,
+                    quantity,
+                    limit: Some(limit),
+                });
+            }
+            MeasureCmd::Setup(s) => {
+                for l in s.lines.values() {
+                    for x in l.limits.values() {
+                        x.check()?;
+                    }
+                }
+                self.measures.setup = s;
+                self.measure_setup_changed();
+            }
+            MeasureCmd::NextFail | MeasureCmd::PrevFail => {
+                let fwd = c == MeasureCmd::NextFail;
+                let t = self.measures.table.as_ref().ok_or("nothing measured")?;
+                let n = t.fails.len();
+                if n == 0 {
+                    return Err(crate::text::tr("limits.no_fails", self.lang).into());
+                }
+                let k = match self.measures.cur_fail {
+                    Some(c) if fwd => (c + 1) % n,
+                    Some(c) => (c + n - 1) % n,
+                    None => {
+                        let v = self.view().vp;
+                        let centre = v.t_of(v.width / 2.0).round() as Tick;
+                        let after = if fwd {
+                            t.fails.partition_point(|f| f.at <= centre)
+                        } else {
+                            t.fails.partition_point(|f| f.at < centre)
+                        };
+                        if fwd { after % n } else { (after + n - 1) % n }
+                    }
+                };
+                self.show_fail(k)?;
+            }
+            MeasureCmd::ShowFail(k) => self.show_fail(k)?,
         }
         Ok(())
     }
@@ -1206,70 +1669,163 @@ impl Session {
             busy: m.job.is_some(),
             range: None,
             lines: vec![],
+            fails: 0,
+            fails_total: 0,
+            cur_fail: m.cur_fail,
+            fail: None,
+            limits: m.setup.has_limits(),
         };
         let Some(t) = &m.table else { return v };
+        v.fails = t.fails.len();
+        v.fails_total = t.fails_total;
         v.range = Some((
             ax.label(t.range.0 as f64),
             ax.label(t.range.1 as f64),
             ax.duration((t.range.1 - t.range.0) as f64),
         ));
         let dur = |x: f64| ax.duration(x);
-        let row = |k: &str, s: &Stat, f: &dyn Fn(f64) -> String| StatRow {
-            what: tr(k),
+        let setup = &m.setup;
+        let check_of = |name: &str, q: Quantity, unit: &str| -> RowCheck {
+            let limit = setup.limit(name, q);
+            let c = t.check(name, q);
+            RowCheck {
+                quantity: Some(q),
+                limit: limit
+                    .map(|l| crate::limits::limit_text(&l, &|x| fmt_quantity(q, x, unit)))
+                    .unwrap_or_default(),
+                fail: c.map(|c| !c.pass()),
+                failed: c.map(|c| c.failed).unwrap_or(0),
+                checked: c.map(|c| c.checked).unwrap_or(0),
+            }
+        };
+        let row = |name: &str, q: Quantity, s: &Stat, f: &dyn Fn(f64) -> String| StatRow {
+            what: tr(q.text_key()),
             n: s.n,
             min: if s.n > 0 { f(s.min) } else { "–".into() },
             mean: if s.n > 0 { f(s.mean) } else { "–".into() },
             max: if s.n > 0 { f(s.max) } else { "–".into() },
             sd: if s.n > 1 { f(s.sd) } else { "–".into() },
+            check: check_of(name, q, ""),
         };
         for (name, unit, st) in &t.lines {
+            let analog = matches!(st, LineStats::Analog(_));
+            let shows = |q: Quantity| setup.shows(name, q);
             let mut l = MeasureLineView {
                 name: name.clone(),
-                analog: matches!(st, LineStats::Analog(_)),
+                analog,
                 values: vec![],
                 stats: vec![],
+                value_checks: vec![],
+                quantities: Quantity::of(analog)
+                    .iter()
+                    .map(|&q| {
+                        let lim = setup.limit(name, q).unwrap_or_default();
+                        let f = |x: Option<f64>| x.map(|x| fmt_quantity(q, x, unit)).unwrap_or_default();
+                        QuantityView {
+                            quantity: q,
+                            what: tr(q.text_key()),
+                            shown: shows(q),
+                            min: f(lim.min),
+                            max: f(lim.max),
+                        }
+                    })
+                    .collect(),
+            };
+            let value = |q: Option<Quantity>, text: String, l: &mut MeasureLineView| {
+                if q.is_none_or(&shows) {
+                    l.values.push((q.map(|q| tr(q.text_key())).unwrap_or_default(), text));
+                    l.value_checks.push(match q {
+                        Some(q) => check_of(name, q, unit),
+                        None => RowCheck::default(),
+                    });
+                }
             };
             match st {
                 LineStats::Digital(d) => {
-                    l.values
-                        .push((tr("stats.edges"), format!("{} (↑{} ↓{})", d.edges, d.rising, d.falling)));
-                    l.values.push((
-                        tr("stats.frequency"),
+                    value(
+                        Some(Quantity::Edges),
+                        format!("{} (↑{} ↓{})", d.edges, d.rising, d.falling),
+                        &mut l,
+                    );
+                    value(
+                        Some(Quantity::Frequency),
                         d.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
-                    ));
-                    l.values
-                        .push((tr("stats.high_share"), format!("{:.2} %", d.high_share() * 100.0)));
-                    l.stats.push(row("stats.period", &d.period, &dur));
-                    l.stats.push(row("stats.high", &d.high, &dur));
-                    l.stats.push(row("stats.low", &d.low, &dur));
-                    l.stats
-                        .push(row("stats.duty", &d.duty, &|x| format!("{:.2} %", x * 100.0)));
+                        &mut l,
+                    );
+                    value(
+                        Some(Quantity::HighShare),
+                        format!("{:.2} %", d.high_share() * 100.0),
+                        &mut l,
+                    );
+                    for (q, s) in [
+                        (Quantity::Period, &d.period),
+                        (Quantity::High, &d.high),
+                        (Quantity::Low, &d.low),
+                    ] {
+                        if shows(q) {
+                            l.stats.push(row(name, q, s, &dur));
+                        }
+                    }
+                    if shows(Quantity::Duty) {
+                        l.stats
+                            .push(row(name, Quantity::Duty, &d.duty, &|x| format!("{:.2} %", x * 100.0)));
+                    }
                 }
                 LineStats::Analog(a) => {
                     let val = |x: f64| fmt_value(x, unit);
                     if a.n == 0 {
-                        l.values.push((tr("stats.samples"), "0".into()));
+                        value(None, "0".into(), &mut l);
+                        if let Some(x) = l.values.last_mut() {
+                            x.0 = tr("stats.samples");
+                        }
                     } else {
-                        l.values.push((tr("stats.samples"), a.n.to_string()));
-                        l.values.push((tr("stats.min"), val(a.min)));
-                        l.values.push((tr("stats.max"), val(a.max)));
-                        l.values.push((tr("stats.mean"), val(a.mean)));
-                        l.values.push((tr("stats.rms"), val(a.rms)));
-                        l.values.push((tr("stats.pp"), val(a.pp())));
-                        l.values
-                            .push((tr("stats.levels"), format!("{} – {}", val(a.lo_level), val(a.hi_level))));
-                        l.values.push((
-                            tr("stats.frequency"),
+                        value(None, a.n.to_string(), &mut l);
+                        if let Some(x) = l.values.last_mut() {
+                            x.0 = tr("stats.samples");
+                        }
+                        value(Some(Quantity::Min), val(a.min), &mut l);
+                        value(Some(Quantity::Max), val(a.max), &mut l);
+                        value(Some(Quantity::Mean), val(a.mean), &mut l);
+                        value(Some(Quantity::Rms), val(a.rms), &mut l);
+                        value(Some(Quantity::Pp), val(a.pp()), &mut l);
+                        value(None, format!("{} – {}", val(a.lo_level), val(a.hi_level)), &mut l);
+                        if let Some(x) = l.values.last_mut() {
+                            x.0 = tr("stats.levels");
+                        }
+                        value(
+                            Some(Quantity::Frequency),
                             a.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
-                        ));
-                        l.stats.push(row("stats.period", &a.period, &dur));
-                        l.stats.push(row("stats.rise", &a.rise, &dur));
-                        l.stats.push(row("stats.fall", &a.fall, &dur));
+                            &mut l,
+                        );
+                        for (q, s) in [
+                            (Quantity::Period, &a.period),
+                            (Quantity::Rise, &a.rise),
+                            (Quantity::Fall, &a.fall),
+                        ] {
+                            if shows(q) {
+                                l.stats.push(row(name, q, s, &dur));
+                            }
+                        }
                     }
                 }
             }
             v.lines.push(l);
         }
+        v.fail = m.cur_fail.and_then(|k| t.fails.get(k)).map(|f| {
+            let unit = t
+                .lines
+                .iter()
+                .find(|l| l.0 == f.line)
+                .map(|l| l.1.as_str())
+                .unwrap_or("");
+            format!(
+                "{} {}: {} @ {}",
+                f.line,
+                tr(f.quantity.text_key()),
+                fmt_quantity(f.quantity, f.value, unit),
+                ax.label(f.at as f64)
+            )
+        });
         v
     }
 
@@ -1365,6 +1921,21 @@ pub fn fmt_value(x: f64, unit: &str) -> String {
     format!("{v:.4} {p}{unit}")
 }
 
+/// A value of a quantity as text, in its unit (a limit as typed back: `limits::parse_value` reads it).
+pub fn fmt_quantity(q: Quantity, x: f64, unit: &str) -> String {
+    use crate::limits::Unit;
+    if !x.is_finite() {
+        return "–".into();
+    }
+    match q.unit() {
+        Unit::Count => format!("{x}"),
+        Unit::Hertz => fmt_freq(x),
+        Unit::Share => format!("{:.2} %", x * 100.0),
+        Unit::Seconds => crate::time::fmt_time(x),
+        Unit::Value => fmt_value(x, unit),
+    }
+}
+
 /// The measurements table for a panel (`Session::measure_view`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct MeasureView {
@@ -1374,6 +1945,14 @@ pub struct MeasureView {
     /// the range measured: its start, its end, its length
     pub range: Option<(String, String, String)>,
     pub lines: Vec<MeasureLineView>,
+    /// the failures of the limits kept, and all counted
+    pub fails: usize,
+    pub fails_total: u64,
+    /// the failure gone to last, and it described
+    pub cur_fail: Option<usize>,
+    pub fail: Option<String>,
+    /// any limit is set
+    pub limits: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -1384,6 +1963,33 @@ pub struct MeasureLineView {
     pub values: Vec<(String, String)>,
     /// values with min / mean / max / σ
     pub stats: Vec<StatRow>,
+    /// each of `values`' quantity and limit
+    pub value_checks: Vec<RowCheck>,
+    /// every quantity of the line: shown or not, its limit as text (to edit)
+    pub quantities: Vec<QuantityView>,
+}
+
+/// A row's quantity and its limit checked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RowCheck {
+    pub quantity: Option<Quantity>,
+    /// the limit as text (empty: none)
+    pub limit: String,
+    /// None: no limit; Some(true): failed
+    pub fail: Option<bool>,
+    pub failed: u64,
+    pub checked: u64,
+}
+
+/// A quantity of a line as its settings show it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QuantityView {
+    pub quantity: Quantity,
+    pub what: String,
+    pub shown: bool,
+    /// its limit's minimum and maximum as text (empty: none)
+    pub min: String,
+    pub max: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -1394,6 +2000,8 @@ pub struct StatRow {
     pub mean: String,
     pub max: String,
     pub sd: String,
+    /// its quantity and limit
+    pub check: RowCheck,
 }
 
 /// A row of every period as text (`Session::period_rows`).

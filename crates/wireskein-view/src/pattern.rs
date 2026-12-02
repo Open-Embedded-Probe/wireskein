@@ -12,6 +12,12 @@
 //!
 //! It runs as a job (`JobKind::Pattern`), a block of changes a step; the hits (up to `MAX_HITS`, all counted) go
 //! to the overview and are gone through with next / previous (`PatternCmd`).
+//!
+//! In stages: a pattern, then another after it (within a time from the first's hit, or at any time later), and so
+//! on (`PatternSearch::stages`). Each stage is searched over the range as above; a hit of the sequence starts at a
+//! hit of the first stage and takes, for each next stage, its first hit after the stage before's (strictly later),
+//! within that stage's time when it has one. The next sequence starts after the last one's end, so they do not
+//! overlap. Its span runs from the first stage's hit to the last's; the cursors go to both ends.
 
 use crate::document::{DLine, Document};
 use crate::job::{Job, JobControl, JobId, JobKind, JobOutput, Work};
@@ -111,6 +117,15 @@ impl Pattern {
     }
 }
 
+/// A stage after the first of a pattern in stages: its pattern, and how soon after the stage before's hit its own
+/// must come (seconds; None: at any time later).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stage {
+    pub pattern: Pattern,
+    #[serde(default)]
+    pub within: Option<f64>,
+}
+
 /// A hit: the stretch it spans and the tick it is at (where the edge is, or where the levels became as asked).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hit {
@@ -126,12 +141,16 @@ pub struct PatternHits {
     /// every hit counted (more than `hits` past `MAX_HITS`)
     pub count: u64,
     pub range: (Tick, Tick),
+    /// a search in stages: where each hit's last stage is (as many as `hits`; empty for one stage)
+    pub ends: Vec<Tick>,
 }
 
 /// The pattern search's form and its hits (`Session::pattern`).
 #[derive(Clone, Debug, Default)]
 pub struct PatternSearch {
     pub pattern: Pattern,
+    /// the stages after the first (`pattern`), in order (none: a pattern of one stage)
+    pub stages: Vec<Stage>,
     pub scope: Scope,
     /// the hits of the last search (None: not searched since the recording opened or the search was cleared)
     pub found: Option<PatternHits>,
@@ -163,6 +182,71 @@ pub enum PatternCmd {
     Prev,
     /// a hit (an index of the hits) shown
     Show(usize),
+    /// another stage after the last (an empty pattern, at any time later)
+    AddStage,
+    /// a stage after the first dropped (an index of `stages`: 0 is the second stage)
+    RemoveStage(usize),
+    /// what is asked of a line in a stage after the first (`X` and no edge: nothing)
+    StageTerm {
+        stage: usize,
+        line: String,
+        level: Level,
+        edge: Edge,
+    },
+    /// a stage's width condition (None: none)
+    StageWidth {
+        stage: usize,
+        width: Option<WidthCond>,
+    },
+    /// how soon after the stage before a stage's hit must come, seconds (None: at any time later)
+    StageWithin {
+        stage: usize,
+        within: Option<f64>,
+    },
+    /// the stages after the first at once
+    SetStages(Vec<Stage>),
+}
+
+/// The hits of a search in stages: each stage's hits (sorted by where they are) made into sequences.
+pub fn chain(first: &PatternHits, stages: &[(&PatternHits, Option<Tick>)]) -> PatternHits {
+    let mut out = PatternHits {
+        range: first.range,
+        ..Default::default()
+    };
+    let mut after = Tick::MIN;
+    'hits: for h1 in &first.hits {
+        if h1.at <= after {
+            continue;
+        }
+        let (mut cur, mut t0, mut t1) = (h1.at, h1.t0, h1.t1);
+        for (hits, within) in stages {
+            let k = hits.hits.partition_point(|h| h.at <= cur);
+            let Some(h) = hits.hits.get(k) else { break 'hits };
+            if within.is_some_and(|w| h.at - cur > w) {
+                continue 'hits;
+            }
+            cur = h.at;
+            t0 = t0.min(h.t0);
+            t1 = t1.max(h.t1).max(h.at);
+        }
+        out.count += 1;
+        if out.hits.len() < MAX_HITS {
+            out.hits.push(Hit { t0, t1, at: h1.at });
+            out.ends.push(cur);
+        }
+        after = cur;
+    }
+    out
+}
+
+/// What is asked of a line set in a pattern (in the recording's order of lines).
+fn set_term(p: &mut Pattern, order: &[String], line: String, level: Level, edge: Edge) {
+    p.terms.retain(|t| t.line != line);
+    if level != Level::X || edge != Edge::None {
+        p.terms.push(Term { line, level, edge });
+        p.terms
+            .sort_by_key(|t| order.iter().position(|n| *n == t.line).unwrap_or(usize::MAX));
+    }
 }
 
 /// The search over the changes of the pattern's lines in [a, b), a block of time a step.
@@ -441,29 +525,98 @@ impl Work for PatternJob {
     }
 }
 
+/// A search in stages: each stage searched in turn over the range, then the hits chained.
+struct StagedJob {
+    works: Vec<PatternWork>,
+    /// each stage's time limit, ticks (the first's None)
+    within: Vec<Option<Tick>>,
+    k: usize,
+    found: Vec<PatternHits>,
+    out: Option<PatternHits>,
+}
+
+impl Work for StagedJob {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let n = self.works.len();
+        if self.k < n {
+            if self.works[self.k].advance(STEP_EDGES) {
+                ctl.set_progress((self.k as f64 + self.works[self.k].fraction()) / n as f64);
+                return true;
+            }
+            self.k += 1;
+            if self.k < n {
+                return true;
+            }
+        }
+        if self.out.is_none() {
+            for w in std::mem::take(&mut self.works) {
+                let mut h = w.finish();
+                h.hits.sort_by_key(|h| h.at);
+                self.found.push(h);
+            }
+            let rest: Vec<(&PatternHits, Option<Tick>)> = self.found[1..]
+                .iter()
+                .zip(&self.within[1..])
+                .map(|(h, w)| (h, *w))
+                .collect();
+            self.out = Some(chain(&self.found[0], &rest));
+        }
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Pattern(self.out.unwrap_or_default())
+    }
+}
+
 impl Session {
     pub(crate) fn apply_pattern(&mut self, c: PatternCmd) -> Result<(), String> {
+        let order: Vec<String> = self
+            .doc
+            .as_ref()
+            .map(|d| d.lines.iter().map(|l| l.name.clone()).collect())
+            .unwrap_or_default();
         let p = &mut self.pattern;
-        match c {
-            PatternCmd::Term { line, level, edge } => {
-                p.pattern.terms.retain(|t| t.line != line);
-                if level != Level::X || edge != Edge::None {
-                    let order: Vec<String> = self
-                        .doc
-                        .as_ref()
-                        .map(|d| d.lines.iter().map(|l| l.name.clone()).collect())
-                        .unwrap_or_default();
-                    p.pattern.terms.push(Term { line, level, edge });
-                    p.pattern
-                        .terms
-                        .sort_by_key(|t| order.iter().position(|n| *n == t.line).unwrap_or(usize::MAX));
-                }
+        let stage = |p: &mut PatternSearch, k: usize| -> Result<(), String> {
+            if k < p.stages.len() {
+                Ok(())
+            } else {
+                Err(format!("no stage {}", k + 2))
             }
+        };
+        match c {
+            PatternCmd::Term { line, level, edge } => set_term(&mut p.pattern, &order, line, level, edge),
+            PatternCmd::AddStage => p.stages.push(Stage::default()),
+            PatternCmd::RemoveStage(k) => {
+                stage(p, k)?;
+                p.stages.remove(k);
+            }
+            PatternCmd::StageTerm {
+                stage: k,
+                line,
+                level,
+                edge,
+            } => {
+                stage(p, k)?;
+                set_term(&mut p.stages[k].pattern, &order, line, level, edge);
+            }
+            PatternCmd::StageWidth { stage: k, width } => {
+                stage(p, k)?;
+                p.stages[k].pattern.width = width;
+            }
+            PatternCmd::StageWithin { stage: k, within } => {
+                stage(p, k)?;
+                if within.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
+                    return Err("a time is a number of seconds above 0".into());
+                }
+                p.stages[k].within = within;
+            }
+            PatternCmd::SetStages(s) => p.stages = s,
             PatternCmd::Width(w) => p.pattern.width = w,
             PatternCmd::Scope(s) => p.scope = s,
             PatternCmd::Set(pat) => p.pattern = pat,
             PatternCmd::Clear => {
                 p.pattern = Pattern::default();
+                p.stages.clear();
                 p.found = None;
                 p.cur = None;
                 if let Some(id) = p.job.take() {
@@ -474,7 +627,26 @@ impl Session {
                 let d = self.doc.as_ref().ok_or("no recording open")?;
                 let (a, b) = scope_range(self, self.pattern.scope).ok_or("no range to search")?;
                 let w = PatternWork::new(d, &self.pattern.pattern, a, b)?;
-                let job = Job::new(JobKind::Pattern, "", d.generation, Box::new(PatternJob(Some(w), None)));
+                let job = if self.pattern.stages.is_empty() {
+                    Job::new(JobKind::Pattern, "", d.generation, Box::new(PatternJob(Some(w), None)))
+                } else {
+                    let mut works = vec![w];
+                    let mut within = vec![None];
+                    for (k, st) in self.pattern.stages.iter().enumerate() {
+                        let w = PatternWork::new(d, &st.pattern, a, b).map_err(|e| format!("stage {}: {e}", k + 2))?;
+                        works.push(w);
+                        within.push(st.within.map(|s| (s * d.tick_hz).round() as Tick));
+                    }
+                    let label = format!("{} stages", works.len());
+                    let job = StagedJob {
+                        works,
+                        within,
+                        k: 0,
+                        found: vec![],
+                        out: None,
+                    };
+                    Job::new(JobKind::Pattern, &label, d.generation, Box::new(job))
+                };
                 if let Some(id) = self.pattern.job.take() {
                     self.cancel_quietly(id);
                 }
@@ -515,6 +687,10 @@ impl Session {
             .ok_or(format!("no hit {k}"))?;
         self.pattern.cur = Some(k);
         self.cursors[0] = Some(h.at);
+        // a sequence's end: the last stage's hit
+        if let Some(&e) = self.pattern.found.as_ref().and_then(|f| f.ends.get(k)) {
+            self.cursors[1] = Some(e);
+        }
         let v = self.view().vp;
         let span = (h.t1 - h.t0) as f64;
         if span > v.span() * 0.8 {

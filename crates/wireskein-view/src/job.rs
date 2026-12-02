@@ -41,6 +41,8 @@ pub enum JobKind {
     Periods,
     /// a pattern searched for on the waveform (`pattern`)
     Pattern,
+    /// the delay between two lines (`delay`)
+    Delays,
     /// the analysis written as a document, or as annotation rows into the recording (`analysis_export`)
     Export,
 }
@@ -57,6 +59,7 @@ impl JobKind {
             JobKind::Measure => "job.measure",
             JobKind::Periods => "job.periods",
             JobKind::Pattern => "job.pattern",
+            JobKind::Delays => "job.delays",
             JobKind::Export => "job.export",
         }
     }
@@ -131,6 +134,8 @@ pub enum JobOutput {
     Periods(crate::stats::PeriodTable),
     /// the hits of a pattern
     Pattern(crate::pattern::PatternHits),
+    /// the delays of one line to another
+    Delays(crate::delay::DelayTable),
     /// the analysis written out (`analysis_export::ExportWork`): the document's text, or why it could not be
     Export {
         what: crate::analysis_export::ExportWhat,

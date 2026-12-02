@@ -385,6 +385,8 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 MarkKind::Difference => (mid - 4.0, mid + 4.0, pal::OK + 2, 1.0),
                 // a hit of the pattern searched for: above the search's hits, in cursor A's colour (it goes there)
                 MarkKind::Pattern => (a.mm_b - 12.0, a.mm_b - 6.0, pal::CURSOR_A, 1.0),
+                // a failure of a measurement's limit: above the pattern's hits, in the colour of a failure
+                MarkKind::Limit => (a.mm_b - 18.0, a.mm_b - 12.0, pal::FAIL, 1.0),
             };
             let x1 = if m.kind == MarkKind::Marker { x0 + 1.0 } else { x1 };
             p.rect(x0, y0, x1, y1, theme(c), al);

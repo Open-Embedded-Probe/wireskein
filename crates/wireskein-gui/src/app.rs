@@ -938,6 +938,7 @@ impl App {
                 UiAction::ShowStats => self.show_tab(Tab::Stats),
                 UiAction::ShowPeriods => self.show_tab(Tab::Periods),
                 UiAction::ShowPattern => self.show_tab(Tab::Pattern),
+                UiAction::ShowDelays | UiAction::RenameTab => {}
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
                 UiAction::NextTab => self.switch_tab((self.active_tab() + 1) % self.tabs.len()),
