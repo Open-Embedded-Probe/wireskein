@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use wireskein_view::bands::BandKind;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
@@ -403,7 +404,7 @@ pub struct App {
     pub dock: DockState<Tab>,
     pub config: Config,
     config_path: Option<PathBuf>,
-    config_dirty: bool,
+    pub(crate) config_dirty: bool,
     config_saved: Instant,
     workers: Option<Workers>,
     /// capture tasks on threads of their own (None: run in the frame, the tests)
@@ -789,6 +790,14 @@ impl App {
             {
                 let _ = self.s.apply(Command::SetLayout(l));
             }
+            // the name its tab was given last time
+            let named = self
+                .recording_path()
+                .and_then(|f| self.config.tab_name_of(&f).map(str::to_string));
+            let i = self.active_tab();
+            if let Some(t) = self.tabs.get_mut(i) {
+                t.name = named;
+            }
             self.config_dirty = true;
         }
         let _ = self.s.apply(Command::Fit);
@@ -1054,6 +1063,7 @@ impl App {
             }
         };
         let mut cmds: Vec<String> = vec![];
+        let bands = self.s.bands;
         let mut open: Option<String> = None;
         let mut panels: Vec<Tab> = vec![];
         let mut layout: Option<String> = None;
@@ -1143,6 +1153,18 @@ impl App {
                     if ui.button(label(id)).clicked() {
                         cmds.push(id.into());
                         ui.close();
+                    }
+                }
+                // the tools' findings as bands on the waveform, each kind on or off
+                ui.separator();
+                for (k, id) in [
+                    (BandKind::Limits, "bands.limits"),
+                    (BandKind::Pattern, "bands.pattern"),
+                    (BandKind::Delays, "bands.delays"),
+                ] {
+                    let mut on = bands.get(k);
+                    if ui.checkbox(&mut on, label(id)).clicked() {
+                        cmds.push(id.into());
                     }
                 }
             });

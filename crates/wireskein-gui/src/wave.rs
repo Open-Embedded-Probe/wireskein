@@ -12,6 +12,7 @@ use std::time::Instant;
 use wireskein_view::Viewport;
 use wireskein_view::analog::AnalogView;
 use wireskein_view::ann::Status;
+use wireskein_view::bands::{BandKind, BandShape};
 use wireskein_view::command::{Command, Cursor, UiAction, ViewId};
 use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
@@ -27,6 +28,9 @@ const MINIMAP_H: f32 = 30.0;
 const STRIP_H: f32 = 6.0;
 const RULER_H: f32 = 22.0;
 const SECT_H: f32 = 16.0;
+/// a row of the tools' bands (`bands`): limits' failures, pattern hits, delays out of line
+const BAND_ROW_H: f32 = 5.0;
+const BANDS_H: f32 = BAND_ROW_H * 3.0 + 2.0;
 /// the pixels a marker or cursor is grabbed across
 const GRAB_PX: f32 = 5.0;
 
@@ -467,7 +471,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         pos2(plot_l, ruler.bottom()),
         pos2(rect.right(), ruler.bottom() + if has_run { SECT_H } else { 0.0 }),
     );
-    let lanes_top = sect.bottom() + 2.0;
+    let has_bands = cx.s.has_bands();
+    let bands = Rect::from_min_max(
+        pos2(plot_l, sect.bottom()),
+        pos2(rect.right(), sect.bottom() + if has_bands { BANDS_H } else { 0.0 }),
+    );
+    let lanes_top = bands.bottom() + 2.0;
     let lanes_rect = Rect::from_min_max(pos2(rect.left(), lanes_top), rect.max);
     let plot = Rect::from_min_max(pos2(plot_l, lanes_top), rect.max);
     let mut st = cx.u.waves.remove(&view.0).unwrap_or_default();
@@ -483,6 +492,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             mm,
             ruler,
             sect,
+            bands,
             plot,
             lanes_top,
         },
@@ -592,6 +602,68 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             FontId::proportional(10.5),
             pal.dim,
         );
+    }
+
+    // ---------------------------------------------------------------- the tools' bands
+    if has_bands {
+        let bp = painter.with_clip_rect(bands);
+        for b in &scene.bands {
+            let y0 = bands.top() + 1.0 + b.kind.row() as f32 * BAND_ROW_H;
+            let (a, z) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(rect.right()));
+            let r = Rect::from_min_max(pos2(a, y0), pos2(z.max(a + 2.0), y0 + BAND_ROW_H - 1.0));
+            let c = match b.kind {
+                BandKind::Limits => pal.fail,
+                BandKind::Pattern => pal.cursor[0],
+                BandKind::Delays if b.strong => pal.fail,
+                BandKind::Delays => pal.warn,
+            };
+            bp.rect_filled(r, 1.0, c.gamma_multiply(if b.current { 1.0 } else { 0.7 }));
+            if b.current {
+                bp.rect_stroke(
+                    r.expand(0.5),
+                    1.0,
+                    Stroke::new(1.0, pal.text),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+        let lr = Rect::from_min_max(pos2(rect.left(), bands.top()), pos2(plot_l - 4.0, bands.bottom()));
+        painter.text(
+            pos2(rect.left() + 6.0, bands.center().y),
+            Align2::LEFT_CENTER,
+            cx.s.tr("bands.title"),
+            FontId::proportional(10.0),
+            pal.dim,
+        );
+        // the label's menu: each kind on or off
+        let id = ui.scope_id().with(("bands-menu", view.0));
+        let lresp = ui.interact(lr, id, Sense::click());
+        let lresp = lresp.on_hover_text(cx.s.tr("bands.hint"));
+        lresp.context_menu(|ui| {
+            for k in BandKind::ALL {
+                let mut on = cx.s.bands.get(k);
+                if ui.checkbox(&mut on, cx.s.tr(k.text_key())).changed() {
+                    cx.run(Command::SetBands { kind: k, on });
+                }
+            }
+        });
+        // a band under the pointer: what it stands for
+        if let Some(p) = resp.hover_pos().filter(|p| bands.contains(*p))
+            && let Some(b) = band_at(&scene.bands, bands, p.x - plot_l, p.y)
+        {
+            let what = if b.count > 1 {
+                format!("{} ×{}", cx.s.tr(b.kind.text_key()), b.count)
+            } else {
+                cx.s.tr(b.kind.text_key()).to_string()
+            };
+            painter.text(
+                pos2(p.x + 8.0, bands.bottom() + 2.0),
+                Align2::LEFT_TOP,
+                what,
+                FontId::proportional(11.0),
+                pal.text,
+            );
+        }
     }
 
     // ---------------------------------------------------------------- lanes
@@ -1178,8 +1250,17 @@ struct Areas {
     mm: Rect,
     ruler: Rect,
     sect: Rect,
+    bands: Rect,
     plot: Rect,
     lanes_top: f32,
+}
+
+/// The band under the pointer (x in the plot's pixels, y on the screen) in the bands' strip.
+fn band_at(bands: &[BandShape], strip: Rect, x: f32, y: f32) -> Option<&BandShape> {
+    let row = ((y - strip.top() - 1.0) / BAND_ROW_H).floor();
+    bands
+        .iter()
+        .find(|b| b.kind.row() as f32 == row && x >= b.x0 - 2.0 && x <= b.x1 + 2.0)
 }
 
 /// The pointer, the wheel and drags as commands (before the scene is asked for, so it shows them at once).
@@ -1346,6 +1427,12 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             });
             if let Some(i) = hit {
                 cx.run(Command::ShowSection(i));
+            }
+        } else if (a.bands.top()..a.bands.bottom()).contains(&p.y) && p.x >= a.plot_l {
+            let shown = cx.s.bands_in(&vp);
+            if let Some(b) = band_at(&shown, a.bands, p.x - a.plot_l, p.y) {
+                let c = b.command();
+                cx.run(c);
             }
         } else if p.x < a.plot_l && p.y >= a.lanes_top {
             if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)

@@ -1,0 +1,380 @@
+//! The app without a window (egui_kittest): the tools' findings drawn as bands and a band clicked, the tables
+//! written out from the panels, a bus's value in the pattern and the measurements drawn in both languages, a tab's
+//! name kept for its recording, and the MCP server (`wireskein mcp`, Python) driving the app's automation API on a
+//! real socket.
+
+use eframe::egui;
+use egui_kittest::Harness;
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use wireskein_gui::App;
+use wireskein_gui::app::{Prompt, SaveWhat, Tab};
+use wireskein_gui::args::Args;
+use wireskein_view::Lang;
+use wireskein_view::bands::BandKind;
+use wireskein_view::busval::BusSource;
+use wireskein_view::command::{Command, TableFormat};
+use wireskein_view::layout::Radix;
+use wireskein_view::limits::Quantity;
+use wireskein_view::pattern::{Edge, Level, PatternCmd};
+use wireskein_view::stats::{MeasureCmd, Scope};
+use wireskein_view::tables::ToolTable;
+
+fn args() -> Args {
+    Args {
+        lines: 4,
+        size: (1400.0, 900.0),
+        no_config: true,
+        ..Default::default()
+    }
+}
+
+fn harness(app: App) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        .with_max_steps(10_000)
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app)
+}
+
+fn settle(h: &mut Harness<'static, App>) {
+    for _ in 0..400 {
+        h.step();
+        if !h.state().s.busy() {
+            break;
+        }
+    }
+    h.run_steps(3);
+}
+
+fn front(h: &mut Harness<'static, App>, t: Tab) {
+    let app = h.state_mut();
+    if app.dock.find_tab(&t).is_none() {
+        app.dock.push_to_focused_leaf(t.clone());
+    }
+    if let Some(i) = app.dock.find_tab(&t) {
+        let _ = app.dock.set_active_tab(i);
+    }
+    h.run_steps(2);
+}
+
+fn click(h: &mut Harness<'static, App>, p: egui::Pos2) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn bands_drawn_and_clicked_tables_written_out_bus_values_in_both_languages() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    let s = &mut h.state_mut().s;
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "D0".into(),
+        quantity: Quantity::High,
+        min: "".into(),
+        max: "1ns".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Term {
+        line: "D1".into(),
+        level: Level::X,
+        edge: Edge::Rising,
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    settle(&mut h);
+    front(&mut h, Tab::Stats);
+    assert!(h.state().s.has_bands());
+    // zoomed in on the first failure: its band under the ruler, clicked
+    let first = h.state().s.measures.table.as_ref().unwrap().fails[0].clone();
+    let s = &mut h.state_mut().s;
+    s.apply(Command::ShowRange {
+        t0: (first.t0 - 50) as f64,
+        t1: (first.t1 + 50) as f64,
+    })
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    h.run_steps(3);
+    let app = h.state_mut();
+    let view = app.s.focus;
+    let rect = *app.u.wave_rects.get(&view.0).expect("the waveform drawn");
+    let band = app
+        .s
+        .scene(view, 7.0)
+        .unwrap()
+        .bands
+        .into_iter()
+        .find(|b| b.kind == BandKind::Limits)
+        .expect("a limit's band in view");
+    assert_eq!(band.index, 0);
+    // the strip: under the overview (30) and the ruler (22), a row of 5 a kind
+    let (x, y) = (
+        rect.left() + wireskein_gui::wave::LABEL_W + (band.x0 + band.x1) / 2.0,
+        rect.top() + 30.0 + 22.0 + 1.0 + 2.5,
+    );
+    h.state_mut().s.cursors = [None, None];
+    click(&mut h, egui::pos2(x, y));
+    let s = &h.state().s;
+    assert_eq!(s.measures.cur_fail, Some(0), "{:?}", s.last_error);
+    assert_eq!(s.cursors[0], Some(first.t0));
+    // a table written out from a panel: offered to save as the app saves an export
+    for (table, ext) in [(ToolTable::Measures, "csv"), (ToolTable::PatternHits, "json")] {
+        let format = if ext == "csv" {
+            TableFormat::Csv
+        } else {
+            TableFormat::Json
+        };
+        let mut cx = h.state_mut().ctx();
+        assert!(cx.run(Command::ExportTool { table, format }));
+        match h.state_mut().u.prompt.take() {
+            Some(Prompt::Save {
+                what: SaveWhat::Text { text },
+                path,
+            }) => {
+                assert!(path.ends_with(&format!(".{ext}")), "{path}");
+                assert!(text.len() > 40);
+            }
+            p => panic!("{p:?}"),
+        }
+    }
+    // a parallel bus of D0 D1: its value as a row of the measurements with a limit; a pattern on it
+    let s = &mut h.state_mut().s;
+    s.apply(Command::AddBus {
+        name: "B".into(),
+        lines: vec!["D1".into(), "D0".into()],
+        radix: Radix::Hex,
+    })
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Bus {
+        source: BusSource::Parallel("B".into()),
+        on: true,
+    }))
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "B".into(),
+        quantity: Quantity::Value,
+        min: "".into(),
+        max: "2".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::BusText {
+        stage: None,
+        source: Some(BusSource::Parallel("B".into())),
+        text: "3".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    settle(&mut h);
+    for lang in [Lang::En, Lang::Ja] {
+        h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
+        for t in [Tab::Stats, Tab::Pattern, Tab::Periods, Tab::Delays] {
+            front(&mut h, t);
+        }
+    }
+    let s = &h.state().s;
+    let v = s.measure_view();
+    let b = v.lines.iter().find(|l| l.name == "B").expect("the bus's row");
+    assert!(b.bus && b.stats[0].check.fail == Some(true));
+    let f = s.pattern.found.as_ref().unwrap();
+    assert!(f.count > 0, "D0 and D1 both high somewhere");
+    // turned off from the View menu's toggles (as the palette's ids)
+    let s = &mut h.state_mut().s;
+    for id in ["bands.limits", "bands.pattern", "bands.delays"] {
+        let c = s.command_for(id).unwrap();
+        s.apply(c).unwrap();
+    }
+    assert!(!s.has_bands());
+    h.run_steps(2);
+}
+
+fn small_recording(path: &std::path::Path) {
+    let line = |name: &str, edges: Vec<i64>| wireskein_io::Line {
+        name: name.into(),
+        initial: 0,
+        edges,
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    };
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: 10_000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![line("clk", (1..1000).map(|k| k * 10).collect())],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    wireskein_io::write::write(path, &cap, &[]).unwrap();
+}
+
+#[test]
+fn a_tab_s_name_kept_for_its_recording() {
+    let dir = std::env::temp_dir().join(format!("wireskein-gui-tabname-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("clk.wireskein");
+    small_recording(&path);
+    let p = path.to_string_lossy().to_string();
+    let mut h = harness(App::headless(args()));
+    settle(&mut h);
+    let app = h.state_mut();
+    app.open_path(&p);
+    settle(&mut h);
+    let app = h.state_mut();
+    let i = app.active_tab();
+    app.rename_tab(i, Some("the clock".into()));
+    assert_eq!(app.config.tab_name_of(&p), Some("the clock"));
+    // closed, then opened again in another tab: named so again
+    let _ = app.s.apply(Command::Close);
+    settle(&mut h);
+    let app = h.state_mut();
+    let i = app.active_tab();
+    app.tabs[i].name = None;
+    app.open_path(&p);
+    settle(&mut h);
+    let app = h.state_mut();
+    assert_eq!(app.tab_title(app.active_tab()), "the clock");
+    // its name let go: not kept any more
+    let i = app.active_tab();
+    app.rename_tab(i, None);
+    assert_eq!(app.config.tab_name_of(&p), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One JSON-RPC message to the MCP server and its answer.
+fn rpc(w: &mut impl Write, r: &mut impl BufRead, id: u64, method: &str, params: Value) -> Value {
+    let m = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    writeln!(w, "{m}").unwrap();
+    w.flush().unwrap();
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+}
+
+#[test]
+fn the_mcp_server_drives_the_app() {
+    // the Python package of this checkout (standard library only on this path); skipped without a python3
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    let python = std::env::var("WIRESKEIN_PYTHON").unwrap_or_else(|_| "python3".into());
+    let probe = std::process::Command::new(&python)
+        .args(["-c", "import wireskein.mcp"])
+        .env("PYTHONPATH", &src)
+        .output();
+    if !probe.is_ok_and(|o| o.status.success()) {
+        eprintln!("no {python} with wireskein.mcp: skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("wireskein-gui-mcp-{}", std::process::id()));
+    let file = dir.join("gui-remote.json");
+    let mut a = args();
+    a.synth = Some(50_000);
+    a.listen = true;
+    a.listen_file = Some(file.clone());
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    let mut child = std::process::Command::new(&python)
+        .args(["-m", "wireskein.mcp", "--file"])
+        .arg(&file)
+        .env("PYTHONPATH", &src)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    // the agent's side in a thread; the app answers in its frames
+    let agent = std::thread::spawn(move || {
+        let init = rpc(
+            &mut stdin,
+            &mut out,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18"}),
+        );
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        )
+        .unwrap();
+        let tools = rpc(&mut stdin, &mut out, 2, "tools/list", json!({}));
+        let call = |stdin: &mut std::process::ChildStdin, out: &mut BufReader<_>, id, name: &str, args: Value| {
+            let r = rpc(stdin, out, id, "tools/call", json!({"name": name, "arguments": args}));
+            assert_eq!(r["result"]["isError"], json!(false), "{name}: {r}");
+            r["result"]["structuredContent"].clone()
+        };
+        let state = call(&mut stdin, &mut out, 3, "gui_state", json!({}));
+        let shown = call(
+            &mut stdin,
+            &mut out,
+            4,
+            "gui_command",
+            json!({"command": {"ViewTimeText": "1ms..2ms"}}),
+        );
+        let marker = call(&mut stdin, &mut out, 5, "gui_marker", json!({"t": 1500, "name": "mcp"}));
+        let limit = call(
+            &mut stdin,
+            &mut out,
+            6,
+            "gui_set_limit",
+            json!({"line": "D0", "quantity": "high", "max": "1ns", "scope": "whole"}),
+        );
+        let export = call(&mut stdin, &mut out, 7, "gui_export", json!({"what": "measures"}));
+        let after = call(&mut stdin, &mut out, 8, "gui_state", json!({}));
+        drop(stdin);
+        (init, tools, state, shown, marker, limit, export, after)
+    });
+    while !agent.is_finished() {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (init, tools, state, _shown, _marker, limit, export, after) = agent.join().unwrap();
+    let _ = child.wait();
+    assert_eq!(init["result"]["serverInfo"]["name"], json!("wireskein"));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"gui_measure") && names.contains(&"analyze_file"),
+        "{names:?}"
+    );
+    assert_eq!(state["recording"]["lines"].as_array().unwrap().len(), 4, "{state}");
+    assert!(limit.to_string().contains("D0"), "{limit}");
+    assert!(export.to_string().contains("line,kind,quantity"), "{export}");
+    assert_eq!(after["markers"][0]["name"], json!("mcp"), "{after}");
+    assert!((after["view"]["focused"]["from"]["s"].as_f64().unwrap() - 1e-3).abs() < 1e-6);
+    let s = &h.state().s;
+    assert!(s.measures.setup.limit("D0", Quantity::High).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

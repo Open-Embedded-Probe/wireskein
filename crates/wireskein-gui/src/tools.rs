@@ -7,12 +7,14 @@ use eframe::egui::{self, RichText, Sense, pos2, vec2};
 use egui_extras::{Column, TableBuilder};
 use std::collections::HashMap;
 use wireskein_view::Session;
-use wireskein_view::command::{Command, ViewId};
+use wireskein_view::busval::{BusCond, BusSource};
+use wireskein_view::command::{Command, TableFormat, ViewId};
 use wireskein_view::delay::{DelayCmd, EdgeSel};
 use wireskein_view::limits::Quantity;
 use wireskein_view::pattern::Stage;
 use wireskein_view::pattern::{Cmp, Edge, Level, PatternCmd, WidthCond, WidthOf};
 use wireskein_view::stats::{Levels, MeasureCmd, MeasureLineView, PeriodCmd, RowCheck, Scope, Width};
+use wireskein_view::tables::ToolTable;
 use wireskein_view::time::parse_secs;
 
 /// What the tools' panels keep while they are typed (a tab's own).
@@ -35,6 +37,78 @@ pub struct ToolsUi {
     pub delay_hi: String,
     /// each stage's time (after the first) as typed
     pub within: HashMap<usize, String>,
+    /// each stage's bus (None: the first stage) as chosen and its value as typed, until sent
+    pub bus: HashMap<Option<usize>, (Option<BusSource>, String)>,
+}
+
+/// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
+pub fn export_menu(ui: &mut egui::Ui, lang: wireskein_view::Lang, table: ToolTable, cmds: &mut Vec<Command>) {
+    let t = |k| wireskein_view::text::tr(k, lang);
+    ui.menu_button(t("export.table"), |ui| {
+        for (k, format) in [("export.csv", TableFormat::Csv), ("export.json", TableFormat::Json)] {
+            if ui.button(t(k)).clicked() {
+                cmds.push(Command::ExportTool { table, format });
+                ui.close();
+            }
+        }
+    });
+}
+
+/// A stage's bus value condition: the bus (a parallel bus of the channels, a layer of the analysis) and the value
+/// typed ("0x50", "!=5", "0x10..0x1f", "!16..31"; empty: none), sent when typed (Enter or leaving the field).
+fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<BusCond>, cmds: &mut Vec<Command>) {
+    let sources = cx.s.bus_sources();
+    if sources.is_empty() && now.is_none() {
+        return;
+    }
+    let lang = cx.s.lang;
+    let t = |k| wireskein_view::text::tr(k, lang);
+    let (src, mut text) = cx.u.tools.bus.get(&stage).cloned().unwrap_or_else(|| {
+        (
+            now.as_ref().map(|c| c.source.clone()),
+            now.as_ref().map(|c| c.cmp.text()).unwrap_or_default(),
+        )
+    });
+    let mut src = src;
+    let mut send = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("busval.bus")).on_hover_text(t("busval.sources_hint"));
+        let shown = src
+            .as_ref()
+            .and_then(|s| sources.iter().find(|(x, _)| x == s).map(|(_, l)| l.clone()))
+            .unwrap_or_else(|| t("busval.none").to_string());
+        egui::ComboBox::from_id_salt(("pattern-bus", stage))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(src.is_none(), t("busval.none")).clicked() {
+                    src = None;
+                    send = true;
+                }
+                for (s, l) in &sources {
+                    if ui.selectable_label(src.as_ref() == Some(s), l).clicked() {
+                        src = Some(s.clone());
+                        send = !text.trim().is_empty();
+                    }
+                }
+            });
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .desired_width(110.0)
+                .hint_text("0x50, 0x10..0x1f"),
+        );
+        let r = r.on_hover_text(t("busval.hint"));
+        if r.lost_focus() {
+            send = true;
+        }
+    });
+    if send {
+        cmds.push(Command::Pattern(PatternCmd::BusText {
+            stage,
+            source: src.clone(),
+            text: text.clone(),
+        }));
+    }
+    cx.u.tools.bus.insert(stage, (src, text));
 }
 
 /// A row's limit and its verdict: the limit, then ✓ or × with how many failed (nothing without a limit).
@@ -234,6 +308,25 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
         });
+        // a bus's value as a row of its own (a parallel bus, a layer of the analysis)
+        let buses = cx.s.bus_sources();
+        if !buses.is_empty() {
+            ui.menu_button(tr(cx, "busval.add"), |ui| {
+                ui.label(RichText::new(tr(cx, "busval.sources_hint")).small());
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for (src, label) in &buses {
+                        let mut on = m.setup.buses.contains(src);
+                        if ui.checkbox(&mut on, label).changed() {
+                            cmds.push(Command::Measure(MeasureCmd::Bus {
+                                source: src.clone(),
+                                on,
+                            }));
+                        }
+                    }
+                });
+            });
+        }
+        export_menu(ui, cx.s.lang, ToolTable::Measures, &mut cmds);
     });
     if has_analog {
         levels_row(ui, cx, &mut cmds);
@@ -278,6 +371,12 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
             if let Some(f) = &v.fail {
                 ui.label(RichText::new(f).small());
+            }
+            if v.fails > 0 && ui.small_button(tr(cx, "export.fails")).clicked() {
+                cmds.push(Command::ExportTool {
+                    table: ToolTable::LimitFails,
+                    format: TableFormat::Csv,
+                });
             }
         });
         if v.scope == Scope::View && v.fails_total > 0 {
@@ -436,6 +535,9 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
         let mut bins = p.bins;
         if ui.add(egui::DragValue::new(&mut bins).range(4..=1024)).changed() {
             cmds.push(Command::Periods(PeriodCmd::Bins(bins)));
+        }
+        if p.table.is_some() {
+            export_menu(ui, cx.s.lang, ToolTable::Periods, &mut cmds);
         }
     });
     if p.line.is_none() {
@@ -765,6 +867,9 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
         if ui.add(egui::DragValue::new(&mut bins).range(4..=1024)).changed() {
             cmds.push(Command::Delays(DelayCmd::Bins(bins)));
         }
+        if p.table.is_some() {
+            export_menu(ui, cx.s.lang, ToolTable::Delays, &mut cmds);
+        }
     });
     // the limit (setup / hold): a minimum, a maximum or both
     let lim = p.limit;
@@ -1044,9 +1149,11 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
         if remove {
             cmds.push(Command::Pattern(PatternCmd::RemoveStage(k)));
             cx.u.tools.within.clear();
+            cx.u.tools.bus.clear();
             continue;
         }
         terms_grid(ui, cx, &format!("pattern-stage-{k}"), lines, &s.pattern, Some(k), cmds);
+        bus_row(ui, cx, Some(k), s.pattern.bus.clone(), cmds);
     }
     ui.horizontal(|ui| {
         if ui.button(tr(cx, "pattern.add_stage")).clicked() {
@@ -1080,6 +1187,7 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
         .max_height(ui.available_height() * 0.55)
         .show(ui, |ui| {
             terms_grid(ui, cx, "pattern-grid", &lines, &first, None, &mut cmds);
+            bus_row(ui, cx, None, first.bus.clone(), &mut cmds);
             width_row(ui, cx, &lines, &mut cmds);
             stages(ui, cx, &lines, &mut cmds);
         });
@@ -1096,11 +1204,15 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::Pattern(PatternCmd::Clear));
             clear = true;
         }
+        if cx.s.pattern.found.as_ref().is_some_and(|f| f.count > 0) {
+            export_menu(ui, cx.s.lang, ToolTable::PatternHits, &mut cmds);
+        }
     });
     if clear {
         cx.u.tools.width_a.clear();
         cx.u.tools.width_b.clear();
         cx.u.tools.within.clear();
+        cx.u.tools.bus.clear();
     }
     let ps = &cx.s.pattern;
     ui.horizontal(|ui| {

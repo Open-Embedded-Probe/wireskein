@@ -243,7 +243,27 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
                     }
                 }
             });
-        if ui.button(tr(cx, "term.copy")).clicked() {
+        // copied as text, or its lines written out (as filtered) as CSV / JSON: one menu, the bar no wider
+        let mut copy = false;
+        ui.menu_button(tr(cx, "term.copy"), |ui| {
+            copy = ui.button(tr(cx, "term.copy")).clicked();
+            for (k, format) in [
+                ("export.csv", wireskein_view::command::TableFormat::Csv),
+                ("export.json", wireskein_view::command::TableFormat::Json),
+            ] {
+                if ui.button(format!("{} {}", tr(cx, "export.table"), tr(cx, k))).clicked() {
+                    cmds.push(Command::ExportTool {
+                        table: wireskein_view::tables::ToolTable::Terminal(term),
+                        format,
+                    });
+                    ui.close();
+                }
+            }
+            if copy {
+                ui.close();
+            }
+        });
+        if copy {
             let text = cx.s.terminal_text(term);
             ui.ctx().copy_text(text);
             let m = tr(cx, "term.copied").to_string();
@@ -255,6 +275,17 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
                 .color(pal.dim)
                 .small(),
         );
+        // its lines written out (as filtered)
+        if ui
+            .small_button(tr(cx, "export.csv"))
+            .on_hover_text(tr(cx, "export.table"))
+            .clicked()
+        {
+            cmds.push(Command::ExportTool {
+                table: wireskein_view::tables::ToolTable::Terminal(term),
+                format: wireskein_view::command::TableFormat::Csv,
+            });
+        }
     });
     ui.separator();
     let n = cx.s.terminal_len(term);

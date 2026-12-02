@@ -350,10 +350,22 @@ impl App {
         self.tabs.insert(to, t);
     }
 
-    /// Tab i named (None or empty: its recording's title again).
+    /// Tab i named (None or empty: its recording's title again); the name kept in the settings with the
+    /// recording's path, so the tab is named so when it is opened again.
     pub fn rename_tab(&mut self, i: usize, name: Option<String>) {
-        if let Some(t) = self.tabs.get_mut(i) {
-            t.name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        t.name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        let name = t.name.clone();
+        if let Some(p) = self
+            .tab_session(i)
+            .and_then(|s| s.doc.as_ref())
+            .and_then(|d| match &d.source {
+                wireskein_view::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
+                _ => None,
+            })
+        {
+            self.config.keep_tab_name(&p, name.as_deref());
+            self.config_dirty = true;
         }
     }
 

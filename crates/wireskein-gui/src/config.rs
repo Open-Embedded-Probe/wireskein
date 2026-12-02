@@ -2,7 +2,8 @@
 //! (`$XDG_CONFIG_HOME/wireskein/gui.json` or `~/.config/...` on Linux, `%APPDATA%\wireskein\gui.json` on Windows,
 //! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
-//! the capture form and its presets, the definitions directories of the analysis.
+//! the capture form and its presets, the definitions directories of the analysis, the names given to the tabs of
+//! the recordings opened.
 //! A file that cannot be read is left alone and the defaults are used.
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,8 @@ use wireskein_view::{Keymap, Lang};
 pub const RECENT_MAX: usize = 12;
 /// The most recordings whose channel layout is kept.
 pub const LAYOUTS_MAX: usize = 50;
+/// The most tab names kept.
+pub const TAB_NAMES_MAX: usize = 200;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -38,6 +41,9 @@ pub struct Config {
     pub definitions: Vec<String>,
     /// the automation API served at the start (turned on or off in the File menu)
     pub listen: bool,
+    /// the name given to a recording's tab by the recording's path, the latest last (its tab is named so again
+    /// when it is opened again)
+    pub tab_names: Vec<(String, String)>,
 }
 
 /// The config file's path (None where the OS gives no place for it).
@@ -88,6 +94,24 @@ impl Config {
     pub fn channels_of(&self, p: &str) -> Option<&serde_json::Value> {
         self.channels.iter().rev().find(|(k, _)| k == p).map(|(_, v)| v)
     }
+    /// The name given to a recording's tab kept (None: let go); the oldest dropped past `TAB_NAMES_MAX`.
+    pub fn keep_tab_name(&mut self, p: &str, name: Option<&str>) {
+        self.tab_names.retain(|(k, _)| k != p);
+        if let Some(n) = name {
+            self.tab_names.push((p.into(), n.into()));
+        }
+        let n = self.tab_names.len();
+        if n > TAB_NAMES_MAX {
+            self.tab_names.drain(..n - TAB_NAMES_MAX);
+        }
+    }
+    pub fn tab_name_of(&self, p: &str) -> Option<&str> {
+        self.tab_names
+            .iter()
+            .rev()
+            .find(|(k, _)| k == p)
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 #[cfg(test)]
@@ -107,12 +131,16 @@ mod tests {
         }
         c.opened("f3");
         c.keep_channels("f3", serde_json::json!({"x": 1}));
+        c.keep_tab_name("f3", Some("boot log"));
+        c.keep_tab_name("f4", Some("x"));
+        c.keep_tab_name("f4", None);
         c.save_to(&p).unwrap();
         let r = Config::load_from(&p);
         assert_eq!(r.lang, Some(Lang::Ja));
         assert_eq!(r.recent.len(), RECENT_MAX);
         assert_eq!(r.recent[0], "f3");
         assert_eq!(r.channels_of("f3"), Some(&serde_json::json!({"x": 1})));
+        assert_eq!((r.tab_name_of("f3"), r.tab_name_of("f4")), (Some("boot log"), None));
         // a broken file: the defaults
         std::fs::write(&p, "{nope").unwrap();
         assert!(Config::load_from(&p).recent.is_empty());
