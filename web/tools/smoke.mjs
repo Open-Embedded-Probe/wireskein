@@ -2,7 +2,9 @@
 // A smoke test of the built app (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine): it serves
 // dist/ with tests/data, opens a made-up recording and a recording file, waits until each is drawn, summarised and
 // analysed, works the screen a little (keys, the wheel, a drag, a list row, the palette, Japanese, a second view,
-// a CSV export), asks about a marker not saved before another file opens (cancel, Esc, save as a download), times
+// a CSV export), asks about a marker not saved before another file opens (cancel, Esc, save as a download), works
+// the waveform tools (the measurements table, every period, a pattern, a span typed) and the tabs (a second
+// recording in a tab of its own, switched, a tab closed through the question about a marker not saved), times
 // the core worker's longest job step on a made-up 1e8, and fails on any error in the page's console, a page error,
 // or a waveform that did not draw. With a Python that has wireskein, the app served by `wireskein gui` too: a marker
 // and a note saved back into a temporary copy of a recording (read back with Python), a run opened with the
@@ -202,7 +204,7 @@ function check(ok, what) {
   const title = () => page.evaluate(() => window.__wsk.state()?.doc?.title);
   const asked = () => page.evaluate(() => !!document.querySelector('.modal.unsaved'));
   const answer = (a) => page.evaluate((a) => document.querySelector(`.modal.unsaved [data-answer="${a}"]`)?.click(), a);
-  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein', 0, true));
   check(await until(asked), 'unsaved: opening another file asks first');
   check((await title()) === 'mixed-1.wireskein', 'unsaved: nothing let go while asked');
   await answer('cancel');
@@ -211,11 +213,11 @@ function check(ok, what) {
   check((await title()) === 'mixed-1.wireskein', `unsaved: cancel keeps the first (${await title()})`);
   check(await page.evaluate(() => window.__wsk.state()?.markers.length === 1), 'unsaved: its marker still there');
   // asked again, Esc cancels too; then save: the recording with its marker downloaded, the other opened
-  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein', 0, true));
   check(await until(asked), 'unsaved: asked again');
   await page.keyboard.press('Escape');
   check(await until(async () => !(await asked())), 'unsaved: Esc cancels');
-  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await page.evaluate(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein', 0, true));
   await until(asked);
   await answer('save');
   const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
@@ -228,6 +230,100 @@ function check(ok, what) {
   check(await until(async () => (await title()) === 'mixed-0.wireskein'), 'unsaved: then the other file opened');
   check(await page.evaluate(() => !window.__wsk.state()?.unsaved && !window.__wsk.state()?.confirm), 'unsaved: nothing left to ask');
   fs.rmSync(dl, { recursive: true, force: true });
+  await page.close();
+}
+
+// 3b. the waveform tools (the measurements table, every period, a pattern, a span typed) and tabs: a second recording
+// in a tab of its own, switched, a tab with a marker not saved closed through the question
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'tools');
+  check(await until(async () => (await colours(page)) > 4), 'tools: the waveform is drawn');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  // the measurements: their panel shown, the table over the view
+  await S(() => window.__wsk.showPanel('stats'));
+  const lines = await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.lines?.length));
+  check(lines > 0 && (await S(() => window.__wsk.state().tools.measures.on)), `tools: the measurements table (${lines} lines)`);
+  check(await until(() => S(() => document.querySelectorAll('.stat-line').length)), 'tools: its lines drawn');
+  // every period of the first line: rows, histogram, a row clicked puts the cursors on it
+  await S(() => window.__wsk.showPanel('periods'));
+  await until(() => S(() => !!document.querySelector('select[data-periods-line]')));
+  await S(() => {
+    const s = document.querySelector('select[data-periods-line]');
+    s.value = window.__wsk.state().doc.lines[0];
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const rows = await until(() => S(() => window.__wsk.state()?.tools?.periods?.view?.rows));
+  check(rows > 0, `tools: every period of the first line (${rows} cycles)`);
+  check(await until(() => S(() => document.querySelector('.hist')?.dataset.hist > 0)), 'tools: the histogram drawn');
+  // (the rows are asked for again as the state changes: the row clicked as it is when found)
+  check(
+    await until(() =>
+      S(() => {
+        const s = window.__wsk.state();
+        if (s?.tools?.periods?.shown === 1 && s?.measure?.cursors?.[1]) return true;
+        document.querySelector('tr.prow[data-prow="1"]')?.click();
+        return false;
+      }),
+    ),
+    'tools: a row clicked shows the cycle (the cursors on it)',
+  );
+  // a pattern: the first line changing either way, searched, gone to
+  await S(() => window.__wsk.showPanel('pattern'));
+  await until(() => S(() => !!document.querySelector('tr[data-pattern-line] button[data-edge="Any"]')));
+  await S(() => document.querySelector('tr[data-pattern-line] button[data-edge="Any"]').click());
+  await until(() => S(() => window.__wsk.state()?.tools?.pattern?.pattern?.terms?.length));
+  await S(() => document.querySelector('button[data-pattern-run]').click());
+  const hits = await until(() => S(() => window.__wsk.state()?.tools?.pattern?.count));
+  check(hits > 0, `tools: the pattern searched (${hits} hits)`);
+  await until(() => S(() => !!document.querySelector('button[data-pattern-next]')));
+  await S(() => document.querySelector('button[data-pattern-next]').click());
+  check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.pattern?.cur))), 'tools: the next hit shown');
+  // a span typed in the view's bar: a quarter of the recording to a half of it (in seconds), Enter
+  const before = await S(() => window.__wsk.state().tools.spans[0].text);
+  const span = await S(() => {
+    const d = window.__wsk.state().doc;
+    const len = d.n_ticks / d.tick_hz;
+    return `${len / 4}..${len / 2}`;
+  });
+  const field = await page.$('input[data-span="1"]');
+  await field.click();
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.up('Control');
+  await field.type(span);
+  await field.press('Enter');
+  const after = await until(async () => {
+    const t = await S(() => window.__wsk.state().tools.spans[0].text);
+    return t !== before && t;
+  });
+  check(!!after, `tools: a span typed shows it (${span} -> ${after})`);
+  // tabs: another recording opens in a tab of its own; switched back, the first as it was
+  const first = await S(() => window.__wsk.activeTab());
+  await S(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  check(await until(() => S(() => window.__wsk.tabs().length === 2 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: a second recording in a tab of its own');
+  check(await until(async () => (await colours(page)) > 4), 'tabs: the second drawn');
+  check(await S(() => document.querySelectorAll('nav.tabs .tab').length === 2), 'tabs: the bar shows both');
+  await S((k) => window.__wsk.switchTab(k), first);
+  check(await until(() => S(() => window.__wsk.state()?.doc?.title === 'mixed-1.wireskein' && window.__wsk.state()?.tools?.pattern?.count > 0)), 'tabs: switched back, the first as it was (its pattern hits)');
+  check(await until(async () => (await colours(page)) > 4), 'tabs: the first drawn again');
+  // a marker not saved: closing the tab asks; cancelled it stays, discarded it goes
+  const box = await (await page.$('.canvas-box')).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await page.keyboard.press('KeyM');
+  await until(() => S(() => window.__wsk.state()?.unsaved?.markers === true));
+  check(await until(() => S(() => document.querySelector(`nav.tabs .tab[data-tab="${window.__wsk.activeTab()}"]`)?.textContent.includes('•'))), 'tabs: an unsaved tab shows a dot');
+  const asked = () => S(() => !!document.querySelector('.modal.unsaved'));
+  await S((k) => document.querySelector(`button[data-tab-close="${k}"]`).click(), first);
+  check(await until(asked), 'tabs: closing a tab with a marker not saved asks');
+  await S(() => document.querySelector('.modal.unsaved [data-answer="cancel"]').click());
+  await until(async () => !(await asked()));
+  await pause(300);
+  check((await S(() => window.__wsk.tabs().length)) === 2, 'tabs: cancelled, the tab stays');
+  await S((k) => document.querySelector(`button[data-tab-close="${k}"]`).click(), first);
+  await until(asked);
+  await S(() => document.querySelector('.modal.unsaved [data-answer="discard"]').click());
+  check(await until(() => S(() => window.__wsk.tabs().length === 1 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: discarded, the tab goes, the other in front');
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tools.png') });
   await page.close();
 }
 
@@ -323,7 +419,7 @@ if (python) {
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
-    await page.evaluate(() => window.__wsk.openUrl('/files/other.wireskein'));
+    await page.evaluate(() => window.__wsk.openUrl('/files/other.wireskein', 0, true));
     check(await until(() => page.evaluate(() => !!document.querySelector('.modal.unsaved'))), 'served: asked before another opens');
     await page.evaluate(() => document.querySelector('.modal.unsaved [data-answer="save"]')?.click());
     check(await until(() => page.evaluate(() => window.__wsk.state()?.doc?.title === 'other.wireskein')), 'served: then the other opened');

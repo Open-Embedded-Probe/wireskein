@@ -5,7 +5,7 @@
 // then its verification).
 
 import { createSignal } from 'solid-js';
-import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t } from './core';
+import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t, tabToOpenIn } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -70,14 +70,16 @@ function keepEtag(url: string, r: Response) {
   if (o && tag) etags.set(o, tag);
 }
 
-export async function openUrl(url: string, part = 0) {
+/** A recording fetched from a URL, opened in a tab of its own (`inPlace`: in the one in front, through its
+ * question about what is unsaved). */
+export async function openUrl(url: string, part = 0, inPlace = false) {
   const r = await fetch(url);
   if (!r.ok) {
     setLastError(`${url}: ${r.status}`);
     return;
   }
   keepEtag(url, r);
-  return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url));
+  return openBytes(nameOf(url), await r.arrayBuffer(), part, originOf(url), inPlace);
 }
 
 /** A recording fetched from a URL opened as the reference beside the one open (`?ref=`, the list's compare). */
@@ -200,6 +202,8 @@ export async function openRun(dir: string) {
     return;
   }
   const q = '?dir=' + encodeURIComponent(dir);
+  // a run opens in a tab of its own too (the one in front when it holds nothing)
+  await tabToOpenIn();
   const r = await fetch('/api/run' + q);
   const j = r.ok || r.status === 422 ? await r.json().catch(() => null) : null;
   if (!j || j.error) {

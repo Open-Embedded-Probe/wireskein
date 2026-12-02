@@ -625,3 +625,76 @@ fn served_a_save_goes_back_and_a_run_is_given() {
         json!({"ok": true})
     );
 }
+
+#[test]
+fn the_waveform_tools_as_json() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 200_000, "lines": 4}}).to_string());
+    settle(&mut c, None);
+    // the measurements: off until the panel says, then over the view (the lines and the analog one)
+    assert_eq!(state(&c)["tools"]["measures"]["on"], json!(false));
+    assert_eq!(
+        c.apply_json(&json!({"Measure": {"On": true}}).to_string())["ok"],
+        json!(true)
+    );
+    c.apply_json(&json!({"Measure": {"Scope": "Whole"}}).to_string());
+    settle(&mut c, None);
+    let s = state(&c);
+    let lines = s["tools"]["measures"]["view"]["lines"].as_array().unwrap().clone();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["name"] == json!("D0") && l["stats"][0]["what"] == json!("Period"))
+    );
+    assert!(lines.iter().any(|l| l["analog"] == json!(true)));
+    // every period of D0: the table, the histogram, the rows apart
+    c.apply_json(&json!({"Periods": {"Line": "D0"}}).to_string());
+    settle(&mut c, None);
+    let v = state(&c)["tools"]["periods"]["view"].clone();
+    let rows = v["rows"].as_u64().unwrap();
+    assert!(rows > 10, "{v}");
+    assert!(!v["bars"].as_array().unwrap().is_empty());
+    let r = c.period_rows(3, 2);
+    assert_eq!(r.as_array().unwrap().len(), 2);
+    assert_eq!(r[0]["row"], json!(3));
+    assert_eq!(
+        c.apply_json(&json!({"Periods": {"Show": 3}}).to_string())["ok"],
+        json!(true)
+    );
+    assert_eq!(c.period_rows(3, 1)[0]["shown"], json!(true));
+    // a pattern searched as a job, its hits gone through
+    for (line, level, edge) in [("D0", "X", "Rising"), ("D1", "High", "None")] {
+        c.apply_json(&json!({"Pattern": {"Term": {"line": line, "level": level, "edge": edge}}}).to_string());
+    }
+    c.apply_json(&json!({"Pattern": {"Scope": "Whole"}}).to_string());
+    assert_eq!(c.apply_json(&json!({"Pattern": "Run"}).to_string())["ok"], json!(true));
+    assert_eq!(state(&c)["tools"]["pattern"]["busy"], json!(true));
+    settle(&mut c, None);
+    let p = state(&c)["tools"]["pattern"].clone();
+    assert!(p["count"].as_u64().unwrap() > 0, "{p}");
+    assert_eq!(c.apply_json(&json!({"Pattern": "Next"}).to_string())["ok"], json!(true));
+    assert!(state(&c)["tools"]["pattern"]["cur"].is_u64());
+    // a width condition as the panel sends it
+    let w = json!({"Pattern": {"Width": {"of": {"Pulse": "D2"}, "cmp": "Lt", "a": 1e-6, "b": 0.0}}});
+    assert_eq!(c.apply_json(&w.to_string())["ok"], json!(true));
+    // a span typed, and each view's span as the field shows it
+    assert_eq!(
+        c.apply_json(&json!({"ViewTimeText": "10us..20us"}).to_string())["ok"],
+        json!(true)
+    );
+    let sp = state(&c)["tools"]["spans"][0]["text"].as_str().unwrap().to_string();
+    assert!(sp.starts_with("10.0000 µs..") && sp.ends_with("20.0000 µs"), "{sp}");
+    assert_eq!(
+        c.apply_json(&json!({"ViewTimeText": "later"}).to_string())["ok"],
+        json!(false)
+    );
+    // the tabs' and the panels' commands are the frontend's
+    for (id, ui) in [
+        ("tab.new", "NewTab"),
+        ("view.time", "FocusViewTime"),
+        ("stats.show", "ShowStats"),
+    ] {
+        assert_eq!(c.run_id(id)["ui"], json!(ui));
+    }
+    assert_eq!(c.texts()["panel.periods"], json!("Every period"));
+}

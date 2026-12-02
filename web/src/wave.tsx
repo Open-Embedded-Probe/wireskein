@@ -9,6 +9,7 @@ import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } fro
 import type { FrameJson, Text } from './protocol';
 import { showMenu } from './menu';
 import { savePng } from './files';
+import { SpanField } from './tools';
 
 /** The wave views shown in a panel (a view of the session is in one panel at most). */
 const shown = new Set<number>();
@@ -264,6 +265,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         <button title={t('view.zoom_out')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomOut'))}>−</button>
         <button title={t('view.zoom_in')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomIn'))}>+</button>
         <button title={t('view.fit')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Fit'))}>⤢</button>
+        <SpanField view={id} />
         <span class="grow" />
         <Show when={view()?.focus}>
           <span class="dim small">●</span>

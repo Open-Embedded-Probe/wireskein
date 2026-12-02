@@ -9,18 +9,20 @@ import { createEffect } from 'solid-js';
 import { WavePanel, viewForPanel } from './wave';
 import { ListPanel, listForPanel } from './list';
 import * as P from './panels';
+import * as T from './tools';
 import { cmd, dark, st, t } from './core';
 import dockviewCss from 'virtual:dockview-css';
 
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
 
-export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf'] as const;
+export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern'] as const;
 export type Kind = (typeof KINDS)[number];
 const TITLE: Record<Kind, string> = {
   wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
   claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
+  stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern',
 };
 const DELEGATED = ['click', 'input', 'change', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'dblclick', 'contextmenu', 'compositionstart', 'compositionend'];
 
@@ -60,6 +62,7 @@ function makePanel(name: string): IContentRenderer {
           measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
           search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
           capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
+          stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel,
         }[kind as Exclude<Kind, 'wave' | 'list'>];
         mount(() => (
           <div class="pad">

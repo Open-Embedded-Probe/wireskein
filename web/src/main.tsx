@@ -11,7 +11,8 @@
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { cmd, dark, keysList, lastError, notice, openBytes, perf, probeServer, ready, requestDraw, runId, served, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
+import { activeKey, anyUnsaved, closeTab, cmd, dark, keysList, lastError, newTab, notice, openBytes, openSynth, perf, probeServer, ready, requestDraw, runId, served, setDark, setOutcomeHandler, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, runProgressLast } from './files';
@@ -61,6 +62,22 @@ function outcome(o: Outcome) {
     case 'OpenReference':
       showPanel('compare');
       return pickReference();
+    case 'FocusViewTime':
+      return focusSpanField();
+    case 'ShowStats':
+      return showPanel('stats');
+    case 'ShowPeriods':
+      return showPanel('periods');
+    case 'ShowPattern':
+      return showPanel('pattern');
+    case 'NewTab':
+      return newTab();
+    case 'CloseTab':
+      return closeTab(activeKey());
+    case 'NextTab':
+      return stepTab(true);
+    case 'PrevTab':
+      return stepTab(false);
   }
 }
 setOutcomeHandler(outcome);
@@ -119,7 +136,7 @@ window.addEventListener('keydown', (e) => {
 
 // leaving the page with something kept nowhere else (markers not saved into a file): the browser asks
 window.addEventListener('beforeunload', (e) => {
-  if (st()?.unsaved) {
+  if (anyUnsaved()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -193,6 +210,37 @@ function ChangedQuestion() {
   );
 }
 
+// ------------------------------------------------------------------------------------------------ the tabs
+
+/** A tab for each recording open (its title, a dot while something is unsaved), × to close it (the core asks
+ * about what is unsaved first), + for a new one. */
+function TabBar() {
+  const titleOf = (s: { doc?: { title: string }; unsaved?: unknown } | null) =>
+    s?.doc ? `${s.doc.title}${s.unsaved ? ' •' : ''}` : t('tab.empty');
+  return (
+    <nav class="tabs" role="tablist">
+      <For each={tabsShown()}>
+        {(x) => {
+          const front = () => x.key === activeKey();
+          return (
+            <span class="tab" classList={{ on: front() }} data-tab={x.key} role="tab" aria-selected={front()}>
+              <a
+                href="#"
+                onClick={(e) => (e.preventDefault(), switchTab(x.key))}
+                onAuxClick={(e) => e.button === 1 && (e.preventDefault(), closeTab(x.key))}
+              >
+                {titleOf(front() ? st() : x.state)}
+              </a>
+              <button class="x" data-tab-close={x.key} title={t('tab.close')} onClick={() => closeTab(x.key)}>×</button>
+            </span>
+          );
+        }}
+      </For>
+      <button class="x" data-tab-new title={t('tab.new')} onClick={() => newTab()}>+</button>
+    </nav>
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ the app
 
 function App() {
@@ -225,7 +273,7 @@ function App() {
           onChange={(e) => {
             const v = e.currentTarget.value;
             e.currentTarget.value = '';
-            if (v) cmd({ OpenSynth: { changes: Number(v), lines: 16 } });
+            if (v) openSynth(Number(v));
           }}
         >
           <option value="">{t('ui.synth')}…</option>
@@ -271,7 +319,7 @@ function App() {
         </select>
         <select onChange={(e) => showPanel(e.currentTarget.value as never)} value="">
           <option value="">{t('menu.panels')}…</option>
-          <For each={['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
+          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
             {(k) => <option value={k}>{t(`panel.${k}`)}</option>}
           </For>
         </select>
@@ -281,6 +329,7 @@ function App() {
         <button classList={{ on: st()?.lang === 'Ja' }} onClick={() => cmd({ SetLang: 'Ja' })}>日本語</button>
         <button onClick={() => setDark(!dark())} title={t('app.theme')}>{dark() ? '☾' : '☀'}</button>
       </header>
+      <TabBar />
       <Show when={doc()?.failed}>
         <div class="failed">{t('doc.lost')}</div>
       </Show>
@@ -348,6 +397,11 @@ async function start() {
 (window as unknown as { __wsk: object }).__wsk = {
   state: st,
   openUrl,
+  tabs: () => tabsShown().map((x) => x.key),
+  activeTab: activeKey,
+  switchTab,
+  closeTab,
+  newTab,
   perf,
   served,
   notice,

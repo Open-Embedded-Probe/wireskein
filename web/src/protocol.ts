@@ -39,6 +39,8 @@ export type ToCore = { id?: number } & (
   | { t: 'protocols' }
   | { t: 'range'; capId: string }
   | { t: 'state' }
+  | { t: 'periodRows'; first: number; count: number }
+  | { t: 'fresh' }
 );
 
 export interface FrameReply {

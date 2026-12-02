@@ -367,6 +367,14 @@ function handle(m: ToCore) {
     case 'state':
       reply(JSON.parse(core.state()));
       break;
+    case 'periodRows':
+      reply(JSON.parse(core.period_rows(m.first, m.count)));
+      break;
+    case 'fresh':
+      // this tab brought to the front: the screen holds another tab's lists and state, so all of them go again
+      lastLists.clear();
+      lastState = '';
+      break;
   }
   opened();
   cancelled();

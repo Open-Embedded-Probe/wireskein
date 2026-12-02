@@ -1,15 +1,16 @@
-// The screen's side of the core worker: commands and requests sent to it, its state and strings as signals, and the
-// frame loop (once per animation frame while something moves: every wave panel and list in view asked for at once,
-// their answers drawn at the animation frame after they come; one request out at a time).
+// The screen's side of the core workers: commands and requests sent to the one in front, its state and strings as
+// signals, and the frame loop (once per animation frame while something moves: every wave panel and list in view
+// asked for at once, their answers drawn at the animation frame after they come; one request out at a time).
+//
+// Several recordings open as tabs: a core worker each (its own session, engines and summary workers: a tab's jobs go
+// on behind). The screen talks to the tab in front; another brought to the front sends its lists and state afresh.
+// The language and the keys are shared: their commands go to every tab.
 
 import { createSignal } from 'solid-js';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 
 // (the page's parameters the worker reads go as its name)
-const worker = new Worker(new URL('./core.worker.ts', import.meta.url), {
-  type: 'module',
-  name: JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined }),
-});
+const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined });
 let nextId = 1;
 const pending = new Map<number, (v: unknown) => void>();
 
@@ -17,6 +18,138 @@ export const [ready, setReady] = createSignal(false);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type State = any;
 export const [st, setSt] = createSignal<State>(null);
+
+/** A tab: its core worker, and while it is behind, the state it had (its title, what is unsaved). */
+interface Tab {
+  key: number;
+  worker: Worker;
+  ready: boolean;
+  whenReady: Promise<void>;
+  setReadyTab: () => void;
+  state: State;
+}
+let tabList: Tab[] = [];
+let nextTab = 1;
+export const [activeKey, setActiveKey] = createSignal(0);
+/** The tabs as the bar shows them (changes when one is added, removed, brought to the front). */
+export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State }[]>([]);
+const showTabs = () => setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state })));
+/** The commands every tab takes (the language, the keys), the last of each kind: a new tab is given them too. */
+const shared = new Map<string, Cmd>();
+const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
+const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap']);
+
+function makeTab(): Tab {
+  const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
+  let setReadyTab = () => {};
+  const whenReady = new Promise<void>((res) => (setReadyTab = res));
+  const tab: Tab = { key: nextTab++, worker: w, ready: false, whenReady, setReadyTab, state: null };
+  w.onmessage = (e: MessageEvent) => onMessage(tab, e);
+  w.onerror = (e) => console.error('core worker:', e.message);
+  // the shared settings first (the keys bound, in order; the language)
+  for (const [k, c] of shared) if (k !== 'BindKey' && k !== 'UnbindKey') w.postMessage({ t: 'cmd', cmd: c });
+  for (const c of keyLog) w.postMessage({ t: 'cmd', cmd: c });
+  tabList.push(tab);
+  return tab;
+}
+/** The keys bound and unbound since the page opened, in order (a new tab replays them). */
+const keyLog: Cmd[] = [];
+
+let worker: Worker = (() => {
+  const t = makeTab();
+  setActiveKey(t.key);
+  showTabs();
+  return t.worker;
+})();
+
+/** Tab `key` brought to the front: the screen's frames, lists and state from its worker from now on. */
+export function switchTab(key: number) {
+  const to = tabList.find((x) => x.key === key);
+  const from = tabList.find((x) => x.key === activeKey());
+  if (!to || to === from) return;
+  if (from) from.state = st();
+  worker = to.worker;
+  setActiveKey(key);
+  inFlight = false;
+  answer = null;
+  lastFrame = new Map();
+  setReady(to.ready);
+  if (to.state) setSt(to.state);
+  send({ t: 'fresh' });
+  showTabs();
+  if (to.ready) loadTexts();
+  requestDraw();
+}
+
+/** A new empty tab after the one in front, brought to the front once its worker is ready; its views and lists as
+ * many as the dock's panels show. */
+export async function newTab() {
+  const views = (st()?.views ?? []).length;
+  const lists = (st()?.lists ?? []).length;
+  const t = makeTab();
+  // after the one in front
+  const at = tabList.findIndex((x) => x.key === activeKey());
+  tabList = tabList.filter((x) => x !== t);
+  tabList.splice(at + 1, 0, t);
+  await t.whenReady;
+  for (let k = 1; k < views; k++) t.worker.postMessage({ t: 'cmd', cmd: 'AddView' });
+  if (views > 1) t.worker.postMessage({ t: 'cmd', cmd: { FocusView: 1 } });
+  for (let k = 1; k < lists; k++) t.worker.postMessage({ t: 'cmd', cmd: 'AddList' });
+  switchTab(t.key);
+  return t;
+}
+
+/** A tab being closed: its question about what is unsaved answered (`checkClosing`). */
+let closing: number | null = null;
+
+/** Tab `key` closed: its recording let go through the core's question when something is unsaved (the tab goes once
+ * it is answered save or discard; cancelled, it stays). The last tab stays, empty. */
+export async function closeTab(key: number) {
+  switchTab(key);
+  const s = await stateNow();
+  setSt(s);
+  if (!s?.doc && !s?.run) return removeTab(key);
+  closing = key;
+  await request<Outcome>({ t: 'cmd', cmd: 'Close' }).then(took);
+  setSt(await stateNow());
+  checkClosing();
+}
+
+/** After a state came: the tab being closed gone once nothing is asked and its recording is let go. */
+function checkClosing() {
+  if (closing === null) return;
+  if (closing !== activeKey()) return void (closing = null);
+  const s = st();
+  if (s?.confirm) return;
+  const key = closing;
+  closing = null;
+  if (!s?.doc) removeTab(key);
+}
+
+function removeTab(key: number) {
+  if (tabList.length < 2) return;
+  const i = tabList.findIndex((x) => x.key === key);
+  if (i < 0) return;
+  if (key === activeKey()) switchTab(tabList[i + 1 < tabList.length ? i + 1 : i - 1].key);
+  tabList[i].worker.terminate();
+  tabList.splice(i, 1);
+  showTabs();
+}
+
+/** The next (or previous) tab brought to the front. */
+export function stepTab(forward: boolean) {
+  const n = tabList.length;
+  const i = tabList.findIndex((x) => x.key === activeKey());
+  switchTab(tabList[(i + (forward ? 1 : n - 1)) % n].key);
+}
+
+/** Whether any tab has something unsaved (the page leaving asks then). */
+export const anyUnsaved = () => !!st()?.unsaved || tabList.some((x) => x.key !== activeKey() && x.state?.unsaved);
+
+/** A tab for a recording to open in: the one in front when it holds none, else a new one. */
+export async function tabToOpenIn() {
+  if (st()?.doc || st()?.run) await newTab();
+}
 export const [texts, setTexts] = createSignal<Record<string, string>>({});
 export const [dark, setDark] = createSignal(new URLSearchParams(location.search).get('light') !== '1');
 export const [busy, setBusy] = createSignal(false);
@@ -50,14 +183,34 @@ function took(o: Outcome) {
   return o;
 }
 
-export const cmd = (c: Cmd) => request<Outcome>({ t: 'cmd', cmd: c }).then(took);
+export const cmd = (c: Cmd) => {
+  // the language and the keys are every tab's
+  const kind = sharedKind(c);
+  if (SHARED.has(kind)) {
+    if (kind === 'BindKey' || kind === 'UnbindKey' || kind === 'SetKeymap') keyLog.push(c);
+    else shared.set(kind, c);
+    for (const x of tabList) if (x.worker !== worker) x.worker.postMessage({ t: 'cmd', cmd: c });
+  }
+  return request<Outcome>({ t: 'cmd', cmd: c }).then(took);
+};
 export const runId = (id: string) => request<Outcome>({ t: 'run', cmd: id }).then(took);
 export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
-/** A recording's bytes opened; `origin`: the URL they were fetched from (a save goes back there when served by
- * `wireskein gui`). */
-export const openBytes = (name: string, bytes: ArrayBuffer, part = 0, origin?: string) =>
-  request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+/** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `inPlace`: in the one in
+ * front, through its question about what is unsaved); `origin`: the URL they were fetched from (a save goes back
+ * there when served by `wireskein gui`). */
+export const openBytes = async (name: string, bytes: ArrayBuffer, part = 0, origin?: string, inPlace = false) => {
+  if (!inPlace) await tabToOpenIn();
+  return request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+};
+/** A made-up recording, in a tab of its own (as `openBytes`). */
+export const openSynth = async (changes: number, lines = 16) => {
+  await tabToOpenIn();
+  return cmd({ OpenSynth: { changes, lines } });
+};
+/** Every period's rows `first..first + count` (as text). */
+export const periodRows = (first: number, count: number) =>
+  request<Record<string, unknown>[]>({ t: 'periodRows', first, count });
 /** Capture `capture` of the run open, from its bytes (`part`: its number in the file, -1 the first). */
 export const openRunCaptureBytes = (capture: number, name: string, bytes: ArrayBuffer, part: number, origin: string) =>
   request<Outcome>({ t: 'runCapture', capture, name, bytes, part, origin }, [bytes]).then(took);
@@ -233,8 +386,11 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
   if (r.state) {
     const s = JSON.parse(r.state);
     const langChanged = st()?.lang !== s.lang;
+    const titleChanged = st()?.doc?.title !== s.doc?.title || !!st()?.unsaved !== !!s.unsaved;
     setSt(s);
     if (langChanged) loadTexts();
+    if (titleChanged) showTabs();
+    checkClosing();
   }
   for (const l of r.lists) if (l.json !== null) for (const s of lists) if (s.id === l.id) s.rows(l.json);
   moving = anyMoving;
@@ -250,21 +406,25 @@ async function loadTexts() {
   document.documentElement.lang = st()?.lang === 'Ja' ? 'ja' : 'en';
 }
 
-worker.onmessage = (e: MessageEvent) => {
+function onMessage(tab: Tab, e: MessageEvent) {
   const m = e.data as { t: string; id?: number; v?: unknown };
   if (m.t === 'ready') {
-    setReady(true);
-    loadTexts();
+    tab.ready = true;
+    tab.setReadyTab();
+    if (tab.worker === worker) {
+      setReady(true);
+      loadTexts();
+    }
     return;
   }
-  if (m.t === 'frame') return onFrameReply(e.data as FrameReply);
+  // a frame of a tab no longer in front is not drawn
+  if (m.t === 'frame') return void (tab.worker === worker && onFrameReply(e.data as FrameReply));
   if (m.t === 'res' && m.id !== undefined) {
     const f = pending.get(m.id);
     pending.delete(m.id);
     f?.(m.v);
   }
-};
-worker.onerror = (e) => console.error('core worker:', e.message);
+}
 
 measureChar();
 requestAnimationFrame(tick);

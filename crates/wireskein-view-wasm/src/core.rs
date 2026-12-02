@@ -431,7 +431,14 @@ impl Core {
 
     /// The state the panels show (JSON).
     pub fn state(&self) -> Value {
-        crate::state::state(&self.s)
+        let mut v = crate::state::state(&self.s);
+        v["tools"] = crate::tools::state(&self.s);
+        v
+    }
+
+    /// Every period's rows `first..first + count`, as text (`tools::period_rows`).
+    pub fn period_rows(&self, first: usize, count: usize) -> Value {
+        crate::tools::period_rows(&self.s, first, count)
     }
 
     /// Rows `first..first + count` of list `list`: `{"len", "columns", "rows": [[row, status, hit, selected,
