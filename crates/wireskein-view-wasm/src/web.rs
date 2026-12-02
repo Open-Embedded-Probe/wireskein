@@ -124,6 +124,9 @@ impl WebCore {
     pub fn list(&mut self, list: u32, first: usize, count: usize) -> String {
         self.core.list(list, first, count).to_string()
     }
+    pub fn delay_rows(&self, first: usize, count: usize) -> String {
+        self.core.delay_rows(first, count).to_string()
+    }
     pub fn period_rows(&self, first: usize, count: usize) -> String {
         self.core.period_rows(first, count).to_string()
     }

@@ -40,6 +40,7 @@ export type ToCore = { id?: number } & (
   | { t: 'range'; capId: string }
   | { t: 'state' }
   | { t: 'periodRows'; first: number; count: number }
+  | { t: 'delayRows'; first: number; count: number }
   | { t: 'fresh' }
   | { t: 'terminal'; term: number; first: number; count: number }
   | { t: 'termText'; term: number }

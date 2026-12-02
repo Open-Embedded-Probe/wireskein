@@ -387,6 +387,9 @@ function handle(m: ToCore) {
     case 'state':
       reply(JSON.parse(core.state()));
       break;
+    case 'delayRows':
+      reply(JSON.parse(core.delay_rows(m.first, m.count)));
+      break;
     case 'periodRows':
       reply(JSON.parse(core.period_rows(m.first, m.count)));
       break;

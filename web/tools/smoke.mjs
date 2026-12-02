@@ -4,7 +4,9 @@
 // analysed, works the screen a little (keys, the wheel, a drag, a list row, the palette, Japanese, a second view,
 // a CSV export), asks about a marker not saved before another file opens (cancel, Esc, save as a download), works
 // the waveform tools (the measurements table, every period, a pattern, a span typed) and the tabs (a second
-// recording in a tab of its own, switched, a tab closed through the question about a marker not saved), times
+// recording in a tab of its own, switched, a tab closed through the question about a marker not saved), a
+// measurement's limit with its failures gone through, the delay between two lines with a limit, a pattern in two
+// stages, a tab renamed and dragged, times
 // the core worker's longest job step on a made-up 1e8, and fails on any error in the page's console, a page error,
 // or a waveform that did not draw. With a Python that has wireskein, the app served by `wireskein gui` too: a marker
 // and a note saved back into a temporary copy of a recording (read back with Python), a run opened with the
@@ -379,6 +381,116 @@ function check(ok, what) {
   await S(() => document.querySelector('.modal.unsaved [data-answer="discard"]').click());
   check(await until(() => S(() => window.__wsk.tabs().length === 1 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: discarded, the tab goes, the other in front');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tools.png') });
+  await page.close();
+}
+
+// 3c. the measurements' limits (their failures marked and gone through), the delay between two lines with a limit, a
+// pattern in two stages, tabs renamed and moved by a drag
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'checks');
+  check(await until(async () => (await colours(page)) > 4), 'checks: the waveform is drawn');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  const pick = (sel, value) =>
+    S(
+      ([sel, value]) => {
+        const s = document.querySelector(sel);
+        if (!s) return false;
+        s.value = value;
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      },
+      [sel, value],
+    );
+  // a limit on the first line's period (at most 1 ns: every period fails), over the whole part
+  await S(() => window.__wsk.showPanel('stats'));
+  await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.lines?.length));
+  await until(() => pick('select[data-scope="stats"]', 'Whole'));
+  await until(() => S(() => window.__wsk.state()?.tools?.measures?.scope === 'Whole'));
+  const line0 = await S(() => window.__wsk.state().doc.lines[0]);
+  await until(() => S((n) => !!document.querySelector(`[data-stat-line="${n}"] tr[data-quantity="period"] input[data-limit-hi]`), line0));
+  await S((n) => {
+    const row = document.querySelector(`[data-stat-line="${n}"] tr[data-quantity="period"]`);
+    row.querySelector('input[data-limit-hi]').value = '1ns';
+    row.querySelector('button[data-limit-set]').click();
+  }, line0);
+  const fails = await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.fails_total));
+  check(fails > 0, `checks: a limit set, its failures counted (${fails})`);
+  check(await until(() => S(() => !!document.querySelector('td[data-verdict="fail"]'))), 'checks: the row marked as failed');
+  await S(() => document.querySelector('button[data-limit-next]').click());
+  check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.measures?.view?.cur_fail))), 'checks: the next failure shown');
+  // the delay of the first line's rising edges to the second's next change
+  await S(() => window.__wsk.showPanel('delays'));
+  await until(() => S(() => !!document.querySelector('select[data-delay-line="From"]')));
+  const line1 = await S(() => window.__wsk.state().doc.lines[1]);
+  await pick('select[data-delay-line="From"]', line0);
+  await until(() => S(() => window.__wsk.state()?.tools?.delays?.from));
+  await pick('select[data-delay-line="To"]', line1);
+  await until(() => S(() => window.__wsk.state()?.tools?.delays?.to));
+  await S(() => document.querySelector('button[data-delay-edge="To:Any"]').click());
+  const n = await until(() => S(() => window.__wsk.state()?.tools?.delays?.view?.n));
+  check(n > 0, `checks: the delay between two lines (${n})`);
+  await S(() => {
+    document.querySelector('input[data-delay-lo]').value = '10s';
+    document.querySelector('button[data-delay-set]').click();
+  });
+  check(await until(() => S(() => { const v = window.__wsk.state()?.tools?.delays?.view; return v?.fails === v?.n && v?.n > 0; })), 'checks: a delay limit no delay meets: every one fails');
+  check(
+    await until(() =>
+      S(() => {
+        if (window.__wsk.state()?.tools?.delays?.shown === 0) return true;
+        document.querySelector('tr.drow[data-drow="0"]')?.click();
+        return false;
+      }),
+    ),
+    'checks: a delay clicked shows it',
+  );
+  // a pattern in two stages: the first line changing, then the second
+  await S(() => window.__wsk.showPanel('pattern'));
+  await until(() => S(() => !!document.querySelector('button[data-add-stage]')));
+  await S(() => document.querySelector('table[data-stage="1"] tr[data-pattern-line] button[data-edge="Any"]').click());
+  await until(() => S(() => window.__wsk.state()?.tools?.pattern?.pattern?.terms?.length));
+  await S(() => document.querySelector('button[data-add-stage]').click());
+  await until(() => S(() => !!document.querySelector('table[data-stage="2"]')));
+  await S(() => document.querySelectorAll('table[data-stage="2"] tr[data-pattern-line] button[data-edge="Any"]')[1].click());
+  await until(() => S(() => window.__wsk.state()?.tools?.pattern?.stages?.[0]?.pattern?.terms?.length));
+  await S(() => document.querySelector('button[data-pattern-run]').click());
+  const seq = await until(() => S(() => window.__wsk.state()?.tools?.pattern?.count));
+  check(seq > 0, `checks: a pattern in two stages searched (${seq} sequences)`);
+  // tabs: a second one; the first renamed with a double click, then dragged after the second
+  await S(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await until(() => S(() => window.__wsk.tabs().length === 2 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein'));
+  await until(async () => (await colours(page)) > 4);
+  const [k1, k2] = await S(() => window.__wsk.tabs());
+  // (the field typed in as soon as it is there: the name given, Enter)
+  await until(() =>
+    S((k) => {
+      const i = document.querySelector(`input[data-tab-name="${k}"]`);
+      if (!i) {
+        document.querySelector(`nav.tabs .tab[data-tab="${k}"] a`)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        return false;
+      }
+      i.value = 'renamed';
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return true;
+    }, k1),
+  );
+  check(await until(() => S((k) => document.querySelector(`nav.tabs .tab[data-tab="${k}"]`)?.textContent.includes('renamed'), k1)), 'tabs: renamed with a double click');
+  await S(
+    ([a, b]) => {
+      const dt = new DataTransfer();
+      const from = document.querySelector(`nav.tabs .tab[data-tab="${a}"]`);
+      const to = document.querySelector(`nav.tabs .tab[data-tab="${b}"]`);
+      const r = to.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.right - 2, clientY: r.top + 4 };
+      from.dispatchEvent(new DragEvent('dragstart', at));
+      to.dispatchEvent(new DragEvent('dragover', at));
+      to.dispatchEvent(new DragEvent('drop', at));
+      from.dispatchEvent(new DragEvent('dragend', at));
+    },
+    [k1, k2],
+  );
+  check(await until(() => S(([a, b]) => JSON.stringify(window.__wsk.tabs()) === JSON.stringify([b, a]), [k1, k2])), 'tabs: dragged after the other');
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-checks.png') });
   await page.close();
 }
 

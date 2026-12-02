@@ -565,6 +565,32 @@ nav.tabs button.x {
   padding: 0 5px;
   color: var(--dim);
 }
+/* a tab dragged along the bar: where it goes; its name typed */
+nav.tabs .tab.drop-before {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+nav.tabs .tab.drop-after {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+nav.tabs input.tab-name {
+  width: 160px;
+}
+
+/* the measurements' limits and the delay between two lines */
+.pass {
+  color: var(--pass);
+}
+table.kv td.err {
+  color: var(--err);
+}
+details.limits table input {
+  width: 84px;
+}
+.stage {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 4px;
+}
 
 /* the waveform tools */
 .bar input.span {

@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { activeKey, anyUnsaved, closeTab, cmd, dark, keysList, lastError, newTab, notice, openBytes, openSynth, perf, probeServer, ready, requestDraw, runId, served, setDark, setOutcomeHandler, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, closeTab, cmd, dark, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
@@ -74,6 +74,10 @@ function outcome(o: Outcome) {
       return showPanel('periods');
     case 'ShowPattern':
       return showPanel('pattern');
+    case 'ShowDelays':
+      return showPanel('delays');
+    case 'RenameTab':
+      return setRenaming(activeKey());
     case 'NewTab':
       return newTab();
     case 'CloseTab':
@@ -218,23 +222,86 @@ function ChangedQuestion() {
 
 /** A tab for each recording open (its title, a dot while something is unsaved), × to close it (the core asks
  * about what is unsaved first), + for a new one. */
+/** The type a tab dragged along the bar carries (not a file: the page's drop of files leaves it). */
+const TAB_DRAG = 'application/x-wireskein-tab';
+
 function TabBar() {
-  const titleOf = (s: { doc?: { title: string }; unsaved?: unknown } | null) =>
-    s?.doc ? `${s.doc.title}${s.unsaved ? ' •' : ''}` : t('tab.empty');
+  const titleOf = (s: { doc?: { title: string }; unsaved?: unknown } | null, name?: string) =>
+    name ? `${name}${s?.unsaved ? ' •' : ''}` : s?.doc ? `${s.doc.title}${s.unsaved ? ' •' : ''}` : t('tab.empty');
+  const [dropAt, setDropAt] = createSignal<number | null>(null);
   return (
     <nav class="tabs" role="tablist">
       <For each={tabsShown()}>
-        {(x) => {
+        {(x, i) => {
           const front = () => x.key === activeKey();
+          const state = () => (front() ? st() : x.state);
+          // where a tab dropped here goes: before this one or after it, by the half of it the pointer is over
+          const place = (e: DragEvent) => {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            return e.clientX < r.left + r.width / 2 ? i() : i() + 1;
+          };
           return (
-            <span class="tab" classList={{ on: front() }} data-tab={x.key} role="tab" aria-selected={front()}>
-              <a
-                href="#"
-                onClick={(e) => (e.preventDefault(), switchTab(x.key))}
-                onAuxClick={(e) => e.button === 1 && (e.preventDefault(), closeTab(x.key))}
+            <span
+              class="tab"
+              classList={{ on: front(), 'drop-before': dropAt() === i(), 'drop-after': dropAt() === i() + 1 && i() === tabsShown().length - 1 }}
+              data-tab={x.key}
+              role="tab"
+              aria-selected={front()}
+              draggable={renaming() !== x.key}
+              title={t('tab.drag_hint')}
+              onDragStart={(e) => {
+                e.dataTransfer?.setData(TAB_DRAG, String(x.key));
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragOver={(e) => {
+                if (!e.dataTransfer?.types.includes(TAB_DRAG)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDropAt(place(e));
+              }}
+              onDragLeave={() => setDropAt(null)}
+              onDrop={(e) => {
+                const k = Number(e.dataTransfer?.getData(TAB_DRAG));
+                if (!k) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDropAt(null);
+                const from = tabsShown().findIndex((y) => y.key === k);
+                const to = place(e);
+                // its place among the others once it is taken out
+                moveTab(k, to > from ? to - 1 : to);
+              }}
+              onDragEnd={() => setDropAt(null)}
+            >
+              <Show
+                when={renaming() === x.key}
+                fallback={
+                  <a
+                    href="#"
+                    onClick={(e) => (e.preventDefault(), switchTab(x.key))}
+                    onDblClick={(e) => (e.preventDefault(), setRenaming(x.key))}
+                    onAuxClick={(e) => e.button === 1 && (e.preventDefault(), closeTab(x.key))}
+                    onContextMenu={(e) => (e.preventDefault(), setRenaming(x.key))}
+                  >
+                    {titleOf(state(), x.name)}
+                  </a>
+                }
               >
-                {titleOf(front() ? st() : x.state)}
-              </a>
+                <input
+                  class="tab-name"
+                  data-tab-name={x.key}
+                  value={x.name ?? state()?.doc?.title ?? ''}
+                  placeholder={t('tab.name')}
+                  ref={(el) => setTimeout(() => (el.focus(), el.select()), 0)}
+                  onKeyDown={(e) => {
+                    if (e.isComposing) return;
+                    e.stopPropagation();
+                    if (e.key === 'Enter') (renameTab(x.key, e.currentTarget.value), setRenaming(null));
+                    if (e.key === 'Escape') setRenaming(null);
+                  }}
+                  onBlur={(e) => renaming() === x.key && (renameTab(x.key, e.currentTarget.value), setRenaming(null))}
+                />
+              </Show>
               <button class="x" data-tab-close={x.key} title={t('tab.close')} onClick={() => closeTab(x.key)}>×</button>
             </span>
           );
@@ -323,7 +390,7 @@ function App() {
         </select>
         <select onChange={(e) => showPanel(e.currentTarget.value as never)} value="">
           <option value="">{t('menu.panels')}…</option>
-          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
+          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'delays', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
             {(k) => <option value={k}>{t(`panel.${k}`)}</option>}
           </For>
         </select>
@@ -406,6 +473,9 @@ async function start() {
   switchTab,
   closeTab,
   newTab,
+  renameTab,
+  moveTab,
+  tabNames: () => tabsShown().map((x) => x.name ?? null),
   perf,
   served,
   notice,

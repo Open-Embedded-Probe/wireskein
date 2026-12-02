@@ -474,6 +474,11 @@ impl Core {
         v
     }
 
+    /// The delay table's rows `first..first + count`, as text (`Session::delay_rows`).
+    pub fn delay_rows(&self, first: usize, count: usize) -> Value {
+        serde_json::json!(self.s.delay_rows(first, count))
+    }
+
     /// Every period's rows `first..first + count`, as text (`tools::period_rows`).
     pub fn period_rows(&self, first: usize, count: usize) -> Value {
         crate::tools::period_rows(&self.s, first, count)

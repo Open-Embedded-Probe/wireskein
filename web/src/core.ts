@@ -27,13 +27,33 @@ interface Tab {
   whenReady: Promise<void>;
   setReadyTab: () => void;
   state: State;
+  /** the name the user gave it (shown in place of its recording's title) */
+  name?: string;
 }
 let tabList: Tab[] = [];
 let nextTab = 1;
 export const [activeKey, setActiveKey] = createSignal(0);
 /** The tabs as the bar shows them (changes when one is added, removed, brought to the front). */
-export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State }[]>([]);
-const showTabs = () => setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state })));
+export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State; name?: string }[]>([]);
+const showTabs = () =>
+  setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state, name: x.name })));
+/** Tab `key` named (empty: its recording's title again). */
+export function renameTab(key: number, name: string | null) {
+  const x = tabList.find((t) => t.key === key);
+  if (!x) return;
+  x.name = name?.trim() || undefined;
+  showTabs();
+}
+/** Tab `key` moved to place `to` (the others closing up); the tab in front stays in front. */
+export function moveTab(key: number, to: number) {
+  const from = tabList.findIndex((t) => t.key === key);
+  if (from < 0 || to < 0 || to >= tabList.length || from === to) return;
+  const [x] = tabList.splice(from, 1);
+  tabList.splice(to, 0, x);
+  showTabs();
+}
+/** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
+export const [renaming, setRenaming] = createSignal<number | null>(null);
 /** The commands every tab takes (the language, the keys), the last of each kind: a new tab is given them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
@@ -208,6 +228,9 @@ export const openSynth = async (changes: number, lines = 16) => {
   await tabToOpenIn();
   return cmd({ OpenSynth: { changes, lines } });
 };
+/** The delay table's rows `first..first + count` (as text). */
+export const delayRows = (first: number, count: number) =>
+  request<Record<string, unknown>[]>({ t: 'delayRows', first, count });
 /** Every period's rows `first..first + count` (as text). */
 export const periodRows = (first: number, count: number) =>
   request<Record<string, unknown>[]>({ t: 'periodRows', first, count });

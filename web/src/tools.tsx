@@ -3,7 +3,7 @@
 // texts already made under the time base) and sends commands; the core works them out (as jobs when long).
 
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
-import { cmd, periodRows, st, t } from './core';
+import { cmd, delayRows, periodRows, st, t } from './core';
 
 const SCOPES = ['View', 'Selection', 'Whole'] as const;
 const scopeKey = (s: string) => ({ View: 'stats.scope_view', Selection: 'stats.scope_selection', Whole: 'stats.scope_whole' })[s] ?? s;
@@ -131,24 +131,48 @@ export function StatsPanel() {
       <Show when={v()?.range && !(v()?.lines ?? []).length}>
         <Dim>{t('stats.empty')}</Dim>
       </Show>
+      <Show when={v()?.limits}>
+        <div class="row wrap" data-limit-fails={v().fails_total}>
+          <b classList={{ err: v().fails_total > 0, pass: !v().fails_total }}>
+            {t('limits.fails')}: {v().cur_fail !== null && v().cur_fail !== undefined ? `${v().cur_fail + 1} / ` : ''}{v().fails_total}
+          </b>
+          <button title={t('limits.prev')} onClick={() => cmd({ Measure: 'PrevFail' })}>◀</button>
+          <button title={t('limits.next')} data-limit-next onClick={() => cmd({ Measure: 'NextFail' })}>▶</button>
+          <Show when={v().fail}>
+            <span class="small">{v().fail}</span>
+          </Show>
+        </div>
+        <Show when={v().scope === 'View' && v().fails_total > 0}>
+          <Dim>{t('limits.whole_hint')}</Dim>
+        </Show>
+      </Show>
       <For each={v()?.lines ?? []}>
-        {(l: { name: string; analog: boolean; values: [string, string][]; stats: Record<string, string>[] }) => (
+        {(l: MeasureLine) => (
           <div class="stat-line" data-stat-line={l.name}>
-            <h4>{l.analog ? `${l.name} ~` : l.name}</h4>
+            <h4 classList={{ err: failed(l) }}>{l.analog ? `${l.name} ~` : l.name}{failed(l) ? '  ×' : ''}</h4>
+            <LimitsEditor l={l} />
             <table class="kv">
               <tbody>
-                <For each={l.values}>{([k, x]) => <tr><td>{k}</td><td>{x}</td></tr>}</For>
+                <For each={l.values}>
+                  {([k, x], i) => (
+                    <tr>
+                      <td>{k}</td>
+                      <td>{x}</td>
+                      <Verdict c={l.value_checks[i()]} />
+                    </tr>
+                  )}
+                </For>
               </tbody>
             </table>
             <Show when={l.stats.length}>
               <table class="grid">
                 <thead>
-                  <tr><th /><For each={['stats.min', 'stats.mean', 'stats.max', 'stats.sd', 'stats.n']}>{(k) => <th>{t(k)}</th>}</For></tr>
+                  <tr><th /><For each={['stats.min', 'stats.mean', 'stats.max', 'stats.sd', 'stats.n', 'limits.col']}>{(k) => <th>{t(k)}</th>}</For></tr>
                 </thead>
                 <tbody>
                   <For each={l.stats}>
                     {(r) => (
-                      <tr><td>{r.what}</td><td>{r.min}</td><td>{r.mean}</td><td>{r.max}</td><td>{r.sd}</td><td>{r.n}</td></tr>
+                      <tr><td>{r.what}</td><td>{r.min}</td><td>{r.mean}</td><td>{r.max}</td><td>{r.sd}</td><td>{r.n}</td><Verdict c={r.check} /></tr>
                     )}
                   </For>
                 </tbody>
@@ -161,6 +185,74 @@ export function StatsPanel() {
         <Dim>{t('stats.analog_hint')}</Dim>
       </Show>
     </Show>
+  );
+}
+
+interface RowCheck {
+  quantity: string | null;
+  limit: string;
+  fail: boolean | null;
+  failed: number;
+  checked: number;
+}
+interface MeasureLine {
+  name: string;
+  analog: boolean;
+  values: [string, string][];
+  value_checks: RowCheck[];
+  stats: (Record<string, string> & { check: RowCheck })[];
+  quantities: { quantity: string; what: string; shown: boolean; min: string; max: string }[];
+}
+const failed = (l: MeasureLine) => [...l.value_checks, ...l.stats.map((r) => r.check)].some((c) => c?.fail === true);
+
+/** A row's limit and its verdict: the limit, then ✓ or × with how many failed (nothing without a limit). */
+function Verdict(p: { c: RowCheck | undefined }) {
+  return (
+    <td
+      classList={{ err: p.c?.fail === true, pass: p.c?.fail === false }}
+      data-verdict={p.c?.fail === true ? 'fail' : p.c?.fail === false ? 'pass' : ''}
+      title={p.c?.fail === null || p.c?.fail === undefined ? '' : `${t(p.c.fail ? 'limits.fail' : 'limits.pass')}: ${p.c.failed}/${p.c.checked}`}
+    >
+      {p.c?.fail === null || p.c?.fail === undefined ? '' : `${p.c.limit}  ${p.c.fail ? `× ${p.c.failed}` : '✓'}`}
+    </td>
+  );
+}
+
+/** A line's quantities shown and their limits, to set. */
+function LimitsEditor(p: { l: MeasureLine }) {
+  return (
+    <details class="limits">
+      <summary>{t('limits.edit')}</summary>
+      <Dim>{t('limits.hint')}</Dim>
+      <table class="grid">
+        <thead>
+          <tr><th>{t('limits.shown')}</th><th /><th>{t('limits.lo')}</th><th>{t('limits.hi')}</th><th /></tr>
+        </thead>
+        <tbody>
+          <For each={p.l.quantities}>
+            {(q) => {
+              let lo!: HTMLInputElement;
+              let hi!: HTMLInputElement;
+              const set = () => cmd({ Measure: { LimitText: { line: p.l.name, quantity: q.quantity, min: lo.value, max: hi.value } } });
+              return (
+                <tr data-quantity={q.quantity}>
+                  <td>
+                    <input type="checkbox" checked={q.shown} onChange={(e) => cmd({ Measure: { Show: { line: p.l.name, quantity: q.quantity, on: e.currentTarget.checked } } })} />
+                  </td>
+                  <td>{q.what}</td>
+                  <td><input ref={lo} data-limit-lo value={q.min} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && set()} /></td>
+                  <td><input ref={hi} data-limit-hi value={q.max} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && set()} /></td>
+                  <td>
+                    <button data-limit-set onClick={set}>{t('limits.set')}</button>
+                    <button onClick={() => cmd({ Measure: { Limit: { line: p.l.name, quantity: q.quantity, limit: null } } })}>{t('limits.clear')}</button>
+                  </td>
+                </tr>
+              );
+            }}
+          </For>
+        </tbody>
+      </table>
+    </details>
   );
 }
 
@@ -233,6 +325,141 @@ export function PeriodsPanel() {
         <Rows n={v().rows} shown={p()?.shown ?? null} />
       </Show>
     </Show>
+  );
+}
+
+const EDGES: [string, string, string][] = [['Rising', '↑', 'delay.rising'], ['Falling', '↓', 'delay.falling'], ['Any', '↕', 'delay.any']];
+
+/** The delay between two lines: line A and its edges to line B's next, the scope, a limit (setup / hold); the
+ * statistics, the histogram, the rows (a click shows the delay, the cursors on its two edges). */
+export function DelaysPanel() {
+  const p = () => st()?.tools?.delays;
+  const v = () => p()?.view;
+  let lo!: HTMLInputElement;
+  let hi!: HTMLInputElement;
+  const setLimit = () => cmd({ Delays: { LimitText: { min: lo.value, max: hi.value } } });
+  const secs = (x: number | null | undefined) => (x === null || x === undefined ? '' : secsText(x));
+  const side = (k: 'From' | 'To', line: string | null, edge: string) => (
+    <tr>
+      <td>{t(k === 'From' ? 'delay.from' : 'delay.to')}</td>
+      <td>
+        <select data-delay-line={k} value={line ?? ''} onChange={(e) => cmd({ Delays: { [k]: { line: e.currentTarget.value || null, edge } } })}>
+          <option value="">–</option>
+          <For each={st()?.doc?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
+        </select>
+      </td>
+      <td>
+        <For each={EDGES}>
+          {([e, s, key]) => (
+            <button classList={{ on: edge === e }} data-delay-edge={`${k}:${e}`} title={t(key)} onClick={() => cmd({ Delays: { [k]: { line, edge: e } } })}>{s}</button>
+          )}
+        </For>
+      </td>
+    </tr>
+  );
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <table class="kv">
+        <tbody>
+          {side('From', p()?.from ?? null, p()?.from_edge ?? 'Rising')}
+          {side('To', p()?.to ?? null, p()?.to_edge ?? 'Rising')}
+        </tbody>
+      </table>
+      <div class="row wrap">
+        <ScopeSelect name="delays" now={p()?.scope ?? 'Whole'} on={(s) => cmd({ Delays: { Scope: s } })} />
+        <label>
+          {t('periods.bins')}{' '}
+          <input class="num" type="number" min="4" max="1024" value={p()?.bins ?? 64} onChange={(e) => cmd({ Delays: { Bins: Number(e.currentTarget.value) } })} />
+        </label>
+      </div>
+      <div class="row wrap">
+        {t('delay.limit')}{' '}
+        <input class="num" ref={lo} data-delay-lo placeholder={t('limits.lo')} value={secs(p()?.limit?.min)} onKeyDown={(e) => e.key === 'Enter' && setLimit()} />
+        –
+        <input class="num" ref={hi} data-delay-hi placeholder={t('limits.hi')} value={secs(p()?.limit?.max)} onKeyDown={(e) => e.key === 'Enter' && setLimit()} />
+        <button data-delay-set onClick={setLimit}>{t('limits.set')}</button>
+        <button onClick={() => cmd({ Delays: { Limit: null } })}>{t('limits.clear')}</button>
+      </div>
+      <Dim>{t('delay.hint')}</Dim>
+      <Show when={!p()?.from || !p()?.to}>
+        <Dim>{t('delay.pick')}</Dim>
+      </Show>
+      <Show when={p()?.busy}>
+        <Dim>{t('stats.busy')}</Dim>
+      </Show>
+      <Show when={v()}>
+        <div class="row wrap">
+          <b>{v().title}</b>
+          <span data-delay-rows={v().rows}>{t('periods.rows')}: {v().rows}</span>
+          <Show when={v().unmatched}>
+            <span class="dim">{t('delay.unmatched')}: {v().unmatched}</span>
+          </Show>
+          <span classList={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
+          <button title={t('periods.prev_outlier')} onClick={() => cmd({ Delays: 'PrevOutlier' })}>◀</button>
+          <button title={t('periods.next_outlier')} onClick={() => cmd({ Delays: 'NextOutlier' })}>▶</button>
+        </div>
+        <Show when={v().limit}>
+          <div class="row wrap" data-delay-fails={v().fails}>
+            <b classList={{ err: v().fails > 0, pass: !v().fails }}>{t('delay.fails')} {v().limit}: {v().fails} {v().fails ? '×' : '✓'}</b>
+            <button title={t('delay.prev_fail')} onClick={() => cmd({ Delays: 'PrevFail' })}>◀</button>
+            <button title={t('delay.next_fail')} data-delay-next-fail onClick={() => cmd({ Delays: 'NextFail' })}>▶</button>
+          </div>
+        </Show>
+        <Show when={v().truncated}>
+          <p class="warn small">{t('periods.truncated')}</p>
+        </Show>
+        <table class="grid">
+          <thead>
+            <tr><For each={['stats.min', 'stats.mean', 'stats.max', 'periods.jitter', 'periods.pp', 'stats.n']}>{(k) => <th>{t(k)}</th>}</For></tr>
+          </thead>
+          <tbody>
+            <tr><td>{v().min}</td><td>{v().mean}</td><td>{v().max}</td><td>{v().sd}</td><td>{v().pp}</td><td>{v().n}</td></tr>
+          </tbody>
+        </table>
+        <Histogram v={v()} />
+        <DelayRows n={v().rows} shown={p()?.shown ?? null} />
+      </Show>
+    </Show>
+  );
+}
+
+/** Every delay as a row, only those in view asked for; a click shows it on the waveform. */
+function DelayRows(p: { n: number; shown: number | null }) {
+  let box!: HTMLDivElement;
+  const [first, setFirst] = createSignal(0);
+  const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
+  const count = 40;
+  createEffect(() => {
+    void st()?.tools?.delays?.view;
+    void p.shown;
+    delayRows(first(), count).then(setRows);
+  });
+  createEffect(() => {
+    const s = p.shown;
+    if (s !== null && box && (s < first() || s >= first() + count - 4)) box.scrollTop = Math.max(0, s - 5) * ROW_H;
+  });
+  return (
+    <div class="prows" ref={box} onScroll={() => setFirst(Math.floor(box.scrollTop / ROW_H))}>
+      <div style={{ height: `${(p.n + 1) * ROW_H}px`, position: 'relative' }}>
+        <table class="grid" style={{ position: 'absolute', top: `${first() * ROW_H}px` }}>
+          <thead>
+            <tr><For each={['col.index', 'delay.from', 'delay.to', 'delay.delay']}>{(k) => <th>{t(k)}</th>}</For></tr>
+          </thead>
+          <tbody>
+            <For each={rows()}>
+              {(r) => (
+                <tr class="drow" classList={{ sel: !!r.shown }} data-drow={r.row as number} onClick={() => cmd({ Delays: { Show: r.row } })}>
+                  <td classList={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.row as number}</td>
+                  <td>{r.from as string}</td>
+                  <td>{r.to as string}</td>
+                  <td classList={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.delay as string}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -335,10 +562,84 @@ function parseSecs(s: string): number | null {
 }
 
 /** The pattern search: per line a level and an edge, a width condition, the scope; searching, the hits. */
+/** A stage's lines: per line a level and an edge (`stage` null: the first, else a stage after it). */
+function Terms(p: { terms: { line: string; level: string; edge: string }[]; stage: number | null }) {
+  const term = (n: string) => p.terms.find((x) => x.line === n) ?? { level: 'X', edge: 'None' };
+  const setTerm = (line: string, level: string, edge: string) =>
+    cmd({ Pattern: p.stage === null ? { Term: { line, level, edge } } : { StageTerm: { stage: p.stage, line, level, edge } } });
+  return (
+    <table class="grid pattern" data-stage={p.stage === null ? 1 : p.stage + 2}>
+      <thead>
+        <tr><th>{t('periods.line')}</th><th>{t('pattern.level')}</th><th>{t('pattern.edge')}</th></tr>
+      </thead>
+      <tbody>
+        <For each={st()?.doc?.lines ?? []}>
+          {(n: string) => (
+            <tr data-pattern-line={n}>
+              <td>{n}</td>
+              <td>
+                <For each={[['X', 'X'], ['Low', '0'], ['High', '1']]}>
+                  {([l, s]) => (
+                    <button classList={{ on: term(n).level === l }} data-level={l} onClick={() => setTerm(n, l, term(n).edge)}>{s}</button>
+                  )}
+                </For>
+              </td>
+              <td>
+                <For each={[['None', '–', ''], ['Rising', '↑', 'pattern.rising'], ['Falling', '↓', 'pattern.falling'], ['Any', '↕', 'pattern.either']]}>
+                  {([e, s, k]) => (
+                    <button classList={{ on: term(n).edge === e }} data-edge={e} title={k ? t(k) : ''} onClick={() => setTerm(n, term(n).level, e)}>{s}</button>
+                  )}
+                </For>
+              </td>
+            </tr>
+          )}
+        </For>
+      </tbody>
+    </table>
+  );
+}
+
+/** The stages after the first: each its time after the stage before (empty: at any time later) and its lines. */
+function Stages() {
+  const stages = () => (st()?.tools?.pattern?.stages ?? []) as { pattern: { terms: { line: string; level: string; edge: string }[] }; within: number | null }[];
+  return (
+    <>
+      <For each={stages()}>
+        {(s, k) => (
+          <div class="stage" data-pattern-stage={k() + 2}>
+            <div class="row wrap">
+              <b>{t('pattern.stage')} {k() + 2}</b>
+              {t('pattern.within')}{' '}
+              <input
+                class="num"
+                data-within={k()}
+                placeholder={t('pattern.any_time')}
+                value={s.within === null ? '' : secsText(s.within)}
+                onChange={(e) => {
+                  const v = e.currentTarget.value.trim();
+                  const w = v ? parseSecs(v) : null;
+                  if (v && (w === null || w <= 0)) return;
+                  cmd({ Pattern: { StageWithin: { stage: k(), within: w } } });
+                }}
+              />
+              <button title={t('pattern.remove_stage')} onClick={() => cmd({ Pattern: { RemoveStage: k() } })}>×</button>
+            </div>
+            <Terms terms={s.pattern.terms} stage={k()} />
+          </div>
+        )}
+      </For>
+      <div class="row wrap">
+        <button data-add-stage onClick={() => cmd({ Pattern: 'AddStage' })}>{t('pattern.add_stage')}</button>
+        <Show when={stages().length}>
+          <Dim>{t('pattern.stages_hint')}</Dim>
+        </Show>
+      </div>
+    </>
+  );
+}
+
 export function PatternPanel() {
   const ps = () => st()?.tools?.pattern;
-  const term = (n: string) => (ps()?.pattern?.terms ?? []).find((x: { line: string }) => x.line === n) ?? { level: 'X', edge: 'None' };
-  const setTerm = (line: string, level: string, edge: string) => cmd({ Pattern: { Term: { line, level, edge } } });
   const width = () => ps()?.pattern?.width ?? null;
   const ofValue = () => {
     const w = width();
@@ -365,34 +666,7 @@ export function PatternPanel() {
       <div class="row">
         <ScopeSelect name="pattern" now={ps()?.scope ?? 'View'} on={(s) => cmd({ Pattern: { Scope: s } })} />
       </div>
-      <table class="grid pattern">
-        <thead>
-          <tr><th>{t('periods.line')}</th><th>{t('pattern.level')}</th><th>{t('pattern.edge')}</th></tr>
-        </thead>
-        <tbody>
-          <For each={st()?.doc?.lines ?? []}>
-            {(n: string) => (
-              <tr data-pattern-line={n}>
-                <td>{n}</td>
-                <td>
-                  <For each={[['X', 'X'], ['Low', '0'], ['High', '1']]}>
-                    {([l, s]) => (
-                      <button classList={{ on: term(n).level === l }} data-level={l} onClick={() => setTerm(n, l, term(n).edge)}>{s}</button>
-                    )}
-                  </For>
-                </td>
-                <td>
-                  <For each={[['None', '–', ''], ['Rising', '↑', 'pattern.rising'], ['Falling', '↓', 'pattern.falling'], ['Any', '↕', 'pattern.either']]}>
-                    {([e, s, k]) => (
-                      <button classList={{ on: term(n).edge === e }} data-edge={e} title={k ? t(k) : ''} onClick={() => setTerm(n, term(n).level, e)}>{s}</button>
-                    )}
-                  </For>
-                </td>
-              </tr>
-            )}
-          </For>
-        </tbody>
-      </table>
+      <Terms terms={ps()?.pattern?.terms ?? []} stage={null} />
       <div class="row wrap">
         {t('pattern.width')}{' '}
         <select
@@ -421,6 +695,7 @@ export function PatternPanel() {
           </Show>
         </Show>
       </div>
+      <Stages />
       <div class="row">
         <button class="primary" data-pattern-run onClick={() => cmd({ Pattern: 'Run' })}>{t('pattern.search')}</button>
         <button onClick={() => cmd({ Pattern: 'Clear' })}>{t('pattern.clear')}</button>

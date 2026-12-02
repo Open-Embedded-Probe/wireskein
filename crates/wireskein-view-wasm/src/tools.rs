@@ -15,7 +15,22 @@ pub fn state(s: &Session) -> Value {
             "scope": s.measures.scope,
             "lines": s.measures.lines,
             "levels": s.measures.levels,
+            // the quantities shown and the limits (the view has them as text too)
+            "setup": s.measures.setup,
             "view": s.measure_view(),
+        },
+        // the delay between two lines (the rows asked apart: `delay_rows`)
+        "delays": {
+            "from": s.delays.from,
+            "from_edge": s.delays.from_edge,
+            "to": s.delays.to,
+            "to_edge": s.delays.to_edge,
+            "scope": s.delays.scope,
+            "bins": s.delays.bins,
+            "limit": s.delays.limit,
+            "busy": s.delays.job.is_some(),
+            "shown": s.delays.shown,
+            "view": s.delay_view(),
         },
         "periods": {
             "line": s.periods.line,
@@ -28,6 +43,7 @@ pub fn state(s: &Session) -> Value {
         },
         "pattern": {
             "pattern": p.pattern,
+            "stages": p.stages,
             "scope": p.scope,
             "busy": p.job.is_some(),
             "searched": p.found.is_some(),
