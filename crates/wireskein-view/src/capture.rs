@@ -286,6 +286,14 @@ fn soft_pattern(
         P::Scope(_) | P::Run | P::Next | P::Prev | P::Show(_) => {
             return Err("a software trigger's pattern is not searched".into());
         }
+        // the trigger sees the lines as they stream, not an analysis's words: a bus's value is a decoded-value
+        // trigger's (uart / i2c / spi); none asked is nothing to do
+        P::Bus(None) | P::StageBus { bus: None, .. } => {}
+        P::Bus(Some(_)) | P::StageBus { .. } | P::BusText { .. } => {
+            return Err(
+                "a software trigger's pattern takes no bus value: trigger on a decoded value (uart, i2c, spi)".into(),
+            );
+        }
     }
     Ok(())
 }
