@@ -18,6 +18,10 @@ wireskein-gui [FILE | RUN_DIR] [options]
   --present auto|novsync|fifo|immediate|mailbox   the present mode (the bench: novsync)
   --latency N           frames the CPU may run ahead of the GPU (1)
   --backend dx12|vulkan|gl|metal   wgpu's backend (as WGPU_BACKEND)
+  --listen              serve the automation API on 127.0.0.1 (provisional; its token in gui-remote.json beside
+                        the config file, only the user can read it)
+  --port N              the API's port (0: any free one, the default; the token file tells it)
+  --listen-file PATH    where the token file goes (else WIRESKEIN_GUI_REMOTE, else beside the config file)
   --no-config           neither read nor write the config file
   --version             the version
   -h, --help            this";
@@ -39,9 +43,15 @@ pub struct Args {
     pub latency: Option<u32>,
     pub backend: Option<String>,
     pub no_config: bool,
+    /// the automation API served (`remote`), on this port (0: any free one), its token written to this file
+    pub listen: bool,
+    pub port: u16,
+    pub listen_file: Option<PathBuf>,
 }
 
 /// What the command line wants done.
+// (made once, at the start: its size does not matter)
+#[allow(clippy::large_enum_variant)]
 pub enum Parsed {
     Run(Args),
     Print(String),
@@ -76,6 +86,9 @@ pub fn parse(args: &[String]) -> Parsed {
                 "--latency" => a.latency = next("--latency")?.parse().ok(),
                 "--backend" => a.backend = Some(next("--backend")?),
                 "--no-config" => a.no_config = true,
+                "--listen" => a.listen = true,
+                "--port" => a.port = next("--port")?.parse().map_err(|_| "--port N: a port number")?,
+                "--listen-file" => a.listen_file = Some(PathBuf::from(next("--listen-file")?)),
                 "--size" => {
                     let s = next("--size")?;
                     let (w, h) = s.split_once('x').ok_or("--size WxH")?;
@@ -128,6 +141,12 @@ mod tests {
             (2, Some(100_000_000), (800.0, 600.0), Some(false))
         );
         assert!(a.bench.is_some());
+        let Parsed::Run(a) = p("--listen --port 8123 --listen-file r.json") else {
+            panic!()
+        };
+        assert_eq!((a.listen, a.port), (true, 8123));
+        assert_eq!(a.listen_file.unwrap().to_string_lossy(), "r.json");
+        assert!(matches!(p("--port x"), Parsed::Fail(_)));
         assert!(matches!(p("--part"), Parsed::Fail(_)));
         assert!(matches!(p("--nope"), Parsed::Fail(_)));
     }

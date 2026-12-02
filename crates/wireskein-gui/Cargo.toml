@@ -30,6 +30,8 @@ serde_json = "1"
 rfd = "0.18"
 # PNG of the view
 miniz_oxide = "0.9"
+# the automation API's token
+getrandom = "0.4"
 # --bench: egui's, eframe's and egui-wgpu's profiling scopes as tracing spans, timed by a small subscriber of our own
 profiling = { version = "1", default-features = false, features = ["profile-with-tracing"] }
 tracing-core = { version = "0.1", default-features = false, features = ["std"] }

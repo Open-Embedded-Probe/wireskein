@@ -103,11 +103,13 @@ pub enum Tab {
     Terminal(u32),
     /// the analysis settings (definitions directories) and its export
     AnalysisSettings,
+    /// the delay between two lines (`tools`)
+    Delays,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 17] = [
+    pub const SINGLE: [Tab; 18] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -125,6 +127,7 @@ impl Tab {
         Tab::Periods,
         Tab::Pattern,
         Tab::AnalysisSettings,
+        Tab::Delays,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -148,6 +151,7 @@ impl Tab {
             Tab::Pattern => "panel.pattern",
             Tab::Terminal(_) => "panel.terminal",
             Tab::AnalysisSettings => "panel.analysis_settings",
+            Tab::Delays => "panel.delays",
         }
     }
 }
@@ -408,6 +412,13 @@ pub struct App {
     /// `u`), the others are parked (`tabs`)
     pub tabs: Vec<crate::tabs::TabSlot>,
     pub(crate) next_tab: u64,
+    /// a tab's name being typed in the tab bar
+    pub renaming: Option<crate::tabs::Renaming>,
+    /// a tab being dragged along the tab bar (its index)
+    pub(crate) tab_drag: Option<usize>,
+    /// the automation API served (`remote`), and its commands waiting for their jobs
+    pub remote: Option<crate::remote::Server>,
+    pub(crate) remote_waits: Vec<crate::remote::Waiting>,
     /// a tab being closed (its question about what is unsaved waits)
     pub(crate) closing_tab: Option<u64>,
     /// the window closing: the tabs still to ask about what is unsaved
@@ -675,7 +686,15 @@ impl App {
             config_saved: Instant::now(),
             workers: threads.then(|| Workers::new(2, Some(ctx.clone()))),
             capture_threads: threads.then(|| crate::capture::CaptureThreads::new(Some(ctx.clone()))),
-            tabs: vec![crate::tabs::TabSlot { key: 1, parked: None }],
+            tabs: vec![crate::tabs::TabSlot {
+                key: 1,
+                parked: None,
+                name: None,
+            }],
+            renaming: None,
+            tab_drag: None,
+            remote: None,
+            remote_waits: vec![],
             next_tab: 2,
             closing_tab: None,
             quitting: None,
@@ -695,6 +714,10 @@ impl App {
             title: String::new(),
             pending_init: false,
         };
+        // the automation API, when asked for (the command line, or kept on in the config)
+        if app.args.listen || app.config.listen {
+            app.set_remote(ctx, true);
+        }
         if let Some(n) = app.args.synth {
             let lines = app.args.lines;
             app.open_with(Command::OpenSynth { changes: n, lines }, None);
@@ -938,7 +961,8 @@ impl App {
                 UiAction::ShowStats => self.show_tab(Tab::Stats),
                 UiAction::ShowPeriods => self.show_tab(Tab::Periods),
                 UiAction::ShowPattern => self.show_tab(Tab::Pattern),
-                UiAction::ShowDelays | UiAction::RenameTab => {}
+                UiAction::ShowDelays => self.show_tab(Tab::Delays),
+                UiAction::RenameTab => self.begin_rename(self.active_tab()),
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
                 UiAction::NextTab => self.switch_tab((self.active_tab() + 1) % self.tabs.len()),
@@ -1034,6 +1058,8 @@ impl App {
         let mut panels: Vec<Tab> = vec![];
         let mut layout: Option<String> = None;
         let mut save_layout = false;
+        let mut toggle_remote = false;
+        let serving = self.remote.as_ref().map(|r| r.url());
         egui::MenuBar::new().ui(ui, |ui| {
             ui.strong("WireSkein");
             ui.menu_button(t("menu.file"), |ui| {
@@ -1083,6 +1109,16 @@ impl App {
                         ui.close();
                     }
                 }
+                ui.separator();
+                // the automation API: programs and AI agents on this computer read and drive the app
+                let r = match &serving {
+                    Some(url) => ui.button(format!("{}  ({url})", t("remote.off"))),
+                    None => ui.button(t("remote.on")),
+                };
+                if r.on_hover_text(t("remote.hint")).clicked() {
+                    toggle_remote = true;
+                    ui.close();
+                }
             });
             ui.menu_button(t("menu.view"), |ui| {
                 for id in [
@@ -1125,6 +1161,9 @@ impl App {
                     "pattern.show",
                     "pattern.next",
                     "pattern.prev",
+                    "stats.next_fail",
+                    "stats.prev_fail",
+                    "delays.show",
                     "job.cancel_all",
                 ] {
                     if ui.button(label(id)).clicked() {
@@ -1238,6 +1277,12 @@ impl App {
         if save_layout && let Ok(v) = serde_json::to_value(&self.dock) {
             let n = format!("{} {}", t("ui.layout"), self.config.layouts.len() + 1);
             self.config.layouts.insert(n, v);
+            self.config_dirty = true;
+        }
+        if toggle_remote {
+            let on = self.remote.is_none();
+            self.set_remote(ui.ctx(), on);
+            self.config.listen = on;
             self.config_dirty = true;
         }
     }
@@ -1390,6 +1435,8 @@ impl App {
                 let _ = p.s.apply(Command::Fit);
             }
         }
+        // the automation API's requests answered (before the deliveries: a command waiting takes its own)
+        self.pump_remote(&ctx);
         // what jobs made for the frontend (an export to save, annotations kept)
         while let Some(d) = self.s.take_delivery() {
             self.ctx().delivered(d);
@@ -1912,6 +1959,7 @@ impl TabViewer for Viewer<'_, '_> {
             Tab::Stats => crate::tools::stats(ui, &mut self.cx),
             Tab::Periods => crate::tools::periods(ui, &mut self.cx),
             Tab::Pattern => crate::tools::pattern(ui, &mut self.cx),
+            Tab::Delays => crate::tools::delays(ui, &mut self.cx),
             other => {
                 crate::panels::panel(ui, &mut self.cx, other);
                 self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;

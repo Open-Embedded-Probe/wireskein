@@ -75,6 +75,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // the tabs
     ("tab.rename", "Rename", "名前を変える"),
     (
+        "tab.drag_hint",
+        "Drag along the bar to move it; double-click to rename it",
+        "バーに沿ってドラッグで動かす・ダブルクリックで名前を変える",
+    ),
+    (
         "tab.name",
         "The tab's name (empty: the recording's)",
         "タブの名前（空なら記録の名前）",

@@ -8,8 +8,11 @@ use egui_extras::{Column, TableBuilder};
 use std::collections::HashMap;
 use wireskein_view::Session;
 use wireskein_view::command::{Command, ViewId};
+use wireskein_view::delay::{DelayCmd, EdgeSel};
+use wireskein_view::limits::Quantity;
+use wireskein_view::pattern::Stage;
 use wireskein_view::pattern::{Cmp, Edge, Level, PatternCmd, WidthCond, WidthOf};
-use wireskein_view::stats::{Levels, MeasureCmd, PeriodCmd, Scope, Width};
+use wireskein_view::stats::{Levels, MeasureCmd, MeasureLineView, PeriodCmd, RowCheck, Scope, Width};
 use wireskein_view::time::parse_secs;
 
 /// What the tools' panels keep while they are typed (a tab's own).
@@ -25,6 +28,102 @@ pub struct ToolsUi {
     /// the analog levels as typed
     pub lo: String,
     pub hi: String,
+    /// each line's quantity's limit as typed (its minimum and maximum), until set
+    pub limits: HashMap<(String, Quantity), (String, String)>,
+    /// the delay's limit as typed
+    pub delay_lo: String,
+    pub delay_hi: String,
+    /// each stage's time (after the first) as typed
+    pub within: HashMap<usize, String>,
+}
+
+/// A row's limit and its verdict: the limit, then ✓ or × with how many failed (nothing without a limit).
+fn verdict(ui: &mut egui::Ui, cx: &Ctx, c: &RowCheck) {
+    let pal = cx.u.pal;
+    match c.fail {
+        None => {
+            ui.label("");
+        }
+        Some(fail) => {
+            let (mark, col) = if fail {
+                (format!("× {}", c.failed), pal.fail)
+            } else {
+                ("✓".to_string(), pal.pass)
+            };
+            ui.label(RichText::new(format!("{}  {mark}", c.limit)).color(col))
+                .on_hover_text(format!(
+                    "{}: {}/{} · {}",
+                    tr(cx, if fail { "limits.fail" } else { "limits.pass" }),
+                    c.failed,
+                    c.checked,
+                    c.limit
+                ));
+        }
+    }
+}
+
+/// A line's quantities shown and their limits, to set (a menu of the line's header).
+fn limits_menu(ui: &mut egui::Ui, cx: &mut Ctx, l: &MeasureLineView, cmds: &mut Vec<Command>) {
+    let lang = cx.s.lang;
+    let t = |k| wireskein_view::text::tr(k, lang);
+    ui.label(RichText::new(t("limits.hint")).small());
+    egui::Grid::new(("limits-grid", &l.name))
+        .num_columns(5)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.strong(t("limits.shown"));
+            ui.strong("");
+            ui.strong(t("limits.lo"));
+            ui.strong(t("limits.hi"));
+            ui.strong("");
+            ui.end_row();
+            for q in &l.quantities {
+                let mut on = q.shown;
+                if ui.checkbox(&mut on, "").changed() {
+                    cmds.push(Command::Measure(MeasureCmd::Show {
+                        line: l.name.clone(),
+                        quantity: q.quantity,
+                        on,
+                    }));
+                }
+                ui.label(&q.what);
+                let key = (l.name.clone(), q.quantity);
+                let typed =
+                    cx.u.tools
+                        .limits
+                        .entry(key.clone())
+                        .or_insert_with(|| (q.min.clone(), q.max.clone()));
+                let a = ui.add(egui::TextEdit::singleline(&mut typed.0).desired_width(90.0));
+                let b = ui.add(egui::TextEdit::singleline(&mut typed.1).desired_width(90.0));
+                let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let mut set = enter;
+                let mut clear = false;
+                ui.horizontal(|ui| {
+                    set |= ui.small_button(t("limits.set")).clicked();
+                    clear = ui.small_button(t("limits.clear")).clicked();
+                });
+                if set {
+                    cmds.push(Command::Measure(MeasureCmd::LimitText {
+                        line: l.name.clone(),
+                        quantity: q.quantity,
+                        min: typed.0.clone(),
+                        max: typed.1.clone(),
+                    }));
+                }
+                if clear || set {
+                    // shown again as the core writes it
+                    cx.u.tools.limits.remove(&key);
+                }
+                if clear {
+                    cmds.push(Command::Measure(MeasureCmd::Limit {
+                        line: l.name.clone(),
+                        quantity: q.quantity,
+                        limit: None,
+                    }));
+                }
+                ui.end_row();
+            }
+        });
 }
 
 fn tr<'k>(cx: &Ctx, k: &'k str) -> &'k str {
@@ -158,6 +257,33 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     if v.range.is_some() && v.lines.is_empty() {
         ui.label(RichText::new(tr(cx, "stats.empty")).color(pal.dim));
     }
+    // the limits' failures, gone through
+    if v.limits {
+        ui.horizontal_wrapped(|ui| {
+            let col = if v.fails_total > 0 { pal.fail } else { pal.pass };
+            let n = match v.cur_fail {
+                Some(k) => format!("{} / {}", k + 1, v.fails_total),
+                None => v.fails_total.to_string(),
+            };
+            ui.label(
+                RichText::new(format!("{}: {n}", tr(cx, "limits.fails")))
+                    .color(col)
+                    .strong(),
+            );
+            if ui.small_button("◀").on_hover_text(tr(cx, "limits.prev")).clicked() {
+                cmds.push(Command::Measure(MeasureCmd::PrevFail));
+            }
+            if ui.small_button("▶").on_hover_text(tr(cx, "limits.next")).clicked() {
+                cmds.push(Command::Measure(MeasureCmd::NextFail));
+            }
+            if let Some(f) = &v.fail {
+                ui.label(RichText::new(f).small());
+            }
+        });
+        if v.scope == Scope::View && v.fails_total > 0 {
+            ui.label(RichText::new(tr(cx, "limits.whole_hint")).color(pal.dim).small());
+        }
+    }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         for (k, l) in v.lines.iter().enumerate() {
@@ -166,23 +292,47 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
             } else {
                 l.name.clone()
             };
-            egui::CollapsingHeader::new(RichText::new(title).strong())
+            let failed = l
+                .stats
+                .iter()
+                .map(|r| &r.check)
+                .chain(&l.value_checks)
+                .any(|c| c.fail == Some(true));
+            let title = if failed { format!("{title}  ×") } else { title };
+            let head = RichText::new(title).strong();
+            let head = if failed { head.color(pal.fail) } else { head };
+            egui::CollapsingHeader::new(head)
                 .id_salt(("stats-line", k, &l.name))
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new(("stats-values", k)).num_columns(2).show(ui, |ui| {
-                        for (what, val) in &l.values {
+                    ui.menu_button(tr(cx, "limits.edit"), |ui| limits_menu(ui, cx, l, &mut cmds));
+                    egui::Grid::new(("stats-values", k)).num_columns(3).show(ui, |ui| {
+                        for (i, (what, val)) in l.values.iter().enumerate() {
                             ui.label(RichText::new(what).color(pal.dim));
                             ui.label(val);
+                            match l.value_checks.get(i) {
+                                Some(c) => verdict(ui, cx, c),
+                                None => {
+                                    ui.label("");
+                                }
+                            }
                             ui.end_row();
                         }
                     });
                     if !l.stats.is_empty() {
                         egui::Grid::new(("stats-table", k))
-                            .num_columns(6)
+                            .num_columns(7)
                             .striped(true)
                             .show(ui, |ui| {
-                                for h in ["", "stats.min", "stats.mean", "stats.max", "stats.sd", "stats.n"] {
+                                for h in [
+                                    "",
+                                    "stats.min",
+                                    "stats.mean",
+                                    "stats.max",
+                                    "stats.sd",
+                                    "stats.n",
+                                    "limits.col",
+                                ] {
                                     ui.label(RichText::new(if h.is_empty() { "" } else { tr(cx, h) }).strong());
                                 }
                                 ui.end_row();
@@ -193,6 +343,7 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
                                     ui.label(&r.max);
                                     ui.label(&r.sd);
                                     ui.label(r.n.to_string());
+                                    verdict(ui, cx, &r.check);
                                     ui.end_row();
                                 }
                             });
@@ -367,7 +518,7 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         }
     });
-    histogram(ui, cx, &v);
+    histogram(ui, cx, &Hist::of_periods(&v));
     ui.label(RichText::new(tr(cx, "periods.hint")).color(pal.dim).small());
     ui.separator();
     rows(ui, cx, v.rows, &mut cmds);
@@ -376,8 +527,41 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
+/// A histogram as the core gives it (every period's, the delays').
+struct Hist<'a> {
+    bars: &'a [wireskein_view::stats::HistBar],
+    below: u64,
+    above: u64,
+    peak: u64,
+    lo: &'a str,
+    hi: &'a str,
+}
+
+impl<'a> Hist<'a> {
+    fn of_periods(v: &'a wireskein_view::stats::PeriodView) -> Hist<'a> {
+        Hist {
+            bars: &v.bars,
+            below: v.below,
+            above: v.above,
+            peak: v.peak,
+            lo: &v.lo,
+            hi: &v.hi,
+        }
+    }
+    fn of_delays(v: &'a wireskein_view::delay::DelayView) -> Hist<'a> {
+        Hist {
+            bars: &v.bars,
+            below: v.below,
+            above: v.above,
+            peak: v.peak,
+            lo: &v.lo,
+            hi: &v.hi,
+        }
+    }
+}
+
 /// The histogram's bars (outliers in the error colour), with what lies past its range at either end.
-fn histogram(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::stats::PeriodView) {
+fn histogram(ui: &mut egui::Ui, cx: &Ctx, v: &Hist) {
     let pal = cx.u.pal;
     let w = ui.available_width().max(120.0);
     let (resp, painter) = ui.allocate_painter(vec2(w, 110.0), Sense::hover());
@@ -409,7 +593,7 @@ fn histogram(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::stats::PeriodView)
         bar(k, v.below, true);
         k += 1;
     }
-    for b in &v.bars {
+    for b in v.bars {
         bar(k, b.count, b.outlier);
         k += 1;
     }
@@ -420,14 +604,14 @@ fn histogram(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::stats::PeriodView)
     painter.text(
         pos2(r.left() + 2.0, r.bottom() - 2.0),
         egui::Align2::LEFT_BOTTOM,
-        &v.lo,
+        v.lo,
         font.clone(),
         pal.dim,
     );
     painter.text(
         pos2(r.right() - 2.0, r.bottom() - 2.0),
         egui::Align2::RIGHT_BOTTOM,
-        &v.hi,
+        v.hi,
         font,
         pal.dim,
     );
@@ -520,6 +704,360 @@ fn rows(ui: &mut egui::Ui, cx: &mut Ctx, n: usize, cmds: &mut Vec<Command>) {
         });
 }
 
+/// The delay between two lines: line A and its edges, line B and its edges, the scope, a limit; the statistics,
+/// the histogram, the rows (a click shows the delay, the cursors on its two edges).
+pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let Some(d) = cx.s.doc.as_ref() else {
+        ui.label(tr(cx, "doc.none"));
+        return;
+    };
+    let mut cmds = vec![];
+    let pal = cx.u.pal;
+    let p = &cx.s.delays;
+    let lines: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
+    let edge_buttons = |ui: &mut egui::Ui, now: EdgeSel| -> Option<EdgeSel> {
+        let mut out = None;
+        for e in EdgeSel::ALL {
+            if ui
+                .selectable_label(now == e, e.arrow())
+                .on_hover_text(tr(cx, e.text_key()))
+                .clicked()
+            {
+                out = Some(e);
+            }
+        }
+        out
+    };
+    egui::Grid::new("delays-form").num_columns(3).show(ui, |ui| {
+        for (k, line, edge) in [("delay.from", &p.from, p.from_edge), ("delay.to", &p.to, p.to_edge)] {
+            ui.label(tr(cx, k));
+            let mut pick = None;
+            egui::ComboBox::from_id_salt(("delays-line", k))
+                .selected_text(line.clone().unwrap_or("–".into()))
+                .show_ui(ui, |ui| {
+                    for n in &lines {
+                        if ui.selectable_label(line.as_ref() == Some(n), n).clicked() {
+                            pick = Some((Some(n.clone()), edge));
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                if let Some(e) = edge_buttons(ui, edge) {
+                    pick = Some((line.clone(), e));
+                }
+            });
+            if let Some((line, edge)) = pick {
+                cmds.push(Command::Delays(if k == "delay.from" {
+                    DelayCmd::From { line, edge }
+                } else {
+                    DelayCmd::To { line, edge }
+                }));
+            }
+            ui.end_row();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if let Some(s) = scope_combo(ui, cx, "delays-scope", p.scope) {
+            cmds.push(Command::Delays(DelayCmd::Scope(s)));
+        }
+        ui.label(tr(cx, "periods.bins"));
+        let mut bins = p.bins;
+        if ui.add(egui::DragValue::new(&mut bins).range(4..=1024)).changed() {
+            cmds.push(Command::Delays(DelayCmd::Bins(bins)));
+        }
+    });
+    // the limit (setup / hold): a minimum, a maximum or both
+    let lim = p.limit;
+    let t = &mut cx.u.tools;
+    if t.delay_lo.is_empty()
+        && t.delay_hi.is_empty()
+        && let Some(l) = lim
+    {
+        let f = |x: Option<f64>| {
+            x.map(|x| wireskein_view::time::fmt_time(x).replace(' ', ""))
+                .unwrap_or_default()
+        };
+        t.delay_lo = f(l.min);
+        t.delay_hi = f(l.max);
+    }
+    let lang = cx.s.lang;
+    let tl = |k| wireskein_view::text::tr(k, lang);
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tl("delay.limit"));
+        let a = ui.add(
+            egui::TextEdit::singleline(&mut t.delay_lo)
+                .desired_width(70.0)
+                .hint_text(tl("limits.lo")),
+        );
+        ui.label("–");
+        let b = ui.add(
+            egui::TextEdit::singleline(&mut t.delay_hi)
+                .desired_width(70.0)
+                .hint_text(tl("limits.hi")),
+        );
+        let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.small_button(tl("limits.set")).clicked() || enter {
+            cmds.push(Command::Delays(DelayCmd::LimitText {
+                min: t.delay_lo.clone(),
+                max: t.delay_hi.clone(),
+            }));
+        }
+        if ui.small_button(tl("limits.clear")).clicked() {
+            t.delay_lo.clear();
+            t.delay_hi.clear();
+            cmds.push(Command::Delays(DelayCmd::Limit(None)));
+        }
+    });
+    ui.label(RichText::new(tl("delay.hint")).color(pal.dim).small());
+    let p = &cx.s.delays;
+    if p.from.is_none() || p.to.is_none() {
+        ui.label(RichText::new(tr(cx, "delay.pick")).color(pal.dim));
+    }
+    if p.job.is_some() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(tr(cx, "stats.busy")).color(pal.dim).small());
+        });
+    }
+    let Some(v) = cx.s.delay_view() else {
+        for c in cmds {
+            cx.run(c);
+        }
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&v.title).strong());
+        ui.label(format!("{}: {}", tr(cx, "periods.rows"), v.rows));
+        if v.unmatched > 0 {
+            ui.label(RichText::new(format!("{}: {}", tr(cx, "delay.unmatched"), v.unmatched)).color(pal.dim));
+        }
+        ui.label(
+            RichText::new(format!("{}: {}", tr(cx, "periods.outliers"), v.outliers)).color(if v.outliers > 0 {
+                pal.warn
+            } else {
+                pal.dim
+            }),
+        );
+        if ui
+            .small_button("◀")
+            .on_hover_text(tr(cx, "periods.prev_outlier"))
+            .clicked()
+        {
+            cmds.push(Command::Delays(DelayCmd::PrevOutlier));
+        }
+        if ui
+            .small_button("▶")
+            .on_hover_text(tr(cx, "periods.next_outlier"))
+            .clicked()
+        {
+            cmds.push(Command::Delays(DelayCmd::NextOutlier));
+        }
+    });
+    if !v.limit.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            let col = if v.fails > 0 { pal.fail } else { pal.pass };
+            let mark = if v.fails > 0 { "×" } else { "✓" };
+            ui.label(
+                RichText::new(format!("{} {}: {} {mark}", tr(cx, "delay.fails"), v.limit, v.fails))
+                    .color(col)
+                    .strong(),
+            );
+            if ui.small_button("◀").on_hover_text(tr(cx, "delay.prev_fail")).clicked() {
+                cmds.push(Command::Delays(DelayCmd::PrevFail));
+            }
+            if ui.small_button("▶").on_hover_text(tr(cx, "delay.next_fail")).clicked() {
+                cmds.push(Command::Delays(DelayCmd::NextFail));
+            }
+        });
+    }
+    if v.truncated {
+        ui.label(RichText::new(tr(cx, "periods.truncated")).color(pal.warn).small());
+    }
+    egui::Grid::new("delays-stats")
+        .num_columns(6)
+        .striped(true)
+        .show(ui, |ui| {
+            for h in [
+                "stats.min",
+                "stats.mean",
+                "stats.max",
+                "periods.jitter",
+                "periods.pp",
+                "stats.n",
+            ] {
+                ui.label(RichText::new(tr(cx, h)).strong());
+            }
+            ui.end_row();
+            for x in [&v.min, &v.mean, &v.max, &v.sd, &v.pp] {
+                ui.label(x);
+            }
+            ui.label(v.n.to_string());
+            ui.end_row();
+        });
+    histogram(ui, cx, &Hist::of_delays(&v));
+    ui.separator();
+    // every delay as a row (only the rows in view asked for)
+    let shown = cx.s.delays.shown;
+    let mut table = TableBuilder::new(ui)
+        .id_salt("delays-rows")
+        .striped(true)
+        .sense(Sense::click())
+        .column(Column::auto().at_least(40.0))
+        .columns(Column::auto().at_least(90.0), 3);
+    if let Some(i) = shown {
+        table = table.scroll_to_row(i, None);
+    }
+    table
+        .header(18.0, |mut h| {
+            for k in ["col.index", "delay.from", "delay.to", "delay.delay"] {
+                h.col(|ui| {
+                    ui.strong(tr(cx, k));
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(18.0, v.rows, |mut row| {
+                let i = row.index();
+                let Some(r) = cx.s.delay_rows(i, 1).pop() else { return };
+                row.set_selected(r.shown);
+                let col = if r.fail {
+                    Some(pal.fail)
+                } else if r.outlier {
+                    Some(pal.warn)
+                } else {
+                    None
+                };
+                let cell = |s: &str| match col {
+                    Some(c) => RichText::new(s).color(c),
+                    None => RichText::new(s),
+                };
+                row.col(|ui| {
+                    ui.label(cell(&i.to_string()));
+                });
+                row.col(|ui| {
+                    ui.label(&r.from);
+                });
+                row.col(|ui| {
+                    ui.label(&r.to);
+                });
+                row.col(|ui| {
+                    ui.label(cell(&r.delay));
+                });
+                if row.response().clicked() {
+                    cmds.push(Command::Delays(DelayCmd::Show(i)));
+                }
+            });
+        });
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// A stage's lines: per line a level and an edge (stage None: the first, else a stage after it).
+fn terms_grid(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    id: &str,
+    lines: &[String],
+    pat: &wireskein_view::pattern::Pattern,
+    stage: Option<usize>,
+    cmds: &mut Vec<Command>,
+) {
+    let term = |line: &String, level: Level, edge: Edge| match stage {
+        None => PatternCmd::Term {
+            line: line.clone(),
+            level,
+            edge,
+        },
+        Some(k) => PatternCmd::StageTerm {
+            stage: k,
+            line: line.clone(),
+            level,
+            edge,
+        },
+    };
+    egui::Grid::new(id).num_columns(3).striped(true).show(ui, |ui| {
+        ui.strong(tr(cx, "periods.line"));
+        ui.strong(tr(cx, "pattern.level"));
+        ui.strong(tr(cx, "pattern.edge"));
+        ui.end_row();
+        for n in lines {
+            let t = pat.term(n);
+            let (level, edge) = t.map(|t| (t.level, t.edge)).unwrap_or_default();
+            ui.label(n);
+            ui.horizontal(|ui| {
+                for (l, s) in [(Level::X, "X"), (Level::Low, "0"), (Level::High, "1")] {
+                    if ui.selectable_label(level == l, s).clicked() {
+                        cmds.push(Command::Pattern(term(n, l, edge)));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                for (e, s, k) in [
+                    (Edge::None, "–", ""),
+                    (Edge::Rising, "↑", "pattern.rising"),
+                    (Edge::Falling, "↓", "pattern.falling"),
+                    (Edge::Any, "↕", "pattern.either"),
+                ] {
+                    let r = ui.selectable_label(edge == e, s);
+                    let r = if k.is_empty() { r } else { r.on_hover_text(tr(cx, k)) };
+                    if r.clicked() {
+                        cmds.push(Command::Pattern(term(n, level, e)));
+                    }
+                }
+            });
+            ui.end_row();
+        }
+    });
+}
+
+/// The stages after the first: each its time after the stage before (empty: at any time later) and its lines.
+fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Command>) {
+    let st: Vec<Stage> = cx.s.pattern.stages.clone();
+    for (k, s) in st.iter().enumerate() {
+        ui.separator();
+        let mut remove = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("{} {}", tr(cx, "pattern.stage"), k + 2));
+            ui.label(tr(cx, "pattern.within"));
+            let text = cx.u.tools.within.entry(k).or_insert_with(|| {
+                s.within
+                    .map(|w| wireskein_view::time::fmt_time(w).replace(' ', ""))
+                    .unwrap_or_default()
+            });
+            let r = ui.add(
+                egui::TextEdit::singleline(text)
+                    .desired_width(80.0)
+                    .hint_text(wireskein_view::text::tr("pattern.any_time", cx.s.lang)),
+            );
+            if r.lost_focus() {
+                let within = parse_secs(text, false).filter(|w| *w > 0.0);
+                if within != s.within {
+                    cmds.push(Command::Pattern(PatternCmd::StageWithin { stage: k, within }));
+                }
+            }
+            remove = ui
+                .small_button("×")
+                .on_hover_text(wireskein_view::text::tr("pattern.remove_stage", cx.s.lang))
+                .clicked();
+        });
+        if remove {
+            cmds.push(Command::Pattern(PatternCmd::RemoveStage(k)));
+            cx.u.tools.within.clear();
+            continue;
+        }
+        terms_grid(ui, cx, &format!("pattern-stage-{k}"), lines, &s.pattern, Some(k), cmds);
+    }
+    ui.horizontal(|ui| {
+        if ui.button(tr(cx, "pattern.add_stage")).clicked() {
+            cmds.push(Command::Pattern(PatternCmd::AddStage));
+        }
+        if !st.is_empty() {
+            ui.label(RichText::new(tr(cx, "pattern.stages_hint")).color(cx.u.pal.dim).small());
+        }
+    });
+}
+
 /// The pattern search: per line a level and an edge, a width condition, the scope; searching, the hits.
 pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
     let Some(d) = cx.s.doc.as_ref() else {
@@ -536,56 +1074,15 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::Pattern(PatternCmd::Scope(s)));
         }
     });
+    let first = ps.pattern.clone();
     egui::ScrollArea::vertical()
         .id_salt("pattern-lines")
         .max_height(ui.available_height() * 0.55)
         .show(ui, |ui| {
-            egui::Grid::new("pattern-grid")
-                .num_columns(3)
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.strong(tr(cx, "periods.line"));
-                    ui.strong(tr(cx, "pattern.level"));
-                    ui.strong(tr(cx, "pattern.edge"));
-                    ui.end_row();
-                    for n in &lines {
-                        let t = ps.pattern.term(n);
-                        let (level, edge) = t.map(|t| (t.level, t.edge)).unwrap_or_default();
-                        ui.label(n);
-                        ui.horizontal(|ui| {
-                            for (l, s) in [(Level::X, "X"), (Level::Low, "0"), (Level::High, "1")] {
-                                if ui.selectable_label(level == l, s).clicked() {
-                                    cmds.push(Command::Pattern(PatternCmd::Term {
-                                        line: n.clone(),
-                                        level: l,
-                                        edge,
-                                    }));
-                                }
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            for (e, s, k) in [
-                                (Edge::None, "–", ""),
-                                (Edge::Rising, "↑", "pattern.rising"),
-                                (Edge::Falling, "↓", "pattern.falling"),
-                                (Edge::Any, "↕", "pattern.either"),
-                            ] {
-                                let r = ui.selectable_label(edge == e, s);
-                                let r = if k.is_empty() { r } else { r.on_hover_text(tr(cx, k)) };
-                                if r.clicked() {
-                                    cmds.push(Command::Pattern(PatternCmd::Term {
-                                        line: n.clone(),
-                                        level,
-                                        edge: e,
-                                    }));
-                                }
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
+            terms_grid(ui, cx, "pattern-grid", &lines, &first, None, &mut cmds);
+            width_row(ui, cx, &lines, &mut cmds);
+            stages(ui, cx, &lines, &mut cmds);
         });
-    width_row(ui, cx, &lines, &mut cmds);
     let empty = cx.s.pattern.pattern.is_empty();
     let mut clear = false;
     ui.horizontal(|ui| {
@@ -603,6 +1100,7 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
     if clear {
         cx.u.tools.width_a.clear();
         cx.u.tools.width_b.clear();
+        cx.u.tools.within.clear();
     }
     let ps = &cx.s.pattern;
     ui.horizontal(|ui| {

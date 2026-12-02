@@ -24,6 +24,7 @@ pub mod meter;
 pub mod panels;
 pub mod png;
 pub mod prof;
+pub mod remote;
 pub mod steer;
 pub mod tabs;
 pub mod theme;

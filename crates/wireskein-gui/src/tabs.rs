@@ -47,10 +47,22 @@ pub struct Parked {
     pub ui: TabUi,
 }
 
-/// A tab: its key (the tag of its jobs and captures) and, while it is behind, what it holds.
+/// A tab: its key (the tag of its jobs and captures), the name the user gave it, and, while it is behind, what it
+/// holds.
 pub struct TabSlot {
     pub key: u64,
     pub parked: Option<Box<Parked>>,
+    /// shown in place of its recording's title (None: the recording's)
+    pub name: Option<String>,
+}
+
+/// A tab's name being typed (`App::renaming`): the tab's key and the text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Renaming {
+    pub key: u64,
+    pub text: String,
+    /// the field to take the keys on its first frame
+    pub focus: bool,
 }
 
 /// The per-tab parts of the app's `Ui` and a parked tab's swapped.
@@ -84,6 +96,17 @@ pub fn title(s: &Session) -> String {
             format!("{}{dot}", d.title)
         }
         None => tr("tab.empty", s.lang).to_string(),
+    }
+}
+
+/// A tab's title with the name the user gave it (its recording's dot kept).
+pub fn named_title(s: &Session, name: Option<&str>) -> String {
+    match name {
+        Some(n) => {
+            let dot = if s.unsaved().is_some() { " •" } else { "" };
+            format!("{n}{dot}")
+        }
+        None => title(s),
     }
 }
 
@@ -195,6 +218,7 @@ impl App {
             at,
             TabSlot {
                 key,
+                name: None,
                 parked: Some(Box::new(Parked {
                     s,
                     dock,
@@ -317,34 +341,125 @@ impl App {
         }
     }
 
-    /// The tab bar: a tab for each recording (its title, a dot while something is unsaved), × to close, + for a
-    /// new one.
+    /// Tab `from` moved to place `to` (the others closing up); the tab in front stays in front.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+    }
+
+    /// Tab i named (None or empty: its recording's title again).
+    pub fn rename_tab(&mut self, i: usize, name: Option<String>) {
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        }
+    }
+
+    /// Tab i's title as the tab bar shows it.
+    pub fn tab_title(&self, i: usize) -> String {
+        match self.tab_session(i) {
+            Some(s) => named_title(s, self.tabs[i].name.as_deref()),
+            None => String::new(),
+        }
+    }
+
+    /// The tab in front's name to be typed (`UiAction::RenameTab`, a double click on it).
+    pub fn begin_rename(&mut self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let text = t
+            .name
+            .clone()
+            .or_else(|| {
+                self.tab_session(i)
+                    .and_then(|s| s.doc.as_ref().map(|d| d.title.clone()))
+            })
+            .unwrap_or_default();
+        self.renaming = Some(Renaming {
+            key: t.key,
+            text,
+            focus: true,
+        });
+    }
+
+    /// The tab bar: a tab for each recording (its title or the name given, a dot while something is unsaved), ×
+    /// to close, + for a new one; a tab dragged along the bar moves there, a double click renames it.
     pub(crate) fn tab_bar(&mut self, ui: &mut egui::Ui) {
         let lang = self.s.lang;
         let a = self.active_tab();
         let mut go: Option<usize> = None;
         let mut close: Option<usize> = None;
         let mut new = false;
+        let mut rename: Option<usize> = None;
+        let mut renamed: Option<(usize, Option<String>)> = None;
+        let mut drop_from: Option<(usize, f32)> = None;
+        let mut rects: Vec<egui::Rect> = vec![];
+        let dragging = self.tab_drag;
         egui::ScrollArea::horizontal().id_salt("tab-bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for i in 0..self.tabs.len() {
                     let Some(s) = self.tab_session(i) else { continue };
                     let busy = s.busy();
-                    let mut text = RichText::new(title(s));
+                    let shown = named_title(s, self.tabs[i].name.as_deref());
+                    let hover = match &s.doc {
+                        Some(d) => format!("{} · {}", d.title, tr("tab.drag_hint", lang)),
+                        None => tr("tab.drag_hint", lang).to_string(),
+                    };
+                    let key = self.tabs[i].key;
+                    if let Some(rn) = self.renaming.as_mut().filter(|r| r.key == key) {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut rn.text)
+                                .desired_width(160.0)
+                                .hint_text(tr("tab.name", lang)),
+                        );
+                        if std::mem::take(&mut rn.focus) {
+                            r.request_focus();
+                        }
+                        rects.push(r.rect);
+                        if r.lost_focus() {
+                            let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
+                            renamed = Some((i, (!esc).then(|| rn.text.clone())));
+                        }
+                        ui.separator();
+                        continue;
+                    }
+                    let mut text = RichText::new(shown);
                     if i == a {
                         text = text.strong();
                     }
-                    let r = ui.selectable_label(i == a, text);
-                    let r = match &s.doc {
-                        Some(d) => r.on_hover_text(&d.title),
-                        None => r,
-                    };
+                    let r = ui
+                        .add(egui::Button::selectable(i == a, text).sense(egui::Sense::click_and_drag()))
+                        .on_hover_text(hover);
+                    rects.push(r.rect);
                     if r.clicked() {
                         go = Some(i);
+                    }
+                    if r.double_clicked() {
+                        rename = Some(i);
                     }
                     if r.middle_clicked() {
                         close = Some(i);
                     }
+                    if r.drag_started() {
+                        self.tab_drag = Some(i);
+                    }
+                    if r.drag_stopped()
+                        && let Some(from) = self.tab_drag.take()
+                        && let Some(p) = ui.ctx().pointer_interact_pos()
+                    {
+                        drop_from = Some((from, p.x));
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button(tr("tab.rename", lang)).clicked() {
+                            rename = Some(i);
+                            ui.close();
+                        }
+                        if ui.button(tr("tab.close", lang)).clicked() {
+                            close = Some(i);
+                            ui.close();
+                        }
+                    });
                     if busy {
                         ui.spinner();
                     }
@@ -357,7 +472,42 @@ impl App {
                     new = true;
                 }
             });
+            // where a tab dragged would go: a bar between two tabs
+            if let (Some(_), Some(p)) = (dragging, ui.ctx().pointer_interact_pos())
+                && !rects.is_empty()
+            {
+                let k = drop_index(&rects.iter().map(|r| r.center().x).collect::<Vec<_>>(), p.x);
+                let x = if k < rects.len() {
+                    rects[k].left() - 2.0
+                } else {
+                    rects[rects.len() - 1].right() + 2.0
+                };
+                let y = rects[0].y_range();
+                ui.painter()
+                    .vline(x, y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
+            }
         });
+        // a tab dropped: where it goes among all the tabs drawn
+        let drop_at = drop_from.map(|(from, x)| {
+            (
+                from,
+                drop_index(&rects.iter().map(|r| r.center().x).collect::<Vec<_>>(), x),
+            )
+        });
+        if let Some((from, to)) = drop_at {
+            // the place among the others once it is taken out
+            let to = if to > from { to - 1 } else { to };
+            self.move_tab(from, to.min(self.tabs.len().saturating_sub(1)));
+        }
+        if let Some((i, name)) = renamed {
+            self.renaming = None;
+            if let Some(n) = name {
+                self.rename_tab(i, Some(n));
+            }
+        }
+        if let Some(i) = rename {
+            self.begin_rename(i);
+        }
         if let Some(i) = go {
             self.switch_tab(i);
         }
@@ -368,4 +518,9 @@ impl App {
             self.new_tab();
         }
     }
+}
+
+/// Where a tab dropped at x goes: before the first tab whose middle is right of x (the end past them all).
+pub fn drop_index(middles: &[f32], x: f32) -> usize {
+    middles.iter().position(|&m| x < m).unwrap_or(middles.len())
 }

@@ -166,7 +166,7 @@ fn at(s: &Session, t: Tick) -> Value {
 /// The session's state as the API gives it.
 pub fn state(s: &Session) -> Value {
     let recording = s.doc.as_ref().map(|d| {
-        let file = match &d.source {
+        let file: Option<String> = match &d.source {
             #[cfg(feature = "native")]
             crate::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
             _ => None,

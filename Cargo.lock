@@ -3819,6 +3819,7 @@ dependencies = [
  "egui_dock",
  "egui_extras",
  "egui_kittest",
+ "getrandom",
  "libc",
  "miniz_oxide 0.9.1",
  "profiling",

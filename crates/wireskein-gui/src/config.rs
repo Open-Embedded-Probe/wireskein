@@ -36,6 +36,8 @@ pub struct Config {
     pub capture_form: Option<wireskein_view::capture::Settings>,
     /// the definitions directories the analysis reads (their device packs)
     pub definitions: Vec<String>,
+    /// the automation API served at the start (turned on or off in the File menu)
+    pub listen: bool,
 }
 
 /// The config file's path (None where the OS gives no place for it).
