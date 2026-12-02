@@ -19,6 +19,10 @@ on:
       note:
         description: "Why this run (kept in summary.json)"
         default: ""
+      web_synth:
+        description: "The web app's synthetic 1e8 too (about 12 minutes a run on the runner's SwiftShader)"
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -171,6 +175,9 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Web app
+        env:
+          # the synthetic 1e8 takes some 12 minutes a run without a GPU: by hand only, when asked for
+          SYNTH: ${{ inputs.web_synth && '--scenario synth1e8=synth=1e8' || '' }}
         run: |
           chrome=/usr/bin/google-chrome
           "$chrome" --version
@@ -178,7 +185,7 @@ jobs:
             --repeats "$REPEATS" \
             --scenario "vcd=file=files/p4x-i1/i2c-controller-400k-nack.vcd" \
             --scenario "mixed1=file=files/examples/mixed-1.wireskein" \
-            --scenario "synth1e8=synth=1e8"
+            $SYNTH
 
       - name: Keep the reports
         if: always()
