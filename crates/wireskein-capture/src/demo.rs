@@ -1416,8 +1416,8 @@ mod tests {
     #[test]
     fn a_slow_watcher_never_holds_the_capture_back() {
         // a stream at its real pace (4 MB/s for 2.5 s) and a watcher that takes 2 s over its first Live: the device
-        // drops nothing and nothing is lost; the watcher misses what its queue could not hold, and the capture ends
-        // without waiting for it to catch up
+        // drops nothing and nothing is lost, and the capture ends without waiting for it to catch up (the watcher
+        // misses what its queue could not hold, if anything)
         let dir = scratch("slow");
         let got = Arc::new(Mutex::new(vec![]));
         let g = got.clone();
@@ -1440,9 +1440,9 @@ mod tests {
         while !got.lock().unwrap().last().is_some_and(|x: &(u64, bool)| x.1) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
+        // (whether its queue overflowed - Lives missed - turns on the machine's pace: a CI runner delivered every one;
+        // what is asserted is that the capture was not held back and the last Live came)
         let seen = got.lock().unwrap().clone();
-        let missed: u64 = seen.iter().map(|x| x.0).sum();
-        assert!(missed > 0, "{seen:?}");
         assert!(seen.last().is_some_and(|x| x.1), "the last one told: {seen:?}");
         if let Some(d) = &a.temp_dir {
             let _ = std::fs::remove_dir_all(d);
