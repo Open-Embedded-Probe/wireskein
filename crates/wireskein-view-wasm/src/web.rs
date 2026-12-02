@@ -74,6 +74,17 @@ impl WebCore {
     pub fn finish_remote(&mut self, id: f64, result: &str) {
         self.core.finish_remote(id as u64, result)
     }
+    /// Summaries of made-up lines handed out too (to the summary workers).
+    pub fn set_summaries_apart(&mut self, on: bool) {
+        self.core.set_summaries_apart(on)
+    }
+    /// A block of a summary built in a summary worker (`WebSummary`).
+    pub fn feed_remote(&mut self, id: f64, counts: Vec<u32>, ends: Vec<u8>, last: bool, progress: f64) {
+        self.core.feed_remote(id as u64, counts, ends, last, progress)
+    }
+    pub fn fail_remote(&mut self, id: f64, error: &str) {
+        self.core.fail_remote(id as u64, error)
+    }
     /// The jobs out that were cancelled (their ids).
     pub fn take_cancelled_remote(&mut self) -> Vec<f64> {
         self.core
@@ -181,6 +192,61 @@ impl WebCore {
 impl Default for WebCore {
     fn default() -> Self {
         WebCore::new()
+    }
+}
+
+/// A line's summary built apart from the session (a summary worker): the blocks it reads gathered until taken.
+#[wasm_bindgen]
+pub struct WebSummary {
+    build: wireskein_view::job::RemoteSummary,
+    counts: Vec<u32>,
+    ends: Vec<u8>,
+    last: bool,
+}
+
+#[wasm_bindgen]
+impl WebSummary {
+    /// The build a summary job's request (`{"summary": ...}`, JSON) asks for; throws when it cannot be made here.
+    #[wasm_bindgen(constructor)]
+    pub fn new(request: &str) -> Result<WebSummary, JsError> {
+        let v: serde_json::Value = serde_json::from_str(request).map_err(|e| JsError::new(&e.to_string()))?;
+        let build = wireskein_view::job::RemoteSummary::from_request(&v).map_err(|e| JsError::new(&e))?;
+        Ok(WebSummary {
+            build,
+            counts: vec![],
+            ends: vec![],
+            last: false,
+        })
+    }
+    /// One block read (gathered); false once the last one is.
+    pub fn step(&mut self) -> bool {
+        match self.build.read() {
+            Some(b) => {
+                let last = b.is_last();
+                b.append_parts(&mut self.counts, &mut self.ends);
+                self.last = last;
+                !last
+            }
+            None => {
+                self.last = true;
+                false
+            }
+        }
+    }
+    /// The buckets gathered since the last take: their changes.
+    pub fn take_counts(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.counts)
+    }
+    /// Their ends (bit 0 the level at the start, bit 1 at the end).
+    pub fn take_ends(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.ends)
+    }
+    /// The last block is among those gathered.
+    pub fn last(&self) -> bool {
+        self.last
+    }
+    pub fn fraction(&self) -> f64 {
+        self.build.fraction()
     }
 }
 

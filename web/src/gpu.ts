@@ -31,7 +31,14 @@ function hex(c: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+const palCache = new Map<Pal, Float32Array>();
+/** The palette as the shaders' uniform (made once a palette). */
 export function paletteFloats(p: Pal): Float32Array {
+  let f = palCache.get(p);
+  if (!f) palCache.set(p, (f = makePaletteFloats(p)));
+  return f;
+}
+function makePaletteFloats(p: Pal): Float32Array {
   const out = new Float32Array(N_PAL * 4);
   PALETTE_KEYS.forEach((k, i) => {
     const [r, g, b] = hex(p[k]);
@@ -119,6 +126,9 @@ class GpuRenderer implements Renderer {
   private bind: GPUBindGroup;
   private ibuf: GPUBuffer | null = null;
   private cap = 0;
+  // the uniform's values, written to the GPU only when the size or the palette changes
+  private u = new Float32Array(4 + N_PAL * 4);
+  private uPal: Float32Array | null = null;
   constructor(
     private device: GPUDevice,
     canvas: HTMLCanvasElement,
@@ -173,10 +183,14 @@ class GpuRenderer implements Renderer {
       this.ibuf = d.createBuffer({ size: this.cap, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     }
     if (n > 0) d.queue.writeBuffer(this.ibuf!, 0, inst.buffer, inst.byteOffset, bytes);
-    const u = new Float32Array(4 + N_PAL * 4);
-    u.set([w, h, 0, 0]);
-    u.set(pal, 4);
-    d.queue.writeBuffer(this.ubuf, 0, u);
+    const u = this.u;
+    if (u[0] !== w || u[1] !== h || this.uPal !== pal) {
+      u[0] = w;
+      u[1] = h;
+      u.set(pal, 4);
+      this.uPal = pal;
+      d.queue.writeBuffer(this.ubuf, 0, u);
+    }
     const enc = d.createCommandEncoder();
     const pass = enc.beginRenderPass({
       colorAttachments: [

@@ -40,6 +40,21 @@ export function viewForPanel(want: number | null): Promise<number> {
 const FONT = 'system-ui, -apple-system, "Segoe UI", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif';
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans Mono CJK JP", monospace';
 
+// The texts' widths by font and text: most of a frame's texts are the last frame's (lanes' names, the annotations'
+// values); measuring each again every frame was most of the texts' time. Dropped whole when it grows large.
+const widthCache = new Map<string, number>();
+document.fonts?.addEventListener('loadingdone', () => widthCache.clear());
+function textWidth(c: CanvasRenderingContext2D, font: string, text: string) {
+  const k = font + '\u0000' + text;
+  let w = widthCache.get(k);
+  if (w === undefined) {
+    if (widthCache.size > 20000) widthCache.clear();
+    w = c.measureText(text).width;
+    widthCache.set(k, w);
+  }
+  return w;
+}
+
 function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: number) {
   const pal = dark() ? DARK : LIGHT;
   const a = fj.areas;
@@ -69,14 +84,16 @@ function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: num
       c.clip();
       clip = cl;
     }
-    const lines = text.split('\n');
+    const many = text.includes('\n');
+    const lines = many ? text.split('\n') : null;
     const lh = Math.abs(size) * 1.3;
-    const widths = lines.map((l) => c.measureText(l).width);
-    const tw = Math.max(...widths);
+    let tw = 0;
+    if (lines) for (const l of lines) tw = Math.max(tw, textWidth(c, f, l));
+    else tw = textWidth(c, f, text);
     if (maxw > 0 && tw > maxw) continue;
     const hz = align % 3;
     const vt = Math.floor(align / 3);
-    const th = lh * lines.length;
+    const th = lh * (lines ? lines.length : 1);
     let x0 = hz === 0 ? x : hz === 1 ? x - tw / 2 : x - tw;
     let y0 = vt === 0 ? y : vt === 1 ? y - th / 2 : y - th;
     if (cl === 3) {
@@ -97,7 +114,8 @@ function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: num
     }
     c.fillStyle = cssColor(color, pal);
     c.textBaseline = 'middle';
-    lines.forEach((l, i) => c.fillText(l, x0, y0 + lh * i + lh / 2));
+    if (lines) lines.forEach((l, i) => c.fillText(l, x0, y0 + lh * i + lh / 2));
+    else c.fillText(text, x0, y0 + lh / 2);
   }
   if (clip !== -1) c.restore();
 }
@@ -109,6 +127,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let gpuCanvas!: HTMLCanvasElement;
   let textCanvas!: HTMLCanvasElement;
   let renderer: Renderer | null = null;
+  let textCtx: CanvasRenderingContext2D | null = null;
   let size = { w: 0, h: 0 };
   let pngWanted: ((c: HTMLCanvasElement) => void) | null = null;
   const [gpuKind, setGpuKind] = createSignal('');
@@ -139,13 +158,12 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     const unreg = addWave({
       id,
       size: () => (renderer ? size : null),
-      draw: (inst, json) => {
+      draw: (inst, fj) => {
         if (!renderer) return;
         const t0 = performance.now();
         const n = inst.length / 8;
         renderer.draw(inst, n, size.w, size.h, paletteFloats(dark() ? DARK : LIGHT));
-        const fj = JSON.parse(json) as FrameJson;
-        const c = textCanvas.getContext('2d')!;
+        const c = (textCtx ??= textCanvas.getContext('2d')!);
         const dpr = window.devicePixelRatio || 1;
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         drawTexts(c, fj, size.w, size.h);

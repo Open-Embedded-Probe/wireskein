@@ -20,6 +20,8 @@ export interface FrameRequest {
   views: { id: number; w: number; h: number; dt: number }[];
   lists: { id: number; first: number; count: number }[];
   bench?: { zoom: number; frame: number; sweep: boolean }[];
+  /** when it was sent (performance.timeOrigin + performance.now(): the same clock in the worker) */
+  sent?: number;
 }
 
 export type ToCore = { id?: number } & (
@@ -42,12 +44,15 @@ export type ToCore = { id?: number } & (
 export interface FrameReply {
   t: 'frame';
   seq: number;
-  views: { id: number; inst: Float32Array; json: string }[];
-  lists: { id: number; json: string }[];
+  /** each wave view's shapes and its texts (`frame`: `json` parsed, once, on the screen's side) */
+  views: { id: number; inst: Float32Array; json: string; frame?: FrameJson }[];
+  /** each list's rows (null: the same as the last answer gave) */
+  lists: { id: number; json: string | null }[];
   /** the state when it changed since the last frame */
   state: string | null;
   busy: boolean;
-  ms: { worker: number; wasm: number };
+  /** the worker's time on it (`wait`: from sent until the worker took it; `state` and `lists`: of `worker`) */
+  ms: { worker: number; wasm: number; wait: number; state: number; lists: number };
   mem: { wasm: number; summaries: number };
   timings: Record<string, number | null>;
 }

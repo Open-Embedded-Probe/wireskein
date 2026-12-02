@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use wireskein_view::command::{Command, KeyChord, ViewId};
+use wireskein_view::digital::Block;
 use wireskein_view::document::{Document, Source};
-use wireskein_view::job::{Job, JobOutput};
+use wireskein_view::job::{Job, JobKind, JobOutput};
 use wireskein_view::list::ListId;
 use wireskein_view::session::Outcome;
 use wireskein_view::{MemSize, Session, Viewport};
@@ -70,6 +71,8 @@ pub struct Core {
     pub s: Session,
     waves: HashMap<u32, WaveInput>,
     remote: Vec<Remote>,
+    /// summaries handed out too (`set_summaries_apart`)
+    summaries_apart: bool,
     /// the last `Outcome::File`'s bytes, for the frontend to take
     file: Option<Arc<Vec<u8>>>,
     /// the bytes the engine was last told of: the recording's generation and their address (a new recording may
@@ -92,6 +95,7 @@ impl Core {
             s: Session::new(),
             waves: HashMap::new(),
             remote: vec![],
+            summaries_apart: false,
             file: None,
             engine_bytes: None,
             frame_json: String::new(),
@@ -230,7 +234,8 @@ impl Core {
     /// generation: its analysis runs on the reference's bytes, `reference_bytes`, in an engine of its own).
     pub fn take_remote(&mut self) -> Option<Value> {
         self.s.doc.as_ref()?;
-        let (job, request) = self.s.take_remote_job()?;
+        let apart = self.summaries_apart;
+        let (job, request) = self.s.take_remote_job_if(|j| apart || j.kind != JobKind::Summary)?;
         let rf = self.s.reference.as_ref().filter(|r| r.doc.generation == job.generation);
         let (part, ref_gen) = match rf {
             Some(r) => (r.doc.part, Some(r.doc.generation)),
@@ -278,6 +283,40 @@ impl Core {
         };
         let out = wireskein_view::job::output_of(&request, parsed, part, &names);
         self.s.finish_job_with(job, Some(JobOutput::Analysis(out)));
+    }
+
+    /// Whether the summaries a line can be described for (a made-up line: `EdgeSource::describe`) are handed out by
+    /// `take_remote` too (`{"summary": ...}`, built by `job::RemoteSummary` elsewhere and given back a block at a
+    /// time with `feed_remote`); off: every summary is stepped here (`step`).
+    pub fn set_summaries_apart(&mut self, on: bool) {
+        self.summaries_apart = on;
+    }
+
+    /// A block of a summary handed out (level-0 buckets: their changes and ends, `Block::from_parts`) appended to
+    /// the summary the views read; `progress` how far its build is, 0 to 1. The last block finishes the job.
+    pub fn feed_remote(&mut self, id: u64, counts: Vec<u32>, ends: Vec<u8>, last: bool, progress: f64) {
+        let Some(i) = self.remote.iter().position(|r| r.job.id.0 == id) else {
+            return;
+        };
+        let more = Block::from_parts(counts, ends, last).and_then(|b| self.remote[i].job.feed_block(b, progress));
+        match more {
+            Ok(true) => {}
+            Ok(false) => {
+                let r = self.remote.remove(i);
+                self.s.finish_job(r.job);
+            }
+            Err(e) => self.fail_remote(id, &e),
+        }
+    }
+
+    /// A job handed out that could not be done elsewhere: finished without its output (the error shown as the
+    /// job's).
+    pub fn fail_remote(&mut self, id: u64, error: &str) {
+        let Some(i) = self.remote.iter().position(|r| r.job.id.0 == id) else {
+            return;
+        };
+        let r = self.remote.remove(i);
+        self.s.fail_job(r.job, error);
     }
 
     /// The jobs handed out that were cancelled since (finished here as cancelled): the frontend stops their worker.

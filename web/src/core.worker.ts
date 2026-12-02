@@ -1,8 +1,9 @@
 // The core worker: the session (crates/wireskein-view through wasm-bindgen) lives here, so the screen's thread never
-// waits on it. It applies the commands and pointer events the screen sends, steps the summary jobs a few ms at a
-// time between messages, hands analyze and decode to a worker of their own (engine.worker.ts: the frames go on
-// while they run; the compared recording's analysis to another, on its bytes) and answers each frame request with
-// the wave panels' shapes, the lists' rows and the state.
+// waits on it. It applies the commands and pointer events the screen sends, answers each frame request with the wave
+// panels' shapes, the lists' rows (when they changed) and the state (when it changed), and steps the jobs in what is
+// left between the frame requests (frames first). Jobs that can run elsewhere go out: analyze and decode to a worker
+// of their own (engine.worker.ts: the frames go on while they run; the compared recording's analysis to another, on
+// its bytes), the made-up lines' summaries to summary workers (summary.worker.ts), their blocks appended here.
 
 import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
 import type { FrameReply, FrameRequest, ToCore } from './protocol';
@@ -37,6 +38,7 @@ function newEngine() {
     timings.engineMem = m.mem;
     const t0 = performance.now();
     core.finish_remote(m.id, m.result);
+    stateDirty = true;
     timings.analysisTakeMs = performance.now() - t0;
     timings.analysisMs = m.ms;
     schedule();
@@ -56,6 +58,7 @@ function refEngineFor(gen: number): Worker {
     if (!refOut.has(m.id)) return;
     refOut.delete(m.id);
     core.finish_remote(m.id, m.result);
+    stateDirty = true;
     schedule();
   };
   const bytes = core.reference_bytes();
@@ -73,6 +76,72 @@ const timings: Record<string, number | null> = {
   steps: null,
   stepsOver16Ms: null,
 };
+
+// the summaries the core can hand out (made-up lines): workers of their own, each line's job on the one with the
+// fewest (`?summaryWorkers=N`; 0: all of them stepped here)
+// (the page's parameter comes as the worker's name: its own location is its script's)
+const nSummary = (() => {
+  let want = NaN;
+  try {
+    want = Number((JSON.parse(self.name || '{}') as { summaryWorkers?: string }).summaryWorkers ?? NaN);
+  } catch {
+    /* none */
+  }
+  if (Number.isFinite(want) && want >= 0) return Math.min(8, Math.floor(want));
+  return Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2));
+})();
+interface SummaryWorker {
+  w: Worker;
+  ids: Set<number>;
+}
+let summaryWorkers: SummaryWorker[] = [];
+const summaryOf = new Map<number, SummaryWorker>(); // job id -> the worker that runs it
+
+function newSummaryWorker(): SummaryWorker {
+  const x: SummaryWorker = { w: new Worker(new URL('./summary.worker.ts', import.meta.url), { type: 'module' }), ids: new Set() };
+  x.w.onmessage = (e: MessageEvent) => {
+    const m = e.data as { t: string; id: number; counts: Uint32Array; ends: Uint8Array; last: boolean; progress: number; error?: string };
+    if (summaryOf.get(m.id) !== x) return;
+    if (m.t === 'error' || m.last) {
+      summaryOf.delete(m.id);
+      x.ids.delete(m.id);
+    }
+    if (m.t === 'error') {
+      console.error('summary worker:', m.error);
+      core.fail_remote(m.id, m.error ?? 'summary worker');
+    } else core.feed_remote(m.id, m.counts, m.ends, m.last, m.progress);
+    stateDirty = true;
+    schedule();
+  };
+  return x;
+}
+
+/** A summary job (`request`: `{"summary": ...}`) to the summary worker with the fewest. */
+function runSummary(id: number, request: string) {
+  while (summaryWorkers.length < nSummary) summaryWorkers.push(newSummaryWorker());
+  const x = summaryWorkers.reduce((a, b) => (b.ids.size < a.ids.size ? b : a));
+  x.ids.add(id);
+  summaryOf.set(id, x);
+  x.w.postMessage({ t: 'run', id, request });
+}
+
+/** The summary workers that ran a cancelled job stopped and made again as needed (their work let go; a job of
+ * theirs not cancelled given back as failed). */
+function cancelSummaries(ids: number[]) {
+  const hit = new Set<SummaryWorker>();
+  for (const id of ids) {
+    const x = summaryOf.get(id);
+    if (x) hit.add(x);
+  }
+  for (const x of hit) {
+    x.w.terminate();
+    for (const id of x.ids) {
+      summaryOf.delete(id);
+      if (!ids.includes(id)) core.fail_remote(id, 'its summary worker was stopped');
+    }
+  }
+  if (hit.size) summaryWorkers = summaryWorkers.filter((x) => !hit.has(x));
+}
 
 // the jobs between messages: a slice of a few ms, then the event loop (frame requests come in between)
 const chan = new MessageChannel();
@@ -94,6 +163,10 @@ function pump() {
     const r = core.take_remote();
     if (!r) break;
     const j = JSON.parse(r) as { id: number; part: number; request: unknown; ref: number | null };
+    if (j.request && typeof j.request === 'object' && 'summary' in (j.request as object)) {
+      runSummary(j.id, JSON.stringify(j.request));
+      continue;
+    }
     const run = { t: 'run', id: j.id, part: j.part, request: JSON.stringify(j.request) };
     if (j.ref !== null && j.ref !== undefined) {
       // the compared recording's: on its own bytes
@@ -106,24 +179,35 @@ function pump() {
     out.set(j.id, performance.now());
     engine!.postMessage(run);
   }
+  // frames first: while the screen asks for frames, the steps go only where they end before the next request is
+  // due (the last request's time + the requests' period, less the longest step lately), so a request is answered
+  // as it comes, not after a slice; once it is overdue (the screen's thread late), slices of 2 ms; with no frames
+  // asked for, slices of 6 ms
   const t0 = performance.now();
-  let more = false;
-  while (performance.now() - t0 < 6) {
+  const now = performance.timeOrigin + t0;
+  const framing = now - lastReqAt < 500;
+  const due = lastReqAt + reqPeriod - 1;
+  const overdue = framing && now + stepGuess >= due;
+  const slice = !framing ? 6 : overdue ? 2 : Math.min(6, due - now - stepGuess);
+  let more = core.step(0);
+  while (more && performance.now() - t0 < slice) {
     const a = performance.now();
     more = core.step(1);
+    stateDirty = true;
     // a step holds the worker (and the frames asked for meanwhile): the longest since the recording opened, and
     // how many held it longer than a frame at 60 Hz
     const ms = performance.now() - a;
+    stepGuess = Math.max(ms, stepGuess * 0.95);
     timings.longestStepMs = Math.max(timings.longestStepMs ?? 0, ms);
     timings.steps = (timings.steps ?? 0) + 1;
     timings.stepsOver16Ms = (timings.stepsOver16Ms ?? 0) + (ms > 16 ? 1 : 0);
-    if (!more) break;
   }
   if (more) schedule();
 }
 
 function cancelled() {
   const ids = Array.from(core.take_cancelled_remote());
+  cancelSummaries(ids);
   // the engine that ran a cancelled job is made again (its work let go); the other one's go on
   if (ids.some((id) => out.has(id))) {
     out.clear();
@@ -138,9 +222,24 @@ function cancelled() {
   }
 }
 
+// the frame requests' times (epoch ms) and their period (the screen's, or longer when frames come slower)
+let lastReqAt = 0;
+let reqPeriod = 16.7;
+/** about how long a job step takes here lately (its longest, fading) */
+let stepGuess = 1;
+
 let lastState = '';
+let stateDirty = true;
+let framesSinceState = 0;
+const lastLists = new Map<number, string>();
 function frame(req: FrameRequest) {
   const t0 = performance.now();
+  const wait = req.sent ? Math.max(0, performance.timeOrigin + t0 - req.sent) : 0;
+  if (req.sent) {
+    const gap = req.sent - lastReqAt;
+    if (gap > 0 && gap < 500) reqPeriod = reqPeriod * 0.8 + gap * 0.2;
+    lastReqAt = req.sent;
+  }
   for (const b of req.bench ?? []) core.bench_view(b.zoom, b.frame, b.sweep);
   const views: FrameReply['views'] = [];
   const tr: Transferable[] = [];
@@ -153,18 +252,37 @@ function frame(req: FrameRequest) {
     views.push({ id: v.id, inst, json });
     tr.push(inst.buffer);
   }
-  const lists = req.lists.map((l) => ({ id: l.id, json: core.list(l.id, l.first, l.count) }));
-  const st = core.state();
-  const state = st !== lastState ? st : null;
-  lastState = st;
+  const tl = performance.now();
+  // a list's rows only when they changed (the screen lays out none of them again); a list not asked for (its panel
+  // closed) is sent whole when it is asked for again
+  for (const id of lastLists.keys()) if (!req.lists.some((l) => l.id === id)) lastLists.delete(id);
+  const lists = req.lists.map((l) => {
+    const json = core.list(l.id, l.first, l.count);
+    if (lastLists.get(l.id) === json) return { id: l.id, json: null };
+    lastLists.set(l.id, json);
+    return { id: l.id, json };
+  });
+  const ts = performance.now();
+  // the state made again (in the wasm, as JSON) only when something may have changed it: a message other than a
+  // frame, a job's step or block, an answer from a worker; else every 8th frame (what a frame alone changes: the
+  // time under a still pointer while the view moves)
+  let state: string | null = null;
+  if (stateDirty || ++framesSinceState >= 8) {
+    stateDirty = false;
+    framesSinceState = 0;
+    const st = core.state();
+    state = st !== lastState ? st : null;
+    lastState = st;
+  }
+  const te = performance.now();
   const reply: FrameReply = {
     t: 'frame',
     seq: req.seq,
     views,
     lists,
     state,
-    busy: core.busy() || out.size > 0 || refOut.size > 0,
-    ms: { worker: performance.now() - t0, wasm: wasmMs },
+    busy: core.busy() || out.size > 0 || refOut.size > 0 || summaryOf.size > 0,
+    ms: { worker: performance.now() - t0, wasm: wasmMs, wait, state: te - ts, lists: ts - tl },
     mem: { wasm: memory?.buffer.byteLength ?? 0, summaries: core.summary_bytes() },
     timings,
   };
@@ -172,6 +290,7 @@ function frame(req: FrameRequest) {
 }
 
 function handle(m: ToCore) {
+  if (m.t !== 'frame') stateDirty = true;
   const reply = (v: unknown, t: Transferable[] = []) => {
     if (m.id !== undefined) post({ t: 'res', id: m.id, v }, t);
   };
@@ -303,6 +422,7 @@ self.onmessage = (e: MessageEvent) => {
 init().then((w) => {
   memory = w.memory;
   core = new WebCore();
+  core.set_summaries_apart(nSummary > 0);
   readyDone = true;
   post({ t: 'ready' });
   for (const m of queue.splice(0)) handle(m);

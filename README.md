@@ -257,7 +257,8 @@ cd web && node tools/serve.mjs --files ../tests/data          # http://127.0.0.1
 ```
 
 The same GUI core in the browser: `crates/wireskein-view-wasm` wraps it with wasm-bindgen, its session runs in a Web
-Worker (summaries stepped between frames, analyze and decode in a second worker), and the page (Solid, dockview,
+Worker (jobs stepped between frames, frames first; made-up lines' summaries in workers of their own, analyze and
+decode in another), and the page (Solid, dockview,
 WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It has the desktop app's elements where a
 browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
 the buses found and their confidence, a second recording compared under the main one, the command palette and keys,

@@ -7,8 +7,9 @@
 // here (the GPU's commands and the texts' canvas).
 
 import { createSignal } from 'solid-js';
-import { benchQueue, onFrame, perf, setContinuous, st } from './core';
+import { benchQueue, onFrame, onPresent, perf, setContinuous, st } from './core';
 import { gpuInfo } from './gpu';
+import type { FrameJson } from './protocol';
 
 export const [benchText, setBenchText] = createSignal('');
 const params = new URLSearchParams(location.search);
@@ -42,10 +43,37 @@ type Phase = { k: 'wait' } | { k: 'zoom'; zi: number; f: number } | { k: 'sweep'
 export function startBench(renderer: () => string) {
   let phase: Phase = { k: 'wait' };
   const zooms = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7];
+  // frame times: between animation frames that showed a new picture (what the screen shows); `answers`: between the
+  // core worker's answers coming in (bound to the frame loop but not to the screen: their jitter is the round trip's)
   let samples: number[] = [];
+  let answers: number[] = [];
+  let rt: number[] = [];
+  let wait: number[] = [];
+  let work: number[] = [];
+  let stMs: number[] = [];
   let wave: number[] = [];
   let wasm: number[] = [];
+  let collecting = false;
+  let lastPresent = 0;
+  onPresent((ts) => {
+    if (collecting && lastPresent) samples.push(ts - lastPresent);
+    lastPresent = ts;
+  });
+  // the page's main thread held over 50 ms (Chrome's long tasks) while the bench runs
+  const long: number[] = [];
+  try {
+    new PerformanceObserver((l) => {
+      if (phase.k === 'zoom' || phase.k === 'sweep') for (const e of l.getEntries()) long.push(e.duration);
+    }).observe({ type: 'longtask', buffered: false });
+  } catch {
+    /* no long tasks here */
+  }
+  const timing = () =>
+    `${pct(rt, 0.5).toFixed(1)} / ${pct(rt, 0.95).toFixed(1)} / ${Math.max(...rt).toFixed(1)} | ${pct(wait, 0.95).toFixed(1)} / ${Math.max(...wait).toFixed(1)}, ${pct(work, 0.95).toFixed(2)}`;
   const lines: string[] = [];
+  const openRt: number[] = [];
+  const openWait: number[] = [];
+  const openWork: number[] = [];
   const t0 = performance.now();
   let last = 0;
   let width = 1000;
@@ -56,7 +84,7 @@ export function startBench(renderer: () => string) {
   };
   const avg = (s: number[]) => s.reduce((a, b) => a + b, 0) / Math.max(1, s.length);
   const sec = (ms: number | null) => (ms === null ? '-' : ((ms - opening.t0) / 1e3).toFixed(2) + ' s');
-  onFrame((r) => {
+  onFrame((r, roundTrip) => {
     const s = st();
     const now = performance.now();
     const dt = now - last;
@@ -64,12 +92,16 @@ export function startBench(renderer: () => string) {
     if (!s?.doc || phase.k === 'done') return;
     const v = r.views[0];
     if (v) {
-      const a = JSON.parse(v.json).areas;
+      const a = (v.frame ?? (JSON.parse(v.json) as FrameJson)).areas;
       if (a) width = a.w - a.plot_l;
     }
     const n = s.doc.n_ticks as number;
     const lastWave = r.ms.wasm + perf.last.draw;
     if (phase.k === 'wait') {
+      // while it opens (the summaries and the analysis made): how long the frames waited on the core worker
+      openRt.push(roundTrip);
+      openWait.push(r.ms.wait);
+      openWork.push(r.ms.worker);
       const ready = opening.summariesAt !== null && opening.analysisAt !== null;
       if (ready || now - t0 > 600_000) {
         const d = s.doc;
@@ -79,8 +111,15 @@ export function startBench(renderer: () => string) {
             `analysis ${sec(opening.analysisAt)} (the engine's worker ${perf.timings.analysisMs !== null && perf.timings.analysisMs !== undefined ? (perf.timings.analysisMs / 1e3).toFixed(2) + ' s' : '-'}, ` +
             `taken in ${perf.timings.analysisTakeMs?.toFixed(0) ?? '-'} ms), the core worker's longest job step ${perf.timings.longestStepMs?.toFixed(0) ?? '-'} ms, renderer ${renderer()}${gpuInfo ? ' (' + gpuInfo + ')' : ''}`,
         );
-        lines.push('| ticks/px | fps (median) | frame ms p50 / p95 | waveform CPU ms (of which wasm) |');
-        lines.push('|---|---|---|---|');
+        lines.push(
+          `while it opened: ${openRt.length} frames, round trip ms p50 ${pct(openRt, 0.5).toFixed(1)}, p95 ${pct(openRt, 0.95).toFixed(1)}, max ${Math.max(0, ...openRt).toFixed(1)}; ` +
+            `the worker's wait ms p50 ${pct(openWait, 0.5).toFixed(1)}, p95 ${pct(openWait, 0.95).toFixed(1)}, work ms p50 ${pct(openWork, 0.5).toFixed(1)}, p95 ${pct(openWork, 0.95).toFixed(1)}`,
+        );
+        console.log(`bench: ${lines[lines.length - 1]}`);
+        lines.push(
+          '| ticks/px | fps (median) | frame ms p50 / p95 | waveform CPU ms (of which wasm) | answers ms p50 / p95 | round trip ms p50 / p95 / max | worker: wait ms p95 / max, work ms p95 |',
+        );
+        lines.push('|---|---|---|---|---|---|---|');
         phase = { k: 'zoom', zi: 0, f: 0 };
         benchQueue.push({ zoom: zooms[0], frame: 0, sweep: false });
         console.log(`bench: ${lines[0]}`);
@@ -90,15 +129,26 @@ export function startBench(renderer: () => string) {
     if (phase.k === 'zoom') {
       const { zi, f } = phase;
       if (f > 5) {
-        samples.push(dt);
+        answers.push(dt);
+        rt.push(roundTrip);
+        wait.push(r.ms.wait);
+        work.push(r.ms.worker);
         wave.push(lastWave);
         wasm.push(r.ms.wasm);
       }
+      collecting = f >= 5 && f < 95;
       if (f >= 95) {
         const tpp = n / width / zooms[zi];
-        lines.push(`| ${tpp.toFixed(3)} | ${(1000 / pct(samples, 0.5)).toFixed(0)} | ${pct(samples, 0.5).toFixed(1)} / ${pct(samples, 0.95).toFixed(1)} | ${avg(wave).toFixed(2)} (${avg(wasm).toFixed(2)}) |`);
+        lines.push(
+          `| ${tpp.toFixed(3)} | ${(1000 / pct(samples, 0.5)).toFixed(0)} | ${pct(samples, 0.5).toFixed(1)} / ${pct(samples, 0.95).toFixed(1)} | ${avg(wave).toFixed(2)} (${avg(wasm).toFixed(2)}) | ` +
+            `${pct(answers, 0.5).toFixed(1)} / ${pct(answers, 0.95).toFixed(1)} | ${timing()} |`,
+        );
         console.log(`bench: ${lines[lines.length - 1]}`);
         samples = [];
+        answers = [];
+        rt = [];
+        wait = [];
+        work = [];
         wave = [];
         wasm = [];
         phase = zi + 1 < zooms.length && zooms[zi + 1] <= (n * 20) / width ? { k: 'zoom', zi: zi + 1, f: 0 } : { k: 'sweep', f: 0 };
@@ -110,13 +160,28 @@ export function startBench(renderer: () => string) {
     if (phase.k === 'sweep') {
       const { f } = phase;
       if (f > 3) {
-        samples.push(dt);
+        answers.push(dt);
+        rt.push(roundTrip);
+        wait.push(r.ms.wait);
+        work.push(r.ms.worker);
+        stMs.push(r.ms.state + r.ms.lists);
         wave.push(lastWave);
       }
+      collecting = f >= 3;
       const tpp = n / width / Math.pow(1.06, f);
       if (f >= 240 || tpp < 0.05) {
         lines.push(
           `zoom sweep (6 %/frame): frame ms p50 ${pct(samples, 0.5).toFixed(1)}, p95 ${pct(samples, 0.95).toFixed(1)}, max ${Math.max(...samples).toFixed(1)}; waveform CPU ms ${avg(wave).toFixed(2)} avg, ${Math.max(...wave).toFixed(2)} max`,
+        );
+        collecting = false;
+        const [rtp, wk] = timing().split(' | ');
+        lines.push(
+          `zoom sweep answers: ms p50 ${pct(answers, 0.5).toFixed(1)}, p95 ${pct(answers, 0.95).toFixed(1)}, max ${Math.max(...answers).toFixed(1)}; ` +
+            `round trip ms p50 / p95 / max ${rtp}; the worker's wait ms p95 / max, work ms p95 ${wk}; of its work the state and the lists ms ${avg(stMs).toFixed(2)} avg`,
+        );
+        lines.push(
+          `long tasks on the page's main thread: ${long.length}, longest ${long.length ? Math.max(...long).toFixed(0) : 0} ms, ` +
+            `${long.reduce((a, b) => a + b, 0).toFixed(0)} ms in all`,
         );
         const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
         lines.push(

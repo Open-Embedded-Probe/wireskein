@@ -1,11 +1,15 @@
 // The screen's side of the core worker: commands and requests sent to it, its state and strings as signals, and the
 // frame loop (once per animation frame while something moves: every wave panel and list in view asked for at once,
-// their answers drawn when they come; one request out at a time).
+// their answers drawn at the animation frame after they come; one request out at a time).
 
 import { createSignal } from 'solid-js';
-import type { Cmd, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
+import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 
-const worker = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module' });
+// (the page's parameters the worker reads go as its name)
+const worker = new Worker(new URL('./core.worker.ts', import.meta.url), {
+  type: 'module',
+  name: JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined }),
+});
 let nextId = 1;
 const pending = new Map<number, (v: unknown) => void>();
 
@@ -112,7 +116,7 @@ export interface Protocol {
 export interface WaveSink {
   id: number;
   size(): { w: number; h: number } | null;
-  draw(inst: Float32Array, json: string): void;
+  draw(inst: Float32Array, frame: FrameJson): void;
 }
 export interface ListSink {
   id: number;
@@ -152,6 +156,15 @@ export function onFrame(f: (r: FrameReply, roundTrip: number) => void) {
   frameHooks.add(f);
   return () => frameHooks.delete(f);
 }
+/** Each animation frame that shows a new picture (one drawn since the last): its time (the bench's frame times:
+ * what the screen shows, not when the answers came). */
+const presentHooks = new Set<(t: number) => void>();
+export function onPresent(f: (t: number) => void) {
+  presentHooks.add(f);
+  return () => presentHooks.delete(f);
+}
+/** the core worker's answer come in, drawn at the next animation frame (what the screen shows next) */
+let answer: { r: FrameReply; roundTrip: number } | null = null;
 let continuous = false;
 export function setContinuous(on: boolean) {
   continuous = on;
@@ -168,8 +181,17 @@ function measureChar() {
   charPx = c.measureText('0').width || 6.6;
 }
 
-function tick() {
+// Each animation frame: the answer that came in since the last one drawn (here, so the picture changes in step with
+// the screen however late in the frame it came), then the next frame asked for: the core worker makes it while this
+// one is shown (it has a frame's time for it; one request out at a time).
+function tick(ts: number) {
   requestAnimationFrame(tick);
+  if (answer) {
+    const a = answer;
+    answer = null;
+    drawAnswer(a.r, a.roundTrip);
+    if (a.r.views.length) for (const f of presentHooks) f(ts);
+  }
   if (!ready() || inFlight) return;
   if (!(dirty || busy() || moving || continuous)) return;
   const now = performance.now();
@@ -189,22 +211,23 @@ function tick() {
   dirty = false;
   inFlight = true;
   lastSent = now;
-  const req: FrameRequest = { seq: perf.frames, charPx, views, lists: ls, bench: benchQueue.splice(0) };
+  const req: FrameRequest = { seq: perf.frames, charPx, views, lists: ls, bench: benchQueue.splice(0), sent: performance.timeOrigin + now };
   send({ t: 'frame', req });
 }
 
 function onFrameReply(r: FrameReply) {
   inFlight = false;
-  const roundTrip = performance.now() - lastSent;
+  answer = { r, roundTrip: performance.now() - lastSent };
+}
+
+function drawAnswer(r: FrameReply, roundTrip: number) {
   perf.frames++;
   const t0 = performance.now();
   let anyMoving = false;
   for (const v of r.views) {
-    for (const w of waves)
-      if (w.id === v.id) {
-        w.draw(v.inst, v.json);
-        if (v.json.includes('"moving":true')) anyMoving = true;
-      }
+    const fj = (v.frame = JSON.parse(v.json) as FrameJson);
+    if (fj.moving) anyMoving = true;
+    for (const w of waves) if (w.id === v.id) w.draw(v.inst, fj);
   }
   // the state first: the lists' rows are laid out by the columns it gives
   if (r.state) {
@@ -213,7 +236,7 @@ function onFrameReply(r: FrameReply) {
     setSt(s);
     if (langChanged) loadTexts();
   }
-  for (const l of r.lists) for (const s of lists) if (s.id === l.id) s.rows(l.json);
+  for (const l of r.lists) if (l.json !== null) for (const s of lists) if (s.id === l.id) s.rows(l.json);
   moving = anyMoving;
   setBusy(r.busy);
   perf.last = { worker: r.ms.worker, wasm: r.ms.wasm, roundTrip, draw: performance.now() - t0, shapes: perf.last.shapes };

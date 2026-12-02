@@ -45,6 +45,24 @@ impl SynthEdges {
         let o = (mix(self.line ^ ((s as u64) << 20) ^ j as u64) % (p as u64 / 2).max(1)) as Tick;
         s * self.seg_len + j * p + o
     }
+    /// The line from its description (`EdgeSource::describe`).
+    pub fn from_description(v: &serde_json::Value) -> Result<SynthEdges, String> {
+        let get = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_i64())
+                .ok_or(format!("a made-up line without {k}"))
+        };
+        let (period, seg_len) = (get("period")?, get("seg_len")?);
+        if period <= 0 || seg_len <= 0 {
+            return Err("a made-up line of no period".into());
+        }
+        Ok(SynthEdges {
+            line: get("line")? as u64,
+            n_ticks: get("n_ticks")?,
+            period,
+            seg_len,
+        })
+    }
     /// Changes a tick, on average.
     pub fn density(&self) -> f64 {
         let quiet = 1.0 / (2 + self.line % 4) as f64;
@@ -93,6 +111,11 @@ impl EdgeSource for SynthEdges {
     }
     fn approx_edges(&self) -> u64 {
         (self.n_ticks as f64 * self.density()) as u64
+    }
+    fn describe(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({"synth": {
+            "line": self.line, "n_ticks": self.n_ticks, "period": self.period, "seg_len": self.seg_len,
+        }}))
     }
     fn mem_bytes(&self) -> usize {
         0

@@ -265,8 +265,8 @@ cd web && node tools/serve.mjs --files ../tests/data          # http://127.0.0.1
 # http://127.0.0.1:8080/?file=files/examples/mixed-1.wireskein  か  ?synth=1e8（&bench=1&report=1 でベンチ）
 ```
 
-同じ GUI のコアをブラウザで。`crates/wireskein-view-wasm` がコアを wasm-bindgen で包み、セッションは Web Worker で動く（要約は
-フレームの合間に進め、analyze と decode は 2 つ目の worker で）。ページ（Solid・dockview・WebGPU か WebGL2）はコアの作るフレームを
+同じ GUI のコアをブラウザで。`crates/wireskein-view-wasm` がコアを wasm-bindgen で包み、セッションは Web Worker で動く（仕事は
+フレームの合間に、フレームを先に。作り物の線の要約は専用の worker で、analyze と decode はもう 1 つの worker で）。ページ（Solid・dockview・WebGPU か WebGL2）はコアの作るフレームを
 描き、コマンドを送るだけ。ブラウザでできる所はデスクトップのアプリと同じ要素: 線の並び、マーカー、時刻の基準、カーソルと測定、
 手で足す解析、結果の一覧、見つけたバスと確からしさ、この下に並べて比べる 2 つ目の記録、コマンドパレットとキー、英語と日本語。
 書き出しはダウンロード（一覧を

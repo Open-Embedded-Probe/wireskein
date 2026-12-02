@@ -809,13 +809,29 @@ impl Session {
     /// analyze and decode in a worker of its own (`Document::job_document` there, `job::output_of` here) and gives
     /// the job back with `finish_job_with`. The other jobs stay queued.
     pub fn take_remote_job(&mut self) -> Option<(Job, serde_json::Value)> {
-        let i = self.jobs.iter().position(|j| j.request().is_some())?;
+        self.take_remote_job_if(|_| true)
+    }
+
+    /// As `take_remote_job`, of the jobs `which` picks (the web hands out summaries only when it has workers for
+    /// them).
+    pub fn take_remote_job_if(&mut self, which: impl Fn(&Job) -> bool) -> Option<(Job, serde_json::Value)> {
+        let i = self.jobs.iter().position(|j| which(j) && j.request().is_some())?;
         let job = self.jobs.remove(i)?;
         let req = job.request()?;
         if let Some(e) = self.entry(job.id) {
             e.info.state = JobState::Running;
         }
         Some((job, req))
+    }
+
+    /// A job taken by `take_remote_job` that could not be done elsewhere: finished without an output, failed with
+    /// `error`.
+    pub fn fail_job(&mut self, job: Job, error: &str) {
+        let id = job.id;
+        self.finish_job_with(job, None);
+        if let Some(e) = self.entry(id) {
+            e.info.state = JobState::Failed(error.to_string());
+        }
     }
 
     /// A job taken by `take_remote_job` given back with the output worked out elsewhere (None: it was not run);

@@ -275,6 +275,9 @@ pub fn default_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// How often a frame is drawn while only jobs run (their progress shown; nothing moves): a 60 Hz screen's rate.
+const JOBS_REPAINT: std::time::Duration = std::time::Duration::from_millis(16);
+
 /// Jobs run on threads of their own; their results come back to the frame.
 struct Workers {
     tx: Sender<Job>,
@@ -1315,8 +1318,15 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
-        if self.u.bench_running || self.s.busy() || self.s.capture.busy() {
+        // frames the bench measures, and a capture's, as fast as they come; jobs alone (the summaries, the analysis:
+        // their progress) or the bench waiting for them at most at a screen's rate. Unthrottled (the bench's
+        // present mode), the frames nothing asked for took the jobs' threads' CPU: 1e9's summaries 40 % longer
+        // (gui study §17.9)
+        let measuring = self.bench.as_ref().is_some_and(|b| !b.waiting());
+        if (self.u.bench_running && measuring) || self.s.capture.busy() {
             ctx.request_repaint();
+        } else if self.u.bench_running || self.s.busy() {
+            ctx.request_repaint_after(JOBS_REPAINT);
         }
         if self.config_dirty && self.config_saved.elapsed().as_secs() >= 2 {
             self.save_config();

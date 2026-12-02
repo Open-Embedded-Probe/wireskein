@@ -232,6 +232,10 @@ impl Bench {
         }
     }
 
+    /// Still waiting for the recording (its summaries and analysis) before the frames it measures.
+    pub fn waiting(&self) -> bool {
+        matches!(self.phase, Phase::Wait)
+    }
     pub fn done(&self) -> bool {
         matches!(self.phase, Phase::Done)
     }

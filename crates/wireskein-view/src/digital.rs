@@ -28,6 +28,11 @@ pub trait EdgeSource: Send + Sync {
     }
     /// About how many changes the line has (to choose the summary's level 0).
     fn approx_edges(&self) -> u64;
+    /// The line as a value another thread or worker can make it again from (`job::source_from`), when it can be
+    /// told without its changes (a made-up line); None for a line of a recording.
+    fn describe(&self) -> Option<serde_json::Value> {
+        None
+    }
     fn mem_bytes(&self) -> usize;
 }
 
@@ -513,6 +518,25 @@ pub struct Block {
 }
 
 impl Block {
+    /// A block from its buckets' changes and ends (as `append_parts` gives them: built elsewhere).
+    pub fn from_parts(counts: Vec<u32>, ends: Vec<u8>, last: bool) -> Result<Block, String> {
+        if counts.len() != ends.len() {
+            return Err(format!("a block of {} counts and {} ends", counts.len(), ends.len()));
+        }
+        Ok(Block {
+            buckets: counts.into_iter().zip(ends).collect(),
+            last,
+        })
+    }
+    /// Its buckets' changes and ends pushed (to be sent elsewhere: `from_parts`).
+    pub fn append_parts(&self, counts: &mut Vec<u32>, ends: &mut Vec<u8>) {
+        counts.extend(self.buckets.iter().map(|b| b.0));
+        ends.extend(self.buckets.iter().map(|b| b.1));
+    }
+    /// The last block of its summary.
+    pub fn is_last(&self) -> bool {
+        self.last
+    }
     /// Its buckets appended to the summary (the levels above closed at the last). False when it was the last.
     pub fn append_to(self, lod: &mut Lod) -> bool {
         lod.append(&self.buckets, self.last);

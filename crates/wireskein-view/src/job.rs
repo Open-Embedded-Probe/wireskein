@@ -15,7 +15,7 @@
 
 use crate::Tick;
 use crate::analysis::{self, Analysis, Origin};
-use crate::digital::{EdgeSource, Lod, LodBuild};
+use crate::digital::{Block, EdgeSource, Lod, LodBuild};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -127,6 +127,11 @@ pub trait Work: Send {
     fn request(&self) -> Option<Value> {
         None
     }
+    /// A block of its work done elsewhere (a summary's level-0 buckets, from `RemoteSummary`) taken in; false once
+    /// that was the last. Only a job whose `request` asks for it takes blocks.
+    fn feed_block(&mut self, _block: Block) -> Result<bool, String> {
+        Err("this job takes no blocks".into())
+    }
 }
 
 /// A job: its work and what the session knows of it.
@@ -178,6 +183,21 @@ impl Job {
     pub fn request(&self) -> Option<Value> {
         self.work.request()
     }
+    /// A block of its work done elsewhere taken in (`Work::feed_block`), `progress` how far it is (0 to 1); false
+    /// once it is done (or cancelled: the blocks after it are not wanted).
+    pub fn feed_block(&mut self, block: Block, progress: f64) -> Result<bool, String> {
+        if self.done || self.ctl.is_cancelled() {
+            self.done = true;
+            return Ok(false);
+        }
+        let more = self.work.feed_block(block)?;
+        self.ctl.set_progress(progress);
+        if !more {
+            self.done = true;
+            self.ctl.set_progress(1.0);
+        }
+        Ok(more)
+    }
     /// Its output (None when it was cancelled).
     pub fn output(self) -> Option<JobOutput> {
         if self.ctl.is_cancelled() {
@@ -207,6 +227,9 @@ pub struct SummaryWork {
     src: Arc<dyn EdgeSource>,
     lod: Arc<RwLock<Lod>>,
     build: LodBuild,
+    shift0: u32,
+    /// stepped here once: no longer handed out (its build would start again from the start)
+    started: bool,
 }
 
 impl SummaryWork {
@@ -214,12 +237,20 @@ impl SummaryWork {
     pub fn new(line: usize, src: Arc<dyn EdgeSource>, lod: Arc<RwLock<Lod>>, shift0: u32) -> Self {
         let build = LodBuild::new(src.as_ref(), shift0);
         *lod.write().unwrap_or_else(|e| e.into_inner()) = build.empty(src.initial());
-        SummaryWork { line, src, lod, build }
+        SummaryWork {
+            line,
+            src,
+            lod,
+            build,
+            shift0,
+            started: false,
+        }
     }
 }
 
 impl Work for SummaryWork {
     fn step(&mut self, ctl: &JobControl) -> bool {
+        self.started = true;
         // the block read first, the summary the views read held only while it goes in
         let more = match self.build.read(self.src.as_ref()) {
             Some(b) => b.append_to(&mut self.lod.write().unwrap_or_else(|e| e.into_inner())),
@@ -230,6 +261,53 @@ impl Work for SummaryWork {
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Summary { line: self.line }
+    }
+    /// A line that can be described (`EdgeSource::describe`: a made-up line) before it is stepped here: built
+    /// elsewhere by `RemoteSummary`, its blocks given back with `feed_block`.
+    fn request(&self) -> Option<Value> {
+        if self.started {
+            return None;
+        }
+        let source = self.src.describe()?;
+        Some(json!({"summary": {"line": self.line, "shift0": self.shift0, "source": source}}))
+    }
+    fn feed_block(&mut self, block: Block) -> Result<bool, String> {
+        self.started = true;
+        Ok(block.append_to(&mut self.lod.write().unwrap_or_else(|e| e.into_inner())))
+    }
+}
+
+/// A line made again from its description (`EdgeSource::describe`).
+pub fn source_from(desc: &Value) -> Result<Box<dyn EdgeSource>, String> {
+    if let Some(s) = desc.get("synth") {
+        return crate::synth::SynthEdges::from_description(s).map(|l| Box::new(l) as Box<dyn EdgeSource>);
+    }
+    Err(format!("no line made from {desc}"))
+}
+
+/// A summary job's build done elsewhere (a web worker of its own): from the job's request (`{"summary": {"line",
+/// "shift0", "source"}}`), its blocks read as `LodBuild` reads them; the job takes them with `Job::feed_block`.
+/// The summary is the same as one built in the job.
+pub struct RemoteSummary {
+    src: Box<dyn EdgeSource>,
+    build: LodBuild,
+}
+
+impl RemoteSummary {
+    pub fn from_request(request: &Value) -> Result<Self, String> {
+        let r = request.get("summary").ok_or("not a summary's request")?;
+        let shift0 = r.get("shift0").and_then(|v| v.as_u64()).ok_or("no shift0")? as u32;
+        let src = source_from(r.get("source").ok_or("no source")?)?;
+        let build = LodBuild::new(src.as_ref(), shift0);
+        Ok(RemoteSummary { src, build })
+    }
+    /// The next block (None once the last was read).
+    pub fn read(&mut self) -> Option<Block> {
+        self.build.read(self.src.as_ref())
+    }
+    /// How far it has read, 0 to 1.
+    pub fn fraction(&self) -> f64 {
+        self.build.fraction()
     }
 }
 

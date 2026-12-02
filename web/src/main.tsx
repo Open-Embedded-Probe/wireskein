@@ -5,7 +5,8 @@
 //
 // URL parameters: file=URL (a recording to fetch), part=K, ref=URL (a second recording beside it, compared), run=DIR
 // (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=ja|en,
-// light=1, layout=standard|list|two|a saved name, gpu=webgl2, bench=1 (the bench on the first view), report=1.
+// light=1, layout=standard|list|two|a saved name, gpu=webgl2, bench=1 (the bench on the first view), report=1,
+// summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
