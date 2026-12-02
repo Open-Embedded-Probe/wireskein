@@ -12,6 +12,7 @@ from wireskein import gui_remote
 from wireskein.gui_remote import Client, RemoteError, connect
 
 TOKEN = "t" * 64
+PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class _Stand(BaseHTTPRequestHandler):
@@ -39,6 +40,20 @@ class _Stand(BaseHTTPRequestHandler):
         _Stand.seen.append((self.command, u.path, parse_qs(u.query), body))
         if u.path == "/api/command" and body and body.get("command") == {"OpenPart": 9}:
             return self._answer(422, {"ok": False, "error": "no part 9", "done": []})
+        if u.path == "/api/screenshot":
+            png = PNG + b"rest"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.end_headers()
+            return self.wfile.write(png)
+        if u.path == "/api/events":
+            # three events numbered from `since`, one a poll
+            since = int(parse_qs(u.query).get("since", ["0"])[0])
+            if since >= 3:
+                return self._answer(200, {"ok": True, "events": [], "next": since})
+            e = {"id": since + 1, "kind": ["opened", "analysis", "jobs_done"][since], "tab": 0}
+            return self._answer(200, {"ok": True, "events": [e], "next": since + 1})
         self._answer(200, {"ok": True, "path": u.path})
 
     do_GET = do_POST = _handle
@@ -101,3 +116,17 @@ def test_refusals_raise(app):
     with pytest.raises(RemoteError) as e:
         bad.state()
     assert e.value.status == 401
+
+
+def test_screenshot_and_events(app):
+    png = app.screenshot(start="1ms", end="2ms", width=640, height=300, tab=1)
+    assert png.startswith(PNG)
+    assert _Stand.seen[-1][:3] == ("GET", "/api/screenshot", {"from": ["1ms"], "to": ["2ms"], "width": ["640"],
+                                                              "height": ["300"], "tab": ["1"]})
+    r = app.events(since=0, kinds=["opened", "analysis"], timeout=1)
+    assert r["next"] == 1 and r["events"][0]["kind"] == "opened"
+    assert _Stand.seen[-1][2] == {"since": ["0"], "kinds": ["opened,analysis"], "timeout": ["1"]}
+    got = [e["kind"] for e in app.watch(since=0, poll=1, until=1.5)]
+    assert got == ["opened", "analysis", "jobs_done"]
+    app.tab(detach=1)
+    assert _Stand.seen[-1][3] == {"detach": 1}

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +17,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[1] / "src"
 DATA = Path(__file__).resolve().parent / "data"
 TOKEN = "k" * 64
+PNG = b"\x89PNG\r\n\x1a\n"
 
 
 class _App(BaseHTTPRequestHandler):
@@ -56,6 +58,21 @@ class _App(BaseHTTPRequestHandler):
             return self._answer(200, {"claims": [{"index": 0, "protocol": "uart", "verdict": "confirmed"}]})
         if p in ("/api/rows", "/api/measure", "/api/pattern", "/api/delays", "/api/periods"):
             return self._answer(200, {"ok": True, "path": p, "query": q})
+        if p == "/api/screenshot":
+            # a PNG's signature and IHDR: 64 x 32
+            png = PNG + (13).to_bytes(4, "big") + b"IHDR" + (64).to_bytes(4, "big") + (32).to_bytes(4, "big") + b"rest"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.end_headers()
+            return self.wfile.write(png)
+        if p == "/api/events":
+            since = int(q.get("since", "0"))
+            if since >= 2:
+                time.sleep(0.2)        # (the app waits for one)
+                return self._answer(200, {"ok": True, "events": [], "next": since})
+            e = {"id": since + 1, "kind": ["analysis", "marker"][since], "tab": 0}
+            return self._answer(200, {"ok": True, "events": [e], "next": since + 1})
         if p == "/api/commands":
             return self._answer(200, [{"id": "view.zoom_in", "en": "Zoom in"}, {"id": "view.fit", "en": "Show all"}])
         if p == "/api/command":
@@ -155,7 +172,8 @@ def test_initialize_and_the_tools(mcp):
     names = {t["name"] for t in tools}
     assert {"gui_tabs", "gui_state", "gui_claims", "gui_rows", "gui_measure", "gui_set_limit", "gui_periods",
             "gui_delays", "gui_pattern", "gui_command", "gui_commands", "gui_analyze", "gui_marker", "gui_note",
-            "gui_export", "gui_open", "gui_tab", "analyze_file", "decode_file"} <= names
+            "gui_export", "gui_open", "gui_tab", "gui_screenshot", "gui_wait_event", "analyze_file",
+            "decode_file"} <= names
     for t in tools:
         assert t["description"] and t["inputSchema"]["type"] == "object", t["name"]
         for k in t["inputSchema"].get("required", []):
@@ -275,3 +293,39 @@ def test_analyze_a_real_file():
         assert r["isError"]
     finally:
         m.close()
+
+
+def test_a_picture_and_the_events(mcp, tmp_path):
+    import base64
+    r = mcp.ask("tools/call", {"name": "gui_screenshot", "arguments": {"from": "1ms", "to": "2ms", "width": 800,
+                                                                        "save_to": str(tmp_path / "v.png")}})["result"]
+    assert not r["isError"]
+    img = r["content"][0]
+    assert img["type"] == "image" and img["mimeType"] == "image/png"
+    png = base64.b64decode(img["data"])
+    assert png.startswith(PNG) and (tmp_path / "v.png").read_bytes() == png
+    assert r["structuredContent"]["width"] == 64 and r["structuredContent"]["height"] == 32
+    assert _App.seen[-1][1] == "/api/screenshot" and _App.seen[-1][2] == {"from": "1ms", "to": "2ms", "width": "800"}
+    # waited for: the events after `since`, and where to ask from next
+    r = mcp.call("gui_wait_event", since=0, kinds=["analysis"], timeout=1)["structuredContent"]
+    assert r["events"][0]["kind"] == "analysis" and r["next"] == 1 and not r["timeout"]
+    assert _App.seen[-1][2] == {"since": "0", "kinds": "analysis", "timeout": "1.0"}
+    mcp.call("gui_tab", action="detach", index=0)
+    assert _App.seen[-1][:2] == ("POST", "/api/tab") and _App.seen[-1][3] == {"detach": 0}
+    # as notifications once the client lets "info" through
+    caps = mcp.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]["capabilities"]
+    assert "logging" in caps
+    assert mcp.ask("logging/setLevel", {"level": "nope"})["error"]["code"] == -32602
+    mcp.n += 1
+    mcp.send({"jsonrpc": "2.0", "id": mcp.n, "method": "logging/setLevel", "params": {"level": "info"}})
+    got = []
+    while len(got) < 3:
+        m = json.loads(mcp.p.stdout.readline())
+        got.append(m)
+    answers = [m for m in got if m.get("id") == mcp.n]
+    notes = [m for m in got if m.get("method") == "notifications/message"]
+    assert answers and answers[0]["result"] == {}
+    kinds = [n["params"]["data"]["kind"] for n in notes]
+    assert kinds == ["analysis", "marker"]
+    assert all(n["params"]["logger"] == "wireskein.events" for n in notes)
+    assert mcp.ask("logging/setLevel", {"level": "warning"})["result"] == {}

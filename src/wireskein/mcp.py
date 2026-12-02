@@ -11,6 +11,7 @@ Standard library only: newline-delimited JSON-RPC 2.0 on stdin / stdout, logs on
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 from pathlib import Path
 from typing import Any, Callable
@@ -36,10 +38,22 @@ WireSkein reads logic-analyzer recordings: it finds the buses on its own (UART, 
 Tools starting with gui_ drive the desktop app (wireskein-gui started with --listen): what it shows (gui_state:
 the view, cursors, selection, markers), the analysis's claims (gui_claims) and their rows (gui_rows), measurements
 with pass / fail limits (gui_measure, gui_set_limit), every period, the delay between two lines, pattern searches,
-markers and notes, exports, and any core command (gui_command; the catalogue in gui_commands). Times: ticks of the
-part (integers) or times typed like "1ms" from the part's start. Each gui_ tool takes `tab` (an index of gui_tabs;
-the tab in front by default). analyze_file and decode_file work without the app, on a file.
+markers and notes, exports, and any core command (gui_command; the catalogue in gui_commands). gui_screenshot gives
+a picture of the waveform (PNG) and gui_wait_event waits for what changes (an analysis done, a capture's end, a
+marker, the view moved). Times: ticks of the part (integers) or times typed like "1ms" from the part's start. Each
+gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). analyze_file and decode_file work without
+the app, on a file.
 """
+
+LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
+
+
+class Image:
+    """A tool's picture: its PNG bytes and what to say with it (JSON)."""
+
+    def __init__(self, png: bytes, meta: dict):
+        self.png = png
+        self.meta = meta
 
 
 class ToolError(Exception):
@@ -194,6 +208,50 @@ class Server:
         self.timeout = timeout
         self._client = client
         self.protocol = DEFAULT_PROTOCOL
+        # what is written on stdout (`serve` sets it), one message at a time: answers and the events' notifications
+        self.out = None
+        self._lock = threading.Lock()
+        # the app's events sent as notifications/message while the client's log level lets "info" through
+        self._watching: threading.Event | None = None
+        self.watch_kinds: list | None = None
+
+    def send(self, msg: Any) -> None:
+        if self.out is None:
+            return
+        with self._lock:
+            self.out.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            self.out.flush()
+
+    def watch_events(self, on: bool) -> None:
+        """The app's events sent to the client as `notifications/message` (logger "wireskein.events", level info,
+        data: the event) from a thread of their own, or no more."""
+        if self._watching is not None:
+            self._watching.set()
+            self._watching = None
+        if not on:
+            return
+        stop = threading.Event()
+        self._watching = stop
+
+        def run() -> None:
+            since = None
+            while not stop.is_set():
+                try:
+                    r = self.app().events(since=since, kinds=self.watch_kinds, timeout=20)
+                except (ToolError, gui_remote.RemoteError, OSError, ValueError):
+                    # the app not serving (yet): asked again in a while
+                    self._client = None
+                    if stop.wait(5):
+                        return
+                    continue
+                since = r.get("next", since)
+                for e in r.get("events", []):
+                    if stop.is_set():
+                        return
+                    self.send({"jsonrpc": "2.0", "method": "notifications/message",
+                               "params": {"level": "info", "logger": "wireskein.events", "data": e}})
+
+        threading.Thread(target=run, name="wireskein-mcp-events", daemon=True).start()
 
     # ---- the app
     def app(self) -> gui_remote.Client:
@@ -241,14 +299,14 @@ class Server:
         act = a["action"]
         if act == "new":
             body: dict = {"new": True}
-        elif act in ("switch", "close"):
+        elif act in ("switch", "close", "detach", "attach"):
             body = {act: self._need(a, "index")}
         elif act == "rename":
             body = {"rename": self._need(a, "index"), "name": a.get("name", "")}
         elif act == "move":
             body = {"move": self._need(a, "index"), "to": self._need(a, "to")}
         else:
-            raise ToolError(f"action: new, switch, close, rename or move, not {act}")
+            raise ToolError(f"action: new, switch, close, rename, move, detach or attach, not {act}")
         return self.req("POST", "/api/tab", body=body)
 
     @staticmethod
@@ -327,6 +385,35 @@ class Server:
             r["results"] = texts
         return r
 
+    def t_screenshot(self, a: dict) -> Any:
+        q = {"view": a.get("view"), "t0": a.get("t0"), "t1": a.get("t1"), "from": a.get("from"),
+             "to": a.get("to"), "width": a.get("width"), "height": a.get("height"), "scale": a.get("scale"),
+             "tab": a.get("tab")}
+        c = self.app()
+        try:
+            raw, kind = c.request_raw("GET", "/api/screenshot", q, timeout=max(self.timeout, 60))
+        except gui_remote.RemoteError as e:
+            raise ToolError(f"the app refused it ({e.status}): {e.message}") from None
+        except (urllib.error.URLError, OSError) as e:
+            self._client = None
+            raise ToolError(f"the app does not answer ({e}): is `wireskein-gui --listen` running?") from None
+        if not kind.startswith("image/png"):
+            raise ToolError(f"the app gave {kind}, not a PNG")
+        w = int.from_bytes(raw[16:20], "big") if len(raw) > 24 else None
+        h = int.from_bytes(raw[20:24], "big") if len(raw) > 24 else None
+        meta: dict = {"width": w, "height": h, "bytes": len(raw)}
+        if a.get("save_to"):
+            Path(_abs(a["save_to"])).write_bytes(raw)
+            meta["saved"] = _abs(a["save_to"])
+        return Image(raw, meta)
+
+    def t_wait_event(self, a: dict) -> Any:
+        t = min(max(float(a.get("timeout", 30)), 0.0), 300.0)
+        kinds = a.get("kinds") or None
+        r = self.req("GET", "/api/events", {"since": a.get("since"), "kinds": kinds, "timeout": t}, timeout=t + 15)
+        ev = r.get("events") or []
+        return {"events": ev, "next": r.get("next"), "timeout": not ev}
+
     def t_commands(self, a: dict) -> Any:
         cat = self.req("GET", "/api/commands")
         q = (a.get("query") or "").lower()
@@ -394,7 +481,7 @@ class Server:
         elif what == "terminal":
             cmd = {"ExportTool": {"table": {"Terminal": self._need(a, "term")}, "format": fmt}}
         elif what == "png":
-            raise ToolError("an image of the view is not served yet (the app's File menu saves one)")
+            raise ToolError("a picture of the view: gui_screenshot")
         else:
             raise ToolError(f"what: analysis, list, measures, limit_fails, periods, delays, pattern or terminal, "
                             f"not {what}")
@@ -479,11 +566,18 @@ class Server:
                 self.protocol = v if v in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
                 return _result(mid, {
                     "protocolVersion": self.protocol,
-                    "capabilities": {"tools": {"listChanged": False}},
+                    "capabilities": {"tools": {"listChanged": False}, "logging": {}},
                     "serverInfo": {"name": "wireskein", "title": "WireSkein", "version": __version__},
                     "instructions": INSTRUCTIONS,
                 })
             if method == "ping":
+                return _result(mid, {})
+            if method == "logging/setLevel":
+                level = params.get("level") if isinstance(params, dict) else None
+                if level not in LOG_LEVELS:
+                    return _error(mid, -32602, f"level: one of {', '.join(LOG_LEVELS)}")
+                # the app's events go as "info": sent while the level lets it through
+                self.watch_events(LOG_LEVELS.index(level) <= LOG_LEVELS.index("info"))
                 return _result(mid, {})
             if method == "tools/list":
                 return _result(mid, {"tools": [
@@ -510,7 +604,13 @@ class Server:
         if missing:
             return _tool_result({"error": f"missing: {', '.join(missing)}"}, True)
         try:
-            return _tool_result(tool["fn"](self, args), False)
+            v = tool["fn"](self, args)
+            if isinstance(v, Image):
+                return {"content": [{"type": "image", "data": base64.b64encode(v.png).decode("ascii"),
+                                     "mimeType": "image/png"},
+                                    {"type": "text", "text": json.dumps(v.meta, ensure_ascii=False)}],
+                        "structuredContent": v.meta, "isError": False}
+            return _tool_result(v, False)
         except ToolError as e:
             return _tool_result({"error": str(e)}, True)
         except (KeyError, TypeError, ValueError) as e:
@@ -562,8 +662,10 @@ TOOLS: dict[str, dict] = {
     "gui_tab": _tool(
         "Change the tabs",
         "A new tab, another brought forward (switch), one closed (something unsaved: the app's question waits in "
-        "that tab, answer with gui_command {\"Unsaved\": \"Discard\"}), renamed, or moved.",
-        _obj({"action": {"type": "string", "enum": ["new", "switch", "close", "rename", "move"]},
+        "that tab, answer with gui_command {\"Unsaved\": \"Discard\"}), renamed, moved, put in a window of its own "
+        "(detach) or back into the main window (attach).",
+        _obj({"action": {"type": "string", "enum": ["new", "switch", "close", "rename", "move", "detach",
+                                                    "attach"]},
               "index": {"type": "integer", "minimum": 0, "description": "The tab acted on."},
               "name": {"type": "string", "description": "rename: the new name (empty: the recording's)."},
               "to": {"type": "integer", "minimum": 0, "description": "move: where to."}}, ["action"], tab=False),
@@ -649,6 +751,30 @@ TOOLS: dict[str, dict] = {
               "wait": {"type": "boolean", "default": False}, "timeout": {"type": "number", "default": 600},
               "save_to": {"type": "string"}, "max_chars": {"type": "integer", "default": MAX_CHARS}},
              ["command"]), Server.t_command, RW),
+    "gui_screenshot": _tool(
+        "A picture of the waveform",
+        "A waveform view drawn as PNG (an image content): the focused view as the app shows it, or another view, "
+        "a range (t0 / t1 ticks, or from / to times) and a size (width / height in points, scale pixels a point). "
+        "The app draws it on its own, so it works while its window is hidden or minimised. save_to also writes "
+        "the file.",
+        _obj({"view": {"type": "integer", "minimum": 1}, "t0": TICK, "t1": TICK, "from": TIME, "to": TIME,
+              "width": {"type": "number", "minimum": 200, "maximum": 8192},
+              "height": {"type": "number", "minimum": 80, "maximum": 8192},
+              "scale": {"type": "number", "minimum": 0.5, "maximum": 4},
+              "save_to": {"type": "string"}}), Server.t_screenshot, RO),
+    "gui_wait_event": _tool(
+        "Wait for something to change",
+        "Waits (up to timeout seconds) for the app's events and returns them with `next` (pass it as since to "
+        "get the ones after; left out: from now). Kinds: opened, closed (a recording), analysis (done), jobs "
+        "(progress), jobs_done, capture (progress), capture_end, marker, marker_removed, view (moved), confirm "
+        "(a question waits), error, tabs. Each has its tab. A client that sets its log level to info or below "
+        "(logging/setLevel) gets them as notifications/message too.",
+        _obj({"kinds": {"type": "array", "items": {"type": "string", "enum": [
+                  "opened", "closed", "analysis", "jobs", "jobs_done", "capture", "capture_end", "marker",
+                  "marker_removed", "view", "confirm", "error", "tabs"]}},
+              "since": {"type": "integer", "minimum": 0},
+              "timeout": {"type": "number", "minimum": 0, "maximum": 300, "default": 30}}, tab=False),
+        Server.t_wait_event, RO),
     "gui_commands": _tool(
         "The command catalogue",
         "The commands a user calls by name or key (id, English and Japanese labels, keys); `query` filters.",
@@ -717,6 +843,7 @@ def serve(server: Server, stdin=None, stdout=None) -> None:
     """Messages read a line each until stdin ends; answers written a line each."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
+    server.out = stdout
     for line in stdin:
         line = line.strip()
         if not line:
@@ -731,8 +858,8 @@ def serve(server: Server, stdin=None, stdout=None) -> None:
             else:
                 out = server.handle(msg)
         if out is not None:
-            stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
-            stdout.flush()
+            server.send(out)
+    server.watch_events(False)
 
 
 def main(argv: list | None = None, args: argparse.Namespace | None = None) -> None:
