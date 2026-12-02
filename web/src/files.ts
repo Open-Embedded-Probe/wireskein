@@ -4,6 +4,7 @@
 // it is saved back to its file (`PUT /api/file`) and a run is given by the server (`?run=`: run.json's captures,
 // then its verification).
 
+import { createSignal } from 'solid-js';
 import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
@@ -143,6 +144,54 @@ export async function keepFile(f: {
 /** The run open (served by `wireskein gui`): its captures' URLs. */
 let run: { dir: string; captures: string[]; urls: (string | null)[] } | null = null;
 
+/** How far the server's verification of a run is (`/api/run/report?job=`): its directory as the core names it, 0 to
+ * 1 (0.75 once its expected sections are judged, as the desktop app's), the expected sections judged and in all. */
+export interface RunProgress {
+  dir: string;
+  progress: number;
+  judged: [number, number];
+}
+export const [runProgress, setRunProgress] = createSignal<RunProgress | null>(null);
+/** The last progress a verification gave (kept once it is done: drivers read it, tools/smoke.mjs). */
+export let runProgressLast: RunProgress | null = null;
+/** The verification being polled (a run opened since stops the one before). */
+let reportJob: string | null = null;
+
+/** The run's report: made in the background and polled for its progress where the server can (API 4), else asked
+ * for at once (it answers when it is done). */
+async function runReport(dir: string, q: string): Promise<any> {
+  if ((served()?.api ?? 0) < 4) {
+    const x = await fetch('/api/run/report' + q);
+    return x.ok ? x.json() : { error: `${x.status}` };
+  }
+  const before = reportJob;
+  if (before) fetch('/api/run/report?job=' + before + '&cancel=1').catch(() => {});
+  const s = await fetch('/api/run/report' + q + '&progress=1');
+  if (!s.ok) return { error: `${s.status}` };
+  const job = (await s.json()).job as string;
+  reportJob = job;
+  setRunProgress({ dir, progress: 0, judged: [0, 0] });
+  for (;;) {
+    const x = await fetch('/api/run/report?job=' + job);
+    if (!x.ok) return { error: `${x.status}` };
+    const st = await x.json();
+    if (reportJob === job) {
+      runProgressLast = { dir, progress: st.progress, judged: st.judged };
+      setRunProgress(runProgressLast);
+    }
+    if (st.finished) {
+      // another run opened since: its report is not this one's to give
+      const mine = reportJob === job;
+      if (mine) {
+        reportJob = null;
+        setRunProgress(null);
+      }
+      return mine ? st : null;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 /** A run served by `wireskein gui` (`?run=DIR`): run.json's captures at once and the first opened; the verification
  * the server makes (the long part) given to the core when it comes, as the desktop app verifies in the background. */
 export async function openRun(dir: string) {
@@ -161,10 +210,10 @@ export async function openRun(dir: string) {
   if (!o.ok) return;
   run = { dir: j.dir, captures: j.captures, urls: j.urls };
   if (j.first !== null) await openRunCapture(j.first);
-  fetch('/api/run/report' + q)
-    .then((x) => (x.ok ? x.json() : { error: `${x.status}` }))
+  runReport(j.dir, q)
     .catch((e) => ({ error: String(e) }))
     .then((rep) =>
+      rep &&
       cmd({
         RunVerified: {
           dir: j.dir,

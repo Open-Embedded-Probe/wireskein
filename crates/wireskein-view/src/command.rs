@@ -171,6 +171,19 @@ pub enum Command {
     PrevDifference,
     /// a difference shown (an index of `Session::differences`' items)
     ShowDifference(usize),
+    /// the main recording's line `main` compared with the reference's line `reference` (None: not compared) in place
+    /// of the one of the same name; the differences found again
+    SetDiffPair {
+        main: String,
+        reference: Option<String>,
+    },
+    /// every line paired by name again (the pairs set by `SetDiffPair` let go); the differences found again
+    ResetDiffPairs,
+    /// a claim of the reference's analysis shown on the waveform or not
+    HideReferenceClaim {
+        claim: usize,
+        hidden: bool,
+    },
 
     // background work
     /// analyze the part (hints as analyze takes them; `{}` for none)

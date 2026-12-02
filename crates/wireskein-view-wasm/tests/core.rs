@@ -15,15 +15,29 @@ fn state(c: &Core) -> Value {
     c.state()
 }
 
-/// Every job run here, remote ones through an engine opened on `bytes`.
+/// Every job run here, remote ones through an engine opened on `bytes`; the reference's (`"ref"`) through an engine
+/// of its own opened on the reference's bytes, as the core worker does.
 fn settle(c: &mut Core, bytes: Option<(&str, &[u8])>) {
     let mut engine = Engine::new();
     if let Some((name, b)) = bytes {
         engine.set_bytes(name, b.to_vec());
     }
+    let mut ref_engine: Option<(u64, Engine)> = None;
     for _ in 0..100_000 {
         while let Some(j) = c.take_remote() {
-            let r = engine.run(j["part"].as_u64().unwrap() as usize, &j["request"].to_string());
+            let (part, req) = (j["part"].as_u64().unwrap() as usize, j["request"].to_string());
+            let r = match j["ref"].as_u64() {
+                Some(g) => {
+                    if ref_engine.as_ref().map(|e| e.0) != Some(g) {
+                        let (name, b) = c.reference_bytes().expect("the reference's bytes");
+                        let mut e = Engine::new();
+                        e.set_bytes(&name, b.to_vec());
+                        ref_engine = Some((g, e));
+                    }
+                    ref_engine.as_mut().unwrap().1.run(part, &req)
+                }
+                None => engine.run(part, &req),
+            };
             c.finish_remote(j["id"].as_u64().unwrap(), &r);
         }
         if !c.step(64) && !c.busy() {
@@ -434,6 +448,90 @@ fn a_recording_compared_from_its_bytes() {
     );
     assert_eq!(c.apply_json("\"CloseReference\"")["ok"], json!(true));
     assert_eq!(state(&c)["reference"], Value::Null);
+}
+
+/// The reference's analysis runs apart on its own bytes (`"ref"`: an engine of its own), its claims in the state
+/// beside the main one's, its annotations drawn; lines of other names paired for the differences.
+#[test]
+fn the_reference_analysed_apart_and_its_lines_paired() {
+    let mut c = Core::new();
+    let main = data("examples/mixed-1.wireskein");
+    c.open_bytes("mixed-1.wireskein", main.clone(), 0);
+    settle(&mut c, Some(("mixed-1.wireskein", &main)));
+    let mine = state(&c)["claims"]["claims"].clone();
+    assert!(!mine.as_array().unwrap().is_empty());
+    let r = c.open_reference_bytes("ref.wireskein", main.clone());
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(state(&c)["reference"]["analysing"], json!(true));
+    assert_eq!(state(&c)["reference"]["claims"], Value::Null);
+    // handed out for the reference's bytes, not the main one's
+    let g = c.s.reference.as_ref().unwrap().doc.generation;
+    let j = c.take_remote().expect("its analysis runs apart");
+    assert_eq!(j["ref"], json!(g));
+    assert!(j["request"]["analyze"].is_object());
+    let (name, bytes) = c.reference_bytes().unwrap();
+    assert_eq!((name.as_str(), bytes.len()), ("ref.wireskein", main.len()));
+    let mut e = Engine::new();
+    e.set_bytes(&name, bytes.to_vec());
+    let out = e.run(j["part"].as_u64().unwrap() as usize, &j["request"].to_string());
+    c.finish_remote(j["id"].as_u64().unwrap(), &out);
+    settle(&mut c, None);
+    let st = state(&c);
+    let rf = &st["reference"];
+    assert_eq!(rf["analysing"], json!(false));
+    let titles = |v: &Value| -> Vec<Value> { v.as_array().unwrap().iter().map(|c| c["title"].clone()).collect() };
+    assert_eq!(titles(&rf["claims"]["claims"]), titles(&mine));
+    // the main one's as they were
+    assert_eq!(titles(&st["claims"]["claims"]), titles(&mine));
+    // its annotations under its lines; hidden as the panel hides them
+    let ref_ann = |c: &Core| {
+        c.s.lanes()
+            .iter()
+            .filter(|l| matches!(l.kind, wireskein_view::layout::LaneKind::RefAnn { .. }))
+            .count()
+    };
+    assert!(ref_ann(&c) > 0);
+    let (inst, _) = frame(&mut c);
+    assert!(!inst.is_empty());
+    let n_claims = rf["claims"]["claims"].as_array().unwrap().len();
+    for i in 0..n_claims {
+        let r = c.apply_json(&json!({"HideReferenceClaim": {"claim": i, "hidden": true}}).to_string());
+        assert_eq!(r["ok"], json!(true), "{r}");
+    }
+    assert_eq!(ref_ann(&c), 0);
+    assert_eq!(state(&c)["reference"]["claims"]["claims"][0]["hidden"], json!(true));
+
+    // the pairs: by name at first, as the panel lists them
+    let lines: Vec<String> = c.s.doc.as_ref().unwrap().lines.iter().map(|l| l.name.clone()).collect();
+    assert!(lines.len() >= 2);
+    let st = state(&c);
+    assert_eq!(st["reference"]["lines"], json!(lines));
+    assert_eq!(
+        st["reference"]["pairs"][0],
+        json!({"main": lines[0], "reference": lines[0], "by_name": true})
+    );
+    // the main one's first line against the reference's second: differences between them
+    let r = c.apply_json(&json!({"SetDiffPair": {"main": lines[0], "reference": lines[1]}}).to_string());
+    assert_eq!(r["ok"], json!(true), "{r}");
+    settle(&mut c, None);
+    let st = state(&c);
+    assert_eq!(
+        st["reference"]["pairs"][0],
+        json!({"main": lines[0], "reference": lines[1], "by_name": false})
+    );
+    let d = &st["reference"]["differences"];
+    assert!(d["count"].as_u64().unwrap() > 0, "{d}");
+    let first = d["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == json!(lines[0]))
+        .expect("the pair's differences");
+    assert_eq!(first["ref_name"], json!(lines[1]));
+    assert_eq!(c.apply_json("\"ResetDiffPairs\"")["ok"], json!(true));
+    settle(&mut c, None);
+    // the same recording, by name: nothing differs
+    assert_eq!(state(&c)["reference"]["differences"]["count"], json!(0));
 }
 
 /// Served by `wireskein gui`: a recording fetched from its URL gives its file back with that URL (written back there),

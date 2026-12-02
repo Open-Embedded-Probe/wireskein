@@ -676,6 +676,109 @@ fn the_differences_of_two_recordings_in_the_compare_panel() {
     show_each(&mut h);
 }
 
+/// The compared recording's analysis (its claims in the buses panel under its name, hidden on the waveform by its
+/// checkbox; its annotations and its marker drawn) and the lines paired in the compare panel, in both languages.
+#[test]
+fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
+    use wireskein_view::compare::AlignBy;
+    use wireskein_view::layout::LaneKind;
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+    );
+    let mut a = args();
+    a.file = Some(file.into());
+    let mut app = App::headless(a);
+    let v = app.s.views[0].id.0;
+    let mut d = DockState::new(vec![Tab::Wave(v)]);
+    let [_, r] = d
+        .main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.5, vec![Tab::Compare]);
+    d.main_surface_mut().split_below(r, 0.5, vec![Tab::Buses]);
+    app.dock = d;
+    let mut h = harness(app);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    settle(&mut h);
+    // a copy with a marker of its own, compared with the recording
+    let dir = std::env::temp_dir().join(format!("wsk-gui-refann-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("theirs.wireskein");
+    std::fs::copy(file, &copy).unwrap();
+    let mut other = wireskein_view::Session::new();
+    for c in [
+        Command::OpenPath {
+            path: copy.to_string_lossy().into(),
+            part: 0,
+        },
+        Command::AddMarker {
+            t: Some(1000),
+            name: Some("their mark".into()),
+        },
+        Command::SaveMarkers,
+    ] {
+        other.apply(c).unwrap();
+    }
+    h.state_mut()
+        .s
+        .apply(Command::OpenReference {
+            path: copy.to_string_lossy().into(),
+        })
+        .unwrap();
+    settle(&mut h);
+    h.state_mut()
+        .s
+        .apply(Command::AlignReference(AlignBy::Offset { seconds: 2e-5 }))
+        .unwrap();
+    settle(&mut h);
+    let s = &h.state().s;
+    let theirs = s.reference_analysis().expect("its analysis");
+    assert!(!theirs.claims.is_empty());
+    let first = theirs.claims[0].title();
+    assert!(s.lanes().iter().any(|l| matches!(l.kind, LaneKind::RefAnn { .. })));
+    // its claims under its name, beside the main one's
+    h.get_by_label("The compared recording's analysis · theirs.wireskein");
+    assert_eq!(h.query_all_by_label(&first).count(), 2);
+    // hidden on the waveform by its own checkbox (the last "On the waveform" is the reference's)
+    let on_wave = wireskein_view::text::tr("ui.on_wave", Lang::En);
+    h.query_all_by_label(on_wave).last().unwrap().click();
+    h.run_steps(2);
+    let r = h.state().s.reference.as_ref().unwrap();
+    assert!(r.layout.hidden_claims.contains(&(theirs_count(&h) - 1)));
+    // the lines compared: by name, the first one not compared as the panel's combo sends it
+    h.get_by_label("Lines compared").click();
+    h.run_steps(2);
+    let pairs = h.state().s.diff_pairs();
+    assert!(pairs.iter().all(|p| p.by_name));
+    let name = pairs[0].main.clone();
+    // (the combo's choice as it sends it: kittest does not name a combo by its text)
+    h.state_mut()
+        .s
+        .apply(Command::SetDiffPair {
+            main: name.clone(),
+            reference: None,
+        })
+        .unwrap();
+    settle(&mut h);
+    let s = &h.state().s;
+    assert_eq!(s.diff_pairs()[0].reference, None);
+    let d = s.differences.as_ref().expect("found again");
+    assert!(d.pairs.iter().all(|(m, _)| *m != name), "{:?}", d.pairs);
+    h.get_by_label("All by name").click();
+    settle(&mut h);
+    assert!(h.state().s.diff_pairs().iter().all(|p| p.by_name));
+    // drawn in Japanese too
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(3);
+    h.get_by_label("比べる線");
+    h.get_by_label("比べる記録の解析 · theirs.wireskein");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// How many claims the reference's analysis has.
+fn theirs_count(h: &Harness<'static, App>) -> usize {
+    h.state().s.reference_analysis().unwrap().claims.len()
+}
+
 /// The file open written by another tool: the bar says so at once (without a save), reload / keep this one; kept,
 /// not told again until it changes again; reloaded, the unsaved marker asked about first.
 #[test]

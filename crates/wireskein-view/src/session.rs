@@ -187,6 +187,10 @@ pub struct Session {
     pub differences: Option<crate::compare::Differences>,
     /// the tolerance of the differences the user set, seconds (None: the default)
     pub diff_tolerance_s: Option<f64>,
+    /// the lines the user paired for the differences: a main recording's line's name and the reference's line's
+    /// (None: not compared). Others are paired by name (`diff_pairs`); kept while the recordings change, a pair
+    /// naming a line one of them does not have left out
+    pub diff_pairs: Vec<(String, Option<String>)>,
     /// the difference shown last (`NextDifference`, `ShowDifference`)
     pub difference: Option<usize>,
     /// the file's stamp the user chose to keep the recording open over (`Command::KeepOpenVersion`): not told
@@ -254,6 +258,7 @@ impl Session {
             hover_ref: None,
             differences: None,
             diff_tolerance_s: None,
+            diff_pairs: vec![],
             difference: None,
             disk_kept: None,
             capture: Default::default(),
@@ -380,7 +385,11 @@ impl Session {
             Some((lane, _))
                 if matches!(
                     lane.kind,
-                    LaneKind::RefDigital(_) | LaneKind::RefAnalog(_) | LaneKind::RefHeader
+                    LaneKind::RefDigital(_)
+                        | LaneKind::RefAnalog(_)
+                        | LaneKind::RefHeader
+                        | LaneKind::RefAnn { .. }
+                        | LaneKind::RefUnread { .. }
                 ) =>
             {
                 let line = match lane.kind {
@@ -457,6 +466,79 @@ impl Session {
         self.entries
             .iter()
             .find(|e| e.info.kind == JobKind::Verify && matches!(e.info.state, JobState::Pending | JobState::Running))
+    }
+
+    /// The reference's analysis, once there is one (its claims: `Reference::doc`'s; their items on its own ticks,
+    /// `Reference::to_main` puts them on the main one's time).
+    pub fn reference_analysis(&self) -> Option<&Analysis> {
+        self.reference.as_ref()?.doc.analysis.as_ref()
+    }
+
+    /// An annotation of a lane (`LaneKind::Ann`, or the reference's `RefAnn`): its text, where it starts and ends on
+    /// the main recording's time (ticks; the reference's put there through the alignment) and its status.
+    pub fn lane_item(&self, kind: &LaneKind, row: usize) -> Option<(String, f64, f64, crate::ann::Status)> {
+        // main tick = offset + scale × the layer's tick
+        let (l, offset, scale) = match *kind {
+            LaneKind::Ann { claim, layer } => (self.analysis()?.layer(claim, layer)?, 0.0, 1.0),
+            LaneKind::RefAnn { claim, layer } => {
+                let r = self.reference.as_ref()?;
+                (r.doc.analysis.as_ref()?.layer(claim, layer)?, r.offset, r.scale)
+            }
+            _ => return None,
+        };
+        let to_main = |t: f64| offset + scale * t;
+        if row >= l.len() {
+            return None;
+        }
+        let it = l.track.item(row);
+        Some((
+            l.track.text(row).to_string(),
+            to_main(it.s as f64),
+            to_main(it.e as f64),
+            it.status,
+        ))
+    }
+
+    /// Whether the reference's analysis is queued or running.
+    pub fn reference_analysing(&self) -> bool {
+        let Some(g) = self.reference.as_ref().map(|r| r.doc.generation) else {
+            return false;
+        };
+        self.entries.iter().any(|e| {
+            e.generation == g
+                && matches!(e.info.kind, JobKind::Analysis | JobKind::Decode)
+                && matches!(e.info.state, JobState::Pending | JobState::Running)
+        })
+    }
+
+    /// Each digital line of the main recording and the reference's line its differences are found against: the one
+    /// the user paired with it (`Command::SetDiffPair`), else the one of the same name (empty without both).
+    pub fn diff_pairs(&self) -> Vec<crate::compare::DiffPair> {
+        let (Some(d), Some(r)) = (&self.doc, &self.reference) else {
+            return vec![];
+        };
+        d.lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let set = self
+                    .diff_pairs
+                    .iter()
+                    .find(|(m, x)| *m == l.name && x.as_ref().is_none_or(|x| r.doc.line_index(x).is_some()));
+                let (reference, by_name) = match set {
+                    Some((_, x)) => (x.clone(), false),
+                    None => (r.doc.line_index(&l.name).map(|_| l.name.clone()), true),
+                };
+                let ref_line = reference.as_deref().and_then(|x| r.doc.line_index(x));
+                crate::compare::DiffPair {
+                    main: l.name.clone(),
+                    line: i,
+                    reference,
+                    ref_line,
+                    by_name,
+                }
+            })
+            .collect()
     }
 
     /// The overview at `width` pixels (with the run's NG sections on this recording).
@@ -766,6 +848,19 @@ impl Session {
                         Ok(r) => *open = r,
                         Err(e) => open.error = Some(e),
                     }
+                }
+                None
+            }
+            o => o,
+        };
+        // the reference's analysis goes to the reference, while it is still that recording
+        let out = match out {
+            Some(JobOutput::Analysis(a)) if !current => {
+                if let Some(r) = self.reference.as_mut().filter(|r| r.doc.generation == generation) {
+                    if let Some(e) = &a.error {
+                        state = JobState::Failed(e.clone());
+                    }
+                    r.doc.analysis = Some(a);
                 }
                 None
             }
@@ -1266,8 +1361,13 @@ impl Session {
         self.cancel_where(|k, _| k == JobKind::Compare);
         self.differences = None;
         self.difference = None;
+        let pairs: Vec<(usize, usize)> = self
+            .diff_pairs()
+            .iter()
+            .filter_map(|p| p.ref_line.map(|j| (p.line, j)))
+            .collect();
         if let (Some(d), Some(r)) = (&self.doc, &self.reference) {
-            let j = crate::job::CompareWork::job(d, r, self.diff_tolerance_s);
+            let j = crate::job::CompareWork::job_paired(d, r, self.diff_tolerance_s, &pairs);
             self.queue(j);
         }
     }
@@ -1315,12 +1415,15 @@ impl Session {
         Ok(())
     }
 
-    /// A recording opened as the reference (in place of one before), aligned to the main one, its summaries queued.
+    /// A recording opened as the reference (in place of one before), aligned to the main one, its summaries and its
+    /// analysis queued (a job as the main one's: its claims go to `Reference::doc` when it comes back, its annotations
+    /// drawn under its lines).
     fn open_reference(&mut self, d: Document) -> Result<(), String> {
         let main = self.doc()?;
         let mut r = crate::compare::Reference::new(d);
         r.align(main, &crate::compare::AlignBy::Auto)?;
-        let jobs = r.doc.summary_jobs();
+        let mut jobs = r.doc.summary_jobs();
+        jobs.push(r.doc.analysis_job(serde_json::json!({})));
         self.drop_reference();
         self.reference = Some(r);
         for j in jobs {
@@ -1884,6 +1987,44 @@ impl Session {
             C::NextDifference => self.jump_difference(true)?,
             C::PrevDifference => self.jump_difference(false)?,
             C::ShowDifference(i) => self.show_difference(i)?,
+            C::SetDiffPair { main, reference } => {
+                let d = self.doc()?;
+                let r = self
+                    .reference
+                    .as_ref()
+                    .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                if d.line_index(&main).is_none() {
+                    return Err(format!("{main}: no such line in the main recording"));
+                }
+                if let Some(x) = &reference
+                    && r.doc.line_index(x).is_none()
+                {
+                    return Err(format!("{x}: no such line in the reference"));
+                }
+                self.diff_pairs.retain(|(m, _)| *m != main);
+                // the pair it would have by name is no pair the user set
+                if reference.as_deref() != Some(main.as_str()) {
+                    self.diff_pairs.push((main, reference));
+                }
+                self.compare_again();
+            }
+            C::ResetDiffPairs => {
+                self.diff_pairs.clear();
+                if self.reference.is_some() {
+                    self.compare_again();
+                }
+            }
+            C::HideReferenceClaim { claim, hidden } => {
+                let r = self
+                    .reference
+                    .as_mut()
+                    .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                let h = &mut r.layout.hidden_claims;
+                h.retain(|&c| c != claim);
+                if hidden {
+                    h.push(claim);
+                }
+            }
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
             C::ShowSection(i) => self.show_section(i)?,

@@ -1,6 +1,8 @@
 //! A second recording beside the main one, aligned in time: the same test taken twice, two probes on one board,
 //! a capture against a known good one. Its lines are drawn under the main one's on the main one's time axis, and
-//! the cursors measure across both (an edge of one to an edge of the other).
+//! the cursors measure across both (an edge of one to an edge of the other). Its markers are drawn (read only,
+//! `Scene::ref_markers`) and it is analysed as a job of its own (its claims in `Reference::doc`'s analysis, its
+//! annotation lanes `LaneKind::RefAnn` under its lines), all on the main one's time through the alignment.
 //!
 //! One main and one reference, not N: what a reference adds is how its ticks become the main one's
 //! (main tick = `offset` + `scale` × reference tick), and how that was found ([`AlignBy`]):
@@ -206,10 +208,35 @@ fn file_alignment(main: &Document, r: &Document) -> Option<(f64, f64, AlignBy)> 
     (b != 0.0).then(|| (-a / b, 1.0 / b, AlignBy::File))
 }
 
-/// The reference's lines and analog channels as the scene's lanes take them, in its layout's order.
+/// The reference's lines and analog channels as the scene's lanes take them, in its layout's order; under each line
+/// the annotation layers of the reference's claims read on it (its analysis, `Reference::doc`'s), then those of the
+/// claims anchored on no line shown (as `Layout::lanes` puts the main recording's).
 pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
-    use crate::layout::{Lane, LaneKind, RowKey};
+    use crate::layout::{ANN_H, Lane, LaneKind, RowKey, UNREAD_H};
+    let claims = r.doc.analysis.as_ref().map(|a| &a.claims[..]).unwrap_or(&[]);
+    let shown = |ci: usize| !r.layout.hidden_claims.contains(&ci);
+    let ann_color = crate::layout::Rgba::rgb(0x90, 0x90, 0x90);
+    let add_claim = |out: &mut Vec<Lane>, ci: usize| {
+        let c = &claims[ci];
+        for li in 0..c.layers.len().min(r.layout.ann_layers.max(1)) {
+            out.push(Lane {
+                kind: LaneKind::RefAnn { claim: ci, layer: li },
+                height: ANN_H,
+                label: format!("{} {}", c.protocol, c.layers[li].name),
+                color: ann_color,
+            });
+        }
+        if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
+            out.push(Lane {
+                kind: LaneKind::RefUnread { claim: ci },
+                height: UNREAD_H,
+                label: String::new(),
+                color: ann_color,
+            });
+        }
+    };
     let mut out = vec![];
+    let mut anchored = vec![false; claims.len()];
     for row in &r.layout.order {
         let RowKey::Channel(key) = row else { continue };
         let Some(st) = r.layout.style(key) else { continue };
@@ -225,13 +252,29 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
         } else {
             r.doc.line_index(key).map(LaneKind::RefDigital)
         };
-        if let Some(kind) = kind {
-            out.push(Lane {
-                kind,
-                height: st.height,
-                label: st.shown_name().into(),
-                color: st.color,
-            });
+        let Some(kind) = kind else { continue };
+        let line = match kind {
+            LaneKind::RefDigital(i) => Some(i),
+            _ => None,
+        };
+        out.push(Lane {
+            kind,
+            height: st.height,
+            label: st.shown_name().into(),
+            color: st.color,
+        });
+        for (ci, c) in claims.iter().enumerate() {
+            if line.is_some() && c.anchor == line {
+                anchored[ci] = true;
+                if shown(ci) {
+                    add_claim(&mut out, ci);
+                }
+            }
+        }
+    }
+    for (ci, a) in anchored.iter().enumerate() {
+        if !a && shown(ci) {
+            add_claim(&mut out, ci);
         }
     }
     out
@@ -253,12 +296,16 @@ pub const MAX_DIFFERENCES: usize = 100_000;
 /// The changes a step of the differences' work reads (both recordings together).
 pub const DIFF_STEP_EDGES: usize = 1 << 16;
 
-/// A stretch where a line of the main recording and the reference's line of the same name are at different
-/// levels for longer than the tolerance, after alignment: ticks [t0, t1) of the main recording.
+/// A stretch where a line of the main recording and the reference's line paired with it (by default the one of the
+/// same name) are at different levels for longer than the tolerance, after alignment: ticks [t0, t1) of the main recording.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Difference {
-    /// the line's name (the same in both)
+    /// the main recording's line's name
     pub name: String,
+    /// the reference's line's name compared with it (the same name unless the user paired them otherwise:
+    /// `Command::SetDiffPair`)
+    #[serde(default)]
+    pub ref_name: String,
     /// the main recording's line and the reference's (`Document::lines` indices)
     pub line: usize,
     pub ref_line: usize,
@@ -266,7 +313,8 @@ pub struct Difference {
     pub t1: Tick,
 }
 
-/// The differences of the main recording and the reference: their lines of the same name compared level for level
+/// The differences of the main recording and the reference: their lines paired (by default those of the same name;
+/// `Command::SetDiffPair` pairs others) compared level for level
 /// where both were taken (`span`), on the main one's time. A stretch where they disagree for no longer than the
 /// tolerance is not one (an edge a little earlier in one, a narrow glitch). Made from both recordings' changes as
 /// they are: nothing is tuned to a protocol.
@@ -277,8 +325,11 @@ pub struct Differences {
     /// how long a disagreement is let pass, in the main recording's ticks, and in seconds
     pub tolerance: f64,
     pub tolerance_s: f64,
-    /// the names of the lines compared (in the main recording's order)
+    /// the names of the main recording's lines compared (in the main recording's order)
     pub lines: Vec<String>,
+    /// the pairs compared: the main recording's line's name and the reference's (in the main recording's order)
+    #[serde(default)]
+    pub pairs: Vec<(String, String)>,
     /// the main recording's ticks both recordings hold (None: they do not overlap)
     pub span: Option<(Tick, Tick)>,
     /// more than `MAX_DIFFERENCES`: the rest not looked for
@@ -308,6 +359,28 @@ impl Differences {
 /// The tolerance of the differences by default: `DIFF_TOLERANCE_SAMPLES` of the coarser rate, in seconds.
 pub fn default_tolerance_s(main: &Document, r: &Document) -> f64 {
     DIFF_TOLERANCE_SAMPLES / main.tick_hz.min(r.tick_hz).max(f64::MIN_POSITIVE)
+}
+
+/// The main recording's digital lines and the reference's of the same name: the pairs compared by default.
+pub fn pairs_by_name(main: &Document, r: &Document) -> Vec<(usize, usize)> {
+    main.lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| r.line_index(&l.name).map(|j| (i, j)))
+        .collect()
+}
+
+/// A line of the main recording and the reference's line it is compared with (`Session::diff_pairs`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffPair {
+    /// the main recording's line: its name and index
+    pub main: String,
+    pub line: usize,
+    /// the reference's line compared with it (None: not compared)
+    pub reference: Option<String>,
+    pub ref_line: Option<usize>,
+    /// as by default (the line of the same name, or none when the reference has none), not set by the user
+    pub by_name: bool,
 }
 
 /// A line's changes read in blocks, in order, with its level after each.
@@ -385,9 +458,10 @@ impl Stream {
     }
 }
 
-/// Two lines of the same name compared.
+/// Two lines compared.
 struct Pair {
     name: String,
+    ref_name: String,
     line: usize,
     ref_line: usize,
     main: Stream,
@@ -409,8 +483,15 @@ pub struct DiffWork {
 }
 
 impl DiffWork {
-    /// The work of comparing `main` and the reference, `tolerance_s` seconds let pass (None: the default).
+    /// The work of comparing `main` and the reference, `tolerance_s` seconds let pass (None: the default), their
+    /// lines of the same name paired.
     pub fn new(main: &Document, r: &Reference, tolerance_s: Option<f64>) -> DiffWork {
+        DiffWork::paired(main, r, tolerance_s, &pairs_by_name(main, &r.doc))
+    }
+
+    /// The same with the lines paired as given: (the main recording's line, the reference's), `Document::lines`
+    /// indices, in the main recording's order (a pair naming no line is left out).
+    pub fn paired(main: &Document, r: &Reference, tolerance_s: Option<f64>, given: &[(usize, usize)]) -> DiffWork {
         let tol_s = tolerance_s
             .filter(|t| t.is_finite() && *t >= 0.0)
             .unwrap_or_else(|| default_tolerance_s(main, &r.doc));
@@ -419,16 +500,20 @@ impl DiffWork {
         let span = (lo < hi).then(|| (lo.floor() as Tick, hi.ceil() as Tick));
         let mut pairs = vec![];
         let mut lines = vec![];
-        for (i, l) in main.lines.iter().enumerate() {
-            let Some(j) = r.doc.line_index(&l.name) else { continue };
+        let mut named = vec![];
+        for &(i, j) in given {
+            let (Some(l), Some(rl)) = (main.lines.get(i), r.doc.lines.get(j)) else {
+                continue;
+            };
             lines.push(l.name.clone());
+            named.push((l.name.clone(), rl.name.clone()));
             if span.is_none() {
                 continue;
             }
             // each read from a little before the span (its level there) to a little after
             let main = Stream::new(l.src.clone(), lo as Tick - 1, (hi.ceil() as Tick + 1).min(main.n_ticks));
             let rf = Stream::new(
-                r.doc.lines[j].src.clone(),
+                rl.src.clone(),
                 r.to_ref(lo).floor() as Tick - 1,
                 (r.to_ref(hi).ceil() as Tick + 1).min(r.doc.n_ticks),
             );
@@ -436,6 +521,7 @@ impl DiffWork {
             let since = (main.level != rf.level).then_some(f64::NEG_INFINITY);
             pairs.push(Pair {
                 name: l.name.clone(),
+                ref_name: rl.name.clone(),
                 line: i,
                 ref_line: j,
                 main,
@@ -455,6 +541,7 @@ impl DiffWork {
                 tolerance: tol_s * main.tick_hz,
                 tolerance_s: tol_s,
                 lines,
+                pairs: named,
                 span,
                 truncated: false,
             },
@@ -471,6 +558,7 @@ impl DiffWork {
             if b - a > tol {
                 out.push(Difference {
                     name: p.name.clone(),
+                    ref_name: p.ref_name.clone(),
                     line: p.line,
                     ref_line: p.ref_line,
                     t0: a.floor() as Tick,

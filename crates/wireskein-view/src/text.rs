@@ -129,8 +129,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ref.diffs", "Differences", "違い"),
     (
         "ref.diff_hint",
-        "Where a line of the same name in both is at another level for longer than the tolerance, after alignment",
-        "合わせた後、両方にある同じ名前の線のレベルが許す長さより長く違う所",
+        "Where a line here and the compared recording's line paired with it (by default the one of the same name) are at other levels for longer than the tolerance, after alignment",
+        "合わせた後、こちらの線と組にした比べる記録の線（既定は同じ名前の線）のレベルが許す長さより長く違う所",
     ),
     ("ref.diff_tol", "Tolerance (s)", "許す長さ（秒）"),
     ("ref.diff_default", "Default", "既定"),
@@ -138,8 +138,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ref.no_diffs", "No differences", "違いはありません"),
     (
         "ref.no_common",
-        "No line of the same name in both",
-        "同じ名前の線がありません",
+        "No line paired: none of the same name in both, none paired by hand",
+        "組にした線がありません（同じ名前の線がなく、手でも組にしていません）",
     ),
     (
         "ref.no_overlap",
@@ -149,6 +149,21 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ref.diffs_more", "more not looked for", "その先は探していません"),
     ("ref.no_more_diffs", "No more differences", "違いはもうありません"),
     ("ref.prev_diff", "◀ Previous", "◀ 前へ"),
+    ("ref.pairs", "Lines compared", "比べる線"),
+    (
+        "ref.pairs_hint",
+        "Each line here and the compared recording's line its differences are found against: by default the one of the same name",
+        "こちらの各線と、違いを探す相手の比べる記録の線。既定は同じ名前の線",
+    ),
+    ("ref.pair_none", "(not compared)", "（比べない）"),
+    ("ref.pair_by_name", "by name", "名前で"),
+    ("ref.pairs_reset", "All by name", "すべて名前で"),
+    ("ref.claims", "The compared recording's analysis", "比べる記録の解析"),
+    (
+        "ref.analysing",
+        "Analysing the compared recording",
+        "比べる記録を解析しています",
+    ),
     ("ref.next_diff", "Next ▶", "次へ ▶"),
     ("web.ref_open", "Open a recording to compare", "比べる記録を開く"),
     ("job.pending", "waiting", "待ち"),

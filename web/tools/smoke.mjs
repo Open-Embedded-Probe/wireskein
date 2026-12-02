@@ -399,6 +399,10 @@ if (python) {
     check(run?.here === 'c0001.wireskein', `served-run: its capture open (${run?.here})`);
     check(run?.results.length > 0 && run?.sections.some((s) => s.file === 'c0001.wireskein'), 'served-run: results and sections');
     check(await page.evaluate(() => !!document.querySelector('[data-run-summary]')), 'served-run: the run panel shows it');
+    // verified in the background by the server, its progress polled: every expected section judged
+    const p = await page.evaluate(() => window.__wsk.runProgressLast());
+    check(!!p && p.judged[1] > 0 && p.judged[0] === p.judged[1] && p.progress === 1,
+      `served-run: the verification's progress polled (${JSON.stringify(p)})`);
     await page.close();
   }
 
@@ -432,6 +436,37 @@ if (python) {
       await page.evaluate(() => document.querySelector('button.next-diff')?.click());
       check(await shownIs(1), `served-compare: the next one shown (${await page.evaluate(() => window.__wsk.state()?.error)})`);
     }
+    // the reference's analysis, run apart on its own bytes: its claims under its name in the claims panel
+    const theirs = await until(() => page.evaluate(() => window.__wsk.state()?.reference?.claims), 60000);
+    check(!!theirs && Array.isArray(theirs.claims), `served-compare: the reference analysed (${JSON.stringify(theirs)?.slice(0, 80)})`);
+    await page.evaluate(() => window.__wsk.showPanel('claims'));
+    check(
+      !!(await until(() => page.evaluate(() => document.querySelector('h4.ref-claims')?.textContent))),
+      'served-compare: its claims listed under its name',
+    );
+    // a line paired with another of the reference's as the compare panel's choice sends it: compared again
+    await page.evaluate(() => window.__wsk.showPanel('compare'));
+    const pair = await until(() =>
+      page.evaluate(() => {
+        const r = window.__wsk.state()?.reference;
+        const s = document.querySelector('select[data-pair]');
+        if (!r || !s || r.lines.length < 2) return null;
+        const other = r.lines.find((l) => l !== s.dataset.pair);
+        s.value = other;
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+        return { main: s.dataset.pair, other };
+      }),
+    );
+    if (pair) {
+      const set = await until(() =>
+        page.evaluate((p) => {
+          const r = window.__wsk.state()?.reference;
+          const x = r?.pairs?.find((q) => q.main === p.main);
+          return x && !x.by_name && x.reference === p.other && r.differences && !r.differences.finding ? r : null;
+        }, pair),
+      );
+      check(!!set, `served-compare: ${pair.main} paired with ${pair.other}, the differences found again`);
+    } else console.log('(served-compare: the reference has one line: no other to pair)');
     await page.close();
   }
   gui.kill();

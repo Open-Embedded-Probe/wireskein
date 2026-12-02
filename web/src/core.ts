@@ -65,6 +65,8 @@ export interface Served {
   api: number;
   save: boolean;
   runs: boolean;
+  /** a run's report made in the background, its progress polled (API 4) */
+  run_progress?: boolean;
 }
 export const [served, setServed] = createSignal<Served | null>(null);
 export async function probeServer() {

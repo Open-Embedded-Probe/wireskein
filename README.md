@@ -172,8 +172,9 @@ below the directory given. Served this way, the app does more than it can from a
 - **Save writes back in place.** Markers, notes and the channel layout are written into the file it was opened from
   (the server writes a temporary file beside it and renames it over the old one); elsewhere a save is a download.
 - **Runs.** A run's directory opens as a run: its captures, its verification (made by the server with
-  `wireskein verify`'s engine), its sections as bands with OK / NG on the time axis, and the run panel (results, the
-  next NG, the captures).
+  `wireskein verify`'s engine, in the background: the run panel shows its progress a section at a time, as the
+  desktop app does), its sections as bands with OK / NG on the time axis, and the run panel (results, the next NG,
+  the captures).
 - **Two recordings compared.** On the list page, check two recordings and press *Compare*: the second opens beside
   the first as the comparison reference (`?file=…&ref=…`).
 
@@ -210,10 +211,13 @@ decoded items too narrow to tell apart (and the overview) shows the share of the
 unread, each in its colour as tall as its share, so a few errors among many stay a thin line. A second recording
 can be compared (the Compare panel): its lines are drawn under the main one's on the same time, aligned by an
 alignment either file holds, the probe's clock or the wall clock where both have it, else by a marker in each or by
-hand, and the cursors measure across both (an edge of one to an edge of the other). It shows on the overview too,
-with the differences of the two: where a line of the same name in both is at another level for longer than a
-tolerance you set (by default 3 samples of the coarser rate), found from both recordings' edges, listed in the
-Compare panel and stepped through (`Alt+D`, `Alt+Shift+D`). When another tool writes the open file, a bar says so at
+hand, and the cursors measure across both (an edge of one to an edge of the other). Its markers are drawn too (read
+only, in a colour of their own), and it is analysed as the main one is (a job of its own): its annotations under its
+lines, its claims listed under its name in the buses panel, all on the main recording's time. It shows on the
+overview too, with the differences of the two: where a line and the compared recording's line paired with it (by
+default the one of the same name; the Compare panel pairs others) are at other levels for longer than a tolerance
+you set (by default 3 samples of the coarser rate), found from both recordings' edges, listed in the Compare panel
+and stepped through (`Alt+D`, `Alt+Shift+D`). When another tool writes the open file, a bar says so at
 once (the app looks at the file's size and time every second): reload it (what is unsaved is asked about first) or
 keep this one.
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are

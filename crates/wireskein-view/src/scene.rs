@@ -107,6 +107,9 @@ pub struct Scene {
     pub summary_progress: f64,
     /// the test run's sections on this recording in view, as bands along the time axis
     pub sections: Vec<SectionShape>,
+    /// the reference recording's markers in view, on the main one's time (read only: a frontend draws them in a
+    /// colour of their own and does not move them)
+    pub ref_markers: Vec<MarkerShape>,
 }
 
 /// The shapes of line `line` in view `vp`, through the tiles (cached while whole).
@@ -185,7 +188,7 @@ impl Session {
         let mut out = out?;
         // the reference's lanes under the main one's, on the main one's time
         if let Some(r) = self.reference.take() {
-            self.reference_lanes(&r, &mut out);
+            self.reference_lanes(&r, &mut out, char_px);
             self.reference = Some(r);
         }
         self.tiles.sweep(2);
@@ -254,66 +257,20 @@ impl Session {
                     let Some(l) = doc.analysis.as_ref().and_then(|a| a.layer(*claim, *layer)) else {
                         continue;
                     };
-                    let mut shapes = vec![];
-                    l.track.layout(&vp, char_px, &mut shapes);
-                    LaneContent::Ann(
-                        shapes
-                            .iter()
-                            .map(|s| match *s {
-                                AnnShape::Box {
-                                    x0,
-                                    x1,
-                                    idx,
-                                    fit,
-                                    status,
-                                } => {
-                                    let i = idx as usize;
-                                    let text = match fit {
-                                        Fit::Full => Some(l.track.text(i).to_string()),
-                                        Fit::Short => Some(l.track.short(i).to_string()),
-                                        Fit::None => None,
-                                    };
-                                    AnnBox {
-                                        x0,
-                                        x1,
-                                        status,
-                                        text,
-                                        row: Some(i),
-                                        count: 1,
-                                        tally: crate::ann::Tally::of(status),
-                                        hit: self.search.is_hit(*claim, *layer, i),
-                                        selected: self
-                                            .item
-                                            .is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, *layer, i)),
-                                    }
-                                }
-                                AnnShape::Busy {
-                                    x0,
-                                    x1,
-                                    n,
-                                    status,
-                                    tally,
-                                } => {
-                                    let t = n.to_string();
-                                    let text = (t.len() as f32 * char_px <= x1 - x0 - 4.0).then_some(t);
-                                    AnnBox {
-                                        x0,
-                                        x1,
-                                        status,
-                                        text,
-                                        row: None,
-                                        count: n,
-                                        tally,
-                                        hit: false,
-                                        selected: false,
-                                    }
-                                }
-                            })
-                            .collect(),
-                    )
+                    let (search, item) = (&self.search, self.item);
+                    ann_content(l, &vp, char_px, |i| {
+                        (
+                            search.is_hit(*claim, *layer, i),
+                            item.is_some_and(|it| (it.claim, it.layer, it.row) == (*claim, *layer, i)),
+                        )
+                    })
                 }
                 // the reference's lanes are put under these by `reference_lanes`
-                LaneKind::RefHeader | LaneKind::RefDigital(_) | LaneKind::RefAnalog(_) => continue,
+                LaneKind::RefHeader
+                | LaneKind::RefDigital(_)
+                | LaneKind::RefAnalog(_)
+                | LaneKind::RefAnn { .. }
+                | LaneKind::RefUnread { .. } => continue,
                 LaneKind::Unread { claim } => {
                     let Some(u) = doc
                         .analysis
@@ -323,16 +280,7 @@ impl Session {
                     else {
                         continue;
                     };
-                    let mut shapes = vec![];
-                    u.layout(&vp, char_px, &mut shapes);
-                    LaneContent::Unread(
-                        shapes
-                            .iter()
-                            .map(|s| match *s {
-                                AnnShape::Box { x0, x1, .. } | AnnShape::Busy { x0, x1, .. } => (x0, x1),
-                            })
-                            .collect(),
-                    )
+                    unread_content(u, &vp, char_px)
                 }
             };
             out.push(LaneScene { lane, y, content });
@@ -381,6 +329,7 @@ impl Session {
             trigger: doc.part_info().trigger_tick.map(x).filter(|px| inside(*px, *px)),
             summary_progress: doc.summary_progress(),
             sections: vec![],
+            ref_markers: vec![],
         })
     }
 
@@ -402,7 +351,7 @@ impl Session {
     }
 
     /// The reference's lanes put under the scene's (its lines read at the reference's view of the same pixels).
-    fn reference_lanes(&mut self, r: &crate::compare::Reference, out: &mut Scene) {
+    fn reference_lanes(&mut self, r: &crate::compare::Reference, out: &mut Scene, char_px: f32) {
         let rvp = r.viewport(&out.viewport);
         let mut y = out.height;
         let header = header_of(r, self.lang, self.doc.as_ref().map(|d| d.tick_hz));
@@ -426,12 +375,51 @@ impl Session {
                         unit: a.unit.clone(),
                     }
                 }
+                // its analysis's annotations, read at the reference's view of the same pixels (read only: no hit, no
+                // item chosen)
+                LaneKind::RefAnn { claim, layer } => {
+                    let Some(l) = r.doc.analysis.as_ref().and_then(|a| a.layer(claim, layer)) else {
+                        continue;
+                    };
+                    ann_content(l, &rvp, char_px, |_| (false, false))
+                }
+                LaneKind::RefUnread { claim } => {
+                    let Some(u) = r
+                        .doc
+                        .analysis
+                        .as_ref()
+                        .and_then(|a| a.claims.get(claim))
+                        .and_then(|c| c.unread.as_ref())
+                    else {
+                        continue;
+                    };
+                    unread_content(u, &rvp, char_px)
+                }
                 _ => continue,
             };
             out.lanes.push(LaneScene { lane, y, content });
             y += h;
         }
         out.height = y;
+        // its markers, on the main one's time (read only: drawn apart from the main one's, never dragged)
+        let vp = out.viewport;
+        out.ref_markers = r
+            .doc
+            .markers
+            .iter()
+            .filter_map(|m| {
+                let (a, b) = m.range();
+                let (x0, x1) = (vp.x_of(r.to_main(a as f64)), vp.x_of(r.to_main(b as f64)));
+                (x1 >= 0.0 && x0 <= vp.width).then(|| MarkerShape {
+                    id: m.id,
+                    x0,
+                    x1,
+                    name: m.name.clone(),
+                    color: m.color,
+                    zero: false,
+                })
+            })
+            .collect();
     }
 
     /// The lane under a y of a view's lanes, and the main recording's line it shows (to send `Hover` with; the
@@ -469,4 +457,84 @@ fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Op
         ),
         color: Rgba::rgb(0x90, 0x90, 0x90),
     }
+}
+
+/// A layer of annotations laid out in view `vp` (`mark`: whether row i is a search hit and whether it is the item
+/// chosen).
+fn ann_content(
+    l: &crate::analysis::Layer,
+    vp: &Viewport,
+    char_px: f32,
+    mark: impl Fn(usize) -> (bool, bool),
+) -> LaneContent {
+    let mut shapes = vec![];
+    l.track.layout(vp, char_px, &mut shapes);
+    LaneContent::Ann(
+        shapes
+            .iter()
+            .map(|s| match *s {
+                AnnShape::Box {
+                    x0,
+                    x1,
+                    idx,
+                    fit,
+                    status,
+                } => {
+                    let i = idx as usize;
+                    let text = match fit {
+                        Fit::Full => Some(l.track.text(i).to_string()),
+                        Fit::Short => Some(l.track.short(i).to_string()),
+                        Fit::None => None,
+                    };
+                    let (hit, selected) = mark(i);
+                    AnnBox {
+                        x0,
+                        x1,
+                        status,
+                        text,
+                        row: Some(i),
+                        count: 1,
+                        tally: crate::ann::Tally::of(status),
+                        hit,
+                        selected,
+                    }
+                }
+                AnnShape::Busy {
+                    x0,
+                    x1,
+                    n,
+                    status,
+                    tally,
+                } => {
+                    let t = n.to_string();
+                    let text = (t.len() as f32 * char_px <= x1 - x0 - 4.0).then_some(t);
+                    AnnBox {
+                        x0,
+                        x1,
+                        status,
+                        text,
+                        row: None,
+                        count: n,
+                        tally,
+                        hit: false,
+                        selected: false,
+                    }
+                }
+            })
+            .collect(),
+    )
+}
+
+/// What a claim did not read, laid out in view `vp`.
+fn unread_content(u: &crate::ann::Track, vp: &Viewport, char_px: f32) -> LaneContent {
+    let mut shapes = vec![];
+    u.layout(vp, char_px, &mut shapes);
+    LaneContent::Unread(
+        shapes
+            .iter()
+            .map(|s| match *s {
+                AnnShape::Box { x0, x1, .. } | AnnShape::Busy { x0, x1, .. } => (x0, x1),
+            })
+            .collect(),
+    )
 }

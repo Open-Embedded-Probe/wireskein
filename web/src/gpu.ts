@@ -6,7 +6,7 @@
 // the order of paint.rs's `pal` entries
 export const PALETTE_KEYS = [
   'bg', 'laneAlt', 'grid', 'text', 'dim', 'analog', 'accent', 'cursorA', 'cursorB', 'marker',
-  'ok', 'note', 'warn', 'error', 'unread', 'sel', 'pass', 'fail', 'likely', 'doubt', 'unchecked',
+  'ok', 'note', 'warn', 'error', 'unread', 'sel', 'pass', 'fail', 'likely', 'doubt', 'unchecked', 'refMarker',
 ] as const;
 export type PalKey = (typeof PALETTE_KEYS)[number];
 export type Pal = Record<PalKey, string>;
@@ -17,13 +17,13 @@ export const DARK: Pal = {
   bg: '#15171c', laneAlt: '#1a1d23', grid: '#2a2e36', text: '#dde1e8', dim: '#8a93a3', analog: '#6cb4ff',
   accent: '#ffd14a', cursorA: '#ff6bd6', cursorB: '#5fe3ff', marker: '#f2a63b', ok: '#2f5d8c', note: '#8a6d1f',
   warn: '#a0561a', error: '#b0303a', unread: '#5a5a66', sel: '#ffffff', pass: '#3fb950', fail: '#f04a4a',
-  likely: '#e3b341', doubt: '#f07a3a', unchecked: '#e39a2a',
+  likely: '#e3b341', doubt: '#f07a3a', unchecked: '#e39a2a', refMarker: '#a48cf5',
 };
 export const LIGHT: Pal = {
   bg: '#fbfbfc', laneAlt: '#f1f3f6', grid: '#dce0e6', text: '#1d222b', dim: '#6a7280', analog: '#1d6fd6',
   accent: '#c27a00', cursorA: '#d02fa8', cursorB: '#008eb0', marker: '#c86a00', ok: '#c9dcf2', note: '#f3e1a6',
   warn: '#f6c699', error: '#f2aeb3', unread: '#c8c8d0', sel: '#101010', pass: '#1e8e3e', fail: '#d02424',
-  likely: '#e3b341', doubt: '#f07a3a', unchecked: '#e39a2a',
+  likely: '#e3b341', doubt: '#f07a3a', unchecked: '#e39a2a', refMarker: '#6a4fd0',
 };
 
 function hex(c: string): [number, number, number] {

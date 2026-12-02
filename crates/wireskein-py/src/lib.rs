@@ -282,12 +282,37 @@ fn read_file<'py>(
     Ok(d)
 }
 
-/// verify(run_dir) -> the report of a recorded run as JSON (wireskein-verify; the report `wireskein verify --json`
-/// writes, its "log" kept), the GIL released while the captures are read and checked.
+/// verify(run_dir, step=None) -> the report of a recorded run as JSON (wireskein-verify; the report `wireskein verify
+/// --json` writes, its "log" kept), the GIL released while the captures are read and checked. step: called as
+/// step(done, total) as `verify_with` calls it (the expected sections judged), the GIL taken for it; a false answer
+/// stops it (ValueError "cancelled"), an exception it raises comes through. The report is the same with it or not.
 #[pyfunction]
-fn verify(py: Python<'_>, run_dir: std::path::PathBuf) -> PyResult<String> {
-    py.detach(|| wireskein_verify::verify(&run_dir).map(|r| r.dumps()))
-        .map_err(PyValueError::new_err)
+#[pyo3(signature = (run_dir, step=None))]
+fn verify(py: Python<'_>, run_dir: std::path::PathBuf, step: Option<Py<PyAny>>) -> PyResult<String> {
+    let Some(step) = step else {
+        return py
+            .detach(|| wireskein_verify::verify(&run_dir).map(|r| r.dumps()))
+            .map_err(PyValueError::new_err);
+    };
+    let mut raised: Option<PyErr> = None;
+    let r = py.detach(|| {
+        wireskein_verify::verify_with(&run_dir, |done, total| {
+            Python::attach(
+                |py| match step.bind(py).call1((done, total)).and_then(|v| v.is_truthy()) {
+                    Ok(go) => go,
+                    Err(e) => {
+                        raised = Some(e);
+                        false
+                    }
+                },
+            )
+        })
+        .map(|r| r.dumps())
+    });
+    if let Some(e) = raised {
+        return Err(e);
+    }
+    r.map_err(PyValueError::new_err)
 }
 
 /// analyze_file(path, hints_json="null", part=None, mode="final", window=None, split=None, pins=None,

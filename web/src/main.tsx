@@ -13,7 +13,7 @@ import { render } from 'solid-js/web';
 import { cmd, dark, keysList, lastError, notice, openBytes, perf, probeServer, ready, requestDraw, runId, served, setDark, setOutcomeHandler, st, t, key as sendKey } from './core';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference } from './files';
+import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, runProgressLast } from './files';
 import { exportPng } from './wave';
 import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
@@ -344,6 +344,14 @@ async function start() {
 }
 
 // for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it
-(window as unknown as { __wsk: object }).__wsk = { state: st, openUrl, perf, served, notice, showPanel };
+(window as unknown as { __wsk: object }).__wsk = {
+  state: st,
+  openUrl,
+  perf,
+  served,
+  notice,
+  showPanel,
+  runProgressLast: () => runProgressLast,
+};
 
 render(() => <App />, document.getElementById('app')!);

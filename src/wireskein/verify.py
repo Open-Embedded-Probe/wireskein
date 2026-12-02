@@ -57,6 +57,16 @@ class Result:
 _LOADED: dict = {}                   # (file, its mtime, armed) -> parts, kept while one verify runs
 
 
+class Cancelled(Exception):
+    """A step callback of `verify` or `sections` gave false: stopped there, nothing given."""
+
+
+def _go(step, done: int, total: int) -> None:
+    """`step(done, total)` called, when given; a false answer cancels (`Cancelled`)."""
+    if step is not None and not step(done, total):
+        raise Cancelled("cancelled")
+
+
 def load_capture(run_dir: Path, c: dict) -> list[Capture]:
     """A recorded capture's parts (wireskein-format §3.4), each checked on its own; read once per verify."""
     key = (str(run_dir / c["file"]), (run_dir / c["file"]).stat().st_mtime_ns, c["host_ns"])
@@ -2416,19 +2426,24 @@ def _judge(cap: Capture, x: dict, pins: set[str]):
     return CHECKS[x["kind"]](cap, x)
 
 
-def verify(run_dir: str | Path, mark: bool = False) -> dict:
+def verify(run_dir: str | Path, mark: bool = False, step=None) -> dict:
     """The report of a run (docs/run-format.ja.md §3). mark=True also writes what the checks found into each
     capture file's markers (by "verify", wireskein-format §5.2): every notice, and every change becomes found, at
-    its tick, so a viewer shows them on the waveform; the markers of others are kept, verify's earlier ones replaced."""
+    its tick, so a viewer shows them on the waveform; the markers of others are kept, verify's earlier ones replaced.
+
+    step: called as step(done, total) before the first expected section (0, total) and after each (its captures
+    loaded and its checks judged; total the sections of `expect`, then (total, total) once more), by either engine
+    (the Rust one's `verify_with`); a false answer stops it (`Cancelled`). The report is the same with it or not
+    (where the Rust report is left to Python's, the count starts again from 0)."""
     from . import _rust
     rep = None
     if _rust.verifies():                                 # WIRESKEIN_RUST=verify (wireskein._rust)
-        rep = _rust.verify(run_dir)
+        rep = _rust.verify(run_dir, step)
         if _rust.left_to_python(rep):                    # (a check it leaves unchecked that Python's reads)
             rep = None
     if rep is None:
         try:
-            rep = _verify(Path(run_dir))
+            rep = _verify(Path(run_dir), step)
         finally:
             _LOADED.clear()                              # the captures are read once per verify, then let go
     if mark:
@@ -2484,10 +2499,12 @@ def _segment_captures(run_dir: Path, doc: dict, caps: list, path: str, seg) -> t
     return [(c, cap, None, []) for c in inside for cap in load_capture(run_dir, c)], ""
 
 
-def sections(run_dir: str | Path, doc: dict | None = None) -> list[dict]:
+def sections(run_dir: str | Path, doc: dict | None = None, step=None) -> list[dict]:
     """Every segment of a run with the captures that hold it, cut to it, for analysis without expectations (states,
     decode, a test's own judgement): [{"path", "file", "label", "window" (ticks of the capture part, or None for a
-    capture assigned whole), "part", "capture" (the Capture of that stretch), "why" (when no capture holds it)}]."""
+    capture assigned whole), "part", "capture" (the Capture of that stretch), "why" (when no capture holds it)}].
+    step: called as step(done, total) before each segment (the root's excepted) and once after the last, as the Rust
+    `sections_with` calls it; a false answer stops it (`Cancelled`). The sections are the same with it or not."""
     run_dir = Path(run_dir)
     doc = doc if doc is not None else json.loads((run_dir / "run.json").read_text())   # doc: a run not written yet
     if doc.get("format") != FORMAT:
@@ -2495,10 +2512,10 @@ def sections(run_dir: str | Path, doc: dict | None = None) -> list[dict]:
     tree = segment_tree(doc)
     caps = [(c, c["host_ns"] // 1000) for c in doc["captures"]]
     out = []
+    walk = [seg for seg in tree.walk() if seg.kind != "root"]
     try:
-        for seg in tree.walk():
-            if seg.kind == "root":
-                continue
+        for done, seg in enumerate(walk):
+            _go(step, done, len(walk))
             path = seg.path()
             loaded, why = _segment_captures(run_dir, doc, caps, path, seg)
             if not loaded:
@@ -2509,12 +2526,13 @@ def sections(run_dir: str | Path, doc: dict | None = None) -> list[dict]:
                 out.append({"path": path, "file": c["file"], "label": cap.meta.get("label", c["file"]),
                             "window": cap.meta.get("window"), "part": span[0] if span else cap.meta.get("part", 0),
                             "clipped": clipped, "capture": cap, "why": ""})
+        _go(step, len(walk), len(walk))
     finally:
         _LOADED.clear()
     return out
 
 
-def _verify(run_dir: Path) -> dict:
+def _verify(run_dir: Path, step=None) -> dict:
     doc = json.loads((run_dir / "run.json").read_text())
     if doc.get("format") != FORMAT:
         raise ValueError(f"{run_dir}: format {doc.get('format')!r}, expected {FORMAT!r}")
@@ -2522,7 +2540,11 @@ def _verify(run_dir: Path) -> dict:
     segs = {s.path(): s for s in tree.walk() if s.kind != "root"}
     caps = [(c, c["host_ns"] // 1000) for c in doc["captures"]]
     results: list[Result] = []
-    for path, spec in doc["expect"].items():
+    expect = list(doc["expect"].items())
+    _go(step, 0, len(expect))
+    for done, (path, spec) in enumerate(expect):
+        if done:
+            _go(step, done, len(expect))
         seg = segs.get(path)
         if seg is None:
             results.append(Result(path, None, "segment", False, reason="no segment with this path in the log"))
@@ -2580,6 +2602,8 @@ def _verify(run_dir: Path) -> dict:
                     if ok is False:
                         why = (why + "; " if why else "") + "the probe reported a time base slip in this capture"
                 results.append(Result(path, label, x["kind"], ok, x, got, why, notices=found))
+    if expect:
+        _go(step, len(expect), len(expect))
     for t in doc.get("results", []):      # verdicts the test made itself (Recorder.result): reported as verify's
         ok = {"ok": True, "ng": False, "unchecked": None, "measured": None}[t["status"]]
         why = t.get("reason", "")

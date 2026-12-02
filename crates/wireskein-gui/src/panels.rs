@@ -392,6 +392,46 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
             cmds.push(Command::SetDiffTolerance { seconds: None });
         }
     });
+    // the lines compared: each of the main one's with a line of the reference (by default the one of its name)
+    let pairs = cx.s.diff_pairs();
+    let ref_lines: Vec<String> = r.doc.lines.iter().map(|l| l.name.clone()).collect();
+    egui::CollapsingHeader::new(t("ref.pairs"))
+        .id_salt("ref-pairs")
+        .show(ui, |ui| {
+            ui.label(RichText::new(t("ref.pairs_hint")).color(pal.dim).small());
+            egui::Grid::new("ref-pairs-grid").num_columns(2).show(ui, |ui| {
+                for p in &pairs {
+                    ui.label(&p.main);
+                    let shown = match (&p.reference, p.by_name) {
+                        (Some(x), true) => format!("{x} ({})", t("ref.pair_by_name")),
+                        (Some(x), false) => x.clone(),
+                        (None, _) => t("ref.pair_none").to_string(),
+                    };
+                    egui::ComboBox::from_id_salt(("ref-pair", &p.main))
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(p.reference.is_none(), t("ref.pair_none")).clicked() {
+                                cmds.push(Command::SetDiffPair {
+                                    main: p.main.clone(),
+                                    reference: None,
+                                });
+                            }
+                            for x in &ref_lines {
+                                if ui.selectable_label(p.reference.as_ref() == Some(x), x).clicked() {
+                                    cmds.push(Command::SetDiffPair {
+                                        main: p.main.clone(),
+                                        reference: Some(x.clone()),
+                                    });
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+            });
+            if !cx.s.diff_pairs.is_empty() && ui.small_button(t("ref.pairs_reset")).clicked() {
+                cmds.push(Command::ResetDiffPairs);
+            }
+        });
     let axis = cx.s.axis();
     let Some(d) = cx.s.differences.as_ref() else {
         ui.label(RichText::new(t("ref.diff_finding")).color(pal.dim));
@@ -439,9 +479,15 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
         .show_rows(ui, row_h, d.items.len(), |ui, rows| {
             for i in rows {
                 let x = &d.items[i];
+                // a pair of other names named both
+                let name = if x.ref_name.is_empty() || x.ref_name == x.name {
+                    x.name.clone()
+                } else {
+                    format!("{} – {}", x.name, x.ref_name)
+                };
                 let text = format!(
                     "{}  {}  ({})",
-                    x.name,
+                    name,
                     axis.label(x.t0 as f64),
                     axis.duration((x.t1 - x.t0) as f64)
                 );
@@ -711,8 +757,73 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
-/// The buses the analysis found, each with its confidence: what made it doubtful, its layers, its lines.
+/// The buses the analysis found, each with its confidence: what made it doubtful, its layers, its lines; then the
+/// compared recording's, under its name (a list of their own).
 fn buses(ui: &mut egui::Ui, cx: &mut Ctx) {
+    own_buses(ui, cx);
+    reference_claims(ui, cx);
+}
+
+/// The compared recording's claims (its analysis, a job of its own): read only, but shown on the waveform or not.
+fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let Some(r) = cx.s.reference.as_ref() else { return };
+    ui.separator();
+    heading(ui, &format!("{} · {}", tr(cx, "ref.claims"), r.doc.title));
+    let Some(a) = r.doc.analysis.as_ref() else {
+        let m = if cx.s.reference_analysing() {
+            "ref.analysing"
+        } else {
+            "msg.no_analysis"
+        };
+        ui.label(RichText::new(tr(cx, m)).color(pal.dim));
+        return;
+    };
+    if let Some(e) = &a.error {
+        ui.colored_label(pal.fail, e);
+    }
+    if a.claims.is_empty() {
+        ui.label(tr(cx, "msg.no_claims"));
+    }
+    let mut cmds = vec![];
+    for (i, c) in a.claims.iter().enumerate() {
+        ui.push_id(("ref-claim", i), |ui| {
+            ui.horizontal(|ui| {
+                let (rr, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(rr.center(), 4.5, pal.verdict(c.verdict.status()));
+                ui.label(RichText::new(c.title()).strong());
+                let v = match &c.verdict {
+                    Verdict::Other(s) => s.clone(),
+                    v => tr(cx, v.text_key()).to_string(),
+                };
+                ui.label(RichText::new(format!("{v} · {:.2}", c.score)).color(pal.dim));
+            });
+            ui.label(
+                RichText::new(
+                    c.layers
+                        .iter()
+                        .map(|l| format!("{} {}", l.name, l.len()))
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                )
+                .small(),
+            );
+            let mut shown = !r.layout.hidden_claims.contains(&i);
+            if ui.checkbox(&mut shown, tr(cx, "ui.on_wave")).changed() {
+                cmds.push(Command::HideReferenceClaim {
+                    claim: i,
+                    hidden: !shown,
+                });
+            }
+        });
+    }
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+fn own_buses(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let Some(a) = cx.s.analysis() else {
         let m = if cx.s.busy() {

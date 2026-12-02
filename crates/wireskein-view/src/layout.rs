@@ -174,6 +174,10 @@ pub enum LaneKind {
     RefDigital(usize),
     /// an analog channel of the reference recording: its index there
     RefAnalog(usize),
+    /// a layer of annotations of a claim of the reference's analysis (read only; on the main one's time)
+    RefAnn { claim: usize, layer: usize },
+    /// what a claim of the reference's analysis did not read
+    RefUnread { claim: usize },
 }
 
 /// A lane of a wave view.

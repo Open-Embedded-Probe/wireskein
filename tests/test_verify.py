@@ -83,3 +83,38 @@ def test_cli_a_path_that_is_not_a_run(tmp_path):
         r = subprocess.run([sys.executable, "-m", "wireskein", "verify", str(p)], capture_output=True, text=True)
         assert r.returncode == 1 and r.stderr.startswith("wireskein verify: "), r.stderr
         assert "Traceback" not in r.stderr
+
+
+@pytest.mark.parametrize("engine", ["none", "verify"])
+def test_verify_and_sections_a_section_at_a_time_give_the_same(demo, monkeypatch, engine):
+    """verify(step=) and sections(step=) call back with the sections done and in all, as wireskein-verify's
+    verify_with and sections_with do; the report and the sections are the same; a false answer stops them, an
+    exception of the callback's comes through (each engine: WIRESKEIN_RUST=none is Python's, verify the Rust one's)."""
+    from wireskein import _rust, verify as v
+    if engine == "verify" and not _rust.built():
+        pytest.skip("wireskein._core not built")
+    monkeypatch.setenv("WIRESKEIN_RUST", engine)
+    plain = v.dumps(v.verify(demo))
+    seen = []
+    assert v.dumps(v.verify(demo, step=lambda d, t: seen.append((d, t)) or True)) == plain
+    n = len(json.loads((demo / "run.json").read_text())["expect"])
+    assert n > 2
+    assert seen == [(i, n) for i in range(n + 1)]
+    asked = []
+    with pytest.raises(v.Cancelled):
+        v.verify(demo, step=lambda d, t: asked.append(d) or d < 2)
+    assert asked == [0, 1, 2]
+
+    def boom(d, t):
+        raise KeyError("its own")
+    with pytest.raises(KeyError):
+        v.verify(demo, step=boom)
+    # the sections (the root's excepted), once more at the end
+    keep = lambda ss: [{k: x for k, x in s.items() if k != "capture"} for s in ss]   # noqa: E731
+    want = keep(v.sections(demo))
+    seen = []
+    assert keep(v.sections(demo, step=lambda d, t: seen.append((d, t)) or True)) == want
+    total = seen[0][1]
+    assert total > 0 and seen == [(i, total) for i in range(total + 1)]
+    with pytest.raises(v.Cancelled):
+        v.sections(demo, step=lambda d, t: d < 1)

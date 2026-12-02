@@ -454,7 +454,17 @@ pub struct CompareWork(Option<crate::compare::DiffWork>, Option<crate::compare::
 impl CompareWork {
     /// The job of it, for the main recording's generation (its result dropped when another is open).
     pub fn job(main: &crate::document::Document, r: &crate::compare::Reference, tolerance_s: Option<f64>) -> Job {
-        let w = crate::compare::DiffWork::new(main, r, tolerance_s);
+        let pairs = crate::compare::pairs_by_name(main, &r.doc);
+        CompareWork::job_paired(main, r, tolerance_s, &pairs)
+    }
+    /// The same with the lines paired as given (`compare::DiffWork::paired`).
+    pub fn job_paired(
+        main: &crate::document::Document,
+        r: &crate::compare::Reference,
+        tolerance_s: Option<f64>,
+        pairs: &[(usize, usize)],
+    ) -> Job {
+        let w = crate::compare::DiffWork::paired(main, r, tolerance_s, pairs);
         Job::new(
             JobKind::Compare,
             &r.doc.title,

@@ -1,7 +1,8 @@
 // The core worker: the session (crates/wireskein-view through wasm-bindgen) lives here, so the screen's thread never
 // waits on it. It applies the commands and pointer events the screen sends, steps the summary jobs a few ms at a
 // time between messages, hands analyze and decode to a worker of their own (engine.worker.ts: the frames go on
-// while they run) and answers each frame request with the wave panels' shapes, the lists' rows and the state.
+// while they run; the compared recording's analysis to another, on its bytes) and answers each frame request with
+// the wave panels' shapes, the lists' rows and the state.
 
 import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
 import type { FrameReply, FrameRequest, ToCore } from './protocol';
@@ -19,7 +20,12 @@ let engineBytes: { name: string; bytes: ArrayBuffer } | null = null;
 // the question about the recording open is answered)
 let pendingOpen: { name: string; bytes: ArrayBuffer } | null = null;
 let lastGen = -1;
-const out = new Map<number, number>(); // job id -> when sent
+const out = new Map<number, number>(); // job id -> when sent (the main recording's jobs)
+
+// the compared recording's analysis: an engine of its own, opened on its bytes (the reference's generation it holds)
+let refEngine: Worker | null = null;
+let refGen = -1;
+const refOut = new Set<number>();
 
 function newEngine() {
   engine?.terminate();
@@ -36,6 +42,26 @@ function newEngine() {
     schedule();
   };
   if (engineBytes) engine.postMessage({ t: 'bytes', name: engineBytes.name, bytes: engineBytes.bytes.slice(0) });
+}
+
+/** The reference's engine for its recording of generation `gen` (a new one when the reference changed). */
+function refEngineFor(gen: number): Worker {
+  if (refEngine && refGen === gen) return refEngine;
+  refEngine?.terminate();
+  refOut.clear();
+  refGen = gen;
+  const w = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+  w.onmessage = (e: MessageEvent) => {
+    const m = e.data as { id: number; result: string };
+    if (!refOut.has(m.id)) return;
+    refOut.delete(m.id);
+    core.finish_remote(m.id, m.result);
+    schedule();
+  };
+  const bytes = core.reference_bytes();
+  w.postMessage({ t: 'bytes', name: core.reference_name(), bytes: bytes.buffer }, [bytes.buffer]);
+  refEngine = w;
+  return w;
 }
 
 const timings: Record<string, number | null> = {
@@ -67,10 +93,18 @@ function pump() {
   for (;;) {
     const r = core.take_remote();
     if (!r) break;
-    const j = JSON.parse(r) as { id: number; part: number; request: unknown };
+    const j = JSON.parse(r) as { id: number; part: number; request: unknown; ref: number | null };
+    const run = { t: 'run', id: j.id, part: j.part, request: JSON.stringify(j.request) };
+    if (j.ref !== null && j.ref !== undefined) {
+      // the compared recording's: on its own bytes
+      const w = refEngineFor(j.ref);
+      refOut.add(j.id);
+      w.postMessage(run);
+      continue;
+    }
     if (!engine) newEngine();
     out.set(j.id, performance.now());
-    engine!.postMessage({ t: 'run', id: j.id, part: j.part, request: JSON.stringify(j.request) });
+    engine!.postMessage(run);
   }
   const t0 = performance.now();
   let more = false;
@@ -89,9 +123,18 @@ function pump() {
 }
 
 function cancelled() {
-  if (core.take_cancelled_remote().length) {
+  const ids = Array.from(core.take_cancelled_remote());
+  // the engine that ran a cancelled job is made again (its work let go); the other one's go on
+  if (ids.some((id) => out.has(id))) {
     out.clear();
     newEngine();
+  }
+  // (and once the reference is closed, its engine with its bytes let go)
+  if (ids.some((id) => refOut.has(id)) || (refEngine && !core.reference_name())) {
+    refEngine?.terminate();
+    refEngine = null;
+    refGen = -1;
+    refOut.clear();
   }
 }
 
@@ -120,7 +163,7 @@ function frame(req: FrameRequest) {
     views,
     lists,
     state,
-    busy: core.busy() || out.size > 0,
+    busy: core.busy() || out.size > 0 || refOut.size > 0,
     ms: { worker: performance.now() - t0, wasm: wasmMs },
     mem: { wasm: memory?.buffer.byteLength ?? 0, summaries: core.summary_bytes() },
     timings,

@@ -23,7 +23,16 @@ runs):
                                        answer carries the file's new ETag
     GET  /api/run?dir=REL              a run at once: run.json's captures and their URLs
     GET  /api/run/report?dir=REL       its verification (verify's results and summary, by the engine in use) and
-                                       its sections, or {"error"}
+                                       its sections, or {"error"}, when it is done
+    GET  /api/run/report?dir=REL&progress=1
+                                       the same verification made in the background: {"job": ID} at once
+    GET  /api/run/report?job=ID        how far it is: {"job", "phase" ("queued", "judge": the expected sections
+                                       judged, "place": the run's sections placed), "done", "total" (of the phase),
+                                       "judged": [done, total] of the expected sections, "progress" (0 to 1: 0.75 once
+                                       judged, as the desktop app's), "finished"}; finished, the report as above in
+                                       it (and the job let go)
+    GET  /api/run/report?job=ID&cancel=1
+                                       stopped at its next section (finished then, with {"error": "cancelled"})
 
 Every answer carries `X-WireSkein-Gui: API` (the app's page tells it so, and it asks /api/info only then). A write
 needs the token's cookie (not the URL's), the local Host and this server's own page as its Origin. A recording
@@ -53,7 +62,7 @@ from pathlib import Path
 
 from . import __version__, formats
 
-API = 3
+API = 4
 COOKIE = "wireskein_token"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 # the page cross-origin isolated, as web/vite.config.ts and web/tools/serve.mjs serve it (precise timers, memory
@@ -113,17 +122,77 @@ def run_captures(run: Path) -> list[str]:
     return [c["file"] for c in doc.get("captures", []) if isinstance(c, dict) and isinstance(c.get("file"), str)]
 
 
-def run_report(run: Path) -> dict:
+def run_report(run: Path, judge=None, place=None) -> dict:
     """A run's verification as the app takes it (the GUI core's `RunVerified`): verify's results (path, capture,
     check, status, reason) and summary, by the engine in use (`verify.verify`), and the run's sections (path, file,
-    part, window, why: `verify.sections` without the captures it cut)."""
+    part, window, why: `verify.sections` without the captures it cut). judge, place: step(done, total) callbacks of
+    the expected sections judged (`verify.verify`'s step) and of the run's sections placed (`verify.sections`'); a
+    false answer stops it (`verify.Cancelled`). The report is the same with them or not."""
     from . import verify
-    rep = verify.verify(run)
+    rep = verify.verify(run, step=judge)
     keep = ("path", "capture", "check", "status", "reason")
     out = {"results": [{k: r.get(k) for k in keep} for r in rep["results"]], "summary": rep["summary"],
            "sections": [{k: s.get(k) for k in ("path", "file", "part", "window", "why")}
-                        for s in verify.sections(run)]}
+                        for s in verify.sections(run, step=place)]}
     return json.loads(verify.dumps(out))
+
+
+JUDGED = 0.75          # the progress once the expected sections are judged (the desktop app's job::JUDGED)
+JOBS_KEPT = 32         # finished jobs no one fetched, kept at most
+
+
+class ReportJob:
+    """A run's verification made on a thread of its own (`/api/run/report?progress=1`), its progress read meanwhile.
+    One verification runs at a time (`Gui.verifying`): verify keeps the captures it read in a cache of its own while
+    it runs."""
+
+    def __init__(self, gui: "Gui", run: Path):
+        self.id = secrets.token_hex(8)
+        self.run = run
+        self.phase = "queued"
+        self.done = self.total = 0
+        self.judged = (0, 0)
+        self.progress = 0.0
+        self.cancel = False
+        self.result: dict | None = None
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self._work, args=(gui,), daemon=True)
+
+    def _step(self, phase: str):
+        def step(done: int, total: int) -> bool:
+            with self.lock:
+                self.phase, self.done, self.total = phase, done, total
+                f = done / total if total else 1.0
+                if phase == "judge":
+                    self.judged = (done, total)
+                    self.progress = JUDGED * f
+                else:
+                    self.progress = JUDGED + (1 - JUDGED) * f
+                return not self.cancel
+        return step
+
+    def _work(self, gui: "Gui") -> None:
+        from . import verify
+        with gui.verifying:
+            try:
+                out = (run_report(self.run, self._step("judge"), self._step("place")) if not self.cancel
+                       else {"error": "cancelled"})
+            except verify.Cancelled:
+                out = {"error": "cancelled"}
+            except Exception as e:             # verify's own failure is the run panel's to show
+                out = {"error": f"{type(e).__name__}: {e}"}
+        with self.lock:
+            self.result = out
+            if "error" not in out:
+                self.phase, self.progress = "done", 1.0
+
+    def state(self) -> dict:
+        with self.lock:
+            out = {"job": self.id, "phase": self.phase, "done": self.done, "total": self.total,
+                   "judged": list(self.judged), "progress": self.progress, "finished": self.result is not None}
+            if self.result is not None:
+                out.update(self.result)
+            return out
 
 
 def etag(st: os.stat_result) -> str:
@@ -189,6 +258,9 @@ class Gui:
         self.root = root.resolve()
         self.web = (web or web_dir()).resolve()
         self.token = secrets.token_urlsafe(24)
+        self.jobs: dict[str, ReportJob] = {}      # run reports made in the background, by id
+        self.jobs_lock = threading.Lock()
+        self.verifying = threading.Lock()         # one verification at a time
         gui = self
 
         class Handler(_Handler):
@@ -307,10 +379,15 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/browse":
                 return self._browse(query.get("dir", [""])[0])
             if path == "/api/info":
-                return self._json({"wireskein": __version__, "api": API, "save": True, "runs": True})
+                return self._json({"wireskein": __version__, "api": API, "save": True, "runs": True,
+                                   "run_progress": True})
             if path == "/api/run":
                 return self._run(query.get("dir", [""])[0])
             if path == "/api/run/report":
+                if "job" in query:
+                    return self._report_job(query["job"][0], query.get("cancel", [""])[0] == "1")
+                if query.get("progress", [""])[0] == "1":
+                    return self._report_start(query.get("dir", [""])[0])
                 return self._run_report(query.get("dir", [""])[0])
             if path.startswith("/api/"):
                 raise FileNotFoundError(f"{path}: no such API")
@@ -417,9 +494,40 @@ class _Handler(BaseHTTPRequestHandler):
         """The run's verification (the long part): its report and sections, or why it could not be made."""
         d = self._run_dir(rel)
         try:
-            return self._json(run_report(d))
+            with self.server_gui.verifying:
+                rep = run_report(d)
+            return self._json(rep)
         except Exception as e:                 # verify's own failure is the run panel's to show
             return self._json({"error": f"{type(e).__name__}: {e}"})
+
+    def _report_start(self, rel: str) -> None:
+        """The run's verification begun in the background: its job's id at once."""
+        d = self._run_dir(rel)
+        gui = self.server_gui
+        job = ReportJob(gui, d)
+        with gui.jobs_lock:
+            done = [k for k, j in gui.jobs.items() if j.result is not None]
+            for k in done[:max(0, len(done) - JOBS_KEPT + 1)]:
+                del gui.jobs[k]
+            gui.jobs[job.id] = job
+        job.thread.start()
+        self._json({"job": job.id})
+
+    def _report_job(self, jid: str, cancel: bool) -> None:
+        """A background verification's progress; once finished, its report (and the job let go)."""
+        gui = self.server_gui
+        with gui.jobs_lock:
+            job = gui.jobs.get(jid)
+        if job is None:
+            raise FileNotFoundError(f"{jid}: no such job")
+        if cancel:
+            with job.lock:
+                job.cancel = True
+        st = job.state()
+        if st["finished"]:
+            with gui.jobs_lock:
+                gui.jobs.pop(jid, None)
+        self._json(st)
 
     def _browse(self, rel: str) -> None:
         root = self.server_gui.root

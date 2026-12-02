@@ -164,6 +164,14 @@ impl WebCore {
             .map(|e| e.1.to_vec())
             .unwrap_or_default()
     }
+    /// The reference recording's name, for the engine that runs its analysis ("" without one).
+    pub fn reference_name(&self) -> String {
+        self.core.reference_bytes().map(|r| r.0).unwrap_or_default()
+    }
+    /// The reference recording's bytes (a copy), for the engine that runs its analysis; empty without one.
+    pub fn reference_bytes(&self) -> Vec<u8> {
+        self.core.reference_bytes().map(|r| r.1.to_vec()).unwrap_or_default()
+    }
     /// A question about the recording open waits for its answer.
     pub fn asking(&self) -> bool {
         self.core.s.confirm().is_some()

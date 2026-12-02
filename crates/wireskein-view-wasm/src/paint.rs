@@ -42,8 +42,10 @@ pub mod pal {
     pub const LIKELY: usize = 18;
     pub const DOUBT: usize = 19;
     pub const UNCHECKED: usize = 20;
+    /// the compared recording's markers
+    pub const REF_MARKER: usize = 21;
     /// how many there are
-    pub const N: usize = 21;
+    pub const N: usize = 22;
 }
 
 /// The code of a theme entry.
@@ -557,6 +559,28 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 Some(c),
             ));
         }
+        // the compared recording's markers: thin lines over the lanes in a colour of their own, their names at the
+        // lanes' top (read only: never dragged)
+        for m in &scene.ref_markers {
+            let c = theme(pal::REF_MARKER);
+            let (x0, x1) = (plot_l + m.x0, plot_l + m.x1);
+            if x1 > x0 + 1.0 {
+                p.rect(x0, a.lanes_top, x1, a.h, c, 0.06);
+                p.vline(x1, a.lanes_top, a.h, c, 0.5, 1.0);
+            }
+            p.vline(x0, a.lanes_top, a.h, c, 0.8, 1.0);
+            p.texts.push(Text(
+                x0 + 1.0,
+                a.lanes_top + 1.0,
+                m.name.clone(),
+                rgb(Rgba::rgb(0xff, 0xff, 0xff)),
+                LEFT + TOP,
+                10.5,
+                0,
+                0.0,
+                Some(c),
+            ));
+        }
         if let Some(x) = scene.trigger {
             let x = plot_l + x;
             p.vline(x, a.ruler_t, a.h, theme(pal::FAIL), 1.0, 1.0);
@@ -669,7 +693,22 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                     p.with_clip(label_clip, |p| p.rect(3.5, cy - 3.5, 10.5, cy + 3.5, v, 1.0));
                 }
             }
-            (LaneKind::Unread { .. }, _) => {}
+            // the compared recording's annotations: its claim's verdict from its own analysis
+            (LaneKind::RefAnn { claim, layer }, _) => {
+                let name = if *layer == 0 {
+                    l.lane.label.clone()
+                } else {
+                    format!("  {}", l.lane.label)
+                };
+                p.text(14.0, cy, name, theme(pal::DIM), LEFT + MIDDLE, 11.0, 2);
+                if *layer == 0
+                    && let Some(cl) = s.reference_analysis().and_then(|an| an.claims.get(*claim))
+                {
+                    let v = verdict(cl.verdict.status());
+                    p.with_clip(label_clip, |p| p.rect(3.5, cy - 3.5, 10.5, cy + 3.5, v, 1.0));
+                }
+            }
+            (LaneKind::Unread { .. } | LaneKind::RefUnread { .. }, _) => {}
             // the compared recording's header: a rule over its lanes, its title and alignment across the plot
             (LaneKind::RefHeader, _) => {
                 p.with_clip(lanes_clip, |p| p.rect(0.0, top, w, top + 1.5, theme(pal::ACCENT), 1.0));
@@ -886,21 +925,21 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
         text = Some(t);
     } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
         let x = px - a.plot_l;
-        if let (Some(b), Some(LaneKind::Ann { claim, layer })) = (
+        // the main recording's item, or the reference's on the main one's time
+        if let (Some(b), Some(kind)) = (
             boxes.iter().find(|b| x >= b.x0 && x <= b.x1.max(b.x0 + 1.0)),
             lane.map(|l| &l.lane.kind),
         ) && let Some(row) = b.row
-            && let Some(l) = s.analysis().and_then(|an| an.layer(*claim, *layer))
+            && let Some((what, t0, t1, st)) = s.lane_item(kind, row)
         {
-            let it = l.track.item(row);
             text = Some(format!(
                 "{}\n{} – {} · {}",
-                l.track.text(row),
-                axis.label(it.s as f64),
-                axis.label(it.e as f64),
+                what,
+                axis.label(t0),
+                axis.label(t1),
                 tr(
                     s,
-                    match it.status {
+                    match st {
                         Status::Ok => "status.ok",
                         Status::Note => "status.note",
                         Status::Warn => "status.warn",

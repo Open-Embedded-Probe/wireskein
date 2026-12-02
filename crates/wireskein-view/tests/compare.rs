@@ -561,6 +561,7 @@ fn the_differences_of_the_two_found_stepped_through_and_on_the_overview() {
             tolerance: 3.0,
             tolerance_s: 3e-6,
             lines: vec!["clk".into(), "p".into()],
+            pairs: vec![("clk".into(), "clk".into()), ("p".into(), "p".into())],
             ..Default::default()
         }
     );
@@ -576,4 +577,306 @@ fn the_differences_of_the_two_found_stepped_through_and_on_the_overview() {
     assert!(s.differences.is_none() && s.difference.is_none());
     assert!(s.overview(1000).unwrap().reference.is_none());
     assert!(s.apply(Command::NextDifference).is_err());
+}
+
+#[test]
+fn lines_of_other_names_paired_for_the_differences() {
+    use wireskein_view::compare::{DiffWork, Differences};
+    let mut s = session();
+    open_ref(&mut s, &diff_ref(), "ref.wireskein");
+    let by_name = s.differences.clone().unwrap();
+    assert_eq!(
+        by_name.pairs,
+        [("clk".to_string(), "clk".to_string()), ("p".into(), "p".into())]
+    );
+    assert!(by_name.items.iter().all(|x| x.name == x.ref_name));
+    // by default each line is paired with the one of its name
+    let pairs = s.diff_pairs();
+    assert_eq!(pairs.len(), 2);
+    assert!(
+        pairs
+            .iter()
+            .all(|p| p.by_name && p.reference.as_deref() == Some(p.main.as_str()))
+    );
+    assert_eq!((pairs[1].line, pairs[1].ref_line), (1, Some(1)));
+
+    // the main's p against the reference's r: found again with that pair
+    s.apply(Command::SetDiffPair {
+        main: "p".into(),
+        reference: Some("r".into()),
+    })
+    .unwrap();
+    assert!(s.differences.is_none());
+    let p = &s.diff_pairs()[1];
+    assert_eq!(
+        (p.reference.as_deref(), p.ref_line, p.by_name),
+        (Some("r"), Some(2), false)
+    );
+    run_jobs(&mut s);
+    let d = s.differences.clone().unwrap();
+    assert_eq!(
+        d.pairs,
+        [("clk".to_string(), "clk".to_string()), ("p".into(), "r".into())]
+    );
+    assert_eq!(d.lines, ["clk", "p"]);
+    // as reading both lines every half tick finds them
+    let (m, r) = (main_cap(), diff_ref());
+    let to_ref = |t: f64| (t - 2000.0) * 2.0;
+    let want = oracle(
+        &m.parts[0].lines[1],
+        &r.parts[0].lines[2],
+        to_ref,
+        (2000.0, 10000.0),
+        3.0,
+    );
+    let have: Vec<(Tick, Tick)> = d
+        .items
+        .iter()
+        .filter(|x| x.name == "p")
+        .inspect(|x| assert_eq!((x.ref_name.as_str(), x.line, x.ref_line), ("r", 1, 2)))
+        .map(|x| (x.t0, x.t1))
+        .collect();
+    assert_eq!(have, want);
+    assert_eq!(have, [(2050, 5000), (5040, 10000)]);
+    // the clk's as before
+    let clk = |d: &Differences| -> Vec<(Tick, Tick)> {
+        d.items
+            .iter()
+            .filter(|x| x.name == "clk")
+            .map(|x| (x.t0, x.t1))
+            .collect()
+    };
+    assert_eq!(clk(&d), clk(&by_name));
+    // the job's the same as the work run at once
+    let (main_doc, rf) = (s.doc.as_ref().unwrap(), s.reference.as_ref().unwrap());
+    assert_eq!(DiffWork::paired(main_doc, rf, None, &[(0, 0), (1, 2)]).run(), d);
+    assert_eq!(DiffWork::new(main_doc, rf, None).run(), by_name);
+
+    // clk not compared: p's only
+    s.apply(Command::SetDiffPair {
+        main: "clk".into(),
+        reference: None,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let d2 = s.differences.clone().unwrap();
+    assert_eq!(d2.pairs, [("p".to_string(), "r".to_string())]);
+    assert!(clk(&d2).is_empty());
+    assert_eq!(s.diff_pairs()[0].reference, None);
+    // a line neither has refused
+    assert!(
+        s.apply(Command::SetDiffPair {
+            main: "nope".into(),
+            reference: None
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(Command::SetDiffPair {
+            main: "p".into(),
+            reference: Some("nope".into())
+        })
+        .is_err()
+    );
+    // paired back by name: no pair kept for it
+    s.apply(Command::SetDiffPair {
+        main: "p".into(),
+        reference: Some("p".into()),
+    })
+    .unwrap();
+    assert!(s.diff_pairs()[1].by_name);
+    // all by name again: as at first
+    s.apply(Command::ResetDiffPairs).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.differences.clone().unwrap(), by_name);
+    assert!(s.diff_pairs.is_empty());
+    // the pairs outlive the main recording opened again
+    s.apply(Command::SetDiffPair {
+        main: "p".into(),
+        reference: Some("r".into()),
+    })
+    .unwrap();
+    s.open(doc(main_cap(), "main.wireskein"));
+    run_jobs(&mut s);
+    assert_eq!(s.differences.clone().unwrap(), d);
+    // no reference: no pairs, none to set
+    s.apply(Command::CloseReference).unwrap();
+    assert!(s.diff_pairs().is_empty());
+    assert!(
+        s.apply(Command::SetDiffPair {
+            main: "p".into(),
+            reference: None
+        })
+        .is_err()
+    );
+}
+
+/// tests/data's I2C capture (an I2C bus the analysis finds).
+fn i2c_bytes() -> Vec<u8> {
+    std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_reference_markers_and_analysis_drawn_on_the_main_time() {
+    use wireskein_view::job::{JobKind, JobState};
+    let bytes = i2c_bytes();
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    s.apply(Command::OpenBytes {
+        name: "main.wireskein".into(),
+        bytes: bytes.clone(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    run_jobs(&mut s);
+    let titles = |a: &wireskein_view::analysis::Analysis| a.claims.iter().map(|c| c.title()).collect::<Vec<_>>();
+    let main = titles(s.analysis().unwrap());
+    assert!(!main.is_empty(), "the main recording's claims");
+    let n_ticks = s.doc.as_ref().unwrap().n_ticks;
+
+    // the same recording as the reference, a marker in its file
+    let at = n_ticks / 3;
+    let path = std::env::temp_dir().join(format!("wireskein-view-refann-{}.wireskein", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    let m = wireskein_io::j::J::parse(&format!(r#"{{"t": {at}, "label": "theirs"}}"#)).unwrap();
+    wireskein_io::markers::set_markers(&path, &[m]).unwrap();
+    let ref_bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    s.apply(Command::OpenReferenceBytes {
+        name: "ref.wireskein".into(),
+        bytes: ref_bytes.clone(),
+    })
+    .unwrap();
+    // its analysis a job of its own, as the main one's
+    assert!(s.reference_analysing());
+    let job = |s: &Session, label: &str| {
+        s.jobs()
+            .into_iter()
+            .rfind(|j| j.kind == JobKind::Analysis && j.label == label)
+            .map(|j| j.state)
+    };
+    assert_eq!(job(&s, "ref.wireskein"), Some(JobState::Pending));
+    assert!(s.reference_analysis().is_none());
+    // the main one opened again meanwhile: the reference's analysis goes on
+    s.apply(Command::OpenBytes {
+        name: "main.wireskein".into(),
+        bytes: bytes.clone(),
+        part: 0,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert!(!s.reference_analysing());
+    assert_eq!(job(&s, "ref.wireskein"), Some(JobState::Done));
+    assert_eq!(titles(s.reference_analysis().unwrap()), main);
+    // the main one's analysis its own
+    assert_eq!(titles(s.analysis().unwrap()), main);
+
+    // aligned by hand: its tick 0 at `off` ticks of the main one
+    let hz = s.doc.as_ref().unwrap().tick_hz;
+    let off = (n_ticks / 50) as f64;
+    s.apply(Command::AlignReference(AlignBy::Offset { seconds: off / hz }))
+        .unwrap();
+    let it = s.analysis().unwrap().layer(0, 0).unwrap().track.item(0);
+    s.apply(Command::ShowRange {
+        t0: it.s as f64 - 10.0,
+        t1: it.e as f64 + off + 10.0,
+    })
+    .unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    let vp = sc.viewport;
+    // the reference's annotation lanes under its lines, after the line its claim reads
+    let kinds: Vec<&LaneKind> = sc.lanes.iter().map(|l| &l.lane.kind).collect();
+    let first_ref_ann = kinds
+        .iter()
+        .position(|k| matches!(k, LaneKind::RefAnn { claim: 0, layer: 0 }))
+        .expect("its annotations");
+    let anchor = s.reference_analysis().unwrap().claims[0].anchor.unwrap();
+    let anchor_lane = kinds.iter().position(|k| **k == LaneKind::RefDigital(anchor)).unwrap();
+    let header = kinds.iter().position(|k| **k == LaneKind::RefHeader).unwrap();
+    assert!(header < anchor_lane && anchor_lane < first_ref_ann);
+    assert!(kinds[..header].iter().all(|k| !matches!(k, LaneKind::RefAnn { .. })));
+    // the same item, `off` ticks later on the main time, read only
+    let boxes = |k: &LaneKind| -> Vec<wireskein_view::scene::AnnBox> {
+        match &sc.lanes.iter().find(|l| l.lane.kind == *k).unwrap().content {
+            LaneContent::Ann(b) => b.clone(),
+            c => panic!("{c:?}"),
+        }
+    };
+    let mine = boxes(&LaneKind::Ann { claim: 0, layer: 0 });
+    let ref_boxes = boxes(&LaneKind::RefAnn { claim: 0, layer: 0 });
+    let a = mine.iter().find(|b| b.row == Some(0)).unwrap();
+    let b = ref_boxes.iter().find(|b| b.row == Some(0)).unwrap();
+    let shift = (off / vp.tpp) as f32;
+    assert!((b.x0 - (a.x0 + shift)).abs() < 1.5, "{} {} {shift}", a.x0, b.x0);
+    assert!(ref_boxes.iter().all(|b| !b.hit && !b.selected));
+    // its marker, on the main time, apart from the main one's (none)
+    s.apply(Command::ShowRange {
+        t0: at as f64,
+        t1: at as f64 + 2.0 * off,
+    })
+    .unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(sc.markers.is_empty());
+    assert_eq!(sc.ref_markers.len(), 1);
+    let rm = &sc.ref_markers[0];
+    assert_eq!(rm.name, "theirs");
+    assert!((rm.x0 - sc.viewport.x_of(at as f64 + off)).abs() < 1.0, "{}", rm.x0);
+    assert_eq!(rm.x0, rm.x1);
+    // the pointer over its annotations: the reference's (no line)
+    let l = sc
+        .lanes
+        .iter()
+        .find(|l| matches!(l.lane.kind, LaneKind::RefAnn { .. }))
+        .unwrap();
+    assert_eq!(
+        s.hover_at(10.0, l.y + 1.0),
+        Command::HoverReference { t: 10.0, line: None }
+    );
+    // a claim hidden on the waveform
+    s.apply(Command::HideReferenceClaim { claim: 0, hidden: true }).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    assert!(
+        !sc.lanes
+            .iter()
+            .any(|l| matches!(l.lane.kind, LaneKind::RefAnn { claim: 0, .. }))
+    );
+    assert!(
+        sc.lanes
+            .iter()
+            .any(|l| matches!(l.lane.kind, LaneKind::Ann { claim: 0, .. }))
+    );
+    s.apply(Command::HideReferenceClaim {
+        claim: 0,
+        hidden: false,
+    })
+    .unwrap();
+    assert!(
+        s.lanes()
+            .iter()
+            .any(|l| matches!(l.kind, LaneKind::RefAnn { claim: 0, .. }))
+    );
+    // closed: its analysis goes with it
+    s.apply(Command::CloseReference).unwrap();
+    assert!(s.reference_analysis().is_none() && !s.reference_analysing());
+    assert!(s.apply(Command::HideReferenceClaim { claim: 0, hidden: true }).is_err());
+    // another reference opened while one is analysed: that one's analysis cancelled
+    s.apply(Command::OpenReferenceBytes {
+        name: "a.wireskein".into(),
+        bytes: ref_bytes.clone(),
+    })
+    .unwrap();
+    s.apply(Command::OpenReferenceBytes {
+        name: "b.wireskein".into(),
+        bytes: ref_bytes,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(job(&s, "a.wireskein"), Some(JobState::Cancelled));
+    assert_eq!(job(&s, "b.wireskein"), Some(JobState::Done));
+    assert_eq!(titles(s.reference_analysis().unwrap()), main);
 }

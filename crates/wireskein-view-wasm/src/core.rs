@@ -225,14 +225,28 @@ impl Core {
         self.s.step_jobs(n)
     }
 
-    /// The next job to run apart: `{"id", "part", "request"}` (the part an index of the recording's parts as
-    /// opened, the request `Document::job_document`'s).
+    /// The next job to run apart: `{"id", "part", "request", "ref"}` (the part an index of the recording's parts as
+    /// opened, the request `Document::job_document`'s; `ref`: null for the main recording's, else the reference's
+    /// generation: its analysis runs on the reference's bytes, `reference_bytes`, in an engine of its own).
     pub fn take_remote(&mut self) -> Option<Value> {
-        let part = self.s.doc.as_ref()?.part;
+        self.s.doc.as_ref()?;
         let (job, request) = self.s.take_remote_job()?;
-        let v = json!({"id": job.id.0, "part": part, "request": request});
+        let rf = self.s.reference.as_ref().filter(|r| r.doc.generation == job.generation);
+        let (part, ref_gen) = match rf {
+            Some(r) => (r.doc.part, Some(r.doc.generation)),
+            None => (self.s.doc.as_ref().map(|d| d.part).unwrap_or(0), None),
+        };
+        let v = json!({"id": job.id.0, "part": part, "request": request, "ref": ref_gen});
         self.remote.push(Remote { job, request });
         Some(v)
+    }
+
+    /// The reference recording's name and bytes (the engine that runs its analysis opens them), when it has bytes.
+    pub fn reference_bytes(&self) -> Option<(String, Arc<Vec<u8>>)> {
+        match &self.s.reference.as_ref()?.doc.source {
+            Source::Bytes { name, bytes } => Some((name.clone(), bytes.clone())),
+            _ => None,
+        }
     }
 
     /// A job run apart given back: `result` is `{"doc": its document}` or `{"error": message}`.
@@ -247,7 +261,15 @@ impl Core {
                 Some(e) => Err(e.to_string()),
                 None => Ok(v.get("doc").cloned().unwrap_or(Value::Null)),
             });
-        let (part, names) = match &self.s.doc {
+        // the recording it was for: the reference's analysis read with the reference's lines
+        let of = self
+            .s
+            .reference
+            .as_ref()
+            .map(|r| &r.doc)
+            .filter(|d| d.generation == job.generation)
+            .or(self.s.doc.as_ref());
+        let (part, names) = match of {
             Some(d) => (
                 d.part_number(),
                 d.lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),

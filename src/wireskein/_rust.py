@@ -215,9 +215,19 @@ def left_to_python(rep: dict) -> bool:
                for r in rep.get("results", []))
 
 
-def verify(run_dir) -> dict:
-    """The report of a recorded run from wireskein-verify (as wireskein.verify.verify gives it, its log kept)."""
-    return json.loads(core().verify(str(run_dir)))
+def verify(run_dir, step=None) -> dict:
+    """The report of a recorded run from wireskein-verify (as wireskein.verify.verify gives it, its log kept). step:
+    step(done, total) as wireskein-verify's verify_with calls it (each expected section judged); a false answer stops
+    it (wireskein.verify.Cancelled), an exception it raises comes through as it is."""
+    if step is None:
+        return json.loads(core().verify(str(run_dir)))
+    try:
+        return json.loads(core().verify(str(run_dir), step))
+    except ValueError as e:
+        if str(e) == "cancelled":                       # wireskein_verify::report::CANCELLED
+            from .verify import Cancelled
+            raise Cancelled("cancelled") from None
+        raise
 
 
 # ---------------- analyze ----------------

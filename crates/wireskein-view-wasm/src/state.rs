@@ -139,7 +139,11 @@ fn markers(s: &Session) -> Value {
 
 fn claims(s: &Session) -> Value {
     let Some(a) = s.analysis() else { return Value::Null };
-    let hidden = &s.layout.hidden_claims;
+    claims_of(s, a, &s.layout.hidden_claims)
+}
+
+/// An analysis's claims as the panel lists them (`hidden`: the claims not shown on the waveform).
+fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usize]) -> Value {
     json!({
         "error": a.error,
         "origin": format!("{:?}", a.origin),
@@ -251,6 +255,14 @@ fn reference(s: &Session) -> Value {
         "markers": marks(&r.doc.markers),
         "main_markers": s.doc.as_ref().map(|d| marks(&d.markers)).unwrap_or_default(),
         "differences": differences(s, r),
+        // its analysis (null until it is done) and whether it runs
+        "claims": s.reference_analysis().map(|a| claims_of(s, a, &r.layout.hidden_claims)),
+        "analysing": s.reference_analysing(),
+        // its digital lines, and each of the main one's with the one it is compared with
+        "lines": r.doc.lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
+        "pairs": s.diff_pairs().iter().map(|p| json!({
+            "main": p.main, "reference": p.reference, "by_name": p.by_name,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -299,7 +311,7 @@ fn differences(s: &Session, r: &wireskein_view::compare::Reference) -> Value {
             .skip(from)
             .take(DIFF_ROWS)
             .map(|(i, x)| {
-                json!({"i": i, "name": x.name, "at": axis.label(x.t0 as f64),
+                json!({"i": i, "name": x.name, "ref_name": x.ref_name, "at": axis.label(x.t0 as f64),
                        "len": axis.duration((x.t1 - x.t0) as f64)})
             })
             .collect::<Vec<_>>()

@@ -642,6 +642,31 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         fp.rect_filled(r, 2.0, c);
         fp.galley(pos2(a + 1.0, ruler.top()), g, Color32::BLACK);
     }
+    // the compared recording's markers: thin lines over the lanes in a colour of their own, their names at the
+    // lanes' top (read only: never dragged)
+    for m in &scene.ref_markers {
+        let c = pal.ref_marker;
+        let (a, b) = (plot_l + m.x0, plot_l + m.x1);
+        if b > a + 1.0 {
+            fp.rect_filled(
+                Rect::from_min_max(pos2(a, lanes_top), pos2(b, rect.bottom())),
+                0.0,
+                c.gamma_multiply(0.06),
+            );
+            fp.line_segment(
+                [pos2(b, lanes_top), pos2(b, rect.bottom())],
+                Stroke::new(1.0, c.gamma_multiply(0.5)),
+            );
+        }
+        fp.line_segment(
+            [pos2(a, lanes_top), pos2(a, rect.bottom())],
+            Stroke::new(1.0, c.gamma_multiply(0.8)),
+        );
+        let g = fp.layout_no_wrap(m.name.clone(), FontId::proportional(10.5), Color32::WHITE);
+        let r = Rect::from_min_size(pos2(a + 1.0, lanes_top + 1.0), g.size()).expand2(egui::vec2(2.0, 0.0));
+        fp.rect_filled(r, 2.0, c);
+        fp.galley(pos2(a + 1.0, lanes_top + 1.0), g, Color32::WHITE);
+    }
     if let Some(x) = scene.trigger {
         let x = plot_l + x;
         fp.line_segment(
@@ -797,7 +822,31 @@ fn draw_lanes(
                     );
                 }
             }
-            (LaneKind::Unread { .. }, _) => {}
+            // the compared recording's annotations: its claim's verdict from its own analysis
+            (LaneKind::RefAnn { claim, layer }, _) => {
+                let name = if *layer == 0 {
+                    l.lane.label.clone()
+                } else {
+                    format!("  {}", l.lane.label)
+                };
+                label_painter.text(
+                    pos2(rect.left() + 14.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    FontId::proportional(11.0),
+                    pal.dim,
+                );
+                if *layer == 0
+                    && let Some(cl) = s.reference_analysis().and_then(|a| a.claims.get(*claim))
+                {
+                    label_painter.circle_filled(
+                        pos2(rect.left() + 7.0, lr.center().y),
+                        3.5,
+                        pal.verdict(cl.verdict.status()),
+                    );
+                }
+            }
+            (LaneKind::Unread { .. } | LaneKind::RefUnread { .. }, _) => {}
             // the compared recording's header: a rule over its lanes, its title and alignment across the plot
             (LaneKind::RefHeader, _) => {
                 rect_x(
@@ -1067,19 +1116,19 @@ fn pointer_tip(
         text = Some(t);
     } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
         let x = p.x - plot_l;
-        if let (Some(b), Some(LaneKind::Ann { claim, layer })) = (
+        // the main recording's item, or the reference's on the main one's time
+        if let (Some(b), Some(kind)) = (
             boxes.iter().find(|b| x >= b.x0 && x <= b.x1.max(b.x0 + 1.0)),
             lane.map(|l| &l.lane.kind),
         ) && let Some(row) = b.row
-            && let Some(l) = s.analysis().and_then(|a| a.layer(*claim, *layer))
+            && let Some((what, t0, t1, st)) = s.lane_item(kind, row)
         {
-            let it = l.track.item(row);
             text = Some(format!(
                 "{}\n{} – {} · {}",
-                l.track.text(row),
-                axis.label(it.s as f64),
-                axis.label(it.e as f64),
-                s.tr(match it.status {
+                what,
+                axis.label(t0),
+                axis.label(t1),
+                s.tr(match st {
                     Status::Ok => "status.ok",
                     Status::Note => "status.note",
                     Status::Warn => "status.warn",

@@ -462,3 +462,76 @@ def test_a_run_refused_or_failed(run_served):
     (data / "bench" / "x035" / "run.json").write_text('{"format": "nothing/1", "captures": []}')
     status, _, body = get(gui, "/api/run/report?dir=bench/x035", cookie=cookie(gui))
     assert status == 200 and "nothing/1" in json.loads(body)["error"]               # the run panel says why
+
+
+def _poll(gui, job, every=0.02, limit=1500):
+    """A background report's states until it is finished (the last one carries the report)."""
+    import time
+    seen = []
+    for _ in range(limit):
+        status, _, body = get(gui, f"/api/run/report?job={job}", cookie=cookie(gui))
+        assert status == 200, body
+        st = json.loads(body)
+        seen.append(st)
+        if st["finished"]:
+            return seen
+        time.sleep(every)
+    raise AssertionError(f"never finished: {seen[-1]}")
+
+
+def test_a_run_report_made_in_the_background_with_its_progress(run_served):
+    gui, data = run_served
+    status, _, body = get(gui, "/api/run/report?dir=bench/x035&progress=1", cookie=cookie(gui))
+    assert status == 200
+    job = json.loads(body)["job"]
+    seen = _poll(gui, job)
+    last = seen[-1]
+    assert last["phase"] == "done" and last["progress"] == 1.0 and "error" not in last
+    # the same report as the one given at once
+    want = json.loads(get(gui, "/api/run/report?dir=bench/x035", cookie=cookie(gui))[2])
+    assert {k: last[k] for k in ("results", "summary", "sections")} == want
+    # the expected sections judged, all of them; the progress never goes back
+    n = len(json.loads((data / "bench" / "x035" / "run.json").read_text())["expect"])
+    assert last["judged"] == [n, n]
+    ps = [s["progress"] for s in seen]
+    assert ps == sorted(ps) and all(0.0 <= p <= 1.0 for p in ps)
+    assert all(set(s) >= {"job", "phase", "done", "total", "judged", "progress", "finished"} for s in seen)
+    # let go once its report was fetched; another's id, or none, is no job
+    assert get(gui, f"/api/run/report?job={job}", cookie=cookie(gui))[0] == 404
+    assert get(gui, "/api/run/report?job=nope", cookie=cookie(gui))[0] == 404
+    # the token is needed, and the run is a run below the directory served
+    assert get(gui, "/api/run/report?dir=bench/x035&progress=1")[0] == 403
+    assert get(gui, "/api/run/report?dir=../..&progress=1", cookie=cookie(gui))[0] == 403
+    assert get(gui, "/api/run/report?dir=bench&progress=1", cookie=cookie(gui))[0] == 404
+
+
+def test_a_run_report_in_the_background_cancelled_or_failed(run_served):
+    gui, data = run_served
+    # one verification at a time: a job waits for the one before; cancelled meanwhile, it is not made
+    with gui.verifying:
+        job = json.loads(get(gui, "/api/run/report?dir=bench/x035&progress=1", cookie=cookie(gui))[2])["job"]
+        st = json.loads(get(gui, f"/api/run/report?job={job}&cancel=1", cookie=cookie(gui))[2])
+        assert st["phase"] == "queued" and not st["finished"]
+    last = _poll(gui, job)[-1]
+    assert last["error"] == "cancelled" and "results" not in last
+    # verify's own failure: the run panel's to show
+    (data / "bench" / "x035" / "run.json").write_text('{"format": "nothing/1", "captures": [], "expect": {}}')
+    job = json.loads(get(gui, "/api/run/report?dir=bench/x035&progress=1", cookie=cookie(gui))[2])["job"]
+    last = _poll(gui, job)[-1]
+    assert "nothing/1" in last["error"]
+
+
+def test_a_run_report_stopped_by_its_step():
+    from wireskein import gui as g, verify
+    with pytest.raises(verify.Cancelled):
+        g.run_report(RUN, judge=lambda d, t: False)
+    with pytest.raises(verify.Cancelled):
+        g.run_report(RUN, place=lambda d, t: d < 1)
+    seen = []
+    rep = g.run_report(RUN, judge=lambda d, t: seen.append(("judge", d, t)) or True,
+                       place=lambda d, t: seen.append(("place", d, t)) or True)
+    assert rep == g.run_report(RUN)
+    judged = [x for x in seen if x[0] == "judge"]
+    placed = [x for x in seen if x[0] == "place"]
+    assert judged[-1][1] == judged[-1][2] and placed[-1][1] == placed[-1][2] > 0
+    assert seen.index(judged[-1]) < seen.index(placed[0])

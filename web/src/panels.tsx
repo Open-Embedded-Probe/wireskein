@@ -4,7 +4,7 @@
 
 import { For, Show, createResource, createSignal } from 'solid-js';
 import { cmd, keysList, perf, protocols, runId, served, st, t, type Protocol } from './core';
-import { openRunCapture, pickReference } from './files';
+import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
 import { benchText } from './bench';
@@ -223,7 +223,63 @@ export function ChannelsPanel() {
 
 const VERDICT = ['pass', 'likely', 'doubt', 'doubt', 'doubt'];
 
+/** A claim as the claims panel lists it (`state.rs` claims_of). */
+interface ClaimRow {
+  title: string;
+  status: number;
+  verdict: string;
+  score: number;
+  flags: string[];
+  layers: { name: string; len: number }[];
+  hidden: boolean;
+}
+
+/** The buses the analysis found, then the compared recording's under its name (a list of their own). */
 export function ClaimsPanel() {
+  return (
+    <>
+      <OwnClaims />
+      <RefClaims />
+    </>
+  );
+}
+
+/** The compared recording's claims (its analysis, run apart on its bytes): read only, shown on the waveform or not. */
+function RefClaims() {
+  const r = () => st()?.reference;
+  return (
+    <Show when={r()}>
+      <h4 class="ref-claims">{t('ref.claims')} · {r().title}</h4>
+      <Show when={r().claims} fallback={<p class="dim">{r().analysing ? t('ref.analysing') : t('msg.no_analysis')}</p>}>
+        <Show when={r().claims.error}><p class="err">{r().claims.error}</p></Show>
+        <Show when={!r().claims.claims.length}><p>{t('msg.no_claims')}</p></Show>
+        <For each={r().claims.claims}>
+          {(c: ClaimRow, i) => (
+            <div class="claim ref-claim">
+              <div class="row">
+                <span class={`dot v-${VERDICT[c.status] ?? 'doubt'}`} />
+                <b>{c.title}</b>
+                <span class="dim">{c.verdict} · {c.score.toFixed(2)}</span>
+              </div>
+              <Show when={c.flags.length}><div class="warn small">{c.flags.join(' · ')}</div></Show>
+              <div class="small">{c.layers.map((l) => `${l.name} ${l.len}`).join(' · ')}</div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!c.hidden}
+                  onChange={(e) => cmd({ HideReferenceClaim: { claim: i(), hidden: !e.currentTarget.checked } })}
+                />
+                {t('ui.on_wave')}
+              </label>
+            </div>
+          )}
+        </For>
+      </Show>
+    </Show>
+  );
+}
+
+function OwnClaims() {
   const a = () => st()?.claims;
   return (
     <Show when={a()} fallback={<p class="dim">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</p>}>
@@ -622,6 +678,17 @@ export function RunPanel() {
       </Show>
       <Show when={!r().error && !r().verified}>
         <p class="dim">{t('ui.run_verifying')}</p>
+        {/* verified a section at a time by the server (`/api/run/report?job=`): as the desktop app's bar */}
+        <Show when={runProgress()?.dir === r().dir ? runProgress() : null}>
+          {(p) => (
+            <div class="row run-progress">
+              <progress max={1} value={p().progress} />{' '}
+              <span class="small" data-run-judged>
+                {p().judged[1] > 0 ? `${p().judged[0]} / ${p().judged[1]} ${t('ui.run_judged')}` : `${Math.round(p().progress * 100)} %`}
+              </span>
+            </div>
+          )}
+        </Show>
       </Show>
       <Show when={r().verified}>
         <p classList={{ ng: r().ng }} data-run-summary>{r().summary}</p>
@@ -719,7 +786,7 @@ export function ComparePanel() {
                 {t('ref.align')}
               </button>
             </div>
-            <Differences d={x().differences} />
+            <Differences d={x().differences} r={x()} />
           </>
         )}
       </Show>
@@ -731,17 +798,68 @@ export function ComparePanel() {
 interface DiffRow {
   i: number;
   name: string;
+  ref_name: string;
   at: string;
   len: string;
 }
 
+/** A line of the main recording and the reference's it is compared with (null: not compared). */
+interface DiffPair {
+  main: string;
+  reference: string | null;
+  by_name: boolean;
+}
+
+/** The lines compared: each of the main one's with a line of the reference (by default the one of its name). */
+function Pairs(p: { r: any }) {
+  return (
+    <details class="ref-pairs">
+      <summary>{t('ref.pairs')}</summary>
+      <Dim>{t('ref.pairs_hint')}</Dim>
+      <table class="grid">
+        <tbody>
+          <For each={p.r.pairs}>
+            {(x: DiffPair) => (
+              <tr>
+                <td>{x.main}</td>
+                <td>
+                  <select
+                    data-pair={x.main}
+                    onChange={(e) => {
+                      const v = e.currentTarget.value;
+                      cmd({ SetDiffPair: { main: x.main, reference: v === '' ? null : v } });
+                    }}
+                  >
+                    <option value="" selected={x.reference === null}>{t('ref.pair_none')}</option>
+                    <For each={p.r.lines}>
+                      {(l: string) => (
+                        <option value={l} selected={x.reference === l}>
+                          {l}{x.by_name && x.reference === l ? ` (${t('ref.pair_by_name')})` : ''}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                </td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <Show when={p.r.pairs.some((x: DiffPair) => !x.by_name)}>
+        <button onClick={() => cmd('ResetDiffPairs')}>{t('ref.pairs_reset')}</button>
+      </Show>
+    </details>
+  );
+}
+
 /** The differences of the two recordings: the tolerance, how many, the next / previous, the list (a click shows one). */
-function Differences(p: { d: any }) {
+function Differences(p: { d: any; r: any }) {
   const d = () => p.d;
   return (
     <Show when={d()}>
       <h4>{t('ref.diffs')}</h4>
       <Dim>{t('ref.diff_hint')}</Dim>
+      <Pairs r={p.r} />
       <div class="row">
         {t('ref.diff_tol')}{' '}
         <input
@@ -774,7 +892,7 @@ function Differences(p: { d: any }) {
               <For each={d().items}>
                 {(x: DiffRow) => (
                   <tr class="link" classList={{ on: d().shown === x.i }} onClick={() => cmd({ ShowDifference: x.i })}>
-                    <td>{x.name}</td><td>{x.at}</td><td>{x.len}</td>
+                    <td>{x.ref_name && x.ref_name !== x.name ? `${x.name} – ${x.ref_name}` : x.name}</td><td>{x.at}</td><td>{x.len}</td>
                   </tr>
                 )}
               </For>
