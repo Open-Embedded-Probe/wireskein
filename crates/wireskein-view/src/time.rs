@@ -152,6 +152,79 @@ pub fn fmt_freq(f: f64) -> String {
     }
 }
 
+/// A time typed, in seconds: a number with a unit (s, ms, us / µs, ns, ps; none: seconds; spaces between allowed,
+/// as `fmt_time` and the ruler write it), or with `wall`, also a time of day ("09:30:01.25": seconds since midnight,
+/// as a wall clock's axis counts them).
+pub fn parse_secs(s: &str, wall: bool) -> Option<f64> {
+    let s = s.trim().replace('\u{2212}', "-");
+    if s.is_empty() {
+        return None;
+    }
+    if wall && s.contains(':') {
+        let parts: Vec<&str> = s.split(':').collect();
+        if parts.len() > 3 {
+            return None;
+        }
+        let mut v = 0.0;
+        for p in &parts {
+            let x: f64 = p.trim().parse().ok()?;
+            v = v * 60.0 + x;
+        }
+        return Some(v * 60f64.powi(3 - parts.len() as i32));
+    }
+    let split = s
+        .char_indices()
+        .find(|&(i, c)| {
+            c.is_alphabetic()
+                && !((c == 'e' || c == 'E')
+                    && s[i + 1..].starts_with(|d: char| d.is_ascii_digit() || d == '-' || d == '+'))
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    let (num, unit) = s.split_at(split);
+    let x: f64 = num.trim().parse().ok()?;
+    let div = match unit.trim() {
+        "" | "s" | "sec" => 1.0,
+        "ms" => 1e3,
+        "us" | "µs" | "μs" => 1e6,
+        "ns" => 1e9,
+        "ps" => 1e12,
+        _ => return None,
+    };
+    let v = x / div;
+    v.is_finite().then_some(v)
+}
+
+/// A time span typed as `parse_span` reads it: (start, end, width) in seconds, each when given.
+pub type Span = (Option<f64>, Option<f64>, Option<f64>);
+
+/// A time span typed: "a..b" (start and end), "a+w" (a start and a width), "w" (a width), "a.." (a start), "..b"
+/// (an end); each time as `parse_secs` reads it. (start, end, width) in seconds.
+pub fn parse_span(text: &str, wall: bool) -> Result<Span, String> {
+    let t = text.trim();
+    let bad = || format!("not a time span: {t} (as 1ms..2ms, 1ms+500us, 10us)");
+    let one = |s: &str| parse_secs(s, wall).ok_or_else(bad);
+    if let Some((a, b)) = t.split_once("..") {
+        let (a, b) = (a.trim(), b.trim());
+        return match (a.is_empty(), b.is_empty()) {
+            (true, true) => Err(bad()),
+            (false, true) => Ok((Some(one(a)?), None, None)),
+            (true, false) => Ok((None, Some(one(b)?), None)),
+            (false, false) => Ok((Some(one(a)?), Some(one(b)?), None)),
+        };
+    }
+    // a '+' that is not an exponent's sign, past the first character
+    let plus = t
+        .char_indices()
+        .skip(1)
+        .find(|&(i, c)| c == '+' && !t[..i].ends_with(['e', 'E']))
+        .map(|(i, _)| i);
+    if let Some(i) = plus {
+        return Ok((Some(one(&t[..i])?), None, Some(one(&t[i + 1..])?)));
+    }
+    Ok((None, None, Some(one(t)?)))
+}
+
 /// The smallest of 1, 2, 5 × 10^k at least `min`.
 pub fn nice_step(min: f64) -> f64 {
     let min = min.max(1e-15);

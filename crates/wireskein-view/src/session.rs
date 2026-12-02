@@ -202,6 +202,12 @@ pub struct Session {
     /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
     /// the question; off: the recording goes without a word)
     pub ask_unsaved: bool,
+    /// the measurements table: its settings and what it found (`Command::Measure`, `measure_view`)
+    pub measures: crate::stats::Measures,
+    /// every period of a line: its settings and what it found (`Command::Periods`, `period_view`, `period_rows`)
+    pub periods: crate::stats::Periods,
+    /// the pattern searched for on the waveform and its hits (`Command::Pattern`)
+    pub pattern: crate::pattern::PatternSearch,
     confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     captured: Option<Document>,
@@ -263,6 +269,9 @@ impl Session {
             disk_kept: None,
             capture: Default::default(),
             ask_unsaved: true,
+            measures: Default::default(),
+            periods: Default::default(),
+            pattern: Default::default(),
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -561,6 +570,20 @@ impl Session {
         if let Some(r) = &self.reference {
             o.reference = Some(crate::overview::RefOverview::build(d, r, o.width));
         }
+        // the pattern's hits, each at least a pixel (many in a pixel: one mark)
+        if let Some(f) = &self.pattern.found {
+            let mut last: Option<(f32, f32)> = None;
+            for h in &f.hits {
+                let x0 = fit.x_of(h.t0 as f64);
+                let x1 = fit.x_of(h.t1 as f64).max(x0 + 1.0);
+                if last.is_some_and(|(a, b)| x0 >= a && x1 <= b) {
+                    continue;
+                }
+                last = Some((x0.floor(), x1.ceil()));
+                o.marks
+                    .push(crate::overview::Mark::new(x0, x1, crate::overview::MarkKind::Pattern));
+            }
+        }
         // the differences of the two, each at least a pixel (many in a pixel: one mark)
         if let Some(df) = &self.differences {
             let mut last: Option<(f32, f32)> = None;
@@ -749,6 +772,17 @@ impl Session {
             "radix.dec" => Command::SetRadix(Radix::Dec),
             "radix.bin" => Command::SetRadix(Radix::Bin),
             "radix.ascii" => Command::SetRadix(Radix::Ascii),
+            "view.time" => Command::Ui(UiAction::FocusViewTime),
+            "stats.show" => Command::Ui(UiAction::ShowStats),
+            "periods.show" => Command::Ui(UiAction::ShowPeriods),
+            "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
+            "pattern.show" => Command::Ui(UiAction::ShowPattern),
+            "pattern.next" => Command::Pattern(crate::pattern::PatternCmd::Next),
+            "pattern.prev" => Command::Pattern(crate::pattern::PatternCmd::Prev),
+            "tab.new" => Command::Ui(UiAction::NewTab),
+            "tab.close" => Command::Ui(UiAction::CloseTab),
+            "tab.next" => Command::Ui(UiAction::NextTab),
+            "tab.prev" => Command::Ui(UiAction::PrevTab),
             _ => return None,
         })
     }
@@ -885,6 +919,9 @@ impl Session {
         if let Some(out) = out.filter(|_| current) {
             match out {
                 JobOutput::Summary { .. } | JobOutput::Run { .. } => {}
+                JobOutput::Measures(t) => self.take_measures(id, t),
+                JobOutput::Periods(t) => self.take_periods(id, t),
+                JobOutput::Pattern(h) => self.take_pattern(id, h),
                 JobOutput::Differences(d) => {
                     self.differences = Some(d);
                     self.difference = None;
@@ -901,6 +938,84 @@ impl Session {
             e.info.state = state;
             e.info.progress = 1.0;
         }
+        // the measurements follow the view: their jobs come and go with it, the done ones not kept in the list
+        self.entries.retain(|e| {
+            !(matches!(e.info.kind, JobKind::Measure | JobKind::Periods) && e.info.state == JobState::Done)
+        });
+    }
+
+    /// A job queued (the stats' and the pattern search's).
+    pub(crate) fn queue_job(&mut self, job: Job) -> JobId {
+        self.queue(job)
+    }
+
+    /// A job cancelled and forgotten (a newer one replaces it): taken out of the queue and the list of jobs; one on
+    /// a thread is dropped when it comes back.
+    pub(crate) fn cancel_quietly(&mut self, id: JobId) {
+        if let Some(e) = self.entry(id) {
+            e.ctl.cancel();
+        }
+        if let Some(i) = self.jobs.iter().position(|j| j.id == id) {
+            self.jobs.remove(i);
+        }
+        self.entries.retain(|e| e.info.id != id);
+    }
+
+    /// The focused view showing ticks [a, b) (the view before kept to go back to).
+    pub(crate) fn show_ticks(&mut self, a: f64, b: f64) {
+        let w = self.view().vp.width;
+        self.set_view(Viewport::showing(a, b, w), true);
+    }
+
+    /// The focused view centred on tick t at its zoom.
+    pub(crate) fn center_on(&mut self, t: f64) {
+        let v = self.view().vp;
+        self.set_view(
+            Viewport {
+                t0: t - v.span() / 2.0,
+                ..v
+            },
+            true,
+        );
+    }
+
+    /// The focused view set by times on the time base's axis, in seconds: a start and an end, or either with a
+    /// width, or a width alone (about the view's centre), or a start or an end alone (the zoom kept).
+    fn view_time(&mut self, start: Option<f64>, end: Option<f64>, width: Option<f64>) -> Result<(), String> {
+        let n = self.doc()?.n_ticks;
+        let ax = self.axis();
+        let v = self.view().vp;
+        let wt = width.map(|w| w * ax.tick_hz);
+        if wt.is_some_and(|w| !(w > 0.0 && w.is_finite())) {
+            return Err(crate::text::tr("msg.bad_width", self.lang).into());
+        }
+        let (a, b) = match (start.map(|s| ax.tick(s)), end.map(|s| ax.tick(s)), wt) {
+            (Some(a), Some(b), _) => (a, b),
+            (Some(a), None, Some(w)) => (a, a + w),
+            (None, Some(b), Some(w)) => (b - w, b),
+            (None, None, Some(w)) => {
+                let c = v.t_of(v.width / 2.0);
+                (c - w / 2.0, c + w / 2.0)
+            }
+            (Some(a), None, None) => (a, a + v.span()),
+            (None, Some(b), None) => (b - v.span(), b),
+            (None, None, None) => return Err(crate::text::tr("msg.bad_time", self.lang).into()),
+        };
+        if !(a.is_finite() && b.is_finite()) || b <= a {
+            return Err(crate::text::tr("msg.bad_time", self.lang).into());
+        }
+        if b <= 0.0 || a >= n as f64 {
+            return Err(crate::text::tr("msg.time_outside", self.lang).into());
+        }
+        self.show_ticks(a, b);
+        Ok(())
+    }
+
+    /// The focused view's window as `ViewTimeText` takes it ("start..end" on the time base's axis).
+    pub fn view_time_text(&self) -> String {
+        let ax = self.axis();
+        let v = self.view().vp;
+        format!("{}..{}", ax.label(v.t0), ax.label(v.t1()))
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -1030,6 +1145,9 @@ impl Session {
                 l.followed.push((v.id, v.vp));
             }
         }
+        // the measurements over the recording as it grows
+        self.measures.key = None;
+        self.refresh_stats();
         true
     }
 
@@ -1514,6 +1632,11 @@ impl Session {
             query: self.search.query.clone(),
             ..Default::default()
         };
+        // the pattern's hits were the recording before's (the pattern kept)
+        self.pattern.found = None;
+        self.pattern.cur = None;
+        self.pattern.job = None;
+        self.periods.shown = None;
         if matches!(self.time_base, TimeBase::Marker(_)) || self.time_base == TimeBase::Wall && doc.wall_ns().is_none()
         {
             self.time_base = TimeBase::Start;
@@ -1766,6 +1889,7 @@ impl Session {
         }
         let r = self.apply_inner(cmd);
         self.last_error = r.as_ref().err().cloned();
+        self.refresh_stats();
         r
     }
 
@@ -2077,6 +2201,14 @@ impl Session {
                 }
             }
             C::CancelAllJobs => self.cancel_all(),
+            C::Measure(m) => self.apply_measure(m)?,
+            C::Periods(p) => self.apply_periods(p)?,
+            C::Pattern(p) => self.apply_pattern(p)?,
+            C::ViewTime { start, end, width } => self.view_time(start, end, width)?,
+            C::ViewTimeText(text) => {
+                let (start, end, width) = crate::time::parse_span(&text, self.axis().wall_day.is_some())?;
+                self.view_time(start, end, width)?
+            }
 
             C::ZoomIn | C::ZoomOut => {
                 let v = self.view().vp;

@@ -273,6 +273,8 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                 MarkKind::Selection => (mm.top(), mm.bottom(), pal.accent.gamma_multiply(0.25)),
                 // a difference of the two: across the middle, where the two halves meet
                 MarkKind::Difference => (mm.center().y - 4.0, mm.center().y + 4.0, pal.warn),
+                // a hit of the pattern searched for: above the search's hits, in cursor A's colour (it goes there)
+                MarkKind::Pattern => (mm.bottom() - 12.0, mm.bottom() - 6.0, pal.cursor[0]),
             };
             let b = if m.kind == MarkKind::Marker { a + 1.0 } else { b };
             rect_x(&mut mesh, a, b, y0, y1, c);

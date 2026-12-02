@@ -1,0 +1,150 @@
+//! The strings of the waveform tools (the measurements table, every period, the pattern search, a time span typed,
+//! the tabs) in English and Japanese, as [`crate::text::TEXTS`] holds the rest: `text::tr` looks in both.
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    // panels and jobs
+    ("panel.stats", "Measurements", "測定の表"),
+    ("panel.periods", "Every period", "全周期"),
+    ("panel.pattern", "Pattern search", "パターン検索"),
+    ("job.measure", "Measurements", "測定の表"),
+    ("job.periods", "Every period", "全周期"),
+    ("job.pattern", "Pattern search", "パターン検索"),
+    // what is measured over
+    ("stats.scope", "Over", "範囲"),
+    ("stats.scope_view", "The view", "表示中"),
+    ("stats.scope_selection", "The selection", "選んだ範囲"),
+    ("stats.scope_whole", "The whole part", "区画全体"),
+    (
+        "stats.no_range",
+        "No range to measure (select one)",
+        "測る範囲がありません（範囲を選んでください）",
+    ),
+    ("stats.range", "Range", "範囲"),
+    ("stats.busy", "Measuring…", "測定中…"),
+    ("stats.lines", "Lines", "線"),
+    ("stats.all", "All", "すべて"),
+    ("stats.none", "None", "なし"),
+    ("stats.empty", "No line chosen", "線を選んでいません"),
+    // what is measured
+    ("stats.edges", "Edges", "エッジ"),
+    ("stats.frequency", "Frequency", "周波数"),
+    ("stats.high_share", "Time high", "High の割合"),
+    ("stats.period", "Period", "周期"),
+    ("stats.high", "High width", "High の幅"),
+    ("stats.low", "Low width", "Low の幅"),
+    ("stats.duty", "Duty", "デューティ"),
+    ("stats.samples", "Samples", "サンプル数"),
+    ("stats.min", "Min", "最小"),
+    ("stats.max", "Max", "最大"),
+    ("stats.mean", "Mean", "平均"),
+    ("stats.sd", "σ", "σ"),
+    ("stats.n", "n", "数"),
+    ("stats.rms", "RMS", "RMS"),
+    ("stats.pp", "Peak-to-peak", "p-p"),
+    ("stats.levels", "Levels", "レベル"),
+    ("stats.rise", "Rise time", "立ち上がり時間"),
+    ("stats.fall", "Fall time", "立ち下がり時間"),
+    ("stats.lo", "Low level", "下のレベル"),
+    ("stats.hi", "High level", "上のレベル"),
+    ("stats.levels_share", "% of the range", "範囲の %"),
+    ("stats.levels_abs", "Values", "値"),
+    ("stats.set", "Set", "設定"),
+    (
+        "stats.analog_hint",
+        "Analog: rise and fall timed between the two levels, the frequency counted at their middle",
+        "アナログ: 立ち上がり・立ち下がりは 2 つのレベルの間、周波数はその中間で数えます",
+    ),
+    // every period
+    ("periods.line", "Line", "線"),
+    (
+        "periods.choose",
+        "Choose a digital line",
+        "デジタルの線を選んでください",
+    ),
+    ("periods.rows", "Cycles", "周期の数"),
+    (
+        "periods.truncated",
+        "only the first rows are listed (the statistics count them all)",
+        "表には最初の行だけ（統計はすべてを数えます）",
+    ),
+    ("periods.jitter", "Jitter σ", "ジッタ σ"),
+    ("periods.pp", "Jitter p-p", "ジッタ p-p"),
+    ("periods.hist", "Histogram", "ヒストグラム"),
+    ("periods.bins", "Bins", "区間の数"),
+    ("periods.outliers", "Outliers", "外れ値"),
+    ("periods.below", "below", "より下"),
+    ("periods.above", "above", "より上"),
+    ("periods.next_outlier", "Next outlier", "次の外れ値"),
+    ("periods.prev_outlier", "Previous outlier", "前の外れ値"),
+    ("periods.start", "Start", "始まり"),
+    ("periods.freq", "Frequency", "周波数"),
+    ("periods.count", "Count", "数"),
+    (
+        "periods.hint",
+        "A cycle: a rising edge to the next. Click a row to show it (the cursors on its edges). Outliers: past 3 σ",
+        "1 周期は立ち上がりから次の立ち上がりまで。行をクリックで波形に（カーソルをその両端に）。外れ値は 3 σ の外",
+    ),
+    // the pattern search
+    ("pattern.level", "Level", "レベル"),
+    ("pattern.edge", "Edge", "エッジ"),
+    ("pattern.rising", "Rising", "立ち上がり"),
+    ("pattern.falling", "Falling", "立ち下がり"),
+    ("pattern.either", "Either", "どちらでも"),
+    ("pattern.width", "Width", "幅"),
+    ("pattern.width_none", "No width condition", "幅の条件なし"),
+    ("pattern.pulse_of", "Pulse of", "パルス"),
+    ("pattern.gap", "Gap before the hit", "当たりの前の間隔"),
+    ("pattern.gt", "longer than", "より長い"),
+    ("pattern.lt", "shorter than", "より短い"),
+    ("pattern.between", "between", "の間"),
+    ("pattern.search", "Search", "探す"),
+    ("pattern.clear", "Clear", "消す"),
+    ("pattern.hits", "hits", "件"),
+    ("pattern.searching", "Searching…", "探し中…"),
+    ("pattern.no_hits", "No hits", "当たりなし"),
+    ("pattern.not_searched", "Not searched yet", "まだ探していません"),
+    (
+        "pattern.hint",
+        "Per line: a level (0 / 1 / X: either) and an edge (↑ rising, ↓ falling, ↕ either). A hit is where the edges \
+         asked for happen with the levels as asked; with levels alone, where they become so. Times as 1ms, 250ns",
+        "線ごとにレベル（0 / 1 / X: どちらでも）とエッジ（↑ 立ち上がり、↓ 立ち下がり、↕ どちらでも）。当たりは、指定の\
+         エッジが指定のレベルの中で起きた所。レベルだけなら、そのレベルになった所。時間は 1ms、250ns のように",
+    ),
+    // a time span typed
+    ("time.span", "Span", "表示範囲"),
+    (
+        "time.span_hint",
+        "1ms..2ms · 1ms+500us · 10us",
+        "1ms..2ms · 1ms+500us · 10us",
+    ),
+    ("time.show", "Show", "表示"),
+    (
+        "msg.bad_width",
+        "A width is more than 0",
+        "幅は 0 より大きい値にしてください",
+    ),
+    ("msg.bad_time", "Not a time span", "時間の範囲になっていません"),
+    (
+        "msg.time_outside",
+        "The span is outside the recording",
+        "範囲が記録の外です",
+    ),
+    // tabs
+    ("tab.new", "New tab", "新しいタブ"),
+    ("tab.close", "Close the tab", "タブを閉じる"),
+    ("tab.empty", "(no recording)", "（記録なし）"),
+];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keys_unique_across_both_tables() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (k, en, ja) in crate::text::TEXTS.iter().chain(super::TEXTS) {
+            assert!(seen.insert(*k), "{k} twice");
+            assert!(!en.is_empty() && !ja.is_empty(), "{k}");
+        }
+        assert_eq!(crate::text::tr("panel.periods", crate::Lang::Ja), "全周期");
+    }
+}

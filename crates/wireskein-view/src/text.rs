@@ -717,9 +717,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Every string: this table's and the waveform tools' (`crate::text_tools`).
+pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    TEXTS.iter().chain(crate::text_tools::TEXTS)
+}
+
 /// The string of `key` in `lang` (the key itself when no table holds it).
 pub fn tr(key: &str, lang: Lang) -> &str {
-    match TEXTS.iter().find(|(k, _, _)| *k == key) {
+    match all().find(|(k, _, _)| *k == key) {
         Some((_, en, ja)) => match lang {
             Lang::En => en,
             Lang::Ja => ja,

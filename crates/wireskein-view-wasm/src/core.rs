@@ -479,7 +479,7 @@ impl Core {
     /// The UI's strings in the session's language: {key: text}, the commands' labels under their ids.
     pub fn texts(&self) -> Value {
         let mut m = serde_json::Map::new();
-        for (k, _, _) in wireskein_view::text::TEXTS {
+        for (k, _, _) in wireskein_view::text::all() {
             m.insert((*k).into(), json!(wireskein_view::text::tr(k, self.s.lang)));
         }
         for c in wireskein_view::command::CATALOGUE {

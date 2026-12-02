@@ -35,6 +35,12 @@ pub enum JobKind {
     Verify,
     /// the differences of the main recording and the reference (`compare::DiffWork`)
     Compare,
+    /// the measurements table over a range too long to read at once (`stats`)
+    Measure,
+    /// every period of a line (`stats`)
+    Periods,
+    /// a pattern searched for on the waveform (`pattern`)
+    Pattern,
 }
 
 impl JobKind {
@@ -46,6 +52,9 @@ impl JobKind {
             JobKind::Decode => "job.decode",
             JobKind::Verify => "job.verify",
             JobKind::Compare => "job.compare",
+            JobKind::Measure => "job.measure",
+            JobKind::Periods => "job.periods",
+            JobKind::Pattern => "job.pattern",
         }
     }
 }
@@ -113,6 +122,12 @@ pub enum JobOutput {
         dir: String,
         run: Result<crate::run::RunView, String>,
     },
+    /// the measurements table over a range
+    Measures(crate::stats::MeasureTable),
+    /// every period of a line
+    Periods(crate::stats::PeriodTable),
+    /// the hits of a pattern
+    Pattern(crate::pattern::PatternHits),
 }
 
 /// The work of a job: steps until it is done, then its output.

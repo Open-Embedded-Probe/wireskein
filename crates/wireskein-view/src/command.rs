@@ -58,6 +58,19 @@ pub enum UiAction {
     Capture,
     /// a recording to open beside the main one, aligned in time (asks which: `OpenReference`)
     OpenReference,
+    /// the field of the time span shown, focused (`Command::ViewTimeText`)
+    FocusViewTime,
+    /// the measurements table's panel brought forward
+    ShowStats,
+    /// every period's panel brought forward
+    ShowPeriods,
+    /// the pattern search's panel brought forward
+    ShowPattern,
+    /// the tabs (several recordings open, a session each: the frontend holds them)
+    NewTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
 }
 
 /// A change of a session's state.
@@ -204,6 +217,14 @@ pub enum Command {
     /// a bus asked for by hand dropped (the automatic analysis again when none is left)
     RemoveManualBus(usize),
 
+    // waveform tools
+    /// the measurements table: its scope, lines and levels (`stats`)
+    Measure(crate::stats::MeasureCmd),
+    /// every period of a line: its line, scope, histogram; a row shown (`stats`)
+    Periods(crate::stats::PeriodCmd),
+    /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
+    Pattern(crate::pattern::PatternCmd),
+
     // the focused wave view
     ZoomIn,
     ZoomOut,
@@ -229,6 +250,16 @@ pub enum Command {
     },
     /// the view before the last zoom or jump
     ViewBack,
+    /// the view set by times in seconds on the time base's axis: a start and an end, or either with a width, or a
+    /// width alone (about the view's centre), or a start or an end alone (the zoom kept)
+    ViewTime {
+        start: Option<f64>,
+        end: Option<f64>,
+        width: Option<f64>,
+    },
+    /// the same typed: "1ms..2.5ms", "1ms+500us", "10us" (a width), "1ms.." / "..2ms"; times as the ruler writes
+    /// them, with a unit (s, ms, us / µs, ns, ps; none: seconds), or a time of day on the wall clock ("09:30:01.25")
+    ViewTimeText(String),
     SetViewport(Viewport),
     /// the view's width in pixels (the frontend's panel)
     Resize {
@@ -610,6 +641,32 @@ pub const CATALOGUE: &[CommandInfo] = &[
         Some("Z"),
     ),
     c("view.add", "Another waveform view", "波形のビューを足す", None),
+    c(
+        "view.time",
+        "Show a time span typed…",
+        "時間を数値で指定して表示…",
+        Some("Ctrl+G"),
+    ),
+    c("stats.show", "Measurements table", "測定の表", None),
+    c("periods.show", "Every period of a line", "線の全周期", None),
+    c("periods.next_outlier", "Next outlier period", "次の外れた周期", None),
+    c(
+        "pattern.show",
+        "Search a pattern on the waveform…",
+        "波形のパターンを探す…",
+        Some("Ctrl+Shift+F"),
+    ),
+    c("pattern.next", "Next pattern hit", "パターンの次の当たり", Some("F4")),
+    c(
+        "pattern.prev",
+        "Previous pattern hit",
+        "パターンの前の当たり",
+        Some("Shift+F4"),
+    ),
+    c("tab.new", "New tab", "新しいタブ", Some("Alt+T")),
+    c("tab.close", "Close the tab", "タブを閉じる", Some("Alt+W")),
+    c("tab.next", "Next tab", "次のタブ", Some("Alt+PageDown")),
+    c("tab.prev", "Previous tab", "前のタブ", Some("Alt+PageUp")),
     c("time.start", "Time from the start", "時刻を先頭から", None),
     c(
         "time.trigger",

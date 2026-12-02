@@ -1,0 +1,1478 @@
+//! Measurements over a range and every period of a line.
+//!
+//! - The measurements table ([`Measures`], `Command::Measure`): per line chosen, over the focused view, the selected
+//!   range or the whole part ([`Scope`]). A digital line: its edges, frequency, period, duty, high and low widths
+//!   (min / mean / max / σ of each). An analog line: min, max, mean, RMS, peak-to-peak, and its frequency and rise /
+//!   fall times between two levels the user sets (10 % and 90 % of its range by default, or two values).
+//! - Every period ([`Periods`], `Command::Periods`): a digital line's cycles (rising edge to rising edge: the high
+//!   width, the low width, the period) as rows, the statistics of each with its jitter (σ and peak-to-peak), and a
+//!   histogram of each (binned here, outliers past `OUTLIER_SD` σ marked).
+//!
+//! Both follow their range: the session works them out again when it changes (`Session::refresh_stats`, after each
+//! command). A small range is read at once (up to `INLINE_EDGES` changes / `INLINE_SAMPLES` samples); past that the
+//! scan goes on as a job (`JobKind::Measure` / `JobKind::Periods`) from where it stopped, its result taken when it
+//! is for the range still asked (a newer range cancels it).
+
+use crate::digital::EdgeSource;
+use crate::document::{DLine, Document};
+use crate::job::{Job, JobControl, JobId, JobKind, JobOutput, Work};
+use crate::time::fmt_freq;
+use crate::{Session, Tick};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// The changes read at once before a measurement goes on as a job.
+pub const INLINE_EDGES: usize = 200_000;
+/// The analog samples read at once before a measurement goes on as a job.
+pub const INLINE_SAMPLES: usize = 400_000;
+/// The changes (or samples) a job's step reads.
+pub const STEP_EDGES: usize = 1 << 20;
+/// The rows of every period kept (the statistics and histograms go on over all of them).
+pub const MAX_ROWS: usize = 1_000_000;
+/// A value further than this many σ from the mean is an outlier.
+pub const OUTLIER_SD: f64 = 3.0;
+/// The bins of a histogram by default.
+pub const DEFAULT_BINS: usize = 64;
+/// Changes read a call of `edges_in`.
+const CHUNK: usize = 1 << 16;
+
+/// Over what a measurement goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Scope {
+    /// the focused wave view's window
+    #[default]
+    View,
+    /// the selected range (nothing while none is selected)
+    Selection,
+    /// the whole part
+    Whole,
+}
+
+impl Scope {
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Scope::View => "stats.scope_view",
+            Scope::Selection => "stats.scope_selection",
+            Scope::Whole => "stats.scope_whole",
+        }
+    }
+}
+
+/// The ticks a scope covers in a session (None: no recording, or no selection).
+pub fn scope_range(s: &Session, scope: Scope) -> Option<(Tick, Tick)> {
+    let n = s.doc.as_ref()?.n_ticks;
+    let (a, b) = match scope {
+        Scope::View => {
+            let v = s.view().vp;
+            (v.t0.floor() as Tick, v.t1().ceil() as Tick)
+        }
+        Scope::Selection => s.selection?,
+        Scope::Whole => (0, n),
+    };
+    let (a, b) = (a.clamp(0, n), b.clamp(0, n));
+    (b > a).then_some((a, b))
+}
+
+/// Count, min, mean, max and σ (of the population) of values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stat {
+    pub n: u64,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub sd: f64,
+}
+
+impl Stat {
+    /// max − min (the peak-to-peak jitter of a period).
+    pub fn pp(&self) -> f64 {
+        self.max - self.min
+    }
+    /// Whether x is further than `OUTLIER_SD` σ from the mean.
+    pub fn outlier(&self, x: f64) -> bool {
+        self.n > 2 && self.sd > 0.0 && (x - self.mean).abs() > OUTLIER_SD * self.sd
+    }
+}
+
+/// Values taken one at a time (Welford's mean and variance).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Acc {
+    n: u64,
+    min: f64,
+    max: f64,
+    mean: f64,
+    m2: f64,
+}
+
+impl Acc {
+    pub fn push(&mut self, x: f64) {
+        if self.n == 0 {
+            self.min = x;
+            self.max = x;
+        } else {
+            self.min = self.min.min(x);
+            self.max = self.max.max(x);
+        }
+        self.n += 1;
+        let d = x - self.mean;
+        self.mean += d / self.n as f64;
+        self.m2 += d * (x - self.mean);
+    }
+    pub fn stat(&self) -> Stat {
+        Stat {
+            n: self.n,
+            min: self.min,
+            max: self.max,
+            mean: self.mean,
+            sd: if self.n > 1 {
+                (self.m2 / self.n as f64).max(0.0).sqrt()
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+/// A histogram of values: `bins` over [lo, hi), what lies outside counted apart (`below`, `above`: outliers past
+/// the range, which is the values' own cut to 6 σ about their mean).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Histogram {
+    pub lo: f64,
+    pub hi: f64,
+    pub bins: Vec<u64>,
+    pub below: u64,
+    pub above: u64,
+    /// the statistics of the values (outliers past `OUTLIER_SD` σ of these)
+    pub stat: Stat,
+}
+
+impl Histogram {
+    /// An empty histogram for values with these statistics; `ticks`: the values are whole ticks (a bin is then a
+    /// whole number of them, so none is empty for want of a tick).
+    pub fn for_stat(stat: Stat, bins: usize, ticks: bool) -> Histogram {
+        let bins = bins.clamp(1, 4096);
+        if stat.n == 0 {
+            return Histogram {
+                lo: 0.0,
+                hi: 1.0,
+                bins: vec![0; bins],
+                stat,
+                ..Default::default()
+            };
+        }
+        let mut lo = stat.min.max(stat.mean - 6.0 * stat.sd);
+        let mut hi = stat.max.min(stat.mean + 6.0 * stat.sd);
+        let mut n = bins;
+        if ticks {
+            lo = lo.floor();
+            let span = (hi.floor() - lo + 1.0).max(1.0);
+            let w = (span / bins as f64).ceil().max(1.0);
+            n = ((span / w).ceil() as usize).max(1);
+            hi = lo + w * n as f64;
+        } else if hi <= lo {
+            let pad = lo.abs().max(1e-12) * 1e-6;
+            lo -= pad;
+            hi += pad;
+        } else {
+            // the largest value in the last bin
+            hi += (hi - lo) * 1e-9;
+        }
+        Histogram {
+            lo,
+            hi,
+            bins: vec![0; n],
+            below: 0,
+            above: 0,
+            stat,
+        }
+    }
+    pub fn push(&mut self, x: f64) {
+        if x < self.lo {
+            self.below += 1;
+        } else if x >= self.hi {
+            self.above += 1;
+        } else {
+            let n = self.bins.len();
+            let k = (((x - self.lo) / (self.hi - self.lo)) * n as f64) as usize;
+            self.bins[k.min(n - 1)] += 1;
+        }
+    }
+    /// The width of a bin.
+    pub fn width(&self) -> f64 {
+        (self.hi - self.lo) / self.bins.len().max(1) as f64
+    }
+    /// Where bin k starts.
+    pub fn bin_start(&self, k: usize) -> f64 {
+        self.lo + k as f64 * self.width()
+    }
+    /// Whether bin k's middle is an outlier.
+    pub fn bin_outlier(&self, k: usize) -> bool {
+        self.stat.outlier(self.bin_start(k) + self.width() / 2.0)
+    }
+    /// The largest count of a bin (outliers past the range included).
+    pub fn peak(&self) -> u64 {
+        self.bins
+            .iter()
+            .copied()
+            .chain([self.below, self.above])
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// a digital line
+
+/// What a digital line did over a range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DigitalStats {
+    pub edges: u64,
+    pub rising: u64,
+    pub falling: u64,
+    /// the range's ticks, and how many of them the line was high
+    pub span: Tick,
+    pub high_time: Tick,
+    /// rising edge to rising edge, ticks
+    pub period: Stat,
+    /// high and low pulses wholly in the range, ticks
+    pub high: Stat,
+    pub low: Stat,
+    /// each whole cycle's high share, 0 to 1
+    pub duty: Stat,
+}
+
+impl DigitalStats {
+    /// 1 / the mean period, Hz (None: no whole period).
+    pub fn frequency(&self, tick_hz: f64) -> Option<f64> {
+        (self.period.n > 0 && self.period.mean > 0.0).then(|| tick_hz / self.period.mean)
+    }
+    /// The share of the range the line was high, 0 to 1.
+    pub fn high_share(&self) -> f64 {
+        if self.span <= 0 {
+            0.0
+        } else {
+            self.high_time as f64 / self.span as f64
+        }
+    }
+}
+
+/// A whole cycle of a digital line: from a rising edge to the next, high then low; ticks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cycle {
+    pub start: Tick,
+    pub high: Tick,
+    pub low: Tick,
+    pub period: Tick,
+}
+
+/// Which of a cycle's widths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Width {
+    #[default]
+    Period,
+    High,
+    Low,
+}
+
+impl Width {
+    pub const ALL: [Width; 3] = [Width::Period, Width::High, Width::Low];
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Width::Period => "stats.period",
+            Width::High => "stats.high",
+            Width::Low => "stats.low",
+        }
+    }
+    fn index(self) -> usize {
+        match self {
+            Width::Period => 0,
+            Width::High => 1,
+            Width::Low => 2,
+        }
+    }
+    /// This width of a cycle.
+    pub fn of(self, c: &Cycle) -> Tick {
+        match self {
+            Width::Period => c.period,
+            Width::High => c.high,
+            Width::Low => c.low,
+        }
+    }
+}
+
+/// A digital line's changes over [a, b) read a chunk at a time: its statistics, and as asked its cycles (up to
+/// `MAX_ROWS`) or its widths into histograms.
+pub struct PulseScan {
+    src: Arc<dyn EdgeSource>,
+    b: Tick,
+    pos: Tick,
+    level: u8,
+    last_t: Tick,
+    last_rise: Option<Tick>,
+    last_fall: Option<Tick>,
+    acc: [Acc; 4],
+    st: DigitalStats,
+    rows: Option<Vec<Cycle>>,
+    /// rows past `MAX_ROWS` not kept
+    pub truncated: bool,
+    hist: Option<[Histogram; 3]>,
+    buf: Vec<Tick>,
+    done: bool,
+}
+
+impl PulseScan {
+    /// The scan of a line over [a, b); `rows`: its cycles kept.
+    pub fn new(line: &DLine, a: Tick, b: Tick, rows: bool) -> PulseScan {
+        let level = crate::measure::level_before(line, a);
+        PulseScan {
+            src: line.src.clone(),
+            b,
+            pos: a,
+            level,
+            last_t: a,
+            last_rise: None,
+            last_fall: None,
+            acc: Default::default(),
+            st: DigitalStats {
+                span: b - a,
+                ..Default::default()
+            },
+            rows: rows.then(Vec::new),
+            truncated: false,
+            hist: None,
+            buf: vec![],
+            done: b <= a,
+        }
+    }
+    /// The same scan again, its widths put into histograms made for the statistics a first scan found.
+    pub fn histograms(line: &DLine, a: Tick, b: Tick, first: &DigitalStats, bins: usize) -> PulseScan {
+        let mut s = PulseScan::new(line, a, b, false);
+        s.hist = Some([
+            Histogram::for_stat(first.period, bins, true),
+            Histogram::for_stat(first.high, bins, true),
+            Histogram::for_stat(first.low, bins, true),
+        ]);
+        s
+    }
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+    /// How far it has read, 0 to 1.
+    pub fn fraction(&self) -> f64 {
+        let span = self.st.span.max(1) as f64;
+        if self.done {
+            1.0
+        } else {
+            1.0 - (self.b - self.pos) as f64 / span
+        }
+    }
+    fn width(&mut self, w: Width, x: Tick) {
+        let x = x as f64;
+        match &mut self.hist {
+            Some(h) => h[w.index()].push(x),
+            None => self.acc[w.index()].push(x),
+        }
+    }
+    fn edge(&mut self, e: Tick) {
+        if self.level == 1 {
+            self.st.high_time += e - self.last_t;
+        }
+        self.level ^= 1;
+        self.last_t = e;
+        self.st.edges += 1;
+        if self.level == 1 {
+            self.st.rising += 1;
+            if let Some(f) = self.last_fall {
+                self.width(Width::Low, e - f);
+            }
+            if let Some(r) = self.last_rise {
+                self.width(Width::Period, e - r);
+                if let Some(f) = self.last_fall.filter(|&f| f > r) {
+                    let c = Cycle {
+                        start: r,
+                        high: f - r,
+                        low: e - f,
+                        period: e - r,
+                    };
+                    if self.hist.is_none() {
+                        self.acc[3].push(c.high as f64 / c.period.max(1) as f64);
+                    }
+                    if let Some(rows) = &mut self.rows {
+                        if rows.len() < MAX_ROWS {
+                            rows.push(c);
+                        } else {
+                            self.truncated = true;
+                        }
+                    }
+                }
+            }
+            self.last_rise = Some(e);
+        } else {
+            self.st.falling += 1;
+            if let Some(r) = self.last_rise {
+                self.width(Width::High, e - r);
+            }
+            self.last_fall = Some(e);
+        }
+    }
+    /// Reads up to about `budget` changes; the changes read.
+    pub fn step(&mut self, budget: usize) -> usize {
+        let mut read = 0;
+        while !self.done && read < budget {
+            self.buf.clear();
+            let cap = CHUNK.min(budget - read).max(1);
+            let whole = self.src.edges_in(self.pos, self.b, cap, &mut self.buf);
+            let buf = std::mem::take(&mut self.buf);
+            for &e in &buf {
+                self.edge(e);
+            }
+            read += buf.len();
+            self.pos = if whole {
+                self.b
+            } else {
+                buf.last().map(|&e| e + 1).unwrap_or(self.b)
+            };
+            self.buf = buf;
+            if whole || self.pos >= self.b {
+                if self.level == 1 {
+                    self.st.high_time += self.b - self.last_t;
+                }
+                self.done = true;
+            }
+        }
+        read
+    }
+    /// What it found (once done).
+    pub fn stats(&self) -> DigitalStats {
+        let mut s = self.st;
+        s.period = self.acc[0].stat();
+        s.high = self.acc[1].stat();
+        s.low = self.acc[2].stat();
+        s.duty = self.acc[3].stat();
+        s
+    }
+    pub fn take_rows(&mut self) -> Vec<Cycle> {
+        self.rows.take().unwrap_or_default()
+    }
+    pub fn take_histograms(&mut self) -> Option<[Histogram; 3]> {
+        self.hist.take()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// an analog line
+
+/// The two levels an analog line's rise and fall are timed between (its frequency is counted at their middle, the
+/// two levels its hysteresis): shares of its range in the measured stretch (0.1 and 0.9 by default), or values.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Levels {
+    pub lo: f64,
+    pub hi: f64,
+    /// lo and hi are values in the line's unit (else shares of its range, 0 to 1)
+    pub absolute: bool,
+}
+
+impl Default for Levels {
+    fn default() -> Self {
+        Levels {
+            lo: 0.1,
+            hi: 0.9,
+            absolute: false,
+        }
+    }
+}
+
+/// What an analog line did over a range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnalogStats {
+    pub n: u64,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub rms: f64,
+    /// the levels the rise and fall were timed between, in the line's unit
+    pub lo_level: f64,
+    pub hi_level: f64,
+    /// lo to hi, hi to lo, mid crossing to the next going the same way; ticks
+    pub rise: Stat,
+    pub fall: Stat,
+    pub period: Stat,
+}
+
+impl AnalogStats {
+    pub fn pp(&self) -> f64 {
+        self.max - self.min
+    }
+    pub fn frequency(&self, tick_hz: f64) -> Option<f64> {
+        (self.period.n > 0 && self.period.mean > 0.0).then(|| tick_hz / self.period.mean)
+    }
+}
+
+/// An analog line's samples over a range (copied: a job holds them), read in two passes: the values, then the
+/// crossings of the levels.
+pub struct AnalogScan {
+    values: Arc<[f32]>,
+    /// the tick of values[0] and ticks a sample
+    t0: f64,
+    dt: f64,
+    levels: Levels,
+    pass: u8,
+    i: usize,
+    acc: Acc,
+    sumsq: f64,
+    lo: f64,
+    hi: f64,
+    mid: f64,
+    lo_up: Option<f64>,
+    hi_down: Option<f64>,
+    mid_up: Option<f64>,
+    last_rise_mid: Option<f64>,
+    rise: Acc,
+    fall: Acc,
+    period: Acc,
+}
+
+impl AnalogScan {
+    /// The scan of analog line `k` of a document over ticks [a, b).
+    pub fn new(doc: &Document, k: usize, a: Tick, b: Tick, levels: Levels) -> Option<AnalogScan> {
+        let l = doc.analog.get(k)?;
+        let n = l.values.len();
+        let s0 = (((a as f64 - l.t0) / l.dt).ceil().max(0.0) as usize).min(n);
+        let s1 = (((b as f64 - l.t0) / l.dt).ceil().max(0.0) as usize).min(n);
+        let values: Arc<[f32]> = l.values[s0..s1.max(s0)].into();
+        Some(AnalogScan {
+            values,
+            t0: l.t0 + s0 as f64 * l.dt,
+            dt: l.dt,
+            levels,
+            pass: 0,
+            i: 0,
+            acc: Acc::default(),
+            sumsq: 0.0,
+            lo: 0.0,
+            hi: 0.0,
+            mid: 0.0,
+            lo_up: None,
+            hi_down: None,
+            mid_up: None,
+            last_rise_mid: None,
+            rise: Acc::default(),
+            fall: Acc::default(),
+            period: Acc::default(),
+        })
+    }
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+    pub fn is_done(&self) -> bool {
+        self.pass >= 2
+    }
+    pub fn fraction(&self) -> f64 {
+        let n = self.values.len().max(1) as f64;
+        ((self.pass.min(2) as f64) + self.i as f64 / n) / 2.0
+    }
+    fn begin_crossings(&mut self) {
+        let s = self.acc.stat();
+        let (lo, hi) = if self.levels.absolute {
+            (self.levels.lo, self.levels.hi)
+        } else {
+            let r = s.max - s.min;
+            (s.min + self.levels.lo * r, s.min + self.levels.hi * r)
+        };
+        let (lo, hi) = (lo.min(hi), lo.max(hi));
+        self.lo = lo;
+        self.hi = hi;
+        self.mid = (lo + hi) / 2.0;
+    }
+    /// Reads up to `budget` samples; the samples read.
+    pub fn step(&mut self, budget: usize) -> usize {
+        let n = self.values.len();
+        let mut read = 0;
+        while self.pass < 2 && read < budget {
+            let end = (self.i + budget - read).min(n);
+            if self.pass == 0 {
+                for &v in &self.values[self.i..end] {
+                    if v.is_finite() {
+                        self.acc.push(v as f64);
+                        self.sumsq += v as f64 * v as f64;
+                    }
+                }
+            } else {
+                for i in self.i.max(1)..end {
+                    self.cross(i);
+                }
+            }
+            read += end - self.i;
+            self.i = end;
+            if self.i >= n {
+                self.pass += 1;
+                self.i = 0;
+                if self.pass == 1 {
+                    if self.acc.stat().pp() <= 0.0 && !self.levels.absolute {
+                        self.pass = 2;
+                    } else {
+                        self.begin_crossings();
+                    }
+                }
+            }
+        }
+        read
+    }
+    /// The crossings between samples i − 1 and i.
+    fn cross(&mut self, i: usize) {
+        let (v0, v1) = (self.values[i - 1] as f64, self.values[i] as f64);
+        if !(v0.is_finite() && v1.is_finite()) || v0 == v1 {
+            return;
+        }
+        let t0 = self.t0 + (i - 1) as f64 * self.dt;
+        let at = |lvl: f64| t0 + (lvl - v0) / (v1 - v0) * self.dt;
+        if v1 > v0 {
+            if v0 < self.lo && v1 >= self.lo {
+                self.lo_up = Some(at(self.lo));
+            }
+            if v0 < self.mid && v1 >= self.mid {
+                self.mid_up = Some(at(self.mid));
+            }
+            if v0 < self.hi && v1 >= self.hi {
+                if let Some(t) = self.lo_up.take() {
+                    self.rise.push(at(self.hi) - t);
+                    if let Some(m) = self.mid_up {
+                        if let Some(p) = self.last_rise_mid {
+                            self.period.push(m - p);
+                        }
+                        self.last_rise_mid = Some(m);
+                    }
+                }
+                self.hi_down = None;
+            }
+        } else {
+            if v0 > self.hi && v1 <= self.hi {
+                self.hi_down = Some(at(self.hi));
+            }
+            if v0 > self.lo && v1 <= self.lo {
+                if let Some(t) = self.hi_down.take() {
+                    self.fall.push(at(self.lo) - t);
+                }
+                self.lo_up = None;
+            }
+        }
+    }
+    pub fn stats(&self) -> AnalogStats {
+        let s = self.acc.stat();
+        AnalogStats {
+            n: s.n,
+            min: s.min,
+            max: s.max,
+            mean: s.mean,
+            rms: if s.n > 0 { (self.sumsq / s.n as f64).sqrt() } else { 0.0 },
+            lo_level: self.lo,
+            hi_level: self.hi,
+            rise: self.rise.stat(),
+            fall: self.fall.stat(),
+            period: self.period.stat(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the measurements table
+
+/// A line's row of the measurements table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LineStats {
+    Digital(DigitalStats),
+    Analog(AnalogStats),
+}
+
+/// The measurements of the lines chosen over a range.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MeasureTable {
+    pub range: (Tick, Tick),
+    /// (the line's name, its unit (analog), what it did)
+    pub lines: Vec<(String, String, LineStats)>,
+}
+
+/// What a measurements table is worked out for: the recording, the range, the lines, the levels.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MeasureKey {
+    generation: u64,
+    range: (Tick, Tick),
+    digital: Vec<usize>,
+    analog: Vec<usize>,
+    levels: Levels,
+}
+
+/// The measurements table's settings and what it found (`Session::measures`).
+#[derive(Clone, Debug, Default)]
+pub struct Measures {
+    /// worked out at all (a frontend turns it on while its panel is shown: it follows every move of the view)
+    pub on: bool,
+    pub scope: Scope,
+    /// the lines measured by name, digital and analog (None: every line)
+    pub lines: Option<Vec<String>>,
+    pub levels: Levels,
+    /// the last table worked out (for `key`; while a job works out a newer one, the one before)
+    pub table: Option<MeasureTable>,
+    pub(crate) key: Option<MeasureKey>,
+    /// the job working the table out, if any
+    pub job: Option<JobId>,
+}
+
+/// A change of the measurements table (`Command::Measure`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MeasureCmd {
+    /// worked out (while a panel shows it) or not
+    On(bool),
+    Scope(Scope),
+    /// the lines measured (None: every line)
+    Lines(Option<Vec<String>>),
+    /// a line measured or not
+    Line {
+        name: String,
+        on: bool,
+    },
+    Levels(Levels),
+}
+
+/// The measurements of some lines over a range, a line at a time (a job's work, or read at once).
+pub struct MeasureWork {
+    range: (Tick, Tick),
+    items: Vec<(String, String, Item)>,
+    k: usize,
+    out: Option<MeasureTable>,
+}
+
+enum Item {
+    Digital(Box<PulseScan>),
+    Analog(Box<AnalogScan>),
+}
+
+impl MeasureWork {
+    fn new(doc: &Document, key: &MeasureKey) -> MeasureWork {
+        let (a, b) = key.range;
+        let mut items = vec![];
+        for &i in &key.digital {
+            let l = &doc.lines[i];
+            items.push((
+                l.name.clone(),
+                String::new(),
+                Item::Digital(Box::new(PulseScan::new(l, a, b, false))),
+            ));
+        }
+        for &i in &key.analog {
+            if let Some(sc) = AnalogScan::new(doc, i, a, b, key.levels) {
+                let l = &doc.analog[i];
+                items.push((l.name.clone(), l.unit.clone(), Item::Analog(Box::new(sc))));
+            }
+        }
+        MeasureWork {
+            range: key.range,
+            items,
+            k: 0,
+            out: None,
+        }
+    }
+    /// Up to about `budget` changes / samples read; false once done.
+    fn advance(&mut self, budget: usize) -> bool {
+        let mut left = budget;
+        while self.k < self.items.len() && left > 0 {
+            let (read, done) = match &mut self.items[self.k].2 {
+                Item::Digital(s) => (s.step(left), s.is_done()),
+                Item::Analog(s) => (s.step(left), s.is_done()),
+            };
+            left = left.saturating_sub(read.max(1));
+            if done {
+                self.k += 1;
+            }
+        }
+        if self.k < self.items.len() {
+            return true;
+        }
+        if self.out.is_none() {
+            self.out = Some(MeasureTable {
+                range: self.range,
+                lines: self
+                    .items
+                    .iter()
+                    .map(|(n, u, it)| {
+                        let st = match it {
+                            Item::Digital(s) => LineStats::Digital(s.stats()),
+                            Item::Analog(s) => LineStats::Analog(s.stats()),
+                        };
+                        (n.clone(), u.clone(), st)
+                    })
+                    .collect(),
+            });
+        }
+        false
+    }
+    fn fraction(&self) -> f64 {
+        let n = self.items.len().max(1) as f64;
+        let cur = match self.items.get(self.k).map(|x| &x.2) {
+            Some(Item::Digital(s)) => s.fraction(),
+            Some(Item::Analog(s)) => s.fraction(),
+            None => 0.0,
+        };
+        (self.k as f64 + cur) / n
+    }
+}
+
+/// The job going on with a measurement read at once in part.
+struct MeasureJob(MeasureWork);
+
+impl Work for MeasureJob {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let more = self.0.advance(STEP_EDGES);
+        ctl.set_progress(self.0.fraction());
+        more
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Measures(self.0.out.unwrap_or_default())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// every period
+
+/// Every period of a line over a range: its statistics, its cycles (up to `MAX_ROWS`), a histogram of each width.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PeriodTable {
+    pub line: String,
+    pub range: (Tick, Tick),
+    pub stats: DigitalStats,
+    pub rows: Vec<Cycle>,
+    /// more cycles than `rows` holds (the statistics and histograms count them all)
+    pub truncated: bool,
+    /// of the period, the high and the low width (`Width::ALL`'s order)
+    pub hist: Vec<Histogram>,
+}
+
+impl PeriodTable {
+    pub fn histogram(&self, w: Width) -> Option<&Histogram> {
+        self.hist.get(w.index())
+    }
+    /// The statistics of a width.
+    pub fn stat(&self, w: Width) -> Stat {
+        match w {
+            Width::Period => self.stats.period,
+            Width::High => self.stats.high,
+            Width::Low => self.stats.low,
+        }
+    }
+    /// Whether any of a cycle's widths is an outlier.
+    pub fn outlier(&self, c: &Cycle) -> bool {
+        Width::ALL.iter().any(|&w| self.stat(w).outlier(w.of(c) as f64))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PeriodKey {
+    generation: u64,
+    range: (Tick, Tick),
+    line: usize,
+    bins: usize,
+}
+
+/// Every period's settings and what was found (`Session::periods`).
+#[derive(Clone, Debug)]
+pub struct Periods {
+    /// the line by name (None: none, nothing worked out)
+    pub line: Option<String>,
+    pub scope: Scope,
+    pub bins: usize,
+    /// the histogram shown
+    pub width: Width,
+    pub table: Option<PeriodTable>,
+    /// the row shown last (`PeriodCmd::Show`)
+    pub shown: Option<usize>,
+    pub(crate) key: Option<PeriodKey>,
+    pub job: Option<JobId>,
+}
+
+impl Default for Periods {
+    fn default() -> Self {
+        Periods {
+            line: None,
+            scope: Scope::Whole,
+            bins: DEFAULT_BINS,
+            width: Width::Period,
+            table: None,
+            shown: None,
+            key: None,
+            job: None,
+        }
+    }
+}
+
+/// A change of every period's table (`Command::Periods`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PeriodCmd {
+    /// the line (None: none)
+    Line(Option<String>),
+    Scope(Scope),
+    Bins(usize),
+    /// the histogram shown
+    Width(Width),
+    /// a row shown on the waveform: the view about its cycle, the cursors on its rising edges
+    Show(usize),
+    /// the next / previous row with an outlier, from the one shown
+    NextOutlier,
+    PrevOutlier,
+}
+
+/// Every period of a line: the cycles and statistics, then the histograms (a second pass over the same changes).
+pub struct PeriodWork {
+    line: crate::document::DLine,
+    key: PeriodKey,
+    first: PulseScan,
+    second: Option<PulseScan>,
+    out: Option<PeriodTable>,
+}
+
+impl PeriodWork {
+    fn new(doc: &Document, key: &PeriodKey) -> PeriodWork {
+        let l = &doc.lines[key.line];
+        let line = crate::document::DLine {
+            name: l.name.clone(),
+            src: l.src.clone(),
+            lod: l.lod.clone(),
+        };
+        PeriodWork {
+            first: PulseScan::new(&line, key.range.0, key.range.1, true),
+            line,
+            key: key.clone(),
+            second: None,
+            out: None,
+        }
+    }
+    fn advance(&mut self, budget: usize) -> bool {
+        let mut left = budget;
+        if !self.first.is_done() {
+            left = left.saturating_sub(self.first.step(left));
+            if !self.first.is_done() {
+                return true;
+            }
+        }
+        let (a, b) = self.key.range;
+        let st = self.first.stats();
+        let second = self
+            .second
+            .get_or_insert_with(|| PulseScan::histograms(&self.line, a, b, &st, self.key.bins));
+        if !second.is_done() {
+            second.step(left.max(1));
+            if !second.is_done() {
+                return true;
+            }
+        }
+        if self.out.is_none() {
+            let hist = second.take_histograms().map(|h| h.to_vec()).unwrap_or_default();
+            self.out = Some(PeriodTable {
+                line: self.line.name.clone(),
+                range: self.key.range,
+                stats: st,
+                truncated: self.first.truncated,
+                rows: self.first.take_rows(),
+                hist,
+            });
+        }
+        false
+    }
+    fn fraction(&self) -> f64 {
+        match &self.second {
+            None => self.first.fraction() / 2.0,
+            Some(s) => 0.5 + s.fraction() / 2.0,
+        }
+    }
+}
+
+struct PeriodJob(PeriodWork);
+
+impl Work for PeriodJob {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let more = self.0.advance(STEP_EDGES);
+        ctl.set_progress(self.0.fraction());
+        more
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Periods(self.0.out.unwrap_or_default())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the session's side
+
+impl Session {
+    fn measure_key(&self) -> Option<MeasureKey> {
+        let m = &self.measures;
+        if !m.on {
+            return None;
+        }
+        let d = self.doc.as_ref()?;
+        let range = scope_range(self, m.scope)?;
+        let pick = |name: &str| m.lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
+        Some(MeasureKey {
+            generation: d.generation,
+            range,
+            digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
+            analog: (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect(),
+            levels: m.levels,
+        })
+    }
+
+    fn period_key(&self) -> Option<PeriodKey> {
+        let p = &self.periods;
+        let d = self.doc.as_ref()?;
+        let line = d.line_index(p.line.as_deref()?)?;
+        Some(PeriodKey {
+            generation: d.generation,
+            range: scope_range(self, p.scope)?,
+            line,
+            bins: p.bins,
+        })
+    }
+
+    /// The measurements and every period worked out again when what they are for changed (the range moved, a line
+    /// chosen, another recording): at once when small, else as a job (the one for an older range cancelled).
+    pub(crate) fn refresh_stats(&mut self) {
+        let key = self.measure_key();
+        if key != self.measures.key {
+            if let Some(id) = self.measures.job.take() {
+                self.cancel_quietly(id);
+            }
+            self.measures.key = key.clone();
+            match (&key, self.doc.as_ref()) {
+                (Some(k), Some(d)) => {
+                    let mut w = MeasureWork::new(d, k);
+                    let budget = INLINE_EDGES.max(INLINE_SAMPLES);
+                    if w.advance(budget) {
+                        let job = Job::new(JobKind::Measure, "", d.generation, Box::new(MeasureJob(w)));
+                        self.measures.job = Some(self.queue_job(job));
+                    } else {
+                        self.measures.table = w.out;
+                    }
+                }
+                _ => self.measures.table = None,
+            }
+        }
+        let key = self.period_key();
+        if key != self.periods.key {
+            if let Some(id) = self.periods.job.take() {
+                self.cancel_quietly(id);
+            }
+            self.periods.key = key.clone();
+            self.periods.shown = None;
+            match (&key, self.doc.as_ref()) {
+                (Some(k), Some(d)) => {
+                    let mut w = PeriodWork::new(d, k);
+                    if w.advance(INLINE_EDGES) {
+                        let label = d.lines[k.line].name.clone();
+                        let job = Job::new(JobKind::Periods, &label, d.generation, Box::new(PeriodJob(w)));
+                        self.periods.job = Some(self.queue_job(job));
+                    } else {
+                        self.periods.table = w.out;
+                    }
+                }
+                _ => self.periods.table = None,
+            }
+        }
+    }
+
+    /// A measurements job's table, when it is the one still asked for.
+    pub(crate) fn take_measures(&mut self, id: JobId, t: MeasureTable) {
+        if self.measures.job == Some(id) {
+            self.measures.job = None;
+            self.measures.table = Some(t);
+        }
+    }
+
+    /// A periods job's table, when it is the one still asked for.
+    pub(crate) fn take_periods(&mut self, id: JobId, t: PeriodTable) {
+        if self.periods.job == Some(id) {
+            self.periods.job = None;
+            self.periods.table = Some(t);
+        }
+    }
+
+    pub(crate) fn apply_measure(&mut self, c: MeasureCmd) -> Result<(), String> {
+        let m = &mut self.measures;
+        match c {
+            MeasureCmd::On(on) => m.on = on,
+            MeasureCmd::Scope(s) => m.scope = s,
+            MeasureCmd::Lines(ls) => m.lines = ls,
+            MeasureCmd::Line { name, on } => {
+                let d = self.doc.as_ref().ok_or("no recording open")?;
+                let all: Vec<String> = d
+                    .lines
+                    .iter()
+                    .map(|l| l.name.clone())
+                    .chain(d.analog.iter().map(|l| l.name.clone()))
+                    .collect();
+                if !all.contains(&name) {
+                    return Err(format!("no line {name}"));
+                }
+                let mut ls = m.lines.clone().unwrap_or_else(|| all.clone());
+                ls.retain(|n| *n != name);
+                if on {
+                    ls.push(name);
+                }
+                // in the recording's order
+                ls.sort_by_key(|n| all.iter().position(|a| a == n));
+                m.lines = if ls.len() == all.len() { None } else { Some(ls) };
+            }
+            MeasureCmd::Levels(l) => {
+                if !(l.lo.is_finite() && l.hi.is_finite()) || l.lo == l.hi {
+                    return Err("two different levels".into());
+                }
+                if !l.absolute && !((0.0..=1.0).contains(&l.lo) && (0.0..=1.0).contains(&l.hi)) {
+                    return Err("levels as shares are 0 to 1".into());
+                }
+                m.levels = l;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_periods(&mut self, c: PeriodCmd) -> Result<(), String> {
+        match c {
+            PeriodCmd::Line(l) => {
+                if let Some(n) = &l {
+                    self.doc
+                        .as_ref()
+                        .ok_or("no recording open")?
+                        .line_index(n)
+                        .ok_or(format!("no line {n}"))?;
+                }
+                self.periods.line = l;
+            }
+            PeriodCmd::Scope(s) => self.periods.scope = s,
+            PeriodCmd::Bins(n) => self.periods.bins = n.clamp(4, 1024),
+            PeriodCmd::Width(w) => self.periods.width = w,
+            PeriodCmd::Show(i) => {
+                let c = *self
+                    .periods
+                    .table
+                    .as_ref()
+                    .and_then(|t| t.rows.get(i))
+                    .ok_or(format!("no row {i}"))?;
+                self.show_cycle(i, c);
+            }
+            PeriodCmd::NextOutlier | PeriodCmd::PrevOutlier => {
+                let fwd = c == PeriodCmd::NextOutlier;
+                let t = self.periods.table.as_ref().ok_or("no periods")?;
+                let n = t.rows.len();
+                let from = self.periods.shown;
+                let order: Box<dyn Iterator<Item = usize>> = match (fwd, from) {
+                    (true, Some(k)) => Box::new(k + 1..n),
+                    (true, None) => Box::new(0..n),
+                    (false, Some(k)) => Box::new((0..k).rev()),
+                    (false, None) => Box::new((0..n).rev()),
+                };
+                let mut found = None;
+                for i in order {
+                    if t.outlier(&t.rows[i]) {
+                        found = Some(i);
+                        break;
+                    }
+                }
+                let i = found.ok_or("no more outliers")?;
+                let c = t.rows[i];
+                self.show_cycle(i, c);
+            }
+        }
+        Ok(())
+    }
+
+    fn show_cycle(&mut self, i: usize, c: Cycle) {
+        self.periods.shown = Some(i);
+        let (a, b) = (c.start, c.start + c.period);
+        self.cursors = [Some(a), Some(b)];
+        let pad = (c.period as f64 * 0.5).max(2.0);
+        self.show_ticks(a as f64 - pad, b as f64 + pad);
+    }
+
+    /// The measurements table as text for a panel (times on the session's time base).
+    pub fn measure_view(&self) -> MeasureView {
+        let lang = self.lang;
+        let tr = |k: &str| -> String { crate::text::tr(k, lang).to_string() };
+        let ax = self.axis();
+        let hz = ax.tick_hz;
+        let m = &self.measures;
+        let mut v = MeasureView {
+            scope: m.scope,
+            busy: m.job.is_some(),
+            range: None,
+            lines: vec![],
+        };
+        let Some(t) = &m.table else { return v };
+        v.range = Some((
+            ax.label(t.range.0 as f64),
+            ax.label(t.range.1 as f64),
+            ax.duration((t.range.1 - t.range.0) as f64),
+        ));
+        let dur = |x: f64| ax.duration(x);
+        let row = |k: &str, s: &Stat, f: &dyn Fn(f64) -> String| StatRow {
+            what: tr(k),
+            n: s.n,
+            min: if s.n > 0 { f(s.min) } else { "–".into() },
+            mean: if s.n > 0 { f(s.mean) } else { "–".into() },
+            max: if s.n > 0 { f(s.max) } else { "–".into() },
+            sd: if s.n > 1 { f(s.sd) } else { "–".into() },
+        };
+        for (name, unit, st) in &t.lines {
+            let mut l = MeasureLineView {
+                name: name.clone(),
+                analog: matches!(st, LineStats::Analog(_)),
+                values: vec![],
+                stats: vec![],
+            };
+            match st {
+                LineStats::Digital(d) => {
+                    l.values
+                        .push((tr("stats.edges"), format!("{} (↑{} ↓{})", d.edges, d.rising, d.falling)));
+                    l.values.push((
+                        tr("stats.frequency"),
+                        d.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
+                    ));
+                    l.values
+                        .push((tr("stats.high_share"), format!("{:.2} %", d.high_share() * 100.0)));
+                    l.stats.push(row("stats.period", &d.period, &dur));
+                    l.stats.push(row("stats.high", &d.high, &dur));
+                    l.stats.push(row("stats.low", &d.low, &dur));
+                    l.stats
+                        .push(row("stats.duty", &d.duty, &|x| format!("{:.2} %", x * 100.0)));
+                }
+                LineStats::Analog(a) => {
+                    let val = |x: f64| fmt_value(x, unit);
+                    if a.n == 0 {
+                        l.values.push((tr("stats.samples"), "0".into()));
+                    } else {
+                        l.values.push((tr("stats.samples"), a.n.to_string()));
+                        l.values.push((tr("stats.min"), val(a.min)));
+                        l.values.push((tr("stats.max"), val(a.max)));
+                        l.values.push((tr("stats.mean"), val(a.mean)));
+                        l.values.push((tr("stats.rms"), val(a.rms)));
+                        l.values.push((tr("stats.pp"), val(a.pp())));
+                        l.values
+                            .push((tr("stats.levels"), format!("{} – {}", val(a.lo_level), val(a.hi_level))));
+                        l.values.push((
+                            tr("stats.frequency"),
+                            a.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
+                        ));
+                        l.stats.push(row("stats.period", &a.period, &dur));
+                        l.stats.push(row("stats.rise", &a.rise, &dur));
+                        l.stats.push(row("stats.fall", &a.fall, &dur));
+                    }
+                }
+            }
+            v.lines.push(l);
+        }
+        v
+    }
+
+    /// Every period's rows `first..first + count` as text for a table.
+    pub fn period_rows(&self, first: usize, count: usize) -> Vec<PeriodRowView> {
+        let Some(t) = &self.periods.table else { return vec![] };
+        let ax = self.axis();
+        t.rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(count)
+            .map(|(i, c)| PeriodRowView {
+                row: i,
+                start: ax.label(c.start as f64),
+                high: ax.duration(c.high as f64),
+                low: ax.duration(c.low as f64),
+                period: ax.duration(c.period as f64),
+                freq: fmt_freq(ax.tick_hz / c.period.max(1) as f64),
+                duty: format!("{:.2} %", c.high as f64 / c.period.max(1) as f64 * 100.0),
+                outlier: [
+                    t.stats.period.outlier(c.period as f64),
+                    t.stats.high.outlier(c.high as f64),
+                    t.stats.low.outlier(c.low as f64),
+                ],
+                shown: self.periods.shown == Some(i),
+            })
+            .collect()
+    }
+
+    /// Every period's statistics and the histogram shown, as text and bars.
+    pub fn period_view(&self) -> Option<PeriodView> {
+        let t = self.periods.table.as_ref()?;
+        let ax = self.axis();
+        let lang = self.lang;
+        let tr = |k: &str| -> String { crate::text::tr(k, lang).to_string() };
+        let dur = |x: f64| ax.duration(x);
+        let stats = Width::ALL
+            .iter()
+            .map(|&w| {
+                let s = t.stat(w);
+                PeriodStatView {
+                    width: w,
+                    what: tr(w.text_key()),
+                    n: s.n,
+                    min: if s.n > 0 { dur(s.min) } else { "–".into() },
+                    mean: if s.n > 0 { dur(s.mean) } else { "–".into() },
+                    max: if s.n > 0 { dur(s.max) } else { "–".into() },
+                    sd: if s.n > 1 { dur(s.sd) } else { "–".into() },
+                    pp: if s.n > 0 { dur(s.pp()) } else { "–".into() },
+                }
+            })
+            .collect();
+        let h = t.histogram(self.periods.width)?;
+        let bars = (0..h.bins.len())
+            .map(|k| HistBar {
+                count: h.bins[k],
+                outlier: h.bin_outlier(k),
+                from: dur(h.bin_start(k)),
+                to: dur(h.bin_start(k + 1)),
+            })
+            .collect();
+        Some(PeriodView {
+            line: t.line.clone(),
+            rows: t.rows.len(),
+            truncated: t.truncated,
+            frequency: t.stats.frequency(ax.tick_hz).map(fmt_freq).unwrap_or("–".into()),
+            stats,
+            width: self.periods.width,
+            bars,
+            below: h.below,
+            above: h.above,
+            peak: h.peak(),
+            lo: dur(h.lo),
+            hi: dur(h.hi),
+            outliers: t.rows.iter().filter(|c| t.outlier(c)).count(),
+        })
+    }
+}
+
+/// A value with its unit, in the size that fits.
+pub fn fmt_value(x: f64, unit: &str) -> String {
+    let a = x.abs();
+    let (v, p) = if a == 0.0 || a >= 1.0 {
+        (x, "")
+    } else if a >= 1e-3 {
+        (x * 1e3, "m")
+    } else if a >= 1e-6 {
+        (x * 1e6, "µ")
+    } else {
+        (x * 1e9, "n")
+    };
+    format!("{v:.4} {p}{unit}")
+}
+
+/// The measurements table for a panel (`Session::measure_view`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct MeasureView {
+    pub scope: Scope,
+    /// a job works out the table for the range asked (the one shown is the one before)
+    pub busy: bool,
+    /// the range measured: its start, its end, its length
+    pub range: Option<(String, String, String)>,
+    pub lines: Vec<MeasureLineView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct MeasureLineView {
+    pub name: String,
+    pub analog: bool,
+    /// single values: (what, value)
+    pub values: Vec<(String, String)>,
+    /// values with min / mean / max / σ
+    pub stats: Vec<StatRow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct StatRow {
+    pub what: String,
+    pub n: u64,
+    pub min: String,
+    pub mean: String,
+    pub max: String,
+    pub sd: String,
+}
+
+/// A row of every period as text (`Session::period_rows`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PeriodRowView {
+    pub row: usize,
+    pub start: String,
+    pub high: String,
+    pub low: String,
+    pub period: String,
+    pub freq: String,
+    pub duty: String,
+    /// the period, the high, the low width an outlier
+    pub outlier: [bool; 3],
+    /// the row shown last
+    pub shown: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PeriodStatView {
+    pub width: Width,
+    pub what: String,
+    pub n: u64,
+    pub min: String,
+    pub mean: String,
+    pub max: String,
+    /// the jitter: σ and peak-to-peak
+    pub sd: String,
+    pub pp: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct HistBar {
+    pub count: u64,
+    pub outlier: bool,
+    pub from: String,
+    pub to: String,
+}
+
+/// Every period's statistics and the histogram shown (`Session::period_view`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PeriodView {
+    pub line: String,
+    pub rows: usize,
+    pub truncated: bool,
+    pub frequency: String,
+    pub stats: Vec<PeriodStatView>,
+    pub width: Width,
+    pub bars: Vec<HistBar>,
+    /// outliers past the histogram's range, below and above it
+    pub below: u64,
+    pub above: u64,
+    /// the largest count (bars and outliers)
+    pub peak: u64,
+    pub lo: String,
+    pub hi: String,
+    /// the rows with an outlier
+    pub outliers: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acc_and_histogram() {
+        let mut a = Acc::default();
+        for x in [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0] {
+            a.push(x);
+        }
+        let s = a.stat();
+        assert_eq!((s.n, s.min, s.max, s.mean), (8, 2.0, 9.0, 5.0));
+        assert!((s.sd - 2.0).abs() < 1e-12);
+        let mut h = Histogram::for_stat(s, 4, true);
+        for x in [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0] {
+            h.push(x);
+        }
+        assert_eq!(h.bins.iter().sum::<u64>() + h.below + h.above, 8);
+        assert_eq!(h.width(), 2.0);
+        assert_eq!(h.lo, 2.0);
+    }
+}

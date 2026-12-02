@@ -48,14 +48,17 @@ pub mod live;
 pub mod markers;
 pub mod measure;
 pub mod overview;
+pub mod pattern;
 pub mod protocols;
 pub mod run;
 pub mod scene;
 pub mod search;
 pub mod session;
 pub mod shapes;
+pub mod stats;
 pub mod synth;
 pub mod text;
+pub mod text_tools;
 pub mod tiles;
 pub mod time;
 

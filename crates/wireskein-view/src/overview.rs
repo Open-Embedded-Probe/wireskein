@@ -30,6 +30,8 @@ pub enum MarkKind {
     Selection,
     /// a difference of the main recording and the reference (`compare::Differences`)
     Difference,
+    /// a hit of the pattern searched for on the waveform (`pattern`)
+    Pattern,
 }
 
 /// A mark of the overview, in its pixels.

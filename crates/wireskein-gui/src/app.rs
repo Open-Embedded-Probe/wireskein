@@ -821,6 +821,15 @@ impl App {
                         self.u.message(m, true);
                     }
                 },
+                // the waveform tools and the tabs (drawn in the next commits)
+                UiAction::FocusViewTime
+                | UiAction::ShowStats
+                | UiAction::ShowPeriods
+                | UiAction::ShowPattern
+                | UiAction::NewTab
+                | UiAction::CloseTab
+                | UiAction::NextTab
+                | UiAction::PrevTab => {}
                 UiAction::ExportPng => {
                     let v = self.u.png_view.take().unwrap_or(self.s.focus.0);
                     if let Some(r) = self.u.wave_rects.get(&v) {

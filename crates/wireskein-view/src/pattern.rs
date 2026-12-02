@@ -1,0 +1,537 @@
+//! A pattern searched for on the waveform, over the lines' own changes (not the analysis): levels on some lines
+//! (0 / 1 / either), edges on some (rising / falling / either), and a condition on a width — the pulse of a line
+//! that ends at the hit, or the gap since the last change on the pattern's lines (longer than / shorter than /
+//! between).
+//!
+//! Where a hit is:
+//! - with an edge asked for: at each tick where every line with an edge asked for changes that way and every line
+//!   with a level asked for is at it (after the changes there); its span from where the width asked for starts;
+//! - with no edge but a pulse width: where that line changes, its pulse before (the span) as asked, the levels too;
+//! - with no edge but a gap: at each change on the pattern's lines after a gap as asked;
+//! - levels alone: each stretch where the lines become as asked (the span: until they no longer are).
+//!
+//! It runs as a job (`JobKind::Pattern`), a block of changes a step; the hits (up to `MAX_HITS`, all counted) go
+//! to the overview and are gone through with next / previous (`PatternCmd`).
+
+use crate::document::{DLine, Document};
+use crate::job::{Job, JobControl, JobId, JobKind, JobOutput, Work};
+use crate::stats::{Scope, scope_range};
+use crate::{Session, Tick};
+use serde::{Deserialize, Serialize};
+
+/// The hits kept (more are counted).
+pub const MAX_HITS: usize = 2_000_000;
+/// The changes a job's step reads (over every line of the pattern).
+pub const STEP_EDGES: usize = 1 << 20;
+
+/// A level asked of a line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Level {
+    /// either
+    #[default]
+    X,
+    Low,
+    High,
+}
+
+/// An edge asked of a line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Edge {
+    #[default]
+    None,
+    Rising,
+    Falling,
+    Any,
+}
+
+/// What is asked of a line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Term {
+    pub line: String,
+    pub level: Level,
+    pub edge: Edge,
+}
+
+/// How a width compares.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Cmp {
+    /// longer than a
+    #[default]
+    Gt,
+    /// shorter than a
+    Lt,
+    /// a to b
+    Between,
+}
+
+/// Which width.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WidthOf {
+    /// the pulse of this line that ends at the hit
+    Pulse(String),
+    /// the time since the last change on the pattern's lines (on any line when the pattern names none)
+    Gap,
+}
+
+/// A condition on a width, in seconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WidthCond {
+    pub of: WidthOf,
+    pub cmp: Cmp,
+    pub a: f64,
+    #[serde(default)]
+    pub b: f64,
+}
+
+impl WidthCond {
+    fn holds(&self, w: f64) -> bool {
+        match self.cmp {
+            Cmp::Gt => w > self.a,
+            Cmp::Lt => w < self.a,
+            Cmp::Between => w >= self.a.min(self.b) && w <= self.a.max(self.b),
+        }
+    }
+}
+
+/// A pattern.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pattern {
+    pub terms: Vec<Term>,
+    pub width: Option<WidthCond>,
+}
+
+impl Pattern {
+    /// What is asked of a line (None: nothing).
+    pub fn term(&self, line: &str) -> Option<&Term> {
+        self.terms.iter().find(|t| t.line == line)
+    }
+    /// Whether it asks for anything.
+    pub fn is_empty(&self) -> bool {
+        self.width.is_none() && self.terms.iter().all(|t| t.level == Level::X && t.edge == Edge::None)
+    }
+}
+
+/// A hit: the stretch it spans and the tick it is at (where the edge is, or where the levels became as asked).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hit {
+    pub t0: Tick,
+    pub t1: Tick,
+    pub at: Tick,
+}
+
+/// The hits of a search.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PatternHits {
+    pub hits: Vec<Hit>,
+    /// every hit counted (more than `hits` past `MAX_HITS`)
+    pub count: u64,
+    pub range: (Tick, Tick),
+}
+
+/// The pattern search's form and its hits (`Session::pattern`).
+#[derive(Clone, Debug, Default)]
+pub struct PatternSearch {
+    pub pattern: Pattern,
+    pub scope: Scope,
+    /// the hits of the last search (None: not searched since the recording opened or the search was cleared)
+    pub found: Option<PatternHits>,
+    /// the hit gone to last
+    pub cur: Option<usize>,
+    /// the job searching, if any
+    pub job: Option<JobId>,
+}
+
+/// A change of the pattern search (`Command::Pattern`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PatternCmd {
+    /// what is asked of a line (`X` and no edge: nothing)
+    Term {
+        line: String,
+        level: Level,
+        edge: Edge,
+    },
+    /// the width condition (None: none)
+    Width(Option<WidthCond>),
+    Scope(Scope),
+    /// the whole pattern at once
+    Set(Pattern),
+    /// nothing asked of any line, the hits let go
+    Clear,
+    /// searched (a job; the hits before let go)
+    Run,
+    Next,
+    Prev,
+    /// a hit (an index of the hits) shown
+    Show(usize),
+}
+
+/// The search over the changes of the pattern's lines in [a, b), a block of time a step.
+pub struct PatternWork {
+    lines: Vec<DLine>,
+    want_level: Vec<Option<u8>>,
+    want_edge: Vec<Edge>,
+    edge_terms: Vec<usize>,
+    /// the width condition in ticks: the line of its pulse (None: the gap), the compare
+    width: Option<(Option<usize>, WidthCond)>,
+    b: Tick,
+    pos: Tick,
+    span: Tick,
+    levels: Vec<u8>,
+    last: Vec<Option<Tick>>,
+    last_any: Option<Tick>,
+    was_ok: bool,
+    open: Option<Tick>,
+    out: PatternHits,
+    buf: Vec<Tick>,
+    merged: Vec<(Tick, usize)>,
+    a: Tick,
+    done: bool,
+}
+
+impl PatternWork {
+    /// The search of `p` over [a, b) of a recording (its lines checked).
+    pub fn new(doc: &Document, p: &Pattern, a: Tick, b: Tick) -> Result<PatternWork, String> {
+        if p.is_empty() {
+            return Err("the pattern asks for nothing".into());
+        }
+        let mut idx: Vec<usize> = vec![];
+        let mut want_level = vec![];
+        let mut want_edge = vec![];
+        let find = |n: &str| doc.line_index(n).ok_or(format!("no line {n}"));
+        for t in &p.terms {
+            if t.level == Level::X && t.edge == Edge::None {
+                continue;
+            }
+            idx.push(find(&t.line)?);
+            want_level.push(match t.level {
+                Level::X => None,
+                Level::Low => Some(0),
+                Level::High => Some(1),
+            });
+            want_edge.push(t.edge);
+        }
+        let mut width = None;
+        if let Some(w) = &p.width {
+            if !(w.a.is_finite() && w.b.is_finite()) || w.a < 0.0 {
+                return Err("a width is a number of seconds".into());
+            }
+            let ticks = |s: f64| s * doc.tick_hz;
+            let wt = WidthCond {
+                a: ticks(w.a),
+                b: ticks(w.b),
+                ..w.clone()
+            };
+            let line = match &w.of {
+                WidthOf::Pulse(n) => {
+                    let i = find(n)?;
+                    Some(match idx.iter().position(|&x| x == i) {
+                        Some(k) => k,
+                        None => {
+                            idx.push(i);
+                            want_level.push(None);
+                            want_edge.push(Edge::None);
+                            idx.len() - 1
+                        }
+                    })
+                }
+                WidthOf::Gap => None,
+            };
+            width = Some((line, wt));
+        }
+        if idx.is_empty() {
+            // a gap alone: on every line
+            idx = (0..doc.lines.len()).collect();
+            want_level = vec![None; idx.len()];
+            want_edge = vec![Edge::None; idx.len()];
+        }
+        let lines: Vec<DLine> = idx
+            .iter()
+            .map(|&i| {
+                let l = &doc.lines[i];
+                DLine {
+                    name: l.name.clone(),
+                    src: l.src.clone(),
+                    lod: l.lod.clone(),
+                }
+            })
+            .collect();
+        let levels: Vec<u8> = lines.iter().map(|l| crate::measure::level_before(l, a)).collect();
+        let mut back = vec![];
+        let last: Vec<Option<Tick>> = lines
+            .iter()
+            .map(|l| crate::measure::last_before(l, a, &mut back))
+            .collect();
+        let last_any = last.iter().flatten().copied().max();
+        let edge_terms = (0..lines.len()).filter(|&k| want_edge[k] != Edge::None).collect();
+        let mut w = PatternWork {
+            lines,
+            want_level,
+            want_edge,
+            edge_terms,
+            width,
+            b,
+            pos: a,
+            span: ((b - a) / 64).max(1),
+            levels,
+            last,
+            last_any,
+            was_ok: false,
+            open: None,
+            out: PatternHits {
+                range: (a, b),
+                ..Default::default()
+            },
+            buf: vec![],
+            merged: vec![],
+            a,
+            done: b <= a,
+        };
+        w.was_ok = w.levels_ok();
+        Ok(w)
+    }
+
+    fn levels_ok(&self) -> bool {
+        self.want_level
+            .iter()
+            .zip(&self.levels)
+            .all(|(w, &l)| w.is_none_or(|v| v == l))
+    }
+
+    fn hit(&mut self, t0: Tick, t1: Tick, at: Tick) {
+        self.out.count += 1;
+        if self.out.hits.len() < MAX_HITS {
+            self.out.hits.push(Hit { t0, t1, at });
+        }
+    }
+
+    /// The changes at tick t on lines `changed` (indices of the pattern's lines).
+    fn at(&mut self, t: Tick, changed: &[usize]) {
+        for &k in changed {
+            self.levels[k] ^= 1;
+        }
+        let ok = self.levels_ok();
+        let width_from = |w: &(Option<usize>, WidthCond), last: &[Option<Tick>], last_any: Option<Tick>| {
+            let from = match w.0 {
+                Some(k) => {
+                    if !changed.contains(&k) {
+                        return None;
+                    }
+                    last[k]?
+                }
+                None => last_any?,
+            };
+            w.1.holds((t - from) as f64).then_some(from)
+        };
+        if !self.edge_terms.is_empty() {
+            let edges_ok = self.edge_terms.iter().all(|&k| {
+                changed.contains(&k)
+                    && match self.want_edge[k] {
+                        Edge::Rising => self.levels[k] == 1,
+                        Edge::Falling => self.levels[k] == 0,
+                        _ => true,
+                    }
+            });
+            if edges_ok && ok {
+                match &self.width {
+                    None => self.hit(t, t, t),
+                    Some(w) => {
+                        if let Some(from) = width_from(w, &self.last, self.last_any) {
+                            self.hit(from, t, t);
+                        }
+                    }
+                }
+            }
+        } else if let Some(w) = &self.width {
+            if ok && let Some(from) = width_from(w, &self.last, self.last_any) {
+                self.hit(from, t, t);
+            }
+        } else {
+            if ok && !self.was_ok {
+                self.open = Some(t);
+            }
+            if !ok
+                && self.was_ok
+                && let Some(s) = self.open.take()
+            {
+                self.hit(s, t, s);
+            }
+        }
+        for &k in changed {
+            self.last[k] = Some(t);
+        }
+        self.last_any = Some(t);
+        self.was_ok = ok;
+    }
+
+    /// Reads up to about `budget` changes; false once done.
+    pub fn advance(&mut self, budget: usize) -> bool {
+        let mut read = 0;
+        while !self.done && read < budget {
+            let end = self.pos.saturating_add(self.span).min(self.b);
+            self.merged.clear();
+            let mut capped = false;
+            for (k, l) in self.lines.iter().enumerate() {
+                self.buf.clear();
+                if !l.src.edges_in(self.pos, end, budget, &mut self.buf) {
+                    capped = true;
+                    break;
+                }
+                self.merged.extend(self.buf.iter().map(|&e| (e, k)));
+            }
+            if capped && self.span > 1 {
+                self.span = (self.span / 4).max(1);
+                continue;
+            }
+            self.merged.sort_unstable();
+            let merged = std::mem::take(&mut self.merged);
+            let mut i = 0;
+            let mut changed = vec![];
+            while i < merged.len() {
+                let t = merged[i].0;
+                changed.clear();
+                while i < merged.len() && merged[i].0 == t {
+                    changed.push(merged[i].1);
+                    i += 1;
+                }
+                self.at(t, &changed);
+            }
+            read += merged.len();
+            self.merged = merged;
+            if read < budget / 8 {
+                self.span = self.span.saturating_mul(2);
+            }
+            self.pos = end;
+            if self.pos >= self.b {
+                if let Some(s) = self.open.take() {
+                    self.hit(s, self.b, s);
+                }
+                self.done = true;
+            }
+        }
+        !self.done
+    }
+
+    pub fn fraction(&self) -> f64 {
+        if self.done {
+            1.0
+        } else {
+            (self.pos - self.a) as f64 / (self.b - self.a).max(1) as f64
+        }
+    }
+
+    pub fn finish(self) -> PatternHits {
+        self.out
+    }
+}
+
+struct PatternJob(Option<PatternWork>, Option<PatternHits>);
+
+impl Work for PatternJob {
+    fn step(&mut self, ctl: &JobControl) -> bool {
+        let Some(w) = self.0.as_mut() else { return false };
+        if w.advance(STEP_EDGES) {
+            ctl.set_progress(w.fraction());
+            return true;
+        }
+        self.1 = self.0.take().map(|w| w.finish());
+        false
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Pattern(self.1.unwrap_or_default())
+    }
+}
+
+impl Session {
+    pub(crate) fn apply_pattern(&mut self, c: PatternCmd) -> Result<(), String> {
+        let p = &mut self.pattern;
+        match c {
+            PatternCmd::Term { line, level, edge } => {
+                p.pattern.terms.retain(|t| t.line != line);
+                if level != Level::X || edge != Edge::None {
+                    let order: Vec<String> = self
+                        .doc
+                        .as_ref()
+                        .map(|d| d.lines.iter().map(|l| l.name.clone()).collect())
+                        .unwrap_or_default();
+                    p.pattern.terms.push(Term { line, level, edge });
+                    p.pattern
+                        .terms
+                        .sort_by_key(|t| order.iter().position(|n| *n == t.line).unwrap_or(usize::MAX));
+                }
+            }
+            PatternCmd::Width(w) => p.pattern.width = w,
+            PatternCmd::Scope(s) => p.scope = s,
+            PatternCmd::Set(pat) => p.pattern = pat,
+            PatternCmd::Clear => {
+                p.pattern = Pattern::default();
+                p.found = None;
+                p.cur = None;
+                if let Some(id) = p.job.take() {
+                    self.cancel_quietly(id);
+                }
+            }
+            PatternCmd::Run => {
+                let d = self.doc.as_ref().ok_or("no recording open")?;
+                let (a, b) = scope_range(self, self.pattern.scope).ok_or("no range to search")?;
+                let w = PatternWork::new(d, &self.pattern.pattern, a, b)?;
+                let job = Job::new(JobKind::Pattern, "", d.generation, Box::new(PatternJob(Some(w), None)));
+                if let Some(id) = self.pattern.job.take() {
+                    self.cancel_quietly(id);
+                }
+                self.pattern.found = None;
+                self.pattern.cur = None;
+                self.pattern.job = Some(self.queue_job(job));
+            }
+            PatternCmd::Next | PatternCmd::Prev => {
+                let fwd = c == PatternCmd::Next;
+                let f = self.pattern.found.as_ref().ok_or("not searched")?;
+                let n = f.hits.len();
+                if n == 0 {
+                    return Err("no hits".into());
+                }
+                let k = match self.pattern.cur {
+                    Some(c) if fwd => (c + 1) % n,
+                    Some(c) => (c + n - 1) % n,
+                    None => {
+                        let v = self.view().vp;
+                        let centre = v.t_of(v.width / 2.0) as Tick;
+                        let after = f.hits.partition_point(|h| h.at <= centre);
+                        if fwd { after % n } else { (after + n - 1) % n }
+                    }
+                };
+                self.show_hit(k)?;
+            }
+            PatternCmd::Show(k) => self.show_hit(k)?,
+        }
+        Ok(())
+    }
+
+    fn show_hit(&mut self, k: usize) -> Result<(), String> {
+        let h = *self
+            .pattern
+            .found
+            .as_ref()
+            .and_then(|f| f.hits.get(k))
+            .ok_or(format!("no hit {k}"))?;
+        self.pattern.cur = Some(k);
+        self.cursors[0] = Some(h.at);
+        let v = self.view().vp;
+        let span = (h.t1 - h.t0) as f64;
+        if span > v.span() * 0.8 {
+            let pad = (span * 0.25).max(2.0);
+            self.show_ticks(h.t0 as f64 - pad, h.t1 as f64 + pad);
+        } else {
+            self.center_on(((h.t0 + h.t1) / 2) as f64);
+        }
+        Ok(())
+    }
+
+    /// A pattern job's hits, when it is the search still asked for.
+    pub(crate) fn take_pattern(&mut self, id: JobId, hits: PatternHits) {
+        if self.pattern.job == Some(id) {
+            self.pattern.job = None;
+            self.pattern.found = Some(hits);
+            self.pattern.cur = None;
+        }
+    }
+}

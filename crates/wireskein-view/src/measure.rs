@@ -225,7 +225,7 @@ fn scan(l: &DLine, t: Tick, forward: bool, mut pick: impl FnMut(Tick, Option<Tic
 }
 
 /// The last change before tick t.
-fn last_before(l: &DLine, t: Tick, buf: &mut Vec<Tick>) -> Option<Tick> {
+pub(crate) fn last_before(l: &DLine, t: Tick, buf: &mut Vec<Tick>) -> Option<Tick> {
     let mut span: Tick = 64;
     loop {
         let a = t.saturating_sub(span).max(0);
