@@ -225,6 +225,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
     const sel = st()?.measure?.selection;
     if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });
+    // the tools' findings as bands on the waveform, each kind on or off
+    const bands = st()?.tools?.bands;
+    if (bands)
+      for (const [k, key] of [['Limits', 'limits'], ['Pattern', 'pattern'], ['Delays', 'delays']] as const)
+        items.push({ label: `${bands[key] ? '✓ ' : ''}${t('bands.title')}: ${t(`bands.${key}`)}`, run: () => void cmd({ SetBands: { kind: k, on: !bands[key] } }) });
     // an annotation band right-clicked: what is said of its claim first
     showMenu(x, y, claim ? [...claimMenuItems(claim.index, claim.title), ...items] : items);
   }

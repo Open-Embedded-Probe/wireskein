@@ -494,6 +494,86 @@ function check(ok, what) {
   await page.close();
 }
 
+// 3d. the tools' tables downloaded (the measurements, the limits' failures, a pattern's hits), their findings as bands
+// under the ruler (a band clicked shows its failure), a parallel bus's value in the pattern and the measurements, a
+// tab's name kept for its recording in this browser
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'tables');
+  check(await until(async () => (await colours(page)) > 4), 'tables: the waveform is drawn');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  const client = await page.createCDPSession();
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+  const downloaded = (end) => until(() => fs.readdirSync(dl).find((f) => f.endsWith(end) && !f.endsWith('.crdownload')));
+  const [line0, line1] = await S(() => window.__wsk.state().doc.lines);
+  await S(() => window.__wsk.showPanel('stats'));
+  await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.lines?.length));
+  await S(([n]) => window.__wsk.cmd({ Measure: { Scope: 'Whole' } }).then(() => window.__wsk.cmd({ Measure: { LimitText: { line: n, quantity: 'period', min: '', max: '1ns' } } })), [line0]);
+  check(await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.fails_total > 0)), 'tables: a limit failing');
+  await until(() => S(() => !!document.querySelector('[data-export="measures"] button[data-export-csv]')));
+  await S(() => document.querySelector('[data-export="measures"] button[data-export-csv]').click());
+  const mcsv = await downloaded('-measurements.csv');
+  check(!!mcsv && fs.readFileSync(path.join(dl, mcsv), 'utf8').startsWith('line,kind,quantity'), `tables: the measurements as CSV (${mcsv})`);
+  await S(() => document.querySelector('button[data-export-fails]')?.click());
+  check(!!(await downloaded('-limit-failures.csv')), 'tables: the limits\' failures as CSV');
+  // the bands' strip under the ruler; a click on the first failure's band shows it
+  const view = await S(() => (window.__wsk.state().views.find((v) => v.focus) ?? window.__wsk.state().views[0]).id);
+  const areas = await until(() => S((v) => { const a = window.__wsk.areas(v); return a && a.band_b > a.band_t && a; }, view));
+  check(!!areas, 'tables: the bands drawn under the ruler');
+  const f0 = await S(() => window.__wsk.state().tools.measures.view.fails > 0);
+  if (areas && f0) {
+    // the first failure in the view's middle, zoomed in until its band stands alone; the cursors cleared
+    await S(() => window.__wsk.cmd({ Measure: { ShowFail: 0 } }));
+    for (let i = 0; i < 8; i++) await S(() => window.__wsk.cmd('ZoomIn'));
+    await S(() => window.__wsk.cmd('ClearCursors'));
+    await until(() => S(() => window.__wsk.state()?.measure?.cursors?.every((c) => c === null)));
+    await pause(300);
+    const box = await page.evaluate(() => {
+      const c = document.querySelectorAll('.canvas-box')[0].getBoundingClientRect();
+      return { x: c.left, y: c.top, w: c.width };
+    });
+    await page.mouse.click(box.x + areas.plot_l + (box.w - areas.plot_l) / 2, box.y + areas.band_t + 3);
+    check(
+      await until(() => S(() => window.__wsk.state()?.measure?.cursors?.[0] !== null && Number.isInteger(window.__wsk.state()?.tools?.measures?.view?.cur_fail))),
+      'tables: a band clicked shows its failure',
+    );
+  }
+  // a parallel bus of the first two lines: its value as a row with a limit, and in the pattern
+  await S(([a, b]) => window.__wsk.cmd({ AddBus: { name: 'AB', lines: [a, b], radix: 'Hex' } }), [line0, line1]);
+  await until(() => S(() => (window.__wsk.state()?.tools?.buses ?? []).some((b) => b.label === 'AB')));
+  await until(() => S(() => !!document.querySelector('input[data-measure-bus="AB"]')));
+  await S(() => document.querySelector('input[data-measure-bus="AB"]').click());
+  check(await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.lines?.some((l) => l.name === 'AB' && l.bus))), 'tables: a bus\'s value measured');
+  await S(() => window.__wsk.showPanel('pattern'));
+  await until(() => S(() => !!document.querySelector('[data-pattern-bus="1"] select')));
+  await S(() => {
+    const row = document.querySelector('[data-pattern-bus="1"]');
+    const sel = row.querySelector('select');
+    sel.value = [...sel.options].find((o) => o.textContent === 'AB').value;
+    const i = row.querySelector('input[data-bus-value]');
+    i.value = '0x3';
+    i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  check(await until(() => S(() => window.__wsk.state()?.tools?.pattern?.pattern?.bus?.cmp?.Eq === 3)), 'tables: a bus value asked of the pattern');
+  await S(() => document.querySelector('button[data-pattern-run]').click());
+  const hits = await until(() => S(() => window.__wsk.state()?.tools?.pattern?.searched && !window.__wsk.state()?.tools?.pattern?.busy && (window.__wsk.state().tools.pattern.count ?? 0) + 1));
+  check(hits > 1, `tables: the pattern on the bus's value (${hits - 1} hits)`);
+  await until(() => S(() => !!document.querySelector('[data-export="pattern"] button[data-export-json]')));
+  await S(() => document.querySelector('[data-export="pattern"] button[data-export-json]').click());
+  check(!!(await downloaded('-pattern-hits.json')), 'tables: the pattern\'s hits as JSON');
+  // a tab's name kept for its recording: renamed, closed, opened again
+  const k = await S(() => window.__wsk.activeTab());
+  await S((key) => window.__wsk.renameTab(key, 'kept name'), k);
+  check(await S(() => (localStorage.getItem('wireskein.tabNames') ?? '').includes('kept name')), 'tabs: the name kept in the browser');
+  await S(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
+  await until(() => S(() => window.__wsk.tabs().length === 2));
+  await S(() => window.__wsk.openUrl('files/examples/mixed-1.wireskein'));
+  check(await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().includes('kept name') && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2)), 'tabs: the recording opened again gets its tab\'s name');
+  fs.rmSync(dl, { recursive: true, force: true });
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tables.png') });
+  await page.close();
+}
+
 // 4. a made-up recording's analysis stepped on the core worker: no step holds the frames long
 {
   const page = await open('?synth=1e8&gpu=webgl2&lang=en', 'synth-1e8');

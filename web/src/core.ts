@@ -37,11 +37,41 @@ export const [activeKey, setActiveKey] = createSignal(0);
 export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State; name?: string }[]>([]);
 const showTabs = () =>
   setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state, name: x.name })));
-/** Tab `key` named (empty: its recording's title again). */
+/** The names given to the tabs, by their recording (its URL, else its name and length), kept in this browser's
+ * storage: a recording opened again gets its tab's name back. */
+const TAB_NAMES = 'wireskein.tabNames';
+const TAB_NAMES_MAX = 200;
+const recordingKey = (s: State): string | null =>
+  s?.doc ? (s.doc.origin || `${s.doc.title}|${s.doc.n_ticks}`) : null;
+function tabNames(): [string, string][] {
+  try {
+    const v = JSON.parse(localStorage.getItem(TAB_NAMES) ?? '[]');
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function keepTabName(rec: string, name: string | undefined) {
+  const all = tabNames().filter(([k]) => k !== rec);
+  if (name) all.push([rec, name]);
+  try {
+    localStorage.setItem(TAB_NAMES, JSON.stringify(all.slice(-TAB_NAMES_MAX)));
+  } catch {
+    // no storage here (a private window): the name lasts while the page is open
+  }
+}
+/** The name kept for a recording's tab, if any. */
+export const tabNameOf = (s: State) => {
+  const rec = recordingKey(s);
+  return rec ? tabNames().find(([k]) => k === rec)?.[1] : undefined;
+};
+/** Tab `key` named (empty: its recording's title again); kept for its recording. */
 export function renameTab(key: number, name: string | null) {
   const x = tabList.find((t) => t.key === key);
   if (!x) return;
   x.name = name?.trim() || undefined;
+  const rec = recordingKey(key === activeKey() ? st() : x.state);
+  if (rec) keepTabName(rec, x.name);
   showTabs();
 }
 /** Tab `key` moved to place `to` (the others closing up); the tab in front stays in front. */
@@ -420,6 +450,12 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
     const s = JSON.parse(r.state);
     const langChanged = st()?.lang !== s.lang;
     const titleChanged = st()?.doc?.title !== s.doc?.title || !!st()?.unsaved !== !!s.unsaved;
+    // another recording in the tab in front: the name its tab was given last time
+    if (recordingKey(st()) !== recordingKey(s) && recordingKey(s)) {
+      const x = tabList.find((t) => t.key === activeKey());
+      const kept = tabNameOf(s);
+      if (x && kept) x.name = kept;
+    }
     setSt(s);
     if (langChanged) loadTexts();
     if (titleChanged) showTabs();

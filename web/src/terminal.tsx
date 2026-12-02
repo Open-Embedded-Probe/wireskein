@@ -5,6 +5,7 @@
 
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { cmd, onFrame, setNotice, st, stateNow, t, terminalRows, terminalText } from './core';
+import { ExportButtons } from './tools';
 
 const ROW_H = 18;
 
@@ -141,6 +142,7 @@ export function TerminalPanel(props: { term: number }) {
           <option value="true">{t('term.hex')}</option>
         </select>
         <button onClick={copy}>{t('term.copy')}</button>
+        <ExportButtons table={{ Terminal: id }} name="terminal" />
         <span class="grow" />
         <span class="dim small">
           {len()} {t('term.lines')}

@@ -10,6 +10,64 @@ const scopeKey = (s: string) => ({ View: 'stats.scope_view', Selection: 'stats.s
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
 const None = () => <p class="dim">{t('doc.none')}</p>;
 
+/** A tool's table written out (CSV or JSON: a download, as the core's `ExportTool` gives it back). */
+export function ExportButtons(p: { table: unknown; name: string }) {
+  return (
+    <span class="row" data-export={p.name}>
+      <button data-export-csv onClick={() => cmd({ ExportTool: { table: p.table, format: 'Csv' } })}>{t('export.csv')}</button>
+      <button data-export-json onClick={() => cmd({ ExportTool: { table: p.table, format: 'Json' } })}>{t('export.json')}</button>
+    </span>
+  );
+}
+
+interface BusSource {
+  source: unknown;
+  label: string;
+}
+const busKey = (b: unknown) => JSON.stringify(b ?? null);
+
+/** A stage's bus value condition: the bus (a parallel bus, a layer's values) and the value typed ("0x50", "!=5",
+ * "0x10..0x1f", "!16..31"; empty: none), sent on Enter or when the field is left (`PatternCmd::BusText`). */
+function BusRow(p: { stage: number | null; now: { source: unknown; cmp: Record<string, unknown> } | null }) {
+  const buses = () => (st()?.tools?.buses ?? []) as BusSource[];
+  let sel!: HTMLSelectElement;
+  let text!: HTMLInputElement;
+  const cmpText = (c: Record<string, unknown> | undefined) => {
+    if (!c) return '';
+    const hex = (x: unknown) => `0x${Number(x).toString(16)}`;
+    const [k, v] = Object.entries(c)[0] ?? [];
+    if (k === 'Eq') return hex(v);
+    if (k === 'Ne') return `!=${hex(v)}`;
+    const [a, b] = (v as number[]) ?? [0, 0];
+    return `${k === 'Out' ? '!' : ''}${hex(a)}..${hex(b)}`;
+  };
+  const send = () => {
+    const src = buses().find((b) => busKey(b.source) === sel.value)?.source ?? null;
+    cmd({ Pattern: { BusText: { stage: p.stage, source: src, text: text.value } } });
+  };
+  return (
+    <Show when={buses().length || p.now}>
+      <div class="row wrap" data-pattern-bus={p.stage ?? 1}>
+        <span title={t('busval.sources_hint')}>{t('busval.bus')}</span>
+        <select ref={sel} value={busKey(p.now?.source)} onChange={() => (text.value.trim() || sel.value === 'null') && send()}>
+          <option value="null">{t('busval.none')}</option>
+          <For each={buses()}>{(b) => <option value={busKey(b.source)}>{b.label}</option>}</For>
+        </select>
+        <input
+          ref={text}
+          class="num"
+          data-bus-value
+          placeholder="0x50, 0x10..0x1f"
+          title={t('busval.hint')}
+          value={cmpText(p.now?.cmp)}
+          onChange={send}
+          onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && send()}
+        />
+      </div>
+    </Show>
+  );
+}
+
 function ScopeSelect(p: { now: string; on: (s: string) => void; name: string }) {
   return (
     <label>
@@ -110,6 +168,26 @@ export function StatsPanel() {
             )}
           </For>
         </details>
+        <Show when={(st()?.tools?.buses ?? []).length}>
+          <details class="lines" data-measure-buses>
+            <summary>{t('busval.add')}</summary>
+            <Dim>{t('busval.sources_hint')}</Dim>
+            <For each={(st()?.tools?.buses ?? []) as BusSource[]}>
+              {(b) => (
+                <label class="block">
+                  <input
+                    type="checkbox"
+                    data-measure-bus={b.label}
+                    checked={(m()?.setup?.buses ?? []).some((x: unknown) => busKey(x) === busKey(b.source))}
+                    onChange={(e) => cmd({ Measure: { Bus: { source: b.source, on: e.currentTarget.checked } } })}
+                  />
+                  {b.label}
+                </label>
+              )}
+            </For>
+          </details>
+        </Show>
+        <ExportButtons table="Measures" name="measures" />
       </div>
       <Show when={(st()?.doc?.analog ?? []).length}>
         <div class="row wrap">
@@ -140,6 +218,9 @@ export function StatsPanel() {
           <button title={t('limits.next')} data-limit-next onClick={() => cmd({ Measure: 'NextFail' })}>▶</button>
           <Show when={v().fail}>
             <span class="small">{v().fail}</span>
+          </Show>
+          <Show when={v().fails > 0}>
+            <button data-export-fails onClick={() => cmd({ ExportTool: { table: 'LimitFails', format: 'Csv' } })}>{t('export.fails')}</button>
           </Show>
         </div>
         <Show when={v().scope === 'View' && v().fails_total > 0}>
@@ -291,6 +372,7 @@ export function PeriodsPanel() {
           <span classList={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
           <button title={t('periods.prev_outlier')} onClick={() => cmd({ Periods: 'PrevOutlier' })}>◀</button>
           <button title={t('periods.next_outlier')} onClick={() => cmd({ Periods: 'NextOutlier' })}>▶</button>
+          <ExportButtons table="Periods" name="periods" />
         </div>
         <Show when={v().truncated}>
           <p class="warn small">{t('periods.truncated')}</p>
@@ -371,6 +453,9 @@ export function DelaysPanel() {
           {t('periods.bins')}{' '}
           <input class="num" type="number" min="4" max="1024" value={p()?.bins ?? 64} onChange={(e) => cmd({ Delays: { Bins: Number(e.currentTarget.value) } })} />
         </label>
+        <Show when={p()?.view}>
+          <ExportButtons table="Delays" name="delays" />
+        </Show>
       </div>
       <div class="row wrap">
         {t('delay.limit')}{' '}
@@ -625,6 +710,7 @@ function Stages() {
               <button title={t('pattern.remove_stage')} onClick={() => cmd({ Pattern: { RemoveStage: k() } })}>×</button>
             </div>
             <Terms terms={s.pattern.terms} stage={k()} />
+            <BusRow stage={k()} now={(s.pattern as { bus?: { source: unknown; cmp: Record<string, unknown> } }).bus ?? null} />
           </div>
         )}
       </For>
@@ -667,6 +753,7 @@ export function PatternPanel() {
         <ScopeSelect name="pattern" now={ps()?.scope ?? 'View'} on={(s) => cmd({ Pattern: { Scope: s } })} />
       </div>
       <Terms terms={ps()?.pattern?.terms ?? []} stage={null} />
+      <BusRow stage={null} now={ps()?.pattern?.bus ?? null} />
       <div class="row wrap">
         {t('pattern.width')}{' '}
         <select
@@ -699,6 +786,9 @@ export function PatternPanel() {
       <div class="row">
         <button class="primary" data-pattern-run onClick={() => cmd({ Pattern: 'Run' })}>{t('pattern.search')}</button>
         <button onClick={() => cmd({ Pattern: 'Clear' })}>{t('pattern.clear')}</button>
+        <Show when={ps()?.count}>
+          <ExportButtons table="PatternHits" name="pattern" />
+        </Show>
       </div>
       <div class="row" data-pattern-hits={ps()?.count ?? ''}>
         <Show

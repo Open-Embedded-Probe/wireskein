@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { activeKey, anyUnsaved, closeTab, cmd, dark, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, closeTab, cmd, dark, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
@@ -464,9 +464,16 @@ async function start() {
   }
 }
 
-// for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it
+// for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it, the last frame's areas of
+// each wave view (where its strips are), a command sent as the screen sends it
+const lastAreas = new Map<number, unknown>();
+onFrame((r) => {
+  for (const v of r.views) if (v.frame) lastAreas.set(v.id, (v.frame as { areas?: unknown }).areas);
+});
 (window as unknown as { __wsk: object }).__wsk = {
   state: st,
+  cmd,
+  areas: (view: number) => lastAreas.get(view) ?? null,
   openUrl,
   tabs: () => tabsShown().map((x) => x.key),
   activeTab: activeKey,
