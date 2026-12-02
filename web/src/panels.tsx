@@ -3,7 +3,8 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createResource, createSignal } from 'solid-js';
-import { cmd, keysList, perf, protocols, runId, served, st, t, type Protocol } from './core';
+import { cmd, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
+import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
@@ -204,6 +205,13 @@ export function ChannelsPanel() {
         >
           {t('ui.make_bus')}
         </button>
+        <button
+          disabled={picked().length < 2}
+          title={t('ui.one_bus_tip')}
+          onClick={() => (cmd({ AddHint: { Group: { lines: [...picked()].sort() } } }), setPicked([]))}
+        >
+          {t('ui.lines_one_bus')}
+        </button>
       </div>
       <For each={lay()?.groups ?? []}>
         {(g: { id: number; name: string; members: string[]; collapsed: boolean }) => (
@@ -279,9 +287,73 @@ function RefClaims() {
   );
 }
 
+/** What the dock does for a panel (it sets them: the panels do not import it). */
+export const hooks = {
+  showPanel: (_kind: string) => {},
+  openTerminal: (_source: unknown) => {},
+};
+
+export type ClaimAct = 'not' | 'is' | 'bus' | 'term';
+const ACTS: [ClaimAct, string, string][] = [
+  ['not', 'ui.not_this', 'ui.not_this_tip'],
+  ['is', 'ui.hint_is', 'ui.hint_is_tip'],
+  ['bus', 'ui.one_bus', 'ui.one_bus_tip'],
+  ['term', 'ui.terminal', 'panel.terminal'],
+];
+
+/** What is said of claim `i`: not this, it is… (the form of a decode by hand filled with it), its lines one bus,
+ * its terminal. */
+export async function claimAct(i: number, act: ClaimAct) {
+  const c = st()?.claims?.claims?.[i];
+  if (!c) return;
+  if (act === 'not') return cmd({ AddHint: c.not });
+  if (act === 'bus') return cmd({ AddHint: c.one_bus });
+  if (act === 'is') {
+    const ps = await protocols();
+    const p = ps.find((x) => x.name === c.protocol);
+    const pins = Object.fromEntries(c.roles as [string, string][]);
+    const set = p ? Math.max(0, p.role_sets.findIndex((rs) => Object.keys(pins).every((r) => rs.some((x) => x.name === r)))) : 0;
+    setDecodeForm({ protocol: c.protocol, set, pins, settings: typeof c.baud === 'number' ? { baud: String(Math.round(c.baud)) } : {} });
+    return hooks.showPanel('decode');
+  }
+  const source = { Claim: i };
+  if (!(st()?.term_sources ?? []).some((s: { source: unknown }) => JSON.stringify(s.source) === JSON.stringify(source))) return setNotice(t('term.none'));
+  hooks.openTerminal(source);
+}
+
+/** A claim's acts as a menu's items, under its title. */
+export function claimMenuItems(i: number, title: string): MenuItem[] {
+  return [{ label: `— ${title}`, run: () => {} }, ...ACTS.map(([a, k]) => ({ label: t(k), run: () => void claimAct(i, a) }))];
+}
+
+/** The hints in use as chips (× lets one go, the part read again). */
+function HintChips() {
+  return (
+    <Show when={st()?.doc}>
+      <div class="chips">
+        <b>{t('ui.hints')}</b>
+        <Show when={!(st()?.hints ?? []).length}><span class="dim small">{t('ui.hints_none')}</span></Show>
+        <For each={st()?.hints ?? []}>
+          {(h: { label: string }, i) => (
+            <button class="chip" title={t('ui.cancel')} onClick={() => cmd({ RemoveHint: i() })}>
+              {h.label} ×
+            </button>
+          )}
+        </For>
+        <Show when={(st()?.hints ?? []).length > 1}>
+          <button onClick={() => cmd('ClearHints')}>{t('ui.clear_hints')}</button>
+        </Show>
+      </div>
+      <Show when={(st()?.hints ?? []).length && st()?.manual?.length}><p class="warn small">{t('ui.hints_waiting')}</p></Show>
+    </Show>
+  );
+}
+
 function OwnClaims() {
   const a = () => st()?.claims;
   return (
+    <>
+    <HintChips />
     <Show when={a()} fallback={<p class="dim">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</p>}>
       <Show when={a().error}><p class="err">{a().error}</p></Show>
       <Show when={!a().claims.length}><p>{t('msg.no_claims')}</p></Show>
@@ -303,11 +375,36 @@ function OwnClaims() {
               </label>
               <button onClick={() => cmd({ ListShow: { list: st()?.lists?.[0]?.id ?? 1, claim: i(), layer: 0 } })}>{t('ui.in_list')}</button>
             </div>
+            <div class="row wrap acts">
+              <For each={ACTS}>
+                {([act, k, tip]) => (
+                  <button title={t(tip)} onClick={() => claimAct(i(), act)}>
+                    {t(k)}
+                  </button>
+                )}
+              </For>
+            </div>
           </div>
         )}
       </For>
       <Show when={st()?.manual?.length}><Dim>{t('ui.manual_note')}</Dim></Show>
-      <button onClick={() => cmd({ Analyze: { hints: {} } })}>{t('ui.analyze_again')}</button>
+      <button onClick={() => runId('analysis.run')}>{t('ui.analyze_again')}</button>
+    </Show>
+    </>
+  );
+}
+
+/** The analysis carried out (the document as analyze writes it, the annotation rows into the file) and its settings
+ * (the definitions directories: the desktop app's). */
+export function AnalysisPanel() {
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
+        <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
+      </div>
+      <h4>{t('ui.definitions')}</h4>
+      <Dim>{t('web.definitions')}</Dim>
     </Show>
   );
 }
@@ -467,9 +564,12 @@ function formBus(p: Protocol, f: Form): { bus?: object; error?: string } {
   return { bus: { protocol: p.name, pins, params } };
 }
 
+/** The form of a decode by hand (shared: a claim's "It is…" fills it). */
+const [decodeForm, setDecodeForm] = createSignal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
+
 export function DecodePanel() {
   const [ps] = createResource(protocols);
-  const [f, setF] = createSignal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
+  const [f, setF] = [decodeForm, setDecodeForm];
   const [err, setErr] = createSignal('');
   const proto = () => (ps() ?? []).find((p) => p.name === f().protocol) ?? ps()?.[0];
   const lines = () => (st()?.doc?.lines ?? []) as string[];
@@ -479,6 +579,15 @@ export function DecodePanel() {
     const r = formBus(p, f());
     if (r.error) return setErr(r.error);
     const o = await cmd({ AddManualBus: r.bus });
+    setErr(o.ok ? '' : (o.error ?? ''));
+  };
+  // the same bus as a hint: the automatic reading steered by it, not replaced
+  const hint = async () => {
+    const p = proto();
+    if (!p) return;
+    const r = formBus(p, f());
+    if (r.error) return setErr(r.error);
+    const o = await cmd({ AddHint: { Is: r.bus } });
     setErr(o.ok ? '' : (o.error ?? ''));
   };
   return (
@@ -548,7 +657,11 @@ export function DecodePanel() {
         </tbody>
       </table>
       <Show when={err()}><p class="warn">{err()}</p></Show>
-      <button onClick={add}>{t('ui.add_decode')}</button>
+      <div class="row wrap">
+        <button onClick={add}>{t('ui.add_decode')}</button>
+        <button onClick={hint}>{t('ui.hint_add')}</button>
+      </div>
+      <Dim>{t('ui.hint_note')}</Dim>
       <h4>{t('ui.manual_buses')}</h4>
       <For each={st()?.manual ?? []} fallback={<Dim>{t('ui.auto_analysis')}</Dim>}>
         {(b: { protocol: string; pins: [string, string][]; params: object }, i) => (

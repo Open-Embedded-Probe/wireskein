@@ -103,6 +103,18 @@ impl WebCore {
     pub fn pointer(&mut self, view: u32, ev: &str) -> String {
         self.core.pointer(view, ev).to_string()
     }
+    /// A terminal's rows in view (JSON, `Core::terminal`).
+    pub fn terminal(&mut self, id: u32, first: usize, count: usize) -> String {
+        self.core.terminal(id, first, count).to_string()
+    }
+    /// A terminal's rows as text to copy.
+    pub fn terminal_text(&mut self, id: u32) -> String {
+        self.core.terminal_text(id)
+    }
+    /// What a job made for the frontend (JSON, `Core::take_delivery`), or "".
+    pub fn take_delivery(&mut self) -> String {
+        self.core.take_delivery().map(|v| v.to_string()).unwrap_or_default()
+    }
     pub fn bench_view(&mut self, zoom: f64, frame: u32, sweep: bool) {
         self.core.bench_view(zoom, frame, sweep)
     }

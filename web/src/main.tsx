@@ -17,7 +17,7 @@ import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, save
 import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, runProgressLast } from './files';
 import { exportPng } from './wave';
-import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
+import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
 import { gpuDevice } from './gpu';
 import type { Outcome } from './protocol';
@@ -49,6 +49,10 @@ function outcome(o: Outcome) {
     }
     case 'AddAnalysis':
       return showPanel('decode');
+    case 'AddTerminal':
+      return hooks.openTerminal(null);
+    case 'AnalysisSettings':
+      return showPanel('analysis');
     case 'ExportPng': {
       const v = (st()?.views ?? []).find((x: { focus: boolean }) => x.focus)?.id ?? 1;
       return exportPng.get(v)?.();

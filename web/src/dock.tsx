@@ -8,21 +8,23 @@ import { delegateEvents, render } from 'solid-js/web';
 import { createEffect } from 'solid-js';
 import { WavePanel, viewForPanel } from './wave';
 import { ListPanel, listForPanel } from './list';
+import { TerminalPanel, termForPanel } from './terminal';
 import * as P from './panels';
 import * as T from './tools';
-import { cmd, dark, st, t } from './core';
+import { cmd, dark, st, stateNow, t } from './core';
 import dockviewCss from 'virtual:dockview-css';
 
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
 
-export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern'] as const;
+export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis'] as const;
 export type Kind = (typeof KINDS)[number];
 const TITLE: Record<Kind, string> = {
   wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
   claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern',
+  terminal: 'panel.terminal', analysis: 'panel.analysis_settings',
 };
 const DELEGATED = ['click', 'input', 'change', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'dblclick', 'contextmenu', 'compositionstart', 'compositionend'];
 
@@ -57,13 +59,19 @@ function makePanel(name: string): IContentRenderer {
           };
           mount(() => <ListPanel list={list} onDetach={() => popout(api.id)} />);
         });
+      } else if (kind === 'terminal') {
+        termForPanel(params.term ?? null).then((term) => {
+          api.updateParameters({ term });
+          closing = () => cmd({ CloseTerminal: term });
+          mount(() => <TerminalPanel term={term} />);
+        });
       } else {
         const C = {
           measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
           search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
           capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
-          stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel,
-        }[kind as Exclude<Kind, 'wave' | 'list'>];
+          stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, analysis: P.AnalysisPanel,
+        }[kind as Exclude<Kind, 'wave' | 'list' | 'terminal'>];
         mount(() => (
           <div class="pad">
             <C />
@@ -99,7 +107,7 @@ export function popout(panelId: string) {
 export function addPanel(kind: Kind, params: object = {}, position?: object) {
   if (!dockApi) return;
   const existing = dockApi.panels.find((p) => kindOf(p.id) === kind);
-  if (existing && kind !== 'wave' && kind !== 'list') return existing;
+  if (existing && kind !== 'wave' && kind !== 'list' && kind !== 'terminal') return existing;
   nextId++;
   const id = `${kind}-${nextId}`;
   return dockApi.addPanel({
@@ -133,7 +141,7 @@ export function presetLayout(kind: string) {
     const wave = addPanel('wave')!;
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'below' })!;
     const rest = addPanel('measure', {}, { referencePanel: list.id, direction: 'right' })!;
-    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
+    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     rest.group.api.setSize({ width: w * 0.36 });
     wave.group.api.setSize({ height: h * 0.5 });
     rest.api.setActive();
@@ -151,7 +159,7 @@ export function presetLayout(kind: string) {
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'right' })!;
     side(list, ['search', 'claims']);
     const m = addPanel('measure', {}, { referencePanel: list.id, direction: 'below' })!;
-    side(m, ['markers', 'channels', 'info', 'decode', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
+    side(m, ['markers', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     list.group.api.setSize({ width: w * 0.34 });
     m.group.api.setSize({ height: h * 0.42 });
     list.api.setActive();
@@ -212,5 +220,13 @@ export function mountDock(el: HTMLElement, layout: string) {
     for (const p of dockApi!.panels) p.api.setTitle(title(kindOf(p.id)));
   });
   if (!loadLayout(layout)) presetLayout(PRESETS.includes(layout as never) ? layout : 'standard');
+  // what the panels ask of the dock: a panel brought forward, a terminal of a source in a panel of its own
+  P.hooks.showPanel = (k) => void showPanel(k as Kind);
+  P.hooks.openTerminal = async (source) => {
+    await cmd({ AddTerminal: { source } });
+    const s = await stateNow();
+    const term = Math.max(...s.terminals.map((x: { id: number }) => x.id));
+    addPanel('terminal', { term })?.api.setActive();
+  };
   return dockApi;
 }

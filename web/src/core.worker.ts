@@ -157,8 +157,28 @@ chan.port1.onmessage = () => {
   pump();
 };
 
+/** What jobs made for the screen (an export to save, a file to keep, a notice) sent to it unasked. */
+function deliveries() {
+  let any = false;
+  for (;;) {
+    const d = core.take_delivery();
+    if (!d) break;
+    any = true;
+    const r = JSON.parse(d);
+    stateDirty = true;
+    if (r.file) {
+      const b = core.take_file();
+      r.file.bytes = b.buffer;
+      post({ t: 'delivery', v: r }, [b.buffer]);
+    } else post({ t: 'delivery', v: r });
+  }
+  // (annotations written into the recording's bytes: the engine takes them)
+  if (any) opened();
+}
+
 function pump() {
   if (!readyDone) return;
+  deliveries();
   for (;;) {
     const r = core.take_remote();
     if (!r) break;
@@ -374,6 +394,12 @@ function handle(m: ToCore) {
       // this tab brought to the front: the screen holds another tab's lists and state, so all of them go again
       lastLists.clear();
       lastState = '';
+      break;
+    case 'terminal':
+      reply(JSON.parse(core.terminal(m.term, m.first, m.count)));
+      break;
+    case 'termText':
+      reply(core.terminal_text(m.term));
       break;
   }
   opened();

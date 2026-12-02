@@ -172,6 +172,10 @@ fn claims_of(s: &Session, a: &wireskein_view::analysis::Analysis, hidden: &[usiz
                 "score": c.score,
                 "flags": flags,
                 "roles": c.roles,
+                // what is said of it: the hints as the core makes them, its baud rate for the form
+                "not": wireskein_view::hints::Hint::not_claim(c),
+                "one_bus": wireskein_view::hints::Hint::group_of_claim(c),
+                "baud": c.params.get("baud"),
                 "layers": c.layers.iter().map(|l| json!({"name": l.name, "len": l.len()})).collect::<Vec<_>>(),
                 "hidden": hidden.contains(&i),
             })
@@ -366,6 +370,13 @@ pub fn state(s: &Session) -> Value {
         "item": s.item,
         "claims": claims(s),
         "manual": s.manual.iter().map(|b| json!({"protocol": b.protocol, "pins": b.pins, "params": b.params})).collect::<Vec<_>>(),
+        // the reading steered: the hints as chips, the terminals and what they can show
+        "hints": s.hints.iter().map(|h| json!({"label": h.label(s.lang), "hint": h})).collect::<Vec<_>>(),
+        "terminals": s.terminals.iter().map(|t| json!({
+            "id": t.id.0, "source": t.source, "filter": t.filter, "follow": t.follow, "hex": t.hex,
+            "shown": s.analysis().and_then(|a| t.source_in(a)),
+        })).collect::<Vec<_>>(),
+        "term_sources": s.terminal_sources().into_iter().map(|(src, title)| json!({"source": src, "title": title})).collect::<Vec<_>>(),
         "jobs": jobs(s),
         "busy": s.busy(),
         "progress": {

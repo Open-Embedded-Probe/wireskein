@@ -189,6 +189,61 @@ function check(ok, what) {
   await page.close();
 }
 
+// 2b. the analysis steered and carried out, on a UART of text lines: its terminal (a line clicked), "not this" read
+// again without it and its chip let go, a list row's menu, the analysis exported (JSON) and kept in the file as
+// annotations (both downloads)
+{
+  const page = await open('?file=files/uart_truth/uart_C_baud_offset.wireskein&gpu=webgl2&lang=en', 'steer');
+  const nClaims = () => page.evaluate(() => window.__wsk.state()?.claims?.claims?.length ?? -1);
+  check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
+  const client = await page.createCDPSession();
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
+  const clickText = (sel, text) =>
+    page.evaluate((sel, text) => {
+      const b = [...document.querySelectorAll(sel)].find((x) => x.textContent.trim() === text);
+      b?.click();
+      return !!b;
+    }, sel, text);
+  // its terminal, from the buses panel
+  await page.evaluate(() => window.__wsk.showPanel('claims'));
+  check(await until(() => clickText('.claim .acts button', 'Terminal')), 'steer: the claim\'s Terminal button');
+  const lines = await until(() => page.evaluate(() => [...document.querySelectorAll('.trow .ttext')].map((x) => x.textContent)).then((l) => l.length && l));
+  check(lines && lines.includes('U Hello'), `steer: the terminal shows the text lines (${lines})`);
+  await page.evaluate(() => document.querySelector('.trow')?.click());
+  check(await until(() => page.evaluate(() => !!document.querySelector('.trow.sel'))), 'steer: a terminal line clicked is chosen');
+  // a list row's menu offers what is said of the claim
+  await page.evaluate(() => window.__wsk.showPanel('list'));
+  const row = await until(() => page.$('.lrow'));
+  if (row) await row.click({ button: 'right' });
+  check(await until(() => page.evaluate(() => [...document.querySelectorAll('.menu button')].some((b) => b.textContent === 'Not this'))), "steer: a list row's menu has Not this");
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__wsk.showPanel('claims'));
+  // not this: read again without it, its chip shown; the chip let go: read as before
+  const n0 = await nClaims();
+  check(await clickText('.claim .acts button', 'Not this'), 'steer: Not this clicked');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.hints?.length === 1)), 'steer: the hint kept');
+  check(await until(async () => (await nClaims()) === n0 - 1), 'steer: read again without the reading');
+  check(await until(() => page.evaluate(() => (document.querySelector('.chip')?.textContent ?? '').startsWith('≠'))), 'steer: its chip shown');
+  await page.evaluate(() => document.querySelector('.chip')?.click());
+  check(await until(async () => (await nClaims()) === n0 && (await page.evaluate(() => window.__wsk.state()?.hints?.length === 0))), 'steer: the chip let go, read as before');
+  // the analysis exported and kept as annotations: two downloads
+  await page.evaluate(() => window.__wsk.showPanel('analysis'));
+  check(await until(() => clickText('button', 'Export the analysis (JSON)')), 'steer: the export button');
+  const json = await until(() => fs.readdirSync(dl).find((f) => f.endsWith('.analysis.json')));
+  check(!!json, `steer: the analysis downloaded (${fs.readdirSync(dl).join(', ')})`);
+  if (json) {
+    const doc = JSON.parse(fs.readFileSync(path.join(dl, json), 'utf8'));
+    check(doc.format === 'wireskein-analysis/1' && doc.parts[0].claims[0].protocol === 'uart' && /^[0-9a-f]{64}$/.test(doc.capture.sha256), 'steer: the document is analyze\'s');
+  }
+  await clickText('button', 'Keep as annotations in the file');
+  const kept = await until(() => fs.readdirSync(dl).find((f) => f.endsWith('.wireskein') && !f.endsWith('.crdownload')));
+  check(!!kept && fs.readFileSync(path.join(dl, kept)).includes('decode/annotations.json'), `steer: the recording with its annotations downloaded (${kept})`);
+  fs.rmSync(dl, { recursive: true, force: true });
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-steer.png') });
+  await page.close();
+}
+
 // 3. markers not saved: opening another file asks first; cancel keeps the first, save downloads it with its marker
 {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'unsaved');

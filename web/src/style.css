@@ -621,3 +621,48 @@ table.pattern button {
   cursor: pointer;
   height: 20px;
 }
+/* a terminal: a line a row, its time, its side (a pair's), its text */
+.trow {
+  height: 18px;
+  line-height: 18px;
+  white-space: pre;
+  cursor: pointer;
+  padding: 0 6px;
+  display: flex;
+  gap: 8px;
+}
+.trow:hover {
+  background: var(--panel);
+}
+.trow.sel {
+  background: var(--sel);
+}
+.trow.err .ttext {
+  color: var(--err);
+}
+.trow.cut .ttext {
+  color: var(--warn);
+}
+.ttime {
+  color: var(--dim);
+}
+.tside.a {
+  color: var(--accent);
+}
+.tside.b {
+  color: var(--pass);
+}
+/* the hints in use: chips that let one go */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 0 6px;
+}
+.chip {
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 0 8px;
+  font-size: 12px;
+}

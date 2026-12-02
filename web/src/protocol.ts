@@ -41,6 +41,8 @@ export type ToCore = { id?: number } & (
   | { t: 'state' }
   | { t: 'periodRows'; first: number; count: number }
   | { t: 'fresh' }
+  | { t: 'terminal'; term: number; first: number; count: number }
+  | { t: 'termText'; term: number }
 );
 
 export interface FrameReply {
@@ -70,6 +72,10 @@ export interface Outcome {
   file?: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null; overwrite?: boolean };
   ui?: string;
   bound?: boolean;
+  /** a job done, said so (an export kept in the file) */
+  notice?: string;
+  /** the claim of the annotation band a menu was asked over: its index and title */
+  claim?: { index: number; title: string } | null;
   menu?: [number, number];
 }
 

@@ -4,6 +4,8 @@
 
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { addList, cmd, requestDraw, st, stateNow, t } from './core';
+import { showMenu } from './menu';
+import { claimMenuItems } from './panels';
 
 const ROW_H = 20;
 const MAX_PX = 8_000_000;
@@ -126,6 +128,14 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
     if (!r || !m) return;
     cmd({ SelectItem: { item: { claim: m.claim, layer: m.layer, row: Number(r.dataset.row) }, from: id } });
   };
+  // a row's menu: what is said of the list's claim ("not this", "it is…", "one bus", its terminal)
+  const menu = (e: MouseEvent) => {
+    const m = model();
+    const c = claims()[m?.claim ?? 0];
+    if (!m || !c) return;
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, claimMenuItems(m.claim, c.title));
+  };
   const sortBy = (c: string) => {
     const s = model()?.sort as [string, boolean] | null;
     const desc = s && s[0] === c ? !s[1] : false;
@@ -228,7 +238,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
           </div>
         </Show>
       </Show>
-      <div class="lbody" ref={body} onScroll={() => requestDraw()} onClick={select}>
+      <div class="lbody" ref={body} onScroll={() => requestDraw()} onClick={select} onContextMenu={menu}>
         <div ref={spacer} class="spacer" />
         <div ref={rowsEl} class="rows" />
       </div>

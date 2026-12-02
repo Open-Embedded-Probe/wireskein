@@ -257,6 +257,16 @@ export const protocols = () => request<Protocol[]>({ t: 'protocols' });
 export const rangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'range', capId });
 export const stateNow = () => request<State>({ t: 'state' });
+/** A terminal's rows [first, first + count) (`Core::terminal`). */
+export const terminalRows = (term: number, first: number, count: number) =>
+  request<{ len: number; first: number; rows: [number, string, string, number, boolean, boolean, boolean][]; scroll: number | null }>({
+    t: 'terminal',
+    term,
+    first,
+    count,
+  });
+/** A terminal's rows as text to copy. */
+export const terminalText = (term: number) => request<string>({ t: 'termText', term });
 
 export interface Protocol {
   name: string;
@@ -419,6 +429,13 @@ function onMessage(tab: Tab, e: MessageEvent) {
   }
   // a frame of a tab no longer in front is not drawn
   if (m.t === 'frame') return void (tab.worker === worker && onFrameReply(e.data as FrameReply));
+  // what a job made, unasked (an export to save, a file to keep, a notice)
+  if (m.t === 'delivery') {
+    const o = m.v as Outcome;
+    if (o.notice) setNotice(o.notice);
+    took(o);
+    return;
+  }
   if (m.t === 'res' && m.id !== undefined) {
     const f = pending.get(m.id);
     pending.delete(m.id);

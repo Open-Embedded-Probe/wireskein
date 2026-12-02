@@ -10,6 +10,7 @@ import type { FrameJson, Text } from './protocol';
 import { showMenu } from './menu';
 import { savePng } from './files';
 import { SpanField } from './tools';
+import { claimMenuItems } from './panels';
 
 /** The wave views shown in a panel (a view of the session is in one panel at most). */
 const shown = new Set<number>();
@@ -211,7 +212,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const onUp = async (e: PointerEvent) => {
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, t: e.timeStamp });
-    if (o.menu) waveMenu(e.clientX, e.clientY);
+    if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null);
   };
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
@@ -219,12 +220,13 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey });
   };
 
-  function waveMenu(x: number, y: number) {
+  function waveMenu(x: number, y: number, claim: { index: number; title: string } | null) {
     const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'view.zoom_range', 'range.clear', 'export.range', 'export.png', 'view.fit', 'view.add'];
     const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
     const sel = st()?.measure?.selection;
     if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });
-    showMenu(x, y, items);
+    // an annotation band right-clicked: what is said of its claim first
+    showMenu(x, y, claim ? [...claimMenuItems(claim.index, claim.title), ...items] : items);
   }
   const runIdHere = async (i: string) => {
     if (!view()?.focus) await cmd({ FocusView: id });

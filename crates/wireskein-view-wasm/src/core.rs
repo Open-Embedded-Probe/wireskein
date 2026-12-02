@@ -407,9 +407,46 @@ impl Core {
             let _ = self.s.apply(c);
         }
         match asked.menu {
-            Some((x, y)) => json!({"ok": true, "menu": [x, y]}),
+            Some((x, y)) => {
+                // the claim of the band under it, with its title (the menu's acts on it)
+                let claim = asked
+                    .menu_claim
+                    .and_then(|i| Some(json!({"index": i, "title": self.s.analysis()?.claims.get(i)?.title()})));
+                json!({"ok": true, "menu": [x, y], "claim": claim})
+            }
             None => json!({"ok": true}),
         }
+    }
+
+    /// Rows [first, first + count) of a terminal: `{"len", "rows": [[row, time, text, side, error, complete,
+    /// selected]], "scroll"}` (`scroll`: the row to bring into view, once, or null).
+    pub fn terminal(&mut self, id: u32, first: usize, count: usize) -> Value {
+        let term = wireskein_view::terminal::TermId(id);
+        let len = self.s.terminal_len(term);
+        let rows: Vec<Value> = self
+            .s
+            .terminal_rows(term, first, count)
+            .into_iter()
+            .map(|r| json!([r.row, r.time, r.text, r.side, r.error, r.complete, r.selected]))
+            .collect();
+        let scroll = self.s.take_terminal_scroll(term);
+        json!({"len": len, "first": first, "rows": rows, "scroll": scroll})
+    }
+
+    /// A terminal's rows as text to copy.
+    pub fn terminal_text(&mut self, id: u32) -> String {
+        self.s.terminal_text(wireskein_view::terminal::TermId(id))
+    }
+
+    /// What a job made for the frontend, as a command's outcome (`outcome_json`; a file's bytes kept for
+    /// `take_file`), `{"ok": true, "notice": text}` or `{"ok": false, "error": ...}`; None when nothing waits.
+    pub fn take_delivery(&mut self) -> Option<Value> {
+        use wireskein_view::session::Delivery;
+        Some(match self.s.take_delivery()? {
+            Delivery::Outcome(o) => self.outcome(Ok(o)),
+            Delivery::Notice(k) => json!({"ok": true, "notice": wireskein_view::text::tr(k, self.s.lang)}),
+            Delivery::Failed(e) => json!({"ok": false, "error": e}),
+        })
     }
 
     /// The bench's view of the focused wave view (the desktop app's `--bench`): zoom `zoom` of the whole about

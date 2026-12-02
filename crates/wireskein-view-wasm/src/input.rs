@@ -80,6 +80,8 @@ pub struct WaveInput {
 pub struct Asked {
     /// the panel's menu at this point
     pub menu: Option<(f32, f32)>,
+    /// the claim of the annotation band under it (its acts head the menu: "not this", ...)
+    pub menu_claim: Option<usize>,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -256,6 +258,13 @@ impl WaveInput {
                         if let Some((_, _, b, _)) = pressed {
                             if b == 2 {
                                 asked.menu = Some((x, y));
+                                asked.menu_claim = (y >= a.lanes_top)
+                                    .then(|| s.lane_at(y - a.lanes_top + self.ptr.scroll_y))
+                                    .flatten()
+                                    .and_then(|(lane, _)| match lane.kind {
+                                        LaneKind::Ann { claim, .. } => Some(claim),
+                                        _ => None,
+                                    });
                             } else if b == 0 {
                                 self.click(s, view, &a, x, y, false, &mut cmds);
                             }
