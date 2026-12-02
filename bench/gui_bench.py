@@ -510,6 +510,11 @@ def summarize(root: Path, run_id: str | None, note: str) -> dict:
                 "metrics": {k: {"median": round(statistics.median(v), 4), "min": min(v), "max": max(v), "n": len(v)}
                             for k, v in sorted(per.items())},
             }
+    if not s["machines"]:
+        # no part came (each leg failed before it kept its reports): said, so the run is not taken for a pass
+        s["failed"].append({"machine": "-", "scenario": "-", "run": "-",
+                            "error": f"no part's reports under {root} (every leg failed before keeping them?)",
+                            "tail": ""})
     return s
 
 
@@ -517,6 +522,7 @@ def summary(a) -> None:
     root = Path(a.dir)
     s = summarize(root, a.run_id, a.note)
     out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(s, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     md = markdown(s)
     print(md)
