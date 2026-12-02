@@ -84,6 +84,11 @@ fn request(v: &Value) -> PyResult<Request> {
         }
     }
     r.mode = Mode::parse(s("mode").unwrap_or("oneshot")).map_err(py_err)?;
+    // a software trigger for a stream: {spec, pretrigger, post, count, ring_bytes}
+    r.soft_trigger = match v.get("soft_trigger") {
+        None | Some(Value::Null) => None,
+        Some(t) => Some(wireskein_capture::soft::SoftTrigger::from_json(t).map_err(|e| bad(&e))?),
+    };
     r.duration_s = f("duration_s");
     r.segments = u("segments");
     r.on_loss_stop = s("on_loss").unwrap_or("stop") == "stop";

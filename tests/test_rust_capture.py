@@ -875,6 +875,37 @@ def test_the_demo_source_through_python(clean, tmp_path):
     assert not list(tmp_path.glob(".wireskein-demo-stream-*"))      # the stream's files removed once written
 
 
+@rust_only
+def test_a_soft_trigger_through_python(clean, tmp_path):
+    """A stream's software trigger (wireskein-capture's soft) through Python: the demo's counter, A = D3 rising with
+    B = D6 high first at 72, again after the window at 200; each window a segment around its trigger; and from
+    `wireskein capture --soft-trigger`."""
+    req = sources.Request([("A", "D3"), ("B", "D6")], 1_000_000, 0, mode="stream", duration_s=5,
+                          soft_trigger={"spec": "A=rise,B=1", "pretrigger": 20, "post": 100, "count": 2})
+    out = sources.capture("demo:?lines=8", req, tmp_path / "s.wireskein")
+    head, n = _counter_lines(out, [3, 6])
+    assert head["layout"] == "segments" and head["complete"] and n == 240
+    assert [(p["tick0"], p["ticks"], p["meta"]["trigger_tick"]) for p in head["parts"]] == [(52, 120, 20),
+                                                                                         (180, 120, 20)]
+    assert head["meta"]["soft_trigger"]["spec"] == "A=rise,B=1" and head["meta"]["soft_trigger"]["kept"] == 2
+    with pytest.raises(ValueError, match="for a stream"):
+        sources.Request([("A", "D3")], 1_000_000, 100, soft_trigger={"spec": "A=rise"})
+    with pytest.raises(ValueError, match="no line C"):
+        sources.capture("demo:?lines=8", sources.Request([("A", "D3")], 1_000_000, 0, mode="stream", duration_s=1,
+                                                         soft_trigger={"spec": "C=rise", "post": 10}),
+                        tmp_path / "x.wireskein")
+    from wireskein import cli
+    out = tmp_path / "c.wireskein"
+    r = subprocess.run([sys.executable, "-c", "from wireskein import cli; cli.main()", "capture",
+                        "--source", "demo:?lines=8", "--channels", "A=D3,B=D6", "--rate", "1M",
+                        "--soft-trigger", "A=rise,B=1", "--pretrigger", "20us", "--post", "100", "-o", str(out)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "soft trigger: A=rise,B=1: 1 window kept, " in r.stdout
+    head, n = _counter_lines(out, [3, 6])
+    assert [(p["tick0"], p["ticks"]) for p in head["parts"]] == [(52, 120)] and cli is not None
+
+
 def test_wireskein_rs_chooses_by_the_kind(tmp_path):
     rs = _wireskein_rs()
     if rs is None:

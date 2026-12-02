@@ -21,6 +21,8 @@ TRIGGER = {"rise": "r", "fall": "f", "both": "e", "high": "1", "low": "0"}
 
 
 def capture(target: str, req: Request) -> Result:
+    if req.soft_trigger is not None:
+        raise ValueError("a software trigger rides on the Rust drivers' shared flow: sigrok's capture does not take one")
     if req.glitch_filter_ns:
         raise ValueError("a glitch filter is an OEP probe's (--glitch-filter): sigrok captures every pulse")
     if req.threshold_v is not None:

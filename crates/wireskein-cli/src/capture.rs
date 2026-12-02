@@ -144,6 +144,8 @@ pub fn capture(args: &[String]) -> ExitCode {
             "--glitch-filter",
             "--on-loss",
             "--pretrigger",
+            "--soft-trigger",
+            "--post",
             "--arm",
             "--timeout",
             "--threshold",
@@ -235,14 +237,21 @@ fn list(kind: Option<&str>) -> ExitCode {
 fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Path) -> Result<ExitCode, String> {
     let (chans, resolution) = parse_channels(a.get("--channels").unwrap_or(""))?;
     let logic = !chans.is_empty();
-    let mode = a.get("--mode").unwrap_or("oneshot");
+    let soft = a.get("--soft-trigger");
+    // a software trigger is a stream's: the mode follows from it
+    let mode = a
+        .get("--mode")
+        .unwrap_or(if soft.is_some() { "stream" } else { "oneshot" });
     let stream = mode == "stream";
     // analog only: its own rate / samples do
     let rate = a.get("--rate").or(if logic { None } else { a.get("--analog-rate") });
     let samples = a
         .get("--samples")
         .or(if logic { None } else { a.get("--analog-samples") });
-    if stream && (rate.is_none() || a.get("--duration").is_none()) {
+    if stream && soft.is_some() && rate.is_none() {
+        return Err("--soft-trigger: give --rate".into());
+    }
+    if stream && soft.is_none() && (rate.is_none() || a.get("--duration").is_none()) {
         return Err("--mode stream: give --rate and --duration".into());
     }
     if !stream && (rate.is_none() || samples.is_none()) {
@@ -261,13 +270,46 @@ fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Pat
     req.fast = parse_fast(a.get("--fast"))?;
     req.duration_s = a.get("--duration").map(seconds).transpose()?;
     req.on_loss_stop = a.get("--on-loss").unwrap_or("stop") == "stop";
-    req.segments = a
+    let segments = a
         .get("--segments")
         .map(|s| {
             s.parse::<u64>()
                 .map_err(|_| format!("argument --segments: invalid int value: '{s}'"))
         })
         .transpose()?;
+    if let Some(spec) = soft {
+        // the windows: --pretrigger and --post (or --samples in all) in samples or a time; --segments of them (0:
+        // until --duration or Ctrl-C)
+        let mut t = wireskein_capture::soft::SoftTrigger::parse(spec).map_err(|e| format!("--soft-trigger: {e}"))?;
+        let len = |o: &str| {
+            a.get(o)
+                .map(|v| wireskein_capture::soft::Len::parse(v).map_err(|e| format!("argument {o}: {e}")))
+                .transpose()
+        };
+        t.pre = len("--pretrigger")?.unwrap_or(wireskein_capture::soft::Len::Samples(0));
+        t.post = match (len("--post")?, req.samples) {
+            (Some(p), _) => p,
+            (None, n) if n > 0 => {
+                let pre = t.pre.samples(req.rate_hz as f64);
+                if n <= pre {
+                    return Err("--soft-trigger: --samples in all must be more than --pretrigger".into());
+                }
+                wireskein_capture::soft::Len::Samples(n - pre)
+            }
+            _ => return Err("--soft-trigger: give --post (samples or a time after it) or --samples".into()),
+        };
+        t.count = match segments.unwrap_or(1) {
+            0 => None,
+            n => Some(n),
+        };
+        if t.count.is_none() && a.get("--duration").is_none() {
+            return Err("--soft-trigger with --segments 0 (until stopped): give --duration".into());
+        }
+        req.samples = 0;
+        req.soft_trigger = Some(t);
+    } else {
+        req.segments = segments;
+    }
     if let Some(text) = a.get("--analog") {
         let (list, _) = parse_channels(text)?;
         for (name, id) in list {
@@ -299,7 +341,9 @@ fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Pat
             req.trigger = Some((name.to_string(), kind.to_string()));
         }
     }
-    req.pretrigger = a.get("--pretrigger").map(parse_count).transpose()?;
+    if soft.is_none() {
+        req.pretrigger = a.get("--pretrigger").map(parse_count).transpose()?;
+    }
     req.arm_now = a.get("--arm") == Some("now");
     req.timeout_s = a
         .get("--timeout")
@@ -512,6 +556,29 @@ fn say(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> ExitCode {
             }
         );
     }
+    if let Some(st) = got.meta.get("soft_trigger") {
+        let n = |k: &str| st[k].as_u64().unwrap_or(0);
+        println!(
+            "soft trigger: {}: {} window{} kept{}, {} samples evaluated ({} matches)",
+            st["spec"].as_str().unwrap_or(""),
+            n("kept"),
+            if n("kept") != 1 { "s" } else { "" },
+            if n("short") > 0 {
+                format!(" ({} cut short)", n("short"))
+            } else {
+                String::new()
+            },
+            n("evaluated_samples"),
+            n("found"),
+        );
+        if n("skipped_samples") > 0 || n("missed") > 0 {
+            eprintln!(
+                "note: the trigger's evaluator was slower than the stream: it skipped {} samples ({} triggers found                  too late); the data is whole, the search was not",
+                n("skipped_samples"),
+                n("missed")
+            );
+        }
+    }
     if let Some(odd) = got
         .meta
         .get("repeat")
@@ -585,5 +652,42 @@ mod tests {
         let (c, r) = parse_channels("A=GPIO30,B=GPIO31/any_low:64,C").unwrap();
         assert_eq!(c[2], ("C".into(), "C".into()));
         assert_eq!(r, vec![("B".to_string(), ("any_low".to_string(), 64))]);
+    }
+
+    #[test]
+    fn a_software_trigger_from_the_command_line() {
+        // the demo's counter: A = D3 rises at i % 16 == 8, B = D6 is high in [64, 128): the first match is 72
+        let dir = std::env::temp_dir().join(format!("wsk-cli-soft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("t.wireskein");
+        let args: Vec<String> = [
+            "--source",
+            "demo:?lines=8",
+            "--channels",
+            "A=D3,B=D6",
+            "--rate",
+            "1M",
+            "--soft-trigger",
+            "A=rise,B=1",
+            "--pretrigger",
+            "20us",
+            "--post",
+            "100",
+            "--segments",
+            "2",
+            "-o",
+            out.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(format!("{:?}", capture(&args)), format!("{:?}", ExitCode::SUCCESS));
+        let back = wireskein_io::read(&out).unwrap();
+        assert_eq!(back.layout, "segments");
+        let w: Vec<(Option<i64>, i64)> = back.parts.iter().map(|p| (p.tick0, p.ticks)).collect();
+        assert_eq!(w, vec![(Some(52), 120), (Some(180), 120)]);
+        assert_eq!(back.parts[1].meta["trigger_tick"], 20);
+        assert_eq!(back.meta["soft_trigger"]["spec"], "A=rise,B=1");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

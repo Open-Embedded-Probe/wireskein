@@ -221,6 +221,45 @@ impl SoftTrigger {
     pub fn ring(&self) -> u64 {
         self.ring_bytes.unwrap_or(RING_BYTES)
     }
+    /// From JSON (Python's request, a form's settings): `{"spec": SPEC, "pretrigger": N | "20us", "post": N | "1ms",
+    /// "count": N | null (until stopped), "ring_bytes": N | null}`.
+    pub fn from_json(v: &serde_json::Value) -> std::result::Result<SoftTrigger, String> {
+        let spec = v.get("spec").and_then(|s| s.as_str()).ok_or("soft_trigger: its spec")?;
+        let mut t = SoftTrigger::parse(spec)?;
+        let len = |k: &str| -> std::result::Result<Option<Len>, String> {
+            match v.get(k) {
+                None | Some(serde_json::Value::Null) => Ok(None),
+                Some(serde_json::Value::String(s)) => Len::parse(s).map(Some),
+                Some(x) => x
+                    .as_u64()
+                    .map(|n| Some(Len::Samples(n)))
+                    .ok_or(format!("soft_trigger: {k}: samples or a time")),
+            }
+        };
+        if let Some(p) = len("pretrigger")? {
+            t.pre = p;
+        }
+        if let Some(p) = len("post")? {
+            t.post = p;
+        }
+        if let Some(c) = v.get("count") {
+            t.count = match c {
+                serde_json::Value::Null => None,
+                c => Some(c.as_u64().ok_or("soft_trigger: count: a number or null")?),
+            };
+        }
+        t.ring_bytes = v.get("ring_bytes").and_then(|x| x.as_u64());
+        Ok(t)
+    }
+    /// As `from_json` takes it.
+    pub fn to_json(&self) -> serde_json::Value {
+        let len = |l: Len| match l {
+            Len::Samples(n) => serde_json::json!(n),
+            Len::Seconds(_) => serde_json::json!(l.to_text()),
+        };
+        serde_json::json!({"spec": self.condition.to_spec(), "pretrigger": len(self.pre), "post": len(self.post),
+                           "count": self.count, "ring_bytes": self.ring_bytes})
+    }
     /// The lines it reads, by name.
     pub fn lines(&self) -> Vec<String> {
         self.condition.lines()
@@ -1777,6 +1816,11 @@ mod tests {
             assert!(Condition::parse(bad).is_err(), "{bad}");
         }
         assert_eq!(Len::parse("20us").unwrap(), Len::Seconds(20e-6));
+        let mut t = SoftTrigger::parse("A=rise").unwrap();
+        t.pre = Len::Seconds(20e-6);
+        t.post = Len::Samples(500);
+        t.count = None;
+        assert_eq!(SoftTrigger::from_json(&t.to_json()).unwrap(), t);
         assert_eq!(Len::parse("10k").unwrap(), Len::Samples(10_000));
     }
 

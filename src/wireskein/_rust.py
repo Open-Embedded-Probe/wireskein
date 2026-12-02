@@ -724,7 +724,8 @@ def _request_doc(req) -> dict:
            "spool_dir": req.spool_dir, "glitch_filter_ns": req.glitch_filter_ns,
            "threshold_v": getattr(req, "threshold_v", None),
            "analog": [[n, cid, fe] for n, cid, fe in req.analog], "analog_rate_hz": req.analog_rate_hz,
-           "analog_samples": req.analog_samples, "fast": None if req.fast is None else [int(r) for r in req.fast]}
+           "analog_samples": req.analog_samples, "fast": None if req.fast is None else [int(r) for r in req.fast],
+           "soft_trigger": getattr(req, "soft_trigger", None)}
 
 
 def source_capture(source: str, req) -> tuple[dict, list]:

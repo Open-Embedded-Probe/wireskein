@@ -73,6 +73,11 @@ class Request:
                                              # this dropped (the width it used: meta.probe.glitch_filter_ns)
     threshold_v: float | None = None         # the logic threshold in volts, for a device that sets one (the Rust
                                              # drivers; meta.probe.threshold_v)
+    soft_trigger: dict | None = None         # stream: a trigger the host decides (the Rust drivers of a device that
+                                             # streams): {"spec": "A=rise,B=1", "pretrigger": N or "20us", "post": N
+                                             # or "1ms", "count": N or None (until duration_s or a stop)}; only the
+                                             # windows around its triggers are kept, each a part (layout "segments");
+                                             # duration_s then the longest it runs (docs/capturing.md)
 
     def __post_init__(self):
         names = [n for n, _ in self.channels] + [n for n, *_ in self.analog]
@@ -96,7 +101,16 @@ class Request:
                 raise ValueError("repeat: logic channels only (an analog track in repeat is not done yet)")
         elif self.segments is not None:
             raise ValueError("segments is for repeat only")
-        if self.mode == "stream" and not (self.duration_s and self.duration_s > 0):
+        if self.soft_trigger is not None:
+            if self.mode != "stream":
+                raise ValueError("a software trigger is for a stream (mode stream): the host reads every sample")
+            if self.trigger is not None or self.analog:
+                raise ValueError("a software trigger: logic lines, and not with the device's own trigger")
+            if not isinstance(self.soft_trigger, dict) or not self.soft_trigger.get("spec"):
+                raise ValueError("soft_trigger: {'spec': ..., 'pretrigger': ..., 'post': ..., 'count': ...}")
+            if self.soft_trigger.get("count") is None and not self.duration_s:
+                raise ValueError("a software trigger until stopped (count None): give duration_s")
+        elif self.mode == "stream" and not (self.duration_s and self.duration_s > 0):
             raise ValueError("a stream needs a duration (seconds)")
         if self.arm not in ("pretrigger", "now"):
             raise ValueError(f"arm {self.arm!r}: pretrigger or now")

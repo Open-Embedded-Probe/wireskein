@@ -23,6 +23,8 @@
 //!                  --mode stream --duration T | --mode repeat --segments K --samples N) [--trigger NAME:KIND]
 //!                  [--pretrigger N] [--arm pretrigger|now] [--timeout S] [--on-loss stop|continue]
 //!                  [--glitch-filter NS] [--note TEXT] -o OUT
+//!     wireskein-rs capture --source KIND:ADDRESS --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
+//!                  (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
 //!     wireskein-rs --version
 //!     wireskein-rs --definitions DIR ... SUBCOMMAND ...   (a definitions directory's device packs, devices/)
 //!

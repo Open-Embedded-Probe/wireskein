@@ -26,6 +26,12 @@ def capture(target: str, req: Request) -> Result:
     from .. import _rust
     if _rust.captures(target, req):                     # WIRESKEIN_RUST=capture (wireskein._rust): wireskein-oep
         return _from_rust(*_rust.source_capture("oep:" + target, req))
+    if getattr(req, "soft_trigger", None) is not None:
+        # a software trigger rides on the Rust drivers' shared flow: wireskein-oep, whatever WIRESKEIN_RUST says
+        if _rust.built() and _rust.oep_route(target) is not None:
+            return _from_rust(*_rust.source_capture("oep:" + target, req))
+        raise ValueError("a software trigger needs the Rust driver (wireskein-oep, built into the wheel) and a probe "
+                         "on a route it opens")
     if getattr(req, "threshold_v", None) is not None:
         raise ValueError("--threshold is set by the Rust driver (wireskein-oep): this route goes through "
                          "oep-client-python, which does not set one")

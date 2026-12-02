@@ -8,6 +8,8 @@
     wireskein capture --source oep:PORT|sigrok:DRIVER --channels NAME=ID,... --rate 20M --samples 1M
                       [--trigger NAME:rise|fall|both|high|low | NAME:rise|fall|high|low:VOLTS] [--pretrigger N]
                       [--note TEXT] -o OUT.wireskein
+    wireskein capture --source demo:|oep:... --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
+                      (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
@@ -423,6 +425,30 @@ def _volts(text: str) -> float:
         raise argparse.ArgumentTypeError(f"invalid volts: {text!r}") from None
 
 
+def _soft_trigger(args) -> dict | None:
+    """--soft-trigger SPEC with its window (--pretrigger, --post or --samples in all) and --segments (0: until
+    --duration) as Request.soft_trigger."""
+    if not args.soft_trigger:
+        return None
+    from . import sources
+    pre = args.pretrigger or "0"
+    if args.post:
+        post = args.post
+    elif args.samples:
+        if pre.rstrip().endswith("s"):
+            raise ValueError("--soft-trigger: a --pretrigger time goes with --post (samples or a time after it)")
+        n, p = sources.parse_count(args.samples), sources.parse_count(pre)
+        if n <= p:
+            raise ValueError("--soft-trigger: --samples in all must be more than --pretrigger")
+        post = n - p
+    else:
+        raise ValueError("--soft-trigger: give --post (samples or a time after it) or --samples")
+    count = 1 if args.segments is None else args.segments
+    if count == 0 and not args.duration:
+        raise ValueError("--soft-trigger with --segments 0 (until stopped): give --duration")
+    return {"spec": args.soft_trigger, "pretrigger": pre, "post": post, "count": count or None}
+
+
 def capture_cmd(args) -> None:
     from . import sources
     if args.list:
@@ -443,18 +469,24 @@ def capture_cmd(args) -> None:
     logic = sources.parse_channels(args.channels or "")
     rate = args.rate or (args.analog_rate if not logic else None)        # analog only: its own rate / samples do
     samples = args.samples or (args.analog_samples if not logic else None)
-    stream = args.mode == "stream"
-    if stream and not (rate and args.duration):
+    soft = _soft_trigger(args)
+    mode = args.mode or ("stream" if soft else "oneshot")     # a software trigger is a stream's
+    stream = mode == "stream"
+    if stream and soft is not None and not rate:
+        raise ValueError("--soft-trigger: give --rate")
+    if stream and soft is None and not (rate and args.duration):
         raise ValueError("--mode stream: give --rate and --duration")
     if not stream and (not rate or not samples):
         need = "--rate and --samples" if logic else "--analog-rate (or --rate) and --analog-samples (or --samples)"
         raise ValueError(f"give {need}")
     req = sources.Request(
-        channels=logic, rate_hz=sources.parse_count(rate), samples=sources.parse_count(samples) if samples else 0,
-        mode=args.mode, duration_s=_seconds(args.duration) if args.duration else None, on_loss=args.on_loss,
-        segments=args.segments,
+        channels=logic, rate_hz=sources.parse_count(rate),
+        samples=sources.parse_count(samples) if samples and soft is None else 0,
+        mode=mode, duration_s=_seconds(args.duration) if args.duration else None, on_loss=args.on_loss,
+        segments=args.segments if soft is None else None, soft_trigger=soft,
         trigger=sources.parse_trigger(args.trigger) if args.trigger else None,
-        pretrigger=sources.parse_count(args.pretrigger) if args.pretrigger else None, timeout_s=args.timeout,
+        pretrigger=sources.parse_count(args.pretrigger) if args.pretrigger and soft is None else None,
+        timeout_s=args.timeout,
         arm=args.arm,
         analog=sources.parse_analog(args.analog) if args.analog else [],
         analog_rate_hz=sources.parse_count(args.analog_rate) if args.analog_rate else None,
@@ -518,6 +550,16 @@ def capture_cmd(args) -> None:
               + (f" over {read_s:.2f} s" if read_s is not None else "")
               + (f" ({kb / read_s:.1f} KB/s)" if read_s else "")
               + (f"; the link failed: {st['failed']}" if st.get("failed") else ""))
+    soft_meta = meta.get("soft_trigger") or ((raw or {}).get("meta") or {}).get("soft_trigger")
+    if soft_meta:
+        kept = soft_meta.get("kept", 0)
+        print(f"soft trigger: {soft_meta.get('spec')}: {kept} window{'s' if kept != 1 else ''} kept"
+              + (f" ({soft_meta['short']} cut short)" if soft_meta.get("short") else "")
+              + f", {soft_meta.get('evaluated_samples', 0)} samples evaluated ({soft_meta.get('found', 0)} matches)")
+        if soft_meta.get("skipped_samples") or soft_meta.get("missed"):
+            print(f"note: the trigger's evaluator was slower than the stream: it skipped "
+                  f"{soft_meta.get('skipped_samples', 0)} samples ({soft_meta.get('missed', 0)} triggers found too "
+                  f"late); the data is whole, the search was not", file=sys.stderr)
     odd = ((raw or {}).get("meta", {}).get("repeat") or {}).get("without_trigger")
     if odd:                                      # the probe's: rearm 1 asks a trigger for every segment (capture §2.1)
         print(f"note: {len(odd)} of the {len(raw['parts'])} acquisitions came without a trigger (parts "
@@ -823,11 +865,20 @@ def main() -> None:
     cp.add_argument("--trigger", default=None, help="NAME:rise|fall|both|high|low on a logic channel, or "
                     "NAME:rise|fall|high|low:VOLTS on an analog one (crossing or staying beyond it); with analog channels "
                     "every track is cut on the one event (OEP capture-group trigger source). Default: start at once")
-    cp.add_argument("--mode", choices=("oneshot", "stream", "repeat"), default="oneshot",
+    cp.add_argument("--mode", choices=("oneshot", "stream", "repeat"), default=None,
                     help="oneshot (--samples, in the probe's memory), stream (--duration, sent as it is taken: "
                          "longer than the probe's memory; logic channels started at once) or repeat (--segments "
-                         "acquisitions of --samples: with --trigger one per trigger, into one file as its parts)")
-    cp.add_argument("--segments", type=int, default=None, help="repeat: how many acquisitions")
+                         "acquisitions of --samples: with --trigger one per trigger, into one file as its parts); "
+                         "default oneshot, stream with --soft-trigger")
+    cp.add_argument("--segments", type=int, default=None,
+                    help="repeat: how many acquisitions; --soft-trigger: how many windows (default 1; 0: until "
+                         "--duration)")
+    cp.add_argument("--soft-trigger", default=None, metavar="SPEC",
+                    help="a stream's trigger decided on the host, for a device that streams (the Rust drivers): "
+                         "a pattern 'A=rise,B=1', a width 'A=fall,pulse(A)>10us', stages 'A=rise; B=fall,within=5us', "
+                         "a decoded value 'uart(RX,115200)=0x55', 'i2c(SCL,SDA)=0x50/w', 'spi(CLK,MOSI,CS)=0xa5'; "
+                         "only the windows around it are kept (docs/capturing.md)")
+    cp.add_argument("--post", default=None, help="--soft-trigger: samples (or a time, 1ms) kept after each trigger")
     cp.add_argument("--duration", default=None, help="stream: how long, e.g. 2s, 500ms")
     cp.add_argument("--glitch-filter", type=int, default=None, metavar="NS",
                     help="oep: the probe drops pulses shorter than NS on every logic line (steadier reading; spikes "
@@ -837,7 +888,8 @@ def main() -> None:
     cp.add_argument("--on-loss", choices=("stop", "continue"), default="stop",
                     help="stream: when the probe drops data, stop there (default) or go on to the end; either way "
                          "what was taken is kept and the capture fails (exit 1)")
-    cp.add_argument("--pretrigger", default=None, help="samples kept before the trigger")
+    cp.add_argument("--pretrigger", default=None,
+                    help="samples kept before the trigger (with --soft-trigger: or a time, 20us)")
     cp.add_argument("--arm", choices=("pretrigger", "now"), default="pretrigger",
                     help="look for the trigger once the pretrigger is there (default: always that many samples before "
                          "it) or at once (an early trigger leaves fewer; OEP trigger_opts arm 0)")
