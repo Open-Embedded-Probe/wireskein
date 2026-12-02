@@ -313,6 +313,17 @@ impl WaveInput {
             if let Some(i) = hit {
                 cmds.push(Command::ShowSection(i));
             }
+        } else if y >= a.band_t && y < a.band_b && x >= a.plot_l {
+            // a band of the tools' findings: what it stands for shown
+            let px = x - a.plot_l;
+            let row = ((y - a.band_t - 1.0) / crate::paint::BAND_ROW_H).floor();
+            if let Some(b) = s
+                .bands_in(&vp)
+                .into_iter()
+                .find(|b| b.kind.row() as f32 == row && px >= b.x0 - 2.0 && px <= b.x1 + 2.0)
+            {
+                cmds.push(b.command());
+            }
         } else if x < a.plot_l && y >= a.lanes_top {
             if let Some((lane, _)) = s.lane_at(lane_y)
                 && let LaneKind::Group(id) = lane.kind

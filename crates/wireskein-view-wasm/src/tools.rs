@@ -41,6 +41,10 @@ pub fn state(s: &Session) -> Value {
             "shown": s.periods.shown,
             "view": s.period_view(),
         },
+        // the buses whose value a pattern or a limit can read (`busval`), with what the screen calls them
+        "buses": s.bus_sources().into_iter().map(|(src, label)| json!({"source": src, "label": label})).collect::<Vec<_>>(),
+        // the tools' findings drawn as bands on the waveform (`bands`)
+        "bands": s.bands,
         "pattern": {
             "pattern": p.pattern,
             "stages": p.stages,

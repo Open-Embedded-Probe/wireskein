@@ -12,6 +12,7 @@
 use serde::Serialize;
 use wireskein_view::analog::AnalogView;
 use wireskein_view::ann::Status;
+use wireskein_view::bands::BandKind;
 use wireskein_view::layout::{LaneKind, Rgba};
 use wireskein_view::overview::{MarkKind, SpanKind};
 use wireskein_view::run::RunStatus;
@@ -86,6 +87,9 @@ pub const MINIMAP_H: f32 = 30.0;
 pub const STRIP_H: f32 = 6.0;
 pub const RULER_H: f32 = 22.0;
 pub const SECT_H: f32 = 16.0;
+/// a row of the tools' bands (limits' failures, pattern hits, delays out of line) and the three together
+pub const BAND_ROW_H: f32 = 5.0;
+pub const BANDS_H: f32 = BAND_ROW_H * 3.0 + 2.0;
 
 /// Where the parts of a wave panel are (y from its top; the plot from `plot_l` to the right edge).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -102,14 +106,18 @@ pub struct Areas {
     /// the run's sections (as tall as 0 without a run)
     pub sect_t: f32,
     pub sect_b: f32,
+    /// the tools' bands (as tall as 0 without any)
+    pub band_t: f32,
+    pub band_b: f32,
     pub lanes_top: f32,
 }
 
 impl Areas {
-    pub fn new(w: f32, h: f32, has_run: bool) -> Areas {
+    pub fn new(w: f32, h: f32, has_run: bool, has_bands: bool) -> Areas {
         let mm_b = MINIMAP_H - STRIP_H;
         let ruler_b = MINIMAP_H + RULER_H;
         let sect_b = ruler_b + if has_run { SECT_H } else { 0.0 };
+        let band_b = sect_b + if has_bands { BANDS_H } else { 0.0 };
         Areas {
             w,
             h,
@@ -121,7 +129,9 @@ impl Areas {
             ruler_b,
             sect_t: ruler_b,
             sect_b,
-            lanes_top: sect_b + 2.0,
+            band_t: sect_b,
+            band_b,
+            lanes_top: band_b + 2.0,
         }
     }
     pub fn plot_w(&self) -> f32 {
@@ -507,6 +517,41 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             theme(pal::DIM),
             LEFT + MIDDLE,
             10.5,
+            2,
+        );
+    }
+
+    // ---------------------------------------------------------------- the tools' bands
+    if a.band_b > a.band_t {
+        for b in &scene.bands {
+            let y0 = a.band_t + 1.0 + b.kind.row() as f32 * BAND_ROW_H;
+            let (x0, x1) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(w));
+            let x1 = x1.max(x0 + 2.0);
+            let c = match b.kind {
+                BandKind::Limits => pal::FAIL,
+                BandKind::Pattern => pal::CURSOR_A,
+                BandKind::Delays if b.strong => pal::FAIL,
+                BandKind::Delays => pal::OK + 2,
+            };
+            p.rect(
+                x0,
+                y0,
+                x1,
+                y0 + BAND_ROW_H - 1.0,
+                theme(c),
+                if b.current { 1.0 } else { 0.7 },
+            );
+            if b.current {
+                p.outline(x0, y0, x1, y0 + BAND_ROW_H - 1.0, theme(pal::TEXT), 1.0, 1.0);
+            }
+        }
+        p.text(
+            6.0,
+            (a.band_t + a.band_b) / 2.0,
+            tr(s, "bands.title"),
+            theme(pal::DIM),
+            LEFT + MIDDLE,
+            10.0,
             2,
         );
     }

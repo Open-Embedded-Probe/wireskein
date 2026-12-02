@@ -347,7 +347,7 @@ impl Core {
     pub fn frame(&mut self, view: u32, w: f32, h: f32, char_px: f32, dt: f32) -> Vec<f32> {
         let id = ViewId(view);
         let has_run = !self.s.run_sections().is_empty();
-        let a = Areas::new(w, h, has_run);
+        let a = Areas::new(w, h, has_run, self.s.has_bands());
         let wi = self.waves.entry(view).or_default();
         wi.areas = Some(a);
         let coast = wi.coast(dt);
