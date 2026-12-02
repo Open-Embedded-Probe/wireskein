@@ -3,7 +3,9 @@
 //! the CLI's `--hint`), and the definitions directories whose device packs the analysis reads.
 //!
 //! Hints only narrow what is tried: a reading refused is not tried, a reading across a group's edge is not tried,
-//! a line named for a protocol and role is read only so; nothing is claimed on a hint alone. They are kept with the
+//! a line named for a protocol and role is read only so, under the settings given with it (a UART's baud, data bits,
+//! parity, stop bits and idle level; an SPI's mode and bit order; I2C's SCL rate; CAN's bitrate: the bus's
+//! `params`); nothing is claimed on a hint alone. They are kept with the
 //! session and in the recording (`view/hints.json`, wireskein-format §5.6) as the analyze hints object they make,
 //! so `wireskein analyze --hint @hints.json` reads the same.
 
@@ -18,8 +20,8 @@ use serde_json::{Map, Value, json};
 pub enum Hint {
     /// not this: a reading of `protocol` on exactly these lines is refused (the engine's `reject`)
     Not { protocol: String, lines: Vec<String> },
-    /// it is this protocol on these lines (role → line), with these settings (the baud rate is the one the analysis
-    /// takes; the engine's `pins` and `buses`)
+    /// it is this protocol on these lines (role → line), with these settings (the engine's `pins`, with the baud,
+    /// and `buses`, with every setting in its `params`: each narrows the readings of the bus)
     Is(ManualBus),
     /// these lines are one bus: a reading takes all its lines from them or none (the engine's `groups`)
     Group { lines: Vec<String> },
@@ -320,6 +322,34 @@ mod tests {
         want.sort_by_key(|h| format!("{h:?}"));
         assert_eq!(back, want);
         assert_eq!(analyze_hints(&[], &[]), json!({}));
+        // every setting of the form goes with its bus (the analysis narrows the bus's readings by each: a UART's
+        // character, an SPI's mode and bit order), the baud with each pin too
+        let set = vec![
+            Hint::Is(bus(
+                "uart",
+                &[("data", "B")],
+                json!({"baud": 9600, "data_bits": 7, "parity": "even", "stop_bits": 2}),
+            )),
+            Hint::Is(bus(
+                "spi",
+                &[("clk", "C"), ("mosi", "D")],
+                json!({"mode": 1, "bit_order": "lsb"}),
+            )),
+        ];
+        let v = analyze_hints(&set, &[]);
+        assert_eq!(
+            v["buses"][0]["params"],
+            json!({"baud": 9600, "data_bits": 7, "parity": "even", "stop_bits": 2})
+        );
+        assert_eq!(v["buses"][1]["params"], json!({"mode": 1, "bit_order": "lsb"}));
+        assert_eq!(
+            v["pins"]["B"],
+            json!({"protocol": "uart", "role": "data", "baud": 9600})
+        );
+        assert_eq!(from_analyze(&v), set);
+        for h in &set {
+            assert_eq!(h.check(&["B".into(), "C".into(), "D".into()]), None, "{h:?}");
+        }
         // a pin hint written by hand: a bus of its one line
         let h = from_analyze(&json!({"pins": {"TX": {"protocol": "uart", "role": "data", "baud": 115200}}}));
         assert_eq!(

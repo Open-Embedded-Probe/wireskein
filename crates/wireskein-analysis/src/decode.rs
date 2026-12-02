@@ -621,7 +621,11 @@ fn bus(
                 fit["verdict"] = json!(v);
             }
             let (mut res, devs) = result_of(n, b, depth, &devices);
-            if b.protocol == "spi" && b.params.get("bit_order").and_then(|v| v.as_str()) == Some("lsb") {
+            // (a reading the engine read so already, the spec's bit order a hint to it, is as it is)
+            if b.protocol == "spi"
+                && b.params.get("bit_order").and_then(|v| v.as_str()) == Some("lsb")
+                && params.get("bit_order").and_then(|v| v.as_str()) != Some("lsb")
+            {
                 lsb_first(&mut res, b);
                 params.insert("bit_order".into(), json!("lsb"));
             }

@@ -65,6 +65,8 @@ class RateBlocks:
     pin: str
     idle: int
     blocks: list[tuple[int, int, float]]   # (start_sample, end_sample, unit)
+    # a hint's settings of the line (staged.uart_given: "lengths", "stop_bits", "parity"), narrowing the reading
+    given: dict | None = None
 
     def nbytes(self) -> int:
         return 20 * len(self.blocks)
@@ -701,12 +703,18 @@ def block_chars(cap, sv: Survey, rb: RateBlocks) -> list[tuple[tuple[int, int, f
     used (a 2-stop-bit line decodes correctly with 1 stop bit)."""
     from .survey import char_length
     out = []
+    given = rb.given or {}
+    lengths = given.get("lengths")
     for blk in rb.blocks:
         s0, s1, u = blk
         cands = char_length(cap, rb.pin, rb.idle, u, s0, s1)
         if not cands:
             out.append((blk, [], None))
             continue
+        if lengths:
+            # a character's length the hints give (its data bits and parity): read at it only
+            kept = [(l, r) for l, r in cands if l in lengths]
+            cands = kept or [(min(lengths), 0.0)]
         best = cands[0][1]
         L = min(l for l, r in cands if r >= best - 0.02)
         ch = chars(cap, async_symbols_segment(cap, sv, rb.pin, s0, s1, u, rb.idle), L)
@@ -716,8 +724,20 @@ def block_chars(cap, sv: Survey, rb: RateBlocks) -> list[tuple[tuple[int, int, f
             ch2 = chars(cap, async_symbols_segment(cap, sv, rb.pin, s0, s1, u2, rb.idle), L)
             if int(ch2.ok.sum()) >= int(ch.ok.sum()):
                 blk, ch = (s0, s1, u2), ch2
+        if given.get("stop_bits", 1) > 1:
+            stop_held(ch, blk[2], given["stop_bits"])
         out.append((blk, cands, ch))
     return out
+
+
+def stop_held(ch: "Chars", u: float, stop_bits: float) -> None:
+    """A hint's stop bits (more than one): a character the next one starts within its stop bits (less half a bit) is
+    not framed so (a receiver of 2 stop bits takes the next start for a stop bit's break)."""
+    if len(ch.start) < 2:
+        return
+    gap = np.diff(ch.start.astype(np.float64))
+    short = gap < (ch.bits - 1 + stop_bits - 0.5) * u
+    ch.ok[:-1] &= ~short
 
 
 REFIT_MIN = 0.002      # a refitted bit time this close to the estimate reads the same: not read again

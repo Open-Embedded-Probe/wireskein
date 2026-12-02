@@ -319,6 +319,7 @@ def _tight_windows(pin, idle: int, sv, n: int) -> float:
 
 UART_CLOCK_LIKE = 0.2     # a UART's score falls from here (clock-like: a line of pulses), by up to a half at 0.7
 UART_SYNC = 0.2           # ... and from here (keeping to a clock: synchronous data), to nothing at 0.5
+UART_OVERSAMPLED = 1.5   # a bit this many periods of a clock or more: no data of it (once a period at most; between 1 and 2)
 UART_GATE_KEEPS = 0.5     # a clock's gate keeping under this share of a line's changes: the line as it is
 UART_SYNC_EDGES = 2.5     # changes a clock period past which a line is no synchronous data of that clock ...
 UART_SYNC_PERIODS = 32    # ... measured over this many of its periods or more
@@ -371,26 +372,37 @@ UART_PARITY_MIN = 8       # ... of this many at least, the bit taking both value
 UART_PARITY_BOTH = 0.05
 
 
-def uart_parity(v: np.ndarray, nbits: int) -> tuple[str, int] | None:
+def uart_parity(v: np.ndarray, nbits: int, given: str | None = None) -> tuple[str, int] | None:
     """("even" | "odd", data bits) where a character's last bit is the parity of the ones before it: 7 data bits and
     a parity are as long as 8 without one, and read as 8 the parity is taken for the eighth data bit (a 7E1 line's
     "Hello" as c8 e5 ec ec ef). A last bit that never changes (0 in ASCII sent as 8N1) is no parity: it holds for
-    one of the two by the characters' luck."""
-    if nbits < 6 or len(v) < UART_PARITY_MIN:
+    one of the two by the characters' luck. given: a hint's parity ("none": no parity read; "even" / "odd": only that
+    one, where it holds)."""
+    if given == "none" or nbits < 6 or len(v) < (1 if given else UART_PARITY_MIN):
         return None
     d = nbits - 1
     last = (v >> d) & 1
-    if not UART_PARITY_BOTH <= float(last.mean()) <= 1 - UART_PARITY_BOTH:
+    # (a parity given is that bit whatever its values: only whether it holds is asked)
+    if not given and not UART_PARITY_BOTH <= float(last.mean()) <= 1 - UART_PARITY_BOTH:
         return None
     ones = np.zeros(len(v), np.int64)
     for b in range(d):
         ones ^= (v >> b) & 1
     even = float(np.mean(last == ones))
-    if even >= UART_PARITY_HOLDS:
+    if even >= UART_PARITY_HOLDS and given in (None, "even"):
         return "even", d
-    if 1 - even >= UART_PARITY_HOLDS:
+    if 1 - even >= UART_PARITY_HOLDS and given in (None, "odd"):
         return "odd", d
     return None
+
+
+def uart_oversampled(line, u: float, clock, period: float | None) -> bool:
+    """A line of bits each two periods of a clock or more (UART_OVERSAMPLED), both clean (no two changes within a
+    quarter of a bit, of a period): no data of that clock, whose data changes as often as once a period."""
+    def clean(e, w):
+        e = np.asarray(e, np.int64)
+        return len(e) < 2 or float(np.diff(e).min()) >= w
+    return bool(period) and u >= UART_OVERSAMPLED * period and clean(line, u / 4) and clean(clock, period / 4)
 
 
 class UartPlugin:
@@ -418,7 +430,8 @@ class UartPlugin:
         if n < 2:
             return []
         v = np.concatenate(vals)
-        parity = uart_parity(v, (blocks[0][2].bits if blocks[0][2] else 10) - 2)
+        parity = uart_parity(v, (blocks[0][2].bits if blocks[0][2] else 10) - 2,
+                             (getattr(rb, "given", None) or {}).get("parity"))
         if parity:
             v = v & ((1 << parity[1]) - 1)
         framing = ok_n / n
@@ -467,16 +480,23 @@ class UartPlugin:
             if len(view.channel(rb.pin).edges) < UART_GATE_KEEPS * len(V.gated(np.asarray(c.cap.channel(rb.pin).edges, np.int64), 3)):
                 return r.data_score
             return min(r.data_score, survey_mod.pair_relation(view, vc, rb.pin).data_score)
+        # (not a clock the line's bit is two periods of or more, both clean: the data of a clock changes as often as
+        # once a period; a line of bits of several periods each - a UART beside an unrelated clock that divides its
+        # bit time, every change of the line on the clock's edges - is read by its characters, the clocked readings
+        # of it its rivals. A bounced line's or clock's runs are cut, no measure of that: uart_oversampled)
         sync = max((kept(k, r) * c.sv.clocks[k].clock_score for (k, o), r in c.sv.pairs.items()
                     if o == rb.pin and k != rb.pin and k in c.sv.clocks
-                    and (c.sv.clocks[k].period or 0) >= SYNC_MIN_PERIOD), default=0.0)
+                    and (c.sv.clocks[k].period or 0) >= SYNC_MIN_PERIOD
+                    and not uart_oversampled(pin.edges, u_main, c.cap.channel(k).edges, c.sv.clocks[k].period)),
+                   default=0.0)
         # and as it is with bounces taken out of both lines (pulses under a quarter of the UART's bit): a bounce at
         # each change of an SPI's MISO and clock takes its keeping from 0.99 to 0.14, and the line, read through the
         # same bounces as characters at the SPI's rate, would be a UART (2026-11-21, synth-mixed-156 with bounces)
         k_b = int(u_main / 4)
         if sync < UART_SYNC + 0.3 and k_b >= 2:
             for (k, o), r in c.sv.pairs.items():
-                if o != rb.pin or k == rb.pin or k not in c.sv.clocks or r.data_score < UART_BOUNCED_PAIR:
+                if (o != rb.pin or k == rb.pin or k not in c.sv.clocks or r.data_score < UART_BOUNCED_PAIR
+                        or uart_oversampled(pin.edges, u_main, c.cap.channel(k).edges, c.sv.clocks[k].period)):
                     continue
                 rd = survey_mod.despiked_relation(c.cap, k, rb.pin, k_b)
                 if rd is not None:
@@ -1435,6 +1455,108 @@ def _hint_keeps(protocol: str, lines: set, rejects: list, groups: list) -> bool:
     return not any(g & lines and not lines <= g for g in groups)
 
 
+def _settings(hints: dict | None) -> list:
+    """The settings the hints give a protocol on some lines ([(protocol, {role: line}, {key: value})]): each named
+    bus's `params`, and each pin hint's keys besides its protocol and role (`baud`, and a decode spec's params). They
+    narrow the readings of that protocol on those lines (docs/analysis-format.md §4.1)."""
+    h = hints or {}
+    out = []
+    for b in h.get("buses") or []:
+        if b.get("protocol") and isinstance(b.get("pins"), dict) and b.get("params"):
+            out.append((b["protocol"], dict(b["pins"]), dict(b["params"])))
+    for line, i in (h.get("pins") or {}).items():
+        rest = {k: v for k, v in i.items() if k not in ("protocol", "role")}
+        if i.get("protocol") and rest:
+            out.append((i["protocol"], {i.get("role") or "": line}, rest))
+    return out
+
+
+def _given(settings: list, protocol: str, lines) -> dict:
+    """The settings of `protocol` on any of `lines`, merged (a bus's params, then its pins' keys)."""
+    out: dict = {}
+    for p, roles, params in settings:
+        if p == protocol and set(roles.values()) & set(lines):
+            out.update(params)
+    return out
+
+
+def spi_edge(params: dict) -> str | None:
+    """The sampling edge a hint's SPI settings give: `sample_edge`, else `mode` (0-3), else `cpol` and `cpha`; the
+    leading edge where CPHA is 0 (rise for mode 0 and 3, as decode's)."""
+    e = params.get("sample_edge")
+    if e in ("rise", "fall"):
+        return e
+    try:
+        if params.get("mode") is not None:
+            cpol, cpha = int(params["mode"]) >> 1 & 1, int(params["mode"]) & 1
+        elif params.get("cpol") is not None and params.get("cpha") is not None:
+            cpol, cpha = int(params["cpol"]), int(params["cpha"])
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return "rise" if cpol == cpha else "fall"
+
+
+def uart_given(params: dict) -> dict:
+    """A UART line's settings as the reading takes them: `idle` (0 / 1), `parity` (none / even / odd), `data_bits`
+    with it the character's `lengths` (start, data, parity, one stop; both with and without a parity where none is
+    given), `stop_bits` (more than one: a character's next one starts no sooner), `baud`."""
+    out: dict = {}
+    if params.get("idle") in (0, 1):
+        out["idle"] = int(params["idle"])
+    if params.get("parity") in ("none", "even", "odd"):
+        out["parity"] = params["parity"]
+    d = params.get("data_bits")
+    if isinstance(d, (int, float)) and 5 <= d <= 9 and int(d) == d:
+        out["data_bits"] = int(d)
+        par = out.get("parity")
+        out["lengths"] = [2 + int(d) + (par != "none")] if par else [2 + int(d), 3 + int(d)]
+    s = params.get("stop_bits")
+    if isinstance(s, (int, float)) and 1 <= s <= 2:
+        out["stop_bits"] = float(s)
+    if isinstance(params.get("baud"), (int, float)) and params["baud"] > 0:
+        out["baud"] = float(params["baud"])
+    return out
+
+
+SETTING_RATE_TOL = 0.03   # a reading's rate (a UART's baud, CAN's bitrate) this near the one given is that one
+
+
+def setting_keeps(protocol: str, roles: dict, params: dict, settings: list) -> bool:
+    """Whether a reading of `protocol` on `roles` with `params` keeps to the settings the hints give it: a UART's idle
+    level, parity, data bits and baud; an SPI's sampling edge (its mode); CAN's bitrate. A setting narrows what is
+    read: a reading of another mode, parity, ... is not one of the bus the hint names."""
+    g = _given(settings, protocol, roles.values())
+    if not g:
+        return True
+    near = lambda a, b: a is not None and b and abs(float(a) / float(b) - 1) <= SETTING_RATE_TOL
+    if protocol == "uart":
+        u = uart_given(g)
+        if "idle" in u and params.get("idle") != u["idle"]:
+            return False
+        if "parity" in u and (params.get("parity") or "none") != u["parity"]:
+            return False
+        if "data_bits" in u and params.get("data_bits", (params.get("L") or 0) - 2) != u["data_bits"]:
+            return False
+        if "baud" in u and not near(params.get("baud"), u["baud"]):
+            return False
+    elif protocol == "spi":
+        e = spi_edge(g)
+        if e is not None and params.get("sample_edge") != e:
+            return False
+    elif protocol == "can":
+        if isinstance(g.get("bitrate"), (int, float)) and not near(params.get("bitrate"), g["bitrate"]):
+            return False
+    return True
+
+
+def lsb_first(settings: list, roles: dict) -> bool:
+    """An SPI reading the hints say sends each word least significant bit first (`bit_order`: lsb): its words read so
+    (the lines do not tell the order of random data)."""
+    return _given(settings, "spi", roles.values()).get("bit_order") == "lsb"
+
+
 def _hinted_groups(pin_hint: dict, sv, have: list, buses: list | None = None) -> list:
     """A bus whose clock and data pins are all named by the hints is tried even
     when the survey did not group it (a few clocks only: one byte, a transfer cut
@@ -1471,6 +1593,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     the plugins' checks still score every hypothesis."""
     t = {}
     allowed, pin_hint, excluded = _hinted(hints)
+    settings = _settings(hints)
     if excluded:
         cap = Capture(cap.rate, cap.n_samples, [x for x in cap.channels if x.name not in excluded])
     pre = methods.get("preclean", None)       # none of the engine's own: the lines as captured
@@ -1525,7 +1648,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         # only reading such a device makes of them; the other plugins the views above
         i2c_view, i2c_only = None, False
         if not g.select and len(g.data) == 1 and any(p.name == "i2c" for p in by_type.get("frames.startstop", [])):
-            hint = pin_hint.get(g.clock, {})
+            hint = {**_given(settings, "i2c", [g.clock, g.data[0]]), **pin_hint.get(g.clock, {})}
             spike = float(hint.get("spike_max_s") or timing.I2C_SPIKE_S)       # a check's spike_max_s
             iv, changed = timing.i2c_input(cap, g.clock, g.data[0], spike, freq_hz=hint.get("freq_hz"))
             # (again on its own output while that changes something: two bounces at an edge leave a pulse the first
@@ -1555,7 +1678,9 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         edges = []
         for view_cap, _ in views:
             edges += [e for e in typed.sample_edge_for(view_cap, g.clock, g.data) if e not in edges]
-        want = pin_hint.get(g.clock, {}).get("sample_edge")
+        # (and an SPI's mode the hints give its clock: its edge read whatever the lines say, the other one's readings
+        # left out below)
+        want = pin_hint.get(g.clock, {}).get("sample_edge") or spi_edge(_given(settings, "spi", [g.clock]))
         if want in ("rise", "fall") and want not in edges:
             edges.append(want)
         # a clock given as a protocol (a check's or a spec's pins) is read on that protocol's own edge too, whatever
@@ -1671,26 +1796,34 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             continue
         if not hinted.get("protocol") and _clocks_a_bus(c.sv, g.pin, CLOCKS_A_BUS_ASYNC):
             continue            # a clock other lines keep to as data: a bus's clock, not a UART line (not tried)
+        # the line's UART settings the hints give (its idle level, character, stop bits, baud): read under them only
+        ug = uart_given(_given(settings, "uart", [g.pin]))
+        baud = ug.get("baud") or hinted.get("baud")
         for view_cap, k in single_views(cap, c.sv, g.pin):
-            if hinted.get("baud"):
+            if baud:
                 # a given baud rate replaces rate segmentation and unit estimation
-                rb = typed.RateBlocks(g.pin, c.sv.features[g.pin].idle_level, [(0, cap.n_samples, cap.rate / hinted["baud"])])
+                rb = typed.RateBlocks(g.pin, ug.get("idle", c.sv.features[g.pin].idle_level),
+                                      [(0, cap.n_samples, cap.rate / baud)])
+            elif "idle" in ug:
+                rb = typed.rate_blocks(view_cap, c.sv, g.pin, idle=ug["idle"])
             else:
                 rb = typed.rate_blocks(view_cap, c.sv, g.pin)
             if not rb.blocks:
                 continue
+            rb.given = ug or None
             n0 = len(roots)
             runs += _async_at(c, view_cap, g, k, rb, by_type, roots)
             framing = [float(n.metrics.get("framing_rate", 0.0)) for n in roots[n0:] if n.analyzer == "uart"]
-            if (not hinted.get("baud") and max(framing, default=0.0) < UART_OTHER_IDLE
+            if (not baud and "idle" not in ug and max(framing, default=0.0) < UART_OTHER_IDLE
                     and _rests_at(view_cap, g.pin, 1 - rb.idle, rb)):
                 # the idle level the survey took is the line's level most of the time: a line undriven between
                 # transmissions (RS-485 floating low, sigrok-dumps' wizmodbus) rests at the other between its
                 # characters; where its characters frame poorly, read under the other too (the checks choose)
                 rb2 = typed.rate_blocks(view_cap, c.sv, g.pin, idle=1 - rb.idle)
                 if rb2.blocks:
+                    rb2.given = ug or None
                     runs += _async_at(c, view_cap, g, k, rb2, by_type, roots)
-            if not hinted.get("baud"):
+            if not baud:
                 runs += dmx_at_rate(c, view_cap, g.pin, k, rb, by_type, roots)
     t["async"] = time.perf_counter() - t0
     # USB low / full speed: two lines changing together, opposite at rest (a differential pair)
@@ -1720,6 +1853,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     rejects, groups = _refused(hints)
     if rejects or groups:
         roots = [n for n in roots if _hint_keeps(n.analyzer, set(n.roles.values()), rejects, groups)]
+    # and the settings they give (a UART's character, an SPI's mode, CAN's bitrate: readings of others left out; an
+    # SPI's bit order: its words read so)
+    if settings:
+        roots = [n for n in roots if setting_keeps(n.analyzer, n.roles, n.params, settings)]
+        for n in roots:
+            if n.analyzer == "spi" and lsb_first(settings, n.roles):
+                n.params["bit_order"] = "lsb"
     # an I2C bus's own evidence beyond its frames: a real bus talks to few addresses, repeatedly, acknowledged
     # (i2c_addresses); it lifts a weak reading before the claims are chosen. The upper stage (upper layers, a UART
     # pair's exchanges, device packs, SD on SPI, RISC-V's DM, protocols of others) reads the claims chosen here,

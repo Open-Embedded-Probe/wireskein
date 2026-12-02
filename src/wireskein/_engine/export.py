@@ -59,6 +59,9 @@ def _sync_layers(n) -> dict:
     return out
 
 
+REV8 = [int(f"{v:08b}"[::-1], 2) for v in range(256)]     # a byte's bits the other way round
+
+
 def _words(n, size: int) -> list[dict]:
     lay = n.layers
     fr, sb = lay["frames"], lay["bits"]
@@ -108,6 +111,13 @@ def layers_of(n, up=None) -> dict:
                 rec[pin] = _hex(frames[i]) if i < len(frames) else ""
             tr.append(rec)
         out["transfers"] = tr
+        if n.params.get("bit_order") == "lsb":
+            # each word least significant bit first, as the hints say the bus sends them (staged.lsb_first)
+            for w in out["words"]:
+                w["value"] = REV8[w["value"] & 0xFF]
+            for rec in tr:
+                for pin in n.output.items["lines"]:
+                    rec[pin] = bytes(REV8[b] for b in bytes.fromhex(rec[pin])).hex()
         view = getattr(sb, "view", None)                  # the modes a receiver could read the lines in, from them
         if view is not None and sb.select:
             try:

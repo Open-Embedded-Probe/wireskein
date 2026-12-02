@@ -754,12 +754,18 @@ fn settled_view(scl: &Channel, sda: &Channel) -> Option<(i64, Vec<i64>, Vec<i64>
 /// clock stopped part way: a glitch filter locked) and SDA keeping to it as data (`sync::pair_data_better`, as
 /// Python's survey groups the lines), each read on its views, the best kept.
 pub fn candidates(view: &View) -> Vec<Candidate> {
-    candidates_named(view, &[])
+    candidates_named(view, &[], &Default::default())
 }
 
 /// As `candidates`, the (SCL, SDA) pairs `named` as I2C buses (a decode spec's) read whether or not SDA keeps to SCL
 /// (Python's `staged._hinted_groups`: a bus a hint names whole is tried though the survey did not group it).
-pub fn candidates_named(view: &View, named: &[(String, String)]) -> Vec<Candidate> {
+/// `freq`: SCL's rate the hints give a bus (by either line, Python's `freq_hz`): how far a slow edge's crossings may
+/// spread in the input view (`i2cin::input`).
+pub fn candidates_named(
+    view: &View,
+    named: &[(String, String)],
+    freq: &std::collections::BTreeMap<String, f64>,
+) -> Vec<Candidate> {
     let mut out = vec![];
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     // each line as it settles (pulses under 4 samples out: spikes, crosstalk) and its idle level, for the pairing
@@ -826,7 +832,7 @@ pub fn candidates_named(view: &View, named: &[(String, String)]) -> Vec<Candidat
                 (b.edges, b.initial),
                 view.rate,
                 crate::i2cin::SPIKE_S,
-                None,
+                freq.get(a.name).or_else(|| freq.get(b.name)).copied(),
             );
             let spike_k = (crate::i2cin::SPIKE_S * view.rate - 1e-9).ceil() as i64;
             let first = spike_k >= 2;

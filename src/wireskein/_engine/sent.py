@@ -15,6 +15,7 @@ EVIDENCE_BITS = 8
 SENT_TICK_TOL = 0.05       # a message's tick within this share of the median: the same sensor's
 SENT_MIN = 6               # messages checking, at least (a sensor sends on and on)
 SENT_GOOD = 0.8            # messages of one tick and length whose CRC holds, this share of all at least
+PAUSE = (11.5, 768.5)      # a pause pulse's ticks (12 to 768) between a message and the next one's sync
 
 
 def _table():
@@ -79,9 +80,28 @@ def messages(ch, n: int, rate: float) -> list[dict]:
         status, data, crc = nib[0], nib[1:-1], nib[-1]
         kind = "2010" if crc4(data, True) == crc else ("legacy" if crc4(data, False) == crc else None)
         out.append({"s": int(f[i]), "e": int(f[j]), "tick_s": tick / rate, "status": status, "data": data,
-                    "crc": crc, "ok": kind is not None, **({"crc_kind": kind} if kind else {})})
+                    "crc": crc, "ok": kind is not None, **({"crc_kind": kind} if kind else {}),
+                    "_i": i, "_j": j, "_pause": j < len(d) and PAUSE[0] <= d[j] / tick <= PAUSE[1]})
         i = j
     return out
+
+
+def explained(msgs: list[dict], n_falls: int) -> float:
+    """The share of the line's falling edges its messages explain: each message's (its sync's start to its CRC's end)
+    and the end of the pause pulse after it (12 to 768 ticks, or the next message's sync). A sensor sends on and on,
+    every falling edge a message's; a line of other pulses (a UART's characters) holds a message here and there, where
+    some 56 ticks happen, its other edges none."""
+    if n_falls < 1:
+        return 0.0
+    covered, last = 0, -1
+    for m in msgs:
+        i, j = m["_i"], m["_j"]
+        covered += j - max(i, last + 1) + 1
+        last = j
+        if m["_pause"]:
+            covered += 1
+            last = j + 1
+    return min(1.0, covered / n_falls)
 
 
 class SentPlugin:
@@ -96,6 +116,8 @@ class SentPlugin:
         msgs = messages(ch, c.cap.n_samples, rate)
         if len(msgs) < 3:
             return []
+        cover = explained(msgs, int(np.sum(ch.level_at(np.asarray(ch.edges, np.int64)) == 0)))
+        msgs = [{k: v for k, v in m.items() if k[0] != "_"} for m in msgs]
         # a sensor's messages share its tick and its count of data nibbles: those that do are its, the rest (a line
         # of other pulses read where some 56 ticks happen) are not; a CRC4 holds by chance one time in 16
         tick = float(np.median([m["tick_s"] for m in msgs]))
@@ -105,11 +127,14 @@ class SentPlugin:
         good = [m for m in same if m["ok"]]
         if len(good) < SENT_MIN or len(good) < SENT_GOOD * len(msgs):
             return []
-        # evidence in bits: each message's CRC (4) and its sync of 56 ticks with nibbles in range (2)
+        # evidence in bits: each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); over the share
+        # of the line's falling edges the messages explain, as a UART's characters the line's changes (a UART of short
+        # numeric answers held 6 messages whose CRC held by chance, the same answers sent again and again, 0.07 of its
+        # falling edges: 2026-12-02, the GUI's terminal test, rust plan notes §66)
         info = 6 * len(good)
         lens = [len(m["data"]) for m in good]
-        score = (len(good) / len(msgs)) * (1 - 0.5 ** (info / EVIDENCE_BITS))
+        score = (len(good) / len(msgs)) * (1 - 0.5 ** (info / EVIDENCE_BITS)) * cover
         return [Node("sent", {"tick_s": float(np.median([m["tick_s"] for m in good])),
                               "data_nibbles": max(set(lens), key=lens.count)}, {"data": ch.name},
-                     Stream("sent.messages", msgs), {"messages": len(msgs), "ok": len(good)},
+                     Stream("sent.messages", msgs), {"messages": len(msgs), "ok": len(good), "explained": cover},
                      layer_score=score, total=score)]

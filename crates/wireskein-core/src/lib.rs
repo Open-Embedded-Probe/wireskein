@@ -251,7 +251,17 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
 
 /// Every reading, UART lines in `bauds` read at the baud given.
 pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f64>) -> Vec<Candidate> {
-    candidates_of(view, bauds, &Default::default(), &[])
+    let mut h = Hints::default();
+    for (p, &b) in bauds {
+        h.pins.insert(
+            p.clone(),
+            PinHint {
+                baud: Some(b),
+                ..Default::default()
+            },
+        );
+    }
+    candidates_of(view, &h)
 }
 
 /// The protocols whose readings stand alone: no other reading leaves them out (the generic readers and the unknown
@@ -261,15 +271,14 @@ pub const ALONE: [&str; 23] = [
     "onewire", "ir_nec", "dht", "rvswd", "swio", "rgb_led", "ps2", "swd", "can",
 ];
 
-/// The readings of the protocols named (none: all). Where every one named stands alone, only their readers read (a
-/// decode spec of one RVSWD bus reads no UART on its two million changes); else every reader does. `i2c_named`: the
-/// (SCL, SDA) pairs named as I2C (`Hints::i2c_named`).
-pub fn candidates_of(
-    view: &View,
-    bauds: &std::collections::BTreeMap<String, f64>,
-    only: &std::collections::BTreeSet<String>,
-    i2c_named: &[(String, String)],
-) -> Vec<Candidate> {
+/// The readings of the protocols the hints name (none: all). Where every one named stands alone, only their readers
+/// read (a decode spec of one RVSWD bus reads no UART on its two million changes); else every reader does, the
+/// lines read under the settings the hints give them (a UART's baud and character, an SPI's mode, I2C's SCL rate),
+/// the I2C buses they name (`Hints::i2c_named`) read whether or not SDA keeps to SCL. A reading the hints refuse
+/// (a protocol not asked for, a line named for another, a reading refused, a setting it does not keep to) takes
+/// no line from another.
+pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
+    let only = &h.protocols;
     if !only.is_empty() && only.iter().all(|p| ALONE.contains(&p.as_str())) {
         let want = |p: &str| only.contains(p);
         // (the clocked groups only for the readers of them)
@@ -310,9 +319,9 @@ pub fn candidates_of(
             .flat_map(|(_, read)| read())
             .collect();
     }
-    let mut cands = uart::candidates_with(view, bauds);
-    cands.extend(i2c::candidates_named(view, i2c_named));
-    cands.extend(spi::candidates(view));
+    let mut cands = uart::candidates_with(view, &h.uart_given());
+    cands.extend(i2c::candidates_named(view, &h.i2c_named, &h.i2c_freq()));
+    cands.extend(spi::candidates_given(view, &h.spi_edges()));
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
     specific.extend(jtag::candidates_of(&groups));
@@ -320,6 +329,7 @@ pub fn candidates_of(
     specific.extend(sdmmc::candidates_of(&groups));
     specific.extend(i2s::candidates_of(&groups, view));
     specific.extend(usb::candidates(view));
+    specific.retain(|c| h.allows(c));
     let sure: Vec<(Option<&str>, std::collections::BTreeSet<&str>)> = specific
         .iter()
         .filter(|c| c.score >= SPECIFIC)
@@ -355,6 +365,7 @@ pub fn candidates_of(
     own.extend(dht::candidates(view));
     own.extend(rvswd::candidates(view));
     own.extend(swio::candidates(view));
+    own.retain(|c| h.allows(c));
     let taken: std::collections::BTreeSet<String> = own
         .iter()
         .filter(|c| c.score >= SPECIFIC)
@@ -428,7 +439,37 @@ pub struct Hints {
     /// The (SCL, SDA) pairs named as I2C buses (a decode spec's, or a pin hint's one SCL and SDA): read whether or
     /// not SDA keeps to SCL as data (Python's `staged._hinted_groups`)
     pub i2c_named: Vec<(String, String)>,
+    /// The settings given a protocol on some lines (Python's `staged._settings`): each named bus's `params`, each pin
+    /// hint's keys besides its protocol and role; they narrow the readings of that protocol on those lines
+    pub settings: Vec<Setting>,
 }
+
+/// A protocol's settings on some lines (role → line), as the hints give them.
+#[derive(Debug, Default, Clone)]
+pub struct Setting {
+    pub protocol: String,
+    pub roles: std::collections::BTreeMap<String, String>,
+    pub params: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The sampling edge a hint's SPI settings give (Python's `staged.spi_edge`): `sample_edge`, else `mode` (0-3),
+/// else `cpol` and `cpha`; the leading edge where CPHA is 0 (rise for mode 0 and 3).
+pub fn spi_edge(p: &serde_json::Map<String, serde_json::Value>) -> Option<&'static str> {
+    match p.get("sample_edge").and_then(|v| v.as_str()) {
+        Some("rise") => return Some("rise"),
+        Some("fall") => return Some("fall"),
+        _ => {}
+    }
+    let int = |k: &str| p.get(k).and_then(|v| v.as_f64()).map(|x| x as i64);
+    let (cpol, cpha) = if let Some(m) = int("mode") {
+        ((m >> 1) & 1, m & 1)
+    } else {
+        (int("cpol")?, int("cpha")?)
+    };
+    Some(if cpol == cpha { "rise" } else { "fall" })
+}
+
+pub const SETTING_RATE_TOL: f64 = 0.03; // a reading's rate (a UART's baud, CAN's bitrate) this near the one given
 
 #[derive(Debug, Default, Clone)]
 pub struct PinHint {
@@ -507,13 +548,168 @@ impl Hints {
             }
         }
         h.i2c_named = named;
+        // the settings: each bus's params, each pin hint's other keys
+        for b in v["buses"].as_array().into_iter().flatten() {
+            let (Some(p), Some(pins), Some(params)) =
+                (b["protocol"].as_str(), b["pins"].as_object(), b["params"].as_object())
+            else {
+                continue;
+            };
+            if params.is_empty() {
+                continue;
+            }
+            h.settings.push(Setting {
+                protocol: p.into(),
+                roles: pins
+                    .iter()
+                    .filter_map(|(r, l)| Some((r.clone(), l.as_str()?.to_string())))
+                    .collect(),
+                params: params.clone(),
+            });
+        }
+        if let Some(m) = v["pins"].as_object() {
+            for (line, i) in m {
+                let (Some(p), Some(o)) = (i["protocol"].as_str(), i.as_object()) else {
+                    continue;
+                };
+                let rest: serde_json::Map<String, serde_json::Value> = o
+                    .iter()
+                    .filter(|(k, _)| *k != "protocol" && *k != "role")
+                    .map(|(k, x)| (k.clone(), x.clone()))
+                    .collect();
+                if !rest.is_empty() {
+                    h.settings.push(Setting {
+                        protocol: p.into(),
+                        roles: [(i["role"].as_str().unwrap_or("").to_string(), line.clone())].into(),
+                        params: rest,
+                    });
+                }
+            }
+        }
         h
+    }
+
+    /// The settings of `protocol` on any of `lines`, merged (Python's `staged._given`: buses' params, then pins').
+    pub fn given<'a>(
+        &self,
+        protocol: &str,
+        lines: impl IntoIterator<Item = &'a str> + Clone,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut out = serde_json::Map::new();
+        for s in &self.settings {
+            if s.protocol == protocol && lines.clone().into_iter().any(|l| s.roles.values().any(|x| x == l)) {
+                for (k, v) in &s.params {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Each line's UART settings (its pin hint's baud, whatever its protocol, where its settings give none).
+    pub fn uart_given(&self) -> std::collections::BTreeMap<String, uart::Given> {
+        let mut lines: std::collections::BTreeSet<&str> = self.pins.keys().map(|s| s.as_str()).collect();
+        for s in self.settings.iter().filter(|s| s.protocol == "uart") {
+            lines.extend(s.roles.values().map(|s| s.as_str()));
+        }
+        let mut out = std::collections::BTreeMap::new();
+        for l in lines {
+            let mut g = uart::Given::of(&self.given("uart", [l]));
+            if g.baud.is_none() {
+                g.baud = self.pins.get(l).and_then(|p| p.baud);
+            }
+            if g != uart::Given::default() {
+                out.insert(l.to_string(), g);
+            }
+        }
+        out
+    }
+
+    /// The sampling edge (rise: true) the hints give each SPI clock (a line of an SPI setting in the role `clk`).
+    pub fn spi_edges(&self) -> std::collections::BTreeMap<String, bool> {
+        let mut out = std::collections::BTreeMap::new();
+        for s in self.settings.iter().filter(|s| s.protocol == "spi") {
+            if let Some(clk) = s.roles.get("clk")
+                && let Some(e) = spi_edge(&self.given("spi", [clk.as_str()]))
+            {
+                out.insert(clk.clone(), e == "rise");
+            }
+        }
+        out
+    }
+
+    /// SCL's rate the hints give an I2C bus, by each of its lines (`freq_hz`).
+    pub fn i2c_freq(&self) -> std::collections::BTreeMap<String, f64> {
+        let mut out = std::collections::BTreeMap::new();
+        for s in self.settings.iter().filter(|s| s.protocol == "i2c") {
+            for l in s.roles.values() {
+                if let Some(f) = self.given("i2c", [l.as_str()]).get("freq_hz").and_then(|v| v.as_f64()) {
+                    out.insert(l.clone(), f);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a reading keeps to the settings the hints give it (Python's `staged.setting_keeps`): a UART's idle
+    /// level, parity, data bits and baud; an SPI's sampling edge (its mode); CAN's bitrate.
+    pub fn keeps_settings(&self, c: &Candidate) -> bool {
+        if self.settings.is_empty() {
+            return true;
+        }
+        let g = self.given(&c.protocol, c.roles.values().map(|s| s.as_str()));
+        if g.is_empty() {
+            return true;
+        }
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| b != 0.0 && (a / b - 1.0).abs() <= SETTING_RATE_TOL);
+        match c.protocol.as_str() {
+            "uart" => {
+                let u = uart::Given::of(&g);
+                let int = |k: &str| c.params.get(k).and_then(|v| v.as_i64());
+                if u.idle.is_some_and(|i| int("idle") != Some(i as i64)) {
+                    return false;
+                }
+                let parity = c.params.get("parity").and_then(|v| v.as_str()).unwrap_or("none");
+                if u.parity.as_deref().is_some_and(|p| p != parity) {
+                    return false;
+                }
+                let data = int("data_bits").or_else(|| int("L").map(|l| l - 2));
+                if u.data_bits.is_some_and(|d| data != Some(d as i64)) {
+                    return false;
+                }
+                if u.baud
+                    .is_some_and(|b| !near(c.params.get("baud").and_then(|v| v.as_f64()), b))
+                {
+                    return false;
+                }
+                true
+            }
+            "spi" => spi_edge(&g).is_none_or(|e| c.params.get("sample_edge").and_then(|v| v.as_str()) == Some(e)),
+            "can" => g
+                .get("bitrate")
+                .and_then(|v| v.as_f64())
+                .is_none_or(|b| near(c.params.get("bitrate").and_then(|v| v.as_f64()), b)),
+            _ => true,
+        }
+    }
+
+    /// An SPI reading the hints say sends each word least significant bit first (`bit_order`: lsb).
+    pub fn lsb_first(&self, c: &Candidate) -> bool {
+        c.protocol == "spi"
+            && self
+                .given("spi", c.roles.values().map(|s| s.as_str()))
+                .get("bit_order")
+                .and_then(|v| v.as_str())
+                == Some("lsb")
     }
 
     /// Whether a reading keeps to the hints: a protocol asked for, and each of its pins in the protocol and role
     /// named for it (an SPI's data roles: data0, data1 ... answer mosi and miso).
     pub fn allows(&self, c: &Candidate) -> bool {
         if !self.protocols.is_empty() && !self.protocols.contains(&c.protocol) {
+            return false;
+        }
+        if !self.keeps_settings(c) {
             return false;
         }
         if !self.reject.is_empty() || !self.groups.is_empty() {
@@ -577,12 +773,15 @@ pub fn analyze_engine(view: &View, hints: &serde_json::Value) -> Vec<Claim> {
 /// whether or not it is claimed).
 pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
     let h = Hints::from_json(hints);
-    if h.protocols.is_empty() && h.pins.is_empty() && h.exclude.is_empty() {
-        let mut cands = candidates(view);
-        if !h.reject.is_empty() || !h.groups.is_empty() {
-            cands.retain(|c| h.allows(c));
-        }
-        return cands;
+    // (a reading refused takes no line from another as well: a line's SENT refused, its UART is read)
+    if h.protocols.is_empty()
+        && h.pins.is_empty()
+        && h.exclude.is_empty()
+        && h.settings.is_empty()
+        && h.reject.is_empty()
+        && h.groups.is_empty()
+    {
+        return candidates(view);
     }
     let kept = View {
         rate: view.rate,
@@ -594,13 +793,19 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
             .copied()
             .collect(),
     };
-    let bauds: std::collections::BTreeMap<String, f64> = h
-        .pins
-        .iter()
-        .filter_map(|(p, i)| i.baud.map(|b| (p.clone(), b)))
-        .collect();
-    let mut cands = candidates_of(&kept, &bauds, &h.protocols, &h.i2c_named);
+    let mut cands = candidates_of(&kept, &h);
     cands.retain(|c| h.allows(c));
+    // an SPI's bit order the hints give: its words read least significant bit first
+    for c in cands.iter_mut().filter(|c| h.lsb_first(c)) {
+        let data: Vec<String> = c
+            .roles
+            .iter()
+            .filter(|(r, _)| r.starts_with("data") || *r == "mosi" || *r == "miso")
+            .map(|(_, l)| l.clone())
+            .collect();
+        c.layers = claim::lsb_first(&c.layers, &data);
+        c.params.insert("bit_order".into(), serde_json::json!("lsb"));
+    }
     cands
 }
 
@@ -619,7 +824,8 @@ mod tests {
             roles: [(role.to_string(), "A".to_string())].into(),
             score: 0.9,
             alt: None,
-            params: Default::default(),
+            // (read at the baud given)
+            params: serde_json::json!({"baud": 9600.0}).as_object().cloned().unwrap(),
             evidence: Default::default(),
             layers: claim::raw("{}".into()),
         };
@@ -648,6 +854,59 @@ mod tests {
         // a reading across the group's edge: some of its lines in it, some not
         assert!(!h.allows(&c("i2c", &[("scl", "C"), ("sda", "F")])));
         assert!(h.allows(&c("uart", &[("data", "E")])));
+    }
+
+    #[test]
+    fn settings_narrow_readings() {
+        let h = Hints::from_json(&serde_json::json!({
+            "buses": [{"protocol": "uart", "pins": {"data": "A"}, "params": {"data_bits": 7, "parity": "even"}},
+                      {"protocol": "spi", "pins": {"clk": "C", "data0": "D"}, "params": {"mode": 1, "bit_order": "lsb"}}],
+            "pins": {"E": {"protocol": "can", "role": "data", "bitrate": 500000}}
+        }));
+        let c = |p: &str, roles: &[(&str, &str)], params: serde_json::Value| Candidate {
+            protocol: p.into(),
+            roles: roles.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect(),
+            score: 0.9,
+            alt: None,
+            params: params.as_object().cloned().unwrap_or_default(),
+            evidence: Default::default(),
+            layers: claim::raw("{}".into()),
+        };
+        use serde_json::json;
+        assert!(!h.allows(&c("uart", &[("data", "A")], json!({"idle": 1, "L": 10}))));
+        assert!(h.allows(&c(
+            "uart",
+            &[("data", "A")],
+            json!({"idle": 1, "L": 10, "parity": "even", "data_bits": 7})
+        )));
+        assert!(h.allows(&c("uart", &[("data", "B")], json!({"idle": 1, "L": 10}))));
+        assert!(!h.allows(&c(
+            "spi",
+            &[("clk", "C"), ("data0", "D")],
+            json!({"sample_edge": "rise"})
+        )));
+        assert!(h.allows(&c(
+            "spi",
+            &[("clk", "C"), ("data0", "D")],
+            json!({"sample_edge": "fall"})
+        )));
+        assert!(h.allows(&c("can", &[("data", "E")], json!({"bitrate": 505000.0}))));
+        assert!(!h.allows(&c("can", &[("data", "E")], json!({"bitrate": 250000.0}))));
+        assert_eq!(h.spi_edges().get("C"), Some(&false));
+        assert_eq!(h.uart_given()["A"].lengths, vec![10]);
+        assert!(h.lsb_first(&c("spi", &[("clk", "C"), ("data0", "D")], json!({}))));
+        assert_eq!(
+            spi_edge(json!({"cpol": 1, "cpha": 1}).as_object().unwrap()),
+            Some("rise")
+        );
+        // an SPI's words least significant bit first, the layers' members in their order
+        let lay = claim::raw(
+            r#"{"words":[{"pin":"D","s":1,"e":2,"value":1}],"transfers":[{"s":1,"D":"01c0","e":2}]}"#.into(),
+        );
+        assert_eq!(
+            claim::lsb_first(&lay, &["D".into()]).get(),
+            r#"{"words":[{"pin":"D","s":1,"e":2,"value":128}],"transfers":[{"s":1,"D":"8003","e":2}]}"#
+        );
     }
 
     #[test]

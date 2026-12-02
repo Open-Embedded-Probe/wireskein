@@ -4,7 +4,8 @@
 //! The names and roles come from WireSkein's one ledger of protocol names (`src/wireskein/registry.toml`, docs/
 //! extending.md §2): its buses (`kind = "bus"`), their roles ("name+" one or more, "name?" may be absent, a list of
 //! lists for alternative sets). The settings are those a decode spec's `params` passes on (docs/analysis-format.md
-//! §2: `baud` for UART, `mode`, `cs_active` and `bit_order` for SPI, `freq_hz` for I2C), and every bus's `idle_s`.
+//! §2: `baud`, `data_bits`, `parity`, `stop_bits` and `idle` for UART, `mode`, `cs_active` and `bit_order` for SPI,
+//! `freq_hz` for I2C, `bitrate` for CAN; as a hint, analysis-format §4.1), and every bus's `idle_s`.
 //! A frontend builds its form from [`protocols`] and sends the bus as `Command::AddManualBus`; [`check`] tells what
 //! is missing before it is sent.
 
@@ -80,14 +81,46 @@ fn role(s: &str) -> Role {
 
 fn settings_of(protocol: &str) -> Vec<Setting> {
     let mut out = match protocol {
-        "uart" => vec![Setting {
-            key: "baud",
-            kind: SettingKind::Int {
-                min: 1,
-                max: 1_000_000_000,
+        "uart" => vec![
+            Setting {
+                key: "baud",
+                kind: SettingKind::Int {
+                    min: 1,
+                    max: 1_000_000_000,
+                },
+                en: "Baud rate (empty: read from the line)",
+                ja: "ボーレート（空: 線から読む）",
             },
-            en: "Baud rate (empty: read from the line)",
-            ja: "ボーレート（空: 線から読む）",
+            Setting {
+                key: "data_bits",
+                kind: SettingKind::Choice((5..=9).map(Value::from).collect()),
+                en: "Data bits (empty: read from the line)",
+                ja: "データのビット数（空: 線から読む）",
+            },
+            Setting {
+                key: "parity",
+                kind: SettingKind::Choice(["none", "even", "odd"].into_iter().map(Value::from).collect()),
+                en: "Parity (empty: read from the line)",
+                ja: "パリティ（空: 線から読む）",
+            },
+            Setting {
+                key: "stop_bits",
+                kind: SettingKind::Choice(vec![Value::from(1), Value::from(1.5), Value::from(2)]),
+                en: "Stop bits",
+                ja: "ストップビット",
+            },
+            Setting {
+                key: "idle",
+                kind: SettingKind::Choice(vec![Value::from(1), Value::from(0)]),
+                en: "Idle level (0: inverted; empty: read from the line)",
+                ja: "休みの水準（0: 反転; 空: 線から読む）",
+            },
+        ],
+        "can" => vec![Setting {
+            key: "bitrate",
+            kind: SettingKind::Float { min: 1.0, max: 1e8 },
+            en: "Bit rate, bit/s (empty: read from the line)",
+            ja: "ビットレート bit/s（空: 線から読む）",
         }],
         "spi" => vec![
             Setting {

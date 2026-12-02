@@ -26,6 +26,7 @@ pub const UART_REST_BITS: f64 = 11.0;
 pub const UART_RESTS: usize = 2;
 pub const TWO_VALUES: f64 = 0.6;
 pub const UART_SYNC: f64 = 0.2;
+pub const UART_OVERSAMPLED: f64 = 1.5; // a bit this many periods of a clock or more: no data of that clock (between 1 and 2)
 pub const UART_CEC: f64 = 0.5; // a line's low pulses inside CEC's messages past this share: no UART's
 pub const SYNC_MIN_PERIOD: f64 = 4.0;
 pub const CLOCKS_A_BUS: f64 = 0.8;
@@ -531,14 +532,15 @@ fn refit_unit(edges: &[i64], ch: &Chars, u: f64) -> Option<f64> {
 }
 
 /// ("even" | "odd", data bits) where a character's last bit is the parity of the ones before (`staged.uart_parity`).
-fn parity(v: &[i64], nbits: usize) -> Option<(&'static str, usize)> {
-    if nbits < 6 || v.len() < UART_PARITY_MIN {
+fn parity(v: &[i64], nbits: usize, given: Option<&str>) -> Option<(&'static str, usize)> {
+    if given == Some("none") || nbits < 6 || v.len() < if given.is_some() { 1 } else { UART_PARITY_MIN } {
         return None;
     }
     let d = nbits - 1;
     let last: Vec<i64> = v.iter().map(|&x| (x >> d) & 1).collect();
     let mean = last.iter().sum::<i64>() as f64 / v.len() as f64;
-    if !(UART_PARITY_BOTH..=1.0 - UART_PARITY_BOTH).contains(&mean) {
+    // (a parity given is that bit whatever its values: only whether it holds is asked)
+    if given.is_none() && !(UART_PARITY_BOTH..=1.0 - UART_PARITY_BOTH).contains(&mean) {
         return None;
     }
     let even = v
@@ -547,12 +549,83 @@ fn parity(v: &[i64], nbits: usize) -> Option<(&'static str, usize)> {
         .filter(|&(&x, &p)| (0..d).fold(0, |a, b| a ^ ((x >> b) & 1)) == p)
         .count() as f64
         / v.len() as f64;
-    if even >= UART_PARITY_HOLDS {
+    if even >= UART_PARITY_HOLDS && given.is_none_or(|g| g == "even") {
         Some(("even", d))
-    } else if 1.0 - even >= UART_PARITY_HOLDS {
+    } else if 1.0 - even >= UART_PARITY_HOLDS && given.is_none_or(|g| g == "odd") {
         Some(("odd", d))
     } else {
         None
+    }
+}
+
+/// A UART line's settings the hints give (Python's `staged.uart_given`): its baud, idle level, the character's
+/// lengths (start, data, parity, one stop), parity, stop bits.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Given {
+    pub baud: Option<f64>,
+    pub idle: Option<u8>,
+    pub lengths: Vec<usize>,
+    pub parity: Option<String>,
+    pub data_bits: Option<usize>,
+    pub stop_bits: Option<f64>,
+}
+
+impl Given {
+    /// Of a hint's settings (`idle`, `parity`, `data_bits`, `stop_bits`, `baud`).
+    pub fn of(p: &Map<String, Value>) -> Given {
+        let mut g = Given::default();
+        if let Some(i) = p.get("idle").and_then(|v| v.as_i64()).filter(|i| *i == 0 || *i == 1) {
+            g.idle = Some(i as u8);
+        }
+        if let Some(x) = p
+            .get("parity")
+            .and_then(|v| v.as_str())
+            .filter(|x| ["none", "even", "odd"].contains(x))
+        {
+            g.parity = Some(x.to_string());
+        }
+        if let Some(d) = p
+            .get("data_bits")
+            .and_then(|v| v.as_f64())
+            .filter(|d| (5.0..=9.0).contains(d) && d.fract() == 0.0)
+        {
+            let d = d as usize;
+            g.data_bits = Some(d);
+            g.lengths = match g.parity.as_deref() {
+                Some(x) => vec![2 + d + (x != "none") as usize],
+                None => vec![2 + d, 3 + d],
+            };
+        }
+        if let Some(s) = p
+            .get("stop_bits")
+            .and_then(|v| v.as_f64())
+            .filter(|s| (1.0..=2.0).contains(s))
+        {
+            g.stop_bits = Some(s);
+        }
+        if let Some(b) = p.get("baud").and_then(|v| v.as_f64()).filter(|b| *b > 0.0) {
+            g.baud = Some(b);
+        }
+        g
+    }
+}
+
+/// A line of bits each two periods of a clock or more (`UART_OVERSAMPLED`), both clean (no two changes within a
+/// quarter of a bit, of a period): no data of that clock, whose data changes as often as once a period (Python's
+/// `staged.uart_oversampled`).
+fn oversampled(line: &[i64], u: f64, clock: &[i64], period: f64) -> bool {
+    let clean = |e: &[i64], w: f64| e.windows(2).all(|x| (x[1] - x[0]) as f64 >= w);
+    period > 0.0 && u >= UART_OVERSAMPLED * period && clean(line, u / 4.0) && clean(clock, period / 4.0)
+}
+
+/// A hint's stop bits (more than one, Python's `typed.stop_held`): a character the next one starts within its stop
+/// bits (less half a bit) is not framed so.
+fn stop_held(c: &mut Chars, u: f64, stop_bits: f64) {
+    for k in 0..c.start.len().saturating_sub(1) {
+        let gap = (c.start[k + 1] - c.start[k]) as f64;
+        if gap < (c.bits as f64 - 1.0 + stop_bits - 0.5) * u {
+            c.ok[k] = false;
+        }
     }
 }
 
@@ -718,10 +791,11 @@ fn read(
     idle: u8,
     k: i64,
     clock_like: f64,
-    sync: f64,
+    syncs: &[(f64, f64, &[i64])],
     tight: f64,
-    given: Option<f64>,
+    hint: &Given,
 ) -> Option<Reading> {
+    let given = hint.baud.map(|b| view.rate / b);
     let n = view.n_samples;
     let (start, length, level) = runs(ch, n);
     let inner = length.len().saturating_sub(2);
@@ -740,9 +814,18 @@ fn read(
         if u0 < ASYNC_MIN_UNIT {
             continue;
         }
-        let cands = char_length(ch, n, idle, u0, s0, s1);
+        let mut cands = char_length(ch, n, idle, u0, s0, s1);
         if cands.is_empty() {
             continue;
+        }
+        if !hint.lengths.is_empty() {
+            // a character's length the hints give (its data bits and parity): read at it only
+            let kept: Vec<(usize, f64)> = cands.iter().copied().filter(|c| hint.lengths.contains(&c.0)).collect();
+            cands = if kept.is_empty() {
+                vec![(*hint.lengths.iter().min().unwrap(), 0.0)]
+            } else {
+                kept
+            };
         }
         let best = cands[0].1;
         let Some(l) = cands.iter().filter(|c| c.1 >= best - 0.02).map(|c| c.0).min() else {
@@ -758,6 +841,9 @@ fn read(
                 u = u2;
                 chs = ch2;
             }
+        }
+        if let Some(sb) = hint.stop_bits.filter(|&x| x > 1.0) {
+            stop_held(&mut chs, u, sb);
         }
         blocks.push((s0, s1, u, chs));
     }
@@ -800,7 +886,7 @@ fn read(
         .filter(|&(_, &o)| o)
         .map(|(&s, _)| s)
         .collect();
-    let par = parity(&v, l - 2);
+    let par = parity(&v, l - 2, hint.parity.as_deref());
     if let Some((_, d)) = par {
         v.iter_mut().for_each(|x| *x &= (1 << d) - 1);
     }
@@ -854,6 +940,15 @@ fn read(
         .fold(0.0, f64::max);
     let framed = ((framed_raw - UART_FRAMED) / (1.0 - UART_FRAMED)).max(0.0);
     let clock_off = 0.5 * ((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE)).clamp(0.0, 1.0);
+    // (keeping to a clock counts against the line but where its bit is two of the clock's periods or more, both
+    // clean: the data of a clock changes as often as once a period; a line of bits of several periods each - a UART
+    // beside an unrelated clock that divides its bit time, every change of the line on the clock's edges - is read by
+    // its characters, the clocked readings of it its rivals. Python's)
+    let sync = syncs
+        .iter()
+        .filter(|&&(_, period, clk)| !oversampled(ch.edges, u, clk, period))
+        .map(|x| x.0)
+        .fold(0.0, f64::max);
     let sync_off = ((sync - UART_SYNC) / 0.3).clamp(0.0, 1.0);
     let tight_off = ((tight - 0.5) / 0.3).clamp(0.0, 1.0);
     let score = framing
@@ -1240,13 +1335,14 @@ pub fn candidates(view: &View) -> Vec<crate::Candidate> {
     candidates_with(view, &Default::default())
 }
 
-/// The UART readings, the lines in `bauds` read at the baud given (a hint's) rather than at their own estimate.
-pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f64>) -> Vec<crate::Candidate> {
+/// The UART readings, the lines in `given` read under the settings the hints give them (a baud rather than their own
+/// estimate, an idle level, a character's length, parity and stop bits).
+pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, Given>) -> Vec<crate::Candidate> {
     let mut out = Vec::new();
     let n = view.n_samples;
     let feats: Vec<Features> = view.channels.iter().map(|c| features(c, n)).collect();
     // the clocks: lines with a rising period of 4 samples or more, by how clock-like they are
-    let clocks: Vec<(usize, f64)> = view
+    let clocks: Vec<(usize, f64, f64)> = view
         .channels
         .iter()
         .enumerate()
@@ -1257,7 +1353,8 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
             }
             let iv: Vec<f64> = r.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
             let score = feats[i].clock.max(feats[i].clock_local);
-            (crate::kernels::median(&iv) >= SYNC_MIN_PERIOD && score > 0.0).then_some((i, score))
+            let period = crate::kernels::median(&iv);
+            (period >= SYNC_MIN_PERIOD && score > 0.0).then_some((i, score, period))
         })
         .collect();
     for (ci, ch) in view.channels.iter().enumerate() {
@@ -1265,7 +1362,8 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
             continue;
         }
         let f = feats[ci].clone();
-        let given = bauds.get(ch.name).map(|&b| view.rate / b);
+        let hint = given.get(ch.name).cloned().unwrap_or_default();
+        let idle = hint.idle.unwrap_or(f.idle);
         let raw_clock = f.clock.max(f.clock_local);
         // a bus's clock (another line keeps to it as its data) is no UART line
         if raw_clock >= CLOCKS_A_BUS
@@ -1277,16 +1375,19 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
         {
             continue;
         }
-        let sync = clocks
+        let syncs: Vec<(f64, f64, &[i64])> = clocks
             .iter()
-            .filter(|&&(k, _)| k != ci)
-            .map(|&(k, s)| crate::sync::keeping(ch.edges, &view.channels[k]) * s)
-            .fold(0.0, f64::max);
+            .filter(|&&(k, _, _)| k != ci)
+            .map(|&(k, s, period)| {
+                let c = &view.channels[k];
+                (crate::sync::keeping(ch.edges, c) * s, period, c.edges)
+            })
+            .collect();
         // a select's windows each hold a clock's burst snugly: no UART's
         let tight = clocks
             .iter()
-            .filter(|&&(k, _)| k != ci)
-            .map(|&(k, _)| {
+            .filter(|&&(k, _, _)| k != ci)
+            .map(|&(k, _, _)| {
                 let c = &view.channels[k];
                 let r = crate::sync::edges_to(c, 1);
                 let iv: Vec<f64> = r.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
@@ -1302,14 +1403,15 @@ pub fn candidates_with(view: &View, bauds: &std::collections::BTreeMap<String, f
                 let fv = features(&vch, n);
                 clock_like = clock_like.min(fv.clock.max(fv.clock_local));
             }
-            let Some(r) = read(view, &vch, &f, f.idle, k, clock_like, sync, tight, given) else {
+            let Some(r) = read(view, &vch, &f, idle, k, clock_like, &syncs, tight, &hint) else {
                 continue;
             };
             let at = readings.len();
-            if r.framing < UART_OTHER_IDLE {
+            // (not where the hints give the baud or the idle level: Python's)
+            if r.framing < UART_OTHER_IDLE && hint.baud.is_none() && hint.idle.is_none() {
                 let u = r.params["baud"].as_f64().map_or(0.0, |b| view.rate / b);
                 if rests_at(&vch, n, 1 - f.idle, u)
-                    && let Some(r2) = read(view, &vch, &f, 1 - f.idle, k, clock_like, sync, tight, given)
+                    && let Some(r2) = read(view, &vch, &f, 1 - f.idle, k, clock_like, &syncs, tight, &hint)
                 {
                     readings.push(r2);
                 }
@@ -1446,9 +1548,15 @@ mod tests {
         let text = b"OK\r\nOK\r\n";
         let (e, n) = uart(text, 17, 100, 3);
         let v = View::new(2e6, n, vec![Channel::new("TX", 1, &e)]).unwrap();
-        let mut bauds = std::collections::BTreeMap::new();
-        bauds.insert("TX".to_string(), 2e6 / 17.0);
-        let cs = candidates_with(&v, &bauds);
+        let mut given = std::collections::BTreeMap::new();
+        given.insert(
+            "TX".to_string(),
+            Given {
+                baud: Some(2e6 / 17.0),
+                ..Default::default()
+            },
+        );
+        let cs = candidates_with(&v, &given);
         let c = cs
             .iter()
             .find(|c| c.protocol == "uart")
@@ -1539,7 +1647,7 @@ mod tests {
         let f = features(&ch, n);
         assert_eq!(f.idle, 1);
         // the reading under the other idle level at the line's bit time, not at its highs' (three of the line's)
-        let r = read(&v, &ch, &f, 0, 0, 0.0, 0.0, 0.0, None).expect("a reading");
+        let r = read(&v, &ch, &f, 0, 0, 0.0, &[], 0.0, &Given::default()).expect("a reading");
         let u = f.units[0].samples;
         assert!((r.unit / u - 1.0).abs() < 0.1, "{} against {u}", r.unit);
         let cs = crate::choose(candidates(&v));

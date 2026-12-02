@@ -348,13 +348,15 @@ fn bits_of(clk: &Channel, ck: &Clock, datas: &[&Channel], p: Pending, deglitch: 
     }
 }
 
-/// The SPI reading of (clk, cs, data lines), or None.
+/// The SPI reading of (clk, cs, data lines), or None; on the edge `forced` (rise: true) where the hints give the
+/// bus's mode, else on the one the lines say.
 fn read(
     view: &View,
     clk: &Channel,
     ck: &Clock,
     cs: Option<&Channel>,
     datas: &[&Channel],
+    forced: Option<bool>,
 ) -> Option<(Candidate, Pending)> {
     let n = view.n_samples;
     let (w, active) = windows(ck, cs, n)?;
@@ -391,7 +393,7 @@ fn read(
     if dr.is_nan() {
         return None;
     }
-    let rise = dr >= df;
+    let rise = forced.unwrap_or(dr >= df);
     let take = if rise { &ck.rises } else { &ck.falls };
     // the clock's idle level: where it rests before most windows (a capture starting inside a transfer has the
     // clock anywhere before its first)
@@ -714,6 +716,11 @@ fn read(
 /// The SPI readings of a part: each clock with no select or each line changing far less, and the one or two lines
 /// keeping to it best as data (each read alone and the two together), and all the lines keeping to it (QSPI).
 pub fn candidates(view: &View) -> Vec<Candidate> {
+    candidates_given(view, &Default::default())
+}
+
+/// As `candidates`, each clock in `edges` read on the edge given (rise: true; the mode the hints give its bus).
+pub fn candidates_given(view: &View, edges: &std::collections::BTreeMap<String, bool>) -> Vec<Candidate> {
     // (each reading kept with its bits and its modes' members, written as JSON for the readings kept only)
     // (and its transfers' windows, a target's selections where the bus is shared)
     type Kept = (Candidate, Sampled, String, Win);
@@ -897,7 +904,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
                     sets.push(set);
                 }
                 for set in sets {
-                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set) {
+                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, edges.get(clk.name).copied()) {
                         c.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {

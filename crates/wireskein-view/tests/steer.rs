@@ -193,6 +193,42 @@ fn not_this_reads_again_without_the_reading_and_the_hint_goes_again() {
 }
 
 #[test]
+fn it_is_with_settings_narrows_the_reading() {
+    // the "it is…" form's settings take effect: the answers' line, 8N1, read only under the settings given
+    let mut s = open(scpi_capture());
+    let rx = ("uart".to_string(), vec!["RX".to_string()]);
+    assert!(claims(&s).contains(&rx), "{:?}", claims(&s));
+    let is = |params: serde_json::Value| {
+        Hint::Is(ManualBus {
+            protocol: "uart".into(),
+            pins: vec![("data".into(), "RX".into())],
+            params: params.as_object().cloned().unwrap(),
+        })
+    };
+    // the settings the line keeps to: the claim stands, read so
+    s.apply(Command::AddHint(is(
+        serde_json::json!({"baud": 10000, "data_bits": 8, "parity": "none", "stop_bits": 1}),
+    )))
+    .unwrap();
+    assert_eq!(
+        s.analysis_hints()["buses"][0]["params"]["parity"],
+        serde_json::json!("none")
+    );
+    run_jobs(&mut s);
+    assert!(claims(&s).contains(&rx), "{:?}", claims(&s));
+    // a parity the characters do not hold: no UART on the line
+    s.apply(Command::ClearHints).unwrap();
+    s.apply(Command::AddHint(is(
+        serde_json::json!({"data_bits": 7, "parity": "odd"}),
+    )))
+    .unwrap();
+    run_jobs(&mut s);
+    assert!(!claims(&s).contains(&rx), "{:?}", claims(&s));
+    // the other line read as before
+    assert!(claims(&s).contains(&("uart".to_string(), vec!["TX".to_string()])));
+}
+
+#[test]
 fn hints_wait_while_buses_asked_for_by_hand_are_decoded() {
     let mut s = open(wireskein_view::synth::i2c_capture(20, 3));
     s.apply(Command::AddManualBus(ManualBus {

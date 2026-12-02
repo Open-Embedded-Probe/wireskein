@@ -794,7 +794,10 @@ def _shared(buses: list[dict], cap: Capture) -> None:
 
 def _lsb_first(out: dict, b: dict) -> None:
     """An SPI bus the spec says sends each byte least significant bit first: its transfers' bytes read so (the
-    analysis reads most significant first; nothing on the lines tells the order of random data)."""
+    analysis reads most significant first; nothing on the lines tells the order of random data). A reading the
+    analysis read so already (the spec's bit order is a hint to it: staged.lsb_first) is as it is."""
+    if out.get("params", {}).get("bit_order") == "lsb":
+        return
     rev = bytes(int(f"{v:08b}"[::-1], 2) for v in range(256))
     pins = set(b["pins"].values())
     for x in out["result"].get("transfers", []):

@@ -15,6 +15,7 @@ const NIBBLE: (f64, f64) = (11.5, 27.5);
 const TICK_TOL: f64 = 0.05; // a message's tick within this share of the median: the same sensor's
 const MIN: usize = 6; // messages checking, at least
 const GOOD: f64 = 0.8; // messages of one tick and length whose CRC holds, this share of all at least
+const PAUSE: (f64, f64) = (11.5, 768.5); // a pause pulse's ticks (12 to 768) between a message and the next one's sync
 
 fn table() -> [u8; 16] {
     let mut t = [0u8; 16];
@@ -44,6 +45,31 @@ struct Msg {
     data_len: usize,
     ok: bool,
     row: Map<String, Value>,
+    /// its sync's and its end's falling edges (their indices), and whether a pause pulse follows it
+    i: usize,
+    j: usize,
+    pause: bool,
+}
+
+/// The share of the line's falling edges its messages explain (Python's `sent.explained`): each message's (its
+/// sync's start to its CRC's end) and the end of the pause pulse after it (12 to 768 ticks, or the next message's
+/// sync). A sensor sends on and on, every falling edge a message's; a line of other pulses (a UART's characters) holds
+/// a message here and there, where some 56 ticks happen, its other edges none.
+fn explained(msgs: &[Msg], n_falls: usize) -> f64 {
+    if n_falls < 1 {
+        return 0.0;
+    }
+    let (mut covered, mut last) = (0i64, -1i64);
+    for m in msgs {
+        let (i, j) = (m.i as i64, m.j as i64);
+        covered += j - i.max(last + 1) + 1;
+        last = j;
+        if m.pause {
+            covered += 1;
+            last = j + 1;
+        }
+    }
+    (covered as f64 / n_falls as f64).min(1.0)
 }
 
 fn messages(ch: &Channel, rate: f64) -> Vec<Msg> {
@@ -115,6 +141,9 @@ fn messages(ch: &Channel, rate: f64) -> Vec<Msg> {
             data_len: data.len(),
             ok: kind.is_some(),
             row,
+            i,
+            j,
+            pause: j < d.len() && (PAUSE.0..=PAUSE.1).contains(&(d[j] / tick)),
         });
         i = j;
     }
@@ -151,8 +180,11 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
     if good.len() < MIN || (good.len() as f64) < GOOD * msgs.len() as f64 {
         return None;
     }
-    // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2)
-    let score = good.len() as f64 / msgs.len() as f64 * evidence(6.0 * good.len() as f64);
+    // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); over the share of the line's falling
+    // edges the messages explain, as a UART's characters the line's changes (Python's)
+    let falls = level_after(ch).iter().filter(|&&l| l == 0).count();
+    let cover = explained(&msgs, falls);
+    let score = good.len() as f64 / msgs.len() as f64 * evidence(6.0 * good.len() as f64) * cover;
     let params = obj(vec![
         (
             "tick_s",
@@ -163,7 +195,11 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
             json!(mode(&good.iter().map(|m| m.data_len).collect::<Vec<_>>())),
         ),
     ]);
-    let ev = obj(vec![("messages", json!(msgs.len())), ("ok", json!(good.len()))]);
+    let ev = obj(vec![
+        ("messages", json!(msgs.len())),
+        ("ok", json!(good.len())),
+        ("explained", json!(cover)),
+    ]);
     let rows: Vec<Map<String, Value>> = msgs.into_iter().map(|m| m.row).collect();
     Some(candidate(
         "sent",
@@ -219,6 +255,8 @@ mod tests {
         let c = candidates(&v);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].params["data_nibbles"], 4);
+        // (every falling edge a message's: the line explained whole)
+        assert_eq!(c[0].evidence["explained"], 1.0);
         let lay: Value = serde_json::from_str(c[0].layers.get()).unwrap();
         let ms = lay["messages"].as_array().unwrap();
         assert_eq!(ms.len(), 10);

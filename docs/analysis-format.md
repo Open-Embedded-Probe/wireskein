@@ -259,12 +259,23 @@ reading is still claimed only on its evidence.
 | Key | Meaning |
 | --- | --- |
 | `protocols` | Only these protocols tried (`--hint uart,spi` is this alone) |
-| `pins` | `{line: {"protocol", "role", "baud"}}`: a line read only as that protocol and role; `baud` replaces the rate found |
-| `buses` | `[{"protocol", "pins": {role: line}}]`: a clocked bus named, tried as a group even where the lines do not look like one (a few clocks only) |
+| `pins` | `{line: {"protocol", "role", "baud", ...}}`: a line read only as that protocol and role; `baud` replaces the rate found; its other keys are settings (below) |
+| `buses` | `[{"protocol", "pins": {role: line}, "params": {...}}]`: a bus named; a clocked one tried as a group even where the lines do not look like one (a few clocks only); `params` its settings (below) |
 | `exclude_pins` | Lines left out |
 | `reject` | `[{"protocol", "lines": [...]}]` (or a reading's `"pins": {role: line}`): that protocol on exactly those lines not tried (a viewer's "not this") |
 | `groups` | `[[line, ...]]`: lines that are one bus; a reading takes all its lines from inside a group or none |
 | `devices` | Device packs chosen by path pattern (`--devices`) |
+
+The settings given a protocol on some lines (a bus's `params`, a pin hint's keys) narrow its readings there as
+`reject` does: a reading under other settings is not tried or not kept, and what is read under the settings given is
+claimed only on its evidence, as any reading (a parity that does not hold leaves no UART).
+
+| Protocol | Settings |
+| --- | --- |
+| `uart` | `baud` (the bit time read at it), `data_bits` (5–9) and `parity` (`none`, `even`, `odd`): the character read at that length only, the parity read so (`none`: none looked for), `stop_bits` (1, 1.5, 2: a character the next one starts within its stop bits is not framed), `idle` (0: an inverted line; 1) |
+| `spi` | `mode` (0–3), or `cpol` and `cpha`, or `sample_edge`: read on that sampling edge only (rise for modes 0 and 3); `bit_order` (`msb`, `lsb`: each word read least significant bit first, its `words` and `transfers`, and `params.bit_order`) |
+| `i2c` | `freq_hz`: SCL's rate, how far a slow edge's crossings may spread in the input view (as decode's) |
+| `can` | `bitrate`: readings within 3 % of it only |
 
 A viewer keeps the hints it was given in the recording (`view/hints.json`, [file format](wireskein-format.md) §5.6).
 
