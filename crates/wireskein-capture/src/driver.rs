@@ -312,6 +312,12 @@ impl Caps {
     /// The same checks (the request's own first), the reason with the field it is about (a form shows it there).
     pub fn check_field(&self, req: &Request) -> std::result::Result<(), Refused> {
         req.check_field()?;
+        if req.soft_trigger.is_some() && self.stream.is_none() {
+            return Err(Refused::new(
+                Field::Trigger,
+                "a software trigger needs a device that streams (this one keeps its samples in its own memory)",
+            ));
+        }
         let known: Vec<&str> = self.lines.iter().filter(|l| !l.analog).map(|l| l.id.as_str()).collect();
         for (name, id) in &req.channels {
             if !known.contains(&id.as_str()) {
@@ -538,6 +544,8 @@ pub struct Ctl {
     watch: Option<Watch>,
     /// the takes watched so far (`Live::run`)
     runs: Arc<std::sync::atomic::AtomicU64>,
+    /// a software trigger the spool runs (`soft`; put here by `capture_with` from the request)
+    soft: Option<Arc<crate::soft::SoftRun>>,
 }
 
 impl Ctl {
@@ -560,6 +568,16 @@ impl Ctl {
     /// The watcher, if any.
     pub fn watcher(&self) -> Option<Watch> {
         self.watch.clone()
+    }
+    /// A software trigger for the stream (`soft`): the shared spool keeps only the windows around its triggers
+    /// (`spool::SpoolWorker::watch` takes it from here, so a driver does nothing for it).
+    pub fn with_soft(mut self, run: Arc<crate::soft::SoftRun>) -> Ctl {
+        self.soft = Some(run);
+        self
+    }
+    /// The software trigger, if any.
+    pub fn soft_trigger(&self) -> Option<Arc<crate::soft::SoftRun>> {
+        self.soft.clone()
     }
     /// The next take's number (a `Live`'s `run`), counted from 0.
     pub fn next_run(&self) -> u64 {
@@ -636,11 +654,32 @@ pub fn find_firmware(kind: &str, need: &FirmwareNeed) -> Result<PathBuf> {
 }
 
 /// One capture from `driver`'s device at `address`: opened, captured, closed (closed whatever the capture ended in).
+/// A request's software trigger (`Request::soft_trigger`) is put on the `Ctl` for the shared spool, a stream with
+/// no duration made one until stopped, and its record put in the result (`soft::finish`).
 pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Open, ctl: &Ctl) -> Result<Acquired> {
     req.check()?;
+    let (req, ctl, soft) = match &req.soft_trigger {
+        Some(t) => {
+            let mut r = req.clone();
+            if r.duration_s.is_none() {
+                r.duration_s = Some(crate::soft::UNTIL_STOPPED_S);
+            }
+            let run = crate::soft::SoftRun::new(t.clone());
+            (
+                std::borrow::Cow::Owned(r),
+                ctl.clone().with_soft(run.clone()),
+                Some(run),
+            )
+        }
+        None => (std::borrow::Cow::Borrowed(req), ctl.clone(), None),
+    };
     let mut dev = driver.open(address, how)?;
-    let got = dev.capture(req, ctl);
+    let got = dev.capture(&req, &ctl);
     let closed = dev.close();
+    let got = match &soft {
+        Some(run) => crate::soft::finish(got, run, req.rate_hz as f64),
+        None => got,
+    };
     let got = got?;
     closed?;
     Ok(got)

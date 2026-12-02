@@ -146,6 +146,9 @@ pub struct Request {
     pub fast: Option<Vec<u32>>,
     /// settings of the device's own (`Caps::options` that are not one of the fields above), by key
     pub options: serde_json::Map<String, serde_json::Value>,
+    /// a trigger the host decides, for a stream (`soft`): only the windows around its triggers are kept, each a
+    /// part (`layout: "segments"`); the stream's duration then the longest it runs (None: until its count or a stop)
+    pub soft_trigger: Option<crate::soft::SoftTrigger>,
 }
 
 impl Request {
@@ -173,6 +176,7 @@ impl Request {
             trigger_volts: None,
             fast: None,
             options: Default::default(),
+            soft_trigger: None,
         }
     }
 
@@ -320,13 +324,43 @@ impl Request {
             Mode::OneShot | Mode::Stream if self.segments.is_some() => {
                 return Err(Refused::new(Field::Segments, "segments is for repeat only"));
             }
-            Mode::Stream if !self.duration_s.is_some_and(|d| d > 0.0) => {
+            Mode::Stream if !self.duration_s.is_some_and(|d| d > 0.0) && self.soft_trigger.is_none() => {
                 return Err(Refused::new(Field::Length, "a stream needs duration_s (how long)"));
             }
             Mode::Stream if self.trigger.is_some() => {
                 return Err(Refused::new(Field::Trigger, "a stream is started at once: no trigger"));
             }
             _ => {}
+        }
+        if let Some(t) = &self.soft_trigger {
+            if self.mode != Mode::Stream {
+                return Err(Refused::new(
+                    Field::Mode,
+                    "a software trigger is for a stream (mode stream): the host reads every sample",
+                ));
+            }
+            if self.trigger.is_some() {
+                return Err(Refused::new(
+                    Field::Trigger,
+                    "a software trigger or the device's own, not both",
+                ));
+            }
+            if !self.analog.is_empty() {
+                return Err(Refused::new(Field::Lines, "a software trigger: logic lines only"));
+            }
+            if !self.resolution.is_empty() {
+                return Err(Refused::new(
+                    Field::Reductions,
+                    "a software trigger reads raw lines (no line reduced over intervals)",
+                ));
+            }
+            if self.duration_s.is_some_and(|d| d <= 0.0) {
+                return Err(Refused::new(
+                    Field::Length,
+                    "a duration of more than 0 s (none: until stopped)",
+                ));
+            }
+            t.check(&names, self.rate_hz)?;
         }
         if self.glitch_filter_ns == Some(0) {
             return Err(Refused::new(

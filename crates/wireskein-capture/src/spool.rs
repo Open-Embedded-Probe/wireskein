@@ -229,6 +229,12 @@ pub struct Spool {
     writer: Option<Arc<Writer>>,
     /// what was put together since the last poll, for a watcher (`watch`)
     live: Option<crate::live::LiveAcc>,
+    /// a software trigger (`gate_with`): the stream's bits go to it, and only its windows become parts
+    gate: Option<crate::soft::Gate>,
+    /// the window being written (a software trigger's)
+    win: Option<Cur>,
+    /// the stream's last stretch put together (tick0, samples), when a gate keeps the parts
+    tl_last: Option<(i64, u64)>,
 }
 
 impl Spool {
@@ -263,7 +269,73 @@ impl Spool {
             flow: None,
             writer: None,
             live: None,
+            gate: None,
+            win: None,
+            tl_last: None,
         }
+    }
+
+    /// A software trigger over the stream (`soft`): from now on only the windows around its triggers are kept, each
+    /// a part; `stop` is the capture's own, set once its count is reached. Before the first bytes; once.
+    pub fn gate_with(
+        &mut self,
+        run: Arc<crate::soft::SoftRun>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let rate = self.rate.0 as f64 / self.rate.1.max(1) as f64;
+        self.gate = Some(crate::soft::Gate::new(run, &self.names, rate, stop)?);
+        Ok(())
+    }
+
+    /// `n` samples from tick `t` (each line's bits) to the gate, and what it asks done.
+    fn gated(&mut self, t: i64, n: u64, cols: Vec<Vec<u8>>) -> Result<()> {
+        let mut out = vec![];
+        if let Some(g) = self.gate.as_mut() {
+            g.put(t, n, cols, &mut out);
+        }
+        self.apply(out)
+    }
+
+    /// The gate's work: a window opened (a part of its own), bits written to it (and told to a watcher), closed.
+    fn apply(&mut self, out: Vec<crate::soft::Out>) -> Result<()> {
+        use crate::soft::Out;
+        for o in out {
+            match o {
+                Out::Open { tick0, trigger } => {
+                    let sinks = self.sinks(self.parts.len())?;
+                    let mut meta = Map::new();
+                    meta.insert("trigger_tick".into(), json!(trigger - tick0));
+                    self.win = Some(Cur {
+                        tick0,
+                        meta,
+                        samples: 0,
+                        sinks,
+                        red: vec![(None, 0, None); self.names.len()],
+                    });
+                }
+                Out::Write { n, cols } => {
+                    let Some(w) = self.win.as_mut() else { continue };
+                    if let Some(l) = self.live.as_mut() {
+                        let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
+                        l.put(self.parts.len(), w.tick0, w.samples, n, &bits);
+                    }
+                    for (s, col) in w.sinks.iter_mut().zip(&cols) {
+                        s.append(col, n as usize)?;
+                    }
+                    w.samples += n;
+                }
+                Out::Close { short } => {
+                    let Some(mut w) = self.win.take() else { continue };
+                    if short {
+                        w.meta.insert("cut_short".into(), json!(true));
+                    }
+                    if let Some(p) = self.part_of(w)? {
+                        self.parts.push(p);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Each line's changes in what it puts together counted for a watcher: handed to `queue` as a `Live` of take
@@ -316,12 +388,19 @@ impl Spool {
                 // a skipped position: the probe dropped a segment
                 self.work(true, None)?;
                 self.close(false)?;
+                let mut out = vec![];
+                if let Some(g) = self.gate.as_mut() {
+                    g.cut(&mut out);
+                }
+                self.apply(out)?;
                 let mut l = Loss::new(
                     self.parts.len() as i64 - 1,
                     "the probe dropped a segment (no room to send)",
                     self.stop_on_loss,
                 );
-                l.next = Some(p0);
+                if self.gate.is_none() {
+                    l.next = Some(p0);
+                }
                 self.lost.push(l);
                 if self.stop_on_loss {
                     self.stopped = true;
@@ -369,20 +448,28 @@ impl Spool {
             return Ok(());
         }
         self.open(at, None)?;
+        let gated = self.gate.is_some();
         let cur = self.cur.as_mut().expect("open");
-        let pos: Vec<usize> = (0..cur.sinks.len())
+        let pos: Vec<usize> = (0..self.names.len())
             .map(|k| positions.get(k).copied().unwrap_or(k))
             .collect();
         let cols = packed::columns(&self.pending[..n * b], width, &pos, n);
-        if let Some(l) = self.live.as_mut() {
-            let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
-            l.put(self.parts.len(), cur.tick0, cur.samples, n as u64, &bits);
+        if gated {
+            let t = cur.tick0 + cur.samples as i64;
+            cur.samples += n as u64;
+            self.pending.drain(..n * b);
+            self.gated(t, n as u64, cols)?;
+        } else {
+            if let Some(l) = self.live.as_mut() {
+                let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
+                l.put(self.parts.len(), cur.tick0, cur.samples, n as u64, &bits);
+            }
+            for (s, col) in cur.sinks.iter_mut().zip(cols) {
+                s.append(&col, n)?;
+            }
+            cur.samples += n as u64;
+            self.pending.drain(..n * b);
         }
-        for (s, col) in cur.sinks.iter_mut().zip(cols) {
-            s.append(&col, n)?;
-        }
-        cur.samples += n as u64;
-        self.pending.drain(..n * b);
         let at = at + (n * b) as u64;
         self.at = Some(at);
         let first = self.segs.range(..at).map(|(&k, _)| k).collect::<Vec<_>>();
@@ -453,6 +540,26 @@ impl Spool {
                         .collect()
                 }
             };
+            if self.gate.is_some() {
+                let raw = cols
+                    .into_iter()
+                    .map(|c| match c {
+                        Column::Raw(b) => Ok(b),
+                        Column::Reduced(_) => Err(Error::Value(
+                            "a software trigger reads raw lines only (no line reduced over intervals)".into(),
+                        )),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let cur = self.cur.as_mut().expect("open");
+                let t = cur.tick0 + cur.samples as i64;
+                cur.samples += samples;
+                let cut = (nxt - self.at.expect("at")) as usize;
+                self.pending.drain(..cut);
+                self.at = Some(nxt);
+                k = j + 1;
+                self.gated(t, samples, raw)?;
+                continue;
+            }
             let cur = self.cur.as_mut().expect("open");
             if let Some(l) = self.live.as_mut() {
                 let bits: Vec<Option<&[u8]>> = cols
@@ -501,8 +608,8 @@ impl Spool {
         {
             self.first_ns = Some(s.start_ns);
         }
-        let tick0 = if self.follows && !self.parts.is_empty() {
-            self.parts.last().and_then(|p| p.tick0).unwrap_or(0) + self.last_samples as i64
+        let tick0 = if self.follows && self.prev_tick0().is_some() {
+            self.prev_tick0().unwrap_or(0) + self.last_samples as i64
         } else if let (Some(s), Some(f)) = (seg, self.first_ns) {
             let dns = s.start_ns as i128 - f as i128;
             round_div(dns * self.rate.0 as i128, 1_000_000_000 * self.rate.1 as i128) as i64
@@ -511,14 +618,41 @@ impl Spool {
                 Format::Packed { width, .. } => *width as u64,
                 Format::Blocks(b) => b.width().max(1) as u64,
             };
-            let base = self
-                .parts
-                .last()
-                .map(|p| p.tick0.unwrap_or(0) + self.last_samples as i64)
-                .unwrap_or(0);
+            let base = self.prev_tick0().map(|t| t + self.last_samples as i64).unwrap_or(0);
             base + ((position - self.last_end.unwrap_or(0)) * 8 / width) as i64
         };
-        let k = self.parts.len();
+        // a gate's stream keeps no files of its own: its windows do
+        let sinks = if self.gate.is_some() {
+            vec![]
+        } else {
+            self.sinks(self.parts.len())?
+        };
+        let mut meta = Map::new();
+        if let Some(s) = seg {
+            meta.insert("start_ns".into(), json!(s.start_ns));
+            meta.insert("start_uncertainty_ns".into(), json!(s.start_uncertainty_ns));
+        }
+        self.cur = Some(Cur {
+            tick0,
+            meta,
+            samples: 0,
+            sinks,
+            red: vec![(None, 0, None); self.names.len()],
+        });
+        self.follows = false;
+        Ok(())
+    }
+
+    /// Where the part before began (a gate's: the stream's last stretch).
+    fn prev_tick0(&self) -> Option<i64> {
+        if self.gate.is_some() {
+            return self.tl_last.map(|x| x.0);
+        }
+        self.parts.last().map(|p| p.tick0.unwrap_or(0))
+    }
+
+    /// The lines' sinks of part `k`: in memory, or each a file in the spool's directory.
+    fn sinks(&mut self, k: usize) -> Result<Vec<Sink>> {
         let mut sinks = vec![];
         for j in 0..self.names.len() {
             sinks.push(match &self.dir {
@@ -548,25 +682,32 @@ impl Spool {
                 }
             });
         }
-        let mut meta = Map::new();
-        if let Some(s) = seg {
-            meta.insert("start_ns".into(), json!(s.start_ns));
-            meta.insert("start_uncertainty_ns".into(), json!(s.start_uncertainty_ns));
-        }
-        self.cur = Some(Cur {
-            tick0,
-            meta,
-            samples: 0,
-            sinks,
-            red: vec![(None, 0, None); self.names.len()],
-        });
-        self.follows = false;
-        Ok(())
+        Ok(sinks)
     }
 
     /// The part being put together ends (`follows`: the next one follows on, a grid restart).
     pub fn close(&mut self, follows: bool) -> Result<()> {
         let Some(cur) = self.cur.take() else { return Ok(()) };
+        let n = cur.samples;
+        if self.gate.is_some() {
+            // the stream's stretch: its windows are the parts
+            if n > 0 {
+                self.tl_last = Some((cur.tick0, n));
+            }
+            self.last_samples = n;
+            self.last_end = self.at;
+            self.follows = follows;
+            return Ok(());
+        }
+        if let Some(p) = self.part_of(cur)? {
+            self.parts.push(p);
+        }
+        self.close_after(n, follows);
+        Ok(())
+    }
+
+    /// A part's lines put together (None: no samples).
+    fn part_of(&mut self, cur: Cur) -> Result<Option<Part>> {
         let n = cur.samples;
         let mut chans = vec![];
         for (role, (sink, red)) in cur.sinks.into_iter().zip(cur.red).enumerate() {
@@ -605,14 +746,16 @@ impl Spool {
                 }),
             }
         }
-        if n > 0 {
-            self.parts.push(Part {
-                channels: chans,
-                meta: cur.meta,
-                tick0: Some(cur.tick0),
-                samples: Some(n),
-            });
-        }
+        Ok((n > 0).then_some(Part {
+            channels: chans,
+            meta: cur.meta,
+            tick0: Some(cur.tick0),
+            samples: Some(n),
+        }))
+    }
+
+    /// What follows a part's end: where it ended, a loss's gap now that the part after it is known.
+    fn close_after(&mut self, n: u64, follows: bool) {
         self.last_samples = n;
         self.last_end = self.at;
         self.follows = follows;
@@ -629,13 +772,17 @@ impl Spool {
                 x.next = None;
             }
         }
-        Ok(())
     }
 
     /// The end: everything put together (`write_pos`: an error stop's, nothing at or past it is data).
     pub fn finish(&mut self, write_pos: Option<u64>) -> Result<()> {
         self.work(true, write_pos)?;
         self.close(false)?;
+        let mut out = vec![];
+        if let Some(g) = self.gate.as_mut() {
+            g.finish(&mut out);
+        }
+        self.apply(out)?;
         self.live_flush(true);
         Ok(())
     }
@@ -677,6 +824,7 @@ enum Job {
     Run(u64, Vec<u8>),
     Work,
     Watch(u64, Arc<crate::live::LiveQueue>),
+    Gate(Arc<crate::soft::SoftRun>, Arc<std::sync::atomic::AtomicBool>),
 }
 
 /// A spool on a thread of its own (acquire._Spool's worker): the reader hands the pushes over and goes on reading.
@@ -689,6 +837,8 @@ pub struct SpoolWorker {
     flow: Arc<Flow>,
     /// a watcher's queue and the thread that calls it (`watch`)
     watcher: Option<Watcher>,
+    /// a software trigger handed over (`watch`)
+    gated: bool,
 }
 
 /// A watcher's queue, the thread that calls it, and word of its end.
@@ -742,6 +892,7 @@ impl SpoolWorker {
                             spool.live_flush(false);
                         }
                         Job::Watch(run, q) => spool.watch(run, q),
+                        Job::Gate(run, stop) => spool.gate_with(run, stop)?,
                     }
                     fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
                     Flow::longest(&fl.work_max_us, t);
@@ -758,13 +909,21 @@ impl SpoolWorker {
             lost,
             flow,
             watcher: None,
+            gated: false,
         }
     }
 
     /// `ctl`'s watcher (if any) told what the spool puts together from now on, at each poll (`Feed::work`) and at
     /// the end, on a thread of its own behind a bounded queue: the spool never waits for it (`live`). Before the
-    /// first bytes; once.
+    /// first bytes; once. `ctl`'s software trigger (if any, `soft`) put on the spool too: only the windows around
+    /// its triggers are kept.
     pub fn watch(&mut self, ctl: &crate::driver::Ctl) {
+        if let Some(run) = ctl.soft_trigger()
+            && !self.gated
+        {
+            self.gated = true;
+            let _ = self.send(Job::Gate(run, ctl.stop_flag()));
+        }
         let Some(f) = ctl.watcher() else { return };
         if self.watcher.is_some() {
             return;

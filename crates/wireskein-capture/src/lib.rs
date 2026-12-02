@@ -8,6 +8,9 @@
 //! - `flow`, `stream`: the received bytes within one budget, the IN side never waiting for the host (§42)
 //! - `live`: what a capture has taken so far, handed to a watcher as it runs (`Ctl::watching`), never holding it
 //!   back
+//! - `soft`: a trigger the host decides for any device that streams (a pattern over lines in stages, a pulse's
+//!   width, a decoded value), the samples around each kept from a ring of bounded bytes, its evaluator never holding
+//!   the stream back (`Request::soft_trigger`)
 //! - `spool`: the bytes put together in order of their positions, a skipped position a loss (on_loss stop /
 //!   continue), each line's bits to disk
 //! - `packed`: samples of 1, 2, 4 bytes (or any width) into each line's bits and its changes
@@ -25,6 +28,7 @@ pub mod parts;
 pub mod ratio;
 pub mod request;
 pub mod save;
+pub mod soft;
 pub mod source;
 pub mod spool;
 pub mod stream;
