@@ -325,6 +325,93 @@ fn a_stream_stopped_ends_complete_and_is_opened() {
     assert!(!s.doc.as_ref().unwrap().failed());
 }
 
+#[test]
+fn a_software_trigger_from_the_form_and_the_pattern_search() {
+    use wireskein_view::capture::{SoftForm, SoftWhat};
+    use wireskein_view::pattern::{Edge, Level, PatternCmd};
+    let mut s = session();
+    open(&mut s, "demo:?lines=8");
+    lines_a_b(&mut s);
+    // a one-shot has none to choose; a stream from a device that streams has
+    assert!(!s.capture.form(Lang::En).soft);
+    cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
+    assert!(s.capture.form(Lang::En).soft);
+    // the pattern's pieces as the pattern panel's: B (D3) rising while A (D0) is low, first at sample 8
+    let term = |line: &str, level, edge| {
+        K::SoftPattern(PatternCmd::Term {
+            line: line.into(),
+            level,
+            edge,
+        })
+    };
+    cap(&mut s, term("B", Level::X, Edge::Rising)).unwrap();
+    cap(&mut s, term("A", Level::Low, Edge::None)).unwrap();
+    assert!(cap(&mut s, K::SoftPattern(PatternCmd::Run)).is_err());
+    let mut f = *s.capture.settings.soft.clone().unwrap();
+    assert_eq!(f.what.spec(), "A=0,B=rise");
+    f.pre = Length::Samples(4);
+    f.post = Length::Samples(20);
+    f.count = 2;
+    cap(&mut s, K::SetSoft(Some(f.clone()))).unwrap();
+    // the length the longest it runs; 0 is until the windows are taken
+    cap(&mut s, K::SetLength(Length::Seconds(0.0))).unwrap();
+    let req = s.capture.check(Lang::En).unwrap();
+    assert!(req.duration_s.is_none() && req.soft_trigger.as_ref().unwrap().count == Some(2));
+    // a line not captured: the problem on the trigger's field
+    let mut bad = f.clone();
+    bad.what = SoftWhat::Spec("C=rise".into());
+    cap(&mut s, K::SetSoft(Some(bad))).unwrap();
+    let p = s.capture.check(Lang::En).unwrap_err();
+    assert_eq!(p.field, Field::Trigger);
+    assert!(p.text.contains("no line C"), "{}", p.text);
+    cap(&mut s, K::SetSoft(Some(f))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    s.step_capture_tasks();
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    // two segments around 8 and 40 (the next after the first window's end at 28), each its trigger 4 in
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.layout, "segments");
+    let parts: Vec<(Option<i64>, i64, Option<i64>)> =
+        d.parts.iter().map(|p| (p.tick0, p.ticks, p.trigger_tick)).collect();
+    assert_eq!(parts, vec![(Some(4), 24, Some(4)), (Some(36), 24, Some(4))]);
+
+    // the pattern search's pattern taken as it is (lines by name), its stages too
+    let pc = |s: &mut Session, c: PatternCmd| s.apply(Command::Pattern(c)).map(|_| ()).unwrap();
+    pc(&mut s, PatternCmd::Clear);
+    pc(
+        &mut s,
+        PatternCmd::Term {
+            line: "A".into(),
+            level: Level::X,
+            edge: Edge::Falling,
+        },
+    );
+    pc(&mut s, PatternCmd::AddStage);
+    pc(
+        &mut s,
+        PatternCmd::StageTerm {
+            stage: 0,
+            line: "B".into(),
+            level: Level::High,
+            edge: Edge::None,
+        },
+    );
+    cap(&mut s, K::SoftFromPattern).unwrap();
+    let f: SoftForm = *s.capture.settings.soft.clone().unwrap();
+    assert_eq!(f.what.spec(), "A=fall; B=1");
+    assert_eq!((f.pre, f.count), (Length::Samples(4), 2), "the window kept");
+    // the form's JSON as a frontend or the automation API sends it
+    let j = serde_json::to_string(&K::SetSoft(Some(f.clone()))).unwrap();
+    assert_eq!(serde_json::from_str::<K>(&j).unwrap(), K::SetSoft(Some(f)));
+    // none asked of the pattern search: said
+    pc(&mut s, PatternCmd::Clear);
+    assert!(
+        cap(&mut s, K::SoftFromPattern)
+            .unwrap_err()
+            .contains("asks for nothing")
+    );
+}
+
 /// (feature `native`: saving to a file)
 #[cfg(feature = "native")]
 #[test]

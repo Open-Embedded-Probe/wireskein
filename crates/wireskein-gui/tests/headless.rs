@@ -396,6 +396,82 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
 }
 
 #[test]
+fn a_software_trigger_is_chosen_drawn_and_captured_in_both_languages() {
+    use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Length, RunState, SoftWhat};
+    let mut h = harness(App::headless(args()));
+    h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+    h.run_steps(4);
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    cap(&mut h, K::OpenDevice("demo:?lines=8".into()));
+    h.run_steps(3);
+    // a one-shot has none to choose; a stream from the demo (it streams) has (the panel scrolled to it is drawn)
+    assert!(!h.state().s.capture.form(Lang::En).soft);
+    cap(&mut h, K::SetMode(CaptureMode::Stream));
+    cap(&mut h, K::SetLength(Length::Seconds(5.0)));
+    h.run_steps(2);
+    assert!(h.state().s.capture.form(Lang::En).soft);
+    // the pattern of the pattern search's pieces, a stage after it
+    cap(&mut h, K::SetSoft(Some(Default::default())));
+    cap(&mut h, K::SoftPattern(wireskein_view::pattern::PatternCmd::AddStage));
+    h.run_steps(3);
+    assert!(matches!(
+        h.state().s.capture.settings.soft.as_ref().unwrap().what,
+        SoftWhat::Pattern { ref stages, .. } if stages.len() == 1
+    ));
+    // each kind drawn, in both languages
+    for what in [
+        SoftWhat::Uart {
+            line: "D0".into(),
+            baud: 9600,
+            value: "0x55".into(),
+        },
+        SoftWhat::I2c {
+            scl: "D0".into(),
+            sda: "D1".into(),
+            value: "0x50/w".into(),
+        },
+        SoftWhat::Spi {
+            clk: "D1".into(),
+            data: "D4".into(),
+            cs: String::new(),
+            mode: 0,
+            value: "0x0f".into(),
+        },
+        SoftWhat::Spec("D3=rise,D6=1".into()),
+    ] {
+        let mut f = *h.state().s.capture.settings.soft.clone().unwrap();
+        f.what = what;
+        cap(&mut h, K::SetSoft(Some(f)));
+        for lang in [Lang::Ja, Lang::En] {
+            h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
+            h.run_steps(2);
+        }
+    }
+    // the spec on the demo's counter (D3 rising while D6 is high: first at 72), a window of 20 + 100, captured by F5
+    cap(
+        &mut h,
+        K::SetLine {
+            id: "D6".into(),
+            on: true,
+        },
+    );
+    let mut f = *h.state().s.capture.settings.soft.clone().unwrap();
+    f.pre = Length::Samples(20);
+    f.post = Length::Samples(100);
+    f.count = 1;
+    cap(&mut h, K::SetSoft(Some(f)));
+    h.run_steps(2);
+    assert_eq!(h.state().s.capture.form(Lang::En).problem, None);
+    h.key_press(Key::F5);
+    h.run_steps(6);
+    let s = &h.state().s;
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.layout, "segments");
+    assert_eq!((d.parts[0].tick0, d.parts[0].trigger_tick), (Some(52), Some(20)));
+}
+
+#[test]
 fn a_capture_is_drawn_while_it_runs_then_replaced() {
     use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Length, RunState};
     use wireskein_view::document::Source;

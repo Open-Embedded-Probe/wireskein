@@ -120,6 +120,176 @@ pub struct Trigger {
     pub kind: String,
 }
 
+/// What a software trigger looks for, in the form (lines by the names they are recorded by).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SoftWhat {
+    /// a pattern of the pattern panel's pieces: per line a level and an edge, a width, stages after the first
+    Pattern {
+        pattern: crate::pattern::Pattern,
+        stages: Vec<crate::pattern::Stage>,
+    },
+    /// a UART byte (8n1) on a line at a baud; the value as the spec takes it (0x55, 'U', 0x40&0xf0)
+    Uart { line: String, baud: u64, value: String },
+    /// an I2C address (0x50, 0x50/w)
+    I2c { scl: String, sda: String, value: String },
+    /// an SPI word (8 bits, MSB first) on the clock's edge of its mode, while CS is low (empty: no CS)
+    Spi {
+        clk: String,
+        data: String,
+        cs: String,
+        mode: u8,
+        value: String,
+    },
+    /// the spec as typed (docs/capturing.md)
+    Spec(String),
+}
+
+impl Default for SoftWhat {
+    fn default() -> Self {
+        SoftWhat::Pattern {
+            pattern: Default::default(),
+            stages: vec![],
+        }
+    }
+}
+
+impl SoftWhat {
+    /// The text key of its kind.
+    pub fn text_key(&self) -> &'static str {
+        match self {
+            SoftWhat::Pattern { .. } => "soft.pattern",
+            SoftWhat::Uart { .. } => "soft.uart",
+            SoftWhat::I2c { .. } => "soft.i2c",
+            SoftWhat::Spi { .. } => "soft.spi",
+            SoftWhat::Spec(_) => "soft.spec",
+        }
+    }
+    /// Its spec (`wireskein_capture::soft`), lines by the names recorded.
+    pub fn spec(&self) -> String {
+        use wireskein_capture::soft as ws;
+        match self {
+            SoftWhat::Pattern { pattern, stages } => {
+                use crate::pattern as p;
+                let stage = |pat: &p::Pattern, within: Option<f64>| ws::Stage {
+                    terms: pat
+                        .terms
+                        .iter()
+                        .map(|t| ws::Term {
+                            line: t.line.clone(),
+                            level: match t.level {
+                                p::Level::X => ws::Level::X,
+                                p::Level::Low => ws::Level::Low,
+                                p::Level::High => ws::Level::High,
+                            },
+                            edge: match t.edge {
+                                p::Edge::None => ws::Edge::None,
+                                p::Edge::Rising => ws::Edge::Rising,
+                                p::Edge::Falling => ws::Edge::Falling,
+                                p::Edge::Any => ws::Edge::Any,
+                            },
+                        })
+                        .collect(),
+                    width: pat.width.as_ref().map(|w| ws::Width {
+                        pulse: match &w.of {
+                            p::WidthOf::Pulse(l) => Some(l.clone()),
+                            p::WidthOf::Gap => None,
+                        },
+                        cmp: match w.cmp {
+                            p::Cmp::Gt => ws::Cmp::Gt,
+                            p::Cmp::Lt => ws::Cmp::Lt,
+                            p::Cmp::Between => ws::Cmp::Between,
+                        },
+                        a: w.a,
+                        b: w.b,
+                    }),
+                    within,
+                };
+                let mut all = vec![stage(pattern, None)];
+                all.extend(stages.iter().map(|s| stage(&s.pattern, s.within)));
+                ws::Condition::Pattern(all).to_spec()
+            }
+            SoftWhat::Uart { line, baud, value } => format!("uart({line},{baud})={value}"),
+            SoftWhat::I2c { scl, sda, value } => format!("i2c({scl},{sda})={value}"),
+            SoftWhat::Spi {
+                clk,
+                data,
+                cs,
+                mode,
+                value,
+            } => {
+                let cs = if cs.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(",{}", cs.trim())
+                };
+                format!("spi({clk},{data}{cs},mode={mode})={value}")
+            }
+            SoftWhat::Spec(s) => s.clone(),
+        }
+    }
+}
+
+/// A software trigger in the form (a stream's, for a device that streams): what it looks for, the samples kept
+/// before and after each, how many windows (0: until stopped).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoftForm {
+    pub what: SoftWhat,
+    pub pre: Length,
+    pub post: Length,
+    pub count: u64,
+}
+
+impl Default for SoftForm {
+    fn default() -> Self {
+        SoftForm {
+            what: SoftWhat::default(),
+            pre: Length::Samples(1000),
+            post: Length::Samples(10_000),
+            count: 1,
+        }
+    }
+}
+
+/// A change of the form's pattern (the pattern panel's commands; a search's own refused).
+fn soft_pattern(
+    pattern: &mut crate::pattern::Pattern,
+    stages: &mut Vec<crate::pattern::Stage>,
+    order: &[String],
+    c: crate::pattern::PatternCmd,
+) -> Result<(), String> {
+    use crate::pattern::PatternCmd as P;
+    match c {
+        P::Term { line, level, edge } => crate::pattern::set_term(pattern, order, line, level, edge),
+        P::Width(w) => pattern.width = w,
+        P::Set(p) => *pattern = p,
+        P::Clear => {
+            *pattern = Default::default();
+            stages.clear();
+        }
+        P::AddStage => stages.push(Default::default()),
+        P::RemoveStage(k) if k < stages.len() => {
+            stages.remove(k);
+        }
+        P::StageTerm {
+            stage,
+            line,
+            level,
+            edge,
+        } if stage < stages.len() => crate::pattern::set_term(&mut stages[stage].pattern, order, line, level, edge),
+        P::StageWidth { stage, width } if stage < stages.len() => stages[stage].pattern.width = width,
+        P::StageWithin { stage, within } if stage < stages.len() => stages[stage].within = within,
+        P::SetStages(s) => *stages = s,
+        P::RemoveStage(_) | P::StageTerm { .. } | P::StageWidth { .. } | P::StageWithin { .. } => {
+            return Err("no such stage".into());
+        }
+        P::Scope(_) | P::Run | P::Next | P::Prev | P::Show(_) => {
+            return Err("a software trigger's pattern is not searched".into());
+        }
+    }
+    Ok(())
+}
+
 /// A line kept reduced over intervals of `every` samples (one of the device's reductions).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reduction {
@@ -157,6 +327,9 @@ pub struct Settings {
     pub trigger_volts: Option<f64>,
     /// the device's settings beyond the shared form (`Caps::options`), by key; what is not here is the default
     pub options: std::collections::BTreeMap<String, Value>,
+    /// a stream's software trigger (`wireskein_capture::soft`): only the windows around it kept, each a segment;
+    /// the length then the longest it runs (0: until its count or a stop)
+    pub soft: Option<Box<SoftForm>>,
 }
 
 impl Default for Settings {
@@ -177,6 +350,7 @@ impl Default for Settings {
             analog: vec![],
             trigger_volts: None,
             options: Default::default(),
+            soft: None,
         }
     }
 }
@@ -262,6 +436,8 @@ pub struct FormView {
     pub analog_triggers: Vec<String>,
     /// the device's settings beyond the shared form, as it declares them (drawn as they are: `OptionCap::kind`)
     pub options: Vec<wireskein_capture::OptionCap>,
+    /// a software trigger can be chosen (a stream from a device that streams)
+    pub soft: bool,
     /// the first thing wrong (None: ready to start)
     pub problem: Option<Problem>,
 }
@@ -326,6 +502,12 @@ pub enum CaptureCmd {
         key: String,
         value: Option<Value>,
     },
+    /// a stream's software trigger, whole (None: none)
+    SetSoft(Option<SoftForm>),
+    /// a change of the software trigger's pattern, as the pattern panel's (one made when there is none)
+    SoftPattern(crate::pattern::PatternCmd),
+    /// the software trigger's pattern taken from the pattern panel (the session's pattern search, its lines by name)
+    SoftFromPattern,
     /// the capture of the form started (checked first: the problem is given back, and kept on its field)
     Start,
     /// the capture running stopped (what was taken is kept)
@@ -744,6 +926,7 @@ impl CaptureModel {
                 analog: vec![],
                 analog_triggers: vec![],
                 options: vec![],
+                soft: false,
                 problem: Some(Problem {
                     field: Field::Device,
                     text: tr("cap.open_first", lang).into(),
@@ -786,6 +969,7 @@ impl CaptureModel {
                     .collect()
             },
             options: c.options.clone(),
+            soft: stream && c.stream.is_some(),
             problem: self.check(lang).err(),
         }
     }
@@ -817,7 +1001,9 @@ impl CaptureModel {
             return Err(p(Field::Rate, "cap.no_rate"));
         }
         let samples = s.length.samples(s.rate_hz);
-        if samples == 0 {
+        let soft = s.soft.as_ref().filter(|_| s.mode == CaptureMode::Stream);
+        // a software trigger's stream may run until its count or a stop
+        if samples == 0 && soft.is_none() {
             return Err(p(Field::Length, "cap.no_length"));
         }
         let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
@@ -832,7 +1018,7 @@ impl CaptureModel {
         match s.mode {
             CaptureMode::Stream => {
                 req.samples = 0;
-                req.duration_s = Some(s.length.seconds(s.rate_hz));
+                req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0 || soft.is_none());
             }
             CaptureMode::Repeat => req.segments = Some(s.segments),
             CaptureMode::OneShot => {}
@@ -858,6 +1044,21 @@ impl CaptureModel {
             }
         } else if s.pretrigger > 0 && s.mode != CaptureMode::Stream {
             return Err(p(Field::Pretrigger, "cap.pretrigger_alone"));
+        }
+        if let Some(f) = soft {
+            use wireskein_capture::soft::{Len, SoftTrigger};
+            let len = |l: Length| match l {
+                Length::Samples(n) => Len::Samples(n),
+                Length::Seconds(x) => Len::Seconds(x),
+            };
+            let mut t = SoftTrigger::parse(&f.what.spec()).map_err(|text| Problem {
+                field: Field::Trigger,
+                text,
+            })?;
+            t.pre = len(f.pre);
+            t.post = len(f.post);
+            t.count = (f.count > 0).then_some(f.count);
+            req.soft_trigger = Some(t);
         }
         for r in &s.reductions {
             let name = name_of(&r.line).ok_or_else(|| p(Field::Reductions, "cap.reduction_off"))?;
@@ -1039,6 +1240,19 @@ impl CaptureModel {
             C::SetAnalog { id, on } => self.analog_line(&id)?.on = on,
             C::NameAnalog { id, name } => self.analog_line(&id)?.name = name,
             C::SetTriggerVolts(v) => self.settings.trigger_volts = v,
+            C::SetSoft(f) => self.settings.soft = f.map(Box::new),
+            C::SoftPattern(c) => {
+                let order: Vec<String> = self.settings.lines.iter().map(|l| l.name.clone()).collect();
+                let f = self.settings.soft.get_or_insert_with(Default::default);
+                if !matches!(f.what, SoftWhat::Pattern { .. }) {
+                    f.what = SoftWhat::default();
+                }
+                let SoftWhat::Pattern { pattern, stages } = &mut f.what else {
+                    unreachable!()
+                };
+                soft_pattern(pattern, stages, &order, c)?;
+            }
+            C::SoftFromPattern => unreachable!("the session takes its pattern search"),
             C::SetOption { key, value } => match value {
                 // kept as typed: the form shows its problem (`check`) rather than refusing it here
                 Some(v) => {
@@ -1151,7 +1365,10 @@ impl CaptureModel {
         let run = self.next;
         let names: Vec<String> = req.channels.iter().map(|(n, _)| n.clone()).collect();
         let expected = match s.mode {
-            CaptureMode::Stream => s.length.samples(s.rate_hz),
+            CaptureMode::Stream => s
+                .length
+                .samples(s.rate_hz)
+                .max(if s.soft.is_some() { s.rate_hz } else { 0 }),
             CaptureMode::Repeat => req.samples.saturating_mul(s.segments.max(1)),
             CaptureMode::OneShot => req.samples,
         } as crate::Tick;

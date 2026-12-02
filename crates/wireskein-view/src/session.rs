@@ -2322,6 +2322,16 @@ impl Session {
                 self.open(d);
             }
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
+            C::Capture(CaptureCmd::SoftFromPattern) => {
+                // the pattern panel's pattern (and stages) as the stream's software trigger, lines by name
+                let (pattern, stages) = (self.pattern.pattern.clone(), self.pattern.stages.clone());
+                if pattern.is_empty() {
+                    return Err(crate::text::tr("soft.no_pattern", self.lang).into());
+                }
+                let mut f = self.capture.settings.soft.clone().unwrap_or_default();
+                f.what = crate::capture::SoftWhat::Pattern { pattern, stages };
+                self.capture.apply(CaptureCmd::SetSoft(Some(*f)), self.lang)?;
+            }
             C::Capture(c) => {
                 let lang = self.lang;
                 let follow = matches!(c, CaptureCmd::FollowLive(true));

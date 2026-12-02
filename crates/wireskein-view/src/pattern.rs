@@ -261,7 +261,7 @@ pub fn chain(first: &PatternHits, stages: &[(&PatternHits, Option<Tick>)]) -> Pa
 }
 
 /// What is asked of a line set in a pattern (in the recording's order of lines).
-fn set_term(p: &mut Pattern, order: &[String], line: String, level: Level, edge: Edge) {
+pub(crate) fn set_term(p: &mut Pattern, order: &[String], line: String, level: Level, edge: Edge) {
     p.terms.retain(|t| t.line != line);
     if level != Level::X || edge != Edge::None {
         p.terms.push(Term { line, level, edge });

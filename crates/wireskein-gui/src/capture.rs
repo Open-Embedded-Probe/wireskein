@@ -12,9 +12,10 @@ use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wireskein_view::Session;
 use wireskein_view::capture::{
-    CaptureCmd as K, CaptureMode, Field, FormView, Length, Problem, RunState, TaskKind, Trigger,
+    CaptureCmd as K, CaptureMode, Field, FormView, Length, Problem, RunState, SoftForm, SoftWhat, TaskKind, Trigger,
 };
 use wireskein_view::command::Command;
+use wireskein_view::pattern::PatternCmd;
 use wireskein_view::text::tr;
 
 /// What the panel keeps while it is typed (the rest is the session's).
@@ -25,6 +26,10 @@ pub struct CaptureUi {
     pub preset: String,
     /// the first listing asked for
     pub listed: bool,
+    /// the software trigger's width condition as typed, and each stage's time after the first
+    pub soft_a: String,
+    pub soft_b: String,
+    pub soft_within: std::collections::HashMap<usize, String>,
 }
 
 /// Capture tasks on threads of their own (one each: a capture lasts as long as asked, and a device's listing or
@@ -622,6 +627,7 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     ] {
         problem_at(ui, cx, p, fld);
     }
+    soft(ui, cx, &f, &s, cmds);
     // reductions, where the device keeps lines reduced
     if !f.reductions.is_empty() {
         ui.strong(t(cx, "cap.reductions"));
@@ -673,6 +679,351 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         problem_at(ui, cx, p, Field::Reductions);
     }
     options(ui, cx, &f, &s, cmds);
+}
+
+/// A line of the form chosen by its name.
+fn line_combo(ui: &mut egui::Ui, id: &str, names: &[String], cur: &str) -> Option<String> {
+    let mut out = None;
+    egui::ComboBox::from_id_salt(id).selected_text(cur).show_ui(ui, |ui| {
+        for n in names {
+            if ui.selectable_label(n == cur, n).clicked() {
+                out = Some(n.clone());
+            }
+        }
+    });
+    out
+}
+
+/// A length in samples or seconds, edited.
+fn length_edit(ui: &mut egui::Ui, cx: &Ctx, l: Length, rate: u64) -> Option<Length> {
+    let mut out = None;
+    match l {
+        Length::Samples(n) => {
+            let mut n = n;
+            if ui.add(egui::DragValue::new(&mut n).speed(100.0)).changed() {
+                out = Some(Length::Samples(n));
+            }
+        }
+        Length::Seconds(x) => {
+            let mut x = x;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut x)
+                        .speed(1e-5)
+                        .max_decimals(9)
+                        .clamp_existing_to_range(false)
+                        .range(0.0..=86_400.0)
+                        .suffix(" s"),
+                )
+                .changed()
+            {
+                out = Some(Length::Seconds(x));
+            }
+        }
+    }
+    let secs = matches!(l, Length::Seconds(_));
+    if ui.selectable_label(!secs, t(cx, "cap.samples")).clicked() && secs {
+        out = Some(Length::Samples(l.samples(rate)));
+    }
+    if ui.selectable_label(secs, t(cx, "cap.seconds")).clicked() && !secs {
+        out = Some(Length::Seconds(l.seconds(rate)));
+    }
+    out
+}
+
+/// A stream's software trigger (a device that streams): none, or what it looks for - a pattern of the pattern
+/// panel's pieces (per line a level and an edge, a width, stages), taken from the pattern search, a decoded value, a
+/// spec written - the samples kept before and after each, how many windows; its spec shown as it reads.
+fn soft(ui: &mut egui::Ui, cx: &mut Ctx, f: &FormView, s: &wireskein_view::capture::Settings, cmds: &mut Vec<K>) {
+    if !f.soft {
+        return;
+    }
+    let pal = cx.u.pal;
+    let lang = cx.s.lang;
+    ui.strong(t(cx, "soft.trigger")).on_hover_text(t(cx, "soft.hint"));
+    let names: Vec<String> = s
+        .lines
+        .iter()
+        .filter(|l| l.on)
+        .map(|l| l.name.trim().to_string())
+        .collect();
+    let first = names.first().cloned().unwrap_or_default();
+    let second = names.get(1).cloned().unwrap_or(first.clone());
+    let cur = s.soft.clone();
+    let kinds = [
+        ("soft.none", None),
+        ("soft.pattern", Some(SoftWhat::default())),
+        (
+            "soft.uart",
+            Some(SoftWhat::Uart {
+                line: first.clone(),
+                baud: 115_200,
+                value: "0x55".into(),
+            }),
+        ),
+        (
+            "soft.i2c",
+            Some(SoftWhat::I2c {
+                scl: first.clone(),
+                sda: second.clone(),
+                value: "0x50".into(),
+            }),
+        ),
+        (
+            "soft.spi",
+            Some(SoftWhat::Spi {
+                clk: first.clone(),
+                data: second.clone(),
+                cs: String::new(),
+                mode: 0,
+                value: "0xa5".into(),
+            }),
+        ),
+        (
+            "soft.spec",
+            Some(SoftWhat::Spec(cur.as_ref().map(|c| c.what.spec()).unwrap_or_default())),
+        ),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (key, what) in kinds {
+            let on = match (&cur, &what) {
+                (None, None) => true,
+                (Some(c), Some(w)) => c.what.text_key() == w.text_key(),
+                _ => false,
+            };
+            if ui.selectable_label(on, t(cx, key)).clicked() && !on {
+                cmds.push(K::SetSoft(what.map(|w| SoftForm {
+                    what: w,
+                    ..*cur.clone().unwrap_or_default()
+                })));
+            }
+        }
+        if ui
+            .button(t(cx, "soft.from_pattern"))
+            .on_hover_text(t(cx, "soft.from_pattern_hint"))
+            .clicked()
+        {
+            cmds.push(K::SoftFromPattern);
+        }
+    });
+    let Some(form) = cur else { return };
+    let set = |what: SoftWhat| {
+        K::SetSoft(Some(SoftForm {
+            what,
+            ..(*form).clone()
+        }))
+    };
+    match &form.what {
+        SoftWhat::Pattern { pattern, stages } => {
+            let wrap = |c: PatternCmd| Command::Capture(K::SoftPattern(c));
+            let mut out: Vec<Command> = vec![];
+            crate::tools::terms_grid(ui, cx, "soft-grid", &names, pattern, None, &wrap, &mut out);
+            let w = pattern.width.clone();
+            let cu = &mut cx.u.capture;
+            let next =
+                crate::tools::width_editor(ui, lang, "soft-width-of", &names, &w, &mut cu.soft_a, &mut cu.soft_b);
+            if next != w {
+                out.push(wrap(PatternCmd::Width(next)));
+            }
+            for (k, st) in stages.iter().enumerate() {
+                let mut remove = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("{} {}", tr("pattern.stage", lang), k + 2));
+                    ui.label(tr("pattern.within", lang));
+                    let text = cx.u.capture.soft_within.entry(k).or_insert_with(|| {
+                        st.within
+                            .map(|w| wireskein_view::time::fmt_time(w).replace(' ', ""))
+                            .unwrap_or_default()
+                    });
+                    let r = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .desired_width(80.0)
+                            .hint_text(tr("pattern.any_time", lang)),
+                    );
+                    if r.lost_focus() {
+                        let within = wireskein_view::time::parse_secs(text, false).filter(|w| *w > 0.0);
+                        if within != st.within {
+                            out.push(wrap(PatternCmd::StageWithin { stage: k, within }));
+                        }
+                    }
+                    remove = ui
+                        .small_button("×")
+                        .on_hover_text(tr("pattern.remove_stage", lang))
+                        .clicked();
+                });
+                if remove {
+                    out.push(wrap(PatternCmd::RemoveStage(k)));
+                    cx.u.capture.soft_within.clear();
+                    continue;
+                }
+                crate::tools::terms_grid(
+                    ui,
+                    cx,
+                    &format!("soft-stage-{k}"),
+                    &names,
+                    &st.pattern,
+                    Some(k),
+                    &wrap,
+                    &mut out,
+                );
+            }
+            if ui.button(tr("pattern.add_stage", lang)).clicked() {
+                out.push(wrap(PatternCmd::AddStage));
+            }
+            cmds.extend(out.into_iter().filter_map(|c| match c {
+                Command::Capture(k) => Some(k),
+                _ => None,
+            }));
+        }
+        SoftWhat::Uart { line, baud, value } => {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(l) = line_combo(ui, "soft-uart-line", &names, line) {
+                    cmds.push(set(SoftWhat::Uart {
+                        line: l,
+                        baud: *baud,
+                        value: value.clone(),
+                    }));
+                }
+                ui.label(t(cx, "soft.baud"));
+                let mut b = *baud;
+                if ui.add(egui::DragValue::new(&mut b).range(1..=100_000_000)).changed() {
+                    cmds.push(set(SoftWhat::Uart {
+                        line: line.clone(),
+                        baud: b,
+                        value: value.clone(),
+                    }));
+                }
+                ui.label(t(cx, "soft.value"));
+                let mut v = value.clone();
+                if ui.add(egui::TextEdit::singleline(&mut v).desired_width(90.0)).changed() {
+                    cmds.push(set(SoftWhat::Uart {
+                        line: line.clone(),
+                        baud: *baud,
+                        value: v,
+                    }));
+                }
+            });
+        }
+        SoftWhat::I2c { scl, sda, value } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("SCL");
+                if let Some(l) = line_combo(ui, "soft-i2c-scl", &names, scl) {
+                    cmds.push(set(SoftWhat::I2c {
+                        scl: l,
+                        sda: sda.clone(),
+                        value: value.clone(),
+                    }));
+                }
+                ui.label("SDA");
+                if let Some(l) = line_combo(ui, "soft-i2c-sda", &names, sda) {
+                    cmds.push(set(SoftWhat::I2c {
+                        scl: scl.clone(),
+                        sda: l,
+                        value: value.clone(),
+                    }));
+                }
+                ui.label(t(cx, "soft.value"));
+                let mut v = value.clone();
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut v)
+                            .desired_width(90.0)
+                            .hint_text("0x50/w"),
+                    )
+                    .changed()
+                {
+                    cmds.push(set(SoftWhat::I2c {
+                        scl: scl.clone(),
+                        sda: sda.clone(),
+                        value: v,
+                    }));
+                }
+            });
+        }
+        SoftWhat::Spi {
+            clk,
+            data,
+            cs,
+            mode,
+            value,
+        } => {
+            let spi = |clk: &str, data: &str, cs: &str, mode: u8, value: &str| {
+                set(SoftWhat::Spi {
+                    clk: clk.into(),
+                    data: data.into(),
+                    cs: cs.into(),
+                    mode,
+                    value: value.into(),
+                })
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.label("CLK");
+                if let Some(l) = line_combo(ui, "soft-spi-clk", &names, clk) {
+                    cmds.push(spi(&l, data, cs, *mode, value));
+                }
+                ui.label("DATA");
+                if let Some(l) = line_combo(ui, "soft-spi-data", &names, data) {
+                    cmds.push(spi(clk, &l, cs, *mode, value));
+                }
+                ui.label("CS");
+                let mut cs_names = vec![String::new()];
+                cs_names.extend(names.iter().cloned());
+                if let Some(l) = line_combo(ui, "soft-spi-cs", &cs_names, cs) {
+                    cmds.push(spi(clk, data, &l, *mode, value));
+                }
+                ui.label(t(cx, "soft.mode"));
+                for m in 0..4u8 {
+                    if ui.selectable_label(*mode == m, m.to_string()).clicked() {
+                        cmds.push(spi(clk, data, cs, m, value));
+                    }
+                }
+                ui.label(t(cx, "soft.value"));
+                let mut v = value.clone();
+                if ui.add(egui::TextEdit::singleline(&mut v).desired_width(90.0)).changed() {
+                    cmds.push(spi(clk, data, cs, *mode, &v));
+                }
+            });
+        }
+        SoftWhat::Spec(text) => {
+            let mut v = text.clone();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut v)
+                        .desired_width(320.0)
+                        .hint_text(t(cx, "soft.spec_hint")),
+                )
+                .changed()
+            {
+                cmds.push(set(SoftWhat::Spec(v)));
+            }
+        }
+    }
+    // the window kept around each, and how many
+    let with = |g: &dyn Fn(&mut SoftForm)| {
+        let mut x = (*form).clone();
+        g(&mut x);
+        K::SetSoft(Some(x))
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t(cx, "soft.before"));
+        if let Some(l) = length_edit(ui, cx, form.pre, s.rate_hz) {
+            cmds.push(with(&|x| x.pre = l));
+        }
+        ui.label(t(cx, "soft.after"));
+        if let Some(l) = length_edit(ui, cx, form.post, s.rate_hz) {
+            cmds.push(with(&|x| x.post = l));
+        }
+        ui.label(t(cx, "soft.windows"));
+        let mut n = form.count;
+        if ui
+            .add(egui::DragValue::new(&mut n).range(0..=1_000_000))
+            .on_hover_text(t(cx, "soft.windows_hint"))
+            .changed()
+        {
+            cmds.push(with(&|x| x.count = n));
+        }
+    });
+    ui.label(RichText::new(form.what.spec()).monospace().color(pal.dim).small());
 }
 
 /// The device's settings beyond the shared form, each drawn by its kind alone (no screen of a device's own): a

@@ -1058,14 +1058,17 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
-/// A stage's lines: per line a level and an edge (stage None: the first, else a stage after it).
-fn terms_grid(
+/// A stage's lines: per line a level and an edge (stage None: the first, else a stage after it); each change as the
+/// pattern panel's command, made the command sent by `wrap` (the pattern search's, or a capture's software trigger's).
+#[allow(clippy::too_many_arguments)] // the pattern panel's and the capture form's: which pattern, which stage, sent how
+pub(crate) fn terms_grid(
     ui: &mut egui::Ui,
     cx: &Ctx,
     id: &str,
     lines: &[String],
     pat: &wireskein_view::pattern::Pattern,
     stage: Option<usize>,
+    wrap: &dyn Fn(PatternCmd) -> Command,
     cmds: &mut Vec<Command>,
 ) {
     let term = |line: &String, level: Level, edge: Edge| match stage {
@@ -1093,7 +1096,7 @@ fn terms_grid(
             ui.horizontal(|ui| {
                 for (l, s) in [(Level::X, "X"), (Level::Low, "0"), (Level::High, "1")] {
                     if ui.selectable_label(level == l, s).clicked() {
-                        cmds.push(Command::Pattern(term(n, l, edge)));
+                        cmds.push(wrap(term(n, l, edge)));
                     }
                 }
             });
@@ -1107,7 +1110,7 @@ fn terms_grid(
                     let r = ui.selectable_label(edge == e, s);
                     let r = if k.is_empty() { r } else { r.on_hover_text(tr(cx, k)) };
                     if r.clicked() {
-                        cmds.push(Command::Pattern(term(n, level, e)));
+                        cmds.push(wrap(term(n, level, e)));
                     }
                 }
             });
@@ -1152,7 +1155,16 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
             cx.u.tools.bus.clear();
             continue;
         }
-        terms_grid(ui, cx, &format!("pattern-stage-{k}"), lines, &s.pattern, Some(k), cmds);
+        terms_grid(
+            ui,
+            cx,
+            &format!("pattern-stage-{k}"),
+            lines,
+            &s.pattern,
+            Some(k),
+            &Command::Pattern,
+            cmds,
+        );
         bus_row(ui, cx, Some(k), s.pattern.bus.clone(), cmds);
     }
     ui.horizontal(|ui| {
@@ -1186,7 +1198,16 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
         .id_salt("pattern-lines")
         .max_height(ui.available_height() * 0.55)
         .show(ui, |ui| {
-            terms_grid(ui, cx, "pattern-grid", &lines, &first, None, &mut cmds);
+            terms_grid(
+                ui,
+                cx,
+                "pattern-grid",
+                &lines,
+                &first,
+                None,
+                &Command::Pattern,
+                &mut cmds,
+            );
             bus_row(ui, cx, None, first.bus.clone(), &mut cmds);
             width_row(ui, cx, &lines, &mut cmds);
             stages(ui, cx, &lines, &mut cmds);
@@ -1249,15 +1270,40 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
 fn width_row(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Command>) {
     let w = cx.s.pattern.pattern.width.clone();
     let lang = cx.s.lang;
+    let tools = &mut cx.u.tools;
+    let next = width_editor(
+        ui,
+        lang,
+        "pattern-width-of",
+        lines,
+        &w,
+        &mut tools.width_a,
+        &mut tools.width_b,
+    );
+    if next != w {
+        cmds.push(Command::Pattern(PatternCmd::Width(next)));
+    }
+}
+
+/// A width condition edited (the pattern panel's, a capture's software trigger's): the condition as it is after this
+/// frame; `a` and `b` its times as typed.
+pub(crate) fn width_editor(
+    ui: &mut egui::Ui,
+    lang: wireskein_view::Lang,
+    id: &str,
+    lines: &[String],
+    w: &Option<WidthCond>,
+    a_text: &mut String,
+    b_text: &mut String,
+) -> Option<WidthCond> {
     let t = |k| wireskein_view::text::tr(k, lang);
     let secs = |x: f64| wireskein_view::time::fmt_time(x).replace(' ', "");
-    let tools = &mut cx.u.tools;
     if let Some(w) = &w {
-        if tools.width_a.is_empty() {
-            tools.width_a = secs(w.a);
+        if a_text.is_empty() {
+            *a_text = secs(w.a);
         }
-        if tools.width_b.is_empty() && w.cmp == Cmp::Between {
-            tools.width_b = secs(w.b);
+        if b_text.is_empty() && w.cmp == Cmp::Between {
+            *b_text = secs(w.b);
         }
     }
     let mut next = w.clone();
@@ -1268,7 +1314,7 @@ fn width_row(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<C
             Some(WidthOf::Gap) => t("pattern.gap").to_string(),
             Some(WidthOf::Pulse(n)) => format!("{} {n}", t("pattern.pulse_of")),
         };
-        egui::ComboBox::from_id_salt("pattern-width-of")
+        egui::ComboBox::from_id_salt(id)
             .selected_text(of_name(&next))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(next.is_none(), t("pattern.width_none")).clicked() {
@@ -1308,32 +1354,22 @@ fn width_row(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<C
                     wc.cmp = c;
                 }
             }
-            let a = ui.add(
-                egui::TextEdit::singleline(&mut tools.width_a)
-                    .desired_width(70.0)
-                    .hint_text("1us"),
-            );
+            let a = ui.add(egui::TextEdit::singleline(a_text).desired_width(70.0).hint_text("1us"));
             let mut done = a.lost_focus();
             if wc.cmp == Cmp::Between {
                 ui.label("–");
-                let b = ui.add(
-                    egui::TextEdit::singleline(&mut tools.width_b)
-                        .desired_width(70.0)
-                        .hint_text("2us"),
-                );
+                let b = ui.add(egui::TextEdit::singleline(b_text).desired_width(70.0).hint_text("2us"));
                 done |= b.lost_focus();
             }
             if done || a.changed() {
-                if let Some(x) = parse_secs(&tools.width_a, false) {
+                if let Some(x) = parse_secs(a_text, false) {
                     wc.a = x;
                 }
-                if let Some(x) = parse_secs(&tools.width_b, false) {
+                if let Some(x) = parse_secs(b_text, false) {
                     wc.b = x;
                 }
             }
         }
     });
-    if next != w {
-        cmds.push(Command::Pattern(PatternCmd::Width(next)));
-    }
+    next
 }

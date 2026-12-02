@@ -70,6 +70,7 @@ pub mod terminal;
 pub mod text;
 pub mod text_checks;
 pub mod text_more;
+pub mod text_soft;
 pub mod text_tools;
 pub mod text_windows;
 pub mod tiles;
