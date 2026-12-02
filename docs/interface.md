@@ -117,7 +117,7 @@ What `wireskein-rs` does not have yet, and where its text is shorter. The conven
 | | Its bench and development options: `--synth N`, `--lines L`, `--bench FILE`, `--shot FILE`, `--size WxH`, `--backend`, `--present`, `--latency`, `--layout`, `--no-config` | P (for measuring; their report lines may change) |
 | | The automation API (§7.1): `--listen` (or File → "Serve the local API", kept in gui.json), `--port N`, `--listen-file PATH` | P |
 | | Its settings: `gui.json` in the OS's configuration directory (`$XDG_CONFIG_HOME/wireskein/` or `~/.config/wireskein/`, `%APPDATA%\wireskein\`, `~/Library/Application Support/wireskein/`): language, theme, recent files, layouts, keys, the definitions directories its analysis reads (their `devices/`; `WIRESKEIN_DEFINITIONS` when none are set; declared protocols and marker dialects are Python's only, as in §6, and the settings panel says so) | P |
-| The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server), and in the wheel, served by `wireskein gui` (§2). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL, `&ref=URL` a second beside it (compared). No capture. From a static host a save is a download and there are no test runs (they read folders) | P (the URL parameters: `?file=` S; `&ref=`, `?run=` P; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
+| The web app | `wireskein-web-VERSION.zip` of a release (`web/`, served by its `tools/serve.mjs` or any static server), and in the wheel, served by `wireskein gui` (§2). Opens files dropped or chosen in the browser; `?file=URL` opens one by URL, `&ref=URL` a second beside it (compared), `&name=` names its tab (a tab opened in a new window: its ⧉ button or the command "Open the tab in a new window", for a recording opened by URL). No capture. From a static host a save is a download and there are no test runs (they read folders) | P (the URL parameters: `?file=` S; `&ref=`, `?run=`, `&name=` P; `&bench=`, `&report=`, `&synth=`, `&gpu=` for measuring) |
 | | Served by `wireskein gui` (the page's answers carry `X-WireSkein-Gui`): a save writes the recording back to the file it was fetched from (markers, notes, `view/layout.json`; the server writes it atomically, `PUT /api/file`), the question about an unsaved recording saves there too; only while the file is as it was fetched (the server gives an ETag with it and the app sends it back as `If-Match`): when another tool changed it since, nothing is written (412) and the app asks: overwrite anyway (`If-Match: *`), save as a download, or cancel (the desktop app asks the same, from the file's size and modification time when it opened it); `?run=DIR` opens a run: run.json's captures (`GET /api/run`), the verification and sections the server makes with `wireskein verify`'s engine (`GET /api/run/report`), the bands, OK / NG and the run panel. The server API is the app's own (`wireskein.gui`), not for other programs | P |
 
 Both are frontends of one core (crates/wireskein-view): what they show and the commands they take are the same. The measurements' quantities shown and pass / fail limits are kept in the recording too (`view/measures.json`, [file format](wireskein-format.md) §5.7). A view's channel layout is kept in the recording (`view/layout.json`, [file format](wireskein-format.md) §5.5), and so are the hints the analysis was steered with (`view/hints.json`, §5.6; as `--hint` takes them, [analysis format](analysis-format.md) §4.1). From either, the analysis of the part shown can be exported as `wireskein analyze --mode all` writes it, and its annotation rows kept in the file as `wireskein annotate --save` writes them.
@@ -135,8 +135,8 @@ Another program or an AI agent on the same computer reads what the desktop app s
 | Request | Answer |
 | --- | --- |
 | `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
-| `GET /api/tabs` | each tab: `index`, `key`, `title`, `name`, `recording`, `file`, `front`, `busy`, `unsaved` |
-| `POST /api/tab` | `{"new": true}`, `{"switch": I}`, `{"close": I}` (something unsaved: the app's question waits in that tab), `{"rename": I, "name": S}`, `{"move": I, "to": J}`; the tabs |
+| `GET /api/tabs` | each tab: `index`, `key`, `title`, `name`, `recording`, `file`, `front`, `busy`, `unsaved`, `window` (in a window of its own) |
+| `POST /api/tab` | `{"new": true}`, `{"switch": I}` (a tab in a window of its own comes back into the main one), `{"close": I}` (something unsaved: the app's question waits in that tab), `{"rename": I, "name": S}`, `{"move": I, "to": J}`, `{"detach": I}` (in a window of its own; the one in front: another comes to the front, a new empty one when none is left), `{"attach": I}` (back into the main window); the tabs |
 | `POST /api/open` | `{"path": FILE, "wait": true}`: a recording or a run opened as the app opens one (a tab of its own unless the one in front is empty); with `wait`, answered once it is read and analysed |
 | `GET /api/state` | the recording (`title`, `file`, `part`, `parts`, `ticks`, `tick_hz`, `seconds`, `lines`, `analog`), the time base, the view (`focused` and every view's `from` / `to`, `text` as the span field writes it), the cursors (`a`, `b`, `delta_s`), the selection, the markers, the item chosen, the search's and the pattern's hits, the measurements' setup and failures, the analysis, the hints, the lists, the jobs, `busy`, `unsaved`, a question waiting (`confirm`), the last error |
 | `GET /api/claims` | the analysis's claims: `index`, `title`, `protocol`, `verdict`, `score`, `roles`, `bus`, `params`, `hidden`, `confidence`, `layers` (`index`, `name`, `rows`, `columns`); `relations` |
@@ -146,6 +146,8 @@ Another program or an AI agent on the same computer reads what the desktop app s
 | `GET /api/periods`, `GET /api/delays?first=&count=`, `GET /api/pattern` | what those panels show: every period's statistics and histogram, the delays (with their rows as `[from, to]` ticks), the pattern, its stages and hits |
 | `GET /api/commands` | the catalogue: `id`, `en`, `ja`, `keys` |
 | `GET /api/export?table=measures\|limit_fails\|periods\|delays\|pattern\|terminal&format=csv\|json` (`term=ID` for a terminal) | a tool's table as text: `name`, `mime`, `text` (the command `ExportTool` gives the same); CSV columns: the measurements' `line`, `kind`, `quantity`, `unit`, `value`, `n`, `min`, `mean`, `max`, `sd`, `limit_min`, `limit_max`, `checked`, `failed`, `verdict`; the others their times in seconds on the time base (`_s`) beside the ticks |
+| `GET /api/screenshot?view=ID&t0=&t1=&width=&height=&scale=` | a waveform view drawn as PNG (`image/png`): the focused view as shown unless `view`, a range (`t0` / `t1` ticks or `from` / `to` times), a size in points (`width` / `height`; as drawn now, else 1200 × 600) or pixels a point (`scale`, 0.5–4; the window's) is given. The app draws it on its own (egui on the CPU), from the tab's own state, so it works while the window is hidden or minimised, and for a tab behind or in a window of its own; the user's views stay as they are. 409 with no recording open |
+| `GET /api/events?since=N&kinds=a,b&timeout=S` | what changed, waited for (a long poll, 30 s by default, 300 at most): `{"events": [...], "next": N}` (ask from `next` again; without `since`, from now). Each event: `id`, `time` (Unix seconds), `kind`, `tab` / `key` for a tab's, and its own fields: `opened` (`recording`, `file`, `ticks`, `tick_hz`, `part`), `closed`, `analysis` (`claims`, `origin`, `error`), `jobs` (each job's `progress`, at most every 0.25 s), `jobs_done`, `capture` (`state`, `fraction`, `elapsed_s`, `bytes`, `losses`, at most every 0.25 s), `capture_end` (`state` done / failed, `lost`, `error`, `saved`), `marker` (`id`, `name`, `at`, `end`), `marker_removed`, `view` (the focused view moved: `view`, `from`, `to`, `text`; at most every 0.25 s, its last place once still), `confirm` (a question waits: `reason`, `title`), `error`, `tabs` (added, closed, moved, put in a window, the one in front: `front`, `tabs`). The last 2000 are kept. With `Accept: text/event-stream` (or `?stream=1`): server-sent events instead (`id`, `event` = the kind, `data` = the JSON; `Last-Event-ID` resumes; a comment every 15 s), until the client goes or the app stops serving |
 | `GET /api/buses` | the buses whose value a pattern or a limit can read: `source` (`{"Parallel": NAME}` a bus of the channels, `{"Words": {"claim", "layer", "field"}}` an analysis's layer's values), `label` |
 | `POST /api/command` | a command as the core's JSON (`"ZoomIn"`, `{"ShowRange": {"t0": 0, "t1": 1000}}`), a list of them (applied in turn), or `{"command": C, "wait": true, "timeout": SECONDS, "save_to": PATH}`. The answer: `{"ok": true, "outcomes": [...]}`, each `{"kind": "none"}`, `{"kind": "text", "name", "mime", "text"}` (an export), `{"kind": "file", "name", "mime", "size"}` (a recording with its markers) or `{"kind": "ui", "action"}` (done by the app: a panel brought forward); `save_to` writes a text or a file there. With `wait`, answered once the tab's jobs are done (600 s at most), with what they made (`deliveries`: an exported analysis's text) |
 
@@ -160,6 +162,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": {"Analyze": {"hints": 
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/rows?claim=0&layer=1&from=1ms&to=2ms" | jq '.rows[].text'
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/measure?scope=whole&lines=clk" | jq '.lines[0].values.period'
 curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": "ExportAnalysis", "wait": true, "save_to": "/tmp/a.json"}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/screenshot?from=1ms&to=2ms&width=1200&height=500" -o view.png
+curl -sN -H "Authorization: Bearer $TOKEN" -H "Accept: text/event-stream" "$URL/api/events"
 ```
 
 From Python (standard library only): `wireskein.gui_remote`.
@@ -173,6 +177,9 @@ app.command({"Analyze": {"hints": {}}}, wait=True)
 for c in app.claims()["claims"]:
     print(c["title"], c["verdict"])
 print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency"])
+open("view.png", "wb").write(app.screenshot(start="1ms", end="2ms", width=1200, height=500))
+for e in app.watch(kinds=["analysis", "capture_end"]):     # long polls, for ever (until=S: that long)
+    print(e["kind"], e["tab"])
 ```
 
 The web app has no such API (a page in a browser cannot serve); `wireskein gui`'s server API is the web app's own (above).
@@ -187,7 +194,7 @@ The web app has no such API (a page in a browser cannot serve); `wireskein gui`'
 | --- | --- |
 | `gui_tabs` | The app's tabs (index, title, recording, file, front, busy, unsaved) and the app |
 | `gui_open` | A recording or a run opened as the app opens one (`path`, `wait`) |
-| `gui_tab` | A tab new, brought forward, closed, renamed or moved (`action`, `index`, `name`, `to`) |
+| `gui_tab` | A tab new, brought forward, closed, renamed, moved, put in a window of its own or back (`action`: `new`, `switch`, `close`, `rename`, `move`, `detach`, `attach`; `index`, `name`, `to`) |
 | `gui_state` | What the tab shows: the recording, the view, the cursors, the selection, the markers, ... (`fields` picks keys) |
 | `gui_claims` | The analysis's claims with their layers |
 | `gui_rows` | A claim's layer's rows in a range (`claim`, `layer`, `t0` / `t1` ticks or `from` / `to` times, `first`, `count`), or a results list's (`list_id`) |
@@ -196,6 +203,8 @@ The web app has no such API (a page in a browser cannot serve); `wireskein gui`'
 | `gui_periods`, `gui_delays`, `gui_pattern` | Every period, the delay between two lines, the pattern search: their commands applied first (`setup`; `run` searches), then what the panel shows |
 | `gui_command` | Any core command as JSON, or a list (`command`, `wait`, `timeout`, `save_to`) |
 | `gui_commands` | The catalogue of commands (`query` filters) |
+| `gui_screenshot` | A waveform view as an image (MCP image content, PNG): as shown, or `view`, `t0` / `t1` or `from` / `to`, `width` / `height`, `scale`; `save_to` writes it too. Works while the app's window is hidden or minimised |
+| `gui_wait_event` | The app's events (§7.1's `/api/events`), waited for up to `timeout` seconds (`kinds`, `since`): `events`, `next`, `timeout` |
 | `gui_analyze` | The part analysed again with hints (`hints`, as `--hint` takes them), waited for; the claims |
 | `gui_marker` | A marker at a tick or a time, a span with `t1` / `end`; `name`, `note`, `save` |
 | `gui_note` | A note appended to the recording's log |
@@ -203,7 +212,9 @@ The web app has no such API (a page in a browser cannot serve); `wireskein gui`'
 | `analyze_file` | `wireskein analyze` on a file, without the app (`path`, `hints`, `mode`, `part`, `window`, `pins`, `depth`; `detail` `summary` / `full`, `max_items`, `out`) |
 | `decode_file` | `wireskein decode` on a file with a spec (`path`, `spec`; as above) |
 
-Every `gui_` tool but `gui_tabs`, `gui_open`, `gui_tab` and `gui_commands` takes `tab` (an index of `gui_tabs`; the tab in front by default). Times are ticks of the part, or times typed from the part's start (`"1.5ms"`).
+Every `gui_` tool but `gui_tabs`, `gui_open`, `gui_tab`, `gui_commands` and `gui_wait_event` takes `tab` (an index of `gui_tabs`; the tab in front by default). Times are ticks of the part, or times typed from the part's start (`"1.5ms"`).
+
+The server declares the `logging` capability: a client that sets its level to `info` or below (`logging/setLevel`) gets the app's events as `notifications/message` (`logger` `wireskein.events`, `data` the event) as they come, from a thread of the server's own; a level above `info` stops them. A client that does not uses `gui_wait_event`.
 
 Registering it in a client, e.g. a `mcpServers` configuration (Claude Desktop's `claude_desktop_config.json`, a project's `.mcp.json`):
 

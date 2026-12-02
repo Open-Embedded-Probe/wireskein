@@ -117,7 +117,7 @@
 | | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
 | | 自動化の API（§7.1）: `--listen`（または ファイル → 「ローカルの API を開く」、gui.json に残る）、`--port N`、`--listen-file PATH` | P |
 | | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー、解析が読む定義のディレクトリ（その `devices/`。設定が無いときは `WIRESKEIN_DEFINITIONS`。宣言した方式とマーカーの方言は §6 のとおり Python だけが読み、設定の画面でそう示す） | P |
-| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&ref=`、`?run=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
+| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる、`&name=` でタブの名前（タブを新しいウィンドウで開くとき: タブの ⧉ かコマンド「タブを新しいウィンドウで開く」。URL から開いた記録だけ）。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&ref=`、`?run=`、`&name=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
 | | `wireskein gui` から開いたとき（ページの応答に `X-WireSkein-Gui` が付く）: 保存は、取ってきたファイルに記録を書き戻す（マーカー、メモ、`view/layout.json`。サーバが一度に書き換える、`PUT /api/file`）。保存していない記録の問いの「保存する」もそこへ。書くのはファイルが取ってきたときのままのときだけ（サーバが ETag を付けて返し、アプリが `If-Match` で送り返す）。ほかのものがその後に変えていたら何も書かず（412）、アプリが「それでも上書きする（`If-Match: *`）/ ダウンロードで保存する / やめる」を聞く（デスクトップのアプリも、開いたときのファイルの大きさと更新時刻から同じことを聞く）。`?run=DIR` で run を開く: run.json のキャプチャ（`GET /api/run`）、サーバが `wireskein verify` のエンジンで作る照合と区間（`GET /api/run/report`）、帯・OK / NG・run のパネル。サーバの API はアプリのためのもの（`wireskein.gui`）で、ほかのプログラム向けではない | P |
 
 どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。測定の表に出す項目と合否の限界も記録に残ります（`view/measures.json`、[ファイル形式](wireskein-format.ja.md) §5.7）。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。解析に与えたヒントも残ります（`view/hints.json`、§5.6。`--hint` と同じ形、[分析の形式](analysis-format.ja.md) §4.1）。どちらからも、見ている区間の解析を `wireskein analyze --mode all` と同じ文書で書き出し、注釈の行を `wireskein annotate --save` と同じにファイルに残せます。
@@ -135,8 +135,8 @@
 | 要求 | 答え |
 | --- | --- |
 | `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
-| `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved` |
-| `POST /api/tab` | `{"new": true}`、`{"switch": I}`、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`。タブの一覧を返す |
+| `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved`、`window`（別のウィンドウで開いている） |
+| `POST /api/tab` | `{"new": true}`、`{"switch": I}`（別のウィンドウのタブはメインのウィンドウに戻る）、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`、`{"detach": I}`（別のウィンドウに。前のタブなら別のタブが前に、残っていなければ新しい空のタブ）、`{"attach": I}`（メインのウィンドウに戻す）。タブの一覧を返す |
 | `POST /api/open` | `{"path": FILE, "wait": true}`: 記録か run をアプリと同じに開く（前のタブが空でなければ新しいタブ）。`wait` なら読み終えて解析し終えてから答える |
 | `GET /api/state` | 記録（`title`、`file`、`part`、`parts`、`ticks`、`tick_hz`、`seconds`、`lines`、`analog`）、時刻の基準、表示（`focused` と各ビューの `from` / `to`、範囲の欄の書き方の `text`）、カーソル（`a`、`b`、`delta_s`）、選んだ範囲、マーカー、選んだ項目、検索とパターンの当たり、測定の設定と外れ、解析、ヒント、一覧、仕事、`busy`、`unsaved`、待っている問い（`confirm`）、最後の誤り |
 | `GET /api/claims` | 解析の主張: `index`、`title`、`protocol`、`verdict`、`score`、`roles`、`bus`、`params`、`hidden`、`confidence`、`layers`（`index`、`name`、`rows`、`columns`）。`relations` |
@@ -146,6 +146,8 @@
 | `GET /api/periods`、`GET /api/delays?first=&count=`、`GET /api/pattern` | それぞれのパネルが見せているもの: 全周期の統計とヒストグラム、遅れ（行は刻みの `[from, to]`）、パターンとその段と当たり |
 | `GET /api/commands` | コマンドの一覧: `id`、`en`、`ja`、`keys` |
 | `GET /api/export?table=measures\|limit_fails\|periods\|delays\|pattern\|terminal&format=csv\|json`（端末は `term=ID`） | 道具の表を文字で: `name`、`mime`、`text`（コマンド `ExportTool` と同じ）。CSV の列: 測定は `line`、`kind`、`quantity`、`unit`、`value`、`n`、`min`、`mean`、`max`、`sd`、`limit_min`、`limit_max`、`checked`、`failed`、`verdict`。ほかは時刻を時刻の基準の秒（`_s`）と刻みで |
+| `GET /api/screenshot?view=ID&t0=&t1=&width=&height=&scale=` | 波形のビューを PNG で（`image/png`）: `view`・範囲（刻みの `t0` / `t1` か時刻の `from` / `to`）・ポイントの大きさ（`width` / `height`。既定は今描いている大きさ、無ければ 1200 × 600）・1 ポイントの画素（`scale`、0.5〜4。既定はウィンドウの）を決めなければ、フォーカスのビューを今の見え方で。アプリが自分で描く（egui を CPU で）ので、ウィンドウを隠しても最小化しても、後ろのタブや別のウィンドウのタブでも、そのタブの状態から描ける。ユーザーのビューは変えない。記録が無ければ 409 |
+| `GET /api/events?since=N&kinds=a,b&timeout=S` | 変わったことを待って返す（長いポーリング、既定 30 秒、多くて 300）: `{"events": [...], "next": N}`（次は `next` から。`since` が無ければ今から）。各事象: `id`、`time`（Unix の秒）、`kind`、タブのものは `tab` / `key`、と種類ごとの欄: `opened`（`recording`、`file`、`ticks`、`tick_hz`、`part`）、`closed`、`analysis`（`claims`、`origin`、`error`）、`jobs`（仕事ごとの `progress`、多くて 0.25 秒に 1 回）、`jobs_done`、`capture`（`state`、`fraction`、`elapsed_s`、`bytes`、`losses`、多くて 0.25 秒に 1 回）、`capture_end`（`state` は done / failed、`lost`、`error`、`saved`）、`marker`（`id`、`name`、`at`、`end`）、`marker_removed`、`view`（フォーカスのビューが動いた: `view`、`from`、`to`、`text`。多くて 0.25 秒に 1 回、止まったら最後の位置）、`confirm`（問いが待つ: `reason`、`title`）、`error`、`tabs`（足した・閉じた・移した・別のウィンドウに・前のタブ: `front`、`tabs`）。最後の 2000 を取っておく。`Accept: text/event-stream`（または `?stream=1`）なら server-sent events で（`id`、`event` = 種類、`data` = JSON。`Last-Event-ID` で続きから。15 秒ごとにコメント）、相手が切るかアプリが止めるまで |
 | `GET /api/buses` | パターンや限界が値を読めるバス: `source`（`{"Parallel": 名前}` は線を束ねたバス、`{"Words": {"claim", "layer", "field"}}` は解析の層の値）、`label` |
 | `POST /api/command` | コアの JSON のコマンド（`"ZoomIn"`、`{"ShowRange": {"t0": 0, "t1": 1000}}`）、その並び（順に）、または `{"command": C, "wait": true, "timeout": 秒, "save_to": PATH}`。答えは `{"ok": true, "outcomes": [...]}` で、それぞれ `{"kind": "none"}`、`{"kind": "text", "name", "mime", "text"}`（書き出し）、`{"kind": "file", "name", "mime", "size"}`（マーカー入りの記録）、`{"kind": "ui", "action"}`（アプリがする: パネルを前に）。`save_to` なら文字やファイルをそこに書く。`wait` ならそのタブの仕事が終わってから（多くて 600 秒）、仕事が作ったもの（`deliveries`: 書き出した解析の文字）と一緒に答える |
 
@@ -160,6 +162,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": {"Analyze": {"hints": 
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/rows?claim=0&layer=1&from=1ms&to=2ms" | jq '.rows[].text'
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/measure?scope=whole&lines=clk" | jq '.lines[0].values.period'
 curl -s -H "Authorization: Bearer $TOKEN" -d '{"command": "ExportAnalysis", "wait": true, "save_to": "/tmp/a.json"}' "$URL/api/command"
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/screenshot?from=1ms&to=2ms&width=1200&height=500" -o view.png
+curl -sN -H "Authorization: Bearer $TOKEN" -H "Accept: text/event-stream" "$URL/api/events"
 ```
 
 Python から（標準ライブラリだけ）: `wireskein.gui_remote`。
@@ -173,6 +177,9 @@ app.command({"Analyze": {"hints": {}}}, wait=True)
 for c in app.claims()["claims"]:
     print(c["title"], c["verdict"])
 print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency"])
+open("view.png", "wb").write(app.screenshot(start="1ms", end="2ms", width=1200, height=500))
+for e in app.watch(kinds=["analysis", "capture_end"]):     # 長いポーリングを続ける（until=秒 でその間だけ）
+    print(e["kind"], e["tab"])
 ```
 
 web のアプリにこの API はありません（ブラウザのページはサーバになれない）。`wireskein gui` のサーバの API は web のアプリのためのものです（上）。
@@ -187,7 +194,7 @@ web のアプリにこの API はありません（ブラウザのページは�
 | --- | --- |
 | `gui_tabs` | アプリのタブ（index、title、recording、file、front、busy、unsaved）とアプリ |
 | `gui_open` | 記録か run をアプリと同じに開く（`path`、`wait`） |
-| `gui_tab` | タブを新しく・前に・閉じる・名前・移す（`action`、`index`、`name`、`to`） |
+| `gui_tab` | タブを新しく・前に・閉じる・名前・移す・別のウィンドウに・戻す（`action`: `new`、`switch`、`close`、`rename`、`move`、`detach`、`attach`。`index`、`name`、`to`） |
 | `gui_state` | タブが見せているもの: 記録、表示、カーソル、選んだ範囲、マーカー…（`fields` でキーを選ぶ） |
 | `gui_claims` | 解析の主張とその層 |
 | `gui_rows` | 主張の層の範囲の行（`claim`、`layer`、刻みの `t0` / `t1` か時刻の `from` / `to`、`first`、`count`）、または結果の一覧の行（`list_id`） |
@@ -196,6 +203,8 @@ web のアプリにこの API はありません（ブラウザのページは�
 | `gui_periods`、`gui_delays`、`gui_pattern` | 全周期・2 つの線の間の遅れ・パターン検索: そのコマンドを先に（`setup`。`run` で探す）、それからパネルの中身 |
 | `gui_command` | コアのコマンドを JSON で、または並び（`command`、`wait`、`timeout`、`save_to`） |
 | `gui_commands` | コマンドの一覧（`query` で絞る） |
+| `gui_screenshot` | 波形のビューを画像で（MCP の image の content、PNG）: 今の見え方、または `view`、`t0` / `t1` か `from` / `to`、`width` / `height`、`scale`。`save_to` でファイルにも。アプリのウィンドウを隠しても最小化しても動く |
+| `gui_wait_event` | アプリの事象（§7.1 の `/api/events`）を `timeout` 秒まで待つ（`kinds`、`since`）: `events`、`next`、`timeout` |
 | `gui_analyze` | ヒント（`hints`、`--hint` と同じ形）で区画を読み直し、待つ。主張を返す |
 | `gui_marker` | 刻みか時刻にマーカー、`t1` / `end` で範囲。`name`、`note`、`save` |
 | `gui_note` | 記録の記録簿にメモを足す |
@@ -203,7 +212,9 @@ web のアプリにこの API はありません（ブラウザのページは�
 | `analyze_file` | アプリなしでファイルに `wireskein analyze`（`path`、`hints`、`mode`、`part`、`window`、`pins`、`depth`。`detail` は `summary` / `full`、`max_items`、`out`） |
 | `decode_file` | 仕様でファイルに `wireskein decode`（`path`、`spec`。ほかは上と同じ） |
 
-`gui_tabs`・`gui_open`・`gui_tab`・`gui_commands` 以外の `gui_` の道具は `tab`（`gui_tabs` の index。既定は前のタブ）を取ります。時刻は区画の刻み、または区画の先頭からの時刻の文字（`"1.5ms"`）。
+`gui_tabs`・`gui_open`・`gui_tab`・`gui_commands`・`gui_wait_event` 以外の `gui_` の道具は `tab`（`gui_tabs` の index。既定は前のタブ）を取ります。時刻は区画の刻み、または区画の先頭からの時刻の文字（`"1.5ms"`）。
+
+サーバは `logging` の capability を示します: クライアントが level を `info` 以下にすると（`logging/setLevel`）、アプリの事象を来たときに `notifications/message`（`logger` は `wireskein.events`、`data` が事象）で送ります（サーバの別のスレッドから）。`info` より上にすると止めます。そうしないクライアントは `gui_wait_event` を使います。
 
 クライアントへの登録は、たとえば `mcpServers` の設定（Claude Desktop の `claude_desktop_config.json`、プロジェクトの `.mcp.json`）に:
 
