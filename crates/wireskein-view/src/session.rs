@@ -2566,7 +2566,9 @@ impl Session {
         Ok((format!("{stem}-{a}-{b}.wireskein"), bytes))
     }
 
-    /// Rows of a list for display: rows `first..first + count` of those it shows.
+    /// Rows of a list for display: rows `first..first + count` of those it shows. Their cells' texts are kept by
+    /// the list until the rows, its columns, its radix or the time axis change (a list drawn every frame writes
+    /// them once); whether a row is a hit or chosen is looked at each time.
     pub fn list_rows(&mut self, list: ListId, first: usize, count: usize) -> Vec<RowView> {
         let axis = self.axis();
         let radix_default = self.layout.radix;
@@ -2579,22 +2581,30 @@ impl Session {
         let (claim, layer) = (l.claim, l.layer);
         let radix = l.radix.unwrap_or(radix_default);
         let cols = l.columns(a);
-        let rows = l.rows(a);
+        let (rows, rows_gen) = l.shared_rows(a);
         let Some(lay) = a.layer(claim, layer) else {
             return vec![];
         };
-        rows.iter()
-            .skip(first)
-            .take(count)
-            .map(|&r| {
+        let cache = l.cells.keyed(crate::list::CellsKey {
+            rows_gen,
+            columns: cols.clone(),
+            radix,
+            axis,
+        });
+        let end = first.saturating_add(count).min(rows.len());
+        (first.min(end)..end)
+            .map(|pos| {
+                let r = rows[pos];
                 let it = lay.track.item(r);
-                let v = lay.value(r);
-                let mut cells = vec![
-                    r.to_string(),
-                    axis.label(it.s as f64),
-                    axis.duration((it.e - it.s) as f64),
-                ];
-                cells.extend(cols[3..].iter().map(|c| crate::list::cell(&v, c, radix)));
+                let cells = cache.get_or_make(pos, || {
+                    let v = lay.value(r);
+                    let mut cells = Vec::with_capacity(cols.len());
+                    cells.push(r.to_string());
+                    cells.push(axis.label(it.s as f64));
+                    cells.push(axis.duration((it.e - it.s) as f64));
+                    cells.extend(cols[3..].iter().map(|c| crate::list::cell(&v, c, radix)));
+                    cells
+                });
                 RowView {
                     row: r,
                     cells,
@@ -2648,8 +2658,8 @@ impl Session {
 pub struct RowView {
     /// its row in the layer
     pub row: usize,
-    /// "#", time, duration, then the layer's columns shown
-    pub cells: Vec<String>,
+    /// "#", time, duration, then the layer's columns shown (shared with the list's cells kept)
+    pub cells: std::sync::Arc<[String]>,
     pub status: crate::ann::Status,
     pub hit: bool,
     pub selected: bool,

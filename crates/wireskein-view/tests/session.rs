@@ -531,6 +531,105 @@ fn synth_recording_lists_filters_sorts_and_exports() {
     );
 }
 
+/// A session on a made-up recording of `changes` changes, its jobs done, then `cmds`.
+fn synth_session(changes: u64, cmds: &[Command]) -> Session {
+    let mut s = Session::new();
+    s.apply(Command::OpenSynth { changes, lines: 4 }).unwrap();
+    run_jobs(&mut s);
+    for c in cmds {
+        s.apply(c.clone()).unwrap();
+    }
+    s
+}
+
+#[test]
+fn a_lists_cells_kept_are_those_written_afresh() {
+    // one session asked for its rows after each change (its cells kept between), another made afresh with the same
+    // changes and asked once: the same rows, whatever changed (sort, filter, radix, columns, time base, a new
+    // analysis, the search, the item chosen)
+    let steps: Vec<Command> = vec![
+        Command::ListSort {
+            list: L,
+            column: Some("bytes".into()),
+            desc: true,
+        },
+        Command::ListFilter {
+            list: L,
+            query: "write".into(),
+        },
+        Command::ListRadix {
+            list: L,
+            radix: Some(Radix::Dec),
+        },
+        Command::SetRadix(Radix::Bin),
+        Command::ListColumn {
+            list: L,
+            column: "rw".into(),
+            shown: false,
+        },
+        Command::Search("0x50".into()),
+        Command::SelectItem {
+            item: ItemRef {
+                claim: 0,
+                layer: 0,
+                row: 7,
+            },
+            from: None,
+        },
+        Command::AddMarker {
+            t: Some(123_456),
+            name: Some("m".into()),
+        },
+    ];
+    let mut s = synth_session(200_000, &[]);
+    let windows = [(0, 30), (10, 30), (500, 64), (0, 1)];
+    let check = |s: &mut Session, fresh: &mut Session, what: &str| {
+        assert_eq!(s.list_len(L), fresh.list_len(L), "{what}");
+        for &(a, n) in &windows {
+            assert_eq!(s.list_rows(L, a, n), fresh.list_rows(L, a, n), "{what}, rows {a}..+{n}");
+        }
+    };
+    let mut done: Vec<Command> = vec![];
+    for c in steps {
+        // the rows asked for before the change, so their cells are kept
+        for &(a, n) in &windows {
+            s.list_rows(L, a, n);
+        }
+        s.apply(c.clone()).unwrap();
+        done.push(c);
+        let mut fresh = synth_session(200_000, &done);
+        check(&mut s, &mut fresh, &format!("{:?}", done.last().unwrap()));
+    }
+    // the time base on the marker: the times written from it
+    let m = s.doc.as_ref().unwrap().markers.iter().next().unwrap().id;
+    let before = s.list_rows(L, 0, 5);
+    s.apply(Command::SetTimeBase(TimeBase::Marker(m))).unwrap();
+    done.push(Command::SetTimeBase(TimeBase::Marker(m)));
+    let mut fresh = synth_session(200_000, &done);
+    check(&mut s, &mut fresh, "time base");
+    assert_ne!(before[0].cells[1], s.list_rows(L, 0, 5)[0].cells[1]);
+    // a new analysis (another recording with the same lines): rows written from it
+    s.list_rows(L, 0, 30);
+    s.apply(Command::OpenSynth {
+        changes: 400_000,
+        lines: 4,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let mut fresh = synth_session(400_000, &[]);
+    for c in &done {
+        // the item chosen, the marker and the time base went with the recording before
+        if !matches!(
+            c,
+            Command::SelectItem { .. } | Command::AddMarker { .. } | Command::SetTimeBase(_)
+        ) {
+            fresh.apply(c.clone()).unwrap();
+        }
+    }
+    assert_eq!(s.time_base, fresh.time_base);
+    check(&mut s, &mut fresh, "a new analysis");
+}
+
 #[test]
 fn an_i2c_recording_analyzed_decoded_and_searched() {
     let mut s = open(wireskein_view::synth::i2c_capture(40, 7));

@@ -220,8 +220,11 @@ impl SummaryWork {
 
 impl Work for SummaryWork {
     fn step(&mut self, ctl: &JobControl) -> bool {
-        let mut lod = self.lod.write().unwrap_or_else(|e| e.into_inner());
-        let more = self.build.step(self.src.as_ref(), &mut lod);
+        // the block read first, the summary the views read held only while it goes in
+        let more = match self.build.read(self.src.as_ref()) {
+            Some(b) => b.append_to(&mut self.lod.write().unwrap_or_else(|e| e.into_inner())),
+            None => false,
+        };
         ctl.set_progress(self.build.fraction());
         more
     }

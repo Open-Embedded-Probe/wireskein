@@ -3,7 +3,7 @@
 //! as wanted, in the dock or in a window of their own.
 
 use crate::app::Ctx;
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use wireskein_view::ann::Status;
 use wireskein_view::command::{Command, TableFormat};
@@ -12,16 +12,23 @@ use wireskein_view::list::ListId;
 use wireskein_view::search::ItemRef;
 use wireskein_view::session::RowView;
 
-/// What a list keeps of its own: its filter as typed (sent when it changes).
+/// What a list keeps of its own: its filter as typed (sent when it changes), what its columns were fitted to.
 #[derive(Default)]
 pub struct ListUi {
     filter: String,
+    /// what the columns' widths were last fitted to (their contents: the claim, the layer, the columns, the radix,
+    /// rows or none); fitted again only when it changes, kept (or as the user dragged them) between
+    fitted: Option<FitKey>,
 }
+
+/// What a list's columns are fitted to: its claim, its layer, its columns, its radix, whether it has rows.
+type FitKey = (usize, usize, Vec<String>, Option<Radix>, bool);
 
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let pal = cx.u.pal;
     let lang = cx.s.lang;
     let t = |k: &'static str| wireskein_view::text::tr(k, lang);
+    profiling::function_scope!();
     let Some(model) = cx.s.list(list).cloned() else {
         ui.label(t("msg.no_analysis"));
         return;
@@ -48,6 +55,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let n_rows_layer = c.layers.get(model.layer).map(|l| l.len()).unwrap_or(0);
     let mut st = cx.u.lists.remove(&list.0).unwrap_or_else(|| ListUi {
         filter: model.filter.clone(),
+        fitted: None,
     });
     ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt(("claim", list.0))
@@ -151,17 +159,24 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     ui.label(RichText::new(format!("{n} {}", t("ui.rows"))).color(pal.dim).small());
     let scroll = cx.s.take_scroll(list);
     let row_h = 19.0;
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    // the columns fitted to the rows in view once their contents change (a frame measuring them), then kept: not
+    // measured every frame; clipped, and resizable by the user
+    let fit_key = (model.claim, model.layer, cols.clone(), model.radix, n > 0);
+    let fit = st.fitted.as_ref() != Some(&fit_key);
+    st.fitted = Some(fit_key);
+    let column = |w: f32, min: f32| Column::initial(w).at_least(min).clip(true).auto_size_this_frame(fit);
     let mut tb = TableBuilder::new(ui)
         .id_salt(("list", list.0))
         .striped(true)
         .resizable(true)
         .sense(egui::Sense::click())
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::auto().at_least(56.0))
-        .column(Column::auto().at_least(110.0))
-        .column(Column::auto().at_least(80.0));
+        .column(column(56.0, 40.0))
+        .column(column(110.0, 60.0))
+        .column(column(80.0, 50.0));
     for _ in cols.iter().skip(3) {
-        tb = tb.column(Column::auto().at_least(50.0).clip(true));
+        tb = tb.column(column(60.0, 30.0));
     }
     tb = tb.column(Column::remainder());
     if let Some(r) = scroll {
@@ -222,13 +237,6 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                 Status::Unread => Some(pal.unread),
                 Status::Ok => None,
             };
-            let txt = |s: &str| {
-                let mut t = RichText::new(s).monospace();
-                if r.hit {
-                    t = t.color(pal.accent);
-                }
-                t
-            };
             for (k, cell) in r.cells.iter().enumerate() {
                 row.col(|ui| {
                     if k == 0
@@ -237,7 +245,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                         let (rr, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
                         ui.painter().rect_filled(rr, 1.0, c);
                     }
-                    ui.label(txt(cell));
+                    // the text as egui's cache has it laid out (in no colour: painted in the row's), where a label
+                    // would be, without a label's work; its size kept for the column's width
+                    let g = ui
+                        .painter()
+                        .layout_no_wrap(cell.clone(), font.clone(), Color32::PLACEHOLDER);
+                    let color = if r.hit { pal.accent } else { ui.visuals().text_color() };
+                    let (rect, resp) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
+                    // its text for screen readers (and tests), as a label gives
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, g.text()));
+                    ui.painter().galley(rect.min, g, color);
                 });
             }
             row.col(|_| {});

@@ -406,7 +406,7 @@ impl Core {
             .into_iter()
             .map(|r| {
                 let mut v = vec![json!(r.row), json!(r.status as u8), json!(r.hit), json!(r.selected)];
-                v.extend(r.cells.into_iter().map(Value::String));
+                v.extend(r.cells.iter().cloned().map(Value::String));
                 Value::Array(v)
             })
             .collect();

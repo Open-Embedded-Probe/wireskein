@@ -4,13 +4,22 @@
 //!
 //! The rows a list shows are worked out when something they depend on changes (the analysis, the filter, the
 //! sort); a frontend asks only for the rows in view ([`crate::Session::list_rows`]), so a list of millions of rows
-//! costs what is on screen.
+//! costs what is on screen. The cells' texts of the rows asked for are kept ([`CellCache`]) until something they
+//! are written from changes (the rows worked out again, the columns, the radix, the time axis), so a list drawn
+//! every frame writes its texts once.
 
 use crate::analysis::{Analysis, Layer};
 use crate::layout::Radix;
 use crate::search;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The rows' generations: every working out of a list's rows a new one (any list's), so cells kept for rows before
+/// are never taken for those after.
+static ROWS_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// A list's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -38,8 +47,14 @@ pub struct ListModel {
     /// the row a frontend should bring into view (an index of the rows shown), taken by it
     #[serde(skip)]
     pub scroll_to: Option<usize>,
+    /// the rows shown (shared: a clone of the model does not copy them), and their generation
     #[serde(skip)]
-    rows: Option<Vec<usize>>,
+    rows: Option<Arc<Vec<usize>>>,
+    #[serde(skip)]
+    rows_gen: u64,
+    /// the cells' texts written so far for the rows shown
+    #[serde(skip)]
+    pub(crate) cells: CellCache,
 }
 
 impl ListModel {
@@ -55,6 +70,8 @@ impl ListModel {
             radix: None,
             scroll_to: None,
             rows: None,
+            rows_gen: 0,
+            cells: CellCache::default(),
         }
     }
     /// The rows are to be worked out again.
@@ -75,10 +92,16 @@ impl ListModel {
     }
     /// The layer's rows it shows, in its order (filtered, sorted).
     pub fn rows(&mut self, a: &Analysis) -> &[usize] {
+        self.shared_rows(a);
+        self.rows.as_deref().map(|r| r.as_slice()).unwrap_or(&[])
+    }
+    /// The rows it shows, shared, with their generation (a new one each time they are worked out).
+    pub(crate) fn shared_rows(&mut self, a: &Analysis) -> (Arc<Vec<usize>>, u64) {
         if self.rows.is_none() {
-            self.rows = Some(self.work_out(a));
+            self.rows = Some(Arc::new(self.work_out(a)));
+            self.rows_gen = ROWS_GENERATION.fetch_add(1, Ordering::Relaxed);
         }
-        self.rows.as_deref().unwrap_or(&[])
+        (self.rows.clone().unwrap_or_default(), self.rows_gen)
     }
     fn work_out(&self, a: &Analysis) -> Vec<usize> {
         let Some(l) = self.layer(a) else { return vec![] };
@@ -120,6 +143,61 @@ impl ListModel {
         } else {
             rows.binary_search(&row).ok()
         }
+    }
+}
+
+/// What a list's cells are written from: the rows' generation, the columns shown, the radix, the time axis.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CellsKey {
+    pub rows_gen: u64,
+    pub columns: Vec<String>,
+    pub radix: Radix,
+    pub axis: crate::time::TimeAxis,
+}
+
+/// The cells' texts written for a list's rows (by their place among the rows shown), kept while their key holds.
+/// Not part of the model's state: a clone starts empty and any two compare equal.
+#[derive(Debug, Default)]
+pub(crate) struct CellCache {
+    key: Option<CellsKey>,
+    cells: HashMap<usize, Arc<[String]>>,
+}
+
+/// The rows' cells kept at most (a list scrolled through many is written again past it).
+const CELLS_KEPT: usize = 4096;
+
+impl CellCache {
+    /// The cells kept for `key` (those for another key let go).
+    pub fn keyed(&mut self, key: CellsKey) -> &mut Self {
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.cells.clear();
+        }
+        self
+    }
+    /// The cells of the row at `pos`, written by `make` unless kept.
+    pub fn get_or_make(&mut self, pos: usize, make: impl FnOnce() -> Vec<String>) -> Arc<[String]> {
+        if let Some(c) = self.cells.get(&pos) {
+            return c.clone();
+        }
+        if self.cells.len() >= CELLS_KEPT {
+            self.cells.clear();
+        }
+        let c: Arc<[String]> = make().into();
+        self.cells.insert(pos, c.clone());
+        c
+    }
+}
+
+impl Clone for CellCache {
+    fn clone(&self) -> Self {
+        CellCache::default()
+    }
+}
+
+impl PartialEq for CellCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
 }
 

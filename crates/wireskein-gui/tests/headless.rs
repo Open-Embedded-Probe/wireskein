@@ -124,6 +124,56 @@ fn every_panel_draws_a_made_up_recording_in_both_languages() {
 }
 
 #[test]
+fn the_list_draws_its_rows_and_follows_sort_radix_and_clicks() {
+    use wireskein_view::layout::Radix;
+    use wireskein_view::list::ListId;
+    let mut a = args();
+    a.synth = Some(200_000);
+    let mut app = App::headless(a);
+    every_panel(&mut app);
+    let l = ListId(app.s.lists[0].id.0);
+    let mut h = harness(app);
+    settle(&mut h);
+    // the cells shown are the core's, laid out once and drawn each frame (their text kept for screen readers)
+    let first = h.state_mut().s.list_rows(l, 0, 1)[0].clone();
+    h.get_by_label(&first.cells[1]);
+    h.run_steps(3);
+    h.get_by_label(&first.cells[1]);
+    // sorted the other way: the last row first, the first one out of view
+    h.state_mut()
+        .s
+        .apply(Command::ListSort {
+            list: l,
+            column: Some("#".into()),
+            desc: true,
+        })
+        .unwrap();
+    h.run_steps(2);
+    let top = h.state_mut().s.list_rows(l, 0, 1)[0].clone();
+    assert_ne!(top.row, first.row);
+    h.get_by_label(&top.cells[1]);
+    assert!(h.query_by_label(&first.cells[1]).is_none());
+    // another radix: the values written again
+    let hex = top.cells[3].clone();
+    h.state_mut()
+        .s
+        .apply(Command::ListRadix {
+            list: l,
+            radix: Some(Radix::Dec),
+        })
+        .unwrap();
+    h.run_steps(2);
+    let dec = h.state_mut().s.list_rows(l, 0, 1)[0].cells[3].clone();
+    assert_ne!(hex, dec);
+    assert!(h.query_all_by_label(&dec).count() > 0);
+    // a row clicked: the item chosen
+    let second = h.state_mut().s.list_rows(l, 1, 1)[0].clone();
+    h.get_by_label(&second.cells[1]).click();
+    h.run_steps(2);
+    assert_eq!(h.state().s.item.map(|i| i.row), Some(second.row));
+}
+
+#[test]
 fn keys_become_the_core_s_commands() {
     let mut a = args();
     a.synth = Some(100_000);

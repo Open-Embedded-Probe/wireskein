@@ -438,14 +438,24 @@ impl LodBuild {
     /// One block read: its level-0 buckets appended to `lod` (all of them, the levels above closed, at the last).
     /// False once the summary is whole.
     pub fn step(&mut self, src: &dyn EdgeSource, lod: &mut Lod) -> bool {
+        match self.read(src) {
+            Some(b) => b.append_to(lod),
+            None => false,
+        }
+    }
+    /// One block read without the summary (`step` is `read` then `Block::append_to`): a summary shared with views
+    /// is held only while the block goes in, not while its changes are read (a line made on the fly makes them from
+    /// a hash). None once the summary is whole.
+    pub fn read(&mut self, src: &dyn EdgeSource) -> Option<Block> {
         if self.done {
-            return false;
+            return None;
         }
         if self.t >= self.n {
-            let rest = self.builder.finish();
-            lod.append(&rest, true);
             self.done = true;
-            return false;
+            return Some(Block {
+                buckets: self.builder.finish(),
+                last: true,
+            });
         }
         let mut t1 = (self.t + self.step).min(self.n);
         self.buf.clear();
@@ -467,17 +477,20 @@ impl LodBuild {
             self.builder.push(e);
         }
         self.builder.close_before(t1);
-        let got = self.builder.take_pending();
+        let mut got = self.builder.take_pending();
         self.t = t1;
         if t1 < self.n {
-            lod.append(&got, false);
-            true
+            Some(Block {
+                buckets: got,
+                last: false,
+            })
         } else {
-            let mut all = got;
-            all.extend(self.builder.finish());
-            lod.append(&all, true);
+            got.extend(self.builder.finish());
             self.done = true;
-            false
+            Some(Block {
+                buckets: got,
+                last: true,
+            })
         }
     }
     /// How far it has read, 0 to 1.
@@ -490,6 +503,20 @@ impl LodBuild {
     }
     pub fn is_done(&self) -> bool {
         self.done
+    }
+}
+
+/// A block of a summary read by `LodBuild::read`: its level-0 buckets, and whether it is the last.
+pub struct Block {
+    buckets: Vec<(u32, u8)>,
+    last: bool,
+}
+
+impl Block {
+    /// Its buckets appended to the summary (the levels above closed at the last). False when it was the last.
+    pub fn append_to(self, lod: &mut Lod) -> bool {
+        lod.append(&self.buckets, self.last);
+        !self.last
     }
 }
 
