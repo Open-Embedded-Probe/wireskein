@@ -12,6 +12,9 @@ pub const MARKERS_FORMAT: &str = "wireskein-markers/1";
 /// ignore it.
 pub const VIEW_LAYOUT: &str = "view/layout.json";
 pub const VIEW_LAYOUT_FORMAT: &str = "wireskein-view-layout/1";
+/// The hints a viewer steered the analysis with (wireskein-format §5.6): optional, as the layout.
+pub const VIEW_HINTS: &str = "view/hints.json";
+pub const VIEW_HINTS_FORMAT: &str = "wireskein-view-hints/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -242,6 +245,23 @@ pub fn n_parts(path: &Path) -> Result<i64, String> {
 pub fn view_layout_of(data: &[u8]) -> Option<J> {
     let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
     (doc.get("format").s() == Some(VIEW_LAYOUT_FORMAT)).then(|| doc.get("layout").clone())
+}
+
+/// The hints a viewer kept with a recording (`view/hints.json`'s `hints`: an analyze hints object), when the entry is
+/// there and of a format this version reads; else None (an entry of another format is left alone).
+pub fn view_hints_of(data: &[u8]) -> Option<J> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_HINTS_FORMAT) && matches!(doc.get("hints"), J::Dict(_)))
+        .then(|| doc.get("hints").clone())
+}
+
+/// `view/hints.json` holding the hints a viewer steered the analysis with (an analyze hints object, `--hint`'s).
+pub fn view_hints_entry(hints: &J) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_HINTS_FORMAT)),
+        ("hints".into(), hints.clone()),
+    ]);
+    dumps_indent(&doc)
 }
 
 /// `view/layout.json` holding a viewer's layout (any JSON object; the viewer's own).
@@ -595,5 +615,20 @@ mod cut_tests {
         shift_alignment(&mut d, 10);
         assert_eq!(d.get("channels").get("V").get("offset_ticks"), &J::Float(11.5));
         assert_eq!(d.get("files").get("x.wireskein").get("offset_ticks"), &J::Int(13));
+    }
+
+    #[test]
+    fn a_viewers_hints_written_and_read() {
+        let h = doc(r#"{"reject":[{"protocol":"uart","lines":["A"]}],"groups":[["B","C"]]}"#);
+        let e = view_hints_entry(&h);
+        assert_eq!(view_hints_of(e.as_bytes()), Some(h));
+        assert_eq!(
+            view_hints_of(br#"{"format":"wireskein-view-hints/9","hints":{}}"#),
+            None
+        );
+        assert_eq!(
+            view_hints_of(br#"{"format":"wireskein-view-hints/1","hints":[]}"#),
+            None
+        );
     }
 }

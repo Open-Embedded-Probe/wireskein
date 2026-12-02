@@ -71,6 +71,10 @@ pub enum UiAction {
     CloseTab,
     NextTab,
     PrevTab,
+    /// a terminal panel (the frontend adds one: `Command::AddTerminal`, and shows it)
+    AddTerminal,
+    /// the settings of the analysis (the definitions directories: `Command::SetDefinitions`)
+    AnalysisSettings,
 }
 
 /// A change of a session's state.
@@ -472,6 +476,56 @@ pub enum Command {
         radix: Option<Radix>,
     },
 
+    // the automatic reading steered (`hints`): each change reads the part again (unless buses asked for by hand
+    // are decoded in its place: the hints wait for them to go)
+    /// a hint kept and the part read again with it (`Hint::check` first)
+    AddHint(crate::hints::Hint),
+    /// a hint (an index of `Session::hints`) let go and the part read again
+    RemoveHint(usize),
+    /// every hint let go and the part read again
+    ClearHints,
+    /// the definitions directories whose device packs the analysis reads (in this order; feature `native`), the
+    /// part read again with them
+    SetDefinitions(Vec<String>),
+    /// the analysis of the part (as `wireskein analyze --mode all` writes it; a decode's when buses were asked for
+    /// by hand) made as a job and handed to the frontend to save (`Session::take_delivery`: `Outcome::Text`)
+    ExportAnalysis,
+    /// the analysis as annotation rows (`wireskein annotate`'s) made as a job and kept in the recording's
+    /// `decode/annotations.json` (a file on a disk: written into it; one held in memory: given back as
+    /// `Outcome::File` through `Session::take_delivery`)
+    SaveAnnotations,
+
+    // terminals (`terminal`)
+    /// another terminal, showing `source` (None: the first the analysis has)
+    AddTerminal {
+        source: Option<crate::terminal::TermSource>,
+    },
+    CloseTerminal(crate::terminal::TermId),
+    TerminalShow {
+        term: crate::terminal::TermId,
+        source: Option<crate::terminal::TermSource>,
+    },
+    /// only its lines with these words (any case)
+    TerminalFilter {
+        term: crate::terminal::TermId,
+        query: String,
+    },
+    /// it follows the waveform (scrolls to the time in view, and to the item chosen) or not
+    TerminalFollow {
+        term: crate::terminal::TermId,
+        on: bool,
+    },
+    /// its bytes in hex cut at silences, as text cut at newlines, or as they are (None)
+    TerminalHex {
+        term: crate::terminal::TermId,
+        hex: Option<bool>,
+    },
+    /// a line of it (a row as shown) chosen and shown in the wave views
+    ShowTerminalLine {
+        term: crate::terminal::TermId,
+        row: usize,
+    },
+
     // export
     /// a list's rows (as filtered and sorted) as text, given back as `Outcome::Text`
     ExportTable {
@@ -606,6 +660,31 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "手で解析を足す…",
         Some("Ctrl+D"),
     ),
+    c(
+        "analysis.export",
+        "Export the analysis (JSON)…",
+        "解析を書き出す（JSON）…",
+        None,
+    ),
+    c(
+        "analysis.save_annotations",
+        "Keep the analysis in the file as annotations",
+        "解析を注釈としてファイルに残す",
+        None,
+    ),
+    c(
+        "analysis.clear_hints",
+        "Clear the hints and analyze again",
+        "ヒントを消して解析し直す",
+        None,
+    ),
+    c(
+        "analysis.settings",
+        "Analysis settings (definitions)…",
+        "解析の設定（定義）…",
+        None,
+    ),
+    c("terminal.add", "Another terminal", "端末を足す", None),
     c("run.next_ng", "Next NG of the run", "run の次の NG", Some("Alt+N")),
     c(
         "run.prev_ng",

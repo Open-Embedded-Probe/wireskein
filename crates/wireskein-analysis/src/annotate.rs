@@ -257,7 +257,7 @@ fn locate(starts: &[(usize, i64)], first: usize, tick: i64) -> (usize, i64) {
 
 /// A row of a joined stretch as rows of the file's parts (§5.3: a row's ticks are its part's), each item in the part
 /// its start is in (Python's `annotate._per_part`).
-fn per_part(row: &J, starts: &[(usize, i64)], first: usize, only: Option<usize>) -> Vec<J> {
+pub fn per_part(row: &J, starts: &[(usize, i64)], first: usize, only: Option<usize>) -> Vec<J> {
     let mut by: Vec<(usize, Vec<J>)> = vec![];
     for it in row.get("items").list() {
         let s0 = it.get("s").i().unwrap_or(0);

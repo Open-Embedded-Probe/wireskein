@@ -142,6 +142,11 @@ pub struct Document {
     /// what the last save into the bytes (`save_markers_bytes`) took as given back: changed markers, added notes
     /// (`unkeep` puts them back when the frontend could not keep the file)
     pub given: (bool, bool),
+    /// the hints kept in the file (`view/hints.json`'s: an analyze hints object, wireskein-format §5.6), and the
+    /// ones written with the markers at the next save (the session keeps them here as they change)
+    pub view_hints: Option<Value>,
+    /// the capture's losses as its file gives them (`capture.json`'s `lost`, §3.4: the analysis document's)
+    pub lost_doc: Vec<Value>,
 }
 
 /// A file's size and modification time: how a file read is told from the same file written by another tool since
@@ -239,6 +244,8 @@ impl Document {
         let capture_id = cap.id.clone();
         Ok(Document {
             view_layout: None,
+            view_hints: None,
+            lost_doc: cap.lost.clone(),
             capture_id,
             alignment: None,
             origin: None,
@@ -288,11 +295,14 @@ impl Document {
                 }
             }
         }
-        let (mut view_layout, mut alignment) = (None, None);
+        let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         if cap.kind == wireskein_io::Kind::WireSkein {
             view_layout = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_LAYOUT)
                 .ok()
                 .and_then(|d| layout_value(&d));
+            view_hints = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_HINTS)
+                .ok()
+                .and_then(|d| hints_value(&d));
             alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok());
@@ -303,6 +313,7 @@ impl Document {
         };
         let mut d = Document::from_capture(cap, name, source, part, &markers, &notes)?;
         d.view_layout = view_layout;
+        d.view_hints = view_hints;
         d.alignment = alignment;
         Ok(d)
     }
@@ -334,13 +345,15 @@ impl Document {
         let disk = DiskStamp::of(path);
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
-        let (mut view_layout, mut alignment) = (None, None);
+        let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
             for (name, data) in wireskein_io::markers::entries(path, "")? {
                 if name == wireskein_io::markers::VIEW_LAYOUT {
                     view_layout = layout_value(&data);
+                } else if name == wireskein_io::markers::VIEW_HINTS {
+                    view_hints = hints_value(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
                 }
@@ -352,6 +365,7 @@ impl Document {
             .unwrap_or_default();
         let mut d = Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)?;
         d.view_layout = view_layout;
+        d.view_hints = view_hints;
         d.alignment = alignment;
         d.disk = disk;
         Ok(d)
@@ -412,6 +426,8 @@ impl Document {
             total_edges: changes,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             view_layout: None,
+            view_hints: None,
+            lost_doc: vec![],
             capture_id: None,
             alignment: None,
             origin: None,
@@ -540,9 +556,127 @@ impl Document {
             DecodeWork::new(self.part_input(), spec.clone()).document()
         } else if let Some(hints) = request.get("analyze") {
             AnalysisWork::new(self.part_input(), hints.clone()).document()
+        } else if let Some(x) = request.get("export") {
+            let what = serde_json::from_value(x["what"].clone()).map_err(|e| format!("export: {e}"))?;
+            let spec = x.get("spec").filter(|s| !s.is_null()).cloned();
+            self.export_work(what, x["hints"].clone(), spec)?
+                .document()
+                .map(Value::String)
         } else {
             Err(format!("not a job's request: {request}"))
         }
+    }
+
+    /// The work that writes the part's analysis out (`analysis_export`): the analysis document (a decode's with
+    /// `spec`, the buses asked for by hand), or the annotation rows for the file (a WireSkein file only).
+    pub fn export_work(
+        &self,
+        what: crate::analysis_export::ExportWhat,
+        hints: Value,
+        spec: Option<Value>,
+    ) -> Result<crate::analysis_export::ExportWork, String> {
+        use crate::analysis_export::{ExportWhat, ExportWork, FileOf};
+        if matches!(self.source, Source::Synth { .. }) {
+            return Err("a made-up recording has no analysis to write".into());
+        }
+        let file = match &self.source {
+            #[cfg(feature = "native")]
+            Source::Path(p) => FileOf::Path(p.clone()),
+            Source::Bytes { bytes, .. } => FileOf::Bytes(bytes.clone()),
+            _ => FileOf::None,
+        };
+        let wsk = self.kind == Some(wireskein_io::Kind::WireSkein);
+        if what == ExportWhat::Annotations && (!wsk || matches!(file, FileOf::None)) {
+            return Err("annotations are kept in a WireSkein file (save the recording as one first)".into());
+        }
+        let info = self.part_info();
+        let mut capture = Map::new();
+        capture.insert("file".into(), Value::from(self.title.as_str()));
+        capture.insert("id".into(), serde_json::json!(self.capture_id));
+        capture.insert(
+            "tick_hz".into(),
+            serde_json::json!([self.tick_hz_exact.0, self.tick_hz_exact.1]),
+        );
+        capture.insert("complete".into(), Value::from(self.complete));
+        if !self.lost_doc.is_empty() {
+            capture.insert("lost".into(), Value::Array(self.lost_doc.clone()));
+        }
+        capture.insert("layout".into(), Value::from(self.layout.as_str()));
+        capture.insert("parts".into(), Value::from(self.n_file_parts()));
+        let mut head = Map::new();
+        head.insert("part".into(), Value::from(info.number));
+        head.insert("ticks".into(), Value::from(info.ticks));
+        if let Some((a, b)) = info.run {
+            head.insert("parts".into(), serde_json::json!([a, b]));
+        }
+        if !wsk {
+            head.insert("tick0".into(), Value::from(0));
+        } else if let Some(t0) = info.tick0 {
+            head.insert("tick0".into(), Value::from(t0));
+        }
+        head.extend(wireskein_io::wsk::part_keys(&self.meta));
+        Ok(ExportWork {
+            what,
+            input: self.part_input(),
+            hints,
+            spec,
+            capture,
+            file,
+            head,
+            several: self.n_file_parts() > 1,
+            span: info.run.unwrap_or((info.number, info.number)),
+            out: None,
+        })
+    }
+
+    /// The job of `export_work`.
+    pub fn export_job(
+        &self,
+        what: crate::analysis_export::ExportWhat,
+        hints: Value,
+        spec: Option<Value>,
+    ) -> Result<Job, String> {
+        let w = self.export_work(what, hints, spec)?;
+        Ok(Job::new(JobKind::Export, &self.title, self.generation, Box::new(w)))
+    }
+
+    /// Annotation rows (`decode/annotations.json`'s text) written into the file on a disk (feature `native`), as
+    /// `annotate --save` writes them: the entry put into the file as it is now (nothing of another tool's written
+    /// over; its stamp followed only when it was as read, as a note's).
+    #[cfg(feature = "native")]
+    pub fn put_annotations(&mut self, text: &str) -> Result<(), String> {
+        let Source::Path(path) = &self.source else {
+            return Err("not a file on a disk".into());
+        };
+        let was = !self.disk_changed();
+        wireskein_io::markers::put(path, wireskein_analysis::annotate::ENTRY, text.as_bytes())?;
+        if was {
+            self.disk = DiskStamp::of(path);
+        }
+        Ok(())
+    }
+
+    /// Annotation rows written into a WireSkein file held in memory (the web): its name and its new bytes, which
+    /// the recording now comes from, for the frontend to give back (as a save of the markers does; the notes added
+    /// go with them).
+    pub fn put_annotations_bytes(&mut self, text: &str) -> Result<(String, Arc<Vec<u8>>), String> {
+        let Source::Bytes { name, bytes } = &mut self.source else {
+            return Err("not a file held in memory".into());
+        };
+        let new = Arc::new(wireskein_io::markers::put_all_bytes(
+            &bytes[..],
+            name,
+            &[(wireskein_analysis::annotate::ENTRY, text.as_bytes())],
+        )?);
+        *bytes = new.clone();
+        let file = if name.to_ascii_lowercase().ends_with(".wireskein") {
+            name.clone()
+        } else {
+            format!("{}.wireskein", name.rsplit_once('.').map(|x| x.0).unwrap_or(name))
+        };
+        self.given = (false, self.notes_dirty);
+        self.notes_dirty = false;
+        Ok((file, new))
     }
 
     /// The job that decodes the part with a spec's buses (the manual way).
@@ -647,6 +781,14 @@ impl Document {
                 wireskein_io::markers::view_layout_entry(&j),
             ));
         }
+        // the hints the analysis was steered with (§5.6), when there are or were some
+        if let Some(h) = &self.view_hints {
+            let j = J::parse(&h.to_string())?;
+            out.push((
+                wireskein_io::markers::VIEW_HINTS,
+                wireskein_io::markers::view_hints_entry(&j),
+            ));
+        }
         Ok(out)
     }
 
@@ -746,6 +888,12 @@ impl Document {
 }
 
 /// A `view/layout.json` entry's layout as JSON (None: not one this version reads).
+/// A `view/hints.json` entry's hints as JSON (None: not one this version reads).
+fn hints_value(data: &[u8]) -> Option<Value> {
+    let j = wireskein_io::markers::view_hints_of(data)?;
+    serde_json::from_str(&j.dumps()).ok()
+}
+
 fn layout_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_layout_of(data)?;
     serde_json::from_str(&j.dumps()).ok()

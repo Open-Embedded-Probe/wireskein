@@ -195,6 +195,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             _ => c.clone(),
         })
         .collect();
+    // what is said of the list's claim from a row's menu ("not this", "it is…", "one bus", its terminal)
+    let claim_title =
+        cx.s.analysis()
+            .and_then(|a| a.claims.get(claim))
+            .map(|c| c.title())
+            .unwrap_or_default();
+    let mut menu_act = None;
     let mut batch: (usize, Vec<RowView>) = (usize::MAX, vec![]);
     let s = &mut *cx.s;
     tb.header(20.0, |mut h| {
@@ -261,6 +268,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             if row.response().clicked() {
                 clicked = Some(r.row);
             }
+            row.response().context_menu(|ui| {
+                if let Some(a) = crate::steer::claim_menu(ui, lang, &claim_title) {
+                    menu_act = Some(a);
+                }
+            });
         });
     });
     if let Some((column, desc)) = sort_by {
@@ -282,6 +294,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                 from: Some(list),
             });
         }
+    }
+    if let Some(a) = menu_act {
+        crate::steer::act(cx, claim, a);
     }
     cx.u.lists.insert(list.0, st);
 }

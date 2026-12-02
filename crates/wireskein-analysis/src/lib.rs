@@ -944,6 +944,13 @@ pub fn sha256_of(path: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The SHA-256 of bytes held in memory (a file opened from its bytes), as `sha256_of` gives a file's.
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// "300us", "1.5ms", "2s", "0.001" as seconds.
 pub fn seconds(t: &str) -> Option<f64> {
     let t = t.trim();

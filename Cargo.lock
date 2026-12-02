@@ -3827,6 +3827,7 @@ dependencies = [
  "serde_json",
  "tracing-core",
  "wireskein-capture",
+ "wireskein-io",
  "wireskein-sources",
  "wireskein-view",
 ]

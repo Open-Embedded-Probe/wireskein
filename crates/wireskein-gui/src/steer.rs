@@ -1,0 +1,391 @@
+//! The analysis steered and carried out of the app: what the user says of a claim ("not this", "it is…", "one
+//! bus", and its terminal) from the buses panel, a list's rows and the waveform's band; the hints as chips that
+//! can be removed; a terminal panel of the text read on a bus; the analysis settings (the definitions directories)
+//! and its export (the document as JSON, the annotation rows into the file). All of it is the core's
+//! (`wireskein_view::hints`, `terminal`, `analysis_export`); this draws it and sends commands.
+
+use crate::app::{Ctx, Tab};
+use eframe::egui::{self, RichText};
+
+use wireskein_view::command::Command;
+use wireskein_view::hints::Hint;
+use wireskein_view::terminal::{TermId, TermSource};
+
+fn tr<'k>(cx: &Ctx, k: &'k str) -> &'k str {
+    wireskein_view::text::tr(k, cx.s.lang)
+}
+
+/// What a user says of a claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimAct {
+    /// not this reading
+    Not,
+    /// it is… (the form of a decode by hand, filled with the claim, sent as a hint)
+    Is,
+    /// its lines are one bus
+    OneBus,
+    /// a terminal of its characters
+    Terminal,
+}
+
+const ACTS: [(ClaimAct, &str, &str); 4] = [
+    (ClaimAct::Not, "ui.not_this", "ui.not_this_tip"),
+    (ClaimAct::Is, "ui.hint_is", "ui.hint_is_tip"),
+    (ClaimAct::OneBus, "ui.one_bus", "ui.one_bus_tip"),
+    (ClaimAct::Terminal, "ui.terminal", "panel.terminal"),
+];
+
+/// The claim's acts as small buttons in a row (the buses panel); the one clicked.
+pub fn claim_buttons(ui: &mut egui::Ui, lang: wireskein_view::Lang) -> Option<ClaimAct> {
+    let t = |k| wireskein_view::text::tr(k, lang);
+    let mut got = None;
+    for (a, k, tip) in ACTS {
+        if ui.small_button(t(k)).on_hover_text(t(tip)).clicked() {
+            got = Some(a);
+        }
+    }
+    got
+}
+
+/// The claim's acts as a menu's buttons (a list row's, the waveform band's), under the claim's title; the one
+/// clicked (the menu closed).
+pub fn claim_menu(ui: &mut egui::Ui, lang: wireskein_view::Lang, title: &str) -> Option<ClaimAct> {
+    let t = |k| wireskein_view::text::tr(k, lang);
+    ui.label(RichText::new(title).strong());
+    let mut got = None;
+    for (a, k, tip) in ACTS {
+        if ui.button(t(k)).on_hover_text(t(tip)).clicked() {
+            got = Some(a);
+            ui.close();
+        }
+    }
+    ui.separator();
+    got
+}
+
+/// An act on claim `i` of the analysis done: a hint sent (the part read again), the form filled, a terminal added.
+pub fn act(cx: &mut Ctx, i: usize, a: ClaimAct) {
+    let Some(c) = cx.s.analysis().and_then(|an| an.claims.get(i)) else {
+        return;
+    };
+    match a {
+        ClaimAct::Not => {
+            let h = Hint::not_claim(c);
+            cx.run(Command::AddHint(h));
+        }
+        ClaimAct::OneBus => {
+            let h = Hint::group_of_claim(c);
+            cx.run(Command::AddHint(h));
+        }
+        ClaimAct::Is => {
+            fill_form(cx, i);
+            cx.u.tabs_wanted.push(Tab::Decode);
+        }
+        ClaimAct::Terminal => {
+            let src = TermSource::Claim(i);
+            if cx.s.terminal_sources().iter().any(|(s, _)| *s == src) {
+                add_terminal(cx, Some(src));
+            } else {
+                let m = tr(cx, "term.none").to_string();
+                cx.u.message(m, true);
+            }
+        }
+    }
+}
+
+/// A terminal added (showing `source`) and its panel brought forward.
+pub fn add_terminal(cx: &mut Ctx, source: Option<TermSource>) {
+    if cx.run(Command::AddTerminal { source })
+        && let Some(t) = cx.s.terminals.last()
+    {
+        cx.u.tabs_wanted.push(Tab::Terminal(t.id.0));
+    }
+}
+
+/// The form of a decode by hand filled with a claim as it was read: its protocol, its lines by role (in the role
+/// set they fit), its baud rate when it has one; the user changes what is wrong and sends it as a hint.
+fn fill_form(cx: &mut Ctx, i: usize) {
+    let Some(c) = cx.s.analysis().and_then(|an| an.claims.get(i)) else {
+        return;
+    };
+    let bus = Hint::is_claim(c);
+    let f = &mut cx.u.decode;
+    f.protocol = bus.protocol.clone();
+    f.pins = bus.pins.clone();
+    f.settings.clear();
+    if let Some(b) = c.params.get("baud").and_then(|b| b.as_f64()) {
+        f.settings.push(("baud".into(), format!("{}", b.round() as i64)));
+    }
+    f.set = wireskein_view::protocols::protocol(&bus.protocol)
+        .and_then(|p| {
+            p.role_sets
+                .iter()
+                .position(|set| bus.pins.iter().all(|(r, _)| set.iter().any(|x| x.name == *r)))
+        })
+        .unwrap_or(0);
+}
+
+/// The hints in use as chips (each removed with its ×), and what they wait for.
+pub fn hint_chips(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let lang = cx.s.lang;
+    let mut cmds = vec![];
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr(cx, "ui.hints")).strong());
+        if cx.s.hints.is_empty() {
+            ui.label(RichText::new(tr(cx, "ui.hints_none")).color(pal.dim).small());
+        }
+        for (i, h) in cx.s.hints.iter().enumerate() {
+            let chip = egui::Button::new(RichText::new(format!("{}  ×", h.label(lang))).small())
+                .corner_radius(8.0)
+                .stroke(egui::Stroke::new(1.0, pal.accent));
+            if ui.add(chip).on_hover_text(tr(cx, "ui.cancel")).clicked() {
+                cmds.push(Command::RemoveHint(i));
+            }
+        }
+        if cx.s.hints.len() > 1 && ui.small_button(tr(cx, "ui.clear_hints")).clicked() {
+            cmds.push(Command::ClearHints);
+        }
+    });
+    if !cx.s.hints.is_empty() && !cx.s.manual.is_empty() {
+        ui.label(RichText::new(tr(cx, "ui.hints_waiting")).color(pal.warn).small());
+    }
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// What a terminal panel keeps while it is typed: its filter.
+#[derive(Default)]
+pub struct TermUi {
+    filter: String,
+}
+
+/// A terminal: its source, filter, following, text or hex, copy; its lines with their times, a click shows one on
+/// the waveform.
+pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
+    let pal = cx.u.pal;
+    let term = TermId(id);
+    let Some(model) = cx.s.terminal(term).cloned() else {
+        ui.label(tr(cx, "term.none"));
+        return;
+    };
+    if cx.s.analysis().is_none() {
+        let k = if cx.s.busy() {
+            "msg.analysing"
+        } else {
+            "msg.no_analysis"
+        };
+        ui.label(tr(cx, k));
+        return;
+    }
+    let sources = cx.s.terminal_sources();
+    if sources.is_empty() {
+        ui.label(RichText::new(tr(cx, "term.none")).color(pal.dim));
+        return;
+    }
+    let mut st = cx.u.terms.remove(&id).unwrap_or_else(|| TermUi {
+        filter: model.filter.clone(),
+    });
+    let mut cmds = vec![];
+    let shown = cx.s.analysis().and_then(|a| model.source_in(a));
+    ui.horizontal_wrapped(|ui| {
+        let title = sources
+            .iter()
+            .find(|(s, _)| Some(*s) == shown)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
+        egui::ComboBox::from_id_salt(("term-src", id))
+            .selected_text(title)
+            .show_ui(ui, |ui| {
+                for (s, t) in &sources {
+                    if ui.selectable_label(Some(*s) == shown, t).clicked() {
+                        cmds.push(Command::TerminalShow { term, source: Some(*s) });
+                    }
+                }
+            });
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut st.filter)
+                .hint_text(tr(cx, "ui.filter"))
+                .desired_width(140.0),
+        );
+        // the filter goes when it is committed (Enter), so a word in conversion (IME) is not used half-made
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            cmds.push(Command::TerminalFilter {
+                term,
+                query: st.filter.clone(),
+            });
+        }
+        let mut follow = model.follow;
+        if ui
+            .checkbox(&mut follow, tr(cx, "ui.linked"))
+            .on_hover_text(tr(cx, "msg.follow"))
+            .changed()
+        {
+            cmds.push(Command::TerminalFollow { term, on: follow });
+        }
+        let modes = [
+            (None, "term.auto"),
+            (Some(false), "term.text"),
+            (Some(true), "term.hex"),
+        ];
+        let cur = modes
+            .iter()
+            .find(|m| m.0 == model.hex)
+            .map(|m| m.1)
+            .unwrap_or("term.auto");
+        egui::ComboBox::from_id_salt(("term-mode", id))
+            .selected_text(tr(cx, cur))
+            .show_ui(ui, |ui| {
+                for (m, k) in modes {
+                    if ui.selectable_label(model.hex == m, tr(cx, k)).clicked() {
+                        cmds.push(Command::TerminalHex { term, hex: m });
+                    }
+                }
+            });
+        if ui.button(tr(cx, "term.copy")).clicked() {
+            let text = cx.s.terminal_text(term);
+            ui.ctx().copy_text(text);
+            let m = tr(cx, "term.copied").to_string();
+            cx.u.message(m, false);
+        }
+        let n = cx.s.terminal_len(term);
+        ui.label(
+            RichText::new(format!("{n} {}", tr(cx, "term.lines")))
+                .color(pal.dim)
+                .small(),
+        );
+    });
+    ui.separator();
+    let n = cx.s.terminal_len(term);
+    let row_h = ui.text_style_height(&egui::TextStyle::Monospace) + 4.0;
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt(("term", id))
+        .auto_shrink([false, false]);
+    if let Some(r) = cx.s.take_terminal_scroll(term) {
+        let h = ui.available_height();
+        area = area.vertical_scroll_offset((r as f32 * row_h - h / 2.0).max(0.0));
+    }
+    let pair = matches!(shown, Some(TermSource::Relation(_)));
+    let mut clicked = None;
+    area.show_rows(ui, row_h, n, |ui, range| {
+        for r in cx.s.terminal_rows(term, range.start, range.len()) {
+            let row = ui.horizontal(|ui| {
+                ui.label(RichText::new(&r.time).monospace().color(pal.dim));
+                if pair {
+                    let (m, col) = if r.side == 0 {
+                        ("›", pal.accent)
+                    } else {
+                        ("‹", pal.pass)
+                    };
+                    ui.label(RichText::new(m).monospace().color(col));
+                }
+                let mut text = RichText::new(&r.text).monospace();
+                if r.error {
+                    text = text.color(pal.fail);
+                } else if !r.complete {
+                    text = text.color(pal.warn);
+                }
+                if r.selected {
+                    text = text.background_color(pal.accent.gamma_multiply(0.25));
+                }
+                ui.add(egui::Label::new(text).selectable(false).sense(egui::Sense::click()))
+                    .clicked()
+            });
+            if row.inner || row.response.interact(egui::Sense::click()).clicked() {
+                clicked = Some(r.row);
+            }
+        }
+    });
+    if let Some(row) = clicked {
+        cmds.push(Command::ShowTerminalLine { term, row });
+    }
+    cx.u.terms.insert(id, st);
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// What the analysis settings keep while typed: a directory to add.
+#[derive(Default)]
+pub struct SettingsUi {
+    pub dir: String,
+}
+
+/// The analysis settings: the definitions directories (their device packs read; what only Python's wireskein reads
+/// said so), and the analysis carried out (the document, the annotation rows in the file).
+pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let mut dirs: Vec<String> = cx.s.definitions.iter().map(|d| d.dir.clone()).collect();
+    let mut changed = false;
+    ui.label(RichText::new(tr(cx, "ui.definitions")).strong());
+    ui.label(RichText::new(tr(cx, "ui.definitions_hint")).color(pal.dim).small());
+    let mut remove = None;
+    for (i, d) in cx.s.definitions.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("×").on_hover_text(tr(cx, "ui.cancel")).clicked() {
+                remove = Some(i);
+            }
+            ui.label(RichText::new(&d.dir).monospace());
+            match (&d.error, &d.devices) {
+                (Some(e), _) => {
+                    ui.colored_label(pal.fail, e);
+                }
+                (None, Some(_)) => {
+                    ui.colored_label(pal.pass, tr(cx, "ui.devices_read"));
+                }
+                (None, None) => {
+                    ui.label(RichText::new(tr(cx, "ui.no_devices")).color(pal.dim));
+                }
+            }
+        });
+        if !d.python_only.is_empty() {
+            ui.label(
+                RichText::new(format!("{}: {}", tr(cx, "ui.python_only"), d.python_only.join(", ")))
+                    .color(pal.warn)
+                    .small(),
+            );
+        }
+    }
+    if let Some(i) = remove {
+        dirs.remove(i);
+        changed = true;
+    }
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut cx.u.settings.dir).desired_width(260.0));
+        if cx.u.dialogs
+            && ui.button("…").clicked()
+            && let Some(p) = rfd::FileDialog::new().pick_folder()
+        {
+            cx.u.settings.dir = p.to_string_lossy().to_string();
+        }
+        let d = cx.u.settings.dir.trim().to_string();
+        if ui
+            .add_enabled(!d.is_empty(), egui::Button::new(tr(cx, "ui.definitions_add")))
+            .clicked()
+        {
+            dirs.push(d);
+            cx.u.settings.dir.clear();
+            changed = true;
+        }
+    });
+    if changed {
+        cx.run(Command::SetDefinitions(dirs));
+    }
+    ui.separator();
+    let has = cx.s.doc.is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(has, egui::Button::new(tr(cx, "ui.export_analysis")))
+            .clicked()
+        {
+            cx.run(Command::ExportAnalysis);
+        }
+        if ui
+            .add_enabled(has, egui::Button::new(tr(cx, "ui.save_annotations")))
+            .clicked()
+        {
+            cx.run(Command::SaveAnnotations);
+        }
+    });
+}

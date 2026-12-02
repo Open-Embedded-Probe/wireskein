@@ -755,6 +755,20 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pal.dim,
         );
     }
+    // the claim of an annotation band right-clicked: its acts head the menu
+    if resp.secondary_clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        cx.u.menu_claim = if p.y >= lanes_top {
+            cx.s.lane_at(p.y - lanes_top + st.scroll_y)
+                .and_then(|(lane, _)| match lane.kind {
+                    LaneKind::Ann { claim, .. } => Some(claim),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+    }
     context_menu(&resp, cx, view);
     cx.u.waves.insert(view.0, st);
     cx.u.perf.wave(t_start.elapsed().as_secs_f32() * 1e3, shapes);
@@ -1422,8 +1436,18 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
     .collect();
     let span = s.selection;
     let span_label = s.tr("ui.span_marker").to_string();
+    let lang = s.lang;
+    let claim =
+        cx.u.menu_claim
+            .and_then(|i| Some((i, s.analysis()?.claims.get(i)?.title())));
+    let mut act = None;
     let mut picked: Option<Command> = None;
     resp.context_menu(|ui| {
+        if let Some((i, title)) = &claim
+            && let Some(a) = crate::steer::claim_menu(ui, lang, title)
+        {
+            act = Some((*i, a));
+        }
         for (l, id) in &items {
             if ui.button(l).clicked() {
                 picked = cx.s.command_for(id);
@@ -1445,5 +1469,8 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
             cx.u.png_view = Some(view.0);
         }
         cx.run(c);
+    }
+    if let Some((i, a)) = act {
+        crate::steer::act(cx, i, a);
     }
 }

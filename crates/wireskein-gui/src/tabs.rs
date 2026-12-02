@@ -31,6 +31,8 @@ pub struct TabUi {
     pub compare: crate::panels::CompareForm,
     pub capture: crate::capture::CaptureUi,
     pub tools: crate::tools::ToolsUi,
+    pub terms: std::collections::HashMap<u32, crate::steer::TermUi>,
+    pub menu_claim: Option<usize>,
     pub unsaved_path: Option<String>,
     pub after_confirm: Option<String>,
     pub disk_checked: Option<std::time::Instant>,
@@ -66,6 +68,8 @@ fn swap_ui(u: &mut crate::app::Ui, t: &mut TabUi) {
     swap(&mut u.compare, &mut t.compare);
     swap(&mut u.capture, &mut t.capture);
     swap(&mut u.tools, &mut t.tools);
+    swap(&mut u.terms, &mut t.terms);
+    swap(&mut u.menu_claim, &mut t.menu_claim);
     swap(&mut u.unsaved_path, &mut t.unsaved_path);
     swap(&mut u.after_confirm, &mut t.after_confirm);
     swap(&mut u.disk_checked, &mut t.disk_checked);
@@ -124,6 +128,7 @@ impl App {
             self.dock.push_to_focused_leaf(Tab::List(l));
         }
         let (lang, keymap, snap) = (self.s.lang, self.s.keymap.clone(), self.s.snap);
+        let defs: Vec<String> = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
         std::mem::swap(&mut self.s, &mut p.s);
         std::mem::swap(&mut self.dock, &mut p.dock);
         std::mem::swap(&mut self.opening, &mut p.opening);
@@ -138,6 +143,16 @@ impl App {
         if self.s.snap != snap {
             let _ = self.s.apply(Command::SetSnap(snap));
         }
+        // the definitions directories are the app's too (the analysis settings)
+        if self
+            .s
+            .definitions
+            .iter()
+            .map(|d| d.dir.as_str())
+            .ne(defs.iter().map(|d| d.as_str()))
+        {
+            let _ = self.s.apply(Command::SetDefinitions(defs));
+        }
         self.u.perf.drawn = 0;
     }
 
@@ -147,6 +162,10 @@ impl App {
         let _ = s.apply(Command::SetLang(self.s.lang));
         let _ = s.apply(Command::SetKeymap(self.s.keymap.clone()));
         let _ = s.apply(Command::SetSnap(self.s.snap));
+        if !self.s.definitions.is_empty() {
+            let dirs = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
+            let _ = s.apply(Command::SetDefinitions(dirs));
+        }
         s.ask_unsaved = true;
         s.capture.owner = self.s.capture.owner.clone();
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(

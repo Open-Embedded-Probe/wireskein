@@ -33,6 +33,7 @@
 
 pub mod analog;
 pub mod analysis;
+pub mod analysis_export;
 pub mod ann;
 pub mod capture;
 pub mod command;
@@ -41,6 +42,7 @@ pub mod digital;
 pub mod document;
 pub mod export;
 pub mod ext;
+pub mod hints;
 pub mod job;
 pub mod layout;
 pub mod list;
@@ -57,6 +59,7 @@ pub mod session;
 pub mod shapes;
 pub mod stats;
 pub mod synth;
+pub mod terminal;
 pub mod text;
 pub mod text_tools;
 pub mod tiles;

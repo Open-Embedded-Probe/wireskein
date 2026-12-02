@@ -464,6 +464,7 @@ enum TaskWhat {
     },
 }
 
+#[allow(clippy::large_enum_variant)] // a capture's recording beside a listing: one at a time, never kept
 enum TaskOut {
     Listed(Result<wireskein_capture::source::Listed, String>),
     Opened(Result<DeviceInfo, String>),

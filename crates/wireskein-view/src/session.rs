@@ -14,6 +14,7 @@ use crate::measure::{self, EdgeKind, PairMeasure, Pulse};
 use crate::overview::{Overview, PartStrip};
 use crate::search::{ItemRef, Search};
 use crate::shapes::Seg;
+use crate::terminal::TermRow;
 use crate::text::Lang;
 use crate::tiles::TileCache;
 use crate::time::{TimeAxis, TimeBase};
@@ -59,6 +60,17 @@ pub enum Outcome {
         /// `If-Match: *`); false: only when it is as fetched (the web sends the ETag it got with it)
         overwrite: bool,
     },
+}
+
+/// What a job made for the frontend, handed over by `Session::take_delivery` (a frontend takes them each frame).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Delivery {
+    /// as a command's outcome: an export to save (`Outcome::Text`), a file to keep (`Outcome::File`)
+    Outcome(Outcome),
+    /// done, said so (a text key: `text::tr`)
+    Notice(&'static str),
+    /// it could not be done, and why
+    Failed(String),
 }
 
 /// What a recording has that is kept nowhere else (the data-loss policy: what was taken is never lost silently).
@@ -176,6 +188,15 @@ pub struct Session {
     pub last_error: Option<String>,
     /// buses asked for by hand (decoded together in place of the automatic analysis while any is left)
     pub manual: Vec<crate::protocols::ManualBus>,
+    /// what the user said of the reading (`hints`: "not this", "it is this", "one bus"): the automatic analysis
+    /// steered by them; kept with the recording (`view/hints.json`)
+    pub hints: Vec<crate::hints::Hint>,
+    /// the definitions directories whose device packs the analysis reads (`Command::SetDefinitions`)
+    pub definitions: Vec<crate::hints::Definitions>,
+    /// the terminals open (`terminal`)
+    pub terminals: Vec<crate::terminal::TerminalModel>,
+    /// what jobs made for the frontend (`take_delivery`)
+    deliveries: VecDeque<Delivery>,
     /// the test run open, if any (its captures are the recordings opened from it)
     pub run: Option<crate::run::RunView>,
     /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
@@ -259,6 +280,10 @@ impl Session {
             log: vec![],
             last_error: None,
             manual: vec![],
+            hints: vec![],
+            definitions: vec![],
+            terminals: vec![],
+            deliveries: VecDeque::new(),
             run: None,
             reference: None,
             hover_ref: None,
@@ -694,8 +719,13 @@ impl Session {
             "file.next_part" => Command::OpenPart(part + 1),
             "file.prev_part" => Command::OpenPart(part.checked_sub(1)?),
             "analysis.run" => Command::Analyze {
-                hints: serde_json::json!({}),
+                hints: self.analysis_hints(),
             },
+            "analysis.export" => Command::ExportAnalysis,
+            "analysis.save_annotations" => Command::SaveAnnotations,
+            "analysis.clear_hints" => Command::ClearHints,
+            "analysis.settings" => Command::Ui(UiAction::AnalysisSettings),
+            "terminal.add" => Command::Ui(UiAction::AddTerminal),
             "job.cancel_all" => Command::CancelAllJobs,
             "view.zoom_in" => Command::ZoomIn,
             "view.zoom_out" => Command::ZoomOut,
@@ -931,6 +961,16 @@ impl Session {
                         state = JobState::Failed(e.clone());
                     }
                     self.set_analysis(a);
+                }
+                JobOutput::Export { what, text } => {
+                    let got = text.and_then(|t| self.deliver_export(what, t));
+                    match got {
+                        Ok(d) => self.deliveries.push_back(d),
+                        Err(e) => {
+                            state = JobState::Failed(e.clone());
+                            self.deliveries.push_back(Delivery::Failed(e));
+                        }
+                    }
                 }
             }
         }
@@ -1457,6 +1497,9 @@ impl Session {
         for l in &mut self.lists {
             l.invalidate();
         }
+        for t in &mut self.terminals {
+            t.invalidate();
+        }
         let q = self.search.query.clone();
         self.search = Search::run(&q, self.analysis());
     }
@@ -1595,7 +1638,7 @@ impl Session {
     }
 
     /// `open`, its jobs queued or not; the recording before given back.
-    fn open_inner(&mut self, doc: Document, jobs: bool) -> Option<Document> {
+    fn open_inner(&mut self, mut doc: Document, jobs: bool) -> Option<Document> {
         self.cancel_doc_jobs();
         self.entries
             .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
@@ -1649,6 +1692,20 @@ impl Session {
         if self.manual.iter().any(|b| crate::protocols::check(b, &names).is_some()) {
             self.manual.clear();
         }
+        // the hints kept in the file (unless it is the file open: as the user left them); another recording starts
+        // with none; one naming a line the recording has not is let go
+        match doc.view_hints.as_ref().filter(|_| !again) {
+            Some(h) => self.hints = crate::hints::from_analyze(h),
+            None if !again => self.hints.clear(),
+            None => {}
+        }
+        self.hints.retain(|h| h.check(&names).is_none());
+        if !self.hints.is_empty() || doc.view_hints.is_some() {
+            doc.view_hints = Some(self.hints_entry());
+        }
+        for t in &mut self.terminals {
+            t.invalidate();
+        }
         // the reference aligned afresh to the new main one, as it was asked (else as both allow)
         if let Some(r) = self.reference.as_mut() {
             let asked = r.asked.clone();
@@ -1664,7 +1721,7 @@ impl Session {
         }
         let summaries = doc.summary_jobs();
         let analysis = if self.manual.is_empty() {
-            doc.analysis_job(serde_json::json!({}))
+            doc.analysis_job(self.analysis_hints())
         } else {
             doc.decode_job(crate::protocols::spec(&self.manual))
         };
@@ -1681,13 +1738,208 @@ impl Session {
 
     /// The buses asked for by hand decoded (or the automatic analysis when none is left).
     fn decode_manual(&mut self) -> Result<(), String> {
+        let hints = self.analysis_hints();
         let d = self.doc()?;
         let j = if self.manual.is_empty() {
-            d.analysis_job(serde_json::json!({}))
+            d.analysis_job(hints)
         } else {
             d.decode_job(crate::protocols::spec(&self.manual))
         };
         self.queue(j);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // the reading steered, its export, the terminals
+
+    /// The hints analyze is told: the user's (`hints`) and the definitions directories' device packs.
+    pub fn analysis_hints(&self) -> serde_json::Value {
+        crate::hints::analyze_hints(&self.hints, &crate::hints::device_dirs(&self.definitions))
+    }
+
+    /// The user's hints as the recording keeps them (`view/hints.json`: an analyze hints object, no directories).
+    fn hints_entry(&self) -> serde_json::Value {
+        crate::hints::analyze_hints(&self.hints, &[])
+    }
+
+    /// The hints changed: kept with the recording (written with its markers), the part read again (unless buses
+    /// asked for by hand are decoded in its place).
+    fn hints_changed(&mut self) -> Result<(), String> {
+        let entry = self.hints_entry();
+        let d = self.doc_mut()?;
+        d.view_hints = Some(entry);
+        if self.manual.is_empty() {
+            self.decode_manual()?;
+        }
+        Ok(())
+    }
+
+    /// What a job made for the frontend, in turn (an export to save, a file to keep, a notice, a failure).
+    pub fn take_delivery(&mut self) -> Option<Delivery> {
+        self.deliveries.pop_front()
+    }
+
+    /// An export's text handed over: the analysis document to save, the annotation rows into the recording.
+    fn deliver_export(&mut self, what: crate::analysis_export::ExportWhat, text: String) -> Result<Delivery, String> {
+        use crate::analysis_export::ExportWhat;
+        let d = self.doc.as_mut().ok_or("no recording open")?;
+        match what {
+            ExportWhat::Analysis => {
+                let stem = d.title.rsplit_once('.').map(|x| x.0).unwrap_or(&d.title).to_string();
+                Ok(Delivery::Outcome(Outcome::Text {
+                    name: format!("{stem}.analysis.json"),
+                    mime: "application/json",
+                    text,
+                }))
+            }
+            ExportWhat::Annotations => match &d.source {
+                crate::document::Source::Bytes { .. } => {
+                    let (name, bytes) = d.put_annotations_bytes(&text)?;
+                    Ok(Delivery::Outcome(Outcome::File {
+                        name,
+                        mime: "application/zip",
+                        bytes,
+                        origin: d.origin.clone(),
+                        overwrite: false,
+                    }))
+                }
+                #[cfg(feature = "native")]
+                crate::document::Source::Path(_) => {
+                    d.put_annotations(&text)?;
+                    Ok(Delivery::Notice("msg.annotations_saved"))
+                }
+                _ => Err("annotations are kept in a WireSkein file (save the recording as one first)".into()),
+            },
+        }
+    }
+
+    /// The terminals a recording's analysis can show, with their titles.
+    pub fn terminal_sources(&self) -> Vec<(crate::terminal::TermSource, String)> {
+        self.analysis().map(crate::terminal::sources).unwrap_or_default()
+    }
+
+    pub fn terminal(&self, id: crate::terminal::TermId) -> Option<&crate::terminal::TerminalModel> {
+        self.terminals.iter().find(|t| t.id == id)
+    }
+    fn terminal_mut(&mut self, id: crate::terminal::TermId) -> Result<&mut crate::terminal::TerminalModel, String> {
+        self.terminals
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or(format!("no terminal {}", id.0))
+    }
+
+    /// The rows a terminal shows (its filter's).
+    pub fn terminal_len(&mut self, id: crate::terminal::TermId) -> usize {
+        let Some(a) = self.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
+            return 0;
+        };
+        let Some(t) = self.terminals.iter_mut().find(|t| t.id == id) else {
+            return 0;
+        };
+        t.rows(a).len()
+    }
+
+    /// Rows [first, first + count) of a terminal: each line with its time under the time base, its text, its side.
+    pub fn terminal_rows(&mut self, id: crate::terminal::TermId, first: usize, count: usize) -> Vec<TermRow> {
+        let axis = self.axis();
+        let Some(a) = self.doc.as_ref().and_then(|d| d.analysis.as_ref()) else {
+            return vec![];
+        };
+        let Some(t) = self.terminals.iter_mut().find(|t| t.id == id) else {
+            return vec![];
+        };
+        let (lines, hex) = t.lines(a);
+        let rows = t.rows(a);
+        rows.iter()
+            .enumerate()
+            .skip(first)
+            .take(count)
+            .map(|(k, &i)| {
+                let l = &lines[i];
+                TermRow {
+                    row: k,
+                    line: i,
+                    time: axis.label(l.s as f64),
+                    text: l.text(hex),
+                    side: l.side,
+                    error: l.error,
+                    complete: l.complete,
+                    selected: t.selected == Some(i),
+                }
+            })
+            .collect()
+    }
+
+    /// A terminal's rows as text to copy: a line each, its time, its side (a pair's: > or <) and its text.
+    pub fn terminal_text(&mut self, id: crate::terminal::TermId) -> String {
+        let pair = self
+            .terminal(id)
+            .and_then(|t| self.analysis().and_then(|a| t.source_in(a)))
+            .is_some_and(|s| matches!(s, crate::terminal::TermSource::Relation(_)));
+        let n = self.terminal_len(id);
+        self.terminal_rows(id, 0, n)
+            .iter()
+            .map(|r| {
+                let side = if !pair {
+                    ""
+                } else if r.side == 0 {
+                    "> "
+                } else {
+                    "< "
+                };
+                format!("{}\t{side}{}\n", r.time, r.text)
+            })
+            .collect()
+    }
+
+    /// The row a terminal should bring into view, taken (a frontend scrolls to it once): the one asked for (a line
+    /// chosen, the item chosen elsewhere), else, while it follows, the line at the focused view's centre when the
+    /// view moved since.
+    pub fn take_terminal_scroll(&mut self, id: crate::terminal::TermId) -> Option<usize> {
+        let vp = self.view().vp;
+        let centre = vp.t_of(vp.width / 2.0) as Tick;
+        let a = self.doc.as_ref().and_then(|d| d.analysis.as_ref())?;
+        let t = self.terminals.iter_mut().find(|t| t.id == id)?;
+        if let Some(r) = t.scroll_to.take() {
+            t.followed = Some(centre);
+            return Some(r);
+        }
+        if !t.follow || t.followed == Some(centre) {
+            return None;
+        }
+        t.followed = Some(centre);
+        t.row_at(a, centre)
+    }
+
+    fn show_terminal_line(&mut self, id: crate::terminal::TermId, row: usize) -> Result<(), String> {
+        let a = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.analysis.as_ref())
+            .ok_or("no analysis")?;
+        let t = self
+            .terminals
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or("no such terminal")?;
+        let (lines, _) = t.lines(a);
+        let rows = t.rows(a);
+        let i = *rows.get(row).ok_or(format!("row {row} of {}", rows.len()))?;
+        t.selected = Some(i);
+        let (s, e) = (lines[i].s, lines[i].e.max(lines[i].s + 1));
+        // a line lost in the view (out of it, or under a twentieth of it): zoomed until it takes a third of it
+        let vp = self.view().vp;
+        let w = (e - s) as f64;
+        if (s as f64) < vp.t0 || (e as f64) > vp.t1() || w * 20.0 < vp.span() {
+            let span = (w * 3.0).max(vp.width as f64 / crate::MAX_PX_PER_TICK);
+            let c = (s + e) as f64 / 2.0;
+            self.set_view(Viewport::showing(c - span / 2.0, c + span / 2.0, vp.width), true);
+        }
+        // the view moved to it: the terminal stays where it was clicked
+        let vp = self.view().vp;
+        if let Ok(t) = self.terminal_mut(id) {
+            t.followed = Some(vp.t_of(vp.width / 2.0) as Tick);
+        }
         Ok(())
     }
 
@@ -1816,6 +2068,12 @@ impl Session {
                 list.layer(a).and_then(|l| l.track.index_at(it.s))
             };
             list.scroll_to = row.and_then(|r| list.position_of(a, r));
+        }
+        // and the terminals that follow: to the line at its time
+        for t in &mut self.terminals {
+            if t.follow {
+                t.scroll_to = t.row_at(a, it.s);
+            }
         }
         if self.view().follow || from.is_none() {
             let vp = self.view().vp;
@@ -2188,6 +2446,83 @@ impl Session {
                 self.manual.remove(i);
                 self.decode_manual()?;
             }
+            C::AddHint(h) => {
+                let names: Vec<String> = self.doc()?.lines.iter().map(|l| l.name.clone()).collect();
+                if let Some(e) = h.check(&names) {
+                    return Err(e);
+                }
+                // a hint of the same lines' reading in place of the one before ("it is" / "not" of one reading)
+                self.hints.retain(|x| *x != h);
+                self.hints.push(h);
+                self.hints_changed()?;
+            }
+            C::RemoveHint(i) => {
+                if i >= self.hints.len() {
+                    return Err(format!("no hint {i}"));
+                }
+                self.hints.remove(i);
+                self.hints_changed()?;
+            }
+            C::ClearHints => {
+                self.hints.clear();
+                if self.doc.is_some() {
+                    self.hints_changed()?;
+                }
+            }
+            C::SetDefinitions(dirs) => {
+                let defs: Vec<crate::hints::Definitions> = dirs.iter().map(|d| crate::hints::definitions(d)).collect();
+                let again = crate::hints::device_dirs(&defs) != crate::hints::device_dirs(&self.definitions);
+                self.definitions = defs;
+                if again && self.doc.is_some() && self.manual.is_empty() {
+                    self.decode_manual()?;
+                }
+            }
+            C::ExportAnalysis => {
+                let spec = (!self.manual.is_empty()).then(|| crate::protocols::spec(&self.manual));
+                let j = self.doc()?.export_job(
+                    crate::analysis_export::ExportWhat::Analysis,
+                    self.analysis_hints(),
+                    spec,
+                )?;
+                self.queue(j);
+            }
+            C::SaveAnnotations => {
+                let j = self.doc()?.export_job(
+                    crate::analysis_export::ExportWhat::Annotations,
+                    self.analysis_hints(),
+                    None,
+                )?;
+                self.queue(j);
+            }
+            C::AddTerminal { source } => {
+                let id = crate::terminal::TermId(self.fresh());
+                self.terminals.push(crate::terminal::TerminalModel::new(id, source));
+            }
+            C::CloseTerminal(id) => {
+                self.terminal_mut(id)?;
+                self.terminals.retain(|t| t.id != id);
+            }
+            C::TerminalShow { term, source } => {
+                let t = self.terminal_mut(term)?;
+                t.source = source;
+                t.invalidate();
+            }
+            C::TerminalFilter { term, query } => {
+                let t = self.terminal_mut(term)?;
+                t.filter = query;
+                t.rows = None;
+            }
+            C::TerminalFollow { term, on } => {
+                let t = self.terminal_mut(term)?;
+                t.follow = on;
+                t.followed = None;
+            }
+            C::TerminalHex { term, hex } => {
+                let t = self.terminal_mut(term)?;
+                t.hex = hex;
+                t.invalidate();
+            }
+            C::ShowTerminalLine { term, row } => self.show_terminal_line(term, row)?,
             C::Decode { spec } => {
                 let j = self.doc()?.decode_job(spec);
                 self.queue(j);

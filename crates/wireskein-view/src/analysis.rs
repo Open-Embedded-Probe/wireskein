@@ -171,6 +171,9 @@ pub struct Analysis {
     pub origin: Origin,
     /// what went wrong, when it did (the claims are then empty)
     pub error: Option<String>,
+    /// pairs of claims read together (a command line and its answers: SCPI, a protocol of one's own on a UART
+    /// pair), as the document gives them (docs/analysis-format.md §4)
+    pub relations: Vec<Value>,
 }
 
 impl Analysis {
@@ -179,6 +182,7 @@ impl Analysis {
             claims: vec![],
             origin,
             error: Some(e),
+            relations: vec![],
         }
     }
     /// The layer of (claim, layer).
@@ -475,6 +479,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         claims,
         origin: Origin::Analyze,
         error: None,
+        relations: p.and_then(|p| p["relations"].as_array()).cloned().unwrap_or_default(),
     }
 }
 
@@ -494,6 +499,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         claims,
         origin: Origin::Decode,
         error: None,
+        relations: vec![],
     }
 }
 

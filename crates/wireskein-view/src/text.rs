@@ -717,9 +717,112 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Every string: this table's and the waveform tools' (`crate::text_tools`).
+/// The strings of the analysis steered (hints, definitions), its terminals and its export.
+pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
+    ("hint.not", "≠ not", "≠ 違う"),
+    ("hint.is", "= it is", "= これ"),
+    ("hint.group", "⊂ one bus:", "⊂ 1 つのバス:"),
+    ("ui.hints", "Hints", "ヒント"),
+    (
+        "ui.hints_none",
+        "No hints: the reading is automatic",
+        "ヒントなし（自動で読む）",
+    ),
+    (
+        "ui.hints_waiting",
+        "The hints wait while buses asked for by hand are decoded",
+        "手で足したバスを読む間、ヒントは使いません",
+    ),
+    ("ui.clear_hints", "Clear the hints", "ヒントを消す"),
+    ("ui.not_this", "Not this", "違う"),
+    (
+        "ui.not_this_tip",
+        "Read the part again without this reading",
+        "この読みを外して読み直す",
+    ),
+    ("ui.hint_is", "It is…", "これは…"),
+    (
+        "ui.hint_is_tip",
+        "Say which protocol, lines and settings it is, then read again",
+        "方式・線・設定を指定して読み直す",
+    ),
+    ("ui.one_bus", "One bus", "1 つのバス"),
+    (
+        "ui.one_bus_tip",
+        "Its lines are one bus: read again with no reading across their edge",
+        "この線は 1 つのバス: 外の線にまたがる読みを外して読み直す",
+    ),
+    (
+        "ui.lines_one_bus",
+        "Marked lines are one bus (hint)",
+        "印の線を 1 つのバスとして読み直す",
+    ),
+    ("ui.hint_add", "Read again with this as a hint", "ヒントにして読み直す"),
+    (
+        "ui.hint_note",
+        "A hint narrows what the automatic reading tries (of the settings it takes the baud rate); a decode by hand \
+         reads the bus as given",
+        "ヒントは自動の読みが試すものを絞ります（設定はボーレートだけ使います）。手で足す解析は指定どおりに読みます",
+    ),
+    ("panel.terminal", "Terminal", "端末"),
+    ("ui.terminal", "Terminal", "端末"),
+    (
+        "term.none",
+        "No characters read on a bus",
+        "バスで読んだ文字がありません",
+    ),
+    ("term.auto", "As the bytes are", "バイトに合わせる"),
+    ("term.text", "Text (lines)", "文字（行で）"),
+    ("term.hex", "Hex (silences)", "16 進（間で）"),
+    ("term.copy", "Copy", "写す"),
+    ("term.copied", "Copied", "写しました"),
+    ("term.lines", "lines", "行"),
+    ("term.cut", "cut short", "途中まで"),
+    ("job.export", "Export", "書き出し"),
+    (
+        "ui.export_analysis",
+        "Export the analysis (JSON)",
+        "解析を書き出す（JSON）",
+    ),
+    (
+        "ui.save_annotations",
+        "Keep as annotations in the file",
+        "注釈としてファイルに残す",
+    ),
+    (
+        "msg.annotations_saved",
+        "The annotations are kept in the file (decode/annotations.json)",
+        "注釈をファイルに残しました（decode/annotations.json）",
+    ),
+    ("panel.analysis_settings", "Analysis settings", "解析の設定"),
+    ("ui.definitions", "Definitions directories", "定義のディレクトリ"),
+    (
+        "ui.definitions_hint",
+        "The analysis here reads each directory's device packs (devices/). Its protocols (protocols/*.toml) and marker \
+         dialects (markers/*.toml) are read by Python's wireskein only (wireskein --definitions DIR analyze FILE).",
+        "ここでの解析は各ディレクトリのデバイスの定義（devices/）を読みます。方式（protocols/*.toml）と\
+         マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます（wireskein --definitions DIR analyze FILE）。",
+    ),
+    ("ui.definitions_add", "Add a directory", "ディレクトリを足す"),
+    ("ui.devices_read", "devices/ read", "devices/ を読む"),
+    ("ui.no_devices", "no devices/", "devices/ なし"),
+    (
+        "ui.python_only",
+        "read by Python's wireskein only",
+        "Python の wireskein だけが読む",
+    ),
+    (
+        "web.definitions",
+        "Definitions directories are read by the desktop app and the command line (wireskein --definitions DIR), not \
+         in the browser.",
+        "定義のディレクトリはデスクトップのアプリとコマンドライン（wireskein --definitions DIR）で読みます。ブラウザでは\
+         読みません。",
+    ),
+];
+
+/// Every string: this table's, the waveform tools' (`crate::text_tools`) and the analysis steered's.
 pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
-    TEXTS.iter().chain(crate::text_tools::TEXTS)
+    TEXTS.iter().chain(crate::text_tools::TEXTS).chain(TEXTS_ANALYSIS)
 }
 
 /// The string of `key` in `lang` (the key itself when no table holds it).
@@ -740,7 +843,7 @@ mod tests {
     #[test]
     fn keys_unique_and_both_languages_given() {
         let mut seen = std::collections::BTreeSet::new();
-        for (k, en, ja) in TEXTS {
+        for (k, en, ja) in all() {
             assert!(seen.insert(*k), "{k} twice");
             assert!(!en.is_empty() && !ja.is_empty(), "{k}");
         }

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use wireskein_view::command::{Command, KeyChord, ViewId};
 use wireskein_view::digital::Block;
 use wireskein_view::document::{Document, Source};
-use wireskein_view::job::{Job, JobKind, JobOutput};
+use wireskein_view::job::{Job, JobKind};
 use wireskein_view::list::ListId;
 use wireskein_view::session::Outcome;
 use wireskein_view::{MemSize, Session, Viewport};
@@ -281,8 +281,9 @@ impl Core {
             ),
             None => (0, vec![]),
         };
-        let out = wireskein_view::job::output_of(&request, parsed, part, &names);
-        self.s.finish_job_with(job, Some(JobOutput::Analysis(out)));
+        // (an export: its text; else the analysis of the document)
+        let out = wireskein_view::job::output_for(&request, parsed, part, &names);
+        self.s.finish_job_with(job, Some(out));
     }
 
     /// Whether the summaries a line can be described for (a made-up line: `EdgeSource::describe`) are handed out by

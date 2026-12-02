@@ -1,0 +1,262 @@
+//! The analysis of the part shown written out, as the command line writes it: the whole document (`wireskein-analysis/1`,
+//! `wireskein analyze --mode all`'s; a decode's when the buses were asked for by hand), or the annotation rows
+//! (`wireskein-annotations/1`, `wireskein annotate`'s) for the recording's `decode/annotations.json`
+//! (`annotate --save`). A job ([`ExportWork`]): the analysis is made again from the part's lines with the hints in use,
+//! where the session's analysis keeps only what the screen needs. On the web it runs in the engine's worker
+//! (`Document::job_document` of `{"export": ...}`), its text coming back as a JSON string.
+
+use crate::job::{JobControl, JobOutput, PartInput, Work};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use wireskein_io::j::J;
+use wireskein_io::write::j_of;
+
+/// What is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportWhat {
+    /// the analysis document, to save as a file
+    Analysis,
+    /// the annotation rows, into the recording (`decode/annotations.json`)
+    Annotations,
+}
+
+/// The file a recording came from, for its SHA-256 and the annotations it holds already.
+#[derive(Clone)]
+pub enum FileOf {
+    #[cfg(feature = "native")]
+    Path(std::path::PathBuf),
+    Bytes(Arc<Vec<u8>>),
+    /// none (a capture in memory)
+    None,
+}
+
+/// The part's analysis made into a document's text.
+pub struct ExportWork {
+    pub what: ExportWhat,
+    pub input: PartInput,
+    /// the hints analyze is told (`device_dirs` among them)
+    pub hints: Value,
+    /// a decode's spec: the buses asked for by hand (the analysis shown is theirs)
+    pub spec: Option<Value>,
+    /// the document's `capture` but its `sha256`
+    pub capture: Map<String, Value>,
+    pub file: FileOf,
+    /// the part's keys (`part`, `ticks`, `parts`, `tick0`, its meta's)
+    pub head: Map<String, Value>,
+    /// the file has more than one part (annotation rows name theirs)
+    pub several: bool,
+    /// the file's parts this part is (a run of parts joined: its first and last)
+    pub span: (usize, usize),
+    pub out: Option<Result<String, String>>,
+}
+
+impl ExportWork {
+    /// What it does as a value (`Work::request`): `{"export": {"what", "hints", "spec"}}`.
+    pub fn request_of(what: ExportWhat, hints: &Value, spec: Option<&Value>) -> Value {
+        json!({"export": {"what": what, "hints": hints, "spec": spec}})
+    }
+
+    fn sha256(&self) -> Value {
+        match &self.file {
+            #[cfg(feature = "native")]
+            FileOf::Path(p) => wireskein_analysis::sha256_of(p).map(Value::from).unwrap_or(Value::Null),
+            FileOf::Bytes(b) => Value::from(wireskein_analysis::sha256_bytes(b)),
+            FileOf::None => Value::Null,
+        }
+    }
+
+    fn capture_doc(&self) -> Value {
+        let mut c = Map::new();
+        for (k, v) in &self.capture {
+            c.insert(k.clone(), v.clone());
+            if k == "file" {
+                c.insert("sha256".into(), self.sha256());
+            }
+        }
+        Value::Object(c)
+    }
+
+    /// The hints as the document gives them: as asked, without the directories of packs (null: none).
+    fn hints_doc(&self) -> Value {
+        match &self.hints {
+            Value::Object(m) => {
+                let m: Map<String, Value> = m
+                    .iter()
+                    .filter(|(k, _)| *k != "device_dirs")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                if m.is_empty() { Value::Null } else { Value::Object(m) }
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// The document's text.
+    pub fn document(&self) -> Result<String, String> {
+        match (self.what, &self.spec) {
+            (ExportWhat::Analysis, Some(spec)) => self.decode_doc(spec),
+            (ExportWhat::Analysis, None) => self.analysis_doc(),
+            (ExportWhat::Annotations, _) => self.annotations_doc(),
+        }
+    }
+
+    fn analysis_doc(&self) -> Result<String, String> {
+        #[cfg(not(target_family = "wasm"))]
+        let t0 = std::time::Instant::now();
+        let p = &self.input;
+        let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
+        let mut part = self.head.clone();
+        let mut whole: Option<Vec<wireskein_io::Line>> = None;
+        let mut read = false;
+        if total > crate::job::SPLIT_ABOVE {
+            let mut src = wireskein_io::stream::MemSource::new(&p.lines, p.n_ticks);
+            let gf = crate::job::glitch_filter_of(&p.meta);
+            match wireskein_analysis::split::analyze(
+                &mut src,
+                p.tick_hz,
+                &self.hints,
+                &wireskein_analysis::split::Options::default(),
+                None,
+                &p.head(),
+                gf.as_ref(),
+                "protocol",
+            )? {
+                wireskein_analysis::split::Split::Pieces(claims, sp) => {
+                    part.insert("claims".into(), Value::Array(claims));
+                    part.insert("split".into(), sp);
+                    read = true;
+                }
+                wireskein_analysis::split::Split::Whole(ls) => whole = Some(ls),
+            }
+        }
+        if !read {
+            let lines: &[wireskein_io::Line] = whole.as_deref().unwrap_or(&p.lines);
+            let (claims, relations) = wireskein_analysis::analyze_lines(
+                lines,
+                p.tick_hz,
+                p.n_ticks,
+                &self.hints,
+                &wireskein_analysis::Shape::of("all"),
+            )?;
+            part.insert("claims".into(), Value::Array(claims));
+            if !relations.is_empty() {
+                part.insert("relations".into(), Value::Array(relations));
+            }
+        }
+        let hints = self.hints_doc();
+        let doc = json!({"format": wireskein_analysis::FORMAT, "wireskein": env!("CARGO_PKG_VERSION"),
+                         "hints": hints, "capture": self.capture_doc(), "parts": [part]});
+        #[allow(unused_mut)]
+        let mut out = wireskein_analysis::order::analysis(&doc, Some(&j_of(&hints)));
+        #[cfg(not(target_family = "wasm"))]
+        out.set(
+            "analysis_seconds",
+            J::Float((t0.elapsed().as_secs_f64() * 1e3).round() / 1e3),
+        );
+        Ok(out.dumps())
+    }
+
+    fn decode_doc(&self, spec: &Value) -> Result<String, String> {
+        let p = &self.input;
+        let spec = wireskein_analysis::decode::Spec::of(spec)?;
+        let gf = crate::job::glitch_filter_of(&p.meta);
+        let part =
+            wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &self.head, false, gf.as_ref())?;
+        let doc = json!({"format": wireskein_analysis::FORMAT, "wireskein": env!("CARGO_PKG_VERSION"),
+                         "spec": spec.doc(), "capture": self.capture_doc(), "parts": [Value::Object(part)]});
+        Ok(wireskein_analysis::order::decoding(&doc, Some(&spec.doc_j()), &[]).dumps())
+    }
+
+    /// The annotations entry the file holds now (its rows), if any.
+    fn rows_held(&self) -> Vec<J> {
+        let entry = wireskein_analysis::annotate::ENTRY;
+        let data: Option<Vec<u8>> = match &self.file {
+            #[cfg(feature = "native")]
+            FileOf::Path(p) => wireskein_io::markers::entries(p, entry)
+                .ok()
+                .and_then(|v| v.into_iter().find(|(n, _)| n == entry).map(|(_, d)| d)),
+            FileOf::Bytes(b) => wireskein_io::wsk::entry(&b[..], entry).ok(),
+            FileOf::None => None,
+        };
+        data.and_then(|d| J::parse(&String::from_utf8_lossy(&d)).ok())
+            .filter(|d| d.get("format").s() == Some(wireskein_analysis::annotate::FORMAT))
+            .map(|d| d.get("rows").list().to_vec())
+            .unwrap_or_default()
+    }
+
+    fn annotations_doc(&self) -> Result<String, String> {
+        let p = &self.input;
+        let lines: &[wireskein_io::Line] = &p.lines;
+        let chans: Vec<wireskein_core::Channel> = lines
+            .iter()
+            .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
+            .collect();
+        let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
+        let (claims, relations) = wireskein_core::analyze_full(&view, &self.hints);
+        // the claims as `analyze --mode all` gives them, their layers in the order the core wrote them (the highest
+        // layer with times is the last), as `annotate` reads them
+        let claims: Vec<J> = claims
+            .iter()
+            .map(|c| {
+                let mut d = j_of(&wireskein_analysis::claim_doc(
+                    c, "all", lines, p.tick_hz, p.n_ticks, None, false,
+                ));
+                if let Ok(lay) = J::parse(c.layers.get()) {
+                    d.set("layers", lay);
+                }
+                d
+            })
+            .collect();
+        let relations: Vec<J> = relations.iter().map(j_of).collect();
+        let got = wireskein_analysis::annotate::rows_of(&claims, &relations);
+        let rows = if !self.several {
+            got
+        } else {
+            // this part's rows in place of those the file held for it; the other parts' kept
+            let starts: Vec<(usize, i64)> = p
+                .meta
+                .get("part_starts")
+                .and_then(|v| v.as_array())
+                .map_or(vec![], |a| {
+                    a.iter()
+                        .filter_map(|x| Some((x.get(0)?.as_u64()? as usize, x.get(1)?.as_i64()?)))
+                        .collect()
+                });
+            let (a, b) = self.span;
+            let mut rows: Vec<J> = self
+                .rows_held()
+                .into_iter()
+                .filter(|r| r.get("part").i().is_none_or(|k| k < a as i64 || k > b as i64))
+                .collect();
+            for r in &got {
+                rows.extend(wireskein_analysis::annotate::per_part(r, &starts, a, None));
+            }
+            rows
+        };
+        let source = format!("wireskein {} analyze", env!("CARGO_PKG_VERSION"));
+        let doc = J::Dict(vec![
+            ("format".into(), J::from(wireskein_analysis::annotate::FORMAT)),
+            ("source".into(), J::from(source.as_str())),
+            ("rows".into(), J::List(rows)),
+        ]);
+        Ok(doc.dumps())
+    }
+}
+
+impl Work for ExportWork {
+    fn step(&mut self, _ctl: &JobControl) -> bool {
+        self.out = Some(self.document());
+        false
+    }
+    fn request(&self) -> Option<Value> {
+        Some(ExportWork::request_of(self.what, &self.hints, self.spec.as_ref()))
+    }
+    fn finish(self: Box<Self>) -> JobOutput {
+        JobOutput::Export {
+            what: self.what,
+            text: self.out.unwrap_or_else(|| Err("not run".into())),
+        }
+    }
+}

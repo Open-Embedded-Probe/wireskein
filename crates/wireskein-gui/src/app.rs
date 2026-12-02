@@ -20,7 +20,7 @@ use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
 use wireskein_view::list::ListId;
-use wireskein_view::session::{Answer, Reason, Then};
+use wireskein_view::session::{Answer, Delivery, Reason, Then};
 use wireskein_view::text::tr;
 use wireskein_view::{Lang, Outcome, Session};
 
@@ -99,11 +99,15 @@ pub enum Tab {
     Periods,
     /// the pattern search on the waveform (`tools`)
     Pattern,
+    /// a terminal of the text read on a bus (`Session::terminals`)
+    Terminal(u32),
+    /// the analysis settings (definitions directories) and its export
+    AnalysisSettings,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 16] = [
+    pub const SINGLE: [Tab; 17] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -120,6 +124,7 @@ impl Tab {
         Tab::Stats,
         Tab::Periods,
         Tab::Pattern,
+        Tab::AnalysisSettings,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -141,6 +146,8 @@ impl Tab {
             Tab::Stats => "panel.stats",
             Tab::Periods => "panel.periods",
             Tab::Pattern => "panel.pattern",
+            Tab::Terminal(_) => "panel.terminal",
+            Tab::AnalysisSettings => "panel.analysis_settings",
         }
     }
 }
@@ -218,6 +225,14 @@ pub struct Ui {
     /// keep this one)
     pub disk_checked: Option<Instant>,
     pub disk_changed: bool,
+    /// panels to bring forward (added when not in the dock)
+    pub tabs_wanted: Vec<Tab>,
+    /// what each terminal panel keeps while typed
+    pub terms: HashMap<u32, crate::steer::TermUi>,
+    /// what the analysis settings keep while typed
+    pub settings: crate::steer::SettingsUi,
+    /// the claim under the waveform's menu (its annotation band right-clicked)
+    pub menu_claim: Option<usize>,
 }
 
 impl Ui {
@@ -235,7 +250,27 @@ pub struct Ctx<'a> {
 impl Ctx<'_> {
     /// A command applied: its error said in the status line, its outcome handled. True when done.
     pub fn run(&mut self, c: Command) -> bool {
-        match self.s.apply(c) {
+        let r = self.s.apply(c);
+        self.outcome(r)
+    }
+    /// What a job made for the frontend (`Session::take_delivery`) handled as a command's outcome, a notice or an
+    /// error in the status line.
+    pub fn delivered(&mut self, d: Delivery) {
+        match d {
+            Delivery::Outcome(o) => {
+                self.outcome(Ok(o));
+            }
+            Delivery::Notice(k) => {
+                let m = tr(k, self.s.lang).to_string();
+                self.u.message(m, false);
+            }
+            Delivery::Failed(e) => self.u.message(e, true),
+        }
+    }
+    /// An outcome handled: an export or a file offered to save, an action of the frontend's, an error said in the
+    /// status line. True when done.
+    pub fn outcome(&mut self, r: Result<Outcome, String>) -> bool {
+        match r {
             Ok(Outcome::None) => true,
             Ok(Outcome::Text { name, text, .. }) => {
                 let path = default_dir().join(name).to_string_lossy().to_string();
@@ -482,10 +517,21 @@ pub(crate) fn adopt(dock: &mut DockState<Tab>, s: &mut Session) {
         };
         lmap.insert(*l, id);
     }
+    // a terminal panel kept: a terminal of the session's (showing the first source there is)
+    let mut tmap = HashMap::new();
+    for (_, t) in dock.iter_all_tabs() {
+        if let Tab::Terminal(x) = t
+            && !tmap.contains_key(x)
+        {
+            let _ = s.apply(Command::AddTerminal { source: None });
+            tmap.insert(*x, s.terminals.last().map(|t| t.id.0).unwrap_or(0));
+        }
+    }
     for (_, t) in dock.iter_all_tabs_mut() {
         match t {
             Tab::Wave(v) => *v = vmap[v],
             Tab::List(l) => *l = lmap[l],
+            Tab::Terminal(x) => *x = tmap[x],
             _ => {}
         }
     }
@@ -544,6 +590,22 @@ impl App {
             let _ = s.apply(Command::SetKeymap(k.clone()));
         }
         let _ = s.apply(Command::SetSnap(config.snap));
+        // the definitions directories the user chose, else the environment's (as the command line takes them)
+        let defs: Vec<String> = if !config.definitions.is_empty() {
+            config.definitions.clone()
+        } else {
+            std::env::var_os("WIRESKEIN_DEFINITIONS")
+                .map(|v| {
+                    std::env::split_paths(&v)
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        if !defs.is_empty() {
+            let _ = s.apply(Command::SetDefinitions(defs));
+        }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
         if let Some(f) = &config.capture_form {
@@ -597,6 +659,10 @@ impl App {
             after_confirm: None,
             disk_checked: None,
             disk_changed: false,
+            tabs_wanted: vec![],
+            terms: HashMap::new(),
+            settings: Default::default(),
+            menu_claim: None,
             bench_running: bench.is_some(),
         };
         let mut app = App {
@@ -761,7 +827,7 @@ impl App {
         self.config_saved = Instant::now();
     }
 
-    fn ctx(&mut self) -> Ctx<'_> {
+    pub fn ctx(&mut self) -> Ctx<'_> {
         Ctx {
             s: &mut self.s,
             u: &mut self.u,
@@ -843,6 +909,8 @@ impl App {
                     }
                 }
                 UiAction::AddAnalysis => self.show_tab(Tab::Decode),
+                UiAction::AddTerminal => crate::steer::add_terminal(&mut self.ctx(), None),
+                UiAction::AnalysisSettings => self.show_tab(Tab::AnalysisSettings),
                 UiAction::Capture => self.show_tab(Tab::Capture),
                 UiAction::OpenReference => self.show_tab(Tab::Compare),
                 UiAction::ExportRange => match self.s.selection {
@@ -1321,6 +1389,16 @@ impl App {
                 let _ = p.s.apply(Command::Fit);
             }
         }
+        // what jobs made for the frontend (an export to save, annotations kept)
+        while let Some(d) = self.s.take_delivery() {
+            self.ctx().delivered(d);
+        }
+        // the definitions directories kept for the user when they changed
+        let defs: Vec<String> = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
+        if self.config.definitions != defs {
+            self.config.definitions = defs;
+            self.config_dirty = true;
+        }
         // the window closing with a recording kept nowhere else (in any tab): each asked first
         if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1406,6 +1484,9 @@ impl App {
         self.unsaved(&ctx);
         self.detached(&ctx);
         self.actions(&ctx);
+        for t in std::mem::take(&mut self.u.tabs_wanted) {
+            self.show_tab(t);
+        }
         self.screenshots(ui);
 
         let title = match &self.s.doc {
@@ -1809,6 +1890,7 @@ impl TabViewer for Viewer<'_, '_> {
                     .unwrap_or_default();
                 format!("{name} {l} {what}").into()
             }
+            Tab::Terminal(x) => format!("{name} {x}").into(),
             _ => name.into(),
         }
     }
@@ -1820,6 +1902,8 @@ impl TabViewer for Viewer<'_, '_> {
                 crate::list::show(ui, &mut self.cx, ListId(*l));
                 self.cx.u.perf.acc[P_LIST] += t.elapsed().as_secs_f64() * 1e3;
             }
+            Tab::Terminal(x) => crate::steer::terminal(ui, &mut self.cx, *x),
+            Tab::AnalysisSettings => crate::steer::settings(ui, &mut self.cx),
             Tab::Measure => {
                 crate::panels::measure(ui, &mut self.cx);
                 self.cx.u.perf.acc[P_MEASURE] += t.elapsed().as_secs_f64() * 1e3;
@@ -1835,7 +1919,7 @@ impl TabViewer for Viewer<'_, '_> {
     }
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         match tab {
-            Tab::Wave(_) | Tab::List(_) => [false, false],
+            Tab::Wave(_) | Tab::List(_) | Tab::Terminal(_) => [false, false],
             _ => [false, true],
         }
     }
@@ -1852,6 +1936,10 @@ impl TabViewer for Viewer<'_, '_> {
             Tab::Stats => {
                 self.cx
                     .run(Command::Measure(wireskein_view::stats::MeasureCmd::On(false)));
+            }
+            Tab::Terminal(x) => {
+                self.cx
+                    .run(Command::CloseTerminal(wireskein_view::terminal::TermId(*x)));
             }
             _ => {}
         }
@@ -1871,6 +1959,12 @@ impl TabViewer for Viewer<'_, '_> {
             self.cx.run(Command::AddList);
             if let Some(l) = self.cx.s.lists.last() {
                 self.added.push(Tab::List(l.id.0));
+            }
+        }
+        if ui.button(tr("panel.terminal", lang)).clicked() {
+            self.cx.run(Command::AddTerminal { source: None });
+            if let Some(t) = self.cx.s.terminals.last() {
+                self.added.push(Tab::Terminal(t.id.0));
             }
         }
         for t in Tab::SINGLE {

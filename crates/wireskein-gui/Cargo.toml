@@ -39,3 +39,5 @@ libc = "0.2"
 
 [dev-dependencies]
 egui_kittest = "0.37"
+# recordings written for a test (a UART pair's text for the terminal)
+wireskein-io = { path = "../wireskein-io" }

@@ -41,6 +41,8 @@ pub enum JobKind {
     Periods,
     /// a pattern searched for on the waveform (`pattern`)
     Pattern,
+    /// the analysis written as a document, or as annotation rows into the recording (`analysis_export`)
+    Export,
 }
 
 impl JobKind {
@@ -55,6 +57,7 @@ impl JobKind {
             JobKind::Measure => "job.measure",
             JobKind::Periods => "job.periods",
             JobKind::Pattern => "job.pattern",
+            JobKind::Export => "job.export",
         }
     }
 }
@@ -128,6 +131,11 @@ pub enum JobOutput {
     Periods(crate::stats::PeriodTable),
     /// the hits of a pattern
     Pattern(crate::pattern::PatternHits),
+    /// the analysis written out (`analysis_export::ExportWork`): the document's text, or why it could not be
+    Export {
+        what: crate::analysis_export::ExportWhat,
+        text: Result<String, String>,
+    },
 }
 
 /// The work of a job: steps until it is done, then its output.
@@ -340,10 +348,10 @@ pub struct PartInput {
 }
 
 impl PartInput {
-    fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         self.lines.iter().map(|l| l.name.clone()).collect()
     }
-    fn head(&self) -> Map<String, Value> {
+    pub(crate) fn head(&self) -> Map<String, Value> {
         let mut head = Map::new();
         head.insert("part".into(), json!(self.part));
         head.insert("ticks".into(), json!(self.n_ticks));
@@ -391,29 +399,26 @@ impl AnalysisWork {
                 wireskein_analysis::split::Split::Whole(ls) => lines_owned = Some(ls),
             }
         }
-        let claims = match claims {
-            Some(c) => c,
+        let (claims, relations) = match claims {
+            Some(c) => (c, vec![]),
             None => {
+                // as `wireskein analyze --mode all` gives a part read whole: the claims shaped, the relations (a
+                // UART pair's SCPI) beside them
                 let lines: &[wireskein_io::Line] = lines_owned.as_deref().unwrap_or(&p.lines);
-                let chans: Vec<wireskein_core::Channel> = lines
-                    .iter()
-                    .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
-                    .collect();
-                let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
-                let (claims, _) = wireskein_core::analyze_full(&view, &self.hints);
-                claims
-                    .iter()
-                    .map(|c| {
-                        let mut d = wireskein_analysis::claim_doc(c, "all", lines, p.tick_hz, p.n_ticks, None, true);
-                        if let Some(b) = &c.bus {
-                            d["bus"] = json!(b);
-                        }
-                        d
-                    })
-                    .collect()
+                wireskein_analysis::analyze_lines(
+                    lines,
+                    p.tick_hz,
+                    p.n_ticks,
+                    &self.hints,
+                    &wireskein_analysis::Shape::of("all"),
+                )?
             }
         };
-        Ok(json!({"parts": [{"part": p.part, "claims": claims}]}))
+        let mut part = json!({"part": p.part, "claims": claims});
+        if !relations.is_empty() {
+            part["relations"] = Value::Array(relations);
+        }
+        Ok(json!({ "parts": [part] }))
     }
 }
 
@@ -496,6 +501,25 @@ pub fn output_of(request: &Value, doc: Result<Value, String>, part: usize, line_
         (Err(e), false) => Analysis::failed(Origin::Analyze, e),
         (Err(e), true) => Analysis::failed(Origin::Decode, e),
     }
+}
+
+/// The output of any request run elsewhere (`output_of`'s analyses, and an export's text: {"export": ...}, its
+/// document a JSON string).
+pub fn output_for(request: &Value, doc: Result<Value, String>, part: usize, line_names: &[String]) -> JobOutput {
+    if let Some(x) = request.get("export") {
+        let what = serde_json::from_value(x["what"].clone()).unwrap_or(crate::analysis_export::ExportWhat::Analysis);
+        let text = doc.and_then(|d| match d {
+            Value::String(s) => Ok(s),
+            _ => Err("an export gave no text".to_string()),
+        });
+        return JobOutput::Export { what, text };
+    }
+    JobOutput::Analysis(output_of(request, doc, part, line_names))
+}
+
+/// The probe's glitch filter a part was taken with, if any.
+pub fn glitch_filter_of(meta: &Map<String, Value>) -> Option<Value> {
+    glitch_filter(meta)
 }
 
 /// The probe's glitch filter a part was taken with (as wireskein-analysis's decode reads it from the meta).

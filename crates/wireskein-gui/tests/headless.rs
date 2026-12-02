@@ -1102,3 +1102,186 @@ fn recordings_open_in_tabs_each_its_own_and_close_asking_about_unsaved() {
     assert!(h.state().s.doc.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// UART at 100 ticks a bit (10 kBd at 1 MHz), 8N1, idle high: the bytes at their start ticks.
+fn uart(name: &str, msgs: &[(i64, &[u8])]) -> wireskein_io::Line {
+    let (mut edges, mut level) = (vec![], 1u8);
+    for &(t0, bytes) in msgs {
+        for (k, &b) in bytes.iter().enumerate() {
+            let t = t0 + k as i64 * 1000;
+            let bits = std::iter::once(0)
+                .chain((0..8).map(|i| (b >> i) & 1))
+                .chain(std::iter::once(1));
+            for (i, v) in bits.enumerate() {
+                if v != level {
+                    edges.push(t + 100 * i as i64);
+                    level = v;
+                }
+            }
+        }
+    }
+    wireskein_io::Line {
+        name: name.into(),
+        initial: 1,
+        edges,
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    }
+}
+
+/// A controller asking an instrument over a UART pair (SCPI on TX, answers on RX), as a WireSkein file at `path`.
+fn scpi_file(path: &std::path::Path) {
+    let (mut tx, mut rx) = (vec![], vec![]);
+    let qs: [&[u8]; 4] = [b"*IDN?\n", b"MEAS:VOLT?\n", b"MEAS:CURR?\n", b"SYST:ERR?\n"];
+    let answers: [&[u8]; 4] = [
+        b"ACME Instruments Model One\n",
+        b"Volts high\n",
+        b"Current low\n",
+        b"No error\n",
+    ];
+    let mut t = 1000i64;
+    for k in 0..24 {
+        tx.push((t, qs[k % 4]));
+        t += qs[k % 4].len() as i64 * 1000 + 5000;
+        rx.push((t, answers[k % 4]));
+        t += answers[k % 4].len() as i64 * 1000 + 20_000;
+    }
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: t + 10_000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![uart("TX", &tx), uart("RX", &rx)],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    wireskein_io::write::write(path, &cap, &[]).unwrap();
+}
+
+#[test]
+fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
+    use wireskein_gui::app::{Prompt, SaveWhat};
+    let dir = std::env::temp_dir().join(format!("wireskein-gui-steer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scpi.wireskein");
+    scpi_file(&path);
+    let mut a = args();
+    a.file = Some(path.clone());
+    let mut app = App::headless(a);
+    every_panel(&mut app);
+    let mut h = harness(app);
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    let n_claims = h.state().s.analysis().unwrap().claims.len();
+    assert!(n_claims >= 2, "both lines read");
+    // the buses panel: "not this" on the first claim (the part read again without it), its chip, removed again
+    let app = h.state_mut();
+    if let Some(i) = app.dock.find_tab(&Tab::Buses) {
+        let _ = app.dock.set_active_tab(i);
+    }
+    h.run_steps(2);
+    h.get_all_by_label("Not this").next().unwrap().click();
+    h.run_steps(1);
+    settle(&mut h);
+    assert_eq!(h.state().s.hints.len(), 1);
+    assert_eq!(h.state().s.analysis().unwrap().claims.len(), n_claims - 1);
+    let chip = h.state().s.hints[0].label(Lang::En);
+    h.get_by_label(&format!("{chip}  ×")).click();
+    h.run_steps(1);
+    settle(&mut h);
+    assert!(h.state().s.hints.is_empty());
+    assert_eq!(h.state().s.analysis().unwrap().claims.len(), n_claims);
+    // "It is…": the form filled with the claim, sent as a hint
+    wireskein_gui::steer::act(&mut h.state_mut().ctx(), 0, wireskein_gui::steer::ClaimAct::Is);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert_eq!(app.u.decode.protocol, app.s.analysis().unwrap().claims[0].protocol);
+    h.get_by_label("Read again with this as a hint").click();
+    h.run_steps(1);
+    settle(&mut h);
+    assert!(matches!(h.state().s.hints[0], wireskein_view::hints::Hint::Is(_)));
+    // a terminal of the pair, from the palette's command: its lines drawn, one clicked shows it on the waveform
+    let c = h.state().s.command_for("terminal.add").unwrap();
+    h.state_mut().ctx().run(c);
+    h.run_steps(3);
+    let term = h.state().s.terminals.last().unwrap().id;
+    assert!(h.state().dock.find_tab(&Tab::Terminal(term.0)).is_some());
+    let pair = h
+        .state()
+        .s
+        .terminal_sources()
+        .into_iter()
+        .find(|(s, _)| matches!(s, wireskein_view::terminal::TermSource::Relation(_)))
+        .unwrap()
+        .0;
+    h.state_mut()
+        .s
+        .apply(Command::TerminalShow {
+            term,
+            source: Some(pair),
+        })
+        .unwrap();
+    h.run_steps(3);
+    h.get_all_by_label("ACME Instruments Model One").next().unwrap().click();
+    h.run_steps(2);
+    // (the rows in view: the terminal followed the waveform to its centre)
+    assert!(h.state().s.terminal(term).unwrap().selected.is_some());
+    // the analysis exported (a save offered) and kept in the file as annotations
+    h.state_mut().s.apply(Command::ExportAnalysis).unwrap();
+    settle(&mut h);
+    match &h.state().u.prompt {
+        Some(Prompt::Save {
+            what: SaveWhat::Text { text },
+            path,
+        }) => {
+            assert!(path.ends_with("scpi.analysis.json"));
+            assert!(
+                text.starts_with("{\"format\":\"wireskein-analysis/1\""),
+                "{}",
+                &text[..80]
+            );
+        }
+        p => panic!("{p:?}"),
+    }
+    h.state_mut().u.prompt = None;
+    h.state_mut().s.apply(Command::SaveAnnotations).unwrap();
+    settle(&mut h);
+    assert!(
+        wireskein_io::markers::entries(&path, "decode/annotations.json")
+            .unwrap()
+            .iter()
+            .any(|(n, _)| n == "decode/annotations.json")
+    );
+    // the analysis settings: a definitions directory, what only Python's wireskein reads said so
+    let defs = dir.join("defs");
+    std::fs::create_dir_all(defs.join("markers")).unwrap();
+    std::fs::write(defs.join("markers/acme.toml"), "").unwrap();
+    h.state_mut()
+        .s
+        .apply(Command::SetDefinitions(vec![defs.to_string_lossy().into()]))
+        .unwrap();
+    let app = h.state_mut();
+    if let Some(i) = app.dock.find_tab(&Tab::AnalysisSettings) {
+        let _ = app.dock.set_active_tab(i);
+    }
+    h.run_steps(2);
+    h.get_by_label("read by Python's wireskein only: markers/acme.toml");
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    show_each(&mut h);
+    let _ = std::fs::remove_dir_all(&dir);
+}

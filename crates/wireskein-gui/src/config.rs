@@ -2,7 +2,7 @@
 //! (`$XDG_CONFIG_HOME/wireskein/gui.json` or `~/.config/...` on Linux, `%APPDATA%\wireskein\gui.json` on Windows,
 //! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
-//! the capture form and its presets.
+//! the capture form and its presets, the definitions directories of the analysis.
 //! A file that cannot be read is left alone and the defaults are used.
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,8 @@ pub struct Config {
     pub capture_presets: Vec<wireskein_view::capture::Preset>,
     /// the capture form as it was left
     pub capture_form: Option<wireskein_view::capture::Settings>,
+    /// the definitions directories the analysis reads (their device packs)
+    pub definitions: Vec<String>,
 }
 
 /// The config file's path (None where the OS gives no place for it).

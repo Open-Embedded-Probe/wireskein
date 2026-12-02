@@ -211,6 +211,8 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Stats => crate::tools::stats(ui, cx),
         Tab::Periods => crate::tools::periods(ui, cx),
         Tab::Pattern => crate::tools::pattern(ui, cx),
+        Tab::Terminal(x) => crate::steer::terminal(ui, cx, *x),
+        Tab::AnalysisSettings => crate::steer::settings(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}
     }
 }
@@ -738,6 +740,17 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             });
             sel.clear();
         }
+        // the marked lines are one bus: a hint, the part read again
+        if ui
+            .add_enabled(sel.len() > 1, egui::Button::new(tr(cx, "ui.lines_one_bus")))
+            .on_hover_text(tr(cx, "ui.one_bus_tip"))
+            .clicked()
+        {
+            let mut lines = sel.clone();
+            lines.sort();
+            cmds.push(Command::AddHint(wireskein_view::hints::Hint::Group { lines }));
+            sel.clear();
+        }
     });
     for g in &layout.groups {
         ui.horizontal(|ui| {
@@ -828,6 +841,10 @@ fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
 
 fn own_buses(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
+    if cx.s.doc.is_some() {
+        crate::steer::hint_chips(ui, cx);
+        ui.separator();
+    }
     let Some(a) = cx.s.analysis() else {
         let m = if cx.s.busy() {
             "msg.analysing"
@@ -845,6 +862,8 @@ fn own_buses(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
     let mut cmds = vec![];
     let hidden = cx.s.layout.hidden_claims.clone();
+    let mut acts = vec![];
+    let lang = cx.s.lang;
     for (i, c) in a.claims.iter().enumerate() {
         let conf = c.confidence();
         ui.push_id(i, |ui| {
@@ -905,19 +924,27 @@ fn own_buses(ui: &mut egui::Ui, cx: &mut Ctx) {
                     });
                 }
             });
+            ui.horizontal(|ui| {
+                if let Some(a) = crate::steer::claim_buttons(ui, lang) {
+                    acts.push((i, a));
+                }
+            });
         });
         ui.separator();
     }
     if !cx.s.manual.is_empty() {
         ui.label(RichText::new(tr(cx, "ui.manual_note")).color(pal.dim).small());
     }
-    if ui.button(tr(cx, "ui.analyze_again")).clicked() {
-        cmds.push(Command::Analyze {
-            hints: Value::Object(Map::new()),
-        });
+    if ui.button(tr(cx, "ui.analyze_again")).clicked()
+        && let Some(c) = cx.s.command_for("analysis.run")
+    {
+        cmds.push(c);
     }
     for c in cmds {
         cx.run(c);
+    }
+    for (i, a) in acts {
+        crate::steer::act(cx, i, a);
     }
 }
 
@@ -1326,13 +1353,24 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
     if let Some(p) = &problem {
         ui.colored_label(pal.warn, p);
     }
-    if ui
-        .add_enabled(problem.is_none(), egui::Button::new(t("ui.add_decode")))
-        .clicked()
-        && let Ok(b) = bus
-    {
-        cmds.push(Command::AddManualBus(b));
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(problem.is_none(), egui::Button::new(t("ui.add_decode")))
+            .clicked()
+            && let Ok(b) = &bus
+        {
+            cmds.push(Command::AddManualBus(b.clone()));
+        }
+        // the same bus as a hint: the automatic reading steered by it, not replaced
+        if ui
+            .add_enabled(problem.is_none(), egui::Button::new(t("ui.hint_add")))
+            .clicked()
+            && let Ok(b) = &bus
+        {
+            cmds.push(Command::AddHint(wireskein_view::hints::Hint::Is(b.clone())));
+        }
+    });
+    ui.label(RichText::new(t("ui.hint_note")).color(pal.dim).small());
     ui.separator();
     heading(ui, t("ui.manual_buses"));
     for (i, b) in cx.s.manual.iter().enumerate() {
