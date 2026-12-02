@@ -227,6 +227,41 @@ def test_analyze_claims_the_truth_as_python(clean, f):
     assert held(py) == held(rs) and held(py, True) == held(rs, True) and want <= held(rs, True)
 
 
+def _spivar_xtalk(seed: int):
+    """The bench's gen:spivar case `seed` with xtalk:0.3 (bench/wsbench/data.py: eval/synth.py's scenario, a 1-tick
+    pulse at 30 % of the next channel's edges), and its truth."""
+    import sys
+    sys.path.insert(0, str(ROOT / "eval"))
+    import synth  # eval/synth.py
+    data = sys.modules.get("_wsbench_data")
+    if data is None:
+        spec = importlib.util.spec_from_file_location("_wsbench_data", ROOT / "bench" / "wsbench" / "data.py")
+        data = importlib.util.module_from_spec(spec)
+        sys.modules["_wsbench_data"] = data      # (its dataclasses look their module up)
+        spec.loader.exec_module(data)
+    cap, truth = synth.scenario(seed, "spivar")
+    return data.noise_xtalk(cap, 0.3, data._rng(truth["id"], "xtalk:0.3")), truth
+
+
+@rust_only
+def test_an_spi_reading_of_a_part_of_the_bus_is_confirmed_by_neither_engine():
+    """spivar-36 + xtalk:0.3 (rust plan notes §64): one selection around the traffic (its CS may be left out), MOSI
+    under a burst clock's crosstalk. The Rust reading of the clock and MISO leaves MOSI out (its changes gather in the
+    transfers: the reading's rival of unknown framing); a group of every line keeping to a decoy's clock, scoring next
+    to nothing, took that rival away and the part was confirmed with the bus's roles wrong. Neither engine confirms an
+    SPI whose lines are not the bus's."""
+    cap, truth = _spivar_xtalk(36)
+    (bus,) = truth["buses"]
+    lines = {bus["roles"][r] for r in ("clk", "mosi", "miso")}
+    for env in ({}, {"WIRESKEIN_ENGINE": "rust"}):
+        doc = _with(env, lambda: decode.export(decode.analyze(cap), cap)["claims"])
+        for c in doc:
+            if c["protocol"] == "spi" and c["verdict"] == "confirmed":
+                assert lines <= set(c["roles"].values()), (env, c["roles"])
+        if env:
+            assert any(c["protocol"] == "sync_unknown" and lines <= set(c["roles"].values()) for c in doc), doc
+
+
 # ---------------- this round's parts: states, survey, write, io of a .sr / VCD, annotate ----------------
 
 def _with(env: dict, fn):

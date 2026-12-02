@@ -1002,12 +1002,16 @@ pub fn partial(view: &View, cands: &[Candidate]) -> Vec<Candidate> {
         let mut roles = c.roles.clone();
         let k = roles.keys().filter(|r| r.starts_with("data")).count();
         roles.insert(format!("data{k}"), line.to_string());
-        // (none where an SPI reading reads the line too: that reading explains the bus, this one a part of it)
+        // (none where an SPI reading reads the line too: that reading explains the bus, this one a part of it - a
+        // reading that can be claimed, over the claim's cost and no reading only: one of many lines on another clock,
+        // scoring next to nothing, explains none of them)
         let ls: std::collections::BTreeSet<&String> = roles.values().collect();
-        if cands
-            .iter()
-            .any(|o| o.protocol == "spi" && ls.iter().all(|l| o.roles.values().any(|v| v == *l)))
-        {
+        if cands.iter().any(|o| {
+            o.protocol == "spi"
+                && o.score > crate::CLAIM_COST
+                && !o.evidence.contains_key("reading_only")
+                && ls.iter().all(|l| o.roles.values().any(|v| v == *l))
+        }) {
             continue;
         }
         let mut params = Map::new();
@@ -1594,6 +1598,42 @@ mod tests {
                 .map(|c| (&c.protocol, &c.verdict, c.score))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn only_a_reading_that_can_be_claimed_takes_the_rival_away() {
+        // the part's reading (CLK and A, B left out) and an SPI reading of all the lines on another clock: scoring
+        // next to nothing (a group of every line keeping to a decoy's clock, spivar-36+xtalk:0.3) it explains none of
+        // them and the rival stays; over the claim's cost it reads the bus and there is none
+        let v = View::new(
+            1e6,
+            1000,
+            vec![
+                Channel::new("CLK", 0, &[10, 12]),
+                Channel::new("A", 0, &[11]),
+                Channel::new("B", 0, &[11]),
+            ],
+        )
+        .unwrap();
+        let spi = |roles: &[(&str, &str)], score: f64, evidence: Value| Candidate {
+            protocol: "spi".into(),
+            roles: roles.iter().map(|&(k, l)| (k.to_string(), l.to_string())).collect(),
+            score,
+            alt: None,
+            params: json!({"sample_edge": "rise"}).as_object().cloned().unwrap(),
+            evidence: evidence.as_object().cloned().unwrap(),
+            layers: crate::claim::raw("{}".into()),
+        };
+        let part = spi(
+            &[("clk", "CLK"), ("data0", "A")],
+            0.96,
+            json!({"unexplained": 0.89, "unexplained_line": "B"}),
+        );
+        let wide = |score: f64| spi(&[("clk", "B"), ("data0", "A"), ("data1", "CLK")], score, json!({}));
+        let rivals = partial(&v, &[part.clone(), wide(0.03)]);
+        assert_eq!(rivals.len(), 1, "{rivals:?}");
+        assert_eq!(rivals[0].protocol, "sync_unknown");
+        assert!(partial(&v, &[part, wide(0.9)]).is_empty());
     }
 
     #[test]
