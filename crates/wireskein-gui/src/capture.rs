@@ -30,20 +30,31 @@ pub struct CaptureUi {
 /// Capture tasks on threads of their own (one each: a capture lasts as long as asked, and a device's listing or
 /// opening may wait on it), given back to the frame.
 pub struct CaptureThreads {
-    tx: Sender<wireskein_view::capture::CaptureTask>,
-    rx: Receiver<wireskein_view::capture::CaptureTask>,
+    /// the tasks given back, each with the key of the tab it came from, kept until that tab's turn
+    done: Vec<(u64, wireskein_view::capture::CaptureTask)>,
+    tx: Sender<(u64, wireskein_view::capture::CaptureTask)>,
+    rx: Receiver<(u64, wireskein_view::capture::CaptureTask)>,
     ctx: Option<egui::Context>,
 }
 
 impl CaptureThreads {
     pub fn new(ctx: Option<egui::Context>) -> CaptureThreads {
         let (tx, rx) = channel();
-        CaptureThreads { tx, rx, ctx }
+        CaptureThreads {
+            done: vec![],
+            tx,
+            rx,
+            ctx,
+        }
     }
-    /// Tasks given back (true when a capture's recording was opened); the queued ones started.
-    pub fn pump(&mut self, s: &mut Session) -> bool {
+    /// The tasks of the tab of key `key` given back (true when a capture's recording was opened); its queued ones
+    /// started.
+    pub fn pump(&mut self, key: u64, s: &mut Session) -> bool {
         let mut opened = false;
-        while let Ok(t) = self.rx.try_recv() {
+        self.done.extend(self.rx.try_iter());
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.done).into_iter().partition(|(k, _)| *k == key);
+        self.done = rest;
+        for (_, t) in mine {
             opened |= s.finish_capture_task(t);
         }
         while let Some(mut t) = s.take_capture_task() {
@@ -53,7 +64,7 @@ impl CaptureThreads {
                 .name("wireskein-capture".into())
                 .spawn(move || {
                     t.run();
-                    let _ = tx.send(t);
+                    let _ = tx.send((key, t));
                     if let Some(c) = ctx {
                         c.request_repaint();
                     }

@@ -93,11 +93,17 @@ pub enum Tab {
     Capture,
     Perf,
     Compare,
+    /// the measurements table (`tools`)
+    Stats,
+    /// every period of a line (`tools`)
+    Periods,
+    /// the pattern search on the waveform (`tools`)
+    Pattern,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 13] = [
+    pub const SINGLE: [Tab; 16] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -111,6 +117,9 @@ impl Tab {
         Tab::Capture,
         Tab::Perf,
         Tab::Compare,
+        Tab::Stats,
+        Tab::Periods,
+        Tab::Pattern,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -129,6 +138,9 @@ impl Tab {
             Tab::Capture => "panel.capture",
             Tab::Perf => "panel.perf",
             Tab::Compare => "panel.compare",
+            Tab::Stats => "panel.stats",
+            Tab::Periods => "panel.periods",
+            Tab::Pattern => "panel.pattern",
         }
     }
 }
@@ -189,6 +201,8 @@ pub struct Ui {
     pub compare: crate::panels::CompareForm,
     /// what the capture panel keeps while it is typed
     pub capture: crate::capture::CaptureUi,
+    /// what the waveform tools' panels keep while they are typed
+    pub tools: crate::tools::ToolsUi,
     pub perf: Perf,
     pub actions: Vec<UiAction>,
     pub detach: Vec<u32>,
@@ -278,18 +292,19 @@ pub fn default_dir() -> PathBuf {
 /// How often a frame is drawn while only jobs run (their progress shown; nothing moves): a 60 Hz screen's rate.
 const JOBS_REPAINT: std::time::Duration = std::time::Duration::from_millis(16);
 
-/// Jobs run on threads of their own; their results come back to the frame.
-struct Workers {
-    tx: Sender<Job>,
-    rx: Receiver<Job>,
+/// Jobs run on threads of their own; their results come back to the frame, to the tab they came from (tagged with
+/// its key).
+pub(crate) struct Workers {
+    tx: Sender<(u64, Job)>,
+    rx: Receiver<(u64, Job)>,
     out: usize,
     n: usize,
 }
 
 impl Workers {
     fn new(n: usize, ctx: Option<egui::Context>) -> Workers {
-        let (tx, job_rx) = channel::<Job>();
-        let (done_tx, rx) = channel::<Job>();
+        let (tx, job_rx) = channel::<(u64, Job)>();
+        let (done_tx, rx) = channel::<(u64, Job)>();
         let job_rx = Arc::new(Mutex::new(job_rx));
         for k in 0..n {
             let job_rx = job_rx.clone();
@@ -300,9 +315,9 @@ impl Workers {
                 .spawn(move || {
                     loop {
                         let job = { job_rx.lock().map(|r| r.recv()) };
-                        let Ok(Ok(mut job)) = job else { break };
+                        let Ok(Ok((key, mut job))) = job else { break };
                         job.run();
-                        if done_tx.send(job).is_err() {
+                        if done_tx.send((key, job)).is_err() {
                             break;
                         }
                         if let Some(c) = &ctx {
@@ -313,16 +328,21 @@ impl Workers {
         }
         Workers { tx, rx, out: 0, n }
     }
-    /// Jobs given back finished; new ones handed out while a thread is free.
-    fn pump(&mut self, s: &mut Session) {
-        while let Ok(j) = self.rx.try_recv() {
+    /// Jobs given back finished, each to its tab's session (a tab closed since: dropped); new ones handed out while
+    /// a thread is free, the tab in front's first (`all[0]`).
+    fn pump(&mut self, all: &mut [(u64, &mut Session)]) {
+        while let Ok((key, j)) = self.rx.try_recv() {
             self.out -= 1;
-            s.finish_job(j);
+            if let Some((_, s)) = all.iter_mut().find(|(k, _)| *k == key) {
+                s.finish_job(j);
+            }
         }
-        while self.out < self.n {
-            let Some(j) = s.take_job() else { break };
-            if self.tx.send(j).is_ok() {
-                self.out += 1;
+        for (key, s) in all.iter_mut() {
+            while self.out < self.n {
+                let Some(j) = s.take_job() else { break };
+                if self.tx.send((*key, j)).is_ok() {
+                    self.out += 1;
+                }
             }
         }
     }
@@ -349,6 +369,18 @@ pub struct App {
     workers: Option<Workers>,
     /// capture tasks on threads of their own (None: run in the frame, the tests)
     capture_threads: Option<crate::capture::CaptureThreads>,
+    /// the tabs, in order: the one in front holds nothing (it is `s`, `dock`, `opening` and the per-tab parts of
+    /// `u`), the others are parked (`tabs`)
+    pub tabs: Vec<crate::tabs::TabSlot>,
+    pub(crate) next_tab: u64,
+    /// a tab being closed (its question about what is unsaved waits)
+    pub(crate) closing_tab: Option<u64>,
+    /// the window closing: the tabs still to ask about what is unsaved
+    pub(crate) quitting: Option<Vec<u64>>,
+    pub(crate) quit_asked: Option<u64>,
+    pub(crate) closing_app: bool,
+    /// the demo device only (the tests): every tab's capture panel
+    pub(crate) demo_devices: bool,
     pub opening: Opening,
     pub args: Args,
     pub bench: Option<crate::bench::Bench>,
@@ -357,7 +389,7 @@ pub struct App {
     pub frames: u64,
     pub gpu: String,
     pub present: String,
-    os_lists: Vec<u32>,
+    pub(crate) os_lists: Vec<u32>,
     shot_done: bool,
     title: String,
     /// the fonts and theme not yet put into the frame's context (headless)
@@ -417,7 +449,7 @@ pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
 
 /// The dock's waveform and list panels mapped onto the session's views and lists (a layout kept from another run
 /// names ids this session has not: they are made, or the panel dropped).
-fn adopt(dock: &mut DockState<Tab>, s: &mut Session) {
+pub(crate) fn adopt(dock: &mut DockState<Tab>, s: &mut Session) {
     let mut views: Vec<u32> = vec![];
     let mut lists: Vec<u32> = vec![];
     for (_, t) in dock.iter_all_tabs() {
@@ -467,6 +499,7 @@ impl App {
         let mut a = App::with(&ctx, args, JpFont::Carried, false, None);
         // the demo device only: a test never lists or opens a real probe
         a.s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo)));
+        a.demo_devices = true;
         a.u.dialogs = false;
         a.pending_init = true;
         a
@@ -554,6 +587,7 @@ impl App {
             decode: Default::default(),
             compare: Default::default(),
             capture: Default::default(),
+            tools: Default::default(),
             perf: Perf::default(),
             actions: vec![],
             detach: vec![],
@@ -575,6 +609,13 @@ impl App {
             config_saved: Instant::now(),
             workers: threads.then(|| Workers::new(2, Some(ctx.clone()))),
             capture_threads: threads.then(|| crate::capture::CaptureThreads::new(Some(ctx.clone()))),
+            tabs: vec![crate::tabs::TabSlot { key: 1, parked: None }],
+            next_tab: 2,
+            closing_tab: None,
+            quitting: None,
+            quit_asked: None,
+            closing_app: false,
+            demo_devices: false,
             opening: Opening::default(),
             args,
             bench,
@@ -616,6 +657,10 @@ impl App {
     }
 
     fn open_with(&mut self, cmd: Command, path: Option<String>) {
+        // a recording opened goes in a tab of its own (the one in front when it is empty)
+        if self.s.doc.is_some() || self.s.run.is_some() || self.s.capture.busy() {
+            self.new_tab();
+        }
         self.keep_channels();
         let t = Instant::now();
         let ok = Ctx {
@@ -693,7 +738,7 @@ impl App {
     }
 
     /// The channel layout of the recording open kept for the next time it is opened.
-    fn keep_channels(&mut self) {
+    pub(crate) fn keep_channels(&mut self) {
         if let Some(p) = self.recording_path()
             && let Ok(v) = serde_json::to_value(&self.s.layout)
         {
@@ -821,15 +866,17 @@ impl App {
                         self.u.message(m, true);
                     }
                 },
-                // the waveform tools and the tabs (drawn in the next commits)
-                UiAction::FocusViewTime
-                | UiAction::ShowStats
-                | UiAction::ShowPeriods
-                | UiAction::ShowPattern
-                | UiAction::NewTab
-                | UiAction::CloseTab
-                | UiAction::NextTab
-                | UiAction::PrevTab => {}
+                UiAction::FocusViewTime => self.u.tools.focus_span = true,
+                UiAction::ShowStats => self.show_tab(Tab::Stats),
+                UiAction::ShowPeriods => self.show_tab(Tab::Periods),
+                UiAction::ShowPattern => self.show_tab(Tab::Pattern),
+                UiAction::NewTab => self.new_tab(),
+                UiAction::CloseTab => self.close_tab(self.active_tab()),
+                UiAction::NextTab => self.switch_tab((self.active_tab() + 1) % self.tabs.len()),
+                UiAction::PrevTab => {
+                    let n = self.tabs.len();
+                    self.switch_tab((self.active_tab() + n - 1) % n);
+                }
                 UiAction::ExportPng => {
                     let v = self.u.png_view.take().unwrap_or(self.s.focus.0);
                     if let Some(r) = self.u.wave_rects.get(&v) {
@@ -974,6 +1021,7 @@ impl App {
                     "view.zoom_in",
                     "view.zoom_out",
                     "view.back",
+                    "view.time",
                     "view.add",
                     "list.add",
                     "list.detach",
@@ -1002,6 +1050,12 @@ impl App {
                     "error.prev",
                     "run.next_ng",
                     "run.prev_ng",
+                    "stats.show",
+                    "periods.show",
+                    "periods.next_outlier",
+                    "pattern.show",
+                    "pattern.next",
+                    "pattern.prev",
                     "job.cancel_all",
                 ] {
                     if ui.button(label(id)).clicked() {
@@ -1225,30 +1279,64 @@ impl App {
         self.u.perf.frame(ui.input(|i| i.time), dt_ms);
         let ctx = ui.ctx().clone();
 
-        // background work
-        match &mut self.workers {
-            Some(w) => w.pump(&mut self.s),
-            None => {
-                self.s.step_jobs(64);
+        // background work, every tab's (the one in front first)
+        let front = self.active_key();
+        let mut workers = self.workers.take();
+        let mut capture_threads = self.capture_threads.take();
+        let mut captured_in: Vec<u64> = vec![];
+        {
+            let mut all = self.sessions_mut();
+            match &mut workers {
+                Some(w) => w.pump(&mut all),
+                None => {
+                    for (_, s) in all.iter_mut() {
+                        s.step_jobs(64);
+                    }
+                }
+            }
+            for (key, s) in all.iter_mut() {
+                let captured = match &mut capture_threads {
+                    Some(c) => c.pump(*key, s),
+                    None => s.step_capture_tasks(),
+                };
+                if captured {
+                    captured_in.push(*key);
+                }
+                // the capture running drawn as it comes
+                s.pump_live();
             }
         }
-        let captured = match &mut self.capture_threads {
-            Some(c) => c.pump(&mut self.s),
-            None => self.s.step_capture_tasks(),
-        };
-        if captured {
-            self.captured();
+        self.workers = workers;
+        self.capture_threads = capture_threads;
+        for key in captured_in {
+            if key == front {
+                self.captured();
+            } else if let Some(p) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.key == key)
+                .and_then(|t| t.parked.as_mut())
+            {
+                p.ui.waves.clear();
+                let _ = p.s.apply(Command::Fit);
+            }
         }
-        // the capture running drawn as it comes
-        self.s.pump_live();
-        // the window closing with a recording kept nowhere else: asked first
-        if ui.input(|i| i.viewport().close_requested()) && self.s.unsaved().is_some() {
+        // the window closing with a recording kept nowhere else (in any tab): each asked first
+        if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            let _ = self.s.apply(Command::Quit);
+            if self.quitting.is_none() {
+                self.begin_quit();
+            }
         }
-        if self.s.take_quit() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        // the session told to quit (asked about the tab in front): the other tabs asked in turn
+        if self.quitting.is_none() && self.s.take_quit() {
+            self.begin_quit();
+            if let Some(l) = self.quitting.as_mut() {
+                l.retain(|k| *k != front);
+            }
         }
+        self.quit_step(&ctx);
+        self.closing_step();
         self.keep_capture();
         self.track_opening();
 
@@ -1285,6 +1373,7 @@ impl App {
         self.watch_disk(&ctx);
         let t_bars = Instant::now();
         egui::Panel::top("bar").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         if self.u.disk_changed {
             egui::Panel::top("disk").show(ui, |ui| self.disk_bar(ui));
         }
@@ -1735,6 +1824,9 @@ impl TabViewer for Viewer<'_, '_> {
                 crate::panels::measure(ui, &mut self.cx);
                 self.cx.u.perf.acc[P_MEASURE] += t.elapsed().as_secs_f64() * 1e3;
             }
+            Tab::Stats => crate::tools::stats(ui, &mut self.cx),
+            Tab::Periods => crate::tools::periods(ui, &mut self.cx),
+            Tab::Pattern => crate::tools::pattern(ui, &mut self.cx),
             other => {
                 crate::panels::panel(ui, &mut self.cx, other);
                 self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;
@@ -1756,6 +1848,11 @@ impl TabViewer for Viewer<'_, '_> {
                 self.cx.run(Command::CloseList(ListId(*l)));
             }
             Tab::Wave(_) | Tab::List(_) => return OnCloseResponse::Ignore,
+            // the measurements follow the view only while their panel is shown
+            Tab::Stats => {
+                self.cx
+                    .run(Command::Measure(wireskein_view::stats::MeasureCmd::On(false)));
+            }
             _ => {}
         }
         OnCloseResponse::Close
@@ -1789,7 +1886,7 @@ impl eframe::App for App {
         self.frame(ui);
     }
     fn on_exit(&mut self) {
-        self.keep_channels();
+        self.keep_every_tab_channels();
         self.save_config();
     }
 }

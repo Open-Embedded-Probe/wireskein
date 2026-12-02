@@ -23,7 +23,9 @@ pub mod meter;
 pub mod panels;
 pub mod png;
 pub mod prof;
+pub mod tabs;
 pub mod theme;
+pub mod tools;
 pub mod wave;
 
 pub use app::App;

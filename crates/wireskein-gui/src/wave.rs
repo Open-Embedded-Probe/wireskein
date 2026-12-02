@@ -67,6 +67,8 @@ struct OverviewKey {
     reference: Option<(u64, u32, u64, u64)>,
     /// the differences found (their number + 1) and their tolerance
     differences: (usize, u64),
+    /// the pattern's hits (their number + 1)
+    pattern: u64,
     dark: bool,
 }
 
@@ -186,6 +188,7 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
             .as_ref()
             .map(|d| (d.items.len() + 1, d.tolerance.to_bits()))
             .unwrap_or((0, 0)),
+        pattern: s.pattern.found.as_ref().map(|f| f.count + 1).unwrap_or(0),
         dark,
     })
 }
@@ -405,6 +408,8 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         if s.views.len() > 1 && ui.small_button("×").on_hover_text(tr("ui.close_view")).clicked() {
             cmds.push(Command::CloseView(view));
         }
+        ui.separator();
+        crate::tools::span_field(ui, s, &mut cx.u.tools, view, &mut cmds);
         if let Some(d) = &s.doc {
             let axis = s.axis();
             ui.label(

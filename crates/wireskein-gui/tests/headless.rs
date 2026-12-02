@@ -907,3 +907,198 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Frames until every tab's jobs are done.
+fn settle_all(h: &mut Harness<'static, App>) {
+    for _ in 0..600 {
+        h.step();
+        let app = h.state();
+        if (0..app.tabs.len()).all(|i| app.tab_session(i).is_none_or(|s| !s.busy())) {
+            break;
+        }
+    }
+    h.run_steps(3);
+}
+
+/// A panel of the dock brought to the front.
+fn front(h: &mut Harness<'static, App>, t: Tab) {
+    let app = h.state_mut();
+    let i = app.dock.find_tab(&t).unwrap();
+    let _ = app.dock.set_active_tab(i);
+    h.run_steps(2);
+}
+
+#[test]
+fn the_waveform_tools_draw_and_work_in_both_languages() {
+    use wireskein_view::pattern::{Edge, Level, PatternCmd};
+    use wireskein_view::stats::{PeriodCmd, Scope};
+    let mut a = args();
+    a.synth = Some(200_000);
+    let mut app = App::headless(a);
+    every_panel(&mut app);
+    let mut h = harness(app);
+    settle(&mut h);
+    for lang in [Lang::En, Lang::Ja] {
+        h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
+        // the measurements: on once their panel is drawn, then the table over the view (lines and the analog one)
+        for t in [Tab::Periods, Tab::Pattern, Tab::Stats] {
+            front(&mut h, t);
+        }
+        settle(&mut h);
+        assert!(h.state().s.measures.on);
+        let v = h.state().s.measure_view();
+        assert!(
+            v.lines.iter().any(|l| l.analog) && v.lines.iter().any(|l| !l.analog),
+            "{v:?}"
+        );
+        // every period of D0, its histogram and rows drawn
+        h.state_mut()
+            .s
+            .apply(Command::Periods(PeriodCmd::Line(Some("D0".into()))))
+            .unwrap();
+        settle(&mut h);
+        front(&mut h, Tab::Periods);
+        assert!(h.state().s.period_view().is_some_and(|v| v.rows > 0));
+        h.state_mut().s.apply(Command::Periods(PeriodCmd::Show(2))).unwrap();
+        h.run_steps(2);
+        // a pattern: D0 rising while D1 is high, searched as a job, gone through
+        for (line, level, edge) in [("D0", Level::X, Edge::Rising), ("D1", Level::High, Edge::None)] {
+            h.state_mut()
+                .s
+                .apply(Command::Pattern(PatternCmd::Term {
+                    line: line.into(),
+                    level,
+                    edge,
+                }))
+                .unwrap();
+        }
+        h.state_mut()
+            .s
+            .apply(Command::Pattern(PatternCmd::Scope(Scope::Whole)))
+            .unwrap();
+        h.state_mut().s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+        settle(&mut h);
+        front(&mut h, Tab::Pattern);
+        assert!(h.state().s.pattern.found.as_ref().is_some_and(|f| f.count > 0));
+        // F4: the next hit (the core's key), its cursor placed
+        h.key_press(Key::F4);
+        h.run_steps(2);
+        assert!(
+            h.state().s.pattern.cur.is_some(),
+            "{lang:?} {:?}",
+            h.state().s.last_error
+        );
+        assert!(h.state().s.cursors[0].is_some());
+        // a span typed (the core's command, as the field sends it on Enter); Ctrl+G asks for the field
+        h.state_mut()
+            .s
+            .apply(Command::ViewTimeText("10us..20us".into()))
+            .unwrap();
+        h.run_steps(2);
+        let v = h.state().s.view().vp;
+        assert!(
+            (v.t0 - 10_000.0).abs() < 1.0 && (v.t1() - 20_000.0).abs() < 1.0,
+            "{v:?}"
+        );
+        h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        h.run_steps(2);
+        assert!(!h.state().u.tools.focus_span, "the focused view's field took the focus");
+        // Esc leaves the field (the keys go to the commands again)
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+    }
+    // the panel closed: the measurements no longer follow the view
+    let app = h.state_mut();
+    let i = app.dock.find_tab(&Tab::Stats).unwrap();
+    app.dock.remove_tab(i);
+    app.s
+        .apply(Command::Measure(wireskein_view::stats::MeasureCmd::On(false)))
+        .unwrap();
+    h.run_steps(2);
+    assert!(h.state().s.measures.table.is_none() || !h.state().s.measures.on);
+}
+
+#[test]
+fn recordings_open_in_tabs_each_its_own_and_close_asking_about_unsaved() {
+    let dir = std::env::temp_dir().join(format!("wsk-gui-tabs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/data/i2c_bench/x035_100k/c0001.wireskein"
+    );
+    let (pa, pb) = (dir.join("a.wireskein"), dir.join("b.wireskein"));
+    std::fs::copy(src, &pa).unwrap();
+    std::fs::copy(src, &pb).unwrap();
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    // the first opens in the empty tab, the second in a tab of its own
+    h.state_mut().open_path(&pa.to_string_lossy());
+    assert_eq!(h.state().tabs.len(), 1);
+    h.state_mut().open_path(&pb.to_string_lossy());
+    assert_eq!(h.state().tabs.len(), 2);
+    assert_eq!(h.state().active_tab(), 1);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "b.wireskein");
+    // both analysed, the one behind too
+    settle_all(&mut h);
+    let app = h.state();
+    assert!(app.s.analysis().is_some());
+    assert!(
+        app.tab_session(0).unwrap().analysis().is_some(),
+        "the tab behind went on"
+    );
+    // each tab its own state: a selection here, none there; the language shared
+    h.state_mut()
+        .s
+        .apply(Command::SelectRange { t0: 100, t1: 2000 })
+        .unwrap();
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.state_mut().switch_tab(0);
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(app.s.doc.as_ref().unwrap().title, "a.wireskein");
+    assert!(app.s.selection.is_none());
+    assert_eq!(app.s.lang, Lang::Ja);
+    assert!(app.tab_session(1).unwrap().selection.is_some());
+    // the tab bar drawn with both; Alt+PageDown to the next
+    h.get_by_label("b.wireskein");
+    h.key_press_modifiers(Modifiers::ALT, Key::PageDown);
+    h.run_steps(2);
+    assert_eq!(h.state().active_tab(), 1);
+    // a marker not kept: closing the tab asks; cancelled, it stays
+    h.state_mut()
+        .s
+        .apply(Command::AddMarker {
+            t: Some(500),
+            name: Some("mine".into()),
+        })
+        .unwrap();
+    h.run_steps(2);
+    h.get_by_label("b.wireskein •");
+    h.state_mut().close_tab(1);
+    h.run_steps(2);
+    assert!(h.state().s.confirm().is_some());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 2);
+    assert!(h.state().s.doc.is_some());
+    // again, discarded: the tab goes, the other in front
+    h.state_mut().close_tab(1);
+    h.run_steps(2);
+    h.get_by_label("保存しない").click();
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 1);
+    assert_eq!(h.state().s.doc.as_ref().unwrap().title, "a.wireskein");
+    // a new empty tab (Alt+T), then closed at once; the last tab stays, its recording closed
+    h.key_press_modifiers(Modifiers::ALT, Key::T);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 2);
+    assert!(h.state().s.doc.is_none());
+    h.state_mut().close_tab(1);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 1);
+    h.state_mut().close_tab(0);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 1);
+    assert!(h.state().s.doc.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -208,6 +208,9 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Perf => perf(ui, cx),
         Tab::Measure => measure(ui, cx),
         Tab::Compare => compare(ui, cx),
+        Tab::Stats => crate::tools::stats(ui, cx),
+        Tab::Periods => crate::tools::periods(ui, cx),
+        Tab::Pattern => crate::tools::pattern(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}
     }
 }
