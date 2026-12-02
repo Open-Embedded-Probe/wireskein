@@ -306,7 +306,10 @@ fn what_changed_told_as_events() {
     .unwrap();
     let e = w.poll(&s, 0.1);
     assert_eq!(kinds(&e), ["marker"]);
-    assert_eq!((e[0]["name"].clone(), e[0]["at"]["t"].clone()), (json!("here"), json!(5000)));
+    assert_eq!(
+        (e[0]["name"].clone(), e[0]["at"]["t"].clone()),
+        (json!("here"), json!(5000))
+    );
     let id = e[0]["id"].as_u64().unwrap() as u32;
     s.apply(Command::RemoveMarker(wireskein_view::markers::MarkerId(id)))
         .unwrap();
@@ -316,10 +319,18 @@ fn what_changed_told_as_events() {
     let e = w.poll(&s, 1.0);
     assert_eq!(kinds(&e), ["view"]);
     assert_eq!(e[0]["from"]["t"], json!(0));
-    s.apply(Command::ShowRange { t0: 1000.0, t1: 11_000.0 }).unwrap();
+    s.apply(Command::ShowRange {
+        t0: 1000.0,
+        t1: 11_000.0,
+    })
+    .unwrap();
     assert!(w.poll(&s, 1.0 + EVERY / 2.0).is_empty());
     assert!(w.pending(&s));
-    s.apply(Command::ShowRange { t0: 2000.0, t1: 12_000.0 }).unwrap();
+    s.apply(Command::ShowRange {
+        t0: 2000.0,
+        t1: 12_000.0,
+    })
+    .unwrap();
     let e = w.poll(&s, 1.0 + EVERY * 1.1);
     assert_eq!(kinds(&e), ["view"]);
     assert_eq!(e[0]["from"]["t"], json!(2000));

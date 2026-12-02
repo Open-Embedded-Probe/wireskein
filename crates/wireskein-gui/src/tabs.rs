@@ -43,6 +43,8 @@ pub struct TabUi {
     pub disk_checked: Option<std::time::Instant>,
     pub disk_changed: bool,
     pub prompt: Option<crate::app::Prompt>,
+    /// the command palette open over this tab (in its own window, there)
+    pub palette: Option<(String, usize)>,
 }
 
 /// What a tab's own window asks of the main one.
@@ -104,6 +106,7 @@ fn swap_ui(u: &mut crate::app::Ui, t: &mut TabUi) {
     swap(&mut u.disk_checked, &mut t.disk_checked);
     swap(&mut u.disk_changed, &mut t.disk_changed);
     swap(&mut u.prompt, &mut t.prompt);
+    swap(&mut u.palette, &mut t.palette);
 }
 
 /// A tab's title: its recording's (with a dot while something is unsaved), else none.
