@@ -1,0 +1,277 @@
+"""wireskein mcp: the MCP server on stdio, as an agent's client talks to it (initialize, tools/list, tools/call),
+against a stand-in of the desktop app's automation API, and analyze / decode without the app. (The real app behind
+it: crates/wireskein-gui/tests/automation.rs.)"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+DATA = Path(__file__).resolve().parent / "data"
+TOKEN = "k" * 64
+
+
+class _App(BaseHTTPRequestHandler):
+    """Answers as the app does, keeping what it was asked."""
+
+    seen: list = []
+    markers: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def _answer(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle(self):
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return self._answer(401, {"ok": False, "error": "the token is needed"})
+        u = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n)) if n else None
+        _App.seen.append((self.command, u.path, q, body))
+        p = u.path
+        if p == "/api/info":
+            return self._answer(200, {"app": "wireskein-gui", "api": 1, "tabs": 1, "front": 0})
+        if p == "/api/tabs":
+            return self._answer(200, [{"index": 0, "title": "a", "front": True}])
+        if p == "/api/state":
+            return self._answer(200, {"api": 1, "recording": {"title": "a", "tick_hz": 1e6, "lines": ["clk"]},
+                                      "view": {"text": "0 s..1 ms"}, "cursors": {"a": None},
+                                      "markers": list(_App.markers)})
+        if p == "/api/claims":
+            return self._answer(200, {"claims": [{"index": 0, "protocol": "uart", "verdict": "confirmed"}]})
+        if p in ("/api/rows", "/api/measure", "/api/pattern", "/api/delays", "/api/periods"):
+            return self._answer(200, {"ok": True, "path": p, "query": q})
+        if p == "/api/commands":
+            return self._answer(200, [{"id": "view.zoom_in", "en": "Zoom in"}, {"id": "view.fit", "en": "Show all"}])
+        if p == "/api/command":
+            cmd = body.get("command") if isinstance(body, dict) and "command" in body else body
+            cmds = cmd if isinstance(cmd, list) else [cmd]
+            outcomes = []
+            for c in cmds:
+                if isinstance(c, dict) and "AddMarker" in c:
+                    _App.markers.append({"id": len(_App.markers) + 1, "name": c["AddMarker"]["name"],
+                                         "at": {"t": c["AddMarker"]["t"]}})
+                if isinstance(c, dict) and "ExportTool" in c:
+                    outcomes.append({"kind": "text", "name": "a-measures.csv", "mime": "text/csv",
+                                     "text": "line,quantity\nclk,period\n", "saved": None})
+                elif c == {"OpenPart": 9}:
+                    return self._answer(422, {"ok": False, "error": "no part 9", "done": []})
+                else:
+                    outcomes.append({"kind": "none"})
+            r = {"ok": True, "outcomes": outcomes}
+            if body.get("wait"):
+                r["deliveries"] = []
+            return self._answer(200, r)
+        self._answer(404, {"ok": False, "error": "not found"})
+
+    do_GET = do_POST = _handle
+
+
+@pytest.fixture
+def token_file(tmp_path):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _App)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    f = tmp_path / "gui-remote.json"
+    f.write_text(json.dumps({"app": "wireskein-gui", "api": 1, "url": f"http://127.0.0.1:{port}", "port": port,
+                             "token": TOKEN, "pid": 1}))
+    _App.seen = []
+    _App.markers = []
+    yield f
+    srv.shutdown()
+    srv.server_close()
+
+
+class Mcp:
+    """The server as a subprocess, talked to a line each."""
+
+    def __init__(self, *args, env=None):
+        e = dict(os.environ)
+        e["PYTHONPATH"] = str(SRC) + os.pathsep + e.get("PYTHONPATH", "")
+        e.update(env or {})
+        self.p = subprocess.Popen([sys.executable, "-m", "wireskein", "mcp", *map(str, args)], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=e)
+        self.n = 0
+
+    def send(self, msg):
+        self.p.stdin.write(json.dumps(msg) + "\n")
+        self.p.stdin.flush()
+
+    def ask(self, method, params=None):
+        self.n += 1
+        m = {"jsonrpc": "2.0", "id": self.n, "method": method}
+        if params is not None:
+            m["params"] = params
+        self.send(m)
+        r = json.loads(self.p.stdout.readline())
+        assert r["id"] == self.n
+        return r
+
+    def call(self, tool, **args):
+        r = self.ask("tools/call", {"name": tool, "arguments": args})["result"]
+        assert r["content"][0]["type"] == "text"
+        return r
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(timeout=10)
+        self.p.stdout.close()
+        self.p.stderr.close()
+
+
+@pytest.fixture
+def mcp(token_file):
+    m = Mcp("--file", token_file)
+    yield m
+    m.close()
+
+
+def test_initialize_and_the_tools(mcp):
+    r = mcp.ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                               "clientInfo": {"name": "t", "version": "0"}})["result"]
+    assert r["protocolVersion"] == "2025-03-26"
+    assert r["serverInfo"]["name"] == "wireskein" and r["capabilities"]["tools"] == {"listChanged": False}
+    assert "--listen" in r["instructions"]
+    mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})     # no answer
+    assert mcp.ask("ping")["result"] == {}
+    # a version it does not know: its own
+    assert mcp.ask("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-06-18"
+    tools = mcp.ask("tools/list")["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert {"gui_tabs", "gui_state", "gui_claims", "gui_rows", "gui_measure", "gui_set_limit", "gui_periods",
+            "gui_delays", "gui_pattern", "gui_command", "gui_commands", "gui_analyze", "gui_marker", "gui_note",
+            "gui_export", "gui_open", "gui_tab", "analyze_file", "decode_file"} <= names
+    for t in tools:
+        assert t["description"] and t["inputSchema"]["type"] == "object", t["name"]
+        for k in t["inputSchema"].get("required", []):
+            assert k in t["inputSchema"]["properties"]
+    assert mcp.ask("no/such")["error"]["code"] == -32601
+    assert mcp.ask("tools/call", {"arguments": {}})["error"]["code"] == -32602
+    mcp.p.stdin.write("{not json\n")
+    mcp.p.stdin.flush()
+    assert json.loads(mcp.p.stdout.readline())["error"]["code"] == -32700
+    r = mcp.call("no_such_tool")
+    assert r["isError"] and "no tool" in r["content"][0]["text"]
+
+
+def test_gui_tools_ask_the_app(mcp):
+    r = mcp.call("gui_tabs")
+    assert not r["isError"] and r["structuredContent"]["tabs"][0]["title"] == "a"
+    st = mcp.call("gui_state", fields=["view", "cursors"], tab=0)["structuredContent"]
+    assert set(st) == {"view", "cursors"}
+    assert mcp.call("gui_claims")["structuredContent"]["claims"][0]["protocol"] == "uart"
+    rows = mcp.call("gui_rows", claim=0, layer=1, **{"from": "1ms", "to": "2ms"}, count=5)["structuredContent"]
+    assert rows["query"] == {"claim": "0", "layer": "1", "from": "1ms", "to": "2ms", "first": "0", "count": "5"}
+    m = mcp.call("gui_measure", scope="whole", lines=["clk", "d"])["structuredContent"]
+    assert m["query"]["lines"] == "clk,d" and m["query"]["scope"] == "whole"
+    _App.seen.clear()
+    r = mcp.call("gui_set_limit", line="clk", quantity="period", max="21us")
+    assert not r["isError"]
+    assert _App.seen[0][3] == {"command": {"Measure": {"LimitText": {"line": "clk", "quantity": "period", "min": "",
+                                                                     "max": "21us"}}}, "wait": False}
+    assert _App.seen[1][1] == "/api/measure"
+    _App.seen.clear()
+    r = mcp.call("gui_export", what="measures")
+    assert not r["isError"]
+    assert _App.seen[0][3]["command"] == {"ExportTool": {"table": "Measures", "format": "Csv"}}
+    assert r["structuredContent"]["exports"][0]["text"].startswith("line,quantity")
+    _App.seen.clear()
+    mcp.call("gui_export", what="terminal", term=2, format="json")
+    assert _App.seen[0][3]["command"] == {"ExportTool": {"table": {"Terminal": 2}, "format": "Json"}}
+    assert mcp.call("gui_export", what="list")["isError"]                  # list_id needed
+    _App.seen.clear()
+    r = mcp.call("gui_marker", at="1.5ms", name="here", note="the glitch")["structuredContent"]
+    assert r["marker"]["at"]["t"] == 1500 and r["marker"]["note"] == "the glitch"
+    sent = [s[3]["command"] for s in _App.seen if s[1] == "/api/command"]
+    assert sent == [{"AddMarker": {"t": 1500, "name": "here"}}, {"SetMarkerNote": {"id": 1, "note": "the glitch"}}]
+    _App.seen.clear()
+    mcp.call("gui_marker", t=10, t1=5, save=True)
+    sent = [s[3]["command"] for s in _App.seen if s[1] == "/api/command"]
+    assert sent == [{"AddSpanMarker": {"t0": 5, "t1": 10, "name": None}}, "SaveMarkers"]
+    _App.seen.clear()
+    mcp.call("gui_pattern", setup=["Clear", {"Term": {"line": "clk", "level": "X", "edge": "Rising"}}], run=True)
+    body = _App.seen[0][3]
+    assert body["command"] == [{"Pattern": "Clear"}, {"Pattern": {"Term": {"line": "clk", "level": "X",
+                                                                          "edge": "Rising"}}}, {"Pattern": "Run"}]
+    assert body["wait"] is True and _App.seen[1][1] == "/api/pattern"
+    _App.seen.clear()
+    r = mcp.call("gui_analyze", hints={"protocols": ["uart"]}, tab=0)["structuredContent"]
+    assert _App.seen[0][3]["command"] == {"Analyze": {"hints": {"protocols": ["uart"]}}}
+    assert _App.seen[0][2] == {"tab": "0"} and r["claims"]["claims"]
+    assert mcp.call("gui_note", text="seen")["structuredContent"]["ok"]
+    r = mcp.call("gui_command", command={"OpenPart": 9})
+    assert r["isError"] and "no part 9" in r["content"][0]["text"]
+    r = mcp.call("gui_command", command=["ZoomIn", {"ViewTimeText": "1ms..2ms"}])
+    assert not r["isError"]
+    assert [c["id"] for c in mcp.call("gui_commands", query="fit")["structuredContent"]["commands"]] == ["view.fit"]
+    assert mcp.call("gui_set_limit", line="clk")["isError"]                # quantity missing
+
+
+def test_no_app(tmp_path):
+    m = Mcp("--file", tmp_path / "none.json")
+    try:
+        r = m.call("gui_state")
+        assert r["isError"] and "--listen" in r["content"][0]["text"]
+    finally:
+        m.close()
+
+
+def test_analyze_without_the_app(tmp_path):
+    fake = tmp_path / "fake.py"
+    doc = {"format": "wireskein-analysis/1", "capture": {"file": "x", "tick_hz": [1000000, 1]},
+           "parts": [{"part": 0, "ticks": 100, "claims": [
+               {"protocol": "uart", "roles": {"data": "tx"}, "verdict": "confirmed", "score": 0.9,
+                "result": {"bytes": {"s": [1, 2, 3], "hex": "616263"}, "lines": ["abc"] * 30}}]}]}
+    fake.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]), file=sys.stderr)\n"
+                    f"print(json.dumps({doc!r}))\n")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+    try:
+        r = m.call("analyze_file", path="c.wireskein", hints={"protocols": ["uart"]}, window=[0.001, 0.002],
+                   pins=["tx", "rx"], max_items=5, out=str(tmp_path / "doc.json"))
+        assert not r["isError"], r
+        s = r["structuredContent"]
+        args = json.loads(s["notes"][0])
+        assert args[0] == "analyze" and args[1].endswith("c.wireskein")
+        assert args[args.index("--hint") + 1] == '{"protocols": ["uart"]}'
+        assert args[args.index("--window") + 1:args.index("--window") + 3] == ["0.001", "0.002"]
+        assert args[args.index("--pins") + 1] == "tx,rx"
+        c = s["summary"]["parts"][0]["claims"][0]
+        assert c["protocol"] == "uart" and c["roles"] == {"data": "tx"}
+        layers = {x["layer"]: x for x in c["layers"]}
+        assert layers["bytes"]["items"] == 3 and layers["lines"]["items"] == 30
+        assert len(layers["lines"]["first"]) == 5
+        assert json.loads((tmp_path / "doc.json").read_text()) == doc
+        full = m.call("decode_file", path="c.wireskein", spec={"buses": []}, detail="full")["structuredContent"]
+        assert full["document"] == doc
+        assert json.loads(full["notes"][0])[0] == "decode"
+    finally:
+        m.close()
+
+
+def test_analyze_a_real_file():
+    f = DATA / "uart_truth" / "uart_B_parity.wireskein"
+    m = Mcp()
+    try:
+        r = m.call("analyze_file", path=str(f), timeout=120)
+        assert not r["isError"], r["content"][0]["text"]
+        claims = r["structuredContent"]["summary"]["parts"][0]["claims"]
+        assert any(c["protocol"] == "uart" for c in claims)
+        r = m.call("analyze_file", path=str(DATA / "none.wireskein"))
+        assert r["isError"]
+    finally:
+        m.close()

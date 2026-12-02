@@ -35,6 +35,7 @@
 | `align FILE` | アナログの線をロジックの刻みに、またはファイルを別のファイルに合わせる（`attach/alignment.json`） | `--reference CH`（必須）、`--via CH`（必須）、`--to OTHER`、`--threshold`、`--max-ppm X`、`--max-offset T`、`--apply-to A,B`、`--save` | P |
 | `capture` | 機材から取ってファイルにする | `--source KIND:ADDRESS`（必須）、`-o`/`--output OUT`（必須）、`--list`（今ドライバから見える機材を `SOURCE<TAB>LABEL` で。`--source KIND` で絞る。ほかは要らない）、`--threshold VOLTS`（ロジックの閾値。閾値を設定できる機材、Rust のドライバ）、`--channels`、`--analog`、`--rate`、`--samples`、`--analog-rate`、`--analog-samples`、`--trigger`、`--pretrigger`、`--arm pretrigger\|now`、`--mode oneshot\|stream\|repeat`、`--segments K`、`--duration T`、`--on-loss stop\|continue`、`--glitch-filter NS`、`--timeout S`、`--fast RATES`、`--note TEXT` | S（コマンド、`--source`、`-o`、`--channels`、`--rate`、`--samples`、`--trigger`、`--pretrigger`、`--mode`、`--duration`、`--on-loss`、`--note`）。P（ほか。`--list` と `--threshold`、取り込み元の種類とそのアドレス） |
 | `gui [PATH]` | web のアプリ（§7）をブラウザで。手元のサーバ（127.0.0.1、起動ごとのトークン）。PATH: 記録（`.wireskein`、`.sr`、`.vcd`）はアプリの `?file=` で開く。run のディレクトリはアプリの `?run=` で開く（サーバが照合した run）。ほかのディレクトリは、その下の記録と run の一覧のページ（2 つ選ぶと比べる、`&ref=`）。アプリはこのサーバを通して記録を元のファイルに保存する（§7） | `--port N`、`--no-browser` | P（GUI は作り直し中） |
+| `mcp` | AI のエージェントのための stdio の MCP のサーバ: デスクトップのアプリの自動化の API（§7.2）と、アプリなしの analyze / decode | `--file PATH`、`--timeout S` | P |
 
 全体のオプション（サブコマンドの前）:
 
@@ -93,6 +94,7 @@
 | `wireskein.plugins` | `add_definitions`、`remove_definitions`。`definitions`、`protocols`、`buses`、`registry` | S（[独自の分析](extending.ja.md) に書いた `add_definitions`、`remove_definitions`）。P（ほか） |
 | `wireskein.states`、`wireskein.survey`、`wireskein.annotate`、`wireskein.align` | 同じ名前のサブコマンドが使うもの | P |
 | `wireskein.gui_remote` | `Client`（`state`、`claims`、`rows`、`measure`、`periods`、`delays`、`pattern`、`commands`、`command`、`open`、`tabs`、`tab`、`info`）、`connect`、`RemoteError`: デスクトップのアプリの自動化の API（§7.1）を Python から。標準ライブラリだけ | P |
+| `wireskein.mcp` | `wireskein mcp` のサーバ（§7.2）: `main`、`serve`、`Server`、`TOOLS`。標準ライブラリだけ | P |
 
 ## 6. 二つのコマンドラインの違い
 
@@ -172,3 +174,39 @@ print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency
 ```
 
 web のアプリにこの API はありません（ブラウザのページはサーバになれない）。`wireskein gui` のサーバの API は web のアプリのためのものです（上）。
+
+### 7.2 MCP のサーバ（P）
+
+`wireskein mcp` は stdio の Model Context Protocol のサーバです（JSON-RPC 2.0、1 行に 1 つ。標準ライブラリだけ）。AI のエージェントのクライアント（Claude Code、Claude Desktop、IDE）がこれを起動し、道具を呼びます。`gui_` の道具は §7.1 の API でデスクトップのアプリと話します。トークンのファイル（`--file PATH`。既定は gui.json の隣の `gui-remote.json`、または `WIRESKEIN_GUI_REMOTE`）から、最初にそれを呼んだときにつなぎます: 先にアプリを `wireskein-gui --listen`（または ファイル → 「ローカルの API を開く」）で起動しておきます。無ければ、そう言う誤りを返します。`analyze_file` と `decode_file` はアプリなしで動きます: `wireskein analyze` / `wireskein decode` を走らせ、その文書（`wireskein-analysis/1`）を、既定では要約して返します。暫定（P）で、道具・入力・答えは変わりえます。
+
+`wireskein mcp [--file PATH] [--timeout S]`（`--timeout`: アプリへの 1 つの要求にかけてよい秒、既定 30。待つコマンドは自分の時間を持つ）。`python -m wireskein.mcp` も同じ（コマンドラインのほかの import をしない）。答えは stdout だけに、知らせは stderr に出します。
+
+| 道具 | すること |
+| --- | --- |
+| `gui_tabs` | アプリのタブ（index、title、recording、file、front、busy、unsaved）とアプリ |
+| `gui_open` | 記録か run をアプリと同じに開く（`path`、`wait`） |
+| `gui_tab` | タブを新しく・前に・閉じる・名前・移す（`action`、`index`、`name`、`to`） |
+| `gui_state` | タブが見せているもの: 記録、表示、カーソル、選んだ範囲、マーカー…（`fields` でキーを選ぶ） |
+| `gui_claims` | 解析の主張とその層 |
+| `gui_rows` | 主張の層の範囲の行（`claim`、`layer`、刻みの `t0` / `t1` か時刻の `from` / `to`、`first`、`count`）、または結果の一覧の行（`list_id`） |
+| `gui_measure` | 範囲の測定（`scope`、または `t0` / `t1`、`from` / `to`。`lines`）、限界の確かめ付き |
+| `gui_set_limit` | 合否の限界を単位付きで（`line`、`quantity`、`min`、`max`。両方空なら無し）、それからその線を測る |
+| `gui_periods`、`gui_delays`、`gui_pattern` | 全周期・2 つの線の間の遅れ・パターン検索: そのコマンドを先に（`setup`。`run` で探す）、それからパネルの中身 |
+| `gui_command` | コアのコマンドを JSON で、または並び（`command`、`wait`、`timeout`、`save_to`） |
+| `gui_commands` | コマンドの一覧（`query` で絞る） |
+| `gui_analyze` | ヒント（`hints`、`--hint` と同じ形）で区画を読み直し、待つ。主張を返す |
+| `gui_marker` | 刻みか時刻にマーカー、`t1` / `end` で範囲。`name`、`note`、`save` |
+| `gui_note` | 記録の記録簿にメモを足す |
+| `gui_export` | 表を CSV か JSON で（`what`: `measures`、`limit_fails`、`periods`、`delays`、`pattern`、`term` 付きの `terminal`、`list_id` 付きの `list`。または `analysis`）。文字、または `save_to` |
+| `analyze_file` | アプリなしでファイルに `wireskein analyze`（`path`、`hints`、`mode`、`part`、`window`、`pins`、`depth`。`detail` は `summary` / `full`、`max_items`、`out`） |
+| `decode_file` | 仕様でファイルに `wireskein decode`（`path`、`spec`。ほかは上と同じ） |
+
+`gui_tabs`・`gui_open`・`gui_tab`・`gui_commands` 以外の `gui_` の道具は `tab`（`gui_tabs` の index。既定は前のタブ）を取ります。時刻は区画の刻み、または区画の先頭からの時刻の文字（`"1.5ms"`）。
+
+クライアントへの登録は、たとえば `mcpServers` の設定（Claude Desktop の `claude_desktop_config.json`、プロジェクトの `.mcp.json`）に:
+
+```json
+{"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
+```
+
+Claude Code なら `claude mcp add wireskein -- wireskein mcp`。`wireskein` が仮想環境の中にあるなら、`command` にそのフルパスを、または `python` と `["-m", "wireskein", "mcp"]` を書きます。

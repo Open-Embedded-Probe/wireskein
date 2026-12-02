@@ -850,6 +850,10 @@ def main() -> None:
     gp.add_argument("path", type=Path, nargs="?", default=Path("."), help="a recording (.wireskein, .sr, .vcd), a run's directory (its first capture) or a directory to list (default: .)")
     gp.add_argument("--port", type=int, default=0, help="default: any free port")
     gp.add_argument("--no-browser", action="store_true", help="only print the URL")
+    mc = sub.add_parser("mcp", help="an MCP server on stdio for AI agents: the desktop app's automation API "
+                        "(wireskein-gui --listen) and analyze / decode without it")
+    from .mcp import add_arguments as _mcp_arguments
+    _mcp_arguments(mc)
     st = sub.add_parser("states", help="each logic line as its stretches (levels, waves) and the odd pulses between them")
     st.add_argument("file", type=Path, help="a capture, or a run directory (with --section)")
     st.add_argument("--section", default=None,
@@ -903,6 +907,9 @@ def main() -> None:
             plugins.load_environment()
         except ValueError as e:
             sys.exit(f"wireskein: {e}")
+    if args.cmd == "mcp":
+        from . import mcp
+        return mcp.main(args=args)
     files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert, "capture": capture_cmd,
              "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd}
     if args.cmd in files:

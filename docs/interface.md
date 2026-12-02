@@ -35,6 +35,7 @@ The two are compared side by side in tests/test_rust_cli.py: the same stdout, st
 | `align FILE` | Aligns analog tracks to the logic ticks, or the file onto another (`attach/alignment.json`) | `--reference CH` (required), `--via CH` (required), `--to OTHER`, `--threshold`, `--max-ppm X`, `--max-offset T`, `--apply-to A,B`, `--save` | P |
 | `capture` | Captures from a device into a file | `--source KIND:ADDRESS` (required), `-o`/`--output OUT` (required), `--list` (the devices the drivers see now, `SOURCE<TAB>LABEL`; `--source KIND` narrows; nothing else needed), `--threshold VOLTS` (the logic threshold, for a device that sets one: the Rust drivers), `--channels`, `--analog`, `--rate`, `--samples`, `--analog-rate`, `--analog-samples`, `--trigger`, `--pretrigger`, `--arm pretrigger\|now`, `--mode oneshot\|stream\|repeat`, `--segments K`, `--duration T`, `--on-loss stop\|continue`, `--glitch-filter NS`, `--timeout S`, `--fast RATES`, `--note TEXT` | S (command, `--source`, `-o`, `--channels`, `--rate`, `--samples`, `--trigger`, `--pretrigger`, `--mode`, `--duration`, `--on-loss`, `--note`); P (the rest, with `--list` and `--threshold`; the source kinds and their addresses) |
 | `gui [PATH]` | The web app (§7) in the browser, on a local server (127.0.0.1, a token per start). PATH: a recording (`.wireskein`, `.sr`, `.vcd`) opened as the app's `?file=`; a run's directory opens as the app's `?run=` (the run, verified by the server); another directory, a page listing the recordings and runs below it (two checked: compared, `&ref=`). The app saves a recording back to its file through it (§7) | `--port N`, `--no-browser` | P (the GUI is being redesigned) |
+| `mcp` | An MCP server on stdio for AI agents: the desktop app's automation API (§7.2) and analyze / decode without it | `--file PATH`, `--timeout S` | P |
 
 Global options, before the subcommand:
 
@@ -93,6 +94,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | `wireskein.plugins` | `add_definitions`, `remove_definitions`; `definitions`, `protocols`, `buses`, `registry` | S (`add_definitions`, `remove_definitions`, as [extending](extending.md) documents them); P (the rest) |
 | `wireskein.states`, `wireskein.survey`, `wireskein.annotate`, `wireskein.align` | What the subcommands of the same names use | P |
 | `wireskein.gui_remote` | `Client` (`state`, `claims`, `rows`, `measure`, `periods`, `delays`, `pattern`, `commands`, `command`, `open`, `tabs`, `tab`, `info`), `connect`, `RemoteError`: the desktop app's automation API (§7.1) from Python. Standard library only | P |
+| `wireskein.mcp` | `wireskein mcp`'s server (§7.2): `main`, `serve`, `Server`, `TOOLS`. Standard library only | P |
 
 ## 6. Where the two command lines differ
 
@@ -172,3 +174,39 @@ print(app.measure(scope="whole", lines=["clk"])["lines"][0]["values"]["frequency
 ```
 
 The web app has no such API (a page in a browser cannot serve); `wireskein gui`'s server API is the web app's own (above).
+
+### 7.2 The MCP server (P)
+
+`wireskein mcp` is a server of the Model Context Protocol on stdio (JSON-RPC 2.0, a message a line; standard library only): an AI agent's client (Claude Code, Claude Desktop, an IDE) starts it and calls its tools. The `gui_` tools talk to the desktop app over §7.1's API, through the token file (`--file PATH`; by default `gui-remote.json` beside gui.json, or `WIRESKEIN_GUI_REMOTE`), connected at the first such call: start the app with `wireskein-gui --listen` (or File → "Serve the local API") first; without it they answer an error that says so. `analyze_file` and `decode_file` work without the app: they run `wireskein analyze` / `wireskein decode` and give their documents (`wireskein-analysis/1`), summarised by default. It is provisional: the tools, their inputs and answers may change.
+
+`wireskein mcp [--file PATH] [--timeout S]` (`--timeout`: seconds a request to the app may take, 30 by default; a command that waits has its own). `python -m wireskein.mcp` is the same without the command line's other imports. Answers go to stdout only, messages to stderr.
+
+| Tool | What it does |
+| --- | --- |
+| `gui_tabs` | The app's tabs (index, title, recording, file, front, busy, unsaved) and the app |
+| `gui_open` | A recording or a run opened as the app opens one (`path`, `wait`) |
+| `gui_tab` | A tab new, brought forward, closed, renamed or moved (`action`, `index`, `name`, `to`) |
+| `gui_state` | What the tab shows: the recording, the view, the cursors, the selection, the markers, ... (`fields` picks keys) |
+| `gui_claims` | The analysis's claims with their layers |
+| `gui_rows` | A claim's layer's rows in a range (`claim`, `layer`, `t0` / `t1` ticks or `from` / `to` times, `first`, `count`), or a results list's (`list_id`) |
+| `gui_measure` | The measurements of a range (`scope`, or `t0` / `t1`, `from` / `to`; `lines`), with the limits checked |
+| `gui_set_limit` | A pass / fail limit typed in its unit (`line`, `quantity`, `min`, `max`; both empty: none), then the line measured |
+| `gui_periods`, `gui_delays`, `gui_pattern` | Every period, the delay between two lines, the pattern search: their commands applied first (`setup`; `run` searches), then what the panel shows |
+| `gui_command` | Any core command as JSON, or a list (`command`, `wait`, `timeout`, `save_to`) |
+| `gui_commands` | The catalogue of commands (`query` filters) |
+| `gui_analyze` | The part analysed again with hints (`hints`, as `--hint` takes them), waited for; the claims |
+| `gui_marker` | A marker at a tick or a time, a span with `t1` / `end`; `name`, `note`, `save` |
+| `gui_note` | A note appended to the recording's log |
+| `gui_export` | A table as CSV or JSON (`what`: `measures`, `limit_fails`, `periods`, `delays`, `pattern`, `terminal` with `term`, `list` with `list_id`; or `analysis`); its text, or `save_to` |
+| `analyze_file` | `wireskein analyze` on a file, without the app (`path`, `hints`, `mode`, `part`, `window`, `pins`, `depth`; `detail` `summary` / `full`, `max_items`, `out`) |
+| `decode_file` | `wireskein decode` on a file with a spec (`path`, `spec`; as above) |
+
+Every `gui_` tool but `gui_tabs`, `gui_open`, `gui_tab` and `gui_commands` takes `tab` (an index of `gui_tabs`; the tab in front by default). Times are ticks of the part, or times typed from the part's start (`"1.5ms"`).
+
+Registering it in a client, e.g. a `mcpServers` configuration (Claude Desktop's `claude_desktop_config.json`, a project's `.mcp.json`):
+
+```json
+{"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
+```
+
+or in Claude Code: `claude mcp add wireskein -- wireskein mcp`. Where `wireskein` is in a virtual environment, give its full path as `command`, or `python` with `["-m", "wireskein", "mcp"]`.
