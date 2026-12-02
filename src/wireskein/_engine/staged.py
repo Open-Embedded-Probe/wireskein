@@ -893,18 +893,20 @@ PLUGINS = ([SyncUnknownPlugin(), UartPlugin(), LinPlugin(), DmxPlugin(), CanFdPl
            + load_all(["i2c", "spi", "rvswd"]) + load_all(["swd", "can", "mdio", "ps2"]))
 def _slow_at(edges: np.ndarray, k: int, rises: np.ndarray, raw_rises: np.ndarray | None = None,
              clock: np.ndarray | None = None, noise: np.ndarray | None = None,
-             broken: np.ndarray | None = None) -> np.ndarray:
+             broken: np.ndarray | None = None, periods: float | None = None) -> np.ndarray:
     """Per edge, whether the clock around it is slow enough to filter pulses of k (its period 4k or more, the median
     of the periods before and after: a clock's own glitches do not make it look fast). With the clock as it is
     (raw_rises; its changes, and views.noise_runs of them): the cleaned clock's period counts where NOISY_RUNS of its runs
     around (NOISY_WINDOW each side) are a noise's, the period as it is elsewhere - decided around each edge, so that
-    a piece of a long capture decides as the whole does."""
+    a piece of a long capture decides as the whole does. periods: that many times k instead of SLOW_PERIODS (the Rust
+    core's slowat::slow_at_periods)."""
     edges = np.asarray(edges, np.int64)
     allow = np.zeros(len(edges), bool)
     near = np.flatnonzero(np.diff(edges) < k) + 1
     if len(near):
         t = edges[near]
-        slow = K.local_period(rises, t, q=50) >= SLOW_PERIODS * k
+        want = (SLOW_PERIODS if periods is None else periods) * k
+        slow = K.local_period(rises, t, q=50) >= want
         if raw_rises is not None and clock is not None and noise is not None and len(clock) > 2:
             i = np.searchsorted(clock, t)
             a, b = np.maximum(i - NOISY_WINDOW, 0), np.minimum(i + NOISY_WINDOW, len(clock) - 1)
@@ -912,7 +914,7 @@ def _slow_at(edges: np.ndarray, k: int, rises: np.ndarray, raw_rises: np.ndarray
             if broken is not None:
                 a, b = np.maximum(i - NOISY_WIDE, 0), np.minimum(i + NOISY_WIDE, len(clock) - 1)
                 noisy |= (broken[b] - broken[a]) >= NOISY_RUNS * np.maximum(b - a, 1)
-            slow = np.where(noisy, slow, K.local_period(raw_rises, t, q=50) >= SLOW_PERIODS * k)
+            slow = np.where(noisy, slow, K.local_period(raw_rises, t, q=50) >= want)
         allow[near] = slow
     return allow
 
@@ -1068,6 +1070,44 @@ def glitch_views(cap, sv, g, memo: dict | None = None):
                  if x.name in pins and not (own and x.name == g.clock) else x for x in cap.channels]
         if any(len(a.edges) != len(b.edges) for a, b in zip(chans, cap.channels)):
             yield Capture(cap.rate, cap.n_samples, chans), 2 * step
+
+
+I2C_SETTLE = 7      # ticks: a change's bounces within this of it taken as one (kernels.settled)
+I2C_SETTLE_PERIODS = 2   # the clock around this many times I2C_SETTLE a period or more: bounces merged there
+
+
+def i2c_settled_view(cap, g, memo: dict):
+    """I2C's lines with each change's bounces within I2C_SETTLE ticks of its first change taken as one
+    (kernels.settled), where the clock around is slow enough (I2C_SETTLE_PERIODS times the window a period: its half
+    longer than the window; _slow_at) and SCL's half overall is longer than the window: a fast bus whose bounces ring
+    on near its next change, which no width tells from its own runs, and which pairing a bounce with the edge before
+    (a width view) moves by the bounce (2026-12-02, bench/notes/2026-11-24-rust-plan.ja.md §63: generated I2C at 400
+    kHz taken at 8-10 MS/s with bounces, read by none of the views before; the Rust core's i2c::settled_view). None
+    where it changes nothing."""
+    ch = cap.channel(g.clock)
+    raw = np.asarray(ch.edges, np.int64)
+    if len(raw) < 17 or V._half(raw) <= I2C_SETTLE:
+        return None
+    if ("noise", g.clock) not in memo:
+        memo[("noise", g.clock)] = V.noise_runs(ch.edges, BOUNCE_TICKS)
+        memo[("broken", g.clock)] = V.broken_runs(ch.edges, BOUNCE_TICKS)
+    ce = V.spikes_out(raw, I2C_SETTLE)
+    rises = ce[K.edge_levels(ce, ch.initial) == 1]
+    raw_rises = raw[K.edge_levels(raw, ch.initial) == 1]
+    pins = {g.clock, *g.data}
+    changed = False
+    chans = []
+    for x in cap.channels:
+        if x.name not in pins:
+            chans.append(x)
+            continue
+        e = np.asarray(x.edges, np.int64)
+        allow = _slow_at(e, I2C_SETTLE, rises, raw_rises, raw, memo[("noise", g.clock)], memo[("broken", g.clock)],
+                         periods=I2C_SETTLE_PERIODS)
+        m = K.settled(e, I2C_SETTLE, allow)
+        changed |= len(m) != len(e) or not np.array_equal(m, e)
+        chans.append(replace(x, edges=m))
+    return Capture(cap.rate, cap.n_samples, chans) if changed else None
 
 
 def single_views(cap, sv, pin):
@@ -1484,6 +1524,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             # short pulses dropped by width (it would drop clocks clipped short, and restored ones); slower, the
             # views as for any clocked bus
             i2c_only = spike * float(cap.rate) >= 2
+            # and each change's bounces merged at its first change, where the clock is slow enough for it
+            settled = None if i2c_only else i2c_settled_view(cap, g, gv_memo)
+            if settled is not None:
+                views.append((settled, "i2c_settled"))
         # the edges the lines say in any view (a view with its short pulses left out may say the other), and the one
         # the spec (or a long capture's first piece) gives: every view read on each, so that the same reading is
         # there whatever the view (a piece of a long capture reads as the whole does)
@@ -1550,7 +1594,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                         # clock, and the input view keeps it). The other plugins every view but I2C's
                         if p.name == "i2c" and i2c_only and k != ("i2c_input" if i2c_view is not None else 0):
                             continue
-                        if p.name != "i2c" and k == "i2c_input":
+                        if p.name != "i2c" and k in ("i2c_input", "i2c_settled"):
                             continue
                         runs += 1
                         got = p.run(c, fr if getattr(p, "open_tail", False) else fr.closed(), g)

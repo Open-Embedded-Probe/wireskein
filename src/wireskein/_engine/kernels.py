@@ -197,6 +197,33 @@ def debounce(edges: np.ndarray, w: int) -> np.ndarray:
     return e[np.flatnonzero(first)[np.bincount(cid) % 2 == 1]]
 
 
+def settled(edges: np.ndarray, w: int, allow: np.ndarray | None = None) -> np.ndarray:
+    """A change and the changes within w ticks of it (not of each other) are one edge with its bounces: an odd number
+    a change at the first, an even number none. Where bounces ring on close to the next change (a clock of a few
+    samples more than its bounces a half), debounce's chain runs into it; a window from the first change does not.
+    allow: per change, whether it may be taken in with the change before it (a window ends at the first that may
+    not). (The Rust core's kernels::settled_allow.)"""
+    e = np.asarray(edges, np.int64)
+    if len(e) < 2:
+        return e
+    a = np.ones(len(e), bool) if allow is None else np.asarray(allow, bool)
+    # a window never reaches past a change more than w after the one before, nor past one that may not join: the
+    # changes alone between those are kept as they are, the clusters walked
+    alone = np.concatenate(([True], (np.diff(e) > w) | ~a[1:]))
+    starts = np.flatnonzero(alone)
+    ends = np.concatenate((starts[1:], [len(e)]))
+    keep = np.zeros(len(e), bool)
+    keep[starts[ends - starts == 1]] = True
+    for s0, s1 in zip(starts[ends - starts > 1].tolist(), ends[ends - starts > 1].tolist()):
+        i = s0
+        while i < s1:
+            j = min(int(np.searchsorted(e, e[i] + w, side="right")), s1)
+            if (j - i) % 2 == 1:
+                keep[i] = True
+            i = j
+    return e[keep]
+
+
 def shortest_first(edges: np.ndarray, k: int, middle: bool = False) -> np.ndarray:
     """The runs shorter than k taken out, the shortest first: each pass removes the two changes around every run of
     the width (one of two that touch), so a pulse is removed with its own two edges, never paired with a real edge a

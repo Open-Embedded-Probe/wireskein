@@ -269,6 +269,13 @@ Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where t
   weighs the others softly. A capture of a transaction or two scores lower in Python (0.5-0.6, often ambiguous,
   where Rust's is 0.7, likely), and where views of a bus read nearly as well (a capture of slow, bouncing edges at
   20 MS/s), Python's score of a bus's addresses (acknowledged at least sometimes) may keep another view than Rust's.
+- I2C's views are the same set in both engines (the lines as they are, pulses taken out by width, the input view,
+  each change's bounces merged at its first, the clock rebuilt), a width taken out or bounces merged only where the
+  clock around is slow enough for it (a capture whose clock changes speed keeps its fast clock). What differs is the
+  choosing: between views that score the same, Rust keeps the one it read first (at 20-40 MS/s the input view first),
+  Python leaves it to the choosing of claims; of the rebuilt clock's views Python keeps one only where it reads better than
+  the others did. On a capture with bounces, the same transactions read on different
+  views may differ in `s` / `e` by a few samples.
 - I2C is read where SDA keeps to SCL as data in both, and in Python only where its survey takes SCL for a clock too:
   a capture of one transaction whose SCL is not, Rust reads alone.
 - SPI: a fast clock sampled slowly may be read on the other edge (`bits.sample_edge`).

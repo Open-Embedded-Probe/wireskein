@@ -48,6 +48,12 @@ pub fn gated(e: &[i64], w: f64) -> Vec<i64> {
 /// The runs shorter than `k` taken out, the shortest first, each with its own two changes; of touching runs of a
 /// width, every other from the first. (`kernels.shortest_first`, without `middle`)
 pub fn shortest_first(edges: &[i64], k: i64) -> Vec<i64> {
+    shortest_first_middle(edges, k, false)
+}
+
+/// `shortest_first`; `middle`: of three touching runs of a width, the middle one (a clock whose runs are about 3
+/// samples: a pulse inside a run splits it in three of a sample, the two at the ends holding the run's own edges).
+pub fn shortest_first_middle(edges: &[i64], k: i64, middle: bool) -> Vec<i64> {
     let mut e = edges.to_vec();
     for w in 1..k {
         loop {
@@ -59,10 +65,28 @@ pub fn shortest_first(edges: &[i64], k: i64) -> Vec<i64> {
                 break;
             }
             let mut drop = vec![false; e.len()];
-            let mut pos = 0usize;
+            // each run's place in its group of touching runs, and the group's size
+            let mut pos = vec![0usize; idx.len()];
+            for j in 1..idx.len() {
+                if idx[j - 1] + 1 == idx[j] {
+                    pos[j] = pos[j - 1] + 1;
+                }
+            }
+            let mut size = vec![0usize; idx.len()];
+            for j in (0..idx.len()).rev() {
+                size[j] = if j + 1 < idx.len() && pos[j + 1] == pos[j] + 1 {
+                    size[j + 1]
+                } else {
+                    pos[j] + 1
+                };
+            }
             for (j, &i) in idx.iter().enumerate() {
-                pos = if j > 0 && idx[j - 1] + 1 == i { pos + 1 } else { 0 };
-                if pos.is_multiple_of(2) {
+                let keep = if middle && size[j] == 3 {
+                    pos[j] == 1
+                } else {
+                    pos[j].is_multiple_of(2)
+                };
+                if keep {
                     drop[i] = true;
                     drop[i + 1] = true;
                 }
@@ -105,10 +129,21 @@ pub fn deglitch_allow(e: &[i64], k: i64, allow: Option<&[bool]>) -> Vec<i64> {
 /// change at the first, an even number none. Where bounces ring on close to the next change (a clock of a few samples
 /// more than its bounces a half), `debounce`'s chain runs into it; a window from the first change does not.
 pub fn settled(e: &[i64], w: i64) -> Vec<i64> {
+    settled_allow(e, w, None)
+}
+
+/// `settled`, where `allow[i]` says whether change i may be taken in with the change before it (a window ends at the
+/// first change that may not).
+pub fn settled_allow(e: &[i64], w: i64, allow: Option<&[bool]>) -> Vec<i64> {
     let mut out = Vec::with_capacity(e.len());
     let mut i = 0;
     while i < e.len() {
-        let j = i + e[i..].partition_point(|&x| x <= e[i] + w);
+        let mut j = i + e[i..].partition_point(|&x| x <= e[i] + w);
+        if let Some(a) = allow
+            && let Some(m) = (i + 1..j).find(|&m| !a[m])
+        {
+            j = m;
+        }
         if (j - i) % 2 == 1 {
             out.push(e[i]);
         }

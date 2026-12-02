@@ -641,32 +641,113 @@ fn read_frames(
     })
 }
 
-pub const REBUILD_BELOW: f64 = 0.85; // a pair read under this on the width views: read on SCL rebuilt too
-pub const SETTLE: i64 = 7; // ticks: a change's bounces within this of it (`kernels::settled`)
+pub const GLITCH_SHARE: f64 = 0.6; // a clock's runs this short a share or less: views with them taken out ...
+pub const GLITCH_SHARE_CLEANED: f64 = 0.9; // ... where its typical run is its cleaned one's (crosstalk from a fast clock)
+pub const CLEAN_NOISE_SHARE: f64 = 0.3; // a clock's runs this share a noise's: its typical run from it cleaned
+pub const SPIKE_PERIOD: f64 = 4.0; // samples: a clock's period this long or more has halves of two samples
 
-/// The views a pair is read on: as captured, pulses under 2 and under 4 samples taken out (spikes, crosstalk), and
-/// bounces merged at their first change - each chained to the one before (`debounce`), or within SETTLE ticks of the
-/// first (`settled`: a fast clock, its bounces ringing on near its next change, where SCL's half is longer than
-/// that); each (k, scl's edges, sda's edges), those that change nothing left out.
+/// The views a pair is read on besides its input view (Python's `staged.glitch_views` for a group of SCL and SDA):
+/// the lines as they are, and where SCL shows short pulses, rare beside its own runs (or, its runs clean, SDA does:
+/// crosstalk onto it), the two with pulses of 2, 3 and 5 samples and of a width from the pulses seen taken out - none
+/// over half the clock's typical run, and each only where the clock around is slow enough for it (`slowat::slow_at`:
+/// a capture whose clock changes speed keeps its fast clock's runs of a few samples, which a width over the whole
+/// capture took out with the clock, reading the slow part alone as whole, bench/notes/2026-11-24-rust-plan.ja.md
+/// §63); a clock too fast for those but with halves of two samples, its lines with pulses of a sample taken out.
+/// Each (k, scl's edges, sda's edges), those that change nothing left out.
 fn views(scl: &Channel, sda: &Channel) -> Vec<(i64, Vec<i64>, Vec<i64>)> {
-    use crate::kernels::{debounce, deglitch, settled};
+    use crate::kernels::{deglitch, deglitch_allow, median, quantile, shortest_first_middle};
+    use crate::slowat::{BOUNCE_TICKS, Clock, noise_runs, own_short_runs, rises, slow_at};
     let mut out = vec![(0, scl.edges.to_vec(), sda.edges.to_vec())];
-    for (k, a, b) in [
-        (2, deglitch(scl.edges, 2), deglitch(sda.edges, 2)),
-        (4, deglitch(scl.edges, 4), deglitch(sda.edges, 4)),
-        (8, debounce(scl.edges, 8), debounce(sda.edges, 8)),
-        (SETTLE, settled(scl.edges, SETTLE), settled(sda.edges, SETTLE)),
-    ] {
-        // (a window from each change no shorter than SCL's half period takes its own next change with the bounces)
-        if k == SETTLE && crate::rebuild::half(scl.edges) <= SETTLE as f64 {
-            continue;
+    let inner: Vec<f64> = scl.edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    if inner.len() < 16 {
+        return out;
+    }
+    // the clock's typical run, or its runs' with its pulses under BOUNCE_TICKS taken out where those are left in
+    // number (a bounce makes two short runs: with bounces at half the edges most runs are a bounce's)
+    let n = inner.len() as f64;
+    let raw_med = median(&inner);
+    let mut med = raw_med;
+    let clean: Vec<f64> = deglitch(scl.edges, BOUNCE_TICKS)
+        .windows(2)
+        .map(|w| (w[1] - w[0]) as f64)
+        .collect();
+    let c = clean.len() as f64;
+    let noisy = *noise_runs(scl.edges, BOUNCE_TICKS).last().unwrap_or(&0) as f64 >= CLEAN_NOISE_SHARE * n;
+    if clean.len() >= 16 && (c >= 0.25 * n || (clean.len() >= 64 && (c >= 0.1 * n || noisy))) {
+        med = med.max(median(&clean));
+    }
+    let share_max = if med > raw_med {
+        GLITCH_SHARE_CLEANED
+    } else {
+        GLITCH_SHARE
+    };
+    let lim = 1f64.max(0.25 * med);
+    let short_n = inner.iter().filter(|&&r| r <= lim).count();
+    let short_share = short_n as f64 / n;
+    let mut seen: Vec<f64> = inner.iter().copied().filter(|&r| r <= lim).collect();
+    if short_n == 0 && sda.edges.len() > 2 {
+        let r: Vec<f64> = sda.edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+        let s: Vec<f64> = r.iter().copied().filter(|&x| x <= lim).collect();
+        let share = s.len() as f64 / r.len() as f64;
+        if share > 0.0 && share < GLITCH_SHARE {
+            seen.extend(s);
         }
-        if out.iter().any(|(_, x, y)| *x == a && *y == b) {
-            continue;
+    }
+    if med >= 3.0 && !seen.is_empty() && short_share < share_max {
+        seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let k_rel = 2f64.max((0.3 * med).min(quantile(&seen, 0.95) + 1.0)) as i64;
+        let mut ks = vec![2, 3, 5, k_rel];
+        ks.sort_unstable();
+        ks.dedup();
+        let clock = Clock::new(scl.edges, scl.initial);
+        for k in ks {
+            if k as f64 > 0.5 * med {
+                continue;
+            }
+            let r = rises(&deglitch(scl.edges, k), scl.initial);
+            let a = deglitch_allow(scl.edges, k, Some(&slow_at(scl.edges, k, &r, &clock)));
+            let b = deglitch_allow(sda.edges, k, Some(&slow_at(sda.edges, k, &r, &clock)));
+            if out.iter().any(|(_, x, y)| *x == a && *y == b) {
+                continue;
+            }
+            out.push((k, a, b));
         }
-        out.push((k, a, b));
+    }
+    if 2.0 * med >= SPIKE_PERIOD && 2.0 > 0.5 * med && short_share < share_max {
+        // (the clock's own runs of a sample kept as they are, SDA still cleaned)
+        let a = if own_short_runs(scl.edges) {
+            scl.edges.to_vec()
+        } else {
+            shortest_first_middle(scl.edges, 2, true)
+        };
+        let b = shortest_first_middle(sda.edges, 2, false);
+        if a.len() != scl.edges.len() || b.len() != sda.edges.len() {
+            out.push((2, a, b));
+        }
     }
     out
+}
+
+pub const REBUILD_BELOW: f64 = 0.85; // a pair read under this on the width views: read on SCL rebuilt too
+pub const SETTLE: i64 = 7; // ticks: a change's bounces within this of it (`kernels::settled`)
+pub const SETTLE_PERIODS: f64 = 2.0; // the clock around this many times SETTLE a period or more: bounces merged there
+
+/// The pair with each change's bounces within SETTLE ticks of its first change taken as one (`kernels::settled`),
+/// where the clock around is slow enough (its period SETTLE_PERIODS times SETTLE: its half longer than the window)
+/// and SCL's half overall is longer than SETTLE: a fast bus whose bounces ring on near its next change, which no
+/// width tells from its own runs (Python's `staged.i2c_settled_view`). None where it changes nothing.
+fn settled_view(scl: &Channel, sda: &Channel) -> Option<(i64, Vec<i64>, Vec<i64>)> {
+    use crate::kernels::{deglitch, settled_allow};
+    use crate::slowat::{Clock, rises, slow_at_periods};
+    if scl.edges.len() < 17 || crate::rebuild::half(scl.edges) <= SETTLE as f64 {
+        return None;
+    }
+    let clock = Clock::new(scl.edges, scl.initial);
+    let r = rises(&deglitch(scl.edges, SETTLE), scl.initial);
+    let allow = |e: &[i64]| slow_at_periods(e, SETTLE, &r, &clock, SETTLE_PERIODS);
+    let a = settled_allow(scl.edges, SETTLE, Some(&allow(scl.edges)));
+    let b = settled_allow(sda.edges, SETTLE, Some(&allow(sda.edges)));
+    (a != scl.edges || b != sda.edges).then_some((SETTLE, a, b))
 }
 
 /// The I2C readings of a part: every two lines both idling high, SCL changing no less than half as often as SDA (a
@@ -773,7 +854,8 @@ pub fn candidates_named(view: &View, named: &[(String, String)]) -> Vec<Candidat
             } else {
                 views(a, b)
             };
-            for (k, ea, eb) in widths {
+            let read_view = |best: &mut Option<(Candidate, Vec<i64>, Vec<i64>, i64)>,
+                             (k, ea, eb): (i64, Vec<i64>, Vec<i64>)| {
                 let (ca, cb) = (
                     Channel::new(a.name, a.initial, &ea),
                     Channel::new(b.name, b.initial, &eb),
@@ -782,11 +864,19 @@ pub fn candidates_named(view: &View, named: &[(String, String)]) -> Vec<Candidat
                     && best.as_ref().is_none_or(|x| c.score > x.0.score)
                 {
                     c.params.insert("deglitch".into(), json!(k));
-                    best = Some((c, ea, eb, k));
+                    *best = Some((c, ea, eb, k));
                 }
+            };
+            for w in widths {
+                read_view(&mut best, w);
             }
             if !first {
                 read_input(&mut best);
+            }
+            // each change's bounces merged at its first change, where the clock is slow enough (Python's view of
+            // that name, read after its input view)
+            if let Some(w) = settled_view(a, b).filter(|_| !only) {
+                read_view(&mut best, w);
             }
             // SCL rebuilt from its period, SDA's bounces merged (Python's rebuilt views of a group, SPI's here): a
             // clock of a few samples a half bouncing through it has no width a filter tells from its own runs (read
