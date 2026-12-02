@@ -37,6 +37,7 @@ A zip file. The extension is `.wireskein`. Its contents are:
 | `markers/markers.json` | Optional | Markers (§5.2) |
 | `decode/annotations.json` | Optional | Decode annotations (§5.3) |
 | `view/layout.json` | Optional | A viewer's channel layout (§5.5) |
+| `view/hints.json` | Optional | The hints a viewer steered the analysis with (§5.6) |
 | `verify/`, the rest of `view/` | — | Reserved (§2.4) |
 
 - Compression is zip deflate or stored, per entry; readers MUST read both. Writers store `wireskein.json` as stored. A channel's data is deflated unless it does not shrink (writers try its first MiB and store data that does not shrink by a tenth: a noisy or floating line), and the other entries are deflated.
@@ -80,6 +81,7 @@ Writers choose the output format by extension (`.sr` for sigrok, anything else f
 | `decode/annotations.json` | Defined (§5.3) | Decode results turned into rows and segments for display |
 | `verify/` | Reserved | Check results (expected and actual, pass/fail) |
 | `view/layout.json` | Defined (§5.5) | A viewer's channel layout (names, colours, order, groups, buses) |
+| `view/hints.json` | Defined (§5.6) | The hints a viewer steered the analysis with |
 | `view/` (other names) | Reserved | Viewer display state |
 
 - The contents of a reserved name are decided when it is defined. Writers MUST NOT use these names before they are defined.
@@ -413,7 +415,7 @@ Row:
 - **Time alignment** (§5.1): with s0 > 0, `attach/alignment.json`'s `offset_ticks` move to the new tick 0: a + (b − 1) × s0 for `channels`, a + b × s0 for `files`. The alignments of other files to this capture (in their own `files`) are not changed; they keep pointing at the source's ticks.
 - **Notes and other attachments**: as they are. A note's layout has no part or ticks (§5); one whose content names ticks still names the source's.
 - Entries of a `format` this version does not know, and unknown entries (§2.2), go as they are.
-- **The viewer's layout** (§5.5): as it is (it names channels, not ticks).
+- **The viewer's layout and hints** (§5.5, §5.6): as they are (they name channels, not ticks).
 
 ### 5.5 A viewer's channel layout (`view/layout.json`)
 
@@ -428,6 +430,20 @@ A UTF-8 JSON object.
 
 - It names channels by their names in `capture.json`. A viewer leaves out what names channels the file does not have, and adds the file's channels it does not name.
 - WireSkein's GUI writes it whenever it writes the markers (§5.2; the same rewrite of the file), and when it saves a capture it took. Opening the file, it uses this layout first, and the one it kept in the user's own settings only when the file has none.
+
+### 5.6 The hints a viewer steered the analysis with (`view/hints.json`)
+
+What a user said of the automatic analysis in a viewer ("not this reading", "it is this protocol on these lines", "these lines are one bus"), kept with the recording so the next one who opens it reads it the same way. It is optional and only a viewer reads it: the capture's meaning does not depend on it, and readers that do not know it ignore it (§2.2). Defining it does not change `format` (§7).
+
+A UTF-8 JSON object.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | `"wireskein-view-hints/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
+| `hints` | object | The hints as `wireskein analyze --hint` takes them ([analysis format](analysis-format.md) §4.1): `reject` (readings refused), `groups` (lines that are one bus), `buses` and `pins` (a protocol, its roles and its baud rate named), without the directories of device packs |
+
+- It names channels by their names in `capture.json`. A viewer leaves out a hint that names a channel the file does not have.
+- WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once hints were given, and reads it when the file is opened (the first analysis reads with them). The `hints` object written to a file of its own is what `wireskein analyze FILE --hint @hints.json` takes.
 
 ## 6. Relation to other formats
 

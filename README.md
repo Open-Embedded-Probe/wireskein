@@ -237,6 +237,16 @@ overview and stepped through with `F4` / `Shift+F4`), and the view set by typing
 a tab of its own; each tab keeps its own views, markers, compared recording and settings, its jobs going on behind;
 the keys, theme and language are shared; closing a tab with something unsaved asks first; `Alt+T`, `Alt+W`,
 `Alt+PageDown` / `Alt+PageUp`).
+The automatic reading can be corrected: on a claim (the Buses panel, a results list row's menu, the waveform band's
+menu) "Not this" reads the part again without that reading, "It is…" fills the decode form with it to say the
+protocol, lines and baud rate as a hint, "One bus" keeps readings from crossing its lines' edge (the Channels panel's
+marked lines too); the hints show as chips (× lets one go) and are kept in the recording (`view/hints.json`, as
+`--hint` takes them). A Terminal panel shows the text read on a bus as lines with their times (a UART's, or an SCPI
+pair's commands and answers in time; bytes not text in hex cut at silences), a click shows a line on the waveform; it
+follows the view or not, filters and copies. The analysis of the part shown is exported as `wireskein analyze --mode
+all` writes it, and its annotation rows kept in the file as `annotate --save` writes them (the Analysis settings
+panel, or the palette). That panel also sets definitions directories: their device packs (`devices/`) are read by the
+analysis; their protocols and marker dialects are Python's `wireskein`'s only, and the panel says so.
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
@@ -276,7 +286,8 @@ WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It
 browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
 the buses found and their confidence, a second recording compared under the main one, the measurements table, every
 period with its histogram, the pattern search, a span typed in a view's bar, several recordings as tabs (a core worker
-each), the command palette and keys, English and Japanese; exports are downloads (a
+each), a claim corrected and read again with its hints, terminals of the text read on a bus, the analysis exported
+(JSON) and its annotations kept in the file, the command palette and keys, English and Japanese; exports are downloads (a
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
 file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
 in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.

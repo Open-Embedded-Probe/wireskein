@@ -251,6 +251,23 @@ tried, `--hint` / `--devices`) in place of `spec`, and in each part, in place of
 Examples to run it on are in tests/data/examples (a SWIO and an RVSWD session from a WCH-LinkE, and generated I2C and SPI buses side by side), each with the buses it holds in `<name>.truth.json`: `wireskein analyze tests/data/examples/mixed-0.wireskein`. A WireSkein file is analysed part by part; a `.sr` or a VCD is one part. What is claimed, and
 how sure, may change between versions (the analysis is tuned on an evaluation corpus); the keys are kept.
 
+### 4.1 The hints
+
+`--hint` (and `hints` of `analyze_file`) is an object; every key is optional, and each only narrows what is tried: a
+reading is still claimed only on its evidence.
+
+| Key | Meaning |
+| --- | --- |
+| `protocols` | Only these protocols tried (`--hint uart,spi` is this alone) |
+| `pins` | `{line: {"protocol", "role", "baud"}}`: a line read only as that protocol and role; `baud` replaces the rate found |
+| `buses` | `[{"protocol", "pins": {role: line}}]`: a clocked bus named, tried as a group even where the lines do not look like one (a few clocks only) |
+| `exclude_pins` | Lines left out |
+| `reject` | `[{"protocol", "lines": [...]}]` (or a reading's `"pins": {role: line}`): that protocol on exactly those lines not tried (a viewer's "not this") |
+| `groups` | `[[line, ...]]`: lines that are one bus; a reading takes all its lines from inside a group or none |
+| `devices` | Device packs chosen by path pattern (`--devices`) |
+
+A viewer keeps the hints it was given in the recording (`view/hints.json`, [file format](wireskein-format.md) §5.6).
+
 ## 5. The field set, and the two engines
 
 [analysis-format.fields.json](analysis-format.fields.json) is the field set of these documents as a file: for each

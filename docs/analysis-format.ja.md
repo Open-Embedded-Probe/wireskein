@@ -243,6 +243,23 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
 試す例は tests/data/examples にあります（WCH-LinkE の SWIO と RVSWD のやりとり、生成した I2C と SPI のバスを並べたもの）。それぞれ、持っているバスを `<名前>.truth.json` に書いてあります: `wireskein analyze tests/data/examples/mixed-0.wireskein`。WireSkein のファイルは区間ごとに解析します。`.sr` と VCD は 1 つの区間です。何をどれだけ確かに
 主張するかは版で変わることがあります（評価のコーパスで調整するため）。キーは保ちます。
 
+### 4.1 ヒント
+
+`--hint`（`analyze_file` の `hints`）はオブジェクトで、どのキーも任意です。どれも試すものを絞るだけで、主張は証拠が
+あるときだけです。
+
+| キー | 意味 |
+| --- | --- |
+| `protocols` | この方式だけを試す（`--hint uart,spi` はこれだけ） |
+| `pins` | `{線: {"protocol", "role", "baud"}}`: その線はその方式・役としてだけ読む。`baud` は見つけた速さの代わり |
+| `buses` | `[{"protocol", "pins": {役: 線}}]`: クロック付きのバスの指定。線がバスに見えなくても（クロックが少しだけ）組として試す |
+| `exclude_pins` | 除く線 |
+| `reject` | `[{"protocol", "lines": [...]}]`（または読みの `"pins": {役: 線}`）: ちょうどその線の上のその方式の読みは試さない（ビューアの「違う」） |
+| `groups` | `[[線, ...]]`: 1 つのバスの線。読みは線を全部その中から取るか、1 本も取らない |
+| `devices` | パスの型で選ぶデバイスの定義（`--devices`） |
+
+ビューアは与えたヒントを記録に残します（`view/hints.json`、[ファイル形式](wireskein-format.ja.md) §5.6）。
+
 ## 5. フィールドの集まりと、2 つのエンジン
 
 [analysis-format.fields.json](analysis-format.fields.json) は、この文書のフィールドの集まりをファイルにしたもの:
