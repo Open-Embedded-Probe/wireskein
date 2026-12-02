@@ -141,13 +141,27 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                 en: "Bit order",
                 ja: "ビットの順",
             },
+            Setting {
+                key: "word_bits",
+                kind: SettingKind::Int { min: 2, max: 64 },
+                en: "Bits a word (empty: 8)",
+                ja: "1 語のビット数（空: 8）",
+            },
         ],
-        "i2c" => vec![Setting {
-            key: "freq_hz",
-            kind: SettingKind::Float { min: 1.0, max: 1e8 },
-            en: "SCL rate, Hz (empty: measured)",
-            ja: "SCL の速さ Hz（空: 測る）",
-        }],
+        "i2c" => vec![
+            Setting {
+                key: "freq_hz",
+                kind: SettingKind::Float { min: 1.0, max: 1e8 },
+                en: "SCL rate, Hz (empty: measured)",
+                ja: "SCL の速さ Hz（空: 測る）",
+            },
+            Setting {
+                key: "addr_bits",
+                kind: SettingKind::Choice(vec![Value::from(7), Value::from(10)]),
+                en: "Address bits (10: 10-bit addresses read)",
+                ja: "アドレスのビット数（10: 10 ビットのアドレスを読む）",
+            },
+        ],
         _ => vec![],
     };
     out.push(Setting {

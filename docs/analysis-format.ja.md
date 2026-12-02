@@ -265,9 +265,9 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
 | 方式 | 設定 |
 | --- | --- |
 | `uart` | `baud`（その速さで読む）、`data_bits`（5〜9）と `parity`（`none`・`even`・`odd`）: その長さの文字だけを読み、パリティはそれとして読む（`none` は探さない）、`stop_bits`（1・1.5・2: 次の文字がストップビットの中で始まる文字は枠にしない）、`idle`（0: 反転した線、1） |
-| `spi` | `mode`（0〜3）か `cpol` と `cpha` か `sample_edge`: そのサンプルの縁だけで読む（モード 0 と 3 は立ち上がり）。`bit_order`（`msb`・`lsb`: 語を下位ビットから読む。`words` と `transfers`、`params.bit_order`） |
-| `i2c` | `freq_hz`: SCL の速さ。入力の見え方で遅い縁の横切りの広がりの幅（decode と同じ） |
-| `can` | `bitrate`: その 3 % 以内の読みだけ |
+| `spi` | `mode`（0〜3）か `cpol` と `cpha` か `sample_edge`: そのサンプルの縁だけで読む（モード 0 と 3 は立ち上がり）。`cs_active`（0・1。バスか CS の線に）: CS のその水準の窓で読む（`params.cs_active`）。`word_bits`（2〜64）: 語をそのビット数で読み（`words`、`params.word_bits`）、転送はビットが語のまるごとのとき合う。`transfers` は線の上のとおりのバイトのまま。`bit_order`（`msb`・`lsb`: 語を下位ビットから読む。`words` と `transfers`（語がまるごとのバイトなら語ごと）、`params.bit_order`） |
+| `i2c` | `freq_hz`: SCL の速さ。入力の見え方で遅い縁の横切りの広がりの幅（decode と同じ）。`addr_bits`（7・10）: 10 なら、番地のバイトが `11110xx0` の書き込みは最初のバイトを番地の下位 8 ビットとし（`addr` は 10 ビット、`addr_ack` は両方の ACK、`bytes` はその後）、同じ上位ビットの書き込みの直後の Sr の `11110xx1` の読み出しはその番地から読む。それらに `addr_bits: 10`。同じバスの 7 ビットの番地はそのまま（`params.addr_bits`） |
+| `can` | `bitrate`: その公称の速さで線を読む（UART の `baud` と同じ。FD のデータ相はそれとの比で）。その 3 % 以内の読みだけ |
 
 ビューアは与えたヒントを記録に残します（`view/hints.json`、[ファイル形式](wireskein-format.ja.md) §5.6）。
 
@@ -298,8 +298,8 @@ spec のほかのバスと線を共有するバス（1 つの SPI のバスの�
   読む: SCL がそう取られない取引 1 つの記録は、Rust だけが読む。
 - SPI: 遅く標本した速いクロックは、逆の辺で読むことがある（`bits.sample_edge`）。
 - `params` と `evidence`: 書いたキーのほかは、エンジンごと（I2C: Python は `sample_edge`、`declared`、Rust は
-  `deglitch`、`clean`: I2C の入力が見るとおりの線で読んだときは `i2c_input`、Python の同じ名前の見方。SPI: Python は
-  レベルを指定しないと `cs_active` が null、`declared`、`delimiter`、Rust は `cs_active` に読んだレベル、`clean`）。
+  `deglitch`、`clean`: I2C の入力が見るとおりの線で読んだときは `i2c_input`、Python の同じ名前の見方。SPI: 両方とも
+  CS があれば `cs_active` に読んだレベル、Python は `declared`、`delimiter`、Rust は `clean`）。
 - `bits.deglitch`: Python は見方の名前を出すことがある。RVSWD の `frames`: Python はその読みが枠にしたもの、Rust は
   読んだ START…STOP。
 

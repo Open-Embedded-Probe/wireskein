@@ -792,6 +792,7 @@ class CanFdPlugin:
             return []
         ch = c.cap.channel(nb.pin)
         u0 = float(np.median(nb.units))
+        given = nb.given_rate          # the hints' bit rate: the nominal bit time, read at it alone (as it is)
         # the bit time the line's runs give is the data phase's where its bits are the most (a switched rate): the
         # nominal one is a whole multiple of it, tried in turn; a line read as classic CAN at the first is no FD's
         _, length, _ = ch.runs(c.cap.n_samples)
@@ -799,7 +800,7 @@ class CanFdPlugin:
         # where classic frames are many and FD ones few, the line's bit time falls between the two rates (2026-11-21,
         # synth-protocols-35: 1.25 nominal bits): the shortest runs (a data phase's bit) are a base too
         bases = [u0]
-        if len(inner):
+        if len(inner) and not given:
             short = float(np.percentile(inner, CAN_SHORT_PCT))
             if abs(short / u0 - 1) > 0.1:
                 bases.append(short)
@@ -813,9 +814,9 @@ class CanFdPlugin:
         tried = []
         for b0, m in [(b, m) for b in bases for m in canbus.FD_RATIOS]:
             # a CAN bus's nominal rate is 1 Mb/s at most (FD's data phase alone goes faster)
-            if c.cap.rate / (b0 * m) > CAN_MAX_NOMINAL:
+            if c.cap.rate / (b0 * m) > CAN_MAX_NOMINAL or (given and m != 1):
                 continue
-            u = canbus.bit_time(ch, b0 * m, nb.idle) or b0 * m
+            u = b0 if given else canbus.bit_time(ch, b0 * m, nb.idle) or b0 * m
             if any(abs(u / v - 1) < 0.03 for v in tried):
                 continue
             tried.append(u)
@@ -1498,6 +1499,32 @@ def spi_edge(params: dict) -> str | None:
     return "rise" if cpol == cpha else "fall"
 
 
+SPI_WORD_BITS = (2, 64)   # the bits of an SPI's word a hint may give
+
+
+def spi_given(params: dict) -> dict:
+    """An SPI bus's settings as the reading takes them: `edge` (its mode's sampling edge: spi_edge), `cs_active` (the
+    select's active level, 0 / 1), `word_bits` (the bits of a word, a whole number of SPI_WORD_BITS)."""
+    out: dict = {}
+    e = spi_edge(params)
+    if e is not None:
+        out["edge"] = e
+    a = params.get("cs_active")
+    if isinstance(a, (int, float)) and not isinstance(a, bool) and a in (0, 1):
+        out["cs_active"] = int(a)
+    w = params.get("word_bits")
+    if (isinstance(w, (int, float)) and not isinstance(w, bool) and int(w) == w
+            and SPI_WORD_BITS[0] <= w <= SPI_WORD_BITS[1]):
+        out["word_bits"] = int(w)
+    return out
+
+
+def i2c_ten_bit(settings: list, roles: dict) -> bool:
+    """An I2C reading the hints say addresses its targets with 10 bits (`addr_bits`: 10): its transactions read so
+    (export.ten_bit)."""
+    return _given(settings, "i2c", roles.values()).get("addr_bits") == 10
+
+
 def uart_given(params: dict) -> dict:
     """A UART line's settings as the reading takes them: `idle` (0 / 1), `parity` (none / even / odd), `data_bits`
     with it the character's `lengths` (start, data, parity, one stop; both with and without a parity where none is
@@ -1518,6 +1545,12 @@ def uart_given(params: dict) -> dict:
     if isinstance(params.get("baud"), (int, float)) and params["baud"] > 0:
         out["baud"] = float(params["baud"])
     return out
+
+
+def can_bitrate(params: dict) -> float | None:
+    """CAN's nominal bit rate a hint's settings give (`bitrate`): its lines read at it."""
+    b = params.get("bitrate")
+    return float(b) if isinstance(b, (int, float)) and b > 0 else None
 
 
 SETTING_RATE_TOL = 0.03   # a reading's rate (a UART's baud, CAN's bitrate) this near the one given is that one
@@ -1542,8 +1575,13 @@ def setting_keeps(protocol: str, roles: dict, params: dict, settings: list) -> b
         if "baud" in u and not near(params.get("baud"), u["baud"]):
             return False
     elif protocol == "spi":
-        e = spi_edge(g)
-        if e is not None and params.get("sample_edge") != e:
+        s = spi_given(g)
+        if "edge" in s and params.get("sample_edge") != s["edge"]:
+            return False
+        # (a reading with no select has no active level to keep to)
+        if "cs_active" in s and params.get("cs_active") not in (None, s["cs_active"]):
+            return False
+        if "word_bits" in s and params.get("word_bits", 8) != s["word_bits"]:
             return False
     elif protocol == "can":
         if isinstance(g.get("bitrate"), (int, float)) and not near(params.get("bitrate"), g["bitrate"]):
@@ -1680,7 +1718,12 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             edges += [e for e in typed.sample_edge_for(view_cap, g.clock, g.data) if e not in edges]
         # (and an SPI's mode the hints give its clock: its edge read whatever the lines say, the other one's readings
         # left out below)
-        want = pin_hint.get(g.clock, {}).get("sample_edge") or spi_edge(_given(settings, "spi", [g.clock]))
+        sg = spi_given(_given(settings, "spi", [g.clock]))
+        want = pin_hint.get(g.clock, {}).get("sample_edge") or sg.get("edge")
+        # (the select's active level the hints give it, or its bus; the bits of the bus's words: the select's frames
+        # and the SPI's words read under them, typed.frames_select and the declared reading)
+        cs_active = spi_given(_given(settings, "spi", [g.select])).get("cs_active", sg.get("cs_active")) \
+            if g.select else None
         if want in ("rise", "fall") and want not in edges:
             edges.append(want)
         # a clock given as a protocol (a check's or a spec's pins) is read on that protocol's own edge too, whatever
@@ -1720,6 +1763,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 sb = typed.sync_bits(view_cap, c.sv, g.clock, g.data, g.select, edge)
                 sb.deglitched = k
                 sb.view = view_cap
+                if cs_active is not None:
+                    sb.cs_active = cs_active
+                if "word_bits" in sg:
+                    sb.words_given = {"spi": sg["word_bits"]}
                 streams = []
                 if g.select:
                     streams.append(("frames.select", methods.get("select_frames", typed.frames_select)(view_cap, c.sv, sb)))
@@ -1799,6 +1846,10 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         # the line's UART settings the hints give (its idle level, character, stop bits, baud): read under them only
         ug = uart_given(_given(settings, "uart", [g.pin]))
         baud = ug.get("baud") or hinted.get("baud")
+        # (and CAN's bit rate, read at it as a UART's baud: the line's bits for the CAN readers at that bit time)
+        if not baud and (br := can_bitrate(_given(settings, "can", [g.pin]))):
+            baud = br
+            ug = {**ug, "can_bitrate": br}
         for view_cap, k in single_views(cap, c.sv, g.pin):
             if baud:
                 # a given baud rate replaces rate segmentation and unit estimation
@@ -1860,6 +1911,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         for n in roots:
             if n.analyzer == "spi" and lsb_first(settings, n.roles):
                 n.params["bit_order"] = "lsb"
+            if n.analyzer == "i2c" and i2c_ten_bit(settings, n.roles):
+                n.params["addr_bits"] = 10
     # an I2C bus's own evidence beyond its frames: a real bus talks to few addresses, repeatedly, acknowledged
     # (i2c_addresses); it lifts a weak reading before the claims are chosen. The upper stage (upper layers, a UART
     # pair's exchanges, device packs, SD on SPI, RISC-V's DM, protocols of others) reads the claims chosen here,

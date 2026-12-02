@@ -51,11 +51,11 @@ struct Msg {
     pause: bool,
 }
 
-/// The share of the line's falling edges its messages explain (Python's `sent.explained`): each message's (its
+/// The share of the line's falling edges the messages `msgs` explain (Python's `sent.explained`): each message's (its
 /// sync's start to its CRC's end) and the end of the pause pulse after it (12 to 768 ticks, or the next message's
 /// sync). A sensor sends on and on, every falling edge a message's; a line of other pulses (a UART's characters) holds
 /// a message here and there, where some 56 ticks happen, its other edges none.
-fn explained(msgs: &[Msg], n_falls: usize) -> f64 {
+fn explained(msgs: &[&Msg], n_falls: usize) -> f64 {
     if n_falls < 1 {
         return 0.0;
     }
@@ -180,11 +180,13 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
     if good.len() < MIN || (good.len() as f64) < GOOD * msgs.len() as f64 {
         return None;
     }
-    // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); over the share of the line's falling
-    // edges the messages explain, as a UART's characters the line's changes (Python's)
+    // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); times the share of the line's falling
+    // edges its good messages explain, as a UART's characters the line's changes (Python's). A message noise cuts
+    // counts once, there: its edges and the noise's explained by no good message (times the share of good messages
+    // too, it counted twice: a sensor's line with a bounce now and then fell from confirmed to likely)
     let falls = level_after(ch).iter().filter(|&&l| l == 0).count();
-    let cover = explained(&msgs, falls);
-    let score = good.len() as f64 / msgs.len() as f64 * evidence(6.0 * good.len() as f64) * cover;
+    let cover = explained(&good, falls);
+    let score = evidence(6.0 * good.len() as f64) * cover;
     let params = obj(vec![
         (
             "tick_s",

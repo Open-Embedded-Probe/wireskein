@@ -168,3 +168,128 @@ def test_uart_beside_a_clock_dividing_its_bit(engine, monkeypatch, tmp_path):
     cl = _claims(p)
     assert ("uart", "confirmed", {"data": "TX"}) in [(c["protocol"], c["verdict"], c["roles"]) for c in cl], cl
     assert not [c for c in cl if "TX" in c["roles"].values() and c["protocol"] != "uart"]
+
+
+@pytest.fixture(scope="module")
+def spi_words16(tmp_path_factory):
+    """An SPI bus in mode 0 whose select is active high, sending 16-bit words (transfers of one to three)."""
+    clk, mosi, cs = gen.Wave(0), gen.Wave(0), gen.Wave(1)
+    rng = np.random.default_rng(5)
+    frames = [(bytes(rng.integers(0, 256, 2 * (1 + k % 3)).tolist()), b"") for k in range(12)]
+    t = gen.spi(clk, mosi, None, cs, 10e-6, frames, 1e6, mode=0)
+    high = gen.Wave(0, times=list(cs.times))          # the select inverted: active high
+    p = tmp_path_factory.mktemp("hs") / "spi16.wireskein"
+    _save(p, gen.quantize({"CLK": clk, "MOSI": mosi, "CS": high}, 20e6, t + 10e-6, np.random.default_rng(0)))
+    return p, frames
+
+
+def test_spi_settings_read():
+    from wireskein._engine.staged import spi_given
+    assert spi_given({"mode": 1, "cs_active": 1, "word_bits": 16}) == {"edge": "fall", "cs_active": 1, "word_bits": 16}
+    assert spi_given({"cs_active": 2, "word_bits": 12.5}) == {} and spi_given({"word_bits": 1}) == {}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_spi_select_level_and_word_size_given(engine, monkeypatch, spi_words16):
+    """The select's active level is read (Python's reading tells it as Rust's does), and a hint's cs_active and
+    word_bits read the bus so: words of 16 bits, the transfers' bytes as on the wire."""
+    _engine(engine, monkeypatch)
+    path, frames = spi_words16
+    spi = lambda cl: [c for c in cl if c["protocol"] == "spi" and "cs" in c["roles"]]
+    [c] = spi(_claims(path))
+    assert c["params"]["cs_active"] == 1 and "word_bits" not in c["params"]
+    pins = {"clk": "CLK", "data0": "MOSI", "cs": "CS"}
+    bus = lambda **p: {"buses": [{"protocol": "spi", "pins": pins, "params": p}]}
+    [c] = spi(_claims(path, bus(cs_active=1, word_bits=16)))
+    assert c["params"]["cs_active"] == 1 and c["params"]["word_bits"] == 16 and c["verdict"] == "confirmed"
+    words = [w["value"] for w in c["layers"]["words"] if w["pin"] == "MOSI"]
+    assert words == [int.from_bytes(f[0][i:i + 2], "big") for f in frames for i in range(0, len(f[0]), 2)]
+    assert [t["MOSI"] for t in c["layers"]["transfers"]] == [f[0].hex() for f in frames]
+    # LSB first with 16-bit words: each word's bits the other way round, its two bytes too
+    [c] = spi(_claims(path, bus(word_bits=16, bit_order="lsb")))
+    rev = lambda v: int(f"{v:016b}"[::-1], 2)        # noqa: E731
+    assert [w["value"] for w in c["layers"]["words"] if w["pin"] == "MOSI"] == [rev(v) for v in words]
+    f0 = frames[0][0]
+    assert c["layers"]["transfers"][0]["MOSI"] == b"".join(
+        rev(int.from_bytes(f0[i:i + 2], "big")).to_bytes(2, "big") for i in range(0, len(f0), 2)).hex()
+    # the select given active low: its windows are the gaps between the transfers, no confirmed reading of them
+    got = spi(_claims(path, bus(cs_active=0)))
+    assert all(c["params"]["cs_active"] == 0 and c["verdict"] != "confirmed" for c in got), got
+
+
+@pytest.fixture(scope="module")
+def i2c_ten(tmp_path_factory):
+    """An I2C bus of a target at the 10-bit address 0x2A5 (written, and read after a repeated START) and one at the
+    7-bit 0x50."""
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    txs = []
+    for k in range(4):
+        txs += [{"addr": 0x78 | 0x2A5 >> 8, "rw": "write", "bytes": [0xA5, 0x10 + k, 0x20]},
+                {"addr": 0x78 | 0x2A5 >> 8, "rw": "write", "bytes": [0xA5, k], "repeated_start": True},
+                {"addr": 0x78 | 0x2A5 >> 8, "rw": "read", "bytes": [0x55, 0x60 + k]},
+                {"addr": 0x50, "rw": "write", "bytes": [1, 2 + k]}]
+    t = gen.i2c(scl, sda, 1e-4, txs, 100e3)
+    p = tmp_path_factory.mktemp("hs") / "i2c10.wireskein"
+    _save(p, gen.quantize({"SCL": scl, "SDA": sda}, 4e6, t + 1e-4, np.random.default_rng(0)))
+    return p
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_i2c_ten_bit_addresses_given(engine, monkeypatch, i2c_ten):
+    _engine(engine, monkeypatch)
+    i2c = lambda cl: [c for c in cl if c["protocol"] == "i2c"]        # noqa: E731
+    [c] = i2c(_claims(i2c_ten))
+    assert {t["addr"] for t in c["layers"]["transactions"]} == {0x7A, 0x50} and "addr_bits" not in c["params"]
+    for h in ({"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}, "params": {"addr_bits": 10}}]},
+              {"pins": {"SCL": {"protocol": "i2c", "role": "scl", "addr_bits": 10}}}):
+        [c] = i2c(_claims(i2c_ten, h))
+        assert c["params"]["addr_bits"] == 10, h
+        tx = c["layers"]["transactions"]
+        assert [(t["addr"], t["rw"], t["bytes"], t.get("addr_bits")) for t in tx[:4]] == [
+            (0x2A5, "write", "1020", 10), (0x2A5, "write", "00", 10), (0x2A5, "read", "5560", 10),
+            (0x50, "write", "0102", None)], h
+        assert tx[0]["addr_ack"] and tx[0]["acks"] == [True, True]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_can_read_at_the_bitrate_given(engine, monkeypatch, tmp_path):
+    """CAN's bitrate given reads the line at it (as a UART's baud), not at the bit time its runs give."""
+    _engine(engine, monkeypatch)
+    w = gen.Wave(1)
+    rng = np.random.default_rng(2)
+    t = gen.can(w, 1e-4, [{"id": int(rng.integers(0, 0x7FF)), "ext": False, "ack": True,
+                           "data": bytes(rng.integers(0, 256, 4).tolist())} for _ in range(8)], 500e3, ifs_bits=20)
+    p = tmp_path / "can.wireskein"
+    _save(p, gen.quantize({"CAN": w}, 7.3e6, t + 1e-4, np.random.default_rng(0)))
+    can = lambda cl: [c for c in cl if c["protocol"] == "can"]        # noqa: E731
+    [c] = can(_claims(p))
+    assert abs(c["params"]["bitrate"] / 500e3 - 1) < 0.03
+    [c] = can(_claims(p, {"pins": {"CAN": {"protocol": "can", "role": "data", "bitrate": 500000}}}))
+    assert c["params"]["bitrate"] == pytest.approx(500e3, abs=1e-6) and c["verdict"] == "confirmed"
+    assert not can(_claims(p, {"pins": {"CAN": {"protocol": "can", "role": "data", "bitrate": 250000}}}))
+
+
+def test_new_settings_alike(monkeypatch, spi_words16, i2c_ten):
+    """The same claims (protocol, lines, verdict, the settings' params) and the same transactions / words from both
+    engines under the new settings."""
+    path, _ = spi_words16
+    cases = [(path, {"buses": [{"protocol": "spi", "pins": {"clk": "CLK", "data0": "MOSI", "cs": "CS"},
+                                "params": {"word_bits": 16, "cs_active": 1}}]}),
+             (i2c_ten, {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"},
+                                   "params": {"addr_bits": 10}}]})]
+    keep = ("cs_active", "word_bits", "addr_bits")
+
+    def of(p, h):
+        out = []
+        for c in _claims(p, h):
+            lay = c["layers"]
+            rows = [(t["addr"], t["bytes"], t.get("addr_bits")) for t in lay.get("transactions", [])] + \
+                [(w["pin"], w["value"]) for w in lay.get("words", []) if c["protocol"] == "spi"]
+            out.append((c["protocol"], tuple(sorted(c["roles"].values())), c["verdict"],
+                        tuple((k, c["params"].get(k)) for k in keep), tuple(rows)))
+        return sorted(out)
+    for p, h in cases:
+        monkeypatch.delenv("WIRESKEIN_ENGINE", raising=False)
+        rust = of(p, h)
+        monkeypatch.setenv("WIRESKEIN_ENGINE", "python")
+        assert of(p, h) == rust, h

@@ -62,6 +62,48 @@ def _sync_layers(n) -> dict:
 REV8 = [int(f"{v:08b}"[::-1], 2) for v in range(256)]     # a byte's bits the other way round
 
 
+def rev_word(v: int, size: int) -> int:
+    """A word of `size` bits, its bits the other way round."""
+    return int(f"{v:0{size}b}"[::-1], 2) if 0 < size <= 64 else v
+
+
+def rev_transfer(hexs: str, size: int) -> str:
+    """A transfer's bytes on a line with each word of `size` bits least significant bit first, where a word is whole
+    bytes (each word's bytes the other way round, each byte's bits too; a part word at its end as it is); else as on
+    the wire."""
+    if size % 8:
+        return hexs
+    b, k = bytes.fromhex(hexs), size // 8
+    out = bytearray()
+    for i in range(0, len(b), k):
+        c = b[i:i + k]
+        out += bytes(REV8[x] for x in reversed(c)) if len(c) == k else c
+    return out.hex()
+
+
+I2C_TEN_BIT = 0b11110        # an address byte's high five bits naming a 10-bit address (its two highest bits after)
+
+
+def ten_bit(txs: list[dict]) -> list[dict]:
+    """I2C transactions with 10-bit addresses (a hint's `addr_bits`: 10): a write whose address byte is 11110xx0 takes
+    its first byte for the address's low eight (addr: the ten bits, addr_ack: both acknowledged, bytes and acks after
+    it); a read whose address byte is 11110xx1 at a repeated START just after such a write of the same high bits reads
+    from that address. Each so read has `addr_bits`: 10; the others (7-bit addresses on the same bus) as they are."""
+    out, last = [], None
+    for t in txs:
+        a, prev, last = t.get("addr"), last, None
+        if a is not None and a >> 2 == I2C_TEN_BIT:
+            hi = a & 3
+            if t.get("rw") == "write" and len(t.get("bytes") or "") >= 2:
+                t = {**t, "addr": hi << 8 | int(t["bytes"][:2], 16), "addr_ack": bool(t["addr_ack"] and t["acks"][0]),
+                     "bytes": t["bytes"][2:], "acks": t["acks"][1:], "addr_bits": 10}
+                last = t["addr"]
+            elif t.get("rw") == "read" and t.get("start_cond") == "Sr" and prev is not None and prev >> 8 == hi:
+                t = {**t, "addr": prev, "addr_bits": 10}
+        out.append(t)
+    return out
+
+
 def _words(n, size: int) -> list[dict]:
     lay = n.layers
     fr, sb = lay["frames"], lay["bits"]
@@ -99,8 +141,11 @@ def layers_of(n, up=None) -> dict:
                                     **({"clock_lost": t["clock_lost"]} if "clock_lost" in t else {})}
                                    if t.get("complete") is False else {})}
                                for t in n.output.items if "addr" in t]
+        if n.params.get("addr_bits") == 10:
+            out["transactions"] = ten_bit(out["transactions"])
     elif a == "spi":
-        out["words"] = _words(n, 8)
+        size = int(n.params.get("word_bits") or 8)        # a hint's word size (staged.spi_given)
+        out["words"] = _words(n, size)
         fr, sb = n.layers["frames"], n.layers["bits"]
         tr = []
         for i, (x, y) in enumerate(fr.bounds.tolist()):
@@ -114,10 +159,10 @@ def layers_of(n, up=None) -> dict:
         if n.params.get("bit_order") == "lsb":
             # each word least significant bit first, as the hints say the bus sends them (staged.lsb_first)
             for w in out["words"]:
-                w["value"] = REV8[w["value"] & 0xFF]
+                w["value"] = rev_word(w["value"], size)
             for rec in tr:
                 for pin in n.output.items["lines"]:
-                    rec[pin] = bytes(REV8[b] for b in bytes.fromhex(rec[pin])).hex()
+                    rec[pin] = rev_transfer(rec[pin], size)
         view = getattr(sb, "view", None)                  # the modes a receiver could read the lines in, from them
         if view is not None and sb.select:
             try:

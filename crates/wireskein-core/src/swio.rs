@@ -235,13 +235,28 @@ fn read(ch: &Channel, n: i64, rate: f64) -> Option<Candidate> {
     let structured = lens.iter().filter(|n| ours(n)).count() as f64 / lens.len() as f64;
     let pulses = lens.iter().filter(|n| ours(n)).sum::<usize>() as f64 / lens.iter().sum::<usize>().max(1) as f64;
     let known = tx.iter().filter(|x| x["reg"] != Value::Null).count() as f64 / tx.len() as f64;
-    // many reads and writes of known DM registers do not come by chance however much else the pin carries
+    // many reads and writes of known DM registers do not come by chance however much else the pin carries; each
+    // distinct access once (one read again tells nothing new: a UART's short answers sent again and again held two
+    // of 41 pulses each at a Debug Module's address by chance, six times each - 12 accesses, 0.82, the line's UART
+    // left out; Python's)
+    let distinct = tx
+        .iter()
+        .map(|x| {
+            (
+                x["op"].to_string(),
+                x["addr"].to_string(),
+                x["data"].to_string(),
+                x.contains_key("fast"),
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     let dilute = if pulses >= SHARE {
-        pulses.max(1.0 - (-(tx.len() as f64) / MANY).exp())
+        pulses.max(1.0 - (-(distinct as f64) / MANY).exp())
     } else {
         pulses
     };
-    let score = known * (0.5 + 0.5 * dilute) * (1.0 - 0.5f64.powf(tx.len() as f64 / 4.0));
+    let score = known * (0.5 + 0.5 * dilute) * (1.0 - 0.5f64.powf(distinct as f64 / 4.0));
     let split_ns = (ps.split / rate * 1e9 * 10.0).round_ties_even() / 10.0;
     let ev = obj(vec![
         ("frames", json!(lens.len())),
@@ -250,6 +265,7 @@ fn read(ch: &Channel, n: i64, rate: f64) -> Option<Candidate> {
         ("dmi", json!(tx.len())),
         ("dm_addr", json!(known)),
         ("split_ns", json!(split_ns)),
+        ("dmi_distinct", json!(distinct)),
     ]);
     let mut c = candidate(
         "swio",
@@ -316,5 +332,33 @@ mod tests {
         assert_eq!(d[0]["reg"], "dmcontrol");
         assert_eq!(d[3]["data"], 0xCAFE_F00Du32);
         assert_eq!(d[3]["fast"], true);
+        assert_eq!(c[0].evidence["dmi_distinct"], 4);
+    }
+
+    #[test]
+    fn an_access_read_again_counts_once() {
+        // two accesses sent again and again (a line of other pulses repeating two 41-pulse groups at a Debug Module's
+        // addresses by chance): 12 accesses, 2 distinct, scored as 2
+        let (mut e, mut t) = (vec![], 1000i64);
+        let access = |addr: u32, data: u32| -> Vec<bool> {
+            let mut f = vec![true];
+            f.extend((0..7).rev().map(|q| (addr >> q) & 1 == 1));
+            f.push(false);
+            f.extend((0..32).rev().map(|q| (data >> q) & 1 == 1));
+            f
+        };
+        for k in 0..12 {
+            for b in access(if k % 2 == 0 { 0x11 } else { 0x04 }, 0x0038_2c82) {
+                e.extend([t, t + if b { 3 } else { 12 }]);
+                t += 20;
+            }
+            t += 300;
+        }
+        let v = View::new(10e6, t + 100, vec![Channel::new("DIO", 1, &e)]).unwrap();
+        let c = candidates(&v);
+        assert_eq!(c[0].evidence["dmi"], 12);
+        assert_eq!(c[0].evidence["dmi_distinct"], 2);
+        // known 1, the frames all the pulses: 1 x (1 - 0.5^(2/4))
+        assert!((c[0].score - (1.0 - 0.5f64.powf(0.5))).abs() < 1e-9, "{}", c[0].score);
     }
 }

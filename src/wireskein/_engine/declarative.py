@@ -679,9 +679,8 @@ class DeclarativePlugin:
         return cls(defs.read(path, "protocol"), name)
 
     # ---------------- word-based ----------------
-    def _words(self, fr, row):
-        w = self.spec["word"]
-        size = int(w["bits"])
+    def _words(self, fr, row, size: int | None = None):
+        size = size or int(self.spec["word"]["bits"])
         return typed.words(fr, size, row), size
 
     def _run_words(self, c, fr, g):
@@ -694,6 +693,11 @@ class DeclarativePlugin:
         if not keep.any() and not tail:
             return []
         rule = sp["frame"]["length"]
+        # the bits of a word the hints give this protocol's bus (an SPI's word_bits: staged.spi_given): its words of
+        # that size, its frames whole words of it
+        size_given = (getattr(sb, "words_given", None) or {}).get(self.name)
+        if size_given:
+            rule = f"{size_given}n"
         fits = _lengths_ok(rule, lens[keep])
         # the length rule asked of the frames the capture holds whole, where it holds any (a select's window or a
         # burst it starts or ends in holds a part of its transfer, its length no sign of how it was read: the Rust
@@ -711,7 +715,7 @@ class DeclarativePlugin:
         records, n_words, check_hits, check_total = [], 0, 0, 0
         per_pin = {}
         for row in rows:
-            w, size = self._words(fr, row)
+            w, size = self._words(fr, row, size_given)
             vals, fof = w.values, w.frame_of
             n_words += len(vals)
             for f in checks:
@@ -734,7 +738,13 @@ class DeclarativePlugin:
         of0 = by_frame(vals0, fof0)
         # the fields the records take, over all the words at once (a long capture has millions of words)
         src_arr = lambda vals, name: _field_arr(vals, byte_field[name]) if name in byte_field else vals  # noqa: E731
-        if rest and sp["frame"].get("per_data_pin"):
+        if rest and sp["frame"].get("per_data_pin") and size_given:
+            # (the transfers' bytes as on the wire, whatever the words' size)
+            rest_of = {}
+            for row in rows:
+                wb = typed.words(fr, 8, row)
+                rest_of[sb.data[row]] = by_frame(wb.values.astype(np.uint8), wb.frame_of)
+        elif rest and sp["frame"].get("per_data_pin"):
             rest_of = {pin: by_frame((src_arr(vals, rest["from"]) & 0xFF).astype(np.uint8), fof)
                        for pin, (vals, fof) in per_pin.items()}
         elif rest:
@@ -1161,7 +1171,9 @@ class DeclarativePlugin:
             params = {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}
         else:
             roles = {sp["roles"]["data"]: src.pin}
-            params = {"declared": self.path, "idle": src.idle, "bitrate": _refined_bitrate(src, spans), **self._ext}
+            # (the bit rate the hints give, where they do: read at it, as the Rust core tells it)
+            rate = src.bitrate() if getattr(src, "given_rate", False) else _refined_bitrate(src, spans)
+            params = {"declared": self.path, "idle": src.idle, "bitrate": rate, **self._ext}
         return [Node(self.name, params, roles, Stream("records", recs), m, layer_score=score, total=score)]
 
     def run(self, c, fr, g):
@@ -1232,7 +1244,13 @@ def _adapt_spi(c, fr, n):
     clk_lv = c.sv.features[sb.clock].idle_level or 0
     want = 1 if sb.sample_edge == "rise" else 0
     n.metrics["mode"] = clk_lv * 2 + (0 if (want == 1) != bool(clk_lv) else 1)
-    n.params.update(bit_order="msb", cs_active=None, delimiter=fr.delimiter)
+    n.params.update(bit_order="msb", delimiter=fr.delimiter)
+    # (the select's active level, where a select frames the transfers: as the Rust core's)
+    if sb.select and fr.active is not None:
+        n.params["cs_active"] = int(fr.active)
+    size = (getattr(sb, "words_given", None) or {}).get("spi")
+    if size:
+        n.params["word_bits"] = int(size)
     roles = {"clk": sb.clock, **({"cs": sb.select} if sb.select else {})}
     for i, d in enumerate(sb.data):
         roles[f"data{i}"] = d

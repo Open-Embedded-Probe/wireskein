@@ -94,6 +94,7 @@ class Frames:
     # select / gap: per frame, whether the capture cuts it (a select's window from the capture's start or to its end, a
     # burst of the clock nearer either than CUT_HALVES half periods): it holds a part of its transfer only. None: none
     cut: np.ndarray | None = None
+    active: int | None = None   # select: the select's active level its windows are of
 
     def closed(self) -> "Frames":
         """Without the open last frame (for consumers that only take whole frames)."""
@@ -241,16 +242,17 @@ def async_symbols(cap, sv: Survey, pin: str) -> AsyncSymbols | None:
 
 
 def select_level(start: np.ndarray, length: np.ndarray, level: np.ndarray, t: np.ndarray, n: int,
-                 shortest: float = 0.0):
+                 shortest: float = 0.0, active: int | None = None):
     """The select line's active level and its windows: (active, inside, k, windows). Decided from how the line frames
     the clock, not from its own idle estimate (a sparse line with long selections looks "idle" at its active level).
     A level's windows frame the clock when they hold it, each one (a selection is a transfer) and tightly (from just
     before its first clock to just after its last): the share of its whole windows (not cut by the capture's ends)
     holding clock edges, times how much of those windows the clocked span fills. Holding more of the clock alone is
     not it: with two targets on one bus, the other's transfers fall in this select's idle level, often more of them.
-    Windows shorter than `shortest` (a spike on the line: no selection) count for neither."""
+    Windows shorter than `shortest` (a spike on the line: no selection) count for neither. `active`: the level the hints
+    give (`cs_active`), taken as it is."""
     best = None
-    for active in (0, 1):
+    for active in ((0, 1) if active not in (0, 1) else (active,)):
         act = level == active
         win = np.stack([start[act], start[act] + length[act]], 1)
         inside, k = K.in_windows(win, t)
@@ -282,7 +284,9 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
         from dataclasses import replace
         s = replace(s, edges=V.gated(s.edges, max(2.0, ci.period / V.GATE)))
     start, length, level = s.runs(cap.n_samples)
-    inside, k, win = select_level(start, length, level, sb.t, cap.n_samples)[1:]
+    # (the select's active level the hints give the bus, where they do: staged.spi_given)
+    active, inside, k, win = select_level(start, length, level, sb.t, cap.n_samples,
+                                          active=getattr(sb, "cs_active", None))
     bounds, cuts = [], []
     if inside.any():
         ks = k[inside]
@@ -296,7 +300,8 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
                 # (a window from the capture's start or to its end: its transfer cut)
                 a, b = win[k[seg[0]]]
                 cuts.append(bool(a <= 0 or b >= cap.n_samples))
-    return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), cut=np.asarray(cuts, bool))
+    return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), cut=np.asarray(cuts, bool),
+                  active=int(active))
 
 
 SELECT_MIN_BITS = 2     # bits a select's window holds at least for a frame
@@ -901,6 +906,7 @@ class NrzBits:
     t: np.ndarray               # int64 sample of each bit
     bounds: np.ndarray          # (n_frames, 2) [first, next_start)
     rate: float                 # sample rate
+    given_rate: bool = False    # the bit time the hints give (CAN's `bitrate`): read at it alone
 
     def bitrate(self) -> float:
         return self.rate / float(np.median(self.units))
@@ -934,4 +940,4 @@ def nrz_bits(cap, sv: Survey, rb: RateBlocks, idle_bits: int = 10) -> NrzBits | 
     if not bounds:
         return None
     return NrzBits(rb.pin, rb.idle, [u for _, _, u in rb.blocks], np.concatenate(bits), np.concatenate(ts),
-                   np.array(bounds, dtype=np.int64), cap.rate)
+                   np.array(bounds, dtype=np.int64), cap.rate, bool((rb.given or {}).get("can_bitrate")))

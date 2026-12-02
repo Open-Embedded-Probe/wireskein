@@ -119,7 +119,7 @@
     "i2c.transaction": {
       "required": {"s": "int", "e": "int", "addr": "int", "rw": "str", "addr_ack": "bool", "bytes": "str", "acks": "[bool]",
                    "start_cond": "str", "end_cond": "str|null", "scl_low_ticks": "num", "scl_waits": "[i2c.scl_wait]"},
-      "optional": {"restored": "[int]", "complete": "bool", "pending_bits": "[int]", "clock_lost": "int"}
+      "optional": {"restored": "[int]", "complete": "bool", "pending_bits": "[int]", "clock_lost": "int", "addr_bits": "int"}
     },
     "i2c.scl_wait": {
       "required": {"after_word": "int", "bit": "int", "ticks": "int", "s": "int"}

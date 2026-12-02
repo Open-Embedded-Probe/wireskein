@@ -158,8 +158,12 @@
   割合（`explained`）を掛け、ヒントが外す読みは線を取らないようにした。同じ形の「UART 1 本＋無関係なクロック」（10 kBd
   と、ビットを割り切る 50 kHz）は、UART のビットがクロックの 2 周期以上で両方きれいなら、クロックのデータとしての
   付き方を UART に効かせない形で直した（両エンジン）。
-  **残り**: 生成の短い応答で SWIO が有力 0.75 になる組がある（Rust の同じ規則、SWIO の点数の側）。CAN の `bitrate` は
-  絞るだけで、その速さで読み直さない。SPI の語の大きさ・`cs_active`、I2C の 10 ビットの番地はヒントで効かない。
+  （§66 の残りも済み、rust-plan §67: 雑音で切れた SENT のメッセージの二重の数え、短い応答の SWIO、CAN の `bitrate` で
+  読む、SPI の `word_bits`・`cs_active`、I2C の `addr_bits`）
+  **残り**（§67）: 雑音の縁が SENT の `explained` の分母に入り、確かめの組の雑音の SENT 2 本は有力のまま（二重の数えは
+  主な原因でなかった。雑音を除いた見方でも読むか、雑音の縁を数えない形）。短い数字の応答（10 kBd）の生成 300 本のうち 1 本（rx-3217）を両エンジンとも何も主張しない。SPI の
+  語が 8 の倍数でないときの `transfers` は線の上のバイトのまま（`lsb` でも並べ替えない）。10 ビットの番地は
+  transactions を読み替えるだけで、I2C の点数（番地の数、`i2c_addresses`）は 7 ビットの見え方のまま。
 - （済み、2026-12-02、rust-plan §66）**ヒントの設定はボーレートしか効かない**: バスの `params` と線のヒントのキーを
   両エンジンで設定として読み、UART の `data_bits`・`parity`・`stop_bits`・`idle`・`baud`、SPI の `mode`（`cpol`・`cpha`・
   `sample_edge`）・`bit_order`、I2C の `freq_hz`、CAN の `bitrate` で読みを絞る（docs/analysis-format.md §4.1）。GUI の

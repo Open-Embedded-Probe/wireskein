@@ -311,7 +311,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             ("rgb_led", &|| rgbled::candidates(view)),
             ("ps2", &|| ps2::candidates(view)),
             ("swd", &|| swd::candidates(view)),
-            ("can", &|| can::candidates(view)),
+            ("can", &|| can::candidates_given(view, &h.can_bitrates())),
         ];
         return readers
             .iter()
@@ -321,7 +321,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     }
     let mut cands = uart::candidates_with(view, &h.uart_given());
     cands.extend(i2c::candidates_named(view, &h.i2c_named, &h.i2c_freq()));
-    cands.extend(spi::candidates_given(view, &h.spi_edges()));
+    cands.extend(spi::candidates_given(view, &h.spi_given()));
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
     specific.extend(jtag::candidates_of(&groups));
@@ -376,7 +376,7 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
     cands.extend(rgbled::candidates(view));
     cands.extend(ps2::candidates(view));
     cands.extend(swd::candidates(view));
-    cands.extend(can::candidates(view));
+    cands.extend(can::candidates_given(view, &h.can_bitrates()));
     // (an unknown framing has no check of its own: not on a clock put on a grid, which any clock fits - the known
     // framings' checks tell there whether the grid was the clock's)
     let plain: Vec<clocked::Group> = groups.into_iter().filter(|g| g.how != spi::GRIDDED).collect();
@@ -467,6 +467,22 @@ pub fn spi_edge(p: &serde_json::Map<String, serde_json::Value>) -> Option<&'stat
         (int("cpol")?, int("cpha")?)
     };
     Some(if cpol == cpha { "rise" } else { "fall" })
+}
+
+/// The select's active level a hint's SPI settings give (`cs_active`: 0 or 1).
+pub fn spi_cs_active(p: &serde_json::Map<String, serde_json::Value>) -> Option<u8> {
+    p.get("cs_active")
+        .and_then(|v| v.as_f64())
+        .filter(|&a| a == 0.0 || a == 1.0)
+        .map(|a| a as u8)
+}
+
+pub const SPI_WORD_BITS: (usize, usize) = (2, 64); // the bits of an SPI's word a hint may give
+
+/// The bits of a word a hint's SPI settings give (`word_bits`: a whole number, 2 to 64).
+pub fn spi_word_bits(p: &serde_json::Map<String, serde_json::Value>) -> Option<usize> {
+    let w = p.get("word_bits").and_then(|v| v.as_f64())?;
+    (w.fract() == 0.0 && (SPI_WORD_BITS.0 as f64..=SPI_WORD_BITS.1 as f64).contains(&w)).then_some(w as usize)
 }
 
 pub const SETTING_RATE_TOL: f64 = 0.03; // a reading's rate (a UART's baud, CAN's bitrate) this near the one given
@@ -625,14 +641,37 @@ impl Hints {
         out
     }
 
-    /// The sampling edge (rise: true) the hints give each SPI clock (a line of an SPI setting in the role `clk`).
-    pub fn spi_edges(&self) -> std::collections::BTreeMap<String, bool> {
+    /// What the hints give each line of an SPI bus (Python's `staged.spi_given`): the sampling edge of its mode
+    /// (rise: true), its select's active level (`cs_active`), its words' bits (`word_bits`), each line's settings
+    /// merged; the clock's say how the bus is read, a select's its active level.
+    pub fn spi_given(&self) -> std::collections::BTreeMap<String, spi::Given> {
         let mut out = std::collections::BTreeMap::new();
         for s in self.settings.iter().filter(|s| s.protocol == "spi") {
-            if let Some(clk) = s.roles.get("clk")
-                && let Some(e) = spi_edge(&self.given("spi", [clk.as_str()]))
-            {
-                out.insert(clk.clone(), e == "rise");
+            for l in s.roles.values() {
+                let g = self.given("spi", [l.as_str()]);
+                let given = spi::Given {
+                    rise: spi_edge(&g).map(|e| e == "rise"),
+                    cs_active: spi_cs_active(&g),
+                    word_bits: spi_word_bits(&g),
+                };
+                if given != spi::Given::default() {
+                    out.insert(l.clone(), given);
+                }
+            }
+        }
+        out
+    }
+
+    /// The nominal bit rate the hints give each CAN line (`bitrate`): read at it.
+    pub fn can_bitrates(&self) -> std::collections::BTreeMap<String, f64> {
+        let mut out = std::collections::BTreeMap::new();
+        for s in self.settings.iter().filter(|s| s.protocol == "can") {
+            for l in s.roles.values() {
+                if let Some(b) = self.given("can", [l.as_str()]).get("bitrate").and_then(|v| v.as_f64())
+                    && b > 0.0
+                {
+                    out.insert(l.clone(), b);
+                }
             }
         }
         out
@@ -684,13 +723,32 @@ impl Hints {
                 }
                 true
             }
-            "spi" => spi_edge(&g).is_none_or(|e| c.params.get("sample_edge").and_then(|v| v.as_str()) == Some(e)),
+            "spi" => {
+                let int = |k: &str| c.params.get(k).and_then(|v| v.as_u64());
+                spi_edge(&g).is_none_or(|e| c.params.get("sample_edge").and_then(|v| v.as_str()) == Some(e))
+                    // (a reading with no select has no active level to keep to)
+                    && spi_cs_active(&g).is_none_or(|a| int("cs_active").is_none_or(|x| x == a as u64))
+                    && spi_word_bits(&g).is_none_or(|w| {
+                        // (a shared bus's targets carry their own)
+                        c.params.contains_key("targets") || int("word_bits").unwrap_or(8) == w as u64
+                    })
+            }
             "can" => g
                 .get("bitrate")
                 .and_then(|v| v.as_f64())
                 .is_none_or(|b| near(c.params.get("bitrate").and_then(|v| v.as_f64()), b)),
             _ => true,
         }
+    }
+
+    /// An I2C reading the hints say addresses its targets with 10 bits (`addr_bits`: 10).
+    pub fn i2c_ten_bit(&self, c: &Candidate) -> bool {
+        c.protocol == "i2c"
+            && self
+                .given("i2c", c.roles.values().map(|s| s.as_str()))
+                .get("addr_bits")
+                .and_then(|v| v.as_f64())
+                == Some(10.0)
     }
 
     /// An SPI reading the hints say sends each word least significant bit first (`bit_order`: lsb).
@@ -803,8 +861,14 @@ pub fn readings(view: &View, hints: &serde_json::Value) -> Vec<Candidate> {
             .filter(|(r, _)| r.starts_with("data") || *r == "mosi" || *r == "miso")
             .map(|(_, l)| l.clone())
             .collect();
-        c.layers = claim::lsb_first(&c.layers, &data);
+        let word = c.params.get("word_bits").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+        c.layers = claim::lsb_first(&c.layers, &data, word);
         c.params.insert("bit_order".into(), serde_json::json!("lsb"));
+    }
+    // an I2C's 10-bit addresses the hints give: its transactions read so
+    for c in cands.iter_mut().filter(|c| h.i2c_ten_bit(c)) {
+        c.layers = claim::i2c_ten_bit(&c.layers);
+        c.params.insert("addr_bits".into(), serde_json::json!(10));
     }
     cands
 }
@@ -892,7 +956,7 @@ mod tests {
         )));
         assert!(h.allows(&c("can", &[("data", "E")], json!({"bitrate": 505000.0}))));
         assert!(!h.allows(&c("can", &[("data", "E")], json!({"bitrate": 250000.0}))));
-        assert_eq!(h.spi_edges().get("C"), Some(&false));
+        assert_eq!(h.spi_given().get("C").and_then(|g| g.rise), Some(false));
         assert_eq!(h.uart_given()["A"].lengths, vec![10]);
         assert!(h.lsb_first(&c("spi", &[("clk", "C"), ("data0", "D")], json!({}))));
         assert_eq!(
@@ -904,7 +968,7 @@ mod tests {
             r#"{"words":[{"pin":"D","s":1,"e":2,"value":1}],"transfers":[{"s":1,"D":"01c0","e":2}]}"#.into(),
         );
         assert_eq!(
-            claim::lsb_first(&lay, &["D".into()]).get(),
+            claim::lsb_first(&lay, &["D".into()], 8).get(),
             r#"{"words":[{"pin":"D","s":1,"e":2,"value":128}],"transfers":[{"s":1,"D":"8003","e":2}]}"#
         );
     }

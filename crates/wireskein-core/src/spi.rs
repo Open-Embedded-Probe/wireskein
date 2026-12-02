@@ -129,7 +129,8 @@ pub(crate) fn clock_of(ch: &Channel, clean: Clean, how: usize) -> Option<Clock> 
 /// The windows (start, end), and the select's active level where there is one.
 type Windows = (Vec<(i64, i64)>, Option<u8>);
 
-fn windows(ck: &Clock, cs: Option<&Channel>, n: i64) -> Option<Windows> {
+/// `active`: the select's active level the hints give (`cs_active`), taken as it is.
+fn windows(ck: &Clock, cs: Option<&Channel>, n: i64, active: Option<u8>) -> Option<Windows> {
     let ce = &ck.edges;
     if let Some(cs) = cs {
         let ke = deglitch(cs.edges, (2.0 * ck.half) as i64);
@@ -157,7 +158,10 @@ fn windows(ck: &Clock, cs: Option<&Channel>, n: i64) -> Option<Windows> {
                 }
             }
         }
-        let act = if (snug[1], cnt[1]) > (snug[0], cnt[0]) { 1 } else { 0 };
+        let act = match active {
+            Some(a) => (a & 1) as usize,
+            None => usize::from((snug[1], cnt[1]) > (snug[0], cnt[0])),
+        };
         let w = (0..bounds.len() - 1)
             .filter(|&i| (cs.initial as usize + i) & 1 == act)
             .map(|i| (bounds[i], bounds[i + 1]))
@@ -259,6 +263,8 @@ struct Pending {
     des: Vec<Vec<i64>>,
     cpol: u8,
     active: Option<u8>,
+    /// bits a word (8; the hints' `word_bits`)
+    word: usize,
 }
 
 /// The modes a receiver could read the lines in (Python's `timing.spi_modes` and `modes_ok`, its `modes` and
@@ -344,22 +350,32 @@ fn bits_of(clk: &Channel, ck: &Clock, datas: &[&Channel], p: Pending, deglitch: 
             .collect(),
         frames: p.frames,
         conditions: vec![],
-        word: 8,
+        word: p.word,
     }
 }
 
-/// The SPI reading of (clk, cs, data lines), or None; on the edge `forced` (rise: true) where the hints give the
-/// bus's mode, else on the one the lines say.
+/// What the hints give an SPI bus (by its clock): its sampling edge (rise: true; its mode), its select's active
+/// level, the bits of its words.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Given {
+    pub rise: Option<bool>,
+    pub cs_active: Option<u8>,
+    pub word_bits: Option<usize>,
+}
+
+/// The SPI reading of (clk, cs, data lines), or None; under what the hints give the bus (`given`: on the sampling
+/// edge of its mode, its select active at the level given, its words of the bits given), else as the lines say.
 fn read(
     view: &View,
     clk: &Channel,
     ck: &Clock,
     cs: Option<&Channel>,
     datas: &[&Channel],
-    forced: Option<bool>,
+    given: Given,
 ) -> Option<(Candidate, Pending)> {
     let n = view.n_samples;
-    let (w, active) = windows(ck, cs, n)?;
+    let word = given.word_bits.unwrap_or(8);
+    let (w, active) = windows(ck, cs, n, given.cs_active)?;
     if w.is_empty() {
         return None;
     }
@@ -393,7 +409,7 @@ fn read(
     if dr.is_nan() {
         return None;
     }
-    let rise = forced.unwrap_or(dr >= df);
+    let rise = given.rise.unwrap_or(dr >= df);
     let take = if rise { &ck.rises } else { &ck.falls };
     // the clock's idle level: where it rests before most windows (a capture starting inside a transfer has the
     // clock anywhere before its first)
@@ -478,7 +494,15 @@ fn read(
                 .iter()
                 .map(|c| c.iter().fold(0u8, |acc, &b| (acc << 1) | b))
                 .collect();
-            values.extend(bytes.iter().map(|&b| b as i64));
+            // (the words for their values' spread: bytes, or the words of the bits the hints give)
+            if word == 8 {
+                values.extend(bytes.iter().map(|&b| b as i64));
+            } else {
+                values.extend(
+                    bits.chunks_exact(word)
+                        .map(|c| c.iter().fold(0i64, |acc, &b| (acc << 1) | b as i64)),
+                );
+            }
             tr.insert(
                 d.name.to_string(),
                 json!(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()),
@@ -498,7 +522,7 @@ fn read(
     } else {
         counts.iter().zip(&cut).filter(|(_, c)| !**c).map(|(&k, _)| k).collect()
     };
-    let whole = kept.iter().filter(|&&c| c % 8 == 0).count() as f64 / kept.len() as f64;
+    let whole = kept.iter().filter(|&&c| c.is_multiple_of(word)).count() as f64 / kept.len() as f64;
     let covered = counts.iter().sum::<usize>() as f64 / (take.len() - single).max(1) as f64;
     // the data's changes inside the windows, and at most one a clock period there
     let mut inside = vec![];
@@ -545,7 +569,12 @@ fn read(
     };
     // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
     // data pin: two lines read together are twice the evidence)
-    let words: usize = counts.iter().filter(|&&c| c % 8 == 0).map(|&c| c / 8).sum::<usize>() * datas.len();
+    let words: usize = counts
+        .iter()
+        .filter(|&&c| c.is_multiple_of(word))
+        .map(|&c| c / word)
+        .sum::<usize>()
+        * datas.len();
     let quantity = 1.0 - (-(words as f64) / SCALE).exp();
     // a select frames every burst of the clock (one outside its windows is another target's, or it is no select),
     // its windows hold the clock (a window with none is another target's selection) snugly (the margins before and
@@ -655,6 +684,9 @@ fn read(
     if let Some(a) = active {
         params.insert("cs_active".into(), json!(a));
     }
+    if let Some(w) = given.word_bits {
+        params.insert("word_bits".into(), json!(w));
+    }
     let mut evidence = Map::new();
     evidence.insert("mode".into(), json!(mode));
     for (k, x) in [
@@ -682,7 +714,7 @@ fn read(
     evidence.insert("frames_whole".into(), json!(whole_n.len()));
     evidence.insert(
         "frames_fit".into(),
-        json!(whole_n.iter().filter(|&&c| c % 8 == 0).count()),
+        json!(whole_n.iter().filter(|&&c| c.is_multiple_of(word)).count()),
     );
     evidence.insert("unexplained".into(), json!(unexplained));
     if let Some(l) = left_out {
@@ -709,6 +741,7 @@ fn read(
             des,
             cpol,
             active,
+            word,
         },
     ))
 }
@@ -719,8 +752,8 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     candidates_given(view, &Default::default())
 }
 
-/// As `candidates`, each clock in `edges` read on the edge given (rise: true; the mode the hints give its bus).
-pub fn candidates_given(view: &View, edges: &std::collections::BTreeMap<String, bool>) -> Vec<Candidate> {
+/// As `candidates`, each clock in `given` read under what the hints give its bus (`Given`).
+pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, Given>) -> Vec<Candidate> {
     // (each reading kept with its bits and its modes' members, written as JSON for the readings kept only)
     // (and its transfers' windows, a target's selections where the bus is shared)
     type Kept = (Candidate, Sampled, String, Win);
@@ -798,6 +831,7 @@ pub fn candidates_given(view: &View, edges: &std::collections::BTreeMap<String, 
     }
     for s in &seen {
         let (how, clk, ck) = (s.how, s.clk, &s.ck);
+        let g = given.get(clk.name).copied().unwrap_or_default();
         // the data lines as this view settles them, and with only their pulses of a tick out: a line beside the
         // clock takes crosstalk's pulses at the clock's very edges, which a wide merging of bounces (a rebuilt
         // clock's) takes out with the data's own changes near them; both read, the better reading kept
@@ -853,12 +887,19 @@ pub fn candidates_given(view: &View, edges: &std::collections::BTreeMap<String, 
                 .chain(once.iter().filter(|c| c.name != clk.name).map(Some))
                 .collect();
             for cs in selects {
+                // (the select's active level the hints give it, or its bus)
+                let g = Given {
+                    cs_active: cs
+                        .and_then(|c| given.get(c.name).and_then(|x| x.cs_active))
+                        .or(g.cs_active),
+                    ..g
+                };
                 // (and, under a select, the lines changing inside its windows only, where the clock is a few samples a
                 // period: its data's changes gather at no phase a bounce does not blur, but its select holds them)
                 let mut keep = keep.clone();
                 if let Some(c) = cs
                     && ck.half <= SELECTED_FAST
-                    && let Some((w, _)) = windows(ck, Some(c), view.n_samples)
+                    && let Some((w, _)) = windows(ck, Some(c), view.n_samples, g.cs_active)
                 {
                     for (i, d) in lines.iter().enumerate() {
                         if d.name == clk.name
@@ -904,7 +945,7 @@ pub fn candidates_given(view: &View, edges: &std::collections::BTreeMap<String, 
                     sets.push(set);
                 }
                 for set in sets {
-                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, edges.get(clk.name).copied()) {
+                    if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, g) {
                         c.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
@@ -1310,7 +1351,8 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
                     .position(|x| std::ptr::eq(x, c))
                     .and_then(|i| windows.get(i))
             {
-                trim(&mut lay, &mut evidence, w, gone);
+                let word = c.params.get("word_bits").and_then(|x| x.as_u64()).unwrap_or(8) as usize;
+                trim(&mut lay, &mut evidence, w, gone, word);
             }
             targets.push(
                 json!({"roles": c.roles, "score": score, "params": c.params, "evidence": evidence, "layers": lay}),
@@ -1347,7 +1389,7 @@ fn outside_of(w: &Win, taken: &[(i64, i64)]) -> Vec<bool> {
 /// A target read without its select, as its claim on a shared bus (Python's `staged._outside`): its transfers in
 /// the windows `gone` left out (another target's, read by its own claim), its lower layers' items inside them too,
 /// its frame counts (`frames`, `frames_whole`, `frames_fit`: `wireskein_analysis::read_fit`) of the windows kept.
-fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[bool]) {
+fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[bool], word: usize) {
     if !gone.iter().any(|&g| g) {
         return;
     }
@@ -1383,7 +1425,7 @@ fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[boo
     evidence.insert("frames_whole".into(), json!(whole.len()));
     evidence.insert(
         "frames_fit".into(),
-        json!(whole.iter().filter(|&&k| k % 8 == 0).count()),
+        json!(whole.iter().filter(|&&k| k.is_multiple_of(word)).count()),
     );
 }
 

@@ -547,9 +547,10 @@ fn nominal_refit(ch: &Channel, idle: u8, u: f64, frames: &[Map<String, Value>]) 
 /// tried in turn up to a nominal rate of 1 Mb/s, read with FD's frames at each data rate; the first bit time an FD
 /// frame is read at. A line read as classic CAN at its own unit is no FD's. The evidence: each distinct frame's CRC
 /// and an FD frame's stuff count.
-fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64]) -> Option<Candidate> {
+/// `given`: u0 is the nominal bit time the hints give (`bitrate`): read at it alone, as it is.
+fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64], given: bool) -> Option<Candidate> {
     let mut bases = vec![u0];
-    if !inner.is_empty() {
+    if !inner.is_empty() && !given {
         let mut sorted = inner.to_vec();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let short = crate::kernels::quantile(&sorted, SHORT_PCT);
@@ -572,10 +573,14 @@ fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64]) -> Op
     let mut found = None;
     'bases: for &b0 in &bases {
         for &m in &FD_RATIOS {
-            if view.rate / (b0 * m) > MAX_NOMINAL {
+            if view.rate / (b0 * m) > MAX_NOMINAL || (given && m != 1.0) {
                 continue;
             }
-            let u = bit_time(ch, b0 * m, idle).unwrap_or(b0 * m);
+            let u = if given {
+                b0
+            } else {
+                bit_time(ch, b0 * m, idle).unwrap_or(b0 * m)
+            };
             if u < 2.0 || tried.iter().any(|&v| (u / v - 1.0).abs() < 0.03) {
                 continue;
             }
@@ -595,7 +600,7 @@ fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64]) -> Op
         }
     }
     let (u, frames, errors) = found?;
-    let u = nominal_refit(ch, idle, u, &frames);
+    let u = if given { u } else { nominal_refit(ch, idle, u, &frames) };
     let mut seen = std::collections::BTreeSet::new();
     let mut info = 0.0;
     for f in &frames {
@@ -651,6 +656,12 @@ fn fd_reading(view: &View, ch: &Channel, u0: f64, idle: u8, inner: &[f64]) -> Op
 
 /// The CAN readings of a part: each line at its bit time (its units' candidates, refitted), under its idle level.
 pub fn candidates(view: &View) -> Vec<Candidate> {
+    candidates_given(view, &Default::default())
+}
+
+/// As `candidates`, each line in `bitrates` read at the nominal bit rate given (the hints' `bitrate`, as a UART's
+/// baud: that bit time alone, not refitted; Python's rate blocks of the bit time given).
+pub fn candidates_given(view: &View, bitrates: &std::collections::BTreeMap<String, f64>) -> Vec<Candidate> {
     let mut out = vec![];
     for ch0 in &view.channels {
         if ch0.edges.len() < 40 {
@@ -669,7 +680,8 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
         }
         for (e, k) in views {
             let ch = Channel::new(ch0.name, ch0.initial, &e);
-            for mut c in read_line(view, &ch) {
+            let given = bitrates.get(ch0.name).filter(|&&b| b > 0.0).map(|&b| view.rate / b);
+            for mut c in read_line(view, &ch, given) {
                 if k != 0 {
                     c.params.insert("deglitch".into(), json!(k));
                 }
@@ -683,8 +695,9 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     out
 }
 
-/// The CAN readings of one line (a view of it): classic CAN at its bit time and CAN FD.
-fn read_line(view: &View, ch: &Channel) -> Vec<Candidate> {
+/// The CAN readings of one line (a view of it): classic CAN at its bit time and CAN FD; at the bit time `given` alone
+/// where the hints give one.
+fn read_line(view: &View, ch: &Channel, given: Option<f64>) -> Vec<Candidate> {
     let mut out = vec![];
     {
         let f = features(ch, view.n_samples);
@@ -712,12 +725,19 @@ fn read_line(view: &View, ch: &Channel) -> Vec<Candidate> {
             }
         }
         bases.extend(f.units.iter().take(3).map(|u| u.samples));
+        if let Some(u) = given {
+            bases = vec![u];
+        }
         for base in bases {
             let idle = f.idle;
             if base < 2.0 {
                 continue;
             }
-            let Some(u) = bit_time(ch, base, idle) else {
+            let Some(u) = (if given.is_some() {
+                Some(base)
+            } else {
+                bit_time(ch, base, idle)
+            }) else {
                 continue;
             };
             if u < 2.0 || view.rate / u > MAX_NOMINAL || tried.iter().any(|&v| (u / v - 1.0).abs() < 0.03) {
@@ -776,8 +796,11 @@ fn read_line(view: &View, ch: &Channel) -> Vec<Candidate> {
             });
         }
         out.extend(best);
-        if let Some(u0) = f.units.first().map(|x| x.samples).filter(|&x| x >= 1.0) {
-            out.extend(fd_reading(view, ch, u0, f.idle, &inner));
+        if let Some(u0) = given
+            .or_else(|| f.units.first().map(|x| x.samples))
+            .filter(|&x| x >= 1.0)
+        {
+            out.extend(fd_reading(view, ch, u0, f.idle, &inner, given.is_some()));
         }
     }
     out

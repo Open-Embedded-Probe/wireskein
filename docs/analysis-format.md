@@ -273,9 +273,9 @@ claimed only on its evidence, as any reading (a parity that does not hold leaves
 | Protocol | Settings |
 | --- | --- |
 | `uart` | `baud` (the bit time read at it), `data_bits` (5–9) and `parity` (`none`, `even`, `odd`): the character read at that length only, the parity read so (`none`: none looked for), `stop_bits` (1, 1.5, 2: a character the next one starts within its stop bits is not framed), `idle` (0: an inverted line; 1) |
-| `spi` | `mode` (0–3), or `cpol` and `cpha`, or `sample_edge`: read on that sampling edge only (rise for modes 0 and 3); `bit_order` (`msb`, `lsb`: each word read least significant bit first, its `words` and `transfers`, and `params.bit_order`) |
-| `i2c` | `freq_hz`: SCL's rate, how far a slow edge's crossings may spread in the input view (as decode's) |
-| `can` | `bitrate`: readings within 3 % of it only |
+| `spi` | `mode` (0–3), or `cpol` and `cpha`, or `sample_edge`: read on that sampling edge only (rise for modes 0 and 3); `cs_active` (0, 1; on the bus or its select's line): the select's windows at that level (`params.cs_active`); `word_bits` (2–64): words of that many bits (`words`, `params.word_bits`), a transfer fitting where its bits are whole words of it, `transfers` still the bytes as on the wire; `bit_order` (`msb`, `lsb`: each word read least significant bit first, its `words` and `transfers` - each word's bytes where a word is whole bytes - and `params.bit_order`) |
+| `i2c` | `freq_hz`: SCL's rate, how far a slow edge's crossings may spread in the input view (as decode's); `addr_bits` (7, 10): with 10, a transaction whose address byte is `11110xx0` takes its first byte for the address's low eight (`addr` the ten bits, `addr_ack` both acknowledged, `bytes` after it), a read `11110xx1` at a repeated START just after one of the same high bits reads from it; those have `addr_bits: 10`, 7-bit ones on the same bus as they are (`params.addr_bits`) |
+| `can` | `bitrate`: the line read at that nominal bit rate (as a UART's `baud`; an FD frame's data phase at its ratios to it), readings within 3 % of it only |
 
 A viewer keeps the hints it was given in the recording (`view/hints.json`, [file format](wireskein-format.md) §5.6).
 
@@ -309,8 +309,8 @@ Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where t
 - SPI: a fast clock sampled slowly may be read on the other edge (`bits.sample_edge`).
 - `params` and `evidence`: beyond the documented keys, each engine's own (I2C: Python `sample_edge`, `declared`, Rust
   `deglitch`, `clean`: `i2c_input` where read on the lines as an I2C input sees them, as Python's view of that name;
-  SPI: Python `cs_active` null where the level was not told, `declared`, `delimiter`, Rust `cs_active` the level
-  read, `clean`).
+  SPI: both `cs_active` the select's level read where there is a select, Python `declared`, `delimiter`, Rust
+  `clean`).
 - `bits.deglitch`: Python may give its view's name; RVSWD's `frames`: Python those its reading framed, Rust the
   START…STOP it read.
 
