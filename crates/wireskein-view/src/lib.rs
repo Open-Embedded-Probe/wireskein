@@ -43,6 +43,7 @@ pub mod compare;
 pub mod delay;
 pub mod digital;
 pub mod document;
+pub mod events;
 pub mod export;
 pub mod ext;
 pub mod hints;
@@ -70,6 +71,7 @@ pub mod text;
 pub mod text_checks;
 pub mod text_more;
 pub mod text_tools;
+pub mod text_windows;
 pub mod tiles;
 pub mod time;
 

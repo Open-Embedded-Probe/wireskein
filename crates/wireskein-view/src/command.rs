@@ -73,6 +73,8 @@ pub enum UiAction {
     /// the tabs (several recordings open, a session each: the frontend holds them)
     NewTab,
     CloseTab,
+    /// the tab in front in a window of its own (the desktop app), or opened in a new browser window (the web)
+    DetachTab,
     NextTab,
     PrevTab,
     /// a terminal panel (the frontend adds one: `Command::AddTerminal`, and shows it)
@@ -830,6 +832,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("tab.next", "Next tab", "次のタブ", Some("Alt+PageDown")),
     c("tab.prev", "Previous tab", "前のタブ", Some("Alt+PageUp")),
     c("tab.rename", "Rename the tab…", "タブの名前を変える…", None),
+    c(
+        "tab.detach",
+        "Open the tab in a new window",
+        "タブを新しいウィンドウで開く",
+        None,
+    ),
     c("time.start", "Time from the start", "時刻を先頭から", None),
     c(
         "time.trigger",

@@ -839,6 +839,7 @@ impl Session {
             "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),
             "delays.show" => Command::Ui(UiAction::ShowDelays),
             "tab.rename" => Command::Ui(UiAction::RenameTab),
+            "tab.detach" => Command::Ui(UiAction::DetachTab),
             "stats.export_csv" => Command::ExportTool {
                 table: crate::tables::ToolTable::Measures,
                 format: TableFormat::Csv,

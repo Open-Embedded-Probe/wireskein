@@ -284,3 +284,71 @@ fn measurements_of_a_range() {
     assert_eq!(get(&mut s, "/api/measure", "scope=selection").0, 400);
     assert_eq!(get(&mut s, "/api/measure", "lines=nope").0, 400);
 }
+
+#[test]
+fn what_changed_told_as_events() {
+    use wireskein_view::events::{EVERY, Watch};
+    let kinds = |v: &[Value]| {
+        v.iter()
+            .map(|e| e["kind"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut s = session();
+    run_jobs(&mut s);
+    let mut w = Watch::new();
+    // the first look tells nothing
+    assert!(w.poll(&s, 0.0).is_empty());
+    // a marker added, then taken away
+    s.apply(Command::AddMarker {
+        t: Some(5000),
+        name: Some("here".into()),
+    })
+    .unwrap();
+    let e = w.poll(&s, 0.1);
+    assert_eq!(kinds(&e), ["marker"]);
+    assert_eq!((e[0]["name"].clone(), e[0]["at"]["t"].clone()), (json!("here"), json!(5000)));
+    let id = e[0]["id"].as_u64().unwrap() as u32;
+    s.apply(Command::RemoveMarker(wireskein_view::markers::MarkerId(id)))
+        .unwrap();
+    assert_eq!(kinds(&w.poll(&s, 0.2)), ["marker_removed"]);
+    // the view moved: told at once, then at most every EVERY seconds (the last place once it is still)
+    s.apply(Command::ShowRange { t0: 0.0, t1: 10_000.0 }).unwrap();
+    let e = w.poll(&s, 1.0);
+    assert_eq!(kinds(&e), ["view"]);
+    assert_eq!(e[0]["from"]["t"], json!(0));
+    s.apply(Command::ShowRange { t0: 1000.0, t1: 11_000.0 }).unwrap();
+    assert!(w.poll(&s, 1.0 + EVERY / 2.0).is_empty());
+    assert!(w.pending(&s));
+    s.apply(Command::ShowRange { t0: 2000.0, t1: 12_000.0 }).unwrap();
+    let e = w.poll(&s, 1.0 + EVERY * 1.1);
+    assert_eq!(kinds(&e), ["view"]);
+    assert_eq!(e[0]["from"]["t"], json!(2000));
+    assert!(w.poll(&s, 5.0).is_empty());
+    // analysed: the jobs' progress, the analysis, all done
+    s.apply(Command::Analyze { hints: json!({}) }).unwrap();
+    // (seen busy before the jobs run)
+    let mut seen = kinds(&w.poll(&s, 5.5));
+    assert!(w.pending(&s));
+    let mut t = 6.0;
+    loop {
+        let more = s.step_jobs(1 << 10);
+        t += EVERY;
+        seen.extend(kinds(&w.poll(&s, t)));
+        if !more {
+            break;
+        }
+    }
+    seen.extend(kinds(&w.poll(&s, t + 1.0)));
+    assert!(seen.contains(&"analysis".to_string()), "{seen:?}");
+    assert_eq!(seen.last().map(|x| x.as_str()), Some("jobs_done"), "{seen:?}");
+    // a command refused, then the recording closed
+    assert!(s.apply(Command::OpenPart(9)).is_err());
+    assert_eq!(kinds(&w.poll(&s, t + 2.0)), ["error"]);
+    s.apply(Command::Close).unwrap();
+    // a question first (the marker taken away is not saved), then closed once answered
+    assert_eq!(kinds(&w.poll(&s, t + 3.0)), ["confirm"]);
+    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
+        .unwrap();
+    let k = kinds(&w.poll(&s, t + 4.0));
+    assert!(k.contains(&"closed".to_string()), "{k:?}");
+}

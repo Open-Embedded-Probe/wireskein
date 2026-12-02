@@ -337,7 +337,7 @@ pub fn claims(s: &Session) -> Value {
 }
 
 /// A time of the query: `t0` / `t1` as ticks, else `from` / `to` as times typed on the session's time base.
-fn query_range(s: &Session, q: &str) -> Result<Option<(Tick, Tick)>, String> {
+pub fn query_range(s: &Session, q: &str) -> Result<Option<(Tick, Tick)>, String> {
     let n = s.doc.as_ref().ok_or("no recording open")?.n_ticks;
     let ax = s.axis();
     let wall = s.time_base == crate::time::TimeBase::Wall;

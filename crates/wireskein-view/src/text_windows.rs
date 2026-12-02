@@ -1,0 +1,28 @@
+//! The strings of a tab in a window of its own and the view's image through the automation API, in English and
+//! Japanese (`text::tr` looks in every table).
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    ("tab.detach", "Open in a new window", "新しいウィンドウで開く"),
+    ("tab.attach", "Back into the main window", "メインのウィンドウに戻す"),
+    (
+        "tab.in_window",
+        "In a window of its own (click to bring it forward)",
+        "別のウィンドウで開いている（クリックで前に）",
+    ),
+    (
+        "tab.window_hint",
+        "Closing this window puts the tab back into the main one",
+        "このウィンドウを閉じるとタブはメインのウィンドウに戻る",
+    ),
+    (
+        "tab.detach_no_url",
+        "Only a recording opened from a URL opens in a new window",
+        "新しいウィンドウで開けるのは URL から開いた記録だけ",
+    ),
+    (
+        "tab.detach_unsaved",
+        "Opened in a new window; this tab stays (something in it is not saved)",
+        "新しいウィンドウで開いた。保存していないものがあるのでこのタブは残す",
+    ),
+];
