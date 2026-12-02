@@ -613,7 +613,7 @@ def test_convert_part_keeps_markers_of_its_part(tmp_path, writer, window):
             "V": {"offset_ticks": 1.5, "scale": 1.25, "reference": "A", "via": "V"}},
             "files": {"x.wireskein": {"capture_id": "x", "offset_ticks": 7, "scale": 2}}})
     out = tmp_path / "one.wireskein"
-    cut = ["--from", f"{window[0] / TICK:.9f}", "--to", f"{window[1] / TICK:.9f}"] if window else []
+    cut = ["--from", f"{float(window[0] / TICK):.9f}", "--to", f"{float(window[1] / TICK):.9f}"] if window else []
     if writer == "wireskein-rs":
         got = rs("convert", src, out, "--part", "1", *cut)
     else:

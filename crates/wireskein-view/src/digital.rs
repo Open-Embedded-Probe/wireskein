@@ -296,10 +296,7 @@ impl Lod {
             return u64::MAX; // not built yet
         }
         let b = b.min(lv.len() - 1);
-        let mut s = 0u64;
-        for i in a..=b {
-            s += lv.count[i] as u64;
-        }
+        let s: u64 = lv.count[a..=b].iter().map(|&c| c as u64).sum();
         if ((t1 >> lv.shift) as usize) >= lv.len() && t1 > self.built_until {
             return u64::MAX;
         }
