@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
 import { render } from 'solid-js/web';
-import { activeKey, anyUnsaved, closeTab, cmd, dark, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
@@ -82,6 +82,8 @@ function outcome(o: Outcome) {
       return newTab();
     case 'CloseTab':
       return closeTab(activeKey());
+    case 'DetachTab':
+      return openTabInWindow(activeKey());
     case 'NextTab':
       return stepTab(true);
     case 'PrevTab':
@@ -89,6 +91,13 @@ function outcome(o: Outcome) {
   }
 }
 setOutcomeHandler(outcome);
+
+/** A tab opened in a new browser window (its recording's URL); said why when it cannot be, or why it stays. */
+function openTabInWindow(key: number) {
+  const r = detachTab(key);
+  if (r === 'no-url') setNotice(t('tab.detach_no_url'));
+  if (r === 'kept') setNotice(t('tab.detach_unsaved'));
+}
 
 // ------------------------------------------------------------------------------------------------ keys
 
@@ -302,6 +311,11 @@ function TabBar() {
                   onBlur={(e) => renaming() === x.key && (renameTab(x.key, e.currentTarget.value), setRenaming(null))}
                 />
               </Show>
+              <Show when={state()?.doc?.origin}>
+                <button class="x" data-tab-window={x.key} title={t('tab.detach')} onClick={() => openTabInWindow(x.key)}>
+                  ⧉
+                </button>
+              </Show>
               <button class="x" data-tab-close={x.key} title={t('tab.close')} onClick={() => closeTab(x.key)}>×</button>
             </span>
           );
@@ -453,6 +467,9 @@ async function start() {
     opening.readMs = performance.now() - opening.t0;
     const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
     await openBytes(name, bytes, Number(params.get('part') ?? 0), originOf(file));
+    // a tab opened from another window keeps the name it had there
+    const tabName = params.get('name');
+    if (tabName) renameTab(activeKey(), tabName);
     const ref = params.get('ref');
     if (ref) {
       showPanel('compare');

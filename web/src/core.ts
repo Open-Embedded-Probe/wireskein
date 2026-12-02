@@ -193,6 +193,26 @@ export function stepTab(forward: boolean) {
   switchTab(tabList[(i + (forward ? 1 : n - 1)) % n].key);
 }
 
+/** Tab `key`'s recording opened in a new browser window: this app with `?file=` its URL (its part, the language and
+ * the tab's name carried); the tab let go here unless something in it is not saved. Only a recording fetched from a
+ * URL can be (one dropped or picked is in this page alone). */
+export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
+  const x = tabList.find((t) => t.key === key);
+  const s = key === activeKey() ? st() : x?.state;
+  const url = s?.doc?.origin;
+  if (!x || !url) return 'no-url';
+  const q = new URLSearchParams(location.search);
+  for (const k of ['file', 'synth', 'run', 'ref', 'bench', 'part', 'name']) q.delete(k);
+  q.set('file', url);
+  if (s?.doc?.part) q.set('part', String(s.doc.part));
+  if (s?.lang) q.set('lang', String(s.lang).toLowerCase());
+  if (x.name) q.set('name', x.name);
+  window.open(`${location.pathname}?${q}`, '_blank');
+  if (s?.unsaved) return 'kept';
+  void closeTab(key);
+  return 'opened';
+}
+
 /** Whether any tab has something unsaved (the page leaving asks then). */
 export const anyUnsaved = () => !!st()?.unsaved || tabList.some((x) => x.key !== activeKey() && x.state?.unsaved);
 

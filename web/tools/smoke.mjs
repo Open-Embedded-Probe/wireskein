@@ -569,6 +569,21 @@ function check(ok, what) {
   await until(() => S(() => window.__wsk.tabs().length === 2));
   await S(() => window.__wsk.openUrl('files/examples/mixed-1.wireskein'));
   check(await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().includes('kept name') && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2)), 'tabs: the recording opened again gets its tab\'s name');
+  // a tab opened in a new window: the app with its recording's URL, the recording read there, the tab let go here
+  const n0 = await S(() => window.__wsk.tabs().length);
+  const kw = await S(() => window.__wsk.activeTab());
+  const opened = new Promise((res) => browser.once('targetcreated', res));
+  await until(() => S((key) => !!document.querySelector(`button[data-tab-window="${key}"]`), kw));
+  await S((key) => document.querySelector(`button[data-tab-window="${key}"]`).click(), kw);
+  const target = await Promise.race([opened, new Promise((r) => setTimeout(() => r(null), 15000))]);
+  const p2 = target && (await target.page());
+  check(!!p2, 'tabs: a new window opened');
+  if (p2) {
+    check(await until(() => p2.evaluate(() => !!window.__wsk?.state()?.doc), 30000), 'tabs: the new window read the recording');
+    check(p2.url().includes('file=') && p2.url().includes('mixed-'), `tabs: the new window's URL (${p2.url()})`);
+    await p2.close();
+  }
+  check(await until(() => S((n) => window.__wsk.tabs().length === n - 1, n0)), 'tabs: the tab opened elsewhere let go here');
   fs.rmSync(dl, { recursive: true, force: true });
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-tables.png') });
   await page.close();
