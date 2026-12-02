@@ -14,17 +14,23 @@
 //!
 //! The requests go to the app's frame, which answers them from the session of the tab asked (`?tab=I`, the tab in
 //! front by default) with the core's `remote::handle`; the app's own: `GET /api/info`, `GET /api/tabs`,
-//! `POST /api/tab`. A command with `"wait": true` is answered once its tab's jobs are done.
+//! `POST /api/tab`, `POST /api/open`, `GET /api/screenshot` (a waveform view drawn on its own as PNG: `shot`).
+//! A command with `"wait": true` is answered once its tab's jobs are done.
+//!
+//! `GET /api/events` is answered by the connection's own thread from the events the frame tells (`Events`: what
+//! changed in each tab, the core's `events::Watch`, and the tabs): server-sent events (`Accept:
+//! text/event-stream` or `?stream=1`) or a long poll (`?since=N&timeout=S`, JSON).
 
 use crate::App;
 use eframe::egui;
 use serde_json::json;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use wireskein_view::Session;
 use wireskein_view::text::tr;
@@ -42,7 +48,92 @@ pub struct Incoming {
     pub path: String,
     pub query: String,
     pub body: Vec<u8>,
-    pub reply: Sender<(u16, Vec<u8>)>,
+    pub reply: Sender<Answer>,
+}
+
+/// An answer: its status, its body and the body's type.
+pub type Answer = (u16, Vec<u8>, &'static str);
+
+/// The JSON type.
+pub const JSON: &str = "application/json";
+/// The events kept for a client that asks from an earlier one.
+pub const EVENTS_KEPT: usize = 2000;
+/// The longest a long poll waits.
+pub const MAX_POLL: Duration = Duration::from_secs(300);
+/// A comment sent on an event stream when nothing happened for this long (the connection kept).
+const KEEPALIVE: Duration = Duration::from_secs(15);
+
+/// The events told so far (the last `EVENTS_KEPT`), numbered from 1; the connections waiting for them woken.
+#[derive(Default)]
+pub struct Events {
+    inner: Mutex<EventsIn>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct EventsIn {
+    last: u64,
+    kept: VecDeque<serde_json::Value>,
+    stopped: bool,
+}
+
+impl Events {
+    /// An event told (its `id` and `time` added).
+    pub fn push(&self, mut e: serde_json::Value) {
+        let Ok(mut g) = self.inner.lock() else { return };
+        g.last += 1;
+        e["id"] = json!(g.last);
+        e["time"] = json!(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0)
+        );
+        g.kept.push_back(e);
+        while g.kept.len() > EVENTS_KEPT {
+            g.kept.pop_front();
+        }
+        drop(g);
+        self.cv.notify_all();
+    }
+
+    /// The number of the last event told.
+    pub fn last(&self) -> u64 {
+        self.inner.lock().map(|g| g.last).unwrap_or(0)
+    }
+
+    fn stop(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.stopped = true;
+        }
+        self.cv.notify_all();
+    }
+
+    /// The events after `since` of the kinds asked (all when empty), waited for up to `timeout`: (events, the
+    /// number to ask from next, stopped).
+    pub fn wait(&self, since: u64, kinds: &[String], timeout: Duration) -> (Vec<serde_json::Value>, u64, bool) {
+        let until = std::time::Instant::now() + timeout;
+        let Ok(mut g) = self.inner.lock() else {
+            return (vec![], since, true);
+        };
+        loop {
+            let found: Vec<serde_json::Value> = g
+                .kept
+                .iter()
+                .filter(|e| e["id"].as_u64().is_some_and(|i| i > since))
+                .filter(|e| kinds.is_empty() || e["kind"].as_str().is_some_and(|k| kinds.iter().any(|x| x == k)))
+                .cloned()
+                .collect();
+            let now = std::time::Instant::now();
+            if !found.is_empty() || g.stopped || now >= until {
+                return (found, g.last.max(since), g.stopped);
+            }
+            g = match self.cv.wait_timeout(g, until - now) {
+                Ok((g, _)) => g,
+                Err(_) => return (vec![], since, true),
+            };
+        }
+    }
 }
 
 /// The server: its port, its token and the file that tells them, the requests let in.
@@ -51,6 +142,8 @@ pub struct Server {
     pub token: String,
     pub file: Option<PathBuf>,
     pub rx: Receiver<Incoming>,
+    /// what changed, told to the connections that listen (`GET /api/events`)
+    pub events: Arc<Events>,
     stop: Arc<AtomicBool>,
 }
 
@@ -113,6 +206,8 @@ impl Server {
         let st = stop.clone();
         let tok = token.clone();
         let tx = Arc::new(Mutex::new(tx));
+        let events = Arc::new(Events::default());
+        let ev = events.clone();
         std::thread::Builder::new()
             .name("wireskein-remote".into())
             .spawn(move || {
@@ -121,10 +216,10 @@ impl Server {
                         break;
                     }
                     let Ok(conn) = conn else { continue };
-                    let (tok, tx, wake) = (tok.clone(), tx.clone(), wake.clone());
+                    let (tok, tx, wake, ev) = (tok.clone(), tx.clone(), wake.clone(), ev.clone());
                     let _ = std::thread::Builder::new()
                         .name("wireskein-remote-conn".into())
-                        .spawn(move || serve(conn, port, &tok, &tx, &*wake));
+                        .spawn(move || serve(conn, port, &tok, &tx, &*wake, &ev));
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -133,6 +228,7 @@ impl Server {
             token,
             file,
             rx,
+            events,
             stop,
         })
     }
@@ -146,6 +242,7 @@ impl Server {
         if self.stop.swap(true, Ordering::Relaxed) {
             return;
         }
+        self.events.stop();
         // the accepting thread woken to see it
         let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_millis(200));
         if let Some(f) = &self.file
@@ -163,7 +260,7 @@ impl Drop for Server {
 }
 
 /// An answer written and the connection closed.
-fn respond(mut conn: TcpStream, code: u16, body: &[u8]) {
+fn respond(mut conn: TcpStream, code: u16, body: &[u8], mime: &str) {
     let reason = match code {
         200 => "OK",
         400 => "Bad Request",
@@ -178,7 +275,7 @@ fn respond(mut conn: TcpStream, code: u16, body: &[u8]) {
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         body.len()
     );
@@ -192,6 +289,7 @@ fn error(conn: TcpStream, code: u16, e: &str) {
         conn,
         code,
         serde_json::json!({"ok": false, "error": e}).to_string().as_bytes(),
+        JSON,
     );
 }
 
@@ -207,7 +305,14 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// One connection: its request read and checked, handed to the frame, its answer written.
-fn serve(conn: TcpStream, port: u16, token: &str, tx: &Mutex<Sender<Incoming>>, wake: &(dyn Fn() + Send + Sync)) {
+fn serve(
+    conn: TcpStream,
+    port: u16,
+    token: &str,
+    tx: &Mutex<Sender<Incoming>>,
+    wake: &(dyn Fn() + Send + Sync),
+    events: &Events,
+) {
     let _ = conn.set_read_timeout(Some(READ_TIMEOUT));
     let Ok(read_half) = conn.try_clone() else { return };
     let mut r = BufReader::new(read_half);
@@ -275,6 +380,12 @@ fn serve(conn: TcpStream, port: u16, token: &str, tx: &Mutex<Sender<Incoming>>, 
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target.clone(), String::new()),
     };
+    if method == "GET" && path == "/api/events" {
+        let stream = header("accept").is_some_and(|a| a.contains("text/event-stream"))
+            || wireskein_view::remote::query_value(&query, "stream").is_some_and(|v| v == "1" || v == "true");
+        let last_id = header("last-event-id").and_then(|v| v.trim().parse::<u64>().ok());
+        return serve_events(conn, events, &query, stream, last_id);
+    }
     let (reply, answer) = channel();
     let sent = tx.lock().is_ok_and(|t| {
         t.send(Incoming {
@@ -291,8 +402,74 @@ fn serve(conn: TcpStream, port: u16, token: &str, tx: &Mutex<Sender<Incoming>>, 
     }
     wake();
     match answer.recv_timeout(MAX_WAIT + Duration::from_secs(5)) {
-        Ok((code, body)) => respond(conn, code, &body),
+        Ok((code, body, mime)) => respond(conn, code, &body, mime),
         Err(_) => error(conn, 504, "the app did not answer in time"),
+    }
+}
+
+/// `GET /api/events`: a stream of server-sent events (each `id`, `event` = its kind, `data` = its JSON; a comment
+/// every `KEEPALIVE` while nothing happens) until the client goes or the app stops serving; or one long poll's
+/// answer `{"events": [...], "next": N}` (`since`: after which, the events from now when not given; `timeout`
+/// seconds, 30 by default; `kinds=a,b`).
+fn serve_events(mut conn: TcpStream, events: &Events, query: &str, stream: bool, last_id: Option<u64>) {
+    use wireskein_view::remote::query_value;
+    let kinds: Vec<String> = query_value(query, "kinds")
+        .map(|k| {
+            k.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(bad) = kinds
+        .iter()
+        .find(|k| !wireskein_view::events::KINDS.contains(&k.as_str()))
+    {
+        return error(
+            conn,
+            400,
+            &format!(
+                "kinds: no kind {bad} (one of {})",
+                wireskein_view::events::KINDS.join(", ")
+            ),
+        );
+    }
+    let since = match query_value(query, "since").map(|v| v.parse::<u64>()) {
+        Some(Ok(n)) => n,
+        Some(Err(_)) => return error(conn, 400, "since: an event's number"),
+        None => last_id.unwrap_or_else(|| events.last()),
+    };
+    if !stream {
+        let t = query_value(query, "timeout")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .map(|t| Duration::from_secs_f64(t).min(MAX_POLL))
+            .unwrap_or(Duration::from_secs(30));
+        let (found, next, _) = events.wait(since, &kinds, t);
+        let body = json!({"ok": true, "events": found, "next": next});
+        return respond(conn, 200, body.to_string().as_bytes(), JSON);
+    }
+    let _ = conn.set_write_timeout(Some(Duration::from_secs(10)));
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+                X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n: wireskein events\n\n";
+    if conn.write_all(head.as_bytes()).and_then(|_| conn.flush()).is_err() {
+        return;
+    }
+    let mut since = since;
+    loop {
+        let (found, next, stopped) = events.wait(since, &kinds, KEEPALIVE);
+        since = next;
+        let mut out = String::new();
+        for e in &found {
+            let kind = e["kind"].as_str().unwrap_or("event");
+            out.push_str(&format!("id: {}\nevent: {kind}\ndata: {e}\n\n", e["id"]));
+        }
+        if found.is_empty() {
+            out.push_str(": keepalive\n\n");
+        }
+        if conn.write_all(out.as_bytes()).and_then(|_| conn.flush()).is_err() || stopped {
+            return;
+        }
     }
 }
 
@@ -300,13 +477,13 @@ fn serve(conn: TcpStream, port: u16, token: &str, tx: &Mutex<Sender<Incoming>>, 
 pub struct Waiting {
     pub key: u64,
     pub reply: wireskein_view::remote::Reply,
-    pub tx: Sender<(u16, Vec<u8>)>,
+    pub tx: Sender<Answer>,
     pub until: std::time::Instant,
     pub deliveries: Vec<wireskein_view::session::Delivery>,
 }
 
-fn send(tx: &Sender<(u16, Vec<u8>)>, code: u16, body: &serde_json::Value) {
-    let _ = tx.send((code, body.to_string().into_bytes()));
+fn send(tx: &Sender<Answer>, code: u16, body: &serde_json::Value) {
+    let _ = tx.send((code, body.to_string().into_bytes(), JSON));
 }
 
 impl App {
@@ -420,6 +597,7 @@ impl App {
                             _ => None,
                         }),
                         "front": i == a,
+                        "window": self.tabs[i].window,
                         "busy": s.is_some_and(|s| s.busy()),
                         "unsaved": s.is_some_and(|s| s.unsaved().is_some()),
                     })
@@ -473,6 +651,16 @@ impl App {
                     }
                     let name = body.get("name").and_then(|v| v.as_str()).map(str::to_string);
                     self.rename_tab(i, name);
+                } else if let Some(i) = idx("detach") {
+                    if i >= n {
+                        return send(&tx, 400, &bad("detach"));
+                    }
+                    self.detach_tab(i);
+                } else if let Some(i) = idx("attach") {
+                    if i >= n {
+                        return send(&tx, 400, &bad("attach"));
+                    }
+                    self.attach_tab(i);
                 } else if let (Some(i), Some(j)) = (idx("move"), idx("to")) {
                     if i >= n || j >= n {
                         return send(&tx, 400, &bad("move / to"));
@@ -482,7 +670,7 @@ impl App {
                     return send(
                         &tx,
                         400,
-                        &json!({"ok": false, "error": "one of {\"new\": true}, {\"switch\": I}, {\"close\": I}, {\"rename\": I, \"name\": S}, {\"move\": I, \"to\": J}"}),
+                        &json!({"ok": false, "error": "one of {\"new\": true}, {\"switch\": I}, {\"close\": I}, {\"rename\": I, \"name\": S}, {\"move\": I, \"to\": J}, {\"detach\": I}, {\"attach\": I}"}),
                     );
                 }
                 return send(&tx, 200, &json!({"ok": true, "tabs": self.tabs_json()}));
@@ -519,6 +707,14 @@ impl App {
                 _ => return send(&tx, 404, &json!({"ok": false, "error": format!("no tab {v}")})),
             },
         };
+        if (inc.method.as_str(), inc.path.as_str()) == ("GET", "/api/screenshot") {
+            return match self.with_tab(i, |app| app.screenshot(&inc.query)) {
+                Ok(png) => {
+                    let _ = tx.send((200, png, "image/png"));
+                }
+                Err((code, e)) => send(&tx, code, &json!({"ok": false, "error": e})),
+            };
+        }
         let key = self.tabs[i].key;
         let front = i == self.active_tab();
         let req = Request {
@@ -550,6 +746,96 @@ impl App {
             });
         } else {
             send(&tx, reply.status, &reply.body);
+        }
+    }
+}
+
+impl App {
+    /// `GET /api/screenshot` of the tab in front: `view=ID` (the focused one), `t0` / `t1` ticks or `from` / `to`
+    /// times (as the view shows now), `width` / `height` in points (as drawn now), `scale` pixels a point (the
+    /// window's): the PNG.
+    fn screenshot(&mut self, q: &str) -> Result<Vec<u8>, (u16, String)> {
+        use wireskein_view::remote::{query_range, query_value};
+        let num = |k: &str| -> Result<Option<f64>, (u16, String)> {
+            match query_value(q, k) {
+                None => Ok(None),
+                Some(v) => v
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|x| x.is_finite() && *x > 0.0)
+                    .map(Some)
+                    .ok_or((400, format!("{k}: a positive number"))),
+            }
+        };
+        if self.s.doc.is_none() {
+            return Err((409, "no recording open in this tab".into()));
+        }
+        let range = query_range(&self.s, q).map_err(|e| (400, e))?;
+        let size = match (num("width")?, num("height")?) {
+            (None, None) => None,
+            (w, h) => {
+                let shown = self
+                    .u
+                    .wave_rects
+                    .get(
+                        &query_value(q, "view")
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(self.s.focus.0),
+                    )
+                    .map(|r| (r.width(), r.height()))
+                    .unwrap_or((1200.0, 600.0));
+                Some((
+                    w.map(|x| x as f32).unwrap_or(shown.0),
+                    h.map(|x| x as f32).unwrap_or(shown.1),
+                ))
+            }
+        };
+        let view = match query_value(q, "view") {
+            None => None,
+            Some(v) => Some(v.parse::<u32>().map_err(|_| (400, "view: a view's id".to_string()))?),
+        };
+        let ask = crate::shot::ViewShot {
+            view,
+            range,
+            size,
+            scale: num("scale")?.map(|x| x as f32),
+        };
+        let (px, w, h) = self.view_image(&ask).map_err(|e| (400, e))?;
+        Ok(crate::png::encode(w, h, &px))
+    }
+
+    /// What changed in each tab (and the tabs themselves) told to the API's listeners.
+    pub(crate) fn emit_events(&mut self, ctx: &egui::Context) {
+        let Some(ev) = self.remote.as_ref().map(|r| r.events.clone()) else {
+            self.watches.clear();
+            self.tabs_seen = None;
+            return;
+        };
+        let now = self.started.elapsed().as_secs_f64();
+        let sig: (Vec<(u64, bool)>, u64) = (self.tabs.iter().map(|t| (t.key, t.window)).collect(), self.active_key());
+        if self.tabs_seen.as_ref() != Some(&sig) {
+            if self.tabs_seen.is_some() {
+                ev.push(json!({"kind": "tabs", "front": self.active_tab(), "tabs": self.tabs_json()}));
+            }
+            self.tabs_seen = Some(sig);
+        }
+        let mut watches = std::mem::take(&mut self.watches);
+        let mut pending = false;
+        for i in 0..self.tabs.len() {
+            let key = self.tabs[i].key;
+            let Some(s) = self.tab_session(i) else { continue };
+            let w = watches.entry(key).or_default();
+            for mut e in w.poll(s, now) {
+                e["tab"] = json!(i);
+                e["key"] = json!(key);
+                ev.push(e);
+            }
+            pending |= w.pending(s);
+        }
+        watches.retain(|k, _| self.tabs.iter().any(|t| t.key == *k));
+        self.watches = watches;
+        if pending {
+            ctx.request_repaint_after(Duration::from_secs_f64(wireskein_view::events::EVERY));
         }
     }
 }

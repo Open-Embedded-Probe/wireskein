@@ -868,6 +868,9 @@ fn draw_lanes(
     let plot_painter = painter.with_clip_rect(plot);
     let label_painter = painter.with_clip_rect(Rect::from_min_max(lanes_rect.min, pos2(plot_l - 2.0, rect.bottom())));
     let mut mesh = Mesh::default();
+    // the alternate lanes' backgrounds, under the labels (painted first: the lanes' mesh comes after the texts)
+    let mut alt = Mesh::default();
+    let alt_at = lane_painter.add(Shape::Noop);
     let mut texts: Vec<(Rect, String, Color32)> = vec![];
     let mut strokes: Vec<(Rect, Stroke)> = vec![];
     let font = FontId::monospace(11.0);
@@ -890,7 +893,7 @@ fn draw_lanes(
                 LaneContent::Digital(_) | LaneContent::Analog { .. } | LaneContent::Bus(_)
             )
         {
-            rect_x(&mut mesh, lr.left(), lr.right(), lr.top(), lr.bottom(), pal.lane_alt);
+            rect_x(&mut alt, lr.left(), lr.right(), lr.top(), lr.bottom(), pal.lane_alt);
         }
         // the label
         match (&l.lane.kind, &l.content) {
@@ -1135,6 +1138,7 @@ fn draw_lanes(
         }
     }
     cx.u.perf.wave_vertices = mesh.vertices.len();
+    lane_painter.set(alt_at, Shape::mesh(alt));
     lane_painter.add(Shape::mesh(mesh));
     for (r, s) in strokes {
         plot_painter.rect_stroke(r, 2.0, s, egui::StrokeKind::Inside);

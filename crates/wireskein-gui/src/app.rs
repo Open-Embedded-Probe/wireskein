@@ -438,6 +438,20 @@ pub struct App {
     pub present: String,
     pub(crate) os_lists: Vec<u32>,
     shot_done: bool,
+    /// pictures of a view drawn away from the window (`shot`: the API's screenshot, Export PNG)
+    pub(crate) offscreen: Option<crate::shot::Offscreen>,
+    /// the window's pixels a point (the pictures drawn as the screen has them)
+    pub ppp: f32,
+    /// what each tab was last seen as, for the API's events (by the tab's key), and the tabs then
+    pub(crate) watches: HashMap<u64, wireskein_view::events::Watch>,
+    pub(crate) tabs_seen: Option<(Vec<(u64, bool)>, u64)>,
+    pub(crate) started: Instant,
+    /// the tab drawn in its own window just now (what only the main window does is left)
+    pub(crate) in_window: Option<u64>,
+    /// a recording asked to be opened from a tab's own window (opened by the main window)
+    pub(crate) open_later: Vec<String>,
+    /// what a tab's own window asked of the main one (put back, closed)
+    pub(crate) tab_window_asks: Vec<(u64, crate::tabs::WindowAsk)>,
     title: String,
     /// the fonts and theme not yet put into the frame's context (headless)
     pending_init: bool,
@@ -691,6 +705,7 @@ impl App {
                 key: 1,
                 parked: None,
                 name: None,
+                window: false,
             }],
             renaming: None,
             tab_drag: None,
@@ -712,6 +727,14 @@ impl App {
             present: String::new(),
             os_lists: vec![],
             shot_done: false,
+            offscreen: None,
+            ppp: 1.0,
+            watches: HashMap::new(),
+            tabs_seen: None,
+            started: Instant::now(),
+            in_window: None,
+            open_later: vec![],
+            tab_window_asks: vec![],
             title: String::new(),
             pending_init: false,
         };
@@ -867,7 +890,7 @@ impl App {
     }
 
     /// Keys: the palette's and the binding's first, else the keymap's commands.
-    fn keys(&mut self, ui: &egui::Ui) {
+    pub(crate) fn keys(&mut self, ui: &egui::Ui) {
         let events: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
             i.events
                 .iter()
@@ -913,8 +936,23 @@ impl App {
     }
 
     /// What the session handed back for the frontend.
-    fn actions(&mut self, ctx: &egui::Context) {
+    pub(crate) fn actions(&mut self, ctx: &egui::Context) {
         for a in std::mem::take(&mut self.u.actions) {
+            // in a tab's own window: what changes the tabs or the main window's lists is the main window's
+            if let Some(key) = self.in_window {
+                match a {
+                    UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => continue,
+                    UiAction::CloseTab => {
+                        self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
+                        continue;
+                    }
+                    UiAction::DetachTab => {
+                        self.tab_window_asks.push((key, crate::tabs::WindowAsk::Back));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             match a {
                 UiAction::OpenPalette => self.u.palette = Some((String::new(), 0)),
                 UiAction::ShowKeys => {
@@ -974,16 +1012,29 @@ impl App {
                 UiAction::RenameTab => self.begin_rename(self.active_tab()),
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
-                UiAction::NextTab => self.switch_tab((self.active_tab() + 1) % self.tabs.len()),
-                UiAction::PrevTab => {
-                    let n = self.tabs.len();
-                    self.switch_tab((self.active_tab() + n - 1) % n);
-                }
+                UiAction::DetachTab => self.detach_tab(self.active_tab()),
+                UiAction::NextTab => self.step_tab(true),
+                UiAction::PrevTab => self.step_tab(false),
                 UiAction::ExportPng => {
+                    // the view drawn on its own as the screen shows it (a tab's own window, hidden or not)
                     let v = self.u.png_view.take().unwrap_or(self.s.focus.0);
-                    if let Some(r) = self.u.wave_rects.get(&v) {
-                        self.u.shot_wanted = Some((*r, None));
-                        request_shot(ctx, &self.u.shots);
+                    let ask = crate::shot::ViewShot {
+                        view: Some(v),
+                        ..Default::default()
+                    };
+                    match self.view_image(&ask) {
+                        Ok((px, w, h)) => {
+                            let name = self.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
+                            self.u.prompt = Some(Prompt::Save {
+                                what: SaveWhat::Png {
+                                    rgba: Arc::new(px),
+                                    w,
+                                    h,
+                                },
+                                path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
+                            });
+                        }
+                        Err(e) => self.u.message(e, true),
                     }
                 }
             }
@@ -991,7 +1042,7 @@ impl App {
     }
 
     /// A panel brought forward (added beside the first waveform if it is not in the dock).
-    fn show_tab(&mut self, t: Tab) {
+    pub(crate) fn show_tab(&mut self, t: Tab) {
         if let Some(i) = self.dock.find_tab(&t) {
             let _ = self.dock.set_active_tab(i);
         } else {
@@ -1018,20 +1069,8 @@ impl App {
                     let cw = ((r.width() * ppp) as usize).min(w - x0);
                     let ch = ((r.height() * ppp) as usize).min(h - y0);
                     let px = crate::png::crop(&rgba, w, x0, y0, cw, ch);
-                    match to {
-                        Some(p) => self.write_png(&p, &px, cw as u32, ch as u32),
-                        None => {
-                            let name = self.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
-                            self.u.prompt = Some(Prompt::Save {
-                                what: SaveWhat::Png {
-                                    rgba: Arc::new(px),
-                                    w: cw as u32,
-                                    h: ch as u32,
-                                },
-                                path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
-                            });
-                        }
-                    }
+                    let p = to.unwrap_or_else(|| default_dir().join("view.png"));
+                    self.write_png(&p, &px, cw as u32, ch as u32);
                 }
                 None => {
                     if let Some(p) = self.args.shot.clone() {
@@ -1309,7 +1348,7 @@ impl App {
         }
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let pal = self.u.pal;
         let lang = self.s.lang;
         ui.horizontal(|ui| {
@@ -1396,25 +1435,22 @@ impl App {
         });
     }
 
-    /// One frame (eframe's `ui`, and the tests' harness).
+    /// One frame (the tests' harness): the work behind (`tick`), then the window drawn (`draw`).
     pub fn frame(&mut self, ui: &mut egui::Ui) {
-        if std::mem::take(&mut self.pending_init) {
-            self.u.font = theme::install_fonts(ui.ctx(), false);
-            let dark = self.u.pal.dark;
-            ui.ctx()
-                .set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
-        }
-        let now = Instant::now();
-        let cpu = crate::meter::thread_cpu_ms();
-        if let Some(c0) = self.last_cpu.replace(cpu) {
-            self.u.perf.acc[P_CPU] += cpu - c0;
-        }
-        let dt_ms = self.last_frame.map(|t| (now - t).as_secs_f32() * 1e3).unwrap_or(0.0);
-        self.last_frame = Some(now);
-        self.frames += 1;
-        self.u.perf.frame(ui.input(|i| i.time), dt_ms);
-        let ctx = ui.ctx().clone();
+        self.tick(ui.ctx());
+        self.draw(ui);
+    }
 
+    /// The work behind the window, every tab's: jobs, captures, the automation API's requests and events, what
+    /// jobs made. eframe runs it before each frame and, while the window is hidden or minimised, alone (its
+    /// `logic`): the API answers then too.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.pending_init) {
+            self.u.font = theme::install_fonts(ctx, false);
+            let dark = self.u.pal.dark;
+            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+        }
+        let ctx = ctx.clone();
         // background work, every tab's (the one in front first)
         let front = self.active_key();
         let mut workers = self.workers.take();
@@ -1457,8 +1493,10 @@ impl App {
                 let _ = p.s.apply(Command::Fit);
             }
         }
-        // the automation API's requests answered (before the deliveries: a command waiting takes its own)
+        // the automation API's requests answered (before the deliveries: a command waiting takes its own), and
+        // what changed told to whoever listens
         self.pump_remote(&ctx);
+        self.emit_events(&ctx);
         // what jobs made for the frontend (an export to save, annotations kept)
         while let Some(d) = self.s.take_delivery() {
             self.ctx().delivered(d);
@@ -1468,6 +1506,35 @@ impl App {
         if self.config.definitions != defs {
             self.config.definitions = defs;
             self.config_dirty = true;
+        }
+        // hidden, the work behind goes on at the jobs' pace (`logic` is called when a repaint is asked)
+        if self.sessions_busy() || !self.remote_waits.is_empty() {
+            ctx.request_repaint_after(JOBS_REPAINT);
+        }
+    }
+
+    /// Whether any tab's jobs or capture run.
+    fn sessions_busy(&self) -> bool {
+        (0..self.tabs.len()).any(|i| self.tab_session(i).is_some_and(|s| s.busy() || s.capture.busy()))
+    }
+
+    /// The window drawn (eframe's `ui`): the bars, the tabs, the dock, the prompts, the tabs in windows of their own.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        let now = Instant::now();
+        let cpu = crate::meter::thread_cpu_ms();
+        if let Some(c0) = self.last_cpu.replace(cpu) {
+            self.u.perf.acc[P_CPU] += cpu - c0;
+        }
+        let dt_ms = self.last_frame.map(|t| (now - t).as_secs_f32() * 1e3).unwrap_or(0.0);
+        self.last_frame = Some(now);
+        self.frames += 1;
+        self.u.perf.frame(ui.input(|i| i.time), dt_ms);
+        self.ppp = ui.ctx().pixels_per_point();
+        let ctx = ui.ctx().clone();
+        let front = self.active_key();
+        // recordings asked to be opened from a tab's own window
+        for p in std::mem::take(&mut self.open_later) {
+            self.open_path(&p);
         }
         // the window closing with a recording kept nowhere else (in any tab): each asked first
         if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
@@ -1537,6 +1604,7 @@ impl App {
                     u: &mut self.u,
                 },
                 added: &mut added,
+                salt: 0,
             };
             DockArea::new(&mut self.dock)
                 .style(Style::from_egui(ui.style().as_ref()))
@@ -1558,6 +1626,8 @@ impl App {
             self.show_tab(t);
         }
         self.screenshots(ui);
+        // the tabs in windows of their own, each drawn from its own state
+        self.tab_windows(&ctx);
 
         let title = match &self.s.doc {
             Some(d) => format!("WireSkein — {}", d.title),
@@ -1658,7 +1728,7 @@ impl App {
     }
 
     /// The open and save prompts: a path typed or picked with the OS's dialog, the recent ones.
-    fn prompts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn prompts(&mut self, ctx: &egui::Context) {
         let Some(p) = self.u.prompt.clone() else { return };
         let lang = self.s.lang;
         let t = |k: &'static str| tr(k, lang);
@@ -1728,6 +1798,7 @@ impl App {
         if go {
             self.u.prompt = None;
             match np {
+                Prompt::Open { path } if self.in_window.is_some() => self.open_later.push(path),
                 Prompt::Open { path } => self.open_path(&path),
                 Prompt::Save { what, path } => self.save(what, &path),
             }
@@ -1740,7 +1811,7 @@ impl App {
     /// or cancel; or, when a save found the file changed on the disk since it was read (`Reason::Changed`, nothing
     /// written): overwrite it anyway, save a copy (the file as it is now with these markers, at a path named here)
     /// or cancel. What waited (opening another, a new capture, closing) goes on once answered.
-    fn unsaved(&mut self, ctx: &egui::Context) {
+    pub(crate) fn unsaved(&mut self, ctx: &egui::Context) {
         let Some(c) = self.s.confirm().cloned() else {
             self.u.unsaved_path = None;
             return;
@@ -1934,15 +2005,21 @@ impl App {
     }
 }
 
-struct Viewer<'a, 'b> {
-    cx: Ctx<'a>,
-    added: &'b mut Vec<Tab>,
+pub(crate) struct Viewer<'a, 'b> {
+    pub(crate) cx: Ctx<'a>,
+    pub(crate) added: &'b mut Vec<Tab>,
+    /// the ids' own part (a tab in a window of its own: its key; the main window: 0)
+    pub(crate) salt: u64,
 }
 
 impl TabViewer for Viewer<'_, '_> {
     type Tab = Tab;
     fn id(&mut self, tab: &mut Tab) -> egui::Id {
-        egui::Id::unique(("tab", format!("{tab:?}")))
+        if self.salt == 0 {
+            egui::Id::unique(("tab", format!("{tab:?}")))
+        } else {
+            egui::Id::unique(("tab", self.salt, format!("{tab:?}")))
+        }
     }
     fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
         let name = tr(tab.text_key(), self.cx.s.lang);
@@ -2047,8 +2124,11 @@ impl TabViewer for Viewer<'_, '_> {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
+    }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.frame(ui);
+        self.draw(ui);
     }
     fn on_exit(&mut self) {
         self.keep_every_tab_channels();

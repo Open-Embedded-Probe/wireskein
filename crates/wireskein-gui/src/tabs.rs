@@ -6,6 +6,11 @@
 //!
 //! A tab closes through the core's question about what is unsaved (`Command::Close`, then `Session::confirm`); the
 //! window closes once every tab with something unsaved was asked.
+//!
+//! A tab can be drawn in a window of its own (`detach_tab`; egui's immediate viewport): it stays parked, and each
+//! frame, after the main window, it is swapped in, drawn into its window from its own state (its dock, panels,
+//! prompts, the question about what is unsaved) and swapped back. Its jobs and capture go on as every parked tab's.
+//! Closing the window puts the tab back into the main one; its "Close" closes it there (asking first).
 
 use crate::app::{App, Opening, Tab};
 use eframe::egui::{self, RichText};
@@ -37,6 +42,16 @@ pub struct TabUi {
     pub after_confirm: Option<String>,
     pub disk_checked: Option<std::time::Instant>,
     pub disk_changed: bool,
+    pub prompt: Option<crate::app::Prompt>,
+}
+
+/// What a tab's own window asks of the main one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowAsk {
+    /// put back into the main window
+    Back,
+    /// closed (in the main window, through the question about what is unsaved)
+    Close,
 }
 
 /// A tab behind the one in front.
@@ -54,6 +69,8 @@ pub struct TabSlot {
     pub parked: Option<Box<Parked>>,
     /// shown in place of its recording's title (None: the recording's)
     pub name: Option<String>,
+    /// drawn in a window of its own (never the one in front of the main window)
+    pub window: bool,
 }
 
 /// A tab's name being typed (`App::renaming`): the tab's key and the text.
@@ -86,6 +103,7 @@ fn swap_ui(u: &mut crate::app::Ui, t: &mut TabUi) {
     swap(&mut u.after_confirm, &mut t.after_confirm);
     swap(&mut u.disk_checked, &mut t.disk_checked);
     swap(&mut u.disk_changed, &mut t.disk_changed);
+    swap(&mut u.prompt, &mut t.prompt);
 }
 
 /// A tab's title: its recording's (with a dot while something is unsaved), else none.
@@ -143,20 +161,70 @@ impl App {
         if i == a || i >= self.tabs.len() {
             return;
         }
-        let Some(mut p) = self.tabs[i].parked.take() else {
+        if self.tabs[i].parked.is_none() {
             return;
-        };
+        }
         // the lists in windows of their own go back into the dock they came from
         for l in std::mem::take(&mut self.os_lists) {
             self.dock.push_to_focused_leaf(Tab::List(l));
         }
-        let (lang, keymap, snap) = (self.s.lang, self.s.keymap.clone(), self.s.snap);
-        let defs: Vec<String> = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
+        let shared = self.shared_settings();
+        self.swap_front(i);
+        // a tab in a window of its own brought to the front comes back into the main window
+        self.tabs[i].window = false;
+        self.carry_settings(shared);
+        self.u.perf.drawn = 0;
+    }
+
+    /// What every tab shares: the language, the keys, the snapping, the definitions directories.
+    fn shared_settings(&self) -> Shared {
+        Shared {
+            lang: self.s.lang,
+            keymap: self.s.keymap.clone(),
+            snap: self.s.snap,
+            defs: self.s.definitions.iter().map(|d| d.dir.clone()).collect(),
+        }
+    }
+
+    /// Tab i's state swapped with the one in front's (nothing else done: `switch_tab` and `with_tab` do the rest).
+    fn swap_front(&mut self, i: usize) {
+        let a = self.active_tab();
+        if i == a {
+            return;
+        }
+        let Some(mut p) = self.tabs[i].parked.take() else {
+            return;
+        };
         std::mem::swap(&mut self.s, &mut p.s);
         std::mem::swap(&mut self.dock, &mut p.dock);
         std::mem::swap(&mut self.opening, &mut p.opening);
         swap_ui(&mut self.u, &mut p.ui);
         self.tabs[a].parked = Some(p);
+    }
+
+    /// `f` done with tab i in front for the while (its own state: a picture of it, its own window), then the tab in
+    /// front put back.
+    pub fn with_tab<R>(&mut self, i: usize, f: impl FnOnce(&mut App) -> R) -> R {
+        let a = self.active_tab();
+        if i == a || i >= self.tabs.len() {
+            return f(self);
+        }
+        let shared = self.shared_settings();
+        self.swap_front(i);
+        self.carry_settings(shared);
+        let r = f(self);
+        self.swap_front(a);
+        r
+    }
+
+    /// The settings every tab shares carried into the session in front.
+    fn carry_settings(&mut self, sh: Shared) {
+        let Shared {
+            lang,
+            keymap,
+            snap,
+            defs,
+        } = sh;
         if self.s.lang != lang {
             let _ = self.s.apply(Command::SetLang(lang));
         }
@@ -176,7 +244,6 @@ impl App {
         {
             let _ = self.s.apply(Command::SetDefinitions(defs));
         }
-        self.u.perf.drawn = 0;
     }
 
     /// A session as the app makes its first: the shared settings, the capture's presets and form, the devices.
@@ -219,6 +286,7 @@ impl App {
             TabSlot {
                 key,
                 name: None,
+                window: false,
                 parked: Some(Box::new(Parked {
                     s,
                     dock,
@@ -406,6 +474,8 @@ impl App {
         let mut rename: Option<usize> = None;
         let mut renamed: Option<(usize, Option<String>)> = None;
         let mut drop_from: Option<(usize, f32)> = None;
+        let mut detach: Option<(usize, bool)> = None;
+        let mut raise: Option<u64> = None;
         let mut rects: Vec<egui::Rect> = vec![];
         let dragging = self.tab_drag;
         egui::ScrollArea::horizontal().id_salt("tab-bar").show(ui, |ui| {
@@ -436,7 +506,13 @@ impl App {
                         ui.separator();
                         continue;
                     }
-                    let mut text = RichText::new(shown);
+                    let windowed = self.tabs[i].window;
+                    let mut text = RichText::new(if windowed { format!("» {shown}") } else { shown });
+                    let hover = if windowed {
+                        format!("{hover} · {}", tr("tab.in_window", lang))
+                    } else {
+                        hover
+                    };
                     if i == a {
                         text = text.strong();
                     }
@@ -445,7 +521,11 @@ impl App {
                         .on_hover_text(hover);
                     rects.push(r.rect);
                     if r.clicked() {
-                        go = Some(i);
+                        if windowed {
+                            raise = Some(key);
+                        } else {
+                            go = Some(i);
+                        }
                     }
                     if r.double_clicked() {
                         rename = Some(i);
@@ -465,6 +545,11 @@ impl App {
                     r.context_menu(|ui| {
                         if ui.button(tr("tab.rename", lang)).clicked() {
                             rename = Some(i);
+                            ui.close();
+                        }
+                        let k = if windowed { "tab.attach" } else { "tab.detach" };
+                        if ui.button(tr(k, lang)).clicked() {
+                            detach = Some((i, !windowed));
                             ui.close();
                         }
                         if ui.button(tr("tab.close", lang)).clicked() {
@@ -523,12 +608,167 @@ impl App {
         if let Some(i) = go {
             self.switch_tab(i);
         }
+        if let Some(k) = raise {
+            ui.ctx()
+                .send_viewport_cmd_to(window_id(k), egui::ViewportCommand::Focus);
+        }
+        match detach {
+            Some((i, true)) => self.detach_tab(i),
+            Some((i, false)) => self.attach_tab(i),
+            None => {}
+        }
         if let Some(i) = close {
             self.close_tab(i);
         }
         if new {
             self.new_tab();
         }
+    }
+}
+
+/// What every tab shares (`shared_settings`).
+struct Shared {
+    lang: wireskein_view::Lang,
+    keymap: wireskein_view::Keymap,
+    snap: bool,
+    defs: Vec<String>,
+}
+
+/// The window of the tab with this key.
+pub fn window_id(key: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("tab-window", key))
+}
+
+impl App {
+    /// Tab i in a window of its own. When it is the one in front, another tab of the main window comes to the
+    /// front (a new empty one when there is none).
+    pub fn detach_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() || self.tabs[i].window {
+            return;
+        }
+        if i == self.active_tab() {
+            let key = self.tabs[i].key;
+            match (0..self.tabs.len()).find(|&j| j != i && !self.tabs[j].window) {
+                Some(j) => self.switch_tab(j),
+                None => self.new_tab(),
+            }
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
+                t.window = true;
+            }
+            return;
+        }
+        self.tabs[i].window = true;
+    }
+
+    /// Tab i back into the main window (behind the one in front).
+    pub fn attach_tab(&mut self, i: usize) {
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.window = false;
+        }
+    }
+
+    /// The next (or the one before) of the tabs in the main window brought to the front.
+    pub(crate) fn step_tab(&mut self, forward: bool) {
+        let n = self.tabs.len();
+        let a = self.active_tab();
+        for k in 1..n {
+            let i = if forward { (a + k) % n } else { (a + n - k) % n };
+            if !self.tabs[i].window {
+                return self.switch_tab(i);
+            }
+        }
+    }
+
+    /// The tabs in windows of their own drawn, each from its own state; what their windows asked done after.
+    pub(crate) fn tab_windows(&mut self, ctx: &egui::Context) {
+        let keys: Vec<u64> = self.tabs.iter().filter(|t| t.window).map(|t| t.key).collect();
+        for key in keys {
+            let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+                continue;
+            };
+            let back = self.with_tab(i, |app| app.tab_window(ctx, key));
+            if back {
+                self.tab_window_asks.push((key, WindowAsk::Back));
+            }
+        }
+        for (key, ask) in std::mem::take(&mut self.tab_window_asks) {
+            let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+                continue;
+            };
+            match ask {
+                WindowAsk::Back => self.attach_tab(i),
+                WindowAsk::Close => self.close_tab(i),
+            }
+        }
+    }
+
+    /// The tab in front (swapped in for it) drawn in its own window: a bar (its title, back, close), its panels'
+    /// dock, the status line, its prompts and question, the keys. True when the window was closed (put back).
+    fn tab_window(&mut self, ctx: &egui::Context, key: u64) -> bool {
+        let lang = self.s.lang;
+        let i = self.active_tab();
+        let title = format!("WireSkein — {}", self.tab_title(i));
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title.clone())
+            .with_inner_size([1200.0, 800.0]);
+        ctx.show_viewport_immediate(window_id(key), builder, |ui, class| {
+            let wctx = ui.ctx().clone();
+            self.in_window = Some(key);
+            let mut back = false;
+            let mut close = false;
+            egui::Panel::top(egui::Id::unique(("tab-window-bar", key))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(&title);
+                    if self.s.busy() {
+                        ui.spinner();
+                    }
+                    if ui.button(tr("tab.attach", lang)).clicked() {
+                        back = true;
+                    }
+                    if ui.button(tr("tab.close", lang)).clicked() {
+                        close = true;
+                    }
+                    ui.label(RichText::new(tr("tab.window_hint", lang)).small());
+                });
+            });
+            egui::Panel::bottom(egui::Id::unique(("tab-window-status", key))).show(ui, |ui| self.status_bar(ui));
+            let mut added: Vec<Tab> = vec![];
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                let mut v = crate::app::Viewer {
+                    cx: crate::app::Ctx {
+                        s: &mut self.s,
+                        u: &mut self.u,
+                    },
+                    added: &mut added,
+                    salt: key,
+                };
+                egui_dock::DockArea::new(&mut self.dock)
+                    .id(egui::Id::unique(("tab-window-dock", key)))
+                    .style(egui_dock::Style::from_egui(ui.style().as_ref()))
+                    .show_add_buttons(true)
+                    .show_leaf_collapse_buttons(false)
+                    .show_inside(ui, &mut v);
+            });
+            for t in added {
+                self.show_tab(t);
+            }
+            // keys: its own window's (embedded in the main one, the main window's keys are its)
+            if class != egui::ViewportClass::EmbeddedWindow {
+                self.keys(ui);
+            }
+            crate::panels::windows(&wctx, &mut self.ctx());
+            self.prompts(&wctx);
+            self.unsaved(&wctx);
+            self.actions(&wctx);
+            for t in std::mem::take(&mut self.u.tabs_wanted) {
+                self.show_tab(t);
+            }
+            self.in_window = None;
+            if close {
+                self.tab_window_asks.push((key, WindowAsk::Close));
+            }
+            back || ui.input(|i| i.viewport().close_requested())
+        })
     }
 }
 
