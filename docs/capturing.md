@@ -133,3 +133,52 @@ Nothing it does is a guess: each is told where it was done, and anything else is
 
 On 4 KiB flashed by a LinkE at 50 MS/s, 174 of 3026 frames a clock short read so, each one a 160 MS/s capture of the
 same reads gives too; restoring at the most likely place alone misread 15 % of them. Capture fast enough instead.
+
+## 5. A trigger decided on the host
+
+A device's own trigger is an edge or a level on one line. A device that **streams** sends every sample to the host,
+so the host can look for more and keep only the samples around what it finds: a **software trigger**
+(`--soft-trigger`). It works for every device that streams (the demo device, an OEP probe's stream), with nothing
+of the device's own; a device that keeps its samples in its memory has no stream to look at, and is refused.
+
+```
+wireskein-rs capture --source demo:?lines=8 --channels A=D3,B=D6 --rate 1M \
+    --soft-trigger 'A=rise,B=1' --pretrigger 20us --post 100 --segments 3 --duration 10s -o t.wireskein
+wireskein capture --source oep:oep://30eda0ea068b --channels RX=GPIO30 --rate 10M \
+    --soft-trigger 'uart(RX,115200)=0x55' --pretrigger 1ms --post 5ms -o byte.wireskein
+```
+
+**What it looks for** (the spec):
+
+| Spec | Where it triggers |
+| --- | --- |
+| `A=rise,B=1` | A pattern over lines, as the pattern search finds it: each term `LINE=0`, `1`, `x`, `rise`, `fall` or `edge`. With an edge, where every edge asked for comes with the levels asked for; levels alone, where the lines become as asked |
+| `A=fall,pulse(A)>10us` | A width: `pulse(LINE)>T`, `<T` or `=T..T` (the pulse of the line that ends at the hit: falling, a high pulse), `gap>T` (the time since the last change on the pattern's lines) |
+| `A=rise; B=fall,within=5us` | Stages one after another (`;`): each stage's hit after the one before, within its time when it has one (`within=T`). A newer hit of the first stage while the second is awaited starts it again from there; a stage whose time runs out starts it over |
+| `uart(RX,115200)=0x55` | A UART byte at its stop bit (LSB first, idle high; `uart(RX,9600,7e1,inv)` for other framing or an inverted line) |
+| `i2c(SCL,SDA)=0x50/w` | An I2C address after a start, at its acknowledge clock (`/r`, `/w`: the R/W bit; none: either) |
+| `spi(CLK,MOSI,CS)=0xa5` | An SPI word shifted in on its clock's sampling edge while CS is low, at its last clock (`mode=0..3`, `bits=N`, `lsb`; no CS: words counted from the stream's start) |
+
+A value is `0x55`, `85` or `'U'`; `V&MASK` compares some bits only (`0x40&0xf0`). Times are `ns`, `us`, `ms` or `s`.
+The lines are the names the capture records (`--channels NAME=ID`).
+
+**What it keeps**: for each trigger, `--pretrigger` before it and `--post` after it (samples, or a time: `20us`); or
+`--samples` in all with the pretrigger in it. `--segments K` windows (1 by default; `0`: until `--duration` or a
+stop), the next one looked for after the last one's end. `--duration` is then the longest it runs: the capture ends
+when its windows are taken. Each window is a part of the recording (`layout: "segments"`), at its place in the stream
+(`tick0`), its trigger in the part's ticks (`meta.trigger_tick`); a window that the end or a stop cut short is kept
+and marked (`meta.cut_short`). The capture's `meta.soft_trigger` records the spec, the window, how many samples were
+evaluated and skipped, the triggers found and kept, and that the trigger was the host's (`software: true`).
+
+**It never costs data.** The samples before a trigger wait in a ring of bounded bytes (64 MiB), the evaluator runs
+on a thread of its own and is never waited for. When it is slower than the stream (a fast rate, a busy host), the
+ring lets go of what it had not reached yet: those samples are **not evaluated** (`skipped_samples`, a note on
+stderr), never lost - the stream is put together and checked for losses as any stream. A pretrigger takes at most half
+the ring (so many samples of so many lines; more is refused before anything starts). A pattern costs a few
+operations a change of its lines: lines that change every sample at tens of MS/s may outrun it; a decoder is the
+same.
+
+Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1", "pretrigger": 20, "post": 100,
+"count": 3})` (`"20us"` for a time; `count` None: until `duration_s` or a stop). The desktop app: the capture panel in
+stream mode, *Software trigger*: a pattern with the pattern search's pieces (or taken from it), a decoded value, or a
+spec written.
