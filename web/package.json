@@ -16,14 +16,14 @@
     "smoke": "node tools/smoke.mjs"
   },
   "dependencies": {
-    "dockview-core": "8.9.1",
+    "dockview-core": "8.11.1",
     "solid-js": "1.9.20"
   },
   "devDependencies": {
     "@webgpu/types": "0.1.74",
-    "puppeteer-core": "25.18.1",
+    "puppeteer-core": "26.0.0",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
+    "vite": "8.4.1",
     "vite-plugin-solid": "2.11.17"
   }
 }
