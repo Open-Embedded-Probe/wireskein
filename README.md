@@ -274,7 +274,7 @@ analysis; their protocols and marker dialects are Python's `wireskein`'s only, a
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
-own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.37).
+own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.38).
 
 Capturing (the Capture panel, `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
 the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it

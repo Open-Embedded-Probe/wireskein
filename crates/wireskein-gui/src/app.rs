@@ -1060,8 +1060,8 @@ impl App {
             .unwrap_or_default();
         for img in shots {
             let ppp = ui.ctx().pixels_per_point();
-            let [w, h] = img.size;
-            let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+            let [w, h] = img.resolution();
+            let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
             match self.u.shot_wanted.take() {
                 Some((r, to)) => {
                     let x0 = ((r.left() * ppp).max(0.0) as usize).min(w);

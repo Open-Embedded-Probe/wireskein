@@ -58,9 +58,9 @@ impl Offscreen {
         for (id, deltas) in &d.set {
             for delta in deltas.iter() {
                 let epaint::ImageData::Color(img) = &delta.image;
-                let [w, h] = img.size;
+                let [w, h] = img.resolution();
                 let px: Vec<[f32; 4]> = img
-                    .pixels
+                    .pixels()
                     .iter()
                     .map(|c| c.to_array().map(|x| x as f32 / 255.0))
                     .collect();
