@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from 'vite';
-import solid from 'vite-plugin-solid';
+import solid from '@solidjs/vite-plugin';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 

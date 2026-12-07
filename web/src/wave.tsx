@@ -3,7 +3,8 @@
 // overview, ruler, lanes, markers, cursors and the pointer's pulse; the pointer's events go to the core as they come
 // (input.rs turns them into commands). The panel keeps nothing of the model.
 
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, onSettled } from 'solid-js';
+import { signal } from './signal';
 import { addWave, cmd, dark, perf, pointer, requestDraw, runId, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, Text } from './protocol';
@@ -132,7 +133,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let textCtx: CanvasRenderingContext2D | null = null;
   let size = { w: 0, h: 0 };
   let pngWanted: ((c: HTMLCanvasElement) => void) | null = null;
-  const [gpuKind, setGpuKind] = createSignal('');
+  const [gpuKind, setGpuKind] = signal('');
   const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
   const doc = () => st()?.doc;
 
@@ -150,47 +151,54 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     requestDraw();
   };
 
-  onMount(async () => {
+  onSettled(() => {
     resize();
     const ro = new (box.ownerDocument.defaultView ?? window).ResizeObserver(() => resize());
     ro.observe(box);
-    onCleanup(() => ro.disconnect());
-    renderer = await makeRenderer(gpuCanvas);
-    setGpuKind(renderer.kind);
-    const unreg = addWave({
-      id,
-      size: () => (renderer ? size : null),
-      draw: (inst, fj) => {
-        if (!renderer) return;
-        const t0 = performance.now();
-        const n = inst.length / 8;
-        renderer.draw(inst, n, size.w, size.h, paletteFloats(dark() ? DARK : LIGHT));
-        const c = (textCtx ??= textCanvas.getContext('2d')!);
-        const dpr = window.devicePixelRatio || 1;
-        c.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawTexts(c, fj, size.w, size.h);
-        perf.last.shapes = n;
-        perf.last.draw = performance.now() - t0;
-        if (fj.open && perf.firstPaint === null) perf.firstPaint = performance.now();
-        if (pngWanted) {
-          const out = document.createElement('canvas');
-          out.width = gpuCanvas.width;
-          out.height = gpuCanvas.height;
-          const o = out.getContext('2d')!;
-          o.drawImage(gpuCanvas, 0, 0);
-          o.drawImage(textCanvas, 0, 0);
-          const f = pngWanted;
-          pngWanted = null;
-          f(out);
-        }
-      },
-    });
-    onCleanup(() => {
+    let gone = false;
+    let unreg = () => {};
+    (async () => {
+      const r = await makeRenderer(gpuCanvas);
+      if (gone) return r.dispose();
+      renderer = r;
+      setGpuKind(r.kind);
+      unreg = addWave({
+        id,
+        size: () => (renderer ? size : null),
+        draw: (inst, fj) => {
+          if (!renderer) return;
+          const t0 = performance.now();
+          const n = inst.length / 8;
+          renderer.draw(inst, n, size.w, size.h, paletteFloats(dark() ? DARK : LIGHT));
+          const c = (textCtx ??= textCanvas.getContext('2d')!);
+          const dpr = window.devicePixelRatio || 1;
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawTexts(c, fj, size.w, size.h);
+          perf.last.shapes = n;
+          perf.last.draw = performance.now() - t0;
+          if (fj.open && perf.firstPaint === null) perf.firstPaint = performance.now();
+          if (pngWanted) {
+            const out = document.createElement('canvas');
+            out.width = gpuCanvas.width;
+            out.height = gpuCanvas.height;
+            const o = out.getContext('2d')!;
+            o.drawImage(gpuCanvas, 0, 0);
+            o.drawImage(textCanvas, 0, 0);
+            const f = pngWanted;
+            pngWanted = null;
+            f(out);
+          }
+        },
+      });
+    })();
+    return () => {
+      gone = true;
+      ro.disconnect();
       unreg();
       renderer?.dispose();
       shown.delete(id);
       exportPng.delete(id);
-    });
+    };
   });
 
   // the panel as a PNG: the next frame, its GPU canvas and its texts together
@@ -285,7 +293,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       <div
         class="canvas-box"
         ref={box}
-        tabIndex={0}
+        tabindex={0}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

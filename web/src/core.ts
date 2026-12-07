@@ -6,7 +6,7 @@
 // on behind). The screen talks to the tab in front; another brought to the front sends its lists and state afresh.
 // The language and the keys are shared: their commands go to every tab.
 
-import { createSignal } from 'solid-js';
+import { signal } from './signal';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 
 // (the page's parameters the worker reads go as its name)
@@ -14,10 +14,10 @@ const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location
 let nextId = 1;
 const pending = new Map<number, (v: unknown) => void>();
 
-export const [ready, setReady] = createSignal(false);
+export const [ready, setReady] = signal(false);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type State = any;
-export const [st, setSt] = createSignal<State>(null);
+export const [st, setSt] = signal<State>(null);
 
 /** A tab: its core worker, and while it is behind, the state it had (its title, what is unsaved). */
 interface Tab {
@@ -32,9 +32,9 @@ interface Tab {
 }
 let tabList: Tab[] = [];
 let nextTab = 1;
-export const [activeKey, setActiveKey] = createSignal(0);
+export const [activeKey, setActiveKey] = signal(0);
 /** The tabs as the bar shows them (changes when one is added, removed, brought to the front). */
-export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State; name?: string }[]>([]);
+export const [tabsShown, setTabsShown] = signal<{ key: number; state: State; name?: string }[]>([]);
 const showTabs = () =>
   setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state, name: x.name })));
 /** The names given to the tabs, by their recording (its URL, else its name and length), kept in this browser's
@@ -83,7 +83,7 @@ export function moveTab(key: number, to: number) {
   showTabs();
 }
 /** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
-export const [renaming, setRenaming] = createSignal<number | null>(null);
+export const [renaming, setRenaming] = signal<number | null>(null);
 /** The commands every tab takes (the language, the keys), the last of each kind: a new tab is given them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
@@ -220,10 +220,10 @@ export const anyUnsaved = () => !!st()?.unsaved || tabList.some((x) => x.key !==
 export async function tabToOpenIn() {
   if (st()?.doc || st()?.run) await newTab();
 }
-export const [texts, setTexts] = createSignal<Record<string, string>>({});
-export const [dark, setDark] = createSignal(new URLSearchParams(location.search).get('light') !== '1');
-export const [busy, setBusy] = createSignal(false);
-export const [lastError, setLastError] = createSignal<string | null>(null);
+export const [texts, setTexts] = signal<Record<string, string>>({});
+export const [dark, setDark] = signal(new URLSearchParams(location.search).get('light') !== '1');
+export const [busy, setBusy] = signal(false);
+export const [lastError, setLastError] = signal<string | null>(null);
 
 /** A string of the core's catalogue in the session's language (its key when it has none). */
 export const t = (key: string) => texts()[key] ?? key;
@@ -298,7 +298,7 @@ export interface Served {
   /** a run's report made in the background, its progress polled (API 4) */
   run_progress?: boolean;
 }
-export const [served, setServed] = createSignal<Served | null>(null);
+export const [served, setServed] = signal<Served | null>(null);
 export async function probeServer() {
   try {
     // the page's own answer says whether it came from `wireskein gui` (a static host has no /api/ to ask)
@@ -316,7 +316,7 @@ export async function probeServer() {
   return served();
 }
 /** A message that is not an error (a file saved). */
-export const [notice, setNotice] = createSignal<string | null>(null);
+export const [notice, setNotice] = signal<string | null>(null);
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
 export const openReference = (name: string, bytes: ArrayBuffer) =>
   request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);

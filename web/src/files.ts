@@ -4,7 +4,7 @@
 // it is saved back to its file (`PUT /api/file`) and a run is given by the server (`?run=`: run.json's captures,
 // then its verification).
 
-import { createSignal } from 'solid-js';
+import { signal } from './signal';
 import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t, tabToOpenIn } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
@@ -153,7 +153,7 @@ export interface RunProgress {
   progress: number;
   judged: [number, number];
 }
-export const [runProgress, setRunProgress] = createSignal<RunProgress | null>(null);
+export const [runProgress, setRunProgress] = signal<RunProgress | null>(null);
 /** The last progress a verification gave (kept once it is done: drivers read it, tools/smoke.mjs). */
 export let runProgressLast: RunProgress | null = null;
 /** The verification being polled (a run opened since stops the one before). */

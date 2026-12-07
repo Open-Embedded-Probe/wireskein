@@ -1,10 +1,10 @@
 // The panels' dock (dockview-core, MIT): split, tabs, sizes, floating groups, several of a kind, a group popped out
-// to a browser window of its own (dockview moves the elements; Solid's delegated events set up in the new document),
+// to a browser window of its own (dockview moves the elements; Solid's delegated events are on each panel's root, so they go with it),
 // three layouts to start from and layouts saved by name (localStorage). A wave panel shows a view of the session and
 // a list panel a list of it: a new one takes one not shown yet or asks the core for another (`AddView`, `AddList`).
 
 import { createDockview, themeDark, themeLight, type DockviewApi, type IContentRenderer, type DockviewPanelApi } from 'dockview-core';
-import { delegateEvents, render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { createEffect } from 'solid-js';
 import { WavePanel, viewForPanel } from './wave';
 import { ListPanel, listForPanel } from './list';
@@ -26,7 +26,6 @@ const TITLE: Record<Kind, string> = {
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays',
   terminal: 'panel.terminal', analysis: 'panel.analysis_settings',
 };
-const DELEGATED = ['click', 'input', 'change', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'dblclick', 'contextmenu', 'compositionstart', 'compositionend'];
 
 const kindOf = (id: string) => id.split('-')[0] as Kind;
 const title = (k: Kind) => t(TITLE[k]);
@@ -96,7 +95,6 @@ export function popout(panelId: string) {
     popoutUrl: './popout.html',
     position: { left: window.screenX + window.outerWidth - 40, top: window.screenY + 40, width: 640, height: 760 },
     onDidOpen: (e) => {
-      delegateEvents(DELEGATED, e.window.document);
       e.window.document.documentElement.dataset.theme = dark() ? 'dark' : 'light';
       for (const s of document.querySelectorAll('style')) e.window.document.head.appendChild(s.cloneNode(true));
       e.window.document.title = title(kindOf(panelId));
@@ -213,12 +211,14 @@ export function mountDock(el: HTMLElement, layout: string) {
     theme: dark() ? themeDark : themeLight,
     popoutUrl: './popout.html',
   });
-  createEffect(() => dockApi!.updateOptions({ theme: dark() ? themeDark : themeLight }));
+  createEffect(dark, (d) => dockApi!.updateOptions({ theme: d ? themeDark : themeLight }));
   // the tabs' titles in the session's language
-  createEffect(() => {
-    t('panel.wave');
-    for (const p of dockApi!.panels) p.api.setTitle(title(kindOf(p.id)));
-  });
+  createEffect(
+    () => t('panel.wave'),
+    () => {
+      for (const p of dockApi!.panels) p.api.setTitle(title(kindOf(p.id)));
+    },
+  );
   if (!loadLayout(layout)) presetLayout(PRESETS.includes(layout as never) ? layout : 'standard');
   // what the panels ask of the dock: a panel brought forward, a terminal of a source in a panel of its own
   P.hooks.showPanel = (k) => void showPanel(k as Kind);

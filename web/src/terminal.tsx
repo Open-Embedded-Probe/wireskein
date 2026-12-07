@@ -3,7 +3,8 @@
 // Only the rows in view are asked of the core, again when the state or the frames change (it follows the waveform:
 // the row the core says to bring into view comes with them). A click on a line shows it on the waveform.
 
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, onSettled, untrack } from 'solid-js';
+import { signal } from './signal';
 import { cmd, onFrame, setNotice, st, stateNow, t, terminalRows, terminalText } from './core';
 import { ExportButtons } from './tools';
 
@@ -43,10 +44,11 @@ export function TerminalPanel(props: { term: number }) {
   shown.add(id);
   const model = () => (st()?.terminals ?? []).find((x: { id: number }) => x.id === id);
   const sources = () => (st()?.term_sources ?? []) as { source: unknown; title: string }[];
-  const [rows, setRows] = createSignal<Row[]>([]);
-  const [len, setLen] = createSignal(0);
-  const [first, setFirst] = createSignal(0);
-  const [filter, setFilter] = createSignal(model()?.filter ?? '');
+  const [rows, setRows] = signal<Row[]>([]);
+  const [len, setLen] = signal(0);
+  const [first, setFirst] = signal(0);
+  // (the filter typed starts from the terminal's, once)
+  const [filter, setFilter] = signal(untrack(() => model()?.filter ?? ''));
   let body!: HTMLDivElement;
   let asking = false;
   let again = false;
@@ -75,7 +77,7 @@ export function TerminalPanel(props: { term: number }) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     fetchRows();
     // the rows asked again as the frames come (the view moving: a terminal that follows it scrolls) and when the
     // state changes (the analysis, the filter, the source)
@@ -87,10 +89,10 @@ export function TerminalPanel(props: { term: number }) {
         fetchRows();
       }
     });
-    onCleanup(() => {
+    return () => {
       off();
       shown.delete(id);
-    });
+    };
   });
 
   const key = () => JSON.stringify([st()?.claims?.claims?.length, model(), sources().length]);
@@ -155,8 +157,7 @@ export function TerminalPanel(props: { term: number }) {
             <For each={rows()}>
               {(r) => (
                 <div
-                  class="trow"
-                  classList={{ sel: r[6], err: r[4], cut: !r[5] }}
+                  class={['trow', { sel: r[6], err: r[4], cut: !r[5] }]}
                   onClick={() => cmd({ ShowTerminalLine: { term: id, row: r[0] } }).then(() => fetchRows())}
                 >
                   <span class="ttime">{r[1]}</span>

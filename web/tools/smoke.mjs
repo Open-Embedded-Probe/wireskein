@@ -659,11 +659,13 @@ if (python) {
     // the note: the recording panel's form
     await page.evaluate(() => window.__wsk.showPanel('info'));
     const noted = await until(() =>
-      page.evaluate(() => {
+      page.evaluate(async () => {
         const ta = document.querySelector('.note-form textarea');
         if (!ta) return false;
         ta.value = 'smoke note';
         ta.dispatchEvent(new Event('input', { bubbles: true }));
+        // the button enabled once the text has landed (Solid 2 updates the page after its batch, a microtask on)
+        await new Promise((r) => setTimeout(r, 0));
         document.querySelector('.note-form button')?.click();
         return true;
       }),

@@ -1,8 +1,9 @@
 // A context menu at a point, and the command palette (the core's: fuzzy over the commands' names in either
 // language, `Session::palette`).
 
-import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
-import { render } from 'solid-js/web';
+import { For, Show, createEffect, onCleanup } from 'solid-js';
+import { signal } from './signal';
+import { render } from '@solidjs/web';
 import { palette, runId, t } from './core';
 
 export interface MenuItem {
@@ -57,22 +58,25 @@ export function showMenu(x: number, y: number, items: MenuItem[]) {
   closeMenu = close;
 }
 
-export const [paletteOpen, setPaletteOpen] = createSignal(false);
+export const [paletteOpen, setPaletteOpen] = signal(false);
 
 export function Palette() {
-  const [q, setQ] = createSignal('');
-  const [items, setItems] = createSignal<{ id: string; label: string; keys: string[] }[]>([]);
-  const [cur, setCur] = createSignal(0);
+  const [q, setQ] = signal('');
+  const [items, setItems] = signal<{ id: string; label: string; keys: string[] }[]>([]);
+  const [cur, setCur] = signal(0);
   let input!: HTMLInputElement;
   createEffect(
-    on([q, paletteOpen], async ([query, open]) => {
+    () => [q(), paletteOpen()] as const,
+    ([query, open]) => {
       if (!open) return;
-      setItems(await palette(query));
-      setCur(0);
-    }),
+      palette(query).then((xs) => {
+        setItems(xs);
+        setCur(0);
+      });
+    },
   );
-  createEffect(() => {
-    if (paletteOpen()) {
+  createEffect(paletteOpen, (open) => {
+    if (open) {
       setQ('');
       queueMicrotask(() => input?.focus());
     }
@@ -105,7 +109,7 @@ export function Palette() {
         <div class="items">
           <For each={items().slice(0, 40)}>
             {(it, i) => (
-              <button classList={{ cur: i() === cur() }} onClick={() => pick(it.id)} onPointerEnter={() => setCur(i())}>
+              <button class={{ cur: i() === cur() }} onClick={() => pick(it.id)} onPointerEnter={() => setCur(i())}>
                 <span>{it.label}</span>
                 <span class="keys">{it.keys.join(' ')}</span>
               </button>

@@ -9,8 +9,9 @@
 // summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
 import './style.css';
-import { For, Show, createEffect, createRoot, createSignal, on } from 'solid-js';
-import { render } from 'solid-js/web';
+import { For, Show, createEffect, getOwner, runWithOwner } from 'solid-js';
+import { signal } from './signal';
+import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
@@ -106,7 +107,6 @@ let bound = new Set<string>();
 async function refreshKeys() {
   bound = new Set((await keysList()).flatMap((r) => r.keys));
 }
-createEffect(on(() => [st()?.lang, ready()], () => ready() && refreshKeys()));
 
 function keyName(e: KeyboardEvent): string | null {
   if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
@@ -237,7 +237,7 @@ const TAB_DRAG = 'application/x-wireskein-tab';
 function TabBar() {
   const titleOf = (s: { doc?: { title: string }; unsaved?: unknown } | null, name?: string) =>
     name ? `${name}${s?.unsaved ? ' •' : ''}` : s?.doc ? `${s.doc.title}${s.unsaved ? ' •' : ''}` : t('tab.empty');
-  const [dropAt, setDropAt] = createSignal<number | null>(null);
+  const [dropAt, setDropAt] = signal<number | null>(null);
   return (
     <nav class="tabs" role="tablist">
       <For each={tabsShown()}>
@@ -251,12 +251,11 @@ function TabBar() {
           };
           return (
             <span
-              class="tab"
-              classList={{ on: front(), 'drop-before': dropAt() === i(), 'drop-after': dropAt() === i() + 1 && i() === tabsShown().length - 1 }}
+              class={['tab', { on: front(), 'drop-before': dropAt() === i(), 'drop-after': dropAt() === i() + 1 && i() === tabsShown().length - 1 }]}
               data-tab={x.key}
               role="tab"
-              aria-selected={front()}
-              draggable={renaming() !== x.key}
+              aria-selected={front() ? 'true' : 'false'}
+              draggable={renaming() !== x.key ? 'true' : 'false'}
               title={t('tab.drag_hint')}
               onDragStart={(e) => {
                 e.dataTransfer?.setData(TAB_DRAG, String(x.key));
@@ -330,24 +329,36 @@ function TabBar() {
 
 function App() {
   let dockEl!: HTMLDivElement;
-  const [over, setOver] = createSignal(false);
-  const [layouts, setLayouts] = createSignal(Object.keys(savedLayouts()));
+  const [over, setOver] = signal(false);
+  const [layouts, setLayouts] = signal(Object.keys(savedLayouts()));
   acceptDrops(setOver);
+  // the keys bound, again when the language changes
+  createEffect(
+    () => [st()?.lang, ready()] as const,
+    ([, r]) => void (r && refreshKeys()),
+  );
+  // the dock once the core is ready: its effects owned by the app (an effect's apply owns nothing)
+  const owner = getOwner();
   let mounted = false;
-  createEffect(() => {
-    if (mounted || !ready() || !st()) return;
-    mounted = true;
-    // a root of its own: the dock's effects outlive this one's next run
-    createRoot(() => mountDock(dockEl, params.get('layout') ?? 'standard'));
-    start();
-  });
+  createEffect(
+    () => ready() && !!st(),
+    (go) => {
+      if (mounted || !go) return;
+      mounted = true;
+      runWithOwner(owner, () => mountDock(dockEl, params.get('layout') ?? 'standard'));
+      start();
+    },
+  );
   const doc = () => st()?.doc;
   const jobs = () => (st()?.jobs ?? []).filter((j: { live: boolean }) => j.live);
-  createEffect(() => {
-    document.documentElement.setAttribute('data-theme', dark() ? 'dark' : 'light');
+  createEffect(dark, (d) => {
+    document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
     requestDraw();
   });
-  createEffect(() => (document.title = doc() ? `${doc().title} – WireSkein` : 'WireSkein'));
+  createEffect(
+    () => (doc() ? `${doc().title} – WireSkein` : 'WireSkein'),
+    (title) => void (document.title = title),
+  );
   return (
     <div class="app">
       <header class="top">
@@ -410,8 +421,8 @@ function App() {
         </select>
         <button onClick={() => setPaletteOpen(true)} title="Ctrl+Shift+P">{t('ui.commands')}</button>
         <span class="grow" />
-        <button classList={{ on: st()?.lang === 'En' }} onClick={() => cmd({ SetLang: 'En' })}>EN</button>
-        <button classList={{ on: st()?.lang === 'Ja' }} onClick={() => cmd({ SetLang: 'Ja' })}>日本語</button>
+        <button class={{ on: st()?.lang === 'En' }} onClick={() => cmd({ SetLang: 'En' })}>EN</button>
+        <button class={{ on: st()?.lang === 'Ja' }} onClick={() => cmd({ SetLang: 'Ja' })}>日本語</button>
         <button onClick={() => setDark(!dark())} title={t('app.theme')}>{dark() ? '☾' : '☀'}</button>
       </header>
       <TabBar />

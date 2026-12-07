@@ -2,7 +2,8 @@
 // rows in view asked of the core each frame (`Session::list_rows`), the columns, filter, sort, radix and following
 // the waveform as the core's commands. Past ~8 million px the scroll is scaled (a browser's element height limit).
 
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, onSettled } from 'solid-js';
+import { signal } from './signal';
 import { addList, cmd, requestDraw, st, stateNow, t } from './core';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
@@ -45,10 +46,10 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   shown.add(id);
   const model = () => (st()?.lists ?? []).find((l: { id: number }) => l.id === id);
   const claims = () => st()?.claims?.claims ?? [];
-  const [len, setLen] = createSignal(0);
-  const [widths, setWidths] = createSignal<Record<string, number>>({});
-  const [showCols, setShowCols] = createSignal(false);
-  const [filter, setFilter] = createSignal('');
+  const [len, setLen] = signal(0);
+  const [widths, setWidths] = signal<Record<string, number>>({});
+  const [showCols, setShowCols] = signal(false);
+  const [filter, setFilter] = signal('');
   let body!: HTMLDivElement;
   let spacer!: HTMLDivElement;
   let rowsEl!: HTMLDivElement;
@@ -105,21 +106,20 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   }
 
   // the rows follow the columns' widths (dragged) between the rows the core sends (only when they change)
-  createEffect(() => {
-    const tpl = template();
+  createEffect(template, (tpl) => {
     for (const d of Array.from(rowsEl?.children ?? [])) (d as HTMLElement).style.gridTemplateColumns = tpl;
   });
 
-  onMount(() => {
+  onSettled(() => {
     const unreg = addList({
       id,
       want: () => (body ? { first: firstRow(), count: geometry().vis + 1 } : null),
       rows: show,
     });
-    onCleanup(() => {
+    return () => {
       unreg();
       shown.delete(id);
-    });
+    };
   });
 
   const select = (e: MouseEvent) => {

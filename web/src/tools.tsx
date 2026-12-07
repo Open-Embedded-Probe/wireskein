@@ -2,7 +2,8 @@
 // field of the time span a view shows. Each shows the core's view of them (crates/wireskein-view-wasm tools.rs:
 // texts already made under the time base) and sends commands; the core works them out (as jobs when long).
 
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, onCleanup } from 'solid-js';
+import { signal } from './signal';
 import { cmd, delayRows, periodRows, st, t } from './core';
 
 const SCOPES = ['View', 'Selection', 'Whole'] as const;
@@ -85,15 +86,17 @@ export const focusSpanField = () => focusSpan?.();
 
 export function SpanField(p: { view: number }) {
   let input!: HTMLInputElement;
-  const [typing, setTyping] = createSignal(false);
+  const [typing, setTyping] = signal(false);
   const shown = () => (st()?.tools?.spans ?? []).find((x: { view: number }) => x.view === p.view)?.text ?? '';
-  createEffect(() => {
-    const s = shown();
-    if (!typing() && input) input.value = s;
-  });
+  createEffect(
+    () => [shown(), typing()] as const,
+    ([s, ty]) => {
+      if (!ty && input) input.value = s;
+    },
+  );
   const focused = () => (st()?.views ?? []).find((v: { id: number; focus: boolean }) => v.id === p.view)?.focus;
-  createEffect(() => {
-    if (focused()) focusSpan = () => (input.focus(), input.select());
+  createEffect(focused, (f) => {
+    if (f) focusSpan = () => (input.focus(), input.select());
   });
   const go = async () => {
     // (the text taken first: once not typing, the field shows the view again)
@@ -127,17 +130,19 @@ export function SpanField(p: { view: number }) {
 /** The measurements table: worked out while this panel is shown (it follows every move of the view). */
 export function StatsPanel() {
   // on while shown, in whichever tab is in front (each tab's session has its own)
-  createEffect(() => {
-    const m = st()?.tools?.measures;
-    if (m && !m.on) cmd({ Measure: { On: true } });
-  });
+  createEffect(
+    () => st()?.tools?.measures,
+    (m) => {
+      if (m && !m.on) cmd({ Measure: { On: true } });
+    },
+  );
   onCleanup(() => void cmd({ Measure: { On: false } }));
   const m = () => st()?.tools?.measures;
   const v = () => m()?.view;
   const names = () => [...(st()?.doc?.lines ?? []).map((n: string) => [n, false]), ...(st()?.doc?.analog ?? []).map((n: string) => [n, true])] as [string, boolean][];
   const chosen = (n: string) => !m()?.lines || m().lines.includes(n);
-  const [lo, setLo] = createSignal('');
-  const [hi, setHi] = createSignal('');
+  const [lo, setLo] = signal('');
+  const [hi, setHi] = signal('');
   const levels = () => m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false };
   const shownLevel = (x: number) => (levels().absolute ? String(x) : String(Math.round(x * 1000) / 10));
   const setLevels = (absolute: boolean) => {
@@ -195,8 +200,8 @@ export function StatsPanel() {
           <input class="num" data-level="lo" value={lo() || shownLevel(levels().lo)} onInput={(e) => setLo(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && setLevels(levels().absolute)} />
           –
           <input class="num" data-level="hi" value={hi() || shownLevel(levels().hi)} onInput={(e) => setHi(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && setLevels(levels().absolute)} />
-          <button classList={{ on: !levels().absolute }} onClick={() => setLevels(false)}>{t('stats.levels_share')}</button>
-          <button classList={{ on: levels().absolute }} onClick={() => setLevels(true)}>{t('stats.levels_abs')}</button>
+          <button class={{ on: !levels().absolute }} onClick={() => setLevels(false)}>{t('stats.levels_share')}</button>
+          <button class={{ on: levels().absolute }} onClick={() => setLevels(true)}>{t('stats.levels_abs')}</button>
           <button onClick={() => setLevels(levels().absolute)}>{t('stats.set')}</button>
         </div>
       </Show>
@@ -211,7 +216,7 @@ export function StatsPanel() {
       </Show>
       <Show when={v()?.limits}>
         <div class="row wrap" data-limit-fails={v().fails_total}>
-          <b classList={{ err: v().fails_total > 0, pass: !v().fails_total }}>
+          <b class={{ err: v().fails_total > 0, pass: !v().fails_total }}>
             {t('limits.fails')}: {v().cur_fail !== null && v().cur_fail !== undefined ? `${v().cur_fail + 1} / ` : ''}{v().fails_total}
           </b>
           <button title={t('limits.prev')} onClick={() => cmd({ Measure: 'PrevFail' })}>◀</button>
@@ -230,7 +235,7 @@ export function StatsPanel() {
       <For each={v()?.lines ?? []}>
         {(l: MeasureLine) => (
           <div class="stat-line" data-stat-line={l.name}>
-            <h4 classList={{ err: failed(l) }}>{l.analog ? `${l.name} ~` : l.name}{failed(l) ? '  ×' : ''}</h4>
+            <h4 class={{ err: failed(l) }}>{l.analog ? `${l.name} ~` : l.name}{failed(l) ? '  ×' : ''}</h4>
             <LimitsEditor l={l} />
             <table class="kv">
               <tbody>
@@ -290,7 +295,7 @@ const failed = (l: MeasureLine) => [...l.value_checks, ...l.stats.map((r) => r.c
 function Verdict(p: { c: RowCheck | undefined }) {
   return (
     <td
-      classList={{ err: p.c?.fail === true, pass: p.c?.fail === false }}
+      class={{ err: p.c?.fail === true, pass: p.c?.fail === false }}
       data-verdict={p.c?.fail === true ? 'fail' : p.c?.fail === false ? 'pass' : ''}
       title={p.c?.fail === null || p.c?.fail === undefined ? '' : `${t(p.c.fail ? 'limits.fail' : 'limits.pass')}: ${p.c.failed}/${p.c.checked}`}
     >
@@ -369,7 +374,7 @@ export function PeriodsPanel() {
         <div class="row wrap">
           <span data-periods-rows={v().rows}>{t('periods.rows')}: {v().rows}</span>
           <span>{t('periods.freq')}: {v().frequency}</span>
-          <span classList={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
+          <span class={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
           <button title={t('periods.prev_outlier')} onClick={() => cmd({ Periods: 'PrevOutlier' })}>◀</button>
           <button title={t('periods.next_outlier')} onClick={() => cmd({ Periods: 'NextOutlier' })}>▶</button>
           <ExportButtons table="Periods" name="periods" />
@@ -384,7 +389,7 @@ export function PeriodsPanel() {
           <tbody>
             <For each={v().stats}>
               {(r: Record<string, string>) => (
-                <tr classList={{ sel: r.width === v().width }}>
+                <tr class={{ sel: r.width === v().width }}>
                   <td><a href="#" onClick={(e) => (e.preventDefault(), cmd({ Periods: { Width: r.width } }))}>{r.what}</a></td>
                   <td>{r.min}</td><td>{r.mean}</td><td>{r.max}</td><td>{r.sd}</td><td>{r.pp}</td><td>{r.n}</td>
                 </tr>
@@ -396,7 +401,7 @@ export function PeriodsPanel() {
           <b>{t('periods.hist')}</b>
           <For each={['Period', 'High', 'Low']}>
             {(w) => (
-              <button classList={{ on: v().width === w }} onClick={() => cmd({ Periods: { Width: w } })}>
+              <button class={{ on: v().width === w }} onClick={() => cmd({ Periods: { Width: w } })}>
                 {t(`stats.${w.toLowerCase()}`)}
               </button>
             )}
@@ -433,7 +438,7 @@ export function DelaysPanel() {
       <td>
         <For each={EDGES}>
           {([e, s, key]) => (
-            <button classList={{ on: edge === e }} data-delay-edge={`${k}:${e}`} title={t(key)} onClick={() => cmd({ Delays: { [k]: { line, edge: e } } })}>{s}</button>
+            <button class={{ on: edge === e }} data-delay-edge={`${k}:${e}`} title={t(key)} onClick={() => cmd({ Delays: { [k]: { line, edge: e } } })}>{s}</button>
           )}
         </For>
       </td>
@@ -479,13 +484,13 @@ export function DelaysPanel() {
           <Show when={v().unmatched}>
             <span class="dim">{t('delay.unmatched')}: {v().unmatched}</span>
           </Show>
-          <span classList={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
+          <span class={{ warn: v().outliers > 0, dim: !v().outliers }}>{t('periods.outliers')}: {v().outliers}</span>
           <button title={t('periods.prev_outlier')} onClick={() => cmd({ Delays: 'PrevOutlier' })}>◀</button>
           <button title={t('periods.next_outlier')} onClick={() => cmd({ Delays: 'NextOutlier' })}>▶</button>
         </div>
         <Show when={v().limit}>
           <div class="row wrap" data-delay-fails={v().fails}>
-            <b classList={{ err: v().fails > 0, pass: !v().fails }}>{t('delay.fails')} {v().limit}: {v().fails} {v().fails ? '×' : '✓'}</b>
+            <b class={{ err: v().fails > 0, pass: !v().fails }}>{t('delay.fails')} {v().limit}: {v().fails} {v().fails ? '×' : '✓'}</b>
             <button title={t('delay.prev_fail')} onClick={() => cmd({ Delays: 'PrevFail' })}>◀</button>
             <button title={t('delay.next_fail')} data-delay-next-fail onClick={() => cmd({ Delays: 'NextFail' })}>▶</button>
           </div>
@@ -511,18 +516,19 @@ export function DelaysPanel() {
 /** Every delay as a row, only those in view asked for; a click shows it on the waveform. */
 function DelayRows(p: { n: number; shown: number | null }) {
   let box!: HTMLDivElement;
-  const [first, setFirst] = createSignal(0);
-  const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
+  const [first, setFirst] = signal(0);
+  const [rows, setRows] = signal<Record<string, unknown>[]>([]);
   const count = 40;
-  createEffect(() => {
-    void st()?.tools?.delays?.view;
-    void p.shown;
-    delayRows(first(), count).then(setRows);
-  });
-  createEffect(() => {
-    const s = p.shown;
-    if (s !== null && box && (s < first() || s >= first() + count - 4)) box.scrollTop = Math.max(0, s - 5) * ROW_H;
-  });
+  createEffect(
+    () => [st()?.tools?.delays?.view, p.shown, first()] as const,
+    ([, , f]) => void delayRows(f, count).then(setRows),
+  );
+  createEffect(
+    () => [p.shown, first()] as const,
+    ([s, f]) => {
+      if (s !== null && box && (s < f || s >= f + count - 4)) box.scrollTop = Math.max(0, s - 5) * ROW_H;
+    },
+  );
   return (
     <div class="prows" ref={box} onScroll={() => setFirst(Math.floor(box.scrollTop / ROW_H))}>
       <div style={{ height: `${(p.n + 1) * ROW_H}px`, position: 'relative' }}>
@@ -533,11 +539,11 @@ function DelayRows(p: { n: number; shown: number | null }) {
           <tbody>
             <For each={rows()}>
               {(r) => (
-                <tr class="drow" classList={{ sel: !!r.shown }} data-drow={r.row as number} onClick={() => cmd({ Delays: { Show: r.row } })}>
-                  <td classList={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.row as number}</td>
+                <tr class={['drow', { sel: !!r.shown }]} data-drow={r.row as number} onClick={() => cmd({ Delays: { Show: r.row } })}>
+                  <td class={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.row as number}</td>
                   <td>{r.from as string}</td>
                   <td>{r.to as string}</td>
-                  <td classList={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.delay as string}</td>
+                  <td class={{ err: !!r.fail, warn: !r.fail && !!r.outlier }}>{r.delay as string}</td>
                 </tr>
               )}
             </For>
@@ -564,8 +570,7 @@ function Histogram(p: { v: { bars: { count: number; outlier: boolean; from: stri
         <For each={bars()}>
           {(b) => (
             <div
-              class="bar"
-              classList={{ outlier: b.outlier }}
+              class={['bar', { outlier: b.outlier }]}
               title={b.tip}
               style={{ height: b.count ? `${Math.max(2, (b.count / Math.max(1, p.v.peak)) * 100)}%` : '0' }}
             />
@@ -584,19 +589,20 @@ function Histogram(p: { v: { bars: { count: number; outlier: boolean; from: stri
 /** Every cycle as a row, only those in view asked for; a click shows it on the waveform. */
 function Rows(p: { n: number; shown: number | null }) {
   let box!: HTMLDivElement;
-  const [first, setFirst] = createSignal(0);
-  const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
+  const [first, setFirst] = signal(0);
+  const [rows, setRows] = signal<Record<string, unknown>[]>([]);
   const count = 40;
-  createEffect(() => {
-    // asked again when the table, the scroll or the state changes
-    void st()?.tools?.periods?.view;
-    void p.shown;
-    periodRows(first(), count).then(setRows);
-  });
-  createEffect(() => {
-    const s = p.shown;
-    if (s !== null && box && (s < first() || s >= first() + count - 4)) box.scrollTop = Math.max(0, s - 5) * ROW_H;
-  });
+  // asked again when the table, the scroll or the state changes
+  createEffect(
+    () => [st()?.tools?.periods?.view, p.shown, first()] as const,
+    ([, , f]) => void periodRows(f, count).then(setRows),
+  );
+  createEffect(
+    () => [p.shown, first()] as const,
+    ([s, f]) => {
+      if (s !== null && box && (s < f || s >= f + count - 4)) box.scrollTop = Math.max(0, s - 5) * ROW_H;
+    },
+  );
   const heads = ['col.index', 'periods.start', 'stats.period', 'stats.high', 'stats.low', 'periods.freq', 'stats.duty'];
   return (
     <div class="prows" ref={box} onScroll={() => setFirst(Math.floor(box.scrollTop / ROW_H))}>
@@ -610,12 +616,12 @@ function Rows(p: { n: number; shown: number | null }) {
               {(r) => {
                 const o = r.outlier as boolean[];
                 return (
-                  <tr class="prow" classList={{ sel: !!r.shown }} data-prow={r.row as number} onClick={() => cmd({ Periods: { Show: r.row } })}>
-                    <td classList={{ err: o.some((x) => x) }}>{r.row as number}</td>
+                  <tr class={['prow', { sel: !!r.shown }]} data-prow={r.row as number} onClick={() => cmd({ Periods: { Show: r.row } })}>
+                    <td class={{ err: o.some((x) => x) }}>{r.row as number}</td>
                     <td>{r.start as string}</td>
-                    <td classList={{ err: o[0] }}>{r.period as string}</td>
-                    <td classList={{ err: o[1] }}>{r.high as string}</td>
-                    <td classList={{ err: o[2] }}>{r.low as string}</td>
+                    <td class={{ err: o[0] }}>{r.period as string}</td>
+                    <td class={{ err: o[1] }}>{r.high as string}</td>
+                    <td class={{ err: o[2] }}>{r.low as string}</td>
                     <td>{r.freq as string}</td>
                     <td>{r.duty as string}</td>
                   </tr>
@@ -665,14 +671,14 @@ function Terms(p: { terms: { line: string; level: string; edge: string }[]; stag
               <td>
                 <For each={[['X', 'X'], ['Low', '0'], ['High', '1']]}>
                   {([l, s]) => (
-                    <button classList={{ on: term(n).level === l }} data-level={l} onClick={() => setTerm(n, l, term(n).edge)}>{s}</button>
+                    <button class={{ on: term(n).level === l }} data-level={l} onClick={() => setTerm(n, l, term(n).edge)}>{s}</button>
                   )}
                 </For>
               </td>
               <td>
                 <For each={[['None', '–', ''], ['Rising', '↑', 'pattern.rising'], ['Falling', '↓', 'pattern.falling'], ['Any', '↕', 'pattern.either']]}>
                   {([e, s, k]) => (
-                    <button classList={{ on: term(n).edge === e }} data-edge={e} title={k ? t(k) : ''} onClick={() => setTerm(n, term(n).level, e)}>{s}</button>
+                    <button class={{ on: term(n).edge === e }} data-edge={e} title={k ? t(k) : ''} onClick={() => setTerm(n, term(n).level, e)}>{s}</button>
                   )}
                 </For>
               </td>
@@ -734,8 +740,8 @@ export function PatternPanel() {
   };
   const setWidth = (w: unknown) => cmd({ Pattern: { Width: w } });
   const base = () => width() ?? { of: 'Gap', cmp: 'Gt', a: 1e-6, b: 0 };
-  const [a, setA] = createSignal<string | null>(null);
-  const [b, setB] = createSignal<string | null>(null);
+  const [a, setA] = signal<string | null>(null);
+  const [b, setB] = signal<string | null>(null);
   const commitAB = () => {
     const w = width();
     if (!w) return;
@@ -772,7 +778,7 @@ export function PatternPanel() {
         <Show when={width()}>
           <For each={[['Gt', 'pattern.gt'], ['Lt', 'pattern.lt'], ['Between', 'pattern.between']]}>
             {([c, k]) => (
-              <button classList={{ on: width().cmp === c }} data-cmp={c} onClick={() => setWidth({ ...width(), cmp: c })}>{t(k)}</button>
+              <button class={{ on: width().cmp === c }} data-cmp={c} onClick={() => setWidth({ ...width(), cmp: c })}>{t(k)}</button>
             )}
           </For>
           <input class="num" data-width-a value={a() ?? secsText(width().a)} onInput={(e) => setA(e.currentTarget.value)} onChange={commitAB} onKeyDown={(e) => e.key === 'Enter' && commitAB()} />

@@ -2,7 +2,8 @@
 // measure, markers, channels, buses found, search, background work, the recording, a decode by hand, keys, capture
 // (the desktop app's for now), the test run, frame times.
 
-import { For, Show, createResource, createSignal } from 'solid-js';
+import { For, Show, createEffect } from 'solid-js';
+import { signal } from './signal';
 import { cmd, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
@@ -120,7 +121,7 @@ export function MarkersPanel() {
                 {m.at}
                 {m.span ? ` +${m.span}` : ''}
               </a>
-              <button classList={{ on: m.zero }} title={t('tb.marker')} onClick={() => cmd({ SetTimeBase: m.zero ? 'Start' : { Marker: m.id } })}>t=0</button>
+              <button class={{ on: m.zero }} title={t('tb.marker')} onClick={() => cmd({ SetTimeBase: m.zero ? 'Start' : { Marker: m.id } })}>t=0</button>
               <button title={t('ui.snap_now')} onClick={() => cmd({ SnapMarker: { id: m.id, line: null } })}>→</button>
               <button title={t('ui.remove')} onClick={() => cmd({ RemoveMarker: m.id })}>×</button>
             </div>
@@ -133,7 +134,7 @@ export function MarkersPanel() {
 }
 
 export function ChannelsPanel() {
-  const [picked, setPicked] = createSignal<string[]>([]);
+  const [picked, setPicked] = signal<string[]>([]);
   const lay = () => st()?.layout;
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
   const toggle = (k: string, on: boolean) => setPicked(on ? [...picked(), k] : picked().filter((x) => x !== k));
@@ -143,7 +144,7 @@ export function ChannelsPanel() {
         <span>{t('ui.radix')}</span>
         <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>
           {(r) => (
-            <button classList={{ on: lay()?.radix === r }} onClick={() => cmd({ SetRadix: r })}>
+            <button class={{ on: lay()?.radix === r }} onClick={() => cmd({ SetRadix: r })}>
               {t(`radix.${r.toLowerCase()}`)}
             </button>
           )}
@@ -181,7 +182,7 @@ export function ChannelsPanel() {
                   <td />
                   <td>{t('ui.bus')}</td>
                   <td>{b()?.name} ({(b()?.lines ?? []).join(' ')})</td>
-                  <td colSpan={2}>
+                  <td colspan={2}>
                     <select value={b()?.radix} onChange={(e) => cmd({ SetBusRadix: { id: row.Bus, radix: e.currentTarget.value } })}>
                       <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
                     </select>
@@ -412,7 +413,7 @@ export function AnalysisPanel() {
 export let focusSearch: () => void = () => {};
 
 export function SearchPanel() {
-  const [q, setQ] = createSignal(st()?.search?.query ?? '');
+  const [q, setQ] = signal(st()?.search?.query ?? '');
   let input!: HTMLInputElement;
   focusSearch = () => input?.focus();
   const s = () => st()?.search;
@@ -483,7 +484,7 @@ export function RecordingPanel() {
             <td>
               <For each={d().parts}>
                 {(n: number, i) => (
-                  <button classList={{ on: i() === d().part }} onClick={() => i() !== d().part && cmd({ OpenPart: i() })}>
+                  <button class={{ on: i() === d().part }} onClick={() => i() !== d().part && cmd({ OpenPart: i() })}>
                     {n}
                   </button>
                 )}
@@ -522,7 +523,7 @@ function isoLocal(d = new Date()) {
 
 /** A note added to the recording (written into it; kept with it when saved). */
 function NoteForm() {
-  const [text, setText] = createSignal('');
+  const [text, setText] = signal('');
   return (
     <div class="note-form">
       <textarea rows={2} placeholder={t('ui.note_hint')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
@@ -565,12 +566,13 @@ function formBus(p: Protocol, f: Form): { bus?: object; error?: string } {
 }
 
 /** The form of a decode by hand (shared: a claim's "It is…" fills it). */
-const [decodeForm, setDecodeForm] = createSignal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
+const [decodeForm, setDecodeForm] = signal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
 
 export function DecodePanel() {
-  const [ps] = createResource(protocols);
+  const [ps, setPs] = signal<Protocol[] | undefined>(undefined);
+  void protocols().then(setPs);
   const [f, setF] = [decodeForm, setDecodeForm];
-  const [err, setErr] = createSignal('');
+  const [err, setErr] = signal('');
   const proto = () => (ps() ?? []).find((p) => p.name === f().protocol) ?? ps()?.[0];
   const lines = () => (st()?.doc?.lines ?? []) as string[];
   const add = async () => {
@@ -609,7 +611,7 @@ export function DecodePanel() {
               <td>
                 <For each={proto()!.role_sets}>
                   {(rs, k) => (
-                    <button classList={{ on: f().set === k() }} onClick={() => setF({ ...f(), set: k(), pins: {} })}>
+                    <button class={{ on: f().set === k() }} onClick={() => setF({ ...f(), set: k(), pins: {} })}>
                       {rs.map((r) => r.name).join(' ')}
                     </button>
                   )}
@@ -675,10 +677,15 @@ export function DecodePanel() {
   );
 }
 
-export const [binding, setBinding] = createSignal<string | null>(null);
+export const [binding, setBinding] = signal<string | null>(null);
 
 export function KeysPanel() {
-  const [rows, { refetch }] = createResource(() => [st()?.lang, JSON.stringify(st()?.layout?.radix)], () => keysList());
+  const [rows, setRows] = signal<Awaited<ReturnType<typeof keysList>> | undefined>(undefined);
+  const refetch = () => keysList().then(setRows);
+  createEffect(
+    () => [st()?.lang, JSON.stringify(st()?.layout?.radix)],
+    () => void refetch(),
+  );
   // the list again when a key is bound or the language changes (each change gives a new state)
   const again = (p: Promise<unknown>) => p.then(() => refetch());
   return (
@@ -804,12 +811,12 @@ export function RunPanel() {
         </Show>
       </Show>
       <Show when={r().verified}>
-        <p classList={{ ng: r().ng }} data-run-summary>{r().summary}</p>
+        <p class={{ ng: r().ng }} data-run-summary>{r().summary}</p>
       </Show>
       <div class="row wrap">
         <For each={r().captures}>
           {(c: string, k) => (
-            <button classList={{ on: c === r().here }} onClick={() => c !== r().here && openRunCapture(k())}>{c}</button>
+            <button class={{ on: c === r().here }} onClick={() => c !== r().here && openRunCapture(k())}>{c}</button>
           )}
         </For>
       </div>
@@ -823,7 +830,7 @@ export function RunPanel() {
         <tbody>
           <For each={r().results}>
             {(x: RunResult) => (
-              <tr classList={{ ng: x.ng, link: x.section !== null }} onClick={() => showResult(x)}>
+              <tr class={{ ng: x.ng, link: x.section !== null }} onClick={() => showResult(x)}>
                 <td>{x.status}</td><td>{x.path}</td><td>{x.check}</td><td>{x.reason}</td>
               </tr>
             )}
@@ -837,8 +844,8 @@ export function RunPanel() {
 /** A second recording beside the one open, aligned in time: open it, see how it is aligned, align it another way. */
 export function ComparePanel() {
   const r = () => st()?.reference;
-  const [mainM, setMainM] = createSignal<number | null>(null);
-  const [refM, setRefM] = createSignal<number | null>(null);
+  const [mainM, setMainM] = signal<number | null>(null);
+  const [refM, setRefM] = signal<number | null>(null);
   const nudge = (k: number) => {
     const x = r();
     if (x) cmd({ AlignReference: { Offset: { seconds: x.offset_s + k * 1e-6 } } });
@@ -862,7 +869,7 @@ export function ComparePanel() {
             <div class="row">
               <For each={[['Auto', 'ref.auto'], ['File', 'ref.by_file'], ['Clock', 'ref.by_clock'], ['Wall', 'ref.by_wall']]}>
                 {([by, key]) => (
-                  <button classList={{ on: x().by === by.toLowerCase() }} onClick={() => cmd({ AlignReference: by })}>
+                  <button class={{ on: x().by === by.toLowerCase() }} onClick={() => cmd({ AlignReference: by })}>
                     {t(key)}
                   </button>
                 )}
@@ -1004,7 +1011,7 @@ function Differences(p: { d: any; r: any }) {
             <tbody>
               <For each={d().items}>
                 {(x: DiffRow) => (
-                  <tr class="link" classList={{ on: d().shown === x.i }} onClick={() => cmd({ ShowDifference: x.i })}>
+                  <tr class={['link', { on: d().shown === x.i }]} onClick={() => cmd({ ShowDifference: x.i })}>
                     <td>{x.ref_name && x.ref_name !== x.name ? `${x.name} – ${x.ref_name}` : x.name}</td><td>{x.at}</td><td>{x.len}</td>
                   </tr>
                 )}
@@ -1018,7 +1025,7 @@ function Differences(p: { d: any; r: any }) {
 }
 
 export function PerfPanel() {
-  const [tick, setTick] = createSignal(0);
+  const [tick, setTick] = signal(0);
   setInterval(() => setTick(tick() + 1), 500);
   return (
     <div>
