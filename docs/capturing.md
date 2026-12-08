@@ -162,8 +162,9 @@ wireskein capture --source oep:oep://30eda0ea068b --channels RX=GPIO30 --rate 10
 A value is `0x55`, `85` or `'U'`; `V&MASK` compares some bits only (`0x40&0xf0`). Times are `ns`, `us`, `ms` or `s`.
 A decoded value is read by the same decoders as the analysis (`decode` and the apps' decode with the roles given), so
 it is found where a decode of the recording reads it. The bus is read when it rests (or every few thousand changes,
-or every 50 ms), with its items before: a trigger comes a little after its samples (the ring keeps them), and a
-decoder that tells a bus by its evidence reads a lone byte after some others, not as the stream's very first.
+or every 50 ms), with its items before: a trigger comes a little after its samples (the ring keeps them). The
+condition's settings (the UART's baud and `8n1`, the SPI's mode and bits) are the decoders' settings as a spec's are:
+the bus is read under them however little came before, so the stream's very first byte, word or address fires.
 The lines are the names the capture records (`--channels NAME=ID`).
 
 **What it keeps**: for each trigger, `--pretrigger` before it and `--post` after it (samples, or a time: `20us`); or

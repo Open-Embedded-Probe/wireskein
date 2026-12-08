@@ -406,7 +406,8 @@ fn read(
         }
     };
     let (dr, df) = (dist(&ck.rises), dist(&ck.falls));
-    if dr.is_nan() {
+    // (no change of the data to tell the edge by: read on the edge the hints give, else none)
+    if dr.is_nan() && given.rise.is_none() {
         return None;
     }
     let rise = given.rise.unwrap_or(dr >= df);
@@ -546,10 +547,10 @@ fn read(
             once.push(per_period.values().filter(|&&c| c <= 1).count() as f64 / per_period.len() as f64);
         }
     }
-    if inside.is_empty() {
+    if inside.is_empty() && given.rise.is_none() {
         return None;
     }
-    let inside = inside.iter().sum::<f64>() / inside.len() as f64;
+    let inside = inside.iter().sum::<f64>() / inside.len().max(1) as f64;
     let once = if once.is_empty() {
         1.0
     } else {
@@ -969,6 +970,34 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         .unzip();
     out.extend(shared(view, &out, &windows));
     out
+}
+
+/// An SPI bus read on exactly the lines the hints name (its clock, a select, its data lines) on the edge they give it
+/// (its mode): its words however few, where the lines' own evidence is too little for a reading of them - a lone
+/// word, the first of a stream, a data line that does not change - as a decode with the user's settings, or a trigger
+/// on a decoded value, reads them. No claim (`reading_only`): what the hints say is no evidence that it is SPI.
+pub fn fixed(view: &View, clk: &str, cs: Option<&str>, data: &[&str], given: Given) -> Option<Candidate> {
+    given.rise?;
+    let clk = view.channel(clk)?;
+    let cs = match cs {
+        Some(c) => Some(view.channel(c)?),
+        None => None,
+    };
+    let datas: Vec<&Channel> = data.iter().map(|d| view.channel(d)).collect::<Option<_>>()?;
+    if datas.is_empty() {
+        return None;
+    }
+    let ck = clock_of(clk, deglitch, AS_IS)?;
+    let (mut c, mut p) = read(view, clk, &ck, cs, &datas, given)?;
+    c.params.insert("clean".into(), json!(CLEAN_NAMES[AS_IS]));
+    c.evidence.insert("reading_only".into(), json!(true));
+    let m = cs
+        .map(|cs| modes(&ck, cs, &datas, &p, view.n_samples))
+        .unwrap_or_default();
+    p.windows.clear();
+    let bits = bits_of(clk, &ck, &datas, p, width(AS_IS, ck.half));
+    c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
+    Some(c)
 }
 
 /// The rival of an SPI reading that explains a part of its bus only (`unexplained`): a clocked bus of unknown framing

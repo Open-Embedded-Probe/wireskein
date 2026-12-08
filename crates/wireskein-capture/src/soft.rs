@@ -30,9 +30,12 @@
 //!   The bus is read by the analysis's own decoders (`wireskein_analysis::decode::part`, as `decode` and the apps read
 //!   a bus with its roles given), so a value is found where a decode of the capture reads it: the bus's changes are
 //!   kept and read again when it rests, or every `MOST_EDGES` changes or `MOST_WAIT`, with the bus's items before
-//!   them (a decoder tells a bus by its evidence: a lone character reads after some others, not as the stream's
-//!   first). A trigger is then found later than the samples it is at; the ring keeps what its pretrigger needs till
-//!   then. SPI's words are counted from each transfer's start (CS, or a pause in the clock without one).
+//!   them. The condition's settings (a UART's baud and character, an SPI's mode and bits) go to the decoders as a
+//!   spec's do, and a bus they give whole is read under them however little came before (`wireskein_core`'s fixed
+//!   readings): the stream's very first byte, word or address fires, as Logic 2 / DSView fire; what the condition
+//!   leaves out (an SPI select's active level) is still read from the lines. A trigger is then found later than the
+//!   samples it is at; the ring keeps what its pretrigger needs till then. SPI's words are counted from each
+//!   transfer's start (CS, or a pause in the clock without one).
 
 use crate::error::{Error, Result};
 use crate::parts::Acquired;
@@ -900,7 +903,8 @@ impl Watch for PatternM {
 /// again when the bus rests (`idle` ticks with no change), when `MOST_EDGES` came since the last read, or when
 /// `MOST_WAIT` passed with changes unread; the items read before the end less a guard are final, their triggers
 /// given once (`seen`). The window is cut again `CONTEXT` items before the last final one, so the next read has the
-/// bus's items before it too (a decoder tells a bus by its evidence: a lone character reads after some others).
+/// bus's items before it too (the settings given read a lone item; the items before keep the reading as a decode of
+/// the whole capture reads it).
 struct DecodedM {
     proto: Proto,
     want: u64,
@@ -2257,6 +2261,67 @@ mod tests {
                 64
             ),
             vec![last[1], last[5]]
+        );
+    }
+
+    #[test]
+    fn the_first_value_with_nothing_before() {
+        // a UART's lone first character, and the first of a few before a rest: the settings the condition gives read
+        // it with no others before (as Logic 2 / DSView fire on the first byte)
+        let mut l = uart_line(b"U", 10, 25);
+        l.extend(std::iter::repeat_n(1, 3000));
+        for step in [64, 10_000] {
+            assert_eq!(
+                run("uart(RX,100k)=0x55", &["RX"], std::slice::from_ref(&l), 1e6, step),
+                vec![25 + 95]
+            );
+        }
+        let mut l = uart_line(b"Uab", 10, 25);
+        l.extend(std::iter::repeat_n(1, 3000));
+        assert_eq!(run("uart(RX,100k)=0x55", &["RX"], &[l], 1e6, 64), vec![25 + 95]);
+        // inverted, and 7 data bits with even parity: 'U' (0x55, four ones: parity 0)
+        let mut l: Vec<u8> = uart_line(b"U", 10, 25).iter().map(|b| 1 - b).collect();
+        l.extend(std::iter::repeat_n(0, 3000));
+        assert_eq!(run("uart(RX,100k,inv)=0x55", &["RX"], &[l], 1e6, 64), vec![25 + 95]);
+        let mut l = uart_line(b"U", 10, 25); // 0x55's eighth bit, 0, is 7E1's parity
+        l.extend(std::iter::repeat_n(1, 3000));
+        assert_eq!(run("uart(RX,100k,7e1)=0x55", &["RX"], &[l], 1e6, 64), vec![25 + 95]);
+
+        // SPI's first word, alone in its select's window and the first of several
+        let (clk, mosi, cs, last) = spi_lines(&[0xa5], 1);
+        assert_eq!(
+            run(
+                "spi(CLK,MOSI,CS)=0xa5",
+                &["CLK", "MOSI", "CS"],
+                &[clk, mosi, cs],
+                1e6,
+                64
+            ),
+            vec![last[0]]
+        );
+        let (clk, mosi, cs, last) = spi_lines(&[0xa5, 0x11], 2);
+        assert_eq!(
+            run(
+                "spi(CLK,MOSI,CS)=0xa5",
+                &["CLK", "MOSI", "CS"],
+                &[clk, mosi, cs],
+                1e6,
+                64
+            ),
+            vec![last[0]]
+        );
+        // a word of no change on the data line, without a select
+        let (clk, mosi, _, last) = spi_lines(&[0x00], 1);
+        assert_eq!(
+            run("spi(CLK,MOSI)=0x00", &["CLK", "MOSI"], &[clk, mosi], 1e6, 64),
+            vec![last[0]]
+        );
+
+        // I2C's first address
+        let (scl, sda, acks) = i2c_lines(&[(0xa0, &[0x10])]);
+        assert_eq!(
+            run("i2c(SCL,SDA)=0x50/w", &["SCL", "SDA"], &[scl, sda], 1e6, 64),
+            vec![acks[0]]
         );
     }
 

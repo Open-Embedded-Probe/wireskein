@@ -1502,6 +1502,78 @@ pub fn candidates_with(view: &View, given: &std::collections::BTreeMap<String, G
     out
 }
 
+/// A line read under the settings the hints give it whole (a baud and a character's length: its data bits and
+/// parity; its idle level, else the line's): its characters however few, where its own evidence is too little for a
+/// reading of it - a lone character, the first of a stream - as a decode with the user's settings, or a trigger on a
+/// decoded value, reads them. No claim (`reading_only`): what the hints say is no evidence that it is a UART.
+pub fn fixed(view: &View, ch: &Channel, hint: &Given) -> Option<crate::Candidate> {
+    let u = view.rate / hint.baud?;
+    let [l] = hint.lengths[..] else {
+        return None;
+    };
+    if u < ASYNC_MIN_UNIT || ch.edges.is_empty() {
+        return None;
+    }
+    let n = view.n_samples;
+    let idle = hint.idle.unwrap_or_else(|| features(ch, n).idle);
+    let (start, length, level) = runs(ch, n);
+    let mut chs = chars(&start, &length, &level, idle, 0, n, u, l);
+    if let Some(sb) = hint.stop_bits.filter(|&x| x > 1.0) {
+        stop_held(&mut chs, u, sb);
+    }
+    if chs.ok.is_empty() {
+        return None;
+    }
+    let ok_n = chs.ok.iter().filter(|&&o| o).count();
+    let (mut bytes, mut starts) = (vec![], vec![]);
+    for ((&v, &s), &o) in chs.values.iter().zip(&chs.start).zip(&chs.ok) {
+        if o {
+            bytes.push(v);
+            starts.push(s);
+        }
+    }
+    let mut params = Map::new();
+    params.insert("baud".into(), json!(view.rate / u));
+    params.insert("idle".into(), json!(idle));
+    params.insert("L".into(), json!(l));
+    params.insert("blocks".into(), json!(1));
+    if let Some(p) = hint.parity.as_deref().filter(|&p| p != "none") {
+        let d = l - 3;
+        bytes.iter_mut().for_each(|x| *x &= (1 << d) - 1);
+        params.insert("parity".into(), json!(p));
+        params.insert("data_bits".into(), json!(d));
+    }
+    params.insert("deglitch".into(), json!(0));
+    let framing = ok_n as f64 / chs.ok.len() as f64;
+    let mut evidence = Map::new();
+    evidence.insert("framing_rate".into(), json!(framing));
+    evidence.insert("samples_per_bit".into(), json!(u));
+    evidence.insert("chars".into(), json!(ok_n));
+    evidence.insert("frames".into(), json!(chs.ok.len()));
+    evidence.insert("frames_fit".into(), json!(ok_n));
+    evidence.insert("reading_only".into(), json!(true));
+    let r = Reading {
+        score: 0.0,
+        params,
+        evidence,
+        framing,
+        unit: u,
+        spans: vec![(0, n, u)],
+        chars: chs,
+        bytes,
+        starts,
+    };
+    Some(crate::Candidate {
+        protocol: "uart".into(),
+        roles: [("data".to_string(), ch.name.to_string())].into(),
+        score: 0.0,
+        alt: None,
+        layers: layers(&r),
+        params: r.params,
+        evidence: r.evidence,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

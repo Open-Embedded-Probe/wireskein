@@ -396,7 +396,53 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
         .collect();
     cands.extend(partial);
     cands.extend(unknown(&cands, syncunk::candidates_of(&plain)));
+    let given = fixed(view, h, &cands);
+    cands.extend(given);
     cands
+}
+
+/// The buses the hints give whole - a UART line's baud and character (`uart::fixed`), an SPI bus's lines and mode
+/// (`spi::fixed`) - read under those settings however little their lines tell, where no reading of the lines' own
+/// evidence came of them: a lone character, a stream's first word, as a decode with the user's settings or a trigger
+/// on a decoded value reads it. Readings only, never claims.
+fn fixed(view: &View, h: &Hints, cands: &[Candidate]) -> Vec<Candidate> {
+    let has = |p: &str, ls: &std::collections::BTreeSet<&str>| cands.iter().any(|c| c.protocol == p && lines(c) == *ls);
+    let mut out = vec![];
+    for (line, g) in h.uart_given() {
+        if has("uart", &[line.as_str()].into()) {
+            continue;
+        }
+        if let Some(ch) = view.channel(&line)
+            && let Some(c) = uart::fixed(view, ch, &g)
+        {
+            out.push(c);
+        }
+    }
+    let spi = h.spi_given();
+    for s in h.buses.iter().filter(|s| s.protocol == "spi") {
+        let Some(clk) = s.roles.get("clk") else { continue };
+        let Some(g) = spi.get(clk).filter(|g| g.rise.is_some()) else {
+            continue;
+        };
+        let mut data: Vec<(&String, &str)> = s
+            .roles
+            .iter()
+            .filter(|(r, _)| r.starts_with("data") || *r == "mosi" || *r == "miso")
+            .map(|(r, l)| (r, l.as_str()))
+            .collect();
+        // (MOSI before MISO, then data0, data1...)
+        data.sort_by_key(|(r, _)| (!r.starts_with('m'), r.starts_with("mi"), r.to_string()));
+        let data: Vec<&str> = data.into_iter().map(|(_, l)| l).collect();
+        let cs = s.roles.get("cs").map(|c| c.as_str());
+        let all: std::collections::BTreeSet<&str> = s.roles.values().map(|l| l.as_str()).collect();
+        if has("spi", &all) {
+            continue;
+        }
+        if let Some(c) = spi::fixed(view, clk, cs, &data, *g) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub const UNKNOWN_KNOWN_MIN: f64 = 0.5; // a known reading this sure on an unknown reading's clock and lines ...
@@ -442,6 +488,8 @@ pub struct Hints {
     /// The settings given a protocol on some lines (Python's `staged._settings`): each named bus's `params`, each pin
     /// hint's keys besides its protocol and role; they narrow the readings of that protocol on those lines
     pub settings: Vec<Setting>,
+    /// The buses the hints name (`buses`: each one's protocol and roles, its `params` as given, maybe none)
+    pub buses: Vec<Setting>,
 }
 
 /// A protocol's settings on some lines (role → line), as the hints give them.
@@ -566,22 +614,21 @@ impl Hints {
         h.i2c_named = named;
         // the settings: each bus's params, each pin hint's other keys
         for b in v["buses"].as_array().into_iter().flatten() {
-            let (Some(p), Some(pins), Some(params)) =
-                (b["protocol"].as_str(), b["pins"].as_object(), b["params"].as_object())
-            else {
+            let (Some(p), Some(pins)) = (b["protocol"].as_str(), b["pins"].as_object()) else {
                 continue;
             };
-            if params.is_empty() {
-                continue;
-            }
-            h.settings.push(Setting {
+            let bus = Setting {
                 protocol: p.into(),
                 roles: pins
                     .iter()
                     .filter_map(|(r, l)| Some((r.clone(), l.as_str()?.to_string())))
                     .collect(),
-                params: params.clone(),
-            });
+                params: b["params"].as_object().cloned().unwrap_or_default(),
+            };
+            if !bus.params.is_empty() {
+                h.settings.push(bus.clone());
+            }
+            h.buses.push(bus);
         }
         if let Some(m) = v["pins"].as_object() {
             for (line, i) in m {
@@ -971,6 +1018,28 @@ mod tests {
             claim::lsb_first(&lay, &["D".into()], 8).get(),
             r#"{"words":[{"pin":"D","s":1,"e":2,"value":128}],"transfers":[{"s":1,"D":"8003","e":2}]}"#
         );
+    }
+
+    #[test]
+    fn settings_given_whole_read_a_lone_item() {
+        // a lone 'U' (8N1, 10 samples a bit) at 30, each bit the other level: no reading of the line's own, one of
+        // the settings given
+        let e: Vec<i64> = (0..10).map(|k| 30 + 10 * k).collect();
+        let v = View::new(1e6, 500, vec![Channel::new("A", 1, &e)]).unwrap();
+        let hints = serde_json::json!({"pins": {"A": {"protocol": "uart", "role": "data", "baud": 100000,
+            "data_bits": 8, "parity": "none", "idle": 1}}, "buses": [{"protocol": "uart", "pins": {"data": "A"}}]});
+        let r = readings(&v, &hints);
+        let u = r.iter().find(|c| c.protocol == "uart").expect("a reading");
+        assert_eq!(u.evidence["reading_only"], true);
+        assert!(
+            u.layers.get().contains(r#""chars":[{"s":30,"value":85,"ok":true}]"#),
+            "{}",
+            u.layers.get()
+        );
+        assert!(choose(r).iter().all(|c| c.protocol != "uart"));
+        // without the character's length given, nothing is read
+        let hints = serde_json::json!({"pins": {"A": {"protocol": "uart", "role": "data", "baud": 100000}}});
+        assert!(readings(&v, &hints).iter().all(|c| c.protocol != "uart"));
     }
 
     #[test]
