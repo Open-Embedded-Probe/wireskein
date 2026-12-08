@@ -897,6 +897,16 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{}: {}", tr(cx, "ui.picked"), sel.join(", ")));
+        // the picked lines moved together, a place at a time
+        for (up, glyph, tip) in [(true, "▲", "ui.picked_up"), (false, "▼", "ui.picked_down")] {
+            if ui
+                .add_enabled(!sel.is_empty(), egui::Button::new(glyph).small())
+                .on_hover_text(tr(cx, tip))
+                .clicked()
+            {
+                cmds.push(Command::MoveChannels { keys: sel.clone(), up });
+            }
+        }
         if ui
             .add_enabled(!sel.is_empty(), egui::Button::new(tr(cx, "ui.make_group")))
             .clicked()

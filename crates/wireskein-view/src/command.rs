@@ -512,6 +512,12 @@ pub enum Command {
         row: RowKey,
         to: usize,
     },
+    /// the channels `keys` (those picked in the channels panel) moved together one place up or down the order, each
+    /// past the row before (after) it that is not one of them; their order among themselves kept
+    MoveChannels {
+        keys: Vec<String>,
+        up: bool,
+    },
     AddGroup {
         name: String,
         members: Vec<String>,

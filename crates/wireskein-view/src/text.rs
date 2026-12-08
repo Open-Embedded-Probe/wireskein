@@ -495,6 +495,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "ほかのアナログの線から作る線: A0 - A1、A0 * A1、A0 * 2 + 0.1（+ - * / と括弧、線は名前で、表示の値: プローブとオフセット込み。空で無し）。測定・CSV・閾値が読む",
     ),
     ("ui.math_add", "Add", "足す"),
+    ("ui.picked_up", "The picked lines up a place", "選んだ線を 1 つ上へ"),
+    ("ui.picked_down", "The picked lines down a place", "選んだ線を 1 つ下へ"),
     ("ui.math_name", "name", "名前"),
     ("msg.math", "The expression is not read", "式を読めない"),
     ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),

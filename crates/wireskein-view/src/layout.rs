@@ -291,6 +291,33 @@ impl Layout {
         self.order.insert(to, r);
         true
     }
+    /// The rows of channels `keys` moved one place up (or down) together: each past the row before (after) it that
+    /// is not one of them, their order among themselves kept (one at the end stays, and those against it too).
+    /// Whether any moved.
+    pub fn move_rows(&mut self, keys: &[String], up: bool) -> bool {
+        let picked = |r: &RowKey| matches!(r, RowKey::Channel(k) if keys.contains(k));
+        let n = self.order.len();
+        let mut moved = false;
+        // `blocked`: the row past this one is picked and did not move (an end, or one against it)
+        let mut blocked = true;
+        let idx: Vec<usize> = if up { (0..n).collect() } else { (0..n).rev().collect() };
+        for (j, &i) in idx.iter().enumerate() {
+            if !picked(&self.order[i]) {
+                blocked = false;
+                continue;
+            }
+            if j == 0 || blocked {
+                blocked = true;
+                continue;
+            }
+            let other = idx[j - 1];
+            self.order.swap(i, other);
+            moved = true;
+            blocked = false;
+        }
+        moved
+    }
+
     /// A new group of channels; its id.
     pub fn add_group(&mut self, name: &str, members: Vec<String>) -> GroupId {
         let id = GroupId(self.fresh());
@@ -542,5 +569,35 @@ mod tests {
         assert_eq!(Rgba::from_hex("#102030").unwrap().hex(), "#102030");
         assert_eq!(Rgba::from_hex("#10203040").unwrap().0, [0x10, 0x20, 0x30, 0x40]);
         assert!(Rgba::from_hex("102030").is_none());
+    }
+
+    #[test]
+    fn picked_rows_moved_together() {
+        let ch = |k: &str| RowKey::Channel(k.into());
+        let names = |l: &Layout| {
+            l.order
+                .iter()
+                .map(|r| match r {
+                    RowKey::Channel(k) => k.clone(),
+                    RowKey::Bus(_) => "bus".into(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut l = Layout::default();
+        l.order = vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")];
+        let pq = ["P".to_string(), "Q".to_string()];
+        assert!(l.move_rows(&pq, true));
+        assert_eq!(names(&l), "P a Q bus b");
+        // P against the top stays, Q past a
+        assert!(l.move_rows(&pq, true));
+        assert_eq!(names(&l), "P Q a bus b");
+        assert!(!l.move_rows(&pq, true));
+        assert!(l.move_rows(&pq, false));
+        assert_eq!(names(&l), "a P Q bus b");
+        assert!(l.move_rows(&pq, false));
+        assert!(l.move_rows(&pq, false));
+        assert_eq!(names(&l), "a bus b P Q");
+        assert!(!l.move_rows(&pq, false));
     }
 }

@@ -3472,6 +3472,10 @@ impl Session {
                     return Err("no such row".into());
                 }
             }
+            C::MoveChannels { keys, up } => {
+                self.check_channels(&keys)?;
+                self.layout.move_rows(&keys, up);
+            }
             C::AddGroup { name, members } => {
                 self.check_channels(&members)?;
                 self.layout.add_group(&name, members);

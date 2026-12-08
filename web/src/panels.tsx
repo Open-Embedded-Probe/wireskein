@@ -253,6 +253,8 @@ export function ChannelsPanel() {
       </Show>
       <div class="row wrap">
         <span class="dim">{t('ui.picked')}: {picked().join(', ') || '–'}</span>
+        <button class="picked-up" disabled={!picked().length} title={t('ui.picked_up')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: true } })}>▲</button>
+        <button class="picked-down" disabled={!picked().length} title={t('ui.picked_down')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: false } })}>▼</button>
         <button disabled={!picked().length} onClick={() => (cmd({ AddGroup: { name: `${t('ui.group')} ${(lay()?.groups.length ?? 0) + 1}`, members: picked() } }), setPicked([]))}>
           {t('ui.make_group')}
         </button>
