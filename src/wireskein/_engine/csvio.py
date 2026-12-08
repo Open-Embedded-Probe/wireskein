@@ -7,7 +7,10 @@ S seconds (rounded to whole ticks) instead, each line's level and value at the r
 
 read_csv reads such a CSV back as wireskein-io's `csv::read` does: a capture of one part, its ticks from the first
 row's, its tick rate from the time and tick columns, a column of only 0 and 1 a logic line, any other an analog line
-(`name (unit)`, its samples evenly spaced on the rows)."""
+(`name (unit)`, its samples evenly spaced on the rows). Other tools' CSV of lines too, as wireskein-io reads them
+(its `csv` module doc): Logic 2's raw export (`Time [s],...` digital with `X` for no data, `Trigger [s],Time [s],...`
+analog in volts; the tick the largest whole number of nanoseconds the rows' times are multiples of) and DSView's (`;`
+lines with `; Sample rate: ...`, then `Time(s), ...`; the tick a sample at that rate)."""
 
 from __future__ import annotations
 
@@ -130,9 +133,37 @@ def write_csv(path: str | Path, cap: Capture, every: float | None = None) -> Pat
 
 
 def looks_like(head: bytes) -> bool:
-    """Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark)."""
+    """Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or Logic 2's
+    (`Time [s],`, `Trigger [s],Time [s],`) or DSView's (`Time(s),` after its `;` lines)."""
     h = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
-    return h.startswith(b"time_s,tick") and h[11:12] in (b"", b",", b"\r", b"\n")
+    if h.startswith(b"time_s,tick") and h[11:12] in (b"", b",", b"\r", b"\n"):
+        return True
+    dsview = False
+    while h[:1] == b";":
+        dsview = True
+        i = h.find(b"\n")
+        if i < 0:
+            return False
+        h = h[i + 1:]
+    if dsview:
+        return h.startswith(b"Time(s),")
+    return h.startswith(b"Time [s],") or h.startswith(b"Trigger [s],Time [s],")
+
+
+def _rate_of(text: str):
+    """A rate as DSView's comment writes it ("250 MHz") as a Fraction of hertz, None when not one."""
+    t = text.strip()
+    num, _, unit = t.partition(" ")
+    mult = {"": 1, "Hz": 1, "kHz": 1_000, "MHz": 1_000_000, "GHz": 1_000_000_000}.get(unit.strip())
+    if mult is None:
+        return None
+    whole, _, frac = num.partition(".")
+    if not whole or not whole.isascii() or not whole.isdigit() or (frac and not (frac.isascii() and frac.isdigit())):
+        return None
+    if len(frac) > 9 or len(whole) > 12:
+        return None
+    n = int(whole + frac)
+    return Fraction(n * mult, 10 ** len(frac)) if n > 0 else None
 
 
 def _tick_rate(dt: int, ds: float) -> Fraction:
@@ -211,6 +242,12 @@ def read_csv(path: str | Path) -> Capture:
 def _read(text: str) -> Capture:
     if text.startswith("\ufeff"):
         text = text[1:]
+    comments = []
+    while text.startswith(";"):                          # the comment lines before the head (DSView's)
+        line, nl, text = text.partition("\n")
+        comments.append(line.rstrip("\r"))
+        if not nl:
+            text = ""
     try:
         recs = [r for r in csv.reader(io.StringIO(text, newline=""), strict=True) if r and r != [""]]
     except csv.Error:
@@ -218,15 +255,92 @@ def _read(text: str) -> Capture:
     if not recs:
         raise ValueError("an empty CSV")
     head, rows = recs[0], recs[1:]
-    if len(head) < 2 or head[0] != "time_s" or head[1] != "tick":
-        raise ValueError("not a CSV of lines: its head is not time_s,tick,...")
+    if len(head) >= 2 and head[0] == "time_s" and head[1] == "tick":
+        foreign = None
+    elif comments and head[0] == "Time(s)":
+        foreign = "dsview"
+    elif not comments and head[0] in ("Time [s]", "Trigger [s]"):
+        foreign = "logic2"
+    else:
+        raise ValueError("not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's)")
     if not rows:
         raise ValueError("a CSV of no rows")
+    for i, r in enumerate(rows):
+        if len(r) != len(head):
+            raise ValueError(f"line {i + 2}: {len(r)} fields, the head has {len(head)}")
+    if len(rows) < 2:
+        raise ValueError("a CSV of one row: no time to tell its tick rate from")
+    if foreign is None:
+        return _read_ours(head, rows)
+    tc = int(head[0] == "Trigger [s]")
+    if tc and (len(head) < 2 or head[1] != "Time [s]"):
+        raise ValueError("not a CSV of lines: Trigger [s] without Time [s] after it")
+    times = []
+    for i, r in enumerate(rows):
+        try:
+            t = float(r[tc].strip())
+        except ValueError:
+            t = math.nan
+        if not math.isfinite(t):
+            raise ValueError(f"line {i + 2}: time {r[tc]!r} is no number")
+        if times and t <= times[-1]:
+            raise ValueError(f"line {i + 2}: time {_rs_float(t)} not after the row before's")
+        times.append(t)
+    rate = None
+    for c in comments:
+        c = c.lstrip(";").strip()
+        if c.startswith("Sample rate:"):
+            r = c[len("Sample rate:"):]
+            rate = _rate_of(r)
+            if rate is None:
+                raise ValueError(f"a sample rate not read: {r.strip()}")
+            break
+    if rate is not None:
+        f = rate.numerator / rate.denominator
+        ticks = [math.floor((t - times[0]) * f + 0.5) for t in times]
+        for i in range(1, len(ticks)):
+            if ticks[i] <= ticks[i - 1]:
+                raise ValueError(f"line {i + 2}: its time falls on the tick of the row before's at {_rs_float(f)} Hz "
+                                 "(times written too coarsely)")
+        tick_hz = rate
+    else:
+        ns = [math.floor(t * 1e9 + 0.5) for t in times]
+        d = [n - ns[0] for n in ns]
+        for i in range(1, len(d)):
+            if d[i] <= d[i - 1]:
+                raise ValueError(f"line {i + 2}: its time is the row before's to the nanosecond")
+        g = 0
+        for x in d:
+            g = math.gcd(g, x)
+        g = max(g, 1)
+        tick_hz = Fraction(1_000_000_000, g)
+        ticks = [x // g for x in d]
+    names, cols = [], []
+    for j in range(tc + 1, len(head)):
+        col = [r[j].strip() for r in rows]
+        if foreign == "logic2":
+            if all(c == "X" for c in col):
+                continue
+            before = next((c for c in col if c != "X"), "")
+            for i, c in enumerate(col):
+                if c == "X":
+                    col[i] = before
+                else:
+                    before = c
+        names.append(head[j].strip())
+        cols.append(col)
+    return _build(names, cols, ticks, tick_hz, "V" if foreign == "logic2" else "")
+
+
+def _rs_float(x: float) -> str:
+    """A float as Rust's Display writes it (the shortest digits, no exponent, no ".0" for a whole number)."""
+    return np.format_float_positional(x, trim="-")
+
+
+def _read_ours(head: list[str], rows: list[list[str]]) -> Capture:
     times, ticks = [], []
     for i, r in enumerate(rows):
         at = i + 2
-        if len(r) != len(head):
-            raise ValueError(f"line {at}: {len(r)} fields, the head has {len(head)}")
         try:
             s = float(r[0].strip())
         except ValueError:
@@ -239,33 +353,35 @@ def _read(text: str) -> Capture:
             raise ValueError(f"line {at}: tick {t} not after the row before's")
         times.append(s)
         ticks.append(t)
-    if len(rows) < 2:
-        raise ValueError("a CSV of one row: no time to tell its tick rate from")
     dt, ds = ticks[-1] - ticks[0], times[-1] - times[0]
     if not ds > 0:
         raise ValueError("its times do not go forward: no tick rate")
     tick_hz = _tick_rate(dt, ds)
     base = ticks[0]
     ticks = [t - base for t in ticks]
-    ncol = len(head) - 2
-    is_dig = [all(r[j + 2] in ("0", "1") for r in rows) for j in range(ncol)]
-    dig = [False] + [any(is_dig[j] and rows[i][j + 2] != rows[i - 1][j + 2] for j in range(ncol))
-                     for i in range(1, len(rows))]
+    cols = [[r[j] for r in rows] for j in range(2, len(head))]
+    return _build(head[2:], cols, ticks, tick_hz, "")
+
+
+def _build(names: list[str], cols: list[list[str]], ticks: list[int], tick_hz: Fraction, unit0: str) -> Capture:
+    """A capture of one part from the value columns at the rows' ticks (from 0) (wireskein-io's `build`)."""
+    n = len(ticks)
+    is_dig = [all(x in ("0", "1") for x in c) for c in cols]
+    dig = [False] + [any(g and c[i] != c[i - 1] for c, g in zip(cols, is_dig)) for i in range(1, n)]
     channels, analog = [], []
-    for j in range(ncol):
-        name = head[j + 2]
-        if is_dig[j]:
-            e = [ticks[i] for i in range(1, len(rows)) if rows[i][j + 2] != rows[i - 1][j + 2]]
-            channels.append(Channel(name, int(rows[0][j + 2] == "1"), np.array(e, dtype=np.int64)))
+    for name, col, g in zip(names, cols, is_dig):
+        if g:
+            e = [ticks[i] for i in range(1, n) if col[i] != col[i - 1]]
+            channels.append(Channel(name, int(col[0] == "1"), np.array(e, dtype=np.int64)))
             continue
-        unit = ""
+        unit = unit0
         if name.endswith(")") and " (" in name:
-            n, u = name[:-1].rsplit(" (", 1)
+            nm, u = name[:-1].rsplit(" (", 1)
             if "(" not in u and ")" not in u:
-                name, unit = n, u
+                name, unit = nm, u
         cells, seen = [], False
-        for i, r in enumerate(rows):
-            c = r[j + 2].strip()
+        for i, c in enumerate(col):
+            c = c.strip()
             if not c:
                 if seen:
                     raise ValueError(f"line {i + 2}: {name} is empty after a value")

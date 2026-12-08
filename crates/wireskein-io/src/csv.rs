@@ -9,6 +9,17 @@
 //! Read back (`read`): such a CSV as a capture of one part - its ticks from the first row's, its tick rate from the
 //! time and tick columns, a column of only `0` and `1` a logic line, any other an analog line (`name (unit)`, its
 //! samples evenly spaced on the rows). Python's `_engine.csvio.read_csv` reads the same.
+//!
+//! Other tools' CSV of lines too (their public documents; `Foreign`), read the same way once their rows have ticks:
+//! - Logic 2's raw export: `Time [s],NAME,...` (digital: a row where a channel changes and one at the last sample,
+//!   `0`, `1` or `X` - no data, the level before held, a column of only `X` left out) or `Trigger [s],Time [s],NAME,...`
+//!   (analog: a row a sample, volts, empty where there is none). Times in seconds to the nanosecond: the tick is the
+//!   largest whole number of nanoseconds every row's time from the first's is a multiple of.
+//! - DSView's: `;` lines (`; Sample rate: 250 MHz` among them), then `Time(s), NAME, ...` (names after a space), a
+//!   row a sample or where a channel changes. The tick a sample at that rate, each row's tick its time from the
+//!   first's times the rate, rounded; without the rate as Logic 2's.
+//!
+//! A column of values not only 0 and 1 is an analog line, in volts for Logic 2's (`name (unit)` gives its unit).
 
 use crate::pyfmt::repr_f64;
 use crate::{Analog, Capture, Kind, Line, Part};
@@ -284,10 +295,60 @@ pub fn write_csv_every(path: &Path, cap: &Capture, every: Option<f64>) -> Result
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark).
+/// Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark), or another tool's
+/// (`Foreign`: Logic 2's `Time [s],` or `Trigger [s],Time [s],`, DSView's `Time(s),` after its `;` lines).
 pub fn looks_like(head: &[u8]) -> bool {
-    let h = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
-    h.starts_with(b"time_s,tick") && matches!(h.get(11), None | Some(b',' | b'\r' | b'\n'))
+    let mut h = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    if h.starts_with(b"time_s,tick") && matches!(h.get(11), None | Some(b',' | b'\r' | b'\n')) {
+        return true;
+    }
+    // the comment lines before the head (DSView's)
+    let mut dsview = false;
+    while h.first() == Some(&b';') {
+        dsview = true;
+        match h.iter().position(|&c| c == b'\n') {
+            Some(i) => h = &h[i + 1..],
+            None => return false,
+        }
+    }
+    if dsview {
+        h.starts_with(b"Time(s),")
+    } else {
+        h.starts_with(b"Time [s],") || h.starts_with(b"Trigger [s],Time [s],")
+    }
+}
+
+/// Another tool's CSV of lines (`read`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Foreign {
+    /// Logic 2's raw export: digital (`Time [s],...`) or analog (`Trigger [s],Time [s],...`)
+    Logic2,
+    /// DSView's export (`;` lines, `Time(s),...`)
+    DsView,
+}
+
+/// A rate as DSView's comment writes it ("250 MHz", "1.5 kHz", "10 Hz") as (numerator, denominator) hertz.
+fn rate_of(text: &str) -> Option<(i64, i64)> {
+    let t = text.trim();
+    let (num, unit) = t.split_once(' ').unwrap_or((t, "Hz"));
+    let mult: i128 = match unit.trim() {
+        "Hz" => 1,
+        "kHz" => 1_000,
+        "MHz" => 1_000_000,
+        "GHz" => 1_000_000_000,
+        _ => return None,
+    };
+    // the number as a decimal written, exactly
+    let (whole, frac) = num.split_once('.').unwrap_or((num, ""));
+    if whole.is_empty() || !whole.bytes().all(|c| c.is_ascii_digit()) || !frac.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if frac.len() > 9 || whole.len() > 12 {
+        return None;
+    }
+    let n: i128 = format!("{whole}{frac}").parse().ok()?;
+    let d: i128 = 10i128.pow(frac.len() as u32);
+    (n > 0).then(|| reduced(n * mult, d))
 }
 
 /// A CSV's records (RFC 4180: fields quoted with their quotes doubled, a line break inside quotes kept); a line
@@ -455,26 +516,133 @@ fn analog_grid(
     }
 }
 
-/// A CSV as `lines_csv` writes it read back as a capture of one part (module doc).
+/// A CSV as `lines_csv` writes it, or another tool's (`Foreign`), read back as a capture of one part (module doc).
 pub fn read(text: &str) -> Result<Capture, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let recs = records(text)?;
+    // the comment lines before the head (DSView's): kept for its rate
+    let mut comments = vec![];
+    let mut rest = text;
+    while rest.starts_with(';') {
+        let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
+        comments.push(line.trim_end_matches('\r'));
+        rest = after;
+    }
+    let recs = records(rest)?;
     let Some((head, rows)) = recs.split_first() else {
         return Err("an empty CSV".into());
     };
-    if head.len() < 2 || head[0] != "time_s" || head[1] != "tick" {
-        return Err("not a CSV of lines: its head is not time_s,tick,...".into());
-    }
+    let foreign = if head.len() >= 2 && head[0] == "time_s" && head[1] == "tick" {
+        None
+    } else if !comments.is_empty() && head.first().is_some_and(|h| h == "Time(s)") {
+        Some(Foreign::DsView)
+    } else if comments.is_empty() && head.first().is_some_and(|h| h == "Time [s]" || h == "Trigger [s]") {
+        Some(Foreign::Logic2)
+    } else {
+        return Err("not a CSV of lines: its head is not time_s,tick,... (nor Logic 2's or DSView's)".into());
+    };
     if rows.is_empty() {
         return Err("a CSV of no rows".into());
     }
+    for (i, r) in rows.iter().enumerate() {
+        if r.len() != head.len() {
+            return Err(format!(
+                "line {}: {} fields, the head has {}",
+                i + 2,
+                r.len(),
+                head.len()
+            ));
+        }
+    }
+    if rows.len() < 2 {
+        return Err("a CSV of one row: no time to tell its tick rate from".into());
+    }
+    let Some(foreign) = foreign else {
+        return read_ours(head, rows);
+    };
+    // the time column: Logic 2's analog export has the time from its trigger first
+    let tc = (head[0] == "Trigger [s]") as usize;
+    if tc == 1 && head.get(1).is_none_or(|h| h != "Time [s]") {
+        return Err("not a CSV of lines: Trigger [s] without Time [s] after it".into());
+    }
+    let mut times = Vec::with_capacity(rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        let s: f64 = r[tc]
+            .trim()
+            .parse()
+            .ok()
+            .filter(|s: &f64| s.is_finite())
+            .ok_or_else(|| format!("line {}: time {:?} is no number", i + 2, r[tc]))?;
+        if times.last().is_some_and(|&p| s <= p) {
+            return Err(format!("line {}: time {s} not after the row before's", i + 2));
+        }
+        times.push(s);
+    }
+    let rate = comments
+        .iter()
+        .find_map(|c| c.trim_start_matches(';').trim().strip_prefix("Sample rate:"))
+        .map(|r| rate_of(r).ok_or_else(|| format!("a sample rate not read: {}", r.trim())))
+        .transpose()?;
+    let (tick_hz, ticks) = match rate {
+        Some(hz) => {
+            let f = hz.0 as f64 / hz.1 as f64;
+            let ticks: Vec<i64> = times
+                .iter()
+                .map(|t| ((t - times[0]) * f + 0.5).floor() as i64)
+                .collect();
+            if let Some(i) = (1..ticks.len()).find(|&i| ticks[i] <= ticks[i - 1]) {
+                return Err(format!(
+                    "line {}: its time falls on the tick of the row before's at {} Hz (times written too coarsely)",
+                    i + 2,
+                    f
+                ));
+            }
+            (hz, ticks)
+        }
+        None => {
+            // to the nanosecond: the largest tick every row's time from the first's is a whole number of
+            let ns: Vec<i64> = times.iter().map(|t| (t * 1e9 + 0.5).floor() as i64).collect();
+            let d: Vec<i64> = ns.iter().map(|n| n - ns[0]).collect();
+            if let Some(i) = (1..d.len()).find(|&i| d[i] <= d[i - 1]) {
+                return Err(format!(
+                    "line {}: its time is the row before's to the nanosecond",
+                    i + 2
+                ));
+            }
+            let g = d.iter().fold(0i128, |g, &x| gcd(g, x as i128)).max(1) as i64;
+            (reduced(1_000_000_000, g as i128), d.iter().map(|x| x / g).collect())
+        }
+    };
+    // the value columns, names trimmed (DSView's come after a space); Logic 2's X: the level before held
+    let mut names = vec![];
+    let mut cols: Vec<Vec<String>> = vec![];
+    for j in tc + 1..head.len() {
+        let mut col: Vec<String> = rows.iter().map(|r| r[j].trim().to_string()).collect();
+        if foreign == Foreign::Logic2 {
+            if col.iter().all(|c| c == "X") {
+                continue;
+            }
+            let mut before = col.iter().find(|c| *c != "X").cloned().unwrap_or_default();
+            for c in &mut col {
+                if c == "X" {
+                    c.clone_from(&before);
+                } else {
+                    before.clone_from(c);
+                }
+            }
+        }
+        names.push(head[j].trim().to_string());
+        cols.push(col);
+    }
+    let unit = if foreign == Foreign::Logic2 { "V" } else { "" };
+    build(&names, &cols, ticks, tick_hz, unit)
+}
+
+/// `read` of a CSV as `lines_csv` writes it (`time_s,tick,...`).
+fn read_ours(head: &[String], rows: &[Vec<String>]) -> Result<Capture, String> {
     let mut times = Vec::with_capacity(rows.len());
     let mut ticks = Vec::with_capacity(rows.len());
     for (i, r) in rows.iter().enumerate() {
         let at = i + 2;
-        if r.len() != head.len() {
-            return Err(format!("line {at}: {} fields, the head has {}", r.len(), head.len()));
-        }
         let s: f64 = r[0]
             .trim()
             .parse()
@@ -489,9 +657,6 @@ pub fn read(text: &str) -> Result<Capture, String> {
         times.push(s);
         ticks.push(t);
     }
-    if rows.len() < 2 {
-        return Err("a CSV of one row: no time to tell its tick rate from".into());
-    }
     let (dt, ds) = (ticks[ticks.len() - 1] - ticks[0], times[times.len() - 1] - times[0]);
     if ds.is_nan() || ds <= 0.0 {
         return Err("its times do not go forward: no tick rate".into());
@@ -499,24 +664,37 @@ pub fn read(text: &str) -> Result<Capture, String> {
     let tick_hz = tick_rate(dt, ds);
     let base = ticks[0];
     let ticks: Vec<i64> = ticks.iter().map(|t| t - base).collect();
-    let n_ticks = ticks[ticks.len() - 1] + 1;
-    let ncol = head.len() - 2;
-    let is_dig: Vec<bool> = (0..ncol)
-        .map(|j| rows.iter().all(|r| r[j + 2] == "0" || r[j + 2] == "1"))
+    let names: Vec<String> = head[2..].to_vec();
+    let cols: Vec<Vec<String>> = (2..head.len())
+        .map(|j| rows.iter().map(|r| r[j].clone()).collect())
         .collect();
-    let mut dig = vec![false; rows.len()];
-    for i in 1..rows.len() {
-        dig[i] = (0..ncol).any(|j| is_dig[j] && rows[i][j + 2] != rows[i - 1][j + 2]);
+    build(&names, &cols, ticks, tick_hz, "")
+}
+
+/// A capture of one part from the value columns (`cols[j]`: column j's cell at each row) at the rows' ticks (from 0);
+/// an analog column's unit from its name (`name (unit)`), else `unit`.
+fn build(
+    names: &[String],
+    cols: &[Vec<String>],
+    ticks: Vec<i64>,
+    tick_hz: (i64, i64),
+    unit: &str,
+) -> Result<Capture, String> {
+    let n_rows = ticks.len();
+    let n_ticks = ticks[n_rows - 1] + 1;
+    let is_dig: Vec<bool> = cols.iter().map(|c| c.iter().all(|x| x == "0" || x == "1")).collect();
+    let mut dig = vec![false; n_rows];
+    for (i, d) in dig.iter_mut().enumerate().skip(1) {
+        *d = cols.iter().zip(&is_dig).any(|(c, &g)| g && c[i] != c[i - 1]);
     }
     let mut lines = vec![];
     let mut traces = vec![];
     let mut skipped = vec![];
-    for j in 0..ncol {
-        let name = &head[j + 2];
-        if is_dig[j] {
-            let initial = (rows[0][j + 2] == "1") as u8;
-            let edges = (1..rows.len())
-                .filter(|&i| rows[i][j + 2] != rows[i - 1][j + 2])
+    for (name, (col, &g)) in names.iter().zip(cols.iter().zip(&is_dig)) {
+        if g {
+            let initial = (col[0] == "1") as u8;
+            let edges = (1..n_rows)
+                .filter(|&i| col[i] != col[i - 1])
                 .map(|i| ticks[i])
                 .collect();
             lines.push(Line {
@@ -532,12 +710,12 @@ pub fn read(text: &str) -> Result<Capture, String> {
         }
         let (name, unit) = match name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
             Some((n, u)) if !u.contains(['(', ')']) => (n.to_string(), u.to_string()),
-            _ => (name.clone(), String::new()),
+            _ => (name.clone(), unit.to_string()),
         };
-        let mut cells = Vec::with_capacity(rows.len());
+        let mut cells = Vec::with_capacity(n_rows);
         let mut seen = false;
-        for (i, r) in rows.iter().enumerate() {
-            let c = r[j + 2].trim();
+        for (i, c) in col.iter().enumerate() {
+            let c = c.trim();
             if c.is_empty() {
                 if seen {
                     return Err(format!("line {}: {name} is empty after a value", i + 2));
@@ -647,6 +825,61 @@ mod tests {
         assert!(read("time_s,tick,A\n0,0,1\n").is_err());
         assert!(read("a,b\n0,0\n").is_err());
         assert!(looks_like(b"time_s,tick,A\n") && !looks_like(b"time_s,ticks"));
+    }
+
+    #[test]
+    fn logic2s_and_dsviews() {
+        // Logic 2's digital export (its documents' example): a row a change, X no data, the last row at the end
+        let text = "Time [s],Channel 0,Channel 1,Ch2\n0.000000000,0,1,X\n0.125000000,0,0,X\n0.250000000,1,1,X\n\
+                    0.500000000,0,0,1\n0.625000000,1,1,0\n0.750000000,0,1,0\n0.875000000,1,0,1\n1.000000000,X,X,X\n";
+        assert!(looks_like(text.as_bytes()));
+        let cap = read(text).unwrap();
+        assert_eq!(cap.tick_hz, (8, 1));
+        let p = &cap.parts[0];
+        assert_eq!(p.ticks, 9);
+        let l: Vec<(&str, u8, &[i64])> = p
+            .lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.initial, &l.edges[..]))
+            .collect();
+        assert_eq!(
+            l,
+            [
+                ("Channel 0", 0, &[2, 4, 5, 6, 7][..]),
+                ("Channel 1", 1, &[1, 2, 4, 5, 7][..]),
+                ("Ch2", 1, &[5, 7][..]),
+            ]
+        );
+        // its analog export: a row a sample, volts
+        let text = "Trigger [s],Time [s],Ch0,Ch1\n-0.5,0.000000000,0.25,\n-0.499999,0.000001000,0.5,3.3\n\
+                    -0.499998,0.000002000,0.75,3.2\n";
+        let cap = read(text).unwrap();
+        assert_eq!(cap.tick_hz, (1_000_000, 1));
+        let a = &cap.parts[0].analog;
+        assert_eq!((a[0].name.as_str(), a[0].unit.as_str()), ("Ch0", "V"));
+        assert_eq!(a[0].values, [0.25, 0.5, 0.75]);
+        assert_eq!((a[1].values.len(), a[1].t0_ticks), (2, (1, 1)));
+        // DSView's: its rate from the comment, its names after a space
+        let text = "; CSV, generated by libsigrok4DSL 0.2.0 on 2024-07-24 18:28:57\n; Channels (2/16)\n\
+                    ; Sample rate: 250 MHz\n; Sample count: 5 Samples\nTime(s), SCK, 1\n0,0,1\n4e-09,1,1\n\
+                    8e-09,1,0\n1.2e-08,0,0\n1.6e-08,0,0\n";
+        assert!(looks_like(text.as_bytes()));
+        let cap = read(text).unwrap();
+        assert_eq!(cap.tick_hz, (250_000_000, 1));
+        let l: Vec<(&str, u8, &[i64])> = cap.parts[0]
+            .lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.initial, &l.edges[..]))
+            .collect();
+        assert_eq!(l, [("SCK", 0, &[1, 3][..]), ("1", 1, &[2][..])]);
+        assert_eq!(cap.parts[0].ticks, 5);
+        assert_eq!(rate_of("1.5 kHz"), Some((1500, 1)));
+        assert_eq!(rate_of("12.5 MHz"), Some((12_500_000, 1)));
+        assert!(rate_of("fast").is_none());
+        // refused: times going back, a DSView rate too coarse for its times
+        assert!(read("Time [s],A\n0.1,0\n0.0,1\n").is_err());
+        assert!(read("; Sample rate: 1 kHz\nTime(s),A\n0,0\n0.0001,1\n").is_err());
+        assert!(!looks_like(b"; x\nTime [s],A\n") && !looks_like(b"Time(s),A\n"));
     }
 
     #[test]
