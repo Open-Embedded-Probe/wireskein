@@ -157,9 +157,13 @@ wireskein capture --source oep:oep://30eda0ea068b --channels RX=GPIO30 --rate 10
 | `A=rise; B=fall,within=5us` | Stages one after another (`;`): each stage's hit after the one before, within its time when it has one (`within=T`). A newer hit of the first stage while the second is awaited starts it again from there; a stage whose time runs out starts it over |
 | `uart(RX,115200)=0x55` | A UART byte at its stop bit (LSB first, idle high; `uart(RX,9600,7e1,inv)` for other framing or an inverted line) |
 | `i2c(SCL,SDA)=0x50/w` | An I2C address after a start, at its acknowledge clock (`/r`, `/w`: the R/W bit; none: either) |
-| `spi(CLK,MOSI,CS)=0xa5` | An SPI word shifted in on its clock's sampling edge while CS is low, at its last clock (`mode=0..3`, `bits=N`, `lsb`; no CS: words counted from the stream's start) |
+| `spi(CLK,MOSI,CS)=0xa5` | An SPI word shifted in on its clock's sampling edge while CS is low, at its last clock (`mode=0..3`, `bits=N`, `lsb`; words counted from each transfer's start: CS, or a pause in the clock without one) |
 
 A value is `0x55`, `85` or `'U'`; `V&MASK` compares some bits only (`0x40&0xf0`). Times are `ns`, `us`, `ms` or `s`.
+A decoded value is read by the same decoders as the analysis (`decode` and the apps' decode with the roles given), so
+it is found where a decode of the recording reads it. The bus is read when it rests (or every few thousand changes,
+or every 50 ms), with its items before: a trigger comes a little after its samples (the ring keeps them), and a
+decoder that tells a bus by its evidence reads a lone byte after some others, not as the stream's very first.
 The lines are the names the capture records (`--channels NAME=ID`).
 
 **What it keeps**: for each trigger, `--pretrigger` before it and `--post` after it (samples, or a time: `20us`); or

@@ -27,6 +27,12 @@
 //! - a decoded value: `uart(LINE,BAUD[,8n1][,inv])=V`, `i2c(SCL,SDA)=ADDR[/r|/w]`,
 //!   `spi(CLK,DATA[,CS][,mode=N][,bits=N][,lsb])=V`; V a number (`0x55`, `85`, `'U'`), `V&MASK` for some bits only.
 //!   The trigger is at the UART byte's stop bit, the I2C address's acknowledge clock, the SPI word's last clock.
+//!   The bus is read by the analysis's own decoders (`wireskein_analysis::decode::part`, as `decode` and the apps read
+//!   a bus with its roles given), so a value is found where a decode of the capture reads it: the bus's changes are
+//!   kept and read again when it rests, or every `MOST_EDGES` changes or `MOST_WAIT`, with the bus's items before
+//!   them (a decoder tells a bus by its evidence: a lone character reads after some others, not as the stream's
+//!   first). A trigger is then found later than the samples it is at; the ring keeps what its pretrigger needs till
+//!   then. SPI's words are counted from each transfer's start (CS, or a pause in the clock without one).
 
 use crate::error::{Error, Result};
 use crate::parts::Acquired;
@@ -756,9 +762,16 @@ impl Condition {
 /// `before` and `after` their levels), and that time has come to a tick with no change (`until`), it says where its
 /// triggers are.
 trait Watch: Send {
-    fn reset(&mut self, levels: u64);
+    /// Nothing known before tick t, the lines' levels there.
+    fn reset(&mut self, t: i64, levels: u64);
     fn event(&mut self, t: i64, changed: u64, before: u64, after: u64, out: &mut Vec<i64>);
     fn until(&mut self, _t: i64, _out: &mut Vec<i64>) {}
+    /// The tick before which every trigger is given (a watch that reads a window again later holds it back).
+    fn settled(&self) -> i64 {
+        i64::MAX
+    }
+    /// The stream ended: what it still holds read.
+    fn flush(&mut self, _out: &mut Vec<i64>) {}
 }
 
 /// A stage of a pattern as masks over the lines read.
@@ -846,7 +859,7 @@ struct PatternM {
 }
 
 impl Watch for PatternM {
-    fn reset(&mut self, levels: u64) {
+    fn reset(&mut self, _t: i64, levels: u64) {
         for s in &mut self.stages {
             s.reset(levels);
         }
@@ -882,167 +895,319 @@ impl Watch for PatternM {
     }
 }
 
-/// A UART byte read as its bits come (sampled at each bit's middle).
-struct UartM {
-    k: usize,
-    bit: f64,
-    bits: u8,
-    parity: Parity,
-    invert: bool,
+/// A decoded value read by the analysis's own decoders (`wireskein_analysis::decode::part`, as `decode` and the apps
+/// read a bus with its roles given): the changes of the bus's lines kept from a cut between two of its items, read
+/// again when the bus rests (`idle` ticks with no change), when `MOST_EDGES` came since the last read, or when
+/// `MOST_WAIT` passed with changes unread; the items read before the end less a guard are final, their triggers
+/// given once (`seen`). The window is cut again `CONTEXT` items before the last final one, so the next read has the
+/// bus's items before it too (a decoder tells a bus by its evidence: a lone character reads after some others).
+struct DecodedM {
+    proto: Proto,
     want: u64,
     mask: u64,
-    lvl: u8,
-    /// a byte under way: (its start, the next sample's number, its value, its ones)
-    byte: Option<(i64, u32, u64, u32)>,
+    names: Vec<String>,
+    spec: wireskein_analysis::decode::Spec,
+    rate: f64,
+    /// the window's first tick, the lines' levels before it, each line's changes since
+    w0: i64,
+    init: u64,
+    edges: Vec<Vec<i64>>,
+    /// the last change, the tick reached
+    last: i64,
+    now: i64,
+    /// changes since the last read, and its tick
+    unread: usize,
+    read_at: i64,
+    idle: i64,
+    wait: i64,
+    /// the last final item's trigger tick
+    seen: Option<i64>,
 }
 
-impl UartM {
-    fn idle(&self) -> u8 {
-        if self.invert { 0 } else { 1 }
-    }
-    /// The samples of the byte under way before tick t, at the level the line has now.
-    fn sample_before(&mut self, t: i64, out: &mut Vec<i64>) {
-        let nbits = self.bits as u32 + (self.parity != Parity::None) as u32;
-        while let Some((s0, j, v, ones)) = self.byte {
-            let at = s0 as f64 + (j as f64 + 0.5) * self.bit;
-            if at >= t as f64 {
-                return;
-            }
-            let b = (self.lvl ^ self.invert as u8) as u64;
-            if j == 0 {
-                // the start bit's middle: still low, else a glitch
-                self.byte = if b == 0 { Some((s0, 1, v, ones)) } else { None };
-            } else if j <= self.bits as u32 {
-                self.byte = Some((s0, j + 1, v | b << (j - 1), ones + b as u32));
-            } else if j <= nbits {
-                let even = (ones + b as u32).is_multiple_of(2);
-                let good = match self.parity {
-                    Parity::Even => even,
-                    Parity::Odd => !even,
-                    Parity::None => true,
+/// Changes since the last read that read the window again, and the most a window keeps.
+const MOST_EDGES: usize = 8192;
+const WINDOW_EDGES: usize = 4 * MOST_EDGES;
+/// Seconds with changes unread before the window is read again.
+const MOST_WAIT: f64 = 0.05;
+/// Items of the bus kept before what is still to come.
+const CONTEXT: usize = 8;
+
+/// An item a decoder read: its trigger's tick, whether it is the value asked, where a window may start after it.
+struct Item {
+    at: i64,
+    hit: bool,
+    cut: Option<i64>,
+}
+
+impl DecodedM {
+    fn new(proto: &Proto, want: u64, mask: u64, names: Vec<String>, rate: f64) -> Result<DecodedM> {
+        let ms = (1e-3 * rate).max(64.0);
+        let (bus, idle) = match proto {
+            Proto::Uart {
+                line,
+                baud,
+                bits,
+                parity,
+                stop,
+                invert,
+            } => {
+                let unit = rate / baud;
+                let p = match parity {
+                    Parity::None => "none",
+                    Parity::Even => "even",
+                    Parity::Odd => "odd",
                 };
-                self.byte = if good { Some((s0, j + 1, v, ones)) } else { None };
-            } else {
-                // the stop bit
-                if b == 1 && v & self.mask == self.want & self.mask {
-                    out.push(at.floor() as i64);
-                }
-                self.byte = None;
+                let chr = (1 + *bits as u32 + (*parity != Parity::None) as u32 + *stop as u32) as f64;
+                (
+                    serde_json::json!({"protocol": "uart", "pins": {"data": line}, "params": {"baud": baud,
+                        "data_bits": bits, "parity": p, "stop_bits": stop, "idle": if *invert { 0 } else { 1 }},
+                        "layers": ["chars"]}),
+                    (2.0 * chr * unit).max(16.0 * unit),
+                )
             }
+            Proto::I2c { scl, sda, .. } => (
+                serde_json::json!({"protocol": "i2c", "pins": {"scl": scl, "sda": sda}}),
+                ms,
+            ),
+            Proto::Spi {
+                clk,
+                data,
+                cs,
+                mode,
+                bits,
+                lsb_first,
+            } => {
+                let mut pins = serde_json::json!({"clk": clk, "mosi": data});
+                if let Some(c) = cs {
+                    pins["cs"] = serde_json::json!(c);
+                }
+                (
+                    serde_json::json!({"protocol": "spi", "pins": pins, "params": {"mode": mode, "word_bits": bits,
+                        "bit_order": if *lsb_first { "lsb" } else { "msb" }}, "layers": ["bits"]}),
+                    ms,
+                )
+            }
+        };
+        let spec = wireskein_analysis::decode::Spec::of(&serde_json::json!({"buses": [bus], "depth": "frames"}))
+            .map_err(|e| Error::Value(format!("software trigger: {e}")))?;
+        Ok(DecodedM {
+            proto: proto.clone(),
+            want,
+            mask,
+            edges: vec![vec![]; names.len()],
+            names,
+            spec,
+            rate,
+            w0: 0,
+            init: 0,
+            last: i64::MIN,
+            now: 0,
+            unread: 0,
+            read_at: 0,
+            idle: idle.ceil() as i64,
+            wait: (MOST_WAIT * rate).ceil() as i64,
+            seen: None,
+        })
+    }
+
+    /// The items the decoder reads in the window up to `end` (ticks of the stream).
+    fn items(&self, end: i64) -> Vec<Item> {
+        let lines: Vec<wireskein_io::Line> = self
+            .names
+            .iter()
+            .enumerate()
+            .map(|(k, name)| wireskein_io::Line {
+                name: name.clone(),
+                initial: (self.init >> k & 1) as u8,
+                edges: self.edges[k]
+                    .iter()
+                    .filter(|&&e| e < end)
+                    .map(|e| e - self.w0)
+                    .collect(),
+                step: 1,
+                phase: 0,
+                reduction: None,
+                acquisition: Default::default(),
+            })
+            .collect();
+        let n = end - self.w0;
+        let Ok(doc) =
+            wireskein_analysis::decode::part(&lines, self.rate, n, &self.spec, &Default::default(), true, None)
+        else {
+            return vec![];
+        };
+        let r = &doc["buses"][0]["result"];
+        let at = |v: &serde_json::Value| v.as_i64().map(|x| x + self.w0);
+        let ok = |v: u64| v & self.mask == self.want & self.mask;
+        let mut out = vec![];
+        match &self.proto {
+            Proto::Uart { baud, bits, parity, .. } => {
+                let unit = self.rate / baud;
+                let par = (*parity != Parity::None) as u32;
+                let dmask = if *bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+                for c in r["chars"].as_array().into_iter().flatten() {
+                    let Some(s) = at(&c["s"]) else { continue };
+                    // the stop bit's middle
+                    let t = s + ((1 + *bits as u32 + par) as f64 * unit + unit / 2.0).floor() as i64;
+                    let v = c["value"].as_u64().unwrap_or(0) & dmask;
+                    out.push(Item {
+                        at: t,
+                        hit: c["ok"].as_bool() == Some(true) && ok(v),
+                        cut: Some(t),
+                    });
+                }
+            }
+            Proto::I2c { read, .. } => {
+                let scl = &self.edges[0];
+                for x in r["transactions"].as_array().into_iter().flatten() {
+                    let (Some(s), Some(e)) = (at(&x["s"]), at(&x["e"])) else {
+                        continue;
+                    };
+                    // the acknowledge's clock: the ninth rise of SCL from the first bit's (the transaction's s)
+                    let k = scl.partition_point(|&t| t < s);
+                    let high = (self.init & 1) as usize ^ (k & 1);
+                    let Some(t) = scl[k..]
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| (high + j).is_multiple_of(2))
+                        .map(|(_, &t)| t)
+                        .nth(8)
+                        .filter(|&t| t <= e)
+                    else {
+                        continue;
+                    };
+                    let addr = x["addr"].as_u64().unwrap_or(u64::MAX);
+                    let rd = x["rw"].as_str() == Some("read");
+                    out.push(Item {
+                        at: t,
+                        hit: ok(addr) && read.is_none_or(|r| r == rd),
+                        cut: (x["end_cond"].as_str() == Some("P")).then_some(e + 1),
+                    });
+                }
+            }
+            Proto::Spi { bits, lsb_first, .. } => {
+                let b = &r["bits"];
+                let ts: Vec<i64> = b["t"].as_array().into_iter().flatten().filter_map(at).collect();
+                let vs: Vec<u64> = b["values"][0]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_u64())
+                    .collect();
+                let ts = &ts[..ts.len().min(vs.len())];
+                for x in r["transfers"].as_array().into_iter().flatten() {
+                    let (Some(s), Some(e)) = (at(&x["s"]), at(&x["e"])) else {
+                        continue;
+                    };
+                    let a = ts.partition_point(|&t| t < s);
+                    let z = ts.partition_point(|&t| t <= e);
+                    let idx: Vec<usize> = (a..z).collect();
+                    let words = idx.chunks_exact(*bits as usize);
+                    let n = words.len();
+                    for (j, w) in words.enumerate() {
+                        let v = w.iter().enumerate().fold(0u64, |v, (q, &i)| {
+                            if *lsb_first {
+                                v | (vs[i] & 1) << q
+                            } else {
+                                v << 1 | (vs[i] & 1)
+                            }
+                        });
+                        out.push(Item {
+                            at: ts[*w.last().expect("a word")],
+                            hit: ok(v),
+                            cut: (j + 1 == n).then_some(e + 1),
+                        });
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|i| i.at);
+        out
+    }
+
+    /// The window up to `end` read: the final items' triggers given, the window cut where the next read needs it.
+    fn read(&mut self, end: i64, guard: i64, out: &mut Vec<i64>) {
+        let items = self.items(end);
+        let fin: Vec<&Item> = items.iter().filter(|i| i.at < end - guard).collect();
+        for i in &fin {
+            if self.seen.is_none_or(|s| i.at > s) {
+                if i.hit {
+                    out.push(i.at);
+                }
+                self.seen = Some(i.at);
+            }
+        }
+        self.unread = 0;
+        self.read_at = end;
+        // the latest cut with CONTEXT final items after it; a window grown past its bound cut at its latest
+        let cuts: Vec<(usize, i64)> = fin.iter().enumerate().filter_map(|(k, i)| Some((k, i.cut?))).collect();
+        let mut cut = cuts.iter().rev().find(|(k, _)| fin.len() - k > CONTEXT).map(|c| c.1);
+        if self.edges.iter().map(Vec::len).sum::<usize>() > WINDOW_EDGES {
+            cut = cuts.last().map(|c| c.1).or(Some(end - guard)).max(cut);
+        }
+        if let Some(c) = cut.filter(|&c| c > self.w0) {
+            for (k, e) in self.edges.iter_mut().enumerate() {
+                let n = e.partition_point(|&x| x < c);
+                if n % 2 == 1 {
+                    self.init ^= 1 << k;
+                }
+                e.drain(..n);
+            }
+            self.w0 = c;
+        }
+    }
+
+    /// Whether the window is to be read before tick t, and the guard then (ticks before t whose items may not be
+    /// whole yet).
+    fn due(&self, t: i64) -> Option<i64> {
+        if self.unread == 0 {
+            return None;
+        }
+        if t - self.last >= self.idle {
+            Some(0)
+        } else if self.unread >= MOST_EDGES || t - self.read_at >= self.wait {
+            Some(self.idle)
+        } else {
+            None
         }
     }
 }
 
-impl Watch for UartM {
-    fn reset(&mut self, levels: u64) {
-        self.lvl = (levels >> self.k & 1) as u8;
-        self.byte = None;
+impl Watch for DecodedM {
+    fn reset(&mut self, t: i64, levels: u64) {
+        self.edges.iter_mut().for_each(Vec::clear);
+        self.w0 = t;
+        self.init = levels;
+        self.last = t;
+        self.now = t;
+        self.unread = 0;
+        self.read_at = t;
     }
-    fn event(&mut self, t: i64, changed: u64, _before: u64, after: u64, out: &mut Vec<i64>) {
-        if changed >> self.k & 1 == 0 {
-            return;
+    fn event(&mut self, t: i64, changed: u64, _before: u64, _after: u64, out: &mut Vec<i64>) {
+        if let Some(guard) = self.due(t) {
+            self.read(t, guard, out);
         }
-        self.sample_before(t, out);
-        self.lvl = (after >> self.k & 1) as u8;
-        if self.byte.is_none() && self.lvl != self.idle() {
-            self.byte = Some((t, 0, 0, 0));
+        let mut c = changed;
+        while c != 0 {
+            let k = c.trailing_zeros() as usize;
+            self.edges[k].push(t);
+            c &= c - 1;
         }
+        self.last = t;
+        self.unread += changed.count_ones() as usize;
     }
     fn until(&mut self, t: i64, out: &mut Vec<i64>) {
-        self.sample_before(t, out);
-    }
-}
-
-/// An I2C address after a start (bits on SCL's rising edges).
-struct I2cM {
-    scl: usize,
-    sda: usize,
-    read: Option<bool>,
-    want: u64,
-    mask: u64,
-    /// the address's bits so far after a start (None: not after a start)
-    bits: Option<(u64, u32)>,
-}
-
-impl Watch for I2cM {
-    fn reset(&mut self, _levels: u64) {
-        self.bits = None;
-    }
-    fn event(&mut self, t: i64, changed: u64, before: u64, after: u64, out: &mut Vec<i64>) {
-        let scl_changed = changed >> self.scl & 1 == 1;
-        let sda_changed = changed >> self.sda & 1 == 1;
-        let scl = after >> self.scl & 1;
-        let sda = after >> self.sda & 1;
-        if sda_changed && !scl_changed && scl == 1 {
-            // SDA falls while SCL is high: a start (a repeated one too); rises: a stop
-            self.bits = if sda == 0 { Some((0, 0)) } else { None };
-            return;
-        }
-        if scl_changed
-            && scl == 1
-            && let Some((v, n)) = self.bits
-        {
-            let b = before >> self.sda & 1;
-            if n < 8 {
-                self.bits = Some((v << 1 | b, n + 1));
-            } else {
-                // the acknowledge's clock: the address and R/W known
-                let addr = v >> 1;
-                let rd = v & 1 == 1;
-                if addr & self.mask == self.want & self.mask && self.read.is_none_or(|r| r == rd) {
-                    out.push(t);
-                }
-                self.bits = None;
-            }
+        self.now = t;
+        if let Some(guard) = self.due(t) {
+            self.read(t, guard, out);
         }
     }
-}
-
-/// An SPI word shifted in on the clock's sampling edge.
-struct SpiM {
-    clk: usize,
-    data: usize,
-    cs: Option<usize>,
-    rising: bool,
-    bits: u8,
-    lsb: bool,
-    want: u64,
-    mask: u64,
-    v: u64,
-    n: u8,
-}
-
-impl Watch for SpiM {
-    fn reset(&mut self, _levels: u64) {
-        self.v = 0;
-        self.n = 0;
+    fn settled(&self) -> i64 {
+        self.seen.map_or(self.w0, |s| (s + 1).max(self.w0))
     }
-    fn event(&mut self, t: i64, changed: u64, before: u64, after: u64, out: &mut Vec<i64>) {
-        if let Some(c) = self.cs {
-            if changed >> c & 1 == 1 {
-                self.v = 0;
-                self.n = 0;
-            }
-            if after >> c & 1 == 1 {
-                return;
-            }
-        }
-        if changed >> self.clk & 1 == 0 || (after >> self.clk & 1 == 1) != self.rising {
-            return;
-        }
-        let b = before >> self.data & 1;
-        if self.lsb {
-            self.v |= b << self.n;
-        } else {
-            self.v = self.v << 1 | b;
-        }
-        self.n += 1;
-        if self.n == self.bits {
-            if self.v & self.mask == self.want & self.mask {
-                out.push(t);
-            }
-            self.v = 0;
-            self.n = 0;
+    fn flush(&mut self, out: &mut Vec<i64>) {
+        if self.unread > 0 {
+            self.read(self.now, 0, out);
         }
     }
 }
@@ -1172,53 +1337,9 @@ impl Evaluator {
                     .collect(),
                 at: None,
             }),
-            Condition::Decoded { proto, value, mask } => match proto {
-                Proto::Uart {
-                    line,
-                    baud,
-                    bits,
-                    parity,
-                    invert,
-                    ..
-                } => Box::new(UartM {
-                    k: idx(line),
-                    bit: rate_hz / baud,
-                    bits: *bits,
-                    parity: *parity,
-                    invert: *invert,
-                    want: *value,
-                    mask: *mask,
-                    lvl: 1,
-                    byte: None,
-                }),
-                Proto::I2c { scl, sda, read } => Box::new(I2cM {
-                    scl: idx(scl),
-                    sda: idx(sda),
-                    read: *read,
-                    want: *value,
-                    mask: *mask,
-                    bits: None,
-                }),
-                Proto::Spi {
-                    clk,
-                    data,
-                    cs,
-                    mode,
-                    bits,
-                    lsb_first,
-                } => Box::new(SpiM {
-                    clk: idx(clk),
-                    data: idx(data),
-                    cs: cs.as_deref().map(idx),
-                    rising: *mode == 0 || *mode == 3,
-                    bits: *bits,
-                    lsb: *lsb_first,
-                    want: *value,
-                    mask: *mask,
-                    v: 0,
-                    n: 0,
-                }),
-            },
+            Condition::Decoded { proto, value, mask } => {
+                Box::new(DecodedM::new(proto, *value, *mask, read.clone(), rate_hz)?)
+            }
         };
         Ok(Evaluator {
             d: vec![0; cols.len()],
@@ -1242,7 +1363,7 @@ impl Evaluator {
                 lv |= (p.cols[c].first().copied().unwrap_or(0) as u64 & 1) << u;
             }
             self.levels = lv;
-            self.watch.reset(lv);
+            self.watch.reset(p.t, lv);
         }
         let words = n.div_ceil(64);
         for k in 0..words {
@@ -1278,6 +1399,19 @@ impl Evaluator {
     /// What it knew let go: the next piece starts it over.
     pub fn skip(&mut self) {
         self.next = None;
+    }
+
+    /// The tick before which every trigger has been given: where the last piece ended, or earlier where a decoded
+    /// value's window is still to be read.
+    pub fn settled(&self) -> i64 {
+        self.next.unwrap_or(i64::MIN).min(self.watch.settled())
+    }
+
+    /// The stream ended: the triggers in what is still held, into `out`.
+    pub fn flush(&mut self, out: &mut Vec<i64>) {
+        if self.next.is_some() {
+            self.watch.flush(out);
+        }
     }
 }
 
@@ -1479,38 +1613,53 @@ impl Gate {
                 let mut out = vec![];
                 // a trigger found within a window's length of the last is of no use (the window is open then)
                 let mut next_ok = i64::MIN;
+                let give = |out: &[i64], next_ok: &mut i64| {
+                    let mut keep = vec![];
+                    for &x in out {
+                        if x >= *next_ok {
+                            keep.push(x);
+                            *next_ok = x.saturating_add(post);
+                        }
+                    }
+                    if !keep.is_empty() {
+                        sh.found.fetch_add(keep.len() as u64, Ordering::Relaxed);
+                        sh.triggers.lock().expect("triggers").extend(keep);
+                    }
+                };
+                let mut end = i64::MIN;
                 for (t, n, w) in rx {
                     if sh.stop.load(Ordering::Relaxed) {
-                        break;
+                        return;
                     }
-                    match w.upgrade() {
+                    end = t + n as i64;
+                    let to = match w.upgrade() {
                         Some(p) => {
                             if let Some(h) = hold {
                                 std::thread::sleep(h);
                             }
                             out.clear();
                             ev.feed(&p, &mut out);
-                            let mut keep = vec![];
-                            for &x in &out {
-                                if x >= next_ok {
-                                    keep.push(x);
-                                    next_ok = x.saturating_add(post);
-                                }
-                            }
-                            if !keep.is_empty() {
-                                sh.found.fetch_add(keep.len() as u64, Ordering::Relaxed);
-                                sh.triggers.lock().expect("triggers").extend(keep);
-                            }
+                            give(&out, &mut next_ok);
                             sh.evaluated.fetch_add(n, Ordering::Relaxed);
+                            // (a decoded value's window still to be read holds its ticks back)
+                            end.min(ev.settled())
                         }
-                        None if sh.stop.load(Ordering::Relaxed) => break,
+                        None if sh.stop.load(Ordering::Relaxed) => return,
                         None => {
                             // let go before it was reached: the evaluation is dropped, not the data
                             ev.skip();
                             sh.skipped.fetch_add(n, Ordering::Relaxed);
+                            end
                         }
-                    }
-                    sh.done_to.store(t + n as i64, Ordering::Release);
+                    };
+                    sh.done_to.store(to, Ordering::Release);
+                }
+                // the stream's end: what the evaluator still holds read
+                if !sh.stop.load(Ordering::Relaxed) {
+                    out.clear();
+                    ev.flush(&mut out);
+                    give(&out, &mut next_ok);
+                    sh.done_to.store(end, Ordering::Release);
                 }
             })
             .expect("a thread");
@@ -1786,6 +1935,7 @@ mod tests {
             );
             at += k;
         }
+        ev.flush(&mut out);
         out
     }
 
@@ -1887,87 +2037,227 @@ mod tests {
         l
     }
 
-    #[test]
-    fn decoded_values() {
-        // UART at 100 kbaud, 1 MHz: 10 samples a bit
-        let l = uart_line(&[0x12, 0x55, 0x34, 0x55], 10, 25);
-        let got = run("uart(RX,100k)=0x55", &["RX"], std::slice::from_ref(&l), 1e6, 37);
-        // the stop bit's middle of bytes 2 and 4: lead + k*110 + 9.5 bits
-        assert_eq!(got, vec![25 + 110 + 95, 25 + 3 * 110 + 95]);
-        assert_eq!(run("uart(RX,100k)=0x50&0xf0", &["RX"], &[l], 1e6, 64).len(), 2);
+    /// The bytes an analysis's decode reads on a UART line (`decode::part`, as the apps decode): what the trigger
+    /// reads too.
+    fn decoded_uart(l: &[u8], baud: f64) -> Vec<(i64, u64)> {
+        let mut edges = vec![];
+        for i in 1..l.len() {
+            if l[i] != l[i - 1] {
+                edges.push(i as i64);
+            }
+        }
+        let line = wireskein_io::Line {
+            name: "RX".into(),
+            initial: l[0],
+            edges,
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        };
+        let spec = wireskein_analysis::decode::Spec::of(&serde_json::json!({"buses": [{"protocol": "uart",
+            "pins": {"data": "RX"}, "params": {"baud": baud}, "layers": ["chars"]}], "depth": "frames"}))
+        .unwrap();
+        let doc =
+            wireskein_analysis::decode::part(&[line], 1e6, l.len() as i64, &spec, &Default::default(), true, None)
+                .unwrap();
+        doc["buses"][0]["result"]["chars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["s"].as_i64().unwrap(), c["value"].as_u64().unwrap()))
+            .collect()
+    }
 
-        // I2C: a start, 0x50 write, ack, then a start, 0x51 read
-        let mut scl = vec![];
-        let mut sda = vec![];
-        let mut put = |c: u8, d: u8, k: usize| {
+    #[test]
+    fn decoded_uart_values_as_the_analysis_reads_them() {
+        // UART at 100 kbaud, 1 MHz: 10 samples a bit; a burst, a rest, a lone 0x55, a rest, another burst
+        let text = b"\x12U4ABCDEFU\r\n";
+        let mut l = uart_line(text, 10, 25);
+        l.extend(std::iter::repeat_n(1, 3000));
+        l.extend(uart_line(b"U", 10, 0));
+        l.extend(std::iter::repeat_n(1, 3000));
+        l.extend(uart_line(b"xyzUU", 10, 0));
+        l.extend(std::iter::repeat_n(1, 500));
+        // the stop bit's middle of each 0x55 the analysis reads: its start + 9.5 bits
+        let want: Vec<i64> = decoded_uart(&l, 100e3)
+            .iter()
+            .filter(|c| c.1 == 0x55)
+            .map(|c| c.0 + 95)
+            .collect();
+        assert_eq!(want.len(), 5);
+        assert_eq!(want[0], 25 + 110 + 95);
+        for step in [37, 64, 1000, 100_000] {
+            let got = run("uart(RX,100k)=0x55", &["RX"], std::slice::from_ref(&l), 1e6, step);
+            assert_eq!(got, want, "step {step}");
+        }
+        assert_eq!(run("uart(RX,100k)=0x50&0xf0", &["RX"], &[l], 1e6, 64).len(), 5);
+
+        // a burst with no rest, longer than a window reads at once (MOST_EDGES): read in windows cut between its
+        // characters, each found once
+        let text: Vec<u8> = (0..3000u32)
+            .map(|i| if i % 97 == 50 { 0x55 } else { (i * 7 % 64) as u8 + 0x20 })
+            .collect();
+        let l = uart_line(&text, 10, 25);
+        let want: Vec<i64> = decoded_uart(&l, 100e3)
+            .iter()
+            .filter(|c| c.1 == 0x55)
+            .map(|c| c.0 + 95)
+            .collect();
+        assert_eq!(want.len(), text.iter().filter(|&&b| b == 0x55).count());
+        assert_eq!(run("uart(RX,100k)=0x55", &["RX"], &[l], 1e6, 4096), want);
+    }
+
+    #[test]
+    fn a_gate_keeps_a_decoded_values_window_and_its_pretrigger() {
+        // the decoded value is read when the line rests, after the stream has gone on: the ring keeps what its
+        // pretrigger needs until then, and the window opens at the byte's stop bit
+        let mut l = uart_line(b"abcdeUfgh", 10, 25);
+        l.extend(std::iter::repeat_n(1, 4000));
+        let at = decoded_uart(&l, 100e3).iter().find(|c| c.1 == 0x55).unwrap().0 + 95;
+        let mut t = SoftTrigger::parse("uart(RX,100k)=0x55").unwrap();
+        t.pre = Len::Samples(200);
+        t.post = Len::Samples(300);
+        let run = SoftRun::new(t);
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut g = Gate::new(run.clone(), &["RX".into()], 1e6, stop.clone()).unwrap();
+        let mut out = vec![];
+        for (k, c) in l.chunks(128).enumerate() {
+            g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
+        }
+        g.finish(&mut out);
+        let opened: Vec<(i64, i64)> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, vec![(at - 200, at)]);
+        let written: u64 = out
+            .iter()
+            .map(|o| match o {
+                Out::Write { n, .. } => *n,
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(written, 500);
+        assert!(stop.load(Ordering::SeqCst));
+        assert_eq!(run.report().missed, 0);
+    }
+
+    /// I2C transactions (an address, R/W, data bytes), each from a START to a STOP; and the tick of each one's
+    /// acknowledge clock (the ninth rise of SCL after its START).
+    fn i2c_lines(tx: &[(u8, &[u8])]) -> (Vec<u8>, Vec<u8>, Vec<i64>) {
+        let (mut scl, mut sda, mut acks) = (vec![], vec![], vec![]);
+        let put = |scl: &mut Vec<u8>, sda: &mut Vec<u8>, c: u8, d: u8, k: usize| {
             for _ in 0..k {
                 scl.push(c);
                 sda.push(d);
             }
         };
-        for byte in [0xa0u8, 0xa3] {
-            put(1, 1, 5);
-            put(1, 0, 5); // start
-            for k in (0..8).rev() {
-                let b = (byte >> k) & 1;
-                put(0, b, 5);
-                put(1, b, 5);
+        for (a, data) in tx {
+            put(&mut scl, &mut sda, 1, 1, 20);
+            put(&mut scl, &mut sda, 1, 0, 5); // start
+            let mut bytes = vec![*a];
+            bytes.extend_from_slice(data);
+            for (j, byte) in bytes.iter().enumerate() {
+                for k in (0..8).rev() {
+                    let b = (byte >> k) & 1;
+                    put(&mut scl, &mut sda, 0, b, 5);
+                    put(&mut scl, &mut sda, 1, b, 5);
+                }
+                put(&mut scl, &mut sda, 0, 0, 5);
+                if j == 0 {
+                    acks.push(scl.len() as i64);
+                }
+                put(&mut scl, &mut sda, 1, 0, 5); // the acknowledge's clock
             }
-            put(0, 0, 5);
-            put(1, 0, 5); // ack clock
-            put(0, 0, 5);
-            put(1, 0, 5);
-            put(1, 1, 5); // stop
+            put(&mut scl, &mut sda, 0, 0, 5);
+            put(&mut scl, &mut sda, 1, 0, 5);
+            put(&mut scl, &mut sda, 1, 1, 5); // stop
         }
-        let got = run(
-            "i2c(SCL,SDA)=0x50",
-            &["SCL", "SDA"],
-            &[scl.clone(), sda.clone()],
-            1e6,
-            50,
-        );
-        assert_eq!(got.len(), 1);
-        assert_eq!(
-            run(
-                "i2c(SCL,SDA)=0x51/r",
-                &["SCL", "SDA"],
-                &[scl.clone(), sda.clone()],
-                1e6,
-                50
-            )
-            .len(),
-            1
-        );
-        assert!(run("i2c(SCL,SDA)=0x50/r", &["SCL", "SDA"], &[scl, sda], 1e6, 50).is_empty());
+        put(&mut scl, &mut sda, 1, 1, 40);
+        (scl, sda, acks)
+    }
 
-        // SPI mode 0, CS low around two words 0x3c, 0xa5
-        let (mut clk, mut mosi, mut cs) = (vec![], vec![], vec![]);
-        let mut put = |c: u8, d: u8, s: u8| {
+    fn spi_lines(words: &[u8], per_cs: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<i64>) {
+        let (mut clk, mut mosi, mut cs, mut last) = (vec![], vec![], vec![], vec![]);
+        let put = |clk: &mut Vec<u8>, mosi: &mut Vec<u8>, cs: &mut Vec<u8>, c: u8, d: u8, s: u8| {
             clk.push(c);
             mosi.push(d);
             cs.push(s);
         };
-        for _ in 0..4 {
-            put(0, 0, 1);
+        for _ in 0..8 {
+            put(&mut clk, &mut mosi, &mut cs, 0, 0, 1);
         }
-        for byte in [0x3cu8, 0xa5] {
+        for (i, &byte) in words.iter().enumerate() {
             for k in (0..8).rev() {
                 let b = (byte >> k) & 1;
-                put(0, b, 0);
-                put(0, b, 0);
-                put(1, b, 0);
-                put(1, b, 0);
+                put(&mut clk, &mut mosi, &mut cs, 0, b, 0);
+                put(&mut clk, &mut mosi, &mut cs, 0, b, 0);
+                if k == 0 {
+                    last.push(clk.len() as i64);
+                }
+                put(&mut clk, &mut mosi, &mut cs, 1, b, 0);
+                put(&mut clk, &mut mosi, &mut cs, 1, b, 0);
+            }
+            if i % per_cs == per_cs - 1 {
+                for _ in 0..6 {
+                    put(&mut clk, &mut mosi, &mut cs, 0, 0, 1);
+                }
             }
         }
-        put(0, 0, 1);
-        let got = run(
-            "spi(CLK,MOSI,CS)=0xa5",
-            &["CLK", "MOSI", "CS"],
-            &[clk, mosi, cs],
-            1e6,
-            11,
+        for _ in 0..8 {
+            put(&mut clk, &mut mosi, &mut cs, 0, 0, 1);
+        }
+        (clk, mosi, cs, last)
+    }
+
+    #[test]
+    fn decoded_i2c_and_spi_values() {
+        // I2C: 0x50 write, 0x51 read, 0x48 write, 0x50 read
+        let d: &[u8] = &[0x10, 0x22];
+        let (scl, sda, acks) = i2c_lines(&[(0xa0, d), (0xa3, d), (0x90, d), (0xa1, d)]);
+        let lines = [scl, sda];
+        let names = ["SCL", "SDA"];
+        for step in [50, 64, 10_000] {
+            assert_eq!(
+                run("i2c(SCL,SDA)=0x50", &names, &lines, 1e6, step),
+                vec![acks[0], acks[3]]
+            );
+        }
+        assert_eq!(run("i2c(SCL,SDA)=0x51/r", &names, &lines, 1e6, 50), vec![acks[1]]);
+        assert_eq!(run("i2c(SCL,SDA)=0x50/r", &names, &lines, 1e6, 50), vec![acks[3]]);
+        assert_eq!(run("i2c(SCL,SDA)=0x40&0x70", &names, &lines, 1e6, 50), vec![acks[2]]);
+
+        // SPI mode 0, CS low around each two words
+        let words = [0x3c, 0xa5, 0x01, 0xff, 0x3c, 0xa5, 0x77, 0xa5];
+        let (clk, mosi, cs, last) = spi_lines(&words, 2);
+        let want: Vec<i64> = (0..words.len())
+            .filter(|&i| words[i] == 0xa5)
+            .map(|i| last[i])
+            .collect();
+        for step in [11, 64, 10_000] {
+            let lines = [clk.clone(), mosi.clone(), cs.clone()];
+            assert_eq!(
+                run("spi(CLK,MOSI,CS)=0xa5", &["CLK", "MOSI", "CS"], &lines, 1e6, step),
+                want,
+                "step {step}"
+            );
+        }
+        // 16-bit words: 0x3ca5 twice
+        let lines = [clk, mosi, cs];
+        assert_eq!(
+            run(
+                "spi(CLK,MOSI,CS,bits=16)=0x3ca5",
+                &["CLK", "MOSI", "CS"],
+                &lines,
+                1e6,
+                64
+            ),
+            vec![last[1], last[5]]
         );
-        assert_eq!(got, vec![4 + 32 + 7 * 4 + 2]);
     }
 
     #[test]
