@@ -1788,3 +1788,100 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         cmd
     }
 }
+
+/// The XY panel: its X and Y lines (swapped by a button) and scope, the points' count and each line's range, and the
+/// plot: the points joined in their order on a square, the point nearest the pointer read.
+pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::xy::XyCmd;
+    let Some(d) = cx.s.doc.as_ref() else {
+        ui.label(tr(cx, "doc.none"));
+        return;
+    };
+    let mut cmds = vec![];
+    let set = cx.s.xy.clone();
+    let pal = cx.u.pal;
+    let lines: Vec<String> = d.analog.iter().map(|a| a.name.clone()).collect();
+    let (x, y) = cx.s.xy_lines();
+    let (x, y) = (x.map(|a| a.name.clone()), y.map(|a| a.name.clone()));
+    ui.horizontal_wrapped(|ui| {
+        for (key, id, now, axis) in [("xy.x", "xy-x", &x, 0), ("xy.y", "xy-y", &y, 1)] {
+            ui.label(tr(cx, key));
+            let r = egui::ComboBox::from_id_salt(id)
+                .selected_text(now.clone().unwrap_or("–".into()))
+                .show_ui(ui, |ui| {
+                    for n in &lines {
+                        if ui.selectable_label(now.as_ref() == Some(n), n).clicked() {
+                            let l = Some(n.clone());
+                            cmds.push(Command::Xy(if axis == 0 { XyCmd::X(l) } else { XyCmd::Y(l) }));
+                        }
+                    }
+                });
+            crate::panels::read_as(ui, &r.response, tr(cx, key));
+        }
+        let r = ui.button("⇄").on_hover_text(tr(cx, "xy.swap"));
+        crate::panels::read_as(ui, &r, tr(cx, "xy.swap"));
+        if r.clicked() {
+            cmds.push(Command::Xy(XyCmd::Swap));
+        }
+        if let Some(s) = scope_combo(ui, cx, "xy-scope", set.scope) {
+            cmds.push(Command::Xy(XyCmd::Scope(s)));
+        }
+    });
+    match cx.s.xy_view() {
+        None => {
+            ui.label(RichText::new(tr(cx, "xy.none")).color(pal.dim));
+        }
+        Some(v) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!(
+                    "{}: {} / {} {}",
+                    tr(cx, "xy.points"),
+                    v.points.len(),
+                    v.n,
+                    tr(cx, "xy.of_samples")
+                ));
+                for t in v.range_texts() {
+                    ui.label(t);
+                }
+            });
+            plot(ui, cx, &v);
+        }
+    }
+    ui.label(RichText::new(tr(cx, "xy.hint")).color(pal.dim).small());
+    for c in cmds {
+        cx.run(c);
+    }
+
+    /// The square: a grid at quarters, the points joined, the point nearest the pointer marked and read.
+    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::xy::XyView) {
+        let pal = cx.u.pal;
+        let side = ui
+            .available_width()
+            .min(ui.available_height() - 24.0)
+            .clamp(120.0, 600.0);
+        let (resp, painter) = ui.allocate_painter(vec2(side, side), Sense::hover());
+        let r = resp.rect.shrink(4.0);
+        painter.rect_filled(resp.rect, 2.0, pal.lane_alt);
+        let at = |(u, w): (f64, f64)| pos2(r.left() + u as f32 * r.width(), r.bottom() - w as f32 * r.height());
+        for k in 0..=4 {
+            let f = k as f32 / 4.0;
+            let stroke = egui::Stroke::new(1.0, pal.grid);
+            painter.hline(r.left()..=r.right(), r.top() + f * r.height(), stroke);
+            painter.vline(r.left() + f * r.width(), r.top()..=r.bottom(), stroke);
+        }
+        let pts: Vec<egui::Pos2> = v.unit_points().map(at).collect();
+        if pts.len() == 1 {
+            painter.circle_filled(pts[0], 1.5, pal.accent);
+        } else if !pts.is_empty() {
+            painter.add(egui::Shape::line(pts, egui::Stroke::new(1.0, pal.accent)));
+        }
+        if let Some(p) = resp.hover_pos() {
+            let u = ((p.x - r.left()) / r.width()) as f64;
+            let w = ((r.bottom() - p.y) / r.height()) as f64;
+            if let Some((i, uq)) = v.nearest(u, w, 0.05) {
+                painter.circle_stroke(at(uq), 3.0, egui::Stroke::new(1.0, pal.warn));
+                resp.on_hover_text_at_pointer(v.point_text(v.points[i]));
+            }
+        }
+    }
+}

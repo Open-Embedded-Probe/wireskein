@@ -43,6 +43,7 @@ pub fn state(s: &Session) -> Value {
             "view": s.period_view(),
         },
         "spectrum": spectrum(s),
+        "xy": xy(s),
         // the buses whose value a pattern or a limit can read (`busval`), with what the screen calls them
         "buses": s.bus_sources().into_iter().map(|(src, label)| json!({"source": src, "label": label})).collect::<Vec<_>>(),
         // the tools' findings drawn as bands on the waveform (`bands`)
@@ -67,6 +68,44 @@ pub fn state(s: &Session) -> Value {
 /// Every period's rows `first..first + count` (as text).
 pub fn period_rows(s: &Session, first: usize, count: usize) -> Value {
     json!(s.period_rows(first, count))
+}
+
+/// The XY panel's square, in its own units (the SVG's view box).
+const XY_SIDE: f64 = 1000.0;
+
+/// The XY panel's state: its settings, the analog lines, and the points as an SVG path on a `XY_SIDE` square (Y
+/// upward), with their count and each line's range as text; worked out only while the panel is shown (`on`).
+fn xy(s: &Session) -> Value {
+    use std::fmt::Write;
+    let set = &s.xy;
+    let lines: Vec<&str> = s
+        .doc
+        .as_ref()
+        .map(|d| d.analog.iter().map(|a| a.name.as_str()).collect())
+        .unwrap_or_default();
+    let (x, y) = s.xy_lines();
+    let view = set.on.then(|| s.xy_view()).flatten().map(|v| {
+        let mut path = String::new();
+        for (i, (u, w)) in v.unit_points().enumerate() {
+            let c = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{c}{:.0} {:.0}", u * XY_SIDE, (1.0 - w) * XY_SIDE);
+        }
+        json!({
+            "n": v.n,
+            "points": v.points.len(),
+            "step": v.step,
+            "path": path,
+            "ranges": v.range_texts(),
+        })
+    });
+    json!({
+        "x": x.map(|a| a.name.clone()),
+        "y": y.map(|a| a.name.clone()),
+        "scope": set.scope,
+        "on": set.on,
+        "lines": lines,
+        "view": view,
+    })
 }
 
 /// The columns of the spectrum's plot (the panel stretches them to its width).

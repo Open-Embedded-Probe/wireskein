@@ -303,6 +303,36 @@ function check(ok, what) {
     ),
     'autoset: the view on its periods, the analog line fitted',
   );
+  // XY: A0 against a math line of it doubled (M1): drawn, swapped; the math line let go, one line is not enough
+  await page.evaluate(() => window.__wsk.showPanel('channels'));
+  await until(() => page.evaluate(() => !!document.querySelector('.math input.math-new')));
+  await page.evaluate(() => {
+    const i = document.querySelector('.math input.math-new');
+    i.value = 'A0 * 2';
+    i.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    document.querySelector('.math button.math-add').click();
+  });
+  await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 1));
+  await page.evaluate(() => window.__wsk.showPanel('xy'));
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const x = window.__wsk.state()?.tools?.xy;
+        return x?.x === 'A0' && x?.y === 'M1' && x?.view?.points > 1 && (document.querySelector('.xy path')?.getAttribute('d') ?? '').startsWith('M');
+      }),
+    ),
+    'xy: A0 against M1 drawn',
+  );
+  await page.click('button[data-xy-swap]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.xy?.x === 'M1' && window.__wsk.state()?.tools?.xy?.y === 'A0')), 'xy: X and Y swapped');
+  await page.evaluate(() => window.__wsk.showPanel('channels'));
+  await until(() => page.evaluate(() => !!document.querySelector('table.channels input.math-expr')));
+  await typeIn('table.channels input.math-expr', '');
+  await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0));
+  await page.evaluate(() => window.__wsk.showPanel('xy'));
+  const xyAlone = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.xy?.on && !window.__wsk.state()?.tools?.xy?.view));
+  const xyNow = xyAlone || (await page.evaluate(() => JSON.stringify({ ...window.__wsk.state()?.tools?.xy, view: !!window.__wsk.state()?.tools?.xy?.view, math: window.__wsk.state()?.layout?.math })));
+  check(xyAlone, `xy: one analog line is not enough${xyAlone ? '' : ` (${xyNow})`}`);
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

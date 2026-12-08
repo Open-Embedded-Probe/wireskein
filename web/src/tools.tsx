@@ -1088,3 +1088,61 @@ export function SpectrumPanel() {
     </Show>
   );
 }
+
+/** One analog line against another (XY): its X and Y lines (swapped by a button) and scope, the points' count and
+ *  each line's range, the points joined on a square (the core gives them as a path). Worked out while this panel is
+ *  shown (it follows the view while nothing is selected). */
+export function XyPanel() {
+  createEffect(
+    () => st()?.tools?.xy,
+    (p) => {
+      if (p && !p.on) cmd({ Xy: { On: true } });
+    },
+  );
+  onCleanup(() => void cmd({ Xy: { On: false } }));
+  const p = () => st()?.tools?.xy;
+  const v = () => p()?.view;
+  const S = 1000;
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <For each={[['X', 'x', 'xy.x'] as const, ['Y', 'y', 'xy.y'] as const]}>
+          {([kind, key, label]) => (
+            <label>
+              {t(label)}{' '}
+              <select data-xy-line={key} value={p()?.[key] ?? ''} onChange={(e) => cmd({ Xy: { [kind]: e.currentTarget.value || null } })}>
+                <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
+              </select>
+            </label>
+          )}
+        </For>
+        <button class="small" data-xy-swap title={t('xy.swap')} aria-label={t('xy.swap')} onClick={() => cmd({ Xy: 'Swap' })}>
+          ⇄
+        </button>
+        <ScopeSelect name="xy" now={p()?.scope ?? 'Selection'} on={(s) => cmd({ Xy: { Scope: s } })} />
+      </div>
+      <Show when={v()} fallback={<Dim>{t('xy.none')}</Dim>}>
+        <div class="row wrap">
+          <span data-xy-points={v().points}>
+            {t('xy.points')}: {v().points} / {v().n} {t('xy.of_samples')}
+          </span>
+          <For each={v().ranges}>{(r: string) => <span>{r}</span>}</For>
+        </div>
+        <div class="xy">
+          <svg viewBox={`0 0 ${S} ${S}`} preserveAspectRatio="none">
+            <For each={[0.25, 0.5, 0.75]}>
+              {(f) => (
+                <>
+                  <line class="grid" x1="0" x2={S} y1={f * S} y2={f * S} />
+                  <line class="grid" x1={f * S} x2={f * S} y1="0" y2={S} />
+                </>
+              )}
+            </For>
+            <path d={v().path} />
+          </svg>
+        </div>
+      </Show>
+      <Dim>{t('xy.hint')}</Dim>
+    </Show>
+  );
+}

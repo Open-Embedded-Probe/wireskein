@@ -79,6 +79,7 @@ pub mod text_tools;
 pub mod text_windows;
 pub mod tiles;
 pub mod time;
+pub mod xy;
 
 pub use command::{Command, CommandId, KeyChord, Keymap};
 pub use document::Document;

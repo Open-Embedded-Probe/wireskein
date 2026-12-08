@@ -67,6 +67,8 @@ pub enum UiAction {
     ShowPeriods,
     /// the spectrum's panel brought forward
     ShowSpectrum,
+    /// the XY panel brought forward
+    ShowXy,
     /// the pattern search's panel brought forward
     ShowPattern,
     /// the delay between two lines' panel brought forward
@@ -266,6 +268,8 @@ pub enum Command {
     Periods(crate::stats::PeriodCmd),
     /// the spectrum panel: its line, window, scope, dB or not (`spectrum`)
     Spectrum(crate::spectrum::SpectrumCmd),
+    /// the XY panel: its X and Y lines, its scope (`xy`)
+    Xy(crate::xy::XyCmd),
     /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
     Pattern(crate::pattern::PatternCmd),
     /// the delay of each edge of a line to the next edge of another: its lines, scope, limit; a row shown (`delay`)
@@ -1018,6 +1022,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "spectrum.show",
         "Spectrum of an analog line (FFT)",
         "アナログの線のスペクトル（FFT）",
+        None,
+    ),
+    c(
+        "xy.show",
+        "XY: one analog line against another",
+        "XY: アナログの線どうし",
         None,
     ),
     c("periods.next_outlier", "Next outlier period", "次の外れた周期", None),

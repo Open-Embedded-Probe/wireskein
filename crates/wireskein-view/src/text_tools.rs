@@ -7,6 +7,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("panel.stats", "Measurements", "測定の表"),
     ("panel.periods", "Every period", "全周期"),
     ("panel.spectrum", "Spectrum", "スペクトル"),
+    ("panel.xy", "XY", "XY"),
     ("panel.pattern", "Pattern search", "パターン検索"),
     ("job.measure", "Measurements", "測定の表"),
     ("job.periods", "Every period", "全周期"),
@@ -115,6 +116,22 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "spectrum.marker_hint",
         "Click the spectrum to put marker 1, Shift+click (or right-click) marker 2; Pieces cuts the range into that many and puts their spectra together (the power's mean, or each bin's most)",
         "スペクトルをクリックでマーカー 1、Shift+クリック（または右クリック）でマーカー 2。分割は範囲をその数に切って、それぞれのスペクトルをまとめる（電力の平均、またはビンごとの最大）",
+    ),
+    // the XY panel
+    ("xy.x", "X", "X"),
+    ("xy.y", "Y", "Y"),
+    ("xy.swap", "Swap X and Y", "X と Y を入れ替える"),
+    (
+        "xy.none",
+        "Two analog lines with samples in the range are needed",
+        "範囲にサンプルのあるアナログの線が 2 本要ります",
+    ),
+    ("xy.points", "Points", "点の数"),
+    ("xy.of_samples", "of the samples", "サンプルのうち"),
+    (
+        "xy.hint",
+        "One analog line against another over the range (the selection's, the view's while none is selected): each sample of X with the sample of Y nearest its time, as shown, joined in their order (at most 4096: every k-th sample past it)",
+        "範囲のアナログの線どうし（選んだ範囲、選んでいなければ表示中）: X のサンプルごとに、時刻の一番近い Y のサンプル（表示の値）。時刻の順に結ぶ（4096 点まで。越えると k 個おき）",
     ),
     // every period
     ("periods.line", "Line", "線"),

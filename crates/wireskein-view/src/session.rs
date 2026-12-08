@@ -249,6 +249,9 @@ pub struct Session {
     pub(crate) spectrum_cache: crate::spectrum::Cache,
     /// the spectrum held over time (`SpectrumSet::hold`)
     pub(crate) spectrum_held: crate::spectrum::Held,
+    /// the XY panel's lines and scope (`Command::Xy`, `xy_view`), and the last points worked out
+    pub xy: crate::xy::XySet,
+    pub(crate) xy_cache: crate::xy::Cache,
     /// the channels picked, in the order they were picked (`Command::PickChannels`): moved, grouped and dragged
     /// together
     pub picked: Vec<String>,
@@ -337,6 +340,8 @@ impl Session {
             spectrum: Default::default(),
             spectrum_cache: Default::default(),
             spectrum_held: Default::default(),
+            xy: Default::default(),
+            xy_cache: Default::default(),
             picked: vec![],
             pattern: Default::default(),
             delays: Default::default(),
@@ -985,6 +990,7 @@ impl Session {
             "stats.show" => Command::Ui(UiAction::ShowStats),
             "periods.show" => Command::Ui(UiAction::ShowPeriods),
             "spectrum.show" => Command::Ui(UiAction::ShowSpectrum),
+            "xy.show" => Command::Ui(UiAction::ShowXy),
             "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
             "stats.next_fail" => Command::Measure(crate::stats::MeasureCmd::NextFail),
             "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),
@@ -3138,6 +3144,7 @@ impl Session {
             C::Measure(m) => self.apply_measure(m)?,
             C::Periods(p) => self.apply_periods(p)?,
             C::Spectrum(p) => self.apply_spectrum(p)?,
+            C::Xy(p) => self.apply_xy(p)?,
             C::Pattern(p) => self.apply_pattern(p)?,
             C::Delays(p) => self.apply_delays(p)?,
             C::ViewTime { start, end, width } => self.view_time(start, end, width)?,
