@@ -375,6 +375,13 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         if ui.small_button("↔").on_hover_text(key("view.fit")).clicked() {
             cmds.push(Command::Fit);
         }
+        // an oscilloscope's autoset, where there are analog lines
+        if s.doc.as_ref().is_some_and(|d| !d.analog.is_empty())
+            && ui.small_button("≈").on_hover_text(key("view.autoset")).clicked()
+        {
+            cmds.push(Command::FocusView(view));
+            cmds.push(Command::Autoset);
+        }
         if ui.small_button("−").on_hover_text(key("view.zoom_out")).clicked() {
             cmds.push(Command::ZoomOut);
         }

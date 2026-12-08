@@ -888,6 +888,7 @@ impl Session {
             "view.zoom_in" => Command::ZoomIn,
             "view.zoom_out" => Command::ZoomOut,
             "view.fit" => Command::Fit,
+            "view.autoset" => Command::Autoset,
             "view.back" => Command::ViewBack,
             "view.pan_left" => Command::Pan {
                 px: -self.view().vp.width * PAN_STEP,
@@ -3723,6 +3724,35 @@ impl Session {
                 };
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range =
                     Some(crate::analog::tidy([lo - spare, hi + spare]));
+            }
+            C::Autoset => {
+                let d = self.doc()?;
+                // the analog lines shown, in the layout's order
+                let shown: Vec<String> = self
+                    .layout
+                    .order
+                    .iter()
+                    .filter_map(|r| match r {
+                        crate::layout::RowKey::Channel(k) => Some(k.clone()),
+                        _ => None,
+                    })
+                    .filter(|k| d.analog.iter().any(|a| &a.name == k))
+                    .filter(|k| !self.layout.style(k).is_some_and(|c| c.hidden))
+                    .collect();
+                let first = shown
+                    .first()
+                    .ok_or_else(|| crate::text::tr("msg.autoset_none", self.lang).to_string())?;
+                let a = d.analog.iter().find(|a| &a.name == first).ok_or("no analog line")?;
+                let v = self.view().vp;
+                if let Some((x, p)) = a.period_near(v.t0 + v.span() / 2.0) {
+                    let n = d.n_ticks as f64;
+                    let half = (2.5 * p).min(n / 2.0).max(1.0);
+                    self.set_view(Viewport::showing(x - half, x + half, v.width), true);
+                }
+                for k in shown {
+                    // (one with no sample in this view left as it is)
+                    let _ = self.apply(C::FitAnalog { key: k });
+                }
             }
             C::MoveRow { row, to } => {
                 if !self.layout.move_row(&row, to) {

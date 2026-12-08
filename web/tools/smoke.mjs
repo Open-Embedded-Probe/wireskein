@@ -276,6 +276,20 @@ function check(ok, what) {
     ),
     'spectrum: back to the levels on a linear axis, side by side',
   );
+  // autoset (≈ on the view's bar): five periods of the first analog line, the analog lines fitted to them
+  const autoBack = await page.evaluate(() => window.__wsk.state()?.views?.[0]?.back ?? 0);
+  await page.evaluate(() => document.querySelector('button[data-autoset]')?.click());
+  check(
+    await until(() =>
+      page.evaluate((b) => {
+        const s = window.__wsk.state();
+        const a = s?.doc?.analog?.[0];
+        const c = (s?.layout?.channels ?? []).find((x) => x.key === a);
+        return (s?.views?.[0]?.back ?? 0) > b && !!c?.range;
+      }, autoBack),
+    ),
+    'autoset: the view on its periods, the analog line fitted',
+  );
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

@@ -225,3 +225,46 @@ fn overlapping_pieces_a_log_axis_and_the_phase() {
     assert_eq!(range, [-180.0, 180.0]);
     assert!(cols.iter().any(|c| c.is_finite()) && cols.iter().any(|c| c.is_nan()));
 }
+
+#[test]
+fn autoset_shows_five_periods_and_fits_the_analog_lines() {
+    let mut s = open();
+    // the whole part in view: 1 kHz is 1000 ticks a period
+    let a = s.doc.as_ref().unwrap().analog[0].period_near(20_000.0).unwrap();
+    assert!((a.1 - 1000.0).abs() < 15.0, "{a:?}");
+    s.apply(Command::Autoset).unwrap();
+    let v = s.view().vp;
+    // five periods, a rising crossing of the middle at the view's middle (the sine rises through 0 at each 1000)
+    assert!((v.span() - 5000.0).abs() < 80.0, "{}", v.span());
+    let mid = v.t0 + v.span() / 2.0;
+    let off = mid.rem_euclid(1000.0);
+    assert!(off.min(1000.0 - off) < 40.0, "{mid}");
+    // the line fitted to its data there (±1.1 V, a twentieth spare)
+    let r = s.layout.style("S").unwrap().range.unwrap();
+    assert!(r[0] < -1.0 && r[0] > -1.4 && r[1] > 1.0 && r[1] < 1.4, "{r:?}");
+    // the palette's command, and none without an analog line shown
+    assert_eq!(s.command_for("view.autoset"), Some(Command::Autoset));
+    s.apply(Command::HideChannel {
+        key: "S".into(),
+        hidden: true,
+    })
+    .unwrap();
+    assert!(s.apply(Command::Autoset).is_err());
+}
+
+#[test]
+fn autoset_without_a_period_keeps_the_time() {
+    // a line that only rises: no period, the view as it was, the line fitted
+    let mut d = doc();
+    let n = d.analog[0].values.len();
+    d.analog[0] = AnalogLine::new("S", "V", 0.0, 10.0, (0..n).map(|k| k as f32 / n as f32).collect());
+    let mut s = Session::new();
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    let before = s.view().vp;
+    assert_eq!(s.doc.as_ref().unwrap().analog[0].period_near(20_000.0), None);
+    s.apply(Command::Autoset).unwrap();
+    assert_eq!(s.view().vp, before);
+    assert!(s.layout.style("S").unwrap().range.is_some());
+}

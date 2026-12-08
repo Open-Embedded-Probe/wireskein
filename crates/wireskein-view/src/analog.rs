@@ -10,6 +10,12 @@ pub struct Band {
     pub mean: f32,
 }
 
+/// The samples each side of a tick `AnalogLine::period_near` reads, and the most gaps between crossings it takes
+/// the median of.
+pub const PERIOD_SAMPLES: usize = 1 << 20;
+pub const PERIOD_GAPS: usize = 32;
+
+/// An analog line of a recording: its samples, their summaries for drawing, and how they are shown.
 pub struct AnalogLine {
     pub name: String,
     /// its unit as shown (its own, or the one set: `ChannelStyle::unit`, `set_unit`)
@@ -243,6 +249,63 @@ impl AnalogLine {
         let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)?;
         let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)?;
         Some((self.map(lo), self.map(hi)))
+    }
+
+    /// Its period near tick `t` (`Command::Autoset`): within `PERIOD_SAMPLES` samples each side of `t`, the rising
+    /// crossings of the middle of its least and most there (with a tenth of the swing for hysteresis: the line has to
+    /// go below the middle less that, then above the middle plus it), each at the sample past the middle; the
+    /// median of the gaps between the (at most `PERIOD_GAPS`) crossings nearest `t`, and the crossing nearest `t`
+    /// (ticks). None: fewer than three crossings, or no swing.
+    pub fn period_near(&self, t: f64) -> Option<(f64, f64)> {
+        let n = self.values.len();
+        if n < 3 || self.dt <= 0.0 {
+            return None;
+        }
+        let c = (((t - self.t0) / self.dt).round().max(0.0) as usize).min(n - 1);
+        let (s0, s1) = (c.saturating_sub(PERIOD_SAMPLES), (c + PERIOD_SAMPLES).min(n));
+        let v = &self.values[s0..s1];
+        let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
+        let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
+        if !(hi > lo) {
+            return None;
+        }
+        let mid = (lo + hi) / 2.0;
+        let h = (hi - lo) / 10.0;
+        let mut low = false;
+        let mut ups: Vec<f64> = vec![];
+        for (i, &x) in v.iter().enumerate() {
+            let x = x as f64;
+            if !x.is_finite() {
+                continue;
+            }
+            if x < mid - h {
+                low = true;
+            } else if low && x > mid + h {
+                low = false;
+                // where it passed the middle: back to the last sample at or below it
+                let mut k = i;
+                while k > 0 && (v[k - 1] as f64) > mid {
+                    k -= 1;
+                }
+                ups.push(self.t0 + (s0 + k) as f64 * self.dt);
+            }
+        }
+        if ups.len() < 3 {
+            return None;
+        }
+        // the crossings nearest t: a window of them around the nearest
+        let near = ups
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 - t).abs().total_cmp(&(b.1 - t).abs()))
+            .map(|(i, _)| i)?;
+        let a = near.saturating_sub(PERIOD_GAPS / 2);
+        let b = (a + PERIOD_GAPS + 1).min(ups.len());
+        let a = b.saturating_sub(PERIOD_GAPS + 1);
+        let mut gaps: Vec<f64> = ups[a..b].windows(2).map(|w| w[1] - w[0]).collect();
+        gaps.sort_by(f64::total_cmp);
+        let p = gaps[gaps.len() / 2];
+        (p > 0.0).then_some((ups[near], p))
     }
 
     pub fn end_tick(&self) -> Tick {

@@ -551,6 +551,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.callout_color", "Its colour", "注記の色"),
     ("ui.callout_arrow_color", "This arrow's colour", "この矢印の色"),
     (
+        "msg.autoset_none",
+        "No analog line shown to set by",
+        "合わせるアナログの線が出ていません",
+    ),
+    (
         "ui.callout_arrow_color_off",
         "The callout's colour again",
         "注記の色に戻す",

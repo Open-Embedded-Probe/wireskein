@@ -1151,6 +1151,7 @@ impl App {
             ui.menu_button(t("menu.view"), |ui| {
                 for id in [
                     "view.fit",
+                    "view.autoset",
                     "view.zoom_in",
                     "view.zoom_out",
                     "view.back",

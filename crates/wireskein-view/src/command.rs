@@ -593,6 +593,10 @@ pub enum Command {
     FitAnalog {
         key: String,
     },
+    /// as an oscilloscope's autoset: the view on five periods of the first analog line shown (`AnalogLine::period_near`
+    /// the view's middle), a rising crossing of its middle at the view's middle; then every analog line shown fitted
+    /// to its data in that view (`FitAnalog`). A line with no period found: the time as it is, the lines fitted
+    Autoset,
     MoveRow {
         row: RowKey,
         to: usize,
@@ -979,6 +983,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("view.zoom_in", "Zoom in", "拡大", Some("=")),
     c("view.zoom_out", "Zoom out", "縮小", Some("-")),
     c("view.fit", "Show all", "全体を表示", Some("F")),
+    c(
+        "view.autoset",
+        "Autoset (five periods, analog lines fitted)",
+        "自動で合わせる（5 周期、アナログの線を合わせる）",
+        None,
+    ),
     c(
         "view.back",
         "Back to the previous view",
