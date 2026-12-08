@@ -7,7 +7,7 @@ use std::sync::Arc;
 use wireskein_view::analog::AnalogLine;
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::document::{Document, Source};
-use wireskein_view::persist::{COLS, PersistCmd, ROWS};
+use wireskein_view::persist::{COLS, PersistCmd, ROWS, Slope, YScale};
 use wireskein_view::stats::Scope;
 use wireskein_view::{Session, Tick};
 
@@ -135,4 +135,70 @@ fn a_line_with_no_swing_or_none_chosen_that_is_gone() {
     // none chosen: the first
     s.apply(Command::Persist(PersistCmd::Line(None))).unwrap();
     assert_eq!(s.persist_view().unwrap().line, "Q");
+}
+
+#[test]
+fn falling_edges_a_level_of_its_own_and_the_lane_s_scale() {
+    let mut s = open();
+    // falling: each fall at the middle (at 100, 200, .. 4000: 40 in the view; the last less than half a sweep from
+    // the end left out), the same period, the level the middle
+    s.apply(Command::Persist(PersistCmd::Slope(Slope::Falling))).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!(
+        (v.slope, v.crossings, v.sweeps, v.period),
+        (Slope::Falling, 40, 39, 1000.0)
+    );
+    assert_eq!(v.level, 0.5);
+    // each sweep's middle columns: the fall there, from the top row to the bottom one
+    let at = |r: usize| (COLS / 2 - 3..COLS / 2 + 3).map(|c| v.hits[r * COLS + c]).max();
+    assert_eq!([0, ROWS / 2, ROWS - 1].map(at), [Some(39); 3]);
+    // a level of its own, typed with its unit: at 0.25 V the glitch's way down from 0.5 crosses it too (41); at
+    // 0.75 V it does not (it never reaches 0.75 and a tenth of the swing)
+    s.apply(Command::Persist(PersistCmd::LevelText("250 mV".into())))
+        .unwrap();
+    assert_eq!(s.persist.level, Some(0.25));
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.level, v.crossings), (0.25, 41));
+    assert_eq!(v.level_text(), wireskein_view::stats::fmt_value(0.25, "V"));
+    assert!((v.y_of(0.25) - 0.75).abs() < 1e-12);
+    s.apply(Command::Persist(PersistCmd::LevelText("0.75".into()))).unwrap();
+    assert_eq!(s.persist_view().unwrap().crossings, 40);
+    // a level outside the swing: nothing crossed; one not a number refused, the level kept
+    s.apply(Command::Persist(PersistCmd::Level(Some(2.0)))).unwrap();
+    assert!(s.persist_view().is_none());
+    assert!(s.apply(Command::Persist(PersistCmd::LevelText("high".into()))).is_err());
+    assert_eq!(s.persist.level, Some(2.0));
+    // empty: the middle again
+    s.apply(Command::Persist(PersistCmd::LevelText(" ".into()))).unwrap();
+    assert_eq!(s.persist.level, None);
+    s.apply(Command::Persist(PersistCmd::Slope(Slope::Rising))).unwrap();
+    // the lane's scale: none set, the line's least and most (the range's here); one set, the grid on it, the range
+    // read the same
+    s.apply(Command::Persist(PersistCmd::Y(YScale::Lane))).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.lo, v.hi, v.data), (0.0, 1.0, [0.0, 1.0]));
+    s.apply(Command::SetAnalogRange {
+        key: "Q".into(),
+        range: "-1..3".into(),
+    })
+    .unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.lo, v.hi, v.data, v.sweeps), (-1.0, 3.0, [0.0, 1.0], 39));
+    assert_eq!(v.range_text(), "Q: 0.0000 V … 1.0000 V");
+    // the high level half way down, the low one three quarters: nothing above the one or below the other
+    let lit = |r: usize| v.hits[r * COLS..(r + 1) * COLS].iter().any(|&n| n > 0);
+    let row = |y: f64| ((ROWS - 1) as f64 * y).round() as usize;
+    let (high, low) = (row(v.y_of(1.0)), row(v.y_of(0.0)));
+    assert_eq!((high, low), (64, 95));
+    assert!(lit(high) && lit(low));
+    assert!((0..high).all(|r| !lit(r)) && (low + 1..ROWS).all(|r| !lit(r)));
+    // a probe of 10: the values ten times, the level as shown (7.5 V: 0.75 of the samples, the glitch not reaching it)
+    s.apply(Command::SetAnalogProbe {
+        key: "Q".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    s.apply(Command::Persist(PersistCmd::Level(Some(7.5)))).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.data, v.level, v.crossings), ([0.0, 10.0], 7.5, 41));
 }

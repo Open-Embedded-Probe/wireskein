@@ -4063,7 +4063,7 @@ impl Session {
         let _ = self.decode_manual();
     }
 
-    fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {
+    pub(crate) fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {
         if let Some(r) = self.layout.style(key).and_then(|c| c.range) {
             return Ok(r);
         }

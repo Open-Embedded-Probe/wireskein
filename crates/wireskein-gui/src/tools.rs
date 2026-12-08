@@ -40,6 +40,8 @@ pub struct ToolsUi {
     pub within: HashMap<usize, String>,
     /// each stage's bus (None: the first stage) as chosen and its value as typed, until sent
     pub bus: HashMap<Option<usize>, (Option<BusSource>, String)>,
+    /// the persistence panel's trigger level as typed, until sent (None: the level set shown)
+    pub persist_level: Option<String>,
 }
 
 /// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
@@ -1792,7 +1794,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
 /// The persistence panel: its line, scope and periods a sweep, the sweeps' count, a period and the line's range, and
 /// the grid drawn as brightness (`PersistView::shades`) in the accent colour, the crossing at the middle.
 pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
-    use wireskein_view::persist::{COLS, PERIODS_MAX, PersistCmd, ROWS};
+    use wireskein_view::persist::{COLS, PERIODS_MAX, PersistCmd, ROWS, Slope, YScale};
     let Some(d) = cx.s.doc.as_ref() else {
         ui.label(tr(cx, "doc.none"));
         return;
@@ -1825,6 +1827,51 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
         if n != set.periods {
             cmds.push(Command::Persist(PersistCmd::Periods(n)));
         }
+        ui.label(tr(cx, "persist.y"));
+        let r = egui::ComboBox::from_id_salt("persist-y")
+            .selected_text(tr(cx, set.y.text_key()))
+            .show_ui(ui, |ui| {
+                for y in YScale::ALL {
+                    if ui.selectable_label(set.y == y, tr(cx, y.text_key())).clicked() {
+                        cmds.push(Command::Persist(PersistCmd::Y(y)));
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, tr(cx, "persist.y"));
+    });
+    // the trigger: its edge and its level (empty: the middle; sent when typed)
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(cx, "persist.slope"));
+        let r = egui::ComboBox::from_id_salt("persist-slope")
+            .selected_text(tr(cx, set.slope.text_key()))
+            .show_ui(ui, |ui| {
+                for sl in Slope::ALL {
+                    if ui.selectable_label(set.slope == sl, tr(cx, sl.text_key())).clicked() {
+                        cmds.push(Command::Persist(PersistCmd::Slope(sl)));
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, tr(cx, "persist.slope"));
+        ui.label(tr(cx, "persist.level"));
+        let mut text =
+            cx.t.tools
+                .persist_level
+                .clone()
+                .unwrap_or_else(|| set.level.map(|l| l.to_string()).unwrap_or_default());
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .desired_width(80.0)
+                .hint_text(tr(cx, "persist.level_auto")),
+        );
+        crate::panels::read_as(ui, &r, tr(cx, "persist.level"));
+        if r.changed() {
+            cx.t.tools.persist_level = Some(text.clone());
+        }
+        if r.lost_focus()
+            && let Some(t) = cx.t.tools.persist_level.take()
+        {
+            cmds.push(Command::Persist(PersistCmd::LevelText(t)));
+        }
     });
     match cx.s.persist_view() {
         None => {
@@ -1835,6 +1882,8 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.label(format!("{}: {} / {}", tr(cx, "persist.sweeps"), v.sweeps, v.crossings));
                 ui.label(format!("{}: {}", tr(cx, "persist.period"), v.period_text(tick_hz)));
                 ui.label(v.range_text());
+                let arrow = if v.slope == Slope::Rising { "↑" } else { "↓" };
+                ui.label(format!("{}: {arrow} {}", tr(cx, "persist.slope"), v.level_text()));
             });
             if v.truncated {
                 ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.warn).small());
@@ -1866,8 +1915,22 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             };
             let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(tex.id(), r, uv, egui::Color32::WHITE);
-            // the crossing (the trigger) at the middle; the sweep's ends' times under it
+            // the crossing (the trigger) at the middle, its level across where it is on the grid; the sweep's ends'
+            // times under it
             painter.vline(r.center().x, r.y_range(), egui::Stroke::new(1.0, pal.grid));
+            let y = v.y_of(v.level);
+            if (0.0..=1.0).contains(&y) {
+                let y = r.top() + y as f32 * r.height();
+                painter.hline(r.x_range(), y, egui::Stroke::new(1.0, pal.grid));
+                let arrow = if v.slope == Slope::Rising { "↑" } else { "↓" };
+                painter.text(
+                    pos2(r.left() + 2.0, y - 1.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{arrow} {}", v.level_text()),
+                    egui::FontId::proportional(10.0),
+                    pal.dim,
+                );
+            }
             let font = egui::FontId::proportional(10.0);
             let [a, m, b] = v.ends_texts(tick_hz);
             for (x, align, s) in [

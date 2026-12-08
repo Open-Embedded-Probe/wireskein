@@ -290,18 +290,28 @@ impl AnalogLine {
     /// hysteresis: the line has to go below the middle less that, then above the middle plus it), each the first
     /// sample past the middle (an index into `values`); None: no sample there, or no swing.
     pub fn rising_crossings(&self, s0: usize, s1: usize) -> Option<Vec<usize>> {
+        self.crossings(s0, s1, false, None)
+    }
+
+    /// The crossings of `level` (a sample's value as it is, not as shown; None: the middle of its least and most in
+    /// the samples) in samples [s0, s1), rising or `falling`, with a tenth of the swing there for hysteresis (rising:
+    /// the line has to go below the level less that, then above the level plus it), each the first sample past the
+    /// level (an index into `values`); None: no sample there, or no swing. A level outside the swing: none crossed.
+    pub fn crossings(&self, s0: usize, s1: usize, falling: bool, level: Option<f64>) -> Option<Vec<usize>> {
         let v = self.values.get(s0..s1.min(self.values.len()))?;
         let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
         let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
         if hi <= lo {
             return None;
         }
-        let mid = (lo + hi) / 2.0;
         let h = (hi - lo) / 10.0;
+        // falling: the same on the samples turned upside down
+        let s = if falling { -1.0 } else { 1.0 };
+        let mid = s * level.unwrap_or((lo + hi) / 2.0);
         let mut low = false;
         let mut ups = vec![];
         for (i, &x) in v.iter().enumerate() {
-            let x = x as f64;
+            let x = s * x as f64;
             if !x.is_finite() {
                 continue;
             }
@@ -309,9 +319,9 @@ impl AnalogLine {
                 low = true;
             } else if low && x > mid + h {
                 low = false;
-                // where it passed the middle: back to the last sample at or below it
+                // where it passed the level: back to the last sample at or below it
                 let mut k = i;
-                while k > 0 && (v[k - 1] as f64) > mid {
+                while k > 0 && s * (v[k - 1] as f64) > mid {
                     k -= 1;
                 }
                 ups.push(s0 + k);

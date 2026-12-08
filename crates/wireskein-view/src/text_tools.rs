@@ -139,9 +139,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("persist.periods", "Periods a sweep", "1 回に描く周期"),
     (
         "persist.none",
-        "An analog line with two rising crossings in the range is needed",
-        "範囲に立ち上がりが 2 つあるアナログの線が要ります",
+        "An analog line crossing the trigger's level twice in the range is needed",
+        "範囲でトリガのレベルを 2 回越えるアナログの線が要ります",
     ),
+    ("persist.slope", "Trigger", "トリガ"),
+    ("persist.rising", "Rising", "立ち上がり"),
+    ("persist.falling", "Falling", "立ち下がり"),
+    ("persist.level", "Level", "レベル"),
+    ("persist.level_auto", "middle", "真ん中"),
+    ("persist.y", "Vertical", "縦"),
+    ("persist.y_range", "The range's least to most", "範囲の最小〜最大"),
+    ("persist.y_lane", "As its lane", "線の表示の範囲"),
     ("persist.sweeps", "Sweeps", "重ねた数"),
     ("persist.period", "Period", "周期"),
     (
@@ -151,8 +159,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "persist.hint",
-        "An analog line's periods over each other, each rising crossing of the middle of its least and most at the middle, as a trigger would; brighter where it goes more often (a rare glitch faint)",
-        "アナログの線の周期を重ねて描く。最小と最大の真ん中を立ち上がって越える所をそれぞれ真ん中に（トリガのように）。よく通る所ほど明るい（まれなグリッチは薄く）",
+        "An analog line's periods over each other, each crossing of the trigger's level (rising or falling; the middle of its least and most when none is typed) at the middle; brighter where it goes more often (a rare glitch faint)",
+        "アナログの線の周期を重ねて描く。トリガのレベル（立ち上がりか立ち下がり。入れなければ最小と最大の真ん中）を越える所をそれぞれ真ん中に。よく通る所ほど明るい（まれなグリッチは薄く）",
     ),
     // every period
     ("periods.line", "Line", "線"),

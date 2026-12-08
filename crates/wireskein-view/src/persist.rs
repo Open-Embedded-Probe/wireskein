@@ -1,12 +1,14 @@
 //! Persistence (an oscilloscope's persistence for a recording): an analog line's periods drawn over each other. Each
-//! rising crossing of the middle of its least and most in the range (the selection's, the view's while none is
-//! selected, or the whole part; `AnalogLine::rising_crossings`, with its hysteresis) starts a sweep of `periods`
-//! periods (the median gap between the crossings) with the crossing at its middle, as a trigger would; every
-//! sweep's samples, as shown, joined, are counted in a grid of `COLS` × `ROWS` cells over the sweep's time and the
-//! range's least to most. Drawn in both apps with each cell's count as its brightness (logarithmic: one stray sweep
-//! still shows), so what the line does most often stands out and a rare glitch shows faintly.
+//! crossing of the trigger's level in the range (the selection's, the view's while none is selected, or the whole
+//! part), rising or falling (`Slope`), the level the middle of its least and most there unless one is set
+//! (`AnalogLine::crossings`, with its hysteresis), starts a sweep of `periods` periods (the median gap between the
+//! crossings) with the crossing at its middle, as a trigger would; every sweep's samples, as shown, joined, are
+//! counted in a grid of `COLS` × `ROWS` cells over the sweep's time and, upward, the range's least to most or the
+//! line's scale as its lane shows it (`YScale`; what is outside it left out, as a screen would). Drawn in both apps
+//! with each cell's count as its brightness (logarithmic: one stray sweep still shows), so what the line does most
+//! often stands out and a rare glitch shows faintly.
 //!
-//! Worked out when it is asked for and kept until the line, its samples, the range or the periods change
+//! Worked out when it is asked for and kept until the line, its samples, the range or the settings change
 //! (`Session::persist_view`).
 
 use crate::session::Session;
@@ -24,6 +26,47 @@ pub const SWEEPS_MAX: usize = 4096;
 /// The periods a sweep spans, at most.
 pub const PERIODS_MAX: usize = 16;
 
+/// The edge of the trigger: the line crossing its level upward or downward.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Slope {
+    #[default]
+    Rising,
+    Falling,
+}
+
+impl Slope {
+    pub const ALL: [Slope; 2] = [Slope::Rising, Slope::Falling];
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Slope::Rising => "persist.rising",
+            Slope::Falling => "persist.falling",
+        }
+    }
+}
+
+/// What the grid's bottom and top are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum YScale {
+    /// the least and most of the line in the range (all of it shown)
+    #[default]
+    Range,
+    /// the line's scale as its lane shows it (`ChannelStyle::range`, else its least and most): the panel as the
+    /// waveform, what is outside it left out
+    Lane,
+}
+
+impl YScale {
+    pub const ALL: [YScale; 2] = [YScale::Range, YScale::Lane];
+    /// The text key of its name (`text::tr`).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            YScale::Range => "persist.y_range",
+            YScale::Lane => "persist.y_lane",
+        }
+    }
+}
+
 /// The persistence panel's settings (`Command::Persist`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PersistSet {
@@ -32,6 +75,14 @@ pub struct PersistSet {
     pub scope: Scope,
     /// the periods a sweep spans (1 to `PERIODS_MAX`)
     pub periods: usize,
+    /// the trigger's edge, and its level as shown (None: the middle of the line's least and most in the range)
+    #[serde(default)]
+    pub slope: Slope,
+    #[serde(default)]
+    pub level: Option<f64>,
+    /// the grid's bottom and top
+    #[serde(default)]
+    pub y: YScale,
     /// whether a panel that is told of every change wants it (the web's, while it is shown)
     #[serde(default)]
     pub on: bool,
@@ -43,6 +94,9 @@ impl Default for PersistSet {
             line: None,
             scope: Scope::Selection,
             periods: 2,
+            slope: Slope::Rising,
+            level: None,
+            y: YScale::Range,
             on: false,
         }
     }
@@ -55,6 +109,12 @@ pub enum PersistCmd {
     Scope(Scope),
     /// the periods a sweep spans (1 to `PERIODS_MAX`)
     Periods(usize),
+    Slope(Slope),
+    /// the trigger's level as shown (None: the middle)
+    Level(Option<f64>),
+    /// the level as typed: a number, with an SI prefix and the unit or not ("1.65", "300 mV"; empty: the middle)
+    LevelText(String),
+    Y(YScale),
     On(bool),
 }
 
@@ -70,9 +130,14 @@ pub struct PersistView {
     /// a period and a sweep, in ticks
     pub period: f64,
     pub span: f64,
-    /// the least and most value (as shown) over the range: the grid's bottom and top
+    /// the grid's bottom and top (as shown): the least and most value over the range, or the lane's scale
     pub lo: f64,
     pub hi: f64,
+    /// the trigger: its edge and its level (as shown; the middle when none is set)
+    pub slope: Slope,
+    pub level: f64,
+    /// the least and most value (as shown) over the range
+    pub data: [f64; 2],
     /// whether the range had more than `SAMPLES_MAX` samples (the first ones read)
     pub truncated: bool,
     /// each cell's count, row by row from the top (`hi`), `COLS` a row
@@ -104,10 +169,30 @@ impl PersistView {
         crate::time::fmt_time(self.period / tick_hz)
     }
 
-    /// The line's range as text: `line: least … most`.
+    /// The line's range as text: `line: least … most` (over the range, whatever the grid's scale).
     pub fn range_text(&self) -> String {
         let f = crate::stats::fmt_value;
-        format!("{}: {} … {}", self.line, f(self.lo, &self.unit), f(self.hi, &self.unit))
+        format!(
+            "{}: {} … {}",
+            self.line,
+            f(self.data[0], &self.unit),
+            f(self.data[1], &self.unit)
+        )
+    }
+
+    /// The trigger's level as text, with its unit.
+    pub fn level_text(&self) -> String {
+        crate::stats::fmt_value(self.level, &self.unit)
+    }
+
+    /// Where a value is down the grid: 0 at its top (`hi`), 1 at its bottom (`lo`); outside 0 to 1 when the value is
+    /// outside them.
+    pub fn y_of(&self, v: f64) -> f64 {
+        if self.hi > self.lo {
+            (self.hi - v) / (self.hi - self.lo)
+        } else {
+            0.5
+        }
     }
 
     /// The times under the grid's left edge, middle (the crossing) and right edge, as text.
@@ -117,26 +202,29 @@ impl PersistView {
     }
 }
 
-/// What `persist_of` counts: each cell's count (row by row from the top) and the most, the values' least and most,
-/// the sweeps drawn and every how many crossings, and a period (in samples).
+/// What `persist_of` counts: each cell's count (row by row from the top) and the most, the grid's bottom and top and
+/// the values' least and most, the sweeps drawn and every how many crossings, and a period (in samples).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Counted {
     pub hits: Vec<u32>,
     pub most: u32,
     pub range: [f64; 2],
+    pub data: [f64; 2],
     pub sweeps: usize,
     pub step: usize,
     pub period: f64,
 }
 
-/// The sweeps of `values` (sample k as shown) around the rising crossings `ups` (indices into the samples), in
-/// samples `k0..k1`: `periods` periods each, the crossing at the middle; a sweep not all in the range left out.
-/// None: fewer than two crossings.
+/// The sweeps of `values` (sample k as shown) around the crossings `ups` (indices into the samples), in samples
+/// `k0..k1`: `periods` periods each, the crossing at the middle; a sweep not all in the range left out. The grid from
+/// `scale`'s bottom to its top (None: the values' least and most in the range; what is outside it left out). None:
+/// fewer than two crossings.
 pub fn persist_of(
     value: &dyn Fn(usize) -> f64,
     ups: &[usize],
     (k0, k1): (usize, usize),
     periods: usize,
+    scale: Option<[f64; 2]>,
 ) -> Option<Counted> {
     if ups.len() < 2 || k1 <= k0 {
         return None;
@@ -159,6 +247,10 @@ pub fn persist_of(
     if hi <= lo {
         (lo, hi) = (lo - 0.5, hi + 0.5);
     }
+    let data = [lo, hi];
+    if let Some([a, b]) = scale.filter(|[a, b]| a.is_finite() && b.is_finite() && b > a) {
+        (lo, hi) = (a, b);
+    }
     let inside: Vec<usize> = ups
         .iter()
         .copied()
@@ -166,10 +258,16 @@ pub fn persist_of(
         .collect();
     let step = inside.len().div_ceil(SWEEPS_MAX).max(1);
     let mut hits = vec![0u32; COLS * ROWS];
-    // a value's row from the top, not yet rounded; a column's cells from one such row to another counted once
-    let row = |v: f64| (((hi - v) / (hi - lo)) * (ROWS - 1) as f64).clamp(0.0, (ROWS - 1) as f64);
+    // a value's row from the top, not yet rounded (above the top or below the bottom outside 0 to ROWS - 1); a
+    // column's cells from one such row to another counted once, those outside the grid left out
+    let last = (ROWS - 1) as f64;
+    let row = |v: f64| ((hi - v) / (hi - lo)) * last;
     let mark = |hits: &mut [u32], col: usize, a: f64, b: f64| {
-        let (r0, r1) = (a.min(b).round() as usize, a.max(b).round() as usize);
+        let (a, b) = (a.min(b).round(), a.max(b).round());
+        if b < 0.0 || a > last {
+            return;
+        }
+        let (r0, r1) = (a.max(0.0) as usize, b.min(last) as usize);
         for rr in r0..=r1 {
             hits[rr * COLS + col] += 1;
         }
@@ -211,6 +309,7 @@ pub fn persist_of(
         hits,
         most,
         range: [lo, hi],
+        data,
         sweeps,
         step,
         period: p,
@@ -225,6 +324,9 @@ struct Key {
     map: (u64, u64),
     range: (usize, usize),
     periods: usize,
+    slope: Slope,
+    level: Option<u64>,
+    scale: Option<(u64, u64)>,
 }
 
 /// The last sweeps counted, kept until what they were made from changes.
@@ -263,12 +365,20 @@ impl Session {
         let (k0, mut k1) = (k(t0), k(t1));
         let truncated = k1 > k0 + SAMPLES_MAX;
         k1 = k1.min(k0 + SAMPLES_MAX);
+        let set = &self.persist;
+        let scale = match set.y {
+            YScale::Range => None,
+            YScale::Lane => self.analog_scale(&a.name).ok(),
+        };
         let key = Key {
             generation: d.generation,
             line: a.name.clone(),
             map: (a.map64.0.to_bits(), a.map64.1.to_bits()),
             range: (k0, k1),
-            periods: self.persist.periods,
+            periods: set.periods,
+            slope: set.slope,
+            level: set.level.map(f64::to_bits),
+            scale: scale.map(|[a, b]| (a.to_bits(), b.to_bits())),
         };
         let mut g = self.persist_cache.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((k, v)) = g.as_ref()
@@ -276,16 +386,21 @@ impl Session {
         {
             return v.clone();
         }
-        let shown = |i: usize| a.values[i] as f64 * a.map64.0 + a.map64.1;
-        let v = a.rising_crossings(k0, k1).and_then(|ups| {
+        let (g0, o0) = a.map64;
+        let shown = |i: usize| a.values[i] as f64 * g0 + o0;
+        // the level set, as the samples have it (the gain is above 0)
+        let raw = set.level.map(|l| (l - o0) / g0);
+        let falling = set.slope == Slope::Falling;
+        let v = a.crossings(k0, k1, falling, raw).and_then(|ups| {
             let Counted {
                 hits,
                 most,
                 range: [lo, hi],
+                data,
                 sweeps,
                 step,
                 period: p,
-            } = persist_of(&shown, &ups, (k0, k1), self.persist.periods)?;
+            } = persist_of(&shown, &ups, (k0, k1), set.periods, scale)?;
             Some(Arc::new(PersistView {
                 line: a.name.clone(),
                 unit: a.unit.clone(),
@@ -293,9 +408,12 @@ impl Session {
                 crossings: ups.len(),
                 step,
                 period: p * a.dt,
-                span: p * a.dt * self.persist.periods as f64,
+                span: p * a.dt * set.periods as f64,
                 lo,
                 hi,
+                slope: set.slope,
+                level: set.level.unwrap_or((data[0] + data[1]) / 2.0),
+                data,
                 truncated,
                 hits,
                 most,
@@ -323,6 +441,27 @@ impl Session {
                 }
                 self.persist.periods = n;
             }
+            PersistCmd::Slope(s) => self.persist.slope = s,
+            PersistCmd::Level(l) => {
+                if l.is_some_and(|l| !l.is_finite()) {
+                    return Err(format!("{}: {l:?}", crate::text::tr("persist.level", self.lang)));
+                }
+                self.persist.level = l;
+            }
+            PersistCmd::LevelText(t) => {
+                let t = t.trim();
+                let l = if t.is_empty() {
+                    None
+                } else {
+                    Some(
+                        crate::limits::parse_si(t)
+                            .filter(|l| l.is_finite())
+                            .ok_or_else(|| format!("{}: {t}", crate::text::tr("persist.level", self.lang)))?,
+                    )
+                };
+                self.persist.level = l;
+            }
+            PersistCmd::Y(y) => self.persist.y = y,
             PersistCmd::On(on) => self.persist.on = on,
         }
         Ok(())
@@ -345,7 +484,8 @@ mod tests {
             sweeps,
             step,
             period: p,
-        } = persist_of(&value, &ups, (0, 2000), 2).unwrap();
+            ..
+        } = persist_of(&value, &ups, (0, 2000), 2, None).unwrap();
         assert_eq!((range, p, step), ([0.0, 1.0], 100.0, 1));
         // the crossings a sweep's half (100 samples) inside the range: 150 .. 1850
         assert_eq!(sweeps, 18);
@@ -369,6 +509,28 @@ mod tests {
         assert!(top[first..first + 20].iter().all(|&c| c > 0), "{top:?}");
         assert!(most >= 18);
         // fewer than two crossings: none
-        assert!(persist_of(&value, &[50], (0, 2000), 2).is_none());
+        assert!(persist_of(&value, &[50], (0, 2000), 2, None).is_none());
+    }
+
+    #[test]
+    fn a_scale_of_its_own_leaves_out_what_is_outside_it() {
+        // the same square wave on a scale of 0.5 to 2: the low level (0) below the grid, left out; the high one (1)
+        // on the row two thirds of the way up; the edges from 0.5 up to 1
+        let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
+        let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([0.5, 2.0])).unwrap();
+        assert_eq!((c.range, c.data), ([0.5, 2.0], [0.0, 1.0]));
+        let row = |r: usize| &c.hits[r * COLS..(r + 1) * COLS];
+        let bottom = row(ROWS - 1).iter().filter(|&&n| n > 0).count();
+        assert!(
+            (1..=8).contains(&bottom),
+            "the edges reach the bottom, the low level left out: {bottom}"
+        );
+        let high = ((2.0 - 1.0) / 1.5 * (ROWS - 1) as f64).round() as usize;
+        assert!(row(high).iter().filter(|&&n| n > 0).count() > COLS / 3);
+        assert!((0..high - 1).all(|r| row(r).iter().all(|&n| n == 0)));
+        // a scale with nothing in it: the values' own
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([1.0, 1.0])).unwrap();
+        assert_eq!(c.range, [0.0, 1.0]);
     }
 }

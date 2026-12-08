@@ -132,12 +132,19 @@ fn persist(s: &Session) -> Value {
             "range": v.range_text(),
             "ends": v.ends_texts(tick_hz),
             "truncated": v.truncated,
+            "slope": v.slope,
+            "level": v.level_text(),
+            // the level's place down the grid, 0 at its top (None: outside it)
+            "level_y": Some(v.y_of(v.level)).filter(|y| (0.0..=1.0).contains(y)),
         })
     });
     json!({
         "line": s.persist_line().map(|a| a.name.clone()),
         "scope": set.scope,
         "periods": set.periods,
+        "slope": set.slope,
+        "level": set.level,
+        "y": set.y,
         "on": set.on,
         "lines": lines,
         "view": view,

@@ -349,6 +349,23 @@ function check(ok, what) {
   );
   await typeIn('input[data-persist-periods]', '3');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.periods === 3)), 'persist: three periods a sweep');
+  // the trigger on the falling edges, the lane's scale; the level drawn across the grid
+  await page.select('select[data-persist-slope]', 'Falling');
+  await page.select('select[data-persist-y]', 'Lane');
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const p = window.__wsk.state()?.tools?.persist;
+        return p?.slope === 'Falling' && p?.y === 'Lane' && p?.view?.slope === 'Falling' && p?.view?.sweeps > 0 && !!document.querySelector('.persist .level');
+      }),
+    ),
+    'persist: falling edges, the lane\'s scale, the level drawn',
+  );
+  // a level typed outside the line's swing: nothing to draw; empty: the middle again
+  await typeIn('input[data-persist-level]', '1000');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level === 1000 && !window.__wsk.state()?.tools?.persist?.view)), 'persist: a level outside the swing crosses nothing');
+  await typeIn('input[data-persist-level]', '');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level == null && !!window.__wsk.state()?.tools?.persist?.view)), 'persist: the level back to the middle');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

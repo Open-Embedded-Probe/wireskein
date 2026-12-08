@@ -1207,6 +1207,32 @@ export function PersistPanel() {
             }}
           />
         </label>
+        <label>
+          {t('persist.y')}{' '}
+          <select data-persist-y value={p()?.y ?? 'Range'} onChange={(e) => cmd({ Persist: { Y: e.currentTarget.value } })}>
+            <option value="Range">{t('persist.y_range')}</option>
+            <option value="Lane">{t('persist.y_lane')}</option>
+          </select>
+        </label>
+      </div>
+      <div class="row wrap">
+        <label>
+          {t('persist.slope')}{' '}
+          <select data-persist-slope value={p()?.slope ?? 'Rising'} onChange={(e) => cmd({ Persist: { Slope: e.currentTarget.value } })}>
+            <option value="Rising">{t('persist.rising')}</option>
+            <option value="Falling">{t('persist.falling')}</option>
+          </select>
+        </label>
+        <label>
+          {t('persist.level')}{' '}
+          <input
+            data-persist-level
+            size="8"
+            placeholder={t('persist.level_auto')}
+            value={p()?.level ?? ''}
+            onChange={(e) => cmd({ Persist: { LevelText: e.currentTarget.value } })}
+          />
+        </label>
       </div>
       <Show when={v()} fallback={<Dim>{t('persist.none')}</Dim>}>
         <div class="row wrap">
@@ -1217,6 +1243,9 @@ export function PersistPanel() {
             {t('persist.period')}: {v().period}
           </span>
           <span>{v().range}</span>
+          <span data-persist-trigger={v().slope}>
+            {t('persist.slope')}: {v().slope === 'Rising' ? '↑' : '↓'} {v().level}
+          </span>
         </div>
         <Show when={v().truncated}>
           <p class="warn small">{t('persist.truncated')}</p>
@@ -1224,6 +1253,13 @@ export function PersistPanel() {
         <div class="persist">
           <canvas ref={canvas} />
           <div class="mid" />
+          <Show when={v().level_y != null}>
+            <div class="level" style={{ top: `${v().level_y * 100}%` }}>
+              <i>
+                {v().slope === 'Rising' ? '↑' : '↓'} {v().level}
+              </i>
+            </div>
+          </Show>
           <For each={v().ends}>{(e: string) => <span>{e}</span>}</For>
         </div>
       </Show>
