@@ -223,7 +223,7 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 
 サーバは `logging` の capability を示します: クライアントが level を `info` 以下にすると（`logging/setLevel`）、アプリの事象を来たときに `notifications/message`（`logger` は `wireskein.events`、`data` が事象）で送ります（サーバの別のスレッドから）。`info` より上にすると止めます。そうしないクライアントは `gui_wait_event` を使います。
 
-`resources`（購読はなし）と `prompts` の capability も示します。リソースは、エージェントのクライアントが道具を呼ばずに読んだり添えたりできるものです:
+`resources`（`subscribe` と `listChanged` あり）、`completions`、`prompts` の capability も示します。リソースは、エージェントのクライアントが道具を呼ばずに読んだり添えたりできるものです:
 
 | リソース | 中身 |
 | --- | --- |
@@ -234,6 +234,8 @@ const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, he
 | `wireskein://file/analysis{?path,mode}` | アプリなしでファイルを解析したもの（`mode` は `final` か `all`）。`analyze_file` の要約と同じ。ファイルの大きさと更新時刻が変わらない間は持っておく |
 
 `resources/list` は `wireskein://app/tabs` と、アプリが（3 秒以内に）答える間は各タブの 3 つと、各タブのファイルの survey と analysis を返します。`resources/templates/list` は 5 つを URI テンプレート（RFC 6570。`path` はパーセントエンコード、絶対パスかサーバの作業ディレクトリからの相対）で返します。知らない URI は誤り -32002（`data.uri`）、読めなかったもの（アプリがない、ファイルがない、解析に失敗）は -32603 で理由を付けます。
+
+クライアントはどのリソースも購読できます（`resources/subscribe` / `resources/unsubscribe` に `uri`。知らないものは -32002）。タブのリソースとタブの一覧は、アプリの事象（§7.1。要る間だけサーバが自分のスレッドで追う）で `notifications/resources/updated`（`params.uri`）を送ります: タブの `state` は開いた・閉じた・マーカーを足した・消した・表示が動いた・取り込みの終わり、`claims` はそれに解析を加えたとき、`screenshot` はそのどれでも、`wireskein://app/tabs` はタブを開いた・閉じた・動かしたとき。ファイルの survey と analysis は、ディスクのファイルが変わったとき（時刻と大きさを 2 秒ごとに見る）。クライアントが `notifications/initialized` を送った後は、一覧が変わったこと（タブを開いた・閉じた・動かした）を `notifications/resources/list_changed` で知らせます。`completion/complete` は、テンプレートとプロンプトの引数を打ちかけから補います: `tab`（アプリのタブの番号）、`path`（タブのファイル、次にディスクのディレクトリと記録 `.wireskein` / `.sr` / `.vcd`）、`mode`（`final`、`all`）、プロンプトの `quantity` と `lines`（前のタブの線）。多くて 100 個（`total`、`hasMore`）。知らないテンプレートやプロンプト、`argument.name` がないときは -32602。
 
 プロンプト（`prompts/list`、`prompts/get`。引数は文字列）は、上の道具で作業を進める手順を書いた user のメッセージです: `analyze_recording`（`path` か `tab`、`focus`: バスを見つけ、やりとりを読み、おかしな所を探し、見つけた所に印を付ける）、`find_pattern`（`description` は必須。`lines`、`path`、`tab`: レベルとエッジは `gui_pattern`、復号した値は行から、時間の条件。当たりに印）、`check_timing`（`line` は必須。`quantity`、`min`、`max`、`path`、`tab`: 測り、限度を置き、外れを読んで印を付ける）。知らないプロンプトや必須の引数がないときは -32602 です。
 

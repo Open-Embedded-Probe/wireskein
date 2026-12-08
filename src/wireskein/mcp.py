@@ -44,8 +44,9 @@ a picture of the waveform (PNG) and gui_wait_event waits for what changes (an an
 marker, the view moved). Times: ticks of the part (integers) or times typed like "1ms" from the part's start. Each
 gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). analyze_file and decode_file work without
 the app, on a file. Resources: the app's tabs, each tab's state, claims and picture, and a file's overview or
-analysis without the app (wireskein://file/survey?path=..., wireskein://file/analysis?path=...). Prompts:
-analyze_recording, find_pattern, check_timing.
+analysis without the app (wireskein://file/survey?path=..., wireskein://file/analysis?path=...); subscribe to one
+to be told when it changes, and the templates' arguments (tab, path, mode) complete. Prompts: analyze_recording,
+find_pattern, check_timing.
 """
 
 LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
@@ -218,9 +219,18 @@ class Server:
         # what is written on stdout (`serve` sets it), one message at a time: answers and the events' notifications
         self.out = None
         self._lock = threading.Lock()
-        # the app's events sent as notifications/message while the client's log level lets "info" through
+        # the app's events, followed from a thread of their own while something needs them: sent as
+        # notifications/message while the client's log level lets "info" through (`watch_kinds`: those kinds only),
+        # told as notifications/resources/updated for the resources subscribed to, and as
+        # notifications/resources/list_changed once the client is initialized
         self._watching: threading.Event | None = None
         self.watch_kinds: list | None = None
+        self._log_events = False
+        self._initialized = False
+        self.subscribed: set = set()
+        # the files subscribed to, looked at every FILE_POLL seconds: their stamps (mtime, size) last seen
+        self._file_stamps: dict = {}
+        self._files_thread: threading.Event | None = None
         # the files' overviews and analyses read as resources, by (what, path, mode, mtime, size)
         self._file_docs: dict = {}
 
@@ -233,11 +243,20 @@ class Server:
 
     def watch_events(self, on: bool) -> None:
         """The app's events sent to the client as `notifications/message` (logger "wireskein.events", level info,
-        data: the event) from a thread of their own, or no more."""
+        data: the event), or no more."""
+        self._log_events = on
+        self._follow()
+
+    def _follow(self) -> None:
+        """The app's events followed while the log, a subscription to the app's resources or the list's changes
+        need them; no more once none does."""
+        want = self._log_events or self._initialized or any(u.startswith("wireskein://app/") for u in self.subscribed)
+        if want and self._watching is not None:
+            return
         if self._watching is not None:
             self._watching.set()
             self._watching = None
-        if not on:
+        if not want:
             return
         stop = threading.Event()
         self._watching = stop
@@ -246,7 +265,7 @@ class Server:
             since = None
             while not stop.is_set():
                 try:
-                    r = self.app().events(since=since, kinds=self.watch_kinds, timeout=20)
+                    r = self.app().events(since=since, timeout=20)
                 except (ToolError, gui_remote.RemoteError, OSError, ValueError):
                     # the app not serving (yet): asked again in a while
                     self._client = None
@@ -257,10 +276,124 @@ class Server:
                 for e in r.get("events", []):
                     if stop.is_set():
                         return
-                    self.send({"jsonrpc": "2.0", "method": "notifications/message",
-                               "params": {"level": "info", "logger": "wireskein.events", "data": e}})
+                    self.on_event(e)
 
         threading.Thread(target=run, name="wireskein-mcp-events", daemon=True).start()
+
+    def on_event(self, e: dict) -> None:
+        """An event of the app told the client: as a log message, the resources it changed that were subscribed to,
+        the resources' list when it changed what is listed."""
+        kind = e.get("kind") if isinstance(e, dict) else None
+        if self._log_events and (not self.watch_kinds or kind in self.watch_kinds):
+            self.send({"jsonrpc": "2.0", "method": "notifications/message",
+                       "params": {"level": "info", "logger": "wireskein.events", "data": e}})
+        tab = e.get("tab") if isinstance(e, dict) else None
+        whats = EVENT_RESOURCES.get(kind, ())
+        for uri in sorted(self.subscribed):
+            if uri == "wireskein://app/tabs":
+                hit = kind in LIST_EVENTS or kind == "capture_end"
+            else:
+                m = re.fullmatch(r"wireskein://app/tab/(\d+)/(\w+)", uri)
+                hit = bool(m) and m.group(2) in whats and (not isinstance(tab, int) or int(m.group(1)) == tab)
+            if hit:
+                self.send({"jsonrpc": "2.0", "method": "notifications/resources/updated", "params": {"uri": uri}})
+        if self._initialized and kind in LIST_EVENTS:
+            self.send({"jsonrpc": "2.0", "method": "notifications/resources/list_changed"})
+
+    # ---- subscriptions
+    def subscribe(self, uri: str, on: bool) -> None:
+        """A resource subscribed to (or no more): the app's told by its events, a file's by its stamp on the disk.
+        ResourceNotFound: no such resource."""
+        if not resource_known(uri):
+            raise ResourceNotFound(uri)
+        if on:
+            self.subscribed.add(uri)
+            if uri.startswith("wireskein://file/"):
+                self._file_stamps[uri] = _stamp(_file_path(uri))
+        else:
+            self.subscribed.discard(uri)
+            self._file_stamps.pop(uri, None)
+        self._follow()
+        self._follow_files()
+
+    def _follow_files(self) -> None:
+        """The files subscribed to looked at every FILE_POLL seconds while there are any."""
+        want = any(u.startswith("wireskein://file/") for u in self.subscribed)
+        if want == (self._files_thread is not None):
+            return
+        if not want:
+            self._files_thread.set()
+            self._files_thread = None
+            return
+        stop = threading.Event()
+        self._files_thread = stop
+
+        def run() -> None:
+            while not stop.wait(FILE_POLL):
+                self.files_changed()
+
+        threading.Thread(target=run, name="wireskein-mcp-files", daemon=True).start()
+
+    def files_changed(self) -> list:
+        """The files subscribed to that changed since last looked at, told the client (their URIs)."""
+        out = []
+        for uri in sorted(u for u in self.subscribed if u.startswith("wireskein://file/")):
+            st = _stamp(_file_path(uri))
+            if st != self._file_stamps.get(uri):
+                self._file_stamps[uri] = st
+                out.append(uri)
+                self.send({"jsonrpc": "2.0", "method": "notifications/resources/updated", "params": {"uri": uri}})
+        return out
+
+    def stop(self) -> None:
+        """Every thread of its own let go."""
+        self._log_events = self._initialized = False
+        self.subscribed.clear()
+        self._follow()
+        self._follow_files()
+
+    # ---- completion
+    def complete(self, ref: dict, name: str, value: str) -> list:
+        """The values an argument of a resource template or a prompt may take that start as typed."""
+        if ref.get("type") == "ref/resource":
+            tpl = ref.get("uri")
+            if not any(t["uriTemplate"] == tpl for t in RESOURCE_TEMPLATES):
+                raise ResourceNotFound(str(tpl))
+        elif ref.get("type") == "ref/prompt":
+            p = PROMPTS.get(ref.get("name"))
+            if p is None or not any(x["name"] == name for x in p["arguments"]):
+                raise ResourceNotFound(str(ref.get("name")))
+        else:
+            raise ValueError("ref: ref/resource or ref/prompt")
+        if name == "tab":
+            vals = [str(t["index"]) for t in self._tabs() if isinstance(t.get("index"), int)]
+        elif name == "path":
+            vals = [f for f in (t.get("file") for t in self._tabs()) if isinstance(f, str) and f]
+            vals += [v for v in complete_path(value) if v not in vals]
+        elif name == "mode":
+            vals = ["final", "all"]
+        elif name == "quantity":
+            vals = ["period", "high", "low", "duty", "frequency"]
+        elif name == "lines":
+            vals = []
+            for t in self._tabs():
+                if t.get("front"):
+                    try:
+                        st = self.req("GET", "/api/state", {"tab": t.get("index")}, timeout=min(self.timeout, 3.0))
+                        vals = list((st.get("recording") or {}).get("lines") or [])
+                    except ToolError:
+                        pass
+        else:
+            vals = []
+        return [v for v in vals if v.startswith(value)]
+
+    def _tabs(self) -> list:
+        """The app's tabs, or none when it does not answer."""
+        try:
+            tabs = self.req("GET", "/api/tabs", timeout=min(self.timeout, 3.0))
+        except ToolError:
+            return []
+        return [t for t in tabs if isinstance(t, dict)] if isinstance(tabs, list) else []
 
     # ---- the app
     def app(self) -> gui_remote.Client:
@@ -663,6 +796,10 @@ class Server:
         method = msg["method"]
         params = msg.get("params") or {}
         if "id" not in msg:              # a notification: nothing answered
+            if method == "notifications/initialized":
+                # the resources' list's changes told from now on
+                self._initialized = True
+                self._follow()
             return None
         try:
             if method == "initialize":
@@ -670,8 +807,8 @@ class Server:
                 self.protocol = v if v in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
                 return _result(mid, {
                     "protocolVersion": self.protocol,
-                    "capabilities": {"tools": {"listChanged": False}, "logging": {},
-                                     "resources": {"subscribe": False, "listChanged": False},
+                    "capabilities": {"tools": {"listChanged": False}, "logging": {}, "completions": {},
+                                     "resources": {"subscribe": True, "listChanged": True},
                                      "prompts": {"listChanged": False}},
                     "serverInfo": {"name": "wireskein", "title": "WireSkein", "version": __version__},
                     "instructions": INSTRUCTIONS,
@@ -715,6 +852,27 @@ class Server:
                             "error": {"code": -32002, "message": "Resource not found", "data": {"uri": uri}}}
                 except ToolError as e:
                     return _error(mid, -32603, str(e))
+            if method in ("resources/subscribe", "resources/unsubscribe"):
+                uri = params.get("uri") if isinstance(params, dict) else None
+                if not isinstance(uri, str):
+                    return _error(mid, -32602, f"{method} needs uri")
+                try:
+                    self.subscribe(uri, method == "resources/subscribe")
+                except ResourceNotFound:
+                    return {"jsonrpc": "2.0", "id": mid,
+                            "error": {"code": -32002, "message": "Resource not found", "data": {"uri": uri}}}
+                return _result(mid, {})
+            if method == "completion/complete":
+                ref = params.get("ref") if isinstance(params, dict) else None
+                arg = params.get("argument") if isinstance(params, dict) else None
+                if not isinstance(ref, dict) or not isinstance(arg, dict) or not isinstance(arg.get("name"), str):
+                    return _error(mid, -32602, "completion/complete needs ref and argument {name, value}")
+                try:
+                    vals = self.complete(ref, arg["name"], str(arg.get("value") or ""))
+                except (ResourceNotFound, ValueError) as e:
+                    return _error(mid, -32602, f"nothing to complete: {e}")
+                return _result(mid, {"completion": {"values": vals[:100], "total": len(vals),
+                                                    "hasMore": len(vals) > 100}})
             if method == "prompts/list":
                 return _result(mid, {"prompts": [
                     {"name": n, "title": p["title"], "description": p["description"], "arguments": p["arguments"]}
@@ -992,6 +1150,73 @@ def file_uri(what: str, path: str, mode: str | None = None) -> str:
     return f"wireskein://file/{what}?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
 
 
+# what the app's events change: the resources of the event's tab (`EVENT_RESOURCES`), the list (`LIST_EVENTS`)
+EVENT_RESOURCES = {
+    "opened": ("state", "claims", "screenshot"),
+    "closed": ("state", "claims", "screenshot"),
+    "analysis": ("claims", "screenshot"),
+    "capture_end": ("state", "claims", "screenshot"),
+    "marker": ("state", "screenshot"),
+    "marker_removed": ("state", "screenshot"),
+    "view": ("state", "screenshot"),
+}
+LIST_EVENTS = ("opened", "closed", "tabs")
+# seconds between looks at the files subscribed to
+FILE_POLL = 2.0
+# what a path completes to: directories and recordings
+RECORDING_SUFFIXES = (".wireskein", ".sr", ".vcd")
+
+
+def resource_known(uri: str) -> bool:
+    """Whether a URI is one of the resources (listed or by a template)."""
+    u = urllib.parse.urlsplit(uri)
+    if u.scheme != "wireskein":
+        return False
+    parts = [p for p in u.path.split("/") if p]
+    if u.netloc == "app":
+        return parts == ["tabs"] or (len(parts) == 3 and parts[0] == "tab" and parts[1].isdigit()
+                                     and parts[2] in ("state", "claims", "screenshot"))
+    return u.netloc == "file" and len(parts) == 1 and parts[0] in FILE_RESOURCES and bool(_file_path(uri))
+
+
+def _file_path(uri: str) -> str | None:
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(uri).query)
+    p = (q.get("path") or [None])[0]
+    return _abs(p) if p else None
+
+
+def _stamp(path: str | None) -> tuple | None:
+    try:
+        st = os.stat(path) if path else None
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size) if st else None
+
+
+def complete_path(value: str, most: int = 200) -> list:
+    """The paths a path typed so far may go on to: the directories (with their separator) and recordings in its
+    directory whose names start as its last part does (hidden ones only when that starts with a dot)."""
+    d, base = os.path.split(value)
+    where = os.path.expanduser(d) if d else "."
+    try:
+        names = sorted(os.listdir(where))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        if not n.startswith(base) or (n.startswith(".") and not base.startswith(".")):
+            continue
+        full = os.path.join(where, n)
+        shown = os.path.join(d, n) if d else n
+        if os.path.isdir(full):
+            out.append(shown + os.sep)
+        elif n.endswith(RECORDING_SUFFIXES):
+            out.append(shown)
+        if len(out) >= most:
+            break
+    return out
+
+
 def _json_content(uri: str, v: Any) -> dict:
     return {"uri": uri, "mimeType": "application/json", "text": json.dumps(v, ensure_ascii=False)}
 
@@ -1137,7 +1362,7 @@ def serve(server: Server, stdin=None, stdout=None) -> None:
                 out = server.handle(msg)
         if out is not None:
             server.send(out)
-    server.watch_events(False)
+    server.stop()
 
 
 def main(argv: list | None = None, args: argparse.Namespace | None = None) -> None:

@@ -25,6 +25,10 @@ class _App(BaseHTTPRequestHandler):
 
     seen: list = []
     markers: list = []
+    # the events' long polls (apart from `seen`: the server follows them from a thread of its own), and the events
+    # to give (None: an analysis and a marker, then none)
+    polls: list = []
+    events: list | None = None
 
     def log_message(self, *a):
         pass
@@ -44,8 +48,8 @@ class _App(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n)) if n else None
-        _App.seen.append((self.command, u.path, q, body))
         p = u.path
+        (_App.polls if p == "/api/events" else _App.seen).append((self.command, u.path, q, body))
         if p == "/api/info":
             return self._answer(200, {"app": "wireskein-gui", "api": 1, "tabs": 1, "front": 0})
         if p == "/api/tabs":
@@ -66,6 +70,12 @@ class _App(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(png)))
             self.end_headers()
             return self.wfile.write(png)
+        if p == "/api/events" and _App.events is not None:
+            since = int(q.get("since", "0"))
+            if since >= len(_App.events):
+                time.sleep(0.2)
+                return self._answer(200, {"ok": True, "events": [], "next": since})
+            return self._answer(200, {"ok": True, "events": _App.events[since:], "next": len(_App.events)})
         if p == "/api/events":
             since = int(q.get("since", "0"))
             if since >= 2:
@@ -109,6 +119,8 @@ def token_file(tmp_path):
                              "token": TOKEN, "pid": 1}))
     _App.seen = []
     _App.markers = []
+    _App.polls = []
+    _App.events = None
     yield f
     srv.shutdown()
     srv.server_close()
@@ -309,7 +321,7 @@ def test_a_picture_and_the_events(mcp, tmp_path):
     # waited for: the events after `since`, and where to ask from next
     r = mcp.call("gui_wait_event", since=0, kinds=["analysis"], timeout=1)["structuredContent"]
     assert r["events"][0]["kind"] == "analysis" and r["next"] == 1 and not r["timeout"]
-    assert _App.seen[-1][2] == {"since": "0", "kinds": "analysis", "timeout": "1.0"}
+    assert _App.polls[-1][2] == {"since": "0", "kinds": "analysis", "timeout": "1.0"}
     mcp.call("gui_tab", action="detach", index=0)
     assert _App.seen[-1][:2] == ("POST", "/api/tab") and _App.seen[-1][3] == {"detach": 0}
     # as notifications once the client lets "info" through
@@ -334,7 +346,8 @@ def test_a_picture_and_the_events(mcp, tmp_path):
 def test_resources_and_prompts(mcp, tmp_path):
     import base64
     caps = mcp.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]["capabilities"]
-    assert caps["resources"] == {"subscribe": False, "listChanged": False} and "prompts" in caps
+    assert caps["resources"] == {"subscribe": True, "listChanged": True} and "prompts" in caps
+    assert caps["completions"] == {}
     res = {r["uri"]: r for r in mcp.ask("resources/list")["result"]["resources"]}
     assert {"wireskein://app/tabs", "wireskein://app/tab/0/state", "wireskein://app/tab/0/claims",
             "wireskein://app/tab/0/screenshot", "wireskein://file/analysis?path=%2Frec%2Fa%20b.wireskein",
@@ -398,3 +411,93 @@ def test_a_file_as_resources(tmp_path):
         assert (tmp_path / "r.wireskein.count").read_text().split() == ["analyze", "survey"]
     finally:
         m.close()
+
+
+def _notes(mcp, n, until=6.0):
+    """The next n messages the server sends of itself (its notifications), waited for."""
+    out = []
+    t = threading.Thread(target=lambda: out.extend(json.loads(mcp.p.stdout.readline()) for _ in range(n)),
+                         daemon=True)
+    t.start()
+    t.join(until)
+    assert not t.is_alive(), f"{len(out)} of {n} notifications"
+    return out
+
+
+def _none_sent(mcp, wait=1.0):
+    """Nothing sent of itself for a while: the next message is the answer to a ping."""
+    time.sleep(wait)
+    r = mcp.ask("ping")
+    return r["result"] == {}
+
+
+def test_subscriptions_and_the_list_changing(mcp):
+    """A subscribed resource told when an event of the app changes it; the list told when the tabs change, once
+    the client is initialized; unsubscribed, no more."""
+    _App.events = []
+    mcp.ask("initialize", {"protocolVersion": "2025-06-18"})
+    assert mcp.ask("resources/subscribe", {"uri": "wireskein://app/tab/0/claims"})["result"] == {}
+    assert mcp.ask("resources/subscribe", {"uri": "wireskein://app/tabs"})["result"] == {}
+    e = mcp.ask("resources/subscribe", {"uri": "wireskein://app/tab/0/nothing"})["error"]
+    assert e["code"] == -32002 and e["data"]["uri"] == "wireskein://app/tab/0/nothing"
+    assert mcp.ask("resources/subscribe", {})["error"]["code"] == -32602
+    mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    # an analysis of tab 0 (its claims), a marker of tab 1 (not subscribed), a tab opened (the list and the tabs)
+    _App.events.extend([{"id": 1, "kind": "analysis", "tab": 0}, {"id": 2, "kind": "marker", "tab": 1},
+                        {"id": 3, "kind": "opened", "tab": 1}])
+    got = _notes(mcp, 3)
+    assert [(m["method"], m.get("params", {}).get("uri")) for m in got] == [
+        ("notifications/resources/updated", "wireskein://app/tab/0/claims"),
+        ("notifications/resources/updated", "wireskein://app/tabs"),
+        ("notifications/resources/list_changed", None)]
+    assert mcp.ask("resources/unsubscribe", {"uri": "wireskein://app/tab/0/claims"})["result"] == {}
+    _App.events.append({"id": 4, "kind": "analysis", "tab": 0})
+    assert _none_sent(mcp)
+    assert all(m[1] != "/api/events" for m in _App.seen)
+
+
+def test_a_file_subscribed_to(tmp_path):
+    """A file's resource told when the file changes on the disk."""
+    rec = tmp_path / "r.wireskein"
+    rec.write_bytes(b"x")
+    m = Mcp()
+    try:
+        uri = "wireskein://file/analysis?path=" + str(rec)
+        assert m.ask("resources/subscribe", {"uri": uri})["result"] == {}
+        assert m.ask("resources/subscribe", {"uri": "wireskein://file/analysis"})["error"]["code"] == -32002
+        assert _none_sent(m, 0.5)
+        rec.write_bytes(b"xy")
+        got = _notes(m, 1)
+        assert got[0]["method"] == "notifications/resources/updated" and got[0]["params"]["uri"] == uri
+    finally:
+        m.close()
+
+
+def test_completion(mcp, tmp_path):
+    """The templates' and prompts' arguments completed: tabs from the app, paths from the disk and the tabs'
+    files, the modes."""
+    (tmp_path / "caps").mkdir()
+    (tmp_path / "caps" / "one.wireskein").write_bytes(b"x")
+    (tmp_path / "caps" / "two.sr").write_bytes(b"x")
+    (tmp_path / "caps" / "notes.txt").write_text("x")
+
+    def complete(ref, name, value):
+        r = mcp.ask("completion/complete", {"ref": ref, "argument": {"name": name, "value": value}})
+        return r["result"]["completion"]
+
+    tab = {"type": "ref/resource", "uri": "wireskein://app/tab/{tab}/state"}
+    assert complete(tab, "tab", "")["values"] == ["0"]
+    assert complete(tab, "tab", "3")["values"] == []
+    f = {"type": "ref/resource", "uri": "wireskein://file/analysis{?path,mode}"}
+    c = complete(f, "path", str(tmp_path / "caps") + "/")
+    assert c["values"] == [str(tmp_path / "caps" / "one.wireskein"), str(tmp_path / "caps" / "two.sr")]
+    assert c["total"] == 2 and not c["hasMore"]
+    assert complete(f, "path", str(tmp_path / "ca"))["values"] == [str(tmp_path / "caps") + "/"]
+    assert complete(f, "path", "/rec/a")["values"] == ["/rec/a b.wireskein"]
+    assert complete(f, "mode", "a")["values"] == ["all"]
+    p = {"type": "ref/prompt", "name": "check_timing"}
+    assert complete(p, "quantity", "d")["values"] == ["duty"]
+    assert complete({"type": "ref/prompt", "name": "find_pattern"}, "lines", "c")["values"] == ["clk"]
+    assert mcp.ask("completion/complete", {"ref": {"type": "ref/resource", "uri": "wireskein://x/{y}"},
+                                           "argument": {"name": "y", "value": ""}})["error"]["code"] == -32602
+    assert mcp.ask("completion/complete", {"ref": tab})["error"]["code"] == -32602
