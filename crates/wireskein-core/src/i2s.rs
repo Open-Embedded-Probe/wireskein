@@ -41,17 +41,62 @@ fn mode(v: &[usize]) -> (usize, f64) {
     (x, top as f64 / v.len().max(1) as f64)
 }
 
-/// (bits always the same at the rows' end, at their start); rows of `w` bits.
-fn padding(rows: &[&[u8]], w: usize) -> (usize, usize) {
-    let cons: Vec<bool> = (0..w)
-        .map(|j| rows.len() > 1 && rows.iter().all(|r| r[j] == rows[0][j]))
-        .collect();
-    let first = cons.iter().position(|&c| !c);
-    let last = cons.iter().rposition(|&c| !c);
-    match (first, last) {
-        (Some(f), Some(l)) => (w - l - 1, f),
-        _ => (w, w),
+/// The Kullback-Leibler divergence of a share a from a chance q (nats a trial).
+fn kl(a: f64, q: f64) -> f64 {
+    let x = if a > 0.0 { a * (a / q).ln() } else { 0.0 };
+    x + if a < 1.0 {
+        (1.0 - a) * ((1.0 - a) / (1.0 - q)).ln()
+    } else {
+        0.0
     }
+}
+
+pub const PAD_NOISE: f64 = 0.25; // a padding bit holds its value in all rows but this share at most (a data bit: half)
+
+/// The padding at one end (Python's `_pad_end`), its positions from that end (`held` of n rows holding each one's
+/// commonest value): the run of those held - in all rows but PAD_NOISE at most, and above a data bit's chance of a
+/// half by more than ln n of evidence (n * KL against 1/2) - and the evidence of the run, its positions' summed.
+fn pad_end(held: impl Iterator<Item = usize>, n: usize) -> (usize, f64) {
+    let (mut p, mut ev) = (0usize, 0.0f64);
+    let lim = (n as f64).ln();
+    for k in held {
+        let a = k as f64 / n as f64;
+        let e = n as f64 * kl(a, 0.5);
+        if a < 1.0 - PAD_NOISE || e <= lim {
+            break;
+        }
+        p += 1;
+        ev += e;
+    }
+    (p, ev)
+}
+
+/// (padding at the rows' end, at their start, the evidence of the longer); rows of `w` bits (Python's `_padding_ev`):
+/// at each end the positions each holding its commonest value in nearly every row (`pad_end`). A noise flipping one
+/// now and then is no end of the padding (rust plan notes §70). Rows all alike: the whole row at both ends.
+fn padding_ev(rows: &[&[u8]], w: usize) -> (usize, usize, f64) {
+    let n = rows.len();
+    if n <= 1 {
+        return (0, 0, 0.0);
+    }
+    let held: Vec<usize> = (0..w)
+        .map(|j| {
+            let ones = rows.iter().filter(|r| r[j] == 1).count();
+            ones.max(n - ones)
+        })
+        .collect();
+    if held.iter().all(|&k| k == n) {
+        return (w, w, 0.0);
+    }
+    let (tail, et) = pad_end(held.iter().rev().copied(), n);
+    let (head, eh) = pad_end(held.iter().copied(), n);
+    (tail, head, et.max(eh))
+}
+
+/// (padding at the rows' end, at their start): `padding_ev`.
+fn padding(rows: &[&[u8]], w: usize) -> (usize, usize) {
+    let (t, h, _) = padding_ev(rows, w);
+    (t, h)
 }
 
 fn word(bits: &[u8]) -> i64 {
@@ -214,7 +259,9 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
             .map(|x| &sd[x..x + slot])
             .collect()
     };
-    type Key = (usize, bool, bool, isize);
+    // (the padding of more evidence first: Python's read_tdm; slots all alike by the length; then the offset whose
+    // padding is at the end; then the narrower slot)
+    type Key = (f64, usize, bool, bool, isize);
     let mut best: Option<(Key, usize, usize, usize, usize)> = None;
     for off in [1usize, 0] {
         let s = at(off);
@@ -225,10 +272,13 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
             if !frame.is_multiple_of(slot) || frame / slot < 3 {
                 continue;
             }
-            let (tail, head) = padding(&cells(&s, slot), slot);
+            let (tail, head, ev) = padding_ev(&cells(&s, slot), slot);
             let pad = tail.max(head);
-            let key = (pad.min(slot - 1), tail >= head, off == 1, -(slot as isize));
-            if best.as_ref().is_none_or(|b| key > b.0) {
+            let key = (ev, pad.min(slot - 1), tail >= head, off == 1, -(slot as isize));
+            if best
+                .as_ref()
+                .is_none_or(|b| key.partial_cmp(&b.0) == Some(std::cmp::Ordering::Greater))
+            {
                 best = Some((key, off, slot, tail, head));
             }
         }
@@ -239,7 +289,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
         let set: std::collections::BTreeSet<&[u8]> = cells(&s, slot).into_iter().collect();
         set.len() < TDM_DISTINCT
     };
-    let assumed = key.0 == 0 || few;
+    let assumed = key.1 == 0 || few;
     if assumed {
         if frame.is_multiple_of(32) && frame / 32 >= 3 {
             slot = 32;

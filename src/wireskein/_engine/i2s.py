@@ -9,6 +9,8 @@ copy) in every slot, at its end (I2S: the MSB a bit after WS changes; left-justi
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .stack import Node, Stream
@@ -27,12 +29,51 @@ def _runs(ws: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ch, np.diff(ch)
 
 
+def _kl(a: float, q: float) -> float:
+    """The Kullback-Leibler divergence of a share a from a chance q (nats a trial)."""
+    out = a * math.log(a / q) if a > 0 else 0.0
+    return out + ((1 - a) * math.log((1 - a) / (1 - q)) if a < 1 else 0.0)
+
+
+PAD_NOISE = 0.25          # a padding bit holds its value in all slots but this share at most (a data bit: half)
+
+
+def _pad_end(held: list[int], n: int) -> tuple[int, float]:
+    """The padding at one end, its positions from that end (`held` of n slots holding each one's commonest value):
+    the run of those held - in all slots but PAD_NOISE at most, and above a data bit's chance of a half by more than
+    ln n of evidence (n * KL against 1/2) - and the evidence of the run, its positions' summed."""
+    p, ev = 0, 0.0
+    lim = math.log(n)
+    for k in held:
+        a = k / n
+        e = n * _kl(a, 0.5)
+        if a < 1 - PAD_NOISE or e <= lim:
+            break
+        p, ev = p + 1, ev + e
+    return p, ev
+
+
+def _padding_ev(sd_slots: np.ndarray) -> tuple[int, int, float]:
+    """(padding at the slot's end, at its start, the evidence of the longer) over the slots (rows of bits, MSB first):
+    at each end the positions each holding its commonest value in nearly every slot (`_pad_end`). A word shorter than
+    its slot leaves them the same in every slot; a noise (a bounce, a spike read at a sampling edge) flips one in a
+    slot now and then, which a rule of bits the same in every slot takes as no padding: a TDM frame's 12-bit words read
+    as 16 (rust plan notes §70: synth-audio-53 + bounce:0.1). Slots all alike: the whole slot at both ends."""
+    n, w = sd_slots.shape
+    if n <= 1:
+        return 0, 0, 0.0
+    ones = sd_slots.sum(0)
+    held = np.maximum(ones, n - ones).tolist()            # slots holding each position's commonest value
+    if all(k == n for k in held):
+        return w, w, 0.0
+    tail, et = _pad_end(held[::-1], n)
+    head, eh = _pad_end(held, n)
+    return tail, head, max(et, eh)
+
+
 def _padding(sd_slots: np.ndarray) -> tuple[int, int]:
-    """(bits always the same at the slot's end, at its start) over the slots (rows of bits, MSB first)."""
-    const = np.all(sd_slots == sd_slots[:1], axis=0) & (sd_slots.shape[0] > 1)
-    n = len(const)
-    tail = n - int(np.flatnonzero(~const)[-1]) - 1 if (~const).any() else n
-    head = int(np.flatnonzero(~const)[0]) if (~const).any() else n
+    """(padding at the slot's end, at its start): `_padding_ev`."""
+    tail, head, _ = _padding_ev(sd_slots)
     return tail, head
 
 
@@ -183,16 +224,18 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray):
         for slot in TDM_SLOTS:
             if frame % slot or frame // slot < 3:
                 continue
-            tail, head = _padding(rows.reshape(-1, slot))
+            tail, head, ev = _padding_ev(rows.reshape(-1, slot))
             pad = max(tail, head)
-            # more padding first; then the offset whose padding is at the end; then the narrower slot (two slots of
-            # 16 with the same padding read as one of 32 show it only once, at its end)
-            key = (min(pad, slot - 1), tail >= head, off == 1, -slot)
+            # the padding of more evidence first (two slots of 16 with the same padding read as one of 32 show it only
+            # once, at its end, in half the slots; 8-bit slots of 16-bit ones, a word's end and its padding in turn,
+            # show it in half of them: of less evidence); slots all alike (no evidence: a test pattern, silence) by
+            # the length; then the offset whose padding is at the end; then the narrower slot
+            key = (ev, min(pad, slot - 1), tail >= head, off == 1, -slot)
             if best is None or key > best[0]:
                 best = (key, off, slot, s, rows, tail, head)
     if best is None:
         return None
-    (pad, _, _, _), off, slot, s, rows, tail, head = best
+    (_, pad, _, _, _), off, slot, s, rows, tail, head = best
     # slots of a few values (a test pattern, silence) leave their own leading zeros "padding": no evidence
     few = len(np.unique(rows.reshape(-1, slot), axis=0)) < TDM_DISTINCT
     assumed = pad == 0 or few
