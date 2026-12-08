@@ -703,23 +703,29 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                     p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
                     p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
                 }
-                // its other arrows' ranges, as its first's
+                // another arrow's colour: its own, else the callout's
+                let own = |m: &wireskein_view::scene::ArrowShape| match m.color {
+                    Some(x) => (rgb(x), alpha_of(x)),
+                    None => (col, ca),
+                };
+                // its other arrows' ranges, as its first's, each in its arrow's colour
                 for m in &c.more {
                     if let Some((sx0, sx1)) = m.span {
+                        let (mc, ma) = own(m);
                         let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
                         let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
-                        p.rect(bx0, by0, bx1, by1, col, ca * 0.18);
-                        p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
-                        p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
+                        p.rect(bx0, by0, bx1, by1, mc, ma * 0.18);
+                        p.seg(bx0, by0, bx0, by1, mc, ma, 1.5);
+                        p.seg(bx1, by0, bx1, by1, mc, ma, 1.5);
                     }
                 }
                 // an arrow from the box to each tip
-                for t in std::iter::once(c.tip).chain(c.more.iter().map(|m| m.tip)) {
+                for (t, (ac, aa)) in std::iter::once((c.tip, (col, ca))).chain(c.more.iter().map(|m| (m.tip, own(m)))) {
                     let tip = (ox + t.0, oy + t.1);
                     let f = arrow_from(c.bx, t);
-                    p.seg(ox + f.0, oy + f.1, tip.0, tip.1, col, ca, 1.5);
+                    p.seg(ox + f.0, oy + f.1, tip.0, tip.1, ac, aa, 1.5);
                     for h in head(f, t, 7.0) {
-                        p.seg(tip.0, tip.1, ox + h.0, oy + h.1, col, ca, 1.5);
+                        p.seg(tip.0, tip.1, ox + h.0, oy + h.1, ac, aa, 1.5);
                     }
                 }
                 let [x0, y0, x1, y1] = [ox + c.bx[0], oy + c.bx[1], ox + c.bx[2], oy + c.bx[3]];
@@ -728,7 +734,8 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 // the corner a drag makes it larger or smaller by
                 p.seg(x1 - 7.0, y1 - 2.0, x1 - 2.0, y1 - 7.0, col, ca, 1.0);
                 p.seg(x1 - 4.0, y1 - 2.0, x1 - 2.0, y1 - 4.0, col, ca, 1.0);
-                for (i, l) in c.text.lines().enumerate() {
+                // its text as wrapped to the box (`CalloutShape::lines`)
+                for (i, l) in c.lines.iter().enumerate() {
                     p.text(
                         x0 + 5.0,
                         y0 + 3.0 + i as f32 * LINE_PX,

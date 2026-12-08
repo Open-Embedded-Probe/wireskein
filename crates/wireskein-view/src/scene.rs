@@ -87,6 +87,9 @@ pub struct CalloutShape {
     pub tip: (f32, f32),
     pub bx: [f32; 4],
     pub text: String,
+    /// its text as drawn in the box (`callouts::text_lines`: wrapped to a width made), at the scene's `char_px`
+    pub lines: Vec<String>,
+    pub char_px: f32,
     pub color: Option<Rgba>,
     /// the tip is on its line (false: on the time axis, the line not shown)
     pub on_line: bool,
@@ -104,6 +107,8 @@ pub struct CalloutShape {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArrowShape {
     pub tip: (f32, f32),
+    /// its own colour (None: the callout's)
+    pub color: Option<Rgba>,
     pub on_line: bool,
     pub span: Option<(f32, f32)>,
     pub lane: Option<(f32, f32)>,
@@ -216,13 +221,16 @@ pub fn callout_at(callouts: &[CalloutShape], x: f32, y: f32) -> Option<(CalloutI
 }
 
 /// The commands that make callout `now`'s box reach (x, y) with its lower right corner (in the scene's pixels, as
-/// `callout_at`'s), its upper left corner where it is: its size (at least `callouts::MIN_W` × `MIN_H`; never below
-/// its text's, as `box_of` draws it) and its place from the tip.
+/// `callout_at`'s), its upper left corner where it is: its size (at least `callouts::MIN_W` × `MIN_H`; narrower than
+/// its text, the text wrapped to it, and never shorter than the wrapped text, as `box_of` draws it) and its place
+/// from the tip (the box's middle as `box_of` draws it at that size).
 pub fn resize_callout(now: &CalloutShape, at: (f32, f32)) -> Vec<crate::command::Command> {
     use crate::callouts::{MIN_H, MIN_W};
     let w = (at.0 - now.bx[0]).max(MIN_W);
     let h = (at.1 - now.bx[1]).max(MIN_H);
-    let (cx, cy) = (now.bx[0] + w / 2.0, now.bx[1] + h / 2.0);
+    // the box as drawn at that size: as tall as its text wrapped to the width where that is taller
+    let b = crate::callouts::box_of((0.0, 0.0), 0.0, 0.0, &now.text, now.char_px, Some((w, h)));
+    let (cx, cy) = (now.bx[0] + (b[2] - b[0]) / 2.0, now.bx[1] + (b[3] - b[1]) / 2.0);
     vec![
         crate::command::Command::ResizeCallout {
             id: now.id,
@@ -524,6 +532,7 @@ impl Session {
                         let lane = m.line.as_deref().and_then(lane_y);
                         ArrowShape {
                             tip: (x_f(m.tip_t()), lane.map(|(y, h)| y + h / 2.0).unwrap_or(0.0)),
+                            color: m.color,
                             on_line: lane.is_some(),
                             span: m.end.map(|e| (x(m.t), x(e))),
                             lane,
@@ -541,6 +550,8 @@ impl Session {
                     tip,
                     bx,
                     text: c.text.clone(),
+                    lines: crate::callouts::text_lines(&c.text, char_px, c.size),
+                    char_px,
                     color: c.color,
                     on_line: lane.is_some(),
                     span,

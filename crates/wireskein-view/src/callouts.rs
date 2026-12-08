@@ -2,9 +2,11 @@
 //! recording's `view/callouts.json` (wireskein-format §5.10) through wireskein-io, with the markers.
 //!
 //! The arrow's tip is a tick and a channel's name; the box sits a number of pixels from the tip (`dx`, `dy`), so that
-//! it reads the same at any zoom, as large as its text or as made larger (`w`, `h`). More arrows may leave the same
-//! box for other lines or times (`more`: each a tip of its own, a time or a range on a line). Those of the file's other parts are carried as they were read and written back with
-//! them; keys this crate does not know stay as they are.
+//! it reads the same at any zoom, as large as its text, or as wide as made (`w`: its text wrapped to that width,
+//! `wrap`) and as tall as made or as its wrapped text (`h`). More arrows may leave the same box for other lines or
+//! times (`more`: each a tip of its own, a time or a range on a line, in a colour of its own or the callout's).
+//! Those of the file's other parts are carried as they were read and written back with them; keys this crate does
+//! not know stay as they are.
 
 use crate::Tick;
 use crate::layout::Rgba;
@@ -25,12 +27,14 @@ pub const MIN_H: f32 = 16.0;
 /// The most arrows a callout has besides its first (`Callout::more`).
 pub const MORE_MAX: usize = 32;
 
-/// Another arrow of a callout: its tip a tick (or a range's middle) on a line, or on the time axis.
+/// Another arrow of a callout: its tip a tick (or a range's middle) on a line, or on the time axis; its colour
+/// (None: the callout's).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tip {
     pub t: Tick,
     pub end: Option<Tick>,
     pub line: Option<String>,
+    pub color: Option<Rgba>,
 }
 
 impl Tip {
@@ -52,6 +56,7 @@ impl Tip {
             t,
             end,
             line: c.get("line").s().map(String::from),
+            color: c.get("color").s().and_then(Rgba::from_hex),
         })
     }
     fn to_j(&self) -> J {
@@ -61,6 +66,9 @@ impl Tip {
         }
         if let Some(l) = &self.line {
             d.push(("line".into(), J::from(l.as_str())));
+        }
+        if let Some(c) = self.color {
+            d.push(("color".into(), J::from(c.hex().as_str())));
         }
         J::Dict(d)
     }
@@ -89,7 +97,8 @@ pub struct Callout {
     pub dx: f32,
     pub dy: f32,
     pub color: Option<Rgba>,
-    /// the box's size in pixels as made larger than its text (None: its text's)
+    /// the box's size in pixels as made (None: its text's): as wide as this, its text wrapped to it; as tall as this
+    /// or as its wrapped text
     pub size: Option<(f32, f32)>,
     /// the arrows besides the first, to other lines or times
     pub more: Vec<Tip>,
@@ -290,20 +299,90 @@ pub fn columns(c: char) -> usize {
 /// The height of a line of a callout's text (pixels; its text drawn at 11 px).
 pub const LINE_PX: f32 = 14.0;
 
-/// A callout's box: its middle at the tip moved by (dx, dy), as wide as its longest line of text at `char_px` a
-/// column (`columns`) and as tall as its lines, or as `size` where that is larger; [x0, y0, x1, y1] in the same pixels
-/// as the tip. Its text goes 5 px in from the left and 3 px down, a line every `LINE_PX`.
-pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32, size: Option<(f32, f32)>) -> [f32; 4] {
-    let lines: Vec<&str> = if text.is_empty() {
-        vec![" "]
+/// The lines of `text` (each of its lines) wrapped to `cols` columns (`columns`): broken at the last space that
+/// lets a line fit (the spaces at the break left out), before or after a wide character, else in the middle of a
+/// word; an empty line kept.
+pub fn wrap(text: &str, cols: usize) -> Vec<String> {
+    let cols = cols.max(1);
+    let mut out = vec![];
+    let paras: Vec<&str> = if text.is_empty() {
+        vec![""]
     } else {
         text.lines().collect()
     };
-    let cols = |l: &&str| l.chars().map(columns).sum::<usize>();
+    for para in paras {
+        let mut cur: Vec<char> = vec![];
+        let mut w = 0usize;
+        // where the line may be broken: the count of `cur`'s characters before the break
+        let mut brk: Option<usize> = None;
+        let mut wrapped = false;
+        let width = |cs: &[char]| cs.iter().copied().map(columns).sum::<usize>();
+        let emit = |cs: &[char], out: &mut Vec<String>| {
+            out.push(cs.iter().collect::<String>().trim_end().to_string());
+        };
+        for ch in para.chars() {
+            let cw = columns(ch);
+            if ch.is_whitespace() && cur.is_empty() && wrapped {
+                continue;
+            }
+            // a space past the width: the line broken there, the space left out
+            if ch.is_whitespace() && w + cw > cols && !cur.is_empty() {
+                emit(&cur, &mut out);
+                cur.clear();
+                (w, brk, wrapped) = (0, None, true);
+                continue;
+            }
+            if cw == 2 && !cur.is_empty() {
+                brk = Some(cur.len());
+            }
+            while w + cw > cols && !cur.is_empty() {
+                wrapped = true;
+                match brk.filter(|&b| b > 0 && b < cur.len()) {
+                    Some(b) => {
+                        emit(&cur[..b], &mut out);
+                        let rest: Vec<char> = cur[b..].iter().copied().skip_while(|c| c.is_whitespace()).collect();
+                        cur = rest;
+                    }
+                    None => {
+                        emit(&cur, &mut out);
+                        cur.clear();
+                    }
+                }
+                w = width(&cur);
+                brk = None;
+            }
+            cur.push(ch);
+            w += cw;
+            if ch.is_whitespace() || cw == 2 {
+                brk = Some(cur.len());
+            }
+        }
+        emit(&cur, &mut out);
+    }
+    out
+}
+
+/// A callout's text as drawn in its box: its lines as they are (`size` None), else wrapped to the box's width at
+/// `char_px` a column (`wrap`: its text 5 px in from each side).
+pub fn text_lines(text: &str, char_px: f32, size: Option<(f32, f32)>) -> Vec<String> {
+    match size {
+        Some((w, _)) => wrap(text, (((w - 10.0) / char_px.max(1.0)).floor() as usize).max(1)),
+        None if text.is_empty() => vec![String::new()],
+        None => text.lines().map(String::from).collect(),
+    }
+}
+
+/// A callout's box: its middle at the tip moved by (dx, dy), as wide as its longest line of text at `char_px` a
+/// column (`columns`) and as tall as its lines; made (`size`), as wide as made, its text wrapped to it
+/// (`text_lines`), and as tall as made or as the wrapped text; [x0, y0, x1, y1] in the same pixels as the tip. Its
+/// text goes 5 px in from the left and 3 px down, a line every `LINE_PX`.
+pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32, size: Option<(f32, f32)>) -> [f32; 4] {
+    let lines = text_lines(text, char_px, size);
+    let cols = |l: &String| l.chars().map(columns).sum::<usize>();
     let w = lines.iter().map(cols).max().unwrap_or(1).max(1) as f32 * char_px + 10.0;
     let h = lines.len().max(1) as f32 * LINE_PX + 6.0;
     let (w, h) = match size {
-        Some((sw, sh)) => (w.max(sw), h.max(sh)),
+        Some((sw, sh)) => (sw, h.max(sh)),
         None => (w, h),
     };
     let (cx, cy) = (tip.0 + dx, tip.1 + dy);
@@ -348,8 +427,8 @@ mod tests {
     fn callouts_round_trip_their_unknown_keys_and_other_parts() {
         let entries = vec![
             J::parse(
-                r#"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0, "w": 80, "h": 3,
-                    "more": [{"t": 12, "line": "SCL"}, {"t": 30, "end": 20}, {"line": "x"}]}"#,
+                r##"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0, "w": 80, "h": 3,
+                    "more": [{"t": 12, "line": "SCL", "color": "#00ff00"}, {"t": 30, "end": 20}, {"line": "x"}]}"##,
             )
             .unwrap(),
             J::parse(r#"{"t": 5, "text": "other", "part": 1}"#).unwrap(),
@@ -366,6 +445,8 @@ mod tests {
         assert_eq!(a.size, Some((80.0, MIN_H)));
         assert_eq!(a.more.len(), 2);
         assert_eq!((a.more[0].t, a.more[0].line.as_deref()), (12, Some("SCL")));
+        // an arrow's own colour, else none (the callout's)
+        assert_eq!((a.more[0].color, a.more[1].color), (Some(Rgba([0, 255, 0, 255])), None));
         assert_eq!((a.more[1].t, a.more[1].end, a.more[1].tip_t()), (20, Some(30), 25.0));
         let c = s.iter().nth(1).unwrap();
         assert_eq!((c.line.as_deref(), c.dx, c.dy), (None, DX, DY));
@@ -380,6 +461,8 @@ mod tests {
         assert_eq!((out[0].get("w"), out[0].get("h")), (&J::Int(80), &J::Int(16)));
         assert_eq!(out[0].get("more").list().len(), 2);
         assert_eq!(out[0].get("more").list()[1].get("end"), &J::Int(30));
+        assert_eq!(out[0].get("more").list()[0].get("color").s(), Some("#00ff00"));
+        assert_eq!(out[0].get("more").list()[1].get("color"), &J::Null);
         assert_eq!(out[2].get("more"), &J::Null);
         assert_eq!(out[2].get("dx"), &J::Int(40));
         assert_eq!((out[1].get("t"), out[1].get("end")), (&J::Int(1), &J::Int(3)));
@@ -398,8 +481,29 @@ mod tests {
         // a wide character takes two columns
         let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0, None);
         assert_eq!(b[2] - b[0], 5.0 * 7.0 + 10.0);
-        // made larger: as large as it is made, not smaller than its text
+        // made larger: as large as it is made, not shorter than its text
         let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0, Some((100.0, 10.0)));
         assert_eq!((b[2] - b[0], b[3] - b[1]), (100.0, LINE_PX + 6.0));
+        // made narrower: its text wrapped (3 columns: 注 | 記a), the box as tall as the two lines
+        let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0, Some((31.0, 10.0)));
+        assert_eq!((b[2] - b[0], b[3] - b[1]), (31.0, 2.0 * LINE_PX + 6.0));
+        assert_eq!(text_lines("注記a", 7.0, Some((31.0, 10.0))), ["注", "記a"]);
+        assert_eq!(text_lines("a\nb", 7.0, None), ["a", "b"]);
+    }
+
+    #[test]
+    fn text_wrapped_at_spaces_wide_characters_or_in_a_word() {
+        assert_eq!(wrap("hello world foo", 11), ["hello world", "foo"]);
+        assert_eq!(wrap("hello world foo", 5), ["hello", "world", "foo"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("注記の折り返し", 6), ["注記の", "折り返", "し"]);
+        assert_eq!(wrap("ab 注記", 4), ["ab", "注記"]);
+        assert_eq!(wrap("ab注記cd", 4), ["ab注", "記cd"]);
+        // the lines kept, an empty one too; spaces at a break left out, leading ones kept
+        assert_eq!(wrap("a b\n\n  c", 3), ["a b", "", "  c"]);
+        assert_eq!(wrap("aa   bb", 3), ["aa", "bb"]);
+        assert_eq!(wrap("", 3), [""]);
+        // one column: a wide character alone on its line
+        assert_eq!(wrap("注a", 1), ["注", "a"]);
     }
 }

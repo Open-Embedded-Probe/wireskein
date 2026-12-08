@@ -548,8 +548,8 @@ Callout:
 | `text` | string | The box's text (lines split by `\n`) |
 | `dx`, `dy` | number (optional) | Where the box's middle is from the tip, in pixels of the screen (x to the right, y down), so that it reads the same at any zoom. Absent: 24 and -30 |
 | `color` | string (optional) | `"#rrggbb"`: the box's and arrow's colour |
-| `w`, `h` | number (optional) | The box's size in pixels of the screen as made larger than its text (both or neither; a viewer draws it at least as large as its text and at least 24 × 16). Absent: its text's |
-| `more` | array (optional) | More arrows from the same box, each `{"t", "end", "line"}` as the callout's own (`end` and `line` optional): the same thing pointed at on several channels or times. Absent: none |
+| `w`, `h` | number (optional) | The box's size in pixels of the screen as made (both or neither; at least 24 × 16): a viewer draws it `w` wide, its text wrapped to that width (at a space, else beside a wide character, else within a word), and `h` tall or as tall as the wrapped text. Absent: its text's, not wrapped |
+| `more` | array (optional) | More arrows from the same box, each `{"t", "end", "line", "color"}` as the callout's own (`end`, `line` and `color` optional; `color` `"#rrggbb"`, that arrow's and its band's, absent: the callout's): the same thing pointed at on several channels or times. Absent: none |
 | `part` | integer (optional) | The part (§3.4, from 0). Absent: part 0. In a file of two parts or more, writers always give it |
 
 - A viewer that does not show the channel `line` (hidden, or not in the file) points the arrow at the time axis (each

@@ -64,6 +64,7 @@ fn callouts(s: &Session) -> Value {
                     "at": axis.label(m.t as f64), "until": m.end.map(|e| axis.label(e as f64)),
                     "t": m.t, "end": m.end,
                     "line": m.line.as_ref().map(|l| s.layout.shown_name(l).to_string()),
+                    "color": m.color.map(|c| c.hex()),
                 })).collect::<Vec<_>>(),
             })
         })

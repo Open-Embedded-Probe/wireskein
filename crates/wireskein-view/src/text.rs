@@ -549,6 +549,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "1 つの時刻を指すように戻す",
     ),
     ("ui.callout_color", "Its colour", "注記の色"),
+    ("ui.callout_arrow_color", "This arrow's colour", "この矢印の色"),
+    (
+        "ui.callout_arrow_color_off",
+        "The callout's colour again",
+        "注記の色に戻す",
+    ),
     ("ui.callout_text", "A callout's text", "注記の文字"),
     (
         "ui.drag_row",

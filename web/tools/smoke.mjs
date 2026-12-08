@@ -347,6 +347,16 @@ function check(ok, what) {
     more >= 1 && (await until(() => page.evaluate((m) => document.querySelectorAll('.callout-more').length === m, more))),
     `callout: arrows to the picked lines (${more}), listed`,
   );
+  // an arrow's own colour, then the callout's again
+  await page.evaluate(() => {
+    const e = document.querySelector('.callout-more input.callout-more-color');
+    e.value = '#ff0000';
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.more?.[0]?.color === '#ff0000')), "callout: an arrow's own colour");
+  await until(() => page.evaluate(() => !!document.querySelector('.callout-more button.callout-more-color-off')));
+  await page.evaluate(() => document.querySelector('.callout-more button.callout-more-color-off').click());
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.more?.[0]?.color === null)), "callout: the arrow in the callout's colour again");
   await page.evaluate(() => document.querySelector('.callout-more button.callout-more-remove').click());
   check(await until(() => page.evaluate((m) => (window.__wsk.state()?.callouts?.[0]?.more ?? []).length === m - 1, more)), 'callout: an arrow taken away');
   await page.evaluate(() => {
@@ -356,6 +366,13 @@ function check(ok, what) {
   });
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts?.[0]?.size ?? [])[0] === 240)), 'callout: its box made bigger');
   check((await colours(page)) > 4, 'synth: still drawn with a bigger callout');
+  // narrower than its text: wrapped, still drawn
+  await page.evaluate(() => {
+    const c = window.__wsk.state().callouts[0];
+    window.__wsk.cmd({ ResizeCallout: { id: c.id, size: [30, 16] } });
+  });
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts?.[0]?.size ?? [])[0] === 30)), 'callout: its box narrower than its text');
+  check((await colours(page)) > 4, 'synth: still drawn with its text wrapped');
   await until(() => page.evaluate(() => !!document.querySelector('.callout button.callout-fit')));
   await page.evaluate(() => document.querySelector('.callout button.callout-fit').click());
   check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.size == null)), 'callout: its box back to its text');

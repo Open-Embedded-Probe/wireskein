@@ -422,8 +422,8 @@ pub enum Command {
         line: Option<String>,
     },
     RemoveCallout(CalloutId),
-    /// a callout's box made this size in pixels (at least `callouts::MIN_W` × `MIN_H`; never smaller than its text),
-    /// None: as large as its text
+    /// a callout's box made this size in pixels (at least `callouts::MIN_W` × `MIN_H`): its text wrapped to the
+    /// width, the box never shorter than the wrapped text; None: as large as its text
     ResizeCallout {
         id: CalloutId,
         size: Option<(f32, f32)>,
@@ -443,6 +443,12 @@ pub enum Command {
     RemoveCalloutArrow {
         id: CalloutId,
         k: usize,
+    },
+    /// a callout's other arrow `k` drawn in this colour (None: the callout's)
+    SetCalloutArrowColor {
+        id: CalloutId,
+        k: usize,
+        color: Option<Rgba>,
     },
     RenameMarker {
         id: MarkerId,

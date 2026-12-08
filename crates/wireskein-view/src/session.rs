@@ -3393,6 +3393,7 @@ impl Session {
                             t: c.t,
                             end: c.end,
                             line: Some(l),
+                            color: None,
                         });
                     }
                 }
@@ -3428,6 +3429,13 @@ impl Session {
                 self.edit_callout(id, |c| {
                     c.more.remove(k);
                 })?
+            }
+            C::SetCalloutArrowColor { id, k, color } => {
+                let c = self.doc()?.callouts.get(id).ok_or("no such callout")?;
+                if k >= c.more.len() {
+                    return Err("no such arrow".into());
+                }
+                self.edit_callout(id, |c| c.more[k].color = color)?
             }
             C::RemoveCallout(id) => {
                 let d = self.doc_mut()?;

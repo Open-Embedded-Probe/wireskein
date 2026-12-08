@@ -716,6 +716,17 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
             for (k, m) in c.more.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
+                    // its colour (the callout's until one is chosen)
+                    let mut mc = m.color.or(c.color).map(rgba).unwrap_or(cx.u.pal.accent);
+                    let r = ui.color_edit_button_srgba(&mut mc);
+                    read_as(ui, &r, tr(cx, "ui.callout_arrow_color"));
+                    if r.changed() {
+                        cmds.push(Command::SetCalloutArrowColor {
+                            id: c.id,
+                            k,
+                            color: Some(to_rgba(mc)),
+                        });
+                    }
                     let when = match m.end {
                         Some(e) => format!("↗ {} – {}", axis.label(m.t as f64), axis.label(e as f64)),
                         None => format!("↗ {}", axis.label(m.t as f64)),
@@ -728,6 +739,18 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                         None => tr(cx, "ui.callout_axis").to_string(),
                     };
                     ui.label(RichText::new(line).color(cx.u.pal.dim));
+                    if m.color.is_some()
+                        && ui
+                            .small_button("◌")
+                            .on_hover_text(tr(cx, "ui.callout_arrow_color_off"))
+                            .clicked()
+                    {
+                        cmds.push(Command::SetCalloutArrowColor {
+                            id: c.id,
+                            k,
+                            color: None,
+                        });
+                    }
                     if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
                         cmds.push(Command::RemoveCalloutArrow { id: c.id, k });
                     }

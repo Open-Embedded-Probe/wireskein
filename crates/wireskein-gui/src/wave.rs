@@ -837,22 +837,27 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             cp.line_segment([band.left_top(), band.left_bottom()], stroke);
             cp.line_segment([band.right_top(), band.right_bottom()], stroke);
         }
-        // its other arrows' ranges, as its first's
+        // its other arrows' ranges, as its first's, each in its arrow's colour
         for m in &c.more {
             if let Some((x0, x1)) = m.span {
+                let mc = m.color.map(rgba).unwrap_or(col);
+                let ms = Stroke::new(1.5, mc);
                 let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
                 let band = Rect::from_min_max(at((x0, ly)), at((x1.max(x0 + 1.0), ly + lh)));
-                cp.rect_filled(band, 0.0, col.gamma_multiply(0.18));
-                cp.line_segment([band.left_top(), band.left_bottom()], stroke);
-                cp.line_segment([band.right_top(), band.right_bottom()], stroke);
+                cp.rect_filled(band, 0.0, mc.gamma_multiply(0.18));
+                cp.line_segment([band.left_top(), band.left_bottom()], ms);
+                cp.line_segment([band.right_top(), band.right_bottom()], ms);
             }
         }
-        // an arrow from the box to each tip
-        for t in std::iter::once(c.tip).chain(c.more.iter().map(|m| m.tip)) {
+        // an arrow from the box to each tip (another arrow in its own colour, else the callout's)
+        let tips =
+            std::iter::once((c.tip, col)).chain(c.more.iter().map(|m| (m.tip, m.color.map(rgba).unwrap_or(col))));
+        for (t, ac) in tips {
+            let s = Stroke::new(1.5, ac);
             let from = wireskein_view::callouts::arrow_from(c.bx, t);
-            cp.line_segment([at(from), at(t)], stroke);
+            cp.line_segment([at(from), at(t)], s);
             for h in wireskein_view::callouts::head(from, t, 7.0) {
-                cp.line_segment([at(t), at(h)], stroke);
+                cp.line_segment([at(t), at(h)], s);
             }
         }
         let b = Rect::from_min_max(at((c.bx[0], c.bx[1])), at((c.bx[2], c.bx[3])));
@@ -868,7 +873,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             [k + egui::vec2(-4.0, -2.0), k + egui::vec2(-2.0, -4.0)],
             Stroke::new(1.0, col),
         );
-        for (i, l) in c.text.lines().enumerate() {
+        // its text as wrapped to the box (`CalloutShape::lines`)
+        for (i, l) in c.lines.iter().enumerate() {
             cp.text(
                 b.min + egui::vec2(5.0, 3.0 + i as f32 * wireskein_view::callouts::LINE_PX),
                 Align2::LEFT_TOP,

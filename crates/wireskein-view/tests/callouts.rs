@@ -362,7 +362,7 @@ fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
     let id = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().id;
     // no line picked: no arrow to add
     assert!(s.apply(Command::AddCalloutArrows(id)).is_err());
-    // its box's corner dragged: larger, its upper left corner where it was; never below its text
+    // its box's corner dragged: larger, its upper left corner where it was; narrower than its text: wrapped
     let scene = s.scene(V, 7.0).unwrap();
     let now = scene.callouts[0].clone();
     let corner = callout_at(&scene.callouts, now.bx[2], now.bx[3]);
@@ -383,8 +383,33 @@ fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
     for c in wireskein_view::scene::resize_callout(&now, (now.bx[0] + 1.0, now.bx[1] + 1.0)) {
         s.apply(c).unwrap();
     }
-    let b = s.scene(V, 7.0).unwrap().callouts[0].bx;
-    assert!(b[2] - b[0] >= now.bx[2] - now.bx[0] - 0.5, "{b:?}");
+    let sh = s.scene(V, 7.0).unwrap().callouts[0].clone();
+    let b = sh.bx;
+    assert_eq!(b[2] - b[0], wireskein_view::callouts::MIN_W, "{b:?}");
+    assert!(
+        (b[0] - now.bx[0]).abs() < 1.0 && (b[1] - now.bx[1]).abs() < 1.0,
+        "{b:?}"
+    );
+    // 24 px at 7 a column: 2 columns ("gl", "it", "ch"), the box as tall as the three lines
+    assert_eq!(sh.lines, ["gl", "it", "ch"]);
+    assert_eq!(b[3] - b[1], 3.0 * wireskein_view::callouts::LINE_PX + 6.0);
+    // a width of its own: wrapped at a space
+    s.apply(Command::SetCalloutText {
+        id,
+        text: "a glitch here".into(),
+    })
+    .unwrap();
+    s.apply(Command::ResizeCallout {
+        id,
+        size: Some((70.0, 16.0)),
+    })
+    .unwrap();
+    assert_eq!(s.scene(V, 7.0).unwrap().callouts[0].lines, ["a glitch", "here"]);
+    s.apply(Command::SetCalloutText {
+        id,
+        text: "glitch".into(),
+    })
+    .unwrap();
     // back to its text's size
     s.apply(Command::ResizeCallout { id, size: None }).unwrap();
     assert_eq!(s.doc.as_ref().unwrap().callouts.get(id).unwrap().size, None);
@@ -398,6 +423,29 @@ fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
     assert_eq!(c.more.len(), 1);
     assert_eq!((c.more[0].t, c.more[0].line.as_deref()), (3000, Some("clk")));
     assert!(s.apply(Command::AddCalloutArrows(id)).is_err());
+    // its own colour: drawn so (the first arrow and the box the callout's); back to the callout's; no such arrow
+    let red = wireskein_view::layout::Rgba([255, 0, 0, 255]);
+    s.apply(Command::SetCalloutArrowColor {
+        id,
+        k: 0,
+        color: Some(red),
+    })
+    .unwrap();
+    let sh = s.scene(V, 7.0).unwrap().callouts[0].clone();
+    assert_eq!((sh.more[0].color, sh.color), (Some(red), None));
+    let j = s.doc.as_ref().unwrap().callouts.to_file(None);
+    assert_eq!(j[0].get("more").list()[0].get("color").s(), Some("#ff0000"));
+    s.apply(Command::SetCalloutArrowColor { id, k: 0, color: None })
+        .unwrap();
+    assert_eq!(s.scene(V, 7.0).unwrap().callouts[0].more[0].color, None);
+    assert!(
+        s.apply(Command::SetCalloutArrowColor {
+            id,
+            k: 1,
+            color: Some(red)
+        })
+        .is_err()
+    );
     // drawn: its tip on clk's lane, taken by the pointer and dragged elsewhere
     let scene = s.scene(V, 7.0).unwrap();
     let sh = scene.callouts[0].clone();

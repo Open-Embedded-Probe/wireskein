@@ -158,7 +158,7 @@ export function MarkersPanel() {
           text: string;
           color: string | null;
           size: [number, number] | null;
-          more: { at: string; until: string | null; t: number; end: number | null; line: string | null }[];
+          more: { at: string; until: string | null; t: number; end: number | null; line: string | null; color: string | null }[];
         }) => (
           <div class="callout">
             <div class="row">
@@ -186,11 +186,23 @@ export function MarkersPanel() {
             <For each={c.more}>
               {(m, k) => (
                 <div class="row callout-more">
+                  <input
+                    type="color"
+                    class="callout-more-color"
+                    title={t('ui.callout_arrow_color')}
+                    value={m.color ?? c.color ?? '#3b8ef2'}
+                    onChange={(e) => cmd({ SetCalloutArrowColor: { id: c.id, k: k(), color: rgbOf(e.currentTarget.value) } })}
+                  />
                   <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ CenterOn: { t: m.end !== null ? (m.t + m.end) / 2 : m.t } }))}>
                     ↗ {m.at}
                     {m.until ? ` – ${m.until}` : ''}
                   </a>
                   <span class="dim">{m.line ?? t('ui.callout_axis')}</span>
+                  <Show when={m.color}>
+                    <button class="callout-more-color-off" title={t('ui.callout_arrow_color_off')} onClick={() => cmd({ SetCalloutArrowColor: { id: c.id, k: k(), color: null } })}>
+                      ◌
+                    </button>
+                  </Show>
                   <button class="callout-more-remove" title={t('ui.remove')} onClick={() => cmd({ RemoveCalloutArrow: { id: c.id, k: k() } })}>×</button>
                 </div>
               )}
