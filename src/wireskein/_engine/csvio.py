@@ -83,6 +83,66 @@ def shown_of_layout(data: bytes | None) -> dict:
     return out
 
 
+def thresholds_of_layout(data: bytes | None) -> list[tuple[str, str, float, float]]:
+    """The digital lines a viewer makes from analog ones by a threshold, from a view/layout.json's `derived`
+    (wireskein-format §5.5): [(name, from, low, high)] (those not read left out; wireskein-io's
+    `csv::thresholds_of_layout`)."""
+    import json
+    if not data:
+        return []
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return []
+    if not isinstance(doc, dict) or doc.get("format") != "wireskein-view-layout/1":
+        return []
+    lay = doc.get("layout")
+    ds = lay.get("derived") if isinstance(lay, dict) else None
+    num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None   # noqa: E731
+    out: list[tuple[str, str, float, float]] = []
+    for d in ds if isinstance(ds, list) else []:
+        if not isinstance(d, dict) or not isinstance(d.get("name"), str) or not isinstance(d.get("from"), str):
+            continue
+        lo, hi = num(d.get("low")), num(d.get("high"))
+        if lo is None or hi is None or not (math.isfinite(lo) and math.isfinite(hi)) or not d["name"]:
+            continue
+        if any(x[0] == d["name"] for x in out):
+            continue
+        out.append((d["name"], d["from"], min(lo, hi), max(lo, hi)))
+    return out
+
+
+def threshold_edges(low: float, high: float, vals, ticks, end: int) -> tuple[int, list[int]]:
+    """A threshold's line from its analog line's values as shown (`vals`, at `ticks`): its level at tick 0 and its
+    changes in (0, end). It starts high when its first sample is above the middle of the two; samples that are not
+    numbers leave it as it is; two changes at one tick are none (wireskein-io's `csv::threshold_edges`)."""
+    mid = (low + high) / 2
+    level, initial, edges = None, 0, []
+    for v, t in zip(vals.tolist(), ticks.tolist()):
+        if not math.isfinite(v):
+            continue
+        if level is None:
+            level = initial = int(v > mid)
+            continue
+        if level == 0 and v > high:
+            to = 1
+        elif level == 1 and v < low:
+            to = 0
+        else:
+            continue
+        level = to
+        if t <= 0:
+            initial = to
+            continue
+        if t >= end:
+            break
+        if edges and edges[-1] >= t:
+            edges.pop()
+        else:
+            edges.append(t)
+    return initial, edges
+
+
 def capture_csv(cap: Capture, every: float | None = None) -> str:
     hid = [t.name for t in cap.events if t.hidden]
     if hid:
@@ -96,10 +156,36 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
         heads.append(_field(ch.name))
         levels.append(int(ch.initial) ^ (int(np.count_nonzero(e <= 0)) & 1))
         ev.extend((int(t), k, 0.0) for t in e[(e > 0) & (e < b)])
-    nd = len(cap.channels)
+    # the analog lines as the recording's viewer layout shows them (probe, offset, unit), and the digital lines it
+    # makes from them by a threshold, after the recording's own (one named as a line of the recording, or from a
+    # line that is not one of its analog ones, left out)
+    layout = (cap.meta.get("extras") or {}).get("view/layout.json")
+    shown = shown_of_layout(layout)
+    taken = {ch.name for ch in cap.channels} | {a.name for a in cap.analog}
+    made = {}
+    ths = [x for x in thresholds_of_layout(layout) if x[0] not in taken]
+    for name, frm, lo, hi in ths:
+        a = next((a for a in cap.analog if a.name == frm), None)
+        if a is None:
+            continue
+        v = a.volts()
+        v = (v if v is not None else a.values).astype(np.float64)
+        if a.name in shown:
+            g, o, _ = shown[a.name]
+            if g != 1.0:
+                v = v * g
+            if o != 0.0:
+                v = v + o
+        made[name] = threshold_edges(lo, hi, v, sample_ticks(a, len(v), tick_hz), b)
+    for name, _, _, _ in ths:
+        if name in made:
+            initial, edges = made[name]
+            k = len(heads)
+            heads.append(_field(name))
+            levels.append(initial)
+            ev.extend((t, k, 0.0) for t in edges)
+    nd = len(heads)
     values: list[float | None] = []
-    # the analog lines as the recording's viewer layout shows them (probe, offset, unit)
-    shown = shown_of_layout((cap.meta.get("extras") or {}).get("view/layout.json"))
     for k, a in enumerate(cap.analog):
         v = a.volts()
         unit = a.unit if v is not None else "raw"

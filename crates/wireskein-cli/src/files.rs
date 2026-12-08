@@ -633,13 +633,16 @@ fn convert_file(
     let all = extras(input)?;
     let n_extras = all.len();
     if is_csv {
-        // the analog lines as the recording's viewer layout shows them (probe, offset, unit)
-        let shown = all
-            .iter()
-            .find(|(n, _)| n == wireskein_io::markers::VIEW_LAYOUT)
+        // the analog lines as the recording's viewer layout shows them (probe, offset, unit), and the digital lines
+        // it makes from them by a threshold
+        let layout = all.iter().find(|(n, _)| n == wireskein_io::markers::VIEW_LAYOUT);
+        let shown = layout
             .map(|(_, d)| wireskein_io::csv::shown_of_layout(d))
             .unwrap_or_default();
-        wireskein_io::csv::write_csv_shown(output, &cap, every, &shown)?
+        let thresholds = layout
+            .map(|(_, d)| wireskein_io::csv::thresholds_of_layout(d))
+            .unwrap_or_default();
+        wireskein_io::csv::write_csv_view(output, &cap, every, &shown, &thresholds)?
     } else {
         wireskein_io::write::write(output, &cap, &ex)?
     }

@@ -261,6 +261,90 @@ pub fn shown_of_layout(data: &[u8]) -> Vec<(String, Shown)> {
     out
 }
 
+/// A digital line a viewer makes from an analog one by a threshold (view/layout.json's `derived`, wireskein-format
+/// §5.5): high once `from`'s value as shown rises above `high`, low once it falls below `low`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Threshold {
+    pub name: String,
+    pub from: String,
+    pub low: f64,
+    pub high: f64,
+}
+
+/// The thresholds a view/layout.json gives (its `derived`; those not read left out); none when it is not one.
+pub fn thresholds_of_layout(data: &[u8]) -> Vec<Threshold> {
+    let Some(l) = crate::markers::view_layout_of(data) else {
+        return vec![];
+    };
+    use crate::j::J;
+    let num = |j: &J| match j {
+        J::Int(i) => Some(*i as f64),
+        J::Float(f) => Some(*f),
+        _ => None,
+    };
+    let mut out: Vec<Threshold> = vec![];
+    for d in l.get("derived").list() {
+        let (Some(name), Some(from)) = (d.get("name").s(), d.get("from").s()) else {
+            continue;
+        };
+        let (Some(low), Some(high)) = (num(d.get("low")), num(d.get("high"))) else {
+            continue;
+        };
+        if !(low.is_finite() && high.is_finite()) || name.is_empty() || out.iter().any(|t| t.name == name) {
+            continue;
+        }
+        out.push(Threshold {
+            name: name.into(),
+            from: from.into(),
+            low: low.min(high),
+            high: low.max(high),
+        });
+    }
+    out
+}
+
+/// A threshold's line from its analog line's samples as shown (`vals`, each at its tick `tick(k)`): its level at
+/// tick 0 and its changes in (0, `end`). It starts high when its first sample is above the middle of the two;
+/// samples that are not numbers leave it as it is; two changes at one tick are none (the view's
+/// `derived::threshold_line`, at the ticks CSV writes the samples at).
+fn threshold_edges(th: &Threshold, vals: &[f64], tick: impl Fn(usize) -> i64, end: i64) -> (u8, Vec<i64>) {
+    let mid = (th.low + th.high) / 2.0;
+    let (mut level, mut initial, mut edges): (Option<u8>, u8, Vec<i64>) = (None, 0, vec![]);
+    for (k, &v) in vals.iter().enumerate() {
+        if !v.is_finite() {
+            continue;
+        }
+        let Some(l) = level else {
+            let l = (v > mid) as u8;
+            level = Some(l);
+            initial = l;
+            continue;
+        };
+        let to = if l == 0 && v > th.high {
+            1
+        } else if l == 1 && v < th.low {
+            0
+        } else {
+            continue;
+        };
+        level = Some(to);
+        let t = tick(k);
+        if t <= 0 {
+            initial = to;
+            continue;
+        }
+        if t >= end {
+            break;
+        }
+        if edges.last().is_some_and(|&e| e >= t) {
+            edges.pop();
+        } else {
+            edges.push(t);
+        }
+    }
+    (initial, edges)
+}
+
 /// `capture_csv`, or with a row every `every` seconds (`--every`: rounded to whole ticks).
 pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, String> {
     capture_csv_shown(cap, every, &[])
@@ -268,6 +352,18 @@ pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, St
 
 /// `capture_csv_every` with the analog lines as a viewer shows them (`shown_of_layout`).
 pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Shown)]) -> Result<String, String> {
+    capture_csv_view(cap, every, shown, &[])
+}
+
+/// `capture_csv_shown` with the digital lines a viewer makes by a threshold (`thresholds_of_layout`) after the
+/// recording's own (one named as a line of the recording, or from a line that is not one of its analog ones, left
+/// out).
+pub fn capture_csv_view(
+    cap: &Capture,
+    every: Option<f64>,
+    shown: &[(String, Shown)],
+    thresholds: &[Threshold],
+) -> Result<String, String> {
     let [p] = cap.parts.as_slice() else {
         return Err(format!(
             "a CSV holds one gapless run, not {} parts: --part K writes one",
@@ -287,7 +383,7 @@ pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Sh
         ));
     }
     let b = p.ticks;
-    let digital: Vec<DigitalCol> = p
+    let mut digital: Vec<DigitalCol> = p
         .lines
         .iter()
         .map(|l| {
@@ -300,6 +396,8 @@ pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Sh
             }
         })
         .collect();
+    // the thresholds' lines, from their analog lines' values as shown
+    let mut made: Vec<(&str, u8, Vec<i64>)> = vec![];
     let analog: Vec<AnalogCol> = p
         .analog
         .iter()
@@ -322,6 +420,10 @@ pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Sh
                     unit = u;
                 }
             }
+            for th in thresholds.iter().filter(|t| t.from == x.name) {
+                let (level, edges) = threshold_edges(th, &vals, |k| sample_tick(x, cap.tick_hz, k), b);
+                made.push((&th.name, level, edges));
+            }
             let mut before = None;
             let mut samples = vec![];
             for (k, &v) in vals.iter().enumerate() {
@@ -339,12 +441,35 @@ pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Sh
             }
         })
         .collect();
+    // in the layout's order, after the recording's lines; a name of the recording's left out
+    let taken = |n: &str| p.lines.iter().any(|l| l.name == n) || p.analog.iter().any(|a| a.name == n);
+    for th in thresholds {
+        if let Some((name, level, edges)) = made.iter().find(|m| m.0 == th.name).filter(|m| !taken(m.0)) {
+            digital.push(DigitalCol {
+                name,
+                level: *level,
+                edges,
+            });
+        }
+    }
     let (num, den) = cap.tick_hz;
     let secs = |t: i64| (t as i128 * den as i128) as f64 / num as f64;
     match every {
         Some(s) => lines_csv_every(&digital, &analog, 0, b, every_ticks(s, cap.tick_hz)?, secs),
         None => lines_csv(&digital, &analog, 0, secs),
     }
+}
+
+/// `capture_csv_view` written to a file.
+pub fn write_csv_view(
+    path: &Path,
+    cap: &Capture,
+    every: Option<f64>,
+    shown: &[(String, Shown)],
+    thresholds: &[Threshold],
+) -> Result<(), String> {
+    let text = capture_csv_view(cap, every, shown, thresholds)?;
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `capture_csv_shown` written to a file.

@@ -305,6 +305,45 @@ def test_convert_to_csv_as_the_layout_shows(tmp_path):
     assert [r.split(",")[v] for r in rows] == [q.split(",")[pv] for q in prows]
 
 
+def test_convert_to_csv_with_the_layouts_thresholds(tmp_path):
+    # the digital lines a viewer makes from analog ones by a threshold (view/layout.json's `derived`, in the unit
+    # shown): convert OUT.csv writes them after the recording's lines, the same text from both command lines; one
+    # named as a line of the recording's, or from a line that is not an analog one, left out
+    f = _rich(tmp_path)
+    plain = tmp_path / "plain.csv"
+    assert py("convert", f, plain, "--part", "0")[2] == 0
+    phead, *prows = plain.read_text().splitlines()
+    pk = phead.split(",").index("T (V)")
+    tv = [float(r.split(",")[pk]) * 10 + 0.5 for r in prows if r.split(",")[pk] != ""]
+    lo, hi = min(tv), max(tv)
+    low, high = lo + (hi - lo) * 0.4, lo + (hi - lo) * 0.6
+    fileformat.put(f, "view/layout.json", {"format": "wireskein-view-layout/1", "layout": {
+        "channels": [{"key": "T", "analog": True, "probe": 10, "offset": 0.5}],
+        "derived": [{"name": "T_d", "from": "T", "low": low, "high": high},
+                    {"name": "A", "from": "T", "low": 0, "high": 0},
+                    {"name": "x", "from": "A", "low": 0, "high": 0}]}})
+    for args in ([], ["--every", "0.00025"]):
+        a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+        p, r = py("convert", f, a, "--part", "0", *args), rs("convert", f, b, "--part", "0", *args)
+        assert (p[2], r[2]) == (0, 0), (p, r)
+        assert a.read_text() == b.read_text()
+    a = tmp_path / "py.csv"
+    py("convert", f, a, "--part", "0")
+    head, *rows = a.read_text().splitlines()
+    cols = head.split(",")
+    assert cols.count("A") == 1 and "x" not in cols, head
+    d, k = cols.index("T_d"), cols.index("T (V)")
+    assert d < k and all(not c.endswith(")") for c in cols[2:d]), head
+    seen = set()
+    for r in rows:
+        c = r.split(",")
+        seen.add(c[d])
+        if c[k] != "":
+            x = float(c[k])
+            assert not (x > high and c[d] != "1") and not (x < low and c[d] != "0"), r
+    assert seen == {"0", "1"}
+
+
 def _csv_of(tmp_path, f):
     """A file of the examples (or "rich") as Python's convert writes its CSV; None where it writes none."""
     if f == "rich":
