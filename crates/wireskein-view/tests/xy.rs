@@ -92,6 +92,64 @@ fn a_sine_against_a_cosine_draws_a_circle() {
 }
 
 #[test]
+fn cursors_on_the_circle_and_the_colours_by_time() {
+    let mut s = open();
+    let v = s.xy_view().unwrap();
+    // a click at the circle's top (u 0.5, w 1): onto the point there, S about 0 and C 1
+    s.apply(Command::Xy(XyCmd::CursorAt {
+        which: 0,
+        u: 0.5,
+        w: 1.0,
+    }))
+    .unwrap();
+    let [x, y] = s.xy.cursors[0].unwrap();
+    assert!(v.points.contains(&(x, y)) && x.abs() < 0.05 && y > 0.99, "{x} {y}");
+    // a click in the middle, far from every point: there, about (0, 0)
+    s.apply(Command::Xy(XyCmd::CursorAt {
+        which: 1,
+        u: 0.5,
+        w: 0.5,
+    }))
+    .unwrap();
+    let [bx, by] = s.xy.cursors[1].unwrap();
+    assert!(bx.abs() < 0.01 && by.abs() < 0.01, "{bx} {by}");
+    let read = v.cursor_texts(&s.xy.cursors);
+    assert_eq!(read.len(), 3);
+    assert!(read[0].starts_with("A: S ") && read[1].starts_with("B: S ") && read[2].starts_with("ΔX "));
+    // set by value; a third cursor and a place not a number refused
+    s.apply(Command::Xy(XyCmd::Cursor {
+        which: 1,
+        at: Some([0.5, -0.5]),
+    }))
+    .unwrap();
+    assert_eq!(s.xy.cursors[1], Some([0.5, -0.5]));
+    assert!(s.apply(Command::Xy(XyCmd::Cursor { which: 2, at: None })).is_err());
+    assert!(
+        s.apply(Command::Xy(XyCmd::CursorAt {
+            which: 0,
+            u: f64::NAN,
+            w: 0.0
+        }))
+        .is_err()
+    );
+    // swapped: the cursors turned over with the lines
+    s.apply(Command::Xy(XyCmd::Swap)).unwrap();
+    assert_eq!(s.xy.cursors[1], Some([-0.5, 0.5]));
+    // another line: let go
+    s.apply(Command::Xy(XyCmd::X(Some("S".into())))).unwrap();
+    assert_eq!(s.xy.cursors, [None, None]);
+    // the colours by time: the first point's time and the last's (the last of S's samples with one of C's nearest:
+    // 40 940, C's last at 40 940)
+    s.apply(Command::Xy(XyCmd::TimeColor(true))).unwrap();
+    assert!(s.xy.time_color);
+    s.apply(Command::Xy(XyCmd::X(None))).unwrap();
+    s.apply(Command::Xy(XyCmd::Y(None))).unwrap();
+    let v = s.xy_view().unwrap();
+    assert_eq!(v.t_range, [0.0, 40_940.0]);
+    assert_eq!(v.time_texts(1e6), [0.0, 40_940e-6].map(wireskein_view::time::fmt_time));
+}
+
+#[test]
 fn one_analog_line_is_not_enough() {
     let mut d = doc();
     d.analog.truncate(1);

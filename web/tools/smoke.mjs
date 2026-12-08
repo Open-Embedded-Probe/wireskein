@@ -325,6 +325,23 @@ function check(ok, what) {
   );
   await page.click('button[data-xy-swap]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.xy?.x === 'M1' && window.__wsk.state()?.tools?.xy?.y === 'A0')), 'xy: X and Y swapped');
+  // coloured by time: the points in pieces; a click puts cursor A, Shift and a click B, read with their difference
+  await page.click('input[data-xy-time-color]');
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.view?.pieces ?? []).length > 1 && document.querySelectorAll('.xy path').length > 1)), 'xy: coloured by time');
+  const xyBox = await page.evaluate(() => {
+    const r = document.querySelector('.xy svg').getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  });
+  await page.mouse.click(xyBox.x + xyBox.w * 0.25, xyBox.y + xyBox.h * 0.75);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(xyBox.x + xyBox.w * 0.75, xyBox.y + xyBox.h * 0.25);
+  await page.keyboard.up('Shift');
+  check(
+    await until(() => page.evaluate(() => document.querySelectorAll('[data-xy-cursor]').length === 2 && document.querySelectorAll('[data-xy-read]').length === 3)),
+    'xy: cursors A and B read',
+  );
+  await page.click('button[data-xy-clear]');
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.cursors ?? []).every((c) => c == null))), 'xy: cursors cleared');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels input.math-expr')));
   await typeIn('table.channels input.math-expr', '');

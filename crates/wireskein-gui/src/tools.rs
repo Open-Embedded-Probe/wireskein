@@ -1949,7 +1949,8 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
 }
 
 /// The XY panel: its X and Y lines (swapped by a button) and scope, the points' count and each line's range, and the
-/// plot: the points joined in their order on a square, the point nearest the pointer read.
+/// plot: the points joined in their order on a square (in one colour or by their time), the point nearest the pointer
+/// read, two cursors put by a click (A) and a right click (B) and read below it with their difference.
 pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
     use wireskein_view::xy::XyCmd;
     let Some(d) = cx.s.doc.as_ref() else {
@@ -1959,6 +1960,7 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
     let mut cmds = vec![];
     let set = cx.s.xy.clone();
     let pal = cx.u.pal;
+    let tick_hz = d.tick_hz;
     let lines: Vec<String> = d.analog.iter().map(|a| a.name.clone()).collect();
     let (x, y) = cx.s.xy_lines();
     let (x, y) = (x.map(|a| a.name.clone()), y.map(|a| a.name.clone()));
@@ -1985,6 +1987,19 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
         if let Some(s) = scope_combo(ui, cx, "xy-scope", set.scope) {
             cmds.push(Command::Xy(XyCmd::Scope(s)));
         }
+        let mut on = set.time_color;
+        if ui.checkbox(&mut on, tr(cx, "xy.time_color")).changed() {
+            cmds.push(Command::Xy(XyCmd::TimeColor(on)));
+        }
+        if set.cursors.iter().any(|c| c.is_some()) {
+            let r = ui.small_button(tr(cx, "xy.cursors_clear"));
+            crate::panels::read_as(ui, &r, tr(cx, "xy.cursors_clear"));
+            if r.clicked() {
+                for which in 0..2 {
+                    cmds.push(Command::Xy(XyCmd::Cursor { which, at: None }));
+                }
+            }
+        }
     });
     match cx.s.xy_view() {
         None => {
@@ -2003,7 +2018,13 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
                     ui.label(t);
                 }
             });
-            plot(ui, cx, &v);
+            plot(ui, cx, &v, &set, &mut cmds);
+            if set.time_color {
+                legend(ui, cx, &v, tick_hz);
+            }
+            for t in v.cursor_texts(&set.cursors) {
+                ui.label(t);
+            }
         }
     }
     ui.label(RichText::new(tr(cx, "xy.hint")).color(pal.dim).small());
@@ -2011,14 +2032,42 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
         cx.run(c);
     }
 
-    /// The square: a grid at quarters, the points joined, the point nearest the pointer marked and read.
-    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::xy::XyView) {
+    /// The colours by time: a bar from the first point's to the last's, their times at its ends.
+    fn legend(ui: &mut egui::Ui, cx: &Ctx, v: &wireskein_view::xy::XyView, tick_hz: f64) {
+        let pal = cx.u.pal;
+        let [a, b] = v.time_texts(tick_hz);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(a).color(pal.dim).small());
+            let (resp, painter) = ui.allocate_painter(vec2(120.0, 8.0), Sense::hover());
+            let r = resp.rect;
+            let n = 24;
+            for i in 0..n {
+                let [cr, cg, cb] = wireskein_view::xy::time_color(i as f64 / (n - 1) as f64);
+                let x0 = r.left() + r.width() * i as f32 / n as f32;
+                let x1 = r.left() + r.width() * (i + 1) as f32 / n as f32;
+                let cell = egui::Rect::from_min_max(pos2(x0, r.top()), pos2(x1, r.bottom()));
+                painter.rect_filled(cell, 0.0, egui::Color32::from_rgb(cr, cg, cb));
+            }
+            ui.label(RichText::new(b).color(pal.dim).small());
+        });
+    }
+
+    /// The square: a grid at quarters, the points joined (in the accent colour, or each piece in its time's), the
+    /// cursors (a click puts A at the point nearest it or at its place, a right click B), the point nearest the
+    /// pointer marked and read.
+    fn plot(
+        ui: &mut egui::Ui,
+        cx: &Ctx,
+        v: &wireskein_view::xy::XyView,
+        set: &wireskein_view::xy::XySet,
+        cmds: &mut Vec<Command>,
+    ) {
         let pal = cx.u.pal;
         let side = ui
             .available_width()
             .min(ui.available_height() - 24.0)
             .clamp(120.0, 600.0);
-        let (resp, painter) = ui.allocate_painter(vec2(side, side), Sense::hover());
+        let (resp, painter) = ui.allocate_painter(vec2(side, side), Sense::click());
         let r = resp.rect.shrink(4.0);
         painter.rect_filled(resp.rect, 2.0, pal.lane_alt);
         let at = |(u, w): (f64, f64)| pos2(r.left() + u as f32 * r.width(), r.bottom() - w as f32 * r.height());
@@ -2031,16 +2080,71 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
         let pts: Vec<egui::Pos2> = v.unit_points().map(at).collect();
         if pts.len() == 1 {
             painter.circle_filled(pts[0], 1.5, pal.accent);
+        } else if set.time_color && pts.len() > 1 {
+            // each piece in the colour of its time (the first point's to the last's)
+            let last = (pts.len() - 1) as f64;
+            for (i, w) in pts.windows(2).enumerate() {
+                let [cr, cg, cb] = wireskein_view::xy::time_color(i as f64 / last);
+                painter.line_segment(
+                    [w[0], w[1]],
+                    egui::Stroke::new(1.0, egui::Color32::from_rgb(cr, cg, cb)),
+                );
+            }
         } else if !pts.is_empty() {
             painter.add(egui::Shape::line(pts, egui::Stroke::new(1.0, pal.accent)));
         }
-        if let Some(p) = resp.hover_pos() {
+        // the cursors: a cross of dashed lines over the square each, its name beside it
+        for (k, c) in set.cursors.iter().enumerate() {
+            let Some([x, y]) = c else { continue };
+            let (u, w) = v.unit_of((*x, *y));
+            if !((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&w)) {
+                continue;
+            }
+            let p = at((u, w));
+            let color = pal.cursor[k];
+            let stroke = egui::Stroke::new(1.0, color);
+            painter.extend(egui::Shape::dashed_line(
+                &[pos2(r.left(), p.y), pos2(r.right(), p.y)],
+                stroke,
+                4.0,
+                3.0,
+            ));
+            painter.extend(egui::Shape::dashed_line(
+                &[pos2(p.x, r.top()), pos2(p.x, r.bottom())],
+                stroke,
+                4.0,
+                3.0,
+            ));
+            painter.circle_stroke(p, 3.0, stroke);
+            painter.text(
+                p + vec2(4.0, -4.0),
+                egui::Align2::LEFT_BOTTOM,
+                if k == 0 { "A" } else { "B" },
+                egui::FontId::proportional(11.0),
+                color,
+            );
+        }
+        let pointer = resp.hover_pos().map(|p| {
             let u = ((p.x - r.left()) / r.width()) as f64;
             let w = ((r.bottom() - p.y) / r.height()) as f64;
-            if let Some((i, uq)) = v.nearest(u, w, 0.05) {
-                painter.circle_stroke(at(uq), 3.0, egui::Stroke::new(1.0, pal.warn));
-                resp.on_hover_text_at_pointer(v.point_text(v.points[i]));
+            (u, w)
+        });
+        // a click: the cursor at the point nearest it, else where it is (`XyCmd::CursorAt`)
+        let shift = ui.input(|i| i.modifiers.shift);
+        let (a, b) = (
+            resp.clicked() && !shift,
+            resp.secondary_clicked() || (resp.clicked() && shift),
+        );
+        for (which, clicked) in [(0, a), (1, b)] {
+            if let (true, Some((u, w))) = (clicked, pointer) {
+                cmds.push(Command::Xy(wireskein_view::xy::XyCmd::CursorAt { which, u, w }));
             }
+        }
+        if let Some((u, w)) = pointer
+            && let Some((i, uq)) = v.nearest(u, w, 0.05)
+        {
+            painter.circle_stroke(at(uq), 3.0, egui::Stroke::new(1.0, pal.warn));
+            resp.on_hover_text_at_pointer(v.point_text(v.points[i]));
         }
     }
 }

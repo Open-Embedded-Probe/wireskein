@@ -129,10 +129,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("xy.points", "Points", "点の数"),
     ("xy.of_samples", "of the samples", "サンプルのうち"),
+    ("xy.time_color", "Colour by time", "時刻で色"),
+    ("xy.cursors_clear", "Clear the cursors", "カーソルを消す"),
     (
         "xy.hint",
-        "One analog line against another over the range (the selection's, the view's while none is selected): each sample of X with the sample of Y nearest its time, as shown, joined in their order (at most 4096: every k-th sample past it)",
-        "範囲のアナログの線どうし（選んだ範囲、選んでいなければ表示中）: X のサンプルごとに、時刻の一番近い Y のサンプル（表示の値）。時刻の順に結ぶ（4096 点まで。越えると k 個おき）",
+        "One analog line against another over the range (the selection's, the view's while none is selected): each sample of X with the sample of Y nearest its time, as shown, joined in their order (at most 4096: every k-th sample past it). A click puts cursor A, a right click (or Shift and a click) cursor B, on the point nearest it",
+        "範囲のアナログの線どうし（選んだ範囲、選んでいなければ表示中）: X のサンプルごとに、時刻の一番近い Y のサンプル（表示の値）。時刻の順に結ぶ（4096 点まで。越えると k 個おき）。クリックでカーソル A、右クリック（か Shift とクリック）で B を一番近い点に置く",
     ),
     // the persistence panel
     ("persist.line", "Line", "線"),

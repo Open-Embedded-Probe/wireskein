@@ -1103,6 +1103,13 @@ export function XyPanel() {
   const p = () => st()?.tools?.xy;
   const v = () => p()?.view;
   const S = 1000;
+  // a click on the square puts cursor A, a right click or a click with Shift cursor B: on the point nearest it, else
+  // where it is (the core decides, `CursorAt`)
+  const place = (e: MouseEvent, which: number) => {
+    const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    cmd({ Xy: { CursorAt: { which, u: (e.clientX - r.left) / r.width, w: 1 - (e.clientY - r.top) / r.height } } });
+  };
   return (
     <Show when={st()?.doc} fallback={<None />}>
       <div class="row wrap">
@@ -1120,6 +1127,22 @@ export function XyPanel() {
           ⇄
         </button>
         <ScopeSelect name="xy" now={p()?.scope ?? 'Selection'} on={(s) => cmd({ Xy: { Scope: s } })} />
+        <label>
+          <input type="checkbox" data-xy-time-color checked={!!p()?.time_color} onChange={(e) => cmd({ Xy: { TimeColor: e.currentTarget.checked } })} />{' '}
+          {t('xy.time_color')}
+        </label>
+        <Show when={(p()?.cursors ?? []).some((c: unknown) => c != null)}>
+          <button
+            class="small"
+            data-xy-clear
+            onClick={() => {
+              cmd({ Xy: { Cursor: { which: 0, at: null } } });
+              cmd({ Xy: { Cursor: { which: 1, at: null } } });
+            }}
+          >
+            {t('xy.cursors_clear')}
+          </button>
+        </Show>
       </div>
       <Show when={v()} fallback={<Dim>{t('xy.none')}</Dim>}>
         <div class="row wrap">
@@ -1129,7 +1152,15 @@ export function XyPanel() {
           <For each={v().ranges}>{(r: string) => <span>{r}</span>}</For>
         </div>
         <div class="xy">
-          <svg viewBox={`0 0 ${S} ${S}`} preserveAspectRatio="none">
+          <svg
+            viewBox={`0 0 ${S} ${S}`}
+            preserveAspectRatio="none"
+            onClick={(e) => place(e, e.shiftKey ? 1 : 0)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              place(e, 1);
+            }}
+          >
             <For each={[0.25, 0.5, 0.75]}>
               {(f) => (
                 <>
@@ -1138,9 +1169,29 @@ export function XyPanel() {
                 </>
               )}
             </For>
-            <path d={v().path} />
+            <Show when={(v().pieces ?? []).length > 0} fallback={<path d={v().path} />}>
+              <For each={v().pieces}>{(q: { d: string; color: string }) => <path d={q.d} style={{ stroke: q.color }} />}</For>
+            </Show>
+            <For each={v().cursors ?? []}>
+              {(c: [number, number] | null, i) => (
+                <Show when={c}>
+                  <g class={i() === 0 ? 'cur-a' : 'cur-b'} data-xy-cursor={i() === 0 ? 'A' : 'B'}>
+                    <line x1="0" x2={S} y1={c![1]} y2={c![1]} />
+                    <line x1={c![0]} x2={c![0]} y1="0" y2={S} />
+                  </g>
+                </Show>
+              )}
+            </For>
           </svg>
         </div>
+        <Show when={(v().pieces ?? []).length > 0}>
+          <div class="row xy-legend">
+            <span>{v().times[0]}</span>
+            <i style={{ background: `linear-gradient(to right, ${(p()?.colors ?? []).join(', ')})` }} />
+            <span>{v().times[1]}</span>
+          </div>
+        </Show>
+        <For each={v().read ?? []}>{(r: string) => <div data-xy-read>{r}</div>}</For>
       </Show>
       <Dim>{t('xy.hint')}</Dim>
     </Show>

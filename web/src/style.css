@@ -735,6 +735,28 @@ table.pattern button {
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
+/* the XY cursors: a cross of dashed lines each, in the waveform's cursors' colours; the legend of the colours by time */
+.xy g line {
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+.xy g.cur-a line {
+  stroke: var(--cur-a);
+}
+.xy g.cur-b line {
+  stroke: var(--cur-b);
+}
+.xy-legend {
+  align-items: center;
+  font-size: 11px;
+  color: var(--dim);
+}
+.xy-legend i {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+}
 .xy line.grid {
   stroke: var(--line);
   stroke-width: 1;

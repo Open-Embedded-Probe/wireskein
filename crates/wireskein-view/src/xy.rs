@@ -3,7 +3,9 @@
 //! view's while none is selected, or the whole part) with the Y line's sample nearest its time, as shown (the probe
 //! and offset applied; a math line too), at most `POINTS_MAX` of them (every k-th sample when there are more: the
 //! figure of a periodic signal stays, `XyView::step` says how many). Drawn joined in their order in both apps, on
-//! axes from the least to the most of each.
+//! axes from the least to the most of each; in one colour, or from the first point's colour to the last's
+//! (`XySet::time_color`, `time_color`) so which way it goes and where a figure drifts shows. Two cursors (A and B,
+//! `XySet::cursors`, in the lines' values) read a place each and the difference between them (`XyView::cursor_texts`).
 //!
 //! Worked out when it is asked for and kept until the lines, their samples or the range change (`Session::xy_view`).
 
@@ -22,6 +24,12 @@ pub struct XySet {
     pub x: Option<String>,
     pub y: Option<String>,
     pub scope: Scope,
+    /// the cursors A and B: an X and a Y value each, as shown (let go when the lines change; swapped with them)
+    #[serde(default)]
+    pub cursors: [Option<[f64; 2]>; 2],
+    /// the points coloured by their time (the first one's colour to the last one's), not in one colour
+    #[serde(default)]
+    pub time_color: bool,
     /// whether a panel that is told of every change wants it (the web's, while it is shown)
     #[serde(default)]
     pub on: bool,
@@ -33,6 +41,8 @@ impl Default for XySet {
             x: None,
             y: None,
             scope: Scope::Selection,
+            cursors: [None, None],
+            time_color: false,
             on: false,
         }
     }
@@ -46,7 +56,43 @@ pub enum XyCmd {
     /// X and Y swapped
     Swap,
     Scope(Scope),
+    /// cursor A (0) or B (1) put at an X and a Y value, as shown (None: taken away)
+    Cursor {
+        which: usize,
+        at: Option<[f64; 2]>,
+    },
+    /// cursor A (0) or B (1) put at a place across the plot (u, w from 0 to 1, as `XyView::unit_points`): on the point
+    /// nearest it within `CURSOR_SNAP`, else there (a click on the plot, in both apps)
+    CursorAt {
+        which: usize,
+        u: f64,
+        w: f64,
+    },
+    /// the points coloured by their time or in one colour
+    TimeColor(bool),
     On(bool),
+}
+
+/// How near a point (across the plot, 0 to 1) a cursor put by a click goes onto it.
+pub const CURSOR_SNAP: f64 = 0.03;
+
+/// The colours of the points by their time, at even steps from the first point (0) to the last (1): blue, teal,
+/// yellow, red (seen on a dark and a light background alike, and in that order without a legend's help).
+pub const TIME_COLORS: [[u8; 3]; 4] = [
+    [0x4c, 0x6e, 0xf5],
+    [0x20, 0xc9, 0x97],
+    [0xfa, 0xb0, 0x05],
+    [0xfa, 0x52, 0x52],
+];
+
+/// A point's colour by its time, `f` from 0 (the first point) to 1 (the last): between `TIME_COLORS`.
+pub fn time_color(f: f64) -> [u8; 3] {
+    let n = TIME_COLORS.len() - 1;
+    let x = f.clamp(0.0, 1.0) * n as f64;
+    let i = (x.floor() as usize).min(n - 1);
+    let k = x - i as f64;
+    let (a, b) = (TIME_COLORS[i], TIME_COLORS[i + 1]);
+    [0, 1, 2].map(|c| (a[c] as f64 + (b[c] as f64 - a[c] as f64) * k).round() as u8)
 }
 
 /// The points worked out.
@@ -65,6 +111,8 @@ pub struct XyView {
     /// the least and most of X and of Y over the points
     pub x_range: [f64; 2],
     pub y_range: [f64; 2],
+    /// the times (in ticks) of the first point and the last
+    pub t_range: [f64; 2],
 }
 
 impl XyView {
@@ -76,6 +124,50 @@ impl XyView {
             .iter()
             .map(move |&(x, y)| (u(x, self.x_range), u(y, self.y_range)))
     }
+    /// A value of X and Y across the plot, as `unit_points` (outside 0 to 1 when outside the points' ranges).
+    pub fn unit_of(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let u = |v: f64, [lo, hi]: [f64; 2]| if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+        (u(x, self.x_range), u(y, self.y_range))
+    }
+
+    /// The values of X and Y at a place across the plot (`unit_of` turned round).
+    pub fn value_of(&self, (u, w): (f64, f64)) -> (f64, f64) {
+        let v = |f: f64, [lo, hi]: [f64; 2]| if hi > lo { lo + f * (hi - lo) } else { lo };
+        (v(u, self.x_range), v(w, self.y_range))
+    }
+
+    /// The cursors read: "A: X …, Y …" for each one put, then, with both, "ΔX …, ΔY …" and the slope between them
+    /// ("ΔY/ΔX …", in Y's unit over X's; left out where ΔX is 0).
+    pub fn cursor_texts(&self, cursors: &[Option<[f64; 2]>; 2]) -> Vec<String> {
+        let f = crate::stats::fmt_value;
+        let mut out = vec![];
+        for (name, c) in ["A", "B"].iter().zip(cursors) {
+            if let Some([x, y]) = c {
+                out.push(format!("{name}: {}", self.point_text((*x, *y))));
+            }
+        }
+        if let [Some([x0, y0]), Some([x1, y1])] = cursors {
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let mut t = format!("ΔX {}, ΔY {}", f(dx, &self.x_unit), f(dy, &self.y_unit));
+            if dx != 0.0 {
+                let unit = match (self.x_unit.as_str(), self.y_unit.as_str()) {
+                    (a, b) if a == b => String::new(),
+                    ("", b) => b.to_string(),
+                    (a, b) => format!("{b}/{a}"),
+                };
+                t += &format!(", ΔY/ΔX {}", f(dy / dx, &unit));
+            }
+            out.push(t);
+        }
+        out
+    }
+
+    /// The first point's and the last point's times as text (`tick_hz`: the recording's ticks a second), from the
+    /// start of the recording.
+    pub fn time_texts(&self, tick_hz: f64) -> [String; 2] {
+        self.t_range.map(|t| crate::time::fmt_time(t / tick_hz))
+    }
+
     /// The X and Y lines' ranges as text ("A0: -1.0000 V … 1.0000 V").
     pub fn range_texts(&self) -> [String; 2] {
         let f = crate::stats::fmt_value;
@@ -120,12 +212,17 @@ pub fn xy_of(x: &Samples, y: &Samples, k0: usize, k1: usize) -> XyView {
     let n = k1.saturating_sub(k0);
     let step = n.div_ceil(POINTS_MAX).max(1);
     let mut points = Vec::with_capacity(n / step + 1);
+    let mut t_range = [f64::NAN; 2];
     let mut k = k0;
     while k < k1 {
         let t = x.t0 + k as f64 * x.dt;
         let j = ((t - y.t0) / y.dt).round();
         if j >= 0.0 && (j as usize) < y.len {
             points.push(((x.value)(k), (y.value)(j as usize)));
+            if points.len() == 1 {
+                t_range[0] = t;
+            }
+            t_range[1] = t;
         }
         k += step;
     }
@@ -145,6 +242,7 @@ pub fn xy_of(x: &Samples, y: &Samples, k0: usize, k1: usize) -> XyView {
         points,
         x_range,
         y_range,
+        t_range,
     }
 }
 
@@ -245,10 +343,16 @@ impl Session {
         match c {
             XyCmd::X(l) => {
                 check(self, &l)?;
+                if l != self.xy.x {
+                    self.xy.cursors = [None, None];
+                }
                 self.xy.x = l;
             }
             XyCmd::Y(l) => {
                 check(self, &l)?;
+                if l != self.xy.y {
+                    self.xy.cursors = [None, None];
+                }
                 self.xy.y = l;
             }
             XyCmd::Swap => {
@@ -256,8 +360,38 @@ impl Session {
                 let (x, y) = (x.map(|a| a.name.clone()), y.map(|a| a.name.clone()));
                 self.xy.x = y;
                 self.xy.y = x;
+                // the cursors stay on the same places of the figure, turned over with it
+                for c in self.xy.cursors.iter_mut().flatten() {
+                    c.swap(0, 1);
+                }
             }
             XyCmd::Scope(s) => self.xy.scope = s,
+            XyCmd::Cursor { which, at } => {
+                if which > 1 {
+                    return Err(format!("no cursor {which}"));
+                }
+                if at.is_some_and(|[x, y]| !(x.is_finite() && y.is_finite())) {
+                    return Err(format!("not a place: {at:?}"));
+                }
+                self.xy.cursors[which] = at;
+            }
+            XyCmd::CursorAt { which, u, w } => {
+                if which > 1 {
+                    return Err(format!("no cursor {which}"));
+                }
+                if !(u.is_finite() && w.is_finite()) {
+                    return Err(format!("not a place: {u}, {w}"));
+                }
+                let v = self
+                    .xy_view()
+                    .ok_or_else(|| crate::text::tr("xy.none", self.lang).to_string())?;
+                let (x, y) = match v.nearest(u, w, CURSOR_SNAP) {
+                    Some((i, _)) => v.points[i],
+                    None => v.value_of((u.clamp(0.0, 1.0), w.clamp(0.0, 1.0))),
+                };
+                self.xy.cursors[which] = Some([x, y]);
+            }
+            XyCmd::TimeColor(on) => self.xy.time_color = on,
             XyCmd::On(on) => self.xy.on = on,
         }
         Ok(())
@@ -294,5 +428,47 @@ mod tests {
         // more than the most: every k-th; Y past its end left out
         let v = xy_of(&line("A", 1.0, 10_000, &xs), &line("B", 1.0, 5000, &ys), 0, 10_000);
         assert_eq!((v.step, v.points.len()), (3, 1667));
+        // the first point's time and the last's (the last with Y: 4998)
+        assert_eq!(v.t_range, [0.0, 4998.0]);
+    }
+
+    #[test]
+    fn cursors_read_and_their_difference() {
+        let one = |_: usize| 0.0;
+        let line = |name, unit| Samples {
+            name,
+            unit,
+            t0: 0.0,
+            dt: 1.0,
+            len: 10,
+            value: &one,
+        };
+        let mut v = xy_of(&line("I", "A"), &line("U", "V"), 0, 10);
+        (v.x_range, v.y_range) = ([0.0, 2.0], [-1.0, 1.0]);
+        assert_eq!(v.unit_of((1.0, 0.0)), (0.5, 0.5));
+        assert_eq!(v.value_of((0.25, 1.0)), (0.5, 1.0));
+        let f = crate::stats::fmt_value;
+        assert!(v.cursor_texts(&[None, None]).is_empty());
+        let t = v.cursor_texts(&[None, Some([0.5, 0.25])]);
+        assert_eq!(t, vec![format!("B: I {}, U {}", f(0.5, "A"), f(0.25, "V"))]);
+        // both: the difference and the slope, in volts over amperes
+        let t = v.cursor_texts(&[Some([0.5, 0.25]), Some([1.5, 1.25])]);
+        assert_eq!(t.len(), 3);
+        assert_eq!(
+            t[2],
+            format!("ΔX {}, ΔY {}, ΔY/ΔX {}", f(1.0, "A"), f(1.0, "V"), f(1.0, "V/A"))
+        );
+        // a ΔX of 0: no slope
+        let t = v.cursor_texts(&[Some([0.5, 0.25]), Some([0.5, 1.25])]);
+        assert!(!t[2].contains("ΔY/ΔX"));
+    }
+
+    #[test]
+    fn colours_by_time_from_the_first_to_the_last() {
+        assert_eq!(time_color(0.0), TIME_COLORS[0]);
+        assert_eq!(time_color(1.0), TIME_COLORS[3]);
+        assert_eq!(time_color(1.0 / 3.0), TIME_COLORS[1]);
+        assert_eq!(time_color(-1.0), TIME_COLORS[0]);
+        assert_eq!(time_color(1.0 / 6.0), [0x36, 0x9c, 0xc6]);
     }
 }

@@ -74,8 +74,13 @@ pub fn period_rows(s: &Session, first: usize, count: usize) -> Value {
 /// The XY panel's square, in its own units (the SVG's view box).
 const XY_SIDE: f64 = 1000.0;
 
+/// The pieces the points are drawn in when coloured by their time (each one path in its colour).
+const XY_PIECES: usize = 24;
+
 /// The XY panel's state: its settings, the analog lines, and the points as an SVG path on a `XY_SIDE` square (Y
-/// upward), with their count and each line's range as text; worked out only while the panel is shown (`on`).
+/// upward; coloured by time: `XY_PIECES` paths each in its colour, the first and last point's times), with their
+/// count and each line's range as text, and the cursors where they are on the square (None: not put, or outside it)
+/// and read; worked out only while the panel is shown (`on`).
 fn xy(s: &Session) -> Value {
     use std::fmt::Write;
     let set = &s.xy;
@@ -85,24 +90,63 @@ fn xy(s: &Session) -> Value {
         .map(|d| d.analog.iter().map(|a| a.name.as_str()).collect())
         .unwrap_or_default();
     let (x, y) = s.xy_lines();
+    let tick_hz = s.doc.as_ref().map_or(1.0, |d| d.tick_hz);
     let view = set.on.then(|| s.xy_view()).flatten().map(|v| {
-        let mut path = String::new();
-        for (i, (u, w)) in v.unit_points().enumerate() {
-            let c = if i == 0 { 'M' } else { 'L' };
-            let _ = write!(path, "{c}{:.0} {:.0}", u * XY_SIDE, (1.0 - w) * XY_SIDE);
-        }
+        let at: Vec<(f64, f64)> = v
+            .unit_points()
+            .map(|(u, w)| (u * XY_SIDE, (1.0 - w) * XY_SIDE))
+            .collect();
+        let path_of = |pts: &[(f64, f64)]| {
+            let mut path = String::new();
+            for (i, (a, b)) in pts.iter().enumerate() {
+                let c = if i == 0 { 'M' } else { 'L' };
+                let _ = write!(path, "{c}{a:.0} {b:.0}");
+            }
+            path
+        };
+        // by time: pieces of the points, each sharing its last point with the next one's first, in the colour of its
+        // middle's time
+        let pieces: Vec<Value> = if set.time_color && at.len() > 1 {
+            let n = at.len() - 1;
+            let k = XY_PIECES.min(n);
+            (0..k)
+                .map(|p| {
+                    let (a, b) = (p * n / k, (p + 1) * n / k);
+                    let [r, g, bl] = wireskein_view::xy::time_color((a + b) as f64 / 2.0 / n as f64);
+                    json!({"d": path_of(&at[a..=b]), "color": format!("#{r:02x}{g:02x}{bl:02x}")})
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let cursors: Vec<Value> = set
+            .cursors
+            .iter()
+            .map(|c| {
+                c.map(|[cx, cy]| v.unit_of((cx, cy)))
+                    .filter(|(u, w)| (0.0..=1.0).contains(u) && (0.0..=1.0).contains(w))
+                    .map_or(Value::Null, |(u, w)| json!([u * XY_SIDE, (1.0 - w) * XY_SIDE]))
+            })
+            .collect();
         json!({
             "n": v.n,
             "points": v.points.len(),
             "step": v.step,
-            "path": path,
+            "path": path_of(&at),
+            "pieces": pieces,
+            "times": v.time_texts(tick_hz),
             "ranges": v.range_texts(),
+            "cursors": cursors,
+            "read": v.cursor_texts(&set.cursors),
         })
     });
     json!({
         "x": x.map(|a| a.name.clone()),
         "y": y.map(|a| a.name.clone()),
         "scope": set.scope,
+        "time_color": set.time_color,
+        "cursors": set.cursors,
+        "colors": wireskein_view::xy::TIME_COLORS.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")),
         "on": set.on,
         "lines": lines,
         "view": view,

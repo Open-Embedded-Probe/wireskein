@@ -123,7 +123,7 @@ Unreleased、bench/notes/2026-11-25-gui-study.ja.md §18.4〜§18.35。
 | 全周期の測定（周期ごとの表） | × | × | ◎ 100 万周期まで、並べ替え・CSV | ◎ 全周期の表とヒストグラム、2 つの線の間の遅れ | should | ★ |
 | 参照波形（取っておく線） | × | × | ◎ | ○ 2 つ目の記録を同じ時間軸に（比べる記録。演算の線も主の記録の式か自分の式で、§18.78。閾値の線も同じ規則で、§18.81） | could | |
 | マスクの試験 | × | × | ◎ 波形から自動でマスク、失敗の数 | × | could | 試験と繋ぐなら verify の側で★ |
-| XY | × | ◎ リサージュ | ◎ | ○ XY のパネル（アナログの線どうし、範囲を選んで、4096 点まで、⇄ で入れ替え、E・W、§18.89） | could | |
+| XY | × | ◎ リサージュ | ◎ | ○ XY のパネル（アナログの線どうし、範囲を選んで、4096 点まで、⇄ で入れ替え、E・W、§18.89。カーソル 2 つと差・傾き、時刻で色、§18.93） | could | |
 | 閾値でデジタルに直す | ◎ MSO（閾値とヒステリシス） | × | ◎ 復号の閾値・ヒステリシス | ◎ 閾値とヒステリシスで `名前_d`（E・W、`view/layout.json`、解析・検索・測定・CSV が読む。§18.57）。演算の線からも（§18.63）、CLI の `convert OUT.csv` にも（§18.65） | should | アナログを持つ機材で |
 
 出典: https://github.com/saleae/gitbook-docs（navigating-your-data）、https://www.saleae.com/logic-mso 、https://discuss.saleae.com/t/missing-mso-features/3671 、https://www.dreamsourcelab.com/doc/DSView_User_Guide.pdf（§3）、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§5.1・§6.4・§7.2〜7.7）
