@@ -675,7 +675,7 @@ function check(ok, what) {
   // a range analyzed alone (the selection's, from the analysis panel; the worker reads it), then all of the part
   await S(() => window.__wsk.showPanel('analysis'));
   await S(() => window.wireskein.command({ SelectRange: { t0: 0, t1: 2000 } }));
-  await until(() => S(() => document.querySelector('button[data-analyze-selection]') && !document.querySelector('button[data-analyze-selection]').disabled));
+  check(!!(await until(() => S(() => document.querySelector('button[data-analyze-selection]') && !document.querySelector('button[data-analyze-selection]').disabled))), 'range: the selection by a script shown');
   await S(() => document.querySelector('button[data-analyze-selection]').click());
   const ar = await until(() => S(() => window.__wsk.state()?.analysis_range));
   check(ar?.t0 === 0 && ar?.t1 === 2000, `range: the selection analyzed alone (${JSON.stringify(ar)})`);

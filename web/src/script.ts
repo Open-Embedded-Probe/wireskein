@@ -11,7 +11,7 @@
 //   wireskein.on('analysis', (e) => ...)                             -> as they come (also a `wireskein-event`)
 //   await wireskein.events({since: 0, kinds: ['marker'], timeout: 10})
 
-import { closeTab, cmd, detachTab, moveTab, newTab, renameTab, requestTab, st, switchTab, tabKeyAt, tabsInfo, uiAction } from './core';
+import { closeTab, cmd, detachTab, moveTab, newTab, renameTab, requestDraw, requestTab, st, switchTab, tabKeyAt, tabsInfo, uiAction } from './core';
 import { KINDS, eventsSince, on } from './events';
 import { screenshot, type ShotAsk } from './shot';
 import { download, openFile, openUrl } from './files';
@@ -90,8 +90,12 @@ async function request(method: string, path: string, opts: { query?: Record<stri
     body: body === undefined ? '' : JSON.stringify(body),
     timeout: typeof body?.timeout === 'number' ? body.timeout : undefined,
   });
-  // what only the screen does (a panel brought forward): for the tab in front
-  if (key === tabKeyAt()) for (const a of r.ui ?? []) uiAction(a);
+  // what only the screen does (a panel brought forward): for the tab in front, drawn again with the state it left (a
+  // frame brings the panels' state too)
+  if (key === tabKeyAt()) {
+    for (const a of r.ui ?? []) uiAction(a);
+    requestDraw();
+  }
   return { status: r.status, body: r.body };
 }
 
