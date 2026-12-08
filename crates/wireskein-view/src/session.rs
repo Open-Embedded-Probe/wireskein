@@ -1484,17 +1484,11 @@ impl Session {
                 .as_ref()
                 .is_some_and(|d| d.markers.dirty && !matches!(d.source, crate::document::Source::Memory(_))),
             // a verdict of another part: that part read again as `OpenPart`
-            C::ShowSection(i) => {
-                self.run.is_none()
-                    && self.doc.as_ref().is_some_and(|d| {
-                        d.markers.dirty
-                            && !matches!(d.source, crate::document::Source::Memory(_))
-                            && d.verdicts
-                                .get(*i)
-                                .and_then(|v| d.part_of_number(v.part))
-                                .is_some_and(|k| k != d.part)
-                    })
-            }
+            C::ShowSection(i) => self.run.is_none() && self.verdict_elsewhere(*i),
+            C::ShowCompared { path } => match self.compared_target(path) {
+                Some(Compared::Verdict(i)) => self.verdict_elsewhere(i),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -1726,7 +1720,7 @@ impl Session {
     /// buses given by hand stay (the same lines).
     fn crop(&mut self, a: Tick, b: Tick) -> Result<(), String> {
         use wireskein_io::j::J;
-        use wireskein_io::markers::{MARKERS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
+        use wireskein_io::markers::{MARKERS, VIEW_ANALYSIS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
         let d = self.doc()?;
         let cap = crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
         let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
@@ -1742,6 +1736,12 @@ impl Session {
             .map(|(_, x)| parse(x))
             .collect::<Result<Vec<J>, String>>()?;
         let (hints, measures) = (d.view_hints.clone(), d.view_measures.clone());
+        // the range analyzed alone: the cut's own (the carried entry cut to it), as its markers are
+        let analysis = carried
+            .iter()
+            .find(|(n, _)| n == VIEW_ANALYSIS)
+            .and_then(|(_, v)| wireskein_io::markers::view_analysis_of(v))
+            .and_then(|j| serde_json::from_str::<serde_json::Value>(&j.dumps()).ok());
         let mut doc = Document::from_capture(
             cap.clone(),
             &title,
@@ -1757,10 +1757,11 @@ impl Session {
         // (the markers and the view's entries go with the session's, written at the save)
         doc.carried = carried
             .into_iter()
-            .filter(|(n, _)| ![MARKERS, VIEW_HINTS, VIEW_MEASURES, VIEW_LAYOUT].contains(&n.as_str()))
+            .filter(|(n, _)| ![MARKERS, VIEW_HINTS, VIEW_MEASURES, VIEW_LAYOUT, VIEW_ANALYSIS].contains(&n.as_str()))
             .collect();
         doc.view_hints = hints;
         doc.view_measures = measures;
+        doc.keep_analysis(analysis);
         doc.markers.dirty = false;
         self.drop_run();
         self.open(doc);
@@ -2311,9 +2312,54 @@ impl Session {
     }
 
     /// A section of the run shown (its capture opened when another is open).
+    /// Whether verdict `i` of the recording is on another part than the one in view, with markers not written
+    /// back (showing it reads that part again: asked first).
+    fn verdict_elsewhere(&self, i: usize) -> bool {
+        self.doc.as_ref().is_some_and(|d| {
+            d.markers.dirty
+                && !matches!(d.source, crate::document::Source::Memory(_))
+                && d.verdicts
+                    .get(i)
+                    .and_then(|v| d.part_of_number(v.part))
+                    .is_some_and(|k| k != d.part)
+        })
+    }
+
+    /// Where a row of the run beside the recording's verdicts goes (`Command::ShowCompared`): the run's section of
+    /// that path on this recording (the part in view first), else the recording's verdict (the part in view first).
+    fn compared_target(&self, path: &str) -> Option<Compared> {
+        let d = self.doc.as_ref()?;
+        let part = d.part_number();
+        let file = self.file_name();
+        if let Some(r) = &self.run {
+            let mine: Vec<(usize, &crate::run::RunSection)> = r
+                .sections
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.path == path && s.file.is_some() && s.file == file)
+                .collect();
+            if let Some((i, _)) = mine.iter().find(|(_, s)| s.part == part).or(mine.first()) {
+                return Some(Compared::Run(*i));
+            }
+        }
+        let v: Vec<(usize, &crate::run::RunSection)> =
+            d.verdicts.iter().enumerate().filter(|(_, s)| s.path == path).collect();
+        v.iter()
+            .find(|(_, s)| s.part == part)
+            .or(v.first())
+            .map(|(i, _)| Compared::Verdict(*i))
+    }
+
     fn show_section(&mut self, i: usize) -> Result<(), String> {
         if self.run.is_none() {
-            // a verdict of the recording open: its part opened first when another is in view
+            return self.show_verdict(i);
+        }
+        self.show_run_section(i)
+    }
+
+    /// Verdict `i` of the recording open shown: its part opened first when another is in view.
+    fn show_verdict(&mut self, i: usize) -> Result<(), String> {
+        {
             let d = self.doc()?;
             let s = d.verdicts.get(i).ok_or("no such section")?;
             let window = s.window;
@@ -2329,8 +2375,12 @@ impl Session {
             let pad = ((b - a) as f64 * 0.05).max(1.0);
             let w = self.view().vp.width;
             self.set_view(Viewport::showing(a as f64 - pad, b as f64 + pad, w), true);
-            return Ok(());
+            Ok(())
         }
+    }
+
+    /// Section `i` of the run shown (its capture opened first when it is not the one in view).
+    fn show_run_section(&mut self, i: usize) -> Result<(), String> {
         let s = self
             .run
             .as_ref()
@@ -2833,6 +2883,11 @@ impl Session {
             C::NextNg => self.jump_ng(true)?,
             C::PrevNg => self.jump_ng(false)?,
             C::ShowSection(i) => self.show_section(i)?,
+            C::ShowCompared { path } => match self.compared_target(&path) {
+                Some(Compared::Run(i)) => self.show_run_section(i)?,
+                Some(Compared::Verdict(i)) => self.show_verdict(i)?,
+                None => return Err(format!("no section {path}")),
+            },
             C::Analyze { hints } => {
                 let j = self.doc()?.analysis_job(hints);
                 self.manual.clear();
@@ -2845,7 +2900,7 @@ impl Session {
                 if r.is_some_and(|(a, b)| b <= a) {
                     return Err("an empty range".into());
                 }
-                d.analysis_range = r;
+                d.set_analysis_range(r);
                 self.decode_manual()?;
             }
             C::AddManualBus(bus) => {
@@ -3878,6 +3933,13 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
     }
     l.sync(d);
     l
+}
+
+/// Where a row of the run beside the recording's verdicts goes: a section of the run, or a verdict of the recording.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Compared {
+    Run(usize),
+    Verdict(usize),
 }
 
 /// Whether math line `m`'s expression names line `key`.

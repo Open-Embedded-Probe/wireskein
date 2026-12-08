@@ -1243,6 +1243,31 @@ fn a_recordings_own_verdicts_shown_as_the_runs_sections() {
             row("elsewhere", "", None, Some(RunStatus::Ng), true),
         ]
     );
+    // a row clicked: the run has no section of it on this recording, so the recording's verdict is shown
+    s.apply(Command::ShowCompared { path: "t/a".into() }).unwrap();
+    let vp = s.view().vp;
+    assert!(vp.t0 <= 1000.0 && vp.t1() >= 2000.0 && vp.t1() < 3000.0, "{vp:?}");
+    // the run's own section on this recording when it has one
+    s.run.as_mut().unwrap().sections = vec![wireskein_view::run::RunSection {
+        path: "t/a".into(),
+        file: Some(file.clone()),
+        part: 0,
+        window: Some((5000, 5500)),
+        status: RunStatus::Ng,
+        why: String::new(),
+        checks: vec![],
+    }];
+    s.apply(Command::ShowCompared { path: "t/a".into() }).unwrap();
+    let vp = s.view().vp;
+    assert!(vp.t0 <= 5000.0 && vp.t1() >= 5500.0 && vp.t0 > 4000.0, "{vp:?}");
+    // a verdict of a part the file has not, a path of none
+    assert!(
+        s.apply(Command::ShowCompared {
+            path: "elsewhere".into()
+        })
+        .is_err()
+    );
+    assert!(s.apply(Command::ShowCompared { path: "nowhere".into() }).is_err());
     std::fs::remove_file(&p).ok();
 }
 

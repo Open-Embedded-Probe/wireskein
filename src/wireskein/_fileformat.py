@@ -732,6 +732,8 @@ def get(path: str | Path, entry: str) -> bytes | None:
 
 MARKERS, MARKERS_FORMAT = "markers/markers.json", "wireskein-markers/1"
 VERDICTS, VERDICTS_FORMAT = "verify/verdicts.json", "wireskein-verdicts/1"   # a run's verdicts (§5.8)
+# the range of each part a viewer analyzes alone (§5.9)
+VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT = "view/analysis.json", "wireskein-view-analysis/1"
 
 
 def markers(path: str | Path) -> list[dict]:
@@ -808,15 +810,16 @@ def _in(t, s0, s1) -> bool:
 def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
                channels: set[str] | None = None) -> dict[str, bytes]:
     """The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part`
-    (wireskein-format §5.4: convert --part K, --from / --to): the markers, verdicts and annotation rows of that part
-    only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from s0 to s1, both ends
+    (wireskein-format §5.4: convert --part K, --from / --to): the markers, verdicts, annotation rows and the range
+    analyzed (view/analysis.json) of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from s0 to s1, both ends
     in; a marker's or verdict's span cut to the window when it shares some of it, an annotation item kept only when it
     lies wholly inside (an item has no way to say it was cut); a row's `near` naming a channel not written (`channels`) made null;
     attach/alignment.json's offsets moved to the new tick 0. Notes, other attachments, entries of a format this
     version does not know and unknown entries go as they are."""
     out = dict(extras)
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)   # noqa: E731
-    for entry, fmt, key in ((MARKERS, MARKERS_FORMAT, "markers"), (VERDICTS, VERDICTS_FORMAT, "verdicts")):
+    for entry, fmt, key in ((MARKERS, MARKERS_FORMAT, "markers"), (VERDICTS, VERDICTS_FORMAT, "verdicts"),
+                            (VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT, "ranges")):
         if entry not in out:
             continue
         doc = json.loads(out[entry])

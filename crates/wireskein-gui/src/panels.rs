@@ -1422,7 +1422,10 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                     ui.end_row();
                     for r in cmp.iter().filter(|r| !differ || r.differs()) {
-                        ui.label(&r.path);
+                        // a click shows the section (the run's on this recording, else the recording's verdict)
+                        if ui.link(&r.path).on_hover_text(tr(cx, "run.compare_show")).clicked() {
+                            cmds.push(Command::ShowCompared { path: r.path.clone() });
+                        }
                         ui.label(&r.check);
                         for (s, why) in [(r.run, &r.run_reason), (r.recorded, &r.recorded_reason)] {
                             match st(s) {

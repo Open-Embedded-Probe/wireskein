@@ -1045,7 +1045,7 @@ function RunVsRecorded(p: { rows: CompareRow[] }) {
           <tbody>
             <For each={p.rows.filter((x) => all() || x.differs)}>
               {(x) => (
-                <tr class={{ diff: x.differs }}>
+                <tr class={{ diff: x.differs, link: true }} title={t('run.compare_show')} onClick={() => cmd({ ShowCompared: { path: x.path } })}>
                   <td>{x.path}</td><td>{x.check}</td>
                   <td class={{ ng: x.run_ng }} title={x.run_reason}>{x.run ?? '–'}</td>
                   <td class={{ ng: x.recorded_ng }} title={x.recorded_reason}>{x.recorded ?? '–'}</td>

@@ -473,6 +473,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("run.differ_only", "Only where they differ", "違うものだけ"),
     ("run.in_run", "This run", "この run"),
     ("run.in_recording", "The recording's", "記録の"),
+    ("run.compare_show", "a click shows the section", "押すとその区間を表示"),
     ("ui.analysis_range", "Analyzed", "解析した範囲"),
     ("ui.analysis_whole", "all of the part", "区画の全体"),
     ("ui.threshold", "Threshold", "閾値"),

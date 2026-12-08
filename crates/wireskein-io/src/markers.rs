@@ -23,6 +23,9 @@ pub const VIEW_HINTS_FORMAT: &str = "wireskein-view-hints/1";
 /// optional, as the layout.
 pub const VIEW_MEASURES: &str = "view/measures.json";
 pub const VIEW_MEASURES_FORMAT: &str = "wireskein-view-measures/1";
+/// The range of each part a viewer analyzes alone (wireskein-format §5.9): optional, as the layout.
+pub const VIEW_ANALYSIS: &str = "view/analysis.json";
+pub const VIEW_ANALYSIS_FORMAT: &str = "wireskein-view-analysis/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -314,6 +317,23 @@ pub fn view_measures_entry(measures: &J) -> String {
     dumps_indent(&doc)
 }
 
+/// The ranges a viewer analyzes alone kept with a recording (`view/analysis.json`'s `ranges`: `[{"part", "t",
+/// "end"}]`), when the entry is there and of a format this version reads; else None.
+pub fn view_analysis_of(data: &[u8]) -> Option<J> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_ANALYSIS_FORMAT) && matches!(doc.get("ranges"), J::List(_)))
+        .then(|| doc.get("ranges").clone())
+}
+
+/// `view/analysis.json` holding the ranges a viewer analyzes alone (`[{"part", "t", "end"}]`).
+pub fn view_analysis_entry(ranges: &J) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_ANALYSIS_FORMAT)),
+        ("ranges".into(), ranges.clone()),
+    ]);
+    dumps_indent(&doc)
+}
+
 /// `view/layout.json` holding a viewer's layout (any JSON object; the viewer's own).
 pub fn view_layout_entry(layout: &J) -> String {
     let doc = J::Dict(vec![
@@ -569,8 +589,9 @@ fn shift_alignment(doc: &mut J, s0: i64) {
 }
 
 /// The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part` (Python's
-/// `_fileformat.cut_extras`, wireskein-format §5.4: `convert --part K`, `--from` / `--to`): the markers, verdicts and
-/// annotation rows of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e)
+/// `_fileformat.cut_extras`, wireskein-format §5.4: `convert --part K`, `--from` / `--to`): the markers, verdicts,
+/// annotation rows and ranges analyzed (`view/analysis.json`) of that part only, their ticks from s0 and their part
+/// 0; a point (a marker's t, an item without e)
 /// kept from s0 to s1, both ends in; a marker's or verdict's span cut to the window when it shares some of it, an
 /// annotation item kept only
 /// when it lies wholly inside; a row's `near` naming a channel not written (`channels`) made null;
@@ -600,6 +621,14 @@ pub fn cut_extras(
                 (doc.get("format").s() == Some(VERDICTS_FORMAT)).then(|| {
                     let kept = cut_markers(&doc, "verdicts", part, s0, s1);
                     doc.set("verdicts", J::List(kept));
+                    dumps_indent(&doc).into_bytes()
+                })
+            }
+            VIEW_ANALYSIS => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(VIEW_ANALYSIS_FORMAT)).then(|| {
+                    let kept = cut_markers(&doc, "ranges", part, s0, s1);
+                    doc.set("ranges", J::List(kept));
                     dumps_indent(&doc).into_bytes()
                 })
             }
@@ -661,6 +690,16 @@ mod cut_tests {
             d.get("verdicts").dumps(),
             r#"[{"t":0,"end":20,"part":0,"path":"a","status":"ng"}]"#
         );
+    }
+
+    #[test]
+    fn ranges_analyzed_cut_as_markers() {
+        let text = r#"{"format":"wireskein-view-analysis/1","ranges":[
+            {"part":0,"t":0,"end":30},{"part":1,"t":5,"end":30},{"part":2,"t":50,"end":60}]}"#;
+        let got = cut_extras(&[(VIEW_ANALYSIS.into(), text.as_bytes().to_vec())], 1, 10, 40, None).unwrap();
+        let d = doc(&String::from_utf8_lossy(&got[0].1));
+        assert_eq!(d.get("ranges").dumps(), r#"[{"part":0,"t":0,"end":20}]"#);
+        assert_eq!(view_analysis_of(&got[0].1).unwrap().dumps(), d.get("ranges").dumps());
     }
 
     #[test]

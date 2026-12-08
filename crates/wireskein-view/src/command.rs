@@ -172,6 +172,12 @@ pub enum Command {
     /// a section of the run shown (an index of `RunView::sections`); with no run open, a verdict the recording
     /// keeps (an index of `Document::verdicts`: its part opened first when another is in view)
     ShowSection(usize),
+    /// a row of the run beside the recording's verdicts (`Session::run_vs_recorded`) shown by its section's path:
+    /// the run's section on this recording (in the part in view if it is there), else the recording's verdict (its
+    /// part opened first when another is in view)
+    ShowCompared {
+        path: String,
+    },
     /// the run's results and the recording's verdicts listed only where NG (`Session::verdict_rows`)
     RunNgOnly(bool),
     /// the run's results and the recording's verdicts sorted by a column, descending or not (None: in their order)

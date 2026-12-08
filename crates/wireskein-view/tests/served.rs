@@ -86,6 +86,31 @@ fn a_save_goes_back_where_the_recording_came_from() {
     assert!(s.unsaved().is_none());
     let back = Document::from_bytes("a.wireskein", Arc::new(bytes.to_vec()), 0).unwrap();
     assert_eq!(back.markers.len(), 1);
+    assert_eq!((back.analysis_range, back.view_analysis.clone()), (None, None));
+    // the range analyzed alone kept with it (view/analysis.json), read back when it is opened again
+    s.apply(Command::AnalyzeRange {
+        range: Some((200, 100)),
+    })
+    .unwrap();
+    let Outcome::File { bytes, .. } = s.apply(Command::SaveMarkers).unwrap() else {
+        panic!("a file to keep")
+    };
+    let back = Document::from_bytes("a.wireskein", Arc::new(bytes.to_vec()), 0).unwrap();
+    assert_eq!(back.analysis_range, Some((100, 200)));
+    assert_eq!(
+        back.view_analysis,
+        Some(serde_json::json!([{"part": 0, "t": 100, "end": 200}]))
+    );
+    // all of the part again: an empty list written in its place
+    s.apply(Command::AnalyzeRange { range: None }).unwrap();
+    let Outcome::File { bytes, .. } = s.apply(Command::SaveMarkers).unwrap() else {
+        panic!("a file to keep")
+    };
+    let back = Document::from_bytes("a.wireskein", Arc::new(bytes.to_vec()), 0).unwrap();
+    assert_eq!(
+        (back.analysis_range, back.view_analysis),
+        (None, Some(serde_json::json!([])))
+    );
     // another part read again from the same bytes keeps where they came from
     s.apply(Command::OpenPart(0)).unwrap();
     assert_eq!(s.doc.as_ref().unwrap().origin.as_deref(), Some("/files/a.wireskein"));

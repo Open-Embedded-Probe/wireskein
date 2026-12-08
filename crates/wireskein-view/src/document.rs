@@ -148,6 +148,10 @@ pub struct Document {
     /// the measurements' quantities shown and limits kept in the file (`view/measures.json`'s, wireskein-format §5.7:
     /// `limits::MeasureSetup` as JSON), and the ones written with the markers at the next save
     pub view_measures: Option<Value>,
+    /// the ranges analyzed alone kept in the file (`view/analysis.json`'s `ranges`, wireskein-format §5.9: `[{"part",
+    /// "t", "end"}]`, every part's), and the ones written with the markers at the next save (the session keeps this
+    /// part's here as it changes: `set_analysis_range`)
+    pub view_analysis: Option<Value>,
     /// the capture's losses as its file gives them (`capture.json`'s `lost`, §3.4: the analysis document's)
     pub lost_doc: Vec<Value>,
     /// the entries a recording held in memory (`Source::Memory`) carries besides its capture, its markers and its
@@ -265,6 +269,7 @@ impl Document {
             view_layout: None,
             view_hints: None,
             view_measures: None,
+            view_analysis: None,
             lost_doc: cap.lost.clone(),
             capture_id,
             alignment: None,
@@ -321,7 +326,7 @@ impl Document {
             }
         }
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
-        let mut view_measures = None;
+        let (mut view_measures, mut view_analysis) = (None, None);
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
             verdicts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VERDICTS)
@@ -336,6 +341,9 @@ impl Document {
             view_measures = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_MEASURES)
                 .ok()
                 .and_then(|d| measures_value(&d));
+            view_analysis = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_ANALYSIS)
+                .ok()
+                .and_then(|d| analysis_value(&d));
             alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok());
@@ -348,6 +356,7 @@ impl Document {
         d.view_layout = view_layout;
         d.view_hints = view_hints;
         d.view_measures = view_measures;
+        d.keep_analysis(view_analysis);
         d.alignment = alignment;
         d.verdicts = verdicts;
         Ok(d)
@@ -381,7 +390,7 @@ impl Document {
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
-        let mut view_measures = None;
+        let (mut view_measures, mut view_analysis) = (None, None);
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
@@ -393,6 +402,8 @@ impl Document {
                     view_hints = hints_value(&data);
                 } else if name == wireskein_io::markers::VIEW_MEASURES {
                     view_measures = measures_value(&data);
+                } else if name == wireskein_io::markers::VIEW_ANALYSIS {
+                    view_analysis = analysis_value(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
                 } else if name == wireskein_io::markers::VERDICTS {
@@ -408,6 +419,7 @@ impl Document {
         d.view_layout = view_layout;
         d.view_hints = view_hints;
         d.view_measures = view_measures;
+        d.keep_analysis(view_analysis);
         d.alignment = alignment;
         d.verdicts = verdicts;
         d.disk = disk;
@@ -471,6 +483,7 @@ impl Document {
             view_layout: None,
             view_hints: None,
             view_measures: None,
+            view_analysis: None,
             lost_doc: vec![],
             capture_id: None,
             alignment: None,
@@ -505,6 +518,7 @@ impl Document {
                 d.carried = self.carried.clone();
                 d.view_hints = self.view_hints.clone();
                 d.view_measures = self.view_measures.clone();
+                d.keep_analysis(self.view_analysis.clone());
                 d.verdicts = self.verdicts.clone();
                 Ok(d)
             }
@@ -641,6 +655,42 @@ impl Document {
     /// The recording's own lines: how many (`lines` has the derived ones after them).
     pub fn n_own_lines(&self) -> usize {
         self.lines.len() - self.derived.len()
+    }
+
+    /// The ranges analyzed alone kept in the file (`view/analysis.json`'s): kept, this part's analyzed alone.
+    pub fn keep_analysis(&mut self, ranges: Option<Value>) {
+        let part = self.part_number() as i64;
+        let n = self.n_ticks;
+        self.analysis_range = ranges.as_ref().and_then(|v| v.as_array()).and_then(|rs| {
+            rs.iter()
+                .filter(|r| r.get("part").and_then(|p| p.as_i64()).unwrap_or(0) == part)
+                .find_map(|r| {
+                    let (a, b) = (r.get("t")?.as_i64()?, r.get("end")?.as_i64()?);
+                    let (a, b) = (a.min(b).clamp(0, n), a.max(b).clamp(0, n));
+                    (b > a).then_some((a, b))
+                })
+        });
+        self.view_analysis = ranges;
+    }
+
+    /// This part's range analyzed alone set (None: all of it), kept with the recording (`view/analysis.json`,
+    /// written with the markers): the other parts' as they were.
+    pub fn set_analysis_range(&mut self, range: Option<(Tick, Tick)>) {
+        self.analysis_range = range;
+        let part = self.part_number() as i64;
+        let mut rs: Vec<Value> = self
+            .view_analysis
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        rs.retain(|r| r.get("part").and_then(|p| p.as_i64()).unwrap_or(0) != part);
+        if let Some((a, b)) = range {
+            rs.push(serde_json::json!({"part": part, "t": a, "end": b}));
+        }
+        if self.view_analysis.is_some() || !rs.is_empty() {
+            self.view_analysis = Some(Value::Array(rs));
+        }
     }
 
     /// The recording's own analog lines: how many (`analog` has the math ones after them).
@@ -1021,6 +1071,14 @@ impl Document {
                 wireskein_io::markers::view_hints_entry(&j),
             ));
         }
+        // the ranges analyzed alone (§5.9), when there are or were some
+        if let Some(r) = &self.view_analysis {
+            let j = J::parse(&r.to_string())?;
+            out.push((
+                wireskein_io::markers::VIEW_ANALYSIS,
+                wireskein_io::markers::view_analysis_entry(&j),
+            ));
+        }
         // the measurements' quantities and limits (§5.7), when there are or were some
         if let Some(m) = &self.view_measures {
             let j = J::parse(&m.to_string())?;
@@ -1137,6 +1195,11 @@ fn hints_value(data: &[u8]) -> Option<Value> {
 /// A `view/measures.json` entry's setup as JSON (None: not one this version reads).
 fn measures_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_measures_of(data)?;
+    serde_json::from_str(&j.dumps()).ok()
+}
+
+fn analysis_value(data: &[u8]) -> Option<Value> {
+    let j = wireskein_io::markers::view_analysis_of(data)?;
     serde_json::from_str(&j.dumps()).ok()
 }
 

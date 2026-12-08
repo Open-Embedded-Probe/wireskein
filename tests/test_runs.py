@@ -102,6 +102,15 @@ def test_verify_writes_a_section_verdict_in_each_part_it_spans(tmp_path):
     assert [(v["part"], v["t"], v["end"]) for v in cut["verdicts"]] == [(0, 0, 6000 - 1777 - 1000)]
 
 
+def test_ranges_analyzed_cut_as_markers():
+    import json
+    # view/analysis.json (wireskein-format §5.9): as wireskein-io's cut_extras (markers.rs' cut_tests)
+    text = json.dumps({"format": "wireskein-view-analysis/1", "ranges": [
+        {"part": 0, "t": 0, "end": 30}, {"part": 1, "t": 5, "end": 30}, {"part": 2, "t": 50, "end": 60}]}).encode()
+    cut = json.loads(ff.cut_extras({ff.VIEW_ANALYSIS: text}, 1, 10, 40)[ff.VIEW_ANALYSIS])
+    assert cut["ranges"] == [{"part": 0, "t": 0, "end": 20}]
+
+
 def _events_part(changes, n_ticks, step, t0, start):
     q = sorted({e // step for e in changes})
     levels, lv = [], start
