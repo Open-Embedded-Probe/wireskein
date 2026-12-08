@@ -4,7 +4,7 @@
 //! zero nibble in after them (both accepted, the kind kept).
 
 use crate::Candidate;
-use crate::kernels::median;
+use crate::kernels::{debounce, median, shortest_first};
 use crate::pulse::{best_of_views, candidate, evidence, level_after, obj};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
@@ -165,28 +165,67 @@ fn mode(x: &[usize]) -> usize {
     best.0
 }
 
-fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
-    let msgs = messages(ch, rate);
+/// The line's changes as noise to a reading of `msgs` leaves them (Python's `sent.cleanings`). What is noise to it is
+/// a run shorter than one tick, the unit of the messages themselves (a sender's shortest run is 4 ticks low, 7 high).
+/// Two ways it shows, a cleaning each: pulses on a quiet stretch (crosstalk, a spike), taken out the shortest first
+/// with their own two edges; and bounces after a real edge, a cluster of changes each within a tick of the one before,
+/// whose first change is the edge. None where no run is that short.
+fn cleanings(ch: &Channel, msgs: &[Msg], rate: f64) -> Vec<Vec<i64>> {
+    let k = (median(&msgs.iter().map(|m| m.tick_s).collect::<Vec<_>>()) * rate) as i64;
+    let e = ch.edges;
+    if k < 2 || e.len() < 2 || !e.windows(2).any(|w| w[1] - w[0] < k) {
+        return vec![];
+    }
+    vec![shortest_first(e, k), debounce(e, k)]
+}
+
+/// (score, the good messages' indices, explained) of the messages read on a line, or None where too few are good.
+fn reading(ch: &Channel, msgs: &[Msg]) -> Option<(f64, Vec<usize>, f64)> {
     if msgs.len() < 3 {
         return None;
     }
     // a sensor's messages share its tick and its count of data nibbles: those that do are its
     let tick = median(&msgs.iter().map(|m| m.tick_s).collect::<Vec<_>>());
     let md = mode(&msgs.iter().map(|m| m.data_len).collect::<Vec<_>>());
-    let good: Vec<&Msg> = msgs
-        .iter()
-        .filter(|m| (m.tick_s / tick - 1.0).abs() < TICK_TOL && m.data_len == md && m.ok)
+    let good: Vec<usize> = (0..msgs.len())
+        .filter(|&i| {
+            let m = &msgs[i];
+            (m.tick_s / tick - 1.0).abs() < TICK_TOL && m.data_len == md && m.ok
+        })
         .collect();
     if good.len() < MIN || (good.len() as f64) < GOOD * msgs.len() as f64 {
         return None;
     }
     // each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); times the share of the line's falling
     // edges its good messages explain, as a UART's characters the line's changes (Python's). A message noise cuts
-    // counts once, there: its edges and the noise's explained by no good message (times the share of good messages
-    // too, it counted twice: a sensor's line with a bounce now and then fell from confirmed to likely)
+    // counts once, there: its edges explained by no good message (times the share of good messages too, it counted
+    // twice: a sensor's line with a bounce now and then fell from confirmed to likely)
     let falls = level_after(ch).iter().filter(|&&l| l == 0).count();
-    let cover = explained(&good, falls);
-    let score = evidence(6.0 * good.len() as f64) * cover;
+    let cover = explained(&good.iter().map(|&i| &msgs[i]).collect::<Vec<_>>(), falls);
+    Some((evidence(6.0 * good.len() as f64) * cover, good, cover))
+}
+
+fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
+    let first = messages(ch, rate);
+    if first.is_empty() {
+        return None;
+    }
+    // the line as captured and as each cleaning at the reading's own unit leaves it, read again there: a message noise
+    // cut reads whole, and the noise's own falling edges are no edges of the line's for `explained` (a sensor's line
+    // beside a neighbour's crosstalk, or bouncing now and then, was held to likely by them: rust plan notes §68). The
+    // best reading kept (the first of those tied)
+    let lines = cleanings(ch, &first, rate);
+    let mut best: Option<((f64, Vec<usize>, f64), Vec<Msg>)> = reading(ch, &first).map(|r| (r, first));
+    for e in &lines {
+        let msgs = messages(&Channel::new(ch.name, ch.initial, e), rate);
+        if let Some(r) = reading(&Channel::new(ch.name, ch.initial, e), &msgs)
+            && best.as_ref().is_none_or(|b| r.0 > b.0.0)
+        {
+            best = Some((r, msgs));
+        }
+    }
+    let ((score, good, cover), msgs) = best?;
+    let good: Vec<&Msg> = good.iter().map(|&i| &msgs[i]).collect();
     let params = obj(vec![
         (
             "tick_s",
@@ -264,5 +303,45 @@ mod tests {
         assert_eq!(ms.len(), 10);
         assert_eq!(ms[3]["data"], json!(sent[3]));
         assert_eq!(ms[3]["crc_kind"], "2010");
+    }
+
+    /// A sensor's line with a neighbour's crosstalk (trains of one-sample pulses in a sync's high) or with bounces
+    /// after its falling edges: the noise is no edge of the line's (runs shorter than a tick), its messages read whole
+    /// on the line cleaned at that unit.
+    #[test]
+    fn noise_shorter_than_a_tick_is_not_the_lines() {
+        let (rate, tick) = (10e6, 30.0);
+        let (mut e, mut t, mut syncs) = (vec![], 1000.0f64, vec![]);
+        for m in 0..10u8 {
+            let data = [m & 0xF, 3, 0xA, (m * 7) & 0xF];
+            let crc = crc4(&data, true);
+            syncs.push(t.round() as i64);
+            for x in [56u8]
+                .into_iter()
+                .chain([12, 12 + (m & 0xF), 15, 22, 12 + ((m * 7) & 0xF), 12 + crc])
+            {
+                e.push(t.round() as i64);
+                e.push((t + 5.0 * tick).round() as i64);
+                t += x as f64 * tick;
+            }
+        }
+        e.push(t.round() as i64);
+        e.push((t + 5.0 * tick).round() as i64);
+        let clean = e.clone();
+        let mut xtalk = e.clone();
+        for &s in &syncs[2..5] {
+            xtalk.extend((s + 160..s + 1600).step_by(7).flat_map(|p| [p, p + 1]));
+        }
+        xtalk.sort_unstable();
+        let mut bounce = e.clone();
+        for &f in clean.iter().step_by(2).skip(3).step_by(4) {
+            bounce.extend([f + 2, f + 4]);
+        }
+        bounce.sort_unstable();
+        for noisy in [&xtalk, &bounce] {
+            let c = read(&Channel::new("S", 1, noisy), rate, 0).unwrap();
+            assert_eq!(c.evidence["explained"], 1.0);
+            assert_eq!(c.evidence["ok"], 10);
+        }
     }
 }

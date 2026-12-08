@@ -4,8 +4,11 @@ CRC nibble, each 12 + its value ticks, then maybe a pause pulse. CRC4: x^4 + x^3
 nibbles; the 2010 recommendation runs a zero nibble in after them (both accepted, the kind kept)."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
+from .kernels import debounce, shortest_first
 from .stack import Node, Stream
 
 SYNC_TICKS = 56
@@ -104,6 +107,42 @@ def explained(msgs: list[dict], n_falls: int) -> float:
     return min(1.0, covered / n_falls)
 
 
+def cleanings(ch, msgs: list[dict], rate: float) -> list:
+    """The line as noise to a reading of `msgs` leaves it. What is noise to it is a run shorter than one tick, the
+    unit of the messages themselves (a sender's shortest run is 4 ticks low, 7 high: no SENT sender makes one). It
+    shows two ways, a cleaning each: pulses on a quiet stretch (crosstalk, a spike), taken out the shortest first
+    with their own two edges; and bounces after a real edge, a cluster of changes each within a tick of the one
+    before, whose first change is the edge (an even cluster, a pulse, none). [] where no run is that short."""
+    k = int(np.median([m["tick_s"] for m in msgs]) * rate)
+    e = np.asarray(ch.edges, np.int64)
+    if k < 2 or len(e) < 2 or not np.any(np.diff(e) < k):
+        return []
+    return [replace(ch, edges=shortest_first(e, k)), replace(ch, edges=debounce(e, k))]
+
+
+def reading(ch, msgs: list[dict]):
+    """(score, good messages, explained) of the messages read on a line, or None where too few are good."""
+    if len(msgs) < 3:
+        return None
+    # a sensor's messages share its tick and its count of data nibbles: those that do are its, the rest (a line
+    # of other pulses read where some 56 ticks happen) are not; a CRC4 holds by chance one time in 16
+    tick = float(np.median([m["tick_s"] for m in msgs]))
+    lens = [len(m["data"]) for m in msgs]
+    mode = max(set(lens), key=lens.count)
+    same = [m for m in msgs if abs(m["tick_s"] / tick - 1) < SENT_TICK_TOL and len(m["data"]) == mode]
+    good = [m for m in same if m["ok"]]
+    if len(good) < SENT_MIN or len(good) < SENT_GOOD * len(msgs):
+        return None
+    # evidence in bits: each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); times the share
+    # of the line's falling edges its good messages explain, as a UART's characters the line's changes (a UART of
+    # short numeric answers held 6 messages whose CRC held by chance, the same answers sent again and again, 0.07
+    # of its falling edges: 2026-12-02, the GUI's terminal test, rust plan notes §66). A message noise cuts counts
+    # once, there: its edges explained by no good message (times the share of good messages too, it counted twice:
+    # a sensor's line with a bounce now and then fell from confirmed to likely, §67)
+    cover = explained(good, int(np.sum(ch.level_at(np.asarray(ch.edges, np.int64)) == 0)))
+    return (1 - 0.5 ** (6 * len(good) / EVIDENCE_BITS)) * cover, good, cover
+
+
 class SentPlugin:
     """SENT on one line."""
     name = "sent"
@@ -113,29 +152,25 @@ class SentPlugin:
         rate = float(c.cap.rate)
         if rate < 1e6:
             return []
-        msgs = messages(ch, c.cap.n_samples, rate)
-        if len(msgs) < 3:
+        n = c.cap.n_samples
+        msgs = messages(ch, n, rate)
+        if not msgs:
             return []
-        # a sensor's messages share its tick and its count of data nibbles: those that do are its, the rest (a line
-        # of other pulses read where some 56 ticks happen) are not; a CRC4 holds by chance one time in 16
-        tick = float(np.median([m["tick_s"] for m in msgs]))
-        lens = [len(m["data"]) for m in msgs]
-        mode = max(set(lens), key=lens.count)
-        same = [m for m in msgs if abs(m["tick_s"] / tick - 1) < SENT_TICK_TOL and len(m["data"]) == mode]
-        good = [m for m in same if m["ok"]]
-        if len(good) < SENT_MIN or len(good) < SENT_GOOD * len(msgs):
+        # the line as captured and as each cleaning at the reading's own unit leaves it, read again there: a message
+        # noise cut reads whole, and the noise's own falling edges are no edges of the line's for `explained` (a
+        # sensor's line beside a neighbour's crosstalk, or bouncing now and then, was held to likely by them: rust
+        # plan notes §68). The best reading kept (the first of those tied)
+        best = None
+        for line in [ch, *cleanings(ch, msgs, rate)]:
+            m = msgs if line is ch else messages(line, n, rate)
+            r = reading(line, m)
+            if r is not None and (best is None or r[0] > best[0][0]):
+                best = (r, m)
+        if best is None:
             return []
-        # evidence in bits: each message's CRC (4) and its sync of 56 ticks with nibbles in range (2); times the share
-        # of the line's falling edges its good messages explain, as a UART's characters the line's changes (a UART of
-        # short numeric answers held 6 messages whose CRC held by chance, the same answers sent again and again, 0.07
-        # of its falling edges: 2026-12-02, the GUI's terminal test, rust plan notes §66). A message noise cuts counts
-        # once, there: its edges and the noise's explained by no good message (times the share of good messages too,
-        # it counted twice: a sensor's line with a bounce now and then fell from confirmed to likely, §67)
-        cover = explained(good, int(np.sum(ch.level_at(np.asarray(ch.edges, np.int64)) == 0)))
+        (score, good, cover), msgs = best
         msgs = [{k: v for k, v in m.items() if k[0] != "_"} for m in msgs]
-        info = 6 * len(good)
         lens = [len(m["data"]) for m in good]
-        score = (1 - 0.5 ** (info / EVIDENCE_BITS)) * cover
         return [Node("sent", {"tick_s": float(np.median([m["tick_s"] for m in good])),
                               "data_nibbles": max(set(lens), key=lens.count)}, {"data": ch.name},
                      Stream("sent.messages", msgs), {"messages": len(msgs), "ok": len(good), "explained": cover},
