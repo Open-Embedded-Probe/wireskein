@@ -134,3 +134,50 @@ def test_a_data_line_under_crosstalk_stays_in_its_bus(env):
     bus = next(b for b in truth["buses"] if b["roles"]["clk"] == "D7")
     spi = [r for p, r in _held(_claims(env, cap)) if p == "spi" and r.get("clk") == "D7"]
     assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_can_fd_nominal_rate_where_data_bits_outnumber(env):
+    """canfd-38: CAN FD at 250 kb/s (1 Mb/s data), its data phases' runs of 3 and 5 bits (0.75 and 1.25 nominal bits)
+    outnumbering the nominal ones: the whole line's fit 5 % short, the refit to the nominal phases at a tolerance of
+    0.15 left with too few intervals (both engines confirmed 264 kb/s). Refit in passes, the first wide."""
+    cap, truth = _case("gen:canfd::38:0.0", "gen:canfd", "")
+    (bus,) = truth["buses"]
+    (c,) = [c for c in _claims(env, cap) if c["protocol"] == "can"]
+    assert abs(c["params"]["bitrate"] / bus["params"]["bitrate"] - 1) < 0.01, c["params"]
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_tdm_padding_through_bounces(env):
+    """audio-53 + bounce:0.1: TDM of 4 slots of 16 bits, 12-bit words, at 8 samples a bit with bounces. A bounce read
+    at a sampling edge flips a padding bit in a slot now and then: padding taken as the bits the same in every slot
+    was none, the words read as 16 bits (the Rust core confirmed). The padding is the bits most slots hold, above
+    chance."""
+    cap, truth = _case("gen:audio::53:0.0", "gen:audio", "bounce:0.1")
+    (bus,) = truth["buses"]
+    want = bus["params"]["check"]
+    claims = [c for c in _claims(env, cap) if c["protocol"] == "i2s" and c["verdict"] in ("confirmed", "likely")]
+    assert claims and all(c["params"].get(k) == v for c in claims for k, v in want.items()), claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_one_wire_through_bounces_is_no_uart(env):
+    """pulse-lowrate-40 + bounce:0.5: 1-Wire at 1 MS/s (a write-1 low of some 10 samples) whose bounces of 1-3
+    samples take its slots apart. Its lines are read with wider pulses out (up to half its short lows), its 1-Wire
+    reading sure, and no UART is read of its slots (Python's UART likely; the Rust core's lib.rs `taken`, now in both)."""
+    cap, truth = _case("gen:pulse:lowrate:40:0.0", "gen:pulse/lowrate", "bounce:0.5")
+    ow = {b["roles"]["dq"] for b in truth["buses"] if b["protocol"] == "onewire"}
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "uart" and set(h[1].values()) & ow], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_slow_pwm_is_no_sd_card_data(env):
+    """sdspi-lowrate-38: an SD card's SPI at 5 samples a clock period beside a 29 kHz PWM, its select low nearly
+    throughout. The Rust core took the PWM as data for changing inside the select's windows (98 % of its changes)
+    and read the bus with it as a third data line, confirmed; a line is held by the windows when it changes outside
+    them at most 5 % as often as the time they leave would have it."""
+    cap, truth = _case("gen:sdspi:lowrate:38:0.0", "gen:sdspi/lowrate", "")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "spi" and set(h[1].values()) - set(bus["roles"].values())], held
