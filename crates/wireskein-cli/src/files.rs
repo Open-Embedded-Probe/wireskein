@@ -630,10 +630,18 @@ fn convert_file(
     } else {
         ex
     };
-    let n_extras = extras(input)?.len();
-    match every {
-        Some(s) => wireskein_io::csv::write_csv_every(output, &cap, Some(s))?,
-        None => wireskein_io::write::write(output, &cap, &ex)?,
+    let all = extras(input)?;
+    let n_extras = all.len();
+    if is_csv {
+        // the analog lines as the recording's viewer layout shows them (probe, offset, unit)
+        let shown = all
+            .iter()
+            .find(|(n, _)| n == wireskein_io::markers::VIEW_LAYOUT)
+            .map(|(_, d)| wireskein_io::csv::shown_of_layout(d))
+            .unwrap_or_default();
+        wireskein_io::csv::write_csv_shown(output, &cap, every, &shown)?
+    } else {
+        wireskein_io::write::write(output, &cap, &ex)?
     }
     let p = &cap.parts[0];
     if straight {

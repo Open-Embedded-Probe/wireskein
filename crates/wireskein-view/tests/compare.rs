@@ -880,3 +880,83 @@ fn the_reference_markers_and_analysis_drawn_on_the_main_time() {
     assert_eq!(job(&s, "b.wireskein"), Some(JobState::Done));
     assert_eq!(titles(s.reference_analysis().unwrap()), main);
 }
+
+/// An analog line `name` of volts, one sample a tick from tick 0.
+fn analog(name: &str, values: Vec<f64>) -> wireskein_io::Analog {
+    wireskein_io::Analog {
+        name: name.into(),
+        encoding: "analog-f32".into(),
+        rate_hz: (1_000_000, 1),
+        t0_ticks: (0, 1),
+        width: 4,
+        value_bits: None,
+        zero: None,
+        scale_nv: None,
+        unit: "V".into(),
+        values,
+        acquisition: Default::default(),
+    }
+}
+
+#[test]
+fn a_references_analog_line_shown_as_the_main_ones_of_the_same_name() {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let mut m = main_cap();
+    m.parts[0].analog = vec![analog("vbus", vec![0.5; 100])];
+    s.open(doc(m, "main.wireskein"));
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    run_jobs(&mut s);
+    s.apply(Command::Fit).unwrap();
+    let mut r = ref_cap(same_clock());
+    r.parts[0].analog = vec![analog("vbus", vec![0.25; 100]), analog("other", vec![1.0; 100])];
+    open_ref(&mut s, &r, "ref.wireskein");
+    let shown = |s: &Session, name: &str| {
+        let a = s
+            .reference
+            .as_ref()
+            .unwrap()
+            .doc
+            .analog
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        (a.gain, a.offset, a.unit.clone())
+    };
+    assert_eq!(shown(&s, "vbus"), (1.0, 0.0, "V".to_string()));
+    // the main one's probe, offset and unit: the reference's line of that name too, not the others
+    s.apply(Command::SetAnalogProbe {
+        key: "vbus".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogOffset {
+        key: "vbus".into(),
+        offset: "-1".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogUnit {
+        key: "vbus".into(),
+        unit: "A".into(),
+    })
+    .unwrap();
+    assert_eq!(shown(&s, "vbus"), (10.0, -1.0, "A".to_string()));
+    assert_eq!(shown(&s, "other"), (1.0, 0.0, "V".to_string()));
+    // its lane: the unit and the scale of the values shown (0.25 × 10 − 1)
+    let sc = s.scene(V, 7.0).unwrap();
+    let lane = sc
+        .lanes
+        .iter()
+        .find(|l| matches!(l.lane.kind, LaneKind::RefAnalog(_)) && l.lane.label.contains("vbus"))
+        .unwrap();
+    match &lane.content {
+        LaneContent::Analog { min, max, unit, .. } => {
+            assert_eq!(unit, "A");
+            assert!(*min <= 1.5 && *max >= 1.5, "{min} {max}");
+        }
+        _ => panic!("not analog"),
+    }
+    // a reference opened after: the same
+    open_ref(&mut s, &r, "ref2.wireskein");
+    assert_eq!(shown(&s, "vbus"), (10.0, -1.0, "A".to_string()));
+}

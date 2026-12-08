@@ -1911,6 +1911,8 @@ impl Session {
         let main = self.doc()?;
         let mut r = crate::compare::Reference::new(d);
         r.align(main, &crate::compare::AlignBy::Auto)?;
+        // its analog lines shown as the main one's of the same name (probe, offset, unit)
+        analog_maps(&self.layout, &mut r.doc);
         let mut jobs = r.doc.summary_jobs();
         jobs.push(r.doc.analysis_job(serde_json::json!({})));
         self.drop_reference();
@@ -2031,8 +2033,10 @@ impl Session {
         for t in &mut self.terminals {
             t.invalidate();
         }
-        // the reference aligned afresh to the new main one, as it was asked (else as both allow)
+        // the reference aligned afresh to the new main one, as it was asked (else as both allow); its analog lines
+        // shown as the main one's
         if let Some(r) = self.reference.as_mut() {
+            analog_maps(&self.layout, &mut r.doc);
             let asked = r.asked.clone();
             if r.align(&doc, &asked).is_err() {
                 let _ = r.align(&doc, &crate::compare::AlignBy::Auto);
@@ -3551,6 +3555,9 @@ impl Session {
         }
         if let Some(d) = self.doc.as_mut() {
             analog_maps(&self.layout, d);
+        }
+        if let Some(r) = self.reference.as_mut() {
+            analog_maps(&self.layout, &mut r.doc);
         }
         self.tiles.clear();
         self.measures.key = None;

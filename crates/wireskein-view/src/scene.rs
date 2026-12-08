@@ -459,11 +459,17 @@ impl Session {
                     LaneContent::Digital(digital_lane(self, r.doc.generation, i, &rvp, &r.doc, 0))
                 }
                 LaneKind::RefAnalog(i) => {
+                    // as the main one's line of the same name: its probe, offset and unit (`analog_maps`), its
+                    // vertical scale
                     let a = &r.doc.analog[i];
+                    let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
+                        Some([lo, hi]) => (lo as f32, hi as f32),
+                        None => (a.lo(), a.hi()),
+                    };
                     LaneContent::Analog {
                         view: a.read_view(&rvp),
-                        min: a.min,
-                        max: a.max,
+                        min,
+                        max,
                         unit: a.unit.clone(),
                     }
                 }

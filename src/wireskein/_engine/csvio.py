@@ -52,6 +52,37 @@ def every_ticks(seconds: float, tick_hz) -> int:
     return int(t)
 
 
+def shown_of_layout(data: bytes | None) -> dict:
+    """The analog lines as a viewer shows them, from a view/layout.json (wireskein-format §5.5): {name: (gain,
+    offset, unit or None)} for its analog channels with a `probe` above 0, an `offset` or a `unit` (wireskein-io's
+    `csv::shown_of_layout`)."""
+    import json
+    if not data:
+        return {}
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return {}
+    if not isinstance(doc, dict) or doc.get("format") != "wireskein-view-layout/1":
+        return {}
+    lay = doc.get("layout")
+    chans = lay.get("channels") if isinstance(lay, dict) else None
+    num = lambda v: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None   # noqa: E731
+    out = {}
+    for c in chans if isinstance(chans, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("key"), str) or c.get("analog") is not True:
+            continue
+        g, o, u = num(c.get("probe")), num(c.get("offset")), c.get("unit")
+        g = g if g is not None and math.isfinite(g) and g > 0 else None
+        o = o if o is not None and math.isfinite(o) else None
+        u = u if isinstance(u, str) and u else None
+        if g is None and o is None and u is None:
+            continue
+        if c["key"] not in out:
+            out[c["key"]] = (1.0 if g is None else g, 0.0 if o is None else o, u)
+    return out
+
+
 def capture_csv(cap: Capture, every: float | None = None) -> str:
     hid = [t.name for t in cap.events if t.hidden]
     if hid:
@@ -67,10 +98,19 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
         ev.extend((int(t), k, 0.0) for t in e[(e > 0) & (e < b)])
     nd = len(cap.channels)
     values: list[float | None] = []
+    # the analog lines as the recording's viewer layout shows them (probe, offset, unit)
+    shown = shown_of_layout((cap.meta.get("extras") or {}).get("view/layout.json"))
     for k, a in enumerate(cap.analog):
         v = a.volts()
         unit = a.unit if v is not None else "raw"
         v = (v if v is not None else a.values).astype(np.float64)
+        if a.name in shown:
+            g, o, u = shown[a.name]
+            if g != 1.0:
+                v = v * g
+            if o != 0.0:
+                v = v + o
+            unit = u or unit
         heads.append(_field(_head(a.name, unit)))
         ticks = sample_ticks(a, len(v), tick_hz)
         before = v[ticks <= 0]

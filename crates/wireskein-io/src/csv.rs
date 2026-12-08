@@ -217,8 +217,57 @@ pub fn capture_csv(cap: &Capture) -> Result<String, String> {
     capture_csv_every(cap, None)
 }
 
+/// An analog line as a viewer shows it (its channel layout's `probe`, `offset` and `unit`, wireskein-format §5.5):
+/// its values × gain + offset, in its unit (None: its own).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub gain: f64,
+    pub offset: f64,
+    pub unit: Option<String>,
+}
+
+/// The analog lines' `Shown` a view/layout.json gives (its channels' `probe` above 0, `offset`, `unit` not empty;
+/// those with none of them left out); none when it is not one.
+pub fn shown_of_layout(data: &[u8]) -> Vec<(String, Shown)> {
+    let Some(l) = crate::markers::view_layout_of(data) else {
+        return vec![];
+    };
+    use crate::j::J;
+    let num = |j: &J| match j {
+        J::Int(i) => Some(*i as f64),
+        J::Float(f) => Some(*f),
+        _ => None,
+    };
+    let mut out = vec![];
+    for c in l.get("channels").list() {
+        let (Some(key), J::Bool(true)) = (c.get("key").s(), c.get("analog")) else {
+            continue;
+        };
+        let gain = num(c.get("probe")).filter(|g| g.is_finite() && *g > 0.0);
+        let offset = num(c.get("offset")).filter(|o| o.is_finite());
+        let unit = c.get("unit").s().filter(|u| !u.is_empty()).map(String::from);
+        if gain.is_none() && offset.is_none() && unit.is_none() {
+            continue;
+        }
+        out.push((
+            key.to_string(),
+            Shown {
+                gain: gain.unwrap_or(1.0),
+                offset: offset.unwrap_or(0.0),
+                unit,
+            },
+        ));
+    }
+    out
+}
+
 /// `capture_csv`, or with a row every `every` seconds (`--every`: rounded to whole ticks).
 pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, String> {
+    capture_csv_shown(cap, every, &[])
+}
+
+/// `capture_csv_every` with the analog lines as a viewer shows them (`shown_of_layout`).
+pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Shown)]) -> Result<String, String> {
     let [p] = cap.parts.as_slice() else {
         return Err(format!(
             "a CSV holds one gapless run, not {} parts: --part K writes one",
@@ -255,10 +304,24 @@ pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, St
         .analog
         .iter()
         .map(|x| {
-            let (vals, unit) = match x.volts() {
+            let (mut vals, mut unit) = match x.volts() {
                 Some(v) => (v, x.unit.as_str()),
                 None => (x.values.clone(), "raw"),
             };
+            if let Some((_, s)) = shown.iter().find(|(n, _)| *n == x.name) {
+                // as shown: × gain, + offset (each only when it changes them: a -0.0 stays so)
+                for v in &mut vals {
+                    if s.gain != 1.0 {
+                        *v *= s.gain;
+                    }
+                    if s.offset != 0.0 {
+                        *v += s.offset;
+                    }
+                }
+                if let Some(u) = &s.unit {
+                    unit = u;
+                }
+            }
             let mut before = None;
             let mut samples = vec![];
             for (k, &v) in vals.iter().enumerate() {
@@ -282,6 +345,17 @@ pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, St
         Some(s) => lines_csv_every(&digital, &analog, 0, b, every_ticks(s, cap.tick_hz)?, secs),
         None => lines_csv(&digital, &analog, 0, secs),
     }
+}
+
+/// `capture_csv_shown` written to a file.
+pub fn write_csv_shown(
+    path: &Path,
+    cap: &Capture,
+    every: Option<f64>,
+    shown: &[(String, Shown)],
+) -> Result<(), String> {
+    let text = capture_csv_shown(cap, every, shown)?;
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `capture_csv` written to a file.

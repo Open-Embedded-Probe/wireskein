@@ -275,6 +275,36 @@ def test_convert_to_csv(tmp_path, f):
         assert a.read_text().startswith("time_s,tick,")
 
 
+def test_convert_to_csv_as_the_layout_shows(tmp_path):
+    # an analog line's probe, offset and unit kept by a viewer (view/layout.json, wireskein-format §5.5): convert
+    # OUT.csv writes its values and unit so, the same text from both command lines
+    f = _rich(tmp_path)
+    plain = tmp_path / "plain.csv"
+    assert py("convert", f, plain, "--part", "0")[2] == 0
+    fileformat.put(f, "view/layout.json", {"format": "wireskein-view-layout/1", "layout": {"channels": [
+        {"key": "T", "analog": True, "probe": 10, "offset": 0.5, "unit": "A"},
+        {"key": "V", "analog": True, "unit": "mV"},
+        {"key": "A", "analog": False, "probe": 3}]}})
+    for args in ([], ["--every", "0.00025"]):
+        a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+        p, r = py("convert", f, a, "--part", "0", *args), rs("convert", f, b, "--part", "0", *args)
+        assert (p[2], r[2]) == (0, 0), (p, r)
+        assert a.read_text() == b.read_text()
+    a = tmp_path / "py.csv"
+    py("convert", f, a, "--part", "0")
+    head, *rows = a.read_text().splitlines()
+    cols = head.split(",")
+    assert "T (A)" in cols and "V (mV)" in cols, head
+    phead, *prows = plain.read_text().splitlines()
+    assert [r.split(",")[:2] for r in rows] == [r.split(",")[:2] for r in prows]
+    k, pk = cols.index("T (A)"), phead.split(",").index("T (V)")
+    for r, q in zip(rows, prows):
+        x, y = r.split(",")[k], q.split(",")[pk]
+        assert (x == y == "") or abs(float(x) - (float(y) * 10 + 0.5)) < 1e-9, (r, q)
+    v, pv = cols.index("V (mV)"), phead.split(",").index("V (V)")
+    assert [r.split(",")[v] for r in rows] == [q.split(",")[pv] for q in prows]
+
+
 def _csv_of(tmp_path, f):
     """A file of the examples (or "rich") as Python's convert writes its CSV; None where it writes none."""
     if f == "rich":
