@@ -201,4 +201,4 @@ one window of the last `--pretrigger` samples is kept, its trigger (`meta.trigge
 seconds before whatever made you stop. `wireskein-rs capture ... --soft-trigger end --pretrigger 5s` (no
 `--duration`: until stopped). The ring holds that much in memory (half of a 64 MiB ring from the CLI, so many samples of so many lines;
 Python's `ring_bytes` for more; the desktop app sizes it from the length). The desktop app's capture panel has it as the mode *Ring (the last kept)*: a stream until
-stopped of which the length asked is kept. Until it stops nothing is drawn (the live view shows windows only).
+stopped of which the length asked is kept. While it runs the stream is drawn as it comes, as a stream's (a watcher, `Ctl::watching`, is told the stream, not the window); when it stops the recording is the window kept.

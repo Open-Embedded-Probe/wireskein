@@ -274,6 +274,32 @@ fn a_ring_keeps_the_last_samples_at_the_end() {
 }
 
 #[test]
+fn a_ring_shows_the_stream_to_a_watcher_while_it_runs() {
+    // a ring keeps its one window at the end; a watcher sees the stream as it comes (as without a trigger), from its
+    // tick 0 on in one part, and not the window again
+    let dir = scratch("ring-live");
+    let mut r = req(3, 6, 1_000_000, "end", 1000, 1, Some(1), &dir);
+    r.duration_s = Some(0.05);
+    let lives = Arc::new(Mutex::new(vec![]));
+    let l2 = lives.clone();
+    let ctl = Ctl::new().watching(move |l| l2.lock().unwrap().push(l.clone()));
+    let a = reg().capture("demo:?lines=8", &r, &Open::new("t"), &ctl).unwrap();
+    assert_eq!(windows(&a, &[3, 6]).len(), 1);
+    let lives = lives.lock().unwrap();
+    let spans: Vec<(usize, i64, u64, u64)> = lives
+        .iter()
+        .flat_map(|l| l.spans.iter().map(|s| (s.part, s.tick0, s.first, s.samples)))
+        .collect();
+    assert!(spans.iter().all(|s| s.0 == 0 && s.1 == 0), "{spans:?}");
+    // one stretch from 0 on, each span where the one before ended
+    assert_eq!(spans.first().map(|s| s.2), Some(0), "{spans:?}");
+    assert!(spans.windows(2).all(|w| w[1].2 == w[0].2 + w[0].3), "{spans:?}");
+    let told: u64 = spans.iter().map(|s| s.3).sum();
+    assert!(told >= 49_000, "{told}");
+    clean(&a, &dir);
+}
+
+#[test]
 fn a_watcher_sees_the_windows_only() {
     let dir = scratch("live");
     let r = req(3, 6, 1_000_000, "A=rise,B=1", 20, 100, Some(2), &dir);

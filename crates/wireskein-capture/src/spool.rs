@@ -235,6 +235,9 @@ pub struct Spool {
     win: Option<Cur>,
     /// the stream's last stretch put together (tick0, samples), when a gate keeps the parts
     tl_last: Option<(i64, u64)>,
+    /// a ring's gate (`Condition::End`: its one window comes at the stream's end): a watcher is told the stream as it
+    /// comes, as without a gate, not the window
+    live_stream: bool,
 }
 
 impl Spool {
@@ -272,6 +275,7 @@ impl Spool {
             gate: None,
             win: None,
             tl_last: None,
+            live_stream: false,
         }
     }
 
@@ -283,12 +287,20 @@ impl Spool {
         stop: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         let rate = self.rate.0 as f64 / self.rate.1.max(1) as f64;
+        self.live_stream = run.trigger.condition == crate::soft::Condition::End;
         self.gate = Some(crate::soft::Gate::new(run, &self.names, rate, stop)?);
         Ok(())
     }
 
     /// `n` samples from tick `t` (each line's bits) to the gate, and what it asks done.
     fn gated(&mut self, t: i64, n: u64, cols: Vec<Vec<u8>>) -> Result<()> {
+        // a ring: the stream itself to a watcher (one part from the stream's tick 0, a loss a stretch not told)
+        if self.live_stream
+            && let Some(l) = self.live.as_mut()
+        {
+            let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
+            l.put(0, 0, t.max(0) as u64, n, &bits);
+        }
         let mut out = vec![];
         if let Some(g) = self.gate.as_mut() {
             g.put(t, n, cols, &mut out);
@@ -315,7 +327,7 @@ impl Spool {
                 }
                 Out::Write { n, cols } => {
                     let Some(w) = self.win.as_mut() else { continue };
-                    if let Some(l) = self.live.as_mut() {
+                    if let Some(l) = self.live.as_mut().filter(|_| !self.live_stream) {
                         let bits: Vec<Option<&[u8]>> = cols.iter().map(|c| Some(&c[..])).collect();
                         l.put(self.parts.len(), w.tick0, w.samples, n, &bits);
                     }

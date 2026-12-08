@@ -493,6 +493,18 @@ fn a_ring_keeps_the_last_of_its_length_when_stopped() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     std::thread::sleep(std::time::Duration::from_millis(100));
+    // the stream shown while it runs, as a stream's (more of it than the ring keeps)
+    let t0 = std::time::Instant::now();
+    while s.doc.as_ref().is_none_or(|d| d.n_ticks <= 20_000) && t0.elapsed().as_secs() < 10 {
+        s.pump_live();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let d = s.doc.as_ref().unwrap();
+    assert!(
+        matches!(d.source, wireskein_view::document::Source::Live { .. }) && d.n_ticks > 20_000,
+        "{}",
+        d.n_ticks
+    );
     // until stopped: no end of its own, and no trigger to wait for ("trigger now" is not there)
     assert_eq!(s.capture.progress().unwrap().fraction, None);
     assert!(!s.capture.can_force());
