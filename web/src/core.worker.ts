@@ -417,7 +417,11 @@ function handle(m: ToCore) {
       break;
     }
     case 'state':
-      reply(JSON.parse(core.state()));
+      if (m.take) {
+        // the screen keeps this one: what the frames tell next is told against it
+        lastState = core.state();
+        reply(JSON.parse(lastState));
+      } else reply(JSON.parse(core.state()));
       break;
     case 'delayRows':
       reply(JSON.parse(core.delay_rows(m.first, m.count)));

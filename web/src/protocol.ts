@@ -41,7 +41,8 @@ export type ToCore = { id?: number } & (
   | { t: 'texts' }
   | { t: 'protocols' }
   | { t: 'range'; capId: string }
-  | { t: 'state' }
+  // (take: the screen keeps it, so the frames after it tell the state only when it changed from this one)
+  | { t: 'state'; take?: boolean }
   | { t: 'periodRows'; first: number; count: number }
   | { t: 'delayRows'; first: number; count: number }
   | { t: 'fresh' }

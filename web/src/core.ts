@@ -189,12 +189,12 @@ let closing: number | null = null;
  * it is answered save or discard; cancelled, it stays). The last tab stays, empty. */
 export async function closeTab(key: number) {
   switchTab(key);
-  const s = await stateNow();
+  const s = await stateNow(true);
   setSt(s);
   if (!s?.doc && !s?.run) return removeTab(key);
   closing = key;
   await request<Outcome>({ t: 'cmd', cmd: 'Close' }).then(took);
-  checkClosing(setSt(await stateNow()));
+  checkClosing(setSt(await stateNow(true)));
 }
 
 /** After a state `s` came: the tab being closed gone once nothing is asked and its recording is let go. */
@@ -413,7 +413,8 @@ export const keysList = () => request<{ id: string; label: string; keys: string[
 export const protocols = () => request<Protocol[]>({ t: 'protocols' });
 export const rangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'range', capId });
-export const stateNow = () => request<State>({ t: 'state' });
+/** The core's state now (`take`: the screen keeps it as the tab's, `frontStateNow`). */
+export const stateNow = (take = false) => request<State>({ t: 'state', take });
 /** A terminal's rows [first, first + count) (`Core::terminal`). */
 export const terminalRows = (term: number, first: number, count: number) =>
   request<{ len: number; first: number; rows: [number, string, string, number, boolean, boolean, boolean][]; scroll: number | null }>({
@@ -585,7 +586,7 @@ function takeState(s: State) {
 /** The tab in front's state asked of its worker now, and kept when that tab is still in front. */
 async function frontStateNow(): Promise<State> {
   const x = frontTab();
-  const asked = stateNow();
+  const asked = stateNow(true);
   const at = sent;
   const s = await asked;
   if (x && frontTab() === x) {
