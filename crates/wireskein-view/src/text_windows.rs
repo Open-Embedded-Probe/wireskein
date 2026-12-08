@@ -12,8 +12,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "tab.window_hint",
-        "Closing this window puts the tab back into the main one",
+        "Closing this window puts its tabs back into the main one",
         "このウィンドウを閉じるとタブはメインのウィンドウに戻る",
+    ),
+    (
+        "tab.window_drag_hint",
+        "Drag onto another window to move it there, outside every window for a window of its own",
+        "別のウィンドウへドラッグでそこへ移す・どのウィンドウの外でも新しいウィンドウに",
     ),
     (
         "tab.detach_no_url",

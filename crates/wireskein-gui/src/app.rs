@@ -398,6 +398,9 @@ pub struct Opening {
     pub analysis_s: Option<f64>,
 }
 
+/// The tabs as the API's events last told them: each tab's key and window, and the one in front.
+pub(crate) type TabsSeen = (Vec<(u64, Option<u64>)>, u64);
+
 pub struct App {
     pub s: Session,
     pub u: Ui,
@@ -417,6 +420,14 @@ pub struct App {
     pub renaming: Option<crate::tabs::Renaming>,
     /// a tab being dragged along the tab bar (its index)
     pub(crate) tab_drag: Option<usize>,
+    /// a tab being dragged along a window of tabs' bar (its key)
+    pub(crate) window_drag: Option<u64>,
+    /// the windows of tabs (`tabs::TabWindow`), and the key the next one gets
+    pub windows: Vec<crate::tabs::TabWindow>,
+    pub(crate) next_window: u64,
+    /// the tab bars drawn this frame and the tabs dropped on them (put where they go once every window is drawn)
+    pub(crate) bars: Vec<crate::tabs::BarSeen>,
+    pub(crate) tab_drops: Vec<crate::tabs::TabDrop>,
     /// the automation API served (`remote`), and its commands waiting for their jobs
     pub remote: Option<crate::remote::Server>,
     pub(crate) remote_waits: Vec<crate::remote::Waiting>,
@@ -444,14 +455,14 @@ pub struct App {
     pub ppp: f32,
     /// what each tab was last seen as, for the API's events (by the tab's key), and the tabs then
     pub(crate) watches: HashMap<u64, wireskein_view::events::Watch>,
-    pub(crate) tabs_seen: Option<(Vec<(u64, bool)>, u64)>,
+    pub(crate) tabs_seen: Option<TabsSeen>,
     pub(crate) started: Instant,
     /// the tab drawn in its own window just now (what only the main window does is left)
     pub(crate) in_window: Option<u64>,
     /// a recording asked to be opened from a tab's own window (opened by the main window)
     pub(crate) open_later: Vec<String>,
     /// what a tab's own window asked of the main one (put back, closed)
-    pub(crate) tab_window_asks: Vec<(u64, crate::tabs::WindowAsk)>,
+    pub tab_window_asks: Vec<(u64, crate::tabs::WindowAsk)>,
     title: String,
     /// the fonts and theme not yet put into the frame's context (headless)
     pending_init: bool,
@@ -705,10 +716,15 @@ impl App {
                 key: 1,
                 parked: None,
                 name: None,
-                window: false,
+                window: None,
             }],
             renaming: None,
             tab_drag: None,
+            window_drag: None,
+            windows: vec![],
+            next_window: 1,
+            bars: vec![],
+            tab_drops: vec![],
             remote: None,
             remote_waits: vec![],
             next_tab: 2,
@@ -1636,6 +1652,20 @@ impl App {
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+        // the main window's place kept for the next start (not a size asked for, a bench's or a picture's)
+        if !self.args.size_given && self.bench.is_none() && self.args.shot.is_none() {
+            let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+            if let Some(inner) = inner {
+                let place = crate::config::WindowPlace {
+                    pos: outer.map(|r| [r.min.x, r.min.y]),
+                    size: [inner.width(), inner.height()],
+                };
+                if self.config.main_window != Some(place) && place.sane().is_some() {
+                    self.config.main_window = Some(place);
+                    self.config_dirty = true;
+                }
+            }
         }
         // frames the bench measures, and a capture's, as fast as they come; jobs alone (the summaries, the analysis:
         // their progress) or the bench waiting for them at most at a screen's rate. Unthrottled (the bench's

@@ -7,10 +7,13 @@
 //! A tab closes through the core's question about what is unsaved (`Command::Close`, then `Session::confirm`); the
 //! window closes once every tab with something unsaved was asked.
 //!
-//! A tab can be drawn in a window of its own (`detach_tab`; egui's immediate viewport): it stays parked, and each
-//! frame, after the main window, it is swapped in, drawn into its window from its own state (its dock, panels,
-//! prompts, the question about what is unsaved) and swapped back. Its jobs and capture go on as every parked tab's.
-//! Closing the window puts the tab back into the main one; its "Close" closes it there (asking first).
+//! Tabs can be drawn in windows of their own (`detach_tab`; egui's immediate viewports), several to a window with a
+//! tab bar of its own: such a tab stays parked, and each frame, after the main window, the one shown in each window
+//! is swapped in, drawn into its window from its own state (its dock, panels, prompts, the question about what is
+//! unsaved) and swapped back. Their jobs and capture go on as every parked tab's. A tab dragged from any tab bar and
+//! dropped on another window goes into it (into the main one from a window's), dropped outside every window it
+//! gets a window of its own there. Closing a window puts its tabs back into the main one; its "Close" closes the tab
+//! shown there (asking first). Where the last window of tabs was and how large is kept in the settings.
 
 use crate::app::{App, Opening, Tab};
 use eframe::egui::{self, RichText};
@@ -54,6 +57,79 @@ pub enum WindowAsk {
     Back,
     /// closed (in the main window, through the question about what is unsaved)
     Close,
+    /// shown in its window (its tab clicked in the window's bar)
+    Front,
+}
+
+/// A window of tabs of its own: its key, the tab it shows (its key), and where it opened (kept the same while it is
+/// open: egui moves a window whose builder changes).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabWindow {
+    pub id: u64,
+    pub front: u64,
+    pub open_at: Option<crate::config::WindowPlace>,
+}
+
+/// A tab dropped after a drag along a tab bar: which (its key), from which window's bar (None: the main window's),
+/// where on the screen (None: not known: its window's place on the screen is not) and where in its own window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabDrop {
+    pub key: u64,
+    pub from: Option<u64>,
+    pub screen: Option<egui::Pos2>,
+    pub local: egui::Pos2,
+}
+
+/// A tab bar as drawn this frame: its window (None: the main one), that window's inner rect on the screen (None:
+/// not known), its tabs (their keys and rects in their window's points).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarSeen {
+    pub window: Option<u64>,
+    pub screen: Option<egui::Rect>,
+    pub tabs: Vec<(u64, egui::Rect)>,
+}
+
+/// Where a tab dropped goes: into the bar of window `window` (None: the main one), before the tab `before` (None:
+/// after its last), or (`new_at`) into a window of its own at that point of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DropTo {
+    Bar { window: Option<u64>, before: Option<u64> },
+    NewWindow(egui::Pos2),
+    Nowhere,
+}
+
+/// Where a tab dropped goes among the bars drawn: the bar of the window under the point on the screen (the
+/// window it came from first, then the other windows of tabs, then the main one), at the place its x gives among
+/// that bar's tabs; outside every window known, a window of its own there; its place on the screen not known, its
+/// own bar.
+pub fn drop_target(d: &TabDrop, bars: &[BarSeen]) -> DropTo {
+    let at = |b: &BarSeen, x: f32| -> DropTo {
+        let mids: Vec<f32> = b.tabs.iter().map(|(_, r)| r.center().x).collect();
+        let k = drop_index(&mids, x);
+        DropTo::Bar {
+            window: b.window,
+            before: b.tabs.get(k).map(|(key, _)| *key),
+        }
+    };
+    let Some(p) = d.screen else {
+        return match bars.iter().find(|b| b.window == d.from) {
+            Some(b) => at(b, d.local.x),
+            None => DropTo::Nowhere,
+        };
+    };
+    let under = |b: &&BarSeen| b.screen.is_some_and(|r| r.contains(p));
+    let hit = bars
+        .iter()
+        .filter(under)
+        .find(|b| b.window == d.from)
+        .or_else(|| bars.iter().filter(under).find(|b| b.window.is_some()))
+        .or_else(|| bars.iter().find(under));
+    match hit {
+        Some(b) if b.window == d.from => at(b, d.local.x),
+        Some(b) => at(b, p.x - b.screen.map(|r| r.min.x).unwrap_or(0.0)),
+        None if bars.iter().any(|b| b.window == d.from && b.screen.is_some()) => DropTo::NewWindow(p),
+        None => DropTo::Nowhere,
+    }
 }
 
 /// A tab behind the one in front.
@@ -71,8 +147,9 @@ pub struct TabSlot {
     pub parked: Option<Box<Parked>>,
     /// shown in place of its recording's title (None: the recording's)
     pub name: Option<String>,
-    /// drawn in a window of its own (never the one in front of the main window)
-    pub window: bool,
+    /// the window of its own it is drawn in (`TabWindow::id`; never the one in front of the main window); None: the
+    /// main window
+    pub window: Option<u64>,
 }
 
 /// A tab's name being typed (`App::renaming`): the tab's key and the text.
@@ -174,7 +251,7 @@ impl App {
         let shared = self.shared_settings();
         self.swap_front(i);
         // a tab in a window of its own brought to the front comes back into the main window
-        self.tabs[i].window = false;
+        self.tabs[i].window = None;
         self.carry_settings(shared);
         self.u.perf.drawn = 0;
     }
@@ -289,7 +366,7 @@ impl App {
             TabSlot {
                 key,
                 name: None,
-                window: false,
+                window: None,
                 parked: Some(Box::new(Parked {
                     s,
                     dock,
@@ -476,10 +553,11 @@ impl App {
         let mut new = false;
         let mut rename: Option<usize> = None;
         let mut renamed: Option<(usize, Option<String>)> = None;
-        let mut drop_from: Option<(usize, f32)> = None;
+        let mut dropped: Option<(usize, egui::Pos2)> = None;
         let mut detach: Option<(usize, bool)> = None;
         let mut raise: Option<u64> = None;
         let mut rects: Vec<egui::Rect> = vec![];
+        let mut keys: Vec<u64> = vec![];
         let dragging = self.tab_drag;
         egui::ScrollArea::horizontal().id_salt("tab-bar").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -502,6 +580,7 @@ impl App {
                             r.request_focus();
                         }
                         rects.push(r.rect);
+                        keys.push(key);
                         if r.lost_focus() {
                             let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
                             renamed = Some((i, (!esc).then(|| rn.text.clone())));
@@ -509,7 +588,7 @@ impl App {
                         ui.separator();
                         continue;
                     }
-                    let windowed = self.tabs[i].window;
+                    let windowed = self.tabs[i].window.is_some();
                     let mut text = RichText::new(if windowed { format!("» {shown}") } else { shown });
                     let hover = if windowed {
                         format!("{hover} · {}", tr("tab.in_window", lang))
@@ -523,9 +602,10 @@ impl App {
                         .add(egui::Button::selectable(i == a, text).sense(egui::Sense::click_and_drag()))
                         .on_hover_text(hover);
                     rects.push(r.rect);
+                    keys.push(key);
                     if r.clicked() {
                         if windowed {
-                            raise = Some(key);
+                            raise = self.tabs[i].window;
                         } else {
                             go = Some(i);
                         }
@@ -543,7 +623,7 @@ impl App {
                         && let Some(from) = self.tab_drag.take()
                         && let Some(p) = ui.ctx().pointer_interact_pos()
                     {
-                        drop_from = Some((from, p.x));
+                        dropped = Some((from, p));
                     }
                     r.context_menu(|ui| {
                         if ui.button(tr("tab.rename", lang)).clicked() {
@@ -587,17 +667,22 @@ impl App {
                     .vline(x, y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
             }
         });
-        // a tab dropped: where it goes among all the tabs drawn
-        let drop_at = drop_from.map(|(from, x)| {
-            (
-                from,
-                drop_index(&rects.iter().map(|r| r.center().x).collect::<Vec<_>>(), x),
-            )
+        // the bar as drawn, and a tab dropped: where it goes once every window's bar is drawn (`tab_windows`)
+        let screen = ui.ctx().input(|i| i.viewport().inner_rect);
+        self.bars.push(BarSeen {
+            window: None,
+            screen,
+            tabs: keys.into_iter().zip(rects.iter().copied()).collect(),
         });
-        if let Some((from, to)) = drop_at {
-            // the place among the others once it is taken out
-            let to = if to > from { to - 1 } else { to };
-            self.move_tab(from, to.min(self.tabs.len().saturating_sub(1)));
+        if let Some((from, p)) = dropped
+            && let Some(t) = self.tabs.get(from)
+        {
+            self.tab_drops.push(TabDrop {
+                key: t.key,
+                from: None,
+                screen: screen.map(|r| r.min + p.to_vec2()),
+                local: p,
+            });
         }
         if let Some((i, name)) = renamed {
             self.renaming = None;
@@ -611,9 +696,9 @@ impl App {
         if let Some(i) = go {
             self.switch_tab(i);
         }
-        if let Some(k) = raise {
+        if let Some(w) = raise {
             ui.ctx()
-                .send_viewport_cmd_to(window_id(k), egui::ViewportCommand::Focus);
+                .send_viewport_cmd_to(window_id(w), egui::ViewportCommand::Focus);
         }
         match detach {
             Some((i, true)) => self.detach_tab(i),
@@ -637,37 +722,98 @@ struct Shared {
     defs: Vec<String>,
 }
 
-/// The window of the tab with this key.
-pub fn window_id(key: u64) -> egui::ViewportId {
-    egui::ViewportId::from_hash_of(("tab-window", key))
+/// The viewport of the window of tabs with this key.
+pub fn window_id(window: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("tab-window", window))
 }
+
+/// How far a window of tabs opens from the one before when several open at once (points).
+const CASCADE: f32 = 32.0;
 
 impl App {
     /// Tab i in a window of its own. When it is the one in front, another tab of the main window comes to the
     /// front (a new empty one when there is none).
     pub fn detach_tab(&mut self, i: usize) {
-        if i >= self.tabs.len() || self.tabs[i].window {
-            return;
+        if self.tabs.get(i).is_some_and(|t| t.window.is_none()) {
+            self.move_to_window(i, None, None);
+        }
+    }
+
+    /// Tab i into window `window` (None: a window of its own, opened at `at` on the screen, else where the last one
+    /// was), shown there. When it is the one in front of the main window, another tab of the main window comes to the
+    /// front (a new empty one when there is none). The window's key.
+    pub fn move_to_window(&mut self, i: usize, window: Option<u64>, at: Option<egui::Pos2>) -> Option<u64> {
+        let key = self.tabs.get(i)?.key;
+        if let Some(w) = window
+            && !self.windows.iter().any(|x| x.id == w)
+        {
+            return None;
         }
         if i == self.active_tab() {
-            let key = self.tabs[i].key;
-            match (0..self.tabs.len()).find(|&j| j != i && !self.tabs[j].window) {
+            match (0..self.tabs.len()).find(|&j| j != i && self.tabs[j].window.is_none()) {
                 Some(j) => self.switch_tab(j),
                 None => self.new_tab(),
             }
-            if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
-                t.window = true;
-            }
-            return;
         }
-        self.tabs[i].window = true;
+        let id = match window {
+            Some(w) => w,
+            None => {
+                let id = self.next_window;
+                self.next_window += 1;
+                // where the last one was (each open one moved a little on), or where it was dropped
+                let open = self.windows.len() as f32;
+                let mut place = self.config.tab_window.and_then(|p| p.sane());
+                if let Some(p) = place.as_mut() {
+                    p.pos = p.pos.map(|[x, y]| [x + CASCADE * open, y + CASCADE * open]);
+                }
+                if let Some(at) = at {
+                    let size = place.map(|p| p.size).unwrap_or([1200.0, 800.0]);
+                    place = Some(crate::config::WindowPlace {
+                        pos: Some([at.x - 60.0, at.y - 12.0]),
+                        size,
+                    });
+                }
+                self.windows.push(crate::tabs::TabWindow {
+                    id,
+                    front: key,
+                    open_at: place,
+                });
+                id
+            }
+        };
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
+            t.window = Some(id);
+        }
+        if let Some(w) = self.windows.iter_mut().find(|x| x.id == id) {
+            w.front = key;
+        }
+        Some(id)
     }
 
     /// Tab i back into the main window (behind the one in front).
     pub fn attach_tab(&mut self, i: usize) {
         if let Some(t) = self.tabs.get_mut(i) {
-            t.window = false;
+            t.window = None;
         }
+        self.tidy_windows();
+    }
+
+    /// The windows of tabs as their tabs are: one whose tab shown left shows another of its own, one left with none
+    /// goes.
+    pub(crate) fn tidy_windows(&mut self) {
+        let tabs: Vec<(u64, Option<u64>)> = self.tabs.iter().map(|t| (t.key, t.window)).collect();
+        self.windows.retain_mut(|w| {
+            if tabs.iter().any(|&(k, win)| k == w.front && win == Some(w.id)) {
+                return true;
+            }
+            match tabs.iter().find(|&&(_, win)| win == Some(w.id)) {
+                Some(&(k, _)) => {
+                    w.front = k;
+                    true
+                }
+                None => false,
+            }
+        });
     }
 
     /// The next (or the one before) of the tabs in the main window brought to the front.
@@ -676,22 +822,26 @@ impl App {
         let a = self.active_tab();
         for k in 1..n {
             let i = if forward { (a + k) % n } else { (a + n - k) % n };
-            if !self.tabs[i].window {
+            if self.tabs[i].window.is_none() {
                 return self.switch_tab(i);
             }
         }
     }
 
-    /// The tabs in windows of their own drawn, each from its own state; what their windows asked done after.
+    /// The windows of tabs drawn, each with the tab it shows from that tab's own state; what their windows asked
+    /// done after, and the tabs dropped on the bars put where they go.
     pub(crate) fn tab_windows(&mut self, ctx: &egui::Context) {
-        let keys: Vec<u64> = self.tabs.iter().filter(|t| t.window).map(|t| t.key).collect();
-        for key in keys {
-            let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+        self.tidy_windows();
+        for w in self.windows.clone() {
+            let Some(i) = self.tabs.iter().position(|t| t.key == w.front) else {
                 continue;
             };
-            let back = self.with_tab(i, |app| app.tab_window(ctx, key));
-            if back {
-                self.tab_window_asks.push((key, WindowAsk::Back));
+            let closed = self.with_tab(i, |app| app.tab_window(ctx, &w));
+            if closed {
+                // the window closed: its tabs back into the main window
+                for t in self.tabs.iter().filter(|t| t.window == Some(w.id)) {
+                    self.tab_window_asks.push((t.key, WindowAsk::Back));
+                }
             }
         }
         for (key, ask) in std::mem::take(&mut self.tab_window_asks) {
@@ -701,40 +851,178 @@ impl App {
             match ask {
                 WindowAsk::Back => self.attach_tab(i),
                 WindowAsk::Close => self.close_tab(i),
+                WindowAsk::Front => {
+                    if let Some(win) = self.tabs[i].window
+                        && let Some(w) = self.windows.iter_mut().find(|w| w.id == win)
+                    {
+                        w.front = key;
+                    }
+                }
+            }
+        }
+        self.drop_tabs();
+        self.tidy_windows();
+    }
+
+    /// The tabs dropped this frame put where they go (`drop_target`), the bars seen let go.
+    fn drop_tabs(&mut self) {
+        let bars = std::mem::take(&mut self.bars);
+        for d in std::mem::take(&mut self.tab_drops) {
+            match drop_target(&d, &bars) {
+                DropTo::Bar { window, before } => self.place_tab(d.key, window, before),
+                DropTo::NewWindow(p) => {
+                    if let Some(i) = self.tabs.iter().position(|t| t.key == d.key) {
+                        // (a window's only tab dropped outside it: the same window would just move; a new one)
+                        self.tabs[i].window = None;
+                        self.tidy_windows();
+                        if let Some(i) = self.tabs.iter().position(|t| t.key == d.key) {
+                            self.move_to_window(i, None, Some(p));
+                        }
+                    }
+                }
+                DropTo::Nowhere => {}
             }
         }
     }
 
-    /// The tab in front (swapped in for it) drawn in its own window: a bar (its title, back, close), its panels'
-    /// dock, the status line, its prompts and question, the keys. True when the window was closed (put back).
-    fn tab_window(&mut self, ctx: &egui::Context, key: u64) -> bool {
+    /// Tab `key` into window `window`'s bar (None: the main one's), before tab `before` among the tabs (None: after
+    /// the last of that bar's); shown in its window.
+    pub fn place_tab(&mut self, key: u64, window: Option<u64>, before: Option<u64>) {
+        let Some(i) = self.tabs.iter().position(|t| t.key == key) else {
+            return;
+        };
+        let was = self.tabs[i].window;
+        match window {
+            None if was.is_some() => self.attach_tab(i),
+            Some(w) if was != Some(w) => {
+                self.move_to_window(i, Some(w), None);
+            }
+            Some(w) => {
+                if let Some(x) = self.windows.iter_mut().find(|x| x.id == w) {
+                    x.front = key;
+                }
+            }
+            None => {}
+        }
+        // its place among all the tabs: before `before`, or after the last of that bar's
+        let Some(from) = self.tabs.iter().position(|t| t.key == key) else {
+            return;
+        };
+        let to = match before.and_then(|b| self.tabs.iter().position(|t| t.key == b)) {
+            Some(b) => b,
+            None => match window {
+                None => self.tabs.len(),
+                Some(w) => self
+                    .tabs
+                    .iter()
+                    .rposition(|t| t.window == Some(w) && t.key != key)
+                    .map(|p| p + 1)
+                    .unwrap_or(from),
+            },
+        };
+        // the place among the others once it is taken out
+        let to = if to > from { to - 1 } else { to };
+        self.move_tab(from, to.min(self.tabs.len().saturating_sub(1)));
+    }
+
+    /// The tab in front (swapped in for it), the one window `w` shows, drawn in that window: a bar (the window's
+    /// tabs, back, close), its panels' dock, the status line, its prompts and question, the keys. True when the
+    /// window was closed.
+    fn tab_window(&mut self, ctx: &egui::Context, w: &TabWindow) -> bool {
         let lang = self.s.lang;
+        let key = w.front;
         let i = self.active_tab();
         let title = format!("WireSkein — {}", self.tab_title(i));
-        let builder = egui::ViewportBuilder::default()
-            .with_title(title.clone())
-            .with_inner_size([1200.0, 800.0]);
-        ctx.show_viewport_immediate(window_id(key), builder, |ui, class| {
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size(w.open_at.map(|p| p.size).unwrap_or([1200.0, 800.0]));
+        if let Some(p) = w.open_at.and_then(|p| p.pos) {
+            builder = builder.with_position(p);
+        }
+        // the window's tabs as its bar shows them: key, title, busy
+        let mine: Vec<(u64, String, bool)> = (0..self.tabs.len())
+            .filter(|&j| j == i || self.tabs[j].window == Some(w.id))
+            .map(|j| {
+                let busy = self.tab_session(j).is_some_and(|s| s.busy());
+                (self.tabs[j].key, self.tab_title(j), busy)
+            })
+            .collect();
+        ctx.show_viewport_immediate(window_id(w.id), builder, |ui, class| {
             let wctx = ui.ctx().clone();
             self.in_window = Some(key);
             let mut back = false;
-            let mut close = false;
-            egui::Panel::top(egui::Id::unique(("tab-window-bar", key))).show(ui, |ui| {
+            let mut close: Option<u64> = None;
+            let mut front: Option<u64> = None;
+            let mut dropped: Option<(u64, egui::Pos2)> = None;
+            let mut rects: Vec<(u64, egui::Rect)> = vec![];
+            egui::Panel::top(egui::Id::unique(("tab-window-bar", w.id))).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(&title);
-                    if self.s.busy() {
-                        ui.spinner();
+                    for (k, t, busy) in &mine {
+                        let r = ui
+                            .add(
+                                egui::Button::selectable(*k == key, RichText::new(t).strong())
+                                    .sense(egui::Sense::click_and_drag()),
+                            )
+                            .on_hover_text(tr("tab.window_drag_hint", lang));
+                        rects.push((*k, r.rect));
+                        if r.clicked() && *k != key {
+                            front = Some(*k);
+                        }
+                        if r.middle_clicked() {
+                            close = Some(*k);
+                        }
+                        if r.drag_started() {
+                            self.window_drag = Some(*k);
+                        }
+                        if r.drag_stopped()
+                            && self.window_drag.take() == Some(*k)
+                            && let Some(p) = ui.ctx().pointer_interact_pos()
+                        {
+                            dropped = Some((*k, p));
+                        }
+                        if *busy {
+                            ui.spinner();
+                        }
+                        if ui.small_button("×").on_hover_text(tr("tab.close", lang)).clicked() {
+                            close = Some(*k);
+                        }
+                        ui.separator();
                     }
                     if ui.button(tr("tab.attach", lang)).clicked() {
                         back = true;
                     }
                     if ui.button(tr("tab.close", lang)).clicked() {
-                        close = true;
+                        close = Some(key);
                     }
                     ui.label(RichText::new(tr("tab.window_hint", lang)).small());
                 });
             });
-            egui::Panel::bottom(egui::Id::unique(("tab-window-status", key))).show(ui, |ui| self.status_bar(ui));
+            // the window's place kept for the next one (its outer corner and inner size)
+            let (outer, inner) = ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+            if let Some(inner) = inner {
+                let place = crate::config::WindowPlace {
+                    pos: outer.map(|r| [r.min.x, r.min.y]),
+                    size: [inner.width(), inner.height()],
+                };
+                if self.config.tab_window != Some(place) && place.sane().is_some() {
+                    self.config.tab_window = Some(place);
+                    self.config_dirty = true;
+                }
+            }
+            self.bars.push(BarSeen {
+                window: Some(w.id),
+                screen: inner,
+                tabs: rects,
+            });
+            if let Some((k, p)) = dropped {
+                self.tab_drops.push(TabDrop {
+                    key: k,
+                    from: Some(w.id),
+                    screen: inner.map(|r| r.min + p.to_vec2()),
+                    local: p,
+                });
+            }
+            egui::Panel::bottom(egui::Id::unique(("tab-window-status", w.id))).show(ui, |ui| self.status_bar(ui));
             let mut added: Vec<Tab> = vec![];
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 let mut v = crate::app::Viewer {
@@ -767,10 +1055,16 @@ impl App {
                 self.show_tab(t);
             }
             self.in_window = None;
-            if close {
-                self.tab_window_asks.push((key, WindowAsk::Close));
+            if let Some(k) = close {
+                self.tab_window_asks.push((k, WindowAsk::Close));
             }
-            back || ui.input(|i| i.viewport().close_requested())
+            if let Some(k) = front {
+                self.tab_window_asks.push((k, WindowAsk::Front));
+            }
+            if back {
+                self.tab_window_asks.push((key, WindowAsk::Back));
+            }
+            ui.input(|i| i.viewport().close_requested())
         })
     }
 }
@@ -778,4 +1072,89 @@ impl App {
 /// Where a tab dropped at x goes: before the first tab whose middle is right of x (the end past them all).
 pub fn drop_index(middles: &[f32], x: f32) -> usize {
     middles.iter().position(|&m| x < m).unwrap_or(middles.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Rect, pos2};
+
+    fn bar(window: Option<u64>, screen: Option<Rect>, keys: &[u64]) -> BarSeen {
+        BarSeen {
+            window,
+            screen,
+            tabs: keys
+                .iter()
+                .enumerate()
+                .map(|(i, &k)| {
+                    (
+                        k,
+                        Rect::from_min_size(pos2(i as f32 * 100.0, 0.0), egui::vec2(90.0, 20.0)),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn where_a_tab_dropped_goes() {
+        let main = Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 800.0));
+        let win = Rect::from_min_max(pos2(1200.0, 100.0), pos2(1800.0, 600.0));
+        let bars = [bar(None, Some(main), &[1, 2, 3]), bar(Some(7), Some(win), &[4, 5])];
+        let drop = |from, screen: Option<egui::Pos2>, local: egui::Pos2| TabDrop {
+            key: 1,
+            from,
+            screen,
+            local,
+        };
+        // along its own bar: before the tab whose middle is right of it
+        assert_eq!(
+            drop_target(&drop(None, Some(pos2(160.0, 10.0)), pos2(160.0, 10.0)), &bars),
+            DropTo::Bar {
+                window: None,
+                before: Some(3)
+            }
+        );
+        // onto the window of tabs: its bar, at the place its x there gives; past its last
+        assert_eq!(
+            drop_target(&drop(None, Some(pos2(1240.0, 110.0)), pos2(1240.0, 110.0)), &bars),
+            DropTo::Bar {
+                window: Some(7),
+                before: Some(4)
+            }
+        );
+        assert_eq!(
+            drop_target(&drop(None, Some(pos2(1700.0, 110.0)), pos2(1700.0, 110.0)), &bars),
+            DropTo::Bar {
+                window: Some(7),
+                before: None
+            }
+        );
+        // from the window onto the main one
+        assert_eq!(
+            drop_target(&drop(Some(7), Some(pos2(20.0, 300.0)), pos2(-1180.0, 200.0)), &bars),
+            DropTo::Bar {
+                window: None,
+                before: Some(1)
+            }
+        );
+        // outside every window: a window of its own there
+        assert_eq!(
+            drop_target(&drop(None, Some(pos2(1100.0, 900.0)), pos2(1100.0, 900.0)), &bars),
+            DropTo::NewWindow(pos2(1100.0, 900.0))
+        );
+        // the screen not known: along its own bar only
+        let blind = [bar(None, None, &[1, 2, 3]), bar(Some(7), None, &[4, 5])];
+        assert_eq!(
+            drop_target(&drop(Some(7), None, pos2(500.0, 5.0)), &blind),
+            DropTo::Bar {
+                window: Some(7),
+                before: None
+            }
+        );
+        assert_eq!(
+            drop_target(&drop(Some(9), None, pos2(5.0, 5.0)), &blind),
+            DropTo::Nowhere
+        );
+    }
 }

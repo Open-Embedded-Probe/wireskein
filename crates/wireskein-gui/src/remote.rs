@@ -597,7 +597,8 @@ impl App {
                             _ => None,
                         }),
                         "front": i == a,
-                        "window": self.tabs[i].window,
+                        "window": self.tabs[i].window.is_some(),
+                        "window_id": self.tabs[i].window,
                         "busy": s.is_some_and(|s| s.busy()),
                         "unsaved": s.is_some_and(|s| s.unsaved().is_some()),
                     })
@@ -655,7 +656,17 @@ impl App {
                     if i >= n {
                         return send(&tx, 400, &bad("detach"));
                     }
-                    self.detach_tab(i);
+                    // into a window of tabs already open (its `window_id`), else one of its own
+                    match body.get("window").and_then(|v| v.as_u64()) {
+                        Some(w) => {
+                            if self.tabs[i].window == Some(w) {
+                                self.place_tab(self.tabs[i].key, Some(w), None);
+                            } else if self.move_to_window(i, Some(w), None).is_none() {
+                                return send(&tx, 400, &json!({"ok": false, "error": format!("no window {w}")}));
+                            }
+                        }
+                        None => self.detach_tab(i),
+                    }
                 } else if let Some(i) = idx("attach") {
                     if i >= n {
                         return send(&tx, 400, &bad("attach"));
@@ -812,7 +823,8 @@ impl App {
             return;
         };
         let now = self.started.elapsed().as_secs_f64();
-        let sig: (Vec<(u64, bool)>, u64) = (self.tabs.iter().map(|t| (t.key, t.window)).collect(), self.active_key());
+        let sig: (Vec<(u64, Option<u64>)>, u64) =
+            (self.tabs.iter().map(|t| (t.key, t.window)).collect(), self.active_key());
         if self.tabs_seen.as_ref() != Some(&sig) {
             if self.tabs_seen.is_some() {
                 ev.push(json!({"kind": "tabs", "front": self.active_tab(), "tabs": self.tabs_json()}));

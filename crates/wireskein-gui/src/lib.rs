@@ -45,11 +45,27 @@ pub fn run(args: args::Args) -> eframe::Result {
     if unthrottled {
         prof::install();
     }
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size([args.size.0, args.size.1])
+        .with_title("WireSkein")
+        .with_drag_and_drop(true);
+    // the main window where it was left and as large (not for a size asked for, a bench or a picture)
+    if !args.size_given
+        && !args.no_config
+        && args.bench.is_none()
+        && args.shot.is_none()
+        && let Some(place) = config::path()
+            .map(|p| config::Config::load_from(&p))
+            .and_then(|c| c.main_window)
+            .and_then(|w| w.sane())
+    {
+        viewport = viewport.with_inner_size(place.size);
+        if let Some(p) = place.pos {
+            viewport = viewport.with_position(p);
+        }
+    }
     let opts = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([args.size.0, args.size.1])
-            .with_title("WireSkein")
-            .with_drag_and_drop(true),
+        viewport,
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             surface: eframe::egui_wgpu::SurfaceConfig {
                 present_mode: bench::present_mode(args.present.as_deref(), unthrottled),

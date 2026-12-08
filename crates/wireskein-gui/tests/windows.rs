@@ -284,7 +284,7 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     h.state_mut().detach_tab(0);
     h.run_steps(3);
     let app = h.state();
-    assert!(app.tabs[0].window && app.active_tab() == 1);
+    assert!(app.tabs[0].window.is_some() && app.active_tab() == 1);
     let parked = app.tabs[0].parked.as_ref().expect("still parked between frames");
     assert!(!parked.ui.wave_rects.is_empty(), "the window's waveform drawn");
     assert!(!app.u.wave_rects.is_empty(), "the main window's waveform drawn");
@@ -319,23 +319,23 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     // the window's button puts it back
     h.get_by_label("Back into the main window").click();
     h.run_steps(3);
-    assert!(!h.state().tabs[tab0].window);
+    assert!(h.state().tabs[tab0].window.is_none());
     // the one in front in its own window: another comes to the front of the main window
     h.state_mut().detach_tab(1);
     h.run_steps(3);
     let app = h.state();
-    assert!(app.tabs[1].window && app.active_tab() == 0);
+    assert!(app.tabs[1].window.is_some() && app.active_tab() == 0);
     // the only one left in the main window detached: a new empty one takes its place
     h.state_mut().detach_tab(0);
     h.run_steps(3);
     let app = h.state();
     assert_eq!(app.tabs.len(), 3);
-    assert_eq!(app.tabs.iter().filter(|t| t.window).count(), 2);
-    assert!(!app.tabs[app.active_tab()].window && app.s.doc.is_none());
+    assert_eq!(app.tabs.iter().filter(|t| t.window.is_some()).count(), 2);
+    assert!(app.tabs[app.active_tab()].window.is_none() && app.s.doc.is_none());
     // brought to the front from the API's switch: back in the main window
     h.state_mut().switch_tab(0);
     h.run_steps(2);
-    assert!(!h.state().tabs[0].window && h.state().active_tab() == 0);
+    assert!(h.state().tabs[0].window.is_none() && h.state().active_tab() == 0);
     // closed from its window: in the main window, as a tab's ×
     h.state_mut()
         .s
@@ -352,4 +352,63 @@ fn a_tab_drawn_in_a_window_of_its_own() {
         h.run_steps(3);
     }
     assert_eq!(h.state().tabs.len(), n - 1);
+}
+
+#[test]
+fn several_tabs_in_a_window_moved_between_windows() {
+    let mut a = args();
+    a.synth = Some(20_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    for lines in [3, 5] {
+        let app = h.state_mut();
+        app.new_tab();
+        app.s.apply(Command::OpenSynth { changes: 10_000, lines }).unwrap();
+        settle(&mut h);
+    }
+    let keys: Vec<u64> = h.state().tabs.iter().map(|t| t.key).collect();
+    // the first in a window of its own, the second into the same window: one window, two tabs in its bar
+    h.state_mut().detach_tab(0);
+    h.run_steps(2);
+    let w = h.state().tabs[0].window.expect("in a window");
+    let i1 = h.state().tabs.iter().position(|t| t.key == keys[1]).unwrap();
+    assert_eq!(h.state_mut().move_to_window(i1, Some(w), None), Some(w));
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.windows.len(), 1);
+    assert_eq!(app.windows[0].front, keys[1], "the tab moved in is shown");
+    assert_eq!(app.tabs.iter().filter(|t| t.window == Some(w)).count(), 2);
+    assert_eq!(app.active_key(), keys[2], "the main window keeps the third");
+    assert_eq!(app.s.doc.as_ref().unwrap().lines.len(), 5);
+    // the window's bar: the tab not shown brought forward there (as its tab clicked)
+    h.state_mut()
+        .tab_window_asks
+        .push((keys[0], wireskein_gui::tabs::WindowAsk::Front));
+    h.run_steps(3);
+    assert_eq!(h.state().windows[0].front, keys[0]);
+    let p = h.state().tabs[0].parked.as_ref().unwrap();
+    assert!(!p.ui.wave_rects.is_empty(), "the tab shown in the window is drawn");
+    // dropped on the main window's bar, before the third: back in the main window there
+    h.state_mut().place_tab(keys[1], None, Some(keys[2]));
+    h.run_steps(2);
+    let app = h.state();
+    assert!(app.tabs.iter().find(|t| t.key == keys[1]).unwrap().window.is_none());
+    let order: Vec<u64> = app.tabs.iter().map(|t| t.key).collect();
+    assert_eq!(order, [keys[0], keys[1], keys[2]]);
+    // through the API's detach into the window open (its window_id)
+    h.state_mut().place_tab(keys[2], Some(w), None);
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.tabs.iter().filter(|t| t.window == Some(w)).count(), 2);
+    assert!(
+        app.tabs[app.active_tab()].window.is_none(),
+        "the main window shows one of its own"
+    );
+    // the last tab out of the window: the window goes
+    for k in [keys[0], keys[2]] {
+        h.state_mut().place_tab(k, None, None);
+        h.run_steps(2);
+    }
+    assert!(h.state().windows.is_empty());
+    assert!(h.state().tabs.iter().all(|t| t.window.is_none()));
 }

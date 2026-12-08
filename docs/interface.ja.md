@@ -116,7 +116,7 @@
 | `wireskein-gui [FILE \| RUN_DIR]` | デスクトップのアプリ（crates/wireskein-gui、egui）。リリースのアプリのアーカイブに `wireskein-rs` と並んで入る。記録（`.wireskein`、`.sr`、`.vcd`）か試験の run を開く。`--part K`、`--lang en\|ja`、`--light` / `--dark`、`--version`、`-h` | S（コマンド、FILE、`--part`、`--lang`、`--version`）。P（画面、ほか） |
 | | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
 | | 自動化の API（§7.1）: `--listen`（または ファイル → 「ローカルの API を開く」、gui.json に残る）、`--port N`、`--listen-file PATH` | P |
-| | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー、解析が読む定義のディレクトリ（その `devices/`。設定が無いときは `WIRESKEIN_DEFINITIONS`。宣言した方式とマーカーの方言は §6 のとおり Python だけが読み、設定の画面でそう示す） | P |
+| | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー、解析が読む定義のディレクトリ（その `devices/`。設定が無いときは `WIRESKEIN_DEFINITIONS`。宣言した方式とマーカーの方言は §6 のとおり Python だけが読み、設定の画面でそう示す）、メインのウィンドウと最後のタブのウィンドウの位置と大きさ（`--size` を付けなければメインのウィンドウはそこに開く） | P |
 | web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる、`&name=` でタブの名前（タブを新しいウィンドウで開くとき: タブの ⧉ かコマンド「タブを新しいウィンドウで開く」。URL から開いた記録だけ）。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない。解析の設定はブラウザで選んだ定義のディレクトリかデバイスの定義を読む（`devices/` の定義をデスクトップがディレクトリを読むのと同じに。ブラウザの保存領域に残す）。ページの中のスクリプトには `window.wireskein`（§7.1） | P（URL の引数: `?file=` は S。`&ref=`、`?run=`、`&name=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
 | | `wireskein gui` から開いたとき（ページの応答に `X-WireSkein-Gui` が付く）: 保存は、取ってきたファイルに記録を書き戻す（マーカー、メモ、`view/layout.json`。サーバが一度に書き換える、`PUT /api/file`）。保存していない記録の問いの「保存する」もそこへ。書くのはファイルが取ってきたときのままのときだけ（サーバが ETag を付けて返し、アプリが `If-Match` で送り返す）。ほかのものがその後に変えていたら何も書かず（412）、アプリが「それでも上書きする（`If-Match: *`）/ ダウンロードで保存する / やめる」を聞く（デスクトップのアプリも、開いたときのファイルの大きさと更新時刻から同じことを聞く）。`?run=DIR` で run を開く: run.json のキャプチャ（`GET /api/run`）、サーバが `wireskein verify` のエンジンで作る照合と区間（`GET /api/run/report`）、帯・OK / NG・run のパネル。サーバの API はアプリのためのもの（`wireskein.gui`）で、ほかのプログラム向けではない | P |
 
@@ -135,8 +135,8 @@
 | 要求 | 答え |
 | --- | --- |
 | `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
-| `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved`、`window`（別のウィンドウで開いている） |
-| `POST /api/tab` | `{"new": true}`、`{"switch": I}`（別のウィンドウのタブはメインのウィンドウに戻る）、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`、`{"detach": I}`（別のウィンドウに。前のタブなら別のタブが前に、残っていなければ新しい空のタブ）、`{"attach": I}`（メインのウィンドウに戻す）。タブの一覧を返す |
+| `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved`、`window`（タブのウィンドウで開いている）、`window_id`（そのウィンドウのキー。1 つのウィンドウに複数のタブが入る） |
+| `POST /api/tab` | `{"new": true}`、`{"switch": I}`（別のウィンドウのタブはメインのウィンドウに戻る）、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`、`{"detach": I}`（別のウィンドウに。前のタブなら別のタブが前に、残っていなければ新しい空のタブ）、`{"detach": I, "window": W}`（`window_id` が `W` のウィンドウに入れて、そこで見せる）、`{"attach": I}`（メインのウィンドウに戻す）。タブの一覧を返す |
 | `POST /api/open` | `{"path": FILE, "wait": true}`: 記録か run をアプリと同じに開く（前のタブが空でなければ新しいタブ）。`wait` なら読み終えて解析し終えてから答える |
 | `GET /api/state` | 記録（`title`、`file`、`part`、`parts`、`ticks`、`tick_hz`、`seconds`、`lines`、`analog`）、時刻の基準、表示（`focused` と各ビューの `from` / `to`、範囲の欄の書き方の `text`）、カーソル（`a`、`b`、`delta_s`）、選んだ範囲、マーカー、選んだ項目、検索とパターンの当たり、測定の設定と外れ、解析、ヒント、一覧、仕事、`busy`、`unsaved`、待っている問い（`confirm`）、最後の誤り |
 | `GET /api/claims` | 解析の主張: `index`、`title`、`protocol`、`verdict`、`score`、`roles`、`bus`、`params`、`hidden`、`confidence`、`layers`（`index`、`name`、`rows`、`columns`）。`relations` |

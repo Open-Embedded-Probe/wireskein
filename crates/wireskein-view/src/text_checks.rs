@@ -76,8 +76,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("tab.rename", "Rename", "名前を変える"),
     (
         "tab.drag_hint",
-        "Drag along the bar to move it; double-click to rename it",
-        "バーに沿ってドラッグで動かす・ダブルクリックで名前を変える",
+        "Drag along the bar to move it, onto a window of tabs to move it there, outside every window for a window \
+         of its own; double-click to rename it",
+        "バーに沿ってドラッグで動かす・タブのウィンドウへでそこへ・どのウィンドウの外でも新しいウィンドウに・\
+         ダブルクリックで名前を変える",
     ),
     (
         "tab.name",

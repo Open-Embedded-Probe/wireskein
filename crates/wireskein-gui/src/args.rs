@@ -37,6 +37,8 @@ pub struct Args {
     pub dark: Option<bool>,
     pub layout: Option<String>,
     pub size: (f32, f32),
+    /// `--size` given (else the main window's size and place as it was left, from the config)
+    pub size_given: bool,
     pub bench: Option<PathBuf>,
     pub shot: Option<PathBuf>,
     pub present: Option<String>,
@@ -91,6 +93,7 @@ pub fn parse(args: &[String]) -> Parsed {
                 "--listen-file" => a.listen_file = Some(PathBuf::from(next("--listen-file")?)),
                 "--size" => {
                     let s = next("--size")?;
+                    a.size_given = true;
                     let (w, h) = s.split_once('x').ok_or("--size WxH")?;
                     a.size = (
                         w.parse().map_err(|_| "--size WxH")?,

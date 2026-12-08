@@ -3,7 +3,7 @@
 //! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
 //! the capture form and its presets, the definitions directories of the analysis, the names given to the tabs of
-//! the recordings opened.
+//! the recordings opened, where the main window and the last window of tabs were and how large.
 //! A file that cannot be read is left alone and the defaults are used.
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,36 @@ pub struct Config {
     /// the name given to a recording's tab by the recording's path, the latest last (its tab is named so again
     /// when it is opened again)
     pub tab_names: Vec<(String, String)>,
+    /// where the main window was and how large, as it was left (used at the start unless --size is given)
+    pub main_window: Option<WindowPlace>,
+    /// where the last window of tabs was and how large (a new one opens there)
+    pub tab_window: Option<WindowPlace>,
+}
+
+/// A window's place on the screen: its outer top-left corner (None: where the system puts it) and its inner size,
+/// in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub pos: Option<[f32; 2]>,
+    pub size: [f32; 2],
+}
+
+impl WindowPlace {
+    /// A place that can be used: a size of at least 200 x 120, a corner not far off the screen's origin (a window
+    /// left on a monitor since unplugged still comes back where it can be seen).
+    pub fn sane(self) -> Option<WindowPlace> {
+        let ok = |v: f32| v.is_finite();
+        if !(ok(self.size[0]) && ok(self.size[1])) || self.size[0] < 200.0 || self.size[1] < 120.0 {
+            return None;
+        }
+        let pos = self.pos.filter(|p| {
+            ok(p[0]) && ok(p[1]) && p[0] > -10_000.0 && p[1] > -10_000.0 && p[0] < 20_000.0 && p[1] < 20_000.0
+        });
+        Some(WindowPlace {
+            pos,
+            size: [self.size[0].min(16_000.0), self.size[1].min(16_000.0)],
+        })
+    }
 }
 
 /// The config file's path (None where the OS gives no place for it).
@@ -134,6 +164,10 @@ mod tests {
         c.keep_tab_name("f3", Some("boot log"));
         c.keep_tab_name("f4", Some("x"));
         c.keep_tab_name("f4", None);
+        c.tab_window = Some(WindowPlace {
+            pos: Some([40.0, 60.0]),
+            size: [900.0, 700.0],
+        });
         c.save_to(&p).unwrap();
         let r = Config::load_from(&p);
         assert_eq!(r.lang, Some(Lang::Ja));
@@ -141,6 +175,19 @@ mod tests {
         assert_eq!(r.recent[0], "f3");
         assert_eq!(r.channels_of("f3"), Some(&serde_json::json!({"x": 1})));
         assert_eq!((r.tab_name_of("f3"), r.tab_name_of("f4")), (Some("boot log"), None));
+        assert_eq!(r.tab_window, c.tab_window);
+        assert_eq!(r.main_window, None);
+        // a place too small or far off: not used as it is
+        let tiny = WindowPlace {
+            pos: None,
+            size: [50.0, 40.0],
+        };
+        assert_eq!(tiny.sane(), None);
+        let far = WindowPlace {
+            pos: Some([-90_000.0, 0.0]),
+            size: [800.0, 600.0],
+        };
+        assert_eq!(far.sane().unwrap().pos, None);
         // a broken file: the defaults
         std::fs::write(&p, "{nope").unwrap();
         assert!(Config::load_from(&p).recent.is_empty());
