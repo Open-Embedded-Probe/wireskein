@@ -114,17 +114,17 @@ Unreleased、bench/notes/2026-11-25-gui-study.ja.md §18.4〜§18.35。
 | 要素 | Logic 2 | DSView | PicoScope 7 | WireSkein | 優先 | 備考 |
 |---|---|---|---|---|---|---|
 | 線ごとの縦の大きさ・位置 | ◎ Y の拡大・合わせる、MSO は利得・位置・帯域・AC/DC | ◎ V/div のつまみ、ラベルをドラッグで位置、AC/DC | ◎ 範囲、軸の大きさと位置、自動で並べる | ◎ 範囲を数で（`0..3.3`、空でデータの最小・最大。E・W、`view/layout.json`）、Alt とドラッグ・ホイール、表示に合わせる、V/div の目盛り（§18.45）。測定のレベルを表示の縦の % で（§18.51）、線ごとのレベルと記録に残す（§18.52） | should | |
-| プローブ・減衰 | ○ MSO | ◎ x1/x10 | ◎ 独自プローブの定義、単位 | ○ 線ごとの減衰比とオフセット（E・W、`view/layout.json`、表示・測定・CSV に効く。§18.50）、単位を変える（電流プローブの A など、§18.55） | could | |
+| プローブ・減衰 | ○ MSO | ◎ x1/x10 | ◎ 独自プローブの定義、単位 | ○ 線ごとの減衰比とオフセット（E・W、`view/layout.json`、表示・測定・CSV に効く。§18.50）、単位を変える（電流プローブの A など、§18.55）。CLI の `convert OUT.csv` と比べる記録の線にも（§18.61） | could | |
 | 自動で合わせる（autoset） | ◎ MSO | ◎ | ◎ 自動の範囲 | × | could | |
 | 算術の線 | × 約束のみ | ○ 四則 | ◎ 式・関数・フィルタ・電力など | × | could | 拡張点（`ext::Derived`）はコアにある |
 | FFT・スペクトル | × 約束のみ | ◎ 窓 5 種、16384 点まで | ◎ スペクトルのビュー・測定 | × | could | |
 | 残光（重ね描き） | × 約束のみ | × | ◎ 頻度 / 新しさの色 | × | could | |
-| 測定の表（周波数・デューティ・立ち上がりなど） | ◎ 区間の測定、拡張で増やす | ◎ 20 種から 10 枠 | ◎ 多数、統計、合否の限界、表示の指標（7.2） | ◎ デジタルとアナログ（最小・最大・平均・RMS・p-p・立ち上がり / 立ち下がり・周波数）、合否の限界、アナログのレベルを線ごとに・記録に残す（§18.52） | should | |
+| 測定の表（周波数・デューティ・立ち上がりなど） | ◎ 区間の測定、拡張で増やす | ◎ 20 種から 10 枠 | ◎ 多数、統計、合否の限界、表示の指標（7.2） | ◎ デジタルとアナログ（最小・最大・平均・RMS・p-p・立ち上がり / 立ち下がり・周波数）、合否の限界、アナログのレベルを線ごとに・記録に残す（§18.52）、表の行で打つ（§18.60） | should | |
 | 全周期の測定（周期ごとの表） | × | × | ◎ 100 万周期まで、並べ替え・CSV | ◎ 全周期の表とヒストグラム、2 つの線の間の遅れ | should | ★ |
 | 参照波形（取っておく線） | × | × | ◎ | ○ 2 つ目の記録を同じ時間軸に（比べる記録） | could | |
 | マスクの試験 | × | × | ◎ 波形から自動でマスク、失敗の数 | × | could | 試験と繋ぐなら verify の側で★ |
 | XY | × | ◎ リサージュ | ◎ | × | could | |
-| 閾値でデジタルに直す | ◎ MSO（閾値とヒステリシス） | × | ◎ 復号の閾値・ヒステリシス | × | should | アナログを持つ機材で |
+| 閾値でデジタルに直す | ◎ MSO（閾値とヒステリシス） | × | ◎ 復号の閾値・ヒステリシス | ◎ 閾値とヒステリシスで `名前_d`（E・W、`view/layout.json`、解析・検索・測定・CSV が読む。§18.57） | should | アナログを持つ機材で |
 
 出典: https://github.com/saleae/gitbook-docs（navigating-your-data）、https://www.saleae.com/logic-mso 、https://discuss.saleae.com/t/missing-mso-features/3671 、https://www.dreamsourcelab.com/doc/DSView_User_Guide.pdf（§3）、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§5.1・§6.4・§7.2〜7.7）
 
@@ -142,7 +142,7 @@ Unreleased、bench/notes/2026-11-25-gui-study.ja.md §18.4〜§18.35。
 | 端末の表示（テキストの行） | ◎ ターミナル | × | × | ◎ 端末のパネル（16 進、絞り込み、付いていく） | should | |
 | 検索 | ◎ 列を選んで、文字の当たりに色 | ◎ 文字、複数バイト（UART / I2C / SPI） | ◎ | ◎（フィールドの言葉、日本語） | must | ★ |
 | 絞り込み（表を減らす） | ○ 解析・列を外す | × | ◎ 選んだ包みだけ | ◎ 主張・層・言葉で絞る | must | |
-| 区間だけ解析 | × | ◎ カーソルの間 | ◎ 定規の間 | × | could | 自動で全体を読むので低い（範囲で切って開けば代わりになる） |
+| 区間だけ解析 | × | ◎ カーソルの間 | ◎ 定規の間 | ◎ 選んだ範囲だけ（E・W、範囲の外の変化を除く。§18.58） | could | |
 | 解析の書き出し | ◎ 表を CSV、解析ごとに TXT/CSV | ◎ CSV、複数の列を時刻順に 1 つへ | ◎ CSV・表 | ◎ 一覧を CSV / JSON、解析の文書、注釈をファイルに | must | |
 | 基数（16 / 10 / 2 / ASCII） | ◎ 解析ごと | ◎ | ◎ | ◎ 全体・一覧ごと・バスごと | must | |
 | プロトコルでトリガ | ◎ 解析の結果でトリガ（対応方式のみ） | ◎ 直列のトリガ（シフトレジスタの型） | ×（MSO でも） | E ◎ ソフトウェアのトリガで UART / I2C / SPI の値（流す機材）/ W × | should | |
@@ -184,10 +184,10 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 | 記録を比べる | × | × | ○ 参照波形 | ◎ 2 つの記録を時刻で合わせ、違いを探す | should | ★ |
 | メモ（記録全体） | ◎ メモの欄 | × | ◎ メモの欄（ファイルに残る） | ◎ notes/ に追記（消さない） | should | ★ |
 | マーカー・区間をファイルに | ○ ? | × | ○ 注釈 | ◎ markers/ を開いて出す・書き戻す | should | ★ |
-| 生データの書き出し | ◎ CSV・バイナリ・VCD・MATLAB、線と範囲を選ぶ | ◎ CSV・VCD・gnuplot、範囲 | ◎ CSV・TXT・MATLAB・PNG、一括変換（CLI） | ◎ 範囲を .wireskein / .sr / .vcd に（W は .wireskein のダウンロード）、見えている線（デジタルとアナログ）を CSV に（E・W）、`convert OUT.csv`（両方の CLI）、一定の間隔の行（`--every`、E・W の「CSV: 行の間隔」）、CSV を読み戻す（§18.49） | must | |
+| 生データの書き出し | ◎ CSV・バイナリ・VCD・MATLAB、線と範囲を選ぶ | ◎ CSV・VCD・gnuplot、範囲 | ◎ CSV・TXT・MATLAB・PNG、一括変換（CLI） | ◎ 範囲を .wireskein / .sr / .vcd に（W は .wireskein のダウンロード）、見えている線（デジタルとアナログ）を CSV に（E・W）、`convert OUT.csv`（両方の CLI）、一定の間隔の行（`--every`、E・W の「CSV: 行の間隔」）、CSV を読み戻す（§18.49）、Logic 2・DSView の CSV も読む（§18.59） | must | |
 | 画像・印刷 | ? | ◎ 画面の写真 | ◎ 画像・印刷・文字で写す | ◎ ビューの PNG（範囲と大きさも） | should | |
 | 他社の記録を開く | × .logicdata も開けない | × .dsl のみ | × | ◎ .sr・VCD | must | ★ |
-| 試験の記録（run）を開く・OK / NG を時間軸に | × | × | ○ マスク・測定の合否 | ◎ run を開くと区間ごとの OK / NG を時間軸の帯と一覧に、次の NG へ。◎ 記録だけを開いたときも（verify --mark が `verify/verdicts.json` に書いた区間ごとの合否、§18.42）。その表と NG で絞る（§18.47）、列で並べる（§18.53） | should | ★ |
+| 試験の記録（run）を開く・OK / NG を時間軸に | × | × | ○ マスク・測定の合否 | ◎ run を開くと区間ごとの OK / NG を時間軸の帯と一覧に、次の NG へ。◎ 記録だけを開いたときも（verify --mark が `verify/verdicts.json` に書いた区間ごとの合否、§18.42）。その表と NG で絞る（§18.47）、列で並べる（§18.53）、run と記録の合否を並べる（§18.60） | should | ★ |
 
 出典: https://github.com/saleae/gitbook-docs（navigating-the-software、saving-loading-and-exporting-data、exporting-data、measurements-timing-markers）、https://www.dreamsourcelab.com/doc/DSView_User_Guide.pdf（§2.9）、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§7.5、§8、§9、§12.3）
 
@@ -221,7 +221,7 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 
 出典: https://github.com/saleae/gitbook-docs（keyboard-shortcuts、color-themes、capture-modes の Looping）、https://www.dreamsourcelab.com/doc/DSView_User_Guide.pdf（§1.4、各節のキー）、NEWS31、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§6.1、§12.3、§14.3）、https://www.picotech.com/products/picoscope-7-software
 
-## 5. 大きな穴（2026-12-08 に見直し、同じ日に 1〜6 と残りの 1〜3、その残り（§18.47〜§18.55）を入れた）
+## 5. 大きな穴（2026-12-08 に見直し、同じ日に 1〜6 と残りの 1〜3、その残り（§18.47〜§18.61）を入れた）
 
 最初の版の 7 つ（取り込み一式、線の整理、マーカー、手で解析を足す道と基数、保存・書き出し、時間の基準、キーの一覧と英語）は
 全部できた。見直しで挙げた次の 6 つも同じ日に入れた（gui-study §18.36〜§18.41）:
@@ -237,13 +237,13 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 
 1. ~~記録だけを開いたときの OK / NG（★）~~ → verify --mark が `verify/verdicts.json` に区間ごとの合否を書き、両方のアプリが
    run を開いていないときに試験の区間として出す（§18.42）。その一覧（区間と確かめの表、NG で絞る）も run のパネルに（§18.47）。
-   列の見出しで並べ替え（両方の表、§18.53）。
+   列の見出しで並べ替え（両方の表、§18.53）。run を開いたときに記録の合否と並べる（§18.60）。
 2. ~~段ごとの時間を画面で~~ → 前からあった（パターンのパネルと取り込みのパネルの欄、§18.46）。表の記述が古かった。
-3. ~~CSV の残り~~ → アナログの線と `convert OUT.csv`（§18.44）。読み込みと一定の間隔の行（§18.49）。
+3. ~~CSV の残り~~ → アナログの線と `convert OUT.csv`（§18.44）。読み込みと一定の間隔の行（§18.49）。Logic 2・DSView の CSV（§18.59）。CLI の CSV に layout の単位（§18.61）。
 4. ~~アナログの細かい所~~ → 測定のレベルを線ごとに、記録に残す（§18.52）。単位を変える（§18.55）。輪の残る窓を全体図にも
-   （§18.54）。
-5. そのほか（could・後で）: 閾値でデジタルに直す・算術の線などの派生の線、自動更新、E のアクセシビリティ（accesskit）、
-   区間だけ解析、W の取り込み（WebUSB）、複数の線を選んでまとめて動かす、波形の上の矢印付きの箱。
+   （§18.54）。表の行でレベル（§18.60）、比べる記録にも単位（§18.61）。
+5. そのほか（could・後で）: ~~閾値でデジタルに直す~~（§18.57）・算術の線などの派生の線、自動更新、E のアクセシビリティ（accesskit）、
+   ~~区間だけ解析~~（§18.58）、W の取り込み（WebUSB）、複数の線を選んでまとめて動かす、波形の上の矢印付きの箱。
 
 ## 6. 越えられる所（★のまとめ）
 
