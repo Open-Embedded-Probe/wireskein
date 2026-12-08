@@ -15,7 +15,7 @@ from wireskein import _fileformat as fileformat, sources
 TARGET = os.environ.get("WIRESKEIN_BENCH_OEP")
 pytestmark = pytest.mark.skipif(not TARGET, reason="no bench probe (WIRESKEIN_BENCH_OEP)")
 TX_CHANNEL = 34                      # fixture uart role 2 (TX) and logic role 4 on the same pin
-LOGIC = [(f"L{k}", f"GPIO{30 + k}") for k in range(8)]
+LOGIC = [(f"L{k}", f"GPIO{30 + k}") for k in range(7)]   # GPIO37 / 38: the P4's own UART bridge since 0.0.51, refused
 ANALOG = os.environ.get("WIRESKEIN_BENCH_ANALOG", "GPIO17")
 TEXT = b"\x55" * 2048                # 8N1 0x55: a start bit, then every bit toggles; 180 ms, past the arming
 
@@ -42,6 +42,9 @@ def uart_while_capturing(monkeypatch):
             return r
         return run
 
+    # the stimulus is put into the Python client's plan, so the capture goes through it (wireskein-oep has no such hook)
+    from wireskein import _rust
+    monkeypatch.setenv(_rust.RUST_ENV, ",".join(p for p in _rust.PARTS if p != "capture"))
     monkeypatch.setattr(core, "plan_apply", with_tx)
     monkeypatch.setattr(oc.CaptureGroup, "start", then_write(oc.CaptureGroup.start))
     monkeypatch.setattr(oc.LogicCapture, "start", then_write(oc.LogicCapture.start))
