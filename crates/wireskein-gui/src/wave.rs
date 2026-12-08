@@ -1535,6 +1535,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "range.delete_after",
         "range.crop_view",
         "export.range",
+        "export.csv",
         "export.png",
         "view.fit",
         "view.add",

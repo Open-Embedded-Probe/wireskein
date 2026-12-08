@@ -18,6 +18,79 @@ fn csv_field(s: &str) -> String {
     }
 }
 
+/// The most rows of a lines' CSV (`changes_csv`): a range with more changes is refused.
+pub const CSV_ROWS_MAX: usize = 2_000_000;
+
+/// The digital lines' levels over ticks [a, b) as CSV, a row where any of them changes (as Logic 2's and DSView's
+/// exports): `time_s,tick,<line>,...`, the first row at `a` with the levels there, then each tick of a change (the
+/// time under the time base, the tick of the part). `names`: the lines (by index) and the names to head them with.
+/// Refused past `CSV_ROWS_MAX` rows.
+pub fn changes_csv(
+    doc: &Document,
+    names: &[(usize, String)],
+    a: Tick,
+    b: Tick,
+    axis: &TimeAxis,
+) -> Result<String, String> {
+    if names.is_empty() {
+        return Err("no digital line to write".into());
+    }
+    let (a, b) = (a.max(0), b.min(doc.n_ticks));
+    if b <= a {
+        return Err("an empty range".into());
+    }
+    let mut changes: Vec<(Tick, usize)> = vec![];
+    let mut buf = vec![];
+    for (k, (i, _)) in names.iter().enumerate() {
+        buf.clear();
+        let l = &doc.lines[*i];
+        if !l.src.edges_in(a + 1, b, CSV_ROWS_MAX, &mut buf) {
+            return Err(format!(
+                "{} changes {CSV_ROWS_MAX} times or more in the range: choose a shorter one",
+                l.name
+            ));
+        }
+        changes.extend(buf.iter().map(|&t| (t, k)));
+        if changes.len() > CSV_ROWS_MAX {
+            return Err(format!(
+                "more than {CSV_ROWS_MAX} changes in the range: choose a shorter one"
+            ));
+        }
+    }
+    changes.sort_unstable();
+    let mut levels: Vec<u8> = names
+        .iter()
+        .map(|(i, _)| crate::measure::level_before(&doc.lines[*i], a + 1))
+        .collect();
+    let mut out = String::with_capacity(32 * (changes.len() + 2));
+    out.push_str("time_s,tick");
+    for (_, n) in names {
+        out.push(',');
+        out.push_str(&csv_field(n));
+    }
+    out.push('\n');
+    let row = |out: &mut String, t: Tick, levels: &[u8]| {
+        use std::fmt::Write;
+        let _ = write!(out, "{:.12},{t}", axis.secs(t as f64));
+        for l in levels {
+            out.push(',');
+            out.push(if *l == 1 { '1' } else { '0' });
+        }
+        out.push('\n');
+    };
+    row(&mut out, a, &levels);
+    let mut i = 0;
+    while i < changes.len() {
+        let t = changes[i].0;
+        while i < changes.len() && changes[i].0 == t {
+            levels[changes[i].1] ^= 1;
+            i += 1;
+        }
+        row(&mut out, t, &levels);
+    }
+    Ok(out)
+}
+
 /// A list's rows as CSV: a header of its columns shown, then a line a row (time and duration in seconds under the
 /// time base, values in the radix).
 pub fn table_csv(a: &Analysis, list: &ListModel, rows: &[usize], axis: &TimeAxis, radix: Radix) -> String {

@@ -1707,6 +1707,42 @@ fn a_cut_carries_what_the_recording_holds() {
 }
 
 #[test]
+fn the_lines_as_csv_a_row_a_change() {
+    // clk changes every 10 ticks, g at 3000 (1 MHz)
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    s.apply(Command::SelectRange { t0: 2995, t1: 3021 }).unwrap();
+    let Outcome::Text { name, mime, text } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert!(name.ends_with("-2995-3021.csv") && mime == "text/csv", "{name}");
+    assert_eq!(
+        text,
+        "time_s,tick,clk,g\n0.002995000000,2995,1,0\n0.003000000000,3000,0,1\n0.003010000000,3010,1,1\n\
+         0.003020000000,3020,0,1\n"
+    );
+    // the names shown, hidden lines left out; the palette's id
+    s.apply(Command::RenameChannel {
+        key: "g".into(),
+        name: Some("gate".into()),
+    })
+    .unwrap();
+    s.apply(Command::HideChannel {
+        key: "clk".into(),
+        hidden: true,
+    })
+    .unwrap();
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert!(
+        text.starts_with("time_s,tick,gate\n0.002995000000,2995,0\n0.003000000000,3000,1\n"),
+        "{text}"
+    );
+    assert_eq!(s.command_for("export.csv"), Some(Command::ExportCsv));
+}
+
+#[test]
 fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
     // g: a pulse 3000-3100, a 2-tick glitch at 5000, a pulse 7000-7400 (1 MHz: a tick a microsecond)
     let mut s = open(clock_and_glitch());

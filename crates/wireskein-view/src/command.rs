@@ -563,6 +563,9 @@ pub enum Command {
     ExportRange {
         path: String,
     },
+    /// the digital lines shown, as CSV a row a change, over the selected range (else what the view shows), given
+    /// back as `Outcome::Text` (`export::changes_csv`)
+    ExportCsv,
     /// a waveform tool's table (the measurements, the limits' failures, every period, the delays, the pattern's
     /// hits, a terminal's lines) as text, given back as `Outcome::Text` (`tables`)
     ExportTool {
@@ -741,6 +744,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "export.range",
         "Save the selection as a recording…",
         "選んだ範囲を記録として保存…",
+        None,
+    ),
+    c(
+        "export.csv",
+        "Save the lines as CSV (the selection, or the view)…",
+        "線を CSV で保存（選んだ範囲か表示）…",
         None,
     ),
     c(

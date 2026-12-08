@@ -749,6 +749,7 @@ impl Session {
             "run.prev_ng" => Command::PrevNg,
             "export.png" => Command::Ui(UiAction::ExportPng),
             "export.range" => Command::Ui(UiAction::ExportRange),
+            "export.csv" => Command::ExportCsv,
             "file.next_part" => Command::OpenPart(part + 1),
             "file.prev_part" => Command::OpenPart(part.checked_sub(1)?),
             "analysis.run" => Command::Analyze {
@@ -3200,6 +3201,7 @@ impl Session {
 
             C::ExportTable { list, format } => return self.export_table(list, format),
             C::ExportTool { table, format } => return self.export_tool(table, format),
+            C::ExportCsv => return self.export_csv(),
             C::SetBands { kind, on } => self.bands.set(kind, on),
             C::ExportRange { path } => {
                 #[cfg(feature = "native")]
@@ -3268,6 +3270,30 @@ impl Session {
         } else {
             Err(format!("no such channels: {}", miss.join(", ")))
         }
+    }
+
+    /// The digital lines shown (in their order, by the names shown) as CSV over the selection, else the view.
+    fn export_csv(&mut self) -> Result<Outcome, String> {
+        let axis = self.axis();
+        let range = self.selection.or_else(|| self.view_range());
+        let doc = self.doc.as_ref().ok_or("no recording open")?;
+        let (a, b) = range.unwrap_or((0, doc.n_ticks));
+        let names: Vec<(usize, String)> = self
+            .layout
+            .lanes(doc)
+            .iter()
+            .filter_map(|l| match l.kind {
+                crate::layout::LaneKind::Digital(i) => Some((i, l.label.clone())),
+                _ => None,
+            })
+            .collect();
+        let text = crate::export::changes_csv(doc, &names, a, b, &axis)?;
+        let name = format!("{}-{a}-{b}.csv", doc.title).replace(['/', '\\', ' '], "_");
+        Ok(Outcome::Text {
+            name,
+            mime: "text/csv",
+            text,
+        })
     }
 
     fn export_table(&mut self, list: ListId, format: TableFormat) -> Result<Outcome, String> {

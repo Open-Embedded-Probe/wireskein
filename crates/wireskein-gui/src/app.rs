@@ -1118,6 +1118,7 @@ impl App {
                 for id in [
                     "export.png",
                     "export.range",
+                    "export.csv",
                     "list.export_csv",
                     "list.export_json",
                     "marker.save",
