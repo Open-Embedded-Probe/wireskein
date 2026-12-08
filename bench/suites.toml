@@ -379,6 +379,30 @@ sources = ["gen:pulse[1000:1040]"]
 transforms = ["", "spike:0.02", "spike:0.1", "xtalk:0.3", "bounce:0.1", "bounce:0.5"]
 cycle = [["spike:0.02", "spike:0.1"], ["bounce:0.1", "bounce:0.5"]]
 
+[suite.pulse-lowrate]
+role = "tune"
+about = "pulse's buses taken at 3-4 times their fastest rate (eval/synth.py's stress lowrate: 1-Wire alone at 1 MS/s, a write-1 low of some 10 samples), clean and with noise: a bounce of 1-3 samples taking a 1-Wire slot apart, the line read as a UART of its slots - the shape of pulse-1019 + bounce:0.1's wrong confirmation, which pulse's own rates did not show (rust plan notes §70)"
+sources = ["gen:pulse/lowrate[0:80]"]
+transforms = ["", "spike:0.1", "bounce:0.1", "bounce:0.5"]
+
+[suite.pulse-lowrate-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:pulse/lowrate[1000:1080]"]
+transforms = ["", "spike:0.1", "bounce:0.1", "bounce:0.5"]
+
+[suite.sdspi-lowrate]
+role = "tune"
+about = "an SD card on SPI taken at 3-4 times its clock (eval/synth.py's sdspi with the stress lowrate: 5 samples a period or less), with its decoys, clean and with data bits flipped: a decoy (a PWM) changing inside the select's windows only because they cover nearly the whole capture, read as one more data line - the shape of sdspi-1006 + dflip:0.0005's wrong confirmation (rust plan notes §70)"
+sources = ["gen:sdspi/lowrate[0:40]"]
+transforms = ["", "dflip:0.0005"]
+
+[suite.sdspi-lowrate-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:sdspi/lowrate[1000:1040]"]
+transforms = ["", "dflip:0.0005"]
+
 [suite.protocols]
 trials_in_all = false
 role = "tune"
@@ -394,6 +418,30 @@ about = "the same, other seeds"
 sources = ["gen:protocols[1000:1360]"]
 transforms = ["", "spike:0.02", "bounce:0.1"]
 cycle = [["spike:0.02", "bounce:0.1"]]   # Q3: each case clean and with one kind of noise
+
+[suite.audio]
+role = "tune"
+about = "I2S, justified and TDM alone (eval/synth.py's audio: protocols' I2S in every case, not one in 18), with decoys, clean and with noise: the word's place in its slot (its padding) and the slot told through bounces and spikes at a few samples a bit, the shape of protocols-1293 + bounce:0.1's wrong confirmation, which protocols' 20 I2S cases did not show (rust plan notes §70)"
+sources = ["gen:audio[0:120]"]
+transforms = ["", "spike:0.02", "bounce:0.1"]
+
+[suite.audio-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:audio[1000:1120]"]
+transforms = ["", "spike:0.02", "bounce:0.1"]
+
+[suite.canfd]
+role = "tune"
+about = "CAN FD beside classic frames alone (eval/synth.py's canfd: protocols' CAN FD in every case), with decoys, clean and with noise: the nominal bit time fitted where the data phases' bits (3 and 5 of them a quarter as long, 0.75 and 1.25 nominal bits) outnumber the nominal ones, the shape of protocols-1313's wrong confirmation (rust plan notes §70)"
+sources = ["gen:canfd[0:120]"]
+transforms = ["", "spike:0.02", "bounce:0.1"]
+
+[suite.canfd-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:canfd[1000:1120]"]
+transforms = ["", "spike:0.02", "bounce:0.1"]
 
 [suite.protomix]
 trials_in_all = false
