@@ -1826,9 +1826,26 @@ impl Session {
     // -----------------------------------------------------------------------------------------------------------
     // the reading steered, its export, the terminals
 
-    /// The hints analyze is told: the user's (`hints`) and the definitions directories' device packs.
+    /// The hints analyze is told: the user's (`hints`) and the definitions directories' device packs (on a disk
+    /// `device_dirs`, read without one `device_packs`).
     pub fn analysis_hints(&self) -> serde_json::Value {
-        crate::hints::analyze_hints(&self.hints, &crate::hints::device_dirs(&self.definitions))
+        let mut h = crate::hints::analyze_hints(&self.hints, &crate::hints::device_dirs(&self.definitions));
+        if let (Some(p), Some(m)) = (crate::hints::device_packs(&self.definitions), h.as_object_mut()) {
+            m.insert("device_packs".into(), p);
+        }
+        h
+    }
+
+    /// The definitions in use changed: the part read again when the packs they give did.
+    fn definitions_changed(&mut self, defs: Vec<crate::hints::Definitions>) -> Result<(), String> {
+        use crate::hints::{device_dirs, device_packs};
+        let again = device_dirs(&defs) != device_dirs(&self.definitions)
+            || device_packs(&defs) != device_packs(&self.definitions);
+        self.definitions = defs;
+        if again && self.doc.is_some() && self.manual.is_empty() {
+            self.decode_manual()?;
+        }
+        Ok(())
     }
 
     /// The user's hints as the recording keeps them (`view/hints.json`: an analyze hints object, no directories).
@@ -2554,12 +2571,20 @@ impl Session {
                 }
             }
             C::SetDefinitions(dirs) => {
-                let defs: Vec<crate::hints::Definitions> = dirs.iter().map(|d| crate::hints::definitions(d)).collect();
-                let again = crate::hints::device_dirs(&defs) != crate::hints::device_dirs(&self.definitions);
-                self.definitions = defs;
-                if again && self.doc.is_some() && self.manual.is_empty() {
-                    self.decode_manual()?;
-                }
+                // those read from files stay, after these
+                let mut defs: Vec<crate::hints::Definitions> =
+                    dirs.iter().map(|d| crate::hints::definitions(d)).collect();
+                defs.extend(self.definitions.iter().filter(|d| d.from_files).cloned());
+                self.definitions_changed(defs)?;
+            }
+            C::SetDefinitionFiles(sets) => {
+                let mut defs: Vec<crate::hints::Definitions> =
+                    self.definitions.iter().filter(|d| !d.from_files).cloned().collect();
+                defs.extend(
+                    sets.iter()
+                        .map(|x| crate::hints::definitions_from_files(&x.name, &x.files)),
+                );
+                self.definitions_changed(defs)?;
             }
             C::ExportAnalysis => {
                 let spec = (!self.manual.is_empty()).then(|| crate::protocols::spec(&self.manual));

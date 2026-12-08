@@ -698,3 +698,63 @@ fn the_waveform_tools_as_json() {
     }
     assert_eq!(c.texts()["panel.periods"], json!("Every period"));
 }
+
+#[test]
+fn the_automation_in_the_page_events_requests_and_a_picture() {
+    let name = "i2c-controller-100k-nack.vcd";
+    let bytes = data(&format!("p4x-i1/{name}"));
+    let mut c = Core::new();
+    let kinds = |v: &Value| -> Vec<String> {
+        v["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // the first look tells nothing; then what changed
+    assert_eq!(kinds(&c.events(0.0)), Vec::<String>::new());
+    c.open_bytes(name, bytes.clone(), 0);
+    settle(&mut c, Some((name, &bytes)));
+    let k = kinds(&c.events(1.0));
+    assert!(
+        k.contains(&"opened".to_string()) && k.contains(&"analysis".to_string()),
+        "{k:?}"
+    );
+    // the desktop's API, answered by the core
+    let st = c.api("GET", "/api/state", "", b"");
+    assert_eq!(st["status"], json!(200));
+    assert_eq!(st["body"]["recording"]["title"], json!(name));
+    let rows = c.api("GET", "/api/rows", "claim=0&layer=0&count=3", b"");
+    assert_eq!(rows["status"], json!(200), "{rows}");
+    assert!(rows["body"]["rows"].as_array().unwrap().len() <= 3);
+    assert_eq!(c.api("GET", "/api/none", "", b"")["status"], json!(404));
+    assert_eq!(
+        c.api("POST", "/api/command", "", b"{\"NoSuch\": 1}")["status"],
+        json!(400)
+    );
+    // a command that waits for its jobs: held while they run apart, then with what they delivered
+    let body = json!({"command": ["ExportAnalysis"], "wait": true}).to_string();
+    let r = c.api("POST", "/api/command", "", body.as_bytes());
+    assert_eq!(r["wait"], json!(true), "{r}");
+    assert_eq!(c.api("GET", "/api/state", "", b"")["status"], json!(409));
+    settle(&mut c, Some((name, &bytes)));
+    assert!(c.take_delivery().is_none(), "the waiting request's own");
+    let done = c.api_waiting(false, false).expect("answered");
+    assert_eq!(done["status"], json!(200));
+    let d = &done["body"]["deliveries"][0];
+    assert_eq!(d["kind"], json!("text"), "{done}");
+    assert!(d["name"].as_str().unwrap().ends_with(".analysis.json"));
+    assert!(c.api_waiting(false, false).is_none());
+    // a picture's frame: a view of its own over the range asked for, the user's views as they were
+    let before = c.state()["views"].clone();
+    let q = c.query_range("from=0.1ms&to=0.2ms").unwrap();
+    assert!(q.is_some_and(|(a, b)| b > a));
+    let inst = c.shot(None, q, 800.0, 300.0, 6.6).unwrap();
+    assert!(inst.len() > 8 * 10);
+    let fj: Value = serde_json::from_str(&c.frame_json).unwrap();
+    assert!(fj["texts"].as_array().is_some_and(|t| !t.is_empty()));
+    assert_eq!(c.state()["views"], before);
+    assert!(c.shot(Some(99), None, 800.0, 300.0, 6.6).is_err());
+    assert!(Core::new().shot(None, None, 800.0, 300.0, 6.6).is_err());
+}

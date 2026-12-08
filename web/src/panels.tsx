@@ -9,6 +9,7 @@ import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
+import { pickDefinitions, removeDefinitions } from './defs';
 import { benchText } from './bench';
 
 const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -396,17 +397,46 @@ function OwnClaims() {
 }
 
 /** The analysis carried out (the document as analyze writes it, the annotation rows into the file) and its settings
- * (the definitions directories: the desktop app's). */
+ * (the definitions: directories or device packs chosen in the browser, as the desktop app's settings take them). */
 export function AnalysisPanel() {
+  type Def = { dir: string; devices: string | null; python_only: string[]; error: string | null; packs: string[] };
+  const defs = (): Def[] => st()?.definitions ?? [];
   return (
-    <Show when={st()?.doc} fallback={<None />}>
-      <div class="row wrap">
-        <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
-        <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
-      </div>
+    <>
+      <Show when={st()?.doc}>
+        <div class="row wrap">
+          <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
+          <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
+        </div>
+      </Show>
       <h4>{t('ui.definitions')}</h4>
       <Dim>{t('web.definitions')}</Dim>
-    </Show>
+      <For each={defs()}>
+        {(d: Def) => (
+          <div class="def" data-definition={d.dir}>
+            <div class="row">
+              <b class="grow">{d.dir}</b>
+              <button title={t('ui.remove')} onClick={() => removeDefinitions(d.dir)}>×</button>
+            </div>
+            <Show
+              when={!d.error}
+              fallback={<p class="small error">{d.error}</p>}
+            >
+              <p class="dim small">
+                {d.packs.length ? `${t('ui.devices_read')}: ${d.packs.join(', ')}` : t('ui.no_devices')}
+              </p>
+              <Show when={d.python_only.length}>
+                <p class="dim small">{`${t('ui.python_only')}: ${d.python_only.join(', ')}`}</p>
+              </Show>
+            </Show>
+          </div>
+        )}
+      </For>
+      <div class="row wrap">
+        <button data-def-dir onClick={() => pickDefinitions(true)}>{t('ui.definitions_add')}</button>
+        <button data-def-files onClick={() => pickDefinitions(false)}>{t('web.definitions_files')}</button>
+      </div>
+    </>
   );
 }
 

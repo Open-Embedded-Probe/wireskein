@@ -118,6 +118,27 @@ impl WebCore {
     pub fn bench_view(&mut self, zoom: f64, frame: u32, sweep: bool) {
         self.core.bench_view(zoom, frame, sweep)
     }
+    pub fn events(&mut self, now: f64) -> String {
+        self.core.events(now).to_string()
+    }
+    pub fn api(&mut self, method: &str, path: &str, query: &str, body: &[u8]) -> String {
+        self.core.api(method, path, query, body).to_string()
+    }
+    /// The request waiting for the jobs, answered once they are done (or `now`); "" while it still waits.
+    pub fn api_waiting(&mut self, busy: bool, now: bool) -> String {
+        self.core
+            .api_waiting(busy, now)
+            .map(|v| v.to_string())
+            .unwrap_or_default()
+    }
+    /// A wave view drawn apart for a picture (`view` < 0: the focused one; the range from `query`'s `t0` / `t1` or
+    /// `from` / `to`, else what the view shows): its instances, its texts in `frame_json`.
+    pub fn shot(&mut self, view: i32, query: &str, w: f32, h: f32, char_px: f32) -> Result<Vec<f32>, JsError> {
+        let range = self.core.query_range(query).map_err(|e| JsError::new(&e))?;
+        self.core
+            .shot((view >= 0).then_some(view as u32), range, w, h, char_px)
+            .map_err(|e| JsError::new(&e))
+    }
     pub fn state(&self) -> String {
         self.core.state().to_string()
     }

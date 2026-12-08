@@ -44,6 +44,8 @@ export type ToCore = { id?: number } & (
   | { t: 'fresh' }
   | { t: 'terminal'; term: number; first: number; count: number }
   | { t: 'termText'; term: number }
+  | { t: 'api'; method: string; path: string; query: string; body?: string; timeout?: number }
+  | { t: 'shot'; view?: number; query?: string; w: number; h: number; charPx: number }
 );
 
 export interface FrameReply {

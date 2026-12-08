@@ -44,6 +44,8 @@ struct Header {
 enum Source {
     Text(&'static str),
     File(PathBuf),
+    /// a pack's text given in memory (`device_packs`: the web app's definitions read in the browser)
+    Owned(String),
 }
 
 struct Entry {
@@ -210,16 +212,43 @@ impl PackSet {
         set
     }
 
+    /// Packs given as texts by their paths relative to a root (`<bus>/.../<pack>.toml`), selected, in the order
+    /// [`PackSet::from_dir`] tries a directory's: a definitions directory read somewhere without a disk (the web app).
+    /// A text that is no pack, or whose bus is not its top folder's, is left out.
+    pub fn from_texts(files: &[(String, String)], select: &[String]) -> PackSet {
+        let entries = files
+            .iter()
+            .filter(|(rel, _)| rel.ends_with(".toml") && selected(rel, select))
+            .filter_map(|(rel, text)| {
+                let header = header_of(text)?;
+                (rel.split('/').next() == Some(header.bus.as_str())).then(|| Entry {
+                    rel: rel.clone(),
+                    header,
+                    source: Source::Owned(text.clone()),
+                })
+            })
+            .collect();
+        PackSet::in_order(entries)
+    }
+
     /// The packs a hints object names (`analyze`'s): `devices` the patterns (Python's `hints["devices"]`),
-    /// `device_dirs` the directories of packs beside WireSkein's (each definitions directory's `devices/`). Neither
-    /// given: every built-in pack, as before.
+    /// `device_dirs` the directories of packs beside WireSkein's (each definitions directory's `devices/`),
+    /// `device_packs` packs given as texts after those (`[{"rel": "i2c/acme/x.toml", "text": ...}]`, each list
+    /// of them a root of its own: `[[...], [...]]` or one list). None given: every built-in pack, as before.
     pub fn from_hints(hints: &Value) -> PackSet {
         let strs = |x: &Value| -> Vec<String> {
             x.as_array()
                 .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                 .unwrap_or_default()
         };
-        PackSet::chosen(&strs(&hints["devices"]), &strs(&hints["device_dirs"]))
+        let select = strs(&hints["devices"]);
+        let mut set = PackSet::chosen(&select, &strs(&hints["device_dirs"]));
+        let all = ["**".to_string()];
+        let select = if select.is_empty() { &all[..] } else { &select[..] };
+        for root in device_pack_roots(&hints["device_packs"]) {
+            set.entries.extend(PackSet::from_texts(&root, select).entries);
+        }
+        set
     }
 
     /// The packs' paths (relative to their roots), in the order they are tried.
@@ -243,6 +272,7 @@ impl PackSet {
         let text = match &e.source {
             Source::Text(t) => t.to_string(),
             Source::File(p) => std::fs::read_to_string(p).ok()?,
+            Source::Owned(t) => t.clone(),
         };
         let mut t: toml::Table = toml::from_str(&text).ok()?;
         t.insert("_file".into(), toml::Value::String(e.rel.clone()));
@@ -268,6 +298,26 @@ impl PackSet {
             .filter_map(|(k, _)| self.pack(k))
             .collect()
     }
+}
+
+/// `device_packs` of a hints object as its roots, each its packs' (path, text).
+fn device_pack_roots(v: &Value) -> Vec<Vec<(String, String)>> {
+    let one = |a: &Value| -> Option<(String, String)> {
+        Some((a["rel"].as_str()?.to_string(), a["text"].as_str()?.to_string()))
+    };
+    let Some(list) = v.as_array() else { return vec![] };
+    if list.iter().all(|x| x.is_array()) {
+        list.iter()
+            .map(|r| r.as_array().into_iter().flatten().filter_map(one).collect())
+            .collect()
+    } else {
+        vec![list.iter().filter_map(one).collect()]
+    }
+}
+
+/// The bus a device pack's text says it is for (its [device] header), or None when it is not a pack.
+pub fn pack_bus(text: &str) -> Option<String> {
+    header_of(text).map(|h| h.bus)
 }
 
 /// A device pack's match.

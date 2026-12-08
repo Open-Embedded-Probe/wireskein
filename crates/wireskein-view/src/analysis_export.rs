@@ -78,13 +78,14 @@ impl ExportWork {
         Value::Object(c)
     }
 
-    /// The hints as the document gives them: as asked, without the directories of packs (null: none).
+    /// The hints as the document gives them: as asked, without the directories of packs and the packs given as
+    /// texts (null: none).
     fn hints_doc(&self) -> Value {
         match &self.hints {
             Value::Object(m) => {
                 let m: Map<String, Value> = m
                     .iter()
-                    .filter(|(k, _)| *k != "device_dirs")
+                    .filter(|(k, _)| *k != "device_dirs" && *k != "device_packs")
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if m.is_empty() { Value::Null } else { Value::Object(m) }

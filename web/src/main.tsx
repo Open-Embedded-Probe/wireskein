@@ -18,6 +18,8 @@ import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, save
 import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, runProgressLast } from './files';
 import { exportPng } from './wave';
+import { restoreDefinitions } from './defs';
+import { installScriptApi } from './script';
 import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
 import { gpuDevice } from './gpu';
@@ -460,6 +462,8 @@ async function start() {
   await rememberDefaultKeys();
   const lang = params.get('lang') ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en');
   await cmd({ SetLang: lang === 'ja' ? 'Ja' : 'En' });
+  await restoreDefinitions();
+  installScriptApi();
   watchOpening();
   const gpu = await gpuDevice();
   const renderer = () => (params.get('gpu') === 'webgl2' || !gpu ? 'WebGL2' : 'WebGPU');

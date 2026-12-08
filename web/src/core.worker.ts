@@ -223,6 +223,34 @@ function pump() {
     timings.stepsOver16Ms = (timings.stepsOver16Ms ?? 0) + (ms > 16 ? 1 : 0);
   }
   if (more) schedule();
+  checkApi();
+  wantEvents();
+}
+
+// What changed, told to the screen as events (crates/wireskein-view events.rs, as the desktop app's
+// `GET /api/events`): looked at a while after anything happened (at most every 100 ms), again while some are held
+// back by the throttle.
+let evTimer: ReturnType<typeof setTimeout> | null = null;
+function wantEvents(ms = 100) {
+  if (evTimer === null) evTimer = setTimeout(pollEvents, ms);
+}
+function pollEvents() {
+  evTimer = null;
+  const r = JSON.parse(core.events(performance.now() / 1e3)) as { events: unknown[]; pending: boolean };
+  if (r.events.length) post({ t: 'events', v: r.events });
+  if (r.pending) wantEvents(260);
+}
+
+// An automation request waiting for the jobs it started (`"wait": true`): answered once they are done here and in
+// the engines, or at its time.
+let apiWait: { id: number; until: number } | null = null;
+function checkApi() {
+  if (!apiWait) return;
+  const late = performance.now() >= apiWait.until;
+  const r = core.api_waiting(out.size > 0 || refOut.size > 0 || summaryOf.size > 0, late);
+  if (!r) return;
+  post({ t: 'res', id: apiWait.id, v: JSON.parse(r) });
+  apiWait = null;
 }
 
 function cancelled() {
@@ -404,6 +432,29 @@ function handle(m: ToCore) {
     case 'termText':
       reply(core.terminal_text(m.term));
       break;
+    case 'api': {
+      // the desktop app's automation API as the core answers it (wireskein_view::remote)
+      const r = JSON.parse(core.api(m.method, m.path, m.query, new TextEncoder().encode(m.body ?? '')));
+      if (r.wait && m.id !== undefined) {
+        const s = Math.min(Math.max(Number(m.timeout ?? 600), 0), 600);
+        apiWait = { id: m.id, until: performance.now() + s * 1e3 };
+        setTimeout(schedule, s * 1e3 + 5);
+        // what it started may be done already (`pump` answers it)
+        break;
+      }
+      reply(r);
+      break;
+    }
+    case 'shot': {
+      // a wave view drawn apart for a picture: its shapes and texts (the screen paints them)
+      try {
+        const inst = core.shot(m.view ?? -1, m.query ?? '', m.w, m.h, m.charPx);
+        reply({ ok: true, inst, json: core.frame_json() }, [inst.buffer]);
+      } catch (e) {
+        reply({ ok: false, error: String((e as Error).message ?? e) });
+      }
+      break;
+    }
   }
   opened();
   cancelled();
@@ -461,6 +512,8 @@ init().then((w) => {
   core = new WebCore();
   core.set_summaries_apart(nSummary > 0);
   readyDone = true;
+  // (the first look at the session tells nothing: what is there from now on is told)
+  core.events(performance.now() / 1e3);
   post({ t: 'ready' });
   for (const m of queue.splice(0)) handle(m);
 });

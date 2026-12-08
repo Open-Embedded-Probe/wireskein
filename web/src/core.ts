@@ -8,6 +8,7 @@
 
 import { signal } from './signal';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
+import { tell } from './events';
 
 // (the page's parameters the worker reads go as its name)
 const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined });
@@ -35,8 +36,16 @@ let nextTab = 1;
 export const [activeKey, setActiveKey] = signal(0);
 /** The tabs as the bar shows them (changes when one is added, removed, brought to the front). */
 export const [tabsShown, setTabsShown] = signal<{ key: number; state: State; name?: string }[]>([]);
-const showTabs = () =>
+let tabsTold = '';
+const showTabs = () => {
   setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state, name: x.name })));
+  // the scripts told when the tabs changed (added, closed, moved, the one in front)
+  const now = JSON.stringify([activeKey(), tabList.map((x) => x.key)]);
+  if (now !== tabsTold) {
+    if (tabsTold) tell({ kind: 'tabs', front: tabList.findIndex((x) => x.key === activeKey()), tabs: tabList.length });
+    tabsTold = now;
+  }
+};
 /** The names given to the tabs, by their recording (its URL, else its name and length), kept in this browser's
  * storage: a recording opened again gets its tab's name back. */
 const TAB_NAMES = 'wireskein.tabNames';
@@ -84,10 +93,11 @@ export function moveTab(key: number, to: number) {
 }
 /** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
 export const [renaming, setRenaming] = signal<number | null>(null);
-/** The commands every tab takes (the language, the keys), the last of each kind: a new tab is given them too. */
+/** The commands every tab takes (the language, the keys, the definitions), the last of each kind: a new tab is given
+ * them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
-const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap']);
+const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles']);
 
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
@@ -214,6 +224,49 @@ export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
 }
 
 /** Whether any tab has something unsaved (the page leaving asks then). */
+/** The tabs as the automation tells them (`GET /api/tabs`): index, key, title, name, recording, file, front, busy,
+ * unsaved. */
+export function tabsInfo() {
+  return tabList.map((x, index) => {
+    const s = x.key === activeKey() ? st() : x.state;
+    return {
+      index,
+      key: x.key,
+      title: x.name ?? s?.doc?.title ?? '',
+      name: x.name ?? null,
+      recording: s?.doc?.title ?? null,
+      file: s?.doc?.origin ?? null,
+      front: x.key === activeKey(),
+      busy: !!s?.busy,
+      unsaved: !!s?.unsaved,
+    };
+  });
+}
+/** The key of tab `index` (the one in front when undefined); null when there is none. */
+export function tabKeyAt(index?: number | null): number | null {
+  if (index === undefined || index === null) return activeKey();
+  return tabList[index]?.key ?? null;
+}
+/** A request to tab `key`'s core worker (any tab, in front or behind). */
+export function requestTab<T>(key: number, m: ToCore, transfer: Transferable[] = []): Promise<T> {
+  const x = tabList.find((t) => t.key === key);
+  if (!x) return Promise.reject(new Error(`no tab ${key}`));
+  const id = nextId++;
+  return new Promise<T>((res) => {
+    pending.set(id, res as (v: unknown) => void);
+    x.worker.postMessage({ ...m, id } as ToCore, transfer);
+  });
+}
+/** What only the screen does, asked for by the core (`Outcome::Ui`): done as a command's outcome is. */
+export const uiAction = (ui: unknown) => took({ ok: true, ui } as Outcome);
+/** A wave view's panel size as shown (CSS px), if it is shown. */
+export function waveSize(id: number) {
+  for (const w of waves) if (w.id === id) return w.size();
+  return null;
+}
+/** A character's width in the annotations' font (CSS px). */
+export const charWidth = () => charPx;
+
 export const anyUnsaved = () => !!st()?.unsaved || tabList.some((x) => x.key !== activeKey() && x.state?.unsaved);
 
 /** A tab for a recording to open in: the one in front when it holds none, else a new one. */
@@ -504,6 +557,12 @@ function onMessage(tab: Tab, e: MessageEvent) {
       setReady(true);
       loadTexts();
     }
+    return;
+  }
+  // what changed in its session, told to the scripts (events.ts)
+  if (m.t === 'events') {
+    const index = tabList.indexOf(tab);
+    for (const ev of m.v as Record<string, unknown>[]) tell({ ...(ev as { kind: string }), tab: index, key: tab.key });
     return;
   }
   // a frame of a tab no longer in front is not drawn

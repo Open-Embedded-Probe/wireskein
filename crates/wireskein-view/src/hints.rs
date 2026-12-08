@@ -210,6 +210,98 @@ pub struct Definitions {
     pub python_only: Vec<String>,
     /// why it cannot be used (not a directory, tables at its top); None: it is used
     pub error: Option<String>,
+    /// its device packs as read without a disk ([`definitions_from_files`]: the web app), each its path under
+    /// `devices/` and its text; empty for a directory on a disk (`devices` is read there)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packs: Vec<(String, String)>,
+    /// read from files without a disk (`Command::SetDefinitionFiles`), not a directory on one
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_files: bool,
+}
+
+/// A definitions directory (or packs chosen alone) read without a disk: its name and its files.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefinitionFiles {
+    pub name: String,
+    pub files: Vec<DefinitionFile>,
+}
+
+/// A file of a definitions directory read without a disk (the web app: a directory or files chosen in the browser).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefinitionFile {
+    /// its path inside the directory (`devices/i2c/acme/x.toml`, `protocols/acme.toml`); a file chosen alone: its
+    /// name
+    pub path: String,
+    pub text: String,
+}
+
+/// A definitions directory made of files read somewhere without a disk, as [`definitions`] reads one on a disk: its
+/// `devices/` packs kept (with their texts), its `protocols/` and `markers/` said to be Python's, tables at its
+/// top refused. A device pack at its top (a pack chosen alone) is read as one under its bus's folder.
+pub fn definitions_from_files(name: &str, files: &[DefinitionFile]) -> Definitions {
+    let mut d = Definitions {
+        dir: name.to_string(),
+        devices: None,
+        python_only: vec![],
+        error: None,
+        packs: vec![],
+        from_files: true,
+    };
+    let mut top = vec![];
+    for f in files {
+        let path = f.path.replace('\\', "/");
+        let path = path.trim_start_matches("./").trim_start_matches('/');
+        if !path.ends_with(".toml") {
+            continue;
+        }
+        if let Some(rel) = path.strip_prefix("devices/") {
+            d.packs.push((rel.to_string(), f.text.clone()));
+        } else if !path.contains('/') {
+            match wireskein_core::devices::pack_bus(&f.text) {
+                Some(bus) => d.packs.push((format!("{bus}/{path}"), f.text.clone())),
+                None => top.push(path.to_string()),
+            }
+        } else if let Some((sub, file)) = path.split_once('/')
+            && (sub == "protocols" || sub == "markers")
+            && !file.contains('/')
+        {
+            d.python_only.push(path.to_string());
+        }
+    }
+    if !top.is_empty() {
+        top.sort();
+        d.error = Some(format!(
+            "{name}: protocol tables at its top ({}): a protocol on the wire itself is part of WireSkein's analysis \
+             engine, not an extension point (docs/protocols.md §5)",
+            top.join(", ")
+        ));
+        d.packs.clear();
+        return d;
+    }
+    d.python_only.sort();
+    d.packs.sort();
+    if !d.packs.is_empty() {
+        d.devices = Some(format!("{name}/devices"));
+    }
+    d
+}
+
+/// The device packs given as texts of the definitions in use (each one's a root of its own), as analyze's hints
+/// take them (`device_packs`: `[[{"rel", "text"}, ...], ...]`); None when there are none.
+pub fn device_packs(defs: &[Definitions]) -> Option<Value> {
+    let roots: Vec<Value> = defs
+        .iter()
+        .filter(|d| d.error.is_none() && !d.packs.is_empty())
+        .map(|d| {
+            Value::Array(
+                d.packs
+                    .iter()
+                    .map(|(rel, text)| json!({"rel": rel, "text": text}))
+                    .collect(),
+            )
+        })
+        .collect();
+    (!roots.is_empty()).then_some(Value::Array(roots))
 }
 
 /// A definitions directory looked at (feature `native`: on a disk; else it cannot be read here).
@@ -219,6 +311,8 @@ pub fn definitions(dir: &str) -> Definitions {
         devices: None,
         python_only: vec![],
         error: None,
+        packs: vec![],
+        from_files: false,
     };
     #[cfg(feature = "native")]
     {
@@ -267,7 +361,7 @@ pub fn definitions(dir: &str) -> Definitions {
 /// The device pack directories of the definitions directories in use, each once.
 pub fn device_dirs(defs: &[Definitions]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    for d in defs.iter().filter(|d| d.error.is_none()) {
+    for d in defs.iter().filter(|d| d.error.is_none() && !d.from_files) {
         if let Some(x) = &d.devices
             && !out.contains(x)
         {

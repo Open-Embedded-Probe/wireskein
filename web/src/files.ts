@@ -18,10 +18,6 @@ export function download(name: string, data: BlobPart, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function savePng(c: HTMLCanvasElement, name: string) {
-  c.toBlob((b) => b && download(name, b, 'image/png'), 'image/png');
-}
-
 export async function openFile(f: File) {
   const bytes = await f.arrayBuffer();
   return openBytes(f.name, bytes);

@@ -813,10 +813,17 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ),
     (
         "web.definitions",
-        "Definitions directories are read by the desktop app and the command line (wireskein --definitions DIR), not \
-         in the browser.",
-        "定義のディレクトリはデスクトップのアプリとコマンドライン（wireskein --definitions DIR）で読みます。ブラウザでは\
-         読みません。",
+        "Choose a definitions directory, or device packs alone, from this computer: their device packs (devices/) are \
+         read here, as the desktop app reads a directory, and kept in this browser for the next time. Protocols \
+         (protocols/*.toml) and marker dialects (markers/*.toml) are read by Python's wireskein only.",
+        "このコンピュータの定義のディレクトリか、デバイスの定義だけを選びます: デバイスの定義（devices/）をここで読み\
+         （デスクトップのアプリがディレクトリを読むのと同じ）、次のためにこのブラウザに残します。方式（protocols/*.toml）と\
+         マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます。",
+    ),
+    (
+        "web.definitions_files",
+        "Add device packs (.toml)",
+        "デバイスの定義を足す（.toml）",
     ),
 ];
 

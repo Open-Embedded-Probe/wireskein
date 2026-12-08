@@ -589,6 +589,70 @@ function check(ok, what) {
   await page.close();
 }
 
+// 3e. scripts in the page (`window.wireskein`, the desktop's automation API without a network): the core's answers,
+// a command waiting for its jobs, the events, a picture of the view as PNG; device packs chosen in the browser
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'script');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  check(await until(() => S(() => !!window.wireskein)), 'script: window.wireskein');
+  const info = await S(() => window.wireskein.info());
+  check(info.app === 'wireskein-web' && info.api === 1 && info.tabs === 1, `script: info (${JSON.stringify(info)})`);
+  const st = await S(() => window.wireskein.request('GET', '/api/state'));
+  check(st.status === 200 && st.body.recording?.title === 'mixed-1.wireskein', 'script: the state as the API gives it');
+  const nClaims = await until(() => S(() => window.wireskein.claims().then((c) => c.claims.length)));
+  check(nClaims > 0, `script: the claims (${nClaims})`);
+  check((await S(() => window.wireskein.request('GET', '/api/nothing'))).status === 404, 'script: an unknown path is 404');
+  // the events: a marker told as it comes, and by a long poll
+  await S(() => {
+    window.__seen = [];
+    window.wireskein.on('*', (e) => window.__seen.push(e.kind));
+  });
+  await S(() => window.wireskein.command({ AddMarker: { t: 1000, name: 'from a script' } }));
+  check(await until(() => S(() => window.__seen.includes('marker'))), 'script: the marker told as an event');
+  const ev = await S(() => window.wireskein.events({ since: 0, kinds: ['marker'], timeout: 5 }));
+  check(ev.events.length === 1 && ev.events[0].name === 'from a script' && ev.next >= ev.events[0].id, 'script: the marker by a long poll');
+  // a command that waits for its jobs: what they made with it
+  const ex = await S(() => window.wireskein.command('ExportAnalysis', { wait: true }));
+  check(ex.ok && ex.deliveries?.[0]?.kind === 'text' && ex.deliveries[0].name.endsWith('.analysis.json'), 'script: the analysis exported, waited for');
+  // a picture: a range and a size, the user's views as they were
+  const views = await S(() => JSON.stringify(window.__wsk.state().views));
+  const pic = await S(async () => {
+    const b = await window.wireskein.screenshot({ from: '0', to: '2ms', width: 800, height: 300, scale: 1 });
+    const im = await createImageBitmap(b);
+    const c = document.createElement('canvas');
+    c.width = im.width;
+    c.height = im.height;
+    const x = c.getContext('2d');
+    x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set();
+    for (let i = 0; i < d.length; i += 4 * 31) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+    return { type: b.type, w: im.width, h: im.height, colours: seen.size };
+  });
+  check(pic.type === 'image/png' && pic.w === 800 && pic.h === 300 && pic.colours > 4, `script: a picture of the view (${JSON.stringify(pic)})`);
+  check((await S(() => JSON.stringify(window.__wsk.state().views))) === views, 'script: the views as they were');
+  const bad = await S(() => window.wireskein.request('GET', '/api/screenshot?view=99'));
+  check(bad.status === 409, 'script: no such view');
+  // device packs chosen in the browser: read by the analysis, kept for the next time
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-defs-'));
+  const sht = fs.readFileSync(path.join(here, '..', '..', 'src', 'wireskein', 'decl', 'devices', 'i2c', 'sensirion', 'sht30.toml'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'acme30.toml'), sht.replace('"SHT30"', '"ACME30"'));
+  await S(() => window.__wsk.showPanel('analysis'));
+  await until(() => S(() => !!document.querySelector('button[data-def-files]')));
+  const [chooser] = await Promise.all([page.waitForFileChooser(), S(() => document.querySelector('button[data-def-files]').click())]);
+  await chooser.accept([path.join(dir, 'acme30.toml')]);
+  check(
+    await until(() => S(() => window.__wsk.state()?.definitions?.[0]?.packs?.[0] === 'i2c/acme30.toml')),
+    'defs: a device pack chosen is read',
+  );
+  check(await S(() => (localStorage.getItem('wireskein.definitions') ?? '').includes('ACME30')), 'defs: kept in the browser');
+  check(await until(() => S(() => !!document.querySelector('[data-definition="acme30.toml"]'))), 'defs: shown in the panel');
+  await S(() => document.querySelector('[data-definition="acme30.toml"] button').click());
+  check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0 && !localStorage.getItem('wireskein.definitions'))), 'defs: removed');
+  fs.rmSync(dir, { recursive: true, force: true });
+  await page.close();
+}
+
 // 4. a made-up recording's analysis stepped on the core worker: no step holds the frames long
 {
   const page = await open('?synth=1e8&gpu=webgl2&lang=en', 'synth-1e8');

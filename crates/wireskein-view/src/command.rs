@@ -495,6 +495,10 @@ pub enum Command {
     /// the definitions directories whose device packs the analysis reads (in this order; feature `native`), the
     /// part read again with them
     SetDefinitions(Vec<String>),
+    /// the definitions read from files without a disk (the web app: directories or device packs chosen in the
+    /// browser; `hints::definitions_from_files`), all of them, after the directories on a disk; the part read again
+    /// with them
+    SetDefinitionFiles(Vec<crate::hints::DefinitionFiles>),
     /// the analysis of the part (as `wireskein analyze --mode all` writes it; a decode's when buses were asked for
     /// by hand) made as a job and handed to the frontend to save (`Session::take_delivery`: `Outcome::Text`)
     ExportAnalysis,

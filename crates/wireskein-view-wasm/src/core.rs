@@ -14,9 +14,11 @@ use std::sync::Arc;
 use wireskein_view::command::{Command, KeyChord, ViewId};
 use wireskein_view::digital::Block;
 use wireskein_view::document::{Document, Source};
+use wireskein_view::events::Watch;
 use wireskein_view::job::{Job, JobKind};
 use wireskein_view::list::ListId;
-use wireskein_view::session::Outcome;
+use wireskein_view::remote::{Reply, Request};
+use wireskein_view::session::{Delivery, Outcome};
 use wireskein_view::{MemSize, Session, Viewport};
 
 /// The result of a command as JSON: `{"ok": true}` with `"text": {name, mime, text}` for an export, `"file": {name,
@@ -81,6 +83,12 @@ pub struct Core {
     /// the last frame's texts and areas (JSON)
     pub frame_json: String,
     pub stats: FrameStats,
+    /// what changed, told as events (`events`)
+    watch: Watch,
+    /// an automation request waiting for the jobs (`api`), and what they delivered meanwhile (its own: not the
+    /// screen's)
+    api_wait: Option<Reply>,
+    api_deliveries: Vec<Delivery>,
 }
 
 impl Default for Core {
@@ -100,6 +108,9 @@ impl Core {
             engine_bytes: None,
             frame_json: String::new(),
             stats: FrameStats::default(),
+            watch: Watch::new(),
+            api_wait: None,
+            api_deliveries: vec![],
         }
     }
 
@@ -441,7 +452,13 @@ impl Core {
     /// What a job made for the frontend, as a command's outcome (`outcome_json`; a file's bytes kept for
     /// `take_file`), `{"ok": true, "notice": text}` or `{"ok": false, "error": ...}`; None when nothing waits.
     pub fn take_delivery(&mut self) -> Option<Value> {
-        use wireskein_view::session::Delivery;
+        // an automation request waiting for the jobs takes what they make
+        if self.api_wait.is_some() {
+            while let Some(d) = self.s.take_delivery() {
+                self.api_deliveries.push(d);
+            }
+            return None;
+        }
         Some(match self.s.take_delivery()? {
             Delivery::Outcome(o) => self.outcome(Ok(o)),
             Delivery::Notice(k) => json!({"ok": true, "notice": wireskein_view::text::tr(k, self.s.lang)}),
@@ -465,6 +482,100 @@ impl Core {
             vp
         };
         let _ = self.s.apply(Command::SetViewport(vp.clamped(n)));
+    }
+
+    /// What changed since the last call, as events (`wireskein_view::events`; `now`: seconds of the frontend's
+    /// clock): `{"events": [...], "pending": bool}` (`pending`: some held back by the throttle; ask again in a while).
+    pub fn events(&mut self, now: f64) -> Value {
+        let ev = self.watch.poll(&self.s, now);
+        json!({"events": ev, "pending": self.watch.pending(&self.s)})
+    }
+
+    /// An automation request answered by the core as the desktop app's API answers it (`wireskein_view::remote`:
+    /// `/api/state`, `/api/claims`, `/api/rows`, `/api/measure`, `/api/command`, ...): `{"status", "body", "wait",
+    /// "ui"}`. With `wait` the answer is held (`api_waiting`) until the jobs are done; one at a time.
+    pub fn api(&mut self, method: &str, path: &str, query: &str, body: &[u8]) -> Value {
+        if self.api_wait.is_some() {
+            return json!({"status": 409, "body": {"ok": false, "error": "a command already waits for its jobs"},
+                          "wait": false, "ui": []});
+        }
+        let r = wireskein_view::remote::handle(
+            &mut self.s,
+            &Request {
+                method,
+                path,
+                query,
+                body,
+            },
+        );
+        let out = json!({"status": r.status, "body": r.body, "wait": r.wait, "ui": r.ui});
+        if r.wait {
+            self.api_deliveries.clear();
+            self.api_wait = Some(r);
+        }
+        out
+    }
+
+    /// The request waiting for the jobs answered once they are done (or `now`: at its time): `{"status", "body"}`
+    /// with what they delivered; None while it still waits (or none waits).
+    pub fn api_waiting(&mut self, busy: bool, now: bool) -> Option<Value> {
+        self.api_wait.as_ref()?;
+        while let Some(d) = self.s.take_delivery() {
+            self.api_deliveries.push(d);
+        }
+        if (busy || self.s.busy()) && !now {
+            return None;
+        }
+        let mut r = self.api_wait.take()?;
+        wireskein_view::remote::finish_wait(&self.s, &mut r, std::mem::take(&mut self.api_deliveries));
+        if now && self.s.busy() {
+            r.body["timeout"] = json!(true);
+        }
+        Some(json!({"status": r.status, "body": r.body}))
+    }
+
+    /// A wave view drawn apart for a picture (the automation's screenshot, as the desktop app's
+    /// `GET /api/screenshot`): a view of its own made from `view` (the focused one when None), unlinked, showing
+    /// `range` (ticks; None: what `view` shows) across a panel `w` x `h` CSS px, drawn once and closed again, so the
+    /// user's views stay as they are. The instances; its texts and areas in `frame_json`.
+    pub fn shot(
+        &mut self,
+        view: Option<u32>,
+        range: Option<(f64, f64)>,
+        w: f32,
+        h: f32,
+        char_px: f32,
+    ) -> Result<Vec<f32>, String> {
+        if self.s.doc.is_none() {
+            return Err("no recording open".into());
+        }
+        let view = ViewId(view.unwrap_or(self.s.focus.0));
+        let vp = self.s.view_by(view).ok_or(format!("no view {}", view.0))?.vp;
+        let (t0, t1) = range.unwrap_or((vp.t0, vp.t1()));
+        let focus = self.s.focus;
+        self.s.apply(Command::FocusView(view))?;
+        self.s.apply(Command::AddView)?;
+        let tmp = self.s.focus;
+        let a = Areas::new(w, h, !self.s.run_sections().is_empty(), self.s.has_bands());
+        let _ = self.s.apply(Command::ResizeView {
+            view: tmp,
+            width: a.plot_w(),
+        });
+        let _ = self
+            .s
+            .apply(Command::SetViewport(Viewport::showing(t0, t1, a.plot_w())));
+        let _ = self.s.apply(Command::FocusView(focus));
+        let inst = self.frame(tmp.0, w, h, char_px, 0.0);
+        self.waves.remove(&tmp.0);
+        let _ = self.s.apply(Command::CloseView(tmp));
+        let _ = self.s.apply(Command::FocusView(focus));
+        Ok(inst)
+    }
+
+    /// A time range of an automation query (`t0` / `t1` ticks, or `from` / `to` times typed on the time base), as
+    /// the desktop's API reads one.
+    pub fn query_range(&self, query: &str) -> Result<Option<(f64, f64)>, String> {
+        Ok(wireskein_view::remote::query_range(&self.s, query)?.map(|(a, b)| (a as f64, b as f64)))
     }
 
     /// The state the panels show (JSON).

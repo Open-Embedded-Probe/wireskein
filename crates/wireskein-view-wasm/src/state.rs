@@ -376,6 +376,11 @@ pub fn state(s: &Session) -> Value {
             "id": t.id.0, "source": t.source, "filter": t.filter, "follow": t.follow, "hex": t.hex,
             "shown": s.analysis().and_then(|a| t.source_in(a)),
         })).collect::<Vec<_>>(),
+        // the definitions the analysis reads (in the browser: files chosen, `AddDefinitionFiles`)
+        "definitions": s.definitions.iter().map(|d| json!({
+            "dir": d.dir, "devices": d.devices, "python_only": d.python_only, "error": d.error,
+            "packs": d.packs.iter().map(|(rel, _)| rel).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "term_sources": s.terminal_sources().into_iter().map(|(src, title)| json!({"source": src, "title": title})).collect::<Vec<_>>(),
         "jobs": jobs(s),
         "busy": s.busy(),

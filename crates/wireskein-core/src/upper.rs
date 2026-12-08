@@ -505,4 +505,32 @@ mod tests {
             out[0].layers.get()
         );
     }
+
+    #[test]
+    fn packs_given_as_texts_as_a_directorys() {
+        use crate::devices::{PackSet, pack_bus};
+        let sht = include_str!("../../../src/wireskein/decl/devices/i2c/sensirion/sht30.toml");
+        let clone = sht.replacen("\"SHT30\"", "\"ACME30\"", 1);
+        assert_eq!(pack_bus(&clone).as_deref(), Some("i2c"));
+        assert_eq!(pack_bus("[protocol]\nname = 1\n"), None);
+        let pack = |rel: &str| json!({"rel": rel, "text": clone});
+        // one root, or roots in turn; a pack under another bus's folder and a text that is no pack are left out
+        let hints = json!({"devices": ["!i2c/sensirion/**"], "device_packs": [
+            [pack("i2c/acme/sht30_clone.toml"), pack("spi/acme/wrong_bus.toml"),
+             {"rel": "i2c/x.toml", "text": "not a pack"}],
+            [pack("i2c/b/again.toml")]]});
+        let only = PackSet::from_hints(&hints);
+        assert_eq!(
+            &only.names()[only.len() - 2..],
+            ["i2c/acme/sht30_clone.toml", "i2c/b/again.toml"]
+        );
+        let out = stage_with_packs(vec![sht30_claim()], 1e6, &only).0;
+        assert!(
+            out[0].total > 0.8 && out[0].layers.get().contains("ACME30"),
+            "{}",
+            out[0].layers.get()
+        );
+        let flat = PackSet::from_hints(&json!({"device_packs": [pack("i2c/acme/sht30_clone.toml")]}));
+        assert_eq!(flat.len(), 5);
+    }
 }

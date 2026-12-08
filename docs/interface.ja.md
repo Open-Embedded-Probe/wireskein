@@ -117,7 +117,7 @@
 | | 計測と開発のためのオプション: `--synth N`、`--lines L`、`--bench FILE`、`--shot FILE`、`--size WxH`、`--backend`、`--present`、`--latency`、`--layout`、`--no-config` | P（計測用。報告の行は変わりうる） |
 | | 自動化の API（§7.1）: `--listen`（または ファイル → 「ローカルの API を開く」、gui.json に残る）、`--port N`、`--listen-file PATH` | P |
 | | 設定: OS の設定のディレクトリの `gui.json`（`$XDG_CONFIG_HOME/wireskein/` か `~/.config/wireskein/`、`%APPDATA%\wireskein\`、`~/Library/Application Support/wireskein/`）。言語、テーマ、最近のファイル、並べ方、キー、解析が読む定義のディレクトリ（その `devices/`。設定が無いときは `WIRESKEIN_DEFINITIONS`。宣言した方式とマーカーの方言は §6 のとおり Python だけが読み、設定の画面でそう示す） | P |
-| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる、`&name=` でタブの名前（タブを新しいウィンドウで開くとき: タブの ⧉ かコマンド「タブを新しいウィンドウで開く」。URL から開いた記録だけ）。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない | P（URL の引数: `?file=` は S。`&ref=`、`?run=`、`&name=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
+| web のアプリ | リリースの `wireskein-web-版.zip`（`web/`。同梱の `tools/serve.mjs` か、静的なサーバで配る）と wheel の中（`wireskein gui` が出す、§2）。ブラウザでドロップか選んだファイルを開く。`?file=URL` で URL から開き、`&ref=URL` で 2 つ目を並べて比べる、`&name=` でタブの名前（タブを新しいウィンドウで開くとき: タブの ⧉ かコマンド「タブを新しいウィンドウで開く」。URL から開いた記録だけ）。取り込みはない。静的なサーバからでは保存はダウンロードで、試験の run（フォルダを読む）はない。解析の設定はブラウザで選んだ定義のディレクトリかデバイスの定義を読む（`devices/` の定義をデスクトップがディレクトリを読むのと同じに。ブラウザの保存領域に残す）。ページの中のスクリプトには `window.wireskein`（§7.1） | P（URL の引数: `?file=` は S。`&ref=`、`?run=`、`&name=` は P。`&bench=`、`&report=`、`&synth=`、`&gpu=` は計測用） |
 | | `wireskein gui` から開いたとき（ページの応答に `X-WireSkein-Gui` が付く）: 保存は、取ってきたファイルに記録を書き戻す（マーカー、メモ、`view/layout.json`。サーバが一度に書き換える、`PUT /api/file`）。保存していない記録の問いの「保存する」もそこへ。書くのはファイルが取ってきたときのままのときだけ（サーバが ETag を付けて返し、アプリが `If-Match` で送り返す）。ほかのものがその後に変えていたら何も書かず（412）、アプリが「それでも上書きする（`If-Match: *`）/ ダウンロードで保存する / やめる」を聞く（デスクトップのアプリも、開いたときのファイルの大きさと更新時刻から同じことを聞く）。`?run=DIR` で run を開く: run.json のキャプチャ（`GET /api/run`）、サーバが `wireskein verify` のエンジンで作る照合と区間（`GET /api/run/report`）、帯・OK / NG・run のパネル。サーバの API はアプリのためのもの（`wireskein.gui`）で、ほかのプログラム向けではない | P |
 
 どちらも 1 つのコア（crates/wireskein-view）の描く側で、見せるものと受け取るコマンドは同じです。測定の表に出す項目と合否の限界も記録に残ります（`view/measures.json`、[ファイル形式](wireskein-format.ja.md) §5.7）。線の並びは記録に残ります（`view/layout.json`、[ファイル形式](wireskein-format.ja.md) §5.5）。解析に与えたヒントも残ります（`view/hints.json`、§5.6。`--hint` と同じ形、[分析の形式](analysis-format.ja.md) §4.1）。どちらからも、見ている区間の解析を `wireskein analyze --mode all` と同じ文書で書き出し、注釈の行を `wireskein annotate --save` と同じにファイルに残せます。
@@ -182,7 +182,14 @@ for e in app.watch(kinds=["analysis", "capture_end"]):     # 長いポーリン�
     print(e["kind"], e["tab"])
 ```
 
-web のアプリにこの API はありません（ブラウザのページはサーバになれない）。`wireskein gui` のサーバの API は web のアプリのためのものです（上）。
+**web のアプリ**はサーバになれません（ブラウザのページ）が、ページの中のスクリプトに同じ API を `window.wireskein` で出します（暫定、`api` 1）。ブラウザのコンソール、試験の道具（Puppeteer、Playwright）、拡張からそこに届きます。セッションについての要求はタブの worker の中のコアが答えるので、答えはデスクトップと同じです（`/api/state`、`/api/claims`、`/api/rows`、`/api/measure`、`/api/periods`、`/api/delays`、`/api/pattern`、`/api/commands`、`/api/export`、`/api/buses`、`wait` 付きの `POST /api/command`。`save_to` はない: ページにパスはない）。画面が答えるのは `/api/info`（`app` は `wireskein-web`）、`/api/tabs`（`key` と `window` のほかは上と同じ）、`POST /api/tab`（`new`、`switch`、`close`、`rename`、`move`、`detach`: URL から開いた記録を新しいウィンドウで）、`POST /api/open`（`{"url": URL}`: 取ってくる）、`/api/screenshot`（引数は同じ。コアが自分のビューを描き、ページが 2D の canvas に塗る: GPU は要らず、後ろのタブや隠れたページでも描ける。body は PNG の `Blob`）、`/api/events`（種類は同じ、`tabs` は画面の。2000 個まで。SSE はなく、代わりに `on`）。`request(method, path, {query, body, tab})` は `{status, body}` を返します。ほかに `info()`、`tabs()`、`state(tab)`、`claims(tab)`、`rows(query, tab)`、`measure(query, tab)`、`commands()`、`command(c, {wait, timeout, tab})`、`open(url | File)`、`screenshot({tab, view, t0, t1, from, to, width, height, scale})`、`saveScreenshot(ask, name)`（ダウンロード）、`events({since, kinds, timeout})`、`on(kind | "*", f)`（止める関数を返す）は body を返し、誤りは投げます。どの事象も `window` に `wireskein-event`（`detail` が事象）として出します。パネルの「PNG で保存」も同じ描き方です。`wireskein gui` のサーバの API は web のアプリのためのもので、これとは別です（上）。
+
+```js
+const st = await wireskein.state();
+await wireskein.command({ Analyze: { hints: {} } }, { wait: true });
+wireskein.on('marker', (e) => console.log(e.name, e.at.label));
+const png = await wireskein.screenshot({ from: '1ms', to: '2ms', width: 1200, height: 500 });
+```
 
 ### 7.2 MCP のサーバ（P）
 

@@ -516,3 +516,90 @@ fn annotations_written_into_the_file_and_definitions_read() {
     assert_eq!(s.analysis_hints(), serde_json::json!({}));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn definitions_read_from_files_without_a_disk() {
+    use wireskein_view::hints::{DefinitionFile, DefinitionFiles};
+    let f = |path: &str, text: &str| DefinitionFile {
+        path: path.into(),
+        text: text.into(),
+    };
+    let set = |name: &str, files: Vec<DefinitionFile>| DefinitionFiles {
+        name: name.into(),
+        files,
+    };
+    let sht = include_str!("../../../src/wireskein/decl/devices/i2c/sensirion/sht30.toml");
+    let acme = sht.replacen("\"SHT30\"", "\"ACME30\"", 1);
+    let mut s = open(wireskein_view::synth::i2c_capture(30, 5));
+    // a directory chosen in the browser: its packs kept with their texts, its protocols said to be Python's
+    let defs = set(
+        "defs",
+        vec![
+            f("devices/i2c/acme/acme30.toml", &acme),
+            f("protocols/acme_link.toml", ""),
+            f("README.md", "not read"),
+        ],
+    );
+    s.apply(Command::SetDefinitionFiles(vec![defs.clone()])).unwrap();
+    let d = &s.definitions[0];
+    assert!(d.error.is_none() && d.from_files, "{:?}", d.error);
+    assert_eq!(d.devices.as_deref(), Some("defs/devices"));
+    assert_eq!(d.python_only, ["protocols/acme_link.toml"]);
+    assert_eq!(d.packs.len(), 1);
+    let h = s.analysis_hints();
+    assert!(h.get("device_dirs").is_none());
+    assert_eq!(h["device_packs"][0][0]["rel"], "i2c/acme/acme30.toml");
+    // the part read again with them
+    assert!(
+        s.jobs()
+            .iter()
+            .any(|j| j.kind == wireskein_view::job::JobKind::Analysis
+                && j.state == wireskein_view::job::JobState::Pending)
+    );
+    run_jobs(&mut s);
+    // a pack chosen alone: under its bus's folder; a table at the top that is no pack: refused
+    s.apply(Command::SetDefinitionFiles(vec![
+        defs.clone(),
+        set("one", vec![f("acme30.toml", &acme)]),
+        set("bad", vec![f("top.toml", "[protocol]\n")]),
+    ]))
+    .unwrap();
+    assert_eq!(s.definitions[1].packs[0].0, "i2c/acme30.toml");
+    assert!(
+        s.definitions[2]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("top.toml"))
+    );
+    assert_eq!(s.analysis_hints()["device_packs"].as_array().unwrap().len(), 2);
+    // none, then one again; the same once more: nothing read again
+    s.apply(Command::SetDefinitionFiles(vec![])).unwrap();
+    assert!(s.definitions.is_empty());
+    s.apply(Command::SetDefinitionFiles(vec![defs.clone()])).unwrap();
+    run_jobs(&mut s);
+    s.apply(Command::SetDefinitionFiles(vec![defs.clone()])).unwrap();
+    assert!(
+        !s.jobs()
+            .iter()
+            .any(|j| j.state == wireskein_view::job::JobState::Pending)
+    );
+    // the directories on a disk set apart from them, before them
+    s.apply(Command::SetDefinitions(vec!["/nowhere".into()])).unwrap();
+    assert_eq!(
+        s.definitions.iter().map(|d| d.dir.as_str()).collect::<Vec<_>>(),
+        ["/nowhere", "defs"]
+    );
+    // the exported analysis does not carry the packs' texts
+    run_jobs(&mut s);
+    while s.take_delivery().is_some() {}
+    s.apply(Command::ExportAnalysis).unwrap();
+    run_jobs(&mut s);
+    let Some(Delivery::Outcome(Outcome::Text { text, .. })) = s.take_delivery() else {
+        panic!("no export")
+    };
+    assert!(
+        !text.contains("device_packs") && !text.contains("ACME30\""),
+        "{}",
+        &text[..400.min(text.len())]
+    );
+}

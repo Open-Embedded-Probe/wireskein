@@ -5,11 +5,12 @@
 
 import { For, Show, onSettled } from 'solid-js';
 import { signal } from './signal';
-import { addWave, cmd, dark, perf, pointer, requestDraw, runId, st, stateNow, t } from './core';
+import { addWave, cmd, dark, perf, pointer, requestDraw, runId, setLastError, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, Text } from './protocol';
 import { showMenu } from './menu';
-import { savePng } from './files';
+import { download } from './files';
+import { screenshot } from './shot';
 import { SpanField } from './tools';
 import { claimMenuItems } from './panels';
 
@@ -58,10 +59,10 @@ function textWidth(c: CanvasRenderingContext2D, font: string, text: string) {
   return w;
 }
 
-function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: number) {
+export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number, h: number, clear = true) {
   const pal = dark() ? DARK : LIGHT;
   const a = fj.areas;
-  c.clearRect(0, 0, w, h);
+  if (clear) c.clearRect(0, 0, w, h);
   const clips: [number, number, number, number][] = [
     [0, 0, w, h],
     [a.plot_l, a.lanes_top, w, h],
@@ -132,7 +133,6 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let renderer: Renderer | null = null;
   let textCtx: CanvasRenderingContext2D | null = null;
   let size = { w: 0, h: 0 };
-  let pngWanted: ((c: HTMLCanvasElement) => void) | null = null;
   const [gpuKind, setGpuKind] = signal('');
   const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
   const doc = () => st()?.doc;
@@ -177,17 +177,6 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           perf.last.shapes = n;
           perf.last.draw = performance.now() - t0;
           if (fj.open && perf.firstPaint === null) perf.firstPaint = performance.now();
-          if (pngWanted) {
-            const out = document.createElement('canvas');
-            out.width = gpuCanvas.width;
-            out.height = gpuCanvas.height;
-            const o = out.getContext('2d')!;
-            o.drawImage(gpuCanvas, 0, 0);
-            o.drawImage(textCanvas, 0, 0);
-            const f = pngWanted;
-            pngWanted = null;
-            f(out);
-          }
         },
       });
     })();
@@ -201,10 +190,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     };
   });
 
-  // the panel as a PNG: the next frame, its GPU canvas and its texts together
+  // the panel as a PNG: drawn apart as the automation draws one (shot.ts), at the panel's size
   exportPng.set(id, () => {
-    pngWanted = (c) => savePng(c, `${doc()?.title ?? 'wireskein'}-view${id}.png`);
-    cmd({ FocusView: id });
+    screenshot({ view: id })
+      .then((b) => download(`${doc()?.title ?? 'wireskein'}-view${id}.png`, b, 'image/png'))
+      .catch((e) => setLastError(String(e?.message ?? e)));
   });
 
   const pos = (e: PointerEvent | MouseEvent | WheelEvent) => {
