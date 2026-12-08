@@ -23,7 +23,8 @@ pub const SINGLE_WINDOW: f64 = 0.5; // a select of a single window, standing alo
 /// capture's), so it is read where pins are named for it (a test's, a spec's) and never claimed
 pub const SINGLE_BURST: f64 = 0.5 * (1.0 - 1.0 / 8.0);
 pub const SNUG_FREE: f64 = 0.25; // a select's margin before its first transfer this share of the transfer, whole snug
-pub const SELECTED: f64 = 0.95; // a line changing inside a select's windows this share or more is its data too ...
+pub const SELECTED: f64 = 0.95; // a line changing inside a select's windows this share or more of the changes chance
+// would leave outside them (its outside share at most 1 - SELECTED of the windows' share of time left) is its data too ...
 pub const SELECTED_MIN: usize = 8; // ... with this many changes at least, ...
 pub const SELECTED_FAST: f64 = 3.0; // ... beside a clock of this half period at most (too few phases to keep to)
 pub const SELECT_MIN_BITS: usize = 2; // sampling edges a select's window holds at least for a transfer
@@ -902,6 +903,10 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                     && ck.half <= SELECTED_FAST
                     && let Some((w, _)) = windows(ck, Some(c), view.n_samples, g.cs_active)
                 {
+                    // (the time the windows leave: a line of its own pace changes outside them as often as that,
+                    // a select low nearly throughout holding any line's changes - a slow PWM's beside an SD card's
+                    // bus at 5 samples a period, read as a third data line, rust plan notes §70)
+                    let left = 1.0 - w.iter().map(|&(a, b)| (b - a) as f64).sum::<f64>() / view.n_samples.max(1) as f64;
                     for (i, d) in lines.iter().enumerate() {
                         if d.name == clk.name
                             || d.name == c.name
@@ -919,7 +924,8 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 j > 0 && x < w[j - 1].1
                             })
                             .count();
-                        if inside as f64 >= SELECTED * d.edges.len() as f64 {
+                        let outside = (d.edges.len() - inside) as f64;
+                        if outside <= (1.0 - SELECTED) * left * d.edges.len() as f64 {
                             let k = if v == 0 { s.keeps[i] } else { keeping(d.edges, &cc) };
                             keep.push((k, d));
                         }
