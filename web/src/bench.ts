@@ -6,12 +6,12 @@
 // a browser: 60 fps at most on a 60 Hz screen); "waveform CPU" is the frame made in the core worker (wasm) and drawn
 // here (the GPU's commands and the texts' canvas).
 
-import { signal } from './signal';
+import { createSignal } from 'solid-js';
 import { benchQueue, onFrame, onPresent, perf, setContinuous, st } from './core';
 import { gpuInfo } from './gpu';
 import type { FrameJson } from './protocol';
 
-export const [benchText, setBenchText] = signal('');
+export const [benchText, setBenchText] = createSignal('');
 const params = new URLSearchParams(location.search);
 
 /** When the recording began to open (`?file=`: before the fetch), and when its parts came. */

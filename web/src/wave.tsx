@@ -3,8 +3,7 @@
 // overview, ruler, lanes, markers, cursors and the pointer's pulse; the pointer's events go to the core as they come
 // (input.rs turns them into commands). The panel keeps nothing of the model.
 
-import { For, Show, onSettled } from 'solid-js';
-import { signal } from './signal';
+import { For, Show, createSignal, onSettled } from 'solid-js';
 import { addWave, cmd, dark, perf, pointer, requestDraw, runId, setLastError, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, Text } from './protocol';
@@ -133,7 +132,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let renderer: Renderer | null = null;
   let textCtx: CanvasRenderingContext2D | null = null;
   let size = { w: 0, h: 0 };
-  const [gpuKind, setGpuKind] = signal('');
+  const [gpuKind, setGpuKind] = createSignal('');
   const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
   const doc = () => st()?.doc;
 

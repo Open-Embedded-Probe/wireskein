@@ -6,6 +6,7 @@
 // on behind). The screen talks to the tab in front; another brought to the front sends its lists and state afresh.
 // The language and the keys are shared: their commands go to every tab.
 
+import { createSignal } from 'solid-js';
 import { signal } from './signal';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 import { tell } from './events';
@@ -369,7 +370,7 @@ export async function probeServer() {
   return served();
 }
 /** A message that is not an error (a file saved). */
-export const [notice, setNotice] = signal<string | null>(null);
+export const [notice, setNotice] = createSignal<string | null>(null);
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
 export const openReference = (name: string, bytes: ArrayBuffer) =>
   request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);

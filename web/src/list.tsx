@@ -2,7 +2,7 @@
 // rows in view asked of the core each frame (`Session::list_rows`), the columns, filter, sort, radix and following
 // the waveform as the core's commands. Past ~8 million px the scroll is scaled (a browser's element height limit).
 
-import { For, Show, createEffect, onSettled } from 'solid-js';
+import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
 import { signal } from './signal';
 import { addList, cmd, requestDraw, st, stateNow, t } from './core';
 import { showMenu } from './menu';
@@ -48,7 +48,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const claims = () => st()?.claims?.claims ?? [];
   const [len, setLen] = signal(0);
   const [widths, setWidths] = signal<Record<string, number>>({});
-  const [showCols, setShowCols] = signal(false);
+  const [showCols, setShowCols] = createSignal(false);
   const [filter, setFilter] = signal('');
   let body!: HTMLDivElement;
   let spacer!: HTMLDivElement;

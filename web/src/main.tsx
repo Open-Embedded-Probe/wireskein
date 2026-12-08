@@ -9,7 +9,7 @@
 // summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
 import './style.css';
-import { For, Show, createEffect, getOwner, runWithOwner } from 'solid-js';
+import { For, Show, createEffect, createSignal, getOwner, runWithOwner } from 'solid-js';
 import { signal } from './signal';
 import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
@@ -331,7 +331,7 @@ function TabBar() {
 
 function App() {
   let dockEl!: HTMLDivElement;
-  const [over, setOver] = signal(false);
+  const [over, setOver] = createSignal(false);
   const [layouts, setLayouts] = signal(Object.keys(savedLayouts()));
   acceptDrops(setOver);
   // the keys bound, again when the language changes

@@ -2,7 +2,7 @@
 // measure, markers, channels, buses found, search, background work, the recording, a decode by hand, keys, capture
 // (the desktop app's for now), the test run, frame times.
 
-import { For, Show, createEffect } from 'solid-js';
+import { For, Show, createEffect, createSignal } from 'solid-js';
 import { signal } from './signal';
 import { cmd, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
@@ -135,10 +135,10 @@ export function MarkersPanel() {
 }
 
 export function ChannelsPanel() {
-  const [picked, setPicked] = signal<string[]>([]);
+  const [picked, setPicked] = createSignal<string[]>([]);
   const lay = () => st()?.layout;
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
-  const toggle = (k: string, on: boolean) => setPicked(on ? [...picked(), k] : picked().filter((x) => x !== k));
+  const toggle = (k: string, on: boolean) => setPicked((p) => (on ? [...p, k] : p.filter((x) => x !== k)));
   return (
     <Show when={st()?.doc} fallback={<None />}>
       <div class="row wrap">
@@ -602,7 +602,7 @@ export function DecodePanel() {
   const [ps, setPs] = signal<Protocol[] | undefined>(undefined);
   void protocols().then(setPs);
   const [f, setF] = [decodeForm, setDecodeForm];
-  const [err, setErr] = signal('');
+  const [err, setErr] = createSignal('');
   const proto = () => (ps() ?? []).find((p) => p.name === f().protocol) ?? ps()?.[0];
   const lines = () => (st()?.doc?.lines ?? []) as string[];
   const add = async () => {
@@ -1055,8 +1055,8 @@ function Differences(p: { d: any; r: any }) {
 }
 
 export function PerfPanel() {
-  const [tick, setTick] = signal(0);
-  setInterval(() => setTick(tick() + 1), 500);
+  const [tick, setTick] = createSignal(0);
+  setInterval(() => setTick((n) => n + 1), 500);
   return (
     <div>
       {(tick(), '')}
