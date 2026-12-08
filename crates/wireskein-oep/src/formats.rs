@@ -277,7 +277,7 @@ pub fn take_raw(
         hst.plan_apply(&assign)?;
         let cfg = t.configure(hst, s, false)?;
         t.start(hst)?;
-        let segs = t.wait(hst, timeout, None)?;
+        let segs = t.wait(hst, timeout, None, None)?;
         let mut out = vec![];
         for seg in segs {
             let data = t.read_segment(hst, &seg)?;

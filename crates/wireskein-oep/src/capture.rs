@@ -10,6 +10,7 @@ use crate::host::Host;
 use crate::msg::{self, Error, Reader, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const NAME: &str = "oep.fixture.logic";
@@ -19,6 +20,9 @@ pub const OP_CALIBRATION: u8 = 0x19;
 pub const OP_CONFIGURE: u8 = 0x10;
 pub const OP_START: u8 = 0x11;
 pub const OP_STOP: u8 = 0x12;
+/// force (§3.2, optional: a probe declares it in its describe's ops): a capture waiting for its trigger triggers at
+/// the sample it is at
+pub const OP_FORCE: u8 = 0x13;
 pub const OP_STATUS: u8 = 0x14;
 pub const OP_READ: u8 = 0x15;
 pub const OP_SEGMENTS: u8 = 0x16;
@@ -607,6 +611,12 @@ impl Logic {
         host.call(self.fn_, OP_STOP, &[], true).map(|_| ())
     }
 
+    /// force (§3.2): trigger now when waiting for the trigger (nothing in another state). Only for a probe that
+    /// offers it (`offers_force`).
+    pub fn force(&mut self, host: &mut Host) -> Result<()> {
+        host.call(self.fn_, OP_FORCE, &[], true).map(|_| ())
+    }
+
     pub fn status(&mut self, host: &mut Host) -> Result<Status> {
         let r = host.call(self.fn_, OP_STATUS, &[], false)?;
         let mut rd = Reader::new(&r.payload);
@@ -715,8 +725,14 @@ impl Logic {
     }
 
     /// Poll status until the one-shot is done (keepalive every second) -> its segments. A timeout while still
-    /// waiting for a trigger names it.
-    pub fn wait(&mut self, host: &mut Host, timeout: Duration, trigger: Option<&str>) -> Result<Vec<Segment>> {
+    /// waiting for a trigger names it. `force` set while it waits for the trigger: force sent (once per setting).
+    pub fn wait(
+        &mut self,
+        host: &mut Host,
+        timeout: Duration,
+        trigger: Option<&str>,
+        force: Option<&AtomicBool>,
+    ) -> Result<Vec<Segment>> {
         let deadline = Instant::now() + timeout;
         let mut kept = Instant::now();
         let mut state = 0;
@@ -729,6 +745,9 @@ impl Logic {
             state = st.state;
             if st.state == STATE_DONE {
                 return self.segments(host, 0);
+            }
+            if st.state == STATE_WAITING && force.is_some_and(|f| f.swap(false, Ordering::SeqCst)) {
+                self.force(host)?;
             }
             if st.state == STATE_ERROR {
                 return Err(Error::Failed(format!(
@@ -746,6 +765,25 @@ impl Logic {
             _ => Err(Error::Timeout("capture did not finish".into())),
         }
     }
+}
+
+/// Whether fn's describe declares force in its ops tag (core §7.4). Strict: an optional op, so a probe without
+/// an ops tag does not offer it.
+pub fn offers_force(host: &mut Host, fn_: u16) -> bool {
+    let Ok(d) = host.describe(fn_) else { return false };
+    msg::first(&d, 0x07).is_some_and(|v| ops_has(v, OP_FORCE))
+}
+
+/// An ops tag's value (base, then a bit per op from it) has `op`.
+fn ops_has(v: &[u8], op: u8) -> bool {
+    let Some((&base, bits)) = v.split_first() else {
+        return false;
+    };
+    let (base, op) = (base as usize, op as usize);
+    op >= base
+        && bits
+            .get((op - base) / 8)
+            .is_some_and(|b| b >> ((op - base) % 8) & 1 == 1)
 }
 
 /// read's answer (position flags len data [TLV], §3.2) -> the data, which must start at `asked`.
@@ -961,6 +999,11 @@ impl Group {
         host.call(self.fn_, OP_STOP, &[], true).map(|_| ())
     }
 
+    /// force (§4.4): the group's event as if it happened now, when its tracks wait for it.
+    pub fn force(&mut self, host: &mut Host) -> Result<()> {
+        host.call(self.fn_, OP_FORCE, &[], true).map(|_| ())
+    }
+
     pub fn status(&mut self, host: &mut Host) -> Result<GroupStatus> {
         let r = host.call(self.fn_, OP_STATUS, &[], false)?;
         let mut rd = Reader::new(&r.payload);
@@ -982,8 +1025,14 @@ impl Group {
         })
     }
 
-    /// Poll until every track is done (one-shot), keepalive every second.
-    pub fn wait(&mut self, host: &mut Host, timeout: Duration) -> Result<(GroupStatus, u8)> {
+    /// Poll until every track is done (one-shot), keepalive every second. `force` set while the group waits for
+    /// its event: force sent (once per setting).
+    pub fn wait(
+        &mut self,
+        host: &mut Host,
+        timeout: Duration,
+        force: Option<&AtomicBool>,
+    ) -> Result<(GroupStatus, u8)> {
         let deadline = Instant::now() + timeout;
         let mut kept = Instant::now();
         let mut last = 0;
@@ -997,6 +1046,9 @@ impl Group {
             if st.state == STATE_DONE {
                 return Ok((st, last));
             }
+            if st.state == STATE_WAITING && force.is_some_and(|f| f.swap(false, Ordering::SeqCst)) {
+                self.force(host)?;
+            }
             if st.state == STATE_ERROR {
                 return Err(Error::Failed("the group's capture stopped with an error".into()));
             }
@@ -1004,5 +1056,23 @@ impl Group {
         }
         let _ = last;
         Err(Error::Timeout("the group's capture did not finish".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ops_tag_offers_force_only_with_its_bit() {
+        // base 0x10: configure start stop (0x10-0x12), then force (0x13) is the 4th bit
+        assert!(ops_has(&[0x10, 0b0000_1111], OP_FORCE));
+        assert!(!ops_has(&[0x10, 0b0000_0111], OP_FORCE));
+        // a base past force, or no bits at all
+        assert!(!ops_has(&[0x14, 0xff], OP_FORCE));
+        assert!(!ops_has(&[0x10], OP_FORCE));
+        assert!(!ops_has(&[], OP_FORCE));
+        // force in a later byte
+        assert!(ops_has(&[0x08, 0x00, 0b0000_1000], OP_FORCE));
     }
 }

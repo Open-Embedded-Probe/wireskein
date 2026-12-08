@@ -188,4 +188,5 @@ Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1",
 **今すぐトリガ**: 取り込みがトリガを待っている間に、取り込みのパネルの「今すぐトリガ」（コマンド `capture.force`）で、
 そこでトリガが来たものとしてその所からサンプルを取ります。ソフトウェアのトリガは最新のサンプルで窓を開き
 （`meta.soft_trigger.forced` に数える）、機材のトリガはできる機材だけ（caps の extra の `force_trigger`: デモの機材の
-メモリ型。OEP のプローブはまだ）。コードでは `Ctl::force_trigger`。
+メモリ型と、取り込みが op の force を持つと言う OEP のプローブ。1 回撮り、繰り返しで待っている区画、アナログの組の
+出来事に効く）。コードでは `Ctl::force_trigger`。

@@ -143,6 +143,11 @@ impl Device for OepDevice {
         if let Some(hz) = l.analog_max_hz {
             extra.insert("analog_max_hz".into(), json!(hz));
         }
+        if l.force {
+            // "trigger now" (Ctl::force_trigger): the probe's force, in a one-shot, a repeat's waiting segment
+            // and a group's event
+            extra.insert("force_trigger".into(), json!(true));
+        }
         let options = options(l.analog_max_hz, !l.analog.is_empty());
         Ok(Caps {
             lines,

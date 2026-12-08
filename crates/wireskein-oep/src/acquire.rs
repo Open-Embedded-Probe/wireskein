@@ -922,12 +922,15 @@ impl Run<'_> {
         let s = self.setting(capture::ONE_SHOT);
         let cfg = self.configure(&s, "logic")?;
         self.note_used(&cfg);
+        let logic_force = capture::offers_force(&mut self.hst, self.logic.fn_);
         self.logic.start(&mut self.hst)?;
         let trig = self.req.trigger.as_ref().map(|(n, k)| format!("{n}:{k}"));
+        let force = self.ctl.force_flag();
         let segs = self.logic.wait(
             &mut self.hst,
             Duration::from_secs_f64(self.req.timeout_s),
             trig.as_deref(),
+            logic_force.then_some(&*force),
         )?;
         let seg = *segs
             .first()
@@ -996,6 +999,7 @@ impl Run<'_> {
         let t0 = Instant::now();
         let (mut parts, mut nxt, mut first_ns, mut received): (Vec<Part>, u32, Option<u64>, u64) = (vec![], 0, None, 0);
         let mut prev: Option<(i64, u64)> = None;
+        let logic_force = capture::offers_force(&mut self.hst, self.logic.fn_);
         self.logic.start(&mut self.hst)?;
         let out: Result<()> = (|| {
             let (mut last, mut kept) = (Instant::now(), Instant::now());
@@ -1010,6 +1014,10 @@ impl Run<'_> {
                         "the capture stopped with an error ({})",
                         st.error_name()
                     )));
+                }
+                // force: the waiting segment triggers now (the probe does nothing when it does not wait)
+                if st.state == capture::STATE_WAITING && logic_force && self.ctl.take_force() {
+                    self.logic.force(&mut self.hst)?;
                 }
                 let ready: Vec<capture::Segment> = if st.serial_done > nxt {
                     self.logic
@@ -1822,6 +1830,7 @@ impl Run<'_> {
     /// source): acquire's `_capture` for those.
     fn oneshot_analog(&mut self) -> Result<Acquired> {
         let req = self.req;
+        let force = self.ctl.force_flag();
         let has_cap = !self.names.is_empty();
         let grouped = req.trigger.is_some();
         let target = self.target.clone();
@@ -1946,6 +1955,7 @@ impl Run<'_> {
         let (seg, aseg);
         if has_cap || grouped {
             let mut group = Group::new(&mut self.hst)?;
+            let group_force = capture::offers_force(&mut self.hst, group.fn_);
             let afn = self.an.as_ref().expect("analog").fn_;
             let fns: Vec<u16> = if has_cap { vec![self.logic.fn_, afn] } else { vec![afn] };
             let mut source = vec![];
@@ -2027,7 +2037,11 @@ impl Run<'_> {
                         group.start(&mut self.hst, &mut [an])?
                     }
                 };
-                let st = match group.wait(&mut self.hst, Duration::from_secs_f64(req.timeout_s)) {
+                let st = match group.wait(
+                    &mut self.hst,
+                    Duration::from_secs_f64(req.timeout_s),
+                    group_force.then_some(&*force),
+                ) {
                     Ok((st, _)) => st,
                     Err(Error::Timeout(m)) => {
                         if let Some((n, k)) = &req.trigger
@@ -2065,8 +2079,14 @@ impl Run<'_> {
             (seg, aseg) = (s1, s2);
         } else {
             let an = self.an.as_mut().expect("analog");
+            let an_force = capture::offers_force(&mut self.hst, an.fn_);
             an.start(&mut self.hst)?;
-            let segs = an.wait(&mut self.hst, Duration::from_secs_f64(req.timeout_s), None)?;
+            let segs = an.wait(
+                &mut self.hst,
+                Duration::from_secs_f64(req.timeout_s),
+                None,
+                an_force.then_some(&*force),
+            )?;
             aseg = *segs
                 .first()
                 .ok_or_else(|| Error::Runtime("the probe finished without a segment".into()))?;
@@ -2590,6 +2610,8 @@ pub struct Lines {
     pub max_hz: Option<u64>,
     pub roles: usize,
     pub analog_max_hz: Option<u64>,
+    /// the logic capture offers force (capture §3.2: "trigger now" while it waits for its trigger)
+    pub force: bool,
 }
 
 /// A probe opened and its lease taken (the driver's open device): captures run on it until it is let go.
@@ -2712,6 +2734,7 @@ impl Held {
                 out.logic = ids;
                 out.max_hz = hz;
                 out.roles = roles;
+                out.force = capture::offers_force(h, fn_);
             }
         }
         out

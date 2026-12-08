@@ -191,5 +191,6 @@ spec written.
 **Trigger now**: while a capture waits for its trigger, *Trigger now* in the capture panel (the command
 `capture.force`) takes its samples from where it is, as if the trigger came there: a software trigger opens a window
 at the newest sample (counted in `meta.soft_trigger.forced`); a device's own trigger where the device can
-(`force_trigger` in its caps' extra: the demo device's memory type; not an OEP probe yet). In code:
+(`force_trigger` in its caps' extra: the demo device's memory type, and an OEP probe whose capture declares the
+op force: a one-shot, the segment a repeat waits for, and an analog capture's group event). In code:
 `Ctl::force_trigger`.
