@@ -1722,7 +1722,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.label(RichText::new(t("ui.decode_hint")).color(pal.dim).small());
     egui::Grid::new("decode").num_columns(2).show(ui, |ui| {
         ui.label(t("ui.protocol"));
-        egui::ComboBox::from_id_salt("protocol")
+        let r = egui::ComboBox::from_id_salt("protocol")
             .selected_text(&f.protocol)
             .height(400.0)
             .show_ui(ui, |ui| {
@@ -1735,6 +1735,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                 }
             });
+        read_as(ui, &r.response, t("ui.protocol"));
         ui.end_row();
         let Some(p) = protocols::protocol(&f.protocol) else {
             return;
@@ -1755,14 +1756,14 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
         let set = &p.role_sets[f.set.min(p.role_sets.len() - 1)];
         for r in set {
             let label = format!("{}{}", r.name, if r.optional { " ?" } else { "" });
-            ui.label(label);
+            ui.label(&label);
             let cur = f
                 .pins
                 .iter()
                 .find(|(k, _)| *k == r.name)
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default();
-            egui::ComboBox::from_id_salt(("pin", &r.name))
+            let resp = egui::ComboBox::from_id_salt(("pin", &r.name))
                 .selected_text(if cur.is_empty() { "–".to_string() } else { cur.clone() })
                 .show_ui(ui, |ui| {
                     if ui.selectable_label(cur.is_empty(), "–").clicked() {
@@ -1775,6 +1776,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     }
                 });
+            read_as(ui, &resp.response, label);
             ui.end_row();
         }
         for st in &p.settings {
@@ -1788,7 +1790,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
             let changed = match &st.kind {
                 SettingKind::Choice(cs) => {
                     let mut ch = false;
-                    egui::ComboBox::from_id_salt(("set", st.key))
+                    let r = egui::ComboBox::from_id_salt(("set", st.key))
                         .selected_text(if v.is_empty() { "–".into() } else { v.clone() })
                         .show_ui(ui, |ui| {
                             if ui.selectable_label(v.is_empty(), "–").clicked() {
@@ -1806,11 +1808,14 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 }
                             }
                         });
+                    read_as(ui, &r.response, st.label(lang));
                     ch
                 }
-                _ => ui
-                    .add(egui::TextEdit::singleline(&mut v).desired_width(120.0))
-                    .changed(),
+                _ => {
+                    let r = ui.add(egui::TextEdit::singleline(&mut v).desired_width(120.0));
+                    read_as(ui, &r, st.label(lang));
+                    r.changed()
+                }
             };
             if changed {
                 f.settings.retain(|(k, _)| k != st.key);

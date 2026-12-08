@@ -383,7 +383,8 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
         changed = true;
     }
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut cx.u.settings.dir).desired_width(260.0));
+        let r = ui.add(egui::TextEdit::singleline(&mut cx.u.settings.dir).desired_width(260.0));
+        crate::panels::read_as(ui, &r, tr(cx, "ui.definitions"));
         if cx.u.dialogs
             && ui.button("…").clicked()
             && let Some(p) = rfd::FileDialog::new().pick_folder()

@@ -78,7 +78,7 @@ fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<Bu
             .as_ref()
             .and_then(|s| sources.iter().find(|(x, _)| x == s).map(|(_, l)| l.clone()))
             .unwrap_or_else(|| t("busval.none").to_string());
-        egui::ComboBox::from_id_salt(("pattern-bus", stage))
+        let r = egui::ComboBox::from_id_salt(("pattern-bus", stage))
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 if ui.selectable_label(src.is_none(), t("busval.none")).clicked() {
@@ -92,6 +92,7 @@ fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<Bu
                     }
                 }
             });
+        crate::panels::read_as(ui, &r.response, t("busval.bus"));
         let r = ui.add(
             egui::TextEdit::singleline(&mut text)
                 .desired_width(110.0)
@@ -208,7 +209,7 @@ fn tr<'k>(cx: &Ctx, k: &'k str) -> &'k str {
 fn scope_combo(ui: &mut egui::Ui, cx: &Ctx, id: &str, now: Scope) -> Option<Scope> {
     let mut out = None;
     ui.label(tr(cx, "stats.scope"));
-    egui::ComboBox::from_id_salt(id)
+    let r = egui::ComboBox::from_id_salt(id)
         .selected_text(tr(cx, now.text_key()))
         .show_ui(ui, |ui| {
             for s in [Scope::View, Scope::Selection, Scope::Whole] {
@@ -217,6 +218,7 @@ fn scope_combo(ui: &mut egui::Ui, cx: &Ctx, id: &str, now: Scope) -> Option<Scop
                 }
             }
         });
+    crate::panels::read_as(ui, &r.response, tr(cx, "stats.scope"));
     out
 }
 
@@ -503,7 +505,7 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("stats.levels_of"));
         let every = tr("stats.levels_every").to_string();
-        egui::ComboBox::from_id_salt("levels_line")
+        let r = egui::ComboBox::from_id_salt("levels_line")
             .selected_text(of.clone().unwrap_or(every.clone()))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(of.is_none(), every).clicked() && of.is_some() {
@@ -515,10 +517,13 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                     }
                 }
             });
+        crate::panels::read_as(ui, &r.response, tr("stats.levels_of"));
         ui.label(tr("stats.levels"));
         let a = ui.add(egui::TextEdit::singleline(&mut t.lo).desired_width(56.0));
+        crate::panels::read_as(ui, &a, format!("{} {}", tr("stats.levels"), tr("limits.lo")));
         ui.label("–");
         let b = ui.add(egui::TextEdit::singleline(&mut t.hi).desired_width(56.0));
+        crate::panels::read_as(ui, &b, format!("{} {}", tr("stats.levels"), tr("limits.hi")));
         go |= (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui
             .selectable_label(!absolute && !of_view, tr("stats.levels_share"))
@@ -636,7 +641,7 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
     let lines: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
     ui.horizontal_wrapped(|ui| {
         ui.label(tr(cx, "periods.line"));
-        egui::ComboBox::from_id_salt("periods-line")
+        let r = egui::ComboBox::from_id_salt("periods-line")
             .selected_text(p.line.clone().unwrap_or("–".into()))
             .show_ui(ui, |ui| {
                 for n in &lines {
@@ -645,6 +650,7 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                 }
             });
+        crate::panels::read_as(ui, &r.response, tr(cx, "periods.line"));
         if let Some(s) = scope_combo(ui, cx, "periods-scope", p.scope) {
             cmds.push(Command::Periods(PeriodCmd::Scope(s)));
         }
@@ -951,7 +957,7 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
         for (k, line, edge) in [("delay.from", &p.from, p.from_edge), ("delay.to", &p.to, p.to_edge)] {
             ui.label(tr(cx, k));
             let mut pick = None;
-            egui::ComboBox::from_id_salt(("delays-line", k))
+            let r = egui::ComboBox::from_id_salt(("delays-line", k))
                 .selected_text(line.clone().unwrap_or("–".into()))
                 .show_ui(ui, |ui| {
                     for n in &lines {
@@ -960,6 +966,7 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     }
                 });
+            crate::panels::read_as(ui, &r.response, tr(cx, k));
             ui.horizontal(|ui| {
                 if let Some(e) = edge_buttons(ui, edge) {
                     pick = Some((line.clone(), e));
@@ -1011,12 +1018,14 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
                 .desired_width(70.0)
                 .hint_text(tl("limits.lo")),
         );
+        crate::panels::read_as(ui, &a, format!("{} {}", tl("delay.limit"), tl("limits.lo")));
         ui.label("–");
         let b = ui.add(
             egui::TextEdit::singleline(&mut t.delay_hi)
                 .desired_width(70.0)
                 .hint_text(tl("limits.hi")),
         );
+        crate::panels::read_as(ui, &b, format!("{} {}", tl("delay.limit"), tl("limits.hi")));
         let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ui.small_button(tl("limits.set")).clicked() || enter {
             cmds.push(Command::Delays(DelayCmd::LimitText {
@@ -1433,7 +1442,7 @@ pub(crate) fn width_editor(
             Some(WidthOf::Period(n)) => format!("{} {n}", t("pattern.period_of")),
             Some(WidthOf::Idle) => t("pattern.idle").to_string(),
         };
-        egui::ComboBox::from_id_salt(id)
+        let r = egui::ComboBox::from_id_salt(id)
             .selected_text(of_name(&next))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(next.is_none(), t("pattern.width_none")).clicked() {
@@ -1470,6 +1479,7 @@ pub(crate) fn width_editor(
                     }
                 }
             });
+        crate::panels::read_as(ui, &r.response, t("pattern.width"));
         if let Some(wc) = next.as_mut() {
             let cmps: &[(Cmp, &str)] = if wc.of == WidthOf::Idle {
                 &[(Cmp::Gt, "pattern.gt")]

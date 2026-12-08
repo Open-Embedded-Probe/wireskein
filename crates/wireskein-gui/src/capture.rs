@@ -202,6 +202,7 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 .hint_text(t(cx, "cap.source_hint"))
                 .desired_width(300.0),
         );
+        crate::panels::read_as(ui, &r, t(cx, "cap.source_hint"));
         if r.changed() {
             cx.t.capture.source = Some(src.clone());
         }
@@ -1323,7 +1324,8 @@ fn presets(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     ui.strong(t(cx, "cap.presets"));
     ui.horizontal(|ui| {
         ui.label(t(cx, "cap.preset_save"));
-        ui.add(egui::TextEdit::singleline(&mut cx.t.capture.preset).desired_width(160.0));
+        let r = ui.add(egui::TextEdit::singleline(&mut cx.t.capture.preset).desired_width(160.0));
+        crate::panels::read_as(ui, &r, t(cx, "cap.preset_save"));
         if ui.button(t(cx, "ui.save")).clicked() && !cx.t.capture.preset.trim().is_empty() {
             cmds.push(K::SavePreset(cx.t.capture.preset.clone()));
         }

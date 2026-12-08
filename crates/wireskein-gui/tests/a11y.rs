@@ -1,6 +1,6 @@
 //! What a screen reader is given (egui's AccessKit tree, which eframe's `accesskit` hands to the system's): every
 //! panel's name as a tab, in both languages, and the controls of each panel named (A11Y_DEBUG=1 prints those that
-//! are not). Read through egui_kittest, which builds the same tree without a window.
+//! are not: none). Read through egui_kittest, which builds the same tree without a window.
 
 use eframe::egui::{self, accesskit::Role};
 use egui_dock::DockState;
@@ -112,22 +112,7 @@ fn the_controls_of_each_panel_named() {
             }
         }
     }
-    // the tools' panels still have lists and boxes beside their own labels, not named yet (A11Y_DEBUG=1 lists them):
-    // no more than these; every other panel none
-    let left = [
-        ("panel.decode", 6),
-        ("panel.capture", 2),
-        ("panel.stats", 4),
-        ("panel.periods", 2),
-        ("panel.pattern", 3),
-        ("panel.analysis_settings", 1),
-        ("panel.delays", 5),
-    ];
-    for (k, n) in &seen {
-        let most = left.iter().find(|l| l.0 == *k).map_or(0, |l| l.1);
-        assert!(
-            *n <= most,
-            "{k}: {n} controls with no name (no more than {most}): {seen:?}"
-        );
-    }
+    // every panel's: none (A11Y_DEBUG=1 lists those that are)
+    let left: Vec<_> = seen.iter().filter(|(_, n)| *n > 0).collect();
+    assert!(left.is_empty(), "controls with no name: {left:?}");
 }
