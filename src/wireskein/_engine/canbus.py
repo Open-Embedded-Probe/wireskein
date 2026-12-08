@@ -383,21 +383,33 @@ def nominal_refit(ch: Channel, idle: int, u: float, frames: list, ends: list) ->
     """The nominal bit time refit to the intervals between recessive-to-dominant edges in the frames' nominal phases
     alone (a frame switching its rate: its first NOMINAL_BITS bits; a frame that does not: all of it). Fit to the whole
     line, a data phase's runs of 3 or 5 of its bits, and a bounce's falls, pull the bit time off (a line of long FD
-    frames 3.7 % off); unchanged where those phases hold few intervals. (The Rust core's can::nominal_refit.)"""
+    frames 3.7 % off); unchanged where those phases hold few intervals. Refit in passes as bit_time is, the first wide
+    (REFIT_TOLS): those phases hold no data bits, and the bit time a data phase's 3 and 5 bits pulled short (a nominal
+    rate four times the data's: 0.75 and 1.25 nominal bits taken as one) leaves their intervals of 3 bits and more past
+    a narrow tolerance - too few kept, the bit time left 6 % off (rust plan notes §70: protocols-1313). (The Rust
+    core's can::nominal_refit.)"""
     falls = _Line(ch, idle).falls
-    num = den = 0.0
-    n = 0
-    for f, e in zip(frames, ends):
-        s = int(f["tick"])
-        end = s + int(NOMINAL_BITS * u) if f.get("brs") else e
-        lo, hi = np.searchsorted(falls, s, side="left"), np.searchsorted(falls, end, side="right")
-        d = np.diff(falls[lo:hi]).astype(np.float64)
-        k = np.round(d / u)
-        keep = (k >= 1) & (k <= 10) & (np.abs(d / u - k) < 0.15)
-        num += float(d[keep].sum())
-        den += float(k[keep].sum())
-        n += int(keep.sum())
-    return u if n < 8 else num / den
+    fit = u
+    for tol in REFIT_TOLS:
+        num = den = 0.0
+        n = 0
+        for f, e in zip(frames, ends):
+            s = int(f["tick"])
+            end = s + int(NOMINAL_BITS * fit) if f.get("brs") else e
+            lo, hi = np.searchsorted(falls, s, side="left"), np.searchsorted(falls, end, side="right")
+            d = np.diff(falls[lo:hi]).astype(np.float64)
+            k = np.round(d / fit)
+            keep = (k >= 1) & (k <= 10) & (np.abs(d / fit - k) < tol)
+            num += float(d[keep].sum())
+            den += float(k[keep].sum())
+            n += int(keep.sum())
+        if n < 8:
+            return u
+        fit = num / den
+    return fit
+
+
+REFIT_TOLS = (0.3, 0.15)   # nominal_refit's passes: the intervals within these of whole bits of the fit before
 
 
 def bit_time(ch: Channel, u0: float, idle: int = 1) -> float | None:

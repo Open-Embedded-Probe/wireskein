@@ -516,31 +516,44 @@ pub const NOMINAL_BITS: f64 = 16.0; // an FD frame's bits from its start to BRS 
 /// The nominal bit time refit to the intervals between recessive-to-dominant edges in the frames' nominal phases
 /// alone (a frame switching its rate: its first NOMINAL_BITS bits; a frame that does not: all of it). Fit to the whole
 /// line, a data phase's runs of 3 or 5 of its bits pass for nominal ones and pull the bit time short (a line of long
-/// FD frames 3.7 % off); unchanged where those phases hold few intervals.
+/// FD frames 3.7 % off); unchanged where those phases hold few intervals. Refit in passes as `bit_time` is, the first
+/// wide (REFIT_TOLS): those phases hold no data bits, and the bit time a data phase's 3 and 5 bits pulled short (a
+/// nominal rate four times the data's: 0.75 and 1.25 nominal bits taken as one) leaves their intervals of 3 bits and
+/// more past a narrow tolerance - too few kept, the bit time left 6 % off (rust plan notes §70: protocols-1313).
 fn nominal_refit(ch: &Channel, idle: u8, u: f64, frames: &[Map<String, Value>]) -> f64 {
     let line = Line::new(ch, idle);
-    let (mut num, mut den, mut n) = (0.0, 0.0, 0usize);
-    for f in frames {
-        let s = f["s"].as_i64().unwrap_or(0);
-        let e = if f.get("brs") == Some(&json!(true)) {
-            s + (NOMINAL_BITS * u) as i64
-        } else {
-            f["e"].as_i64().unwrap_or(s)
-        };
-        let lo = line.falls.partition_point(|&x| x < s);
-        let hi = line.falls.partition_point(|&x| x <= e);
-        for w in line.falls[lo..hi].windows(2) {
-            let d = (w[1] - w[0]) as f64;
-            let k = (d / u).round_ties_even();
-            if (1.0..=10.0).contains(&k) && (d / u - k).abs() < 0.15 {
-                num += d;
-                den += k;
-                n += 1;
+    let mut fit = u;
+    for tol in REFIT_TOLS {
+        let (mut num, mut den, mut n) = (0.0, 0.0, 0usize);
+        for f in frames {
+            let s = f["s"].as_i64().unwrap_or(0);
+            let e = if f.get("brs") == Some(&json!(true)) {
+                s + (NOMINAL_BITS * fit) as i64
+            } else {
+                f["e"].as_i64().unwrap_or(s)
+            };
+            let lo = line.falls.partition_point(|&x| x < s);
+            let hi = line.falls.partition_point(|&x| x <= e);
+            for w in line.falls[lo..hi].windows(2) {
+                let d = (w[1] - w[0]) as f64;
+                let k = (d / fit).round_ties_even();
+                if (1.0..=10.0).contains(&k) && (d / fit - k).abs() < tol {
+                    num += d;
+                    den += k;
+                    n += 1;
+                }
             }
         }
+        if n < 8 {
+            return u;
+        }
+        fit = num / den;
     }
-    if n < 8 { u } else { num / den }
+    fit
 }
+
+/// nominal_refit's passes: the intervals within these of whole bits of the fit before.
+pub const REFIT_TOLS: [f64; 2] = [0.3, 0.15];
 
 /// The CAN FD reading of a line (Python's `CanFdPlugin`): the nominal bit time a whole multiple of a base (the line's
 /// unit, its shortest runs: a data phase's bit, its commonest run: a nominal bit where most bits are nominal ones),
