@@ -264,7 +264,8 @@ def test_an_spi_reading_of_a_part_of_the_bus_is_confirmed_by_neither_engine():
     under a burst clock's crosstalk. The Rust reading of the clock and MISO leaves MOSI out (its changes gather in the
     transfers: the reading's rival of unknown framing); a group of every line keeping to a decoy's clock, scoring next
     to nothing, took that rival away and the part was confirmed with the bus's roles wrong. Neither engine confirms an
-    SPI whose lines are not the bus's."""
+    SPI whose lines are not the bus's; Rust leaves the part a rival unless an SPI reading holds every line (the part's
+    frames find MOSI in a data line's view: rust plan notes §71)."""
     cap, truth = _spivar_xtalk(36)
     (bus,) = truth["buses"]
     lines = {bus["roles"][r] for r in ("clk", "mosi", "miso")}
@@ -274,7 +275,7 @@ def test_an_spi_reading_of_a_part_of_the_bus_is_confirmed_by_neither_engine():
             if c["protocol"] == "spi" and c["verdict"] == "confirmed":
                 assert lines <= set(c["roles"].values()), (env, c["roles"])
         if env:
-            assert any(c["protocol"] == "sync_unknown" and lines <= set(c["roles"].values()) for c in doc), doc
+            assert any(c["protocol"] in ("sync_unknown", "spi") and lines <= set(c["roles"].values()) for c in doc), doc
 
 
 # ---------------- this round's parts: states, survey, write, io of a .sr / VCD, annotate ----------------

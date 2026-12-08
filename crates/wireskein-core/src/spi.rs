@@ -1973,9 +1973,10 @@ mod tests {
     #[test]
     fn a_reading_of_a_part_of_the_bus_has_a_rival() {
         // a clock of 4 ticks a period and two data lines with no select; the second line takes a noisy neighbour's
-        // crosstalk as pulses of two ticks over the whole capture, so that no reading takes it as data, but its own
-        // changes gather in the transfers as the first's (spivar-36+xtalk:0.3): the SPI reading of the clock and the
-        // first line explains a part of the bus only
+        // crosstalk as pulses of three ticks over the whole capture, so that no reading takes it as data (not in a
+        // data line's view either, `roles`: its runs under 3 ticks taken out; pulses of two ticks it reads through,
+        // spivar-36+xtalk:0.3), but its own changes gather in the transfers as the first's: the SPI reading of the
+        // clock and the first line explains a part of the bus only
         let (mut clk, mut a, mut b) = (vec![], vec![], vec![]);
         let (mut la, mut lb, mut t, mut x) = (0u8, 0u8, 100i64, 0x2545_f491u32);
         let mut next = || {
@@ -2007,7 +2008,7 @@ mod tests {
         let mut p = 50i64;
         while p < t {
             *toggles.entry(p).or_insert(0) += 1;
-            *toggles.entry(p + 2).or_insert(0) += 1;
+            *toggles.entry(p + 3).or_insert(0) += 1;
             p += 12 + (next() % 20) as i64;
         }
         let bn: Vec<i64> = toggles
