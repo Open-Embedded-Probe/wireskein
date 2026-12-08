@@ -923,12 +923,13 @@ pub fn write_vcd(path: &Path, cap: &Capture) -> Result<(), String> {
     Ok(())
 }
 
-/// A capture written by the name: `.sr` a sigrok session, `.vcd` a VCD, anything else a WireSkein file (Python's
-/// `decode._save`).
+/// A capture written by the name: `.sr` a sigrok session, `.vcd` a VCD, `.csv` its lines as CSV (`csv`), anything
+/// else a WireSkein file (Python's `decode._save`).
 pub fn write(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("sr") => write_sr(path, cap, extras),
         Some("vcd") => write_vcd(path, cap),
+        Some("csv") => crate::csv::write_csv(path, cap),
         _ => write_wireskein(path, cap, extras),
     }
 }

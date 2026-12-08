@@ -11,38 +11,38 @@ use crate::time::TimeAxis;
 use serde_json::{Map, Value, json};
 
 fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
-    } else {
-        s.to_string()
-    }
+    wireskein_io::csv::field(s)
 }
 
-/// The most rows of a lines' CSV (`changes_csv`): a range with more changes is refused.
-pub const CSV_ROWS_MAX: usize = 2_000_000;
+/// The most rows of a lines' CSV (`changes_csv`): a range with more changes and samples is refused.
+pub const CSV_ROWS_MAX: usize = wireskein_io::csv::ROWS_MAX;
 
-/// The digital lines' levels over ticks [a, b) as CSV, a row where any of them changes (as Logic 2's and DSView's
-/// exports): `time_s,tick,<line>,...`, the first row at `a` with the levels there, then each tick of a change (the
-/// time under the time base, the tick of the part). `names`: the lines (by index) and the names to head them with.
-/// Refused past `CSV_ROWS_MAX` rows.
+/// The lines' levels and values over ticks [a, b) as CSV (`wireskein_io::csv::lines_csv`, as `convert OUT.csv`
+/// writes a file's), a row where any digital line changes or an analog line has a sample (as Logic 2's and DSView's
+/// exports): `time_s,tick,<line>,...,<analog line (unit)>,...`, the first row at `a` with the levels and values there,
+/// then each tick of a change or a sample (the time under the time base, the tick of the part; an analog sample at the
+/// first tick at or after it, its value held until the next). `names`: the digital lines (by index) and the names to
+/// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows.
 pub fn changes_csv(
     doc: &Document,
     names: &[(usize, String)],
+    analog: &[(usize, String)],
     a: Tick,
     b: Tick,
     axis: &TimeAxis,
 ) -> Result<String, String> {
-    if names.is_empty() {
-        return Err("no digital line to write".into());
+    use wireskein_io::csv::{AnalogCol, DigitalCol, analog_head, lines_csv};
+    if names.is_empty() && analog.is_empty() {
+        return Err("no line to write".into());
     }
     let (a, b) = (a.max(0), b.min(doc.n_ticks));
     if b <= a {
         return Err("an empty range".into());
     }
-    let mut changes: Vec<(Tick, usize)> = vec![];
-    let mut buf = vec![];
-    for (k, (i, _)) in names.iter().enumerate() {
-        buf.clear();
+    let mut edges: Vec<Vec<Tick>> = vec![];
+    let mut total = 0;
+    for (i, _) in names {
+        let mut buf = vec![];
         let l = &doc.lines[*i];
         if !l.src.edges_in(a + 1, b, CSV_ROWS_MAX, &mut buf) {
             return Err(format!(
@@ -50,45 +50,55 @@ pub fn changes_csv(
                 l.name
             ));
         }
-        changes.extend(buf.iter().map(|&t| (t, k)));
-        if changes.len() > CSV_ROWS_MAX {
+        total += buf.len();
+        if total > CSV_ROWS_MAX {
             return Err(format!(
                 "more than {CSV_ROWS_MAX} changes in the range: choose a shorter one"
             ));
         }
+        edges.push(buf);
     }
-    changes.sort_unstable();
-    let mut levels: Vec<u8> = names
+    let digital: Vec<DigitalCol> = names
         .iter()
-        .map(|(i, _)| crate::measure::level_before(&doc.lines[*i], a + 1))
+        .zip(&edges)
+        .map(|((i, n), e)| DigitalCol {
+            name: n,
+            level: crate::measure::level_before(&doc.lines[*i], a + 1),
+            edges: e,
+        })
         .collect();
-    let mut out = String::with_capacity(32 * (changes.len() + 2));
-    out.push_str("time_s,tick");
-    for (_, n) in names {
-        out.push(',');
-        out.push_str(&csv_field(n));
-    }
-    out.push('\n');
-    let row = |out: &mut String, t: Tick, levels: &[u8]| {
-        use std::fmt::Write;
-        let _ = write!(out, "{:.12},{t}", axis.secs(t as f64));
-        for l in levels {
-            out.push(',');
-            out.push(if *l == 1 { '1' } else { '0' });
+    let mut cols = vec![];
+    for (i, n) in analog {
+        let x = &doc.analog[*i];
+        // sample k at the first tick at or after t0 + k dt
+        let tick = |k: usize| (x.t0 + k as f64 * x.dt - 1e-9).ceil() as Tick;
+        let first = (((a as f64 - x.t0) / x.dt).floor() as i64 - 1).max(0) as usize;
+        let (mut before, mut samples) = (None, vec![]);
+        for (k, &v) in x.values.iter().enumerate().skip(first) {
+            let t = tick(k);
+            if t >= b {
+                break;
+            }
+            let v = v as f64;
+            if t <= a {
+                before = Some(v);
+            } else {
+                samples.push((t, v));
+                if total + samples.len() > CSV_ROWS_MAX {
+                    return Err(format!(
+                        "more than {CSV_ROWS_MAX} changes and samples in the range: choose a shorter one"
+                    ));
+                }
+            }
         }
-        out.push('\n');
-    };
-    row(&mut out, a, &levels);
-    let mut i = 0;
-    while i < changes.len() {
-        let t = changes[i].0;
-        while i < changes.len() && changes[i].0 == t {
-            levels[changes[i].1] ^= 1;
-            i += 1;
-        }
-        row(&mut out, t, &levels);
+        total += samples.len();
+        cols.push(AnalogCol {
+            head: analog_head(n, &x.unit),
+            before,
+            samples,
+        });
     }
-    Ok(out)
+    lines_csv(&digital, &cols, a, |t| axis.secs(t as f64))
 }
 
 /// A list's rows as CSV: a header of its columns shown, then a line a row (time and duration in seconds under the

@@ -3309,22 +3309,29 @@ impl Session {
         }
     }
 
-    /// The digital lines shown (in their order, by the names shown) as CSV over the selection, else the view.
+    /// The lines shown (the digital ones, then the analog ones, in their order, by the names shown) as CSV over the
+    /// selection, else the view.
     fn export_csv(&mut self) -> Result<Outcome, String> {
         let axis = self.axis();
         let range = self.selection.or_else(|| self.view_range());
         let doc = self.doc.as_ref().ok_or("no recording open")?;
         let (a, b) = range.unwrap_or((0, doc.n_ticks));
-        let names: Vec<(usize, String)> = self
-            .layout
-            .lanes(doc)
+        let lanes = self.layout.lanes(doc);
+        let names: Vec<(usize, String)> = lanes
             .iter()
             .filter_map(|l| match l.kind {
                 crate::layout::LaneKind::Digital(i) => Some((i, l.label.clone())),
                 _ => None,
             })
             .collect();
-        let text = crate::export::changes_csv(doc, &names, a, b, &axis)?;
+        let analog: Vec<(usize, String)> = lanes
+            .iter()
+            .filter_map(|l| match l.kind {
+                crate::layout::LaneKind::Analog(i) => Some((i, l.label.clone())),
+                _ => None,
+            })
+            .collect();
+        let text = crate::export::changes_csv(doc, &names, &analog, a, b, &axis)?;
         let name = format!("{}-{a}-{b}.csv", doc.title).replace(['/', '\\', ' '], "_");
         Ok(Outcome::Text {
             name,

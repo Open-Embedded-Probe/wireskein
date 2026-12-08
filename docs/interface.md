@@ -27,7 +27,7 @@ The two are compared side by side in tests/test_rust_cli.py: the same stdout, st
 | `verify RUN_DIR` | Checks a recorded run ([run format](run-format.md)) | `--json FILE`, `--junit FILE`, `--log`, `--allow-unchecked`, `-v`/`--verbose`, `--mark` | S |
 | `survey CAPTURE` | An overview of a capture read once, of any length | `--pins`, `--bins N`, `--top N`, `--plan`, `--split`, `--json`, `--out` | P |
 | `states FILE\|RUN_DIR` | Each logic line as its stretches (levels, waves) and the odd pulses between | `--section GLOB`, `--pin P` (repeatable), `--part K`, `--tol X`, `--min-periods N`, `--max-odd N`, `--json` | P |
-| `convert IN OUT` | Writes a capture in another format: `.sr` or `.vcd` by OUT's suffix, else WireSkein | `--from S`, `--to S`, `--pins A,B`, `--part K` | S |
+| `convert IN OUT` | Writes a capture in another format: `.sr`, `.vcd` or `.csv` by OUT's suffix, else WireSkein. A CSV is the lines as text, the same from both command lines: `time_s,tick,` then a column a logic line (0 / 1) and a column an analog line (`name (unit)`: volts, else `raw`; the latest sample, empty before its first), a row at tick 0 and where any line changes or an analog line has a sample (as the GUI's *Save the lines as CSV*) | `--from S`, `--to S`, `--pins A,B`, `--part K` | S |
 | `info FILE` | What a file holds: channels, rates, losses, meta, attachments, notes | none | S (command); P (its text) |
 | `note FILE TEXT` | Appends a note; prints its number | `--json` (TEXT is JSON), `--kind K` | S |
 | `attach FILE NAME [SRC]` | Stores a file as `attach/NAME` | `--text TEXT`, `--replace` | S |

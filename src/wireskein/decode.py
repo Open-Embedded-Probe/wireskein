@@ -83,7 +83,7 @@ def _load(path, part: int | None = None) -> Capture:
 def _save(path: str | Path, cap: Capture, **meta) -> Path:
     """By the name: .sr (one rate: slow channels are repeated, their real rate
     kept in wireskein.json inside the zip), .vcd (the changes; wireskein's own
-    data in a $comment), anything else a WireSkein file
+    data in a $comment), .csv its lines (csvio: a row where any changes), anything else a WireSkein file
     (each channel at its own rate; .wireskein is the usual name)."""
     path = Path(path)
     fileio.refuse_if_skipped(cap, path)
@@ -94,6 +94,9 @@ def _save(path: str | Path, cap: Capture, **meta) -> Path:
     if path.suffix == ".vcd":
         from ._engine.vcdio import write_vcd
         return write_vcd(path, cap, **meta)
+    if path.suffix == ".csv":
+        from ._engine.csvio import write_csv
+        return write_csv(path, cap)
     return fileio.save(path, cap, **meta)
 
 

@@ -508,7 +508,7 @@ fn convert_file(
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase());
     let straight = kind == Some(Kind::Sr)
-        && !matches!(ext.as_deref(), Some("sr" | "vcd"))
+        && !matches!(ext.as_deref(), Some("sr" | "vcd" | "csv"))
         && p.analog.is_empty()
         && p.lines.iter().all(|l| l.step == 1 && l.phase == 0);
     let (mut s0, mut s1) = (0, p.ticks);

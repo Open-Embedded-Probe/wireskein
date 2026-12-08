@@ -1790,6 +1790,34 @@ fn the_lines_as_csv_a_row_a_change() {
 }
 
 #[test]
+fn the_analog_lines_as_csv_too() {
+    // an analog line sampled every 4 ticks from tick 1 (0.5 V a sample): a row at each sample, the digital lines'
+    // levels and its value held; its value at the range's start from the sample before
+    let cap = clock_and_glitch();
+    let mut d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    let vals: Vec<f32> = (0..2500).map(|k| k as f32 * 0.5).collect();
+    d.analog
+        .push(wireskein_view::analog::AnalogLine::new("A0", "V", 1.0, 4.0, vals));
+    let mut s = Session::new();
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::HideChannel {
+        key: "clk".into(),
+        hidden: true,
+    })
+    .unwrap();
+    s.apply(Command::SelectRange { t0: 2995, t1: 3006 }).unwrap();
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert_eq!(
+        text,
+        "time_s,tick,g,A0 (V)\n0.002995000000,2995,0,374.0\n0.002997000000,2997,0,374.5\n\
+         0.003000000000,3000,1,374.5\n0.003001000000,3001,1,375.0\n0.003005000000,3005,1,375.5\n"
+    );
+}
+
+#[test]
 fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
     // g: a pulse 3000-3100, a 2-tick glitch at 5000, a pulse 7000-7400 (1 MHz: a tick a microsecond)
     let mut s = open(clock_and_glitch());

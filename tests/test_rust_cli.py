@@ -255,6 +255,26 @@ def test_convert_every_kind_of_channel(tmp_path, suffix):
         assert _view(a) == _view(b)
 
 
+@pytest.mark.parametrize("f", ["rich", "sr", *EXAMPLES], ids=lambda x: x if isinstance(x, str) else x.name)
+def test_convert_to_csv(tmp_path, f):
+    # the lines as CSV, logic and analog (docs/interface.md §2): the same text from both command lines
+    if f == "rich":
+        f = _rich(tmp_path)
+    elif f == "sr":
+        f = tmp_path / "m.sr"
+        py("convert", EXAMPLES[0], f)
+    else:
+        f = f.relative_to(ROOT)
+    a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+    args = ["--part", "0"] if fileformat.sniff(f) == "wireskein" and len(fileformat.read_header(f)["parts"]) > 1 else []
+    p, r = py("convert", f, a, *args), rs("convert", f, b, *args)
+    assert (p[0].replace(str(a), "OUT"), p[2]) == (r[0].replace(str(b), "OUT"), r[2]), (p, r)
+    assert a.exists() == b.exists()
+    if a.exists():
+        assert a.read_text() == b.read_text()
+        assert a.read_text().startswith("time_s,tick,")
+
+
 def test_convert_from_sr_and_a_part(tmp_path):
     f = EXAMPLES[0]
     sr = tmp_path / "m.sr"

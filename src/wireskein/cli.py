@@ -657,7 +657,7 @@ def convert(args) -> None:
             rate = srio._parse_rate(cfg["device 1"]["samplerate"])
         s0 = int(round((t0 or 0) * rate))
         s1 = int(round(t1 * rate)) if t1 is not None else None
-        if Path(args.output).suffix.lower() not in (".sr", ".vcd"):
+        if Path(args.output).suffix.lower() not in (".sr", ".vcd", ".csv"):
             # straight through, a chunk at a time: any length, in a chunk's memory
             got = srio.convert_sr(args.input, args.output, s0, s1, excerpt=t0 is not None or t1 is not None,
                                   pins=_pins(getattr(args, "pins", None)))
@@ -835,7 +835,7 @@ def main() -> None:
     sv.add_argument("--split", default=None, help="with --plan: " + SPLIT_HELP)
     sv.add_argument("--json", action="store_true", help="the document (default: lines to read)")
     sv.add_argument("--out", type=Path, default=None, help="write the document here")
-    cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr or VCD when OUT ends in .sr / .vcd, else WireSkein)")
+    cv = sub.add_parser("convert", help="convert a capture between formats (read by content; written as .sr, VCD or CSV when OUT ends in .sr / .vcd / .csv, else WireSkein)")
     cv.add_argument("input", type=Path)
     cv.add_argument("output", type=Path)
     cv.add_argument("--from", dest="from_s", type=float, default=None,

@@ -15,6 +15,7 @@
 //! by the crates that answer as Python does.
 
 pub mod attach;
+pub mod csv;
 pub mod j;
 pub mod markers;
 pub mod pyfmt;

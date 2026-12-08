@@ -27,7 +27,7 @@
 | `verify RUN_DIR` | 記録した試験を照合する（[記録の形式](run-format.ja.md)） | `--json FILE`、`--junit FILE`、`--log`、`--allow-unchecked`、`-v`/`--verbose`、`--mark` | S |
 | `survey CAPTURE` | 長さによらず、1 回読んだキャプチャの概観 | `--pins`、`--bins N`、`--top N`、`--plan`、`--split`、`--json`、`--out` | P |
 | `states FILE\|RUN_DIR` | ロジックの線ごとの、続く状態（レベル、波）とその間の外れたパルス | `--section GLOB`、`--pin P`（繰り返し可）、`--part K`、`--tol X`、`--min-periods N`、`--max-odd N`、`--json` | P |
-| `convert IN OUT` | キャプチャを別の形式で書く: OUT の拡張子で `.sr` か `.vcd`、ほかは WireSkein | `--from S`、`--to S`、`--pins A,B`、`--part K` | S |
+| `convert IN OUT` | キャプチャを別の形式で書く: OUT の拡張子で `.sr`・`.vcd`・`.csv`、ほかは WireSkein。CSV は線を文字にしたもので、両方のコマンドラインで同じ: `time_s,tick,` の後にロジックの線ごとに 1 列（0 / 1）、アナログの線ごとに 1 列（`名前 (単位)`: ボルト、できなければ `raw`。最後のサンプルの値、最初のサンプルより前は空）。刻み 0 と、どれかの線が変わる所・アナログのサンプルの所に 1 行（GUI の「線を CSV で保存」と同じ） | `--from S`、`--to S`、`--pins A,B`、`--part K` | S |
 | `info FILE` | ファイルの中身: チャンネル、レート、欠落、meta、添付、メモ | なし | S（コマンド）。P（その文面） |
 | `note FILE TEXT` | メモを足し、その番号を出す | `--json`（TEXT が JSON）、`--kind K` | S |
 | `attach FILE NAME [SRC]` | ファイルを `attach/NAME` として入れる | `--text TEXT`、`--replace` | S |
