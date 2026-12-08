@@ -39,7 +39,10 @@ count = "binomial"
 chance = 0.3            # a frame's chance to fit, for the tail (was 0.5: one or two whole transactions of a cropped
                         # capture stayed ambiguous; 0.25 lets I2C contend with SPI readings)
 above = 0.2222222222    # the rule's own chance (9n + 1: 2 in 9): the fit counted above it
-soft = 0.25             # the clock-likeness and pair terms weigh this much
+soft = 0.0              # the clock-likeness and pair terms weigh nothing (were 0.25): the pair is the group's gate
+                        # already (taxonomy's DATA_PAIR), and the two terms held a real bus's few transactions to
+                        # ambiguous (h417_slow/noise 153 of 326 read, the Rust core, which has no such terms, 250);
+                        # without them both engines score I2C alike (rust plan notes §57, §68)
 check_weight = 0.0
 evidence_scale = 8
 # START / STOP well inside SCL's high, the bus free between a STOP and the next START, no SCL over UM10204's fastest
