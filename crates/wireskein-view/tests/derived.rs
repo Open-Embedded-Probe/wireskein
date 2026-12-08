@@ -1,6 +1,7 @@
 //! Digital lines made from analog ones by a threshold (`Command::SetDerived`), read as any line: analyze, decode,
 //! the pattern search, the measurements, CSV; kept in the layout. All through `apply`, on made-up recordings whose
-//! analog line is a UART line drawn with ripple (the truth: the digital line it was drawn from).
+//! analog line is a UART line drawn with ripple (the truth: the digital line it was drawn from). And a range of the
+//! part analyzed alone (`Command::AnalyzeRange`).
 
 use std::sync::Arc;
 use wireskein_view::analog::AnalogLine;
@@ -284,4 +285,73 @@ fn kept_with_the_recording_and_read_elsewhere() {
         "{:?}",
         a.claims.iter().map(|c| (&c.protocol, &c.roles)).collect::<Vec<_>>()
     );
+}
+
+/// The starts of the items of the finest layer of each claim on `line`.
+fn items_on(s: &Session, line: &str) -> Vec<Tick> {
+    let Some(a) = s.analysis() else { return vec![] };
+    a.claims
+        .iter()
+        .filter(|c| c.roles.iter().any(|(_, l)| l == line))
+        .flat_map(|c| {
+            c.layers
+                .last()
+                .map(|l| l.track.items().iter().map(|i| i.s).collect::<Vec<_>>())
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn a_range_analyzed_alone() {
+    let (d, _) = doc();
+    let mut s = open(d);
+    let whole = items_on(&s, "TX");
+    assert!(
+        whole.iter().any(|&t| t < 20_000) && whole.iter().any(|&t| t > 30_000),
+        "{whole:?}"
+    );
+    // decoded by hand
+    s.apply(Command::AddManualBus(wireskein_view::protocols::ManualBus {
+        protocol: "uart".into(),
+        pins: vec![("data".into(), "TX".into())],
+        params: serde_json::json!({"baud": 10000, "data_bits": 8, "parity": "none", "stop_bits": 1})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    }))
+    .unwrap();
+    run_jobs(&mut s);
+    let by_hand = items_on(&s, "TX");
+    assert!(by_hand.iter().any(|&t| t < 20_000), "{by_hand:?}");
+    // the second message only: from the selection
+    assert!(s.command_for("analysis.range").is_none());
+    s.apply(Command::SelectRange { t0: 29_000, t1: 37_000 }).unwrap();
+    let c = s.command_for("analysis.range").unwrap();
+    assert_eq!(
+        c,
+        Command::AnalyzeRange {
+            range: Some((29_000, 37_000))
+        }
+    );
+    s.apply(c).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().analysis_range, Some((29_000, 37_000)));
+    // a job's request carries it (the web's worker reads it)
+    let (job, req) = s.take_remote_job().unwrap();
+    assert_eq!(req["range"], serde_json::json!([29_000, 37_000]));
+    let out = s.doc.as_ref().unwrap().job_document(&req);
+    let names: Vec<String> = s.doc.as_ref().unwrap().lines.iter().map(|l| l.name.clone()).collect();
+    let a = wireskein_view::job::output_of(&req, out, 0, &names);
+    s.finish_job_with(job, Some(wireskein_view::job::JobOutput::Analysis(a)));
+    run_jobs(&mut s);
+    let part = items_on(&s, "TX");
+    assert_eq!(part.len(), 6, "{part:?}");
+    assert!(part.iter().all(|&t| (29_000..37_000).contains(&t)), "{part:?}");
+    assert_eq!(&by_hand[by_hand.len() - 6..], &part[..]);
+    // all of the part again
+    s.apply(Command::AnalyzeRange { range: None }).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(items_on(&s, "TX"), by_hand);
+    // refused: an empty range
+    assert!(s.apply(Command::AnalyzeRange { range: Some((5, 5)) }).is_err());
 }

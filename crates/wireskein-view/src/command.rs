@@ -221,6 +221,11 @@ pub enum Command {
     Analyze {
         hints: Value,
     },
+    /// analyze and decode ticks [a, b] of the part only (the lines' changes outside left out, their levels held;
+    /// `document::cut_lines`), read again; None: all of the part (`Document::analysis_range`)
+    AnalyzeRange {
+        range: Option<(crate::Tick, crate::Tick)>,
+    },
     /// decode the part with a spec's buses (the manual way: lines, protocol and settings chosen)
     Decode {
         spec: Value,
@@ -759,6 +764,18 @@ pub const CATALOGUE: &[CommandInfo] = &[
         None,
     ),
     c("analysis.run", "Analyze again", "解析し直す", Some("Ctrl+R")),
+    c(
+        "analysis.range",
+        "Analyze the selection only",
+        "選んだ範囲だけ解析する",
+        None,
+    ),
+    c(
+        "analysis.whole",
+        "Analyze all of the part",
+        "区画の全体を解析する",
+        None,
+    ),
     c(
         "analysis.manual",
         "Add a decode by hand…",

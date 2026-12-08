@@ -419,4 +419,41 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
             cx.run(Command::SaveAnnotations);
         }
     });
+    // what is analyzed: all of the part, or a range of it (the selection's)
+    let range = cx.s.doc.as_ref().and_then(|d| d.analysis_range);
+    let ax = cx.s.axis();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("{}:", tr(cx, "ui.analysis_range")));
+        match range {
+            Some((a, b)) => ui.strong(format!(
+                "{} – {} ({})",
+                ax.label(a as f64),
+                ax.label(b as f64),
+                ax.duration((b - a) as f64)
+            )),
+            None => ui.label(tr(cx, "ui.analysis_whole")),
+        };
+        if ui
+            .add_enabled(
+                has && cx.s.selection.is_some(),
+                egui::Button::new(cmd_label(cx, "analysis.range")),
+            )
+            .clicked()
+        {
+            cx.run(Command::AnalyzeRange { range: cx.s.selection });
+        }
+        if ui
+            .add_enabled(range.is_some(), egui::Button::new(cmd_label(cx, "analysis.whole")))
+            .clicked()
+        {
+            cx.run(Command::AnalyzeRange { range: None });
+        }
+    });
+}
+
+/// A command's label in the session's language.
+fn cmd_label(cx: &Ctx, id: &str) -> String {
+    wireskein_view::command::info(id)
+        .map(|c| c.label(cx.s.lang).to_string())
+        .unwrap_or_else(|| id.to_string())
 }

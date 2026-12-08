@@ -1660,6 +1660,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "range.delete_before",
         "range.delete_after",
         "range.crop_view",
+        "analysis.range",
         "export.range",
         "export.csv",
         "export.png",

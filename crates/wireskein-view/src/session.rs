@@ -841,6 +841,10 @@ impl Session {
             "analysis.run" => Command::Analyze {
                 hints: self.analysis_hints(),
             },
+            "analysis.range" => Command::AnalyzeRange {
+                range: Some(self.selection?),
+            },
+            "analysis.whole" => Command::AnalyzeRange { range: None },
             "analysis.export" => Command::ExportAnalysis,
             "analysis.save_annotations" => Command::SaveAnnotations,
             "analysis.clear_hints" => Command::ClearHints,
@@ -2815,6 +2819,16 @@ impl Session {
                 let j = self.doc()?.analysis_job(hints);
                 self.manual.clear();
                 self.queue(j);
+            }
+            C::AnalyzeRange { range } => {
+                let d = self.doc_mut()?;
+                let n = d.n_ticks;
+                let r = range.map(|(a, b)| (a.min(b).clamp(0, n), a.max(b).clamp(0, n)));
+                if r.is_some_and(|(a, b)| b <= a) {
+                    return Err("an empty range".into());
+                }
+                d.analysis_range = r;
+                self.decode_manual()?;
             }
             C::AddManualBus(bus) => {
                 let names: Vec<String> = self.doc()?.lines.iter().map(|l| l.name.clone()).collect();

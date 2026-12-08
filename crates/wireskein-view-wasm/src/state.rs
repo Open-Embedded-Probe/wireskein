@@ -411,6 +411,11 @@ pub fn state(s: &Session) -> Value {
         "run_ng_only": s.run_ng_only,
         "run_sort": s.run_sort,
         "csv_every": s.csv_every,
+        // the ticks analyzed alone (None: all of the part)
+        "analysis_range": s.doc.as_ref().and_then(|d| d.analysis_range).map(|(a, b)| {
+            let axis = s.axis();
+            json!({"t0": a, "t1": b, "from": axis.label(a as f64), "to": axis.label(b as f64), "length": axis.duration((b - a) as f64)})
+        }),
         "verdicts": verdicts(s),
         "reference": reference(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),

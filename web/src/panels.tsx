@@ -440,6 +440,15 @@ export function AnalysisPanel() {
           <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
           <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
         </div>
+        {/* what is analyzed: all of the part, or a range of it (the selection's) */}
+        <div class="row wrap" data-analysis-range>
+          <span>{t('ui.analysis_range')}:</span>
+          <Show when={st()?.analysis_range} fallback={<span class="dim">{t('ui.analysis_whole')}</span>}>
+            {(r) => <b>{`${r().from} – ${r().to} (${r().length})`}</b>}
+          </Show>
+          <button data-analyze-selection disabled={!st()?.measure?.selection} onClick={() => cmd({ AnalyzeRange: { range: [st().measure.selection.t0, st().measure.selection.t1] } })}>{t('analysis.range')}</button>
+          <button data-analyze-whole disabled={!st()?.analysis_range} onClick={() => cmd({ AnalyzeRange: { range: null } })}>{t('analysis.whole')}</button>
+        </div>
       </Show>
       <h4>{t('ui.definitions')}</h4>
       <Dim>{t('web.definitions')}</Dim>

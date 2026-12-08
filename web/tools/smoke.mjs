@@ -672,6 +672,16 @@ function check(ok, what) {
   check((await S(() => JSON.stringify(window.__wsk.state().views))) === views, 'script: the views as they were');
   const bad = await S(() => window.wireskein.request('GET', '/api/screenshot?view=99'));
   check(bad.status === 409, 'script: no such view');
+  // a range analyzed alone (the selection's, from the analysis panel; the worker reads it), then all of the part
+  await S(() => window.__wsk.showPanel('analysis'));
+  await S(() => window.wireskein.command({ SelectRange: { t0: 0, t1: 2000 } }));
+  await until(() => S(() => document.querySelector('button[data-analyze-selection]') && !document.querySelector('button[data-analyze-selection]').disabled));
+  await S(() => document.querySelector('button[data-analyze-selection]').click());
+  const ar = await until(() => S(() => window.__wsk.state()?.analysis_range));
+  check(ar?.t0 === 0 && ar?.t1 === 2000, `range: the selection analyzed alone (${JSON.stringify(ar)})`);
+  await S(() => document.querySelector('button[data-analyze-whole]').click());
+  check(await until(() => S(() => window.__wsk.state()?.analysis_range === null)), 'range: all of the part again');
+  check(!!(await until(() => S((n) => (window.__wsk.state()?.claims?.claims?.length ?? 0) === n, nClaims))), 'range: the claims as before');
   // device packs chosen in the browser: read by the analysis, kept for the next time
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-defs-'));
   const sht = fs.readFileSync(path.join(here, '..', '..', 'src', 'wireskein', 'decl', 'devices', 'i2c', 'sensirion', 'sht30.toml'), 'utf8');

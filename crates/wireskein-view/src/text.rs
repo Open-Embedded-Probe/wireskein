@@ -458,6 +458,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A unit is up to 16 characters, without spaces or brackets",
         "単位は 16 文字まで、空白と括弧なしで",
     ),
+    ("ui.analysis_range", "Analyzed", "解析した範囲"),
+    ("ui.analysis_whole", "all of the part", "区画の全体"),
     ("ui.threshold", "Threshold", "閾値"),
     (
         "ui.threshold_hint",
