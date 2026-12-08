@@ -174,7 +174,7 @@ def test_initialize_and_the_tools(mcp):
     r = mcp.ask("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                "clientInfo": {"name": "t", "version": "0"}})["result"]
     assert r["protocolVersion"] == "2025-03-26"
-    assert r["serverInfo"]["name"] == "wireskein" and r["capabilities"]["tools"] == {"listChanged": False}
+    assert r["serverInfo"]["name"] == "wireskein" and r["capabilities"]["tools"] == {"listChanged": True}
     assert "--listen" in r["instructions"]
     mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})     # no answer
     assert mcp.ask("ping")["result"] == {}
@@ -454,6 +454,48 @@ def test_subscriptions_and_the_list_changing(mcp):
     _App.events.append({"id": 4, "kind": "analysis", "tab": 0})
     assert _none_sent(mcp)
     assert all(m[1] != "/api/events" for m in _App.seen)
+
+
+def test_tools_and_prompts_follow_the_app(tmp_path):
+    """The app's tools and prompts listed while it answers, the files' always; the client told when the app starts
+    or stops answering."""
+    f = tmp_path / "gui-remote.json"
+    m = Mcp("--file", f, env={"WIRESKEIN_MCP_APP_RETRY": "0.2"})
+    srv = None
+    try:
+        tools = lambda: {t["name"] for t in m.ask("tools/list")["result"]["tools"]}      # noqa: E731
+        prompts = lambda: {p["name"] for p in m.ask("prompts/list")["result"]["prompts"]}  # noqa: E731
+        caps = m.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]["capabilities"]
+        assert caps["tools"] == {"listChanged": True} and caps["prompts"] == {"listChanged": True}
+        assert tools() == {"analyze_file", "decode_file"}
+        assert prompts() == {"analyze_recording"}
+        assert m.call("gui_state")["isError"]           # (called all the same: it says to start the app)
+        m.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        # the app starts serving
+        _App.events = []
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _App)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        f.write_text(json.dumps({"app": "wireskein-gui", "api": 1, "url": f"http://127.0.0.1:{port}", "port": port,
+                                 "token": TOKEN, "pid": 1}))
+        got = _notes(m, 2)
+        assert [x["method"] for x in got] == ["notifications/tools/list_changed",
+                                              "notifications/prompts/list_changed"]
+        assert {"gui_state", "gui_pattern", "analyze_file"} <= tools()
+        assert prompts() == {"analyze_recording", "find_pattern", "check_timing"}
+        # it stops
+        srv.shutdown()
+        srv.server_close()
+        srv = None
+        got = _notes(m, 2)
+        assert [x["method"] for x in got] == ["notifications/tools/list_changed",
+                                              "notifications/prompts/list_changed"]
+        assert tools() == {"analyze_file", "decode_file"}
+    finally:
+        if srv is not None:
+            srv.shutdown()
+            srv.server_close()
+        m.close()
 
 
 def test_a_file_subscribed_to(tmp_path):

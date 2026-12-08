@@ -233,6 +233,9 @@ class Server:
         self._files_thread: threading.Event | None = None
         # the files' overviews and analyses read as resources, by (what, path, mode, mtime, size)
         self._file_docs: dict = {}
+        # whether the app answers (None: not asked yet): the tools and prompts that need it are listed while it does,
+        # notifications/tools/list_changed and prompts/list_changed sent when that changes (`_app_seen`)
+        self._app_up: bool | None = None
 
     def send(self, msg: Any) -> None:
         if self.out is None:
@@ -269,9 +272,11 @@ class Server:
                 except (ToolError, gui_remote.RemoteError, OSError, ValueError):
                     # the app not serving (yet): asked again in a while
                     self._client = None
-                    if stop.wait(5):
+                    self._app_seen(False)
+                    if stop.wait(APP_RETRY):
                         return
                     continue
+                self._app_seen(True)
                 since = r.get("next", since)
                 for e in r.get("events", []):
                     if stop.is_set():
@@ -279,6 +284,26 @@ class Server:
                     self.on_event(e)
 
         threading.Thread(target=run, name="wireskein-mcp-events", daemon=True).start()
+
+    def _app_seen(self, up: bool) -> None:
+        """Whether the app answers, as last seen: the client told that the tools and prompts listed changed when it
+        starts or stops answering (once initialized)."""
+        was, self._app_up = self._app_up, up
+        if was is not None and was != up and self._initialized:
+            self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+            self.send({"jsonrpc": "2.0", "method": "notifications/prompts/list_changed"})
+
+    def app_up(self) -> bool:
+        """Whether the app answers: as last seen, else asked now (its `/api/info`, briefly)."""
+        if self._app_up is None:
+            try:
+                self.app().request("GET", "/api/info", timeout=2)
+                up = True
+            except (ToolError, gui_remote.RemoteError, OSError, ValueError):
+                self._client = None
+                up = False
+            self._app_seen(up)
+        return bool(self._app_up)
 
     def on_event(self, e: dict) -> None:
         """An event of the app told the client: as a log message, the resources it changed that were subscribed to,
@@ -807,9 +832,9 @@ class Server:
                 self.protocol = v if v in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
                 return _result(mid, {
                     "protocolVersion": self.protocol,
-                    "capabilities": {"tools": {"listChanged": False}, "logging": {}, "completions": {},
+                    "capabilities": {"tools": {"listChanged": True}, "logging": {}, "completions": {},
                                      "resources": {"subscribe": True, "listChanged": True},
-                                     "prompts": {"listChanged": False}},
+                                     "prompts": {"listChanged": True}},
                     "serverInfo": {"name": "wireskein", "title": "WireSkein", "version": __version__},
                     "instructions": INSTRUCTIONS,
                 })
@@ -823,10 +848,12 @@ class Server:
                 self.watch_events(LOG_LEVELS.index(level) <= LOG_LEVELS.index("info"))
                 return _result(mid, {})
             if method == "tools/list":
+                # (the app's tools while it answers; the files' always - a call is taken whatever was listed)
+                up = self.app_up()
                 return _result(mid, {"tools": [
                     {"name": n, "title": t["title"], "description": t["description"],
                      "inputSchema": t["schema"], "annotations": t.get("annotations", {})}
-                    for n, t in TOOLS.items()]})
+                    for n, t in TOOLS.items() if up or not needs_app(n)]})
             if method == "tools/call":
                 if not isinstance(params, dict) or not isinstance(params.get("name"), str):
                     return _error(mid, -32602, "tools/call needs name")
@@ -874,9 +901,10 @@ class Server:
                 return _result(mid, {"completion": {"values": vals[:100], "total": len(vals),
                                                     "hasMore": len(vals) > 100}})
             if method == "prompts/list":
+                up = self.app_up()
                 return _result(mid, {"prompts": [
                     {"name": n, "title": p["title"], "description": p["description"], "arguments": p["arguments"]}
-                    for n, p in PROMPTS.items()]})
+                    for n, p in PROMPTS.items() if up or not p.get("app")]})
             if method == "prompts/get":
                 name = params.get("name") if isinstance(params, dict) else None
                 args = (params.get("arguments") or {}) if isinstance(params, dict) else {}
@@ -927,6 +955,14 @@ def _tool_result(v: Any, is_error: bool) -> dict:
 
 # ---------------------------------------------------------------------------------------------------------------
 # the tools' table
+
+def needs_app(tool: str) -> bool:
+    """Whether a tool asks the desktop app (`gui_*`): listed while the app answers."""
+    return tool.startswith("gui_")
+
+
+# how often the app is asked again while it does not answer (seconds)
+APP_RETRY = float(os.environ.get("WIRESKEIN_MCP_APP_RETRY") or 5.0)
 
 RO = {"readOnlyHint": True, "openWorldHint": False}
 RW = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
@@ -1329,7 +1365,7 @@ PROMPTS: dict[str, dict] = {
                        "timing, and mark the hits.",
         "arguments": [_arg("description", "What to find, in words.", True), _arg("lines", "Lines it is on."),
                       PATH_ARG, TAB_ARG],
-        "text": _p_pattern},
+        "text": _p_pattern, "app": True},
     "check_timing": {
         "title": "Check a timing",
         "description": "Measure a line's period / high / low / duty / frequency over a recording and check it "
@@ -1338,7 +1374,7 @@ PROMPTS: dict[str, dict] = {
                       _arg("quantity", "period (default), high, low, duty or frequency."),
                       _arg("min", "The least allowed (\"9us\", \"0.4\")."), _arg("max", "The most allowed."),
                       PATH_ARG, TAB_ARG],
-        "text": _p_timing},
+        "text": _p_timing, "app": True},
 }
 
 
