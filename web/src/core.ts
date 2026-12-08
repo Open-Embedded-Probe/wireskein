@@ -9,6 +9,12 @@
 import { createSignal } from 'solid-js';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 import { tell } from './events';
+import { compileOnce, sendWasm } from './wasm';
+import wasmUrl from './wasm-pkg/wireskein_view_wasm_bg.wasm?url';
+
+/** The wasm compiled once for the page: each tab's core worker is sent it (and hands it on to its own workers),
+ * rather than each of them fetching and compiling it again. */
+const wasmModule = compileOnce(wasmUrl);
 
 // (the page's parameters the worker reads go as its name)
 const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location.search).get('summaryWorkers') ?? undefined });
@@ -117,6 +123,7 @@ const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefi
 
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
+  void wasmModule.then((m) => sendWasm(w, m));
   let setReadyTab = () => {};
   const whenReady = new Promise<void>((res) => (setReadyTab = res));
   const tab: Tab = { key: nextTab++, worker: w, ready: false, whenReady, setReadyTab, state: null };

@@ -5,6 +5,7 @@
 // few ms at a time, their buckets sent at the end of each slice (transferred, not copied).
 
 import init, { WebSummary } from './wasm-pkg/wireskein_view_wasm.js';
+import { startWasm, takeWasm } from './wasm';
 
 interface Run {
   id: number;
@@ -62,6 +63,7 @@ function slice() {
 }
 
 self.onmessage = (e: MessageEvent) => {
+  if (takeWasm(e.data)) return;
   const m = e.data as { t: 'run'; id: number; request: string };
   if (m.t !== 'run') return;
   if (!ready) queue.push(m);
@@ -71,7 +73,8 @@ self.onmessage = (e: MessageEvent) => {
   }
 };
 
-init().then(() => {
+// (from the module the core worker sends first)
+startWasm(init).then(() => {
   ready = true;
   for (const m of queue.splice(0)) start(m.id, m.request);
   schedule();

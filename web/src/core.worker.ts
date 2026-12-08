@@ -7,12 +7,15 @@
 
 import init, { WebCore } from './wasm-pkg/wireskein_view_wasm.js';
 import type { FrameReply, FrameRequest, ToCore } from './protocol';
+import { sendWasm, startWasm, takeWasm } from './wasm';
 
 const post = (m: unknown, t: Transferable[] = []) => (self as unknown as Worker).postMessage(m, t);
 let core: WebCore;
 let memory: WebAssembly.Memory | null = null;
 const queue: ToCore[] = [];
 let readyDone = false;
+// the module the page sent, handed on to the workers made here
+let wasmMod: WebAssembly.Module | null = null;
 
 // the engine: analyze and decode apart
 let engine: Worker | null = null;
@@ -30,7 +33,7 @@ const refOut = new Set<number>();
 
 function newEngine() {
   engine?.terminate();
-  engine = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+  engine = sendWasm(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
   engine.onmessage = (e: MessageEvent) => {
     const m = e.data as { id: number; result: string; ms: number; mem: number };
     if (!out.has(m.id)) return;
@@ -52,7 +55,7 @@ function refEngineFor(gen: number): Worker {
   refEngine?.terminate();
   refOut.clear();
   refGen = gen;
-  const w = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+  const w = sendWasm(new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
   w.onmessage = (e: MessageEvent) => {
     const m = e.data as { id: number; result: string };
     if (!refOut.has(m.id)) return;
@@ -98,7 +101,8 @@ let summaryWorkers: SummaryWorker[] = [];
 const summaryOf = new Map<number, SummaryWorker>(); // job id -> the worker that runs it
 
 function newSummaryWorker(): SummaryWorker {
-  const x: SummaryWorker = { w: new Worker(new URL('./summary.worker.ts', import.meta.url), { type: 'module' }), ids: new Set() };
+  const w = sendWasm(new Worker(new URL('./summary.worker.ts', import.meta.url), { type: 'module' }), wasmMod);
+  const x: SummaryWorker = { w, ids: new Set() };
   x.w.onmessage = (e: MessageEvent) => {
     const m = e.data as { t: string; id: number; counts: Uint32Array; ends: Uint8Array; last: boolean; progress: number; error?: string };
     if (summaryOf.get(m.id) !== x) return;
@@ -502,12 +506,18 @@ function opened() {
 }
 
 self.onmessage = (e: MessageEvent) => {
+  // (the page's module first: not a message of the session)
+  if (takeWasm(e.data)) return;
   const m = e.data as ToCore;
   if (!readyDone) queue.push(m);
   else handle(m);
 };
 
-init().then((w) => {
+startWasm(async (x) => {
+  const w = await init(x);
+  wasmMod = x?.module_or_path ?? null;
+  return w;
+}).then((w) => {
   memory = w.memory;
   core = new WebCore();
   core.set_summaries_apart(nSummary > 0);

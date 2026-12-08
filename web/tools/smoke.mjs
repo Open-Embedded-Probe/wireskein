@@ -49,6 +49,8 @@ await new Promise((r) => server.stdout.once('data', r));
 const base = `http://127.0.0.1:${port}/`;
 
 const problems = [];
+/** The wasm's requests seen on each page (by its name). */
+const wasmFetches = new Map();
 /** The browser's console lines for a save the server refused (412: the file changed on its disk), which the test
  * makes on purpose: counted, not problems. */
 const refused = [];
@@ -80,7 +82,11 @@ async function open(url, name, full = null, ready = true) {
     else if (m.type() === 'warning') console.log(line);
   });
   page.on('pageerror', (e) => problems.push(`[${name}] page error: ${e.message}`));
-  page.on('requestfailed', (r) => problems.push(`[${name}] request failed: ${r.url()}`));
+  page.on('requestfailed', (r) => problems.push(`[${name}] request failed: ${r.url()} (${r.failure()?.errorText ?? '?'})`));
+  // the wasm fetched by the page (compiled once, sent to every worker: not fetched again for each tab's workers)
+  page.on('request', (r) => {
+    if (r.url().endsWith('.wasm')) wasmFetches.set(name, (wasmFetches.get(name) ?? 0) + 1);
+  });
   const t0 = Date.now();
   await page.goto(full ?? base + url, { waitUntil: 'load' });
   if (!ready) return page;
@@ -804,6 +810,7 @@ function check(ok, what) {
   await until(() => S(() => window.__wsk.tabs().length === 2));
   await S(() => window.__wsk.openUrl('files/examples/mixed-1.wireskein'));
   check(await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().includes('kept name') && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2)), 'tabs: the recording opened again gets its tab\'s name');
+  check((wasmFetches.get('tables') ?? 0) <= 1, `tabs: the wasm fetched once for three tabs and their workers (${wasmFetches.get('tables') ?? 0})`);
   // a tab opened in a new window: the app with its recording's URL, the recording read there, the tab let go here
   const n0 = await S(() => window.__wsk.tabs().length);
   const kw = await S(() => window.__wsk.activeTab());
