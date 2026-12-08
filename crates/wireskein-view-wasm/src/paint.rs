@@ -800,7 +800,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
-                let ymap = |v: f32| bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0);
+                // (values beyond a scale set are drawn at the lane's edge)
+                let ymap = |v: f32| (bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
                 match view {
                     AnalogView::Points(pts) => {
                         for k in pts.windows(2) {

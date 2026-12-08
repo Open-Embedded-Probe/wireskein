@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) An analog line's vertical scale (gui-study §18.40): the values at its lane's foot and top, typed in the channels panel of both apps (`0..3.3`, `-1.5..1.5`, one value from 0; empty: the data's least and most; values beyond drawn at the edge); `Command::SetAnalogRange`, `ChannelStyle::range` kept with the layout in `view/layout.json` (docs/wireskein-format.md §5.5).
+- (JA) アナログの線の縦の範囲（gui-study §18.40）: レーンの下端と上端の値を、両方のアプリのチャンネルのパネルで打つ（`0..3.3`、`-1.5..1.5`、1 つなら 0 から。空でデータの最小と最大。範囲の外は端に描く）。`Command::SetAnalogRange`、`ChannelStyle::range` をレイアウトと一緒に `view/layout.json` に（docs/wireskein-format.ja.md §5.5）。
 - (EN) The lines as CSV from the screen (gui-study §18.39): *Save the lines as CSV (the selection, or the view)…* (the command `export.csv`, `Command::ExportCsv`; the File menu and the waveform's menu in both apps) writes the digital lines shown, by the names shown, a row where any of them changes (`time_s,tick,<line>,...`: the time under the time base, the part's tick; the first row the levels at the range's start), over the selection or else what the view shows; refused past 2,000,000 changes (`export::changes_csv`).
 - (JA) 画面から線を CSV に（gui-study §18.39）: 「線を CSV で保存（選んだ範囲か表示）…」（コマンド `export.csv`、`Command::ExportCsv`。両方のアプリのファイルのメニューと波形のメニュー）が、表示しているデジタルの線を表示の名前で、どれかが変わる所ごとに 1 行（`time_s,tick,<線>,...`: 時刻の基準の時間と区画の刻み、最初の行は範囲の初めのレベル）で、選んだ範囲か表示している所について書く。2 000 000 を超える変化は断る（`export::changes_csv`）。
 - (EN) The waveform marks where a line's glitch filter hid pulses (gui-study §18.38): a strip along the foot of the line's lane in the warning colour, those within the width of each other one stretch, in both apps (`Scene::hidden`; not for a line with more than 65,536 changes in view).

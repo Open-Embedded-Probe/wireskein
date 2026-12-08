@@ -113,6 +113,10 @@ pub struct ChannelStyle {
     /// Logic 2's glitch filter); None: drawn as it is
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glitch_s: Option<f64>,
+    /// an analog line's vertical scale: the values at the lane's foot and top, in its unit (None: its data's least
+    /// and most); values beyond are drawn at the edge
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
 }
 
 impl ChannelStyle {
@@ -238,6 +242,7 @@ impl Layout {
                     hidden: false,
                     analog,
                     glitch_s: None,
+                    range: None,
                 });
                 self.order.push(RowKey::Channel(name));
             }
@@ -434,6 +439,30 @@ impl Layout {
         }
         out
     }
+}
+
+/// An analog line's vertical scale as typed: "LO..HI" (either order), one value V for 0..V, empty for none
+/// (`Some(None)`); `None` when it is not a scale.
+pub fn parse_range(text: &str) -> Option<Option<[f64; 2]>> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    let num = |x: &str| x.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    let (a, b) = match t.split_once("..") {
+        Some((a, b)) => (num(a)?, num(b)?),
+        None => (0.0, num(t)?),
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    if hi - lo <= 0.0 {
+        return None;
+    }
+    Some(Some([lo, hi]))
+}
+
+/// A scale as typed back ("0..3.3").
+pub fn range_text(r: [f64; 2]) -> String {
+    format!("{}..{}", r[0], r[1])
 }
 
 #[cfg(test)]

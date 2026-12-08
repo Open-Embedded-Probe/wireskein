@@ -287,10 +287,15 @@ impl Session {
                 }
                 LaneKind::Analog(i) => {
                     let a = &doc.analog[*i];
+                    // its vertical scale as set, else its data's
+                    let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
+                        Some([lo, hi]) => (lo as f32, hi as f32),
+                        None => (a.min, a.max),
+                    };
                     LaneContent::Analog {
                         view: a.read_view(&vp),
-                        min: a.min,
-                        max: a.max,
+                        min,
+                        max,
                         unit: a.unit.clone(),
                     }
                 }

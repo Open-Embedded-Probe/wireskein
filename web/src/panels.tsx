@@ -177,7 +177,14 @@ export function ChannelsPanel() {
                     <td><input type="color" value={c() ? hexOf(c().color) : '#888888'} onChange={(e) => cmd({ SetChannelColor: { key: k, color: rgbOf(e.currentTarget.value) } })} /></td>
                     <td><input class="name" value={c()?.label ?? k} placeholder={k} onChange={(e) => cmd({ RenameChannel: { key: k, name: e.currentTarget.value || null } })} /></td>
                     <td><input type="number" min={8} max={600} style={{ width: '4.5em' }} value={c()?.height ?? 22} onChange={(e) => cmd({ SetChannelHeight: { key: k, height: Number(e.currentTarget.value) } })} /></td>
-                    <td><input class="glitch" style={{ width: '5.5em' }} title={t('ui.glitch_hint')} placeholder={t('ui.glitch_short')} value={c()?.glitch_s ? fmtSecs(c().glitch_s) : ''} onChange={(e) => cmd({ SetGlitchFilter: { key: k, width: e.currentTarget.value } })} /></td>
+                    <td>
+                      <Show
+                        when={c()?.analog}
+                        fallback={<input class="glitch" style={{ width: '5.5em' }} title={t('ui.glitch_hint')} placeholder={t('ui.glitch_short')} value={c()?.glitch_s ? fmtSecs(c().glitch_s) : ''} onChange={(e) => cmd({ SetGlitchFilter: { key: k, width: e.currentTarget.value } })} />}
+                      >
+                        <input class="range" style={{ width: '5.5em' }} title={`${t('ui.analog_range')}: ${t('ui.analog_range_hint')}`} placeholder={t('ui.analog_range_short')} value={c()?.range ? `${c().range[0]}..${c().range[1]}` : ''} onChange={(e) => cmd({ SetAnalogRange: { key: k, range: e.currentTarget.value } })} />
+                      </Show>
+                    </td>
                     <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>
                     <td><button onClick={up}>▲</button><button onClick={down}>▼</button></td>
                   </tr>

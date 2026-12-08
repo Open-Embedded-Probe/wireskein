@@ -688,26 +688,46 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 height: h,
                             });
                         }
-                        // the glitch filter (display only): typed, sent when the field is left
+                        // the glitch filter (display only), or an analog line's vertical scale: typed, sent when
+                        // the field is left
                         let gid = egui::Id::unique(("glitch", k.as_str()));
-                        let cur = c.glitch_s.map(wireskein_view::time::fmt_time).unwrap_or_default();
+                        let (cur, hint, tip) = if c.analog {
+                            (
+                                c.range.map(wireskein_view::layout::range_text).unwrap_or_default(),
+                                "ui.analog_range_short",
+                                format!("{}: {}", tr(cx, "ui.analog_range"), tr(cx, "ui.analog_range_hint")),
+                            )
+                        } else {
+                            (
+                                c.glitch_s.map(wireskein_view::time::fmt_time).unwrap_or_default(),
+                                "ui.glitch_short",
+                                format!("{}: {}", tr(cx, "ui.glitch"), tr(cx, "ui.glitch_hint")),
+                            )
+                        };
                         let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
                         let r = ui
                             .add(
                                 egui::TextEdit::singleline(&mut text)
-                                    .hint_text(tr(cx, "ui.glitch_short"))
+                                    .hint_text(tr(cx, hint))
                                     .desired_width(64.0),
                             )
-                            .on_hover_text(format!("{}: {}", tr(cx, "ui.glitch"), tr(cx, "ui.glitch_hint")));
+                            .on_hover_text(tip);
                         if r.changed() {
                             ui.data_mut(|d| d.insert_temp(gid, text.clone()));
                         }
                         if r.lost_focus() {
                             ui.data_mut(|d| d.remove::<String>(gid));
                             if text.trim() != cur {
-                                cmds.push(Command::SetGlitchFilter {
-                                    key: k.clone(),
-                                    width: text,
+                                cmds.push(if c.analog {
+                                    Command::SetAnalogRange {
+                                        key: k.clone(),
+                                        range: text,
+                                    }
+                                } else {
+                                    Command::SetGlitchFilter {
+                                        key: k.clone(),
+                                        width: text,
+                                    }
                                 });
                             }
                         }

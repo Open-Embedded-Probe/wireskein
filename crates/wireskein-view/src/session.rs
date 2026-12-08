@@ -3106,6 +3106,11 @@ impl Session {
                 self.glitch_lines.clear();
                 self.tiles.clear();
             }
+            C::SetAnalogRange { key, range } => {
+                let r = crate::layout::parse_range(&range)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_range", self.lang), range.trim()))?;
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range = r;
+            }
             C::MoveRow { row, to } => {
                 if !self.layout.move_row(&row, to) {
                     return Err("no such row".into());

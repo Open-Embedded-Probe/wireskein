@@ -435,6 +435,12 @@ pub enum Command {
         key: String,
         width: String,
     },
+    /// an analog line's vertical scale: the values at its lane's foot and top, as typed ("0..3.3", "-1.5..1.5"; one
+    /// value: from 0 to it; empty: its data's least and most) (`ChannelStyle::range`)
+    SetAnalogRange {
+        key: String,
+        range: String,
+    },
     MoveRow {
         row: RowKey,
         to: usize,

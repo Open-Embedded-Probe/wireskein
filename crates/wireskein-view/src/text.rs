@@ -201,6 +201,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Not a width for the glitch filter",
         "グリッチの除去の幅になりません",
     ),
+    (
+        "msg.analog_range",
+        "Not a vertical scale (low..high, or the top)",
+        "縦の範囲になりません（下..上、または上だけ）",
+    ),
+    ("ui.analog_range", "Vertical scale", "縦の範囲"),
+    ("ui.analog_range_short", "auto", "自動"),
+    (
+        "ui.analog_range_hint",
+        "The values at the lane's foot and top, in the line's unit (0..3.3; one value: from 0); empty: the data's least and most",
+        "レーンの下端と上端の値、線の単位で（0..3.3。1 つなら 0 から）。空でデータの最小と最大",
+    ),
     ("ui.glitch", "Hide pulses under", "これより短いパルスを隠す"),
     ("ui.glitch_short", "glitch <", "グリッチ <"),
     (

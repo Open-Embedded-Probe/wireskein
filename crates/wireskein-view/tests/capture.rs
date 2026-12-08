@@ -732,6 +732,35 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
     assert_eq!(d.analog.len(), 1);
     assert_eq!(d.analog[0].name, "VBUS");
     assert!(d.analog[0].max <= 3.31 && d.analog[0].min >= 0.0);
+    // its vertical scale: the data's, then as set (one value from 0), refused when not a scale, kept with the layout
+    use wireskein_view::scene::LaneContent;
+    let scale = |s: &mut Session| {
+        s.apply(Command::Resize { width: 500.0 }).unwrap();
+        let sc = s.scene(wireskein_view::command::ViewId(1), 7.0).unwrap();
+        sc.lanes
+            .iter()
+            .find_map(|l| match &l.content {
+                LaneContent::Analog { min, max, .. } => Some((*min, *max)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (lo, hi) = (d.analog[0].min, d.analog[0].max);
+    assert_eq!(scale(&mut s), (lo, hi));
+    let set = |s: &mut Session, r: &str| {
+        s.apply(Command::SetAnalogRange {
+            key: "VBUS".into(),
+            range: r.into(),
+        })
+    };
+    set(&mut s, "-1..5").unwrap();
+    assert_eq!(scale(&mut s), (-1.0, 5.0));
+    set(&mut s, "3.3").unwrap();
+    assert_eq!(scale(&mut s), (0.0, 3.3));
+    assert_eq!(s.layout.style("VBUS").unwrap().range, Some([0.0, 3.3]));
+    assert!(set(&mut s, "2..2").is_err() && set(&mut s, "volts").is_err());
+    set(&mut s, "").unwrap();
+    assert_eq!(scale(&mut s), (lo, hi));
     // the settings kept with a preset, and fitted to another device: what it does not declare goes
     cap(&mut s, K::SavePreset("analog".into())).unwrap();
     open(&mut s, "demo:counter");

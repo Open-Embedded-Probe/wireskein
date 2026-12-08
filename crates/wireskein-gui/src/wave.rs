@@ -1033,7 +1033,11 @@ fn draw_lanes(
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
-                let ymap = |v: f32| pr.bottom() - 4.0 - (v - lo) / (hi - lo) * (pr.height() - 8.0);
+                // (values beyond a scale set are drawn at the lane's edge)
+                let ymap = |v: f32| {
+                    (pr.bottom() - 4.0 - (v - lo) / (hi - lo) * (pr.height() - 8.0))
+                        .clamp(pr.top() + 1.0, pr.bottom() - 1.0)
+                };
                 match view {
                     AnalogView::Points(pts) => {
                         let ps: Vec<Pos2> = pts.iter().map(|&(x, v)| pos2(plot_l + x, ymap(v))).collect();
