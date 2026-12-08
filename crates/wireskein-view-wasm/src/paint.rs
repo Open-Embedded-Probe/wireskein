@@ -793,6 +793,10 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
         p.with_clip(plot_clip, |p| match &l.content {
             LaneContent::Digital(segs) => {
                 draw_segs(p, segs, plot_l, plot_l, w, top + 4.0, bot - 4.0, c, ca);
+                // where its glitch filter hid pulses: a strip along the lane's foot
+                for &(_, x0, x1) in scene.hidden.iter().filter(|h| h.0 == li) {
+                    p.rect(plot_l + x0, bot - 3.0, plot_l + x1, bot - 1.0, theme(pal::OK + 2), 0.9);
+                }
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));

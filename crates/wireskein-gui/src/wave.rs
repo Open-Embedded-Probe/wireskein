@@ -1019,6 +1019,17 @@ fn draw_lanes(
                     c,
                     pal.unread.gamma_multiply(0.25),
                 );
+                // where its glitch filter hid pulses: a strip along the lane's foot
+                for &(_, x0, x1) in scene.hidden.iter().filter(|h| h.0 == li) {
+                    rect_x(
+                        &mut mesh,
+                        plot_l + x0,
+                        plot_l + x1,
+                        pr.bottom() - 3.0,
+                        pr.bottom() - 1.0,
+                        pal.warn,
+                    );
+                }
             }
             LaneContent::Analog { view, min, max, unit } => {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));

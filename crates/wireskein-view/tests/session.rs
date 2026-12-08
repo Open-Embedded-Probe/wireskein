@@ -1732,14 +1732,24 @@ fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
     assert_eq!(s.glitch_ticks(d, 1), 5);
     assert_eq!(s.layout.style("g").unwrap().glitch_s, Some(5e-6));
     assert_eq!(edges_of_g(&mut s), 4, "the glitch at 5000 not drawn");
+    // where it was hidden marked on g's lane (lane 1): one stretch at 5000, none before the filter
+    let sc = s.scene(V, 7.0).unwrap();
+    assert_eq!(sc.hidden.len(), 1, "{:?}", sc.hidden);
+    let (li, x0, x1) = sc.hidden[0];
+    let vp = sc.viewport;
+    assert_eq!(li, 1);
+    assert!((x0 - vp.x_of(5000.0)).abs() < 0.5 && x1 >= x0 + 1.0, "{:?}", sc.hidden);
     // the data as it is
     let g = &s.doc.as_ref().unwrap().io_lines[1];
     assert_eq!(g.edges.len(), 6);
     // wider than the pulse at 3000 (100 ticks): that one goes too; empty: off
     set(&mut s, "150us").unwrap();
     assert_eq!(edges_of_g(&mut s), 2);
+    let sc = s.scene(V, 7.0).unwrap();
+    assert_eq!(sc.hidden.len(), 2, "the pulse at 3000 and the glitch: {:?}", sc.hidden);
     set(&mut s, "").unwrap();
     assert_eq!(edges_of_g(&mut s), 6);
+    assert!(s.scene(V, 7.0).unwrap().hidden.is_empty());
     // kept with the layout (view/layout.json) only when set
     let v = serde_json::to_value(&s.layout).unwrap();
     assert!(v["channels"][1].get("glitch_s").is_none());

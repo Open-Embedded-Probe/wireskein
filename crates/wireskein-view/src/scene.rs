@@ -112,6 +112,56 @@ pub struct Scene {
     pub ref_markers: Vec<MarkerShape>,
     /// the tools' findings in view as bands along the time axis (`bands`; a row a kind)
     pub bands: Vec<crate::bands::BandShape>,
+    /// where a line's glitch filter hid pulses: (the lane's index in `lanes`, x0, x1), at least a pixel wide, merged
+    /// where they touch; none for a line with more than `HIDDEN_MAX` changes in view (drawn as it is filtered then)
+    pub hidden: Vec<(usize, f32, f32)>,
+}
+
+/// The most changes of a line in view whose hidden pulses are marked.
+pub const HIDDEN_MAX: usize = 1 << 16;
+
+/// Where line `line`'s glitch filter of `glitch` ticks hid pulses in view `vp`: its changes not drawn, those within
+/// the width of each other one stretch; in pixels, at least 1 wide, merged where they touch. None past `HIDDEN_MAX`.
+fn hidden_spans(s: &mut Session, doc: &Document, line: usize, vp: &Viewport, glitch: Tick) -> Vec<(f32, f32)> {
+    let (t0, t1) = (
+        vp.t0.floor().max(0.0) as Tick,
+        (vp.t1().ceil() as Tick + 1).min(doc.n_ticks),
+    );
+    if t1 <= t0 {
+        return vec![];
+    }
+    let mut all = vec![];
+    if !doc.lines[line].src.edges_in(t0, t1, HIDDEN_MAX, &mut all) {
+        return vec![];
+    }
+    let kept_line = s.glitch_line(doc, line, glitch);
+    let mut kept = vec![];
+    kept_line.src.edges_in(t0, t1, usize::MAX, &mut kept);
+    // the changes drawn are some of the line's own (`digital::deglitch`): the rest were hidden
+    let mut hid: Vec<(Tick, Tick)> = vec![];
+    let mut k = 0;
+    for &e in &all {
+        while k < kept.len() && kept[k] < e {
+            k += 1;
+        }
+        if kept.get(k) == Some(&e) {
+            continue;
+        }
+        match hid.last_mut() {
+            Some(h) if e - h.1 < glitch => h.1 = e,
+            _ => hid.push((e, e)),
+        }
+    }
+    let mut out: Vec<(f32, f32)> = vec![];
+    for (a, b) in hid {
+        let x0 = vp.x_of(a as f64).clamp(0.0, vp.width);
+        let x1 = vp.x_of(b as f64).clamp(0.0, vp.width).max(x0 + 1.0);
+        match out.last_mut() {
+            Some(l) if x0 <= l.1 + 1.0 => l.1 = l.1.max(x1),
+            _ => out.push((x0, x1)),
+        }
+    }
+    out
 }
 
 /// The shapes of line `line` in view `vp`, through the tiles (cached while whole).
@@ -221,6 +271,7 @@ impl Session {
         let vp = self.view_by(view)?.vp;
         let lanes = self.layout.lanes(doc);
         let mut out = vec![];
+        let mut hidden = vec![];
         let mut y = 0.0;
         let doc_gen = doc.generation;
         for lane in lanes {
@@ -228,6 +279,10 @@ impl Session {
             let content = match &lane.kind {
                 LaneKind::Digital(i) => {
                     let g = self.glitch_ticks(doc, *i);
+                    if g > 1 {
+                        let li = out.len();
+                        hidden.extend(hidden_spans(self, doc, *i, &vp, g).into_iter().map(|(a, b)| (li, a, b)));
+                    }
                     LaneContent::Digital(digital_lane(self, doc_gen, *i, &vp, doc, g))
                 }
                 LaneKind::Analog(i) => {
@@ -339,6 +394,7 @@ impl Session {
             sections: vec![],
             bands: vec![],
             ref_markers: vec![],
+            hidden,
         })
     }
 
