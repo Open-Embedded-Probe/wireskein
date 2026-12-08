@@ -266,7 +266,7 @@ impl AnalogLine {
         let v = &self.values[s0..s1];
         let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
         let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
-        if !(hi > lo) {
+        if hi <= lo {
             return None;
         }
         let mid = (lo + hi) / 2.0;
