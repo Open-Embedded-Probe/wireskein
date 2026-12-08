@@ -410,9 +410,13 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
                         for (i, (what, val)) in l.values.iter().enumerate() {
                             ui.label(RichText::new(what).color(pal.dim));
                             ui.label(val);
-                            match l.value_checks.get(i) {
-                                Some(c) => verdict(ui, cx, c),
-                                None => {
+                            match (&l.levels, l.value_checks.get(i)) {
+                                // an analog line's levels: typed here, its own (sent when the field is left)
+                                (Some(lv), _) if lv.row == i => {
+                                    ui.horizontal(|ui| levels_field(ui, cx, &l.name, lv, &mut cmds));
+                                }
+                                (_, Some(c)) => verdict(ui, cx, c),
+                                _ => {
                                     ui.label("");
                                 }
                             }
@@ -583,6 +587,40 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                 None => MeasureCmd::Levels(l),
             }));
         }
+    }
+}
+
+/// An analog line's own levels in its row of the table, as typed (`MeasureCmd::LineLevelsText`), and back to every
+/// line's.
+fn levels_field(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    line: &str,
+    lv: &wireskein_view::stats::LevelsRow,
+    cmds: &mut Vec<Command>,
+) {
+    let id = egui::Id::unique(("row-levels", line));
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| lv.text.clone());
+    let r = ui
+        .add(egui::TextEdit::singleline(&mut text).desired_width(110.0))
+        .on_hover_text(tr(cx, "stats.levels_edit_hint"));
+    if r.changed() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    }
+    if r.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        if text.trim() != lv.text {
+            cmds.push(Command::Measure(MeasureCmd::LineLevelsText {
+                line: line.to_string(),
+                text,
+            }));
+        }
+    }
+    if lv.own && ui.small_button(tr(cx, "stats.levels_drop")).clicked() {
+        cmds.push(Command::Measure(MeasureCmd::LineLevels {
+            line: line.to_string(),
+            levels: None,
+        }));
     }
 }
 

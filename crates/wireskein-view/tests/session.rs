@@ -1201,6 +1201,45 @@ fn a_recordings_own_verdicts_shown_as_the_runs_sections() {
     let vp = s.view().vp;
     assert!(vp.t0 <= 6000.0 && vp.t1() >= 8000.0 && vp.t1() < 9000.0, "{vp:?}");
     assert!(s.apply(Command::NextNg).is_err());
+    // a run open on it: its results beside the recording's, by section and check
+    use wireskein_view::run::{RunResult, RunStatus, RunView};
+    let file = s.file_name().unwrap();
+    let res = |path: &str, status: RunStatus, capture: Option<&str>| RunResult {
+        path: path.into(),
+        capture: capture.map(String::from),
+        check: "square".into(),
+        status,
+        reason: String::new(),
+    };
+    s.run = Some(RunView {
+        dir: "run".into(),
+        captures: vec![file.clone()],
+        results: vec![
+            res("t/a", RunStatus::Ng, Some(&file)),
+            res("t/b", RunStatus::Ng, Some(&file)),
+            res("t/c", RunStatus::Ok, None),
+            res("t/d", RunStatus::Ng, Some("another.wireskein")),
+        ],
+        sections: vec![],
+        summary: String::new(),
+        verified: true,
+        error: None,
+    });
+    let cmp: Vec<(String, String, Option<RunStatus>, Option<RunStatus>, bool)> = s
+        .run_vs_recorded()
+        .into_iter()
+        .map(|r| (r.path.clone(), r.check.clone(), r.run, r.recorded, r.differs()))
+        .collect();
+    let row = |p: &str, c: &str, a, b, d| (p.to_string(), c.to_string(), a, b, d);
+    assert_eq!(
+        cmp,
+        [
+            row("t/a", "square", Some(RunStatus::Ng), Some(RunStatus::Ok), true),
+            row("t/b", "square", Some(RunStatus::Ng), Some(RunStatus::Ng), false),
+            row("t/c", "square", Some(RunStatus::Ok), None, true),
+            row("elsewhere", "", None, Some(RunStatus::Ng), true),
+        ]
+    );
     std::fs::remove_file(&p).ok();
 }
 

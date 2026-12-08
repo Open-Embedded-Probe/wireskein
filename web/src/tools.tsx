@@ -266,7 +266,15 @@ export function StatsPanel() {
                     <tr>
                       <td>{k}</td>
                       <td>{x}</td>
-                      <Verdict c={l.value_checks[i()]} />
+                      <Show when={l.levels?.row === i()} fallback={<Verdict c={l.value_checks[i()]} />}>
+                        {/* an analog line's levels: typed here, its own */}
+                        <td>
+                          <input class="row-levels" style={{ width: '9em' }} title={t('stats.levels_edit_hint')} value={l.levels!.text} onChange={(e) => cmd({ Measure: { LineLevelsText: { line: l.name, text: e.currentTarget.value } } })} />
+                          <Show when={l.levels!.own}>
+                            <button onClick={() => cmd({ Measure: { LineLevels: { line: l.name, levels: null } } })}>{t('stats.levels_drop')}</button>
+                          </Show>
+                        </td>
+                      </Show>
                     </tr>
                   )}
                 </For>
@@ -310,6 +318,8 @@ interface MeasureLine {
   value_checks: RowCheck[];
   stats: (Record<string, string> & { check: RowCheck })[];
   quantities: { quantity: string; what: string; shown: boolean; min: string; max: string }[];
+  /** an analog line's levels: the row of `values` showing them, as typed, its own or every line's */
+  levels: { row: number; text: string; own: boolean } | null;
 }
 const failed = (l: MeasureLine) => [...l.value_checks, ...l.stats.map((r) => r.check)].some((c) => c?.fail === true);
 

@@ -448,6 +448,89 @@ fn levels_of_a_line_of_its_own_and_kept_in_the_setup() {
     }
 }
 
+#[test]
+fn levels_typed_in_a_lines_row() {
+    let mut d = doc(capture(10_000, vec![line("clk", 0, vec![5])]));
+    d.analog.push(AnalogLine::new("A0", "V", 0.0, 1.0, trapezoid(100)));
+    d.analog.push(AnalogLine::new("A1", "V", 0.0, 1.0, trapezoid(100)));
+    let mut s = open(d);
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    let row = |s: &Session, n: &str| {
+        let v = s.measure_view();
+        let l = v.lines.iter().find(|l| l.name == n).unwrap().clone();
+        let lv = l.levels.clone().unwrap();
+        (l.values[lv.row].0.clone(), lv.text, lv.own)
+    };
+    // every line's (the defaults), shown as typed
+    assert_eq!(row(&s, "A1"), ("Levels".into(), "10..90%".into(), false));
+    assert!(
+        s.measure_view()
+            .lines
+            .iter()
+            .find(|l| l.name == "clk")
+            .unwrap()
+            .levels
+            .is_none()
+    );
+    // values typed in A1's row: its own, timed so (6 ticks of the ramp), A0 as it was
+    s.apply(Command::Measure(MeasureCmd::LineLevelsText {
+        line: "A1".into(),
+        text: " 0.2..0.8 ".into(),
+    }))
+    .unwrap();
+    assert_eq!(row(&s, "A1"), ("Levels (its own)".into(), "0.2..0.8".into(), true));
+    assert!((rise_of(&s, "A1").0 - 6.0).abs() < 1e-5);
+    assert!((rise_of(&s, "A0").0 - 8.0).abs() < 1e-5);
+    // shares of the range, of the scale shown
+    s.apply(Command::Measure(MeasureCmd::LineLevelsText {
+        line: "A1".into(),
+        text: "30..70%".into(),
+    }))
+    .unwrap();
+    assert_eq!(row(&s, "A1").1, "30..70%");
+    assert!((rise_of(&s, "A1").0 - 4.0).abs() < 1e-5);
+    s.apply(Command::Measure(MeasureCmd::LineLevelsText {
+        line: "A1".into(),
+        text: "30..70%view".into(),
+    }))
+    .unwrap();
+    assert_eq!(
+        s.levels_of("A1"),
+        Levels {
+            lo: 0.3,
+            hi: 0.7,
+            absolute: false,
+            of_view: true
+        }
+    );
+    assert_eq!(row(&s, "A1").1, "30..70% view");
+    // empty: every line's again
+    s.apply(Command::Measure(MeasureCmd::LineLevelsText {
+        line: "A1".into(),
+        text: String::new(),
+    }))
+    .unwrap();
+    assert_eq!(row(&s, "A1"), ("Levels".into(), "10..90%".into(), false));
+    // refused: words, one level, shares past 100 %, a view of values, a digital line
+    for (line, t) in [
+        ("A1", "low"),
+        ("A1", "0.5"),
+        ("A1", "10..120%"),
+        ("A1", "0.2..0.8 view"),
+        ("clk", "10..90%"),
+    ] {
+        assert!(
+            s.apply(Command::Measure(MeasureCmd::LineLevelsText {
+                line: line.into(),
+                text: t.into()
+            }))
+            .is_err(),
+            "{t}"
+        );
+    }
+}
+
 /// A clock of 20-tick periods with one cycle stretched to 60 ticks (its low) at the 50th.
 fn clock_with_stretch() -> Vec<Tick> {
     let mut e = vec![];

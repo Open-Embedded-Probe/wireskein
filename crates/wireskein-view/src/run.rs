@@ -167,6 +167,74 @@ pub struct VerdictRow {
     pub reason: String,
 }
 
+/// A check of a section as the run open has it beside what the recording keeps (`Session::run_vs_recorded`): one
+/// of them may have none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompareRow {
+    pub path: String,
+    /// the check (empty: a section of no checks)
+    pub check: String,
+    /// the run's (on this recording's capture) and the recording's (`verify/verdicts.json`): the worst of each
+    pub run: Option<RunStatus>,
+    pub recorded: Option<RunStatus>,
+    pub run_reason: String,
+    pub recorded_reason: String,
+}
+
+impl CompareRow {
+    /// They are not the same (one has it, the other not; or another status).
+    pub fn differs(&self) -> bool {
+        self.run != self.recorded
+    }
+}
+
+/// The run's results on capture `file` beside the recording's own verdicts (every part's), by section and check:
+/// the run's order, then those only the recording keeps; the worst where a section is there more than once.
+pub fn compare_rows(results: &[RunResult], file: &str, verdicts: &[RunSection]) -> Vec<CompareRow> {
+    let mut rows: Vec<CompareRow> = vec![];
+    let mut put = |path: &str, check: &str, st: RunStatus, reason: &str, run: bool| {
+        let i = match rows.iter().position(|r| r.path == path && r.check == check) {
+            Some(i) => i,
+            None => {
+                rows.push(CompareRow {
+                    path: path.into(),
+                    check: check.into(),
+                    run: None,
+                    recorded: None,
+                    run_reason: String::new(),
+                    recorded_reason: String::new(),
+                });
+                rows.len() - 1
+            }
+        };
+        let r = &mut rows[i];
+        let (slot, why) = if run {
+            (&mut r.run, &mut r.run_reason)
+        } else {
+            (&mut r.recorded, &mut r.recorded_reason)
+        };
+        if slot.is_none_or(|s| st > s) {
+            *slot = Some(st);
+            *why = reason.into();
+        }
+    };
+    for x in results
+        .iter()
+        .filter(|x| x.capture.as_deref().is_none_or(|c| c == file))
+    {
+        put(&x.path, &x.check, x.status, &x.reason, true);
+    }
+    for v in verdicts {
+        if v.checks.is_empty() {
+            put(&v.path, "", v.status, "", false);
+        }
+        for c in &v.checks {
+            put(&v.path, &c.check, c.status, &c.reason, false);
+        }
+    }
+    rows
+}
+
 /// A run opened.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunView {

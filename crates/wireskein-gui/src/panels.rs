@@ -12,7 +12,7 @@ use wireskein_view::command::{Command, CommandId};
 use wireskein_view::job::JobState;
 use wireskein_view::layout::{Radix, RowKey};
 use wireskein_view::protocols::{self, ManualBus, SettingKind};
-use wireskein_view::run::RunColumn;
+use wireskein_view::run::{RunColumn, RunStatus};
 use wireskein_view::time::{TimeBase, fmt_freq};
 
 /// A string of the core's catalogue in the session's language (a key it lacks shown as is).
@@ -1334,6 +1334,44 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::RunNgOnly(ng));
         }
     });
+    // the recording's own verdicts (verify --mark) beside the run's: where they differ
+    let cmp = cx.s.run_vs_recorded();
+    if !cmp.is_empty() {
+        let n = cmp.iter().filter(|r| r.differs()).count();
+        let head = format!("{} ({} {n})", tr(cx, "run.compare"), tr(cx, "run.differ"));
+        egui::CollapsingHeader::new(RichText::new(head).color(if n > 0 { pal.fail } else { pal.dim }))
+            .id_salt("run-vs-recorded")
+            .default_open(n > 0)
+            .show(ui, |ui| {
+                let only = egui::Id::unique("run-vs-recorded-only");
+                let mut differ: bool = ui.data(|d| d.get_temp(only)).unwrap_or(true);
+                if ui.checkbox(&mut differ, tr(cx, "run.differ_only")).changed() {
+                    ui.data_mut(|d| d.insert_temp(only, differ));
+                }
+                let st = |s: Option<RunStatus>| s.map(|s| (tr(cx, s.text_key()), pal.run(s)));
+                egui::Grid::new("run-vs-recorded-grid").striped(true).show(ui, |ui| {
+                    for k in ["ui.section", "ui.check", "run.in_run", "run.in_recording"] {
+                        ui.label(RichText::new(tr(cx, k)).strong());
+                    }
+                    ui.end_row();
+                    for r in cmp.iter().filter(|r| !differ || r.differs()) {
+                        ui.label(&r.path);
+                        ui.label(&r.check);
+                        for (s, why) in [(r.run, &r.run_reason), (r.recorded, &r.recorded_reason)] {
+                            match st(s) {
+                                Some((t, c)) => {
+                                    ui.colored_label(c, t).on_hover_text(why.as_str());
+                                }
+                                None => {
+                                    ui.label(RichText::new("–").color(pal.dim));
+                                }
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+    }
     ui.separator();
     let results = cx.s.run_results();
     TableBuilder::new(ui)

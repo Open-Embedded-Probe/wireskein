@@ -346,6 +346,14 @@ fn run(s: &Session) -> Value {
                 sc.path == x.path && (x.capture.is_none() || sc.file == x.capture) && sc.file.is_some()
             }),
         })).collect::<Vec<_>>(),
+        // the recording's own verdicts beside the run's (`Session::run_vs_recorded`)
+        "compare": s.run_vs_recorded().iter().map(|x| json!({
+            "path": x.path, "check": x.check, "differs": x.differs(),
+            "run": x.run.map(|st| tr(s, st.text_key())), "recorded": x.recorded.map(|st| tr(s, st.text_key())),
+            "run_ng": x.run == Some(wireskein_view::run::RunStatus::Ng),
+            "recorded_ng": x.recorded == Some(wireskein_view::run::RunStatus::Ng),
+            "run_reason": x.run_reason, "recorded_reason": x.recorded_reason,
+        })).collect::<Vec<_>>(),
         "sections": r.sections.iter().map(|x| json!({
             "path": x.path, "file": x.file, "part": x.part, "status": tr(s, x.status.text_key()), "why": x.why,
             "ng": x.status == wireskein_view::run::RunStatus::Ng,

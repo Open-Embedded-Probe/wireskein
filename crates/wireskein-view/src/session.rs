@@ -768,6 +768,20 @@ impl Session {
         rows
     }
 
+    /// A run open on a recording that keeps verdicts of its own (`verify --mark`): the run's results on it beside
+    /// them, by section and check (`run::compare_rows`; `CompareRow::differs` tells where they are not the same);
+    /// empty when either is missing.
+    pub fn run_vs_recorded(&self) -> Vec<crate::run::CompareRow> {
+        let (Some(r), Some(d)) = (&self.run, &self.doc) else {
+            return vec![];
+        };
+        if d.verdicts.is_empty() {
+            return vec![];
+        }
+        let Some(file) = self.file_name() else { return vec![] };
+        crate::run::compare_rows(&r.results, &file, &d.verdicts)
+    }
+
     /// The sections shown are the recording's own verdicts (no run open, and it keeps some: `run_sections`).
     pub fn sections_recorded(&self) -> bool {
         self.run.is_none() && self.doc.as_ref().is_some_and(|d| !d.verdicts.is_empty())

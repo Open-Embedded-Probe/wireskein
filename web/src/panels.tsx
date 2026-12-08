@@ -978,6 +978,7 @@ export function RunPanel() {
         <button onClick={() => cmd('CloseRun')}>{t('ui.close_run')}</button>
         <NgOnly />
       </div>
+      <RunVsRecorded rows={r().compare ?? []} />
       <table class="grid">
         <thead>
           <tr>
@@ -997,6 +998,39 @@ export function RunPanel() {
           </For>
         </tbody>
       </table>
+    </Show>
+  );
+}
+
+/** A check of a section in the run beside the recording's own verdict (`Session::run_vs_recorded`). */
+type CompareRow = { path: string; check: string; differs: boolean; run: string | null; recorded: string | null; run_ng: boolean; recorded_ng: boolean; run_reason: string; recorded_reason: string };
+
+/** The recording's own verdicts (verify --mark) beside the run's: those that differ, or all of them. */
+function RunVsRecorded(p: { rows: CompareRow[] }) {
+  const [all, setAll] = createSignal(false);
+  const n = () => p.rows.filter((x) => x.differs).length;
+  return (
+    <Show when={p.rows.length}>
+      <details class="run-compare" open={n() > 0} data-run-compare={n()}>
+        <summary class={{ ng: n() > 0 }}>{`${t('run.compare')} (${t('run.differ')} ${n()})`}</summary>
+        <label><input type="checkbox" checked={!all()} onChange={(e) => setAll(!e.currentTarget.checked)} /> {t('run.differ_only')}</label>
+        <table class="grid">
+          <thead>
+            <tr><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('run.in_run')}</th><th>{t('run.in_recording')}</th></tr>
+          </thead>
+          <tbody>
+            <For each={p.rows.filter((x) => all() || x.differs)}>
+              {(x) => (
+                <tr class={{ diff: x.differs }}>
+                  <td>{x.path}</td><td>{x.check}</td>
+                  <td class={{ ng: x.run_ng }} title={x.run_reason}>{x.run ?? '–'}</td>
+                  <td class={{ ng: x.recorded_ng }} title={x.recorded_reason}>{x.recorded ?? '–'}</td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+      </details>
     </Show>
   );
 }

@@ -520,6 +520,60 @@ impl Levels {
         Ok(())
     }
 
+    /// As typed in a measurements table's row (`parse`): "10..90%" shares of the range, "10..90% view" shares of
+    /// the scale shown, "0.2..0.8" values.
+    pub fn text(&self) -> String {
+        let n = |x: f64| {
+            let s = format!("{:.6}", x);
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        if self.absolute {
+            format!("{}..{}", n(self.lo), n(self.hi))
+        } else {
+            let view = if self.of_view { " view" } else { "" };
+            format!("{}..{}%{view}", n(self.lo * 100.0), n(self.hi * 100.0))
+        }
+    }
+
+    /// Levels as typed (`text`'s forms; "%view" too); `Some(None)` when empty (every line's), None when not so.
+    pub fn parse(text: &str) -> Option<Option<Levels>> {
+        let t = text.trim();
+        if t.is_empty() {
+            return Some(None);
+        }
+        let (t, of_view) = match t.strip_suffix("view") {
+            Some(r) => (r.trim_end(), true),
+            None => (t, false),
+        };
+        let (t, share) = match t.strip_suffix('%') {
+            Some(r) => (r.trim_end(), true),
+            None => (t, false),
+        };
+        if of_view && !share {
+            return None;
+        }
+        let (a, b) = t.split_once("..")?;
+        let num = |x: &str| x.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let (lo, hi) = (num(a)?, num(b)?);
+        let l = if share {
+            Levels {
+                lo: lo / 100.0,
+                hi: hi / 100.0,
+                absolute: false,
+                of_view,
+            }
+        } else {
+            Levels {
+                lo,
+                hi,
+                absolute: true,
+                of_view: false,
+            }
+        };
+        l.check().ok()?;
+        Some(Some(l))
+    }
+
     /// The levels of a line whose vertical scale shown is `scale` (`of_view`: as values there; else as they are).
     pub fn on_scale(self, scale: Option<[f64; 2]>) -> Levels {
         match scale {
@@ -873,6 +927,12 @@ pub enum MeasureCmd {
     LineLevels {
         line: String,
         levels: Option<Levels>,
+    },
+    /// an analog line's own levels as typed in its row of the table (`Levels::parse`: "10..90%", "10..90% view",
+    /// "0.2..0.8"; empty: every line's)
+    LineLevelsText {
+        line: String,
+        text: String,
     },
     /// the quantities shown of a line (None: all of them)
     Shown {
@@ -1748,6 +1808,11 @@ impl Session {
                 m.setup.levels = (l != Levels::default()).then_some(l);
                 self.measure_setup_changed();
             }
+            MeasureCmd::LineLevelsText { line, text } => {
+                let levels = Levels::parse(&text)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.levels", self.lang), text.trim()))?;
+                return self.apply_measure(MeasureCmd::LineLevels { line, levels });
+            }
             MeasureCmd::LineLevels { line, levels } => {
                 let d = self.doc.as_ref().ok_or("no recording open")?;
                 if !d.analog.iter().any(|a| a.name == line) {
@@ -1990,6 +2055,7 @@ impl Session {
                 values: vec![],
                 stats: vec![],
                 value_checks: vec![],
+                levels: None,
                 quantities: all
                     .iter()
                     .map(|&q| {
@@ -2078,6 +2144,11 @@ impl Session {
                         if let Some(x) = l.values.last_mut() {
                             x.0 = tr(if own { "stats.levels_own" } else { "stats.levels" });
                         }
+                        l.levels = Some(LevelsRow {
+                            row: l.values.len() - 1,
+                            text: setup.levels_of(name).text(),
+                            own,
+                        });
                         value(
                             Some(Quantity::Frequency),
                             a.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
@@ -2265,6 +2336,16 @@ pub struct MeasureLineView {
     pub value_checks: Vec<RowCheck>,
     /// every quantity of the line: shown or not, its limit as text (to edit)
     pub quantities: Vec<QuantityView>,
+    /// an analog line's levels: the row of `values` that shows them, as typed (`Levels::text`), its own or not
+    pub levels: Option<LevelsRow>,
+}
+
+/// The row of an analog line's levels in the table, edited there (`MeasureCmd::LineLevelsText`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LevelsRow {
+    pub row: usize,
+    pub text: String,
+    pub own: bool,
 }
 
 /// A row's quantity and its limit checked.
