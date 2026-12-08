@@ -214,7 +214,29 @@ fn read_line(ch: &Channel, n: i64, rate: f64, outer: i64) -> Option<Candidate> {
     }
     let low_min = STANDARD.low_1_min.min(OVERDRIVE.low_1_min) * rate;
     let mut best: Option<(f64, bool, Read, i64)> = None;
-    for (v, dg) in views(ch.edges, ticks_k(STANDARD.low_1_min, rate), true) {
+    let k0 = ticks_k(STANDARD.low_1_min, rate);
+    let mut vs = views(ch.edges, k0, true);
+    // and with wider pulses out, k doubling up to half the line's own short lows (its write-1 slots: under `split`)
+    // - a noise narrower than that, read at a few samples a slot, takes a write-1 low apart (10 ticks into 2 and 7
+    // at 1 MS/s through bounces: pulse-1019's shape, rust plan notes §70); the best reading of them kept
+    let (_, lw) = pulses(ch, 0);
+    let short: Vec<f64> = lw
+        .iter()
+        .map(|&x| x as f64)
+        .filter(|&x| x < STANDARD.split * rate)
+        .collect();
+    if !short.is_empty() {
+        let half = median(&short) / 2.0;
+        let mut k = 2 * k0;
+        while k as f64 <= half {
+            let d = crate::kernels::deglitch(ch.edges, k);
+            if !vs.iter().any(|(v, _)| *v == d) {
+                vs.push((d, k));
+            }
+            k *= 2;
+        }
+    }
+    for (v, dg) in vs {
         let c = Channel::new(ch.name, ch.initial, &v);
         // a view whose lows are mostly shorter than any 1-Wire low is none (an LED string's bits)
         let (_, lw) = pulses(&c, 0);

@@ -1323,6 +1323,12 @@ UNKNOWN_KNOWN_MIN = 0.5   # ... scoring this at least
 UNKNOWN_EVIDENCE = 16     # ... and against the unknown reading (frames of one length, nothing checked) these
 SYNC_PROTOCOLS = {"i2c", "spi", "rvswd", "swd", "mdio", "i2s", "jtag", "sync_unknown", "ps2", "sdmmc"}
 ASYNC_PROTOCOLS = {"uart", "lin", "dmx512", "can", "usb", "wiegand"}
+# the readers of a line's own timing whose readings are checked, and the readers of any lines' bits (the Rust core's
+# lib.rs `own` and GENERIC): a reading of the first this sure (SPECIFIC) leaves the second off its lines
+OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", "wiegand", "onewire", "ir_nec", "dht",
+              "rvswd", "swio"}
+GENERIC_READERS = {"uart", "i2c", "spi"}
+OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850"}
 SYNC_ROLES = {"i2c": {"scl": "clock", "sda": "data"}, "spi": {"clk": "clock", "mosi": "data", "miso": "data", "cs": "select"},
               "rvswd": {"clk": "clock", "dio": "data"}}
@@ -2000,6 +2006,16 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 n.params["bit_order"] = "lsb"
             if n.analyzer == "i2c" and i2c_ten_bit(settings, n.roles):
                 n.params["addr_bits"] = 10
+    # the readers of a line's own timing, each reading checked (presence pulses, CRC, parity, fixed framing, inverse
+    # bytes): a line one of them reads surely (OWN_TIMING_SURE) carries that protocol, and a generic reading using it
+    # (a UART of a 1-Wire line's slots, an I2C or SPI taking it as data beside some clock) is left out (the Rust
+    # core's candidates_of `taken`: a 1-Wire line through bounces at 1 MS/s read as a UART of 13-bit characters
+    # beside its 1-Wire reading of 0.86, rust plan notes §70)
+    taken = {p for n in roots if n.analyzer in OWN_TIMING and n.total >= OWN_TIMING_SURE
+             for p in n.roles.values() if isinstance(p, str)}
+    if taken:
+        roots = [n for n in roots if not (n.analyzer in GENERIC_READERS
+                                          and any(p in taken for p in n.roles.values() if isinstance(p, str)))]
     # an I2C bus's own evidence beyond its frames: a real bus talks to few addresses, repeatedly, acknowledged
     # (i2c_addresses); it lifts a weak reading before the claims are chosen. The upper stage (upper layers, a UART
     # pair's exchanges, device packs, SD on SPI, RISC-V's DM, protocols of others) reads the claims chosen here,

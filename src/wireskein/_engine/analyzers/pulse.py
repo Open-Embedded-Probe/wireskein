@@ -153,6 +153,21 @@ class OneWirePlugin:
         b = _bounce_view(ch, c.cap.rate)
         if b is not None:
             views.append((b, -4))
+        # and with wider pulses out, k doubling up to half the line's own short lows (its write-1 slots: under
+        # `split`) - a noise narrower than that, read at a few samples a slot, takes a write-1 low apart (10 ticks into
+        # 2 and 7 at 1 MS/s through bounces: pulse-1019's shape, rust plan notes §70); the best reading of them kept
+        # (the Rust core's onewire::read_line)
+        w = pc.pulses(ch, c.cap.n_samples, 0)[1].astype(np.float64)
+        short = w[w < pc.ONEWIRE["standard"]["split"] * float(c.cap.rate)]
+        if len(short):
+            half = float(np.median(short)) / 2
+            kk = 2 * k
+            e = np.asarray(ch.edges, np.int64)
+            while kk <= half:
+                d = V.spikes_out(e, kk)
+                if not any(np.array_equal(np.asarray(v.edges, np.int64), d) for v, _ in views):
+                    views.append((replace(ch, edges=d), kk))
+                kk *= 2
         # a view whose lows are mostly shorter than any 1-Wire low (1 us) is none (an LED string's bits: millions of
         # lows read one by one at each speed); a noise's short lows leave the view with them taken out
         low_min = min(v["low_1"][0] for v in pc.ONEWIRE.values()) * float(c.cap.rate)
