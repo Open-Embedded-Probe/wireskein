@@ -1095,6 +1095,11 @@ if (python) {
       );
       check(!!set, `served-compare: ${pair.main} paired with ${pair.other}, the differences found again`);
     } else console.log('(served-compare: the reference has one line: no other to pair)');
+    // its math lines: its own file's (the switch in the compare panel), then the main one's again
+    await page.evaluate(() => document.querySelector('input[data-ref-math-own]')?.click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.math_own === true)), 'served-compare: its own math lines');
+    await page.evaluate(() => document.querySelector('input[data-ref-math-own]')?.click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.math_own === false)), "served-compare: the main one's math lines again");
     await page.close();
   }
   gui.kill();

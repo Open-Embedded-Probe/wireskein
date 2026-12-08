@@ -67,15 +67,22 @@ pub struct Reference {
     pub by: AlignBy,
     /// what was asked (`Auto` kept, so a new main recording is aligned afresh the same way)
     pub asked: AlignBy,
+    /// the math lines its own file's layout makes (`view/layout.json`'s `math`), kept to make when `math_own`
+    pub own_math: Vec<crate::math::Math>,
+    /// whether its math lines are its own file's (`own_math`); else (the default) the main recording's, so that a
+    /// line made on both is the same expression
+    pub math_own: bool,
 }
 
 impl Reference {
     /// A recording as the reference (not aligned yet: offset 0, the ticks' rates).
     pub fn new(doc: Document) -> Reference {
-        let layout = doc
+        let kept = doc
             .view_layout
             .as_ref()
-            .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok())
+            .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok());
+        let own_math = kept.as_ref().map(|l| l.math.clone()).unwrap_or_default();
+        let layout = kept
             .map(|l| crate::session::fit_layout(l, &doc))
             .unwrap_or_else(|| Layout::for_document(&doc));
         Reference {
@@ -85,6 +92,8 @@ impl Reference {
             scale: 1.0,
             by: AlignBy::Offset { seconds: 0.0 },
             asked: AlignBy::Auto,
+            own_math,
+            math_own: false,
         }
     }
     /// The main recording's tick of reference tick t.

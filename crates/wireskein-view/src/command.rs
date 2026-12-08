@@ -199,6 +199,11 @@ pub enum Command {
         bytes: Vec<u8>,
     },
     CloseReference,
+    /// the reference's math lines: its own file's (`view/layout.json`'s `math`), else the main recording's (the
+    /// default: the same expressions on its lines); on the values as shown (the main one's probe and offset)
+    SetReferenceMath {
+        own: bool,
+    },
     /// the reference aligned again, another way (a pair of markers, an offset by hand)
     AlignReference(crate::compare::AlignBy),
     /// how long the main recording and the reference may disagree on a line before it is a difference, in seconds

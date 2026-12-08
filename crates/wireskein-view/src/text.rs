@@ -135,6 +135,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("ref.diff_tol", "Tolerance (s)", "許す長さ（秒）"),
     ("ref.diff_default", "Default", "既定"),
+    (
+        "ref.math_own",
+        "Its own math lines (else the main recording's)",
+        "自分の演算の線（でなければ主の記録の式）",
+    ),
     ("ref.diff_finding", "Looking for the differences", "違いを探しています"),
     ("ref.no_diffs", "No differences", "違いはありません"),
     (

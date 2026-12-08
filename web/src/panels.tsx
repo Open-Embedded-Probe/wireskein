@@ -1157,6 +1157,15 @@ export function ComparePanel() {
             <p>
               <b>{x().title}</b> · {x().by_text} · {x().offset} · ×{Number(x().scale).toPrecision(7)}
             </p>
+            <label class="row">
+              <input
+                type="checkbox"
+                data-ref-math-own
+                checked={x().math_own}
+                onChange={(e) => cmd({ SetReferenceMath: { own: e.currentTarget.checked } })}
+              />
+              {t('ref.math_own')} ({x().own_math})
+            </label>
             <h4>{t('ref.align')}</h4>
             <div class="row">
               <For each={[['Auto', 'ref.auto'], ['File', 'ref.by_file'], ['Clock', 'ref.by_clock'], ['Wall', 'ref.by_wall']]}>

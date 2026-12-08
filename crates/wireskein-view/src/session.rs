@@ -1907,6 +1907,14 @@ impl Session {
         self.cancel_where(|k, _| k == JobKind::Verify);
     }
 
+    /// The reference's math lines made again (`derive_reference`), its tiles drawn again.
+    fn derive_reference(&mut self) {
+        if let Some(r) = self.reference.as_mut() {
+            derive_reference(&self.layout, r);
+            self.tiles.clear();
+        }
+    }
+
     /// The reference let go: its summaries cancelled.
     fn drop_reference(&mut self) {
         if let Some(r) = self.reference.take() {
@@ -1985,8 +1993,9 @@ impl Session {
         let main = self.doc()?;
         let mut r = crate::compare::Reference::new(d);
         r.align(main, &crate::compare::AlignBy::Auto)?;
-        // its analog lines shown as the main one's of the same name (probe, offset, unit)
-        analog_maps(&self.layout, &mut r.doc);
+        // its math lines (the main one's expressions), its analog lines shown as the main one's of the same name
+        // (probe, offset, unit)
+        derive_reference(&self.layout, &mut r);
         let mut jobs = r.doc.summary_jobs();
         jobs.push(r.doc.analysis_job(serde_json::json!({})));
         self.drop_reference();
@@ -2110,7 +2119,7 @@ impl Session {
         // the reference aligned afresh to the new main one, as it was asked (else as both allow); its analog lines
         // shown as the main one's
         if let Some(r) = self.reference.as_mut() {
-            analog_maps(&self.layout, &mut r.doc);
+            derive_reference(&self.layout, r);
             let asked = r.asked.clone();
             if r.align(&doc, &asked).is_err() {
                 let _ = r.align(&doc, &crate::compare::AlignBy::Auto);
@@ -2892,6 +2901,14 @@ impl Session {
                     return Err(crate::text::tr("ref.none", self.lang).into());
                 }
                 self.drop_reference();
+            }
+            C::SetReferenceMath { own } => {
+                let r = self
+                    .reference
+                    .as_mut()
+                    .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                r.math_own = own;
+                self.derive_reference();
             }
             C::AlignReference(by) => {
                 let main = self.doc.as_ref().ok_or("no recording open")?;
@@ -3834,7 +3851,7 @@ impl Session {
             analog_maps(&self.layout, d);
         }
         if let Some(r) = self.reference.as_mut() {
-            analog_maps(&self.layout, &mut r.doc);
+            derive_reference(&self.layout, r);
         }
         self.tiles.clear();
         self.measures.key = None;
@@ -3853,6 +3870,10 @@ impl Session {
         self.layout = fit_layout(std::mem::take(&mut self.layout), d);
         // the math lines' probe, offset and unit (theirs from their lines')
         analog_maps(&self.layout, d);
+        // the reference's made again from the main one's expressions
+        if math && let Some(r) = self.reference.as_mut() {
+            derive_reference(&self.layout, r);
+        }
         if math {
             self.tiles.clear();
             self.measures.key = None;
@@ -4176,6 +4197,24 @@ fn derive(layout: &Layout, doc: &mut Document) -> (bool, bool) {
         })
         .collect();
     (math, doc.set_derived(raw))
+}
+
+/// The reference's math lines made again (`Reference::math_own`: its own file's expressions, else the main one's in
+/// `layout`) on its samples as they are, its lines read as the main recording shows the lines of their names (the
+/// probe and offset of `layout`, as they are drawn), rows for them in its layout; then all its analog lines shown so.
+fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) {
+    let defs = if r.math_own { &r.own_math } else { &layout.math };
+    let math = defs.iter().filter_map(|m| m.raw(|n| map_of(layout, n))).collect();
+    let unit_of = |a: &crate::analog::AnalogLine| {
+        layout
+            .style(&a.name)
+            .and_then(|c| c.unit.clone())
+            .unwrap_or_else(|| a.own_unit.clone())
+    };
+    if r.doc.set_math(math, &unit_of) {
+        r.layout = fit_layout(std::mem::take(&mut r.layout), &r.doc);
+    }
+    analog_maps(layout, &mut r.doc);
 }
 
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).

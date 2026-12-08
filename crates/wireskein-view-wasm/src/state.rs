@@ -275,6 +275,9 @@ fn reference(s: &Session) -> Value {
         "offset_s": r.offset / hz,
         "offset": format!("{}{}", if r.offset < 0.0 { "−" } else { "+" }, axis.duration(r.offset.abs())),
         "scale": r.scale,
+        // its math lines: its own file's (how many it has), else the main one's
+        "math_own": r.math_own,
+        "own_math": r.own_math.len(),
         "markers": marks(&r.doc.markers),
         "main_markers": s.doc.as_ref().map(|d| marks(&d.markers)).unwrap_or_default(),
         "differences": differences(s, r),

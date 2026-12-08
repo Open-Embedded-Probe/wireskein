@@ -960,3 +960,91 @@ fn a_references_analog_line_shown_as_the_main_ones_of_the_same_name() {
     open_ref(&mut s, &r, "ref2.wireskein");
     assert_eq!(shown(&s, "vbus"), (10.0, -1.0, "A".to_string()));
 }
+
+#[test]
+fn a_references_math_lines_the_main_ones_or_its_own() {
+    // the main recording: vbus 0.5 V shown ×10, a math line D = vbus * 2 (10 V as shown)
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let mut m = main_cap();
+    m.parts[0].analog = vec![analog("vbus", vec![0.5; 100])];
+    s.open(doc(m, "main.wireskein"));
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    run_jobs(&mut s);
+    s.apply(Command::SetAnalogProbe {
+        key: "vbus".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetMath {
+        name: Some("D".into()),
+        expr: "vbus * 2".into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    // the reference: vbus 0.25 V, its own file's layout making E = vbus + 1 (as its own app made it)
+    let mut r = ref_cap(same_clock());
+    r.parts[0].analog = vec![analog("vbus", vec![0.25; 100])];
+    let mut own = Session::new();
+    own.open(doc(r.clone(), "ref.wireskein"));
+    own.apply(Command::SetMath {
+        name: Some("E".into()),
+        expr: "vbus + 1".into(),
+    })
+    .unwrap();
+    let layout = serde_json::to_vec(&json!({"format": "wireskein-view-layout/1", "layout": own.layout})).unwrap();
+    let mut out = std::io::Cursor::new(vec![]);
+    wireskein_io::write::write_wireskein_to(&mut out, &r, &[("view/layout.json".into(), layout)]).unwrap();
+    s.apply(Command::OpenReferenceBytes {
+        name: "ref.wireskein".into(),
+        bytes: out.into_inner(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let math = |s: &Session| -> Vec<(String, f32)> {
+        let r = s.reference.as_ref().unwrap();
+        r.doc.analog[r.doc.n_own_analog()..]
+            .iter()
+            .map(|a| (a.name.clone(), a.map(a.values[0])))
+            .collect()
+    };
+    let lanes = |s: &mut Session| -> Vec<String> {
+        let sc = s.scene(V, 7.0).unwrap();
+        sc.lanes
+            .iter()
+            .filter(|l| matches!(l.lane.kind, LaneKind::RefAnalog(_)))
+            .map(|l| l.lane.label.clone())
+            .collect()
+    };
+    // by default the main one's expression, on its lines as the main one shows them: 0.25 × 10 × 2
+    assert_eq!(math(&s), [("D".to_string(), 5.0)]);
+    assert!(lanes(&mut s).iter().any(|l| l.contains('D')), "{:?}", lanes(&mut s));
+    // the main one's changed: the reference's made again
+    s.apply(Command::SetMath {
+        name: Some("D".into()),
+        expr: "vbus * 3".into(),
+    })
+    .unwrap();
+    assert_eq!(math(&s), [("D".to_string(), 7.5)]);
+    // its own: E on its lines as shown (the main one's probe), D gone from its lanes
+    s.apply(Command::SetReferenceMath { own: true }).unwrap();
+    assert!(s.reference.as_ref().unwrap().math_own);
+    assert_eq!(math(&s), [("E".to_string(), 3.5)]);
+    let l = lanes(&mut s);
+    assert!(
+        l.iter().any(|x| x.contains('E')) && !l.iter().any(|x| x.contains('D')),
+        "{l:?}"
+    );
+    // the main one's change leaves its own as they are; back to the main one's
+    s.apply(Command::SetMath {
+        name: Some("D".into()),
+        expr: "vbus * 4".into(),
+    })
+    .unwrap();
+    assert_eq!(math(&s), [("E".to_string(), 3.5)]);
+    s.apply(Command::SetReferenceMath { own: false }).unwrap();
+    assert_eq!(math(&s), [("D".to_string(), 10.0)]);
+    // none open: refused
+    s.apply(Command::CloseReference).unwrap();
+    assert!(s.apply(Command::SetReferenceMath { own: true }).is_err());
+}

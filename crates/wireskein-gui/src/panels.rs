@@ -291,6 +291,14 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         axis.duration(r.offset.abs()),
         r.scale
     ));
+    // its math lines: its own file's, else the main recording's expressions
+    let mut own = r.math_own;
+    if ui
+        .checkbox(&mut own, format!("{} ({})", t("ref.math_own"), r.own_math.len()))
+        .changed()
+    {
+        cmds.push(Command::SetReferenceMath { own });
+    }
     heading(ui, t("ref.align"));
     ui.horizontal_wrapped(|ui| {
         for (by, key) in [
