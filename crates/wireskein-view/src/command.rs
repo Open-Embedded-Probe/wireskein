@@ -460,6 +460,12 @@ pub enum Command {
         key: String,
         offset: String,
     },
+    /// an analog line's unit shown instead of its own ("A" for a current probe; empty: its own) (`ChannelStyle::unit`,
+    /// kept in view/layout.json)
+    SetAnalogUnit {
+        key: String,
+        unit: String,
+    },
     /// an analog line's vertical scale zoomed by `zoom` (above 1: in) about the value at `at` (0 its lane's foot, 1
     /// its top), then moved by `pan` lane heights (positive: the waveform up), from the scale it has (set, else its
     /// data's) (`analog::scaled`; a drag or the wheel on the lane)

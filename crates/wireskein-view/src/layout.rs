@@ -123,6 +123,9 @@ pub struct ChannelStyle {
     /// an analog line's offset, in its unit, added after the probe's factor (None: 0)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<f64>,
+    /// an analog line's unit shown instead of its own (a current probe's "A" with its factor; None: its own)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
 }
 
 impl ChannelStyle {
@@ -251,6 +254,7 @@ impl Layout {
                     range: None,
                     probe: None,
                     offset: None,
+                    unit: None,
                 });
                 self.order.push(RowKey::Channel(name));
             }
@@ -478,6 +482,22 @@ pub fn parse_probe(text: &str) -> Option<Option<f64>> {
     }
     let v: f64 = t.parse().ok().filter(|v: &f64| v.is_finite() && *v > 0.0)?;
     Some((v != 1.0).then_some(v))
+}
+
+/// A unit as typed ("A", "mA", "°C"; empty: the line's own); None when too long (16 characters) or holding a
+/// control character, a space or a bracket (it is written in a CSV's head as `name (unit)`).
+pub fn parse_unit(text: &str) -> Option<Option<String>> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    if t.chars().count() > 16
+        || t.chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "()[],\"".contains(c))
+    {
+        return None;
+    }
+    Some(Some(t.to_string()))
 }
 
 /// An offset as typed ("-1.5", "+0.2"; empty: none); None when not a number.

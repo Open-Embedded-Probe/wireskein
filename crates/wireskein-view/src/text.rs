@@ -447,6 +447,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "プローブの減衰比は 0 より大きい数",
     ),
     ("msg.analog_offset", "An offset is a number", "オフセットは数"),
+    ("ui.analog_unit", "Unit", "単位"),
+    (
+        "ui.analog_unit_hint",
+        "The unit shown instead of the line's own (A for a current probe, with its factor; empty: its own), in the waveform, the measurements and CSV",
+        "線の単位の代わりに見せる単位（電流プローブなら A。比と一緒に。空なら線のもの）。波形・測定・CSV に効く",
+    ),
+    (
+        "msg.analog_unit",
+        "A unit is up to 16 characters, without spaces or brackets",
+        "単位は 16 文字まで、空白と括弧なしで",
+    ),
     ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),
     (
         "ui.csv_every_hint",

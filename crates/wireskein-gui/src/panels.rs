@@ -763,7 +763,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                             cmds.push(Command::FitAnalog { key: k.clone() });
                         }
                         if c.analog {
-                            // the probe's attenuation and an offset: typed, sent when the field is left
+                            // the probe's attenuation, an offset and the unit: typed, sent when the field is left
                             let fields = [
                                 (
                                     "probe",
@@ -777,6 +777,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                     "ui.analog_offset",
                                     "ui.analog_offset_hint",
                                 ),
+                                ("unit", c.unit.clone(), "ui.analog_unit", "ui.analog_unit_hint"),
                             ];
                             for (what, cur, name, hint) in fields {
                                 let cur = cur.unwrap_or_default();
@@ -795,16 +796,11 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 if r.lost_focus() {
                                     ui.data_mut(|d| d.remove::<String>(fid));
                                     if text.trim() != cur {
-                                        cmds.push(if what == "probe" {
-                                            Command::SetAnalogProbe {
-                                                key: k.clone(),
-                                                probe: text,
-                                            }
-                                        } else {
-                                            Command::SetAnalogOffset {
-                                                key: k.clone(),
-                                                offset: text,
-                                            }
+                                        let key = k.clone();
+                                        cmds.push(match what {
+                                            "probe" => Command::SetAnalogProbe { key, probe: text },
+                                            "offset" => Command::SetAnalogOffset { key, offset: text },
+                                            _ => Command::SetAnalogUnit { key, unit: text },
                                         });
                                     }
                                 }

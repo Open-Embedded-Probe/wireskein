@@ -12,7 +12,10 @@ pub struct Band {
 
 pub struct AnalogLine {
     pub name: String,
+    /// its unit as shown (its own, or the one set: `ChannelStyle::unit`, `set_unit`)
     pub unit: String,
+    /// its unit in the recording
+    pub own_unit: String,
     /// the tick of sample 0 and ticks a sample
     pub t0: f64,
     pub dt: f64,
@@ -69,6 +72,7 @@ impl AnalogLine {
         AnalogLine {
             name: name.into(),
             unit: unit.into(),
+            own_unit: unit.into(),
             t0,
             dt,
             values,
@@ -96,6 +100,10 @@ impl AnalogLine {
         self.gain = gain as f32;
         self.offset = offset as f32;
     }
+    /// The unit it is shown in (a current probe's "A"; None: its own).
+    pub fn set_unit(&mut self, unit: Option<&str>) {
+        self.unit = unit.unwrap_or(&self.own_unit).to_string();
+    }
 
     /// The summary's levels, to move the line to another thread or wasm instance (`from_parts` makes it again
     /// without building them): level k's bands of 4^(k+1) samples.
@@ -120,6 +128,7 @@ impl AnalogLine {
         AnalogLine {
             name: name.into(),
             unit: unit.into(),
+            own_unit: unit.into(),
             t0,
             dt,
             values,

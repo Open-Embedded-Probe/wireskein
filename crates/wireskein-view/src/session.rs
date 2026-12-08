@@ -3261,6 +3261,19 @@ impl Session {
                     .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_offset", self.lang), offset.trim()))?;
                 self.set_analog_map(&key, |c| c.offset = v)?;
             }
+            C::SetAnalogUnit { key, unit } => {
+                let v = crate::layout::parse_unit(&unit)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_unit", self.lang), unit.trim()))?;
+                // its own unit typed: none set
+                let own = self
+                    .doc()?
+                    .analog
+                    .iter()
+                    .find(|a| a.name == key)
+                    .map(|a| a.own_unit.clone());
+                let v = v.filter(|u| Some(u) != own.as_ref());
+                self.set_analog_map(&key, |c| c.unit = v)?;
+            }
             C::ScaleAnalog { key, zoom, at, pan } => {
                 let [lo, hi] = self.analog_scale(&key)?;
                 let r = crate::analog::scaled(lo, hi, zoom, at, pan);
@@ -3710,10 +3723,11 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).
 fn analog_maps(layout: &Layout, doc: &mut Document) {
     for a in &mut doc.analog {
-        let (g, o) = layout
-            .style(&a.name)
+        let c = layout.style(&a.name);
+        let (g, o) = c
             .map(|c| (c.probe.unwrap_or(1.0), c.offset.unwrap_or(0.0)))
             .unwrap_or((1.0, 0.0));
         a.set_map(g, o);
+        a.set_unit(c.and_then(|c| c.unit.as_deref()));
     }
 }

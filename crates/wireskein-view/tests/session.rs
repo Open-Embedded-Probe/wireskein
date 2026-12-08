@@ -2086,6 +2086,57 @@ fn an_analog_lines_probe_and_offset() {
         a.values.iter().find(|x| x.0 == "Max").map(|x| x.1.clone())
     };
     assert_eq!(max(&s).as_deref(), Some("12496.0000 V"));
+    // a unit of its own (a current probe's): measured, written and kept in it
+    s.apply(Command::SetAnalogUnit {
+        key: "A0".into(),
+        unit: " A ".into(),
+    })
+    .unwrap();
+    assert_eq!(max(&s).as_deref(), Some("12496.0000 A"));
+    assert_eq!(s.layout.style("A0").unwrap().unit.as_deref(), Some("A"));
+    let j = serde_json::to_value(&s.layout).unwrap();
+    assert!(
+        j["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["key"] == "A0" && c["unit"] == "A")
+    );
+    s.apply(Command::SelectRange { t0: 2995, t1: 2996 }).unwrap();
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert!(text.starts_with("time_s,tick,g,A0 (A)\n"), "{text}");
+    s.apply(Command::ClearRange).unwrap();
+    // refused: a space, a bracket, too long, a line not analog; its own unit typed or none: its own again
+    for (key, u) in [("A0", "m A"), ("A0", "A)"), ("A0", "abcdefghijklmnopq"), ("g", "A")] {
+        assert!(
+            s.apply(Command::SetAnalogUnit {
+                key: key.into(),
+                unit: u.into()
+            })
+            .is_err(),
+            "{u}"
+        );
+    }
+    s.apply(Command::SetAnalogUnit {
+        key: "A0".into(),
+        unit: "V".into(),
+    })
+    .unwrap();
+    assert_eq!(s.layout.style("A0").unwrap().unit, None);
+    assert_eq!(max(&s).as_deref(), Some("12496.0000 V"));
+    s.apply(Command::SetAnalogUnit {
+        key: "A0".into(),
+        unit: "mA".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogUnit {
+        key: "A0".into(),
+        unit: String::new(),
+    })
+    .unwrap();
+    assert_eq!(max(&s).as_deref(), Some("12496.0000 V"));
     // refused: 0, words; empty: as the samples are
     assert!(
         s.apply(Command::SetAnalogProbe {
