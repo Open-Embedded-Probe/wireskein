@@ -466,6 +466,15 @@ pub enum Command {
         key: String,
         unit: String,
     },
+    /// a digital line made from analog line `from` by a threshold in its unit as shown: "1.65" (one), "1.4..1.9"
+    /// (with hysteresis: high above the higher, low below the lower); empty: the line let go. Named `name` (None:
+    /// `from` and "_d"); one of that name made again. Read as any line by analyze, the pattern search, the
+    /// measurements and CSV; kept in view/layout.json (`Layout::derived`, `derived`)
+    SetDerived {
+        name: Option<String>,
+        from: String,
+        threshold: String,
+    },
     /// an analog line's vertical scale zoomed by `zoom` (above 1: in) about the value at `at` (0 its lane's foot, 1
     /// its top), then moved by `pan` lane heights (positive: the waveform up), from the scale it has (set, else its
     /// data's) (`analog::scaled`; a drag or the wheel on the lane)

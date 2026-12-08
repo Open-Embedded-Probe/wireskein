@@ -806,6 +806,45 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 }
                             }
                         }
+                        // a digital line made by a threshold: from an analog line (its line named as it is by
+                        // default), or the line made itself (the analog line it is from shown); typed, sent when the
+                        // field is left
+                        let made = layout.derived.iter().find(|x| x.name == *k);
+                        let own = wireskein_view::derived::Derived::default_name(k);
+                        let def = if c.analog {
+                            layout.derived.iter().find(|x| x.name == own && x.from == *k)
+                        } else {
+                            made
+                        };
+                        if c.analog || made.is_some() {
+                            if let (false, Some(x)) = (c.analog, made) {
+                                ui.label(RichText::new(format!("← {}", x.from)).color(cx.u.pal.dim))
+                                    .on_hover_text(tr(cx, "ui.derived_from"));
+                            }
+                            let cur = def.map(|x| x.threshold_text()).unwrap_or_default();
+                            let tid = egui::Id::unique(("threshold", k.as_str()));
+                            let mut text: String = ui.data(|d| d.get_temp(tid)).unwrap_or_else(|| cur.clone());
+                            let r = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut text)
+                                        .hint_text(tr(cx, "ui.threshold"))
+                                        .desired_width(64.0),
+                                )
+                                .on_hover_text(format!("{}: {}", tr(cx, "ui.threshold"), tr(cx, "ui.threshold_hint")));
+                            if r.changed() {
+                                ui.data_mut(|d| d.insert_temp(tid, text.clone()));
+                            }
+                            if r.lost_focus() {
+                                ui.data_mut(|d| d.remove::<String>(tid));
+                                if text.trim() != cur {
+                                    cmds.push(Command::SetDerived {
+                                        name: Some(def.map(|x| x.name.clone()).unwrap_or(own)),
+                                        from: def.map(|x| x.from.clone()).unwrap_or_else(|| k.clone()),
+                                        threshold: text,
+                                    });
+                                }
+                            }
+                        }
                         let mut shown = !c.hidden;
                         if ui.checkbox(&mut shown, tr(cx, "ui.shown")).changed() {
                             cmds.push(Command::HideChannel {

@@ -160,17 +160,20 @@ pub fn table_json(a: &Analysis, list: &ListModel, rows: &[usize], axis: &TimeAxi
     serde_json::to_string_pretty(&doc).unwrap_or_default()
 }
 
-/// The part's ticks [a, b] as a capture of one part (its lines cut, moved to start at 0; analog channels left
-/// out). None for a made-up recording.
+/// The part's ticks [a, b] as a capture of one part (its lines cut, moved to start at 0; analog channels and the
+/// derived lines left out). None for a made-up recording.
 pub fn range_capture(doc: &Document, a: Tick, b: Tick) -> Option<wireskein_io::Capture> {
     if doc.io_lines.is_empty() && !doc.lines.is_empty() {
         return None;
     }
     let (a, b) = (a.clamp(0, doc.n_ticks), b.clamp(0, doc.n_ticks));
     let (a, b) = (a.min(b), a.max(b));
+    // the derived lines left out: not part of the recording (their definitions go with the layout)
+    let own = doc.io_lines.len().saturating_sub(doc.derived.len());
     let lines = doc
         .io_lines
         .iter()
+        .take(own)
         .map(|l| {
             let lvl = l.initial ^ (l.edges.partition_point(|&e| e <= a) & 1) as u8;
             let edges: Vec<i64> = l

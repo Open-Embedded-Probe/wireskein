@@ -1936,10 +1936,12 @@ impl Session {
         self.cancel_doc_jobs();
         self.entries
             .retain(|e| !matches!(e.info.state, JobState::Done | JobState::Cancelled));
-        let same = self
-            .doc
-            .as_ref()
-            .is_some_and(|d| d.lines.iter().map(|l| &l.name).eq(doc.lines.iter().map(|l| &l.name)));
+        let same = self.doc.as_ref().is_some_and(|d| {
+            d.lines[..d.n_own_lines()]
+                .iter()
+                .map(|l| &l.name)
+                .eq(doc.lines.iter().map(|l| &l.name))
+        });
         // the layout kept in the file first (unless it is the file open, whose layout is as the user left it), then
         // the one before when the channels are the same, else a fresh one; a frontend may put its own (the user's
         // settings) over a fresh one (`layout_from_file`)
@@ -1949,12 +1951,15 @@ impl Session {
             .as_ref()
             .filter(|_| !again)
             .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok());
+        // the derived lines the layout names made before it is fitted (their channels kept)
         if let Some(l) = kept {
+            derive(&l, &mut doc);
             self.layout = fit_layout(l, &doc);
         } else if !same {
             self.layout = Layout::for_document(&doc);
         } else {
-            self.layout.sync(&doc);
+            derive(&self.layout, &mut doc);
+            self.layout = fit_layout(std::mem::take(&mut self.layout), &doc);
         }
         for v in &mut self.views {
             v.vp = Viewport::fit(doc.n_ticks, v.vp.width);
@@ -3274,6 +3279,44 @@ impl Session {
                 let v = v.filter(|u| Some(u) != own.as_ref());
                 self.set_analog_map(&key, |c| c.unit = v)?;
             }
+            C::SetDerived { name, from, threshold } => {
+                let th = crate::derived::parse_threshold(&threshold)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.threshold", self.lang), threshold.trim()))?;
+                let name = name
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| crate::derived::Derived::default_name(&from));
+                let d = self.doc()?;
+                if !d.analog.iter().any(|a| a.name == from) {
+                    return Err(format!("{from} is not an analog line"));
+                }
+                if d.lines[..d.n_own_lines()].iter().any(|l| l.name == name) || d.analog.iter().any(|a| a.name == name)
+                {
+                    return Err(format!("{name} is a line of the recording"));
+                }
+                match th {
+                    None => {
+                        let n = self.layout.derived.len();
+                        self.layout.derived.retain(|x| x.name != name);
+                        if n == self.layout.derived.len() {
+                            return Err(format!("no derived line {name}"));
+                        }
+                    }
+                    Some((low, high)) => {
+                        let x = crate::derived::Derived {
+                            name: name.clone(),
+                            from,
+                            low,
+                            high,
+                        };
+                        match self.layout.derived.iter_mut().find(|x| x.name == name) {
+                            Some(old) => *old = x,
+                            None => self.layout.derived.push(x),
+                        }
+                    }
+                }
+                self.rederive();
+            }
             C::ScaleAnalog { key, zoom, at, pan } => {
                 let [lo, hi] = self.analog_scale(&key)?;
                 let r = crate::analog::scaled(lo, hi, zoom, at, pan);
@@ -3483,7 +3526,40 @@ impl Session {
         }
         self.tiles.clear();
         self.measures.key = None;
+        // a line made from it by a threshold in its unit as shown: made again
+        if self.layout.derived.iter().any(|x| x.from == key) {
+            self.rederive();
+        }
         Ok(())
+    }
+
+    /// The derived lines made again as the layout has them (`derive`): their channels added or let go, their
+    /// summaries built, what was read of the lines before let go, the reading done again.
+    fn rederive(&mut self) {
+        let Some(d) = self.doc.as_mut() else { return };
+        if !derive(&self.layout, d) {
+            return;
+        }
+        self.layout = fit_layout(std::mem::take(&mut self.layout), d);
+        let jobs = d.summary_jobs_from(d.n_own_lines());
+        let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
+        for j in jobs {
+            self.queue(j);
+        }
+        self.tiles.clear();
+        self.glitch_lines.clear();
+        self.measures.key = None;
+        self.pattern.found = None;
+        self.pattern.cur = None;
+        self.periods.shown = None;
+        self.delays.shown = None;
+        for l in &mut self.lists {
+            l.invalidate();
+        }
+        // a bus asked for or a hint on a line gone: let go
+        self.manual.retain(|b| crate::protocols::check(b, &names).is_none());
+        self.hints.retain(|h| h.check(&names).is_none());
+        let _ = self.decode_manual();
     }
 
     fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {
@@ -3704,6 +3780,8 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
         .map(|l| l.name.as_str())
         .chain(d.analog.iter().map(|a| a.name.as_str()))
         .collect();
+    let analog: Vec<&str> = d.analog.iter().map(|a| a.name.as_str()).collect();
+    l.derived.retain(|x| analog.contains(&x.from.as_str()));
     l.channels.retain(|c| names.contains(&c.key.as_str()));
     l.order.retain(|r| match r {
         crate::layout::RowKey::Channel(k) => names.contains(&k.as_str()),
@@ -3718,6 +3796,22 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
     }
     l.sync(d);
     l
+}
+
+/// The digital lines the layout makes from analog ones (`Layout::derived`) made in `doc`, their thresholds on the
+/// samples as they are (the analog lines' probe and offset as the layout has them); whether they changed.
+fn derive(layout: &Layout, doc: &mut Document) -> bool {
+    let raw = layout
+        .derived
+        .iter()
+        .map(|d| {
+            let c = layout.style(&d.from);
+            let g = c.and_then(|c| c.probe).unwrap_or(1.0);
+            let o = c.and_then(|c| c.offset).unwrap_or(0.0);
+            d.raw(g, o)
+        })
+        .collect();
+    doc.set_derived(raw)
 }
 
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).

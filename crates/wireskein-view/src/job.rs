@@ -350,9 +350,25 @@ pub struct PartInput {
     pub n_ticks: Tick,
     pub part: usize,
     pub meta: Map<String, Value>,
+    /// the derived lines at the end of `lines`, on the samples as they are (`derived`): a request run elsewhere
+    /// makes them again there
+    pub derived: Vec<crate::derived::Derived>,
+    /// `lines` cut to these ticks (`document::cut_lines`), None: all of the part
+    pub range: Option<(Tick, Tick)>,
 }
 
 impl PartInput {
+    /// A request (`Work::request`) with what it reads beside the recording's lines: the derived lines and the
+    /// range (`Document::job_document` reads them back).
+    pub(crate) fn with(&self, mut request: Value) -> Value {
+        if !self.derived.is_empty() {
+            request["derived"] = json!(self.derived);
+        }
+        if let Some((a, b)) = self.range {
+            request["range"] = json!([a, b]);
+        }
+        request
+    }
     pub(crate) fn names(&self) -> Vec<String> {
         self.lines.iter().map(|l| l.name.clone()).collect()
     }
@@ -439,7 +455,7 @@ impl Work for AnalysisWork {
         false
     }
     fn request(&self) -> Option<Value> {
-        Some(json!({"analyze": self.hints}))
+        Some(self.input.with(json!({"analyze": self.hints})))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(
@@ -486,7 +502,7 @@ impl Work for DecodeWork {
         false
     }
     fn request(&self) -> Option<Value> {
-        Some(json!({"decode": self.spec}))
+        Some(self.input.with(json!({"decode": self.spec})))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(

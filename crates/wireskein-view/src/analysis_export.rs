@@ -252,7 +252,10 @@ impl Work for ExportWork {
         false
     }
     fn request(&self) -> Option<Value> {
-        Some(ExportWork::request_of(self.what, &self.hints, self.spec.as_ref()))
+        Some(
+            self.input
+                .with(ExportWork::request_of(self.what, &self.hints, self.spec.as_ref())),
+        )
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Export {

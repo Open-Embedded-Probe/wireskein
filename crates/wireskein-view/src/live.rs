@@ -350,6 +350,8 @@ impl LiveBuild {
             notes_dirty: false,
             carried: vec![],
             verdicts: vec![],
+            derived: vec![],
+            analysis_range: None,
             disk: None,
             given: (false, false),
             alignment: None,

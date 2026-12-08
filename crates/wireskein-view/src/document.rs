@@ -157,6 +157,12 @@ pub struct Document {
     /// a test run's verdicts kept in the file (`verify/verdicts.json`, wireskein-format §5.8: `wireskein verify
     /// --mark`), of every part: shown as the run's sections when no run is open
     pub verdicts: Vec<crate::run::RunSection>,
+    /// the digital lines made from analog ones (`derived`), on the samples as they are (`Derived::raw`): `lines`
+    /// (and `io_lines`, of a recording read) end with them, in this order
+    pub derived: Vec<crate::derived::Derived>,
+    /// the ticks analyze and decode read alone (the lines' changes outside left out; `cut_lines`), None: all of
+    /// the part (the session's `Command::AnalyzeRange`)
+    pub analysis_range: Option<(Tick, Tick)>,
 }
 
 /// A file's size and modification time: how a file read is told from the same file written by another tool since
@@ -263,6 +269,8 @@ impl Document {
             notes_dirty: false,
             carried: vec![],
             verdicts: vec![],
+            derived: vec![],
+            analysis_range: None,
             disk: None,
             given: (false, false),
             title: title.into(),
@@ -466,6 +474,8 @@ impl Document {
             notes_dirty: false,
             carried: vec![],
             verdicts: vec![],
+            derived: vec![],
+            analysis_range: None,
             disk: None,
             given: (false, false),
         }
@@ -569,9 +579,15 @@ impl Document {
 
     /// The jobs that build every line's summary.
     pub fn summary_jobs(&self) -> Vec<Job> {
+        self.summary_jobs_from(0)
+    }
+
+    /// The jobs that build the summaries of the lines from `first` on (the derived ones made again).
+    pub fn summary_jobs_from(&self, first: usize) -> Vec<Job> {
         self.lines
             .iter()
             .enumerate()
+            .skip(first)
             .map(|(i, l)| {
                 let s0 = shift_for(l.src.n_ticks(), l.src.approx_edges(), PER_BUCKET);
                 let work = SummaryWork::new(i, l.src.clone(), l.lod.clone(), s0);
@@ -581,13 +597,100 @@ impl Document {
     }
 
     fn part_input(&self) -> PartInput {
+        self.part_input_for(&self.derived, self.analysis_range)
+    }
+
+    /// What analyze and decode read with these derived lines (on the samples as they are) and over this range
+    /// only (the lines' changes outside it left out, their levels held: `cut_lines`).
+    fn part_input_for(&self, derived: &[crate::derived::Derived], range: Option<(Tick, Tick)>) -> PartInput {
+        let mut lines = if *derived == self.derived[..] {
+            self.io_lines.clone()
+        } else {
+            let own = self.io_lines.len().saturating_sub(self.derived.len());
+            let mut ls = self.io_lines[..own].to_vec();
+            ls.extend(self.made_lines(derived).into_iter().map(|(_, l)| l));
+            Arc::new(ls)
+        };
+        if let Some((a, b)) = range {
+            lines = Arc::new(cut_lines(&lines, a, b));
+        }
         PartInput {
-            lines: self.io_lines.clone(),
+            lines,
             tick_hz: self.tick_hz,
             n_ticks: self.n_ticks,
             part: self.part_number(),
             meta: self.meta.clone(),
+            derived: derived.to_vec(),
+            range,
         }
+    }
+
+    /// The recording's own lines: how many (`lines` has the derived ones after them).
+    pub fn n_own_lines(&self) -> usize {
+        self.lines.len() - self.derived.len()
+    }
+
+    /// The lines these definitions make (those whose analog line the part has), with their definitions.
+    fn made_lines(&self, derived: &[crate::derived::Derived]) -> Vec<(crate::derived::Derived, wireskein_io::Line)> {
+        derived
+            .iter()
+            .filter_map(|d| {
+                let a = self.analog.iter().find(|a| a.name == d.from)?;
+                Some((d.clone(), crate::derived::threshold_line(a, d, self.n_ticks)))
+            })
+            .collect()
+    }
+
+    /// The derived lines made again from these definitions (on the samples as they are; one whose analog line the
+    /// part has not left out); false when they are the ones it has. Their summaries are to be built
+    /// (`summary_jobs_from(n_own_lines())`).
+    pub fn set_derived(&mut self, derived: Vec<crate::derived::Derived>) -> bool {
+        let kept: Vec<_> = derived
+            .into_iter()
+            .filter(|d| self.analog.iter().any(|a| a.name == d.from))
+            .collect();
+        if kept == self.derived {
+            return false;
+        }
+        let made = self.made_lines(&kept);
+        let own = self.n_own_lines();
+        let read = self.io_lines.len() == self.lines.len();
+        self.lines.truncate(own);
+        self.derived = kept;
+        if read {
+            // a recording read: its lines and the derived ones in one, the own lines' summaries kept
+            let mut io = self.io_lines[..own].to_vec();
+            io.extend(made.into_iter().map(|(_, l)| l));
+            let io = Arc::new(io);
+            for (i, l) in self.lines.iter_mut().enumerate() {
+                l.src = Arc::new(PartLine {
+                    lines: io.clone(),
+                    index: i,
+                    n_ticks: self.n_ticks,
+                });
+            }
+            for i in own..io.len() {
+                let src = PartLine {
+                    lines: io.clone(),
+                    index: i,
+                    n_ticks: self.n_ticks,
+                };
+                self.lines.push(DLine::new(&io[i].name, Arc::new(src)));
+            }
+            self.io_lines = io;
+        } else {
+            // a made-up recording (its lines made on the fly): the derived ones beside them
+            let ls = Arc::new(made.into_iter().map(|(_, l)| l).collect::<Vec<_>>());
+            for i in 0..ls.len() {
+                let src = PartLine {
+                    lines: ls.clone(),
+                    index: i,
+                    n_ticks: self.n_ticks,
+                };
+                self.lines.push(DLine::new(&ls[i].name, Arc::new(src)));
+            }
+        }
+        true
     }
 
     /// The job that analyzes the part (hints: what analyze is told, `{}` for none). A made-up recording gets
@@ -612,16 +715,17 @@ impl Document {
     /// worked out here: where the job runs apart from the session (the web: a worker opens the same recording,
     /// `job::output_of` reads the document back into the session's).
     pub fn job_document(&self, request: &Value) -> Result<Value, String> {
+        let input = || self.part_input_for(&crate::derived::of_request(request), range_of_request(request));
         if let Some(spec) = request.get("decode") {
-            DecodeWork::new(self.part_input(), spec.clone()).document()
+            DecodeWork::new(input(), spec.clone()).document()
         } else if let Some(hints) = request.get("analyze") {
-            AnalysisWork::new(self.part_input(), hints.clone()).document()
+            AnalysisWork::new(input(), hints.clone()).document()
         } else if let Some(x) = request.get("export") {
             let what = serde_json::from_value(x["what"].clone()).map_err(|e| format!("export: {e}"))?;
             let spec = x.get("spec").filter(|s| !s.is_null()).cloned();
-            self.export_work(what, x["hints"].clone(), spec)?
-                .document()
-                .map(Value::String)
+            let mut w = self.export_work(what, x["hints"].clone(), spec)?;
+            w.input = input();
+            w.document().map(Value::String)
         } else {
             Err(format!("not a job's request: {request}"))
         }
@@ -971,4 +1075,31 @@ fn measures_value(data: &[u8]) -> Option<Value> {
 fn layout_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_layout_of(data)?;
     serde_json::from_str(&j.dumps()).ok()
+}
+
+/// The range a job's request carries (`"range"`: [a, b]), if any.
+fn range_of_request(request: &Value) -> Option<(Tick, Tick)> {
+    let r = request.get("range")?.as_array()?;
+    Some((r.first()?.as_i64()?, r.get(1)?.as_i64()?))
+}
+
+/// The lines over ticks [a, b] only: each at its level at `a` from the start, its changes in (a, b), then held to
+/// the end (the ticks as they were: what is read over the range lies where it lies in the part).
+pub fn cut_lines(lines: &[wireskein_io::Line], a: Tick, b: Tick) -> Vec<wireskein_io::Line> {
+    lines
+        .iter()
+        .map(|l| {
+            let from = l.edges.partition_point(|&e| e <= a);
+            let to = l.edges.partition_point(|&e| e < b);
+            wireskein_io::Line {
+                name: l.name.clone(),
+                initial: (l.initial & 1) ^ (from & 1) as u8,
+                edges: l.edges[from..to.max(from)].to_vec(),
+                step: l.step,
+                phase: l.phase,
+                reduction: l.reduction.clone(),
+                acquisition: l.acquisition.clone(),
+            }
+        })
+        .collect()
 }

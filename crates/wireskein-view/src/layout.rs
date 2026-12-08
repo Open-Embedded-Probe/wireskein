@@ -219,6 +219,9 @@ pub struct Layout {
     pub ann_layers: usize,
     /// the radix of annotation and list values
     pub radix: Radix,
+    /// digital lines made from analog ones by a threshold (`derived`), in the analog lines' units as shown
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived: Vec<crate::derived::Derived>,
     next_id: u32,
 }
 

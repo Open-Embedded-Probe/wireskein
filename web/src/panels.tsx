@@ -18,6 +18,10 @@ const fmtSecs = (s: number) => {
   const [k, u] = s >= 1 ? [1, 's'] : s >= 1e-3 ? [1e3, 'ms'] : s >= 1e-6 ? [1e6, 'us'] : [1e9, 'ns'];
   return `${Number((s * k).toPrecision(4))} ${u}`;
 };
+/** A digital line made from an analog one by a threshold (the core's `derived::Derived`, in the layout). */
+type Derived = { name: string; from: string; low: number; high: number };
+/** Its thresholds as typed back (`Derived::threshold_text`). */
+const thresholdText = (d: Derived) => (d.low === d.high ? `${d.high}` : `${d.low}..${d.high}`);
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
 const None = () => <p class="dim">{t('doc.none')}</p>;
 
@@ -172,6 +176,9 @@ export function ChannelsPanel() {
               if (row.Channel !== undefined) {
                 const k = row.Channel;
                 const c = () => style(k);
+                const derived = (): Derived[] => lay()?.derived ?? [];
+                const made = () => derived().find((x) => x.name === k);
+                const def = () => (c()?.analog ? derived().find((x) => x.name === `${k}_d` && x.from === k) : made());
                 return (
                   <tr>
                     <td><input type="checkbox" checked={picked().includes(k)} onChange={(e) => toggle(k, e.currentTarget.checked)} /></td>
@@ -188,6 +195,13 @@ export function ChannelsPanel() {
                         <input class="probe" style={{ width: '4em' }} title={`${t('ui.analog_probe')}: ${t('ui.analog_probe_hint')}`} placeholder={t('ui.analog_probe')} value={c()?.probe ? `×${c().probe}` : ''} onChange={(e) => cmd({ SetAnalogProbe: { key: k, probe: e.currentTarget.value } })} />
                         <input class="offset" style={{ width: '4em' }} title={`${t('ui.analog_offset')}: ${t('ui.analog_offset_hint')}`} placeholder={t('ui.analog_offset')} value={c()?.offset ? `${c().offset > 0 ? '+' : ''}${c().offset}` : ''} onChange={(e) => cmd({ SetAnalogOffset: { key: k, offset: e.currentTarget.value } })} />
                         <input class="unit" style={{ width: '3em' }} title={`${t('ui.analog_unit')}: ${t('ui.analog_unit_hint')}`} placeholder={t('ui.analog_unit')} value={c()?.unit ?? ''} onChange={(e) => cmd({ SetAnalogUnit: { key: k, unit: e.currentTarget.value } })} />
+                      </Show>
+                      {/* a digital line made by a threshold: from an analog line (named KEY_d), or the line made (its analog line shown) */}
+                      <Show when={c()?.analog || made()}>
+                        <Show when={!c()?.analog && made()}>
+                          <span class="dim" title={t('ui.derived_from')}>← {made()?.from}</span>
+                        </Show>
+                        <input class="threshold" style={{ width: '5.5em' }} title={`${t('ui.threshold')}: ${t('ui.threshold_hint')}`} placeholder={t('ui.threshold')} value={def() ? thresholdText(def()!) : ''} onChange={(e) => cmd({ SetDerived: { name: def()?.name ?? `${k}_d`, from: def()?.from ?? k, threshold: e.currentTarget.value } })} />
                       </Show>
                     </td>
                     <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>

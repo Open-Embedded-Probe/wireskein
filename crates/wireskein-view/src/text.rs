@@ -458,6 +458,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A unit is up to 16 characters, without spaces or brackets",
         "単位は 16 文字まで、空白と括弧なしで",
     ),
+    ("ui.threshold", "Threshold", "閾値"),
+    (
+        "ui.threshold_hint",
+        "a digital line made from this one: 1.65, or 1.4..1.9 with hysteresis (empty: none). Analysis, the pattern search, the measurements and CSV read it",
+        "この線から作るデジタルの線: 1.65、ヒステリシス付きは 1.4..1.9（空で無し）。解析・パターン検索・測定・CSV が読む",
+    ),
+    ("ui.derived_from", "made from", "元の線"),
+    (
+        "msg.threshold",
+        "A threshold is a number, or LO..HI",
+        "閾値は数か LO..HI で",
+    ),
     ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),
     (
         "ui.csv_every_hint",

@@ -167,6 +167,31 @@ function check(ok, what) {
   await pause(300);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-synth.png') });
   check((await colours(page)) > 4, 'synth: still drawn after the input');
+  // a digital line made from the analog one by a threshold with hysteresis, typed in the channels panel: its row and
+  // lane, kept in the layout; let go again
+  await page.evaluate(() => window.__wsk.showPanel('channels'));
+  const thr = 'table.channels input.threshold';
+  check(!!(await until(() => page.evaluate((q) => !!document.querySelector(q), thr))), 'derived: the analog line\'s threshold field');
+  const typeIn = (q, v) =>
+    page.evaluate(
+      (q, v) => {
+        const i = document.querySelector(q);
+        i.value = v;
+        i.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      q,
+      v,
+    );
+  await typeIn(thr, '1.4..1.9');
+  const made = await until(() => page.evaluate(() => JSON.stringify(window.__wsk.state()?.layout?.derived ?? [])).then((d) => d.includes('A0_d') && d));
+  check(!!made && made.includes('"low":1.4') && made.includes('"high":1.9'), `derived: A0_d in the layout (${made})`);
+  check(
+    await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.order ?? []).some((r) => r.Channel === 'A0_d'))),
+    'derived: its row in the channels panel',
+  );
+  await typeIn(thr, '');
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.derived ?? []).length === 0)), 'derived: let go');
+  check((await colours(page)) > 4, 'synth: still drawn after the derived line');
   await page.close();
 }
 

@@ -41,6 +41,7 @@ pub mod capture;
 pub mod command;
 pub mod compare;
 pub mod delay;
+pub mod derived;
 pub mod digital;
 pub mod document;
 pub mod events;
