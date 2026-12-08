@@ -73,15 +73,16 @@
   linke-l103-core は Python と同じ確定の数に。直のものは `engine.rust_core`（名前で頼んだときだけ）。
   **残り**: nack・odslow・noise の SPI / I2C で Rust の確定の < 0.95 が Python より多い（18 / 19 / 20 対 15 / 5 / 13）:
   エンジンの読みの差として見る。
-- **CI dac4dd6 の誤った主張の残り**（rust-plan §69）: 直したのは Rust の MDIO（spinor-5、protomix-1018・1111 ほか
-  クロストークの横の MDIO）、赤外線の変調（両エンジン）、Python の CAN FD の速さ・I2C・SPI のおとりのデータ線。残り:
-  - 同じ形が調整用の種に出ず選べないもの: protocols-1293 + bounce 0.1（Rust の I2S 確定）、protocols-1313（両エンジン
-    の CAN 確定）、pulse-1019 + bounce 0.1（1-Wire を UART）、sdspi-1006（Rust の SPI 確定）。調整用に同じ形の生成を
-    足してから。
+- **CI dac4dd6 の誤った主張の残り**（rust-plan §69・§70）: 直したのは Rust の MDIO（spinor-5、protomix-1018・1111 ほか
+  クロストークの横の MDIO）、赤外線の変調（両エンジン）、Python の CAN FD の速さ・I2C・SPI のおとりのデータ線（§69）、
+  protocols-1293（I2S の詰め物）・1313（CAN FD の速さ）、pulse-1019（1-Wire を UART）、sdspi-1006（Rust の SPI に PWM）
+  （§70、調整用に audio・canfd・pulse-lowrate・sdspi-lowrate の組を足して選んだ）。残り:
   - SPI の役目の誤り（クロストーク）: 確かめの組の spivar-1037・1035・1021、mixed-1031、spixtalk-1090。調整用の種の
     spivar 100〜300・mixed 200〜400 + xtalk にも Python 誤確定 9・2、Rust 5・1 が残る（同じ形の調整用のデータ）。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い）、Python の
     I2S の値（xtalk、跳ねが対でないときの作り直しの見方）、Python の spivar-36 + xtalk 0.3、spixtalk-91 の MDIO 有力。
+  - §70 の調整用の組に残るもの: audio-98 + bounce 0.1（Python が I2S の線を SPI と確定）、audio-31 + bounce 0.1（Rust
+    の SPI 有力）、canfd-29 + spike 0.02（両エンジンの 1-Wire 有力）、pulse-lowrate-11 + spike 0.1（UART 有力）。
 - （済み、2026-12-08、rust-plan §68）**Rust の SPI の 3 本以上のデータ線の組に、おとりの線が入る**: 調整用に spi-xtalk
   （SPI のクロストークを受ける自走のクロックが隣）を足し、そこで選んだ: 読みのデータ線ごとに、見方の線がそのままの線と
   同じ水準にある時間の割合を点数に掛ける（一番小さいもの）。spi-xtalk の誤確定 19 → 0、確かめの組の spivar-1036 + xtalk
