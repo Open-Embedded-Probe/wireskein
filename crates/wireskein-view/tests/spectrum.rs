@@ -268,3 +268,53 @@ fn autoset_without_a_period_keeps_the_time() {
     assert_eq!(s.view().vp, before);
     assert!(s.layout.style("S").unwrap().range.is_some());
 }
+
+/// The bin nearest `f` Hz.
+fn amp_at(v: &wireskein_view::spectrum::SpectrumView, f: f64) -> f64 {
+    v.amp[(f / v.df).round() as usize]
+}
+
+#[test]
+fn the_most_held_over_the_recordings_one_after_another() {
+    // as a repeat's or a ring's captures come one after another: the same line, the second with 0.3 V at 20 kHz in
+    // place of 0.1 V at 12.5 kHz
+    let mut s = open();
+    s.apply(Command::Spectrum(SpectrumCmd::Window(Window::FlatTop)))
+        .unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::Hold(true))).unwrap();
+    let a = s.spectrum_view().unwrap();
+    assert_eq!(a.held, 1);
+    assert!((amp_at(&a, 12.5e3) - 0.1).abs() < 0.01 && amp_at(&a, 20e3) < 0.01);
+    // asked for again: not taken in twice
+    assert!(Arc::ptr_eq(&a, &s.spectrum_view().unwrap()));
+    let mut d = doc();
+    let tau = std::f64::consts::TAU;
+    let n = d.analog[0].values.len();
+    let v: Vec<f32> = (0..n)
+        .map(|k| {
+            let t = k as f64 / 100e3;
+            ((tau * 1e3 * t).sin() + 0.3 * (tau * 20e3 * t).sin()) as f32
+        })
+        .collect();
+    d.analog[0] = AnalogLine::new("S", "V", 0.0, 10.0, v);
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    let b = s.spectrum_view().unwrap();
+    assert_eq!(b.held, 2);
+    assert!((amp_at(&b, 12.5e3) - 0.1).abs() < 0.01, "{}", amp_at(&b, 12.5e3));
+    assert!((amp_at(&b, 20e3) - 0.3).abs() < 0.01, "{}", amp_at(&b, 20e3));
+    assert!(b.amp.iter().zip(&a.amp).all(|(x, y)| x >= y));
+    assert!((b.peak.unwrap().0 - 1e3).abs() <= b.df);
+    // cleared: this one alone again
+    s.apply(Command::Spectrum(SpectrumCmd::ClearHold)).unwrap();
+    let c = s.spectrum_view().unwrap();
+    assert_eq!(c.held, 1);
+    assert!(amp_at(&c, 12.5e3) < 0.01);
+    // other bins (fewer samples in each of two pieces) start it again; off, nothing held
+    s.apply(Command::Spectrum(SpectrumCmd::Segments(2))).unwrap();
+    let d = s.spectrum_view().unwrap();
+    assert_eq!((d.held, d.nfft), (1, 2048));
+    s.apply(Command::Spectrum(SpectrumCmd::Hold(false))).unwrap();
+    assert_eq!(s.spectrum_view().unwrap().held, 0);
+}

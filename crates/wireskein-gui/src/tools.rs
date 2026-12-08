@@ -1583,6 +1583,13 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         if ui.checkbox(&mut phase, tr(cx, "spectrum.phase")).changed() {
             cmds.push(Command::Spectrum(SpectrumCmd::Phase(phase)));
         }
+        let mut hold = set.hold;
+        if ui.checkbox(&mut hold, tr(cx, "spectrum.hold")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::Hold(hold)));
+        }
+        if set.hold && ui.button(tr(cx, "spectrum.hold_clear")).clicked() {
+            cmds.push(Command::Spectrum(SpectrumCmd::ClearHold));
+        }
     });
     match cx.s.spectrum_view() {
         None => {
@@ -1601,6 +1608,9 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 if v.segments > 1 {
                     let half = if v.overlap { " (50 %)" } else { "" };
                     ui.label(format!("{} × {}{half}", v.segments, v.n));
+                }
+                if v.held > 0 {
+                    ui.label(format!("{}: {}", tr(cx, "spectrum.held"), v.held));
                 }
                 if set.phase {
                     let at = v.peak.and_then(|(f, _)| v.phase_at(f));

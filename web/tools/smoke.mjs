@@ -276,6 +276,19 @@ function check(ok, what) {
     ),
     'spectrum: back to the levels on a linear axis, side by side',
   );
+  // the most held over time: zoomed in, held, the view moved (a second spectrum taken in), cleared, let go
+  await page.evaluate(() => window.__wsk.cmd('ZoomIn'));
+  await page.click('input[data-spectrum-persist]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 1)), 'spectrum: held over time');
+  await page.evaluate(() => window.__wsk.cmd({ Pan: { px: -100 } }));
+  check(
+    await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 2 && document.querySelector('[data-spectrum-held]')?.dataset.spectrumHeld === '2')),
+    'spectrum: the view moved, a second spectrum held with it',
+  );
+  await page.click('button[data-spectrum-hold-clear]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 1)), 'spectrum: what is held cleared');
+  await page.click('input[data-spectrum-persist]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 0 && !document.querySelector('[data-spectrum-held]'))), 'spectrum: hold let go');
   // autoset (≈ on the view's bar): five periods of the first analog line, the analog lines fitted to them
   const autoBack = await page.evaluate(() => window.__wsk.state()?.views?.[0]?.back ?? 0);
   await page.evaluate(() => document.querySelector('button[data-autoset]')?.click());

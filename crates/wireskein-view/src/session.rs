@@ -247,6 +247,8 @@ pub struct Session {
     /// worked out
     pub spectrum: crate::spectrum::SpectrumSet,
     pub(crate) spectrum_cache: crate::spectrum::Cache,
+    /// the spectrum held over time (`SpectrumSet::hold`)
+    pub(crate) spectrum_held: crate::spectrum::Held,
     /// the channels picked, in the order they were picked (`Command::PickChannels`): moved, grouped and dragged
     /// together
     pub picked: Vec<String>,
@@ -334,6 +336,7 @@ impl Session {
             periods: Default::default(),
             spectrum: Default::default(),
             spectrum_cache: Default::default(),
+            spectrum_held: Default::default(),
             picked: vec![],
             pattern: Default::default(),
             delays: Default::default(),

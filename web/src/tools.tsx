@@ -960,6 +960,15 @@ export function SpectrumPanel() {
           <input type="checkbox" data-spectrum-phase checked={!!p()?.phase} onChange={(e) => cmd({ Spectrum: { Phase: e.currentTarget.checked } })} />{' '}
           {t('spectrum.phase')}
         </label>
+        <label>
+          <input type="checkbox" data-spectrum-persist checked={!!p()?.hold} onChange={(e) => cmd({ Spectrum: { Hold: e.currentTarget.checked } })} />{' '}
+          {t('spectrum.hold')}
+        </label>
+        <Show when={p()?.hold}>
+          <button class="small" data-spectrum-hold-clear onClick={() => cmd({ Spectrum: 'ClearHold' })}>
+            {t('spectrum.hold_clear')}
+          </button>
+        </Show>
       </div>
       <Show when={v()} fallback={<Dim>{t('spectrum.none')}</Dim>}>
         <div class="row wrap">
@@ -979,6 +988,11 @@ export function SpectrumPanel() {
             <span data-spectrum-pieces>
               {v().segments} × {v().n}
               {v().overlap ? ' (50 %)' : ''}
+            </span>
+          </Show>
+          <Show when={v().held > 0}>
+            <span data-spectrum-held={v().held}>
+              {t('spectrum.held')}: {v().held}
             </span>
           </Show>
           <Show when={p()?.phase}>

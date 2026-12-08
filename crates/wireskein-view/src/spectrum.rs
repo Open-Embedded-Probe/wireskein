@@ -116,6 +116,10 @@ pub struct SpectrumSet {
     /// the phase drawn in place of the levels
     #[serde(default)]
     pub phase: bool,
+    /// each bin's most kept across the spectra worked out one after another (`Held`: the captures of a ring or a
+    /// repeat, the view moved), until cleared or what the bins are changes
+    #[serde(default)]
+    pub hold: bool,
 }
 
 fn one() -> usize {
@@ -136,6 +140,7 @@ impl Default for SpectrumSet {
             overlap: false,
             log_freq: false,
             phase: false,
+            hold: false,
         }
     }
 }
@@ -164,6 +169,10 @@ pub enum SpectrumCmd {
     LogFreq(bool),
     /// the phase drawn in place of the levels
     Phase(bool),
+    /// each bin's most kept across the spectra worked out one after another (off: let go)
+    Hold(bool),
+    /// what is held let go: the next spectrum starts it again
+    ClearHold,
 }
 
 /// How the pieces are cut and put together (`spectrum_of`).
@@ -262,6 +271,8 @@ pub struct SpectrumView {
     pub peak: Option<(f64, f64)>,
     /// the same read between the bins (`fine_peak`)
     pub fine: Option<(f64, f64)>,
+    /// the spectra whose bins' most this is (`SpectrumSet::hold`; 0: not held, this one alone)
+    pub held: usize,
 }
 
 impl SpectrumView {
@@ -536,10 +547,7 @@ pub fn spectrum_of(
         }
     }
     let df = fs / nfft as f64;
-    let peak = (1..amp.len())
-        .max_by(|&a, &b| amp[a].total_cmp(&amp[b]))
-        .map(|k| (k as f64 * df, amp[k]));
-    let fine = peak.map(|(f, _)| fine_peak(&amp, (f / df).round() as usize, df));
+    let (peak, fine) = peaks(&amp, df);
     SpectrumView {
         line: line.into(),
         unit: unit.into(),
@@ -555,7 +563,19 @@ pub fn spectrum_of(
         phase,
         peak,
         fine,
+        held: 0,
     }
+}
+
+/// The highest bin above 0 Hz of `amp` (its frequency and amplitude), and the same read between the bins
+/// (`fine_peak`).
+type Peaks = (Option<(f64, f64)>, Option<(f64, f64)>);
+fn peaks(amp: &[f64], df: f64) -> Peaks {
+    let peak = (1..amp.len())
+        .max_by(|&a, &b| amp[a].total_cmp(&amp[b]))
+        .map(|k| (k as f64 * df, amp[k]));
+    let fine = peak.map(|(f, _)| fine_peak(amp, (f / df).round() as usize, df));
+    (peak, fine)
 }
 
 /// Bin `k`'s peak read between the bins: the top of the parabola through the natural logarithms of its amplitude and
@@ -648,6 +668,75 @@ impl Cache {
     }
 }
 
+/// What a held spectrum's bins are: two spectra are held together only when they are the same (the line, its unit,
+/// the rate, the transform's points, the window and the pieces).
+#[derive(Clone, Debug, PartialEq)]
+struct Bins {
+    line: String,
+    unit: String,
+    fs: u64,
+    nfft: usize,
+    window: Window,
+    segments: usize,
+    max_hold: bool,
+    overlap: bool,
+}
+
+struct HeldNow {
+    bins: Bins,
+    /// the last spectrum taken in (one asked for again is not taken in twice)
+    last: Key,
+    view: Arc<SpectrumView>,
+}
+
+/// The spectrum held over time (`SpectrumSet::hold`): each bin's most of the spectra worked out one after another
+/// while it is on, the phase the last one's. A spectrum whose bins are not the held one's starts it again.
+#[derive(Default)]
+pub struct Held(Mutex<Option<HeldNow>>);
+
+impl Held {
+    /// `v` (worked out from `key`) taken in: the held spectrum with it.
+    pub fn take(&self, key: &Key, v: &Arc<SpectrumView>) -> Arc<SpectrumView> {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let bins = Bins {
+            line: v.line.clone(),
+            unit: v.unit.clone(),
+            fs: v.fs.to_bits(),
+            nfft: v.nfft,
+            window: key.window,
+            segments: v.segments,
+            max_hold: v.max_hold,
+            overlap: v.overlap,
+        };
+        let (amp, held) = match g.as_ref() {
+            Some(h) if h.bins == bins && h.last == *key => return h.view.clone(),
+            Some(h) if h.bins == bins => {
+                let amp = h.view.amp.iter().zip(&v.amp).map(|(a, b)| a.max(*b)).collect();
+                (amp, h.view.held + 1)
+            }
+            _ => (v.amp.clone(), 1),
+        };
+        let (peak, fine) = peaks(&amp, v.df);
+        let view = Arc::new(SpectrumView {
+            amp,
+            peak,
+            fine,
+            held,
+            ..(**v).clone()
+        });
+        *g = Some(HeldNow {
+            bins,
+            last: key.clone(),
+            view: view.clone(),
+        });
+        view
+    }
+    /// What is held let go.
+    pub fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // the session's side
 
@@ -704,7 +793,7 @@ impl Session {
             max_hold: self.spectrum.max_hold,
             overlap: self.spectrum.overlap,
         };
-        Some(self.spectrum_cache.get(key, || {
+        let v = self.spectrum_cache.get(key.clone(), || {
             let (g, o) = a.map64;
             let v: Vec<f64> = a.values[k0..k1].iter().map(|&v| v as f64 * g + o).collect();
             let set = &self.spectrum;
@@ -714,7 +803,12 @@ impl Session {
                 overlap: set.overlap,
             };
             spectrum_of(&a.name, &a.unit, &v, fs, set.window, truncated, pieces)
-        }))
+        });
+        Some(if self.spectrum.hold {
+            self.spectrum_held.take(&key, &v)
+        } else {
+            v
+        })
     }
 
     pub(crate) fn apply_spectrum(&mut self, c: SpectrumCmd) -> Result<(), String> {
@@ -742,6 +836,11 @@ impl Session {
             SpectrumCmd::Overlap(on) => self.spectrum.overlap = on,
             SpectrumCmd::LogFreq(on) => self.spectrum.log_freq = on,
             SpectrumCmd::Phase(on) => self.spectrum.phase = on,
+            SpectrumCmd::Hold(on) => {
+                self.spectrum.hold = on;
+                self.spectrum_held.clear();
+            }
+            SpectrumCmd::ClearHold => self.spectrum_held.clear(),
             SpectrumCmd::Marker { which, freq } => {
                 if which > 1 || freq.is_some_and(|f| !(f.is_finite() && f >= 0.0)) {
                     return Err("a marker is 0 or 1, at a frequency of 0 Hz or more".into());
