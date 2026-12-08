@@ -235,6 +235,43 @@ def bus_free(e: dict, allow: int = 2) -> float | None:
     return int(free) / len(stops)
 
 
+REST = 8.0          # half periods: a high run of the clock this long is a rest (I2C's clock_rests) ...
+FREE_CLOCK = 0.5    # ... else a free clock's changes inside chance frames: about half of them (none counts) ...
+HELD = 0.9          # ... a master's clock inside its frames, this share or more (whole)
+
+
+def clock_rests(e: dict) -> float | None:
+    """A master clocks its transfers only, its clock resting high between a STOP and the next START: a clock that
+    never rests (no high run of REST of its half period, from its longer runs, the capture's ends included) is
+    weighed by the share of its changes inside the frames (from the condition opening one to the next condition, an
+    open one to the end), FREE_CLOCK (a free clock's, its conditions another line's chance changes while it is high)
+    counting none, HELD whole. None: not known. (The Rust core's i2c `rests`.)"""
+    from .views import _half
+    fr, sb = e["frames_obj"], e["bits"]
+    cap = getattr(sb, "view", None)
+    ev = list(fr.events or [])
+    if cap is None or not ev:
+        return None
+    ch = cap.channel(sb.clock)
+    ce = np.asarray(ch.edges, np.int64)
+    if len(ce) < 2:
+        return 1.0
+    _, length, level = K.runs(ce, int(ch.initial), int(cap.n_samples))
+    if np.any((level == 1) & (length >= REST * _half(ce))):
+        return 1.0
+    inside, cur = 0, None
+    for kind, t in ev:
+        if cur is not None:
+            inside += int(np.searchsorted(ce, t, side="right") - np.searchsorted(ce, cur))
+            cur = None
+        if kind in ("S", "Sr"):
+            cur = t
+    if cur is not None:
+        inside += int(len(ce) - np.searchsorted(ce, cur))
+    held = inside / len(ce)
+    return float(np.clip((held - FREE_CLOCK) / (HELD - FREE_CLOCK), 0.0, 1.0))
+
+
 def data_per_bit(e: dict) -> float | None:
     """Inside the frames, the most changes a data line makes per bit sampled (changes closer than a quarter of the
     clock's period merged: a bounce is one). Data on a clock edge changes at most once a bit, alternating bits
@@ -262,6 +299,41 @@ def data_per_bit(e: dict) -> float | None:
         changes = int((np.searchsorted(de, s1, side="left") - np.searchsorted(de, s0, side="right")).sum())
         worst = max(worst, changes / bits)
     return worst
+
+
+def data_held(e: dict) -> dict[str, float] | None:
+    """Inside the frames, of each data line the share of its bits sampled at a level it held a quarter of the clock's
+    period before the sampling edge (data set up on the other edge, as SPI's is), by line. A line that only carries
+    the clock's crosstalk (a pulse of a sample or two at its edges, on a free clock aliased) reads its bits from those
+    pulses and holds none of them. Only a line changing more often than the clock is measured (a free clock aliased
+    under the bus's crosstalk: synth-spixtalk's decoys, 10-40 times the clock's changes); a slower one is 1.0. None:
+    not known."""
+    fr, sb = e["frames_obj"], e["bits"]
+    cap = getattr(sb, "view", None)
+    if cap is None or not len(fr.bounds) or not sb.data:
+        return None
+    t = np.asarray(sb.t, np.int64)
+    b = np.asarray(fr.bounds, np.int64).reshape(-1, 2)
+    idx = np.concatenate([np.arange(x, y) for x, y in b]) if len(b) else np.zeros(0, np.int64)
+    if len(idx) < 8:
+        return None
+    ci = e["survey"].clocks.get(sb.clock) if e.get("survey") is not None else None
+    period = ci.period if ci is not None and ci.period else (float(np.median(np.diff(t))) if len(t) > 1 else 0.0)
+    q = max(1, int(round(period / 4)))
+    at, before = t[idx], t[idx] - q
+    held = {}
+    clock_changes = len(cap.channel(sb.clock).edges)
+    for d in sb.data:
+        ch = cap.channel(d)
+        de = np.asarray(ch.edges, np.int64)
+        if len(de) <= clock_changes:
+            # (a line changing no more often than the clock is let be: a real data line's bits under a
+            # neighbour's crosstalk miss their level as often as the crosstalk hits them - MOSI at 0.7 beside a
+            # clock with crosstalk on 30 % of its edges, synth-mixed-256 + xtalk:0.3, its bus read without it)
+            held[d] = 1.0
+            continue
+        held[d] = float(np.mean(K.level_at(de, int(ch.initial), at) == K.level_at(de, int(ch.initial), before)))
+    return held
 
 
 STATIC_SHARE = 0.95        # ... one value this share of every data pin's words at least
@@ -861,6 +933,16 @@ class DeclarativePlugin:
             if fb is not None:
                 score *= fb
                 evidence["bus_free"] = fb
+        held = data_held(evidence) if "data_held" in terms else None
+        if held and min(held.values()) < 1.0:
+            # (the reading as sure as its least held line; the lines' shares kept for staged's reading without it)
+            score *= min(held.values())
+            evidence["data_held"] = min(held.values())
+        if "clock_rests" in terms:
+            r = clock_rests(evidence)
+            if r is not None and r < 1.0:
+                score *= r
+                evidence["clock_rests"] = r
         if "data_once_a_bit" in terms:
             # a data line changing about twice a bit inside the frames is a clock, not data on this clock's edge
             r = data_per_bit(evidence)
@@ -898,8 +980,11 @@ class DeclarativePlugin:
             cov = startstop_coverage(whole_fr, getattr(sb, "view", c.cap))
             if cov is not None:
                 m["bit_coverage"] = cov
-        return [Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}, roles,
-                     Stream("records", records), m, layer_score=score, total=score)]
+        node = Node(self.name, {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}, roles,
+                    Stream("records", records), m, layer_score=score, total=score)
+        if held:
+            node.held = held
+        return [node]
 
     # ---------------- layout-based ----------------
     def _layouts(self):
@@ -1145,6 +1230,10 @@ class DeclarativePlugin:
             clk = c.sv.clocks[sb.clock].clock_score
             pair = float(min(c.sv.pairs[(sb.clock, d)].data_score for d in sb.data))
             clk, pair = view_clk_pair(c, sb, clk, pair)
+            # (a data line keeping to the clock less than the protocol's data does: no reading - MDIO's, as the Rust
+            # core's mdio::DATA_KEEPS: a line mostly idling high meets the preamble's ones by itself)
+            if pair < float(sp.get("score", {}).get("data_keeps", 0.0)):
+                return []
             score *= (0.5 + 0.5 * clk) * (0.5 + 0.5 * pair)
             m.update(clk=clk, pair=pair)
         if "degenerate" in sp.get("score", {}).get("terms", []):

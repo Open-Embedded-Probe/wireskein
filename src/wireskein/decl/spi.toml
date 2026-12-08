@@ -31,4 +31,7 @@ evidence_scale = 5     # q(words, 5): the fitting frames count the quantity as w
 # a frame fits "8n" by chance 1 in 8: count fitting frames as evidence, so a CS window that holds a whole other bus
 # (one frame) does not tie with the real framing. I2C does not need it: START/STOP delimit its frames.
 count_frames = true
-terms = ["select_boundary", "degenerate", "single_frame_penalty", "data_once_a_bit"]   # provided by the core
+# data_held: each data line's bits sampled at a level it held a quarter period before the edge (crosstalk pulses at
+# the clock's edges on an aliased free clock hold none; a line changing no more often than the clock is let be:
+# rust plan notes §69)
+terms = ["select_boundary", "degenerate", "single_frame_penalty", "data_once_a_bit", "data_held"]   # provided by the core

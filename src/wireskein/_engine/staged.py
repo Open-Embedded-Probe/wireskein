@@ -1109,6 +1109,68 @@ I2C_SETTLE = 7      # ticks: a change's bounces within this of it taken as one (
 I2C_SETTLE_PERIODS = 2   # the clock around this many times I2C_SETTLE a period or more: bounces merged there
 
 
+def i2c_rests_high(cap, sv, pin: str) -> bool:
+    """Whether a line may be an I2C bus's: pulled up, it idles high (its idle level, its level as the capture starts -
+    a bus left held low at its end - or its longest run's: a piece of a busy bus, SDA low more than high). A clock
+    idling low (an SPI's in mode 0 or 1) is no SCL, nor a line low at rest an SDA; the Rust core's i2c::candidates."""
+    ch = cap.channel(pin)
+    if sv.features[pin].idle_level == 1 or int(ch.initial) == 1:
+        return True
+    _, length, level = K.runs(np.asarray(ch.edges), int(ch.initial), int(cap.n_samples))
+    # (of runs as long, the last: Rust's max_by_key)
+    return bool(level[len(length) - 1 - int(np.argmax(length[::-1]))] == 1)
+
+
+def i2c_fewer_clock(cap, scl: str, sda: str) -> bool:
+    """Whether a "SCL" changes less than half as often as its "SDA", as the lines are and as they settle (pulses under
+    4 samples out: spikes, crosstalk): no I2C's, whose clock changes twice a bit and its data once at most."""
+    a, b = np.asarray(cap.channel(scl).edges), np.asarray(cap.channel(sda).edges)
+    return 2 * len(K.deglitch(a, 4)) < len(K.deglitch(b, 4)) and 2 * len(a) < len(b)
+
+
+def same_time(a, b, n: int) -> float:
+    """The share of the capture's n samples in which line b (a view of a) is at the level a is: the level differs
+    between every other change of the changes not both have. (The Rust core's spi::same_time.)"""
+    if n <= 0:
+        return 1.0
+    sym = np.setxor1d(np.asarray(a.edges, np.int64), np.asarray(b.edges, np.int64))
+    points = np.clip(np.concatenate(([0], sym, [n])), 0, n)
+    first = int(int(a.initial) != int(b.initial))
+    w = np.diff(points)
+    return 1.0 - float(w[(np.arange(len(w)) + first) % 2 == 1].sum()) / n
+
+
+def _spi_data_kept(nodes, cap, view_cap, data) -> None:
+    """An SPI reading of a view is as sure as its least kept data line: each data line as the view cleaned it against
+    the line as captured, the share of the time it is that line. Cleaning takes out noise, pulses of little time; a
+    line made of runs that short (a free clock faster than the bus's half) is rubbed out to a flat line the bus clock's
+    crosstalk leaves a few changes on, read as one more data line (the Rust core's evidence.data_kept, rust plan notes
+    §68, §69)."""
+    if not nodes:
+        return
+    kept = min((same_time(cap.channel(d), view_cap.channel(d), int(cap.n_samples)) for d in data), default=1.0)
+    if kept < 1.0:
+        for n in nodes:
+            n.layer_score *= kept
+            n.total *= kept
+            n.metrics["data_kept"] = kept
+
+
+def _spi_without_unheld(nodes, g, groups: list) -> None:
+    """An SPI reading of three data lines or more of which one does not hold its level up to the sampling edges (its
+    bits read from the clock's crosstalk: declarative.data_held) is read again without that line, a group of its own
+    added to `groups` (the taxonomy's variants keep every line keeping to the clock together, or each alone): the
+    lines that are the bus's read together, their reading weighed against the whole one's."""
+    for n in nodes:
+        held = getattr(n, "held", None)
+        if not held or min(held.values()) >= 1.0:
+            continue
+        worst = min(held, key=lambda d: (held[d], d))
+        rest = tuple(d for d in g.data if d != worst)
+        if not any(x.kind == "sync" and x.clock == g.clock and x.data == rest and x.select == g.select for x in groups):
+            groups.append(replace(g, data=rest))
+
+
 def i2c_settled_view(cap, g, memo: dict):
     """I2C's lines with each change's bounces within I2C_SETTLE ticks of its first change taken as one
     (kernels.settled), where the clock around is slow enough (I2C_SETTLE_PERIODS times the window a period: its half
@@ -1686,7 +1748,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     seen = set()
     gv_memo: dict = {}          # the glitch views' shared work, this analysis only
     run_sync = not allowed or bool(allowed & SYNC)
-    for g in [*tx.groups, *_hinted_groups(pin_hint, c.sv, tx.groups, (hints or {}).get("buses"))]:
+    groups = [*tx.groups, *_hinted_groups(pin_hint, c.sv, tx.groups, (hints or {}).get("buses"))]
+    for g in groups:        # (groups added on the way: an SPI's data lines without the one least held, below)
         if g.kind != "sync" or not run_sync or not group_ok(g):
             continue
         key = (g.clock, g.data, g.select)
@@ -1697,7 +1760,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         # I2C reads the lines as an I2C input sees them (its spike filter, its hysteresis: timing.i2c_input), the
         # only reading such a device makes of them; the other plugins the views above
         i2c_view, i2c_only = None, False
-        if not g.select and len(g.data) == 1 and any(p.name == "i2c" for p in by_type.get("frames.startstop", [])):
+        # (I2C's lines idle high, pulled up, and SCL changes twice a bit where SDA changes once at most: a group of a
+        # line at rest low, or of a "SDA" changing more than twice as often as its "SCL", as they are and as they
+        # settle, is read by the other plugins only; the Rust core's i2c::candidates)
+        i2c_lines = (not g.select and len(g.data) == 1
+                     and all(i2c_rests_high(cap, c.sv, p) for p in (g.clock, g.data[0]))
+                     and not i2c_fewer_clock(cap, g.clock, g.data[0]))
+        if i2c_lines and any(p.name == "i2c" for p in by_type.get("frames.startstop", [])):
             hint = {**_given(settings, "i2c", [g.clock, g.data[0]]), **pin_hint.get(g.clock, {})}
             spike = float(hint.get("spike_max_s") or timing.I2C_SPIKE_S)       # a check's spike_max_s
             iv, changed = timing.i2c_input(cap, g.clock, g.data[0], spike, freq_hz=hint.get("freq_hz"))
@@ -1801,8 +1870,14 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             continue
                         if p.name != "i2c" and k in ("i2c_input", "i2c_settled"):
                             continue
+                        if p.name == "i2c" and not i2c_lines:
+                            continue
                         runs += 1
                         got = p.run(c, fr if getattr(p, "open_tail", False) else fr.closed(), g)
+                        if p.name == "spi" and view_cap is not cap:
+                            _spi_data_kept(got, cap, view_cap, g.data)
+                        if p.name == "spi" and len(g.data) >= 3:
+                            _spi_without_unheld(got, g, groups)
                         for n in got:
                             # the engine keeps the typed inputs (references) for
                             # consumers that want intermediate layers (GUI)

@@ -48,3 +48,6 @@ fields = [
 
 [score]
 terms = ["degenerate"]
+# MDIO keeps to MDC this well at least (the pair's data score; the Rust core's mdio::DATA_KEEPS): a line mostly idling
+# high (a PS/2 clock) sampled by a free clock meets the preamble's ones by itself (rust plan notes §69)
+data_keeps = 0.5
