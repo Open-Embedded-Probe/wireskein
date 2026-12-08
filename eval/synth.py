@@ -94,6 +94,49 @@ class Builder:
         self.fastest = max(self.fastest, cfg["baud"])
         self.t_end = max(self.t_end, t)
 
+    def add_answers(self, idx: int) -> None:
+        """An instrument's short numeric answers on a UART (a meter asked again and again: rust plan notes §66, §68):
+        four answers of digits and signs - integers, decimals, exponents, two numbers run together - each sent in
+        turn some 24 times, with or without the questions on a line of their own. Few distinct characters, the same
+        few answers again: its falling edges once held SENT messages whose CRC held by chance."""
+        r = self.rng
+        baud = float(r.choice([9600, 10_000, 19200, 38400, 57600, 115200])) * (1 + r.uniform(-0.01, 0.01))
+
+        def number() -> str:
+            kind = int(r.integers(0, 5))
+            sign = str(r.choice(["", "-", "+"]))
+            if kind == 0:
+                return f"{sign}{int(r.integers(0, 10 ** int(r.integers(1, 5))))}"
+            if kind == 1:
+                return f"{sign}{r.uniform(0, 1000):.{int(r.integers(1, 4))}f}"
+            if kind == 2:
+                return f"{sign}{r.uniform(1, 10):.{int(r.integers(2, 6))}E}"
+            if kind == 3:      # two numbers run together (a value and its exponent sent apart, a range)
+                return f"{sign}{r.uniform(1, 10):.2f}E{int(r.integers(-9, 10)):+03d}{int(r.integers(-9, 10)):+03d}"
+            return f"{sign}{r.uniform(0, 100):.{int(r.integers(1, 4))}f},{sign}{r.uniform(0, 100):.1f}"
+        end = str(r.choice(["\n", "\r\n"]))
+        answers = [(number() + end).encode() for _ in range(4)]
+        ask = bool(r.random() < 0.5)
+        rx = self.wave(f"meter{idx}_rx", 1)
+        tx = self.wave(f"meter{idx}_tx", 1) if ask else None
+        q = str(r.choice(["MEAS?", "READ?", "VAL?", ":FETC?"])).encode() + end.encode()
+        t, sent, asked = r.uniform(0.2e-3, 2e-3), b"", b""
+        for k in range(int(r.integers(16, 32))):
+            if tx is not None:
+                t = gen.uart(tx, t, q, baud) + r.uniform(2, 20) / baud * 10
+                asked += q
+            a = answers[k % 4]
+            t = gen.uart(rx, t + r.uniform(0, 5e-3), a, baud) + r.uniform(5e-3, 25e-3)
+            sent += a
+        params = {"baud": baud, "data_bits": 8, "parity": "none", "stop_bits": 1.0, "idle": 1, "bit_order": "lsb"}
+        self.buses.append({"protocol": "uart", "roles": {"data": f"meter{idx}_rx"}, "params": params,
+                           "expect": {"bytes": sent.hex()}})
+        if tx is not None:
+            self.buses.append({"protocol": "uart", "roles": {"data": f"meter{idx}_tx"}, "params": params,
+                               "expect": {"bytes": asked.hex()}})
+        self.fastest = max(self.fastest, baud)
+        self.t_end = max(self.t_end, t)
+
     def add_i2c(self, idx: int) -> None:
         r = self.rng
         freq = float(r.choice([100e3, 100e3, 400e3, 1e6])) * (1 + r.uniform(-0.05, 0.05))
@@ -956,6 +999,22 @@ STRESS = {
 }
 
 
+def _crosstalk(cap: Capture, src: str, dst: str, share: float, rng) -> Capture:
+    """`dst` taking a share of `src`'s edges as one-sample pulses, in the edge's own sample or the next (coupling
+    between neighbouring wires, as a sampled probe shows it)."""
+    se = np.asarray(cap.channel(src).edges, np.int64)
+    g = se[rng.random(len(se)) < share]
+    g = g + rng.integers(0, 2, len(g))
+    g = g[(g >= 1) & (g < cap.n_samples - 1)]
+    out = []
+    for ch in cap.channels:
+        if ch.name == dst:
+            u, c = np.unique(np.concatenate([np.asarray(ch.edges, np.int64), g, g + 1]), return_counts=True)
+            ch = Channel(ch.name, ch.initial, u[c % 2 == 1], ch.step, ch.phase)
+        out.append(ch)
+    return Capture(cap.rate, cap.n_samples, out)
+
+
 def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              rate: float | None = None) -> tuple[Capture, dict]:
     """rate: sample at this rate instead of the seed's (the random draws are the same either way, so the traffic is
@@ -966,17 +1025,29 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     b._deferred = []
     kinds = {"mixed": ["uart", "i2c", "spi"], "uart": ["uart"], "i2c": ["i2c"], "spi": ["spi"],
              "uartlike": ["uart", "lin", "dmx"], "duplex": ["scpi", "scpi", "uart"],
-             "upper": ["uart_upper"], "spinor": ["spinor", "spi"], "sdspi": ["sdspi"],
+             "upper": ["uart_upper"], "answers": ["answers"], "spinor": ["spinor", "spi"], "sdspi": ["sdspi"],
              "swd": ["swd"], "can": ["can"], "swdcan": ["swd", "can", "spi", "uart"],
              "pulse": ["onewire", "rgb", "uart"], "ir": ["nec"],
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
-             "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"]}[profile]
+             "spixtalk": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"]}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
-             else int(rng.integers(2, 4)) if profile == "protomix" else 0 if profile in ("spivar", "protocols") else 1)
+             else int(rng.integers(2, 4)) if profile == "protomix" else 0 if profile in ("spivar", "spixtalk", "protocols")
+             else 1)
     for i in range(n_bus):
         getattr(b, "add_" + str(rng.choice(kinds)))(i)
     if profile == "spivar":                     # the shapes in turn, so that any run of seeds covers them all
         b.add_spi_variant(1, SPI_VARIANTS[seed % len(SPI_VARIANTS)])
+    coupled = None
+    if profile == "spixtalk":
+        # an SPI bus beside a free-running clock routed next to its clock: the clock takes the SPI clock's edges as
+        # crosstalk (rust plan notes §64, §68: such a line kept to the SPI clock as data and joined the bus). One
+        # selection around everything every other seed (spivar-1036's shape), the other shapes in turn between
+        b.add_spi_variant(1, "session1" if seed % 2 == 0 else SPI_VARIANTS[(seed // 2) % len(SPI_VARIANTS)])
+        f = float(rng.choice([100e3, 250e3, 1e6, 2e6]))
+        w = b.wave("xclk", 0)
+        b.decoys.append({"kind": "clock", "channel": "xclk", "freq": f, "crosstalk_from": "spi1_clk"})
+        b._deferred.append(lambda t1, w=w, f=f: gen.pwm(w, 0, t1, f, 0.5))
+        coupled = ("spi1_clk", "xclk", float(rng.uniform(0.1, 0.5)))
     if profile == "protocols":                  # one bus, the protocols in turn (any run of seeds covers them all)
         getattr(b, "add_" + PROTOCOLS[seed % len(PROTOCOLS)])(0)
     for i in range(int(rng.integers(0, 4))):
@@ -1011,6 +1082,8 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
                     if w.times}
     t_start = float(rng.uniform(0, st["cut"]) * b.t_end) if "cut" in st else 0.0
     cap = gen.quantize(b.waves, rate, t_end, rng, jitter_s=jitter, glitches=glitches, t_start=t_start)
+    if coupled is not None:
+        cap = _crosstalk(cap, *coupled, rng)
     anon, mapping = anonymize(cap, seed)
     back = {v: k for k, v in mapping.items()}
 

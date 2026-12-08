@@ -311,6 +311,18 @@ sources = ["gen:spivar[1000:1100]"]
 transforms = ["", "xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]   # each case clean and with crosstalk (a tick after the neighbour's edge, or in its sample or the next)
 
+[suite.spi-xtalk]
+role = "tune"
+about = "an SPI bus beside a free-running clock that takes the SPI clock's edges as crosstalk (eval/synth.py's spixtalk: one-sample pulses on 10-50 % of the clock's edges, in the edge's sample or the next; one selection around everything every other seed, the other shapes in turn): a decoy that keeps to the SPI clock as data, the shape of spivar-1036 + xtalk:0.3's wrong confirmation (rust plan notes §64, §68)"
+sources = ["gen:spixtalk[0:100]"]
+transforms = [""]
+
+[suite.spi-xtalk-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:spixtalk[1000:1100]"]
+transforms = [""]
+
 [suite.spi-checked]
 role = "tune"
 about = "SPI whose upper reading checks what it read (eval/synth.py's sdspi: an SD card in SPI mode, CRC on, every command its CRC7 and every data block its CRC16, fixed content; spinor: a JEDEC flash, a device pack's commands, half the cases another SPI), clean and with data bits flipped at the clock's edges (dflip: the frames whole, the values wrong): what an upper reading's checks tell of a reading (L7, rust plan notes §61)"
@@ -338,6 +350,20 @@ about = "the same, other seeds"
 sources = ["gen:uartlike[1000:1060]"]
 transforms = ["", "spike:0.1", "spike:0.3", "xtalk:0.3", "bounce:0.1", "bounce:0.5"]
 cycle = [["spike:0.1", "spike:0.3"], ["bounce:0.1", "bounce:0.5"]]
+
+[suite.answers]
+role = "tune"
+about = "an instrument's short numeric answers on a UART (eval/synth.py's answers: four answers of digits and signs, each sent in turn some 24 times, half the cases with the questions on a line of their own), clean and with noise: few distinct characters sent again and again, once read as SENT or SWIO by chance or not at all (rust plan notes §66, §68)"
+sources = ["gen:answers[0:100]"]
+transforms = ["", "spike:0.1", "bounce:0.1"]
+cycle = [["spike:0.1", "bounce:0.1"]]
+
+[suite.answers-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:answers[1000:1100]"]
+transforms = ["", "spike:0.1", "bounce:0.1"]
+cycle = [["spike:0.1", "bounce:0.1"]]
 
 [suite.pulse]
 role = "tune"
