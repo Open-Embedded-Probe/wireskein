@@ -50,6 +50,7 @@ from .scoring import DefaultScorer, degenerate, two_values
 from .stack import Node, Stream, explanations
 from .taxonomy import classify
 from .declarative import load_all
+from .export import _hex, ten_bit
 from .rvswd import SwioPlugin
 
 
@@ -81,6 +82,15 @@ def i2c_addresses(txs: list[dict]) -> float | None:
     top2 = float(np.sort(cnt)[::-1][:2].sum() / len(txs))
     acked = float(np.mean([t.get("addr_ack", False) for t in txs]))
     return top2 * (1 - 0.5 ** (len(txs) / 3)) * (1.0 if acked > 0 else 0.3)
+
+
+def ten_bit_items(items: list[dict]) -> list[dict]:
+    """An I2C reading's transactions with 10-bit addresses (export.ten_bit, as the hints' `addr_bits` 10 has them
+    written): its address and its acknowledgement, the fields i2c_addresses reads."""
+    return ten_bit([{"addr": t.get("addr"), "rw": t.get("rw"), "addr_ack": t.get("addr_ack"),
+                     "bytes": _hex(t.get("bytes", [])), "acks": [bool(x) for x in t.get("acks", [])],
+                     **({"start_cond": t["start_cond"]} if "start_cond" in t else {})}
+                    for t in items if "addr" in t])
 
 
 def regrade(c: Claim, total: float, margin: float) -> str:
@@ -1917,9 +1927,11 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     # (i2c_addresses); it lifts a weak reading before the claims are chosen. The upper stage (upper layers, a UART
     # pair's exchanges, device packs, SD on SPI, RISC-V's DM, protocols of others) reads the claims chosen here,
     # apart from this engine (wireskein._upper, wireskein._engines)
+    # (a bus the hints say addresses with 10 bits counts its targets so: a target's two address bytes one address, not
+    # the 11110xx0 every 10-bit target shares; the Rust core's the same)
     for n in roots:
         if n.analyzer == "i2c" and n.output is not None:
-            d = i2c_addresses(n.output.items)
+            d = i2c_addresses(ten_bit_items(n.output.items) if n.params.get("addr_bits") == 10 else n.output.items)
             if d is not None:
                 n.metrics["addresses"] = round(d, 4)
                 n.total = n.layer_score + 0.5 * (1 - n.layer_score) * d * n.layer_score

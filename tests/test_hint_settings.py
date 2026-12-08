@@ -252,6 +252,31 @@ def test_i2c_ten_bit_addresses_given(engine, monkeypatch, i2c_ten):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
+def test_i2c_ten_bit_address_term(engine, monkeypatch, tmp_path):
+    """The address term (a real bus talks to few addresses, again and again) counts a bus's targets as the hints'
+    `addr_bits` 10 reads them: two 10-bit targets of the same high bits (0x2A5, 0x2B0) are two addresses, not the one
+    11110100 they share; with two 7-bit targets, 16 writes: 7 bits 0x7A 8, 0x50 4, 0x51 4 (the two busiest 3 / 4),
+    10 bits 4 each (1 / 2)."""
+    _engine(engine, monkeypatch)
+    scl, sda = gen.Wave(1), gen.Wave(1)
+    txs = []
+    for k in range(4):
+        txs += [{"addr": 0x7A, "rw": "write", "bytes": [0xA5, k]}, {"addr": 0x7A, "rw": "write", "bytes": [0xB0, k]},
+                {"addr": 0x50, "rw": "write", "bytes": [1, k]}, {"addr": 0x51, "rw": "write", "bytes": [2, k]}]
+    t = gen.i2c(scl, sda, 1e-4, txs, 100e3)
+    p = tmp_path / "i2c10x2.wireskein"
+    _save(p, gen.quantize({"SCL": scl, "SDA": sda}, 4e6, t + 1e-4, np.random.default_rng(0)))
+    seen = 1 - 0.5 ** (16 / 3)
+    i2c = lambda cl: [c for c in cl if c["protocol"] == "i2c"]        # noqa: E731
+    [c] = i2c(_claims(p))
+    assert c["evidence"]["addresses"] == round(0.75 * seen, 4)
+    [c] = i2c(_claims(p, {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"},
+                                      "params": {"addr_bits": 10}}]}))
+    assert sorted({t["addr"] for t in c["layers"]["transactions"]}) == [0x50, 0x51, 0x2A5, 0x2B0]
+    assert c["evidence"]["addresses"] == round(0.5 * seen, 4)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
 def test_can_read_at_the_bitrate_given(engine, monkeypatch, tmp_path):
     """CAN's bitrate given reads the line at it (as a UART's baud), not at the bit time its runs give."""
     _engine(engine, monkeypatch)

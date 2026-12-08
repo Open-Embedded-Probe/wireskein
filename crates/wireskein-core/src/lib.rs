@@ -320,7 +320,12 @@ pub fn candidates_of(view: &View, h: &Hints) -> Vec<Candidate> {
             .collect();
     }
     let mut cands = uart::candidates_with(view, &h.uart_given());
-    cands.extend(i2c::candidates_named(view, &h.i2c_named, &h.i2c_freq()));
+    cands.extend(i2c::candidates_named(
+        view,
+        &h.i2c_named,
+        &h.i2c_freq(),
+        &h.i2c_ten_bit_lines(),
+    ));
     cands.extend(spi::candidates_given(view, &h.spi_given()));
     let groups = clocked::groups(view);
     let mut specific = mdio::candidates(view);
@@ -786,6 +791,24 @@ impl Hints {
                 .is_none_or(|b| near(c.params.get("bitrate").and_then(|v| v.as_f64()), b)),
             _ => true,
         }
+    }
+
+    /// The lines of the I2C buses the hints say address their targets with 10 bits (`addr_bits`: 10).
+    pub fn i2c_ten_bit_lines(&self) -> std::collections::BTreeSet<String> {
+        let mut out = std::collections::BTreeSet::new();
+        for s in self.settings.iter().filter(|s| s.protocol == "i2c") {
+            for l in s.roles.values() {
+                if self
+                    .given("i2c", [l.as_str()])
+                    .get("addr_bits")
+                    .and_then(|v| v.as_f64())
+                    == Some(10.0)
+                {
+                    out.insert(l.clone());
+                }
+            }
+        }
+        out
     }
 
     /// An I2C reading the hints say addresses its targets with 10 bits (`addr_bits`: 10).

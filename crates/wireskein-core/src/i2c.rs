@@ -329,12 +329,12 @@ fn fits(n: usize) -> bool {
 
 /// The I2C reading of (scl, sda), or None where nothing frames.
 pub fn read(view: &View, scl: &Channel, sda: &Channel) -> Option<Candidate> {
-    read_restored(view, scl, sda, &[])
+    read_restored(view, scl, sda, &[], false)
 }
 
 /// The I2C reading of (scl, sda) where the clocks at `restored` were put back (`i2cin::input`): each transaction
 /// holding one tells it (`restored`, as Python's `_adapt_i2c`).
-fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64]) -> Option<Candidate> {
+fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64], ten: bool) -> Option<Candidate> {
     let (frs, clear, conds, quiet, lows, near_told, events) = frames(scl, sda);
     let cov = coverage(view, scl, &frs, events.first().map(|&(_, t)| t));
     read_frames(
@@ -345,7 +345,15 @@ fn read_restored(view: &View, scl: &Channel, sda: &Channel, restored: &[i64]) ->
         (clear, conds, quiet, lows, near_told),
         restored,
         cov,
+        ten,
     )
+}
+
+/// Transactions read with 10-bit addresses (`claim::i2c_ten_bit`, as the hints' `addr_bits` 10 has them written).
+fn ten_bit(txs: &[Value]) -> Vec<Value> {
+    let lay = crate::claim::raw(serde_json::to_string(&json!({ "transactions": txs })).unwrap());
+    let v: Value = serde_json::from_str(crate::claim::i2c_ten_bit(&lay).get()).unwrap_or_default();
+    v["transactions"].as_array().cloned().unwrap_or_default()
 }
 
 /// The bits a reading of (scl, sda) sampled, its lines settled by `deglitch` (framed again: for the reading kept
@@ -402,6 +410,7 @@ fn read_frames(
     (clear, conds, quiet, lows, near_told): (usize, usize, usize, usize, usize),
     restored: &[i64],
     coverage: Option<f64>,
+    ten: bool,
 ) -> Option<Candidate> {
     let used: Vec<&Frame> = frs.iter().collect();
     if used.iter().all(|f| f.bits.is_empty()) {
@@ -586,8 +595,10 @@ fn read_frames(
     // probed again and again, unanswered, or a register polled, is read, as Python's, whose I2C has no `degenerate`)
     let mut score = fit * clear_term * soft(once) * stat * rests * free;
     // few addresses, repeatedly, acknowledged at least sometimes: a real bus's (Python's staged.i2c_addresses), its
-    // support raising the score
-    let addrs: Vec<(i64, bool)> = txs
+    // support raising the score. A bus the hints say addresses with 10 bits counts its targets so (`ten_bit`: a
+    // target's two address bytes one address, not the 11110xx0 every 10-bit target shares; Python's the same)
+    let tens = if ten { ten_bit(&txs) } else { vec![] };
+    let addrs: Vec<(i64, bool)> = (if ten { &tens } else { &txs })
         .iter()
         .filter_map(|t| Some((t["addr"].as_i64()?, t["addr_ack"].as_bool().unwrap_or(false))))
         .collect();
@@ -754,17 +765,19 @@ fn settled_view(scl: &Channel, sda: &Channel) -> Option<(i64, Vec<i64>, Vec<i64>
 /// clock stopped part way: a glitch filter locked) and SDA keeping to it as data (`sync::pair_data_better`, as
 /// Python's survey groups the lines), each read on its views, the best kept.
 pub fn candidates(view: &View) -> Vec<Candidate> {
-    candidates_named(view, &[], &Default::default())
+    candidates_named(view, &[], &Default::default(), &Default::default())
 }
 
 /// As `candidates`, the (SCL, SDA) pairs `named` as I2C buses (a decode spec's) read whether or not SDA keeps to SCL
 /// (Python's `staged._hinted_groups`: a bus a hint names whole is tried though the survey did not group it).
 /// `freq`: SCL's rate the hints give a bus (by either line, Python's `freq_hz`): how far a slow edge's crossings may
-/// spread in the input view (`i2cin::input`).
+/// spread in the input view (`i2cin::input`). `ten_bit`: the lines of a bus the hints say addresses with 10 bits (its
+/// address term counts its targets so).
 pub fn candidates_named(
     view: &View,
     named: &[(String, String)],
     freq: &std::collections::BTreeMap<String, f64>,
+    ten_bit: &std::collections::BTreeSet<String>,
 ) -> Vec<Candidate> {
     let mut out = vec![];
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
@@ -816,6 +829,7 @@ pub fn candidates_named(
             // SDA keeping to SCL as data, KEEPS_MIN or more (Python reads I2C on the survey's groups only: a clock and
             // the lines keeping to it as data, taxonomy's DATA_PAIR or more, as `survey.better_relation` scores them)
             let named = named.iter().any(|(c, d)| c == a.name && d == b.name);
+            let ten = ten_bit.contains(a.name) || ten_bit.contains(b.name);
             if !named && crate::sync::pair_data_better(b.edges, a) < crate::clocked::KEEPS_MIN {
                 continue;
             }
@@ -840,7 +854,7 @@ pub fn candidates_named(
             let read_input = |best: &mut Option<(Candidate, Vec<i64>, Vec<i64>, i64)>| {
                 let Some((ea, eb, restored)) = &input else { return };
                 let (ca, cb) = (Channel::new(a.name, a.initial, ea), Channel::new(b.name, b.initial, eb));
-                if let Some(mut c) = read_restored(view, &ca, &cb, restored)
+                if let Some(mut c) = read_restored(view, &ca, &cb, restored, ten)
                     && best.as_ref().is_none_or(|x| c.score > x.0.score)
                 {
                     c.params.insert("deglitch".into(), json!(spike_k.max(0)));
@@ -866,7 +880,7 @@ pub fn candidates_named(
                     Channel::new(a.name, a.initial, &ea),
                     Channel::new(b.name, b.initial, &eb),
                 );
-                if let Some(mut c) = read(view, &ca, &cb)
+                if let Some(mut c) = read_restored(view, &ca, &cb, &[], ten)
                     && best.as_ref().is_none_or(|x| c.score > x.0.score)
                 {
                     c.params.insert("deglitch".into(), json!(k));
@@ -893,7 +907,7 @@ pub fn candidates_named(
                     Channel::new(a.name, a.initial, ea),
                     Channel::new(b.name, b.initial, &merged[ib]),
                 );
-                if let Some(mut c) = read(view, &ca, &cb)
+                if let Some(mut c) = read_restored(view, &ca, &cb, &[], ten)
                     && best.as_ref().is_none_or(|x| c.score > x.0.score)
                 {
                     c.params.insert("deglitch".into(), json!(crate::spi::REBUILD_DATA));
