@@ -181,3 +181,44 @@ def test_a_slow_pwm_is_no_sd_card_data(env):
     (bus,) = truth["buses"]
     held = _held(_claims(env, cap))
     assert not [h for h in held if h[0] == "spi" and set(h[1].values()) - set(bus["roles"].values())], held
+
+
+def _spi_on(env, cap, clk):
+    return [r for p, r in _held(_claims(env, cap)) if p == "spi" and r.get("clk") == clk]
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_data_line_under_a_fast_neighbours_crosstalk_is_read(env):
+    """spivar-121 + xtalk:0.3:01: an SPI at 8 samples a clock period whose MISO lies beside a free 1 MHz clock (a run
+    of 2 samples): the crosstalk's pulses of 1-3 samples outnumber the line's own changes 25 to 1, no cleaning at a
+    share of the clock's half period takes them out, and the line was no data of the bus - both engines confirmed it
+    without its MISO. Each line is also read in the view of its role, a data line's runs shorter than 3/4 of a period
+    out: its changes fall in the frames, away from the sampling edges, and the bus is read whole (rust plan notes
+    §71)."""
+    cap, truth = _case("gen:spivar::121:0.0", "gen:spivar", "xtalk:0.3:01")
+    (bus,) = truth["buses"]
+    spi = _spi_on(env, cap, bus["roles"]["clk"])
+    assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_under_crosstalk_is_read(env):
+    """spivar-185 + xtalk:0.3: an SPI's select, 4 changes of its own, beside a line whose crosstalk puts 420 pulses on
+    it: Python's survey took it as a line too busy to select, and the bus was confirmed without it. In the view of a
+    select (runs shorter than a period out) its windows hold the frames, each inside one and snug at its start."""
+    cap, truth = _case("gen:spivar::185:0.0", "gen:spivar", "xtalk:0.3")
+    (bus,) = truth["buses"]
+    spi = _spi_on(env, cap, bus["roles"]["clk"])
+    assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_free_clock_is_no_select_in_its_role_view(env):
+    """spivar-14: an SPI with no select beside a 12 MHz clock that runs in one stretch. In a select's view its runs go
+    and two long ones are left, framing the bus's transfers - read so, the bus's frames were two, none whole, and
+    Python confirmed the clock as the select. A select found by the frames reads them as the reading did (its fit
+    against the reading's) and is snug round them."""
+    cap, truth = _case("gen:spivar::14:0.0", "gen:spivar", "")
+    (bus,) = truth["buses"]
+    spi = _spi_on(env, cap, bus["roles"]["clk"])
+    assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
