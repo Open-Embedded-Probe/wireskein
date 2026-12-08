@@ -509,6 +509,50 @@ fn pattern_search_levels_edges_and_widths() {
     let ats: Vec<Tick> = s.pattern.found.as_ref().unwrap().hits.iter().map(|h| h.at).collect();
     assert_eq!(ats, [5000, 7000]);
     assert_eq!(s.pattern.found.as_ref().unwrap().hits[0].t0, 3100);
+    // a period: g's rises 2 ms apart (5000, 7000), its falls 1.9 then 2.4 ms
+    let search = |s: &mut Session, edge: Edge, level: Level, of: WidthOf, cmp: Cmp, a: f64, b: f64| {
+        s.apply(Command::Pattern(PatternCmd::Set(Pattern {
+            terms: vec![Term {
+                line: "g".into(),
+                level,
+                edge,
+            }],
+            width: Some(WidthCond { of, cmp, a, b }),
+            bus: None,
+        })))
+        .unwrap();
+        s.apply(Command::Pattern(PatternCmd::Run))?;
+        run_jobs(s);
+        Ok::<Vec<Tick>, String>(s.pattern.found.as_ref().unwrap().hits.iter().map(|h| h.at).collect())
+    };
+    let period = WidthOf::Period("g".into());
+    assert_eq!(
+        search(&mut s, Edge::Rising, Level::X, period.clone(), Cmp::Gt, 1.5e-3, 0.0).unwrap(),
+        [5000, 7000]
+    );
+    assert_eq!(
+        search(&mut s, Edge::Falling, Level::X, period, Cmp::Between, 2e-3, 2.5e-3).unwrap(),
+        [7400]
+    );
+    // a dropout: g low and still for more than 1.5 ms, the hit 1.5 ms in (the end's too)
+    assert_eq!(
+        search(&mut s, Edge::None, Level::Low, WidthOf::Idle, Cmp::Gt, 1.5e-3, 0.0).unwrap(),
+        [1501, 4601, 6503, 8901]
+    );
+    assert_eq!(s.pattern.found.as_ref().unwrap().hits[1].t0, 3100);
+    assert!(
+        search(&mut s, Edge::None, Level::High, WidthOf::Idle, Cmp::Gt, 1.5e-3, 0.0)
+            .unwrap()
+            .is_empty()
+    );
+    // a dropout is longer than, at levels
+    assert!(search(&mut s, Edge::Rising, Level::X, WidthOf::Idle, Cmp::Gt, 1e-3, 0.0).is_err());
+    assert!(search(&mut s, Edge::None, Level::Low, WidthOf::Idle, Cmp::Lt, 1e-3, 0.0).is_err());
+    // (the gap's pattern again, for its scope below)
+    assert_eq!(
+        search(&mut s, Edge::Any, Level::X, WidthOf::Gap, Cmp::Gt, 1.5e-3, 0.0).unwrap(),
+        [5000, 7000]
+    );
     // the selection as its scope
     s.apply(Command::Pattern(PatternCmd::Scope(Scope::Selection))).unwrap();
     assert!(s.apply(Command::Pattern(PatternCmd::Run)).is_err());

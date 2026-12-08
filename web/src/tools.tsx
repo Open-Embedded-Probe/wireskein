@@ -736,7 +736,9 @@ export function PatternPanel() {
   const ofValue = () => {
     const w = width();
     if (!w) return '';
-    return w.of === 'Gap' ? 'gap' : `pulse:${w.of.Pulse}`;
+    if (w.of === 'Gap') return 'gap';
+    if (w.of === 'Idle') return 'idle';
+    return w.of.Period !== undefined ? `period:${w.of.Period}` : `pulse:${w.of.Pulse}`;
   };
   const setWidth = (w: unknown) => cmd({ Pattern: { Width: w } });
   const base = () => width() ?? { of: 'Gap', cmp: 'Gt', a: 1e-6, b: 0 };
@@ -768,15 +770,21 @@ export function PatternPanel() {
           onChange={(e) => {
             const v = e.currentTarget.value;
             if (!v) return setWidth(null);
-            setWidth({ ...base(), of: v === 'gap' ? 'Gap' : { Pulse: v.slice(6) } });
+            if (v === 'gap') return setWidth({ ...base(), of: 'Gap' });
+            // a dropout is longer than its time
+            if (v === 'idle') return setWidth({ ...base(), of: 'Idle', cmp: 'Gt' });
+            if (v.startsWith('period:')) return setWidth({ ...base(), of: { Period: v.slice(7) } });
+            setWidth({ ...base(), of: { Pulse: v.slice(6) } });
           }}
         >
           <option value="">{t('pattern.width_none')}</option>
           <For each={st()?.doc?.lines ?? []}>{(n: string) => <option value={`pulse:${n}`}>{`${t('pattern.pulse_of')} ${n}`}</option>}</For>
+          <For each={st()?.doc?.lines ?? []}>{(n: string) => <option value={`period:${n}`}>{`${t('pattern.period_of')} ${n}`}</option>}</For>
           <option value="gap">{t('pattern.gap')}</option>
+          <option value="idle">{t('pattern.idle')}</option>
         </select>
         <Show when={width()}>
-          <For each={[['Gt', 'pattern.gt'], ['Lt', 'pattern.lt'], ['Between', 'pattern.between']]}>
+          <For each={width().of === 'Idle' ? [['Gt', 'pattern.gt']] : [['Gt', 'pattern.gt'], ['Lt', 'pattern.lt'], ['Between', 'pattern.between']]}>
             {([c, k]) => (
               <button class={{ on: width().cmp === c }} data-cmp={c} onClick={() => setWidth({ ...width(), cmp: c })}>{t(k)}</button>
             )}

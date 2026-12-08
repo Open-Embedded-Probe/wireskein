@@ -203,9 +203,11 @@ impl SoftWhat {
                         })
                         .collect(),
                     width: pat.width.as_ref().map(|w| ws::Width {
-                        pulse: match &w.of {
-                            p::WidthOf::Pulse(l) => Some(l.clone()),
-                            p::WidthOf::Gap => None,
+                        pulse: w.of.line().map(str::to_string),
+                        kind: match &w.of {
+                            p::WidthOf::Period(_) => ws::WidthKind::Period,
+                            p::WidthOf::Idle => ws::WidthKind::Idle,
+                            p::WidthOf::Pulse(_) | p::WidthOf::Gap => ws::WidthKind::Pulse,
                         },
                         cmp: match w.cmp {
                             p::Cmp::Gt => ws::Cmp::Gt,

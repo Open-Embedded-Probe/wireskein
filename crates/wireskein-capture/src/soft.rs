@@ -94,13 +94,27 @@ pub enum Cmp {
 }
 
 /// A width condition, in seconds: the pulse of a line that ends at the hit (`Some(line)`), or the time since the
-/// last change on the stage's lines (None).
+/// last change on the stage's lines (None); `kind` says which of these.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Width {
     pub pulse: Option<String>,
     pub cmp: Cmp,
     pub a: f64,
     pub b: f64,
+    pub kind: WidthKind,
+}
+
+/// Which time a width measures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WidthKind {
+    /// the pulse of the line that ends at the hit (`pulse(LINE)`), or the time since the last change (`gap`)
+    #[default]
+    Pulse,
+    /// the period of the line that ends at the hit: from its edge of the same direction before (`period(LINE)`)
+    Period,
+    /// a dropout (`idle>T`): no change on the stage's lines (any line when it names none) for longer than T, its
+    /// levels as asked - the hit T after the last change, not waiting for the next one (longer than only)
+    Idle,
 }
 
 impl Width {
@@ -415,9 +429,11 @@ pub fn fmt_time(s: f64) -> String {
 }
 
 fn width_text(w: &Width) -> String {
-    let what = match &w.pulse {
-        Some(l) => format!("pulse({l})"),
-        None => "gap".into(),
+    let what = match (&w.pulse, w.kind) {
+        (_, WidthKind::Idle) => "idle".into(),
+        (Some(l), WidthKind::Period) => format!("period({l})"),
+        (Some(l), _) => format!("pulse({l})"),
+        (None, _) => "gap".into(),
     };
     match w.cmp {
         Cmp::Gt => format!("{what}>{}", fmt_time(w.a)),
@@ -440,7 +456,13 @@ fn parse_width(what: Option<String>, rest: &str) -> std::result::Result<Width, S
     } else {
         return Err(format!("{rest}: a width is >T, <T or =T..T"));
     };
-    Ok(Width { pulse: what, cmp, a, b })
+    Ok(Width {
+        pulse: what,
+        cmp,
+        a,
+        b,
+        kind: WidthKind::Pulse,
+    })
 }
 
 fn args(inner: &str) -> Vec<String> {
@@ -484,15 +506,33 @@ impl Condition {
                         return Err(format!("{item}: one width a stage"));
                     }
                     stage.width = Some(parse_width(Some(line.trim().into()), rest)?);
+                } else if let Some(r) = item.strip_prefix("period(") {
+                    let (line, rest) = r.split_once(')').ok_or_else(|| format!("{item}: period(LINE)>T"))?;
+                    if stage.width.is_some() {
+                        return Err(format!("{item}: one width a stage"));
+                    }
+                    let mut w = parse_width(Some(line.trim().into()), rest)?;
+                    w.kind = WidthKind::Period;
+                    stage.width = Some(w);
+                } else if let Some(rest) = item.strip_prefix("idle") {
+                    if stage.width.is_some() {
+                        return Err(format!("{item}: one width a stage"));
+                    }
+                    let mut w = parse_width(None, rest)?;
+                    if w.cmp != Cmp::Gt {
+                        return Err(format!("{item}: a dropout is idle>T (longer than)"));
+                    }
+                    w.kind = WidthKind::Idle;
+                    stage.width = Some(w);
                 } else if let Some(rest) = item.strip_prefix("gap") {
                     if stage.width.is_some() {
                         return Err(format!("{item}: one width a stage"));
                     }
                     stage.width = Some(parse_width(None, rest)?);
                 } else {
-                    let (line, v) = item
-                        .split_once('=')
-                        .ok_or_else(|| format!("{item}: LINE=0|1|rise|fall|edge, pulse(LINE)>T, gap>T"))?;
+                    let (line, v) = item.split_once('=').ok_or_else(|| {
+                        format!("{item}: LINE=0|1|rise|fall|edge, pulse(LINE)>T, period(LINE)>T, gap>T, idle>T")
+                    })?;
                     let (level, edge) = match v.trim().to_ascii_lowercase().as_str() {
                         "0" | "low" | "l" => (Level::Low, Edge::None),
                         "1" | "high" | "h" => (Level::High, Edge::None),
@@ -514,6 +554,14 @@ impl Condition {
             }
             if stage.terms.is_empty() && stage.width.is_none() {
                 return Err(format!("software trigger: stage {} asks for nothing", k + 1));
+            }
+            if stage.width.as_ref().is_some_and(|w| w.kind == WidthKind::Idle)
+                && stage.terms.iter().any(|t| t.edge != Edge::None)
+            {
+                return Err(format!(
+                    "software trigger: stage {}: a dropout (idle>T) takes levels, not edges",
+                    k + 1
+                ));
             }
             stages.push(stage);
         }
@@ -811,7 +859,12 @@ struct StageM {
     width: Option<(Option<usize>, Width, f64, f64)>,
     within: Option<f64>,
     last: Vec<Option<i64>>,
+    /// each line's change before its last (a period's start: the edge of the same direction)
+    prev: Vec<Option<i64>>,
     last_any: Option<i64>,
+    /// a dropout's: since when its lines have not changed (the start, or their last change), and whether it fired
+    quiet: Option<i64>,
+    idle_fired: bool,
     was_ok: bool,
 }
 
@@ -819,10 +872,26 @@ impl StageM {
     fn ok(&self, levels: u64) -> bool {
         levels & self.hi == self.hi && !levels & self.lo == self.lo
     }
-    fn reset(&mut self, levels: u64) {
+    fn reset(&mut self, t: i64, levels: u64) {
         self.last.iter_mut().for_each(|x| *x = None);
+        self.prev.iter_mut().for_each(|x| *x = None);
         self.last_any = None;
+        self.quiet = Some(t);
+        self.idle_fired = false;
         self.was_ok = self.ok(levels);
+    }
+    fn idle(&self) -> Option<f64> {
+        self.width.as_ref().filter(|w| w.1.kind == WidthKind::Idle).map(|w| w.2)
+    }
+    /// A dropout's hit before `t` (its lines quiet longer than its time, at their levels `levels`): its tick.
+    fn idle_at(&mut self, t: i64, levels: u64) -> Option<i64> {
+        let a = self.idle()?;
+        let q = self.quiet?;
+        if self.idle_fired || (t - q) as f64 <= a || !self.ok(levels) {
+            return None;
+        }
+        self.idle_fired = true;
+        Some(q + a.floor() as i64 + 1)
     }
     /// Whether it is hit at t (its lines' changes `changed`, levels after them `levels`).
     fn at(&mut self, t: i64, changed: u64, levels: u64) -> bool {
@@ -831,13 +900,15 @@ impl StageM {
             return false;
         }
         let ok = self.ok(levels);
-        let width_ok = |w: &(Option<usize>, Width, f64, f64), last: &[Option<i64>], last_any: Option<i64>| {
+        let idle = self.idle().is_some();
+        let width_ok = |w: &(Option<usize>, Width, f64, f64), last: &[Option<i64>], prev: &[Option<i64>], last_any| {
             let from = match w.0 {
                 Some(k) => {
                     if changed >> k & 1 == 0 {
                         return false;
                     }
-                    match last[k] {
+                    let at = if w.1.kind == WidthKind::Period { prev } else { last };
+                    match at[k] {
                         Some(f) => f,
                         None => return false,
                     }
@@ -849,7 +920,10 @@ impl StageM {
             };
             w.1.holds((t - from) as f64, w.2, w.3)
         };
-        let hit = if self.edges != 0 {
+        let hit = if idle {
+            // a dropout's hit is its quiet's (`idle_at`), never at a change
+            false
+        } else if self.edges != 0 {
             changed & self.edges == self.edges
                 && levels & self.rise == self.rise
                 && !levels & self.fall == self.fall
@@ -857,19 +931,22 @@ impl StageM {
                 && self
                     .width
                     .as_ref()
-                    .is_none_or(|w| width_ok(w, &self.last, self.last_any))
+                    .is_none_or(|w| width_ok(w, &self.last, &self.prev, self.last_any))
         } else if let Some(w) = &self.width {
-            ok && width_ok(w, &self.last, self.last_any)
+            ok && width_ok(w, &self.last, &self.prev, self.last_any)
         } else {
             ok && !self.was_ok
         };
         let mut c = changed;
         while c != 0 {
             let k = c.trailing_zeros() as usize;
+            self.prev[k] = self.last[k];
             self.last[k] = Some(t);
             c &= c - 1;
         }
         self.last_any = Some(t);
+        self.quiet = Some(t);
+        self.idle_fired = false;
         self.was_ok = ok;
         hit
     }
@@ -881,18 +958,53 @@ struct PatternM {
     stages: Vec<StageM>,
     /// (the stage awaited, the tick of the stage before's hit)
     at: Option<(usize, i64)>,
+    /// the lines' levels after the last change (None: none yet since the start)
+    levels: Option<u64>,
+}
+
+impl PatternM {
+    /// The dropouts that came before `t` (the lines at `levels` all the while), each taken at its tick in order.
+    fn quiet(&mut self, t: i64, levels: u64, out: &mut Vec<i64>) {
+        let mut at: Vec<(i64, usize)> = self
+            .stages
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(k, s)| s.idle_at(t, levels).map(|x| (x, k)))
+            .collect();
+        at.sort_unstable();
+        for (x, k) in at {
+            let hits: Vec<bool> = (0..self.stages.len()).map(|j| j == k).collect();
+            self.advance(x, &hits, out);
+        }
+    }
 }
 
 impl Watch for PatternM {
-    fn reset(&mut self, _t: i64, levels: u64) {
+    fn reset(&mut self, t: i64, levels: u64) {
         for s in &mut self.stages {
-            s.reset(levels);
+            s.reset(t, levels);
         }
         self.at = None;
+        self.levels = Some(levels);
     }
-    fn event(&mut self, t: i64, changed: u64, _before: u64, after: u64, out: &mut Vec<i64>) {
-        let n = self.stages.len();
+    fn until(&mut self, t: i64, out: &mut Vec<i64>) {
+        // the lines are known quiet through t - 1
+        if let Some(levels) = self.levels {
+            self.quiet(t - 1, levels, out);
+        }
+    }
+    fn event(&mut self, t: i64, changed: u64, before: u64, after: u64, out: &mut Vec<i64>) {
+        self.quiet(t, before, out);
+        self.levels = Some(after);
         let hits: Vec<bool> = self.stages.iter_mut().map(|s| s.at(t, changed, after)).collect();
+        self.advance(t, &hits, out);
+    }
+}
+
+impl PatternM {
+    /// The stages' hits at t taken: the stage awaited moves on, the first starts it.
+    fn advance(&mut self, t: i64, hits: &[bool], out: &mut Vec<i64>) {
+        let n = self.stages.len();
         if let Some((j, c)) = self.at
             && self.stages[j].within.is_some_and(|w| (t - c) as f64 > w)
         {
@@ -1319,7 +1431,10 @@ impl Evaluator {
                             width: None,
                             within: s.within.map(ticks),
                             last: vec![None; read.len()],
+                            prev: vec![None; read.len()],
                             last_any: None,
+                            quiet: None,
+                            idle_fired: false,
                             was_ok: false,
                         };
                         for t in &s.terms {
@@ -1362,6 +1477,7 @@ impl Evaluator {
                     })
                     .collect(),
                 at: None,
+                levels: None,
             }),
             Condition::Decoded { proto, value, mask } => {
                 Box::new(DecodedM::new(proto, *value, *mask, read.clone(), rate_hz)?)
@@ -2109,6 +2225,35 @@ mod tests {
             vec![13]
         );
         assert_eq!(run("A=rise; A=fall", &["A"], &[l], 1e6, 9), vec![13, 40, 65]);
+    }
+
+    #[test]
+    fn a_period_and_a_dropout() {
+        // the same line: rises at 10, 30, 60, falls at 13, 40, 65, 100 samples at 1 MHz
+        let mut l = vec![0u8; 100];
+        for (s, w) in [(10, 3), (30, 10), (60, 5)] {
+            for x in &mut l[s..s + w] {
+                *x = 1;
+            }
+        }
+        let one = std::slice::from_ref(&l);
+        // a period: from the edge of the same direction before
+        assert_eq!(run("A=rise,period(A)>15us", &["A"], one, 1e6, 13), vec![30, 60]);
+        assert_eq!(run("A=rise,period(A)<25us", &["A"], one, 1e6, 13), vec![30]);
+        assert_eq!(run("A=fall,period(A)=20us..30us", &["A"], one, 1e6, 7), vec![40, 65]);
+        // a dropout: 12 us with no change, its hit 12 us after the last change (the end's too, not waiting for one)
+        assert_eq!(run("idle>12us", &["A"], one, 1e6, 13), vec![26, 53, 78]);
+        assert_eq!(run("idle>12us", &["A"], one, 1e6, 100), vec![26, 53, 78]);
+        // with a level held all the while
+        assert_eq!(run("A=1,idle>4us", &["A"], one, 1e6, 9), vec![35, 65]);
+        // a dropout then an edge within a time
+        assert_eq!(run("idle>12us; A=rise,within=10us", &["A"], one, 1e6, 9), vec![30, 60]);
+        // its spec as written, and what it refuses
+        for spec in ["A=rise,period(A)>15us", "A=1,idle>4us"] {
+            assert_eq!(Condition::parse(spec).unwrap().to_spec(), spec);
+        }
+        assert!(Condition::parse("A=rise,idle>1us").unwrap_err().contains("levels"));
+        assert!(Condition::parse("idle<1us").unwrap_err().contains("longer"));
     }
 
     fn uart_line(bytes: &[u8], bit: usize, lead: usize) -> Vec<u8> {

@@ -1313,6 +1313,8 @@ pub(crate) fn width_editor(
             None => t("pattern.width_none").to_string(),
             Some(WidthOf::Gap) => t("pattern.gap").to_string(),
             Some(WidthOf::Pulse(n)) => format!("{} {n}", t("pattern.pulse_of")),
+            Some(WidthOf::Period(n)) => format!("{} {n}", t("pattern.period_of")),
+            Some(WidthOf::Idle) => t("pattern.idle").to_string(),
         };
         egui::ComboBox::from_id_salt(id)
             .selected_text(of_name(&next))
@@ -1326,30 +1328,42 @@ pub(crate) fn width_editor(
                     a: 1e-6,
                     b: 0.0,
                 });
-                for n in lines {
-                    let of = WidthOf::Pulse(n.clone());
-                    let on = next.as_ref().is_some_and(|w| w.of == of);
-                    if ui
-                        .selectable_label(on, format!("{} {n}", t("pattern.pulse_of")))
-                        .clicked()
-                    {
-                        next = Some(WidthCond { of, ..base.clone() });
+                for (key, make) in [
+                    ("pattern.pulse_of", WidthOf::Pulse as fn(String) -> WidthOf),
+                    ("pattern.period_of", WidthOf::Period),
+                ] {
+                    for n in lines {
+                        let of = make(n.clone());
+                        let on = next.as_ref().is_some_and(|w| w.of == of);
+                        if ui.selectable_label(on, format!("{} {n}", t(key))).clicked() {
+                            next = Some(WidthCond { of, ..base.clone() });
+                        }
                     }
                 }
-                let on = next.as_ref().is_some_and(|w| w.of == WidthOf::Gap);
-                if ui.selectable_label(on, t("pattern.gap")).clicked() {
-                    next = Some(WidthCond {
-                        of: WidthOf::Gap,
-                        ..base.clone()
-                    });
+                for (key, of) in [("pattern.gap", WidthOf::Gap), ("pattern.idle", WidthOf::Idle)] {
+                    let on = next.as_ref().is_some_and(|w| w.of == of);
+                    if ui.selectable_label(on, t(key)).clicked() {
+                        // a dropout is longer than its time
+                        let cmp = if of == WidthOf::Idle { Cmp::Gt } else { base.cmp };
+                        next = Some(WidthCond {
+                            of,
+                            cmp,
+                            ..base.clone()
+                        });
+                    }
                 }
             });
         if let Some(wc) = next.as_mut() {
-            for (c, k) in [
-                (Cmp::Gt, "pattern.gt"),
-                (Cmp::Lt, "pattern.lt"),
-                (Cmp::Between, "pattern.between"),
-            ] {
+            let cmps: &[(Cmp, &str)] = if wc.of == WidthOf::Idle {
+                &[(Cmp::Gt, "pattern.gt")]
+            } else {
+                &[
+                    (Cmp::Gt, "pattern.gt"),
+                    (Cmp::Lt, "pattern.lt"),
+                    (Cmp::Between, "pattern.between"),
+                ]
+            };
+            for &(c, k) in cmps {
                 if ui.selectable_label(wc.cmp == c, t(k)).clicked() {
                     wc.cmp = c;
                 }

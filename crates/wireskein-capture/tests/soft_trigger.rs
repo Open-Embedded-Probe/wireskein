@@ -141,6 +141,26 @@ fn a_pulse_width_trigger() {
 }
 
 #[test]
+fn a_period_and_a_dropout() {
+    // A = D4 rises at 16 + 32k: the first period ends at 48
+    let dir = scratch("period");
+    let r = req(4, 2, 1_000_000, "A=rise,period(A)>20us", 0, 10, Some(1), &dir);
+    let a = reg()
+        .capture("demo:?lines=8", &r, &Open::new("t"), &Ctl::new())
+        .unwrap();
+    assert_eq!(windows(&a, &[4, 2]), vec![(48, 10, 0)]);
+    clean(&a, &dir);
+    // A = D6 low and still for more than 50 us: from the stream's start (it is low in [0, 64)), the hit 51 us in
+    let dir = scratch("idle");
+    let r = req(6, 2, 1_000_000, "A=0,idle>50us", 0, 10, Some(1), &dir);
+    let a = reg()
+        .capture("demo:?lines=8", &r, &Open::new("t"), &Ctl::new())
+        .unwrap();
+    assert_eq!(windows(&a, &[6, 2]), vec![(51, 10, 0)]);
+    clean(&a, &dir);
+}
+
+#[test]
 fn stages_and_a_decoded_value() {
     // A = D0 rises (every odd sample), then B = D5 falls within 2 us: B falls at multiples of 64, an A rise 1 before
     let dir = scratch("stages");

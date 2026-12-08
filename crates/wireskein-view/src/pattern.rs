@@ -8,6 +8,9 @@
 //!   with a level asked for is at it (after the changes there); its span from where the width asked for starts;
 //! - with no edge but a pulse width: where that line changes, its pulse before (the span) as asked, the levels too;
 //! - with no edge but a gap: at each change on the pattern's lines after a gap as asked;
+//! - a period (`WidthOf::Period`): as a pulse, from the line's edge of the same direction before;
+//! - a dropout (`WidthOf::Idle`): the lines quiet longer than the width at the levels asked, the hit that long after
+//!   the quiet's start (its span the whole quiet), the range's end too;
 //! - levels alone: each stretch where the lines become as asked (the span: until they no longer are).
 //!
 //! It runs as a job (`JobKind::Pattern`), a block of changes a step; the hits (up to `MAX_HITS`, all counted) go
@@ -79,6 +82,22 @@ pub enum WidthOf {
     Pulse(String),
     /// the time since the last change on the pattern's lines (on any line when the pattern names none)
     Gap,
+    /// the period of this line that ends at the hit: from its edge of the same direction before
+    Period(String),
+    /// a dropout: no change on the pattern's lines (any line when it names none) for longer than the width, the
+    /// levels asked all the while; the hit that long after the last change, not waiting for the next (longer than
+    /// only; levels, not edges)
+    Idle,
+}
+
+impl WidthOf {
+    /// The line it measures (a pulse's or a period's).
+    pub fn line(&self) -> Option<&str> {
+        match self {
+            WidthOf::Pulse(n) | WidthOf::Period(n) => Some(n),
+            WidthOf::Gap | WidthOf::Idle => None,
+        }
+    }
 }
 
 /// A condition on a width, in seconds.
@@ -283,7 +302,12 @@ pub struct PatternWork {
     span: Tick,
     levels: Vec<u8>,
     last: Vec<Option<Tick>>,
+    /// each line's change before its last (a period's start)
+    prev: Vec<Option<Tick>>,
     last_any: Option<Tick>,
+    /// a dropout's quiet since (the range's start or the last change), in ticks its width (None: not a dropout)
+    quiet: Tick,
+    idle: Option<f64>,
     was_ok: bool,
     open: Option<Tick>,
     out: PatternHits,
@@ -338,8 +362,16 @@ impl PatternWork {
                 b: ticks(w.b),
                 ..w.clone()
             };
+            if w.of == WidthOf::Idle {
+                if w.cmp != Cmp::Gt {
+                    return Err("a dropout is longer than a time".into());
+                }
+                if p.terms.iter().any(|t| t.edge != Edge::None) {
+                    return Err("a dropout takes levels, not edges".into());
+                }
+            }
             let line = match &w.of {
-                WidthOf::Pulse(n) => {
+                WidthOf::Pulse(n) | WidthOf::Period(n) => {
                     let i = find(n)?;
                     Some(match idx.iter().position(|&x| x == i) {
                         Some(k) => k,
@@ -351,7 +383,7 @@ impl PatternWork {
                         }
                     })
                 }
-                WidthOf::Gap => None,
+                WidthOf::Gap | WidthOf::Idle => None,
             };
             width = Some((line, wt));
         }
@@ -407,7 +439,10 @@ impl PatternWork {
                 span: 1,
                 levels: vec![],
                 last: vec![],
+                prev: vec![],
                 last_any: None,
+                quiet: a,
+                idle: None,
                 was_ok: false,
                 open: None,
                 out,
@@ -444,6 +479,11 @@ impl PatternWork {
             .map(|l| crate::measure::last_before(l, a, &mut back))
             .collect();
         let last_any = last.iter().flatten().copied().max();
+        let prev = vec![None; lines.len()];
+        let idle = width
+            .as_ref()
+            .filter(|w: &&(Option<usize>, WidthCond)| w.1.of == WidthOf::Idle)
+            .map(|w| w.1.a);
         let edge_terms = (0..lines.len()).filter(|&k| want_edge[k] != Edge::None).collect();
         let mut w = PatternWork {
             lines,
@@ -456,7 +496,10 @@ impl PatternWork {
             span: ((b - a) / 64).max(1),
             levels,
             last,
+            prev,
             last_any,
+            quiet: last_any.unwrap_or(a),
+            idle,
             was_ok: false,
             open: None,
             out: PatternHits {
@@ -498,24 +541,45 @@ impl PatternWork {
     }
 
     /// The changes at tick t on lines `changed` (indices of the pattern's lines).
+    /// A dropout before t (the lines quiet through t, at their levels): hit that long after the quiet's start.
+    fn quiet_until(&mut self, t: Tick) {
+        let Some(w) = self.idle else { return };
+        let q = self.quiet;
+        if (t - q) as f64 > w && self.levels_ok() {
+            let at = q + w.floor() as Tick + 1;
+            if at >= self.a {
+                self.hit(q, t, at);
+            }
+        }
+        // once a quiet
+        self.quiet = Tick::MAX / 2;
+    }
+
     fn at(&mut self, t: Tick, changed: &[usize]) {
+        self.quiet_until(t);
         for &k in changed {
             self.levels[k] ^= 1;
         }
         let ok = self.levels_ok();
-        let width_from = |w: &(Option<usize>, WidthCond), last: &[Option<Tick>], last_any: Option<Tick>| {
+        let width_from = |w: &(Option<usize>, WidthCond), last: &[Option<Tick>], prev: &[Option<Tick>], last_any| {
             let from = match w.0 {
                 Some(k) => {
                     if !changed.contains(&k) {
                         return None;
                     }
-                    last[k]?
+                    if matches!(w.1.of, WidthOf::Period(_)) {
+                        prev[k]?
+                    } else {
+                        last[k]?
+                    }
                 }
                 None => last_any?,
             };
             w.1.holds((t - from) as f64).then_some(from)
         };
-        if !self.edge_terms.is_empty() {
+        if self.idle.is_some() {
+            // a dropout's hits are its quiets' (`quiet_until`)
+        } else if !self.edge_terms.is_empty() {
             let edges_ok = self.edge_terms.iter().all(|&k| {
                 changed.contains(&k)
                     && match self.want_edge[k] {
@@ -528,14 +592,14 @@ impl PatternWork {
                 match &self.width {
                     None => self.hit(t, t, t),
                     Some(w) => {
-                        if let Some(from) = width_from(w, &self.last, self.last_any) {
+                        if let Some(from) = width_from(w, &self.last, &self.prev, self.last_any) {
                             self.hit(from, t, t);
                         }
                     }
                 }
             }
         } else if let Some(w) = &self.width {
-            if ok && let Some(from) = width_from(w, &self.last, self.last_any) {
+            if ok && let Some(from) = width_from(w, &self.last, &self.prev, self.last_any) {
                 self.hit(from, t, t);
             }
         } else {
@@ -550,9 +614,11 @@ impl PatternWork {
             }
         }
         for &k in changed {
+            self.prev[k] = self.last[k];
             self.last[k] = Some(t);
         }
         self.last_any = Some(t);
+        self.quiet = t;
         self.was_ok = ok;
     }
 
@@ -595,6 +661,8 @@ impl PatternWork {
             }
             self.pos = end;
             if self.pos >= self.b {
+                // a dropout still quiet at the range's end (through its last tick)
+                self.quiet_until(self.b - 1);
                 if let Some(s) = self.open.take() {
                     self.hit(s, self.b, s);
                 }

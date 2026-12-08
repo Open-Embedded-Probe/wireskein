@@ -153,7 +153,8 @@ wireskein capture --source oep:oep://30eda0ea068b --channels RX=GPIO30 --rate 10
 | Spec | Where it triggers |
 | --- | --- |
 | `A=rise,B=1` | A pattern over lines, as the pattern search finds it: each term `LINE=0`, `1`, `x`, `rise`, `fall` or `edge`. With an edge, where every edge asked for comes with the levels asked for; levels alone, where the lines become as asked |
-| `A=fall,pulse(A)>10us` | A width: `pulse(LINE)>T`, `<T` or `=T..T` (the pulse of the line that ends at the hit: falling, a high pulse), `gap>T` (the time since the last change on the pattern's lines) |
+| `A=fall,pulse(A)>10us` | A width: `pulse(LINE)>T`, `<T` or `=T..T` (the pulse of the line that ends at the hit: falling, a high pulse), `gap>T` (the time since the last change on the pattern's lines), `period(LINE)>T` (the line's period that ends at the hit: from its edge of the same direction before) |
+| `A=0,idle>5ms` | A dropout: the pattern's lines (every line when it names none) still for longer than T, at the levels asked all the while; it triggers T after their last change, not waiting for the next one (levels only, `>` only) |
 | `A=rise; B=fall,within=5us` | Stages one after another (`;`): each stage's hit after the one before, within its time when it has one (`within=T`). A newer hit of the first stage while the second is awaited starts it again from there; a stage whose time runs out starts it over |
 | `uart(RX,115200)=0x55` | A UART byte at its stop bit (LSB first, idle high; `uart(RX,9600,7e1,inv)` for other framing or an inverted line) |
 | `i2c(SCL,SDA)=0x50/w` | An I2C address after a start, at its acknowledge clock (`/r`, `/w`: the R/W bit; none: either) |

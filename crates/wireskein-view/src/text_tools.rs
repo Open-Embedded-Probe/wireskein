@@ -95,6 +95,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("pattern.width_none", "No width condition", "幅の条件なし"),
     ("pattern.pulse_of", "Pulse of", "パルス"),
     ("pattern.gap", "Gap before the hit", "当たりの前の間隔"),
+    ("pattern.period_of", "Period of", "周期"),
+    ("pattern.idle", "No change for (dropout)", "変化がない間（途切れ）"),
     ("pattern.gt", "longer than", "より長い"),
     ("pattern.lt", "shorter than", "より短い"),
     ("pattern.between", "between", "の間"),
