@@ -9,7 +9,11 @@
 //! their power's mean (the amplitudes' root mean square: a steady sine reads the same, noise's spread less), or each
 //! bin's most (`max_hold`). The highest bin's frequency and amplitude are read between the bins too (a parabola
 //! through the logarithms of it and its two neighbours, `SpectrumView::fine_peak`), and two markers on the spectrum
-//! read the level at their frequencies and the difference of the two.
+//! read the level at their frequencies and the difference of the two. The pieces may overlap by half (`overlap`:
+//! Welch's way, each piece longer for the same count, so finer bins and the samples at the pieces' edges counted
+//! twice where the window lowers them). The phase of each bin is kept too (the first piece's, from the range's start:
+//! a cosine reads 0°, a sine -90°), drawn in place of the levels where a bin is no more than `PHASE_FLOOR` below the
+//! peak; the frequency axis may be logarithmic (`FreqAxis`: the first bin above 0 Hz to half the rate).
 //!
 //! Worked out when it is asked for and kept until the line, its samples, the range, the window or the pieces change
 //! (`Session::spectrum_view`).
@@ -23,6 +27,9 @@ use std::sync::{Arc, Mutex};
 pub const SAMPLES_MAX: usize = 1 << 20;
 /// The most pieces a range is cut into (`SpectrumSet::segments`).
 pub const SEGMENTS_MAX: usize = 1024;
+/// A bin's phase is drawn while its amplitude is at least this share of the peak's (60 dB below it): below, its
+/// phase is the noise's.
+pub const PHASE_FLOOR: f64 = 1e-3;
 
 /// A window function over the samples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,6 +107,15 @@ pub struct SpectrumSet {
     /// the two markers' frequencies (Hz)
     #[serde(default)]
     pub markers: [Option<f64>; 2],
+    /// the pieces overlapping by half (each `2 len / (segments + 1)` samples, half of one apart)
+    #[serde(default)]
+    pub overlap: bool,
+    /// the frequency axis logarithmic (the first bin above 0 Hz to half the rate)
+    #[serde(default)]
+    pub log_freq: bool,
+    /// the phase drawn in place of the levels
+    #[serde(default)]
+    pub phase: bool,
 }
 
 fn one() -> usize {
@@ -117,6 +133,9 @@ impl Default for SpectrumSet {
             segments: 1,
             max_hold: false,
             markers: [None, None],
+            overlap: false,
+            log_freq: false,
+            phase: false,
         }
     }
 }
@@ -139,6 +158,80 @@ pub enum SpectrumCmd {
     },
     /// marker 0 or 1 put at the highest bin's frequency read between bins
     MarkerAtPeak(usize),
+    /// the pieces overlapping by half
+    Overlap(bool),
+    /// the frequency axis logarithmic
+    LogFreq(bool),
+    /// the phase drawn in place of the levels
+    Phase(bool),
+}
+
+/// How the pieces are cut and put together (`spectrum_of`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pieces {
+    /// how many (1: one transform of all of it)
+    pub segments: usize,
+    /// put together by each bin's most (else their power's mean)
+    pub max_hold: bool,
+    /// overlapping by half
+    pub overlap: bool,
+}
+
+impl Default for Pieces {
+    fn default() -> Self {
+        Pieces {
+            segments: 1,
+            max_hold: false,
+            overlap: false,
+        }
+    }
+}
+
+/// The frequency axis of a plot: linear from 0 Hz, or logarithmic from the first bin above 0 Hz, to half the rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreqAxis {
+    pub lo: f64,
+    pub hi: f64,
+    pub log: bool,
+}
+
+impl FreqAxis {
+    /// Where `f` Hz is across the plot, 0 to 1 (outside its ends: at them).
+    pub fn u_of(&self, f: f64) -> f64 {
+        let u = if self.log {
+            (f.max(self.lo) / self.lo).ln() / (self.hi / self.lo).ln()
+        } else {
+            (f - self.lo) / (self.hi - self.lo)
+        };
+        if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 }
+    }
+    /// The frequency at `u` across the plot (0 to 1).
+    pub fn f_at(&self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        if self.log {
+            self.lo * (self.hi / self.lo).powf(u)
+        } else {
+            self.lo + (self.hi - self.lo) * u
+        }
+    }
+    /// The frequencies written under the plot, each with where it is (0 to 1): the ends and the middle; on a
+    /// logarithmic axis the ends and each power of ten between them at least a tenth of the width from them.
+    pub fn ticks(&self) -> Vec<(f64, f64)> {
+        if !self.log {
+            return [0.0, 0.5, 1.0].iter().map(|&u| (u, self.f_at(u))).collect();
+        }
+        let mut out = vec![(0.0, self.lo)];
+        let mut d = 10f64.powf(self.lo.log10().floor() + 1.0);
+        while d < self.hi {
+            let u = self.u_of(d);
+            if u > 0.1 && u < 0.9 {
+                out.push((u, d));
+            }
+            d *= 10.0;
+        }
+        out.push((1.0, self.hi));
+        out
+    }
 }
 
 /// A spectrum worked out.
@@ -151,15 +244,20 @@ pub struct SpectrumView {
     pub nfft: usize,
     /// whether the range had more than `SAMPLES_MAX` samples (the first ones taken)
     pub truncated: bool,
-    /// the pieces transformed (each of `n / segments` samples), and whether they were put together by the most
+    /// the pieces transformed (each of `n` samples), whether they were put together by the most, whether they
+    /// overlap by half
     pub segments: usize,
     pub max_hold: bool,
+    pub overlap: bool,
     /// the samples a second, and the hertz between two bins
     pub fs: f64,
     pub df: f64,
     /// each bin's amplitude, 0 Hz to fs / 2 (nfft / 2 + 1 of them)
     #[serde(skip)]
     pub amp: Vec<f64>,
+    /// each bin's phase in radians, -π to π (the first piece's, from the range's start: a cosine 0)
+    #[serde(skip)]
+    pub phase: Vec<f64>,
     /// the highest bin above 0 Hz: its frequency and amplitude
     pub peak: Option<(f64, f64)>,
     /// the same read between the bins (`fine_peak`)
@@ -225,6 +323,7 @@ impl SpectrumView {
             a,
             b,
             delta: a.zip(b).map(|(a, b)| (b.0 - a.0, b.1 - a.1)),
+            phase: [a.and_then(|a| self.phase_at(a.0)), b.and_then(|b| self.phase_at(b.0))],
         }
     }
 
@@ -260,18 +359,89 @@ impl SpectrumView {
     /// The plot over `cols` columns, 0 Hz to fs / 2: each column the most of its bins (in dB or as they are), and
     /// the range to draw them in (dB: 120 dB below the most; else 0 to the most).
     pub fn columns(&self, cols: usize, db: bool) -> (Vec<f64>, [f64; 2]) {
+        self.plot(cols, db, false, false)
+    }
+
+    /// The frequency axis (`log`: logarithmic from the first bin above 0 Hz; with no such bin, linear).
+    pub fn axis(&self, log: bool) -> FreqAxis {
+        let hi = self.fs / 2.0;
+        if log && self.df > 0.0 && self.df < hi {
+            FreqAxis {
+                lo: self.df,
+                hi,
+                log: true,
+            }
+        } else {
+            FreqAxis {
+                lo: 0.0,
+                hi,
+                log: false,
+            }
+        }
+    }
+
+    /// The bins of column `c` of `cols` on `axis` (at least one).
+    fn bins_of(&self, axis: &FreqAxis, c: usize, cols: usize) -> std::ops::Range<usize> {
+        let nb = self.amp.len();
+        let (lo, hi) = if axis.log {
+            let b = |u: f64| ((axis.f_at(u) / self.df + 0.5).floor().max(0.0) as usize).min(nb);
+            (b(c as f64 / cols as f64), b((c + 1) as f64 / cols as f64))
+        } else {
+            (c * nb / cols, (c + 1) * nb / cols)
+        };
+        let lo = lo.min(nb - 1);
+        lo..hi.max(lo + 1).min(nb)
+    }
+
+    /// The phase of bin `k` in degrees where it is drawn (its amplitude at least `PHASE_FLOOR` of the most of any
+    /// bin's).
+    pub fn phase_deg(&self, k: usize) -> Option<f64> {
+        let top = self
+            .peak
+            .map(|p| p.1)
+            .unwrap_or(0.0)
+            .max(self.amp.first().copied().unwrap_or(0.0));
+        let a = *self.amp.get(k)?;
+        (a > 0.0 && a >= top * PHASE_FLOOR).then(|| self.phase.get(k).copied().unwrap_or(0.0).to_degrees())
+    }
+
+    /// The phase at the bin nearest `f` Hz in degrees (`phase_deg`).
+    pub fn phase_at(&self, f: f64) -> Option<f64> {
+        let k = (f / self.df).round();
+        (k.is_finite() && k >= 0.0)
+            .then(|| self.phase_deg(k as usize))
+            .flatten()
+    }
+
+    /// A phase as text ("30.0°", "–" where it is not drawn).
+    pub fn phase_text(x: Option<f64>) -> String {
+        x.map(|p| format!("{p:.1}°")).unwrap_or_else(|| "–".into())
+    }
+
+    /// The plot over `cols` columns on the frequency axis (`axis(log)`): each column the most of its bins (in dB or
+    /// as they are), or with `phase` the phase in degrees of its highest bin (NaN where it is not drawn,
+    /// `phase_deg`); and the range to draw them in (dB: 120 dB below the most; else 0 to the most; the phase -180 to
+    /// 180).
+    pub fn plot(&self, cols: usize, db: bool, log: bool, phase: bool) -> (Vec<f64>, [f64; 2]) {
         let nb = self.amp.len();
         if cols == 0 || nb == 0 {
             return (vec![], [0.0, 1.0]);
         }
+        let axis = self.axis(log);
         let out: Vec<f64> = (0..cols)
             .map(|c| {
-                let lo = c * nb / cols;
-                let hi = ((c + 1) * nb / cols).max(lo + 1).min(nb);
-                let a = self.amp[lo.min(nb - 1)..hi].iter().copied().fold(0.0, f64::max);
+                let r = self.bins_of(&axis, c, cols);
+                if phase {
+                    let k = r.max_by(|&a, &b| self.amp[a].total_cmp(&self.amp[b])).unwrap_or(0);
+                    return self.phase_deg(k).unwrap_or(f64::NAN);
+                }
+                let a = self.amp[r].iter().copied().fold(0.0, f64::max);
                 Self::level(a, db)
             })
             .collect();
+        if phase {
+            return (out, [-180.0, 180.0]);
+        }
         let top = out.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let range = if db {
             let top = (top / 10.0).ceil() * 10.0;
@@ -290,17 +460,19 @@ pub struct MarkersRead {
     pub a: Option<(f64, f64)>,
     pub b: Option<(f64, f64)>,
     pub delta: Option<(f64, f64)>,
+    /// each one's phase in degrees (`SpectrumView::phase_at`)
+    pub phase: [Option<f64>; 2],
 }
 
 /// The amplitude spectrum of `values` (`fs` samples a second) through `window` (module doc); values that are not
 /// numbers taken as 0.
 pub fn spectrum(line: &str, unit: &str, values: &[f64], fs: f64, window: Window, truncated: bool) -> SpectrumView {
-    spectrum_of(line, unit, values, fs, window, truncated, 1, false)
+    spectrum_of(line, unit, values, fs, window, truncated, Pieces::default())
 }
 
-/// Each bin's amplitude of one piece of samples (`spectrum`'s steps): windowed, zero-padded to `nfft`, single-sided
-/// and scaled by the window's sum.
-fn amplitudes(values: &[f64], w: &[f64], nfft: usize) -> Vec<f64> {
+/// Each bin's amplitude and phase of one piece of samples (`spectrum`'s steps): windowed, zero-padded to `nfft`,
+/// single-sided and scaled by the window's sum; the phase `atan2(im, re)` (a cosine starting the piece: 0).
+fn amplitudes(values: &[f64], w: &[f64], nfft: usize) -> (Vec<f64>, Vec<f64>) {
     let sum: f64 = w.iter().sum();
     let mut re = vec![0.0f64; nfft];
     let mut im = vec![0.0f64; nfft];
@@ -310,18 +482,21 @@ fn amplitudes(values: &[f64], w: &[f64], nfft: usize) -> Vec<f64> {
     fft(&mut re, &mut im);
     let half = nfft / 2;
     let scale = if sum > 0.0 { 1.0 / sum } else { 0.0 };
-    (0..=half)
+    let amp = (0..=half)
         .map(|k| {
             let m = re[k].hypot(im[k]) * scale;
             if k == 0 || k == half { m } else { 2.0 * m }
         })
-        .collect()
+        .collect();
+    let phase = (0..=half).map(|k| im[k].atan2(re[k])).collect();
+    (amp, phase)
 }
 
-/// `spectrum` of the samples cut into `segments` equal pieces (the last samples that do not fill one left out; as
-/// many as leave each 2 samples at least), each transformed alone, put together by each bin's most (`max_hold`) or
-/// their power's mean (the root mean square of the amplitudes).
-#[allow(clippy::too_many_arguments)]
+/// `spectrum` of the samples cut into `pieces.segments` equal pieces (the last samples that do not fill one left
+/// out; as many as leave each 2 samples at least): side by side, each `len / segments` samples, or overlapping by
+/// half (`overlap`: each `2 len / (segments + 1)`, the next half of one later); each transformed alone, put together
+/// by each bin's most (`max_hold`) or their power's mean (the root mean square of the amplitudes). The phase is the
+/// first piece's.
 pub fn spectrum_of(
     line: &str,
     unit: &str,
@@ -329,16 +504,28 @@ pub fn spectrum_of(
     fs: f64,
     window: Window,
     truncated: bool,
-    segments: usize,
-    max_hold: bool,
+    pieces: Pieces,
 ) -> SpectrumView {
-    let segments = segments.clamp(1, SEGMENTS_MAX).min((values.len() / 2).max(1));
-    let n = values.len() / segments;
+    let len = values.len();
+    let (segments, n, hop) = if pieces.overlap && pieces.segments > 1 {
+        let segments = pieces.segments.min(SEGMENTS_MAX).min(len.saturating_sub(1).max(1));
+        let n = 2 * len / (segments + 1);
+        (segments, n, n / 2)
+    } else {
+        let segments = pieces.segments.clamp(1, SEGMENTS_MAX).min((len / 2).max(1));
+        let n = len / segments;
+        (segments, n, n)
+    };
+    let (max_hold, overlap) = (pieces.max_hold, pieces.overlap && segments > 1);
     let nfft = n.max(2).next_power_of_two();
     let w = window.weights(n);
     let mut amp = vec![0.0f64; nfft / 2 + 1];
+    let mut phase = vec![];
     for s in 0..segments {
-        let a = amplitudes(&values[s * n..(s + 1) * n], &w, nfft);
+        let (a, p) = amplitudes(&values[s * hop..s * hop + n], &w, nfft);
+        if s == 0 {
+            phase = p;
+        }
         for (x, y) in amp.iter_mut().zip(a) {
             *x = if max_hold { x.max(y) } else { *x + y * y };
         }
@@ -361,9 +548,11 @@ pub fn spectrum_of(
         truncated,
         segments,
         max_hold,
+        overlap,
         fs,
         df,
         amp,
+        phase,
         peak,
         fine,
     }
@@ -437,6 +626,7 @@ pub struct Key {
     pub window: Window,
     pub segments: usize,
     pub max_hold: bool,
+    pub overlap: bool,
 }
 
 /// The last spectrum worked out, kept until what it was made from changes.
@@ -512,21 +702,18 @@ impl Session {
             window: self.spectrum.window,
             segments: self.spectrum.segments,
             max_hold: self.spectrum.max_hold,
+            overlap: self.spectrum.overlap,
         };
         Some(self.spectrum_cache.get(key, || {
             let (g, o) = a.map64;
             let v: Vec<f64> = a.values[k0..k1].iter().map(|&v| v as f64 * g + o).collect();
             let set = &self.spectrum;
-            spectrum_of(
-                &a.name,
-                &a.unit,
-                &v,
-                fs,
-                set.window,
-                truncated,
-                set.segments,
-                set.max_hold,
-            )
+            let pieces = Pieces {
+                segments: set.segments,
+                max_hold: set.max_hold,
+                overlap: set.overlap,
+            };
+            spectrum_of(&a.name, &a.unit, &v, fs, set.window, truncated, pieces)
         }))
     }
 
@@ -552,6 +739,9 @@ impl Session {
                 self.spectrum.segments = n;
             }
             SpectrumCmd::MaxHold(on) => self.spectrum.max_hold = on,
+            SpectrumCmd::Overlap(on) => self.spectrum.overlap = on,
+            SpectrumCmd::LogFreq(on) => self.spectrum.log_freq = on,
+            SpectrumCmd::Phase(on) => self.spectrum.phase = on,
             SpectrumCmd::Marker { which, freq } => {
                 if which > 1 || freq.is_some_and(|f| !(f.is_finite() && f >= 0.0)) {
                     return Err("a marker is 0 or 1, at a frequency of 0 Hz or more".into());
@@ -614,6 +804,170 @@ mod tests {
         assert!(cols[0].abs() < 0.5 && cols[1..].iter().all(|&c| c < -100.0), "{cols:?}");
         assert_eq!(range, [-110.0, 10.0]);
         assert_eq!(s.columns(4, false).1[0], 0.0);
+    }
+
+    #[test]
+    fn the_phase_of_a_cosine_from_the_ranges_start() {
+        // 64 Hz on a bin: a cosine at 30° reads 30°, a sine -90°, for every window; bins far below the peak none
+        let tau = std::f64::consts::TAU;
+        for w in Window::ALL {
+            let v: Vec<f64> = (0..1024)
+                .map(|i| 2.0 * (tau * 64.0 * i as f64 / 1024.0 + 30f64.to_radians()).cos())
+                .collect();
+            let s = spectrum("A0", "V", &v, 1024.0, w, false);
+            let p = s.phase_at(64.0).unwrap();
+            assert!((p - 30.0).abs() < 0.5, "{w:?} {p}");
+            let v: Vec<f64> = (0..1024).map(|i| (tau * 64.0 * i as f64 / 1024.0).sin()).collect();
+            let s = spectrum("A0", "V", &v, 1024.0, w, false);
+            assert!((s.phase_at(64.0).unwrap() + 90.0).abs() < 0.5, "{w:?}");
+            assert_eq!(s.phase_at(300.0), None, "{w:?}");
+        }
+        // plotted: the column of 64 Hz at -90°, those of no level NaN, the range -180 to 180
+        let v: Vec<f64> = (0..1024).map(|i| (tau * 64.0 * i as f64 / 1024.0).sin()).collect();
+        let s = spectrum("A0", "V", &v, 1024.0, Window::Rect, false);
+        let (cols, range) = s.plot(513, true, false, true);
+        assert_eq!(range, [-180.0, 180.0]);
+        assert!((cols[64] + 90.0).abs() < 0.5, "{}", cols[64]);
+        assert!(cols[200].is_nan());
+        assert_eq!(SpectrumView::phase_text(Some(-90.04)), "-90.0°");
+        assert_eq!(SpectrumView::phase_text(None), "–");
+        // a marker reads it
+        let m = s.markers([Some(64.2), Some(300.0)], true);
+        assert!((m.phase[0].unwrap() + 90.0).abs() < 0.5);
+        assert_eq!(m.phase[1], None);
+    }
+
+    #[test]
+    fn pieces_overlapping_by_half() {
+        // 1000 samples in 3 pieces: side by side 333 each; overlapping by half 500 each (0, 250, 500)
+        let tau = std::f64::consts::TAU;
+        let v: Vec<f64> = (0..1000).map(|i| (tau * 100.0 * i as f64 / 1000.0).sin()).collect();
+        let p = |overlap| Pieces {
+            segments: 3,
+            max_hold: false,
+            overlap,
+        };
+        let a = spectrum_of("A0", "V", &v, 1000.0, Window::Hann, false, p(false));
+        let b = spectrum_of("A0", "V", &v, 1000.0, Window::Hann, false, p(true));
+        assert_eq!((a.n, a.nfft, a.overlap), (333, 512, false));
+        assert_eq!((b.n, b.nfft, b.segments, b.overlap), (500, 512, 3, true));
+        // a steady sine reads the same either way
+        let pa = a.fine.unwrap();
+        let pb = b.fine.unwrap();
+        assert!(
+            (pa.0 - 100.0).abs() < 1.0 && (pb.0 - 100.0).abs() < 1.0,
+            "{pa:?} {pb:?}"
+        );
+        assert!((pa.1 - 1.0).abs() < 0.05 && (pb.1 - 1.0).abs() < 0.05, "{pa:?} {pb:?}");
+        // one piece: no overlap; as many as leave 2 samples each
+        let one = spectrum_of(
+            "A0",
+            "V",
+            &v,
+            1000.0,
+            Window::Hann,
+            false,
+            Pieces {
+                segments: 1,
+                max_hold: false,
+                overlap: true,
+            },
+        );
+        assert_eq!((one.n, one.overlap), (1000, false));
+        let many = spectrum_of(
+            "A0",
+            "V",
+            &v[..10],
+            1000.0,
+            Window::Hann,
+            false,
+            Pieces {
+                segments: 1024,
+                max_hold: false,
+                overlap: true,
+            },
+        );
+        assert_eq!((many.segments, many.n), (9, 2));
+        // the noise spreads less with more pieces: white noise's bins closer to their mean
+        let mut x = 12345u64;
+        let noise: Vec<f64> = (0..8192)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+            })
+            .collect();
+        let spread = |s: &SpectrumView| {
+            let a = &s.amp[1..s.amp.len() - 1];
+            let m = a.iter().sum::<f64>() / a.len() as f64;
+            (a.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / a.len() as f64).sqrt() / m
+        };
+        let side = spectrum_of(
+            "x",
+            "V",
+            &noise,
+            1.0,
+            Window::Hann,
+            false,
+            Pieces {
+                segments: 15,
+                max_hold: false,
+                overlap: false,
+            },
+        );
+        let over = spectrum_of(
+            "x",
+            "V",
+            &noise,
+            1.0,
+            Window::Hann,
+            false,
+            Pieces {
+                segments: 15,
+                max_hold: false,
+                overlap: true,
+            },
+        );
+        assert!(
+            spread(&over) < spread(&side) * 1.2,
+            "{} {}",
+            spread(&over),
+            spread(&side)
+        );
+        assert!(over.n > side.n);
+    }
+
+    #[test]
+    fn a_logarithmic_frequency_axis() {
+        // 1024 samples at 1024 Hz: bins of 1 Hz, the axis 1 Hz to 512 Hz
+        let tau = std::f64::consts::TAU;
+        let v: Vec<f64> = (0..1024).map(|i| (tau * 10.0 * i as f64 / 1024.0).sin()).collect();
+        let s = spectrum("A0", "V", &v, 1024.0, Window::Rect, false);
+        let ax = s.axis(true);
+        assert_eq!((ax.lo, ax.hi, ax.log), (1.0, 512.0, true));
+        assert_eq!(ax.u_of(1.0), 0.0);
+        assert_eq!(ax.u_of(512.0), 1.0);
+        assert!((ax.u_of(ax.f_at(0.3)) - 0.3).abs() < 1e-12);
+        assert_eq!(ax.u_of(0.0), 0.0);
+        // 10 Hz at log(10)/log(512) of the width; the ticks: the ends, 10 and 100
+        let u10 = 10f64.ln() / 512f64.ln();
+        assert!((ax.u_of(10.0) - u10).abs() < 1e-12);
+        let t: Vec<f64> = ax.ticks().iter().map(|t| t.1).collect();
+        assert_eq!(t, [1.0, 10.0, 100.0, 512.0]);
+        // linear: 0, the middle, the end
+        let lin = s.axis(false);
+        assert_eq!(lin.ticks(), [(0.0, 0.0), (0.5, 256.0), (1.0, 512.0)]);
+        // the plot: the sine's column where 10 Hz is, every column one bin at least
+        let (cols, _) = s.plot(100, true, true, false);
+        let top = (0..100).max_by(|&a, &b| cols[a].total_cmp(&cols[b])).unwrap();
+        assert!((top as f64 / 100.0 - u10).abs() < 0.02, "{top}");
+        assert!(cols.iter().all(|c| c.is_finite()));
+        // the linear plot as it was (`columns`)
+        assert_eq!(s.plot(64, true, false, false), s.columns(64, true));
+        // no bin above 0 Hz but half the rate: linear
+        let two = spectrum("A0", "V", &[1.0, -1.0], 2.0, Window::Rect, false);
+        assert!(!two.axis(true).log);
     }
 
     #[test]

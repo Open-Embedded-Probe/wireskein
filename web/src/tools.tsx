@@ -877,13 +877,38 @@ export function SpectrumPanel() {
     const [lo, hi] = v().range;
     return (1 - Math.min(1, Math.max(0, (x - lo) / (hi - lo || 1)))) * H;
   };
-  const points = () => (v()?.cols ?? []).map((c: number, i: number) => `${i + 0.5},${y(c).toFixed(1)}`).join(' ');
+  // the line in runs: a column with no value (null: a phase too low to read) breaks it
+  const runs = () => {
+    const out: string[] = [];
+    let run: string[] = [];
+    (v()?.cols ?? []).forEach((c: number | null, i: number) => {
+      if (c === null || !Number.isFinite(c)) {
+        if (run.length) out.push(run.join(' '));
+        run = [];
+      } else run.push(`${i + 0.5},${y(c).toFixed(1)}`);
+    });
+    if (run.length) out.push(run.join(' '));
+    return out.map((r) => (r.includes(' ') ? r : `${r} ${r}`));
+  };
+  // across the plot (0 to 1) and back: linear from 0 Hz, or logarithmic from the first bin (the core's FreqAxis)
+  const uOf = (f: number) => {
+    const a = v().axis;
+    const u = a.log ? Math.log(Math.max(f, a.lo) / a.lo) / Math.log(a.hi / a.lo) : (f - a.lo) / (a.hi - a.lo);
+    return Number.isFinite(u) ? Math.min(1, Math.max(0, u)) : 0;
+  };
+  const fAt = (u: number) => {
+    const a = v().axis;
+    const x = Math.min(1, Math.max(0, u));
+    return a.log ? a.lo * Math.pow(a.hi / a.lo, x) : a.lo + (a.hi - a.lo) * x;
+  };
   const tip = () => {
     const i = hover();
     if (i === null || !v()) return null;
-    const f = (v().nyquist * (i + 0.5)) / v().cols.length;
+    const f = fAt((i + 0.5) / v().cols.length);
     const fs = f >= 1e6 ? `${(f / 1e6).toFixed(4)} MHz` : f >= 1e3 ? `${(f / 1e3).toFixed(4)} kHz` : `${f.toFixed(3)} Hz`;
-    return `${fs}: ${v().cols[i].toFixed(p()?.db ? 1 : 4)} ${v().unit}`;
+    const c = v().cols[i];
+    if (c === null || !Number.isFinite(c)) return `${fs}: –`;
+    return `${fs}: ${c.toFixed(p()?.phase ? 1 : p()?.db ? 1 : 4)} ${v().unit}`;
   };
   return (
     <Show when={st()?.doc} fallback={<None />}>
@@ -923,6 +948,18 @@ export function SpectrumPanel() {
           <input type="checkbox" data-spectrum-hold checked={!!p()?.max_hold} onChange={(e) => cmd({ Spectrum: { MaxHold: e.currentTarget.checked } })} />{' '}
           {t('spectrum.max_hold')}
         </label>
+        <label>
+          <input type="checkbox" data-spectrum-overlap checked={!!p()?.overlap} onChange={(e) => cmd({ Spectrum: { Overlap: e.currentTarget.checked } })} />{' '}
+          {t('spectrum.overlap')}
+        </label>
+        <label>
+          <input type="checkbox" data-spectrum-log checked={!!p()?.log_freq} onChange={(e) => cmd({ Spectrum: { LogFreq: e.currentTarget.checked } })} />{' '}
+          {t('spectrum.log_freq')}
+        </label>
+        <label>
+          <input type="checkbox" data-spectrum-phase checked={!!p()?.phase} onChange={(e) => cmd({ Spectrum: { Phase: e.currentTarget.checked } })} />{' '}
+          {t('spectrum.phase')}
+        </label>
       </div>
       <Show when={v()} fallback={<Dim>{t('spectrum.none')}</Dim>}>
         <div class="row wrap">
@@ -939,8 +976,14 @@ export function SpectrumPanel() {
             {t('spectrum.fine')}: {v().fine}
           </span>
           <Show when={v().segments > 1}>
-            <span>
+            <span data-spectrum-pieces>
               {v().segments} × {v().n}
+              {v().overlap ? ' (50 %)' : ''}
+            </span>
+          </Show>
+          <Show when={p()?.phase}>
+            <span data-spectrum-peak-phase>
+              {t('spectrum.peak_phase')}: {v().peak_phase}
             </span>
           </Show>
         </div>
@@ -948,7 +991,10 @@ export function SpectrumPanel() {
           <For each={[0, 1]}>
             {(k) => (
               <span>
-                {t(k === 0 ? 'spectrum.marker_a' : 'spectrum.marker_b')}: <span data-spectrum-marker={k}>{v().markers[k]}</span>{' '}
+                {t(k === 0 ? 'spectrum.marker_a' : 'spectrum.marker_b')}: <span data-spectrum-marker={k}>{v().markers[k]}</span>
+                <Show when={p()?.phase && v().marker_set[k]}>
+                  <span data-spectrum-marker-phase={k}>, {v().marker_phase[k]}</span>
+                </Show>{' '}
                 <button class="small" data-spectrum-at-peak={k} onClick={() => cmd({ Spectrum: { MarkerAtPeak: k } })}>
                   {t('spectrum.at_peak')}
                 </button>
@@ -977,20 +1023,25 @@ export function SpectrumPanel() {
             onPointerDown={(e) => {
               if (e.button !== 0 && e.button !== 2) return;
               const r = e.currentTarget.getBoundingClientRect();
-              const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * v().nyquist;
+              const f = fAt((e.clientX - r.left) / r.width);
               cmd({ Spectrum: { Marker: { which: e.button === 2 || e.shiftKey ? 1 : 0, freq: f } } });
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
             <For each={v().grid}>{(g: { at: number }) => <line class="grid" x1="0" x2={W} y1={y(g.at)} y2={y(g.at)} />}</For>
-            <polyline points={points()} />
+            <For each={runs()}>{(pts: string) => <polyline points={pts} />}</For>
+            <Show when={v().axis.log}>
+              <For each={v().freqs.filter((q: { u: number }) => q.u > 0 && q.u < 1)}>
+                {(q: { u: number }) => <line class="grid" x1={q.u * W} x2={q.u * W} y1="0" y2={H} />}
+              </For>
+            </Show>
             <Show when={hover() !== null}>
               <line class="hover" x1={hover()! + 0.5} x2={hover()! + 0.5} y1="0" y2={H} />
             </Show>
             <For each={[0, 1]}>
               {(k) => (
                 <Show when={p()?.marker_at?.[k] != null}>
-                  <line class="marker" data-spectrum-mline={k} x1={(p()!.marker_at[k] / v().nyquist) * W} x2={(p()!.marker_at[k] / v().nyquist) * W} y1="0" y2={H} />
+                  <line class="marker" data-spectrum-mline={k} x1={uOf(p()!.marker_at[k]) * W} x2={uOf(p()!.marker_at[k]) * W} y1="0" y2={H} />
                 </Show>
               )}
             </For>
@@ -999,13 +1050,21 @@ export function SpectrumPanel() {
             <For each={v().grid}>{(g: { at: number; text: string }) => <span style={{ top: `${(y(g.at) / H) * 100}%` }}>{g.text}</span>}</For>
           </div>
         </div>
-        <div class="row ends">
-          <span class="dim small">{v().freqs[0]}</span>
-          <span class="grow" />
-          <span class="dim small">{v().freqs[1]}</span>
-          <span class="grow" />
-          <span class="dim small">{v().freqs[2]}</span>
+        <div class="freqs" data-spectrum-freqs>
+          <For each={v().freqs}>
+            {(q: { u: number; text: string }) => (
+              <span
+                class="dim small"
+                style={{ left: `${q.u * 100}%`, transform: q.u <= 0 ? 'none' : q.u >= 1 ? 'translateX(-100%)' : 'translateX(-50%)' }}
+              >
+                {q.text}
+              </span>
+            )}
+          </For>
         </div>
+        <Show when={p()?.phase}>
+          <p class="dim small">{t('spectrum.phase_hint')}</p>
+        </Show>
         <div class="small" data-spectrum-tip>
           {tip() ?? ' '}
         </div>

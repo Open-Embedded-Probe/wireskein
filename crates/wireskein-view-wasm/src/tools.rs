@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 use wireskein_view::Session;
+use wireskein_view::spectrum::SpectrumView;
 
 /// The tools' part of the state (`state.rs` puts it under "tools").
 pub fn state(s: &Session) -> Value {
@@ -82,8 +83,18 @@ fn spectrum(s: &Session) -> Value {
         .map(|d| d.analog.iter().map(|a| a.name.as_str()).collect())
         .unwrap_or_default();
     let view = set.on.then(|| s.spectrum_view()).flatten().map(|v| {
-        let (cols, [lo, hi]) = v.columns(SPECTRUM_COLS, set.db);
-        let steps: Vec<f64> = if set.db {
+        let (cols, [lo, hi]) = v.plot(SPECTRUM_COLS, set.db, set.log_freq, set.phase);
+        let axis = v.axis(set.log_freq);
+        let value_text = |x: f64| {
+            if set.phase {
+                SpectrumView::phase_text(Some(x))
+            } else {
+                v.level_text(x, set.db)
+            }
+        };
+        let steps: Vec<f64> = if set.phase {
+            (0..=4).map(|k| -180.0 + 90.0 * k as f64).collect()
+        } else if set.db {
             (0..=6).map(|k| hi - 20.0 * k as f64).collect()
         } else {
             (0..=4).map(|k| lo + (hi - lo) * k as f64 / 4.0).collect()
@@ -99,14 +110,18 @@ fn spectrum(s: &Session) -> Value {
             "fine": v.fine_text(set.db),
             "segments": v.segments,
             "markers": [v.marker_text(m.a, set.db), v.marker_text(m.b, set.db)],
+            "marker_phase": m.phase.map(SpectrumView::phase_text),
+            "peak_phase": SpectrumView::phase_text(v.peak.and_then(|(f, _)| v.phase_at(f))),
+            "overlap": v.overlap,
             "marker_set": [m.a.is_some(), m.b.is_some()],
             "delta": v.delta_text(m.delta, set.db),
             "cols": cols,
             "range": [lo, hi],
-            "grid": steps.iter().map(|&x| json!({"at": x, "text": v.level_text(x, set.db)})).collect::<Vec<_>>(),
-            "freqs": [fmt(0.0), fmt(v.fs / 4.0), fmt(v.fs / 2.0)],
+            "grid": steps.iter().map(|&x| json!({"at": x, "text": value_text(x)})).collect::<Vec<_>>(),
+            "freqs": axis.ticks().iter().map(|&(u, f)| json!({"u": u, "text": fmt(f)})).collect::<Vec<_>>(),
             "nyquist": v.fs / 2.0,
-            "unit": v.level_unit(set.db),
+            "axis": {"lo": axis.lo, "hi": axis.hi, "log": axis.log},
+            "unit": if set.phase { "°".to_string() } else { v.level_unit(set.db) },
         })
     });
     json!({
@@ -117,6 +132,9 @@ fn spectrum(s: &Session) -> Value {
         "on": set.on,
         "segments": set.segments,
         "max_hold": set.max_hold,
+        "overlap": set.overlap,
+        "log_freq": set.log_freq,
+        "phase": set.phase,
         "marker_at": set.markers,
         "lines": lines,
         "view": view,

@@ -99,6 +99,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("spectrum.marker_a", "Marker 1", "マーカー 1"),
     ("spectrum.marker_b", "Marker 2", "マーカー 2"),
     ("spectrum.at_peak", "At the peak", "最大へ"),
+    ("spectrum.overlap", "Overlap by half", "半分重ねる"),
+    ("spectrum.log_freq", "Log frequency", "周波数を対数で"),
+    ("spectrum.phase", "Phase", "位相"),
+    ("spectrum.peak_phase", "Phase at the peak", "最大の位相"),
+    (
+        "spectrum.phase_hint",
+        "Phase: the first piece's, from the range's start (a cosine 0°, a sine -90°); not drawn where a bin is more than 60 dB below the peak",
+        "位相: 最初の片の、範囲の始めからの位相（cos が 0°、sin が -90°）。最大より 60 dB を超えて低いビンは描かない",
+    ),
     (
         "spectrum.marker_hint",
         "Click the spectrum to put marker 1, Shift+click (or right-click) marker 2; Pieces cuts the range into that many and puts their spectra together (the power's mean, or each bin's most)",

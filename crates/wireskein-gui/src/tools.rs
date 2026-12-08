@@ -1571,6 +1571,18 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         if ui.checkbox(&mut hold, tr(cx, "spectrum.max_hold")).changed() {
             cmds.push(Command::Spectrum(SpectrumCmd::MaxHold(hold)));
         }
+        let mut overlap = set.overlap;
+        if ui.checkbox(&mut overlap, tr(cx, "spectrum.overlap")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::Overlap(overlap)));
+        }
+        let mut log = set.log_freq;
+        if ui.checkbox(&mut log, tr(cx, "spectrum.log_freq")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::LogFreq(log)));
+        }
+        let mut phase = set.phase;
+        if ui.checkbox(&mut phase, tr(cx, "spectrum.phase")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::Phase(phase)));
+        }
     });
     match cx.s.spectrum_view() {
         None => {
@@ -1587,7 +1599,16 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.label(RichText::new(format!("{}: {}", tr(cx, "spectrum.peak"), v.peak_text(set.db))).strong());
                 ui.label(format!("{}: {}", tr(cx, "spectrum.fine"), v.fine_text(set.db)));
                 if v.segments > 1 {
-                    ui.label(format!("{} × {}", v.segments, v.n));
+                    let half = if v.overlap { " (50 %)" } else { "" };
+                    ui.label(format!("{} × {}{half}", v.segments, v.n));
+                }
+                if set.phase {
+                    let at = v.peak.and_then(|(f, _)| v.phase_at(f));
+                    ui.label(format!(
+                        "{}: {}",
+                        tr(cx, "spectrum.peak_phase"),
+                        SpectrumView::phase_text(at)
+                    ));
                 }
             });
             if v.truncated {
@@ -1597,7 +1618,11 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
             let read = v.markers(set.markers, set.db);
             ui.horizontal_wrapped(|ui| {
                 for (k, key, x) in [(0, "spectrum.marker_a", read.a), (1, "spectrum.marker_b", read.b)] {
-                    ui.label(format!("{}: {}", tr(cx, key), v.marker_text(x, set.db)));
+                    let mut text = format!("{}: {}", tr(cx, key), v.marker_text(x, set.db));
+                    if set.phase && x.is_some() {
+                        text += &format!(", {}", SpectrumView::phase_text(read.phase[k]));
+                    }
+                    ui.label(text);
                     if ui.small_button(tr(cx, "spectrum.at_peak")).clicked() {
                         cmds.push(Command::Spectrum(SpectrumCmd::MarkerAtPeak(k)));
                     }
@@ -1607,8 +1632,11 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
                 ui.label(RichText::new(v.delta_text(read.delta, set.db)).strong());
             });
-            if let Some(c) = plot(ui, cx, &v, set.db, set.markers) {
+            if let Some(c) = plot(ui, cx, &v, &set) {
                 cmds.push(Command::Spectrum(c));
+            }
+            if set.phase {
+                ui.label(RichText::new(tr(cx, "spectrum.phase_hint")).color(pal.dim).small());
             }
         }
     }
@@ -1618,9 +1646,17 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         cx.run(c);
     }
 
-    /// The plot: a line through the columns, the levels at the top and bottom, 0 Hz and fs / 2 below, the markers;
-    /// a click puts a marker (the first; Shift or the right button: the second).
-    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &SpectrumView, db: bool, markers: [Option<f64>; 2]) -> Option<SpectrumCmd> {
+    /// The plot: a line through the columns (the levels, or the phase: broken where it is not drawn), the levels or
+    /// degrees at its grid's lines, the frequencies below (linear or logarithmic), the markers; a click puts a marker
+    /// (the first; Shift or the right button: the second).
+    fn plot(
+        ui: &mut egui::Ui,
+        cx: &Ctx,
+        v: &SpectrumView,
+        set: &wireskein_view::spectrum::SpectrumSet,
+    ) -> Option<SpectrumCmd> {
+        let (db, markers, phase) = (set.db, set.markers, set.phase);
+        let axis = v.axis(set.log_freq);
         let pal = cx.u.pal;
         let w = ui.available_width().max(160.0);
         let h = (ui.available_height() - 24.0).clamp(120.0, 600.0);
@@ -1628,7 +1664,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         let r = resp.rect;
         painter.rect_filled(r, 2.0, pal.lane_alt);
         let cols = (r.width() - 4.0).max(1.0) as usize;
-        let (ys, [lo, hi]) = v.columns(cols, db);
+        let (ys, [lo, hi]) = v.plot(cols, db, set.log_freq, phase);
         let plot_h = r.height() - 16.0;
         let y_of = |x: f64| {
             let f = ((x - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
@@ -1636,10 +1672,19 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         };
         // a grid line every 20 dB (as it is: quarters)
         let font = egui::FontId::proportional(10.0);
-        let steps: Vec<f64> = if db {
+        let steps: Vec<f64> = if phase {
+            (0..=4).map(|k| -180.0 + 90.0 * k as f64).collect()
+        } else if db {
             (0..=6).map(|k| hi - 20.0 * k as f64).collect()
         } else {
             (0..=4).map(|k| lo + (hi - lo) * k as f64 / 4.0).collect()
+        };
+        let value_text = |x: f64| {
+            if phase {
+                SpectrumView::phase_text(Some(x))
+            } else {
+                v.level_text(x, db)
+            }
         };
         for s in steps {
             let y = y_of(s);
@@ -1647,33 +1692,52 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
             painter.text(
                 pos2(r.left() + 2.0, y),
                 egui::Align2::LEFT_TOP,
-                v.level_text(s, db),
+                value_text(s),
                 font.clone(),
                 pal.dim,
             );
         }
-        let pts: Vec<egui::Pos2> = ys
-            .iter()
-            .enumerate()
-            .map(|(i, &y)| pos2(r.left() + 2.0 + i as f32, y_of(y)))
-            .collect();
-        painter.add(egui::Shape::line(pts, egui::Stroke::new(1.2, pal.accent)));
-        let nyq = v.fs / 2.0;
-        for (k, align) in [
-            (0.0, egui::Align2::LEFT_BOTTOM),
-            (0.5, egui::Align2::CENTER_BOTTOM),
-            (1.0, egui::Align2::RIGHT_BOTTOM),
-        ] {
+        // the line, broken where a column has no value (the phase of a bin too low to read)
+        let mut run: Vec<egui::Pos2> = vec![];
+        for (i, &y) in ys.iter().enumerate() {
+            if y.is_finite() {
+                run.push(pos2(r.left() + 2.0 + i as f32, y_of(y)));
+                continue;
+            }
+            if !run.is_empty() {
+                painter.add(egui::Shape::line(
+                    std::mem::take(&mut run),
+                    egui::Stroke::new(1.2, pal.accent),
+                ));
+            }
+        }
+        if run.len() == 1 {
+            painter.circle_filled(run[0], 1.2, pal.accent);
+        } else if !run.is_empty() {
+            painter.add(egui::Shape::line(run, egui::Stroke::new(1.2, pal.accent)));
+        }
+        let x_of = |f: f64| r.left() + 2.0 + axis.u_of(f) as f32 * (r.width() - 4.0);
+        for (u, f) in axis.ticks() {
+            let align = if u <= 0.0 {
+                egui::Align2::LEFT_BOTTOM
+            } else if u >= 1.0 {
+                egui::Align2::RIGHT_BOTTOM
+            } else {
+                egui::Align2::CENTER_BOTTOM
+            };
+            let x = r.left() + 2.0 + u as f32 * (r.width() - 4.0);
+            if u > 0.0 && u < 1.0 && axis.log {
+                painter.vline(x, r.top()..=r.bottom() - 14.0, egui::Stroke::new(1.0, pal.grid));
+            }
             painter.text(
-                pos2(r.left() + 2.0 + k as f32 * (r.width() - 4.0), r.bottom() - 1.0),
+                pos2(x, r.bottom() - 1.0),
                 align,
-                wireskein_view::time::fmt_freq(nyq * k),
+                wireskein_view::time::fmt_freq(f),
                 font.clone(),
                 pal.dim,
             );
         }
         // the markers: a line at each one's frequency, its number at the top
-        let x_of = |f: f64| r.left() + 2.0 + (f / nyq).clamp(0.0, 1.0) as f32 * (r.width() - 4.0);
         for (k, f) in markers.iter().enumerate() {
             let Some(f) = f else { continue };
             let x = x_of(*f);
@@ -1686,7 +1750,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 pal.warn,
             );
         }
-        let f_at = |x: f32| nyq * (((x - r.left() - 2.0) / (r.width() - 4.0)).clamp(0.0, 1.0)) as f64;
+        let f_at = |x: f32| axis.f_at(((x - r.left() - 2.0) / (r.width() - 4.0)) as f64);
         let put = |p: egui::Pos2, which: usize| SpectrumCmd::Marker {
             which,
             freq: Some(f_at(p.x)),
@@ -1702,8 +1766,13 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         if let Some(p) = resp.hover_pos() {
             let i = ((p.x - r.left() - 2.0).max(0.0) as usize).min(ys.len().saturating_sub(1));
             painter.vline(p.x, r.top()..=r.bottom() - 14.0, egui::Stroke::new(1.0, pal.dim));
-            let f = nyq * (i as f64 + 0.5) / ys.len() as f64;
-            let tip = format!("{}: {}", wireskein_view::time::fmt_freq(f), v.level_text(ys[i], db));
+            let f = axis.f_at((i as f64 + 0.5) / ys.len() as f64);
+            let at = if ys[i].is_finite() {
+                value_text(ys[i])
+            } else {
+                "–".into()
+            };
+            let tip = format!("{}: {}", wireskein_view::time::fmt_freq(f), at);
             resp.on_hover_text_at_pointer(tip);
         }
         cmd

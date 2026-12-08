@@ -197,3 +197,31 @@ fn pieces_put_together_the_peak_between_bins_and_the_markers() {
         .is_err()
     );
 }
+
+#[test]
+fn overlapping_pieces_a_log_axis_and_the_phase() {
+    let mut s = open();
+    // 7 pieces overlapping by half: 1024 samples each, 512 apart (side by side: 585)
+    s.apply(Command::Spectrum(SpectrumCmd::Segments(7))).unwrap();
+    assert_eq!(s.spectrum_view().unwrap().n, 585);
+    s.apply(Command::Spectrum(SpectrumCmd::Overlap(true))).unwrap();
+    let v = s.spectrum_view().unwrap();
+    assert_eq!((v.segments, v.n, v.nfft, v.overlap), (7, 1024, 1024, true));
+    assert!((v.fine.unwrap().0 - 1e3).abs() < v.df / 10.0);
+    // the logarithmic axis and the phase change only how it is drawn: the same spectrum kept
+    s.apply(Command::Spectrum(SpectrumCmd::LogFreq(true))).unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::Phase(true))).unwrap();
+    assert!(s.spectrum.log_freq && s.spectrum.phase);
+    assert!(Arc::ptr_eq(&v, &s.spectrum_view().unwrap()));
+    // one transform of all 4096: the phase drawn at 1 kHz's bin, not at every bin; the log axis from the first bin
+    s.apply(Command::Spectrum(SpectrumCmd::Overlap(false))).unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::Segments(1))).unwrap();
+    let v = s.spectrum_view().unwrap();
+    let k = (1e3 / v.df).round() as usize;
+    assert!(v.phase_deg(k).is_some());
+    let ax = v.axis(true);
+    assert!((ax.lo - v.df).abs() < 1e-9 && ax.hi == 50e3);
+    let (cols, range) = v.plot(256, true, true, true);
+    assert_eq!(range, [-180.0, 180.0]);
+    assert!(cols.iter().any(|c| c.is_finite()) && cols.iter().any(|c| c.is_nan()));
+}

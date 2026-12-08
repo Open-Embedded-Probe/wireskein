@@ -234,6 +234,42 @@ function check(ok, what) {
     ),
     'spectrum: marker 2 by a click, their difference',
   );
+  // the pieces overlapping by half, the frequency axis logarithmic, the phase in place of the levels
+  await page.click('input[data-spectrum-overlap]');
+  check(
+    await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.spectrum?.view?.overlap ?? false) && !!document.querySelector('[data-spectrum-pieces]')?.textContent?.includes('50 %'))),
+    'spectrum: the pieces overlapping by half',
+  );
+  await page.click('input[data-spectrum-log]');
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const v = window.__wsk.state()?.tools?.spectrum?.view;
+        return v?.axis?.log === true && v.axis.lo > 0 && document.querySelectorAll('[data-spectrum-freqs] span').length >= 2;
+      }),
+    ),
+    'spectrum: the frequency axis logarithmic',
+  );
+  await page.click('input[data-spectrum-phase]');
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const v = window.__wsk.state()?.tools?.spectrum?.view;
+        return v?.unit === '°' && v.range[0] === -180 && !!document.querySelector('[data-spectrum-peak-phase]') && !!document.querySelector('[data-spectrum-marker-phase="0"]');
+      }),
+    ),
+    'spectrum: the phase drawn, the peak and the markers read with theirs',
+  );
+  for (const k of ['phase', 'log', 'overlap']) await page.click(`input[data-spectrum-${k}]`);
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const sp = window.__wsk.state()?.tools?.spectrum;
+        return sp && !sp.phase && !sp.log_freq && !sp.overlap;
+      }),
+    ),
+    'spectrum: back to the levels on a linear axis, side by side',
+  );
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

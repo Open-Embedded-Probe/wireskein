@@ -702,6 +702,19 @@ table.pattern button {
   color: var(--dim);
   pointer-events: none;
 }
+/* the frequencies under the spectrum, each where it is across the plot (linear or logarithmic) */
+.freqs {
+  position: relative;
+  height: 1.4em;
+}
+.freqs span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.spectrum polyline {
+  stroke-linecap: round;
+}
 .prows {
   max-height: 320px;
   overflow-y: auto;
