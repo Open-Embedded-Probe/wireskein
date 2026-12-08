@@ -19,7 +19,7 @@
 //! - the recording: [`document`] (a capture opened, its parts, gaps and losses, markers and notes), [`analysis`]
 //!   (claims and their layers as tracks and rows, with their confidence), [`job`] (summaries, analyze, decode);
 //! - the state: [`session`] (all of it, changed by [`command`]s), [`layout`] (the channels' names, colours, order,
-//!   groups, buses and radix), [`markers`], [`measure`] (cursors, edges and glitches), [`search`], [`list`] (a
+//!   groups, buses and radix), [`markers`], [`callouts`] (boxes of text over the waves), [`measure`] (cursors, edges and glitches), [`search`], [`list`] (a
 //!   results list's model), [`overview`] (the minimap's model);
 //! - capturing: [`capture`] (the capture panel's model: devices, the form from a device's caps, the capture as a
 //!   task the frontend runs on a thread, presets);
@@ -37,6 +37,7 @@ pub mod analysis_export;
 pub mod ann;
 pub mod bands;
 pub mod busval;
+pub mod callouts;
 pub mod capture;
 pub mod command;
 pub mod compare;

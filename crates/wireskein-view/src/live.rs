@@ -345,6 +345,7 @@ impl LiveBuild {
             view_hints: None,
             view_measures: None,
             view_analysis: None,
+            callouts: Default::default(),
             lost_doc: vec![],
             capture_id: None,
             origin: None,

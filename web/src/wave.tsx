@@ -218,7 +218,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   };
 
   function waveMenu(x: number, y: number, claim: { index: number; title: string } | null) {
-    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'view.zoom_range', 'range.clear', 'range.crop', 'range.delete_before', 'range.delete_after', 'range.crop_view', 'analysis.range', 'export.range', 'export.csv', 'export.png', 'view.fit', 'view.add'];
+    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'callout.add', 'view.zoom_range', 'range.clear', 'range.crop', 'range.delete_before', 'range.delete_after', 'range.crop_view', 'analysis.range', 'export.range', 'export.csv', 'export.png', 'view.fit', 'view.add'];
     const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
     const sel = st()?.measure?.selection;
     if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });

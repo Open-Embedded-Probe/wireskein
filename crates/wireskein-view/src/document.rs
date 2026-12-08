@@ -119,6 +119,9 @@ pub struct Document {
     /// the capture's and the part's meta together
     pub meta: Map<String, Value>,
     pub markers: MarkerSet,
+    /// the callouts over the waves (`view/callouts.json`, wireskein-format §5.10): written with the markers, a
+    /// change unsaved as a marker's is (`markers.dirty`)
+    pub callouts: crate::callouts::CalloutSet,
     pub notes: Vec<Note>,
     pub analysis: Option<Analysis>,
     pub total_edges: u64,
@@ -270,6 +273,7 @@ impl Document {
             view_hints: None,
             view_measures: None,
             view_analysis: None,
+            callouts: Default::default(),
             lost_doc: cap.lost.clone(),
             capture_id,
             alignment: None,
@@ -327,6 +331,7 @@ impl Document {
         }
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         let (mut view_measures, mut view_analysis) = (None, None);
+        let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
             verdicts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VERDICTS)
@@ -344,6 +349,9 @@ impl Document {
             view_analysis = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_ANALYSIS)
                 .ok()
                 .and_then(|d| analysis_value(&d));
+            callouts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_CALLOUTS)
+                .ok()
+                .and_then(|d| wireskein_io::markers::view_callouts_of(&d));
             alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok());
@@ -357,6 +365,7 @@ impl Document {
         d.view_hints = view_hints;
         d.view_measures = view_measures;
         d.keep_analysis(view_analysis);
+        d.keep_callouts(callouts);
         d.alignment = alignment;
         d.verdicts = verdicts;
         Ok(d)
@@ -391,6 +400,7 @@ impl Document {
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         let (mut view_measures, mut view_analysis) = (None, None);
+        let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
@@ -404,6 +414,8 @@ impl Document {
                     view_measures = measures_value(&data);
                 } else if name == wireskein_io::markers::VIEW_ANALYSIS {
                     view_analysis = analysis_value(&data);
+                } else if name == wireskein_io::markers::VIEW_CALLOUTS {
+                    callouts = wireskein_io::markers::view_callouts_of(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
                 } else if name == wireskein_io::markers::VERDICTS {
@@ -420,6 +432,7 @@ impl Document {
         d.view_hints = view_hints;
         d.view_measures = view_measures;
         d.keep_analysis(view_analysis);
+        d.keep_callouts(callouts);
         d.alignment = alignment;
         d.verdicts = verdicts;
         d.disk = disk;
@@ -484,6 +497,7 @@ impl Document {
             view_hints: None,
             view_measures: None,
             view_analysis: None,
+            callouts: Default::default(),
             lost_doc: vec![],
             capture_id: None,
             alignment: None,
@@ -519,6 +533,7 @@ impl Document {
                 d.view_hints = self.view_hints.clone();
                 d.view_measures = self.view_measures.clone();
                 d.keep_analysis(self.view_analysis.clone());
+                d.keep_callouts(Some(self.callouts.to_file(Some(self.part_number()))));
                 d.verdicts = self.verdicts.clone();
                 Ok(d)
             }
@@ -671,6 +686,15 @@ impl Document {
                 })
         });
         self.view_analysis = ranges;
+    }
+
+    /// The callouts kept in the file (`view/callouts.json`'s entries, every part's; None: the file has none):
+    /// this part's to show and edit, the others' carried.
+    pub fn keep_callouts(&mut self, entries: Option<Vec<J>>) {
+        self.callouts = match entries {
+            Some(e) => crate::callouts::CalloutSet::from_file(&e, self.part_number()),
+            None => Default::default(),
+        };
     }
 
     /// This part's range analyzed alone set (None: all of it), kept with the recording (`view/analysis.json`,
@@ -1077,6 +1101,13 @@ impl Document {
             out.push((
                 wireskein_io::markers::VIEW_ANALYSIS,
                 wireskein_io::markers::view_analysis_entry(&j),
+            ));
+        }
+        // the callouts (§5.10), when there are or were some
+        if self.callouts.to_write() {
+            out.push((
+                wireskein_io::markers::VIEW_CALLOUTS,
+                wireskein_io::markers::view_callouts_entry(self.callouts.to_file(part)),
             ));
         }
         // the measurements' quantities and limits (§5.7), when there are or were some

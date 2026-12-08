@@ -26,6 +26,9 @@ pub const VIEW_MEASURES_FORMAT: &str = "wireskein-view-measures/1";
 /// The range of each part a viewer analyzes alone (wireskein-format §5.9): optional, as the layout.
 pub const VIEW_ANALYSIS: &str = "view/analysis.json";
 pub const VIEW_ANALYSIS_FORMAT: &str = "wireskein-view-analysis/1";
+/// The callouts a viewer put over the waves (wireskein-format §5.10): optional, written with the markers.
+pub const VIEW_CALLOUTS: &str = "view/callouts.json";
+pub const VIEW_CALLOUTS_FORMAT: &str = "wireskein-view-callouts/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -334,6 +337,23 @@ pub fn view_analysis_entry(ranges: &J) -> String {
     dumps_indent(&doc)
 }
 
+/// The callouts kept with a recording (`view/callouts.json`'s `callouts`), when the entry is there and of a format
+/// this version reads; else None.
+pub fn view_callouts_of(data: &[u8]) -> Option<Vec<J>> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_CALLOUTS_FORMAT) && matches!(doc.get("callouts"), J::List(_)))
+        .then(|| doc.get("callouts").list().to_vec())
+}
+
+/// `view/callouts.json` holding a viewer's callouts (`[{"t", "line", "text", "dx", "dy", ...}]`).
+pub fn view_callouts_entry(callouts: Vec<J>) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_CALLOUTS_FORMAT)),
+        ("callouts".into(), J::List(callouts)),
+    ]);
+    dumps_indent(&doc)
+}
+
 /// `view/layout.json` holding a viewer's layout (any JSON object; the viewer's own).
 pub fn view_layout_entry(layout: &J) -> String {
     let doc = J::Dict(vec![
@@ -632,6 +652,22 @@ pub fn cut_extras(
                     dumps_indent(&doc).into_bytes()
                 })
             }
+            VIEW_CALLOUTS => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(VIEW_CALLOUTS_FORMAT)).then(|| {
+                    let mut kept = cut_markers(&doc, "callouts", part, s0, s1);
+                    // a tip on a line not written goes to the time axis
+                    if let Some(ch) = channels {
+                        for c in &mut kept {
+                            if c.get("line").s().is_some_and(|l| !ch.iter().any(|x| x == l)) {
+                                c.set("line", J::Null);
+                            }
+                        }
+                    }
+                    doc.set("callouts", J::List(kept));
+                    dumps_indent(&doc).into_bytes()
+                })
+            }
             ANNOTATIONS => {
                 let mut doc = parse()?;
                 (doc.get("format").s() == Some(ANNOTATIONS_FORMAT)).then(|| {
@@ -700,6 +736,27 @@ mod cut_tests {
         let d = doc(&String::from_utf8_lossy(&got[0].1));
         assert_eq!(d.get("ranges").dumps(), r#"[{"part":0,"t":0,"end":20}]"#);
         assert_eq!(view_analysis_of(&got[0].1).unwrap().dumps(), d.get("ranges").dumps());
+    }
+
+    #[test]
+    fn callouts_cut_as_markers_their_lines_kept_if_written() {
+        let text = r#"{"format":"wireskein-view-callouts/1","callouts":[
+            {"part":1,"t":15,"line":"A","text":"a"},{"part":1,"t":20,"line":"B","text":"b"},
+            {"part":1,"t":5,"text":"before"},{"part":0,"t":15,"text":"other"}]}"#;
+        let ch = ["A".to_string()];
+        let got = cut_extras(
+            &[(VIEW_CALLOUTS.into(), text.as_bytes().to_vec())],
+            1,
+            10,
+            40,
+            Some(&ch),
+        )
+        .unwrap();
+        let c = view_callouts_of(&got[0].1).unwrap();
+        assert_eq!(
+            J::List(c).dumps(),
+            r#"[{"part":0,"t":5,"line":"A","text":"a"},{"part":0,"t":10,"line":null,"text":"b"}]"#
+        );
     }
 
     #[test]

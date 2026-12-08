@@ -599,6 +599,51 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
         });
         ui.separator();
     }
+    // the callouts over the waves: where each points, its text to change, gone
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr(cx, "ui.callouts")).strong());
+        if ui.button(tr(cx, "ui.add_callout")).clicked() {
+            cmds.push(Command::AddCallout {
+                t: None,
+                line: None,
+                text: String::new(),
+            });
+        }
+    });
+    ui.label(RichText::new(tr(cx, "ui.callouts_hint")).color(cx.u.pal.dim).small());
+    let cs: Vec<_> = d.callouts.iter().cloned().collect();
+    for c in cs {
+        ui.push_id(("callout", c.id.0), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .link(axis.label(c.t as f64))
+                    .on_hover_text(tr(cx, "ui.jump"))
+                    .clicked()
+                {
+                    cmds.push(Command::CenterOn { t: c.t as f64 });
+                }
+                let line = match &c.line {
+                    Some(l) => cx.s.layout.shown_name(l).to_string(),
+                    None => tr(cx, "ui.callout_axis").to_string(),
+                };
+                ui.label(RichText::new(line).color(cx.u.pal.dim));
+                if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
+                    cmds.push(Command::RemoveCallout(c.id));
+                }
+            });
+            let mut text = c.text.clone();
+            if ui
+                .add(
+                    egui::TextEdit::multiline(&mut text)
+                        .desired_rows(1)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                cmds.push(Command::SetCalloutText { id: c.id, text });
+            }
+        });
+    }
     for c in cmds {
         cx.run(c);
     }
@@ -905,9 +950,14 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
         if let (Some(_), Some(p)) = (r.dnd_hover_payload::<RowKey>(), ui.ctx().pointer_interact_pos()) {
             let upper = p.y < r.rect.center().y;
             let y = if upper { r.rect.top() } else { r.rect.bottom() };
-            ui.painter().hline(r.rect.x_range(), y, egui::Stroke::new(2.0, cx.u.pal.accent));
+            ui.painter()
+                .hline(r.rect.x_range(), y, egui::Stroke::new(2.0, cx.u.pal.accent));
             if let Some(dragged) = r.dnd_release_payload::<RowKey>() {
-                let before = if upper { Some(row.clone()) } else { layout.order.get(i + 1).cloned() };
+                let before = if upper {
+                    Some(row.clone())
+                } else {
+                    layout.order.get(i + 1).cloned()
+                };
                 drop = Some(((*dragged).clone(), before));
             }
         }

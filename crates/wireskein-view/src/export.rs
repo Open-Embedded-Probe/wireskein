@@ -243,7 +243,7 @@ fn carried_range_of(
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
     use wireskein_io::j::J;
     use wireskein_io::markers::{
-        self as mk, MARKERS, MARKERS_FORMAT, VIEW_ANALYSIS, VIEW_HINTS, VIEW_MEASURES, dumps_indent,
+        self as mk, MARKERS, MARKERS_FORMAT, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_MEASURES, dumps_indent,
     };
     let (a, b) = (a.min(b).max(0), a.max(b).min(doc.n_ticks));
     let part = doc.part_number();
@@ -251,6 +251,7 @@ fn carried_range_of(
         .into_iter()
         .filter(|(n, _)| {
             n != MARKERS
+                && n != VIEW_CALLOUTS
                 && !(n == VIEW_HINTS && doc.view_hints.is_some())
                 && !(n == VIEW_MEASURES && doc.view_measures.is_some())
                 && !(n == VIEW_ANALYSIS && doc.view_analysis.is_some())
@@ -280,6 +281,13 @@ fn carried_range_of(
         ex.push((
             VIEW_ANALYSIS.into(),
             mk::view_analysis_entry(&J::parse(&r.to_string())?).into_bytes(),
+        ));
+    }
+    // the callouts as the session has them (cut to the range as markers' points)
+    if doc.callouts.to_write() {
+        ex.push((
+            VIEW_CALLOUTS.into(),
+            mk::view_callouts_entry(doc.callouts.to_file(Some(part))).into_bytes(),
         ));
     }
     mk::cut_extras(&ex, part as i64, a, b, None)

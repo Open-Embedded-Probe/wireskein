@@ -227,6 +227,16 @@ function check(ok, what) {
     await until(() => page.evaluate((w) => (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel ?? `bus${r.Bus}`).join(' ') === w, want)),
     `channels: a row dragged to the top (${order0.join(' ')} -> ${want})`,
   );
+  // a callout put from the markers panel, drawn over the waves; its text changed in its row, then gone
+  await page.evaluate(() => window.__wsk.showPanel('markers'));
+  await until(() => page.evaluate(() => !!document.querySelector('button.callout-add')));
+  await page.evaluate(() => document.querySelector('button.callout-add').click());
+  check(!!(await until(() => page.evaluate(() => !!document.querySelector('.callout textarea.callout-text')))), 'callout: its row in the markers panel');
+  await typeIn('.callout textarea.callout-text', 'late ACK');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.text === 'late ACK')), 'callout: its text changed');
+  check((await colours(page)) > 4, 'synth: still drawn with a callout');
+  await page.evaluate(() => [...document.querySelectorAll('.callout button')].at(-1).click());
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts ?? []).length === 0)), 'callout: gone');
   await page.close();
 }
 

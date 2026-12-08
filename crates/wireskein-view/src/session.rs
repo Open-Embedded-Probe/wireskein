@@ -3,6 +3,7 @@
 //! [`Session::list_rows`], ...) and runs its jobs.
 
 use crate::analysis::Analysis;
+use crate::callouts::CalloutId;
 use crate::capture::{CaptureCmd, CaptureTask};
 use crate::command::{self, Command, CommandId, Cursor, TableFormat, UiAction, ViewId};
 use crate::document::Document;
@@ -896,6 +897,11 @@ impl Session {
             "cursor.b" => Command::CursorHere(Cursor::B),
             "cursor.clear" => Command::ClearCursors,
             "marker.add" => Command::AddMarker { t: None, name: None },
+            "callout.add" => Command::AddCallout {
+                t: None,
+                line: None,
+                text: String::new(),
+            },
             "marker.next" => Command::NextMarker,
             "marker.prev" => Command::PrevMarker,
             "marker.snap" => Command::SetSnap(!self.snap),
@@ -1720,7 +1726,7 @@ impl Session {
     /// buses given by hand stay (the same lines).
     fn crop(&mut self, a: Tick, b: Tick) -> Result<(), String> {
         use wireskein_io::j::J;
-        use wireskein_io::markers::{MARKERS, VIEW_ANALYSIS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
+        use wireskein_io::markers::{MARKERS, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
         let d = self.doc()?;
         let cap = crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
         let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
@@ -1742,6 +1748,10 @@ impl Session {
             .find(|(n, _)| n == VIEW_ANALYSIS)
             .and_then(|(_, v)| wireskein_io::markers::view_analysis_of(v))
             .and_then(|j| serde_json::from_str::<serde_json::Value>(&j.dumps()).ok());
+        let callouts = carried
+            .iter()
+            .find(|(n, _)| n == VIEW_CALLOUTS)
+            .and_then(|(_, v)| wireskein_io::markers::view_callouts_of(v));
         let mut doc = Document::from_capture(
             cap.clone(),
             &title,
@@ -1757,11 +1767,22 @@ impl Session {
         // (the markers and the view's entries go with the session's, written at the save)
         doc.carried = carried
             .into_iter()
-            .filter(|(n, _)| ![MARKERS, VIEW_HINTS, VIEW_MEASURES, VIEW_LAYOUT, VIEW_ANALYSIS].contains(&n.as_str()))
+            .filter(|(n, _)| {
+                ![
+                    MARKERS,
+                    VIEW_HINTS,
+                    VIEW_MEASURES,
+                    VIEW_LAYOUT,
+                    VIEW_ANALYSIS,
+                    VIEW_CALLOUTS,
+                ]
+                .contains(&n.as_str())
+            })
             .collect();
         doc.view_hints = hints;
         doc.view_measures = measures;
         doc.keep_analysis(analysis);
+        doc.keep_callouts(callouts);
         doc.markers.dirty = false;
         self.drop_run();
         self.open(doc);
@@ -3188,6 +3209,48 @@ impl Session {
                     self.time_base = TimeBase::Start;
                 }
             }
+            C::AddCallout { t, line, text } => {
+                let line = match (t, line) {
+                    (_, Some(l)) => Some(l),
+                    // the line under the pointer
+                    (None, None) => self
+                        .hover
+                        .and_then(|h| h.1)
+                        .and_then(|i| Some(self.doc.as_ref()?.lines.get(i)?.name.clone())),
+                    (Some(_), None) => None,
+                };
+                self.check_callout_line(line.as_deref())?;
+                let t = self.snapped(t.unwrap_or_else(|| self.here().round() as Tick));
+                let text = if text.trim().is_empty() {
+                    crate::text::tr("ui.callout_new", self.lang).to_string()
+                } else {
+                    text
+                };
+                let d = self.doc_mut()?;
+                d.callouts.add(t.clamp(0, d.n_ticks), line, &text);
+                d.markers.dirty = true;
+            }
+            C::SetCalloutText { id, text } => self.edit_callout(id, |c| c.text = text)?,
+            C::MoveCallout { id, dx, dy } => {
+                if !(dx.is_finite() && dy.is_finite()) {
+                    return Err("not a place".into());
+                }
+                self.edit_callout(id, |c| {
+                    (c.dx, c.dy) = (dx.clamp(-4000.0, 4000.0), dy.clamp(-4000.0, 4000.0))
+                })?
+            }
+            C::PointCallout { id, t, line } => {
+                self.check_callout_line(line.as_deref())?;
+                let n = self.doc()?.n_ticks;
+                self.edit_callout(id, |c| (c.t, c.line) = (t.clamp(0, n), line))?
+            }
+            C::RemoveCallout(id) => {
+                let d = self.doc_mut()?;
+                if !d.callouts.remove(id) {
+                    return Err("no such callout".into());
+                }
+                d.markers.dirty = true;
+            }
             C::RenameMarker { id, name } => self.edit_marker(id, |m| m.name = name)?,
             C::SetMarkerNote { id, note } => self.edit_marker(id, |m| m.note = note)?,
             C::SetMarkerColor { id, color } => self.edit_marker(id, |m| m.color = color)?,
@@ -3636,6 +3699,23 @@ impl Session {
             .as_ref()
             .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok())
             .is_some()
+    }
+
+    fn edit_callout(&mut self, id: CalloutId, f: impl FnOnce(&mut crate::callouts::Callout)) -> Result<(), String> {
+        let d = self.doc_mut()?;
+        if !d.callouts.edit(id, f) {
+            return Err("no such callout".into());
+        }
+        d.markers.dirty = true;
+        Ok(())
+    }
+
+    /// A callout's line: a line of the layout, or none (the time axis).
+    fn check_callout_line(&self, line: Option<&str>) -> Result<(), String> {
+        match line {
+            Some(l) if self.layout.style(l).is_none() => Err(format!("no channel {l}")),
+            _ => Ok(()),
+        }
     }
 
     fn edit_marker(&mut self, id: MarkerId, f: impl FnOnce(&mut crate::markers::Marker)) -> Result<(), String> {

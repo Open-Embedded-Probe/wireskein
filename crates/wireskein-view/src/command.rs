@@ -8,6 +8,7 @@
 
 use crate::Tick;
 use crate::Viewport;
+use crate::callouts::CalloutId;
 use crate::job::JobId;
 use crate::layout::{BusId, GroupId, Radix, Rgba, RowKey};
 use crate::list::ListId;
@@ -368,6 +369,31 @@ pub enum Command {
         name: Option<String>,
     },
     RemoveMarker(MarkerId),
+    /// a callout over the waves: a box of text with an arrow to tick t (None: the pointer, or the view's centre) on
+    /// the channel `line` (None with t None: the line under the pointer; else the time axis); its text (empty: a
+    /// word to change)
+    AddCallout {
+        t: Option<Tick>,
+        line: Option<String>,
+        text: String,
+    },
+    SetCalloutText {
+        id: CalloutId,
+        text: String,
+    },
+    /// a callout's box put (dx, dy) pixels from its arrow's tip
+    MoveCallout {
+        id: CalloutId,
+        dx: f32,
+        dy: f32,
+    },
+    /// a callout's arrow pointed at tick t of the channel `line` (None: the time axis)
+    PointCallout {
+        id: CalloutId,
+        t: Tick,
+        line: Option<String>,
+    },
+    RemoveCallout(CalloutId),
     RenameMarker {
         id: MarkerId,
         name: String,
@@ -1028,6 +1054,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("cursor.b", "Cursor B here", "カーソル B をここに", Some("2")),
     c("cursor.clear", "Clear the cursors", "カーソルを消す", Some("Escape")),
     c("marker.add", "Add a marker", "マーカーを置く", Some("M")),
+    c(
+        "callout.add",
+        "Add a callout (a box with an arrow) here",
+        "ここに注記（矢印付きの箱）を置く",
+        Some("Shift+M"),
+    ),
     c("marker.next", "Next marker", "次のマーカー", Some("]")),
     c("marker.prev", "Previous marker", "前のマーカー", Some("[")),
     c(

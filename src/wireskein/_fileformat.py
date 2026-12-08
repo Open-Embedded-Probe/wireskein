@@ -734,6 +734,8 @@ MARKERS, MARKERS_FORMAT = "markers/markers.json", "wireskein-markers/1"
 VERDICTS, VERDICTS_FORMAT = "verify/verdicts.json", "wireskein-verdicts/1"   # a run's verdicts (§5.8)
 # the range of each part a viewer analyzes alone (§5.9)
 VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT = "view/analysis.json", "wireskein-view-analysis/1"
+# the callouts a viewer put over the waves (§5.10)
+VIEW_CALLOUTS, VIEW_CALLOUTS_FORMAT = "view/callouts.json", "wireskein-view-callouts/1"
 
 
 def markers(path: str | Path) -> list[dict]:
@@ -810,8 +812,8 @@ def _in(t, s0, s1) -> bool:
 def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
                channels: set[str] | None = None) -> dict[str, bytes]:
     """The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part`
-    (wireskein-format §5.4: convert --part K, --from / --to): the markers, verdicts, annotation rows and the range
-    analyzed (view/analysis.json) of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from s0 to s1, both ends
+    (wireskein-format §5.4: convert --part K, --from / --to): the markers, verdicts, annotation rows, the range
+    analyzed (view/analysis.json) and the callouts (view/callouts.json, a `line` not written made null) of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from s0 to s1, both ends
     in; a marker's or verdict's span cut to the window when it shares some of it, an annotation item kept only when it
     lies wholly inside (an item has no way to say it was cut); a row's `near` naming a channel not written (`channels`) made null;
     attach/alignment.json's offsets moved to the new tick 0. Notes, other attachments, entries of a format this
@@ -819,7 +821,8 @@ def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
     out = dict(extras)
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)   # noqa: E731
     for entry, fmt, key in ((MARKERS, MARKERS_FORMAT, "markers"), (VERDICTS, VERDICTS_FORMAT, "verdicts"),
-                            (VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT, "ranges")):
+                            (VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT, "ranges"),
+                            (VIEW_CALLOUTS, VIEW_CALLOUTS_FORMAT, "callouts")):
         if entry not in out:
             continue
         doc = json.loads(out[entry])
@@ -840,6 +843,10 @@ def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
                     m = {**m, "t": max(lo, s0) - s0, "end": min(hi, s1) - s0}
                 if "part" in m:
                     m["part"] = 0
+                # a callout's tip on a line not written goes to the time axis
+                if key == "callouts" and channels is not None and m.get("line") is not None \
+                        and m["line"] not in channels:
+                    m["line"] = None
                 kept.append(m)
             out[entry] = json.dumps({**doc, key: kept}, ensure_ascii=False, indent=1).encode()
     if ANNOTATIONS in out:

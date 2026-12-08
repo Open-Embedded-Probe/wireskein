@@ -496,6 +496,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("ui.math_add", "Add", "足す"),
     ("ui.picked_up", "The picked lines up a place", "選んだ線を 1 つ上へ"),
+    ("ui.callout_new", "Note", "注記"),
+    ("ui.callouts", "Callouts", "注記"),
+    (
+        "ui.callouts_hint",
+        "Boxes of text over the waves with an arrow to a time on a line: Shift+M or the waveform's menu puts one at the pointer, on the line under it; drag the box to move it, the arrow's tip to point it elsewhere; kept with the markers",
+        "波形の上の、線の時刻を矢印で指す文字の箱: Shift+M か波形のメニューでポインタの所（その下の線）に置く。箱をドラッグで動かし、矢印の先をドラッグで指す所を変える。マーカーと一緒に残る",
+    ),
+    ("ui.callout_axis", "time axis", "時間軸"),
+    ("ui.add_callout", "Add a callout", "注記を置く"),
     (
         "ui.drag_row",
         "Drag to move the line (the picked lines go with a picked one)",

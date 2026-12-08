@@ -8,6 +8,7 @@
 
 use crate::analog::AnalogView;
 use crate::ann::{AnnShape, Fit, Status};
+use crate::callouts::CalloutId;
 use crate::command::{Cursor, ViewId};
 use crate::digital::{LineView, read_view};
 use crate::document::Document;
@@ -78,6 +79,29 @@ pub struct MarkerShape {
     pub zero: bool,
 }
 
+/// A callout in view: its arrow's tip (x from the plot's left, y from the lanes' top, as a lane's `y`) and its box
+/// ([x0, y0, x1, y1] in the same pixels, `callouts::box_of` at the scene's `char_px`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalloutShape {
+    pub id: CalloutId,
+    pub tip: (f32, f32),
+    pub bx: [f32; 4],
+    pub text: String,
+    pub color: Option<Rgba>,
+    /// the tip is on its line (false: on the time axis, the line not shown)
+    pub on_line: bool,
+}
+
+/// What of a callout the pointer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalloutPart {
+    Box,
+    Tip,
+}
+
+/// How near the arrow's tip the pointer takes it (pixels).
+pub const TIP_PX: f32 = 7.0;
+
 /// A section of the test run open, on this recording, in view.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SectionShape {
@@ -132,6 +156,25 @@ pub struct Scene {
     /// a ring capture running: the stretch it would keep if stopped now (x0, x1; `Session::ring_kept`), drawn over
     /// the growing waveform so the part before it shows as what goes
     pub ring_kept: Option<(f32, f32)>,
+    /// the callouts whose tip or box is in view, in the order they were made (the last on top)
+    pub callouts: Vec<CalloutShape>,
+}
+
+/// The callout of `callouts` (a scene's, as drawn) under the pointer at (x, y) (x from the plot's left, y from the
+/// lanes' top as the scene's): its tip (within `TIP_PX`) first, then its box; the one on top first.
+pub fn callout_at(callouts: &[CalloutShape], x: f32, y: f32) -> Option<(CalloutId, CalloutPart)> {
+    let near = |c: &CalloutShape| (c.tip.0 - x).hypot(c.tip.1 - y) <= TIP_PX;
+    let inside = |c: &CalloutShape| c.bx[0] <= x && x <= c.bx[2] && c.bx[1] <= y && y <= c.bx[3];
+    callouts
+        .iter()
+        .rev()
+        .find_map(|c| near(c).then_some((c.id, CalloutPart::Tip)))
+        .or_else(|| {
+            callouts
+                .iter()
+                .rev()
+                .find_map(|c| inside(c).then_some((c.id, CalloutPart::Box)))
+        })
 }
 
 /// The most changes of a line in view whose hidden pulses are marked.
@@ -395,6 +438,34 @@ impl Session {
                 })
             })
             .collect();
+        // the callouts: the tip on its line's lane (its middle), else on the lanes' top
+        let lane_y = |name: &str| {
+            out.iter().find_map(|l: &LaneScene| {
+                let n = match l.lane.kind {
+                    LaneKind::Digital(i) => &doc.lines.get(i)?.name,
+                    LaneKind::Analog(i) => &doc.analog.get(i)?.name,
+                    _ => return None,
+                };
+                (n == name).then_some(l.y + l.lane.height / 2.0)
+            })
+        };
+        let callouts = doc
+            .callouts
+            .iter()
+            .filter_map(|c| {
+                let ly = c.line.as_deref().and_then(lane_y);
+                let tip = (x(c.t), ly.unwrap_or(0.0));
+                let bx = crate::callouts::box_of(tip, c.dx, c.dy, &c.text, char_px);
+                (inside(tip.0, tip.0) || inside(bx[0], bx[2])).then(|| CalloutShape {
+                    id: c.id,
+                    tip,
+                    bx,
+                    text: c.text.clone(),
+                    color: c.color,
+                    on_line: ly.is_some(),
+                })
+            })
+            .collect();
         let cursors = [Cursor::A, Cursor::B]
             .into_iter()
             .filter_map(|c| self.cursors[c as usize].map(|t| (c, x(t))))
@@ -420,6 +491,7 @@ impl Session {
             ref_markers: vec![],
             hidden,
             ring_kept: None,
+            callouts,
         })
     }
 
@@ -535,6 +607,56 @@ impl Session {
             top += lane.height;
         }
         None
+    }
+
+    /// The channel (a digital or analog line) whose lane is at `y` (from the lanes' top).
+    pub fn channel_at(&self, y: f32) -> Option<String> {
+        let d = self.doc.as_ref()?;
+        match self.lane_at(y)?.0.kind {
+            LaneKind::Digital(i) => Some(d.lines.get(i)?.name.clone()),
+            LaneKind::Analog(i) => Some(d.analog.get(i)?.name.clone()),
+            _ => None,
+        }
+    }
+
+    /// The commands that point callout `id`'s arrow at (x, y) (x from the plot's left, y from the lanes' top): the
+    /// tick there and the line of the lane there (none: the time axis, the lanes' top), its box left where it is
+    /// (`now`: its shape in the scene drawn).
+    pub fn point_callout(
+        &self,
+        view: ViewId,
+        now: &CalloutShape,
+        at: (f32, f32),
+    ) -> Option<Vec<crate::command::Command>> {
+        use crate::command::Command;
+        let vp = self.view_by(view)?.vp;
+        let t = vp.t_of(at.0).round() as Tick;
+        let line = self.channel_at(at.1);
+        // the new tip's y as the scene puts it: its lane's middle
+        let ty = match &line {
+            Some(_) => {
+                let mut top = 0.0;
+                let mut mid = 0.0;
+                for lane in self.lanes() {
+                    if at.1 >= top && at.1 < top + lane.height {
+                        mid = top + lane.height / 2.0;
+                        break;
+                    }
+                    top += lane.height;
+                }
+                mid
+            }
+            None => 0.0,
+        };
+        let (mx, my) = ((now.bx[0] + now.bx[2]) / 2.0, (now.bx[1] + now.bx[3]) / 2.0);
+        Some(vec![
+            Command::PointCallout { id: now.id, t, line },
+            Command::MoveCallout {
+                id: now.id,
+                dx: mx - vp.x_of(t as f64),
+                dy: my - ty,
+            },
+        ])
     }
 
     /// The analog line whose lane is at `y` (from the lanes' top), the place of y in its scale (0 at the foot, 1 at

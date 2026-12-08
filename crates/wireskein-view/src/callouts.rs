@@ -1,0 +1,282 @@
+//! Callouts: boxes of text over the waves with an arrow to a time on a line (or on the time axis), kept in the
+//! recording's `view/callouts.json` (wireskein-format §5.10) through wireskein-io, with the markers.
+//!
+//! The arrow's tip is a tick and a channel's name; the box sits a number of pixels from the tip (`dx`, `dy`), so that
+//! it reads the same at any zoom. Those of the file's other parts are carried as they were read and written back with
+//! them; keys this crate does not know stay as they are.
+
+use crate::Tick;
+use crate::layout::Rgba;
+use serde::{Deserialize, Serialize};
+use wireskein_io::j::J;
+
+/// A callout's id in the session (not kept in the file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CalloutId(pub u32);
+
+/// Where a new callout's box goes from its tip: up and to the right.
+pub const DX: f32 = 24.0;
+pub const DY: f32 = -30.0;
+
+/// A callout of the part in view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Callout {
+    pub id: CalloutId,
+    /// the arrow's tip: a tick of the part
+    pub t: Tick,
+    /// the line the tip points at (a channel's name), None: the time axis (the lanes' top)
+    pub line: Option<String>,
+    pub text: String,
+    /// the box's middle from the tip, in pixels (x right, y down)
+    pub dx: f32,
+    pub dy: f32,
+    pub color: Option<Rgba>,
+    /// the keys this crate does not know, as read
+    pub extra: Vec<(String, J)>,
+}
+
+impl Callout {
+    /// From an entry of callouts.json (None when it has no number t).
+    pub fn from_j(id: CalloutId, c: &J) -> Option<Self> {
+        let num = |v: &J| match v {
+            J::Int(i) => Some(*i as f64),
+            J::Float(f) => Some(*f),
+            _ => None,
+        };
+        let t = num(c.get("t"))?.round() as Tick;
+        let extra = c
+            .items()
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "t" | "line" | "text" | "dx" | "dy" | "color" | "part"))
+            .cloned()
+            .collect();
+        Some(Callout {
+            id,
+            t,
+            line: c.get("line").s().map(String::from),
+            text: c.get("text").s().unwrap_or("").into(),
+            dx: num(c.get("dx")).map(|v| v as f32).unwrap_or(DX),
+            dy: num(c.get("dy")).map(|v| v as f32).unwrap_or(DY),
+            color: c.get("color").s().and_then(Rgba::from_hex),
+            extra,
+        })
+    }
+
+    /// As an entry of callouts.json, of part `part` (when the file has several).
+    pub fn to_j(&self, part: Option<usize>) -> J {
+        let mut d: Vec<(String, J)> = vec![("t".into(), J::Int(self.t))];
+        if let Some(l) = &self.line {
+            d.push(("line".into(), J::from(l.as_str())));
+        }
+        d.push(("text".into(), J::from(self.text.as_str())));
+        d.push(("dx".into(), J::Int(self.dx.round() as i64)));
+        d.push(("dy".into(), J::Int(self.dy.round() as i64)));
+        if let Some(c) = self.color {
+            d.push(("color".into(), J::from(c.hex().as_str())));
+        }
+        if let Some(p) = part {
+            d.push(("part".into(), J::Int(p as i64)));
+        }
+        d.extend(self.extra.iter().cloned());
+        J::Dict(d)
+    }
+}
+
+/// The callouts of the part in view, and those of the other parts as read.
+#[derive(Clone, Debug, Default)]
+pub struct CalloutSet {
+    items: Vec<Callout>,
+    next: u32,
+    /// the file's callouts of other parts, written back as they are
+    pub others: Vec<J>,
+    /// whether the file had the entry or a callout was made here (written back then, even empty)
+    pub kept: bool,
+}
+
+impl CalloutSet {
+    /// The callouts of a file (its callouts.json's entries) for part `part`.
+    pub fn from_file(entries: &[J], part: usize) -> Self {
+        let mut s = CalloutSet {
+            kept: true,
+            ..Default::default()
+        };
+        for c in entries {
+            if c.get("part").i().unwrap_or(0) as usize == part {
+                let id = s.fresh();
+                if let Some(c) = Callout::from_j(id, c) {
+                    s.items.push(c);
+                }
+            } else {
+                s.others.push(c.clone());
+            }
+        }
+        s
+    }
+    fn fresh(&mut self) -> CalloutId {
+        self.next += 1;
+        CalloutId(self.next)
+    }
+    /// The callouts in the order they were made.
+    pub fn iter(&self) -> impl Iterator<Item = &Callout> {
+        self.items.iter()
+    }
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+    pub fn get(&self, id: CalloutId) -> Option<&Callout> {
+        self.items.iter().find(|c| c.id == id)
+    }
+    /// A new callout at tick t on `line`; its id.
+    pub fn add(&mut self, t: Tick, line: Option<String>, text: &str) -> CalloutId {
+        let id = self.fresh();
+        self.kept = true;
+        self.items.push(Callout {
+            id,
+            t,
+            line,
+            text: text.into(),
+            dx: DX,
+            dy: DY,
+            color: None,
+            extra: vec![],
+        });
+        id
+    }
+    /// A callout changed in place.
+    pub fn edit(&mut self, id: CalloutId, f: impl FnOnce(&mut Callout)) -> bool {
+        let Some(c) = self.items.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        f(c);
+        true
+    }
+    pub fn remove(&mut self, id: CalloutId) -> bool {
+        let n = self.items.len();
+        self.items.retain(|c| c.id != id);
+        n != self.items.len()
+    }
+    /// Whether callouts.json is to be written: there are some, or the file had it (written back emptied).
+    pub fn to_write(&self) -> bool {
+        self.kept || !self.items.is_empty() || !self.others.is_empty()
+    }
+    /// Every callout as callouts.json's entries: those of this part (`part` given when the file has several parts),
+    /// then the others as read.
+    pub fn to_file(&self, part: Option<usize>) -> Vec<J> {
+        let mut out: Vec<J> = self.items.iter().map(|c| c.to_j(part)).collect();
+        out.extend(self.others.iter().cloned());
+        out
+    }
+}
+
+/// The columns a character takes in a monospace text: 2 for East Asian wide ones (CJK, kana, Hangul, full-width
+/// forms), else 1.
+pub fn columns(c: char) -> usize {
+    match c as u32 {
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// The height of a line of a callout's text (pixels; its text drawn at 11 px).
+pub const LINE_PX: f32 = 14.0;
+
+/// A callout's box: its middle at the tip moved by (dx, dy), as wide as its longest line of text at `char_px` a
+/// column (`columns`) and as tall as its lines; [x0, y0, x1, y1] in the same pixels as the tip. Its text goes 5 px in
+/// from the left and 3 px down, a line every `LINE_PX`.
+pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32) -> [f32; 4] {
+    let lines: Vec<&str> = if text.is_empty() {
+        vec![" "]
+    } else {
+        text.lines().collect()
+    };
+    let cols = |l: &&str| l.chars().map(columns).sum::<usize>();
+    let w = lines.iter().map(cols).max().unwrap_or(1).max(1) as f32 * char_px + 10.0;
+    let h = lines.len().max(1) as f32 * LINE_PX + 6.0;
+    let (cx, cy) = (tip.0 + dx, tip.1 + dy);
+    [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0]
+}
+
+/// Where the arrow leaves the box `b` towards the tip: the point of the box's edge on the line from its middle to
+/// the tip (the middle when the tip is inside).
+pub fn arrow_from(b: [f32; 4], tip: (f32, f32)) -> (f32, f32) {
+    let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+    let (vx, vy) = (tip.0 - cx, tip.1 - cy);
+    let (hw, hh) = ((b[2] - b[0]) / 2.0, (b[3] - b[1]) / 2.0);
+    let s = [
+        if vx != 0.0 { hw / vx.abs() } else { f32::INFINITY },
+        if vy != 0.0 { hh / vy.abs() } else { f32::INFINITY },
+    ]
+    .into_iter()
+    .fold(f32::INFINITY, f32::min);
+    if s >= 1.0 || !s.is_finite() {
+        return (cx, cy);
+    }
+    (cx + vx * s, cy + vy * s)
+}
+
+/// The two short strokes of an arrow's head at `tip`, coming from `from`: their far ends.
+pub fn head(from: (f32, f32), tip: (f32, f32), len: f32) -> [(f32, f32); 2] {
+    let (vx, vy) = (tip.0 - from.0, tip.1 - from.1);
+    let n = (vx * vx + vy * vy).sqrt().max(1e-3);
+    let (ux, uy) = (vx / n, vy / n);
+    let (c, s) = (0.866_f32, 0.5_f32);
+    [
+        (tip.0 - len * (ux * c - uy * s), tip.1 - len * (uy * c + ux * s)),
+        (tip.0 - len * (ux * c + uy * s), tip.1 - len * (uy * c - ux * s)),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callouts_round_trip_their_unknown_keys_and_other_parts() {
+        let entries = vec![
+            J::parse(r#"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0}"#).unwrap(),
+            J::parse(r#"{"t": 5, "text": "other", "part": 1}"#).unwrap(),
+            J::parse(r##"{"t": 3, "text": "c", "color": "#ff0000"}"##).unwrap(),
+        ];
+        let mut s = CalloutSet::from_file(&entries, 0);
+        assert_eq!((s.len(), s.others.len()), (2, 1));
+        let a = s.iter().next().unwrap();
+        assert_eq!(
+            (a.t, a.line.as_deref(), a.text.as_str(), a.dx, a.dy),
+            (10, Some("SDA"), "a\nb", 5.0, -7.0)
+        );
+        let c = s.iter().nth(1).unwrap();
+        assert_eq!((c.line.as_deref(), c.dx, c.dy), (None, DX, DY));
+        assert_eq!(c.color, Some(Rgba([255, 0, 0, 255])));
+        let id = s.add(7, None, "new");
+        assert!(s.edit(id, |c| c.dx = 40.4));
+        let out = s.to_file(Some(0));
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0].get("x"), &J::Int(1));
+        assert_eq!(out[2].get("dx"), &J::Int(40));
+        assert!(s.remove(id) && !s.remove(id));
+    }
+
+    #[test]
+    fn box_and_arrow() {
+        let b = box_of((100.0, 100.0), 0.0, -40.0, "ab\nabcd", 7.0);
+        assert_eq!(b, [100.0 - 19.0, 60.0 - 17.0, 100.0 + 19.0, 60.0 + 17.0]);
+        // straight down from the box's middle: the foot of the box
+        assert_eq!(arrow_from(b, (100.0, 100.0)), (100.0, 77.0));
+        assert_eq!(arrow_from(b, (100.0, 60.0)), (100.0, 60.0));
+        let [l, r] = head((100.0, 77.0), (100.0, 100.0), 6.0);
+        assert!(l.1 < 100.0 && r.1 < 100.0 && l.0 != r.0);
+        // a wide character takes two columns
+        let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0);
+        assert_eq!(b[2] - b[0], 5.0 * 7.0 + 10.0);
+    }
+}

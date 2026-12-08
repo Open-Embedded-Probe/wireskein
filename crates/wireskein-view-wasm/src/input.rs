@@ -7,9 +7,11 @@
 
 use crate::paint::{Areas, PointerView};
 use serde::Deserialize;
+use wireskein_view::callouts::CalloutId;
 use wireskein_view::command::{Command, Cursor, ViewId};
 use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
+use wireskein_view::scene::{CalloutPart, CalloutShape};
 use wireskein_view::search::ItemRef;
 use wireskein_view::{Session, Tick};
 
@@ -61,6 +63,8 @@ enum Drag {
     Row(RowKey),
     /// an analog line's vertical scale (Alt): its name and its scale's height in pixels
     Analog(String, f32),
+    /// a callout's box moved, or its arrow pointed elsewhere
+    Callout(CalloutId, CalloutPart),
     Nothing,
 }
 
@@ -80,6 +84,8 @@ pub struct WaveInput {
     hist: Vec<(f64, f32)>,
     /// the pointer is over this panel's lanes (its Hover is the session's)
     hovering: bool,
+    /// the callouts as last drawn (what the pointer takes)
+    pub callouts: Vec<CalloutShape>,
 }
 
 /// What a pointer event asks of the frontend besides the commands.
@@ -188,7 +194,12 @@ impl WaveInput {
                         let analog = (self.press_alt && a.in_plot(px, py) && b == 0)
                             .then(|| s.analog_at(lane_y(py)))
                             .flatten();
-                        let d = if let Some((key, _, h)) = analog {
+                        let callout = (a.in_plot(px, py) && b == 0)
+                            .then(|| wireskein_view::scene::callout_at(&self.callouts, px - a.plot_l, lane_y(py)))
+                            .flatten();
+                        let d = if let Some((id, part)) = callout {
+                            Drag::Callout(id, part)
+                        } else if let Some((key, _, h)) = analog {
                             Drag::Analog(key, h)
                         } else if px < a.plot_l && py >= a.lanes_top {
                             s.lane_at(lane_y(py))
@@ -219,6 +230,25 @@ impl WaveInput {
                                 Grab::Marker(id) => Command::MoveMarker { id, t },
                                 Grab::Cursor(which) => Command::SetCursor { which, t },
                             });
+                        }
+                        Some(Drag::Callout(id, CalloutPart::Box)) => {
+                            let (ddx, ddy) = (x - self.last.0, y - self.last.1);
+                            if (ddx, ddy) != (0.0, 0.0)
+                                && let Some(c) = s.doc.as_ref().and_then(|d| d.callouts.get(*id))
+                            {
+                                cmds.push(Command::MoveCallout {
+                                    id: *id,
+                                    dx: c.dx + ddx,
+                                    dy: c.dy + ddy,
+                                });
+                            }
+                        }
+                        Some(Drag::Callout(id, CalloutPart::Tip)) => {
+                            if let Some(now) = self.callouts.iter().find(|c| c.id == *id)
+                                && let Some(cs) = s.point_callout(view, now, (x - a.plot_l, lane_y(y)))
+                            {
+                                cmds.extend(cs);
+                            }
                         }
                         Some(Drag::Analog(key, h)) => {
                             let d = y - self.last.1;

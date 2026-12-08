@@ -44,6 +44,22 @@ fn doc(s: &Session) -> Value {
     })
 }
 
+/// The callouts of the part in view: id, where (as text), the tick, the line's shown name (null: the time axis),
+/// the text.
+fn callouts(s: &Session) -> Value {
+    let Some(d) = s.doc.as_ref() else { return json!([]) };
+    let axis = s.axis();
+    d.callouts
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id.0, "at": axis.label(c.t as f64), "t": c.t,
+                "line": c.line.as_ref().map(|l| s.layout.shown_name(l).to_string()), "text": c.text,
+            })
+        })
+        .collect()
+}
+
 fn measure(s: &Session) -> Value {
     let Some(d) = s.doc.as_ref() else { return Value::Null };
     let axis = s.axis();
@@ -389,6 +405,7 @@ pub fn state(s: &Session) -> Value {
         })).collect::<Vec<_>>(),
         "time_base": time_base(s.time_base),
         "markers": markers(s),
+        "callouts": callouts(s),
         "snap": s.snap,
         "measure": measure(s),
         "search": {"query": s.search.query, "count": s.search.count, "cur": s.search.cur},

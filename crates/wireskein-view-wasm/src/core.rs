@@ -387,6 +387,7 @@ impl Core {
         let wi = self.waves.entry(view).or_default();
         let max_scroll = (scene.height - (h - a.lanes_top) + 20.0).max(0.0);
         wi.ptr.scroll_y = wi.ptr.scroll_y.min(max_scroll);
+        wi.callouts = scene.callouts.clone();
         let ptr = wi.ptr;
         let p = paint::wave(&self.s, &scene, &a, &ptr);
         self.stats = FrameStats {

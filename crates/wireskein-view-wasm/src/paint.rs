@@ -685,6 +685,38 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 );
             }
         }
+        // the callouts: a box of text with an arrow to its tip, over the lanes
+        let (ox, oy) = (plot_l, a.lanes_top - ptr.scroll_y);
+        p.with_clip([plot_l, a.lanes_top, w, a.h], |p| {
+            use wireskein_view::callouts::{LINE_PX, arrow_from, head};
+            for c in &scene.callouts {
+                let (col, ca) = match c.color {
+                    Some(c) => (rgb(c), alpha_of(c)),
+                    None => (theme(pal::ACCENT), 1.0),
+                };
+                let tip = (ox + c.tip.0, oy + c.tip.1);
+                let f = arrow_from(c.bx, c.tip);
+                let from = (ox + f.0, oy + f.1);
+                p.seg(from.0, from.1, tip.0, tip.1, col, ca, 1.5);
+                for h in head(f, c.tip, 7.0) {
+                    p.seg(tip.0, tip.1, ox + h.0, oy + h.1, col, ca, 1.5);
+                }
+                let [x0, y0, x1, y1] = [ox + c.bx[0], oy + c.bx[1], ox + c.bx[2], oy + c.bx[3]];
+                p.rect(x0, y0, x1, y1, theme(pal::BG), 0.92);
+                p.outline(x0, y0, x1, y1, col, ca, 1.0);
+                for (i, l) in c.text.lines().enumerate() {
+                    p.text(
+                        x0 + 5.0,
+                        y0 + 3.0 + i as f32 * LINE_PX,
+                        l,
+                        theme(pal::TEXT),
+                        LEFT + TOP,
+                        -11.0,
+                        1,
+                    );
+                }
+            }
+        });
         if let Some(x) = scene.trigger {
             let x = plot_l + x;
             p.vline(x, a.ruler_t, a.h, theme(pal::FAIL), 1.0, 1.0);

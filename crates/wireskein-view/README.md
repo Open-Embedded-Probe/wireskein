@@ -16,6 +16,7 @@ come later (bench/notes/2026-11-25-gui-study.ja.md §18).
 | `command` | Every change as a `Command` (serde, so a session replays from a JSON log); the catalogue of named commands (id, English and Japanese label, default key), `Keymap`, `palette` (fuzzy over both languages) |
 | `layout` | Channel names, colours, order, heights, hidden ones, groups (folded), buses with a value lane, the radix (hex, dec, bin, ASCII); `lanes()` gives a wave view's rows top to bottom. Kept in the recording with its markers (`view/layout.json`), and read back from it first (`Session::layout_from_file`) |
 | `markers` | As many markers as wanted (name, note, colour, point or span), kept in the file's `markers/markers.json`; notes (append-only `notes/`) |
+| `callouts` | Boxes of text over the waves with an arrow to a time on a line, kept in the file's `view/callouts.json` with the markers; their box and arrow as drawn (`box_of`, `arrow_from`, `head`) |
 | `measure` | The pulse under the pointer (width, period, frequency, duty), a cursor pair (Δt, frequency, per line edges, rising / falling, duty), next / previous edge (any, rising, falling), next glitch, the nearest edge (snap), a bus's values |
 | `search` | Words over the analysis items (`addr=0x50 nack`, `addr>0x40`, `error`, `疑わしい`, `書き込み`), hits by layer and on the overview |
 | `list` | A results list's model: a claim's layer, columns, filter, sort, following the waveform or not, radix; as many lists as wanted |

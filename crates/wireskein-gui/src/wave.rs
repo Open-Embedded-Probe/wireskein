@@ -13,11 +13,12 @@ use wireskein_view::Viewport;
 use wireskein_view::analog::AnalogView;
 use wireskein_view::ann::Status;
 use wireskein_view::bands::{BandKind, BandShape};
+use wireskein_view::callouts::CalloutId;
 use wireskein_view::command::{Command, Cursor, UiAction, ViewId};
 use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
 use wireskein_view::overview::{MarkKind, SpanKind};
-use wireskein_view::scene::{LaneContent, Scene};
+use wireskein_view::scene::{CalloutPart, CalloutShape, LaneContent, Scene};
 use wireskein_view::search::ItemRef;
 use wireskein_view::shapes::Seg;
 use wireskein_view::time::TimeBase;
@@ -47,6 +48,9 @@ pub struct WaveUi {
     /// an analog line's vertical scale dragged (Alt): its name and its scale's height in pixels
     analog_drag: Option<(String, f32)>,
     on_minimap: bool,
+    /// the callouts as last drawn (what the pointer takes), and the one dragged: its box, or its arrow's tip
+    callouts: Vec<CalloutShape>,
+    callout_drag: Option<(CalloutId, CalloutPart)>,
     /// the overview drawn, kept while its key holds
     overview: Option<OverviewDrawn>,
 }
@@ -814,6 +818,33 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             );
         }
     }
+    // the callouts: a box of text with an arrow to its tip, over the lanes
+    let cp = painter.with_clip_rect(plot);
+    let o = pos2(plot_l, lanes_top - st.scroll_y);
+    let at = |p: (f32, f32)| o + egui::vec2(p.0, p.1);
+    for c in &scene.callouts {
+        let col = c.color.map(rgba).unwrap_or(pal.accent);
+        let stroke = Stroke::new(1.5, col);
+        let tip = at(c.tip);
+        let from = at(wireskein_view::callouts::arrow_from(c.bx, c.tip));
+        cp.line_segment([from, tip], stroke);
+        for h in wireskein_view::callouts::head(wireskein_view::callouts::arrow_from(c.bx, c.tip), c.tip, 7.0) {
+            cp.line_segment([tip, at(h)], stroke);
+        }
+        let b = Rect::from_min_max(at((c.bx[0], c.bx[1])), at((c.bx[2], c.bx[3])));
+        cp.rect_filled(b, 3.0, pal.bg.gamma_multiply(0.92));
+        cp.rect_stroke(b, 3.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        for (i, l) in c.text.lines().enumerate() {
+            cp.text(
+                b.min + egui::vec2(5.0, 3.0 + i as f32 * wireskein_view::callouts::LINE_PX),
+                Align2::LEFT_TOP,
+                l,
+                FontId::monospace(11.0),
+                pal.text,
+            );
+        }
+    }
+    st.callouts = scene.callouts.clone();
     if let Some(x) = scene.trigger {
         let x = plot_l + x;
         fp.line_segment(
@@ -1461,7 +1492,14 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         st.grab = None;
         st.row_drag = None;
         st.analog_drag = None;
-        if let Some(p) = press {
+        st.callout_drag = None;
+        // a callout under the pointer: its box moved, or its arrow pointed elsewhere
+        let on_callout = press.filter(|p| in_plot(*p)).and_then(|p| {
+            wireskein_view::scene::callout_at(&st.callouts, p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y)
+        });
+        if let Some(c) = on_callout {
+            st.callout_drag = Some(c);
+        } else if let Some(p) = press {
             if alt
                 && in_plot(p)
                 && let Some((key, _, h)) = cx.s.analog_at(p.y - a.lanes_top + st.scroll_y)
@@ -1488,6 +1526,29 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         if st.on_minimap {
             let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
             cx.run(Command::CenterOn { t });
+        } else if let Some((id, part)) = st.callout_drag {
+            let d = resp.drag_delta();
+            match part {
+                CalloutPart::Box => {
+                    if d != egui::Vec2::ZERO
+                        && let Some(c) = cx.s.doc.as_ref().and_then(|doc| doc.callouts.get(id))
+                    {
+                        let (dx, dy) = (c.dx + d.x, c.dy + d.y);
+                        cx.run(Command::MoveCallout { id, dx, dy });
+                    }
+                }
+                CalloutPart::Tip => {
+                    let now = st.callouts.iter().find(|c| c.id == id).cloned();
+                    if let Some(now) = now
+                        && let Some(cmds) =
+                            cx.s.point_callout(view, &now, (p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y))
+                    {
+                        for c in cmds {
+                            cx.run(c);
+                        }
+                    }
+                }
+            }
         } else if let Some((key, h)) = &st.analog_drag {
             let d = resp.drag_delta().y;
             if d != 0.0 {
@@ -1504,7 +1565,11 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 Grab::Marker(id) => cx.run(Command::MoveMarker { id, t }),
                 Grab::Cursor(which) => cx.run(Command::SetCursor { which, t }),
             };
-        } else if st.row_drag.is_none() && st.select_from.is_none() && press.is_some_and(in_plot) {
+        } else if st.row_drag.is_none()
+            && st.select_from.is_none()
+            && st.callout_drag.is_none()
+            && press.is_some_and(in_plot)
+        {
             let d = resp.drag_delta().x;
             if d != 0.0 {
                 cx.run(Command::Pan { px: -d });
@@ -1532,7 +1597,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             if let Some(to) = drop_index(cx.s, p.y - a.lanes_top + st.scroll_y, &k) {
                 cx.run(Command::MoveRow { row: k, to });
             }
-        } else if st.analog_drag.take().is_some() {
+        } else if st.analog_drag.take().is_some() || st.callout_drag.take().is_some() {
         } else if st.grab.is_none() && !st.on_minimap && st.drag_hist.len() >= 2 {
             let (t0, _) = st.drag_hist[0];
             let (t1, _) = *st.drag_hist.last().unwrap_or(&(t0, 0.0));
@@ -1654,6 +1719,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "cursor.b",
         "cursor.clear",
         "marker.add",
+        "callout.add",
         "view.zoom_range",
         "range.clear",
         "range.crop",

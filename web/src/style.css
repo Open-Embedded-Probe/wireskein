@@ -249,14 +249,16 @@ table.channels input.name {
   color: var(--cur-b);
   font-weight: bold;
 }
-.marker {
+.marker,
+.callout {
   border-bottom: 1px solid var(--line);
   padding: 4px 0;
 }
 .marker input.name {
   width: 8em;
 }
-.marker textarea {
+.marker textarea,
+.callout textarea {
   width: 100%;
   margin-top: 3px;
   resize: vertical;

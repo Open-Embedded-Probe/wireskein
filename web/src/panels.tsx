@@ -138,6 +138,24 @@ export function MarkersPanel() {
           </div>
         )}
       </For>
+      {/* the callouts over the waves: where each points, its text to change, gone */}
+      <div class="row wrap callouts">
+        <strong>{t('ui.callouts')}</strong>
+        <button class="callout-add" onClick={() => cmd({ AddCallout: { t: null, line: null, text: '' } })}>{t('ui.add_callout')}</button>
+      </div>
+      <Dim>{t('ui.callouts_hint')}</Dim>
+      <For each={st()?.callouts ?? []}>
+        {(c: { id: number; at: string; t: number; line: string | null; text: string }) => (
+          <div class="callout">
+            <div class="row">
+              <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ CenterOn: { t: c.t } }))}>{c.at}</a>
+              <span class="dim">{c.line ?? t('ui.callout_axis')}</span>
+              <button title={t('ui.remove')} onClick={() => cmd({ RemoveCallout: c.id })}>×</button>
+            </div>
+            <textarea class="callout-text" rows={1} value={c.text} onChange={(e) => cmd({ SetCalloutText: { id: c.id, text: e.currentTarget.value } })} />
+          </div>
+        )}
+      </For>
     </Show>
   );
 }
