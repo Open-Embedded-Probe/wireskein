@@ -1,8 +1,7 @@
 // A context menu at a point, and the command palette (the core's: fuzzy over the commands' names in either
 // language, `Session::palette`).
 
-import { For, Show, createEffect, onCleanup } from 'solid-js';
-import { signal } from './signal';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { render } from '@solidjs/web';
 import { palette, runId, t } from './core';
 
@@ -58,12 +57,12 @@ export function showMenu(x: number, y: number, items: MenuItem[]) {
   closeMenu = close;
 }
 
-export const [paletteOpen, setPaletteOpen] = signal(false);
+export const [paletteOpen, setPaletteOpen] = createSignal(false);
 
 export function Palette() {
-  const [q, setQ] = signal('');
-  const [items, setItems] = signal<{ id: string; label: string; keys: string[] }[]>([]);
-  const [cur, setCur] = signal(0);
+  const [q, setQ] = createSignal('');
+  const [items, setItems] = createSignal<{ id: string; label: string; keys: string[] }[]>([]);
+  const [cur, setCur] = createSignal(0);
   let input!: HTMLInputElement;
   createEffect(
     () => [q(), paletteOpen()] as const,

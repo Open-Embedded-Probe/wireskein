@@ -2,6 +2,8 @@
 // when its batch is flushed (the next microtask), but this screen's code reads back what it has just written all
 // along (a list's length set from the rows that came, then its scroll worked out from it; a tab brought to the front,
 // then the tabs listed). Reads in JSX, memos and effects still track the signal and run again once the write lands.
+// Only the signals read back so are made with it (the state, the tabs, the lists' and the terminal's rows); the
+// others are Solid 2's own `createSignal`.
 
 import { createSignal } from 'solid-js';
 

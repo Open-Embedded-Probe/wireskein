@@ -3,7 +3,6 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { signal } from './signal';
 import { cmd, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
@@ -462,7 +461,7 @@ export function AnalysisPanel() {
 export let focusSearch: () => void = () => {};
 
 export function SearchPanel() {
-  const [q, setQ] = signal(st()?.search?.query ?? '');
+  const [q, setQ] = createSignal(st()?.search?.query ?? '');
   let input!: HTMLInputElement;
   focusSearch = () => input?.focus();
   const s = () => st()?.search;
@@ -572,7 +571,7 @@ function isoLocal(d = new Date()) {
 
 /** A note added to the recording (written into it; kept with it when saved). */
 function NoteForm() {
-  const [text, setText] = signal('');
+  const [text, setText] = createSignal('');
   return (
     <div class="note-form">
       <textarea rows={2} placeholder={t('ui.note_hint')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
@@ -615,10 +614,10 @@ function formBus(p: Protocol, f: Form): { bus?: object; error?: string } {
 }
 
 /** The form of a decode by hand (shared: a claim's "It is…" fills it). */
-const [decodeForm, setDecodeForm] = signal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
+const [decodeForm, setDecodeForm] = createSignal<Form>({ protocol: '', set: 0, pins: {}, settings: {} });
 
 export function DecodePanel() {
-  const [ps, setPs] = signal<Protocol[] | undefined>(undefined);
+  const [ps, setPs] = createSignal<Protocol[] | undefined>(undefined);
   void protocols().then(setPs);
   const [f, setF] = [decodeForm, setDecodeForm];
   const [err, setErr] = createSignal('');
@@ -726,10 +725,10 @@ export function DecodePanel() {
   );
 }
 
-export const [binding, setBinding] = signal<string | null>(null);
+export const [binding, setBinding] = createSignal<string | null>(null);
 
 export function KeysPanel() {
-  const [rows, setRows] = signal<Awaited<ReturnType<typeof keysList>> | undefined>(undefined);
+  const [rows, setRows] = createSignal<Awaited<ReturnType<typeof keysList>> | undefined>(undefined);
   const refetch = () => keysList().then(setRows);
   createEffect(
     () => [st()?.lang, JSON.stringify(st()?.layout?.radix)],
@@ -982,8 +981,8 @@ export function RunPanel() {
 /** A second recording beside the one open, aligned in time: open it, see how it is aligned, align it another way. */
 export function ComparePanel() {
   const r = () => st()?.reference;
-  const [mainM, setMainM] = signal<number | null>(null);
-  const [refM, setRefM] = signal<number | null>(null);
+  const [mainM, setMainM] = createSignal<number | null>(null);
+  const [refM, setRefM] = createSignal<number | null>(null);
   const nudge = (k: number) => {
     const x = r();
     if (x) cmd({ AlignReference: { Offset: { seconds: x.offset_s + k * 1e-6 } } });

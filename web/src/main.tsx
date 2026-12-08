@@ -10,7 +10,6 @@
 
 import './style.css';
 import { For, Show, createEffect, createSignal, getOwner, runWithOwner } from 'solid-js';
-import { signal } from './signal';
 import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
@@ -239,7 +238,7 @@ const TAB_DRAG = 'application/x-wireskein-tab';
 function TabBar() {
   const titleOf = (s: { doc?: { title: string }; unsaved?: unknown } | null, name?: string) =>
     name ? `${name}${s?.unsaved ? ' •' : ''}` : s?.doc ? `${s.doc.title}${s.unsaved ? ' •' : ''}` : t('tab.empty');
-  const [dropAt, setDropAt] = signal<number | null>(null);
+  const [dropAt, setDropAt] = createSignal<number | null>(null);
   return (
     <nav class="tabs" role="tablist">
       <For each={tabsShown()}>
@@ -332,7 +331,7 @@ function TabBar() {
 function App() {
   let dockEl!: HTMLDivElement;
   const [over, setOver] = createSignal(false);
-  const [layouts, setLayouts] = signal(Object.keys(savedLayouts()));
+  const [layouts, setLayouts] = createSignal(Object.keys(savedLayouts()));
   acceptDrops(setOver);
   // the keys bound, again when the language changes
   createEffect(

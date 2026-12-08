@@ -2,8 +2,7 @@
 // field of the time span a view shows. Each shows the core's view of them (crates/wireskein-view-wasm tools.rs:
 // texts already made under the time base) and sends commands; the core works them out (as jobs when long).
 
-import { For, Show, createEffect, onCleanup } from 'solid-js';
-import { signal } from './signal';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cmd, delayRows, periodRows, st, t } from './core';
 
 const SCOPES = ['View', 'Selection', 'Whole'] as const;
@@ -86,7 +85,7 @@ export const focusSpanField = () => focusSpan?.();
 
 export function SpanField(p: { view: number }) {
   let input!: HTMLInputElement;
-  const [typing, setTyping] = signal(false);
+  const [typing, setTyping] = createSignal(false);
   const shown = () => (st()?.tools?.spans ?? []).find((x: { view: number }) => x.view === p.view)?.text ?? '';
   createEffect(
     () => [shown(), typing()] as const,
@@ -141,10 +140,10 @@ export function StatsPanel() {
   const v = () => m()?.view;
   const names = () => [...(st()?.doc?.lines ?? []).map((n: string) => [n, false]), ...(st()?.doc?.analog ?? []).map((n: string) => [n, true])] as [string, boolean][];
   const chosen = (n: string) => !m()?.lines || m().lines.includes(n);
-  const [lo, setLo] = signal('');
-  const [hi, setHi] = signal('');
+  const [lo, setLo] = createSignal('');
+  const [hi, setHi] = createSignal('');
   // the line whose own levels are set ('': every line without its own)
-  const [levelsOf, setLevelsOf] = signal('');
+  const [levelsOf, setLevelsOf] = createSignal('');
   const of = () => ((st()?.doc?.analog ?? []).includes(levelsOf()) ? levelsOf() : '');
   const own = () => (of() ? m()?.setup?.lines?.[of()]?.levels : undefined);
   const levels = () => own() ?? m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false, of_view: false };
@@ -539,8 +538,8 @@ export function DelaysPanel() {
 /** Every delay as a row, only those in view asked for; a click shows it on the waveform. */
 function DelayRows(p: { n: number; shown: number | null }) {
   let box!: HTMLDivElement;
-  const [first, setFirst] = signal(0);
-  const [rows, setRows] = signal<Record<string, unknown>[]>([]);
+  const [first, setFirst] = createSignal(0);
+  const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
   const count = 40;
   createEffect(
     () => [st()?.tools?.delays?.view, p.shown, first()] as const,
@@ -612,8 +611,8 @@ function Histogram(p: { v: { bars: { count: number; outlier: boolean; from: stri
 /** Every cycle as a row, only those in view asked for; a click shows it on the waveform. */
 function Rows(p: { n: number; shown: number | null }) {
   let box!: HTMLDivElement;
-  const [first, setFirst] = signal(0);
-  const [rows, setRows] = signal<Record<string, unknown>[]>([]);
+  const [first, setFirst] = createSignal(0);
+  const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
   const count = 40;
   // asked again when the table, the scroll or the state changes
   createEffect(
@@ -765,8 +764,8 @@ export function PatternPanel() {
   };
   const setWidth = (w: unknown) => cmd({ Pattern: { Width: w } });
   const base = () => width() ?? { of: 'Gap', cmp: 'Gt', a: 1e-6, b: 0 };
-  const [a, setA] = signal<string | null>(null);
-  const [b, setB] = signal<string | null>(null);
+  const [a, setA] = createSignal<string | null>(null);
+  const [b, setB] = createSignal<string | null>(null);
   const commitAB = () => {
     const w = width();
     if (!w) return;

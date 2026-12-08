@@ -93,7 +93,7 @@ export function moveTab(key: number, to: number) {
   showTabs();
 }
 /** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
-export const [renaming, setRenaming] = signal<number | null>(null);
+export const [renaming, setRenaming] = createSignal<number | null>(null);
 /** The commands every tab takes (the language, the keys, the definitions), the last of each kind: a new tab is given
  * them too. */
 const shared = new Map<string, Cmd>();
@@ -277,7 +277,7 @@ export async function tabToOpenIn() {
 export const [texts, setTexts] = signal<Record<string, string>>({});
 export const [dark, setDark] = signal(new URLSearchParams(location.search).get('light') !== '1');
 export const [busy, setBusy] = signal(false);
-export const [lastError, setLastError] = signal<string | null>(null);
+export const [lastError, setLastError] = createSignal<string | null>(null);
 
 /** A string of the core's catalogue in the session's language (its key when it has none). */
 export const t = (key: string) => texts()[key] ?? key;
