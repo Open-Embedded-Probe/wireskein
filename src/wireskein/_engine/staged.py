@@ -842,6 +842,8 @@ class CanFdPlugin:
                 return []
         else:
             return []
+        if not given:
+            u = canbus.nominal_refit(ch, nb.idle, u, frames, r["ends"])
         # the evidence in bits, each distinct frame once (a frame sent again tells nothing new): its CRC, and an FD
         # frame's stuff count
         seen, info = set(), 0.0

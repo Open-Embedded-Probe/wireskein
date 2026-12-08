@@ -290,7 +290,7 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
     (`data_ratio`); None: classic CAN alone. give_up: stop after this many errors with no frame read yet (a line
     that is no CAN, or CAN at another bit time: "gave_up")."""
     line = _Line(ch, idle)
-    frames, errors, overloads = [], [], []
+    frames, errors, overloads, ends = [], [], [], []
     need, after, pos = 11, float("-inf"), 0.0    # recessive bits before a start of frame, counted from `after`
     # (a line recessive from the capture's start was idle before it: its first frame needs no 11 bits seen)
     lead_in, cut = None, False
@@ -325,6 +325,7 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
             if give_up is not None and not frames and len(errors) >= give_up:
                 break
             continue
+        ends.append(float(end))
         if "overload" in fr:
             overloads.append({"tick": fr.pop("overload")})
             need, after, pos = 11, 0.0, end
@@ -333,7 +334,7 @@ def read(ch: Channel, n: int, u: float, idle: int = 1, sp: float = 0.75, fd_rati
         frames.append(fr)
     start, length, level = ch.runs(n)
     flags = int(np.sum((level != idle) & (length >= 5.5 * u * 1)))   # dominant six bits or more: error / overload flags
-    return {"frames": frames, "errors": errors, "lead_in": lead_in or 0, "cut_at_end": cut,
+    return {"frames": frames, "ends": ends, "errors": errors, "lead_in": lead_in or 0, "cut_at_end": cut,
             **({"gave_up": True} if give_up is not None and not frames and len(errors) >= give_up else {}),
             "error_flags": flags, "overloads": overloads}
 
@@ -373,6 +374,30 @@ def _read_any(line, sof, u, sp, n, fd_ratios, sp_data):
     if cut:
         raise _Cut()
     raise worst
+
+
+NOMINAL_BITS = 16.0     # an FD frame's bits from its start to BRS at least (base format)
+
+
+def nominal_refit(ch: Channel, idle: int, u: float, frames: list, ends: list) -> float:
+    """The nominal bit time refit to the intervals between recessive-to-dominant edges in the frames' nominal phases
+    alone (a frame switching its rate: its first NOMINAL_BITS bits; a frame that does not: all of it). Fit to the whole
+    line, a data phase's runs of 3 or 5 of its bits, and a bounce's falls, pull the bit time off (a line of long FD
+    frames 3.7 % off); unchanged where those phases hold few intervals. (The Rust core's can::nominal_refit.)"""
+    falls = _Line(ch, idle).falls
+    num = den = 0.0
+    n = 0
+    for f, e in zip(frames, ends):
+        s = int(f["tick"])
+        end = s + int(NOMINAL_BITS * u) if f.get("brs") else e
+        lo, hi = np.searchsorted(falls, s, side="left"), np.searchsorted(falls, end, side="right")
+        d = np.diff(falls[lo:hi]).astype(np.float64)
+        k = np.round(d / u)
+        keep = (k >= 1) & (k <= 10) & (np.abs(d / u - k) < 0.15)
+        num += float(d[keep].sum())
+        den += float(k[keep].sum())
+        n += int(keep.sum())
+    return u if n < 8 else num / den
 
 
 def bit_time(ch: Channel, u0: float, idle: int = 1) -> float | None:
