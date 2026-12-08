@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import mathexpr
 from .model import AnalogTrace, Capture, Channel
 
 ROWS_MAX = 2_000_000
@@ -112,6 +113,26 @@ def thresholds_of_layout(data: bytes | None) -> list[tuple[str, str, float, floa
     return out
 
 
+def math_of_layout(data: bytes | None) -> list[tuple[str, str]]:
+    """The analog lines a viewer makes by an expression, from a view/layout.json's `math` (wireskein-format §5.5):
+    [(name, expr)] in order (those without a name or an expression left out; wireskein-io's
+    `csv::math_of_layout`)."""
+    import json
+    if not data:
+        return []
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return []
+    if not isinstance(doc, dict) or doc.get("format") != "wireskein-view-layout/1":
+        return []
+    lay = doc.get("layout")
+    ms = lay.get("math") if isinstance(lay, dict) else None
+    return [(m["name"], m["expr"]) for m in (ms if isinstance(ms, list) else [])
+            if isinstance(m, dict) and isinstance(m.get("name"), str) and isinstance(m.get("expr"), str)
+            and m["name"] and m["expr"].strip()]
+
+
 def threshold_edges(low: float, high: float, vals, ticks, end: int) -> tuple[int, list[int]]:
     """A threshold's line from its analog line's values as shown (`vals`, at `ticks`): its level at tick 0 and its
     changes in (0, end). It starts high when its first sample is above the middle of the two; samples that are not
@@ -156,37 +177,16 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
         heads.append(_field(ch.name))
         levels.append(int(ch.initial) ^ (int(np.count_nonzero(e <= 0)) & 1))
         ev.extend((int(t), k, 0.0) for t in e[(e > 0) & (e < b)])
-    # the analog lines as the recording's viewer layout shows them (probe, offset, unit), and the digital lines it
-    # makes from them by a threshold, after the recording's own (one named as a line of the recording, or from a
-    # line that is not one of its analog ones, left out)
+    # the analog lines as the recording's viewer layout shows them (probe, offset, unit); the analog lines it makes
+    # from them by an expression after the recording's analog ones, and the digital lines it makes by a threshold
+    # after the recording's own (wireskein-io's `csv::capture_csv_view`: one named as a line of the recording or an
+    # earlier one, one that does not read or names a line it may not, a threshold from a line that is none, left out)
     layout = (cap.meta.get("extras") or {}).get("view/layout.json")
     shown = shown_of_layout(layout)
     taken = {ch.name for ch in cap.channels} | {a.name for a in cap.analog}
-    made = {}
-    ths = [x for x in thresholds_of_layout(layout) if x[0] not in taken]
-    for name, frm, lo, hi in ths:
-        a = next((a for a in cap.analog if a.name == frm), None)
-        if a is None:
-            continue
-        v = a.volts()
-        v = (v if v is not None else a.values).astype(np.float64)
-        if a.name in shown:
-            g, o, _ = shown[a.name]
-            if g != 1.0:
-                v = v * g
-            if o != 0.0:
-                v = v + o
-        made[name] = threshold_edges(lo, hi, v, sample_ticks(a, len(v), tick_hz), b)
-    for name, _, _, _ in ths:
-        if name in made:
-            initial, edges = made[name]
-            k = len(heads)
-            heads.append(_field(name))
-            levels.append(initial)
-            ev.extend((t, k, 0.0) for t in edges)
-    nd = len(heads)
-    values: list[float | None] = []
-    for k, a in enumerate(cap.analog):
+    # each analog line: (name, unit, values as shown, the line timed by, t0 and dt in ticks, dt in seconds)
+    cols: list[tuple] = []
+    for a in cap.analog:
         v = a.volts()
         unit = a.unit if v is not None else "raw"
         v = (v if v is not None else a.values).astype(np.float64)
@@ -197,7 +197,43 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
             if o != 0.0:
                 v = v + o
             unit = u or unit
-        heads.append(_field(_head(a.name, unit)))
+        rate, t0 = Fraction(a.rate_hz), Fraction(a.t0_ticks)
+        cols.append((a.name, unit, v, a, float(t0.numerator) / float(t0.denominator),
+                     float(tick_hz.numerator * rate.denominator) / float(tick_hz.denominator * rate.numerator),
+                     float(rate.denominator) / float(rate.numerator)))
+    n_rec = len(cols)
+    for name, text in math_of_layout(layout):
+        if name in taken or any(c[0] == name for c in cols[n_rec:]):
+            continue
+        try:
+            e = mathexpr.parse(text)
+        except ValueError:
+            continue
+        by = {c[0]: c for c in cols}
+        if any(n not in by for n in e.lines):
+            continue
+        src = [by[n] for n in e.lines]
+        vals = mathexpr.eval_lines(e, [(c[2], c[4], c[5]) for c in src], src[0][6])
+        u = mathexpr.unit(e.node, [c[1] for c in src])
+        cols.append((name, u or "", vals, src[0][3], src[0][4], src[0][5], src[0][6]))
+    made = {}
+    ths = [x for x in thresholds_of_layout(layout) if x[0] not in taken and not any(c[0] == x[0] for c in cols)]
+    for name, frm, lo, hi in ths:
+        c = next((c for c in cols if c[0] == frm), None)
+        if c is None:
+            continue
+        made[name] = threshold_edges(lo, hi, c[2], sample_ticks(c[3], len(c[2]), tick_hz), b)
+    for name, _, _, _ in ths:
+        if name in made:
+            initial, edges = made[name]
+            k = len(heads)
+            heads.append(_field(name))
+            levels.append(initial)
+            ev.extend((t, k, 0.0) for t in edges)
+    nd = len(heads)
+    values: list[float | None] = []
+    for k, (name, unit, v, a, _, _, _) in enumerate(cols):
+        heads.append(_field(_head(name, unit)))
         ticks = sample_ticks(a, len(v), tick_hz)
         before = v[ticks <= 0]
         values.append(float(before[-1]) if len(before) else None)

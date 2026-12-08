@@ -747,7 +747,7 @@ impl Document {
     /// made from a math line).
     pub fn set_math(&mut self, math: Vec<crate::math::Math>, unit_of: &dyn Fn(&AnalogLine) -> String) -> bool {
         let own = self.n_own_analog();
-        let made = crate::math::make_all(&math, &self.analog[..own], unit_of);
+        let made = crate::math::make_all(&math, &self.analog[..own], unit_of, self.tick_hz);
         let kept: Vec<_> = made.iter().map(|(m, _)| m.clone()).collect();
         if kept == self.math {
             // the same samples: only their units, as the lines' may have changed
@@ -852,7 +852,7 @@ impl Document {
             vec![]
         } else {
             let own = &self.analog[..self.n_own_analog()];
-            crate::math::make_all(&math, own, &|a| a.unit.clone())
+            crate::math::make_all(&math, own, &|a| a.unit.clone(), self.tick_hz)
                 .into_iter()
                 .map(|(_, a)| a)
                 .collect()

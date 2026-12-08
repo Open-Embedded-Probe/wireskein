@@ -305,6 +305,40 @@ def test_convert_to_csv_as_the_layout_shows(tmp_path):
     assert [r.split(",")[v] for r in rows] == [q.split(",")[pv] for q in prows]
 
 
+def test_convert_to_csv_with_the_layouts_math(tmp_path):
+    # the analog lines a viewer makes by an expression (view/layout.json's `math`, on the values shown, with the
+    # functions): convert OUT.csv writes them after the recording's analog lines, the same text from both command
+    # lines to the bit (T and V at other rates: V read between its samples); one named as a line of the recording's,
+    # that does not read or names a line that is not one, left out; a threshold may be from one
+    f = _rich(tmp_path)
+    fileformat.put(f, "view/layout.json", {"format": "wireskein-view-layout/1", "layout": {
+        "channels": [{"key": "T", "analog": True, "probe": 10, "offset": 0.5}],
+        "math": [{"name": "Df", "expr": "T - V * 2"},
+                 {"name": "I", "expr": "integ(abs(Df))"},
+                 {"name": "D", "expr": "deriv(T) / 1e3"},
+                 {"name": "M", "expr": "avg(V, 0.0007) + sqrt(T - 20)"},
+                 {"name": "Q", "expr": "`Df` * \"I\" / -3.5e-1"},
+                 {"name": "T", "expr": "V"},
+                 {"name": "bad", "expr": "V +"},
+                 {"name": "nofn", "expr": "lowpass(V)"},
+                 {"name": "noline", "expr": "NOPE * 2"}],
+        "derived": [{"name": "Df_d", "from": "Df", "low": 0, "high": 1}]}})
+    for args in ([], ["--every", "0.00025"]):
+        a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+        p, r = py("convert", f, a, "--part", "0", *args), rs("convert", f, b, "--part", "0", *args)
+        assert (p[2], r[2]) == (0, 0), (p, r)
+        assert a.read_text() == b.read_text()
+    a = tmp_path / "py.csv"
+    py("convert", f, a, "--part", "0")
+    head, *rows = a.read_text().splitlines()
+    cols = head.split(",")
+    for c in ("Df (V)", "I (V·s)", "D (V/s)", "M (?)", "Q (V·V·s)", "Df_d"):
+        assert c in cols, head
+    assert not any(c.startswith(("bad", "nofn", "noline")) for c in cols) and cols.count("T (V)") == 1, head
+    assert cols.index("T (V)") < cols.index("Df (V)") < cols.index("I (V·s)")
+    assert "nan" in {r.split(",")[cols.index("M (?)")] for r in rows}         # sqrt below 0
+
+
 def test_convert_to_csv_with_the_layouts_thresholds(tmp_path):
     # the digital lines a viewer makes from analog ones by a threshold (view/layout.json's `derived`, in the unit
     # shown): convert OUT.csv writes them after the recording's lines, the same text from both command lines; one

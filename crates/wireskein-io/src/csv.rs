@@ -303,6 +303,33 @@ pub fn thresholds_of_layout(data: &[u8]) -> Vec<Threshold> {
     out
 }
 
+/// A math line a viewer makes from analog lines by an expression (view/layout.json's `math`, wireskein-format §5.5;
+/// `mathexpr`): its name and expression, on the values as shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MathLine {
+    pub name: String,
+    pub expr: String,
+}
+
+/// The math lines a view/layout.json gives (its `math`, in order; those without a name or an expression left out);
+/// none when it is not one.
+pub fn math_of_layout(data: &[u8]) -> Vec<MathLine> {
+    let Some(l) = crate::markers::view_layout_of(data) else {
+        return vec![];
+    };
+    l.get("math")
+        .list()
+        .iter()
+        .filter_map(|m| {
+            let (name, expr) = (m.get("name").s()?, m.get("expr").s()?);
+            (!name.is_empty() && !expr.trim().is_empty()).then(|| MathLine {
+                name: name.into(),
+                expr: expr.into(),
+            })
+        })
+        .collect()
+}
+
 /// A threshold's line from its analog line's samples as shown (`vals`, each at its tick `tick(k)`): its level at
 /// tick 0 and its changes in (0, `end`). It starts high when its first sample is above the middle of the two;
 /// samples that are not numbers leave it as it is; two changes at one tick are none (the view's
@@ -352,17 +379,36 @@ pub fn capture_csv_every(cap: &Capture, every: Option<f64>) -> Result<String, St
 
 /// `capture_csv_every` with the analog lines as a viewer shows them (`shown_of_layout`).
 pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Shown)]) -> Result<String, String> {
-    capture_csv_view(cap, every, shown, &[])
+    capture_csv_view(cap, every, shown, &[], &[])
+}
+
+/// A line an expression names, for CSV: its values, unit, the analog line it is timed by, its first sample's time
+/// and the time between two in ticks, and the seconds between two.
+type Src<'v, 'a> = (&'v [f64], String, &'a Analog, f64, f64, f64);
+
+/// A math line worked out for CSV: its values at the samples of the analog line it is timed by (`base`).
+struct MadeMath<'a> {
+    name: String,
+    unit: String,
+    vals: Vec<f64>,
+    base: &'a Analog,
+    t0: f64,
+    dt: f64,
+    dt_s: f64,
 }
 
 /// `capture_csv_shown` with the digital lines a viewer makes by a threshold (`thresholds_of_layout`) after the
-/// recording's own (one named as a line of the recording, or from a line that is not one of its analog ones, left
-/// out).
+/// recording's own, and the analog lines it makes by an expression (`math_of_layout`) after the recording's analog
+/// ones (`mathexpr`, on the values as shown, at the samples of the line each names first; a value that is not a
+/// number written `nan`). One named as a line of the recording or an earlier one, one that does not read or names a
+/// line it may not (the recording's analog lines and the math lines before it), and a threshold from a line that is
+/// none of these, left out.
 pub fn capture_csv_view(
     cap: &Capture,
     every: Option<f64>,
     shown: &[(String, Shown)],
     thresholds: &[Threshold],
+    math: &[MathLine],
 ) -> Result<String, String> {
     let [p] = cap.parts.as_slice() else {
         return Err(format!(
@@ -396,9 +442,8 @@ pub fn capture_csv_view(
             }
         })
         .collect();
-    // the thresholds' lines, from their analog lines' values as shown
-    let mut made: Vec<(&str, u8, Vec<i64>)> = vec![];
-    let analog: Vec<AnalogCol> = p
+    // the analog lines' values as shown, and their units
+    let vals_of: Vec<(Vec<f64>, &str)> = p
         .analog
         .iter()
         .map(|x| {
@@ -420,31 +465,100 @@ pub fn capture_csv_view(
                     unit = u;
                 }
             }
-            for th in thresholds.iter().filter(|t| t.from == x.name) {
-                let (level, edges) = threshold_edges(th, &vals, |k| sample_tick(x, cap.tick_hz, k), b);
-                made.push((&th.name, level, edges));
-            }
-            let mut before = None;
-            let mut samples = vec![];
-            for (k, &v) in vals.iter().enumerate() {
-                let t = sample_tick(x, cap.tick_hz, k);
-                if t <= 0 {
-                    before = Some(v);
-                } else if t < b {
-                    samples.push((t, v));
-                }
-            }
-            AnalogCol {
-                head: analog_head(&x.name, unit),
-                before,
-                samples,
-            }
+            (vals, unit)
         })
         .collect();
-    // in the layout's order, after the recording's lines; a name of the recording's left out
     let taken = |n: &str| p.lines.iter().any(|l| l.name == n) || p.analog.iter().any(|a| a.name == n);
+    // the math lines, in order (one may name those before it)
+    let (tn, td) = (cap.tick_hz.0 as i128, cap.tick_hz.1 as i128);
+    let mut maths: Vec<MadeMath> = vec![];
+    for m in math {
+        if taken(&m.name) || maths.iter().any(|x| x.name == m.name) {
+            continue;
+        }
+        let Ok(e) = crate::mathexpr::parse(&m.expr) else {
+            continue;
+        };
+        // each line named: (values, unit, base analog line, t0 and dt in ticks, dt in seconds)
+        let mut src: Vec<Src> = vec![];
+        for n in &e.lines {
+            if let Some(i) = p.analog.iter().position(|a| a.name == *n) {
+                let x = &p.analog[i];
+                let (rn, rd) = (x.rate_hz.0 as i128, x.rate_hz.1 as i128);
+                let t0 = x.t0_ticks.0 as f64 / x.t0_ticks.1 as f64;
+                let dt = (tn * rd) as f64 / (td * rn) as f64;
+                let dt_s = rd as f64 / rn as f64;
+                src.push((&vals_of[i].0, vals_of[i].1.to_string(), x, t0, dt, dt_s));
+            } else if let Some(x) = maths.iter().find(|x| x.name == *n) {
+                src.push((&x.vals, x.unit.clone(), x.base, x.t0, x.dt, x.dt_s));
+            } else {
+                break;
+            }
+        }
+        if src.len() != e.lines.len() {
+            continue;
+        }
+        let lines: Vec<crate::mathexpr::Source> = src
+            .iter()
+            .map(|s| crate::mathexpr::Source {
+                values: s.0,
+                t0: s.3,
+                dt: s.4,
+            })
+            .collect();
+        let vals = crate::mathexpr::eval_lines(&e, &lines, src[0].5);
+        let units: Vec<String> = src.iter().map(|s| s.1.clone()).collect();
+        maths.push(MadeMath {
+            name: m.name.clone(),
+            unit: e.node.unit(&units).unwrap_or_default(),
+            vals,
+            base: src[0].2,
+            t0: src[0].3,
+            dt: src[0].4,
+            dt_s: src[0].5,
+        });
+    }
+    // the thresholds' lines, from their analog or math lines' values as shown
+    let mut made: Vec<(&str, u8, Vec<i64>)> = vec![];
+    let col = |name: &str, unit: &str, x: &Analog, vals: &[f64]| {
+        let mut before = None;
+        let mut samples = vec![];
+        for (k, &v) in vals.iter().enumerate() {
+            let t = sample_tick(x, cap.tick_hz, k);
+            if t <= 0 {
+                before = Some(v);
+            } else if t < b {
+                samples.push((t, v));
+            }
+        }
+        AnalogCol {
+            head: analog_head(name, unit),
+            before,
+            samples,
+        }
+    };
+    let mut analog: Vec<AnalogCol> = vec![];
+    for (x, (vals, unit)) in p.analog.iter().zip(&vals_of) {
+        for th in thresholds.iter().filter(|t| t.from == x.name) {
+            let (level, edges) = threshold_edges(th, vals, |k| sample_tick(x, cap.tick_hz, k), b);
+            made.push((&th.name, level, edges));
+        }
+        analog.push(col(&x.name, unit, x, vals));
+    }
+    for m in &maths {
+        for th in thresholds.iter().filter(|t| t.from == m.name) {
+            let (level, edges) = threshold_edges(th, &m.vals, |k| sample_tick(m.base, cap.tick_hz, k), b);
+            made.push((&th.name, level, edges));
+        }
+        analog.push(col(&m.name, &m.unit, m.base, &m.vals));
+    }
+    // in the layout's order, after the recording's lines; a name of the recording's or a math line's left out
     for th in thresholds {
-        if let Some((name, level, edges)) = made.iter().find(|m| m.0 == th.name).filter(|m| !taken(m.0)) {
+        if let Some((name, level, edges)) = made
+            .iter()
+            .find(|m| m.0 == th.name)
+            .filter(|m| !taken(m.0) && !maths.iter().any(|x| x.name == m.0))
+        {
             digital.push(DigitalCol {
                 name,
                 level: *level,
@@ -467,8 +581,9 @@ pub fn write_csv_view(
     every: Option<f64>,
     shown: &[(String, Shown)],
     thresholds: &[Threshold],
+    math: &[MathLine],
 ) -> Result<(), String> {
-    let text = capture_csv_view(cap, every, shown, thresholds)?;
+    let text = capture_csv_view(cap, every, shown, thresholds, math)?;
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -1099,5 +1214,40 @@ mod tests {
             "time_s,tick,\"A,1\",V (V)\n0.000000000000,0,1,\n0.002000000000,2,1,0.5\n\
              0.003000000000,3,0,0.5\n0.005000000000,5,1,1e-07\n"
         );
+    }
+
+    #[test]
+    fn math_lines_after_the_analog_ones() {
+        // V at 1 kHz: 0, 1, 2, 3 V
+        let cap = read("time_s,tick,V (V)\n0,0,0\n0.001,1,1\n0.002,2,2\n0.003,3,3\n").unwrap();
+        let m = |name: &str, expr: &str| MathLine {
+            name: name.into(),
+            expr: expr.into(),
+        };
+        let math = [
+            m("D", "V * 2"),
+            m("I", "integ(V)"),
+            m("E", "deriv(D)"),
+            m("V", "V"),       // a name of the recording's: left out
+            m("X", "V +"),     // does not read: left out
+            m("Y", "nope(V)"), // a function that is not one: left out
+            m("Z", "Q"),       // a line that is not one: left out
+        ];
+        let th = [Threshold {
+            name: "H".into(),
+            from: "D".into(),
+            low: 1.0,
+            high: 3.0,
+        }];
+        let got = capture_csv_view(&cap, None, &[], &th, &math).unwrap();
+        assert_eq!(
+            got,
+            "time_s,tick,H,V (V),D (V),I (V·s),E (V/s)\n0.000000000000,0,0,0.0,0.0,0.0,2000.0\n\
+             0.001000000000,1,0,1.0,2.0,0.0005,2000.0\n0.002000000000,2,1,2.0,4.0,0.002,2000.0\n\
+             0.003000000000,3,1,3.0,6.0,0.0045000000000000005,2000.0\n"
+        );
+        let layout = br#"{"format": "wireskein-view-layout/1",
+            "layout": {"math": [{"name": "D", "expr": "V*2"}, {"name": "", "expr": "V"}]}}"#;
+        assert_eq!(math_of_layout(layout), [m("D", "V*2")]);
     }
 }

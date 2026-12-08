@@ -639,8 +639,10 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let mut l = Layout::default();
-        l.order = vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")];
+        let mut l = Layout {
+            order: vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")],
+            ..Layout::default()
+        };
         // one row down past two
         assert!(l.move_rows_before(&[ch("a")], Some(&ch("Q"))));
         assert_eq!(names(&l), "P bus a Q b");

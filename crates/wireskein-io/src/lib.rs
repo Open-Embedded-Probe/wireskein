@@ -18,6 +18,7 @@ pub mod attach;
 pub mod csv;
 pub mod j;
 pub mod markers;
+pub mod mathexpr;
 pub mod pyfmt;
 pub mod sr;
 pub mod stream;

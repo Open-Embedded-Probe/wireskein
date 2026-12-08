@@ -266,3 +266,40 @@ fn kept_with_the_recording_and_read_elsewhere() {
         a.claims.iter().map(|c| (&c.protocol, &c.roles)).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn functions_over_the_samples() {
+    let (d, _) = doc();
+    let mut s = open(d);
+    // the ripple (±0.8 a sample in turn) gone in a mean of two samples (10 µs apart)
+    math(&mut s, Some("smooth"), "avg(P, 2e-5)").unwrap();
+    let p = analog(&s, "P").unwrap().values.clone();
+    let sm = &analog(&s, "smooth").unwrap().values;
+    assert_eq!(sm[0], p[0]);
+    for k in 1..p.len() {
+        assert!((sm[k] - (p[k - 1] + p[k]) / 2.0).abs() < 1e-5, "{k}");
+    }
+    assert_eq!(analog(&s, "smooth").unwrap().unit, "V");
+    // the running integral of |P - N| and its slope again; units of each
+    math(&mut s, Some("q"), "integ(abs(P - N))").unwrap();
+    math(&mut s, Some("back"), "deriv(q)").unwrap();
+    let q = analog(&s, "q").unwrap();
+    assert_eq!((q.unit.as_str(), q.values[0]), ("V·s", 0.0));
+    // |P - N| is 2 V at every sample: 2 V × 10 µs a step
+    let last = *q.values.last().unwrap() as f64;
+    assert!(
+        (last - 2.0 * 10e-6 * (q.values.len() - 1) as f64).abs() < 1e-6,
+        "{last}"
+    );
+    let back = analog(&s, "back").unwrap();
+    assert_eq!(back.unit, "V·s/s");
+    assert!(
+        back.values.iter().all(|v| (v - 2.0).abs() < 1e-3),
+        "{:?}",
+        &back.values[..4]
+    );
+    // refused: a function that is not one, avg without a window or with one not above 0
+    assert!(math(&mut s, None, "lowpass(P)").is_err());
+    assert!(math(&mut s, None, "avg(P)").is_err());
+    assert!(math(&mut s, None, "avg(P, 0)").is_err());
+}

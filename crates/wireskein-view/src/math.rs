@@ -1,7 +1,8 @@
 //! Analog lines made from others by arithmetic (an oscilloscope's math channel: Logic 2 has none, PicoScope's and
-//! Saleae's scopes do): an expression of the analog lines by name, numbers, + - * / and brackets, worked out sample
-//! by sample: "A0 - A1" (a differential pair), "A0 * A1" (a shunt's voltage times the supply's), "A0 * 2.5 + 0.1"
-//! (one scaled and moved). The definitions are kept in the layout (`Layout::math`, view/layout.json,
+//! Saleae's scopes do): an expression of the analog lines by name, numbers, + - * /, brackets and functions
+//! (`abs`, `sqrt`, `integ`, `deriv`, `avg(x, W)`: `wireskein_io::mathexpr`), worked out over the samples:
+//! "A0 - A1" (a differential pair), "A0 * A1" (a shunt's voltage times the supply's), "A0 * 2.5 + 0.1" (one scaled
+//! and moved), "integ(A0 * A1)" (energy), "avg(A0, 1e-3)" (a millisecond's mean). The definitions are kept in the layout (`Layout::math`, view/layout.json,
 //! wireskein-format §5.5) on the values as shown (each line's probe and offset applied); the session gives the
 //! document the same on the samples as they are (`Math::raw`: every line named replaced by its sample × gain +
 //! offset) and the document makes the lines (`Document::set_math`), after the recording's own analog ones, so that
@@ -36,284 +37,18 @@ impl Math {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Op {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-
-impl Op {
-    fn sym(self) -> char {
-        match self {
-            Op::Add => '+',
-            Op::Sub => '-',
-            Op::Mul => '*',
-            Op::Div => '/',
-        }
-    }
-    fn apply(self, a: f64, b: f64) -> f64 {
-        match self {
-            Op::Add => a + b,
-            Op::Sub => a - b,
-            Op::Mul => a * b,
-            Op::Div => a / b,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Node {
-    Num(f64),
-    /// the expression's line `i` (`Expr::lines`)
-    Line(usize),
-    Neg(Box<Node>),
-    Bin(Op, Box<Node>, Box<Node>),
-}
-
-/// An expression read: its tree and the lines it names, in the order they first come.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Expr {
-    node: Node,
-    pub lines: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Tok {
-    Num(f64),
-    Name(String),
-    Op(char),
-}
-
-fn tokens(text: &str) -> Result<Vec<Tok>, String> {
-    let mut out = vec![];
-    let cs: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < cs.len() {
-        let c = cs[i];
-        if c.is_whitespace() {
-            i += 1;
-        } else if "+-*/()".contains(c) {
-            out.push(Tok::Op(c));
-            i += 1;
-        } else if c.is_ascii_digit() || c == '.' {
-            let s = i;
-            i += 1;
-            while i < cs.len() {
-                let d = cs[i];
-                let exp_sign = (d == '+' || d == '-') && matches!(cs[i - 1], 'e' | 'E');
-                if d.is_ascii_digit() || d == '.' || d == 'e' || d == 'E' || exp_sign {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            let t: String = cs[s..i].iter().collect();
-            let v = t.parse::<f64>().map_err(|_| format!("not a number: {t}"))?;
-            out.push(Tok::Num(v));
-        } else if c == '"' || c == '`' {
-            // a name with other characters, between quotes
-            let end = cs[i + 1..]
-                .iter()
-                .position(|&d| d == c)
-                .ok_or_else(|| format!("{c} not closed"))?;
-            out.push(Tok::Name(cs[i + 1..i + 1 + end].iter().collect()));
-            i += end + 2;
-        } else if c.is_alphanumeric() || c == '_' {
-            let s = i;
-            while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '_' || cs[i] == '.') {
-                i += 1;
-            }
-            out.push(Tok::Name(cs[s..i].iter().collect()));
-        } else {
-            return Err(format!("not read: {c}"));
-        }
-    }
-    Ok(out)
-}
-
-struct Parser {
-    toks: Vec<Tok>,
-    at: usize,
-    lines: Vec<String>,
-}
-
-impl Parser {
-    fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.at)
-    }
-    fn sum(&mut self) -> Result<Node, String> {
-        let mut a = self.product()?;
-        while let Some(Tok::Op(c @ ('+' | '-'))) = self.peek().cloned() {
-            self.at += 1;
-            let b = self.product()?;
-            a = Node::Bin(if c == '+' { Op::Add } else { Op::Sub }, Box::new(a), Box::new(b));
-        }
-        Ok(a)
-    }
-    fn product(&mut self) -> Result<Node, String> {
-        let mut a = self.unary()?;
-        while let Some(Tok::Op(c @ ('*' | '/'))) = self.peek().cloned() {
-            self.at += 1;
-            let b = self.unary()?;
-            a = Node::Bin(if c == '*' { Op::Mul } else { Op::Div }, Box::new(a), Box::new(b));
-        }
-        Ok(a)
-    }
-    fn unary(&mut self) -> Result<Node, String> {
-        match self.peek().cloned() {
-            Some(Tok::Op('-')) => {
-                self.at += 1;
-                Ok(Node::Neg(Box::new(self.unary()?)))
-            }
-            Some(Tok::Op('+')) => {
-                self.at += 1;
-                self.unary()
-            }
-            Some(Tok::Op('(')) => {
-                self.at += 1;
-                let n = self.sum()?;
-                if self.peek() != Some(&Tok::Op(')')) {
-                    return Err(") missing".into());
-                }
-                self.at += 1;
-                Ok(n)
-            }
-            Some(Tok::Num(v)) => {
-                self.at += 1;
-                Ok(Node::Num(v))
-            }
-            Some(Tok::Name(n)) => {
-                self.at += 1;
-                let i = match self.lines.iter().position(|x| *x == n) {
-                    Some(i) => i,
-                    None => {
-                        self.lines.push(n);
-                        self.lines.len() - 1
-                    }
-                };
-                Ok(Node::Line(i))
-            }
-            Some(Tok::Op(c)) => Err(format!("{c} where a value was wanted")),
-            None => Err("a value missing at the end".into()),
-        }
-    }
-}
-
-/// An expression as typed read: the lines by name (a name of letters, digits, `_` and `.`, or any between `"`
-/// or `` ` ``), numbers (1.5, 2e-3), + - * / and brackets.
-pub fn parse(text: &str) -> Result<Expr, String> {
-    let mut p = Parser {
-        toks: tokens(text)?,
-        at: 0,
-        lines: vec![],
-    };
-    if p.toks.is_empty() {
-        return Err("empty".into());
-    }
-    let node = p.sum()?;
-    if p.at < p.toks.len() {
-        return Err("more after the end of the expression".into());
-    }
-    if p.lines.is_empty() {
-        return Err("no analog line named".into());
-    }
-    Ok(Expr { node, lines: p.lines })
-}
-
-impl Node {
-    fn eval(&self, vals: &[f64]) -> f64 {
-        match self {
-            Node::Num(v) => *v,
-            Node::Line(i) => vals[*i],
-            Node::Neg(a) => -a.eval(vals),
-            Node::Bin(op, a, b) => op.apply(a.eval(vals), b.eval(vals)),
-        }
-    }
-    /// As text again, fully bracketed, each line through `map` (gain, offset).
-    fn text(&self, lines: &[String], map: &dyn Fn(&str) -> (f64, f64)) -> String {
-        match self {
-            Node::Num(v) => format!("{v:?}"),
-            Node::Line(i) => {
-                let n = &lines[*i];
-                let plain = n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.')
-                    && !n.starts_with(|c: char| c.is_ascii_digit() || c == '.');
-                let q = if plain {
-                    n.clone()
-                } else if n.contains('"') {
-                    format!("`{n}`")
-                } else {
-                    format!("\"{n}\"")
-                };
-                let (g, o) = map(n);
-                if g == 1.0 && o == 0.0 {
-                    q
-                } else {
-                    format!("({q} * {g:?} + {o:?})")
-                }
-            }
-            Node::Neg(a) => format!("(-{})", a.text(lines, map)),
-            Node::Bin(op, a, b) => format!("({} {} {})", a.text(lines, map), op.sym(), b.text(lines, map)),
-        }
-    }
-    /// Its unit from the lines' (`None`: a number, no unit): + and - keep one unit (two differing: "?"), * and /
-    /// put them together ("V·A", "V/A").
-    fn unit(&self, units: &[String]) -> Option<String> {
-        match self {
-            Node::Num(_) => None,
-            Node::Line(i) => Some(units[*i].clone()),
-            Node::Neg(a) => a.unit(units),
-            Node::Bin(op, a, b) => {
-                let (ua, ub) = (a.unit(units), b.unit(units));
-                match (op, ua, ub) {
-                    (_, None, None) => None,
-                    (Op::Add | Op::Sub, Some(u), None) | (Op::Add | Op::Sub, None, Some(u)) => Some(u),
-                    (Op::Add | Op::Sub, Some(u), Some(v)) => Some(if u == v { u } else { "?".into() }),
-                    (Op::Mul | Op::Div, Some(u), None) => Some(u),
-                    (Op::Mul, None, Some(u)) => Some(u),
-                    (Op::Div, None, Some(u)) => Some(if u.is_empty() { u } else { format!("1/{u}") }),
-                    (Op::Mul, Some(u), Some(v)) => Some(join(&u, '·', &v)),
-                    (Op::Div, Some(u), Some(v)) => Some(if u == v { String::new() } else { join(&u, '/', &v) }),
-                }
-            }
-        }
-    }
-}
-
-fn join(a: &str, sep: char, b: &str) -> String {
-    match (a.is_empty(), b.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => a.into(),
-        (true, false) if sep == '/' => format!("1/{b}"),
-        (true, false) => b.into(),
-        (false, false) => format!("{a}{sep}{b}"),
-    }
-}
-
-/// A line's value at tick `t` read between its samples (linearly); NaN outside them.
-fn value_at(a: &AnalogLine, t: f64) -> f64 {
-    let x = (t - a.t0) / a.dt;
-    let n = a.values.len();
-    if n == 0 || x.is_nan() || x < -1e-9 || x > (n - 1) as f64 + 1e-9 {
-        return f64::NAN;
-    }
-    let i = (x.floor() as usize).min(n - 1);
-    let f = x - i as f64;
-    let v0 = a.values[i] as f64;
-    if f <= 1e-9 || i + 1 >= n {
-        return v0;
-    }
-    v0 + (a.values[i + 1] as f64 - v0) * f
-}
+use wireskein_io::mathexpr;
+pub use wireskein_io::mathexpr::{Expr, parse};
 
 /// The line `m` makes (its samples' values as they are: `m` on the samples as they are, `Math::raw`), the lines it
-/// names found by `find`; its unit from theirs as `unit_of` gives them. Err: the expression does not read or names
-/// a line `find` has not.
+/// names found by `find`; its unit from theirs as `unit_of` gives them; `tick_hz` the ticks a second (the
+/// functions' seconds). Worked out in f64 (`wireskein_io::mathexpr`), kept as f32. Err: the expression does not read
+/// or names a line `find` has not.
 pub fn make<'a>(
     m: &Math,
     find: &dyn Fn(&str) -> Option<&'a AnalogLine>,
     unit_of: &dyn Fn(&AnalogLine) -> String,
+    tick_hz: f64,
 ) -> Result<AnalogLine, String> {
     let e = parse(&m.expr)?;
     let src: Vec<&AnalogLine> = e
@@ -322,19 +57,22 @@ pub fn make<'a>(
         .map(|n| find(n).ok_or_else(|| format!("{n} is not an analog line")))
         .collect::<Result<_, _>>()?;
     let base = src[0];
-    let same: Vec<bool> = src
+    let vals: Vec<Vec<f64>> = src
         .iter()
-        .map(|a| a.t0 == base.t0 && a.dt == base.dt && a.values.len() >= base.values.len())
+        .map(|a| a.values.iter().map(|&v| v as f64).collect())
         .collect();
-    let mut vals = vec![0.0f64; src.len()];
-    let values: Vec<f32> = (0..base.values.len())
-        .map(|i| {
-            let t = base.t0 + i as f64 * base.dt;
-            for (k, a) in src.iter().enumerate() {
-                vals[k] = if same[k] { a.values[i] as f64 } else { value_at(a, t) };
-            }
-            e.node.eval(&vals) as f32
+    let lines: Vec<mathexpr::Source> = src
+        .iter()
+        .zip(&vals)
+        .map(|(a, v)| mathexpr::Source {
+            values: v,
+            t0: a.t0,
+            dt: a.dt,
         })
+        .collect();
+    let values: Vec<f32> = mathexpr::eval_lines(&e, &lines, base.dt / tick_hz)
+        .into_iter()
+        .map(|v| v as f32)
         .collect();
     let units: Vec<String> = src.iter().map(|a| unit_of(a)).collect();
     let unit = e.node.unit(&units).unwrap_or_default();
@@ -348,6 +86,7 @@ pub fn make_all(
     defs: &[Math],
     base: &[AnalogLine],
     unit_of: &dyn Fn(&AnalogLine) -> String,
+    tick_hz: f64,
 ) -> Vec<(Math, AnalogLine)> {
     let mut made: Vec<(Math, AnalogLine)> = vec![];
     for m in defs {
@@ -358,7 +97,7 @@ pub fn make_all(
                     .find(|a| a.name == n)
                     .or_else(|| base.iter().find(|a| a.name == n))
             };
-            make(m, &find, unit_of)
+            make(m, &find, unit_of, tick_hz)
         };
         if let Ok(a) = r {
             made.push((m.clone(), a));
@@ -389,20 +128,6 @@ mod tests {
     }
 
     #[test]
-    fn expressions_read() {
-        let e = parse("A0 - A1 * 2").unwrap();
-        assert_eq!(e.lines, ["A0", "A1"]);
-        assert_eq!(e.node.eval(&[5.0, 1.0]), 3.0);
-        assert_eq!(parse("-(A0 + 1e-1) / \"CH 2\"").unwrap().node.eval(&[0.9, 2.0]), -0.5);
-        assert!(parse("").is_err());
-        assert!(parse("1 + 2").is_err());
-        assert!(parse("A0 +").is_err());
-        assert!(parse("(A0").is_err());
-        assert!(parse("A0 A1").is_err());
-        assert!(parse("A0 % 2").is_err());
-    }
-
-    #[test]
     fn raw_puts_the_maps_in() {
         let m = Math {
             name: "M1".into(),
@@ -411,7 +136,7 @@ mod tests {
         let r = m.raw(|n| if n == "A0" { (10.0, 1.0) } else { (1.0, 0.0) }).unwrap();
         assert_eq!(r.expr, "((A0 * 10.0 + 1.0) - A1)");
         let e = parse(&r.expr).unwrap();
-        assert_eq!(e.node.eval(&[0.5, 2.0]), 4.0);
+        assert_eq!(e.node.eval(&[vec![0.5], vec![2.0]], 1, 1.0), [4.0]);
     }
 
     #[test]
@@ -439,7 +164,7 @@ mod tests {
                 expr: "Z + 1".into(),
             },
         ];
-        let made = make_all(&defs, &base, &unit);
+        let made = make_all(&defs, &base, &unit, 1.0);
         assert_eq!(made.len(), 3);
         assert_eq!(made[0].1.values, [2.0, 3.0, 4.0]);
         assert_eq!(made[0].1.unit, "V");
