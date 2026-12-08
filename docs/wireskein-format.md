@@ -428,7 +428,7 @@ A UTF-8 JSON object.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | `"wireskein-view-layout/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
-| `layout` | object | The layout, in the viewer's own terms (WireSkein's GUI: its `Layout` - `channels` with `key` (the channel's name in `capture.json`), `label`, `color` (`[r, g, b, a]`), `height`, `hidden`, `analog`; `order`; `groups`; `buses`; `hidden_claims`; `ann_layers`; `radix`) |
+| `layout` | object | The layout, in the viewer's own terms (WireSkein's GUI: its `Layout` - `channels` with `key` (the channel's name in `capture.json`), `label`, `color` (`[r, g, b, a]`), `height`, `hidden`, `analog`, `glitch_s` (optional: pulses shorter than this many seconds not drawn - a display filter, the data unchanged); `order`; `groups`; `buses`; `hidden_claims`; `ann_layers`; `radix`) |
 
 - It names channels by their names in `capture.json`. A viewer leaves out what names channels the file does not have, and adds the file's channels it does not name.
 - WireSkein's GUI writes it whenever it writes the markers (§5.2; the same rewrite of the file), and when it saves a capture it took. Opening the file, it uses this layout first, and the one it kept in the user's own settings only when the file has none.

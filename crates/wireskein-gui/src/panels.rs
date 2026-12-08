@@ -688,6 +688,29 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 height: h,
                             });
                         }
+                        // the glitch filter (display only): typed, sent when the field is left
+                        let gid = egui::Id::unique(("glitch", k.as_str()));
+                        let cur = c.glitch_s.map(wireskein_view::time::fmt_time).unwrap_or_default();
+                        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
+                        let r = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut text)
+                                    .hint_text(tr(cx, "ui.glitch_short"))
+                                    .desired_width(64.0),
+                            )
+                            .on_hover_text(format!("{}: {}", tr(cx, "ui.glitch"), tr(cx, "ui.glitch_hint")));
+                        if r.changed() {
+                            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
+                        }
+                        if r.lost_focus() {
+                            ui.data_mut(|d| d.remove::<String>(gid));
+                            if text.trim() != cur {
+                                cmds.push(Command::SetGlitchFilter {
+                                    key: k.clone(),
+                                    width: text,
+                                });
+                            }
+                        }
                         let mut shown = !c.hidden;
                         if ui.checkbox(&mut shown, tr(cx, "ui.shown")).changed() {
                             cmds.push(Command::HideChannel {

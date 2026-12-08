@@ -249,6 +249,8 @@ pub struct Session {
     next_job: u64,
     next_id: u32,
     pub(crate) tiles: TileCache<(u64, usize), Vec<Seg>>,
+    /// the lines drawn through their glitch filter (`ChannelStyle::glitch_s`), by (recording, line, width, ticks)
+    pub(crate) glitch_lines: std::collections::HashMap<(u64, usize, Tick, Tick), Arc<crate::document::DLine>>,
 }
 
 impl Default for Session {
@@ -316,6 +318,7 @@ impl Session {
             next_job: 0,
             next_id: 1,
             tiles: TileCache::default(),
+            glitch_lines: Default::default(),
         }
     }
 
@@ -1532,6 +1535,43 @@ impl Session {
         opened
     }
 
+    /// The glitch filter's width in ticks of line `line` of the recording open (`ChannelStyle::glitch_s`); 0: none.
+    pub fn glitch_ticks(&self, doc: &Document, line: usize) -> Tick {
+        let Some(s) = doc
+            .lines
+            .get(line)
+            .and_then(|l| self.layout.style(&l.name))
+            .and_then(|c| c.glitch_s)
+        else {
+            return 0;
+        };
+        (s * doc.tick_hz).ceil() as Tick
+    }
+
+    /// Line `line` as drawn through a glitch filter of `width` ticks: its changes with the shorter pulses left out
+    /// (`digital::deglitch`), its summary built at once; kept while the recording, the width and its length stay.
+    pub(crate) fn glitch_line(&mut self, doc: &Document, line: usize, width: Tick) -> Arc<crate::document::DLine> {
+        use crate::digital::EdgeSource;
+        let l = &doc.lines[line];
+        let n = l.src.n_ticks();
+        let key = (doc.generation, line, width, n);
+        if let Some(d) = self.glitch_lines.get(&key) {
+            return d.clone();
+        }
+        let mut e = vec![];
+        l.src.edges_in(0, n, usize::MAX, &mut e);
+        let kept = crate::digital::deglitch(l.src.initial(), &e, n, width);
+        let src = Arc::new(crate::digital::VecEdges::new(l.src.initial(), n, kept));
+        let s0 = crate::digital::shift_for(n, src.approx_edges(), crate::document::PER_BUCKET);
+        let lod = crate::digital::build_lod(src.as_ref(), s0);
+        let d = crate::document::DLine::new(&l.name, src);
+        *d.lod.write().unwrap_or_else(|e| e.into_inner()) = lod;
+        let d = Arc::new(d);
+        self.glitch_lines.retain(|k, _| k.0 == doc.generation && k.1 != line);
+        self.glitch_lines.insert(key, d.clone());
+        d
+    }
+
     /// Where "delete before" (`before`) or "delete after" cuts: the selection's start or end, else cursor A, else B;
     /// None where there is nothing to cut there (the recording's start or end, or past it) or no recording.
     pub fn cut_at(&self, before: bool) -> Option<Tick> {
@@ -1835,6 +1875,7 @@ impl Session {
             l.invalidate();
         }
         self.tiles.clear();
+        self.glitch_lines.clear();
         let names: Vec<String> = doc.lines.iter().map(|l| l.name.clone()).collect();
         if self.manual.iter().any(|b| crate::protocols::check(b, &names).is_some()) {
             self.manual.clear();
@@ -3048,6 +3089,20 @@ impl Session {
             }
             C::HideChannel { key, hidden } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.hidden = hidden
+            }
+            C::SetGlitchFilter { key, width } => {
+                let w = width.trim();
+                let s = if w.is_empty() || w == "0" {
+                    None
+                } else {
+                    let s = crate::time::parse_secs(w, false)
+                        .filter(|s| *s > 0.0 && s.is_finite())
+                        .ok_or_else(|| format!("{}: {w}", crate::text::tr("msg.glitch_width", self.lang)))?;
+                    Some(s)
+                };
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.glitch_s = s;
+                self.glitch_lines.clear();
+                self.tiles.clear();
             }
             C::MoveRow { row, to } => {
                 if !self.layout.move_row(&row, to) {

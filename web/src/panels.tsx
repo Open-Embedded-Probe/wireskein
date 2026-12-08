@@ -14,6 +14,11 @@ import { benchText } from './bench';
 
 const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
 const rgbOf = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).concat([255]);
+/** Seconds in the unit that fits (as the core's `time::fmt_time`, fewer digits): the glitch filter's width. */
+const fmtSecs = (s: number) => {
+  const [k, u] = s >= 1 ? [1, 's'] : s >= 1e-3 ? [1e3, 'ms'] : s >= 1e-6 ? [1e6, 'us'] : [1e9, 'ns'];
+  return `${Number((s * k).toPrecision(4))} ${u}`;
+};
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
 const None = () => <p class="dim">{t('doc.none')}</p>;
 
@@ -156,7 +161,7 @@ export function ChannelsPanel() {
       <Dim>{t('ui.channels_hint')}</Dim>
       <table class="grid channels">
         <thead>
-          <tr><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th>{t('ui.shown')}</th><th /></tr>
+          <tr><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th title={t('ui.glitch_hint')}>{t('ui.glitch')}</th><th>{t('ui.shown')}</th><th /></tr>
         </thead>
         <tbody>
           <For each={lay()?.order ?? []}>
@@ -172,6 +177,7 @@ export function ChannelsPanel() {
                     <td><input type="color" value={c() ? hexOf(c().color) : '#888888'} onChange={(e) => cmd({ SetChannelColor: { key: k, color: rgbOf(e.currentTarget.value) } })} /></td>
                     <td><input class="name" value={c()?.label ?? k} placeholder={k} onChange={(e) => cmd({ RenameChannel: { key: k, name: e.currentTarget.value || null } })} /></td>
                     <td><input type="number" min={8} max={600} style={{ width: '4.5em' }} value={c()?.height ?? 22} onChange={(e) => cmd({ SetChannelHeight: { key: k, height: Number(e.currentTarget.value) } })} /></td>
+                    <td><input class="glitch" style={{ width: '5.5em' }} title={t('ui.glitch_hint')} placeholder={t('ui.glitch_short')} value={c()?.glitch_s ? fmtSecs(c().glitch_s) : ''} onChange={(e) => cmd({ SetGlitchFilter: { key: k, width: e.currentTarget.value } })} /></td>
                     <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>
                     <td><button onClick={up}>▲</button><button onClick={down}>▼</button></td>
                   </tr>
@@ -183,7 +189,7 @@ export function ChannelsPanel() {
                   <td />
                   <td>{t('ui.bus')}</td>
                   <td>{b()?.name} ({(b()?.lines ?? []).join(' ')})</td>
-                  <td colspan={2}>
+                  <td colspan={3}>
                     <select value={b()?.radix} onChange={(e) => cmd({ SetBusRadix: { id: row.Bus, radix: e.currentTarget.value } })}>
                       <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
                     </select>

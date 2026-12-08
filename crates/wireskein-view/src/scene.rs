@@ -115,8 +115,10 @@ pub struct Scene {
 }
 
 /// The shapes of line `line` in view `vp`, through the tiles (cached while whole).
-fn digital_lane(s: &mut Session, doc_gen: u64, line: usize, vp: &Viewport, doc: &Document) -> Vec<Seg> {
-    let l = &doc.lines[line];
+/// `glitch`: the line's glitch filter in ticks (0: none; `Session::glitch_ticks`), its pulses shorter left out.
+fn digital_lane(s: &mut Session, doc_gen: u64, line: usize, vp: &Viewport, doc: &Document, glitch: Tick) -> Vec<Seg> {
+    let filtered = (glitch > 1).then(|| s.glitch_line(doc, line, glitch));
+    let l = filtered.as_deref().unwrap_or(&doc.lines[line]);
     let lod = l.lod();
     let mut out = vec![];
     for k in tiles_for(vp, doc.n_ticks) {
@@ -224,7 +226,10 @@ impl Session {
         for lane in lanes {
             let h = lane.height;
             let content = match &lane.kind {
-                LaneKind::Digital(i) => LaneContent::Digital(digital_lane(self, doc_gen, *i, &vp, doc)),
+                LaneKind::Digital(i) => {
+                    let g = self.glitch_ticks(doc, *i);
+                    LaneContent::Digital(digital_lane(self, doc_gen, *i, &vp, doc, g))
+                }
                 LaneKind::Analog(i) => {
                     let a = &doc.analog[*i];
                     LaneContent::Analog {
@@ -369,7 +374,9 @@ impl Session {
         for lane in crate::compare::lanes(r) {
             let h = lane.height;
             let content = match lane.kind {
-                LaneKind::RefDigital(i) => LaneContent::Digital(digital_lane(self, r.doc.generation, i, &rvp, &r.doc)),
+                LaneKind::RefDigital(i) => {
+                    LaneContent::Digital(digital_lane(self, r.doc.generation, i, &rvp, &r.doc, 0))
+                }
                 LaneKind::RefAnalog(i) => {
                     let a = &r.doc.analog[i];
                     LaneContent::Analog {

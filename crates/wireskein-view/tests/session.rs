@@ -1705,3 +1705,42 @@ fn a_cut_carries_what_the_recording_holds() {
     s.apply(Command::CropToView).unwrap();
     assert_eq!(s.doc.as_ref().unwrap().n_ticks, b - a);
 }
+
+#[test]
+fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
+    // g: a pulse 3000-3100, a 2-tick glitch at 5000, a pulse 7000-7400 (1 MHz: a tick a microsecond)
+    let mut s = open(clock_and_glitch());
+    run_jobs(&mut s);
+    let edges_of_g = |s: &mut Session| -> usize {
+        let sc = s.scene(V, 7.0).unwrap();
+        match &sc.lanes[1].content {
+            LaneContent::Digital(v) => v.iter().filter(|g| matches!(g, Seg::Edge { .. })).count(),
+            x => panic!("{x:?}"),
+        }
+    };
+    s.apply(Command::ShowRange { t0: 2900.0, t1: 7500.0 }).unwrap();
+    assert_eq!(edges_of_g(&mut s), 6);
+    let set = |s: &mut Session, w: &str| {
+        s.apply(Command::SetGlitchFilter {
+            key: "g".into(),
+            width: w.into(),
+        })
+    };
+    assert!(set(&mut s, "fast").is_err());
+    set(&mut s, "5us").unwrap();
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(s.glitch_ticks(d, 1), 5);
+    assert_eq!(s.layout.style("g").unwrap().glitch_s, Some(5e-6));
+    assert_eq!(edges_of_g(&mut s), 4, "the glitch at 5000 not drawn");
+    // the data as it is
+    let g = &s.doc.as_ref().unwrap().io_lines[1];
+    assert_eq!(g.edges.len(), 6);
+    // wider than the pulse at 3000 (100 ticks): that one goes too; empty: off
+    set(&mut s, "150us").unwrap();
+    assert_eq!(edges_of_g(&mut s), 2);
+    set(&mut s, "").unwrap();
+    assert_eq!(edges_of_g(&mut s), 6);
+    // kept with the layout (view/layout.json) only when set
+    let v = serde_json::to_value(&s.layout).unwrap();
+    assert!(v["channels"][1].get("glitch_s").is_none());
+}

@@ -197,6 +197,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("msg.follow", "Follow the waveform", "波形と連動"),
     ("range.cut", "cut", "切り出し"),
     (
+        "msg.glitch_width",
+        "Not a width for the glitch filter",
+        "グリッチの除去の幅になりません",
+    ),
+    ("ui.glitch", "Hide pulses under", "これより短いパルスを隠す"),
+    ("ui.glitch_short", "glitch <", "グリッチ <"),
+    (
+        "ui.glitch_hint",
+        "Display only: pulses shorter than this are not drawn (the data, measurements and decoding are unchanged); empty: off",
+        "表示だけ: これより短いパルスを描かない（データ・測定・復号は変わらない）。空で切る",
+    ),
+    (
         "msg.no_cut",
         "Nothing to delete there: select a range or put a cursor inside the recording",
         "そこには消すものがありません。記録の中に範囲を選ぶかカーソルを置いてください",

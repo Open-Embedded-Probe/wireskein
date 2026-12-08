@@ -429,6 +429,12 @@ pub enum Command {
         key: String,
         hidden: bool,
     },
+    /// a line's pulses shorter than `width` (a time: "50ns", "2us"; empty: none) left out of the waveform drawn,
+    /// the data as it is (`ChannelStyle::glitch_s`)
+    SetGlitchFilter {
+        key: String,
+        width: String,
+    },
     MoveRow {
         row: RowKey,
         to: usize,

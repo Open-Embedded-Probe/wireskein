@@ -163,6 +163,26 @@ macro_rules! in_memory {
 in_memory!(VecEdges);
 in_memory!(PartLine);
 
+/// A line's changes with its pulses shorter than `width` ticks left out (a display's glitch filter): a change is kept
+/// where the line then holds its new level `width` ticks or more (to its next change, or the end `n_ticks`); one it
+/// leaves sooner, and the change back, are not, so a burst of short pulses reads as the level around it.
+pub fn deglitch(initial: u8, edges: &[Tick], n_ticks: Tick, width: Tick) -> Vec<Tick> {
+    let mut out = Vec::with_capacity(edges.len());
+    let mut level = initial;
+    for (i, &t) in edges.iter().enumerate() {
+        let new = initial ^ ((i + 1) & 1) as u8;
+        if new == level {
+            continue;
+        }
+        let end = edges.get(i + 1).copied().unwrap_or(n_ticks);
+        if end - t >= width {
+            out.push(t);
+            level = new;
+        }
+    }
+    out
+}
+
 /// One level of the summary: buckets of 2^shift ticks.
 #[derive(Default, Clone)]
 pub struct LodLevel {

@@ -428,7 +428,7 @@ UTF-8 の JSON オブジェクト。
 | キー | 型 | 意味 |
 | --- | --- | --- |
 | `format` | 文字列 | `"wireskein-view-layout/1"`。知らない値のものは使ってはならない（知らない項目と同じく、そのままにする） |
-| `layout` | オブジェクト | 並べ方。ビューア自身の書き方（WireSkein の GUI: その `Layout`。`channels` に `key`（`capture.json` のチャンネルの名前）・`label`・`color`（`[r, g, b, a]`）・`height`・`hidden`・`analog`、`order`、`groups`、`buses`、`hidden_claims`、`ann_layers`、`radix`） |
+| `layout` | オブジェクト | 並べ方。ビューア自身の書き方（WireSkein の GUI: その `Layout`。`channels` に `key`（`capture.json` のチャンネルの名前）・`label`・`color`（`[r, g, b, a]`）・`height`・`hidden`・`analog`・`glitch_s`（任意: これより短い秒のパルスを描かない。表示のフィルタで、データは変えない）、`order`、`groups`、`buses`、`hidden_claims`、`ann_layers`、`radix`） |
 
 - チャンネルは `capture.json` の名前で指します。ファイルに無いチャンネルを指すものはビューアが除き、指していないファイルのチャンネルは足します。
 - WireSkein の GUI は、マーカー（§5.2）を書くときにいつも一緒に書きます（ファイルの書き直しは 1 回）。取り込んだ記録を保存するときも書きます。ファイルを開くときはまずこの並べ方を使い、無いときだけ利用者の設定に残した並べ方を使います。

@@ -109,6 +109,10 @@ pub struct ChannelStyle {
     pub height: f32,
     pub hidden: bool,
     pub analog: bool,
+    /// pulses shorter than this (seconds) left out of the waveform drawn, the data as it is (a display filter, as
+    /// Logic 2's glitch filter); None: drawn as it is
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glitch_s: Option<f64>,
 }
 
 impl ChannelStyle {
@@ -233,6 +237,7 @@ impl Layout {
                     height,
                     hidden: false,
                     analog,
+                    glitch_s: None,
                 });
                 self.order.push(RowKey::Channel(name));
             }
