@@ -3,8 +3,7 @@
 // Only the rows in view are asked of the core, again when the state or the frames change (it follows the waveform:
 // the row the core says to bring into view comes with them). A click on a line shows it on the waveform.
 
-import { For, Show, onSettled, untrack } from 'solid-js';
-import { signal } from './signal';
+import { For, Show, createSignal, onSettled, untrack } from 'solid-js';
 import { cmd, onFrame, setNotice, st, stateNow, t, terminalRows, terminalText } from './core';
 import { ExportButtons } from './tools';
 
@@ -44,12 +43,13 @@ export function TerminalPanel(props: { term: number }) {
   shown.add(id);
   const model = () => (st()?.terminals ?? []).find((x: { id: number }) => x.id === id);
   const sources = () => (st()?.term_sources ?? []) as { source: unknown; title: string }[];
-  const [rows, setRows] = signal<Row[]>([]);
-  const [len, setLen] = signal(0);
-  const [first, setFirst] = signal(0);
+  const [rows, setRows] = createSignal<Row[]>([]);
+  const [len, setLen] = createSignal(0);
+  const [first, setFirst] = createSignal(0);
   // (the filter typed starts from the terminal's, once)
-  const [filter, setFilter] = signal(untrack(() => model()?.filter ?? ''));
+  const [filter, setFilter] = createSignal(untrack(() => model()?.filter ?? ''));
   let body!: HTMLDivElement;
+  let spacer: HTMLDivElement | undefined;
   let asking = false;
   let again = false;
 
@@ -68,6 +68,9 @@ export function TerminalPanel(props: { term: number }) {
     setFirst(r.first);
     setRows(r.rows);
     if (r.scroll !== null && r.scroll !== undefined) {
+      // the spacer's height for the rows just come first (the signal shows them only at the next flush): the
+      // scroll is not cut to the height before
+      if (spacer) spacer.style.height = `${r.len * ROW_H}px`;
       body.scrollTop = Math.max(0, r.scroll * ROW_H - body.clientHeight / 2 + ROW_H / 2);
       again = true;
     }
@@ -131,7 +134,7 @@ export function TerminalPanel(props: { term: number }) {
           value={filter()}
           onInput={(e) => setFilter(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.isComposing) cmd({ TerminalFilter: { term: id, query: filter() } });
+            if (e.key === 'Enter' && !e.isComposing) cmd({ TerminalFilter: { term: id, query: e.currentTarget.value } });
           }}
         />
         <label title={t('msg.follow')}>
@@ -152,7 +155,7 @@ export function TerminalPanel(props: { term: number }) {
       </div>
       <Show when={sources().length} fallback={<div class="note">{st()?.claims ? t('term.none') : st()?.busy ? t('msg.analysing') : t('msg.no_analysis')}</div>}>
         <div class="lbody" ref={body} onScroll={() => fetchRows()}>
-          <div class="spacer" style={{ height: `${len() * ROW_H}px` }} />
+          <div ref={spacer} class="spacer" style={{ height: `${len() * ROW_H}px` }} />
           <div class="rows" style={{ top: `${first() * ROW_H}px` }}>
             <For each={rows()}>
               {(r) => (

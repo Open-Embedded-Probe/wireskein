@@ -3,7 +3,6 @@
 // the waveform as the core's commands. Past ~8 million px the scroll is scaled (a browser's element height limit).
 
 import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
-import { signal } from './signal';
 import { addList, cmd, requestDraw, st, stateNow, t } from './core';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
@@ -46,10 +45,10 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   shown.add(id);
   const model = () => (st()?.lists ?? []).find((l: { id: number }) => l.id === id);
   const claims = () => st()?.claims?.claims ?? [];
-  const [len, setLen] = signal(0);
-  const [widths, setWidths] = signal<Record<string, number>>({});
+  const [len, setLen] = createSignal(0);
+  const [widths, setWidths] = createSignal<Record<string, number>>({});
   const [showCols, setShowCols] = createSignal(false);
-  const [filter, setFilter] = signal('');
+  const [filter, setFilter] = createSignal('');
   let body!: HTMLDivElement;
   let spacer!: HTMLDivElement;
   let rowsEl!: HTMLDivElement;
@@ -58,8 +57,8 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const colW = (c: string) => widths()[c] ?? (c === '#' ? 64 : c === 'time' ? 120 : c === 'duration' ? 92 : 90);
   const template = () => (model()?.columns ?? []).map((c: string) => `${colW(c)}px`).join(' ') + ' 1fr';
 
-  const geometry = () => {
-    const n = len();
+  // (`n`: the rows' count just come, before the signal shows it)
+  const geometry = (n = len()) => {
     const ch = body?.clientHeight ?? 400;
     const vis = Math.ceil(ch / ROW_H) + 1;
     const v = n * ROW_H;
@@ -76,7 +75,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   function show(json: string) {
     const r = JSON.parse(json) as { len: number; columns: string[]; first: number; rows: (number | boolean | string)[][]; scroll: number | null };
     setLen(r.len);
-    const g = geometry();
+    const g = geometry(r.len);
     spacer.style.height = `${g.h}px`;
     if (r.scroll !== null && r.scroll !== undefined) scrollTo = r.scroll;
     if (scrollTo !== null) {
@@ -145,7 +144,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
     e.stopPropagation();
     const x0 = e.clientX;
     const w0 = colW(c);
-    const move = (ev: PointerEvent) => setWidths({ ...widths(), [c]: Math.max(30, w0 + ev.clientX - x0) });
+    const move = (ev: PointerEvent) => setWidths((w) => ({ ...w, [c]: Math.max(30, w0 + ev.clientX - x0) }));
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
@@ -178,7 +177,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
           value={filter()}
           onInput={(e) => setFilter(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.isComposing) cmd({ ListFilter: { list: id, query: filter() } });
+            if (e.key === 'Enter' && !e.isComposing) cmd({ ListFilter: { list: id, query: e.currentTarget.value } });
           }}
         />
         <label title={t('msg.follow')}>

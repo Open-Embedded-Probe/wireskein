@@ -7,7 +7,6 @@
 // The language and the keys are shared: their commands go to every tab.
 
 import { createSignal } from 'solid-js';
-import { signal } from './signal';
 import type { Cmd, FrameJson, FrameReply, FrameRequest, Outcome, PointerEv, ToCore } from './protocol';
 import { tell } from './events';
 
@@ -16,12 +15,13 @@ const workerName = JSON.stringify({ summaryWorkers: new URLSearchParams(location
 let nextId = 1;
 const pending = new Map<number, (v: unknown) => void>();
 
-export const [ready, setReady] = signal(false);
+export const [ready, setReady] = createSignal(false);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type State = any;
-export const [st, setSt] = signal<State>(null);
+// (a write shows at the next flush: what is read back at once is the front tab's `state`, below)
+export const [st, setStSignal] = createSignal<State>(null);
 
-/** A tab: its core worker, and while it is behind, the state it had (its title, what is unsaved). */
+/** A tab: its core worker and its state (the last that came while it was in front: its title, what is unsaved). */
 interface Tab {
   key: number;
   worker: Worker;
@@ -34,18 +34,33 @@ interface Tab {
 }
 let tabList: Tab[] = [];
 let nextTab = 1;
-export const [activeKey, setActiveKey] = signal(0);
+/** The key of the tab in front, as the screen shows it; the code here reads `front` (a write to a signal shows only
+ * at the next flush, and a script switches a tab and asks for the tabs at once). */
+export const [activeKey, setActiveKey] = createSignal(0);
+let front = 0;
+const setFront = (key: number) => setActiveKey((front = key));
+/** The tab in front's state now: kept in its `Tab`, shown through `st`. */
+const frontTab = () => tabList.find((x) => x.key === front);
+const stateOf = (x: Tab | undefined) => x?.state ?? null;
+function setSt(s: State) {
+  const x = frontTab();
+  if (x) x.state = s;
+  setStSignal(s);
+  return s;
+}
 /** The tabs as the bar shows them (changes when one is added, removed, brought to the front). */
-export const [tabsShown, setTabsShown] = signal<{ key: number; state: State; name?: string }[]>([]);
+export const [tabsShown, setTabsShown] = createSignal<{ key: number; state: State; name?: string }[]>([]);
 let tabsTold = '';
 const showTabs = () => {
-  setTabsShown(tabList.map((x) => ({ key: x.key, state: x.key === activeKey() ? null : x.state, name: x.name })));
+  const rows = tabList.map((x) => ({ key: x.key, state: x.key === front ? null : x.state, name: x.name }));
+  setTabsShown(rows);
   // the scripts told when the tabs changed (added, closed, moved, the one in front)
-  const now = JSON.stringify([activeKey(), tabList.map((x) => x.key)]);
+  const now = JSON.stringify([front, tabList.map((x) => x.key)]);
   if (now !== tabsTold) {
-    if (tabsTold) tell({ kind: 'tabs', front: tabList.findIndex((x) => x.key === activeKey()), tabs: tabList.length });
+    if (tabsTold) tell({ kind: 'tabs', front: tabList.findIndex((x) => x.key === front), tabs: tabList.length });
     tabsTold = now;
   }
+  return rows;
 };
 /** The names given to the tabs, by their recording (its URL, else its name and length), kept in this browser's
  * storage: a recording opened again gets its tab's name back. */
@@ -80,7 +95,7 @@ export function renameTab(key: number, name: string | null) {
   const x = tabList.find((t) => t.key === key);
   if (!x) return;
   x.name = name?.trim() || undefined;
-  const rec = recordingKey(key === activeKey() ? st() : x.state);
+  const rec = recordingKey(x.state);
   if (rec) keepTabName(rec, x.name);
   showTabs();
 }
@@ -118,7 +133,7 @@ const keyLog: Cmd[] = [];
 
 let worker: Worker = (() => {
   const t = makeTab();
-  setActiveKey(t.key);
+  setFront(t.key);
   showTabs();
   return t.worker;
 })();
@@ -126,30 +141,30 @@ let worker: Worker = (() => {
 /** Tab `key` brought to the front: the screen's frames, lists and state from its worker from now on. */
 export function switchTab(key: number) {
   const to = tabList.find((x) => x.key === key);
-  const from = tabList.find((x) => x.key === activeKey());
+  const from = frontTab();
   if (!to || to === from) return;
-  if (from) from.state = st();
   worker = to.worker;
-  setActiveKey(key);
+  setFront(key);
   inFlight = false;
   answer = null;
   lastFrame = new Map();
   setReady(to.ready);
-  if (to.state) setSt(to.state);
+  if (to.state) setStSignal(to.state);
   send({ t: 'fresh' });
   showTabs();
-  if (to.ready) loadTexts();
+  if (to.ready) loadTexts(to.state);
   requestDraw();
 }
 
 /** A new empty tab after the one in front, brought to the front once its worker is ready; its views and lists as
  * many as the dock's panels show. */
 export async function newTab() {
-  const views = (st()?.views ?? []).length;
-  const lists = (st()?.lists ?? []).length;
+  const s = stateOf(frontTab());
+  const views = (s?.views ?? []).length;
+  const lists = (s?.lists ?? []).length;
   const t = makeTab();
   // after the one in front
-  const at = tabList.findIndex((x) => x.key === activeKey());
+  const at = tabList.findIndex((x) => x.key === front);
   tabList = tabList.filter((x) => x !== t);
   tabList.splice(at + 1, 0, t);
   await t.whenReady;
@@ -172,15 +187,13 @@ export async function closeTab(key: number) {
   if (!s?.doc && !s?.run) return removeTab(key);
   closing = key;
   await request<Outcome>({ t: 'cmd', cmd: 'Close' }).then(took);
-  setSt(await stateNow());
-  checkClosing();
+  checkClosing(setSt(await stateNow()));
 }
 
-/** After a state came: the tab being closed gone once nothing is asked and its recording is let go. */
-function checkClosing() {
+/** After a state `s` came: the tab being closed gone once nothing is asked and its recording is let go. */
+function checkClosing(s: State) {
   if (closing === null) return;
-  if (closing !== activeKey()) return void (closing = null);
-  const s = st();
+  if (closing !== front) return void (closing = null);
   if (s?.confirm) return;
   const key = closing;
   closing = null;
@@ -191,7 +204,7 @@ function removeTab(key: number) {
   if (tabList.length < 2) return;
   const i = tabList.findIndex((x) => x.key === key);
   if (i < 0) return;
-  if (key === activeKey()) switchTab(tabList[i + 1 < tabList.length ? i + 1 : i - 1].key);
+  if (key === front) switchTab(tabList[i + 1 < tabList.length ? i + 1 : i - 1].key);
   tabList[i].worker.terminate();
   tabList.splice(i, 1);
   showTabs();
@@ -200,7 +213,7 @@ function removeTab(key: number) {
 /** The next (or previous) tab brought to the front. */
 export function stepTab(forward: boolean) {
   const n = tabList.length;
-  const i = tabList.findIndex((x) => x.key === activeKey());
+  const i = tabList.findIndex((x) => x.key === front);
   switchTab(tabList[(i + (forward ? 1 : n - 1)) % n].key);
 }
 
@@ -209,7 +222,7 @@ export function stepTab(forward: boolean) {
  * URL can be (one dropped or picked is in this page alone). */
 export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
   const x = tabList.find((t) => t.key === key);
-  const s = key === activeKey() ? st() : x?.state;
+  const s = x?.state;
   const url = s?.doc?.origin;
   if (!x || !url) return 'no-url';
   const q = new URLSearchParams(location.search);
@@ -229,7 +242,7 @@ export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
  * unsaved. */
 export function tabsInfo() {
   return tabList.map((x, index) => {
-    const s = x.key === activeKey() ? st() : x.state;
+    const s = x.state;
     return {
       index,
       key: x.key,
@@ -237,7 +250,7 @@ export function tabsInfo() {
       name: x.name ?? null,
       recording: s?.doc?.title ?? null,
       file: s?.doc?.origin ?? null,
-      front: x.key === activeKey(),
+      front: x.key === front,
       busy: !!s?.busy,
       unsaved: !!s?.unsaved,
     };
@@ -245,7 +258,7 @@ export function tabsInfo() {
 }
 /** The key of tab `index` (the one in front when undefined); null when there is none. */
 export function tabKeyAt(index?: number | null): number | null {
-  if (index === undefined || index === null) return activeKey();
+  if (index === undefined || index === null) return front;
   return tabList[index]?.key ?? null;
 }
 /** A request to tab `key`'s core worker (any tab, in front or behind). */
@@ -268,15 +281,16 @@ export function waveSize(id: number) {
 /** A character's width in the annotations' font (CSS px). */
 export const charWidth = () => charPx;
 
-export const anyUnsaved = () => !!st()?.unsaved || tabList.some((x) => x.key !== activeKey() && x.state?.unsaved);
+export const anyUnsaved = () => tabList.some((x) => x.state?.unsaved);
 
 /** A tab for a recording to open in: the one in front when it holds none, else a new one. */
 export async function tabToOpenIn() {
-  if (st()?.doc || st()?.run) await newTab();
+  const s = stateOf(frontTab());
+  if (s?.doc || s?.run) await newTab();
 }
-export const [texts, setTexts] = signal<Record<string, string>>({});
-export const [dark, setDark] = signal(new URLSearchParams(location.search).get('light') !== '1');
-export const [busy, setBusy] = signal(false);
+export const [texts, setTexts] = createSignal<Record<string, string>>({});
+export const [dark, setDark] = createSignal(new URLSearchParams(location.search).get('light') !== '1');
+export const [busy, setBusy] = createSignal(false);
 export const [lastError, setLastError] = createSignal<string | null>(null);
 
 /** A string of the core's catalogue in the session's language (its key when it has none). */
@@ -352,22 +366,18 @@ export interface Served {
   /** a run's report made in the background, its progress polled (API 4) */
   run_progress?: boolean;
 }
-export const [served, setServed] = signal<Served | null>(null);
+export const [served, setServed] = createSignal<Served | null>(null);
 export async function probeServer() {
   try {
     // the page's own answer says whether it came from `wireskein gui` (a static host has no /api/ to ask)
     const head = await fetch(location.pathname, { method: 'HEAD', credentials: 'same-origin' });
-    if (!head.headers.get('x-wireskein-gui')) {
-      setServed(null);
-      return null;
-    }
+    if (!head.headers.get('x-wireskein-gui')) return setServed(null);
     const r = await fetch('/api/info', { credentials: 'same-origin' });
     const j = r.ok && (r.headers.get('content-type') ?? '').startsWith('application/json') ? await r.json() : null;
-    setServed(j && typeof j.api === 'number' ? (j as Served) : null);
+    return setServed(j && typeof j.api === 'number' ? (j as Served) : null);
   } catch {
-    setServed(null);
+    return setServed(null);
   }
-  return served();
 }
 /** A message that is not an error (a file saved). */
 export const [notice, setNotice] = createSignal<string | null>(null);
@@ -522,18 +532,19 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
   // the state first: the lists' rows are laid out by the columns it gives
   if (r.state) {
     const s = JSON.parse(r.state);
-    const langChanged = st()?.lang !== s.lang;
-    const titleChanged = st()?.doc?.title !== s.doc?.title || !!st()?.unsaved !== !!s.unsaved;
+    const x = frontTab();
+    const was = stateOf(x);
+    const langChanged = was?.lang !== s.lang;
+    const titleChanged = was?.doc?.title !== s.doc?.title || !!was?.unsaved !== !!s.unsaved;
     // another recording in the tab in front: the name its tab was given last time
-    if (recordingKey(st()) !== recordingKey(s) && recordingKey(s)) {
-      const x = tabList.find((t) => t.key === activeKey());
+    if (recordingKey(was) !== recordingKey(s) && recordingKey(s)) {
       const kept = tabNameOf(s);
       if (x && kept) x.name = kept;
     }
     setSt(s);
-    if (langChanged) loadTexts();
+    if (langChanged) loadTexts(s);
     if (titleChanged) showTabs();
-    checkClosing();
+    checkClosing(s);
   }
   for (const l of r.lists) if (l.json !== null) for (const s of lists) if (s.id === l.id) s.rows(l.json);
   moving = anyMoving;
@@ -544,9 +555,9 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
   for (const f of frameHooks) f(r, roundTrip);
 }
 
-async function loadTexts() {
+async function loadTexts(s: State) {
   setTexts(await request<Record<string, string>>({ t: 'texts' }));
-  document.documentElement.lang = st()?.lang === 'Ja' ? 'ja' : 'en';
+  document.documentElement.lang = s?.lang === 'Ja' ? 'ja' : 'en';
 }
 
 function onMessage(tab: Tab, e: MessageEvent) {
@@ -556,7 +567,7 @@ function onMessage(tab: Tab, e: MessageEvent) {
     tab.setReadyTab();
     if (tab.worker === worker) {
       setReady(true);
-      loadTexts();
+      loadTexts(tab.state);
     }
     return;
   }
