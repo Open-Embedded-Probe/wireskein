@@ -4,7 +4,7 @@
 //! are 34 bits a line of other data rarely shows: the frames found are the evidence.
 
 use crate::Candidate;
-use crate::kernels::{deglitch, median};
+use crate::kernels::{median, shortest_first};
 use crate::sync::{bursts, edges_to};
 use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
@@ -38,14 +38,16 @@ fn frames_in(bits: &[u8], ticks: &[i64]) -> Vec<Value> {
             let op = bits_msb(&f[2..4]);
             let phy = bits_msb(&f[4..9]);
             let reg = bits_msb(&f[9..14]);
-            let ta2 = f[15];
+            let (ta1, ta2) = (f[14], f[15]);
             let data = bits_msb(&f[16..32]);
             // after a frame the line is released (the next preamble's ones, or the burst's end): a frame of another
             // bus that starts alike (an SD command's 01 after an idle line) goes on with its own bits
             let after = &bits[st0 + 32..(st0 + 40).min(bits.len())];
             let released = after.iter().all(|&b| b == 1);
             let ok22 = st == 1 && (op == 1 || op == 2) && ta2 == 0 && released;
-            let ok45 = st == 0 && ta2 == 0 && released;
+            // (clause 45's turnaround is taken as 10, as Python's `decl/mdio.toml`: its start, 00 after the ones, is
+            // what a select line's fall gives, a CS read by a free-running clock, whose bits stay 0 through it)
+            let ok45 = st == 0 && ta1 == 1 && ta2 == 0 && released;
             if ok22 || ok45 {
                 let name = if st == 1 {
                     ["?", "W", "R", "?"][op as usize]
@@ -102,8 +104,16 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     }
     let half = median(&d);
     let k = ((0.3 * half) as i64).max(2);
-    let ce = deglitch(mdc.edges, k);
-    let de = deglitch(mdio.edges, k);
+    // (short runs out, the shortest first: a pulse taken out with its own two changes. Dropping each change within k
+    // of the one before took a crosstalk pulse inside MDC's high with the high's first part, the rise moved to the
+    // pulse's end, past the PHY's next bit: a read's turnaround read 11, the frame lost - protomix-264 + xtalk:0.3)
+    let ce = shortest_first(mdc.edges, k);
+    let de = shortest_first(mdio.edges, k);
+    // (MDIO changes once a bit at most, MDC twice: counted as the lines settle, a neighbour's crosstalk on MDIO -
+    // a thousand pulses beside S/PDIF, protomix-342 + xtalk:0.3 - no change of it)
+    if de.len() > ce.len() {
+        return None;
+    }
     let cc = Channel::new(mdc.name, mdc.initial, &ce);
     let dc = Channel::new(mdio.name, mdio.initial, &de);
     // MDIO keeps to MDC as its data: a line mostly idling high meets the preamble's ones by itself
@@ -183,7 +193,8 @@ fn read(view: &View, mdc: &Channel, mdio: &Channel) -> Option<Candidate> {
     })
 }
 
-/// The MDIO readings of a part: each line of 64 changes or more as MDC, each other line as MDIO.
+/// The MDIO readings of a part: each line of 64 changes or more as MDC, each other line as MDIO (changing no more
+/// often than MDC as the two settle: `read`).
 pub fn candidates(view: &View) -> Vec<Candidate> {
     let mut out = vec![];
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 2).collect();
@@ -192,7 +203,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
             continue;
         }
         for d in &act {
-            if d.name != c.name && d.edges.len() <= c.edges.len() {
+            if d.name != c.name {
                 out.extend(read(view, c, d));
             }
         }
