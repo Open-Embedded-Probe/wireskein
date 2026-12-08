@@ -786,7 +786,7 @@ impl App {
             (None, None) => None,
             (w, h) => {
                 let shown = self
-                    .u
+                    .t
                     .wave_rects
                     .get(
                         &query_value(q, "view")

@@ -79,7 +79,7 @@ pub fn act(cx: &mut Ctx, i: usize, a: ClaimAct) {
         }
         ClaimAct::Is => {
             fill_form(cx, i);
-            cx.u.tabs_wanted.push(Tab::Decode);
+            cx.t.tabs_wanted.push(Tab::Decode);
         }
         ClaimAct::Terminal => {
             let src = TermSource::Claim(i);
@@ -98,7 +98,7 @@ pub fn add_terminal(cx: &mut Ctx, source: Option<TermSource>) {
     if cx.run(Command::AddTerminal { source })
         && let Some(t) = cx.s.terminals.last()
     {
-        cx.u.tabs_wanted.push(Tab::Terminal(t.id.0));
+        cx.t.tabs_wanted.push(Tab::Terminal(t.id.0));
     }
 }
 
@@ -109,7 +109,7 @@ fn fill_form(cx: &mut Ctx, i: usize) {
         return;
     };
     let bus = Hint::is_claim(c);
-    let f = &mut cx.u.decode;
+    let f = &mut cx.t.decode;
     f.protocol = bus.protocol.clone();
     f.pins = bus.pins.clone();
     f.settings.clear();
@@ -184,7 +184,7 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
         ui.label(RichText::new(tr(cx, "term.none")).color(pal.dim));
         return;
     }
-    let mut st = cx.u.terms.remove(&id).unwrap_or_else(|| TermUi {
+    let mut st = cx.t.terms.remove(&id).unwrap_or_else(|| TermUi {
         filter: model.filter.clone(),
     });
     let mut cmds = vec![];
@@ -331,7 +331,7 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
     if let Some(row) = clicked {
         cmds.push(Command::ShowTerminalLine { term, row });
     }
-    cx.u.terms.insert(id, st);
+    cx.t.terms.insert(id, st);
     for c in cmds {
         cx.run(c);
     }

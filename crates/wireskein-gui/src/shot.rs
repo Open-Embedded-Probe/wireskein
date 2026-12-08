@@ -280,7 +280,7 @@ impl crate::App {
         }
         let view = ViewId(ask.view.unwrap_or(self.s.focus.0));
         let vp = self.s.view_by(view).ok_or(format!("no view {}", view.0))?.vp;
-        let shown = self.u.wave_rects.get(&view.0).map(|r| (r.width(), r.height()));
+        let shown = self.t.wave_rects.get(&view.0).map(|r| (r.width(), r.height()));
         let (w, h) = ask.size.or(shown).unwrap_or((1200.0, 600.0));
         let ppp = ask.scale.unwrap_or(self.ppp).clamp(0.5, 4.0);
         let w = w.clamp(crate::wave::LABEL_W + 40.0, MAX_SIDE / ppp);
@@ -310,21 +310,22 @@ impl crate::App {
                 let mut cx = crate::app::Ctx {
                     s: &mut app.s,
                     u: &mut app.u,
+                    t: &mut app.t,
                 };
                 crate::wave::show(ui, &mut cx, tmp);
             })
         };
         // the view's bar above it: measured first, then the surface made that much taller
         let _ = draw(self, &mut off, h + 60.0, 1);
-        let top = self.u.wave_rects.get(&tmp.0).map(|r| r.top()).unwrap_or(0.0);
+        let top = self.t.wave_rects.get(&tmp.0).map(|r| r.top()).unwrap_or(0.0);
         let out = draw(self, &mut off, h + top, 2);
-        let rect = self.u.wave_rects.get(&tmp.0).copied();
+        let rect = self.t.wave_rects.get(&tmp.0).copied();
         let (sw, sh) = ((w * ppp).round() as usize, ((h + top) * ppp).round() as usize);
         let bg = self.u.pal.bg;
         let px = off.paint(out, sw, sh, bg);
         self.offscreen = Some(off);
-        self.u.waves.remove(&tmp.0);
-        self.u.wave_rects.remove(&tmp.0);
+        self.t.waves.remove(&tmp.0);
+        self.t.wave_rects.remove(&tmp.0);
         let _ = self.s.apply(Command::CloseView(tmp));
         let _ = self.s.apply(Command::FocusView(focus));
         let r = rect.ok_or("the view was not drawn")?;

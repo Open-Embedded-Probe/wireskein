@@ -53,7 +53,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let claim = model.claim.min(a.claims.len() - 1);
     let c = &a.claims[claim];
     let n_rows_layer = c.layers.get(model.layer).map(|l| l.len()).unwrap_or(0);
-    let mut st = cx.u.lists.remove(&list.0).unwrap_or_else(|| ListUi {
+    let mut st = cx.t.lists.remove(&list.0).unwrap_or_else(|| ListUi {
         filter: model.filter.clone(),
         fitted: None,
     });
@@ -147,7 +147,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             }
         });
         if ui.small_button("▣").on_hover_text(t("ui.detach")).clicked() {
-            cx.u.detach.push(list.0);
+            cx.t.detach.push(list.0);
         }
         let _ = n_rows_layer;
     });
@@ -298,5 +298,5 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     if let Some(a) = menu_act {
         crate::steer::act(cx, claim, a);
     }
-    cx.u.lists.insert(list.0, st);
+    cx.t.lists.insert(list.0, st);
 }

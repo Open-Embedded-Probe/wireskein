@@ -111,7 +111,7 @@ fn bands_drawn_and_clicked_tables_written_out_bus_values_in_both_languages() {
     h.run_steps(3);
     let app = h.state_mut();
     let view = app.s.focus;
-    let rect = *app.u.wave_rects.get(&view.0).expect("the waveform drawn");
+    let rect = *app.t.wave_rects.get(&view.0).expect("the waveform drawn");
     let band = app
         .s
         .scene(view, 7.0)
@@ -140,7 +140,7 @@ fn bands_drawn_and_clicked_tables_written_out_bus_values_in_both_languages() {
         };
         let mut cx = h.state_mut().ctx();
         assert!(cx.run(Command::ExportTool { table, format }));
-        match h.state_mut().u.prompt.take() {
+        match h.state_mut().t.prompt.take() {
             Some(Prompt::Save {
                 what: SaveWhat::Text { text },
                 path,

@@ -415,7 +415,7 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             cmds.push(Command::CloseView(view));
         }
         ui.separator();
-        crate::tools::span_field(ui, s, &mut cx.u.tools, view, &mut cmds);
+        crate::tools::span_field(ui, s, &mut cx.t.tools, view, &mut cmds);
         if let Some(d) = &s.doc {
             let axis = s.axis();
             ui.label(
@@ -452,7 +452,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let avail = ui.available_rect_before_wrap();
     let (resp, painter) = ui.allocate_painter(avail.size(), Sense::click_and_drag());
     let rect = resp.rect;
-    cx.u.wave_rects.insert(view.0, rect);
+    cx.t.wave_rects.insert(view.0, rect);
     painter.rect_filled(rect, 0.0, pal.bg);
     let plot_l = rect.left() + LABEL_W;
     let plot_w = (rect.right() - plot_l).max(10.0);
@@ -479,7 +479,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let lanes_top = bands.bottom() + 2.0;
     let lanes_rect = Rect::from_min_max(pos2(rect.left(), lanes_top), rect.max);
     let plot = Rect::from_min_max(pos2(plot_l, lanes_top), rect.max);
-    let mut st = cx.u.waves.remove(&view.0).unwrap_or_default();
+    let mut st = cx.t.waves.remove(&view.0).unwrap_or_default();
 
     input(
         ui,
@@ -501,7 +501,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     // ---------------------------------------------------------------- the scene
     let char_px = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(11.0), '0'));
     let Some(scene) = cx.s.scene(view, char_px) else {
-        cx.u.waves.insert(view.0, st);
+        cx.t.waves.insert(view.0, st);
         return;
     };
     let vp = scene.viewport;
@@ -833,7 +833,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        cx.u.menu_claim = if p.y >= lanes_top {
+        cx.t.menu_claim = if p.y >= lanes_top {
             cx.s.lane_at(p.y - lanes_top + st.scroll_y)
                 .and_then(|(lane, _)| match lane.kind {
                     LaneKind::Ann { claim, .. } => Some(claim),
@@ -844,7 +844,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         };
     }
     context_menu(&resp, cx, view);
-    cx.u.waves.insert(view.0, st);
+    cx.t.waves.insert(view.0, st);
     cx.u.perf.wave(t_start.elapsed().as_secs_f32() * 1e3, shapes);
     cx.u.perf.drawn += 1;
     cx.u.perf.acc[P_WAVE] += t_start.elapsed().as_secs_f64() * 1e3;
@@ -1296,11 +1296,11 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             if !same {
                 cx.run(cmd);
             }
-            cx.u.hover_view = Some(view.0);
+            cx.t.hover_view = Some(view.0);
         }
         None => {
-            if cx.u.hover_view == Some(view.0) {
-                cx.u.hover_view = None;
+            if cx.t.hover_view == Some(view.0) {
+                cx.t.hover_view = None;
                 cx.run(Command::HoverEnd);
             }
         }
@@ -1531,7 +1531,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
     let span_label = s.tr("ui.span_marker").to_string();
     let lang = s.lang;
     let claim =
-        cx.u.menu_claim
+        cx.t.menu_claim
             .and_then(|i| Some((i, s.analysis()?.claims.get(i)?.title())));
     let mut act = None;
     let mut picked: Option<Command> = None;
@@ -1559,7 +1559,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
             cx.run(Command::FocusView(view));
         }
         if let Command::Ui(UiAction::ExportPng) = c {
-            cx.u.png_view = Some(view.0);
+            cx.t.png_view = Some(view.0);
         }
         cx.run(c);
     }

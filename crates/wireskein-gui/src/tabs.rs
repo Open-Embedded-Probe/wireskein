@@ -9,8 +9,11 @@
 //!
 //! Tabs can be drawn in windows of their own (`detach_tab`; egui's immediate viewports), several to a window with a
 //! tab bar of its own: such a tab stays parked, and each frame, after the main window, the one shown in each window
-//! is swapped in, drawn into its window from its own state (its dock, panels, prompts, the question about what is
-//! unsaved) and swapped back. Their jobs and capture go on as every parked tab's. A tab dragged from any tab bar and
+//! has its dock and panels drawn into its window from its own parts (`tab_parts`: its session and `TabUi`, with the
+//! app's `Ui`, a panel's `Ctx` for any tab), and is swapped in for the while only for the rest (its status line,
+//! lists in windows of the OS's, prompts, the question about what is unsaved, its keys). Everything the frontend
+//! keeps for one tab is in its `TabUi` (the app's `t` for the one in front). Their jobs and capture go on as every
+//! parked tab's. While a tab is dragged, every bar it would go into marks where. A tab dragged from any tab bar and
 //! dropped on another window goes into it (into the main one from a window's), dropped outside every window it
 //! gets a window of its own there. Closing a window puts its tabs back into the main one; its "Close" closes the tab
 //! shown there (asking first). Where the last window of tabs was and how large is kept in the settings.
@@ -23,8 +26,9 @@ use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::Command;
 use wireskein_view::text::tr;
 
-/// What the frontend keeps for a tab (the rest of `Ui` is the app's: the theme, the fonts, the recent files, the
-/// palette, the prompts).
+/// What the frontend keeps for a tab: its fields being typed, its views' and lists' state, its prompts and palette,
+/// its lists in windows of the OS's (`Ui` keeps what every tab shares: the theme, the fonts, the recent files, the
+/// status line, the keys being bound).
 #[derive(Default)]
 pub struct TabUi {
     pub search_text: String,
@@ -48,6 +52,13 @@ pub struct TabUi {
     pub prompt: Option<crate::app::Prompt>,
     /// the command palette open over this tab (in its own window, there)
     pub palette: Option<(String, usize)>,
+    /// the search field to take the keys
+    pub focus_search: bool,
+    /// results lists to go into windows of the OS's (`App::detached`), and those in them
+    pub detach: Vec<u32>,
+    pub os_lists: Vec<u32>,
+    /// panels to bring forward (added when not in the dock)
+    pub tabs_wanted: Vec<crate::app::Tab>,
 }
 
 /// What a tab's own window asks of the main one.
@@ -161,31 +172,6 @@ pub struct Renaming {
     pub focus: bool,
 }
 
-/// The per-tab parts of the app's `Ui` and a parked tab's swapped.
-fn swap_ui(u: &mut crate::app::Ui, t: &mut TabUi) {
-    use std::mem::swap;
-    swap(&mut u.search_text, &mut t.search_text);
-    swap(&mut u.note_text, &mut t.note_text);
-    swap(&mut u.rename, &mut t.rename);
-    swap(&mut u.wave_rects, &mut t.wave_rects);
-    swap(&mut u.waves, &mut t.waves);
-    swap(&mut u.lists, &mut t.lists);
-    swap(&mut u.hover_view, &mut t.hover_view);
-    swap(&mut u.png_view, &mut t.png_view);
-    swap(&mut u.decode, &mut t.decode);
-    swap(&mut u.compare, &mut t.compare);
-    swap(&mut u.capture, &mut t.capture);
-    swap(&mut u.tools, &mut t.tools);
-    swap(&mut u.terms, &mut t.terms);
-    swap(&mut u.menu_claim, &mut t.menu_claim);
-    swap(&mut u.unsaved_path, &mut t.unsaved_path);
-    swap(&mut u.after_confirm, &mut t.after_confirm);
-    swap(&mut u.disk_checked, &mut t.disk_checked);
-    swap(&mut u.disk_changed, &mut t.disk_changed);
-    swap(&mut u.prompt, &mut t.prompt);
-    swap(&mut u.palette, &mut t.palette);
-}
-
 /// A tab's title: its recording's (with a dot while something is unsaved), else none.
 pub fn title(s: &Session) -> String {
     match &s.doc {
@@ -245,7 +231,7 @@ impl App {
             return;
         }
         // the lists in windows of their own go back into the dock they came from
-        for l in std::mem::take(&mut self.os_lists) {
+        for l in std::mem::take(&mut self.t.os_lists) {
             self.dock.push_to_focused_leaf(Tab::List(l));
         }
         let shared = self.shared_settings();
@@ -278,7 +264,7 @@ impl App {
         std::mem::swap(&mut self.s, &mut p.s);
         std::mem::swap(&mut self.dock, &mut p.dock);
         std::mem::swap(&mut self.opening, &mut p.opening);
-        swap_ui(&mut self.u, &mut p.ui);
+        std::mem::swap(&mut self.t, &mut p.ui);
         self.tabs[a].parked = Some(p);
     }
 
@@ -558,7 +544,6 @@ impl App {
         let mut raise: Option<u64> = None;
         let mut rects: Vec<egui::Rect> = vec![];
         let mut keys: Vec<u64> = vec![];
-        let dragging = self.tab_drag;
         egui::ScrollArea::horizontal().id_salt("tab-bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for i in 0..self.tabs.len() {
@@ -652,27 +637,16 @@ impl App {
                     new = true;
                 }
             });
-            // where a tab dragged would go: a bar between two tabs
-            if let (Some(_), Some(p)) = (dragging, ui.ctx().pointer_interact_pos())
-                && !rects.is_empty()
-            {
-                let k = drop_index(&rects.iter().map(|r| r.center().x).collect::<Vec<_>>(), p.x);
-                let x = if k < rects.len() {
-                    rects[k].left() - 2.0
-                } else {
-                    rects[rects.len() - 1].right() + 2.0
-                };
-                let y = rects[0].y_range();
-                ui.painter()
-                    .vline(x, y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
-            }
         });
-        // the bar as drawn, and a tab dropped: where it goes once every window's bar is drawn (`tab_windows`)
+        // the bar as drawn, where a tab dragged would go, and a tab dropped: where it goes once every window's bar is
+        // drawn (`tab_windows`)
         let screen = ui.ctx().input(|i| i.viewport().inner_rect);
+        let tabs: Vec<(u64, egui::Rect)> = keys.into_iter().zip(rects.iter().copied()).collect();
+        self.drop_mark(ui, None, screen, &tabs);
         self.bars.push(BarSeen {
             window: None,
             screen,
-            tabs: keys.into_iter().zip(rects.iter().copied()).collect(),
+            tabs,
         });
         if let Some((from, p)) = dropped
             && let Some(t) = self.tabs.get(from)
@@ -836,7 +810,7 @@ impl App {
             let Some(i) = self.tabs.iter().position(|t| t.key == w.front) else {
                 continue;
             };
-            let closed = self.with_tab(i, |app| app.tab_window(ctx, &w));
+            let closed = self.tab_window(ctx, &w, i);
             if closed {
                 // the window closed: its tabs back into the main window
                 for t in self.tabs.iter().filter(|t| t.window == Some(w.id)) {
@@ -867,6 +841,7 @@ impl App {
     /// The tabs dropped this frame put where they go (`drop_target`), the bars seen let go.
     fn drop_tabs(&mut self) {
         let bars = std::mem::take(&mut self.bars);
+        self.bars_last = bars.clone();
         for d in std::mem::take(&mut self.tab_drops) {
             match drop_target(&d, &bars) {
                 DropTo::Bar { window, before } => self.place_tab(d.key, window, before),
@@ -925,13 +900,37 @@ impl App {
         self.move_tab(from, to.min(self.tabs.len().saturating_sub(1)));
     }
 
-    /// The tab in front (swapped in for it), the one window `w` shows, drawn in that window: a bar (the window's
-    /// tabs, back, close), its panels' dock, the status line, its prompts and question, the keys. True when the
-    /// window was closed.
-    fn tab_window(&mut self, ctx: &egui::Context, w: &TabWindow) -> bool {
+    /// Tab i's own parts for its panels, without bringing it to the front: its session and what the frontend keeps
+    /// for it (with what it keeps for every tab) as a panel's `Ctx`, and its dock.
+    pub fn tab_parts(&mut self, i: usize) -> Option<(crate::app::Ctx<'_>, &mut DockState<Tab>)> {
+        let slot = self.tabs.get_mut(i)?;
+        Some(match slot.parked.as_mut() {
+            None => (
+                crate::app::Ctx {
+                    s: &mut self.s,
+                    u: &mut self.u,
+                    t: &mut self.t,
+                },
+                &mut self.dock,
+            ),
+            Some(p) => (
+                crate::app::Ctx {
+                    s: &mut p.s,
+                    u: &mut self.u,
+                    t: &mut p.ui,
+                },
+                &mut p.dock,
+            ),
+        })
+    }
+
+    /// The tab window `w` shows (tab i, behind the main window's), drawn in that window: a bar (the window's tabs,
+    /// back, close), its panels' dock and windows drawn from its own parts (`tab_parts`), and with it brought to the
+    /// front for the while, the status line, its lists in windows of the OS's, its prompts and question, the keys.
+    /// True when the window was closed.
+    fn tab_window(&mut self, ctx: &egui::Context, w: &TabWindow, i: usize) -> bool {
         let lang = self.s.lang;
         let key = w.front;
-        let i = self.active_tab();
         let title = format!("WireSkein — {}", self.tab_title(i));
         let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
@@ -949,12 +948,12 @@ impl App {
             .collect();
         ctx.show_viewport_immediate(window_id(w.id), builder, |ui, class| {
             let wctx = ui.ctx().clone();
-            self.in_window = Some(key);
             let mut back = false;
             let mut close: Option<u64> = None;
             let mut front: Option<u64> = None;
             let mut dropped: Option<(u64, egui::Pos2)> = None;
             let mut rects: Vec<(u64, egui::Rect)> = vec![];
+            let inner = ui.input(|i| i.viewport().inner_rect);
             egui::Panel::top(egui::Id::unique(("tab-window-bar", w.id))).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (k, t, busy) in &mine {
@@ -996,9 +995,10 @@ impl App {
                     }
                     ui.label(RichText::new(tr("tab.window_hint", lang)).small());
                 });
+                self.drop_mark(ui, Some(w.id), inner, &rects);
             });
             // the window's place kept for the next one (its outer corner and inner size)
-            let (outer, inner) = ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+            let outer = ui.input(|i| i.viewport().outer_rect);
             if let Some(inner) = inner {
                 let place = crate::config::WindowPlace {
                     pos: outer.map(|r| [r.min.x, r.min.y]),
@@ -1022,39 +1022,45 @@ impl App {
                     local: p,
                 });
             }
-            egui::Panel::bottom(egui::Id::unique(("tab-window-status", w.id))).show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom(egui::Id::unique(("tab-window-status", w.id)))
+                .show(ui, |ui| self.with_tab(i, |app| app.status_bar(ui)));
+            // its panels from its own parts
             let mut added: Vec<Tab> = vec![];
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                let Some((cx, dock)) = self.tab_parts(i) else { return };
                 let mut v = crate::app::Viewer {
-                    cx: crate::app::Ctx {
-                        s: &mut self.s,
-                        u: &mut self.u,
-                    },
+                    cx,
                     added: &mut added,
                     salt: key,
                 };
-                egui_dock::DockArea::new(&mut self.dock)
+                egui_dock::DockArea::new(dock)
                     .id(egui::Id::unique(("tab-window-dock", key)))
                     .style(egui_dock::Style::from_egui(ui.style().as_ref()))
                     .show_add_buttons(true)
                     .show_leaf_collapse_buttons(false)
                     .show_inside(ui, &mut v);
             });
-            for t in added {
-                self.show_tab(t);
+            if let Some((mut cx, _)) = self.tab_parts(i) {
+                crate::panels::windows(&wctx, &mut cx);
             }
-            // keys: its own window's (embedded in the main one, the main window's keys are its)
-            if class != egui::ViewportClass::EmbeddedWindow {
-                self.keys(ui);
-            }
-            crate::panels::windows(&wctx, &mut self.ctx());
-            self.prompts(&wctx);
-            self.unsaved(&wctx);
-            self.actions(&wctx);
-            for t in std::mem::take(&mut self.u.tabs_wanted) {
-                self.show_tab(t);
-            }
-            self.in_window = None;
+            self.with_tab(i, |app| {
+                app.in_window = Some(key);
+                for t in added {
+                    app.show_tab(t);
+                }
+                // keys: its own window's (embedded in the main one, the main window's keys are its)
+                if class != egui::ViewportClass::EmbeddedWindow {
+                    app.keys(ui);
+                }
+                app.detached(&wctx);
+                app.prompts(&wctx);
+                app.unsaved(&wctx);
+                app.actions(&wctx);
+                for t in std::mem::take(&mut app.t.tabs_wanted) {
+                    app.show_tab(t);
+                }
+                app.in_window = None;
+            });
             if let Some(k) = close {
                 self.tab_window_asks.push((k, WindowAsk::Close));
             }
@@ -1066,6 +1072,66 @@ impl App {
             }
             ui.input(|i| i.viewport().close_requested())
         })
+    }
+
+    /// Where a tab being dragged would go, marked on this bar (window `window`'s, None: the main one's; its inner
+    /// rect on the screen and its tabs' rects) when it would go into it: as `drop_target` will put it, from where
+    /// the pointer was on the screen last (the window the drag started from holds the pointer, so the other windows'
+    /// bars learn of it from there, a frame later).
+    pub(crate) fn drop_mark(
+        &mut self,
+        ui: &egui::Ui,
+        window: Option<u64>,
+        screen: Option<egui::Rect>,
+        tabs: &[(u64, egui::Rect)],
+    ) {
+        let Some(key) = self.dragged_key() else {
+            self.drag_seen = None;
+            return;
+        };
+        let from = self.tabs.iter().find(|t| t.key == key).and_then(|t| t.window);
+        // the window the drag started from: where the pointer is now, on the screen and in it
+        if from == window
+            && let Some(p) = ui.ctx().pointer_interact_pos()
+        {
+            self.drag_seen = Some(TabDrop {
+                key,
+                from,
+                screen: screen.map(|r| r.min + p.to_vec2()),
+                local: p,
+            });
+        }
+        let Some(d) = self.drag_seen.filter(|d| d.key == key) else {
+            return;
+        };
+        let mut bars = self.bars_last.clone();
+        bars.retain(|b| b.window != window);
+        bars.push(BarSeen {
+            window,
+            screen,
+            tabs: tabs.to_vec(),
+        });
+        let DropTo::Bar { window: to, before } = drop_target(&d, &bars) else {
+            return;
+        };
+        if to != window || tabs.is_empty() {
+            return;
+        }
+        let x = match before.and_then(|b| tabs.iter().find(|(k, _)| *k == b)) {
+            Some((_, r)) => r.left() - 2.0,
+            None => tabs[tabs.len() - 1].1.right() + 2.0,
+        };
+        ui.painter().vline(
+            x,
+            tabs[0].1.y_range(),
+            egui::Stroke::new(2.0, ui.visuals().selection.bg_fill),
+        );
+    }
+
+    /// The key of the tab being dragged along a tab bar (the main one's or a window's), if any.
+    fn dragged_key(&self) -> Option<u64> {
+        self.window_drag
+            .or_else(|| self.tab_drag.and_then(|i| self.tabs.get(i).map(|t| t.key)))
     }
 }
 

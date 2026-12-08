@@ -287,10 +287,19 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     assert!(app.tabs[0].window.is_some() && app.active_tab() == 1);
     let parked = app.tabs[0].parked.as_ref().expect("still parked between frames");
     assert!(!parked.ui.wave_rects.is_empty(), "the window's waveform drawn");
-    assert!(!app.u.wave_rects.is_empty(), "the main window's waveform drawn");
+    assert!(!app.t.wave_rects.is_empty(), "the main window's waveform drawn");
     assert_eq!(parked.s.doc.as_ref().unwrap().lines.len(), 4);
     assert_eq!(app.s.doc.as_ref().unwrap().lines.len(), 3);
     let _ = h.get_by_label("Back into the main window");
+    // its parts reached without bringing it to the front (its panels drawn from them)
+    let (cx, _) = h.state_mut().tab_parts(0).unwrap();
+    assert_eq!(cx.s.doc.as_ref().unwrap().lines.len(), 4);
+    // its results list into a window of the OS's: the tab's own, not the main window's tab's
+    let l = h.state().tabs[0].parked.as_ref().unwrap().s.lists[0].id.0;
+    h.state_mut().tabs[0].parked.as_mut().unwrap().ui.detach.push(l);
+    h.run_steps(3);
+    assert_eq!(h.state().tabs[0].parked.as_ref().unwrap().ui.os_lists, vec![l]);
+    assert!(h.state().t.os_lists.is_empty());
     // its jobs go on while it is in its window
     let tab0 = h.state().tabs.iter().position(|t| t.key == first).unwrap();
     h.state_mut()

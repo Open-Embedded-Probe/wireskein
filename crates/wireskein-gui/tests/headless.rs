@@ -116,10 +116,10 @@ fn every_panel_draws_a_made_up_recording_in_both_languages() {
     h.run_steps(3);
     show_each(&mut h);
     // the palette and a prompt over it
-    h.state_mut().u.palette = Some(("拡大".into(), 0));
+    h.state_mut().t.palette = Some(("拡大".into(), 0));
     h.run_steps(2);
-    h.state_mut().u.palette = None;
-    h.state_mut().u.prompt = Some(wireskein_gui::app::Prompt::Open { path: String::new() });
+    h.state_mut().t.palette = None;
+    h.state_mut().t.prompt = Some(wireskein_gui::app::Prompt::Open { path: String::new() });
     h.run_steps(2);
 }
 
@@ -206,10 +206,10 @@ fn keys_become_the_core_s_commands() {
     // Ctrl+Shift+P: the palette (a frontend's action the session hands back)
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     h.run_steps(2);
-    assert!(h.state().u.palette.is_some());
+    assert!(h.state().t.palette.is_some());
     h.key_press(Key::Escape);
     h.run_steps(2);
-    assert!(h.state().u.palette.is_none());
+    assert!(h.state().t.palette.is_none());
     // a key bound anew: G now fits
     let app = h.state_mut();
     app.s
@@ -245,7 +245,7 @@ fn a_test_run_and_a_decode_by_hand() {
     h.run_steps(2);
     // a decode by hand from the form's state, as the panel builds it
     let app = h.state_mut();
-    app.u.decode.protocol = "i2c".into();
+    app.t.decode.protocol = "i2c".into();
     let names: Vec<String> = app
         .s
         .doc
@@ -255,8 +255,8 @@ fn a_test_run_and_a_decode_by_hand() {
         .iter()
         .map(|l| l.name.clone())
         .collect();
-    app.u.decode.pins = vec![("scl".into(), names[0].clone()), ("sda".into(), names[1].clone())];
-    let bus = wireskein_gui::panels::form_bus(&app.u.decode).unwrap();
+    app.t.decode.pins = vec![("scl".into(), names[0].clone()), ("sda".into(), names[1].clone())];
+    let bus = wireskein_gui::panels::form_bus(&app.t.decode).unwrap();
     app.s.apply(Command::AddManualBus(bus)).unwrap();
     settle(&mut h);
     assert_eq!(h.state().s.manual.len(), 1);
@@ -386,7 +386,7 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     h.run_steps(3);
     assert_eq!(h.state().s.doc.as_ref().unwrap().analog.len(), 1);
     // a preset kept, and a firmware the device needs and lacks
-    h.state_mut().u.capture.preset = "mem".into();
+    h.state_mut().t.capture.preset = "mem".into();
     cap(&mut h, K::SavePreset("mem".into()));
     cap(&mut h, K::OpenDevice("demo:?firmware=wsk-gui-test-absent.bin".into()));
     h.run_steps(3);
@@ -571,7 +571,7 @@ fn a_recording_not_saved_is_asked_about_save_discard_cancel() {
     h.state_mut().s.apply(Command::Quit).unwrap();
     h.run_steps(2);
     let out = dir.join("kept.wireskein");
-    h.state_mut().u.unsaved_path = Some(out.to_string_lossy().into());
+    h.state_mut().t.unsaved_path = Some(out.to_string_lossy().into());
     h.get_by_label("Save").click();
     h.run_steps(2);
     assert!(out.exists());
@@ -641,7 +641,7 @@ fn a_file_changed_on_the_disk_is_asked_about_before_a_save() {
     // a copy beside it (the path the question offers): the file left as it was
     save(&mut h);
     let copy = dir.join("a-copy.wireskein");
-    assert_eq!(h.state().u.unsaved_path.as_deref(), Some(&*copy.to_string_lossy()));
+    assert_eq!(h.state().t.unsaved_path.as_deref(), Some(&*copy.to_string_lossy()));
     h.get_by_label("Save a copy").click();
     h.run_steps(2);
     assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
@@ -680,7 +680,7 @@ fn a_recording_compared_under_the_main_one() {
         .u
         .actions
         .push(wireskein_view::command::UiAction::OpenReference);
-    h.state_mut().u.compare.path = file.into();
+    h.state_mut().t.compare.path = file.into();
     h.run_steps(2);
     h.state_mut()
         .s
@@ -930,7 +930,7 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
         })
         .unwrap();
     settle(&mut h);
-    assert!(!h.state().u.disk_changed);
+    assert!(!h.state().t.disk_changed);
     // another tool writes the file (its time moved on); looked at on the next poll (forced here, not a second)
     let touch = |p: &std::path::Path, s: u64| {
         let f = std::fs::File::options().write(true).open(p).unwrap();
@@ -938,17 +938,17 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
         f.set_modified(t).unwrap();
     };
     let poll = |h: &mut Harness<'static, App>| {
-        h.state_mut().u.disk_checked = None;
+        h.state_mut().t.disk_checked = None;
         h.run_steps(2);
     };
     touch(&path, 5);
     poll(&mut h);
-    assert!(h.state().u.disk_changed);
+    assert!(h.state().t.disk_changed);
     h.get_by_label("The file changed on disk since it was read");
     h.get_by_label("Keep this one").click();
     h.run_steps(2);
     poll(&mut h);
-    assert!(!h.state().u.disk_changed);
+    assert!(!h.state().t.disk_changed);
     assert!(h.query_by_label("Keep this one").is_none());
     // changed again: told again; reloaded with a marker unsaved: asked first, discarded, read again
     h.state_mut()
@@ -960,7 +960,7 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
         .unwrap();
     touch(&path, 10);
     poll(&mut h);
-    assert!(h.state().u.disk_changed);
+    assert!(h.state().t.disk_changed);
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     h.run_steps(2);
     h.get_by_label("読み直す").click();
@@ -970,7 +970,7 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
     h.run_steps(2);
     poll(&mut h);
     assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
-    assert!(!h.state().u.disk_changed);
+    assert!(!h.state().t.disk_changed);
     assert!(
         h.state()
             .s
@@ -1078,7 +1078,7 @@ fn the_waveform_tools_draw_and_work_in_both_languages() {
         );
         h.key_press_modifiers(Modifiers::COMMAND, Key::G);
         h.run_steps(2);
-        assert!(!h.state().u.tools.focus_span, "the focused view's field took the focus");
+        assert!(!h.state().t.tools.focus_span, "the focused view's field took the focus");
         // Esc leaves the field (the keys go to the commands again)
         h.key_press(Key::Escape);
         h.run_steps(2);
@@ -1286,7 +1286,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     wireskein_gui::steer::act(&mut h.state_mut().ctx(), 0, wireskein_gui::steer::ClaimAct::Is);
     h.run_steps(2);
     let app = h.state_mut();
-    assert_eq!(app.u.decode.protocol, app.s.analysis().unwrap().claims[0].protocol);
+    assert_eq!(app.t.decode.protocol, app.s.analysis().unwrap().claims[0].protocol);
     h.get_by_label("Read again with this as a hint").click();
     h.run_steps(1);
     settle(&mut h);
@@ -1323,7 +1323,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     // the analysis exported (a save offered) and kept in the file as annotations
     h.state_mut().s.apply(Command::ExportAnalysis).unwrap();
     settle(&mut h);
-    match &h.state().u.prompt {
+    match &h.state().t.prompt {
         Some(Prompt::Save {
             what: SaveWhat::Text { text },
             path,
@@ -1337,7 +1337,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
         }
         p => panic!("{p:?}"),
     }
-    h.state_mut().u.prompt = None;
+    h.state_mut().t.prompt = None;
     h.state_mut().s.apply(Command::SaveAnnotations).unwrap();
     settle(&mut h);
     assert!(

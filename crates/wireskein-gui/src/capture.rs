@@ -127,8 +127,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
         ui.label(RichText::new(why).color(pal.dim));
         return;
     }
-    if !cx.u.capture.listed {
-        cx.u.capture.listed = true;
+    if !cx.t.capture.listed {
+        cx.t.capture.listed = true;
         if !cx.s.capture.listed {
             cx.run(Command::Capture(K::Refresh));
         }
@@ -174,7 +174,7 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             .selectable_label(on, format!("{}  ·  {}", f.label, f.source))
             .clicked()
         {
-            cx.u.capture.source = Some(f.source.clone());
+            cx.t.capture.source = Some(f.source.clone());
             cmds.push(K::OpenDevice(f.source.clone()));
         }
     }
@@ -193,7 +193,7 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     ui.horizontal(|ui| {
         ui.label(t(cx, "cap.source"));
         let mut src =
-            cx.u.capture
+            cx.t.capture
                 .source
                 .clone()
                 .unwrap_or_else(|| cx.s.capture.settings.source.clone());
@@ -203,7 +203,7 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 .desired_width(300.0),
         );
         if r.changed() {
-            cx.u.capture.source = Some(src.clone());
+            cx.t.capture.source = Some(src.clone());
         }
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (ui.button(t(cx, "cap.open")).clicked() || enter) && !src.trim().is_empty() {
@@ -819,7 +819,7 @@ fn soft(ui: &mut egui::Ui, cx: &mut Ctx, f: &FormView, s: &wireskein_view::captu
             let mut out: Vec<Command> = vec![];
             crate::tools::terms_grid(ui, cx, "soft-grid", &names, pattern, None, &wrap, &mut out);
             let w = pattern.width.clone();
-            let cu = &mut cx.u.capture;
+            let cu = &mut cx.t.capture;
             let next =
                 crate::tools::width_editor(ui, lang, "soft-width-of", &names, &w, &mut cu.soft_a, &mut cu.soft_b);
             if next != w {
@@ -830,7 +830,7 @@ fn soft(ui: &mut egui::Ui, cx: &mut Ctx, f: &FormView, s: &wireskein_view::captu
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{} {}", tr("pattern.stage", lang), k + 2));
                     ui.label(tr("pattern.within", lang));
-                    let text = cx.u.capture.soft_within.entry(k).or_insert_with(|| {
+                    let text = cx.t.capture.soft_within.entry(k).or_insert_with(|| {
                         st.within
                             .map(|w| wireskein_view::time::fmt_time(w).replace(' ', ""))
                             .unwrap_or_default()
@@ -853,7 +853,7 @@ fn soft(ui: &mut egui::Ui, cx: &mut Ctx, f: &FormView, s: &wireskein_view::captu
                 });
                 if remove {
                     out.push(wrap(PatternCmd::RemoveStage(k)));
-                    cx.u.capture.soft_within.clear();
+                    cx.t.capture.soft_within.clear();
                     continue;
                 }
                 crate::tools::terms_grid(
@@ -1293,7 +1293,7 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                         .is_some_and(|d| matches!(d.source, wireskein_view::document::Source::Memory(_)));
                 if memory && ui.button(t(cx, "cap.save_as")).clicked() {
                     let name = r.settings.source.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-                    cx.u.prompt = Some(Prompt::Save {
+                    cx.t.prompt = Some(Prompt::Save {
                         what: SaveWhat::Recording,
                         path: crate::app::default_dir()
                             .join(format!("{}.wireskein", name.trim_matches('-')))
@@ -1310,9 +1310,9 @@ fn presets(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     ui.strong(t(cx, "cap.presets"));
     ui.horizontal(|ui| {
         ui.label(t(cx, "cap.preset_save"));
-        ui.add(egui::TextEdit::singleline(&mut cx.u.capture.preset).desired_width(160.0));
-        if ui.button(t(cx, "ui.save")).clicked() && !cx.u.capture.preset.trim().is_empty() {
-            cmds.push(K::SavePreset(cx.u.capture.preset.clone()));
+        ui.add(egui::TextEdit::singleline(&mut cx.t.capture.preset).desired_width(160.0));
+        if ui.button(t(cx, "ui.save")).clicked() && !cx.t.capture.preset.trim().is_empty() {
+            cmds.push(K::SavePreset(cx.t.capture.preset.clone()));
         }
     });
     for p in cx.s.capture.presets.clone() {
@@ -1320,7 +1320,7 @@ fn presets(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             ui.label(&p.name);
             ui.label(RichText::new(&p.settings.source).color(cx.u.pal.dim).small());
             if ui.small_button(t(cx, "cap.load")).clicked() {
-                cx.u.capture.source = Some(p.settings.source.clone());
+                cx.t.capture.source = Some(p.settings.source.clone());
                 cmds.push(K::LoadPreset(p.name.clone()));
             }
             if ui.small_button("×").clicked() {

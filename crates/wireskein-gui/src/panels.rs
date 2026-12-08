@@ -40,7 +40,7 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
         ui.add_space(8.0);
         for p in cx.u.recent.clone().iter().take(8) {
             if ui.link(p).clicked() {
-                cx.u.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+                cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
             }
         }
     });
@@ -239,7 +239,7 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
     let mut cmds = vec![];
     ui.label(RichText::new(t("ref.hint")).color(pal.dim).small());
     ui.horizontal(|ui| {
-        let f = &mut cx.u.compare;
+        let f = &mut cx.t.compare;
         let r = ui.add(egui::TextEdit::singleline(&mut f.path).desired_width(260.0));
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if cx.u.dialogs
@@ -248,14 +248,14 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
                 .add_filter("WireSkein", &["wireskein", "sr", "vcd"])
                 .pick_file()
         {
-            cx.u.compare.path = p.to_string_lossy().into();
+            cx.t.compare.path = p.to_string_lossy().into();
             cmds.push(Command::OpenReference {
-                path: cx.u.compare.path.clone(),
+                path: cx.t.compare.path.clone(),
             });
         }
-        if (ui.button(t("ref.open")).clicked() || enter) && !cx.u.compare.path.trim().is_empty() {
+        if (ui.button(t("ref.open")).clicked() || enter) && !cx.t.compare.path.trim().is_empty() {
             cmds.push(Command::OpenReference {
-                path: cx.u.compare.path.trim().into(),
+                path: cx.t.compare.path.trim().into(),
             });
         }
     });
@@ -296,17 +296,17 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     // by hand: where its tick 0 falls, in seconds; nudged by a tenth of the view
-    let f = &mut cx.u.compare;
+    let f = &mut cx.t.compare;
     let mut secs = f.offset.unwrap_or(r.offset / hz);
     ui.horizontal(|ui| {
         ui.label(t("ref.offset"));
         let resp = ui.add(egui::DragValue::new(&mut secs).speed(1e-6).max_decimals(9));
         if resp.changed() {
-            cx.u.compare.offset = Some(secs);
+            cx.t.compare.offset = Some(secs);
         }
         if resp.lost_focus() || resp.drag_stopped() {
             cmds.push(Command::AlignReference(AlignBy::Offset { seconds: secs }));
-            cx.u.compare.offset = None;
+            cx.t.compare.offset = None;
         }
     });
     let step = cx.s.view().vp.span() / 10.0 / hz;
@@ -329,7 +329,7 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
     let ref_marks: Vec<(wireskein_view::markers::MarkerId, String)> =
         r.doc.markers.iter().map(|m| (m.id, m.name.clone())).collect();
     ui.horizontal_wrapped(|ui| {
-        let f = &mut cx.u.compare;
+        let f = &mut cx.t.compare;
         let name = |v: &[(wireskein_view::markers::MarkerId, String)],
                     id: Option<wireskein_view::markers::MarkerId>| {
             id.and_then(|i| v.iter().find(|m| m.0 == i))
@@ -379,7 +379,7 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
     let set = cx.s.diff_tolerance_s;
     ui.horizontal(|ui| {
         ui.label(t("ref.diff_tol"));
-        let mut v = cx.u.compare.tol.unwrap_or(set.unwrap_or(def));
+        let mut v = cx.t.compare.tol.unwrap_or(set.unwrap_or(def));
         let resp = ui.add(
             egui::DragValue::new(&mut v)
                 .speed(1e-7)
@@ -387,10 +387,10 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                 .range(0.0..=f64::MAX),
         );
         if resp.changed() {
-            cx.u.compare.tol = Some(v);
+            cx.t.compare.tol = Some(v);
         }
         if (resp.lost_focus() || resp.drag_stopped())
-            && let Some(v) = cx.u.compare.tol.take()
+            && let Some(v) = cx.t.compare.tol.take()
         {
             cmds.push(Command::SetDiffTolerance { seconds: Some(v) });
         }
@@ -954,16 +954,16 @@ fn search(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.horizontal(|ui| {
         let hint = tr(cx, "msg.search_hint");
         let r = ui.add(
-            egui::TextEdit::singleline(&mut cx.u.search_text)
+            egui::TextEdit::singleline(&mut cx.t.search_text)
                 .hint_text(hint)
                 .desired_width(ui.available_width() - 90.0),
         );
-        if std::mem::take(&mut cx.u.focus_search) {
+        if std::mem::take(&mut cx.t.focus_search) {
             r.request_focus();
         }
         // the query goes when it is committed (Enter), so a word in conversion (IME) is not searched half-made
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || ui.button("▶").clicked() {
-            cmds.push(Command::Search(cx.u.search_text.clone()));
+            cmds.push(Command::Search(cx.t.search_text.clone()));
         }
     });
     let s = &cx.s.search;
@@ -1097,20 +1097,20 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
     let hint = tr(cx, "ui.note_hint");
     ui.add(
-        egui::TextEdit::multiline(&mut cx.u.note_text)
+        egui::TextEdit::multiline(&mut cx.t.note_text)
             .desired_rows(2)
             .hint_text(hint)
             .desired_width(f32::INFINITY),
     );
     if ui
         .add_enabled(
-            !cx.u.note_text.trim().is_empty(),
+            !cx.t.note_text.trim().is_empty(),
             egui::Button::new(tr(cx, "ui.add_note")),
         )
         .clicked()
     {
         cmds.push(Command::AddNote {
-            text: std::mem::take(&mut cx.u.note_text),
+            text: std::mem::take(&mut cx.t.note_text),
         });
     }
     for c in cmds {
@@ -1237,7 +1237,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
     };
     let lines: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
     let ps = protocols::protocols();
-    let f = &mut cx.u.decode;
+    let f = &mut cx.t.decode;
     if f.protocol.is_empty() {
         f.protocol = ps.first().map(|p| p.name.clone()).unwrap_or_default();
     }
@@ -1515,7 +1515,7 @@ fn perf(ui: &mut egui::Ui, cx: &mut Ctx) {
 
 /// The windows over the panels: the command palette.
 pub fn windows(ctx: &egui::Context, cx: &mut Ctx) {
-    let Some((mut q, mut sel)) = cx.u.palette.take() else {
+    let Some((mut q, mut sel)) = cx.t.palette.take() else {
         return;
     };
     let mut keep = true;
@@ -1575,6 +1575,6 @@ pub fn windows(ctx: &egui::Context, cx: &mut Ctx) {
         }
     }
     if keep {
-        cx.u.palette = Some((q, sel));
+        cx.t.palette = Some((q, sel));
     }
 }

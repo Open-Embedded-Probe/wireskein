@@ -63,7 +63,7 @@ fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<Bu
     }
     let lang = cx.s.lang;
     let t = |k| wireskein_view::text::tr(k, lang);
-    let (src, mut text) = cx.u.tools.bus.get(&stage).cloned().unwrap_or_else(|| {
+    let (src, mut text) = cx.t.tools.bus.get(&stage).cloned().unwrap_or_else(|| {
         (
             now.as_ref().map(|c| c.source.clone()),
             now.as_ref().map(|c| c.cmp.text()).unwrap_or_default(),
@@ -108,7 +108,7 @@ fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<Bu
             text: text.clone(),
         }));
     }
-    cx.u.tools.bus.insert(stage, (src, text));
+    cx.t.tools.bus.insert(stage, (src, text));
 }
 
 /// A row's limit and its verdict: the limit, then ✓ or × with how many failed (nothing without a limit).
@@ -163,7 +163,7 @@ fn limits_menu(ui: &mut egui::Ui, cx: &mut Ctx, l: &MeasureLineView, cmds: &mut 
                 ui.label(&q.what);
                 let key = (l.name.clone(), q.quantity);
                 let typed =
-                    cx.u.tools
+                    cx.t.tools
                         .limits
                         .entry(key.clone())
                         .or_insert_with(|| (q.min.clone(), q.max.clone()));
@@ -186,7 +186,7 @@ fn limits_menu(ui: &mut egui::Ui, cx: &mut Ctx, l: &MeasureLineView, cmds: &mut 
                 }
                 if clear || set {
                     // shown again as the core writes it
-                    cx.u.tools.limits.remove(&key);
+                    cx.t.tools.limits.remove(&key);
                 }
                 if clear {
                     cmds.push(Command::Measure(MeasureCmd::Limit {
@@ -468,7 +468,7 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
             format!("{}", (x * 1000.0).round() / 10.0)
         }
     };
-    let t = &mut cx.u.tools;
+    let t = &mut cx.t.tools;
     if t.lo.is_empty() && t.hi.is_empty() {
         t.lo = shown(lv.lo);
         t.hi = shown(lv.hi);
@@ -873,7 +873,7 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
     });
     // the limit (setup / hold): a minimum, a maximum or both
     let lim = p.limit;
-    let t = &mut cx.u.tools;
+    let t = &mut cx.t.tools;
     if t.delay_lo.is_empty()
         && t.delay_hi.is_empty()
         && let Some(l) = lim
@@ -1128,7 +1128,7 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} {}", tr(cx, "pattern.stage"), k + 2));
             ui.label(tr(cx, "pattern.within"));
-            let text = cx.u.tools.within.entry(k).or_insert_with(|| {
+            let text = cx.t.tools.within.entry(k).or_insert_with(|| {
                 s.within
                     .map(|w| wireskein_view::time::fmt_time(w).replace(' ', ""))
                     .unwrap_or_default()
@@ -1151,8 +1151,8 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
         });
         if remove {
             cmds.push(Command::Pattern(PatternCmd::RemoveStage(k)));
-            cx.u.tools.within.clear();
-            cx.u.tools.bus.clear();
+            cx.t.tools.within.clear();
+            cx.t.tools.bus.clear();
             continue;
         }
         terms_grid(
@@ -1230,10 +1230,10 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     if clear {
-        cx.u.tools.width_a.clear();
-        cx.u.tools.width_b.clear();
-        cx.u.tools.within.clear();
-        cx.u.tools.bus.clear();
+        cx.t.tools.width_a.clear();
+        cx.t.tools.width_b.clear();
+        cx.t.tools.within.clear();
+        cx.t.tools.bus.clear();
     }
     let ps = &cx.s.pattern;
     ui.horizontal(|ui| {
@@ -1270,7 +1270,7 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
 fn width_row(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Command>) {
     let w = cx.s.pattern.pattern.width.clone();
     let lang = cx.s.lang;
-    let tools = &mut cx.u.tools;
+    let tools = &mut cx.t.tools;
     let next = width_editor(
         ui,
         lang,

@@ -4,9 +4,8 @@
 
 use crate::args::Args;
 use crate::config::Config;
-use crate::list::ListUi;
+use crate::tabs::TabUi;
 use crate::theme::{self, JpFont, Pal};
-use crate::wave::WaveUi;
 use eframe::egui::{self, RichText};
 use egui_dock::tab_viewer::OnCloseResponse;
 use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
@@ -189,55 +188,21 @@ pub struct Ui {
     pub pal: Pal,
     pub font: JpFont,
     pub status: Option<(String, bool, Instant)>,
-    pub palette: Option<(String, usize)>,
     pub keys_open: bool,
     /// a command waiting for the key to bind to it
     pub binding: Option<String>,
-    pub prompt: Option<Prompt>,
-    pub search_text: String,
-    pub focus_search: bool,
-    pub note_text: String,
-    pub rename: Option<(String, String)>,
-    pub wave_rects: HashMap<u32, egui::Rect>,
-    pub waves: HashMap<u32, WaveUi>,
-    pub lists: HashMap<u32, ListUi>,
-    pub hover_view: Option<u32>,
-    /// the view to save as PNG (the focused one when None)
-    pub png_view: Option<u32>,
     /// a screenshot asked for: the view's rect and where it goes (None: the save prompt)
     pub shot_wanted: Option<(egui::Rect, Option<PathBuf>)>,
     /// screenshots as the integration gives them back
     pub shots: Arc<Mutex<Vec<Arc<egui::ColorImage>>>>,
-    pub decode: crate::panels::DecodeForm,
-    /// what the compare panel keeps while it is typed
-    pub compare: crate::panels::CompareForm,
-    /// what the capture panel keeps while it is typed
-    pub capture: crate::capture::CaptureUi,
-    /// what the waveform tools' panels keep while they are typed
-    pub tools: crate::tools::ToolsUi,
     pub perf: Perf,
     pub actions: Vec<UiAction>,
-    pub detach: Vec<u32>,
     pub recent: Vec<String>,
     /// OS file dialogs (off in tests and the bench)
     pub dialogs: bool,
-    /// where the unsaved capture is offered to be saved (the question's own field)
-    pub unsaved_path: Option<String>,
-    /// a path being opened when the session asked about the recording open (its opening finished once answered)
-    pub after_confirm: Option<String>,
     pub bench_running: bool,
-    /// when the open file's stamp on the disk was last looked at, and whether it changed then (the bar: reload /
-    /// keep this one)
-    pub disk_checked: Option<Instant>,
-    pub disk_changed: bool,
-    /// panels to bring forward (added when not in the dock)
-    pub tabs_wanted: Vec<Tab>,
-    /// what each terminal panel keeps while typed
-    pub terms: HashMap<u32, crate::steer::TermUi>,
     /// what the analysis settings keep while typed
     pub settings: crate::steer::SettingsUi,
-    /// the claim under the waveform's menu (its annotation band right-clicked)
-    pub menu_claim: Option<usize>,
 }
 
 impl Ui {
@@ -246,10 +211,12 @@ impl Ui {
     }
 }
 
-/// What a panel works with: the session and the frontend's state.
+/// What a panel works with: a tab's session and what the frontend keeps for it, and what it keeps for every tab.
+/// Made for any tab, the one in front or a parked one (`App::tab_ctx`).
 pub struct Ctx<'a> {
     pub s: &'a mut Session,
     pub u: &'a mut Ui,
+    pub t: &'a mut TabUi,
 }
 
 impl Ctx<'_> {
@@ -279,7 +246,7 @@ impl Ctx<'_> {
             Ok(Outcome::None) => true,
             Ok(Outcome::Text { name, text, .. }) => {
                 let path = default_dir().join(name).to_string_lossy().to_string();
-                self.u.prompt = Some(Prompt::Save {
+                self.t.prompt = Some(Prompt::Save {
                     what: SaveWhat::Text { text },
                     path,
                 });
@@ -287,7 +254,7 @@ impl Ctx<'_> {
             }
             Ok(Outcome::File { name, bytes, .. }) => {
                 let path = default_dir().join(name).to_string_lossy().to_string();
-                self.u.prompt = Some(Prompt::Save {
+                self.t.prompt = Some(Prompt::Save {
                     what: SaveWhat::Bytes { bytes },
                     path,
                 });
@@ -403,7 +370,10 @@ pub(crate) type TabsSeen = (Vec<(u64, Option<u64>)>, u64);
 
 pub struct App {
     pub s: Session,
+    /// what the frontend keeps for every tab
     pub u: Ui,
+    /// what it keeps for the tab in front (a parked tab holds its own: `tabs::Parked::ui`)
+    pub t: TabUi,
     pub dock: DockState<Tab>,
     pub config: Config,
     config_path: Option<PathBuf>,
@@ -428,6 +398,9 @@ pub struct App {
     /// the tab bars drawn this frame and the tabs dropped on them (put where they go once every window is drawn)
     pub(crate) bars: Vec<crate::tabs::BarSeen>,
     pub(crate) tab_drops: Vec<crate::tabs::TabDrop>,
+    /// the bars as drawn the frame before, and where a tab being dragged was then (each bar marks where it would go)
+    pub(crate) bars_last: Vec<crate::tabs::BarSeen>,
+    pub(crate) drag_seen: Option<crate::tabs::TabDrop>,
     /// the automation API served (`remote`), and its commands waiting for their jobs
     pub remote: Option<crate::remote::Server>,
     pub(crate) remote_waits: Vec<crate::remote::Waiting>,
@@ -447,7 +420,6 @@ pub struct App {
     pub frames: u64,
     pub gpu: String,
     pub present: String,
-    pub(crate) os_lists: Vec<u32>,
     shot_done: bool,
     /// pictures of a view drawn away from the window (`shot`: the API's screenshot, Export PNG)
     pub(crate) offscreen: Option<crate::shot::Offscreen>,
@@ -668,43 +640,21 @@ impl App {
             pal: theme::pal(dark),
             font,
             status: None,
-            palette: None,
             keys_open: false,
             binding: None,
-            prompt: None,
-            search_text: String::new(),
-            focus_search: false,
-            note_text: String::new(),
-            rename: None,
-            wave_rects: HashMap::new(),
-            waves: HashMap::new(),
-            lists: HashMap::new(),
-            hover_view: None,
-            png_view: None,
             shot_wanted: None,
             shots: Default::default(),
-            decode: Default::default(),
-            compare: Default::default(),
-            capture: Default::default(),
-            tools: Default::default(),
             perf: Perf::default(),
             actions: vec![],
-            detach: vec![],
             recent: config.recent.clone(),
             dialogs: true,
-            unsaved_path: None,
-            after_confirm: None,
-            disk_checked: None,
-            disk_changed: false,
-            tabs_wanted: vec![],
-            terms: HashMap::new(),
             settings: Default::default(),
-            menu_claim: None,
             bench_running: bench.is_some(),
         };
         let mut app = App {
             s,
             u,
+            t: TabUi::default(),
             dock,
             config,
             config_path,
@@ -725,6 +675,8 @@ impl App {
             next_window: 1,
             bars: vec![],
             tab_drops: vec![],
+            bars_last: vec![],
+            drag_seen: None,
             remote: None,
             remote_waits: vec![],
             next_tab: 2,
@@ -741,7 +693,6 @@ impl App {
             frames: 0,
             gpu: String::new(),
             present: String::new(),
-            os_lists: vec![],
             shot_done: false,
             offscreen: None,
             ppp: 1.0,
@@ -795,6 +746,7 @@ impl App {
         let ok = Ctx {
             s: &mut self.s,
             u: &mut self.u,
+            t: &mut self.t,
         }
         .run(cmd);
         if !ok {
@@ -802,7 +754,7 @@ impl App {
         }
         if self.s.confirm().is_some() {
             // the recording open is not saved: opened once the question is answered
-            self.u.after_confirm = path;
+            self.t.after_confirm = path;
             return;
         }
         self.opened(t, path);
@@ -817,7 +769,7 @@ impl App {
             ..Default::default()
         };
         self.u.perf.drawn = 0;
-        self.u.waves.clear();
+        self.t.waves.clear();
         if let Some(p) = path {
             self.config.opened(&p);
             self.u.recent = self.config.recent.clone();
@@ -849,7 +801,7 @@ impl App {
             ..Default::default()
         };
         self.u.perf.drawn = 0;
-        self.u.waves.clear();
+        self.t.waves.clear();
         let _ = self.s.apply(Command::Fit);
     }
 
@@ -902,6 +854,7 @@ impl App {
         Ctx {
             s: &mut self.s,
             u: &mut self.u,
+            t: &mut self.t,
         }
     }
 
@@ -921,7 +874,7 @@ impl App {
                 })
                 .collect()
         });
-        if self.u.palette.is_some() {
+        if self.t.palette.is_some() {
             return;
         }
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -970,14 +923,14 @@ impl App {
                 }
             }
             match a {
-                UiAction::OpenPalette => self.u.palette = Some((String::new(), 0)),
+                UiAction::OpenPalette => self.t.palette = Some((String::new(), 0)),
                 UiAction::ShowKeys => {
                     self.u.keys_open = true;
                     self.show_tab(Tab::Keys);
                 }
                 UiAction::OpenFile | UiAction::OpenRun => {
                     let path = self.u.recent.first().cloned().unwrap_or_default();
-                    self.u.prompt = Some(Prompt::Open { path });
+                    self.t.prompt = Some(Prompt::Open { path });
                 }
                 UiAction::ToggleTheme => {
                     let dark = !self.u.pal.dark;
@@ -986,12 +939,12 @@ impl App {
                     self.config_dirty = true;
                 }
                 UiAction::FocusSearch => {
-                    self.u.focus_search = true;
+                    self.t.focus_search = true;
                     self.show_tab(Tab::Search);
                 }
                 UiAction::DetachList => {
                     if let Some(l) = self.s.lists.first().map(|l| l.id.0) {
-                        self.u.detach.push(l);
+                        self.t.detach.push(l);
                     }
                 }
                 UiAction::AddAnalysis => self.show_tab(Tab::Decode),
@@ -1007,7 +960,7 @@ impl App {
                             .as_ref()
                             .map(|d| d.title.trim_end_matches(".wireskein").to_string())
                             .unwrap_or_default();
-                        self.u.prompt = Some(Prompt::Save {
+                        self.t.prompt = Some(Prompt::Save {
                             what: SaveWhat::Range,
                             path: default_dir()
                                 .join(format!("{name}-range.wireskein"))
@@ -1020,7 +973,7 @@ impl App {
                         self.u.message(m, true);
                     }
                 },
-                UiAction::FocusViewTime => self.u.tools.focus_span = true,
+                UiAction::FocusViewTime => self.t.tools.focus_span = true,
                 UiAction::ShowStats => self.show_tab(Tab::Stats),
                 UiAction::ShowPeriods => self.show_tab(Tab::Periods),
                 UiAction::ShowPattern => self.show_tab(Tab::Pattern),
@@ -1033,7 +986,7 @@ impl App {
                 UiAction::PrevTab => self.step_tab(false),
                 UiAction::ExportPng => {
                     // the view drawn on its own as the screen shows it (a tab's own window, hidden or not)
-                    let v = self.u.png_view.take().unwrap_or(self.s.focus.0);
+                    let v = self.t.png_view.take().unwrap_or(self.s.focus.0);
                     let ask = crate::shot::ViewShot {
                         view: Some(v),
                         ..Default::default()
@@ -1041,7 +994,7 @@ impl App {
                     match self.view_image(&ask) {
                         Ok((px, w, h)) => {
                             let name = self.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
-                            self.u.prompt = Some(Prompt::Save {
+                            self.t.prompt = Some(Prompt::Save {
                                 what: SaveWhat::Png {
                                     rgba: Arc::new(px),
                                     w,
@@ -1605,7 +1558,7 @@ impl App {
         let t_bars = Instant::now();
         egui::Panel::top("bar").show(ui, |ui| self.top_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
-        if self.u.disk_changed {
+        if self.t.disk_changed {
             egui::Panel::top("disk").show(ui, |ui| self.disk_bar(ui));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -1618,6 +1571,7 @@ impl App {
                 cx: Ctx {
                     s: &mut self.s,
                     u: &mut self.u,
+                    t: &mut self.t,
                 },
                 added: &mut added,
                 salt: 0,
@@ -1638,7 +1592,7 @@ impl App {
         self.unsaved(&ctx);
         self.detached(&ctx);
         self.actions(&ctx);
-        for t in std::mem::take(&mut self.u.tabs_wanted) {
+        for t in std::mem::take(&mut self.t.tabs_wanted) {
             self.show_tab(t);
         }
         self.screenshots(ui);
@@ -1691,12 +1645,12 @@ impl App {
     fn watch_disk(&mut self, ctx: &egui::Context) {
         let on_disk = self.s.doc.as_ref().is_some_and(|d| d.disk.is_some());
         if !on_disk {
-            self.u.disk_changed = false;
+            self.t.disk_changed = false;
             return;
         }
-        if self.u.disk_checked.is_none_or(|t| t.elapsed() >= DISK_POLL) {
-            self.u.disk_changed = self.s.file_changed_on_disk();
-            self.u.disk_checked = Some(Instant::now());
+        if self.t.disk_checked.is_none_or(|t| t.elapsed() >= DISK_POLL) {
+            self.t.disk_changed = self.s.file_changed_on_disk();
+            self.t.disk_checked = Some(Instant::now());
         }
         ctx.request_repaint_after(DISK_POLL);
     }
@@ -1719,8 +1673,8 @@ impl App {
         if let Some(c) = cmd {
             self.ctx().run(c);
             // looked at again at once (the question may wait; a reload read the file)
-            self.u.disk_checked = None;
-            self.u.disk_changed = self.s.file_changed_on_disk();
+            self.t.disk_checked = None;
+            self.t.disk_changed = self.s.file_changed_on_disk();
         }
     }
 
@@ -1759,7 +1713,7 @@ impl App {
 
     /// The open and save prompts: a path typed or picked with the OS's dialog, the recent ones.
     pub(crate) fn prompts(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.u.prompt.clone() else { return };
+        let Some(p) = self.t.prompt.clone() else { return };
         let lang = self.s.lang;
         let t = |k: &'static str| tr(k, lang);
         let (open, mut path) = match &p {
@@ -1826,14 +1780,14 @@ impl App {
             Prompt::Save { what, .. } => Prompt::Save { what, path },
         };
         if go {
-            self.u.prompt = None;
+            self.t.prompt = None;
             match np {
                 Prompt::Open { path } if self.in_window.is_some() => self.open_later.push(path),
                 Prompt::Open { path } => self.open_path(&path),
                 Prompt::Save { what, path } => self.save(what, &path),
             }
         } else {
-            self.u.prompt = keep.then_some(np);
+            self.t.prompt = keep.then_some(np);
         }
     }
 
@@ -1843,7 +1797,7 @@ impl App {
     /// or cancel. What waited (opening another, a new capture, closing) goes on once answered.
     pub(crate) fn unsaved(&mut self, ctx: &egui::Context) {
         let Some(c) = self.s.confirm().cloned() else {
-            self.u.unsaved_path = None;
+            self.t.unsaved_path = None;
             return;
         };
         let changed = c.reason == Reason::Changed;
@@ -1853,7 +1807,7 @@ impl App {
             wireskein_view::document::Source::Path(p) => Some(p.clone()),
             _ => None,
         });
-        let mut path = self.u.unsaved_path.clone().unwrap_or_else(|| match (&opened, changed) {
+        let mut path = self.t.unsaved_path.clone().unwrap_or_else(|| match (&opened, changed) {
             // a copy beside the file that changed
             (Some(p), true) => {
                 let stem = p
@@ -1945,7 +1899,7 @@ impl App {
                 }
             });
         });
-        self.u.unsaved_path = Some(path);
+        self.t.unsaved_path = Some(path);
         if let Some(a) = answer {
             self.answer_unsaved(a);
         }
@@ -1960,12 +1914,12 @@ impl App {
         if !ok {
             return;
         }
-        self.u.unsaved_path = None;
+        self.t.unsaved_path = None;
         let after = self.after_confirm_doc(before);
         if cancel {
-            self.u.after_confirm = None;
+            self.t.after_confirm = None;
         } else if after {
-            let p = self.u.after_confirm.take();
+            let p = self.t.after_confirm.take();
             self.opened(t, p);
         }
     }
@@ -1997,22 +1951,24 @@ impl App {
     }
 
     /// Results lists in windows of their own (the OS's; closed: back into the dock).
-    fn detached(&mut self, ctx: &egui::Context) {
-        for l in std::mem::take(&mut self.u.detach) {
+    pub(crate) fn detached(&mut self, ctx: &egui::Context) {
+        for l in std::mem::take(&mut self.t.detach) {
             if let Some(i) = self.dock.find_tab(&Tab::List(l)) {
                 self.dock.remove_tab(i);
             }
-            if !self.os_lists.contains(&l) {
-                self.os_lists.push(l);
+            if !self.t.os_lists.contains(&l) {
+                self.t.os_lists.push(l);
             }
         }
+        let key = self.active_key();
         let mut back = vec![];
-        for &l in &self.os_lists {
-            let vid = egui::ViewportId::from_hash_of(("list-window", l));
+        for l in self.t.os_lists.clone() {
+            let vid = egui::ViewportId::from_hash_of(("list-window", key, l));
             let title = format!("{} {l}", tr("panel.list", self.s.lang));
             let mut cx = Ctx {
                 s: &mut self.s,
                 u: &mut self.u,
+                t: &mut self.t,
             };
             let close = ctx.show_viewport_immediate(
                 vid,
@@ -2029,7 +1985,7 @@ impl App {
             }
         }
         for l in back {
-            self.os_lists.retain(|x| *x != l);
+            self.t.os_lists.retain(|x| *x != l);
             self.dock.push_to_focused_leaf(Tab::List(l));
         }
     }
