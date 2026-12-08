@@ -2228,9 +2228,16 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
                 3.0,
             ));
             painter.circle_stroke(p, 3.0, stroke);
+            // its name beside it, on the inner side near the square's right edge or top
+            let right = p.x > r.right() - 16.0;
+            let top = p.y < r.top() + 16.0;
+            let align = egui::Align2([
+                if right { egui::Align::Max } else { egui::Align::Min },
+                if top { egui::Align::Min } else { egui::Align::Max },
+            ]);
             painter.text(
-                p + vec2(4.0, -4.0),
-                egui::Align2::LEFT_BOTTOM,
+                p + vec2(if right { -4.0 } else { 4.0 }, if top { 4.0 } else { -4.0 }),
+                align,
                 if k == 0 { "A" } else { "B" },
                 egui::FontId::proportional(11.0),
                 color,

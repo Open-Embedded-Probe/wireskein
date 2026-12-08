@@ -338,6 +338,31 @@ impl crate::App {
         }
         Ok((crate::png::crop(&px, sw, x0, y0, cw, ch), cw as u32, ch as u32))
     }
+
+    /// A panel of the tab in front (a tool's: the persistence, XY, ...) drawn on its own at `w` × `h` points and
+    /// `ppp` pixels a point, as RGBA pixels (straight alpha) with its width and height: what the panel draws, without
+    /// a window (the tests' pictures). Three passes: the first lays it out, the textures it makes (the persistence's
+    /// grid) are there for the last. The commands its controls send on the way are run, as in the window.
+    pub fn panel_image(&mut self, tab: &crate::app::Tab, (w, h): (f32, f32), ppp: f32) -> (Vec<u8>, u32, u32) {
+        let ppp = ppp.clamp(0.5, 4.0);
+        let (w, h) = (w.clamp(40.0, MAX_SIDE / ppp), h.clamp(40.0, MAX_SIDE / ppp));
+        let mut off = self.offscreen.take().unwrap_or_default();
+        let (dark, bg) = (self.u.pal.dark, self.u.pal.bg);
+        let out = off.run(egui::vec2(w, h), ppp, dark, 3, |ui, _| {
+            let mut cx = crate::app::Ctx {
+                s: &mut self.s,
+                u: &mut self.u,
+                t: &mut self.t,
+            };
+            egui::Frame::new()
+                .inner_margin(8.0)
+                .show(ui, |ui| crate::panels::panel(ui, &mut cx, tab));
+        });
+        let (sw, sh) = ((w * ppp).round() as usize, (h * ppp).round() as usize);
+        let px = off.paint(out, sw, sh, bg);
+        self.offscreen = Some(off);
+        (px, sw as u32, sh as u32)
+    }
 }
 
 #[cfg(test)]
