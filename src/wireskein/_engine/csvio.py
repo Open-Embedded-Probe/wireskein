@@ -214,8 +214,15 @@ def capture_csv(cap: Capture, every: float | None = None) -> str:
             continue
         src = [by[n] for n in e.lines]
         vals = mathexpr.eval_lines(e, [(c[2], c[4], c[5]) for c in src], src[0][6])
-        u = mathexpr.unit(e.node, [c[1] for c in src])
-        cols.append((name, u or "", vals, src[0][3], src[0][4], src[0][5], src[0][6]))
+        u = mathexpr.unit(e.node, [c[1] for c in src]) or ""
+        if name in shown:                            # its own row's probe, offset and unit, as any analog line's
+            g, o, su = shown[name]
+            if g != 1.0:
+                vals = vals * g
+            if o != 0.0:
+                vals = vals + o
+            u = su or u
+        cols.append((name, u, vals, src[0][3], src[0][4], src[0][5], src[0][6]))
     made = {}
     ths = [x for x in thresholds_of_layout(layout) if x[0] not in taken and not any(c[0] == x[0] for c in cols)]
     for name, frm, lo, hi in ths:

@@ -17,8 +17,8 @@
 //!   a value that is not a number gives none and leaves `y` as it was;
 //! - `highpass(x, F)`: the rest, `x - lowpass(x, F)` (the same pole: a first-order high-pass filter);
 //! - `median(x, W)`: the median of the samples in the last W seconds, this one in (`w` as `avg`'s; fewer at the
-//!   start; an even count the mean of the two in the middle, `(a + b) / 2`); not a number where the window holds
-//!   one that is not a number.
+//!   start; an even count the mean of the two in the middle, `(a + b) / 2`; a median of zero is 0.0, never -0.0,
+//!   whatever signs the window's zeros have); not a number where the window holds one that is not a number.
 
 /// A function an expression may call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,10 +509,11 @@ fn median(x: &[f64], dt: f64, w: f64) -> Vec<f64> {
             buf.extend_from_slice(win);
             buf.sort_by(f64::total_cmp);
             let m = buf.len();
+            // a zero 0.0 whatever the signs of the zeros (numpy's median's: the two command lines the same)
             if m % 2 == 1 {
-                buf[m / 2]
+                buf[m / 2] + 0.0
             } else {
-                (buf[m / 2 - 1] + buf[m / 2]) / 2.0
+                (buf[m / 2 - 1] + buf[m / 2]) / 2.0 + 0.0
             }
         })
         .collect()
@@ -637,6 +638,16 @@ mod tests {
         assert_eq!(m[8], 7.0);
         for bad in ["lowpass(A0)", "highpass(A0, 0)", "median(A0, -1)"] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_median_of_zero_is_positive() {
+        // windows of 1, 2 and 3 over zeros of either sign: always +0.0 (numpy's)
+        let x = [-0.0, -0.0, 0.0, -0.0, -0.0, -0.0];
+        for w in [1.0, 2.0, 3.0] {
+            let m = median(&x, 1.0, w);
+            assert!(m.iter().all(|v| v.to_bits() == 0), "{w} {m:?}");
         }
     }
 

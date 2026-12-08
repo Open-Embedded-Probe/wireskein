@@ -343,6 +343,48 @@ def test_convert_to_csv_with_the_layouts_math(tmp_path):
     assert "nan" in {r.split(",")[cols.index("M (?)")] for r in rows}         # sqrt below 0
 
 
+def test_convert_to_csv_math_lines_as_their_rows_show(tmp_path):
+    # a math line's own row's probe, offset and unit (view/layout.json's channels) apply to it as to any analog line:
+    # its values written so, a later math line and a threshold read it so; a median of zero written 0.0 (never -0.0,
+    # an odd window and an even one over -0.0 values): the same text from both command lines
+    f = _rich(tmp_path)
+    math = [{"name": "Df", "expr": "T - V * 2"},
+            {"name": "Q", "expr": "Df * 1"},
+            {"name": "Z", "expr": "-(V - V)"},
+            {"name": "Zo", "expr": "median(Z, 0.0003)"},
+            {"name": "Ze", "expr": "median(Z, 0.0004)"}]
+    fileformat.put(f, "view/layout.json", {"format": "wireskein-view-layout/1", "layout": {"math": math}})
+    plain = tmp_path / "plain.csv"
+    assert py("convert", f, plain, "--part", "0")[2] == 0
+    fileformat.put(f, "view/layout.json", {"format": "wireskein-view-layout/1", "layout": {
+        "channels": [{"key": "Df", "analog": True, "probe": 2, "offset": -1, "unit": "W"}],
+        "math": math,
+        "derived": [{"name": "Df_d", "from": "Df", "low": 1, "high": 3}]}})
+    for args in ([], ["--every", "0.00025"]):
+        a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+        p, r = py("convert", f, a, "--part", "0", *args), rs("convert", f, b, "--part", "0", *args)
+        assert (p[2], r[2]) == (0, 0), (p, r)
+        assert a.read_text() == b.read_text()
+    a = tmp_path / "py.csv"
+    py("convert", f, a, "--part", "0")
+    head, *rows = a.read_text().splitlines()
+    cols = head.split(",")
+    assert "Df (W)" in cols and "Q (W)" in cols, head
+    d, q, th = cols.index("Df (W)"), cols.index("Q (W)"), cols.index("Df_d")
+    z = {r.split(",")[cols.index(c)] for r in rows for c in ("Zo (V)", "Ze (V)")}
+    assert z == {"0.0", ""} or z == {"0.0"}, z
+    assert "-0.0" in {r.split(",")[cols.index("Z (V)")] for r in rows}
+    phead, *prows = plain.read_text().splitlines()
+    pd = phead.split(",").index("Df (V)")
+    assert [r.split(",")[:2] for r in rows] == [r.split(",")[:2] for r in prows]
+    for r, p in zip(rows, prows):
+        c, x = r.split(","), p.split(",")[pd]
+        assert c[q] == c[d], r
+        if x not in ("", "nan"):
+            assert abs(float(c[d]) - (float(x) * 2 - 1)) < 1e-9, (r, p)
+    assert {r.split(",")[th] for r in rows} == {"0", "1"}
+
+
 def test_convert_to_csv_with_the_layouts_thresholds(tmp_path):
     # the digital lines a viewer makes from analog ones by a threshold (view/layout.json's `derived`, in the unit
     # shown): convert OUT.csv writes them after the recording's lines, the same text from both command lines; one

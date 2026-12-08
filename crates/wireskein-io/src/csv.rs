@@ -339,7 +339,7 @@ pub fn math_of_layout(data: &[u8]) -> Vec<MathLine> {
 /// tick 0 and its changes in (0, `end`). It starts high when its first sample is above the middle of the two;
 /// samples that are not numbers leave it as it is; two changes at one tick are none (the view's
 /// `derived::threshold_line`, at the ticks CSV writes the samples at).
-fn threshold_edges(th: &Threshold, vals: &[f64], tick: impl Fn(usize) -> i64, end: i64) -> (u8, Vec<i64>) {
+pub fn threshold_edges(th: &Threshold, vals: &[f64], tick: impl Fn(usize) -> i64, end: i64) -> (u8, Vec<i64>) {
     let mid = (th.low + th.high) / 2.0;
     let (mut level, mut initial, mut edges): (Option<u8>, u8, Vec<i64>) = (None, 0, vec![]);
     for (k, &v) in vals.iter().enumerate() {
@@ -438,9 +438,15 @@ pub fn as_shown(vals: &mut [f64], gain: f64, offset: f64) {
 }
 
 /// The math lines in order (one may name those before it, and the lines of `src`), worked out in f64
-/// (`mathexpr::eval_lines`, at the samples of the line each names first). One named as `taken` says or as an earlier
-/// one, one that does not read or names a line it may not, left out.
-pub fn make_math(math: &[MathLine], src: &[MathSource], taken: &dyn Fn(&str) -> bool) -> Vec<MadeMath> {
+/// (`mathexpr::eval_lines`, at the samples of the line each names first), each then shown as `shown` says of it
+/// (its own probe, offset and unit, as any analog line's: what a viewer shows and what a later one reads). One named
+/// as `taken` says or as an earlier one, one that does not read or names a line it may not, left out.
+pub fn make_math(
+    math: &[MathLine],
+    src: &[MathSource],
+    shown: &[(String, Shown)],
+    taken: &dyn Fn(&str) -> bool,
+) -> Vec<MadeMath> {
     let mut made: Vec<MadeMath> = vec![];
     for m in math {
         if taken(&m.name) || made.iter().any(|x| x.name == m.name) {
@@ -479,12 +485,19 @@ pub fn make_math(math: &[MathLine], src: &[MathSource], taken: &dyn Fn(&str) -> 
                 dt: s.dt,
             })
             .collect();
-        let values = crate::mathexpr::eval_lines(&e, &srcs, lines[0].dt_s);
+        let mut values = crate::mathexpr::eval_lines(&e, &srcs, lines[0].dt_s);
         let units: Vec<String> = lines.iter().map(|s| s.unit.to_string()).collect();
         let (base, t0, dt, dt_s) = (lines[0].base, lines[0].t0, lines[0].dt, lines[0].dt_s);
+        let mut unit = e.node.unit(&units).unwrap_or_default();
+        if let Some((_, s)) = shown.iter().find(|(n, _)| *n == m.name) {
+            as_shown(&mut values, s.gain, s.offset);
+            if let Some(u) = &s.unit {
+                unit = u.clone();
+            }
+        }
         made.push(MadeMath {
             name: m.name.clone(),
-            unit: e.node.unit(&units).unwrap_or_default(),
+            unit,
             values,
             base,
             t0,
@@ -497,8 +510,8 @@ pub fn make_math(math: &[MathLine], src: &[MathSource], taken: &dyn Fn(&str) -> 
 
 /// `capture_csv_shown` with the digital lines a viewer makes by a threshold (`thresholds_of_layout`) after the
 /// recording's own, and the analog lines it makes by an expression (`math_of_layout`) after the recording's analog
-/// ones (`mathexpr`, on the values as shown, at the samples of the line each names first; a value that is not a
-/// number written `nan`). One named as a line of the recording or an earlier one, one that does not read or names a
+/// ones (`mathexpr`, on the values as shown, at the samples of the line each names first, then shown as its own
+/// row in `shown` says, as any analog line; a value that is not a number written `nan`). One named as a line of the recording or an earlier one, one that does not read or names a
 /// line it may not (the recording's analog lines and the math lines before it), and a threshold from a line that is
 /// none of these, left out.
 pub fn capture_csv_view(
@@ -578,7 +591,7 @@ pub fn capture_csv_view(
             }
         })
         .collect();
-    let maths = make_math(math, &src, &taken);
+    let maths = make_math(math, &src, shown, &taken);
     // the thresholds' lines, from their analog or math lines' values as shown
     let mut made: Vec<(&str, u8, Vec<i64>)> = vec![];
     let col = |name: &str, unit: &str, x: &Analog, vals: &[f64]| {

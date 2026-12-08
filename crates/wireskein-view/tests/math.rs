@@ -327,10 +327,9 @@ fn io_analog(
     }
 }
 
-#[test]
-fn the_apps_csv_is_the_command_lines() {
-    // a recording of two analog lines at other rates (T volts in f32 from tick 40 on, V raw 12-bit integers whose
-    // volts f32 cannot hold), T shown through a ×10 probe and 0.5 up, math lines of every function on them
+/// A recording of two analog lines at other rates (T volts in f32 from tick 40 on, V raw 12-bit integers whose volts
+/// f32 cannot hold) and a digital line, 20 000 ticks at 1 MHz.
+fn two_rates() -> wireskein_io::Capture {
     let n = 20_000;
     let t: Vec<f64> = (0..50).map(|k| (k as f32 * 3.3 / 49.0) as f64).collect();
     let v: Vec<f64> = (0..100).map(|k| ((k * 37) % 4096) as f64).collect();
@@ -348,7 +347,7 @@ fn the_apps_csv_is_the_command_lines() {
         ],
         skipped: vec![],
     };
-    let cap = wireskein_io::Capture {
+    wireskein_io::Capture {
         kind: wireskein_io::Kind::WireSkein,
         tick_hz: (1_000_000, 1),
         id: None,
@@ -358,58 +357,77 @@ fn the_apps_csv_is_the_command_lines() {
         n_parts: 1,
         meta: Default::default(),
         parts: vec![part],
-    };
-    // the layout made in the app and kept with the recording, as a save keeps it
+    }
+}
+
+/// The layout `setup` makes in the app on `two_rates`, kept with the recording as a save keeps it: the recording
+/// opened again with it (over the whole of it selected), and the command line's CSV of the file (`convert OUT.csv`,
+/// with a row every so many seconds or not).
+fn app_and_cli(setup: &dyn Fn(&mut Session)) -> (Session, impl Fn(Option<f64>) -> String) {
+    let cap = two_rates();
     let mut s =
         open(Document::from_capture(cap.clone(), "r", Source::Memory(Arc::new(cap.clone())), 0, &[], &[]).unwrap());
-    s.apply(Command::SetAnalogProbe {
-        key: "T".into(),
-        probe: "10".into(),
-    })
-    .unwrap();
-    s.apply(Command::SetAnalogOffset {
-        key: "T".into(),
-        offset: "0.5".into(),
-    })
-    .unwrap();
-    for (name, expr) in [
-        ("Df", "T - V * 2"),
-        ("I", "integ(abs(Df))"),
-        ("D", "deriv(T) / 1e3"),
-        ("M", "avg(V, 0.0007) + sqrt(T - 20)"),
-        ("Q", "`Df` * \"I\" / -3.5e-1"),
-    ] {
-        math(&mut s, Some(name), expr).unwrap();
-    }
+    setup(&mut s);
     let layout = serde_json::json!({"format": "wireskein-view-layout/1", "layout": s.layout});
     let layout = serde_json::to_vec(&layout).unwrap();
-    let path = std::env::temp_dir().join(format!("wireskein-view-csv-{}.wireskein", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "wireskein-view-csv-{}-{:?}.wireskein",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     wireskein_io::write::write(&path, &cap, &[("view/layout.json".into(), layout.clone())]).unwrap();
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).ok();
-    // the command line's (`convert OUT.csv`)
     let read = wireskein_io::read_bytes(&bytes).unwrap();
-    let cli = |every| {
+    let cli = move |every| {
         wireskein_io::csv::capture_csv_view(
             &read,
             every,
             &wireskein_io::csv::shown_of_layout(&layout),
-            &[],
+            &wireskein_io::csv::thresholds_of_layout(&layout),
             &wireskein_io::csv::math_of_layout(&layout),
         )
         .unwrap()
     };
-    // the app's, over the whole recording
     let d = Document::from_bytes("r.wireskein", Arc::new(bytes), 0).unwrap();
     let mut s = open(d);
-    assert_eq!(s.doc.as_ref().unwrap().analog.len(), 7);
-    s.apply(Command::SelectRange { t0: 0, t1: n }).unwrap();
-    let app = |s: &mut Session| {
-        let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
-            panic!("text")
-        };
-        text
+    s.apply(Command::SelectRange { t0: 0, t1: 20_000 }).unwrap();
+    (s, cli)
+}
+
+fn app_csv(s: &mut Session) -> String {
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
     };
+    text
+}
+
+#[test]
+fn the_apps_csv_is_the_command_lines() {
+    // T shown through a ×10 probe and 0.5 up, math lines of every function on them
+    let (mut s, cli) = app_and_cli(&|s: &mut Session| {
+        s.apply(Command::SetAnalogProbe {
+            key: "T".into(),
+            probe: "10".into(),
+        })
+        .unwrap();
+        s.apply(Command::SetAnalogOffset {
+            key: "T".into(),
+            offset: "0.5".into(),
+        })
+        .unwrap();
+        for (name, expr) in [
+            ("Df", "T - V * 2"),
+            ("I", "integ(abs(Df))"),
+            ("D", "deriv(T) / 1e3"),
+            ("M", "avg(V, 0.0007) + sqrt(T - 20)"),
+            ("Q", "`Df` * \"I\" / -3.5e-1"),
+        ] {
+            math(s, Some(name), expr).unwrap();
+        }
+    });
+    assert_eq!(s.doc.as_ref().unwrap().analog.len(), 7);
+    let app = app_csv;
     let text = app(&mut s);
     assert!(
         text.starts_with("time_s,tick,A,T (V),V (V),Df (V),I (V·s),D (V/s),M (?),Q (V·V·s)\n"),
@@ -431,4 +449,87 @@ fn the_apps_csv_is_the_command_lines() {
         .unwrap();
     let written: Vec<f64> = rows.iter().filter_map(|r| r.split(',').nth(k)?.parse().ok()).collect();
     assert!(q.values.iter().any(|&v| !written.contains(&(v as f64))));
+}
+
+#[test]
+fn math_lines_and_thresholds_in_the_apps_csv_as_the_command_lines() {
+    // a math line shown through its own row's probe, offset and unit (read so by a later one and by a threshold),
+    // thresholds from it and from a recording's line, and a median of -0.0 values (written 0.0 by both)
+    let (mut s, cli) = app_and_cli(&|s: &mut Session| {
+        for (name, expr) in [
+            ("Df", "T - V * 2"),
+            ("Q", "Df * 1"),
+            ("Z", "-(V - V)"),
+            ("Zo", "median(Z, 0.0003)"),
+            ("Ze", "median(Z, 0.0004)"),
+        ] {
+            math(s, Some(name), expr).unwrap();
+        }
+        for c in [
+            Command::SetAnalogProbe {
+                key: "Df".into(),
+                probe: "2".into(),
+            },
+            Command::SetAnalogOffset {
+                key: "Df".into(),
+                offset: "-1".into(),
+            },
+            Command::SetAnalogUnit {
+                key: "Df".into(),
+                unit: "W".into(),
+            },
+            Command::SetDerived {
+                name: Some("Df_d".into()),
+                from: "Df".into(),
+                threshold: "1..3".into(),
+            },
+            Command::SetDerived {
+                name: Some("T_d".into()),
+                from: "T".into(),
+                threshold: "1.2..2.1".into(),
+            },
+        ] {
+            s.apply(c).unwrap();
+        }
+    });
+    let text = app_csv(&mut s);
+    assert!(
+        text.starts_with("time_s,tick,A,Df_d,T_d,T (V),V (V),Df (W),Q (W),Z (V),Zo (V),Ze (V)\n"),
+        "{text}"
+    );
+    assert_eq!(text, cli(None));
+    let head: Vec<&str> = text.lines().next().unwrap().split(',').collect();
+    let col = |name: &str| head.iter().position(|c| *c == name).unwrap();
+    let cells = |k: usize| -> std::collections::BTreeSet<String> {
+        text.lines()
+            .skip(1)
+            .map(|r| r.split(',').nth(k).unwrap_or("").to_string())
+            .collect()
+    };
+    assert!(cells(col("Z (V)")).contains("-0.0"));
+    for c in ["Zo (V)", "Ze (V)"] {
+        assert!(cells(col(c)).iter().all(|v| v == "0.0" || v.is_empty()), "{c}");
+    }
+    for c in ["Df_d", "T_d"] {
+        assert_eq!(cells(col(c)).len(), 2, "{c}");
+    }
+    s.apply(Command::SetCsvEvery { every: "250us".into() }).unwrap();
+    assert_eq!(app_csv(&mut s), cli(Some(0.00025)));
+    // a range of it: the thresholds' levels in it as the whole's
+    s.apply(Command::SetCsvEvery { every: String::new() }).unwrap();
+    s.apply(Command::SelectRange { t0: 7000, t1: 12_000 }).unwrap();
+    let part = app_csv(&mut s);
+    let levels_at = |text: &str, t: i64| -> String {
+        let row = text
+            .lines()
+            .skip(1)
+            .take_while(|r| r.split(',').nth(1).unwrap().parse::<i64>().unwrap() <= t)
+            .last()
+            .unwrap()
+            .to_string();
+        row.split(',').skip(2).take(3).collect::<Vec<_>>().join(",")
+    };
+    for t in [7000, 9000, 11_999] {
+        assert_eq!(levels_at(&part, t), levels_at(&text, t), "{t}");
+    }
 }

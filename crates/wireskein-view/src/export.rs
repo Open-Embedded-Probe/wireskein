@@ -24,14 +24,17 @@ pub const CSV_ROWS_MAX: usize = wireskein_io::csv::ROWS_MAX;
 /// first tick at or after it, its value held until the next). `names`: the digital lines (by index) and the names to
 /// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows. With `every`: a row every so many
 /// ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at the row's tick). The values
-/// are the command line's (`convert OUT.csv`) to the bit: the recording's in f64 as shown, and the math lines made
-/// again from them in f64 by `math` (the layout's, on the values as shown).
+/// are the command line's (`convert OUT.csv`) to the bit: the recording's in f64 as shown, the math lines made
+/// again from them in f64 by `math` (the layout's, on the values as shown, each then shown as its own row says),
+/// and the lines made by a threshold (`derived`, the layout's, in the unit shown) made again from those f64 values
+/// at the ticks the CSV writes their samples at (`wireskein_io::csv::threshold_edges`).
 #[allow(clippy::too_many_arguments)]
 pub fn changes_csv(
     doc: &Document,
     names: &[(usize, String)],
     analog: &[(usize, String)],
     math: &[crate::math::Math],
+    derived: &[crate::derived::Derived],
     a: Tick,
     b: Tick,
     every: Option<Tick>,
@@ -45,41 +48,26 @@ pub fn changes_csv(
     if b <= a {
         return Err("an empty range".into());
     }
-    let mut edges: Vec<Vec<Tick>> = vec![];
-    let mut total = 0;
-    for (i, _) in names {
-        let mut buf = vec![];
-        let l = &doc.lines[*i];
-        if !l.src.edges_in(a + 1, b, CSV_ROWS_MAX, &mut buf) {
-            return Err(format!(
-                "{} changes {CSV_ROWS_MAX} times or more in the range: choose a shorter one",
-                l.name
-            ));
-        }
-        total += buf.len();
-        if total > CSV_ROWS_MAX {
-            return Err(format!(
-                "more than {CSV_ROWS_MAX} changes in the range: choose a shorter one"
-            ));
-        }
-        edges.push(buf);
-    }
-    let digital: Vec<DigitalCol> = names
+    let own = doc.n_own_analog();
+    let own_lines = doc.n_own_lines();
+    let tick_hz = doc.tick_hz_exact;
+    // the lines made by a threshold that are written, by their definitions as shown
+    let made_th: Vec<(usize, &crate::derived::Derived)> = names
         .iter()
-        .zip(&edges)
-        .map(|((i, n), e)| DigitalCol {
-            name: n,
-            level: crate::measure::level_before(&doc.lines[*i], a + 1),
-            edges: e,
-        })
+        .filter(|(i, _)| *i >= own_lines)
+        .filter_map(|(i, _)| derived.iter().find(|d| d.name == doc.lines[*i].name).map(|d| (*i, d)))
         .collect();
+    let of_recording = |n: &str| doc.analog[..own].iter().any(|x| x.name == n);
     // the values written: in f64 as the command line's CSV writes them (`AnalogLine::values_f64`, as shown), the
     // math lines worked out again in f64 from them (`wireskein_io::csv::make_math`; the app's own are f32)
-    let own = doc.n_own_analog();
-    let tick_hz = doc.tick_hz_exact;
-    let any_math = analog.iter().any(|(i, _)| *i >= own) && !math.is_empty();
+    let any_math = !math.is_empty()
+        && (analog.iter().any(|(i, _)| *i >= own) || made_th.iter().any(|(_, d)| !of_recording(&d.from)));
     let vals: Vec<Option<Vec<f64>>> = (0..own)
-        .map(|i| (any_math || analog.iter().any(|(k, _)| *k == i)).then(|| doc.analog[i].values_f64(true)))
+        .map(|i| {
+            let x = &doc.analog[i];
+            (any_math || analog.iter().any(|(k, _)| *k == i) || made_th.iter().any(|(_, d)| d.from == x.name))
+                .then(|| x.values_f64(true))
+        })
         .collect();
     let made = if any_math {
         let units: Vec<String> = doc.analog[..own].iter().map(|x| x.unit.clone()).collect();
@@ -105,26 +93,107 @@ pub fn changes_csv(
                 expr: m.expr.clone(),
             })
             .collect();
-        let taken =
-            |n: &str| doc.lines[..doc.n_own_lines()].iter().any(|l| l.name == n) || src.iter().any(|s| s.name == n);
-        wireskein_io::csv::make_math(&defs, &src, &taken)
+        // each math line shown as its own row says (its probe, offset and unit), as the waveform shows it
+        let shown: Vec<(String, wireskein_io::csv::Shown)> = doc.analog[own..]
+            .iter()
+            .map(|x| {
+                (
+                    x.name.clone(),
+                    wireskein_io::csv::Shown {
+                        gain: x.map64.0,
+                        offset: x.map64.1,
+                        unit: (x.unit != x.own_unit).then(|| x.unit.clone()),
+                    },
+                )
+            })
+            .collect();
+        let taken = |n: &str| doc.lines[..own_lines].iter().any(|l| l.name == n) || src.iter().any(|s| s.name == n);
+        wireskein_io::csv::make_math(&defs, &src, &shown, &taken)
     } else {
         vec![]
     };
+    // a line's values written and the line its samples are timed by
+    type Written<'a> = (std::borrow::Cow<'a, [f64]>, &'a crate::analog::AnalogLine);
+    let values_of = |x: &crate::analog::AnalogLine| -> Option<Written> {
+        if let Some(i) = doc.analog[..own].iter().position(|y| y.name == x.name) {
+            return Some((vals[i].as_deref().unwrap_or(&[]).into(), &doc.analog[i]));
+        }
+        made.iter()
+            .find(|m| m.name == x.name)
+            .map(|m| (m.values.as_slice().into(), &doc.analog[m.base]))
+    };
+    let mut edges: Vec<Vec<Tick>> = vec![];
+    let mut levels: Vec<u8> = vec![];
+    let mut total = 0;
+    for (i, _) in names {
+        let mut buf = vec![];
+        let l = &doc.lines[*i];
+        // a threshold's line made again from the values in f64, as the command line makes it
+        let th = made_th.iter().find(|(k, _)| k == i).and_then(|(_, d)| {
+            let x = doc.analog.iter().find(|x| x.name == d.from)?;
+            let (v, timer) = values_of(x)?;
+            let t = wireskein_io::csv::Threshold {
+                name: d.name.clone(),
+                from: d.from.clone(),
+                low: d.low,
+                high: d.high,
+            };
+            Some(wireskein_io::csv::threshold_edges(
+                &t,
+                &v,
+                |k| timer.sample_tick(k, tick_hz),
+                doc.n_ticks,
+            ))
+        });
+        let level = match th {
+            Some((initial, e)) => {
+                let at = e.partition_point(|&t| t <= a);
+                buf.extend(e[at..].iter().copied().take_while(|&t| t < b));
+                if buf.len() >= CSV_ROWS_MAX {
+                    return Err(format!(
+                        "{} changes {CSV_ROWS_MAX} times or more in the range: choose a shorter one",
+                        l.name
+                    ));
+                }
+                initial ^ (at & 1) as u8
+            }
+            None => {
+                if !l.src.edges_in(a + 1, b, CSV_ROWS_MAX, &mut buf) {
+                    return Err(format!(
+                        "{} changes {CSV_ROWS_MAX} times or more in the range: choose a shorter one",
+                        l.name
+                    ));
+                }
+                crate::measure::level_before(l, a + 1)
+            }
+        };
+        total += buf.len();
+        if total > CSV_ROWS_MAX {
+            return Err(format!(
+                "more than {CSV_ROWS_MAX} changes in the range: choose a shorter one"
+            ));
+        }
+        edges.push(buf);
+        levels.push(level);
+    }
+    let digital: Vec<DigitalCol> = names
+        .iter()
+        .zip(&edges)
+        .zip(&levels)
+        .map(|(((_, n), e), &level)| DigitalCol {
+            name: n,
+            level,
+            edges: e,
+        })
+        .collect();
     let mut cols = vec![];
     for (i, n) in analog {
         let x = &doc.analog[*i];
-        // a math line: its values made again, at its first line's samples (as shown as its own style says)
-        let (values, timer): (std::borrow::Cow<[f64]>, &crate::analog::AnalogLine) = if *i < own {
-            (vals[*i].as_deref().unwrap_or(&[]).into(), x)
-        } else if let Some(m) = made.iter().find(|m| m.name == x.name) {
-            let mut v = m.values.clone();
-            wireskein_io::csv::as_shown(&mut v, x.map64.0, x.map64.1);
-            (v.into(), &doc.analog[m.base])
-        } else {
+        // a math line: its values made again, at its first line's samples (as shown as its own row says)
+        let (values, timer) = values_of(x).unwrap_or_else(|| {
             let v: Vec<f64> = x.values.iter().map(|&v| x.map(v) as f64).collect();
             (v.into(), x)
-        };
+        });
         // sample k at the first tick at or after t0 + k dt
         let first = (((a as f64 - timer.t0) / timer.dt).floor() as i64 - 1).max(0) as usize;
         let (mut before, mut samples) = (None, vec![]);

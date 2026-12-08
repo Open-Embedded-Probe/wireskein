@@ -259,7 +259,7 @@ def _median(x: np.ndarray, dt: float, w: float) -> np.ndarray:
         step = max(1, (1 << 22) // k)
         for a in range(0, len(view), step):
             out[k - 1 + a:k - 1 + a + step] = np.median(view[a:a + step], axis=1)
-    return out
+    return out + 0.0                                    # a zero 0.0, never -0.0 (wireskein-io's `median`)
 
 
 def _eval(node: tuple, cols: list[np.ndarray], n: int, dt: float) -> np.ndarray:
