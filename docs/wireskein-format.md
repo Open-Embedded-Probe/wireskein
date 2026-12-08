@@ -39,7 +39,8 @@ A zip file. The extension is `.wireskein`. Its contents are:
 | `view/layout.json` | Optional | A viewer's channel layout (§5.5) |
 | `view/hints.json` | Optional | The hints a viewer steered the analysis with (§5.6) |
 | `view/measures.json` | Optional | The measurements a viewer shows of each channel and their pass / fail limits (§5.7) |
-| `verify/`, the rest of `view/` | — | Reserved (§2.4) |
+| `verify/verdicts.json` | Optional | A test run's verdicts on the capture (§5.8) |
+| the rest of `verify/` and `view/` | — | Reserved (§2.4) |
 
 - Compression is zip deflate or stored, per entry; readers MUST read both. Writers store `wireskein.json` as stored. A channel's data is deflated unless it does not shrink (writers try its first MiB and store data that does not shrink by a tenth: a noisy or floating line), and the other entries are deflated.
 - An entry of 2 GiB or more is written with the zip64 extensions (a long stream's channel); readers MUST read zip64.
@@ -80,7 +81,8 @@ Writers choose the output format by extension (`.sr` for sigrok, anything else f
 | --- | --- | --- |
 | `markers/markers.json` | Defined (§5.2) | Time markers and segments |
 | `decode/annotations.json` | Defined (§5.3) | Decode results turned into rows and segments for display |
-| `verify/` | Reserved | Check results (expected and actual, pass/fail) |
+| `verify/verdicts.json` | Defined (§5.8) | A test run's verdicts on the capture: each section's span, status and checks |
+| `verify/` (other names) | Reserved | Check results (expected and actual, pass/fail) |
 | `view/layout.json` | Defined (§5.5) | A viewer's channel layout (names, colours, order, groups, buses) |
 | `view/hints.json` | Defined (§5.6) | The hints a viewer steered the analysis with |
 | `view/measures.json` | Defined (§5.7) | The measurements a viewer shows and their pass / fail limits |
@@ -413,6 +415,7 @@ Row:
 `wireskein convert --part K`, `--from` / `--to` and `--pins` write one part of the source, ticks [s0, s1] of it (the whole part when there is no window: s0 = 0, s1 its ticks), as a file of one part. The other entries go with it as follows (both `wireskein` and `wireskein-rs`):
 
 - **Markers** (§5.2): only those of part K. Their `part` becomes 0 (when they have one) and `t` and `end` become ticks from s0, so that each points at the same samples as in the source. A point (no `end`, or `end` equal to `t`) is kept when s0 ≤ `t` ≤ s1 (both ends included: tick s1 is the excerpt's end). A span is kept when it shares some of (s0, s1) and is cut to it (`t` at least s0, `end` at most s1); the marker has no key to say it was cut. Others are left out.
+- **Verdicts** (§5.8): as markers' spans: only those of part K, `part` 0, cut to the window; those outside it left out.
 - **Annotation rows** (§5.3): only those of part K (an empty row is kept), `part` 0. An item is kept only when it lies wholly inside: s0 ≤ `s` (and `e`) ≤ s1, moved by s0. An item across the window's edge is left out, not cut: an item has no key to say it was cut, and a cut one would show a decoded thing starting or ending where it does not. `truncated` stays the source row's (the items past its first 50,000 are not in the source either, so the excerpt may lack some). A row whose `near` names a channel not written (`--pins`) gets `near: null`.
 - **Time alignment** (§5.1): with s0 > 0, `attach/alignment.json`'s `offset_ticks` move to the new tick 0: a + (b − 1) × s0 for `channels`, a + b × s0 for `files`. The alignments of other files to this capture (in their own `files`) are not changed; they keep pointing at the source's ticks.
 - **Notes and other attachments**: as they are. A note's layout has no part or ticks (§5); one whose content names ticks still names the source's.
@@ -473,6 +476,32 @@ The quantities and the unit of their limits:
 
 - It names channels by their names in `capture.json`; a quantity a channel's kind has not is not used.
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once something was set, and reads it when the file is opened. Another recording opened with the same channels keeps the setup it had; one of other channels starts with none.
+
+### 5.8 A run's verdicts on the capture (`verify/verdicts.json`)
+
+The verdicts of a test run's checks on this capture (each section's span, its worst status and its checks), written by `wireskein verify --mark` ([run format](run-format.md) §3), so that a viewer shows OK / NG on the time axis from the recording alone, without the run directory. It is optional: the capture's meaning does not depend on it, and readers that do not know it ignore it (§2.2). Defining it does not change `format` (§7).
+
+A UTF-8 JSON object.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | `"wireskein-verdicts/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
+| `by` | string | What wrote it (`"verify"`) |
+| `verdicts` | array | Verdicts (table below), in the run's sections' order |
+
+Verdict:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `t`, `end` | integer | The section's span on this capture, ticks of `part` (from that part's tick 0; the whole part when the capture was assigned to the section whole). A section across parts read as one (§3.4) has a verdict in each |
+| `part` | integer | The part (§3.4, from 0) |
+| `path` | string | The section's path (`"test/step"`) |
+| `status` | string | The worst of its checks' statuses there: `"ng"`, then `"unchecked"`, `"ok"`, `"measured"` (run format §3) |
+| `checks` | array | Its results on this capture, in the report's order: `check` (the check's kind), `status`, `reason` (when there is one). A result of no capture of its own (a test's own verdict without one, say) counts on each capture of the section |
+
+- `verify --mark` replaces the entry whole each time (an empty `verdicts` when the run has none on the file any more). Sections without a result on the capture have no verdict.
+- `convert` of a part or an excerpt cuts the verdicts as markers' spans (§5.4).
+- WireSkein's GUI draws them as the run's sections on the time axis (green OK, red NG, amber unchecked, grey measured; the next / previous NG) when no run is open, and keeps the entry as it is.
 
 ## 6. Relation to other formats
 

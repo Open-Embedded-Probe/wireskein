@@ -2469,10 +2469,59 @@ def _mark(run_dir: Path, rep: dict) -> None:
             part = got.get("change_part", 0)
             per.setdefault(f, []).append({"t": got["change_tick"], "part": part, "label": f"change: {r['path']}",
                                           "by": "verify"})
+    verdicts = verdicts_of(run_dir, rep)
     for f in {c["file"] for c in json.loads((run_dir / "run.json").read_text())["captures"]}:
         p = run_dir / f
         keep = [m for m in fileformat.markers(p) if m.get("by") != "verify"]
         fileformat.set_markers(p, keep + per.get(f, []))
+        if f in verdicts or fileformat.get(p, fileformat.VERDICTS) is not None:
+            fileformat.put(p, fileformat.VERDICTS, json.dumps(
+                {"format": fileformat.VERDICTS_FORMAT, "by": "verify", "verdicts": verdicts.get(f, [])},
+                ensure_ascii=False, indent=1))
+
+
+_WORST = {"measured": 1, "ok": 2, "unchecked": 3, "ng": 4}
+
+
+def _pieces(meta: dict, s0: int, s1: int) -> list[tuple[int, int, int]]:
+    """Ticks [s0, s1] of a capture that load_runs may have joined, as (the file's part, from, to) in each part."""
+    from ._engine.fileio import locate
+    if s1 <= s0:
+        k, t = locate(meta, s0)
+        return [(k, t, t)]
+    starts = meta.get("part_starts") or [[meta.get("part", 0), 0]]
+    out = []
+    for i, (k, off) in enumerate(starts):
+        a = max(s0, off)
+        b = min(s1, starts[i + 1][1]) if i + 1 < len(starts) else s1
+        if a < b:
+            out.append((int(k), int(a - off), int(b - off)))
+    return out
+
+
+def verdicts_of(run_dir: str | Path, rep: dict) -> dict[str, list[dict]]:
+    """A report's verdicts by capture file (wireskein-format §5.8, `verify/verdicts.json`): each section on each
+    capture that holds it, with results there (those of no capture of their own count on each), as its span in the
+    capture's part (t, end, part; a section across joined parts one in each), its path, its worst status (ng,
+    unchecked, ok, measured) and its checks (check, status, reason when there is one), in the sections' order."""
+    out: dict[str, list[dict]] = {}
+    for s in sections(run_dir):
+        f = s["file"]
+        if f is None:
+            continue
+        rs = [r for r in rep["results"] if r["path"] == s["path"]
+              and (not r["capture"] or r["capture"].split("#")[0].split("@")[0] == f)]
+        if not rs:
+            continue
+        status = max((r["status"] for r in rs), key=lambda x: _WORST.get(x, 0))
+        checks = [{"check": r["check"], "status": r["status"], **({"reason": r["reason"]} if r["reason"] else {})}
+                  for r in rs]
+        cap = s["capture"]
+        s0, s1 = s["window"] if s["window"] else (0, cap.n_samples)
+        for k, a, b in _pieces(cap.meta, int(s0), int(s1)):
+            out.setdefault(f, []).append({"t": a, "end": b, "part": k, "path": s["path"], "status": status,
+                                          "checks": checks})
+    return out
 
 
 def _segment_captures(run_dir: Path, doc: dict, caps: list, path: str, seg) -> tuple[list, str]:

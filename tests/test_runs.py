@@ -80,6 +80,28 @@ def test_verify_marks_a_change_in_the_part_it_is_in(tmp_path):
     assert [(m["part"], m["t"]) for m in ms] == [(1, 1223)]
 
 
+def test_verify_writes_a_section_verdict_in_each_part_it_spans(tmp_path):
+    # wireskein-format §5.8: the section's span on the joined parts, one verdict in each part, cut by convert as markers
+    import json
+    from wireskein import verify
+    from wireskein.runlog import Recorder, becomes
+    wave = np.concatenate([np.tile([1] * 25 + [0] * 75, 30), np.tile([1] * 50 + [0] * 50, 30)])
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "t", expect=[becomes("P", freq_hz=10_000, duty=0.5)]):
+        rec.add(rec.armed(), wc.Capture(1_000_000, [_part(wave[:1777], 0), _part(wave[1777:], 1777)]))
+    rec.close()
+    p = tmp_path / "run" / "c0001.wireskein"
+    for _ in range(2):                                           # replaced, not doubled
+        verify.verify(tmp_path / "run", mark=True)
+    doc = json.loads(ff.get(p, ff.VERDICTS))
+    assert doc["format"] == "wireskein-verdicts/1" and doc["by"] == "verify"
+    assert [(v["part"], v["t"], v["end"], v["path"], v["status"]) for v in doc["verdicts"]] == [
+        (0, 0, 1777, "t", "ok"), (1, 0, 6000 - 1777, "t", "ok")]
+    assert doc["verdicts"][0]["checks"] == [{"check": "becomes", "status": "ok"}]
+    cut = json.loads(ff.cut_extras({ff.VERDICTS: ff.get(p, ff.VERDICTS)}, 1, 1000, 9000)[ff.VERDICTS])
+    assert [(v["part"], v["t"], v["end"]) for v in cut["verdicts"]] == [(0, 0, 6000 - 1777 - 1000)]
+
+
 def _events_part(changes, n_ticks, step, t0, start):
     q = sorted({e // step for e in changes})
     levels, lv = [], start

@@ -2,6 +2,7 @@
 capture just before the segment); trim: any check without the ends of its segment. One capture cut into sections by
 headings on the probe's clock (docs/run-format.ja.md §2.4), as a test that steps through conditions records it."""
 
+import json
 import time
 
 import numpy as np
@@ -175,6 +176,10 @@ def test_a_verdict_of_the_test_is_reported_and_marked(tmp_path):
     assert verify.failed(rep) and rep["summary"]["notices"] == 1
     assert [(m["t"], m["label"]) for m in ff.markers(tmp_path / "c0001.wireskein") if m["by"] == "verify"] == [
         (17_000, "extra_pulse: d25")]
+    # the section's verdict on its window of the capture (wireskein-format §5.8)
+    (v,) = json.loads(ff.get(tmp_path / "c0001.wireskein", ff.VERDICTS))["verdicts"]
+    assert (v["t"], v["end"], v["part"], v["path"], v["status"]) == (2_000, 18_000, 0, "d25", "ng")
+    assert v["checks"] == [{"check": "my_rule", "status": "ng", "reason": "16 pulses, want 15"}]
 
 
 def test_a_recorder_gives_its_sections_before_it_closes(tmp_path):

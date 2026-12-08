@@ -109,7 +109,7 @@
 
 - `unchecked` を既定で失敗にするのは、多くが試験の書き間違いか、配線やキャプチャの抜けだからです。
 - 要約（`summary`）は、`ok`、`ng`、`unchecked`、`measured` の数、注意の数（`notices`）、区間の数、キャプチャの数です。
-- `wireskein verify -v` は、注意を 1 件ずつ結果の下に出します。`--mark`（`verify(run, mark=True)`）は、注意と `becomes` が見つけた変化を、キャプチャのファイルのマーカーにも書きます（`by: "verify"`、[ファイル形式](wireskein-format.ja.md) §5.2）。verify が前に書いたものは置き換えます。
+- `wireskein verify -v` は、注意を 1 件ずつ結果の下に出します。`--mark`（`verify(run, mark=True)`）は、注意と `becomes` が見つけた変化を、キャプチャのファイルのマーカーにも書きます（`by: "verify"`、[ファイル形式](wireskein-format.ja.md) §5.2）。verify が前に書いたものは置き換えます。また、区間ごとの合否を、それを持つキャプチャごとに（範囲、いちばん悪い状態、確かめ）ファイルの `verify/verdicts.json` に書きます（[ファイル形式](wireskein-format.ja.md) §5.8）。ビューアはキャプチャのファイルだけで OK / NG を時間軸に出せます。
 - 報告の JSON（`--json`）と JUnit XML（`--junit`）の形は、この表のとおりです。JUnit では、`ng` は failure、`unchecked` は既定で failure（許すときは skipped）、`measured` は passed（system-out に測った値）です。
 - テキストの行（`lines()`）は人が読むためのもので、形を約束しません。プログラムは JSON を読みます。
 - `wireskein.verify.sections(run)` は、何も判定せずに、すべての区間を、それを持つキャプチャから切り出して返します: それぞれの `path`、`file`、`label`、`window`（キャプチャの区間の中の tick。丸ごと割り当てたキャプチャでは無し）、`part`、その範囲の `capture`、持つキャプチャが無ければ `why`。どの分析にも使えます（`wireskein states RUN --section パス`）。

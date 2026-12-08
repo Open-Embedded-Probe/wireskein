@@ -848,7 +848,7 @@ pub fn push_notice(got: &mut J, n: J) {
 }
 
 /// A tick of a part that may be runs joined, as (the file's part, the tick in it) (`fileio.locate`).
-fn locate(meta: &J, tick: i64) -> (i64, i64) {
+pub(crate) fn locate(meta: &J, tick: i64) -> (i64, i64) {
     let starts = meta.get("part_starts").list();
     if starts.is_empty() {
         return (meta.get("part").i().unwrap_or(0), tick);

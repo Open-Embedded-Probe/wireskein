@@ -647,7 +647,10 @@ def test_mark_writes_the_markers_as_python(clean, tmp_path, run):
             _rust.mark(d, rep) if rust else verify._mark(d, rep)
         out[rust] = {f: ff.markers(d / f) for f in files}
         assert all(any(m["by"] == "me" for m in ms) for ms in out[rust].values())
+        out[rust, "verdicts"] = {f: ff.get(d / f, ff.VERDICTS) for f in files}     # the same bytes (§5.8)
+        assert any(out[rust, "verdicts"].values())
     assert out[True] == out[False]
+    assert out[True, "verdicts"] == out[False, "verdicts"]
     for env in ({"WIRESKEIN_RUST": "mark"},):           # through verify(mark=True)
         d = tmp_path / "v"
         shutil.copytree(run, d)

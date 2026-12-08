@@ -8,6 +8,10 @@ use std::path::Path;
 
 pub const MARKERS: &str = "markers/markers.json";
 pub const MARKERS_FORMAT: &str = "wireskein-markers/1";
+/// A run's verdicts on this capture (wireskein-format §5.8): each section's span with its worst status and its
+/// checks, written by `wireskein verify --mark`; optional, a viewer shows them on the time axis.
+pub const VERDICTS: &str = "verify/verdicts.json";
+pub const VERDICTS_FORMAT: &str = "wireskein-verdicts/1";
 /// A viewer's channel layout kept with the recording (wireskein-format §5.5): optional, readers that do not know it
 /// ignore it.
 pub const VIEW_LAYOUT: &str = "view/layout.json";
@@ -474,10 +478,10 @@ fn clip(v: &J, s0: i64, s1: i64, lo: bool) -> J {
 }
 
 /// The markers of one part cut to a window (`cut_extras`).
-fn cut_markers(doc: &J, part: i64, s0: i64, s1: i64) -> Vec<J> {
+fn cut_markers(doc: &J, key: &str, part: i64, s0: i64, s1: i64) -> Vec<J> {
     let inside = |v: &J| num(v).is_some_and(|x| s0 as f64 <= x && x <= s1 as f64);
     let mut kept = vec![];
-    for m in doc.get("markers").list() {
+    for m in doc.get(key).list() {
         if m.get("part").i().unwrap_or(0) != part || num(m.get("t")).is_none() {
             continue;
         }
@@ -565,9 +569,10 @@ fn shift_alignment(doc: &mut J, s0: i64) {
 }
 
 /// The entries carried into a file of one part made of ticks [s0, s1] of the source's part `part` (Python's
-/// `_fileformat.cut_extras`, wireskein-format §5.4: `convert --part K`, `--from` / `--to`): the markers and annotation
-/// rows of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e) kept from
-/// s0 to s1, both ends in; a marker's span cut to the window when it shares some of it, an annotation item kept only
+/// `_fileformat.cut_extras`, wireskein-format §5.4: `convert --part K`, `--from` / `--to`): the markers, verdicts and
+/// annotation rows of that part only, their ticks from s0 and their part 0; a point (a marker's t, an item without e)
+/// kept from s0 to s1, both ends in; a marker's or verdict's span cut to the window when it shares some of it, an
+/// annotation item kept only
 /// when it lies wholly inside; a row's `near` naming a channel not written (`channels`) made null;
 /// attach/alignment.json's offsets moved to the new tick 0. Notes, other attachments, entries of a format this
 /// version does not know and unknown entries go as they are.
@@ -585,8 +590,16 @@ pub fn cut_extras(
             MARKERS => {
                 let mut doc = parse()?;
                 (doc.get("format").s() == Some(MARKERS_FORMAT)).then(|| {
-                    let kept = cut_markers(&doc, part, s0, s1);
+                    let kept = cut_markers(&doc, "markers", part, s0, s1);
                     doc.set("markers", J::List(kept));
+                    dumps_indent(&doc).into_bytes()
+                })
+            }
+            VERDICTS => {
+                let mut doc = parse()?;
+                (doc.get("format").s() == Some(VERDICTS_FORMAT)).then(|| {
+                    let kept = cut_markers(&doc, "verdicts", part, s0, s1);
+                    doc.set("verdicts", J::List(kept));
                     dumps_indent(&doc).into_bytes()
                 })
             }
@@ -629,12 +642,25 @@ mod cut_tests {
             {"t":8,"end":30,"label":"span","part":1},
             {"t":40.5,"end":60,"label":"after","part":1},
             {"t":20,"end":20,"label":"zero","part":1}]}"#);
-        let got = cut_markers(&d, 1, 10, 40);
+        let got = cut_markers(&d, "markers", 1, 10, 40);
         let labels: Vec<_> = got.iter().map(|m| m.get("label").s().unwrap()).collect();
         assert_eq!(labels, ["in", "span", "zero"]);
         assert_eq!(got[0].dumps(), r#"{"t":5,"label":"in","part":0}"#);
         assert_eq!(got[1].dumps(), r#"{"t":0,"end":20,"label":"span","part":0}"#);
         assert_eq!(got[2].dumps(), r#"{"t":10,"end":10,"label":"zero","part":0}"#);
+    }
+
+    #[test]
+    fn verdicts_cut_as_markers() {
+        let text = r#"{"format":"wireskein-verdicts/1","by":"verify","verdicts":[
+            {"t":0,"end":30,"part":1,"path":"a","status":"ng"},
+            {"t":50,"end":60,"part":1,"path":"b","status":"ok"}]}"#;
+        let got = cut_extras(&[(VERDICTS.into(), text.as_bytes().to_vec())], 1, 10, 40, None).unwrap();
+        let d = doc(&String::from_utf8_lossy(&got[0].1));
+        assert_eq!(
+            d.get("verdicts").dumps(),
+            r#"[{"t":0,"end":20,"part":0,"path":"a","status":"ng"}]"#
+        );
     }
 
     #[test]
