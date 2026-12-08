@@ -493,7 +493,7 @@ pub fn read(text: &str) -> Result<Capture, String> {
         return Err("a CSV of one row: no time to tell its tick rate from".into());
     }
     let (dt, ds) = (ticks[ticks.len() - 1] - ticks[0], times[times.len() - 1] - times[0]);
-    if !(ds > 0.0) {
+    if ds.is_nan() || ds <= 0.0 {
         return Err("its times do not go forward: no tick rate".into());
     }
     let tick_hz = tick_rate(dt, ds);
