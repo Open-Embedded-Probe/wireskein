@@ -461,6 +461,53 @@ fn a_software_trigger_from_the_form_and_the_pattern_search() {
     );
 }
 
+#[test]
+fn a_ring_keeps_the_last_of_its_length_when_stopped() {
+    let mut s = session();
+    // a device that keeps its samples in memory has no ring (no stream to keep it over)
+    open(&mut s, "demo:?type=memory&lines=8");
+    assert!(!s.capture.form(Lang::En).modes.contains(&CaptureMode::Ring));
+    open(&mut s, "demo:?lines=8");
+    lines_a_b(&mut s);
+    assert!(s.capture.form(Lang::En).modes.contains(&CaptureMode::Ring));
+    cap(&mut s, K::SetMode(CaptureMode::Ring)).unwrap();
+    cap(&mut s, K::SetLength(Length::Seconds(0.002))).unwrap();
+    // no software trigger of its own: the ring is one (until stopped, its window at the end)
+    assert!(!s.capture.form(Lang::En).soft);
+    let req = s.capture.check(Lang::En).unwrap();
+    assert!(req.duration_s.is_none() && req.samples == 0);
+    let t = req.soft_trigger.as_ref().unwrap();
+    assert_eq!(t.condition.to_spec(), "end");
+    assert_eq!(t.pre, wireskein_capture::soft::Len::Samples(2000));
+    cap(&mut s, K::SetLength(Length::Seconds(0.0))).unwrap();
+    assert_eq!(s.capture.check(Lang::En).unwrap_err().field, Field::Length);
+    cap(&mut s, K::SetLength(Length::Seconds(0.002))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    let mut t = s.take_capture_task().unwrap();
+    let th = std::thread::spawn(move || {
+        t.run();
+        t
+    });
+    let t0 = std::time::Instant::now();
+    while s.capture.progress().unwrap().stage.is_none() && t0.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // until stopped: no end of its own, and no trigger to wait for ("trigger now" is not there)
+    assert_eq!(s.capture.progress().unwrap().fraction, None);
+    assert!(!s.capture.can_force());
+    cap(&mut s, K::Stop).unwrap();
+    let t = th.join().unwrap();
+    assert!(s.finish_capture_task(t));
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    // one part: the last 2000 samples, its trigger (the stop) at its end
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.parts.len(), 1);
+    let p = &d.parts[0];
+    assert_eq!((p.ticks, p.trigger_tick), (2000, Some(2000)));
+    assert!(p.tick0.unwrap() > 2000, "{:?}", p.tick0);
+}
+
 /// (feature `native`: saving to a file)
 #[cfg(feature = "native")]
 #[test]

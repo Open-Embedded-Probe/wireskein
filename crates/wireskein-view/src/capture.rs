@@ -47,10 +47,22 @@ pub enum CaptureMode {
     Repeat,
     /// sent as taken, for as long as asked (the host keeps up)
     Stream,
+    /// a stream until stopped, of which only the last `length` is kept (a ring on the host: the software trigger
+    /// `end`, `wireskein_capture::soft::Condition::End`); a device that streams
+    Ring,
 }
 
 impl CaptureMode {
-    pub const ALL: [CaptureMode; 3] = [CaptureMode::OneShot, CaptureMode::Repeat, CaptureMode::Stream];
+    pub const ALL: [CaptureMode; 4] = [
+        CaptureMode::OneShot,
+        CaptureMode::Repeat,
+        CaptureMode::Stream,
+        CaptureMode::Ring,
+    ];
+    /// Whether the device streams in it (a stream, or a ring over one).
+    pub fn streams(self) -> bool {
+        matches!(self, CaptureMode::Stream | CaptureMode::Ring)
+    }
     pub fn of(m: Mode) -> CaptureMode {
         match m {
             Mode::OneShot => CaptureMode::OneShot,
@@ -62,7 +74,7 @@ impl CaptureMode {
         match self {
             CaptureMode::OneShot => Mode::OneShot,
             CaptureMode::Repeat => Mode::Repeat,
-            CaptureMode::Stream => Mode::Stream,
+            CaptureMode::Stream | CaptureMode::Ring => Mode::Stream,
         }
     }
     /// The text key of its name.
@@ -71,6 +83,7 @@ impl CaptureMode {
             CaptureMode::OneShot => "cap.mode_oneshot",
             CaptureMode::Repeat => "cap.mode_repeat",
             CaptureMode::Stream => "cap.mode_stream",
+            CaptureMode::Ring => "cap.mode_ring",
         }
     }
 }
@@ -897,8 +910,9 @@ impl CaptureModel {
         let Some(r) = self.run.as_ref().filter(|_| self.capturing()) else {
             return false;
         };
-        r.settings.soft.is_some()
+        r.settings.soft.is_some() && r.settings.mode == CaptureMode::Stream
             || r.settings.trigger.is_some()
+                && !r.settings.mode.streams()
                 && self
                     .device
                     .as_ref()
@@ -937,7 +951,7 @@ impl CaptureModel {
     pub fn form(&self, lang: Lang) -> FormView {
         let s = &self.settings;
         let n = s.lines.iter().filter(|l| l.on).count();
-        let stream = s.mode == CaptureMode::Stream;
+        let stream = s.mode.streams();
         let Some(d) = self.device_for(&s.source) else {
             return FormView {
                 rates: rate_steps(200_000_000),
@@ -978,7 +992,7 @@ impl CaptureModel {
             rate_max,
             modes: CaptureMode::ALL
                 .into_iter()
-                .filter(|m| c.modes.contains(&m.mode()))
+                .filter(|m| c.modes.contains(&m.mode()) && (*m != CaptureMode::Ring || c.stream.is_some()))
                 .collect(),
             triggers: if stream { vec![] } else { c.triggers.clone() },
             pretrigger: memory.is_some_and(|m| m.pretrigger),
@@ -996,7 +1010,7 @@ impl CaptureModel {
                     .collect()
             },
             options: c.options.clone(),
-            soft: stream && c.stream.is_some(),
+            soft: s.mode == CaptureMode::Stream && c.stream.is_some(),
             problem: self.check(lang).err(),
         }
     }
@@ -1047,6 +1061,21 @@ impl CaptureModel {
                 req.samples = 0;
                 req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0 || soft.is_none());
             }
+            CaptureMode::Ring => {
+                // until stopped, the last `length` kept: one window at the stream's end
+                use wireskein_capture::soft::{Condition, Len, RING_BYTES, SoftTrigger};
+                req.samples = 0;
+                req.duration_s = None;
+                let mut t = SoftTrigger::new(Condition::End);
+                t.pre = Len::Samples(samples);
+                t.post = Len::Samples(1);
+                t.count = Some(1);
+                // the ring holds the length asked (twice over: the gate keeps half its bound for the pretrigger),
+                // and a margin for the pieces in flight
+                let bytes = samples.saturating_mul(on.len().max(1) as u64).div_ceil(8);
+                t.ring_bytes = Some(bytes.saturating_mul(2).saturating_add(4 << 20).max(RING_BYTES));
+                req.soft_trigger = Some(t);
+            }
             CaptureMode::Repeat => req.segments = Some(s.segments),
             CaptureMode::OneShot => {}
         }
@@ -1055,7 +1084,7 @@ impl CaptureModel {
             .map(|l| (l.name.trim().to_string(), l.id.clone(), None))
             .collect();
         if let Some(t) = &s.trigger
-            && s.mode != CaptureMode::Stream
+            && !s.mode.streams()
         {
             // on a logic line, or on an analog line at a voltage
             let name = match analog_name(&t.line) {
@@ -1069,7 +1098,7 @@ impl CaptureModel {
             if s.pretrigger > 0 {
                 req.pretrigger = Some(s.pretrigger);
             }
-        } else if s.pretrigger > 0 && s.mode != CaptureMode::Stream {
+        } else if s.pretrigger > 0 && !s.mode.streams() {
             return Err(p(Field::Pretrigger, "cap.pretrigger_alone"));
         }
         if let Some(f) = soft {
@@ -1098,7 +1127,7 @@ impl CaptureModel {
                 text: r.reason,
             })?;
         }
-        if s.mode == CaptureMode::Stream && !s.save_to.trim().is_empty() {
+        if s.mode.streams() && !s.save_to.trim().is_empty() {
             // a stream's lines are put together beside where it is written (as `wireskein capture` does)
             let full = std::path::Path::new(s.save_to.trim());
             req.spool_dir = full
@@ -1146,11 +1175,12 @@ impl CaptureModel {
                 },
             })
             .collect();
-        if !c.modes.is_empty() && !c.modes.contains(&s.mode.mode()) {
-            s.mode = CaptureMode::of(c.modes[0]);
+        if !c.modes.is_empty() && !c.modes.contains(&s.mode.mode()) || s.mode == CaptureMode::Ring && c.stream.is_none()
+        {
+            s.mode = CaptureMode::of(c.modes.first().copied().unwrap_or(Mode::OneShot));
         }
         let n = s.lines.iter().filter(|l| l.on).count().max(1);
-        let max = c.max_rate(n, s.mode == CaptureMode::Stream);
+        let max = c.max_rate(n, s.mode.streams());
         if let Some(m) = max
             && s.rate_hz > m
         {
@@ -1247,7 +1277,7 @@ impl CaptureModel {
             C::SetLength(l) => self.settings.length = l,
             C::SetMode(m) => {
                 self.settings.mode = m;
-                if m == CaptureMode::Stream && matches!(self.settings.length, Length::Samples(_)) {
+                if m.streams() && matches!(self.settings.length, Length::Samples(_)) {
                     let secs = self.settings.length.seconds(self.settings.rate_hz);
                     self.settings.length = Length::Seconds(secs);
                 }
@@ -1404,6 +1434,7 @@ impl CaptureModel {
                 .length
                 .samples(s.rate_hz)
                 .max(if s.soft.is_some() { s.rate_hz } else { 0 }),
+            CaptureMode::Ring => s.length.samples(s.rate_hz),
             CaptureMode::Repeat => req.samples.saturating_mul(s.segments.max(1)),
             CaptureMode::OneShot => req.samples,
         } as crate::Tick;
@@ -1532,6 +1563,8 @@ impl CaptureModel {
         let stage = last.map(|p| p.stage);
         let fraction = match (last, r.settings.mode) {
             (_, _) if matches!(r.state, RunState::Done { .. }) => Some(1.0),
+            // until stopped: no end to be a fraction of
+            (_, CaptureMode::Ring) => None,
             (Some(p), _) if p.of_bytes.is_some_and(|o| o > 0) => {
                 Some((p.bytes as f64 / p.of_bytes.unwrap_or(1) as f64).clamp(0.0, 1.0))
             }

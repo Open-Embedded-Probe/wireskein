@@ -194,3 +194,10 @@ at the newest sample (counted in `meta.soft_trigger.forced`); a device's own tri
 (`force_trigger` in its caps' extra: the demo device's memory type, and an OEP probe whose capture declares the
 op force: a one-shot, the segment a repeat waits for, and an analog capture's group event). In code:
 `Ctl::force_trigger`.
+
+**A ring** (the spec `end`): nothing is looked for while the stream runs; when it ends (its `--duration`, or a stop)
+one window of the last `--pretrigger` samples is kept, its trigger (`meta.trigger_tick`) at the end - the last
+seconds before whatever made you stop. `wireskein-rs capture ... --soft-trigger end --pretrigger 5s` (no
+`--duration`: until stopped). The ring holds that much in memory (half of a 64 MiB ring from the CLI, so many samples of so many lines;
+Python's `ring_bytes` for more; the desktop app sizes it from the length). The desktop app's capture panel has it as the mode *Ring (the last kept)*: a stream until
+stopped of which the length asked is kept. Until it stops nothing is drawn (the live view shows windows only).

@@ -417,6 +417,11 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             }
         });
         ui.end_row();
+        if s.mode == CaptureMode::Ring {
+            ui.label("");
+            ui.label(RichText::new(t(cx, "cap.ring_hint")).color(pal.dim).small());
+            ui.end_row();
+        }
         if s.mode == CaptureMode::Repeat {
             ui.label(t(cx, "cap.segments"));
             let mut n = s.segments;

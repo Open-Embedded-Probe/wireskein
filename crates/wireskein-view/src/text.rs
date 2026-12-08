@@ -470,6 +470,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.mode_oneshot", "One-shot", "1 回"),
     ("cap.mode_repeat", "Repeat (segments)", "繰り返し（区切って）"),
     ("cap.mode_stream", "Stream", "流し"),
+    ("cap.mode_ring", "Ring (the last kept)", "輪（最後だけ残す）"),
+    (
+        "cap.ring_hint",
+        "Streams until stopped; only the last of this length is kept",
+        "止めるまで流し、最後のこの長さだけを残す",
+    ),
     ("cap.segments", "Segments", "区切りの数"),
     ("cap.trigger", "Trigger", "トリガ"),
     ("cap.trigger_none", "none (at once)", "なし（すぐ取る）"),

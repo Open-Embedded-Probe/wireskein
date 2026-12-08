@@ -166,6 +166,9 @@ pub enum Condition {
     Pattern(Vec<Stage>),
     /// a decoded value: (value & mask) == (want & mask)
     Decoded { proto: Proto, value: u64, mask: u64 },
+    /// the stream's end (spec `end`): nothing looked for while it runs; when it ends (its duration, or a stop) one
+    /// window of the samples before it is kept - a ring capture, the last `pre` samples (`post` not used)
+    End,
 }
 
 /// How long: samples, or seconds at the capture's rate.
@@ -305,7 +308,13 @@ impl SoftTrigger {
         }
         let rate = rate_hz as f64;
         let post = self.post.samples(rate);
-        if post == 0 {
+        if self.condition == Condition::End && self.pre.samples(rate) == 0 {
+            return Err(Refused::new(
+                Field::Length,
+                "a ring capture (software trigger end): the samples it keeps must be 1 or more",
+            ));
+        }
+        if post == 0 && self.condition != Condition::End {
             return Err(Refused::new(
                 Field::Length,
                 "software trigger: the samples after it must be 1 or more",
@@ -448,6 +457,9 @@ impl Condition {
         let s = spec.trim();
         if s.is_empty() {
             return Err("software trigger: an empty spec".into());
+        }
+        if s.eq_ignore_ascii_case("end") {
+            return Ok(Condition::End);
         }
         for p in ["uart(", "i2c(", "spi("] {
             if s.to_ascii_lowercase().starts_with(p) {
@@ -659,6 +671,7 @@ impl Condition {
                 })
                 .collect::<Vec<_>>()
                 .join("; "),
+            Condition::End => "end".into(),
             Condition::Decoded { proto, value, mask } => {
                 let v = if *mask == u64::MAX || matches!(proto, Proto::I2c { .. }) && *mask == 0x7f {
                     format!("0x{value:x}")
@@ -739,6 +752,7 @@ impl Condition {
                     }
                 }
             }
+            Condition::End => {}
             Condition::Decoded { proto, .. } => match proto {
                 Proto::Uart { line, .. } => add(line),
                 Proto::I2c { scl, sda, .. } => {
@@ -775,6 +789,14 @@ trait Watch: Send {
     }
     /// The stream ended: what it still holds read.
     fn flush(&mut self, _out: &mut Vec<i64>) {}
+}
+
+/// The stream's end's: nothing while it runs (the gate opens its window at the end).
+struct Never;
+
+impl Watch for Never {
+    fn reset(&mut self, _t: i64, _levels: u64) {}
+    fn event(&mut self, _t: i64, _changed: u64, _before: u64, _after: u64, _out: &mut Vec<i64>) {}
 }
 
 /// A stage of a pattern as masks over the lines read.
@@ -1344,6 +1366,7 @@ impl Evaluator {
             Condition::Decoded { proto, value, mask } => {
                 Box::new(DecodedM::new(proto, *value, *mask, read.clone(), rate_hz)?)
             }
+            Condition::End => Box::new(Never),
         };
         Ok(Evaluator {
             d: vec![0; cols.len()],
@@ -1904,10 +1927,37 @@ impl Gate {
                 std::thread::sleep(Duration::from_millis(2));
             }
             self.step(out, false);
+            if self.run.trigger.condition == Condition::End {
+                self.at_end(out);
+            }
             self.step(out, true);
         }
         self.shared.stop.store(true, Ordering::Relaxed);
         self.report();
+    }
+
+    /// The stream's end of a ring capture (`Condition::End`): one window of the last `pre` samples the ring holds
+    /// (a window open already, forced, is left to close as it is).
+    fn at_end(&mut self, out: &mut Vec<Out>) {
+        let Some(x) = self.ring_end().filter(|&x| x > self.rearm) else {
+            return;
+        };
+        if !matches!(self.state, State::Waiting) {
+            return;
+        }
+        let o = self.ring.front().map_or(x, |p| p.t);
+        let ws = (x - self.pre).max(self.rearm).max(o);
+        if ws > x - self.pre {
+            self.run.with(|r| r.short_pre += 1);
+        }
+        self.shared.found.fetch_add(1, Ordering::Relaxed);
+        out.push(Out::Open { tick0: ws, trigger: x });
+        self.state = State::Window {
+            trigger: x,
+            w: ws,
+            end: x,
+        };
+        self.step(out, false);
     }
 
     /// The evaluator's counts into the run's report.

@@ -190,3 +190,11 @@ Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1",
 （`meta.soft_trigger.forced` に数える）、機材のトリガはできる機材だけ（caps の extra の `force_trigger`: デモの機材の
 メモリ型と、取り込みが op の force を持つと言う OEP のプローブ。1 回撮り、繰り返しで待っている区画、アナログの組の
 出来事に効く）。コードでは `Ctl::force_trigger`。
+
+**輪**（仕様 `end`）: 流している間は何も探さず、終わったとき（`--duration`、または止めたとき）に最後の `--pretrigger` の
+サンプルを 1 つの窓として残し、そのトリガ（`meta.trigger_tick`）を終わりに置きます。止めたきっかけの前の最後の数秒です。
+`wireskein-rs capture ... --soft-trigger end --pretrigger 5s`（`--duration` なし: 止めるまで）。輪はその分をメモリに
+持ちます（CLI では 64 MiB の輪の半分まで。Python は `ring_bytes` で増やせる。デスクトップの
+アプリは長さから決める）。デスクトップのアプリの取り込みの
+パネルではモード「輪（最後だけ残す）」: 止めるまで流し、決めた長さだけを残します。止めるまでは描きません（取りながら
+見るのは窓だけ）。

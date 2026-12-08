@@ -212,6 +212,48 @@ fn a_stopped_capture_keeps_what_came() {
 }
 
 #[test]
+fn a_ring_keeps_the_last_samples_at_the_end() {
+    // the stream's end (its duration): one window of the last 1000 samples, the trigger at the end
+    let dir = scratch("ring");
+    let mut r = req(3, 6, 1_000_000, "end", 1000, 1, Some(1), &dir);
+    r.duration_s = Some(0.05);
+    let a = reg()
+        .capture("demo:?lines=8", &r, &Open::new("t"), &Ctl::new())
+        .unwrap();
+    assert!(a.lost.is_empty(), "{:?}", a.lost);
+    // (the demo sends in pieces: its end at the duration or a little past it)
+    let w = windows(&a, &[3, 6]);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!((w[0].1, w[0].2), (1000, 1000));
+    assert!(w[0].0 >= 49_000, "{w:?}");
+    let m = &a.meta["soft_trigger"];
+    assert_eq!((m["spec"].as_str(), m["kept"].as_u64()), (Some("end"), Some(1)));
+    clean(&a, &dir);
+    // until stopped: the last 2000 samples before the stop, wherever it came
+    let dir = scratch("ring-stop");
+    let mut r = req(3, 6, 1_000_000, "end", 2000, 1, None, &dir);
+    r.duration_s = Some(10.0);
+    let ctl = Ctl::new();
+    let c2 = ctl.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        c2.stop();
+    });
+    let t = Instant::now();
+    let a = reg().capture("demo:?lines=8", &r, &Open::new("t"), &ctl).unwrap();
+    assert!(t.elapsed() < Duration::from_secs(5));
+    let w = windows(&a, &[3, 6]);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!((w[0].1, w[0].2), (2000, 2000));
+    assert!(w[0].0 > 10_000, "{w:?}");
+    clean(&a, &dir);
+    // nothing to keep is refused
+    let r = req(3, 6, 1_000_000, "end", 0, 1, Some(1), &dir);
+    assert!(r.check().unwrap_err().to_string().contains("ring"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_watcher_sees_the_windows_only() {
     let dir = scratch("live");
     let r = req(3, 6, 1_000_000, "A=rise,B=1", 20, 100, Some(2), &dir);
