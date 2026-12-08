@@ -295,7 +295,7 @@ fn join(a: &str, sep: char, b: &str) -> String {
 fn value_at(a: &AnalogLine, t: f64) -> f64 {
     let x = (t - a.t0) / a.dt;
     let n = a.values.len();
-    if n == 0 || !(x >= -1e-9) || x > (n - 1) as f64 + 1e-9 {
+    if n == 0 || x.is_nan() || x < -1e-9 || x > (n - 1) as f64 + 1e-9 {
         return f64::NAN;
     }
     let i = (x.floor() as usize).min(n - 1);

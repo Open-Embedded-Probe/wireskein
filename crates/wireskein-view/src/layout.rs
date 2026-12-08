@@ -584,8 +584,10 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let mut l = Layout::default();
-        l.order = vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")];
+        let mut l = Layout {
+            order: vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")],
+            ..Default::default()
+        };
         let pq = ["P".to_string(), "Q".to_string()];
         assert!(l.move_rows(&pq, true));
         assert_eq!(names(&l), "P a Q bus b");

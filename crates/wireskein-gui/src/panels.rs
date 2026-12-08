@@ -979,13 +979,13 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         });
     }
-    if let Some(c) = add_math {
-        if cx.run(c) {
-            ui.data_mut(|d| {
-                d.remove::<String>(nid);
-                d.remove::<String>(eid);
-            });
-        }
+    if let Some(c) = add_math
+        && cx.run(c)
+    {
+        ui.data_mut(|d| {
+            d.remove::<String>(nid);
+            d.remove::<String>(eid);
+        });
     }
     for g in &layout.groups {
         ui.horizontal(|ui| {
