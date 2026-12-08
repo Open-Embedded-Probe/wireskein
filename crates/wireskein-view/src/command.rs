@@ -518,6 +518,13 @@ pub enum Command {
         keys: Vec<String>,
         up: bool,
     },
+    /// rows dropped in a list (the channels panel, the names beside the waves): `rows` taken out, their order kept,
+    /// and put together just before the row `before` (if that is one of them, the first after it that is not), at the
+    /// end with `None`
+    MoveRowsBefore {
+        rows: Vec<RowKey>,
+        before: Option<RowKey>,
+    },
     AddGroup {
         name: String,
         members: Vec<String>,

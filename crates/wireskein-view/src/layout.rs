@@ -318,6 +318,29 @@ impl Layout {
         moved
     }
 
+    /// The rows `rows` (those in the order; theirs kept) taken out and put back together just before the row
+    /// `before` (or, if that is one of them, the first row after it that is not), at the end with `None`. A
+    /// drop in a list. Whether the order changed.
+    pub fn move_rows_before(&mut self, rows: &[RowKey], before: Option<&RowKey>) -> bool {
+        let old = self.order.clone();
+        let taken = |r: &RowKey| rows.contains(r);
+        // the row they go before: `before`, or past the moved ones after it
+        let anchor = before.and_then(|b| {
+            let i = old.iter().position(|r| r == b)?;
+            old[i..].iter().find(|r| !taken(r)).cloned()
+        });
+        let (moved, mut rest): (Vec<RowKey>, Vec<RowKey>) = old.iter().cloned().partition(|r| taken(r));
+        if moved.is_empty() {
+            return false;
+        }
+        let at = anchor
+            .and_then(|a| rest.iter().position(|r| *r == a))
+            .unwrap_or(rest.len());
+        rest.splice(at..at, moved);
+        self.order = rest;
+        self.order != old
+    }
+
     /// A new group of channels; its id.
     pub fn add_group(&mut self, name: &str, members: Vec<String>) -> GroupId {
         let id = GroupId(self.fresh());
@@ -601,5 +624,33 @@ mod tests {
         assert!(l.move_rows(&pq, false));
         assert_eq!(names(&l), "a bus b P Q");
         assert!(!l.move_rows(&pq, false));
+    }
+
+    #[test]
+    fn rows_dropped_before_a_row() {
+        let ch = |k: &str| RowKey::Channel(k.into());
+        let names = |l: &Layout| {
+            l.order
+                .iter()
+                .map(|r| match r {
+                    RowKey::Channel(k) => k.clone(),
+                    RowKey::Bus(_) => "bus".into(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut l = Layout::default();
+        l.order = vec![ch("a"), ch("P"), RowKey::Bus(BusId(1)), ch("Q"), ch("b")];
+        // one row down past two
+        assert!(l.move_rows_before(&[ch("a")], Some(&ch("Q"))));
+        assert_eq!(names(&l), "P bus a Q b");
+        // two together to the top, their order kept
+        assert!(l.move_rows_before(&[ch("Q"), ch("P")], Some(&ch("P"))));
+        assert_eq!(names(&l), "P Q bus a b");
+        // before one of them: past it to the next not moved
+        assert!(!l.move_rows_before(&[ch("P"), ch("Q")], Some(&ch("Q"))));
+        assert!(l.move_rows_before(&[ch("P"), RowKey::Bus(BusId(1))], None));
+        assert_eq!(names(&l), "Q a b P bus");
+        assert!(!l.move_rows_before(&[ch("x")], None));
     }
 }

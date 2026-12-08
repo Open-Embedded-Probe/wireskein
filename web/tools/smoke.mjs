@@ -209,6 +209,24 @@ function check(ok, what) {
   await typeIn('table.channels input.math-expr', '');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0)), 'math: let go');
   check((await colours(page)) > 4, 'synth: still drawn after the math line');
+  // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first
+  const order0 = await page.evaluate(() => (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel ?? `bus${r.Bus}`));
+  await page.evaluate(() => {
+    const rows = document.querySelectorAll('table.channels tbody tr');
+    const last = rows[rows.length - 1];
+    const first = rows[0];
+    const dt = new DataTransfer();
+    last.querySelector('td.handle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    const r = first.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 4, clientY: r.top + 2 };
+    first.dispatchEvent(new DragEvent('dragover', at));
+    first.dispatchEvent(new DragEvent('drop', at));
+  });
+  const want = [order0[order0.length - 1], ...order0.slice(0, -1)].join(' ');
+  check(
+    await until(() => page.evaluate((w) => (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel ?? `bus${r.Bus}`).join(' ') === w, want)),
+    `channels: a row dragged to the top (${order0.join(' ')} -> ${want})`,
+  );
   await page.close();
 }
 

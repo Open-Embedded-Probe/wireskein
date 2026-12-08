@@ -496,6 +496,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("ui.math_add", "Add", "足す"),
     ("ui.picked_up", "The picked lines up a place", "選んだ線を 1 つ上へ"),
+    (
+        "ui.drag_row",
+        "Drag to move the line (the picked lines go with a picked one)",
+        "ドラッグで線を動かす（選んだ線なら選んだ線を全部）",
+    ),
     ("ui.picked_down", "The picked lines down a place", "選んだ線を 1 つ下へ"),
     ("ui.math_name", "name", "名前"),
     ("msg.math", "The expression is not read", "式を読めない"),

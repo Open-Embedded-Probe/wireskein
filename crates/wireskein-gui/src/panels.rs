@@ -654,9 +654,16 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     let picked = egui::Id::unique("channels-picked");
     let mut sel: Vec<String> = ui.data(|d| d.get_temp(picked)).unwrap_or_default();
     let n_rows = layout.order.len();
+    // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower);
+    // a picked line takes the other picked lines with it
+    let mut drop: Option<(RowKey, Option<RowKey>)> = None;
     for (i, row) in layout.order.iter().enumerate() {
-        ui.push_id(i, |ui| {
+        let line = ui.push_id(i, |ui| {
             ui.horizontal(|ui| {
+                let handle = ui
+                    .add(egui::Label::new("↕").sense(egui::Sense::drag()))
+                    .on_hover_text(tr(cx, "ui.drag_row"));
+                handle.dnd_set_drag_payload(row.clone());
                 if ui.small_button("▲").clicked() && i > 0 {
                     cmds.push(Command::MoveRow {
                         row: row.clone(),
@@ -891,8 +898,26 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     }
                 }
-            });
+            })
+            .response
         });
+        let r = line.inner;
+        if let (Some(_), Some(p)) = (r.dnd_hover_payload::<RowKey>(), ui.ctx().pointer_interact_pos()) {
+            let upper = p.y < r.rect.center().y;
+            let y = if upper { r.rect.top() } else { r.rect.bottom() };
+            ui.painter().hline(r.rect.x_range(), y, egui::Stroke::new(2.0, cx.u.pal.accent));
+            if let Some(dragged) = r.dnd_release_payload::<RowKey>() {
+                let before = if upper { Some(row.clone()) } else { layout.order.get(i + 1).cloned() };
+                drop = Some(((*dragged).clone(), before));
+            }
+        }
+    }
+    if let Some((dragged, before)) = drop {
+        let rows = match &dragged {
+            RowKey::Channel(k) if sel.contains(k) => sel.iter().map(|k| RowKey::Channel(k.clone())).collect(),
+            _ => vec![dragged],
+        };
+        cmds.push(Command::MoveRowsBefore { rows, before });
     }
     ui.separator();
     ui.horizontal_wrapped(|ui| {

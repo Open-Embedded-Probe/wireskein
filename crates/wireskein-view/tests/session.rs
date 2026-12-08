@@ -375,6 +375,26 @@ fn layout_groups_buses_and_hidden_channels() {
     })
     .unwrap();
     assert_eq!(s.layout.order[0], RowKey::Channel("g".into()));
+    // dropped in a list: g after clk (before what follows it), then back before clk; a row not there refused
+    s.apply(Command::MoveRowsBefore {
+        rows: vec![RowKey::Channel("g".into())],
+        before: s.layout.order.get(2).cloned(),
+    })
+    .unwrap();
+    assert_eq!(s.layout.order[1], RowKey::Channel("g".into()));
+    s.apply(Command::MoveRowsBefore {
+        rows: vec![RowKey::Channel("g".into())],
+        before: Some(s.layout.order[0].clone()),
+    })
+    .unwrap();
+    assert_eq!(s.layout.order[0], RowKey::Channel("g".into()));
+    for (rows, before) in [
+        (vec![RowKey::Channel("nope".into())], None),
+        (vec![], None),
+        (vec![RowKey::Channel("g".into())], Some(RowKey::Channel("nope".into()))),
+    ] {
+        assert!(s.apply(Command::MoveRowsBefore { rows, before }).is_err());
+    }
     assert!(
         s.apply(Command::AddBus {
             name: "x".into(),

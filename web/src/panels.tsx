@@ -148,6 +148,43 @@ export function ChannelsPanel() {
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
   const toggle = (k: string, on: boolean) => setPicked((p) => (on ? [...p, k] : p.filter((x) => x !== k)));
   const mathOf = (k: string) => ((lay()?.math ?? []) as { name: string; expr: string }[]).find((m) => m.name === k);
+  // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower); a picked
+  // line takes the other picked lines with it. The row held is a plain value (read in the same tick as the drop).
+  type Row = { Channel?: string; Bus?: number };
+  let dragged: Row | null = null;
+  const [dropAt, setDropAt] = createSignal<{ i: number; upper: boolean } | null>(null);
+  const upperHalf = (e: DragEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2;
+  };
+  const dragFrom = (row: Row) => ({
+    draggable: true,
+    onDragStart: (e: DragEvent) => {
+      dragged = row;
+      e.dataTransfer?.setData('text/plain', row.Channel ?? `bus ${row.Bus}`);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    },
+    onDragEnd: () => ((dragged = null), setDropAt(null)),
+  });
+  const dropOn = (i: () => number) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!dragged) return;
+      e.preventDefault();
+      setDropAt({ i: i(), upper: upperHalf(e) });
+    },
+    onDrop: (e: DragEvent) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const order: Row[] = lay()?.order ?? [];
+      const before = upperHalf(e) ? order[i()] : (order[i() + 1] ?? null);
+      const p = picked();
+      const rows = dragged.Channel !== undefined && p.includes(dragged.Channel) ? p.map((k) => ({ Channel: k })) : [dragged];
+      cmd({ MoveRowsBefore: { rows, before } });
+      dragged = null;
+      setDropAt(null);
+    },
+  });
+  const dropClass = (i: () => number) => ({ 'drop-before': dropAt()?.i === i() && dropAt()!.upper, 'drop-after': dropAt()?.i === i() && !dropAt()!.upper });
   // a math line added: its name (empty: M1, M2, ...) and expression as typed (read from the fields: a click may come
   // in the same tick as the last key), the fields emptied once it is made
   let mathName!: HTMLInputElement;
@@ -176,7 +213,7 @@ export function ChannelsPanel() {
       <Dim>{t('ui.channels_hint')}</Dim>
       <table class="grid channels">
         <thead>
-          <tr><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th title={t('ui.glitch_hint')}>{t('ui.glitch')}</th><th>{t('ui.shown')}</th><th /></tr>
+          <tr><th /><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th title={t('ui.glitch_hint')}>{t('ui.glitch')}</th><th>{t('ui.shown')}</th><th /></tr>
         </thead>
         <tbody>
           <For each={lay()?.order ?? []}>
@@ -190,7 +227,8 @@ export function ChannelsPanel() {
                 const made = () => derived().find((x) => x.name === k);
                 const def = () => (c()?.analog ? derived().find((x) => x.name === `${k}_d` && x.from === k) : made());
                 return (
-                  <tr>
+                  <tr class={dropClass(i)} {...dropOn(i)}>
+                    <td class="handle" title={t('ui.drag_row')} {...dragFrom(row)}>↕</td>
                     <td><input type="checkbox" checked={picked().includes(k)} onChange={(e) => toggle(k, e.currentTarget.checked)} /></td>
                     <td><input type="color" value={c() ? hexOf(c().color) : '#888888'} onChange={(e) => cmd({ SetChannelColor: { key: k, color: rgbOf(e.currentTarget.value) } })} /></td>
                     <td><input class="name" value={c()?.label ?? k} placeholder={k} onChange={(e) => cmd({ RenameChannel: { key: k, name: e.currentTarget.value || null } })} /></td>
@@ -226,7 +264,8 @@ export function ChannelsPanel() {
               }
               const b = () => (lay()?.buses ?? []).find((x: { id: number }) => x.id === row.Bus);
               return (
-                <tr class="bus">
+                <tr class={{ bus: true, ...dropClass(i) }} {...dropOn(i)}>
+                  <td class="handle" title={t('ui.drag_row')} {...dragFrom(row)}>↕</td>
                   <td />
                   <td>{t('ui.bus')}</td>
                   <td>{b()?.name} ({(b()?.lines ?? []).join(' ')})</td>

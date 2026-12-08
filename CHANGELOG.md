@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Rows dragged in the channels panel (docs/interface.md §7, gui-study §18.67), in both apps: a row's handle (↕) dragged onto another row puts it before that row (its upper half) or after it (its lower), a line between the rows showing where; a picked line takes all the picked lines with it, their order kept (`Command::MoveRowsBefore`, `Layout::move_rows_before`)
+- (JA) チャンネルのパネルの行をドラッグで並べ替え（docs/interface.ja.md §7、gui-study §18.67）。両方のアプリで: 行の取っ手（↕）をほかの行に落とすと、上半分ならその前、下半分なら後へ（落ちる所に線）。選んだ線をドラッグすると選んだ線を全部、その順のまま（`Command::MoveRowsBefore`、`Layout::move_rows_before`）。
 - (EN) The lines picked in the channels panel moved together (docs/interface.md §7, gui-study §18.66), in both apps: ▲ ▼ beside *Picked* moves them a place up or down, each past the row before (after) it that is not picked, their order among themselves kept (`Command::MoveChannels`, `Layout::move_rows`).
 - (JA) チャンネルのパネルで選んだ線をまとめて動かす（docs/interface.ja.md §7、gui-study §18.66）。両方のアプリで: 「選んだ線」の横の ▲ ▼ で 1 つ上・下へ。選んでいない前（後）の行を 1 つ越え、選んだ線どうしの順は保つ（`Command::MoveChannels`、`Layout::move_rows`）。
 - (EN) `convert IN OUT.csv` writes the digital lines the recording's `view/layout.json` makes by a threshold too (docs/interface.md §2, gui-study §18.65), in both command lines, the same text: after the recording's logic lines, from the analog lines' values as shown, changing at the ticks their samples are written at (`csv::thresholds_of_layout`, `capture_csv_view`, `write_csv_view`; Python's `_engine.csvio.thresholds_of_layout`, `threshold_edges`); one named as a line of the recording's, or from a line that is not one of its analog ones (a math line: the command lines make none), left out.

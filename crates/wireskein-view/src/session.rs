@@ -3476,6 +3476,17 @@ impl Session {
                 self.check_channels(&keys)?;
                 self.layout.move_rows(&keys, up);
             }
+            C::MoveRowsBefore { rows, before } => {
+                if rows.is_empty()
+                    || rows
+                        .iter()
+                        .chain(before.as_ref())
+                        .any(|r| !self.layout.order.contains(r))
+                {
+                    return Err("no such row".into());
+                }
+                self.layout.move_rows_before(&rows, before.as_ref());
+            }
             C::AddGroup { name, members } => {
                 self.check_channels(&members)?;
                 self.layout.add_group(&name, members);
