@@ -3349,6 +3349,46 @@ impl Session {
                 }
                 self.rederive();
             }
+            C::SetMath { name, expr } => {
+                let d = self.doc()?;
+                let made = |n: &str| self.layout.math.iter().any(|m| m.name == n);
+                let line = |n: &str| d.lines.iter().any(|l| l.name == n) || d.analog.iter().any(|a| a.name == n);
+                let name = name
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| crate::math::fresh_name(&|n| made(n) || line(n)));
+                if line(&name) && !made(&name) {
+                    return Err(format!("{name} is a line of the recording"));
+                }
+                let expr = expr.trim();
+                if expr.is_empty() {
+                    if !made(&name) {
+                        return Err(format!("no math line {name}"));
+                    }
+                    self.layout.math.retain(|m| m.name != name);
+                } else {
+                    let e = crate::math::parse(expr)
+                        .map_err(|e| format!("{}: {e}", crate::text::tr("msg.math", self.lang)))?;
+                    // the lines it names: the recording's analog lines, and the math lines before it
+                    let at = self.layout.math.iter().position(|m| m.name == name);
+                    let before = &self.layout.math[..at.unwrap_or(self.layout.math.len())];
+                    let own = &d.analog[..d.n_own_analog()];
+                    for n in &e.lines {
+                        if !own.iter().any(|a| a.name == *n) && !before.iter().any(|m| m.name == *n) {
+                            return Err(format!("{n} is not an analog line made before {name}"));
+                        }
+                    }
+                    let m = crate::math::Math {
+                        name,
+                        expr: expr.to_string(),
+                    };
+                    match at {
+                        Some(i) => self.layout.math[i] = m,
+                        None => self.layout.math.push(m),
+                    }
+                }
+                self.rederive();
+            }
             C::ScaleAnalog { key, zoom, at, pan } => {
                 let [lo, hi] = self.analog_scale(&key)?;
                 let r = crate::analog::scaled(lo, hi, zoom, at, pan);
@@ -3496,10 +3536,9 @@ impl Session {
 
             C::SetLang(l) => self.lang = l,
             C::SetLayout(l) => {
-                self.layout = match &self.doc {
-                    Some(d) => fit_layout(l, d),
-                    None => l,
-                };
+                self.layout = l;
+                // its math and derived lines made (before it is fitted: their channels kept)
+                self.rederive();
             }
             C::SetKeymap(mut k) => {
                 k.bindings.retain(|(_, id)| command::info(&id.0).is_some());
@@ -3561,21 +3600,28 @@ impl Session {
         }
         self.tiles.clear();
         self.measures.key = None;
-        // a line made from it by a threshold in its unit as shown: made again
-        if self.layout.derived.iter().any(|x| x.from == key) {
+        // a line made from it by a threshold or an expression in its unit as shown: made again
+        if self.layout.derived.iter().any(|x| x.from == key) || self.layout.math.iter().any(|m| names_line(m, key)) {
             self.rederive();
         }
         Ok(())
     }
 
-    /// The derived lines made again as the layout has them (`derive`): their channels added or let go, their
-    /// summaries built, what was read of the lines before let go, the reading done again.
+    /// The math and derived lines made again as the layout has them (`derive`): their channels added or let go,
+    /// their summaries built, what was read of the lines before let go, the reading done again.
     fn rederive(&mut self) {
         let Some(d) = self.doc.as_mut() else { return };
-        if !derive(&self.layout, d) {
+        let (math, digital) = derive(&self.layout, d);
+        self.layout = fit_layout(std::mem::take(&mut self.layout), d);
+        // the math lines' probe, offset and unit (theirs from their lines')
+        analog_maps(&self.layout, d);
+        if math {
+            self.tiles.clear();
+            self.measures.key = None;
+        }
+        if !digital {
             return;
         }
-        self.layout = fit_layout(std::mem::take(&mut self.layout), d);
         let jobs = d.summary_jobs_from(d.n_own_lines());
         let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
         for j in jobs {
@@ -3816,6 +3862,7 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
         .chain(d.analog.iter().map(|a| a.name.as_str()))
         .collect();
     let analog: Vec<&str> = d.analog.iter().map(|a| a.name.as_str()).collect();
+    l.math.retain(|m| analog.contains(&m.name.as_str()));
     l.derived.retain(|x| analog.contains(&x.from.as_str()));
     l.channels.retain(|c| names.contains(&c.key.as_str()));
     l.order.retain(|r| match r {
@@ -3833,9 +3880,36 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
     l
 }
 
-/// The digital lines the layout makes from analog ones (`Layout::derived`) made in `doc`, their thresholds on the
-/// samples as they are (the analog lines' probe and offset as the layout has them); whether they changed.
-fn derive(layout: &Layout, doc: &mut Document) -> bool {
+/// Whether math line `m`'s expression names line `key`.
+fn names_line(m: &crate::math::Math, key: &str) -> bool {
+    crate::math::parse(&m.expr).is_ok_and(|e| e.lines.iter().any(|n| n == key))
+}
+
+/// An analog line's probe and offset as the layout has them.
+fn map_of(layout: &Layout, key: &str) -> (f64, f64) {
+    let c = layout.style(key);
+    (
+        c.and_then(|c| c.probe).unwrap_or(1.0),
+        c.and_then(|c| c.offset).unwrap_or(0.0),
+    )
+}
+
+/// The analog lines the layout makes by an expression (`Layout::math`), then the digital lines it makes from
+/// analog ones (`Layout::derived`) made in `doc`, on the samples as they are (the analog lines' probe and offset as
+/// the layout has them); whether each changed.
+fn derive(layout: &Layout, doc: &mut Document) -> (bool, bool) {
+    let math = layout
+        .math
+        .iter()
+        .filter_map(|m| m.raw(|n| map_of(layout, n)))
+        .collect();
+    let unit_of = |a: &crate::analog::AnalogLine| {
+        layout
+            .style(&a.name)
+            .and_then(|c| c.unit.clone())
+            .unwrap_or_else(|| a.own_unit.clone())
+    };
+    let math = doc.set_math(math, &unit_of);
     let raw = layout
         .derived
         .iter()
@@ -3846,7 +3920,7 @@ fn derive(layout: &Layout, doc: &mut Document) -> bool {
             d.raw(g, o)
         })
         .collect();
-    doc.set_derived(raw)
+    (math, doc.set_derived(raw))
 }
 
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).

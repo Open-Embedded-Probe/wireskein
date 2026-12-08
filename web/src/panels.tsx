@@ -147,6 +147,16 @@ export function ChannelsPanel() {
   const lay = () => st()?.layout;
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
   const toggle = (k: string, on: boolean) => setPicked((p) => (on ? [...p, k] : p.filter((x) => x !== k)));
+  const mathOf = (k: string) => ((lay()?.math ?? []) as { name: string; expr: string }[]).find((m) => m.name === k);
+  // a math line added: its name (empty: M1, M2, ...) and expression as typed (read from the fields: a click may come
+  // in the same tick as the last key), the fields emptied once it is made
+  let mathName!: HTMLInputElement;
+  let mathExpr!: HTMLInputElement;
+  const addMath = () =>
+    mathExpr.value.trim() &&
+    cmd({ SetMath: { name: mathName.value.trim() || null, expr: mathExpr.value } }).then((o) => {
+      if (o.ok) mathName.value = mathExpr.value = '';
+    });
   return (
     <Show when={st()?.doc} fallback={<None />}>
       <div class="row wrap">
@@ -196,6 +206,11 @@ export function ChannelsPanel() {
                         <input class="offset" style={{ width: '4em' }} title={`${t('ui.analog_offset')}: ${t('ui.analog_offset_hint')}`} placeholder={t('ui.analog_offset')} value={c()?.offset ? `${c().offset > 0 ? '+' : ''}${c().offset}` : ''} onChange={(e) => cmd({ SetAnalogOffset: { key: k, offset: e.currentTarget.value } })} />
                         <input class="unit" style={{ width: '3em' }} title={`${t('ui.analog_unit')}: ${t('ui.analog_unit_hint')}`} placeholder={t('ui.analog_unit')} value={c()?.unit ?? ''} onChange={(e) => cmd({ SetAnalogUnit: { key: k, unit: e.currentTarget.value } })} />
                       </Show>
+                      {/* a math line: its expression (empty: let go) */}
+                      <Show when={mathOf(k)}>
+                        <span>=</span>
+                        <input class="math-expr" style={{ width: '9em' }} title={`${t('ui.math')}: ${t('ui.math_hint')}`} value={mathOf(k)?.expr ?? ''} onChange={(e) => cmd({ SetMath: { name: k, expr: e.currentTarget.value } })} />
+                      </Show>
                       {/* a digital line made by a threshold: from an analog line (named KEY_d), or the line made (its analog line shown) */}
                       <Show when={c()?.analog || made()}>
                         <Show when={!c()?.analog && made()}>
@@ -227,6 +242,15 @@ export function ChannelsPanel() {
           </For>
         </tbody>
       </table>
+      <Show when={(lay()?.channels ?? []).some((c: { analog?: boolean }) => c.analog)}>
+        <div class="row wrap math">
+          <span title={t('ui.math_hint')}>{t('ui.math')}</span>
+          <input ref={mathName} class="math-name" style={{ width: '5em' }} placeholder={t('ui.math_name')} />
+          <span>=</span>
+          <input ref={mathExpr} class="math-new" style={{ width: '12em' }} placeholder="A0 - A1" title={t('ui.math_hint')} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && addMath()} />
+          <button class="math-add" onClick={addMath}>{t('ui.math_add')}</button>
+        </div>
+      </Show>
       <div class="row wrap">
         <span class="dim">{t('ui.picked')}: {picked().join(', ') || '–'}</span>
         <button disabled={!picked().length} onClick={() => (cmd({ AddGroup: { name: `${t('ui.group')} ${(lay()?.groups.length ?? 0) + 1}`, members: picked() } }), setPicked([]))}>

@@ -487,6 +487,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A threshold is a number, or LO..HI",
         "閾値は数か LO..HI で",
     ),
+    ("ui.math", "Math line", "演算の線"),
+    (
+        "ui.math_hint",
+        "an analog line made from others: A0 - A1, A0 * A1, A0 * 2 + 0.1 (+ - * / and brackets, the lines by name, as shown: probe and offset applied; empty: none). The measurements, CSV and a threshold read it",
+        "ほかのアナログの線から作る線: A0 - A1、A0 * A1、A0 * 2 + 0.1（+ - * / と括弧、線は名前で、表示の値: プローブとオフセット込み。空で無し）。測定・CSV・閾値が読む",
+    ),
+    ("ui.math_add", "Add", "足す"),
+    ("ui.math_name", "name", "名前"),
+    ("msg.math", "The expression is not read", "式を読めない"),
     ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),
     (
         "ui.csv_every_hint",

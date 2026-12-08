@@ -480,6 +480,15 @@ pub enum Command {
         from: String,
         threshold: String,
     },
+    /// an analog line made by an expression of the analog lines (`math`): "A0 - A1", "A0 * A1", "A0 * 2 + 0.1"
+    /// (+ - * / and brackets, the lines by name, on their values as shown); empty: the line let go. Named `name`
+    /// (None: M1, M2, ...); one of that name made again. It may name the recording's analog lines and the math
+    /// lines before it. Read as any analog line by the measurements, CSV and a threshold (`SetDerived`); kept in
+    /// view/layout.json (`Layout::math`, `math`)
+    SetMath {
+        name: Option<String>,
+        expr: String,
+    },
     /// an analog line's vertical scale zoomed by `zoom` (above 1: in) about the value at `at` (0 its lane's foot, 1
     /// its top), then moved by `pan` lane heights (positive: the waveform up), from the scale it has (set, else its
     /// data's) (`analog::scaled`; a drag or the wheel on the lane)

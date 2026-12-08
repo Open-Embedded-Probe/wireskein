@@ -806,6 +806,27 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 }
                             }
                         }
+                        // a math line: its expression, typed, sent when the field is left (empty: let go)
+                        if let Some(m) = layout.math.iter().find(|m| m.name == *k) {
+                            ui.label("=");
+                            let mid = egui::Id::unique(("math", k.as_str()));
+                            let mut text: String = ui.data(|d| d.get_temp(mid)).unwrap_or_else(|| m.expr.clone());
+                            let r = ui
+                                .add(egui::TextEdit::singleline(&mut text).desired_width(110.0))
+                                .on_hover_text(format!("{}: {}", tr(cx, "ui.math"), tr(cx, "ui.math_hint")));
+                            if r.changed() {
+                                ui.data_mut(|d| d.insert_temp(mid, text.clone()));
+                            }
+                            if r.lost_focus() {
+                                ui.data_mut(|d| d.remove::<String>(mid));
+                                if text.trim() != m.expr {
+                                    cmds.push(Command::SetMath {
+                                        name: Some(k.clone()),
+                                        expr: text,
+                                    });
+                                }
+                            }
+                        }
                         // a digital line made by a threshold: from an analog line (its line named as it is by
                         // default), or the line made itself (the analog line it is from shown); typed, sent when the
                         // field is left
@@ -910,6 +931,52 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             sel.clear();
         }
     });
+    // a math line added: its name (empty: M1, M2, ...) and expression; the fields emptied once it is made
+    let (nid, eid) = (egui::Id::unique("math-new-name"), egui::Id::unique("math-new-expr"));
+    let mut add_math = None;
+    if layout.channels.iter().any(|c| c.analog) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr(cx, "ui.math")).on_hover_text(tr(cx, "ui.math_hint"));
+            let mut name: String = ui.data(|d| d.get_temp(nid)).unwrap_or_default();
+            let mut expr: String = ui.data(|d| d.get_temp(eid)).unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut name)
+                        .hint_text(tr(cx, "ui.math_name"))
+                        .desired_width(56.0),
+                )
+                .changed()
+            {
+                ui.data_mut(|d| d.insert_temp(nid, name.clone()));
+            }
+            ui.label("=");
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut expr)
+                        .hint_text("A0 - A1")
+                        .desired_width(150.0),
+                )
+                .on_hover_text(tr(cx, "ui.math_hint"));
+            if r.changed() {
+                ui.data_mut(|d| d.insert_temp(eid, expr.clone()));
+            }
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button(tr(cx, "ui.math_add")).clicked() || enter) && !expr.trim().is_empty() {
+                add_math = Some(Command::SetMath {
+                    name: Some(name).filter(|n| !n.trim().is_empty()),
+                    expr,
+                });
+            }
+        });
+    }
+    if let Some(c) = add_math {
+        if cx.run(c) {
+            ui.data_mut(|d| {
+                d.remove::<String>(nid);
+                d.remove::<String>(eid);
+            });
+        }
+    }
     for g in &layout.groups {
         ui.horizontal(|ui| {
             ui.label(format!("▤ {} ({})", g.name, g.members.join(" ")));

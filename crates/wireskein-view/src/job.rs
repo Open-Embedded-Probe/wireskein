@@ -353,6 +353,9 @@ pub struct PartInput {
     /// the derived lines at the end of `lines`, on the samples as they are (`derived`): a request run elsewhere
     /// makes them again there
     pub derived: Vec<crate::derived::Derived>,
+    /// the analog lines made by an expression (on the samples as they are) that a derived line may be made from: a
+    /// request run elsewhere makes them again there
+    pub math: Vec<crate::math::Math>,
     /// `lines` cut to these ticks (`document::cut_lines`), None: all of the part
     pub range: Option<(Tick, Tick)>,
 }
@@ -363,6 +366,9 @@ impl PartInput {
     pub(crate) fn with(&self, mut request: Value) -> Value {
         if !self.derived.is_empty() {
             request["derived"] = json!(self.derived);
+            if !self.math.is_empty() {
+                request["math"] = json!(self.math);
+            }
         }
         if let Some((a, b)) = self.range {
             request["range"] = json!([a, b]);

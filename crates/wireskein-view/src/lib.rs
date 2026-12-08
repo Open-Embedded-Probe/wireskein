@@ -54,6 +54,7 @@ pub mod limits;
 pub mod list;
 pub mod live;
 pub mod markers;
+pub mod math;
 pub mod measure;
 pub mod overview;
 pub mod pattern;

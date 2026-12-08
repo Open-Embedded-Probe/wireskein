@@ -192,6 +192,23 @@ function check(ok, what) {
   await typeIn(thr, '');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.derived ?? []).length === 0)), 'derived: let go');
   check((await colours(page)) > 4, 'synth: still drawn after the derived line');
+  // a math line typed below the channels (A0 doubled, M1): its row with its expression, kept in the layout; changed
+  // in its row, then let go
+  await page.evaluate(() => {
+    const i = document.querySelector('.math input.math-new');
+    i.value = 'A0 * 2';
+    i.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    document.querySelector('.math button.math-add').click();
+  });
+  const mathMade = await until(() => page.evaluate(() => JSON.stringify(window.__wsk.state()?.layout?.math ?? [])).then((d) => d.includes('M1') && d));
+  check(!!mathMade && mathMade.includes('A0 * 2'), `math: M1 in the layout (${mathMade})`);
+  check(!!(await until(() => page.evaluate(() => !!document.querySelector('table.channels input.math-expr')))), 'math: its row with its expression');
+  check(await until(() => page.evaluate(() => document.querySelector('.math input.math-new').value === '')), 'math: the field emptied once made');
+  await typeIn('table.channels input.math-expr', 'A0 + 1');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.layout?.math?.[0]?.expr === 'A0 + 1')), 'math: changed in its row');
+  await typeIn('table.channels input.math-expr', '');
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0)), 'math: let go');
+  check((await colours(page)) > 4, 'synth: still drawn after the math line');
   await page.close();
 }
 

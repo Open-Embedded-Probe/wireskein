@@ -222,6 +222,10 @@ pub struct Layout {
     /// digital lines made from analog ones by a threshold (`derived`), in the analog lines' units as shown
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived: Vec<crate::derived::Derived>,
+    /// analog lines made by an expression of others (`math`), on their values as shown; in order (one may name
+    /// those before it)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub math: Vec<crate::math::Math>,
     next_id: u32,
 }
 

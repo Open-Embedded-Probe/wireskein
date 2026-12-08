@@ -160,6 +160,9 @@ pub struct Document {
     /// the digital lines made from analog ones (`derived`), on the samples as they are (`Derived::raw`): `lines`
     /// (and `io_lines`, of a recording read) end with them, in this order
     pub derived: Vec<crate::derived::Derived>,
+    /// the analog lines made by an expression (`math`), on the samples as they are (`Math::raw`): `analog` ends
+    /// with them, in this order
+    pub math: Vec<crate::math::Math>,
     /// the ticks analyze and decode read alone (the lines' changes outside left out; `cut_lines`), None: all of
     /// the part (the session's `Command::AnalyzeRange`)
     pub analysis_range: Option<(Tick, Tick)>,
@@ -270,6 +273,7 @@ impl Document {
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
+            math: vec![],
             analysis_range: None,
             disk: None,
             given: (false, false),
@@ -475,6 +479,7 @@ impl Document {
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
+            math: vec![],
             analysis_range: None,
             disk: None,
             given: (false, false),
@@ -597,18 +602,25 @@ impl Document {
     }
 
     fn part_input(&self) -> PartInput {
-        self.part_input_for(&self.derived, self.analysis_range)
+        self.part_input_for(&self.derived, &[], self.analysis_range)
     }
 
     /// What analyze and decode read with these derived lines (on the samples as they are) and over this range
     /// only (the lines' changes outside it left out, their levels held: `cut_lines`).
-    fn part_input_for(&self, derived: &[crate::derived::Derived], range: Option<(Tick, Tick)>) -> PartInput {
+    /// `extra`: analog lines the part has not (the math lines a request carries, made where it runs) that the
+    /// derived lines may be made from.
+    fn part_input_for(
+        &self,
+        derived: &[crate::derived::Derived],
+        extra: &[AnalogLine],
+        range: Option<(Tick, Tick)>,
+    ) -> PartInput {
         let mut lines = if *derived == self.derived[..] {
             self.io_lines.clone()
         } else {
             let own = self.io_lines.len().saturating_sub(self.derived.len());
             let mut ls = self.io_lines[..own].to_vec();
-            ls.extend(self.made_lines(derived).into_iter().map(|(_, l)| l));
+            ls.extend(self.made_lines(derived, extra).into_iter().map(|(_, l)| l));
             Arc::new(ls)
         };
         if let Some((a, b)) = range {
@@ -621,6 +633,7 @@ impl Document {
             part: self.part_number(),
             meta: self.meta.clone(),
             derived: derived.to_vec(),
+            math: self.math.clone(),
             range,
         }
     }
@@ -630,15 +643,59 @@ impl Document {
         self.lines.len() - self.derived.len()
     }
 
-    /// The lines these definitions make (those whose analog line the part has), with their definitions.
-    fn made_lines(&self, derived: &[crate::derived::Derived]) -> Vec<(crate::derived::Derived, wireskein_io::Line)> {
+    /// The recording's own analog lines: how many (`analog` has the math ones after them).
+    pub fn n_own_analog(&self) -> usize {
+        self.analog.len() - self.math.len()
+    }
+
+    /// The lines these definitions make (those whose analog line the part has, or `extra`), with their
+    /// definitions.
+    fn made_lines(
+        &self,
+        derived: &[crate::derived::Derived],
+        extra: &[AnalogLine],
+    ) -> Vec<(crate::derived::Derived, wireskein_io::Line)> {
         derived
             .iter()
             .filter_map(|d| {
-                let a = self.analog.iter().find(|a| a.name == d.from)?;
+                let a = extra
+                    .iter()
+                    .find(|a| a.name == d.from)
+                    .or_else(|| self.analog.iter().find(|a| a.name == d.from))?;
                 Some((d.clone(), crate::derived::threshold_line(a, d, self.n_ticks)))
             })
             .collect()
+    }
+
+    /// The math lines made again from these definitions (on the samples as they are, `Math::raw`; one that names a
+    /// line the part has not, or does not read, left out), their units from the lines' as `unit_of` gives them;
+    /// false when they are the ones it has. The derived lines are to be made again after (`set_derived`: one may be
+    /// made from a math line).
+    pub fn set_math(&mut self, math: Vec<crate::math::Math>, unit_of: &dyn Fn(&AnalogLine) -> String) -> bool {
+        let own = self.n_own_analog();
+        let made = crate::math::make_all(&math, &self.analog[..own], unit_of);
+        let kept: Vec<_> = made.iter().map(|(m, _)| m.clone()).collect();
+        if kept == self.math {
+            // the same samples: only their units, as the lines' may have changed
+            for (a, (_, m)) in self.analog[own..].iter_mut().zip(made) {
+                a.own_unit = m.own_unit;
+            }
+            return false;
+        }
+        self.analog.truncate(own);
+        self.analog.extend(made.into_iter().map(|(_, a)| a));
+        self.math = kept;
+        // the derived lines (one may be made from them) let go, to be made again from the new samples
+        let n = self.derived.len();
+        if n > 0 {
+            let read = self.io_lines.len() == self.lines.len();
+            self.lines.truncate(self.lines.len() - n);
+            if read {
+                self.io_lines = Arc::new(self.io_lines[..self.io_lines.len() - n].to_vec());
+            }
+            self.derived.clear();
+        }
+        true
     }
 
     /// The derived lines made again from these definitions (on the samples as they are; one whose analog line the
@@ -652,7 +709,7 @@ impl Document {
         if kept == self.derived {
             return false;
         }
-        let made = self.made_lines(&kept);
+        let made = self.made_lines(&kept, &[]);
         let own = self.n_own_lines();
         let read = self.io_lines.len() == self.lines.len();
         self.lines.truncate(own);
@@ -715,7 +772,18 @@ impl Document {
     /// worked out here: where the job runs apart from the session (the web: a worker opens the same recording,
     /// `job::output_of` reads the document back into the session's).
     pub fn job_document(&self, request: &Value) -> Result<Value, String> {
-        let input = || self.part_input_for(&crate::derived::of_request(request), range_of_request(request));
+        // the math lines the request carries made here when this part has not them (a worker's copy of the recording)
+        let math = crate::math::of_request(request);
+        let extra: Vec<AnalogLine> = if math == self.math {
+            vec![]
+        } else {
+            let own = &self.analog[..self.n_own_analog()];
+            crate::math::make_all(&math, own, &|a| a.unit.clone())
+                .into_iter()
+                .map(|(_, a)| a)
+                .collect()
+        };
+        let input = || self.part_input_for(&crate::derived::of_request(request), &extra, range_of_request(request));
         if let Some(spec) = request.get("decode") {
             DecodeWork::new(input(), spec.clone()).document()
         } else if let Some(hints) = request.get("analyze") {

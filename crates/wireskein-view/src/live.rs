@@ -351,6 +351,7 @@ impl LiveBuild {
             carried: vec![],
             verdicts: vec![],
             derived: vec![],
+            math: vec![],
             analysis_range: None,
             disk: None,
             given: (false, false),
