@@ -948,6 +948,24 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 for set in sets {
                     if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, g) {
                         c.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
+                        // each data line as the view settled it against the line as captured: settling at the
+                        // clock's pace takes out what is noise to it, pulses of little time; a line made of runs that
+                        // short (another clock, faster than this one's half) is no line cleaned but one rubbed out,
+                        // a flat line the clock's crosstalk leaves a few changes on, read as data (rust plan notes
+                        // §64, §68). The reading is as sure as its least kept line: the share of the time it is
+                        // the line as captured
+                        let kept = set
+                            .iter()
+                            .filter_map(|d| {
+                                act.iter()
+                                    .find(|a| a.name == d.name)
+                                    .map(|a| same_time(a, d, view.n_samples))
+                            })
+                            .fold(1.0f64, f64::min);
+                        if kept < 1.0 {
+                            c.score *= kept;
+                            c.evidence.insert("data_kept".into(), json!(kept));
+                        }
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
                             // (the modes where a select frames the transfers, as Python's)
@@ -998,6 +1016,46 @@ pub fn fixed(view: &View, clk: &str, cs: Option<&str>, data: &[&str], given: Giv
     let bits = bits_of(clk, &ck, &datas, p, width(AS_IS, ck.half));
     c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
     Some(c)
+}
+
+/// The share of the capture's time in which line `b` (a view of `a`) is at the level `a` is: the level differs
+/// between every other change of the two lines' changes not both have.
+fn same_time(a: &Channel, b: &Channel, n: i64) -> f64 {
+    if n <= 0 {
+        return 1.0;
+    }
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut sym: Vec<i64> = vec![];
+    while i < a.edges.len() || j < b.edges.len() {
+        match (a.edges.get(i), b.edges.get(j)) {
+            (Some(&x), Some(&y)) if x == y => {
+                i += 1;
+                j += 1;
+            }
+            (Some(&x), Some(&y)) if x < y => {
+                sym.push(x);
+                i += 1;
+            }
+            (Some(&x), None) => {
+                sym.push(x);
+                i += 1;
+            }
+            (_, Some(&y)) => {
+                sym.push(y);
+                j += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    let points: Vec<i64> = std::iter::once(0).chain(sym).chain(std::iter::once(n)).collect();
+    let first = usize::from(a.initial != b.initial);
+    let differ: i64 = points
+        .windows(2)
+        .enumerate()
+        .filter(|(k, _)| (k + first) % 2 == 1)
+        .map(|(_, w)| (w[1].min(n) - w[0].max(0)).max(0))
+        .sum();
+    1.0 - differ as f64 / n as f64
 }
 
 /// The rival of an SPI reading that explains a part of its bus only (`unexplained`): a clocked bus of unknown framing
@@ -1461,6 +1519,19 @@ fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_settled_against_it_as_captured() {
+        // a data line with two one-tick pulses taken out: the same but for 2 ticks of 1000
+        let a = [100, 101, 300, 500, 501, 700];
+        let b = [300, 700];
+        let (ca, cb) = (Channel::new("D", 0, &a), Channel::new("D", 0, &b));
+        assert!((same_time(&ca, &cb, 1000) - 0.998).abs() < 1e-12);
+        // a clock of 10-tick runs rubbed out to a flat line: half the time
+        let clk: Vec<i64> = (1..100).map(|k| k * 10).collect();
+        assert!((same_time(&Channel::new("C", 0, &clk), &Channel::new("C", 0, &[]), 1000) - 0.5).abs() < 0.011);
+        assert_eq!(same_time(&ca, &ca, 1000), 1.0);
+    }
 
     #[test]
     fn reads_mode0_with_a_select() {
