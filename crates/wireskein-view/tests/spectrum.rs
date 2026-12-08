@@ -269,6 +269,71 @@ fn autoset_without_a_period_keeps_the_time() {
     assert!(s.layout.style("S").unwrap().range.is_some());
 }
 
+#[test]
+fn autoset_by_the_first_digital_line_where_no_analog_line_is_shown() {
+    // "clk": rising every 100 ticks (at 100 k + 7), high for 30; "g": a single pulse; no analog line
+    let line = |name: &str, edges: Vec<Tick>| wireskein_io::Line {
+        name: name.into(),
+        initial: 0,
+        edges,
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    };
+    let clk: Vec<Tick> = (0..1000).flat_map(|k| [100 * k + 7, 100 * k + 37]).collect();
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: 100_000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![line("g", vec![50_000, 50_010]), line("clk", clk)],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    let d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    let mut s = Session::new();
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    // the first line shown ("g", one rising edge) has no period: refused, the view as it was
+    let before = s.view().vp;
+    assert!(s.apply(Command::Autoset).is_err());
+    assert_eq!(s.view().vp, before);
+    // "g" hidden: "clk", five periods, a rising edge at the middle
+    s.apply(Command::HideChannel {
+        key: "g".into(),
+        hidden: true,
+    })
+    .unwrap();
+    s.apply(Command::Autoset).unwrap();
+    let v = s.view().vp;
+    assert!((v.span() - 500.0).abs() < 1.0, "{}", v.span());
+    let mid = v.t0 + v.span() / 2.0;
+    assert!(((mid - 7.0).rem_euclid(100.0)).abs() < 1.0, "{mid}");
+    assert!((mid - 50_000.0).abs() <= 100.0, "{mid}");
+    // nothing shown: refused
+    s.apply(Command::HideChannel {
+        key: "clk".into(),
+        hidden: true,
+    })
+    .unwrap();
+    assert!(s.apply(Command::Autoset).is_err());
+}
+
 /// The bin nearest `f` Hz.
 fn amp_at(v: &wireskein_view::spectrum::SpectrumView, f: f64) -> f64 {
     v.amp[(f / v.df).round() as usize]

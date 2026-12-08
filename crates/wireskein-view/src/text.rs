@@ -554,8 +554,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.callout_arrow_color", "This arrow's colour", "この矢印の色"),
     (
         "msg.autoset_none",
-        "No analog line shown to set by",
-        "合わせるアナログの線が出ていません",
+        "No line shown to set by",
+        "合わせる線が出ていません",
+    ),
+    (
+        "msg.autoset_no_period",
+        "No period near the view's middle",
+        "表示の真ん中の近くに周期がありません",
     ),
     (
         "ui.callout_arrow_color_off",

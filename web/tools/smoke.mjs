@@ -803,6 +803,18 @@ function check(ok, what) {
   const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   const downloaded = (end) => until(() => fs.readdirSync(dl).find((f) => f.endsWith(end) && !f.endsWith('.crdownload')));
+  // autoset on a recording of digital lines only: by the first one shown's rising edges (D0's period is longer than
+  // the recording, so the view stays; D0 hidden, D1's: about 1 µs a period); ≈ there, the view on five of them
+  const back0 = await S(() => window.__wsk.state()?.views?.[0]?.back ?? 0);
+  check((await S(() => (window.__wsk.state()?.doc?.analog ?? []).length === 0)) && (await S(() => !!document.querySelector('button[data-autoset]'))), 'autoset: ≈ on a recording of digital lines only');
+  await S(() => window.__wsk.cmd({ HideChannel: { key: 'D0', hidden: true } }));
+  await S(() => document.querySelector('button[data-autoset]')?.click());
+  check(
+    await until(() => S((b) => (window.__wsk.state()?.views?.[0]?.back ?? 0) > b, back0)),
+    `autoset: the view on the first digital line's periods (${JSON.stringify(await S(() => window.__wsk.state()?.tools?.spans?.[0]))})`,
+  );
+  await S(() => window.__wsk.cmd({ HideChannel: { key: 'D0', hidden: false } }));
+  await S(() => window.__wsk.cmd('Fit'));
   const [line0, line1] = await S(() => window.__wsk.state().doc.lines);
   await S(() => window.__wsk.showPanel('stats'));
   await until(() => S(() => window.__wsk.state()?.tools?.measures?.view?.lines?.length));

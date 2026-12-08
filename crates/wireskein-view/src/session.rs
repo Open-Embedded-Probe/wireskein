@@ -3737,7 +3737,7 @@ impl Session {
             }
             C::Autoset => {
                 let d = self.doc()?;
-                // the analog lines shown, in the layout's order
+                // the lines shown, in the layout's order; the analog ones
                 let shown: Vec<String> = self
                     .layout
                     .order
@@ -3746,20 +3746,40 @@ impl Session {
                         crate::layout::RowKey::Channel(k) => Some(k.clone()),
                         _ => None,
                     })
-                    .filter(|k| d.analog.iter().any(|a| &a.name == k))
                     .filter(|k| !self.layout.style(k).is_some_and(|c| c.hidden))
                     .collect();
-                let first = shown
-                    .first()
-                    .ok_or_else(|| crate::text::tr("msg.autoset_none", self.lang).to_string())?;
-                let a = d.analog.iter().find(|a| &a.name == first).ok_or("no analog line")?;
+                let analog: Vec<String> = shown
+                    .iter()
+                    .filter(|k| d.analog.iter().any(|a| &a.name == *k))
+                    .cloned()
+                    .collect();
                 let v = self.view().vp;
-                if let Some((x, p)) = a.period_near(v.t0 + v.span() / 2.0) {
+                let mid = v.t0 + v.span() / 2.0;
+                // the first analog line's period; with none shown, the first digital line's (its rising edges)
+                let period = match analog.first() {
+                    Some(first) => {
+                        let a = d.analog.iter().find(|a| &a.name == first).ok_or("no analog line")?;
+                        a.period_near(mid)
+                    }
+                    None => {
+                        let (i, name) = shown
+                            .iter()
+                            .find_map(|k| d.line_index(k).map(|i| (i, k)))
+                            .ok_or_else(|| crate::text::tr("msg.autoset_none", self.lang).to_string())?;
+                        let p = crate::measure::period_near(d, i, mid.round() as Tick)
+                            .map(|(x, p)| (x as f64, p))
+                            .ok_or_else(|| {
+                                format!("{}: {name}", crate::text::tr("msg.autoset_no_period", self.lang))
+                            })?;
+                        Some(p)
+                    }
+                };
+                if let Some((x, p)) = period {
                     let n = d.n_ticks as f64;
                     let half = (2.5 * p).min(n / 2.0).max(1.0);
                     self.set_view(Viewport::showing(x - half, x + half, v.width), true);
                 }
-                for k in shown {
+                for k in analog {
                     // (one with no sample in this view left as it is)
                     let _ = self.apply(C::FitAnalog { key: k });
                 }

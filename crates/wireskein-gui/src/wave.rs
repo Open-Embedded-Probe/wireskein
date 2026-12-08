@@ -375,8 +375,10 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         if ui.small_button("↔").on_hover_text(key("view.fit")).clicked() {
             cmds.push(Command::Fit);
         }
-        // an oscilloscope's autoset, where there are analog lines
-        if s.doc.as_ref().is_some_and(|d| !d.analog.is_empty())
+        // an oscilloscope's autoset (by the first analog line shown, else the first digital one)
+        if s.doc
+            .as_ref()
+            .is_some_and(|d| !d.analog.is_empty() || !d.lines.is_empty())
             && ui.small_button("≈").on_hover_text(key("view.autoset")).clicked()
         {
             cmds.push(Command::FocusView(view));

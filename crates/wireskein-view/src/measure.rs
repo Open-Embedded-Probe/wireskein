@@ -255,6 +255,41 @@ pub fn next_edge(doc: &Document, line: usize, t: Tick, forward: bool, kind: Edge
     })
 }
 
+/// The rising edges read each side of a tick for a digital line's period (`period_near`).
+pub const PERIOD_EDGES: usize = 16;
+
+/// A digital line's period near tick t (autoset where no analog line is shown): the median gap between its rising
+/// edges, up to `PERIOD_EDGES` at or before t and as many after it, and the rising edge nearest t; None with fewer
+/// than three of them.
+pub fn period_near(doc: &Document, line: usize, t: Tick) -> Option<(Tick, f64)> {
+    let mut edges = vec![];
+    let mut x = t + 1;
+    while edges.len() < PERIOD_EDGES {
+        let Some(e) = next_edge(doc, line, x, false, EdgeKind::Rising) else {
+            break;
+        };
+        edges.push(e);
+        x = e;
+    }
+    edges.reverse();
+    let mut x = t;
+    for _ in 0..PERIOD_EDGES {
+        let Some(e) = next_edge(doc, line, x, true, EdgeKind::Rising) else {
+            break;
+        };
+        edges.push(e);
+        x = e;
+    }
+    if edges.len() < 3 {
+        return None;
+    }
+    let mut gaps: Vec<Tick> = edges.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_unstable();
+    let p = gaps[gaps.len() / 2] as f64;
+    let near = *edges.iter().min_by_key(|&&e| (e - t).abs())?;
+    Some((near, p))
+}
+
 /// The next (or previous) glitch on a line from tick t: a pulse shorter than `max_ticks`; its start and end.
 pub fn next_glitch(doc: &Document, line: usize, t: Tick, forward: bool, max_ticks: Tick) -> Option<(Tick, Tick)> {
     let l = doc.lines.get(line)?;

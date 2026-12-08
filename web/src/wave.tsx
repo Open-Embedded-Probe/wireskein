@@ -282,7 +282,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         <button title={t('view.zoom_out')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomOut'))}>−</button>
         <button title={t('view.zoom_in')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomIn'))}>+</button>
         <button title={t('view.fit')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Fit'))}>⤢</button>
-        <Show when={(st()?.doc?.analog ?? []).length > 0}>
+        <Show when={(st()?.doc?.analog ?? []).length > 0 || (st()?.doc?.lines ?? []).length > 0}>
           <button data-autoset title={t('view.autoset')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Autoset'))}>
             ≈
           </button>
