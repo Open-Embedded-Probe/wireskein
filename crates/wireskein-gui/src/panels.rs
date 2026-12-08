@@ -300,6 +300,14 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         {
             cmds.push(Command::SetReferenceMath { own });
         }
+        // its threshold lines: its own file's, else the main recording's thresholds
+        let mut own = r.derived_own;
+        if ui
+            .checkbox(&mut own, format!("{} ({})", t("ref.derived_own"), r.own_derived.len()))
+            .changed()
+        {
+            cmds.push(Command::SetReferenceDerived { own });
+        }
     });
     heading(ui, t("ref.align"));
     ui.horizontal_wrapped(|ui| {

@@ -1907,11 +1907,20 @@ impl Session {
         self.cancel_where(|k, _| k == JobKind::Verify);
     }
 
-    /// The reference's math lines made again (`derive_reference`), its tiles drawn again.
+    /// The reference's math and threshold lines made again (`derive_reference`), its tiles drawn again; when its
+    /// threshold lines changed, their summaries built and the differences looked for again.
     fn derive_reference(&mut self) {
-        if let Some(r) = self.reference.as_mut() {
-            derive_reference(&self.layout, r);
-            self.tiles.clear();
+        let Some(r) = self.reference.as_mut() else { return };
+        let digital = derive_reference(&self.layout, r);
+        self.tiles.clear();
+        if digital {
+            let jobs = r.doc.summary_jobs_from(r.doc.n_own_lines());
+            for j in jobs {
+                self.queue(j);
+            }
+            if self.doc.is_some() {
+                self.compare_again();
+            }
         }
     }
 
@@ -2118,8 +2127,16 @@ impl Session {
         }
         // the reference aligned afresh to the new main one, as it was asked (else as both allow); its analog lines
         // shown as the main one's
+        let mut ref_jobs = Vec::new();
+        if let Some(r) = self.reference.as_mut()
+            && derive_reference(&self.layout, r)
+        {
+            ref_jobs = r.doc.summary_jobs_from(r.doc.n_own_lines());
+        }
+        for j in ref_jobs {
+            self.queue(j);
+        }
         if let Some(r) = self.reference.as_mut() {
-            derive_reference(&self.layout, r);
             let asked = r.asked.clone();
             if r.align(&doc, &asked).is_err() {
                 let _ = r.align(&doc, &crate::compare::AlignBy::Auto);
@@ -2908,6 +2925,14 @@ impl Session {
                     .as_mut()
                     .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
                 r.math_own = own;
+                self.derive_reference();
+            }
+            C::SetReferenceDerived { own } => {
+                let r = self
+                    .reference
+                    .as_mut()
+                    .ok_or_else(|| crate::text::tr("ref.none", self.lang).to_string())?;
+                r.derived_own = own;
                 self.derive_reference();
             }
             C::AlignReference(by) => {
@@ -3912,9 +3937,7 @@ impl Session {
         if let Some(d) = self.doc.as_mut() {
             analog_maps(&self.layout, d);
         }
-        if let Some(r) = self.reference.as_mut() {
-            derive_reference(&self.layout, r);
-        }
+        self.derive_reference();
         self.tiles.clear();
         self.measures.key = None;
         // a line made from it by a threshold or an expression in its unit as shown: made again
@@ -3932,9 +3955,11 @@ impl Session {
         self.layout = fit_layout(std::mem::take(&mut self.layout), d);
         // the math lines' probe, offset and unit (theirs from their lines')
         analog_maps(&self.layout, d);
-        // the reference's made again from the main one's expressions
-        if math && let Some(r) = self.reference.as_mut() {
-            derive_reference(&self.layout, r);
+        let jobs = d.summary_jobs_from(d.n_own_lines());
+        let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
+        // the reference's made again from the main one's expressions and thresholds
+        if math || digital {
+            self.derive_reference();
         }
         if math {
             self.tiles.clear();
@@ -3943,8 +3968,6 @@ impl Session {
         if !digital {
             return;
         }
-        let jobs = d.summary_jobs_from(d.n_own_lines());
-        let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
         for j in jobs {
             self.queue(j);
         }
@@ -4263,8 +4286,10 @@ fn derive(layout: &Layout, doc: &mut Document) -> (bool, bool) {
 
 /// The reference's math lines made again (`Reference::math_own`: its own file's expressions, else the main one's in
 /// `layout`) on its samples as they are, its lines read as the main recording shows the lines of their names (the
-/// probe and offset of `layout`, as they are drawn), rows for them in its layout; then all its analog lines shown so.
-fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) {
+/// probe and offset of `layout`, as they are drawn), rows for them in its layout; then all its analog lines shown so;
+/// then its threshold lines (`Reference::derived_own`: its own file's, else the main one's) on the values as shown
+/// so. Whether its threshold lines changed (their summaries are to be built).
+fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) -> bool {
     let defs = if r.math_own { &r.own_math } else { &layout.math };
     let math = defs.iter().filter_map(|m| m.raw(|n| map_of(layout, n))).collect();
     let unit_of = |a: &crate::analog::AnalogLine| {
@@ -4273,10 +4298,21 @@ fn derive_reference(layout: &Layout, r: &mut crate::compare::Reference) {
             .and_then(|c| c.unit.clone())
             .unwrap_or_else(|| a.own_unit.clone())
     };
-    if r.doc.set_math(math, &unit_of) {
+    let math = r.doc.set_math(math, &unit_of);
+    analog_maps(layout, &mut r.doc);
+    let defs = if r.derived_own { &r.own_derived } else { &layout.derived };
+    let raw = defs
+        .iter()
+        .map(|d| {
+            let (g, o) = map_of(layout, &d.from);
+            d.raw(g, o)
+        })
+        .collect();
+    let digital = r.doc.set_derived(raw);
+    if math || digital {
         r.layout = fit_layout(std::mem::take(&mut r.layout), &r.doc);
     }
-    analog_maps(layout, &mut r.doc);
+    digital
 }
 
 /// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).

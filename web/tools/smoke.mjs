@@ -1143,6 +1143,11 @@ if (python) {
     check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.math_own === true)), 'served-compare: its own math lines');
     await page.evaluate(() => document.querySelector('input[data-ref-math-own]')?.click());
     check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.math_own === false)), "served-compare: the main one's math lines again");
+    // its threshold lines the same way
+    await page.evaluate(() => document.querySelector('input[data-ref-derived-own]')?.click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.derived_own === true)), 'served-compare: its own threshold lines');
+    await page.evaluate(() => document.querySelector('input[data-ref-derived-own]')?.click());
+    check(await until(() => page.evaluate(() => window.__wsk.state()?.reference?.derived_own === false)), "served-compare: the main one's threshold lines again");
     await page.close();
   }
   gui.kill();

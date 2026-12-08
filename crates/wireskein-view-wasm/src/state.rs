@@ -285,6 +285,9 @@ fn reference(s: &Session) -> Value {
         // its math lines: its own file's (how many it has), else the main one's
         "math_own": r.math_own,
         "own_math": r.own_math.len(),
+        // its threshold lines: its own file's (how many it has), else the main one's
+        "derived_own": r.derived_own,
+        "own_derived": r.own_derived.len(),
         "markers": marks(&r.doc.markers),
         "main_markers": s.doc.as_ref().map(|d| marks(&d.markers)).unwrap_or_default(),
         "differences": differences(s, r),

@@ -1196,6 +1196,15 @@ export function ComparePanel() {
               />
               {t('ref.math_own')} ({x().own_math})
             </label>
+            <label class="row">
+              <input
+                type="checkbox"
+                data-ref-derived-own
+                checked={x().derived_own}
+                onChange={(e) => cmd({ SetReferenceDerived: { own: e.currentTarget.checked } })}
+              />
+              {t('ref.derived_own')} ({x().own_derived})
+            </label>
             <h4>{t('ref.align')}</h4>
             <div class="row">
               <For each={[['Auto', 'ref.auto'], ['File', 'ref.by_file'], ['Clock', 'ref.by_clock'], ['Wall', 'ref.by_wall']]}>

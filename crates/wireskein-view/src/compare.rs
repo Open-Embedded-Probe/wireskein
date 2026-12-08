@@ -72,6 +72,12 @@ pub struct Reference {
     /// whether its math lines are its own file's (`own_math`); else (the default) the main recording's, so that a
     /// line made on both is the same expression
     pub math_own: bool,
+    /// the digital lines its own file's layout makes from analog ones by a threshold (`view/layout.json`'s
+    /// `derived`), kept to make when `derived_own`
+    pub own_derived: Vec<crate::derived::Derived>,
+    /// whether its threshold lines are its own file's (`own_derived`); else (the default) the main recording's, the
+    /// same thresholds on the values as shown
+    pub derived_own: bool,
 }
 
 impl Reference {
@@ -82,6 +88,7 @@ impl Reference {
             .as_ref()
             .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok());
         let own_math = kept.as_ref().map(|l| l.math.clone()).unwrap_or_default();
+        let own_derived = kept.as_ref().map(|l| l.derived.clone()).unwrap_or_default();
         let layout = kept
             .map(|l| crate::session::fit_layout(l, &doc))
             .unwrap_or_else(|| Layout::for_document(&doc));
@@ -94,6 +101,8 @@ impl Reference {
             asked: AlignBy::Auto,
             own_math,
             math_own: false,
+            own_derived,
+            derived_own: false,
         }
     }
     /// The main recording's tick of reference tick t.

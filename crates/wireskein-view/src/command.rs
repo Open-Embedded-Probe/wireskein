@@ -204,6 +204,11 @@ pub enum Command {
     SetReferenceMath {
         own: bool,
     },
+    /// the reference's threshold lines: its own file's (`view/layout.json`'s `derived`), else the main recording's
+    /// (the default: the same thresholds on its lines); on the values as shown (the main one's probe and offset)
+    SetReferenceDerived {
+        own: bool,
+    },
     /// the reference aligned again, another way (a pair of markers, an offset by hand)
     AlignReference(crate::compare::AlignBy),
     /// how long the main recording and the reference may disagree on a line before it is a difference, in seconds

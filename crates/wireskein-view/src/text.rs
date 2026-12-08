@@ -140,6 +140,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Its own math lines (else the main recording's)",
         "自分の演算の線（でなければ主の記録の式）",
     ),
+    (
+        "ref.derived_own",
+        "Its own threshold lines (else the main recording's)",
+        "自分の閾値の線（でなければ主の記録の閾値）",
+    ),
     ("ref.diff_finding", "Looking for the differences", "違いを探しています"),
     ("ref.no_diffs", "No differences", "違いはありません"),
     (

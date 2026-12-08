@@ -1048,3 +1048,119 @@ fn a_references_math_lines_the_main_ones_or_its_own() {
     s.apply(Command::CloseReference).unwrap();
     assert!(s.apply(Command::SetReferenceMath { own: true }).is_err());
 }
+
+#[test]
+fn a_references_threshold_lines_the_main_ones_or_its_own() {
+    // the main recording: vbus shown ×10, a threshold line vbus_d at 3 (V as shown)
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let mut m = main_cap();
+    m.parts[0].analog = vec![analog("vbus", vec![0.5; 100])];
+    s.open(doc(m, "main.wireskein"));
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    run_jobs(&mut s);
+    s.apply(Command::SetAnalogProbe {
+        key: "vbus".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetDerived {
+        name: Some("vbus_d".into()),
+        from: "vbus".into(),
+        threshold: "3".into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    // the reference: vbus 0.1 V then 0.4 V (1 V and 4 V as the main one shows them), its own file's layout making
+    // E_d at 0.5 (high throughout)
+    let mut r = ref_cap(same_clock());
+    let mut v = vec![0.1; 50];
+    v.extend([0.4; 50]);
+    r.parts[0].analog = vec![analog("vbus", v)];
+    let mut own = Session::new();
+    own.open(doc(r.clone(), "ref.wireskein"));
+    own.apply(Command::SetDerived {
+        name: Some("E_d".into()),
+        from: "vbus".into(),
+        threshold: "0.5".into(),
+    })
+    .unwrap();
+    let layout = serde_json::to_vec(&json!({"format": "wireskein-view-layout/1", "layout": own.layout})).unwrap();
+    let mut out = std::io::Cursor::new(vec![]);
+    wireskein_io::write::write_wireskein_to(&mut out, &r, &[("view/layout.json".into(), layout)]).unwrap();
+    s.apply(Command::OpenReferenceBytes {
+        name: "ref.wireskein".into(),
+        bytes: out.into_inner(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.reference.as_ref().unwrap().own_derived.len(), 1);
+    let made = |s: &Session| -> Vec<(String, u8, Vec<Tick>)> {
+        let d = &s.reference.as_ref().unwrap().doc;
+        d.io_lines[d.n_own_lines()..]
+            .iter()
+            .map(|l| (l.name.clone(), l.initial, l.edges.clone()))
+            .collect()
+    };
+    let lanes = |s: &mut Session| -> Vec<String> {
+        let sc = s.scene(V, 7.0).unwrap();
+        sc.lanes
+            .iter()
+            .filter(|l| matches!(l.lane.kind, LaneKind::RefDigital(_)))
+            .map(|l| l.lane.label.clone())
+            .collect()
+    };
+    // by default the main one's threshold on the values as shown: low, then high at the step
+    let first = made(&s);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!((first[0].0.as_str(), first[0].1, first[0].2.len()), ("vbus_d", 0, 1));
+    let step = first[0].2[0];
+    assert!(step > 0, "{first:?}");
+    assert!(
+        lanes(&mut s).iter().any(|l| l.contains("vbus_d")),
+        "{:?}",
+        lanes(&mut s)
+    );
+    // the main one's threshold changed above both: made again, low throughout
+    s.apply(Command::SetDerived {
+        name: Some("vbus_d".into()),
+        from: "vbus".into(),
+        threshold: "4.5".into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(made(&s), [("vbus_d".to_string(), 0, vec![])]);
+    // the probe changed: the same threshold on the values shown now (×20: 2 V and 8 V), the step again
+    s.apply(Command::SetAnalogProbe {
+        key: "vbus".into(),
+        probe: "20".into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(made(&s), [("vbus_d".to_string(), 0, vec![step])]);
+    // its own: E_d, high throughout; vbus_d gone from its lanes
+    s.apply(Command::SetReferenceDerived { own: true }).unwrap();
+    run_jobs(&mut s);
+    assert!(s.reference.as_ref().unwrap().derived_own);
+    assert_eq!(made(&s), [("E_d".to_string(), 1, vec![])]);
+    let l = lanes(&mut s);
+    assert!(
+        l.iter().any(|x| x.contains("E_d")) && !l.iter().any(|x| x.contains("vbus_d")),
+        "{l:?}"
+    );
+    // a threshold of the main one's changed leaves its own as they are; back to the main one's
+    s.apply(Command::SetDerived {
+        name: Some("vbus_d".into()),
+        from: "vbus".into(),
+        threshold: "3".into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(made(&s), [("E_d".to_string(), 1, vec![])]);
+    s.apply(Command::SetReferenceDerived { own: false }).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(made(&s), [("vbus_d".to_string(), 0, vec![step])]);
+    // none open: refused
+    s.apply(Command::CloseReference).unwrap();
+    assert!(s.apply(Command::SetReferenceDerived { own: true }).is_err());
+}
