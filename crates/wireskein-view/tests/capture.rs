@@ -449,6 +449,32 @@ fn a_software_trigger_from_the_form_and_the_pattern_search() {
     let f: SoftForm = *s.capture.settings.soft.clone().unwrap();
     assert_eq!(f.what.spec(), "A=fall; B=1");
     assert_eq!((f.pre, f.count), (Length::Samples(4), 2), "the window kept");
+    // a stage's time after the stage before, set in the panel (its field), and taken away again
+    cap(
+        &mut s,
+        K::SoftPattern(PatternCmd::StageWithin {
+            stage: 0,
+            within: Some(4e-6),
+        }),
+    )
+    .unwrap();
+    let spec = s.capture.settings.soft.as_ref().unwrap().what.spec();
+    assert_eq!(spec, "A=fall; B=1,within=4us");
+    assert!(wireskein_capture::soft::SoftTrigger::parse(&spec).is_ok());
+    cap(
+        &mut s,
+        K::SoftPattern(PatternCmd::StageWithin { stage: 0, within: None }),
+    )
+    .unwrap();
+    assert_eq!(s.capture.settings.soft.as_ref().unwrap().what.spec(), "A=fall; B=1");
+    assert!(
+        cap(
+            &mut s,
+            K::SoftPattern(PatternCmd::StageWithin { stage: 5, within: None })
+        )
+        .is_err()
+    );
+    let f: SoftForm = *s.capture.settings.soft.clone().unwrap();
     // the form's JSON as a frontend or the automation API sends it
     let j = serde_json::to_string(&K::SetSoft(Some(f.clone()))).unwrap();
     assert_eq!(serde_json::from_str::<K>(&j).unwrap(), K::SetSoft(Some(f)));

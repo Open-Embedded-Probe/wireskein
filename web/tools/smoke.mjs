@@ -453,6 +453,20 @@ function check(ok, what) {
   await until(() => S(() => !!document.querySelector('table[data-stage="2"]')));
   await S(() => document.querySelectorAll('table[data-stage="2"] tr[data-pattern-line] button[data-edge="Any"]')[1].click());
   await until(() => S(() => window.__wsk.state()?.tools?.pattern?.stages?.[0]?.pattern?.terms?.length));
+  // the second stage's time after the first, typed in its field, then taken away (at any time later)
+  await S(() => {
+    const i = document.querySelector('input[data-within="0"]');
+    i.value = '5ms';
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const within = await until(() => S(() => window.__wsk.state()?.tools?.pattern?.stages?.[0]?.within));
+  check(Math.abs(within - 5e-3) < 1e-12, `checks: a stage's time typed (${within})`);
+  await S(() => {
+    const i = document.querySelector('input[data-within="0"]');
+    i.value = '';
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await until(() => S(() => window.__wsk.state()?.tools?.pattern?.stages?.[0]?.within === null));
   await S(() => document.querySelector('button[data-pattern-run]').click());
   const seq = await until(() => S(() => window.__wsk.state()?.tools?.pattern?.count));
   check(seq > 0, `checks: a pattern in two stages searched (${seq} sequences)`);
