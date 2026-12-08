@@ -45,8 +45,8 @@ fn doc(s: &Session) -> Value {
     })
 }
 
-/// The callouts of the part in view: id, where (as text), the tick, the line's shown name (null: the time axis),
-/// the text.
+/// The callouts of the part in view: id, where (as text), the tick, a range's end (its tick and as text), the line's
+/// shown name (null: the time axis), the text, the colour ("#rrggbb", null: the theme's).
 fn callouts(s: &Session) -> Value {
     let Some(d) = s.doc.as_ref() else { return json!([]) };
     let axis = s.axis();
@@ -54,8 +54,10 @@ fn callouts(s: &Session) -> Value {
         .iter()
         .map(|c| {
             json!({
-                "id": c.id.0, "at": axis.label(c.t as f64), "t": c.t,
+                "id": c.id.0, "at": axis.label(c.t as f64), "t": c.t, "end": c.end,
+                "until": c.end.map(|e| axis.label(e as f64)),
                 "line": c.line.as_ref().map(|l| s.layout.shown_name(l).to_string()), "text": c.text,
+                "color": c.color.map(|c| c.hex()),
             })
         })
         .collect()
@@ -407,6 +409,8 @@ pub fn state(s: &Session) -> Value {
         "time_base": time_base(s.time_base),
         "markers": markers(s),
         "callouts": callouts(s),
+        // the channels picked (`Command::PickChannels`)
+        "picked": s.picked,
         "snap": s.snap,
         "auto_reload": s.auto_reload,
         "measure": measure(s),

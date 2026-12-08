@@ -421,7 +421,7 @@ Row:
 - **Markers** (§5.2): only those of part K. Their `part` becomes 0 (when they have one) and `t` and `end` become ticks from s0, so that each points at the same samples as in the source. A point (no `end`, or `end` equal to `t`) is kept when s0 ≤ `t` ≤ s1 (both ends included: tick s1 is the excerpt's end). A span is kept when it shares some of (s0, s1) and is cut to it (`t` at least s0, `end` at most s1); the marker has no key to say it was cut. Others are left out.
 - **Verdicts** (§5.8): as markers' spans: only those of part K, `part` 0, cut to the window; those outside it left out.
 - **The ranges analyzed alone** (§5.9): as markers' spans.
-- **Callouts** (§5.10): as markers' points; a `line` naming a channel not written (`--pins`) becomes null.
+- **Callouts** (§5.10): as markers (a point, or with `end` a span); a `line` naming a channel not written (`--pins`) becomes null.
 - **Annotation rows** (§5.3): only those of part K (an empty row is kept), `part` 0. An item is kept only when it lies wholly inside: s0 ≤ `s` (and `e`) ≤ s1, moved by s0. An item across the window's edge is left out, not cut: an item has no key to say it was cut, and a cut one would show a decoded thing starting or ending where it does not. `truncated` stays the source row's (the items past its first 50,000 are not in the source either, so the excerpt may lack some). A row whose `near` names a channel not written (`--pins`) gets `near: null`.
 - **Time alignment** (§5.1): with s0 > 0, `attach/alignment.json`'s `offset_ticks` move to the new tick 0: a + (b − 1) × s0 for `channels`, a + b × s0 for `files`. The alignments of other files to this capture (in their own `files`) are not changed; they keep pointing at the source's ticks.
 - **Notes and other attachments**: as they are. A note's layout has no part or ticks (§5); one whose content names ticks still names the source's.
@@ -542,7 +542,8 @@ Callout:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `t` | integer | The arrow's tip: a tick of `part` (from that part's tick 0) |
+| `t` | integer | The arrow's tip: a tick of `part` (from that part's tick 0); with `end`, the range's start |
+| `end` | integer (optional) | A range's end (after `t`): the callout points at ticks [`t`, `end`), the arrow at their middle, the range drawn as a band on the channel (on the time axis: along the lanes' top). Absent: one tick |
 | `line` | string or null (optional) | The channel the tip points at, by its name in `capture.json` or a viewer's line of `view/layout.json` (§5.5). Absent or null: the time axis (the top of the lanes) |
 | `text` | string | The box's text (lines split by `\n`) |
 | `dx`, `dy` | number (optional) | Where the box's middle is from the tip, in pixels of the screen (x to the right, y down), so that it reads the same at any zoom. Absent: 24 and -30 |
@@ -553,8 +554,8 @@ Callout:
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file, and a callout changed is unsaved
   as a marker is) once there were callouts (an empty `callouts` once they are all gone), and reads it when a part is
   opened.
-- `convert` of a part or an excerpt cuts the callouts as markers' points (§5.4); a `line` naming a channel not written
-  becomes null.
+- `convert` of a part or an excerpt cuts the callouts as markers (§5.4): one without `end` as a point, one with it as
+  a span; a `line` naming a channel not written becomes null.
 
 ## 6. Relation to other formats
 

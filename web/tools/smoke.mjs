@@ -235,8 +235,55 @@ function check(ok, what) {
   await typeIn('.callout textarea.callout-text', 'late ACK');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.text === 'late ACK')), 'callout: its text changed');
   check((await colours(page)) > 4, 'synth: still drawn with a callout');
+  // its colour chosen in its row; pointed at the selection (a band), its arrow at the band's middle
+  await page.evaluate(() => {
+    const i = document.querySelector('.callout input.callout-color');
+    i.value = '#00ff00';
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.color === '#00ff00')), 'callout: its colour');
+  const n = await page.evaluate(() => window.__wsk.state().doc.n_ticks);
+  const [a0, a1] = [Math.round(n * 0.2), Math.round(n * 0.4)];
+  await page.evaluate(([t0, t1]) => window.__wsk.cmd({ SelectRange: { t0, t1 } }), [a0, a1]);
+  await until(() => page.evaluate(() => !!document.querySelector('.callout button.callout-to-range')));
+  await page.evaluate(() => document.querySelector('.callout button.callout-to-range').click());
+  check(await until(() => page.evaluate((e) => window.__wsk.state()?.callouts?.[0]?.end === e, a1)), 'callout: pointed at the selection');
+  // its text changed in place: a double click on its box (put 60 px below its tip, on the time axis), typed, Ctrl+Enter
+  const v = await page.evaluate(() => window.__wsk.state().views[0].id);
+  await page.evaluate(([n, v]) => {
+    const s = window.__wsk.state();
+    window.__wsk.cmd({ ShowRange: { t0: 0, t1: n } });
+    window.__wsk.cmd({ MoveCallout: { id: s.callouts[0].id, dx: 0, dy: 60 } });
+    return v;
+  }, [n, v]);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.evaluate(([n, v, a0, a1]) => {
+    const a = window.__wsk.areas(v);
+    const box = document.querySelector('.canvas-box');
+    const r = box.getBoundingClientRect();
+    const x = a.plot_l + ((a0 + a1) / 2 / n) * (a.w - a.plot_l);
+    const y = a.lanes_top + 60;
+    box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: r.left + x, clientY: r.top + y }));
+  }, [n, v, a0, a1]);
+  check(!!(await until(() => page.evaluate(() => !!document.querySelector('textarea.callout-edit')))), 'callout: edited in place');
+  await page.evaluate(() => {
+    const e = document.querySelector('textarea.callout-edit');
+    e.value = 'reset here';
+    e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  });
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.text === 'reset here')), 'callout: its text changed in place');
   await page.evaluate(() => [...document.querySelectorAll('.callout button')].at(-1).click());
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts ?? []).length === 0)), 'callout: gone');
+  // a name beside the waves Ctrl+clicked: picked (the channels panel's picked lines are the same)
+  const at = await page.evaluate((v) => {
+    const a = window.__wsk.areas(v);
+    const r = document.querySelector('.canvas-box').getBoundingClientRect();
+    return [r.left + 24, r.top + a.lanes_top + 8];
+  }, v);
+  await page.keyboard.down('Control');
+  await page.mouse.click(at[0], at[1]);
+  await page.keyboard.up('Control');
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.picked ?? []).length === 1)), 'channels: a name Ctrl+clicked is picked');
   await page.close();
 }
 

@@ -318,6 +318,15 @@ table.channels input.name {
   left: 0;
   top: 0;
 }
+/* a callout's text edited in place, over its box */
+.canvas-box textarea.callout-edit {
+  position: absolute;
+  z-index: 2;
+  font: 11px var(--mono, monospace);
+  padding: 2px 4px;
+  resize: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
 .empty {
   position: absolute;
   inset: 0;

@@ -507,11 +507,24 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.callouts", "Callouts", "注記"),
     (
         "ui.callouts_hint",
-        "Boxes of text over the waves with an arrow to a time on a line: Shift+M or the waveform's menu puts one at the pointer, on the line under it; drag the box to move it, the arrow's tip to point it elsewhere; kept with the markers",
-        "波形の上の、線の時刻を矢印で指す文字の箱: Shift+M か波形のメニューでポインタの所（その下の線）に置く。箱をドラッグで動かし、矢印の先をドラッグで指す所を変える。マーカーと一緒に残る",
+        "Boxes of text over the waves with an arrow to a time on a line, or to a range of it (a band): Shift+M or the waveform's menu puts one at the pointer, on the line under it, or over the selection; drag the box to move it, the arrow's tip to point it elsewhere; double-click the box to change its text there; kept with the markers",
+        "波形の上の、線の時刻（または範囲: 帯）を矢印で指す文字の箱: Shift+M か波形のメニューでポインタの所（その下の線）、または選んだ範囲に置く。箱をドラッグで動かし、矢印の先をドラッグで指す所を変える。箱をダブルクリックでその場で文字を直す。マーカーと一緒に残る",
     ),
     ("ui.callout_axis", "time axis", "時間軸"),
     ("ui.add_callout", "Add a callout", "注記を置く"),
+    ("ui.callout_range", "Add one over the selection", "選んだ範囲に置く"),
+    (
+        "ui.callout_to_range",
+        "Point it at the selection (a band)",
+        "選んだ範囲を指す（帯）",
+    ),
+    (
+        "ui.callout_to_tick",
+        "Point it at one time again",
+        "1 つの時刻を指すように戻す",
+    ),
+    ("ui.callout_color", "Its colour", "注記の色"),
+    ("ui.callout_text", "A callout's text", "注記の文字"),
     (
         "ui.drag_row",
         "Drag to move the line (the picked lines go with a picked one)",

@@ -138,18 +138,31 @@ export function MarkersPanel() {
           </div>
         )}
       </For>
-      {/* the callouts over the waves: where each points, its text to change, gone */}
+      {/* the callouts over the waves: where each points (a tick or a range), its colour, its text to change, gone */}
       <div class="row wrap callouts">
         <strong>{t('ui.callouts')}</strong>
         <button class="callout-add" onClick={() => cmd({ AddCallout: { t: null, line: null, text: '' } })}>{t('ui.add_callout')}</button>
+        <Show when={sel()}>
+          <button class="callout-add-range" onClick={() => cmd({ AddCallout: { t: null, line: null, text: '', range: [sel().t0, sel().t1] } })}>{t('ui.callout_range')}</button>
+        </Show>
       </div>
       <Dim>{t('ui.callouts_hint')}</Dim>
       <For each={st()?.callouts ?? []}>
-        {(c: { id: number; at: string; t: number; line: string | null; text: string }) => (
+        {(c: { id: number; at: string; t: number; end: number | null; until: string | null; line: string | null; text: string; color: string | null }) => (
           <div class="callout">
             <div class="row">
-              <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ CenterOn: { t: c.t } }))}>{c.at}</a>
+              <input type="color" class="callout-color" title={t('ui.callout_color')} value={c.color ?? '#3b8ef2'} onChange={(e) => cmd({ SetCalloutColor: { id: c.id, color: rgbOf(e.currentTarget.value) } })} />
+              <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ CenterOn: { t: c.end !== null ? (c.t + c.end) / 2 : c.t } }))}>
+                {c.at}
+                {c.until ? ` – ${c.until}` : ''}
+              </a>
               <span class="dim">{c.line ?? t('ui.callout_axis')}</span>
+              <Show when={sel() && c.end === null}>
+                <button class="callout-to-range" title={t('ui.callout_to_range')} onClick={() => cmd({ SetCalloutRange: { id: c.id, range: [sel().t0, sel().t1] } })}>⟷</button>
+              </Show>
+              <Show when={c.end !== null}>
+                <button class="callout-to-tick" title={t('ui.callout_to_tick')} onClick={() => cmd({ SetCalloutRange: { id: c.id, range: null } })}>↓</button>
+              </Show>
               <button title={t('ui.remove')} onClick={() => cmd({ RemoveCallout: c.id })}>×</button>
             </div>
             <textarea class="callout-text" rows={1} value={c.text} onChange={(e) => cmd({ SetCalloutText: { id: c.id, text: e.currentTarget.value } })} />
@@ -161,10 +174,12 @@ export function MarkersPanel() {
 }
 
 export function ChannelsPanel() {
-  const [picked, setPicked] = createSignal<string[]>([]);
+  // the channels picked are the core's (Ctrl+click on a name beside the waves picks too)
+  const picked = (): string[] => st()?.picked ?? [];
+  const setPicked = (keys: string[]) => cmd({ PickChannels: { keys } });
   const lay = () => st()?.layout;
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
-  const toggle = (k: string, on: boolean) => setPicked((p) => (on ? [...p, k] : p.filter((x) => x !== k)));
+  const toggle = (k: string, on: boolean) => setPicked(on ? [...picked(), k] : picked().filter((x) => x !== k));
   const mathOf = (k: string) => ((lay()?.math ?? []) as { name: string; expr: string }[]).find((m) => m.name === k);
   // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower); a picked
   // line takes the other picked lines with it. The row held is a plain value (read in the same tick as the drop).

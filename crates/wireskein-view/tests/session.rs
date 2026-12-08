@@ -318,6 +318,65 @@ fn markers_snap_name_and_set_the_time_base() {
 }
 
 #[test]
+fn picked_lines_dragged_by_their_names() {
+    let names = ["a", "b", "c", "d"];
+    let mut s = open(capture(1000, names.iter().map(|n| line(n, 0, vec![100])).collect()));
+    let ch = |n: &str| RowKey::Channel(n.into());
+    let order = |s: &Session| -> Vec<RowKey> { s.layout.order.clone() };
+    // the lanes' tops and heights, by name
+    let lane = |s: &Session, n: &str| {
+        let d = s.doc.as_ref().unwrap();
+        let mut top = 0.0;
+        for l in s.layout.lanes(d) {
+            if matches!(l.kind, LaneKind::Digital(i) if d.lines[i].name == n) {
+                return (top, l.height);
+            }
+            top += l.height;
+        }
+        panic!("{n}")
+    };
+    // picked in the order picked, each once; a channel not there refused
+    s.apply(Command::PickChannels {
+        keys: vec!["c".into(), "a".into(), "c".into()],
+    })
+    .unwrap();
+    assert_eq!(s.picked, ["c", "a"]);
+    assert!(
+        s.apply(Command::PickChannels {
+            keys: vec!["nope".into()]
+        })
+        .is_err()
+    );
+    // a picked one dragged onto d's lower half: both picked after d (the end), in the order they had
+    let (top, h) = lane(&s, "d");
+    let c = s.rows_dropped(&ch("a"), top + h * 0.75).unwrap();
+    assert_eq!(
+        c,
+        Command::MoveRowsBefore {
+            rows: vec![ch("c"), ch("a")],
+            before: None
+        }
+    );
+    s.apply(c).unwrap();
+    assert_eq!(order(&s), [ch("b"), ch("d"), ch("a"), ch("c")]);
+    // one not picked: by itself, onto d's upper half (before d)
+    let (top, h) = lane(&s, "d");
+    let c = s.rows_dropped(&ch("b"), top + h * 0.25).unwrap();
+    s.apply(c).unwrap();
+    assert_eq!(order(&s), [ch("b"), ch("d"), ch("a"), ch("c")]);
+    let c = s.rows_dropped(&ch("b"), top + h * 0.75).unwrap();
+    s.apply(c).unwrap();
+    assert_eq!(order(&s), [ch("d"), ch("b"), ch("a"), ch("c")]);
+    // let go on a row it takes: nothing; below the last: the end
+    let (top, h) = lane(&s, "c");
+    assert!(s.rows_dropped(&ch("a"), top + h / 2.0).is_none());
+    let (top, h) = lane(&s, "c");
+    let c = s.rows_dropped(&ch("d"), top + h + 50.0).unwrap();
+    s.apply(c).unwrap();
+    assert_eq!(order(&s), [ch("b"), ch("a"), ch("c"), ch("d")]);
+}
+
+#[test]
 fn layout_groups_buses_and_hidden_channels() {
     let mut s = open(clock_and_glitch());
     run_jobs(&mut s);

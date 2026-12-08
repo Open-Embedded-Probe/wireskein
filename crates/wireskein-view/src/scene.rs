@@ -12,7 +12,7 @@ use crate::callouts::CalloutId;
 use crate::command::{Cursor, ViewId};
 use crate::digital::{LineView, read_view};
 use crate::document::Document;
-use crate::layout::{Lane, LaneKind, Rgba};
+use crate::layout::{Lane, LaneKind, Rgba, RowKey};
 use crate::markers::MarkerId;
 use crate::measure::{self, BusSeg};
 use crate::session::Session;
@@ -90,6 +90,11 @@ pub struct CalloutShape {
     pub color: Option<Rgba>,
     /// the tip is on its line (false: on the time axis, the line not shown)
     pub on_line: bool,
+    /// a range's ends (x from the plot's left; the tip at its middle): drawn as a band on its line's lane (on the
+    /// time axis: along the lanes' top)
+    pub span: Option<(f32, f32)>,
+    /// its line's lane's top and height (on the time axis: none), for the band
+    pub lane: Option<(f32, f32)>,
 }
 
 /// What of a callout the pointer is on.
@@ -417,6 +422,7 @@ impl Session {
             y += h;
         }
         let x = |t: Tick| vp.x_of(t as f64);
+        let x_f = |t: f64| vp.x_of(t);
         let inside = |a: f32, b: f32| b >= 0.0 && a <= vp.width;
         let zero = match self.time_base {
             crate::time::TimeBase::Marker(id) => Some(id),
@@ -446,23 +452,27 @@ impl Session {
                     LaneKind::Analog(i) => &doc.analog.get(i)?.name,
                     _ => return None,
                 };
-                (n == name).then_some(l.y + l.lane.height / 2.0)
+                (n == name).then_some((l.y, l.lane.height))
             })
         };
         let callouts = doc
             .callouts
             .iter()
             .filter_map(|c| {
-                let ly = c.line.as_deref().and_then(lane_y);
-                let tip = (x(c.t), ly.unwrap_or(0.0));
+                let lane = c.line.as_deref().and_then(lane_y);
+                let tip = (x_f(c.tip_t()), lane.map(|(y, h)| y + h / 2.0).unwrap_or(0.0));
+                let span = c.end.map(|e| (x(c.t), x(e)));
                 let bx = crate::callouts::box_of(tip, c.dx, c.dy, &c.text, char_px);
-                (inside(tip.0, tip.0) || inside(bx[0], bx[2])).then(|| CalloutShape {
+                let seen = inside(tip.0, tip.0) || inside(bx[0], bx[2]) || span.is_some_and(|(a, b)| inside(a, b));
+                seen.then(|| CalloutShape {
                     id: c.id,
                     tip,
                     bx,
                     text: c.text.clone(),
                     color: c.color,
-                    on_line: ly.is_some(),
+                    on_line: lane.is_some(),
+                    span,
+                    lane,
                 })
             })
             .collect();
@@ -617,6 +627,43 @@ impl Session {
             LaneKind::Analog(i) => Some(d.analog.get(i)?.name.clone()),
             _ => None,
         }
+    }
+
+    /// What a row dragged by its name beside the waves and let go at `y` (from the lanes' top) does: the row (a
+    /// picked channel: every picked one, `picked`, in the order they have) put before the row there when let go on its upper
+    /// half, after it on its lower, at the end below the last; None on a row it takes.
+    pub fn rows_dropped(&self, k: &RowKey, y: f32) -> Option<crate::command::Command> {
+        let d = self.doc.as_ref()?;
+        let rows: Vec<RowKey> = match k {
+            RowKey::Channel(c) if self.picked.contains(c) => {
+                self.picked.iter().map(|p| RowKey::Channel(p.clone())).collect()
+            }
+            _ => vec![k.clone()],
+        };
+        let mut top = 0.0;
+        let mut before = None;
+        for lane in self.layout.lanes(d) {
+            if y >= top && y < top + lane.height {
+                let target = match lane.kind {
+                    LaneKind::Digital(i) => RowKey::Channel(d.lines.get(i)?.name.clone()),
+                    LaneKind::Analog(i) => RowKey::Channel(d.analog.get(i)?.name.clone()),
+                    LaneKind::Bus(id) => RowKey::Bus(id),
+                    _ => return None,
+                };
+                if rows.contains(&target) {
+                    return None;
+                }
+                before = if y < top + lane.height / 2.0 {
+                    Some(target)
+                } else {
+                    let i = self.layout.order.iter().position(|r| *r == target)?;
+                    self.layout.order.get(i + 1).cloned()
+                };
+                break;
+            }
+            top += lane.height;
+        }
+        Some(crate::command::Command::MoveRowsBefore { rows, before })
     }
 
     /// The commands that point callout `id`'s arrow at (x, y) (x from the plot's left, y from the lanes' top): the

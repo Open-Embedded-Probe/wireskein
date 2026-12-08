@@ -22,8 +22,10 @@ pub const DY: f32 = -30.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Callout {
     pub id: CalloutId,
-    /// the arrow's tip: a tick of the part
+    /// the arrow's tip: a tick of the part (with `end`: the range's start, the tip at its middle)
     pub t: Tick,
+    /// a range's end (after `t`): the arrow points at the middle of [t, end], the range drawn as a band
+    pub end: Option<Tick>,
     /// the line the tip points at (a channel's name), None: the time axis (the lanes' top)
     pub line: Option<String>,
     pub text: String,
@@ -36,6 +38,14 @@ pub struct Callout {
 }
 
 impl Callout {
+    /// The tick the arrow points at: `t`, or the middle of its range.
+    pub fn tip_t(&self) -> f64 {
+        match self.end {
+            Some(e) => (self.t as f64 + e as f64) / 2.0,
+            None => self.t as f64,
+        }
+    }
+
     /// From an entry of callouts.json (None when it has no number t).
     pub fn from_j(id: CalloutId, c: &J) -> Option<Self> {
         let num = |v: &J| match v {
@@ -44,15 +54,26 @@ impl Callout {
             _ => None,
         };
         let t = num(c.get("t"))?.round() as Tick;
+        let end = num(c.get("end")).map(|e| e.round() as Tick).filter(|e| *e != t);
+        let (t, end) = match end {
+            Some(e) if e < t => (e, Some(t)),
+            e => (t, e),
+        };
         let extra = c
             .items()
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "t" | "line" | "text" | "dx" | "dy" | "color" | "part"))
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "t" | "end" | "line" | "text" | "dx" | "dy" | "color" | "part"
+                )
+            })
             .cloned()
             .collect();
         Some(Callout {
             id,
             t,
+            end,
             line: c.get("line").s().map(String::from),
             text: c.get("text").s().unwrap_or("").into(),
             dx: num(c.get("dx")).map(|v| v as f32).unwrap_or(DX),
@@ -65,6 +86,9 @@ impl Callout {
     /// As an entry of callouts.json, of part `part` (when the file has several).
     pub fn to_j(&self, part: Option<usize>) -> J {
         let mut d: Vec<(String, J)> = vec![("t".into(), J::Int(self.t))];
+        if let Some(e) = self.end {
+            d.push(("end".into(), J::Int(e)));
+        }
         if let Some(l) = &self.line {
             d.push(("line".into(), J::from(l.as_str())));
         }
@@ -136,6 +160,7 @@ impl CalloutSet {
         self.items.push(Callout {
             id,
             t,
+            end: None,
             line,
             text: text.into(),
             dx: DX,
@@ -245,7 +270,7 @@ mod tests {
         let entries = vec![
             J::parse(r#"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0}"#).unwrap(),
             J::parse(r#"{"t": 5, "text": "other", "part": 1}"#).unwrap(),
-            J::parse(r##"{"t": 3, "text": "c", "color": "#ff0000"}"##).unwrap(),
+            J::parse(r##"{"t": 3, "end": 1, "text": "c", "color": "#ff0000"}"##).unwrap(),
         ];
         let mut s = CalloutSet::from_file(&entries, 0);
         assert_eq!((s.len(), s.others.len()), (2, 1));
@@ -257,12 +282,15 @@ mod tests {
         let c = s.iter().nth(1).unwrap();
         assert_eq!((c.line.as_deref(), c.dx, c.dy), (None, DX, DY));
         assert_eq!(c.color, Some(Rgba([255, 0, 0, 255])));
+        // a range written backwards read in order; its tip at the middle
+        assert_eq!((c.t, c.end, c.tip_t()), (1, Some(3), 2.0));
         let id = s.add(7, None, "new");
         assert!(s.edit(id, |c| c.dx = 40.4));
         let out = s.to_file(Some(0));
         assert_eq!(out.len(), 4);
         assert_eq!(out[0].get("x"), &J::Int(1));
         assert_eq!(out[2].get("dx"), &J::Int(40));
+        assert_eq!((out[1].get("t"), out[1].get("end")), (&J::Int(1), &J::Int(3)));
         assert!(s.remove(id) && !s.remove(id));
     }
 

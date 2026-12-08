@@ -694,6 +694,15 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                     Some(c) => (rgb(c), alpha_of(c)),
                     None => (theme(pal::ACCENT), 1.0),
                 };
+                // a range: a band on its line's lane (on the time axis: a strip along the lanes' top), its ends
+                // marked
+                if let Some((sx0, sx1)) = c.span {
+                    let (ly, lh) = c.lane.unwrap_or((0.0, 6.0));
+                    let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
+                    p.rect(bx0, by0, bx1, by1, col, ca * 0.18);
+                    p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
+                    p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
+                }
                 let tip = (ox + c.tip.0, oy + c.tip.1);
                 let f = arrow_from(c.bx, c.tip);
                 let from = (ox + f.0, oy + f.1);
@@ -786,6 +795,17 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     p
 }
 
+/// Whether a lane is a channel picked (`Session::picked`).
+fn is_picked(s: &Session, k: &LaneKind) -> bool {
+    let Some(d) = s.doc.as_ref() else { return false };
+    let name = match k {
+        LaneKind::Digital(i) => d.lines.get(*i).map(|l| &l.name),
+        LaneKind::Analog(i) => d.analog.get(*i).map(|l| &l.name),
+        _ => None,
+    };
+    name.is_some_and(|n| s.picked.contains(n))
+}
+
 /// The lanes: labels, digital lines, analog, buses, annotations.
 fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
     let (w, plot_l) = (a.w, a.plot_l);
@@ -873,7 +893,13 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
             }
             _ => {
                 p.with_clip(label_clip, |p| p.rect(3.0, top + 4.0, 6.0, bot - 4.0, c, ca));
-                p.text(10.0, cy, l.lane.label.clone(), theme(pal::TEXT), LEFT + MIDDLE, 12.5, 2);
+                // a picked channel's name in the accent (Ctrl+click: picked; dragged with the others)
+                let col = if is_picked(s, &l.lane.kind) {
+                    pal::ACCENT
+                } else {
+                    pal::TEXT
+                };
+                p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
             }
         }
         // the content

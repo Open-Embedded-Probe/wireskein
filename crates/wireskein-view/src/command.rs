@@ -371,15 +371,28 @@ pub enum Command {
     RemoveMarker(MarkerId),
     /// a callout over the waves: a box of text with an arrow to tick t (None: the pointer, or the view's centre) on
     /// the channel `line` (None with t None: the line under the pointer; else the time axis); its text (empty: a
-    /// word to change)
+    /// word to change); with `range` (ticks [a, b)) the arrow at the range's middle, the range a band (t not read)
     AddCallout {
         t: Option<Tick>,
         line: Option<String>,
         text: String,
+        #[serde(default)]
+        range: Option<(Tick, Tick)>,
     },
     SetCalloutText {
         id: CalloutId,
         text: String,
+    },
+    /// a callout's box and arrow drawn in this colour (None: the theme's)
+    SetCalloutColor {
+        id: CalloutId,
+        color: Option<Rgba>,
+    },
+    /// a callout pointing at a range of ticks [a, b) (its middle; a band), or, None, at one tick again (the range's
+    /// middle)
+    SetCalloutRange {
+        id: CalloutId,
+        range: Option<(Tick, Tick)>,
     },
     /// a callout's box put (dx, dy) pixels from its arrow's tip
     MoveCallout {
@@ -387,7 +400,8 @@ pub enum Command {
         dx: f32,
         dy: f32,
     },
-    /// a callout's arrow pointed at tick t of the channel `line` (None: the time axis)
+    /// a callout's arrow pointed at tick t of the channel `line` (None: the time axis); a range's middle put there
+    /// (its length kept)
     PointCallout {
         id: CalloutId,
         t: Tick,
@@ -553,6 +567,11 @@ pub enum Command {
     MoveRowsBefore {
         rows: Vec<RowKey>,
         before: Option<RowKey>,
+    },
+    /// the channels picked (the channels panel's ticks, Ctrl+click on a name beside the waves): what is moved,
+    /// grouped or dragged together (`Session::picked`)
+    PickChannels {
+        keys: Vec<String>,
     },
     AddGroup {
         name: String,
@@ -1068,6 +1087,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "Add a callout (a box with an arrow) here",
         "ここに注記（矢印付きの箱）を置く",
         Some("Shift+M"),
+    ),
+    c(
+        "callout.add_range",
+        "Add a callout over the selection (a band with a box)",
+        "選んだ範囲に注記（帯と箱）を置く",
+        None,
     ),
     c("marker.next", "Next marker", "次のマーカー", Some("]")),
     c("marker.prev", "Previous marker", "前のマーカー", Some("[")),

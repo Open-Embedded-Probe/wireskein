@@ -606,7 +606,8 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
         });
         ui.separator();
     }
-    // the callouts over the waves: where each points, its text to change, gone
+    // the callouts over the waves: where each points (a tick or a range), its colour, its text to change, gone
+    let sel = cx.s.selection;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(tr(cx, "ui.callouts")).strong());
         if ui.button(tr(cx, "ui.add_callout")).clicked() {
@@ -614,6 +615,17 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                 t: None,
                 line: None,
                 text: String::new(),
+                range: None,
+            });
+        }
+        if let Some(r) = sel
+            && ui.button(tr(cx, "ui.callout_range")).clicked()
+        {
+            cmds.push(Command::AddCallout {
+                t: None,
+                line: None,
+                text: String::new(),
+                range: Some(r),
             });
         }
     });
@@ -622,18 +634,50 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
     for c in cs {
         ui.push_id(("callout", c.id.0), |ui| {
             ui.horizontal(|ui| {
-                if ui
-                    .link(axis.label(c.t as f64))
-                    .on_hover_text(tr(cx, "ui.jump"))
-                    .clicked()
-                {
-                    cmds.push(Command::CenterOn { t: c.t as f64 });
+                let mut col = c.color.map(rgba).unwrap_or(cx.u.pal.accent);
+                let r = ui.color_edit_button_srgba(&mut col);
+                read_as(ui, &r, tr(cx, "ui.callout_color"));
+                if r.changed() {
+                    cmds.push(Command::SetCalloutColor {
+                        id: c.id,
+                        color: Some(to_rgba(col)),
+                    });
+                }
+                let when = match c.end {
+                    Some(e) => format!("{} – {}", axis.label(c.t as f64), axis.label(e as f64)),
+                    None => axis.label(c.t as f64),
+                };
+                if ui.link(when).on_hover_text(tr(cx, "ui.jump")).clicked() {
+                    cmds.push(Command::CenterOn { t: c.tip_t() });
                 }
                 let line = match &c.line {
                     Some(l) => cx.s.layout.shown_name(l).to_string(),
                     None => tr(cx, "ui.callout_axis").to_string(),
                 };
                 ui.label(RichText::new(line).color(cx.u.pal.dim));
+                match (c.end, sel) {
+                    (None, Some(r)) => {
+                        if ui
+                            .small_button("⟷")
+                            .on_hover_text(tr(cx, "ui.callout_to_range"))
+                            .clicked()
+                        {
+                            cmds.push(Command::SetCalloutRange {
+                                id: c.id,
+                                range: Some(r),
+                            });
+                        }
+                    }
+                    (Some(_), _)
+                        if ui
+                            .small_button("↓")
+                            .on_hover_text(tr(cx, "ui.callout_to_tick"))
+                            .clicked() =>
+                    {
+                        cmds.push(Command::SetCalloutRange { id: c.id, range: None });
+                    }
+                    _ => {}
+                }
                 if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
                     cmds.push(Command::RemoveCallout(c.id));
                 }
@@ -704,8 +748,8 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     });
     ui.label(RichText::new(tr(cx, "ui.channels_hint")).color(cx.u.pal.dim).small());
     ui.separator();
-    let picked = egui::Id::unique("channels-picked");
-    let mut sel: Vec<String> = ui.data(|d| d.get_temp(picked)).unwrap_or_default();
+    // the channels picked are the session's (Ctrl+click on a name beside the waves picks too)
+    let mut sel: Vec<String> = cx.s.picked.clone();
     let n_rows = layout.order.len();
     // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower);
     // a picked line takes the other picked lines with it
@@ -1089,7 +1133,9 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         });
     }
-    ui.data_mut(|d| d.insert_temp(picked, sel));
+    if sel != cx.s.picked {
+        cmds.insert(0, Command::PickChannels { keys: sel });
+    }
     for c in cmds {
         cx.run(c);
     }

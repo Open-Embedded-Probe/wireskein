@@ -51,6 +51,9 @@ pub struct WaveUi {
     /// the callouts as last drawn (what the pointer takes), and the one dragged: its box, or its arrow's tip
     callouts: Vec<CalloutShape>,
     callout_drag: Option<(CalloutId, CalloutPart)>,
+    /// a callout's text edited in place (a double click on its box): its id, the text typed, and whether its box is
+    /// still to take the focus
+    edit_callout: Option<(CalloutId, String, bool)>,
     /// the overview drawn, kept while its key holds
     overview: Option<OverviewDrawn>,
 }
@@ -826,6 +829,14 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     for c in &scene.callouts {
         let col = c.color.map(rgba).unwrap_or(pal.accent);
         let stroke = Stroke::new(1.5, col);
+        // a range: a band on its line's lane (on the time axis: a strip along the lanes' top), its ends marked
+        if let Some((x0, x1)) = c.span {
+            let (ly, lh) = c.lane.unwrap_or((0.0, 6.0));
+            let band = Rect::from_min_max(at((x0, ly)), at((x1.max(x0 + 1.0), ly + lh)));
+            cp.rect_filled(band, 0.0, col.gamma_multiply(0.18));
+            cp.line_segment([band.left_top(), band.left_bottom()], stroke);
+            cp.line_segment([band.right_top(), band.right_bottom()], stroke);
+        }
         let tip = at(c.tip);
         let from = at(wireskein_view::callouts::arrow_from(c.bx, c.tip));
         cp.line_segment([from, tip], stroke);
@@ -846,6 +857,55 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         }
     }
     st.callouts = scene.callouts.clone();
+    // a callout's text edited in place, over its box: Ctrl+Enter or a click elsewhere keeps it, Escape lets it go
+    if let Some((id, mut text, fresh)) = st.edit_callout.take()
+        && let Some(c) = scene.callouts.iter().find(|c| c.id == id)
+    {
+        let b = Rect::from_min_max(at((c.bx[0], c.bx[1])), at((c.bx[2], c.bx[3])));
+        let mut keep = None;
+        let rows = text.lines().count().max(2);
+        egui::Area::new(egui::Id::unique(("callout-edit", view.0)))
+            .fixed_pos(b.min)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                let r = ui.add(
+                    egui::TextEdit::multiline(&mut text)
+                        .font(FontId::monospace(11.0))
+                        .desired_width((b.width() + 20.0).max(140.0))
+                        .desired_rows(rows),
+                );
+                crate::panels::read_as(ui, &r, cx.s.tr("ui.callout_text"));
+                if fresh {
+                    r.request_focus();
+                }
+                let (esc, done) = ui.input(|i| {
+                    (
+                        i.key_pressed(egui::Key::Escape),
+                        i.key_pressed(egui::Key::Enter) && i.modifiers.command,
+                    )
+                });
+                if esc {
+                    keep = Some(None);
+                } else if done || (r.lost_focus() && !fresh) {
+                    keep = Some(Some(text.trim_end_matches('\n').to_string()));
+                }
+            });
+        match keep {
+            None => st.edit_callout = Some((id, text, false)),
+            Some(Some(t)) => {
+                if cx
+                    .s
+                    .doc
+                    .as_ref()
+                    .and_then(|d| d.callouts.get(id))
+                    .is_some_and(|c| c.text != t)
+                {
+                    cx.run(Command::SetCalloutText { id, text: t });
+                }
+            }
+            Some(None) => {}
+        }
+    }
     if let Some(x) = scene.trigger {
         let x = plot_l + x;
         fp.line_segment(
@@ -1097,7 +1157,11 @@ fn draw_lanes(
                     Align2::LEFT_CENTER,
                     &l.lane.label,
                     FontId::proportional(12.5),
-                    if dragging { pal.accent } else { pal.text },
+                    if dragging || picked(s, &l.lane.kind) {
+                        pal.accent
+                    } else {
+                        pal.text
+                    },
                 );
             }
         }
@@ -1594,9 +1658,10 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 }
             }
         } else if let (Some((k, _)), Some(p)) = (st.row_drag.take(), end) {
-            // the row dropped where the pointer is: before the row under it
-            if let Some(to) = drop_index(cx.s, p.y - a.lanes_top + st.scroll_y, &k) {
-                cx.run(Command::MoveRow { row: k, to });
+            // the row dropped where the pointer is: before the row under it (its upper half) or after it, with the
+            // other picked lines when it is one
+            if let Some(c) = cx.s.rows_dropped(&k, p.y - a.lanes_top + st.scroll_y) {
+                cx.run(c);
             }
         } else if st.analog_drag.take().is_some() || st.callout_drag.take().is_some() {
         } else if st.grab.is_none() && !st.on_minimap && st.drag_hist.len() >= 2 {
@@ -1642,7 +1707,18 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 cx.run(c);
             }
         } else if p.x < a.plot_l && p.y >= a.lanes_top {
-            if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
+            let lane = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y).map(|l| l.0);
+            let ctrl = ui.input(|i| i.modifiers.command);
+            if ctrl && let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(cx.s, &l.kind)) {
+                // Ctrl+click on a channel's name: picked, or let go
+                let mut keys = cx.s.picked.clone();
+                if let Some(i) = keys.iter().position(|x| *x == k) {
+                    keys.remove(i);
+                } else {
+                    keys.push(k);
+                }
+                cx.run(Command::PickChannels { keys });
+            } else if let Some(lane) = lane
                 && let LaneKind::Group(id) = lane.kind
             {
                 let collapsed = cx.s.layout.groups.iter().any(|g| g.id == id && g.collapsed);
@@ -1651,6 +1727,17 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     collapsed: !collapsed,
                 });
             }
+        } else if in_plot(p)
+            && resp.double_clicked()
+            && let Some((id, CalloutPart::Box)) =
+                wireskein_view::scene::callout_at(&st.callouts, p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y)
+        {
+            let text =
+                cx.s.doc
+                    .as_ref()
+                    .and_then(|d| d.callouts.get(id))
+                    .map(|c| c.text.clone());
+            st.edit_callout = text.map(|t| (id, t, true));
         } else if in_plot(p) {
             let t = vp.t_of(p.x - a.plot_l);
             if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
@@ -1692,16 +1779,9 @@ fn grab_at(cx: &Ctx, vp: &Viewport, x: f32) -> Option<Grab> {
 }
 
 /// Where a row dropped at y (of the lanes) goes in the layout's order.
-fn drop_index(s: &Session, y: f32, k: &RowKey) -> Option<usize> {
-    let target = match s.lane_at(y) {
-        Some((lane, _)) => row_key(s, &lane.kind)?,
-        None => return Some(s.layout.order.len()),
-    };
-    if &target == k {
-        return None;
-    }
-    let to = s.layout.order.iter().position(|r| *r == target)?;
-    Some(to)
+/// Whether a lane is a channel picked (`Session::picked`).
+fn picked(s: &Session, k: &LaneKind) -> bool {
+    matches!(row_key(s, k), Some(RowKey::Channel(c)) if s.picked.contains(&c))
 }
 
 fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
@@ -1735,7 +1815,9 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "view.add",
     ]
     .iter()
-    .map(|id| (label(id), *id))
+    .copied()
+    .chain(s.selection.map(|_| "callout.add_range"))
+    .map(|id| (label(id), id))
     .collect();
     let span = s.selection;
     let span_label = s.tr("ui.span_marker").to_string();

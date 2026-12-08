@@ -243,6 +243,9 @@ pub struct Session {
     pub measures: crate::stats::Measures,
     /// every period of a line: its settings and what it found (`Command::Periods`, `period_view`, `period_rows`)
     pub periods: crate::stats::Periods,
+    /// the channels picked, in the order they were picked (`Command::PickChannels`): moved, grouped and dragged
+    /// together
+    pub picked: Vec<String>,
     /// the pattern searched for on the waveform and its hits (`Command::Pattern`)
     pub pattern: crate::pattern::PatternSearch,
     /// the delay between two lines: its settings and what it found (`Command::Delays`, `delay_view`, `delay_rows`)
@@ -325,6 +328,7 @@ impl Session {
             ask_unsaved: true,
             measures: Default::default(),
             periods: Default::default(),
+            picked: vec![],
             pattern: Default::default(),
             delays: Default::default(),
             bands: Default::default(),
@@ -910,6 +914,13 @@ impl Session {
                 t: None,
                 line: None,
                 text: String::new(),
+                range: None,
+            },
+            "callout.add_range" => Command::AddCallout {
+                t: None,
+                line: None,
+                text: String::new(),
+                range: Some(self.selection?),
             },
             "marker.next" => Command::NextMarker,
             "marker.prev" => Command::PrevMarker,
@@ -3243,7 +3254,11 @@ impl Session {
                     self.time_base = TimeBase::Start;
                 }
             }
-            C::AddCallout { t, line, text } => {
+            C::AddCallout { t, line, text, range } => {
+                if range.is_some_and(|(a, b)| b <= a) {
+                    return Err("an empty range".into());
+                }
+                let t = range.map(|r| r.0).or(t);
                 let line = match (t, line) {
                     (_, Some(l)) => Some(l),
                     // the line under the pointer
@@ -3261,10 +3276,26 @@ impl Session {
                     text
                 };
                 let d = self.doc_mut()?;
-                d.callouts.add(t.clamp(0, d.n_ticks), line, &text);
+                let n = d.n_ticks;
+                let id = d.callouts.add(t.clamp(0, n), line, &text);
+                if let Some((a, b)) = range {
+                    d.callouts
+                        .edit(id, |c| (c.t, c.end) = (a.clamp(0, n), Some(b.clamp(0, n))));
+                }
                 d.markers.dirty = true;
             }
             C::SetCalloutText { id, text } => self.edit_callout(id, |c| c.text = text)?,
+            C::SetCalloutColor { id, color } => self.edit_callout(id, |c| c.color = color)?,
+            C::SetCalloutRange { id, range } => {
+                let n = self.doc()?.n_ticks;
+                match range {
+                    Some((a, b)) if b > a => {
+                        self.edit_callout(id, |c| (c.t, c.end) = (a.clamp(0, n), Some(b.clamp(0, n))))?
+                    }
+                    Some(_) => return Err("an empty range".into()),
+                    None => self.edit_callout(id, |c| (c.t, c.end) = (c.tip_t().round() as Tick, None))?,
+                }
+            }
             C::MoveCallout { id, dx, dy } => {
                 if !(dx.is_finite() && dy.is_finite()) {
                     return Err("not a place".into());
@@ -3276,7 +3307,15 @@ impl Session {
             C::PointCallout { id, t, line } => {
                 self.check_callout_line(line.as_deref())?;
                 let n = self.doc()?.n_ticks;
-                self.edit_callout(id, |c| (c.t, c.line) = (t.clamp(0, n), line))?
+                self.edit_callout(id, |c| match c.end {
+                    // a range: its middle put at t, its length kept
+                    Some(e) => {
+                        let len = e - c.t;
+                        let a = (t - len / 2).clamp(0, (n - len).max(0));
+                        (c.t, c.end, c.line) = (a, Some(a + len), line);
+                    }
+                    None => (c.t, c.line) = (t.clamp(0, n), line),
+                })?
             }
             C::RemoveCallout(id) => {
                 let d = self.doc_mut()?;
@@ -3584,6 +3623,12 @@ impl Session {
                     return Err("no such row".into());
                 }
                 self.layout.move_rows_before(&rows, before.as_ref());
+            }
+            C::PickChannels { mut keys } => {
+                let mut seen = std::collections::HashSet::new();
+                keys.retain(|k| seen.insert(k.clone()));
+                self.check_channels(&keys)?;
+                self.picked = keys;
             }
             C::AddGroup { name, members } => {
                 self.check_channels(&members)?;

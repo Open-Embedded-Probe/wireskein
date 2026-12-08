@@ -79,6 +79,7 @@ fn callouts_put_moved_pointed_kept_and_cut() {
         t: None,
         line: None,
         text: String::new(),
+        range: None,
     })
     .unwrap();
     let c = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
@@ -92,6 +93,7 @@ fn callouts_put_moved_pointed_kept_and_cut() {
         t: Some(8000),
         line: None,
         text: "reset\nhere".into(),
+        range: None,
     })
     .unwrap();
     // a line not there refused
@@ -100,6 +102,7 @@ fn callouts_put_moved_pointed_kept_and_cut() {
             t: Some(1),
             line: Some("nope".into()),
             text: "x".into(),
+            range: None,
         })
         .is_err()
     );
@@ -207,6 +210,96 @@ fn callouts_put_moved_pointed_kept_and_cut() {
 }
 
 #[test]
+fn a_callout_over_a_range_coloured_pointed_and_cut() {
+    let cap = capture();
+    let mut s = Session::new();
+    let doc = wireskein_view::document::Document::from_capture(
+        cap.clone(),
+        "t",
+        wireskein_view::document::Source::Memory(std::sync::Arc::new(cap)),
+        0,
+        &[],
+        &[],
+    )
+    .unwrap();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    // over the selection (the palette's callout.add_range); none without one
+    assert!(s.command_for("callout.add_range").is_none());
+    s.apply(Command::SelectRange { t0: 3000, t1: 3100 }).unwrap();
+    let mut add = s.command_for("callout.add_range").unwrap();
+    if let Command::AddCallout { line, .. } = &mut add {
+        *line = Some("g".into());
+    }
+    s.apply(add).unwrap();
+    let c = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
+    assert_eq!((c.t, c.end, c.tip_t()), (3000, Some(3100), 3050.0));
+    // drawn: the tip at the middle, the band from its start to its end on g's lane
+    let scene = s.scene(V, 7.0).unwrap();
+    let shape = scene.callouts.iter().find(|x| x.id == c.id).unwrap().clone();
+    let vp = scene.viewport;
+    assert_eq!(shape.tip.0, vp.x_of(3050.0));
+    assert_eq!(shape.span, Some((vp.x_of(3000.0), vp.x_of(3100.0))));
+    let g = s.doc.as_ref().unwrap().line_index("g").unwrap();
+    let lane = scene
+        .lanes
+        .iter()
+        .find(|l| l.lane.kind == wireskein_view::layout::LaneKind::Digital(g))
+        .unwrap();
+    assert_eq!(shape.lane, Some((lane.y, lane.lane.height)));
+    // pointed elsewhere: its middle there, its length kept
+    s.apply(Command::PointCallout {
+        id: c.id,
+        t: 6000,
+        line: None,
+    })
+    .unwrap();
+    let d = s.doc.as_ref().unwrap().callouts.get(c.id).unwrap().clone();
+    assert_eq!((d.t, d.end, d.line), (5950, Some(6050), None));
+    // a colour; one tick again (the middle); a range again; an empty one refused
+    s.apply(Command::SetCalloutColor {
+        id: c.id,
+        color: Some(wireskein_view::layout::Rgba([0, 128, 255, 255])),
+    })
+    .unwrap();
+    s.apply(Command::SetCalloutRange { id: c.id, range: None }).unwrap();
+    let d = s.doc.as_ref().unwrap().callouts.get(c.id).unwrap().clone();
+    assert_eq!(
+        (d.t, d.end, d.color.map(|c| c.hex())),
+        (6000, None, Some("#0080ff".into()))
+    );
+    s.apply(Command::SetCalloutRange {
+        id: c.id,
+        range: Some((7000, 9000)),
+    })
+    .unwrap();
+    assert!(
+        s.apply(Command::SetCalloutRange {
+            id: c.id,
+            range: Some((5, 5))
+        })
+        .is_err()
+    );
+    // written as the file has it, and cut as a marker's span (its end at the cut's end)
+    let j = s.doc.as_ref().unwrap().callouts.to_file(None);
+    assert_eq!(
+        (j[0].get("t"), j[0].get("end"), j[0].get("color").s()),
+        (
+            &wireskein_io::j::J::Int(7000),
+            &wireskein_io::j::J::Int(9000),
+            Some("#0080ff")
+        )
+    );
+    s.apply(Command::SelectRange { t0: 5000, t1: 8000 }).unwrap();
+    s.apply(Command::CropToRange).unwrap();
+    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
+        .unwrap();
+    let d = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
+    assert_eq!((d.t, d.end), (2000, Some(3000)));
+}
+
+#[test]
 fn a_cut_in_the_app_keeps_the_callouts_inside() {
     let cap = capture();
     let mut s = Session::new();
@@ -225,6 +318,7 @@ fn a_cut_in_the_app_keeps_the_callouts_inside() {
             t: Some(t),
             line: Some("clk".into()),
             text: text.into(),
+            range: None,
         })
         .unwrap();
     }

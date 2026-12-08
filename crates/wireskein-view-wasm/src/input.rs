@@ -37,6 +37,9 @@ pub struct PointerEvent {
     /// Alt held: a drag or the wheel on an analog lane scales it (`Command::ScaleAnalog`)
     #[serde(default)]
     pub alt: bool,
+    /// Ctrl (or ⌘) held: a click on a channel's name picks it or lets it go (`Command::PickChannels`)
+    #[serde(default)]
+    pub ctrl: bool,
     /// the wheel's movement (pixels; positive: down / right)
     #[serde(default)]
     pub dx: f32,
@@ -95,6 +98,9 @@ pub struct Asked {
     pub menu: Option<(f32, f32)>,
     /// the claim of the annotation band under it (its acts head the menu: "not this", ...)
     pub menu_claim: Option<usize>,
+    /// a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels and its
+    /// text
+    pub edit_callout: Option<(CalloutId, [f32; 4], String)>,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -105,18 +111,6 @@ fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
         LaneKind::Bus(id) => Some(RowKey::Bus(*id)),
         _ => None,
     }
-}
-
-/// Where a row dropped at y (of the lanes) goes in the layout's order.
-fn drop_index(s: &Session, y: f32, k: &RowKey) -> Option<usize> {
-    let target = match s.lane_at(y) {
-        Some((lane, _)) => row_key(s, &lane.kind)?,
-        None => return Some(s.layout.order.len()),
-    };
-    if &target == k {
-        return None;
-    }
-    s.layout.order.iter().position(|r| *r == target)
 }
 
 fn grab_at(s: &Session, view: ViewId, x: f32) -> Option<Grab> {
@@ -291,9 +285,8 @@ impl WaveInput {
                         }
                     }
                     Some(Drag::Row(k)) => {
-                        if let Some(to) = drop_index(s, lane_y(y), &k) {
-                            cmds.push(Command::MoveRow { row: k, to });
-                        }
+                        // with the other picked lines when it is one (`Session::rows_dropped`)
+                        cmds.extend(s.rows_dropped(&k, lane_y(y)));
                     }
                     Some(Drag::Pan) => {
                         // let go while moving: it keeps going (unless the pointer stood still a moment)
@@ -320,13 +313,36 @@ impl WaveInput {
                                         _ => None,
                                     });
                             } else if b == 0 {
-                                self.click(s, view, &a, x, y, false, &mut cmds);
+                                self.click(s, view, &a, x, y, false, ev.ctrl, &mut cmds);
                             }
                         }
                     }
                 }
             }
-            "dbl" => self.click(s, view, &a, x, y, true, &mut cmds),
+            "dbl" => {
+                // a callout's box: its text edited in place
+                let on = a
+                    .in_plot(x, y)
+                    .then(|| wireskein_view::scene::callout_at(&self.callouts, x - a.plot_l, lane_y(y)))
+                    .flatten();
+                match on {
+                    Some((id, CalloutPart::Box)) => {
+                        let c = self.callouts.iter().find(|c| c.id == id);
+                        if let Some(c) = c {
+                            let (ox, oy) = (a.plot_l, a.lanes_top - self.ptr.scroll_y);
+                            let b = [c.bx[0] + ox, c.bx[1] + oy, c.bx[2] + ox, c.bx[3] + oy];
+                            let text = s
+                                .doc
+                                .as_ref()
+                                .and_then(|d| d.callouts.get(id))
+                                .map(|c| c.text.clone())
+                                .unwrap_or_default();
+                            asked.edit_callout = Some((id, b, text));
+                        }
+                    }
+                    _ => self.click(s, view, &a, x, y, true, false, &mut cmds),
+                }
+            }
             "wheel" => {
                 let analog = (ev.alt && a.in_plot(x, y)).then(|| s.analog_at(lane_y(y))).flatten();
                 if x < a.plot_l && y >= a.lanes_top {
@@ -362,7 +378,17 @@ impl WaveInput {
 
     /// A click (or a double click) at (x, y).
     #[allow(clippy::too_many_arguments)]
-    fn click(&self, s: &Session, view: ViewId, a: &Areas, x: f32, y: f32, double: bool, cmds: &mut Vec<Command>) {
+    fn click(
+        &self,
+        s: &Session,
+        view: ViewId,
+        a: &Areas,
+        x: f32,
+        y: f32,
+        double: bool,
+        ctrl: bool,
+        cmds: &mut Vec<Command>,
+    ) {
         let Some(vp) = s.view_by(view).map(|v| v.vp) else {
             return;
         };
@@ -392,7 +418,17 @@ impl WaveInput {
                 cmds.push(b.command());
             }
         } else if x < a.plot_l && y >= a.lanes_top {
-            if let Some((lane, _)) = s.lane_at(lane_y)
+            let lane = s.lane_at(lane_y).map(|l| l.0);
+            if ctrl && let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(s, &l.kind)) {
+                // Ctrl+click on a channel's name: picked, or let go
+                let mut keys = s.picked.clone();
+                if let Some(i) = keys.iter().position(|p| *p == k) {
+                    keys.remove(i);
+                } else {
+                    keys.push(k);
+                }
+                cmds.push(Command::PickChannels { keys });
+            } else if let Some(lane) = lane
                 && let LaneKind::Group(id) = lane.kind
             {
                 let collapsed = s.layout.groups.iter().any(|g| g.id == id && g.collapsed);

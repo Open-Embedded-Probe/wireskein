@@ -208,7 +208,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const onMove = (e: PointerEvent) => pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
   const onUp = async (e: PointerEvent) => {
     const p = pos(e);
-    const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, t: e.timeStamp });
+    const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, t: e.timeStamp });
     if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null);
   };
   const onWheel = (e: WheelEvent) => {
@@ -218,7 +218,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   };
 
   function waveMenu(x: number, y: number, claim: { index: number; title: string } | null) {
-    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'callout.add', 'view.zoom_range', 'range.clear', 'range.crop', 'range.delete_before', 'range.delete_after', 'range.crop_view', 'analysis.range', 'export.range', 'export.csv', 'export.png', 'view.fit', 'view.add'];
+    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'callout.add', ...(st()?.measure?.selection ? ['callout.add_range'] : []), 'view.zoom_range', 'range.clear', 'range.crop', 'range.delete_before', 'range.delete_after', 'range.crop_view', 'analysis.range', 'export.range', 'export.csv', 'export.png', 'view.fit', 'view.add'];
     const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
     const sel = st()?.measure?.selection;
     if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });
@@ -238,6 +238,19 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const spanMarker = () => {
     const sel = st()?.measure?.selection;
     if (sel) cmd({ AddSpanMarker: { t0: sel.t0, t1: sel.t1, name: null } });
+  };
+
+  // a callout's text edited in place: a box over its box (a double click on it); Ctrl+Enter or a click elsewhere
+  // keeps it, Escape lets it go
+  const [editing, setEditing] = createSignal<{ id: number; box: [number, number, number, number]; text: string } | null>(null);
+  const onDbl = async (e: MouseEvent) => {
+    const o = await pointer(id, { k: 'dbl', ...pos(e) });
+    if (o.edit_callout) setEditing(o.edit_callout);
+  };
+  const editDone = (v: string) => {
+    const ed = editing();
+    setEditing(null);
+    if (ed && v !== ed.text) cmd({ SetCalloutText: { id: ed.id, text: v } });
   };
 
   const timeBases = () => {
@@ -287,12 +300,36 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerLeave={(e) => pointer(id, { k: 'leave', ...pos(e) })}
-        onDblClick={(e) => pointer(id, { k: 'dbl', ...pos(e) })}
+        onDblClick={onDbl}
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={gpuCanvas} class="layer" />
         <canvas ref={textCanvas} class="layer" />
+        <Show when={editing()}>
+          {(ed) => (
+            <textarea
+              class="callout-edit"
+              aria-label={t('ui.callout_text')}
+              style={{
+                left: `${ed().box[0]}px`,
+                top: `${ed().box[1]}px`,
+                width: `${Math.max(140, ed().box[2] - ed().box[0] + 20)}px`,
+                height: `${Math.max(44, ed().box[3] - ed().box[1] + 8)}px`,
+              }}
+              value={ed().text}
+              ref={(el: HTMLTextAreaElement) => queueMicrotask(() => (el.focus(), el.select()))}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDblClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') setEditing(null);
+                else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) editDone(e.currentTarget.value);
+              }}
+              onBlur={(e) => editDone(e.currentTarget.value)}
+            />
+          )}
+        </Show>
         <Show when={st() && !doc()}>
           <div class="empty">
             <h2>{t('doc.none')}</h2>

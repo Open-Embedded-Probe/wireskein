@@ -10,6 +10,8 @@ export interface PointerEv {
   b?: number;
   shift?: boolean;
   alt?: boolean;
+  /** Ctrl or ⌘ held: a click on a channel's name picks it or lets it go */
+  ctrl?: boolean;
   dx?: number;
   dy?: number;
   t?: number;
@@ -81,6 +83,8 @@ export interface Outcome {
   /** the claim of the annotation band a menu was asked over: its index and title */
   claim?: { index: number; title: string } | null;
   menu?: [number, number];
+  /** a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels, its text */
+  edit_callout?: { id: number; box: [number, number, number, number]; text: string };
 }
 
 /** A wave panel's frame: its areas and texts (paint.rs). */

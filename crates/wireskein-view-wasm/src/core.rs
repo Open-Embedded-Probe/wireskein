@@ -418,6 +418,9 @@ impl Core {
         for c in cmds {
             let _ = self.s.apply(c);
         }
+        if let Some((id, b, text)) = asked.edit_callout {
+            return json!({"ok": true, "edit_callout": {"id": id.0, "box": b, "text": text}});
+        }
         match asked.menu {
             Some((x, y)) => {
                 // the claim of the band under it, with its title (the menu's acts on it)
