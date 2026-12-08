@@ -179,8 +179,11 @@ fn cleanings(ch: &Channel, msgs: &[Msg], rate: f64) -> Vec<Vec<i64>> {
     vec![shortest_first(e, k), debounce(e, k)]
 }
 
-/// (score, the good messages' indices, explained) of the messages read on a line, or None where too few are good.
-fn reading(ch: &Channel, msgs: &[Msg]) -> Option<(f64, Vec<usize>, f64)> {
+/// (score, the good messages' indices, explained) of messages read on a line.
+type Reading = (f64, Vec<usize>, f64);
+
+/// The reading of the messages read on a line, or None where too few are good.
+fn reading(ch: &Channel, msgs: &[Msg]) -> Option<Reading> {
     if msgs.len() < 3 {
         return None;
     }
@@ -215,7 +218,7 @@ fn read(ch: &Channel, rate: f64, k: i64) -> Option<Candidate> {
     // beside a neighbour's crosstalk, or bouncing now and then, was held to likely by them: rust plan notes §68). The
     // best reading kept (the first of those tied)
     let lines = cleanings(ch, &first, rate);
-    let mut best: Option<((f64, Vec<usize>, f64), Vec<Msg>)> = reading(ch, &first).map(|r| (r, first));
+    let mut best: Option<(Reading, Vec<Msg>)> = reading(ch, &first).map(|r| (r, first));
     for e in &lines {
         let msgs = messages(&Channel::new(ch.name, ch.initial, e), rate);
         if let Some(r) = reading(&Channel::new(ch.name, ch.initial, e), &msgs)

@@ -402,6 +402,7 @@ fn sampled_bits(scl: &Channel, sda: &Channel, frs: &[Frame], events: Vec<(&'stat
 }
 
 /// The I2C reading of (scl, sda) from its frames and side measures (`frames`).
+#[allow(clippy::too_many_arguments)]
 fn read_frames(
     view: &View,
     scl: &Channel,
