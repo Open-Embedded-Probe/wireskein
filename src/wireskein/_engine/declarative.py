@@ -70,7 +70,9 @@ def view_clk_pair(c, sb, clk: float, pair: float) -> tuple[float, float]:
     view = getattr(sb, "view", None)
     if view is None or view is c.cap:
         return clk, pair
-    if not str(getattr(sb, "deglitched", "")).startswith("rebuilt") or clk < REBUILT_TRUST:
+    # (and a view of the lines in their roles' scales, staged.spi_roles: the lines as captured are what it reads past)
+    how = str(getattr(sb, "deglitched", ""))
+    if how != "role" and (not how.startswith("rebuilt") or clk < REBUILT_TRUST):
         # only a rebuilt view: a width view's reading of a word or two (a decimated I2C read on SDA's spike-free view,
         # pair 0.51) is held to the lines as captured. And a clock rebuilt from its period is regular whatever was
         # read on it: as captured, a clock this broken (a bounce at half its edges: 0.35-0.41) gives a reading on its

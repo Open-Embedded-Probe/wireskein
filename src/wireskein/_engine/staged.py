@@ -48,7 +48,7 @@ from .model import Capture
 from . import survey as survey_mod
 from .scoring import DefaultScorer, degenerate, two_values
 from .stack import Node, Stream, explanations
-from .taxonomy import classify
+from .taxonomy import Group, classify
 from .declarative import load_all
 from .export import _hex, ten_bit
 from .rvswd import SwioPlugin
@@ -1171,6 +1171,182 @@ def _spi_without_unheld(nodes, g, groups: list) -> None:
             groups.append(replace(g, data=rest))
 
 
+ROLE_DATA = 0.75        # a data line's runs shorter than this share of the clock's period are no bit of it
+ROLE_INSIDE = 0.5       # a line's changes inside the reading's frames past chance (their share of the time), this share
+ROLE_PHASE = 0.75       # ... and of those, this share a quarter period or more from every sampling edge (chance: 1/2)
+ROLE_Z = 3.0            # ... and that many past chance (a half) by this many standard deviations
+ROLE_MIN = 8            # ... this many of them at least
+ROLE_FRAMED = 0.95      # a select's windows at one level holding this share of the frames, each inside one
+ROLE_CS_FEWER = 8       # ... the select changing this many times less than the clock samples at least
+ROLE_SNUG = 0.5         # ... and this share of those windows snug at their start
+
+
+def _half_up(x: float) -> int:
+    return int(math.floor(x + 0.5))
+
+
+def spi_roles(cap, t, bounds, taken, has_select: bool) -> tuple[dict, dict]:
+    """The lines a reading leaves out that its frames say are its bus's: each line read in the view of the role it is
+    tried for, at the clock's scale - a data line holds a bit a period, a select a window around transfers - its
+    shorter runs taken out (shortest first): a line beside a fast neighbour takes its crosstalk in pulses of a few
+    samples where the bus is sampled a few times a period, which no cleaning at a share of the clock's half period
+    takes out, and the line is read as faster than the clock, never as its data or select (rust plan notes §71).
+    t: the reading's sampling edges, bounds: its frames ([a, b) of t), taken: its lines. A line is data where its
+    changes (in that view) fall in the frames and a quarter period or more from the sampling edges, a select (where
+    the reading has none) where its windows at one level hold the frames, each inside one, in two windows at least.
+    (data lines, selects): {name: its changes in that view}, in the lines' order, a select's with how surely it is
+    one (the share of the frames its windows hold, times the share of them snug). The Rust core's spi::roles."""
+    t = np.asarray(t, np.int64)
+    b = np.asarray(bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] - b[:, 0] >= 2]
+    if not len(b):
+        return {}, {}
+    diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
+    if len(diffs) < ROLE_MIN:
+        return {}, {}
+    period = float(np.median(diffs))
+    k_data, k_sel = max(2, _half_up(ROLE_DATA * period)), max(2, _half_up(period))
+    # (a data line changes between a frame's first and last sampling edges, a select at its ends only)
+    first, last = t[b[:, 0]], t[b[:, 1] - 1]
+    lo, hi = first, last
+    bits = int((b[:, 1] - b[:, 0]).sum())
+    # (the frames' share of the capture: the share of a line's changes falling in them by chance)
+    span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
+    chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
+    data, sel = {}, {}
+    for x in cap.channels:
+        if x.name in taken or len(x.edges) < 2:
+            continue
+        raw = np.asarray(x.edges, np.int64)
+        e = K.shortest_first(raw, k_data)
+        j = np.searchsorted(lo, e, side="right") - 1
+        ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
+        if len(ins) >= ROLE_MIN and len(ins) - chance * len(e) >= ROLE_INSIDE * (1 - chance) * len(e) \
+                and len(ins) <= bits:
+            k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
+            d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))
+            away = int(np.count_nonzero(d >= period / 4))
+            # (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line
+            # left in its view fall there by chance)
+            if away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins)):
+                data[x.name] = e
+                continue
+        if has_select:
+            continue
+        e = K.shortest_first(raw, k_sel)
+        if len(e) < 2 or len(e) * ROLE_CS_FEWER > bits:
+            continue
+        # (the window each frame starts in, and whether it ends there too: at the level of most such windows)
+        w = np.searchsorted(e, first, side="right")
+        whole = w == np.searchsorted(e, last, side="left")
+        level = int(x.initial) ^ (w & 1)
+        for a in (0, 1):
+            held = whole & (level == a)
+            if held.mean() < ROLE_FRAMED or len(np.unique(w[held])) < 2:
+                continue
+            # (snug at its start: made active just before the first frame it holds - a margin no longer than that
+            # frame and two periods; another target's select holds the frames in its idle level, as a slow line does
+            # in its levels, its windows starting anywhere before them)
+            ws, at = np.unique(w[held & (w > 0)], return_index=True)
+            snug = 1.0
+            if len(ws):
+                f0, l0 = first[held & (w > 0)][at], last[held & (w > 0)][at]
+                snug = float(np.mean(f0 - e[ws - 1] <= (l0 - f0) + 2 * period))
+                if snug < ROLE_SNUG:
+                    continue
+            # (as sure as its windows frame and are snug)
+            sel[x.name] = (e, float(held.mean()) * snug)
+            break
+    return data, sel
+
+
+def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
+    """The groups of an SPI reading's lines with the lines its frames say are its bus's (spi_roles) - every data line
+    found, each alone, and each select found - read on the reading's view with those lines in their roles' views."""
+    for n in nodes:
+        if n.total <= ROLE_FLOOR or getattr(g, "role_view", None) is not None:
+            continue
+        fr = n.layers.get("frames") if isinstance(getattr(n, "layers", None), dict) else None
+        if fr is None:
+            continue
+        taken = {g.clock, *g.data, *([g.select] if g.select else [])}
+        data, sel = spi_roles(cap, fr.source.t, fr.bounds, taken, g.select is not None)
+        if not data and not sel:
+            continue
+        sets = [(tuple(sorted({*g.data, *data})), s) for s in ([g.select] if g.select else [None]) + list(sel)]
+        sets += [(tuple(sorted({*g.data, d})), g.select) for d in data if len(data) > 1]
+        sets += [(g.data, s) for s in sel if data]
+        for d, s in dict.fromkeys(sets):
+            if d == g.data and s == g.select:
+                continue
+            chans = []
+            for x in view_cap.channels:
+                if x.name in data and x.name in d:
+                    x = replace(x, edges=data[x.name])
+                elif x.name == s and s in sel:
+                    x = replace(x, edges=sel[s][0])
+                chans.append(x)
+            ng = Group("sync", clock=g.clock, data=d, select=s, score=g.score)
+            ng.role_view = replace(view_cap, channels=chans)
+            ng.role_edge = n.params.get("sample_edge")       # (read on the reading's own edge only)
+            ng.role_base = (float(n.total) * (sel[s][1] if s in sel else 1.0), _fit(n.metrics),
+                            tuple(x for x in d if x not in g.data), s if s != g.select else None)
+            groups.append(ng)
+
+
+def _fit(m: dict) -> float | None:
+    """A reading's frames of whole words, of those the capture holds whole (its read fit; 1.0 where it tells none,
+    None where it holds no frame whole)."""
+    if "frames_fit" not in m:
+        return 1.0
+    whole = m.get("frames_whole", m.get("frames", 0))
+    return float(m["frames_fit"]) / whole if whole else None
+
+
+def _spi_role_scores(nodes, g, cap) -> None:
+    """A reading of an SPI reading's lines with the lines its frames found (_spi_role_groups) is as sure as that
+    reading (times how surely a select added is one: spi_roles), times the share of the time each data line added is
+    as captured (its pulses taken out: the Rust core's data_kept) and its frames' fit against that reading's (a
+    select's windows framing words otherwise: worse, never better; none whole: 0). Its lines' relations as captured
+    do not count: the frames found them (the Rust core's spi::roles)."""
+    base, base_fit, added, select = g.role_base
+    for n in nodes:
+        view = getattr(n.layers.get("bits"), "view", None)
+        kept = min((same_time(cap.channel(d), view.channel(d), int(cap.n_samples)) for d in added
+                    if view is not None), default=1.0)
+        own = _fit(n.metrics)
+        fit = 0.0 if own is None else min(1.0, own / base_fit) if base_fit else own
+        n.total = n.layer_score = base * kept * fit
+        n.metrics["data_kept"] = kept
+        n.metrics["roles_found"] = sorted([*added, *([select] if select else [])])
+
+
+ROLE_FLOOR = 0.3          # readings scoring over this (a claim's cost) have their lines' roles looked for
+
+
+def _role_best(roots: list) -> list:
+    """Of the SPI readings of lines their frames found (_spi_role_scores), only the best of each set of roles, and only
+    where it reads them better than every other reading of those roles: one more reading of the same lines, as sure as
+    another view's on the other edge, is no rival of its own (the Rust core keeps the best reading of each set of
+    roles)."""
+    best: dict = {}
+    for n in roots:
+        if n.analyzer == "spi" and "roles_found" not in n.metrics:
+            k = tuple(sorted(n.roles.items()))
+            best[k] = max(best.get(k, 0.0), n.total)
+    out, seen = [], {}
+    for n in roots:
+        if n.analyzer == "spi" and "roles_found" in n.metrics:
+            k = tuple(sorted(n.roles.items()))
+            if n.total <= best.get(k, 0.0) or (k in seen and seen[k].total >= n.total):
+                continue
+            if k in seen:
+                out.remove(seen[k])
+            seen[k] = n
+        out.append(n)
+    return out
+
+
 def i2c_settled_view(cap, g, memo: dict):
     """I2C's lines with each change's bounces within I2C_SETTLE ticks of its first change taken as one
     (kernels.settled), where the clock around is slow enough (I2C_SETTLE_PERIODS times the window a period: its half
@@ -1758,11 +1934,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
     for g in groups:        # (groups added on the way: an SPI's data lines without the one least held, below)
         if g.kind != "sync" or not run_sync or not group_ok(g):
             continue
-        key = (g.clock, g.data, g.select)
+        role_view = getattr(g, "role_view", None)
+        key = (g.clock, g.data, g.select, id(g) if role_view is not None else None)
         if key in seen:
             continue
         seen.add(key)
-        views = list(glitch_views(cap, c.sv, g, gv_memo))
+        # (a group of lines an SPI reading's frames found, read in their roles' views only: _spi_role_groups)
+        views = [(role_view, "role")] if role_view is not None else list(glitch_views(cap, c.sv, g, gv_memo))
         # I2C reads the lines as an I2C input sees them (its spike filter, its hysteresis: timing.i2c_input), the
         # only reading such a device makes of them; the other plugins the views above
         i2c_view, i2c_only = None, False
@@ -1836,7 +2014,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     roots[mid:] = list(keep.values())
                     break
                 best = max((n.total for n in roots[start:]), default=0.0)
-                if best >= REBUILD_BELOW:
+                if best >= REBUILD_BELOW or role_view is not None:
                     break
                 rebuilt, mid = True, len(roots)
                 more = list(rebuilt_views(cap, c.sv, g, gv_memo))
@@ -1847,6 +2025,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
             view_cap, k = queue[qi]
             qi += 1
             for edge in edges:
+                if role_view is not None and edge != getattr(g, "role_edge", edge):
+                    continue
                 sb = typed.sync_bits(view_cap, c.sv, g.clock, g.data, g.select, edge)
                 sb.deglitched = k
                 sb.view = view_cap
@@ -1878,17 +2058,27 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             continue
                         if p.name == "i2c" and not i2c_lines:
                             continue
+                        if role_view is not None and p.name != "spi":
+                            continue
                         runs += 1
                         got = p.run(c, fr if getattr(p, "open_tail", False) else fr.closed(), g)
                         if p.name == "spi" and view_cap is not cap:
                             _spi_data_kept(got, cap, view_cap, g.data)
                         if p.name == "spi" and len(g.data) >= 3:
                             _spi_without_unheld(got, g, groups)
+                        if p.name == "spi":
+                            for n in got:
+                                n.layers = {"bits": fr.source, "frames": fr}
+                            if role_view is not None:
+                                _spi_role_scores(got, g, cap)
+                            else:
+                                _spi_role_groups(got, g, view_cap, cap, groups)
                         for n in got:
                             # the engine keeps the typed inputs (references) for
                             # consumers that want intermediate layers (GUI)
                             n.layers = {"bits": fr.source, "frames": fr}
                             roots.append(n)
+    roots = _role_best(roots)
     t["sync"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     run_async = not allowed or bool(allowed & ASYNC)
