@@ -538,6 +538,14 @@ fn a_ring_keeps_the_last_of_its_length_when_stopped() {
     let vp = s.view_by(v).unwrap().vp;
     let (x0, x1) = s.scene(v, 7.0).unwrap().ring_kept.unwrap();
     assert!((x0 - vp.x_of((n - 2000) as f64)).abs() < 0.01 && (x1 - vp.x_of(n as f64)).abs() < 0.01);
+    // and on the overview, across its width: its end at the right
+    let o = s.overview(1000).unwrap();
+    let (x0, x1) = o.ring_kept.unwrap();
+    let fit = wireskein_view::Viewport::fit(n, 1000.0);
+    assert!(
+        (x0 - fit.x_of((n - 2000) as f64)).abs() < 0.01 && (x1 - 1000.0).abs() < 0.01,
+        "{x0} {x1}"
+    );
     // until stopped: no end of its own, and no trigger to wait for ("trigger now" is not there)
     assert_eq!(s.capture.progress().unwrap().fraction, None);
     assert!(!s.capture.can_force());
@@ -547,6 +555,7 @@ fn a_ring_keeps_the_last_of_its_length_when_stopped() {
     assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
     // the window kept is the recording now: no mark
     assert_eq!(s.ring_kept(), None);
+    assert_eq!(s.overview(1000).unwrap().ring_kept, None);
     // one part: the last 2000 samples, its trigger (the stop) at its end
     let d = s.doc.as_ref().unwrap();
     assert_eq!(d.parts.len(), 1);

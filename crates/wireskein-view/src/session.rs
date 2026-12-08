@@ -618,6 +618,7 @@ impl Session {
         if let Some(r) = &self.reference {
             o.reference = Some(crate::overview::RefOverview::build(d, r, o.width));
         }
+        o.ring_kept = self.ring_kept().map(|(a, b)| (fit.x_of(a as f64), fit.x_of(b as f64)));
         // the failures of the measurements' limits, each at least a pixel (many in a pixel: one mark)
         if let Some(t) = self.measures.table.as_ref().filter(|_| self.measures.on) {
             let mut last: Option<(f32, f32)> = None;

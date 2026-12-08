@@ -197,4 +197,4 @@ Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1",
 `wireskein-rs capture ... --soft-trigger end --pretrigger 5s`（`--duration` なし: 止めるまで）。輪はその分をメモリに
 持ちます（CLI では 64 MiB の輪の半分まで。Python は `ring_bytes` で増やせる。デスクトップの
 アプリは長さから決める）。デスクトップのアプリの取り込みの
-パネルではモード「輪（最後だけ残す）」: 止めるまで流し、決めた長さだけを残します。流している間は、流すときと同じに来るそばから描き（見る側 `Ctl::watching` には窓ではなく流れを知らせる）、止めると残した窓が記録になります。流れの上に、今止めたら残る窓の始まり（最後の長さ分）を線で示し、その前の消える所を薄く塗ります（`Session::ring_kept`、`Scene::ring_kept`）。
+パネルではモード「輪（最後だけ残す）」: 止めるまで流し、決めた長さだけを残します。流している間は、流すときと同じに来るそばから描き（見る側 `Ctl::watching` には窓ではなく流れを知らせる）、止めると残した窓が記録になります。流れの上に、今止めたら残る窓の始まり（最後の長さ分）を線で示し、その前の消える所を薄く塗ります。波形の上にも、その上の全体図にも（`Session::ring_kept`、`Scene::ring_kept`、`Overview::ring_kept`）。

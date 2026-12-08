@@ -72,6 +72,8 @@ pub struct Overview {
     pub windows: Vec<(f32, f32)>,
     /// the reference recording on the same pixels (`Session::overview` with a reference open)
     pub reference: Option<RefOverview>,
+    /// a ring capture running: the pixels of what it would keep if stopped now (x0, x1; `Session::ring_kept`)
+    pub ring_kept: Option<(f32, f32)>,
 }
 
 /// The reference recording on the main one's overview: its activity on the main one's time, and where it lies.
@@ -230,6 +232,7 @@ impl Overview {
             marks: Overview::marks(doc, &fit, hits, selection),
             windows: windows.iter().map(|v| (fit.x_of(v.t0), fit.x_of(v.t1()))).collect(),
             reference: None,
+            ring_kept: None,
         }
     }
 }

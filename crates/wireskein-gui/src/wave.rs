@@ -75,6 +75,8 @@ struct OverviewKey {
     differences: (usize, u64),
     /// the pattern's hits (their number + 1)
     pattern: u64,
+    /// a ring capture's kept stretch's start
+    ring: Option<i64>,
     dark: bool,
 }
 
@@ -195,6 +197,7 @@ fn overview_key(s: &Session, rect: Rect, dark: bool) -> Option<OverviewKey> {
             .map(|d| (d.items.len() + 1, d.tolerance.to_bits()))
             .unwrap_or((0, 0)),
         pattern: s.pattern.found.as_ref().map(|f| f.count + 1).unwrap_or(0),
+        ring: s.ring_kept().map(|(a, _)| a),
         dark,
     })
 }
@@ -289,6 +292,22 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
             };
             let b = if m.kind == MarkKind::Marker { a + 1.0 } else { b };
             rect_x(&mut mesh, a, b, y0, y1, c);
+        }
+        // a ring capture running: what goes when it stops shaded, a line where what it keeps starts (as on the
+        // waveform)
+        if let Some((x0, _)) = o.ring_kept {
+            let x = mm.left() + x0.clamp(0.0, w);
+            if x > mm.left() {
+                rect_x(
+                    &mut mesh,
+                    mm.left(),
+                    x,
+                    mm.top(),
+                    mm.bottom(),
+                    pal.dim.gamma_multiply(0.12),
+                );
+            }
+            rect_x(&mut mesh, x, x + 1.0, mm.top(), mm.bottom(), pal.accent);
         }
     }
     if let Some(ps) = s.part_strip(strip.width()) {

@@ -401,6 +401,15 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
             let x1 = if m.kind == MarkKind::Marker { x0 + 1.0 } else { x1 };
             p.rect(x0, y0, x1, y1, theme(c), al);
         }
+        // a ring capture running: what goes when it stops shaded, a line where what it keeps starts (as on the
+        // waveform)
+        if let Some((x0, _)) = o.ring_kept {
+            let x = plot_l + x0.clamp(0.0, mm_w);
+            if x > plot_l {
+                p.rect(plot_l, a.mm_t, x, a.mm_b, theme(pal::DIM), 0.12);
+            }
+            p.rect(x, a.mm_t, x + 1.0, a.mm_b, theme(pal::ACCENT), 1.0);
+        }
     }
     if let Some(ps) = s.part_strip(mm_w) {
         let over = ptr.at.filter(|&(_, y)| y >= a.mm_b && y < a.strip_b);
