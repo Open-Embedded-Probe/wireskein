@@ -263,33 +263,11 @@ impl AnalogLine {
         }
         let c = (((t - self.t0) / self.dt).round().max(0.0) as usize).min(n - 1);
         let (s0, s1) = (c.saturating_sub(PERIOD_SAMPLES), (c + PERIOD_SAMPLES).min(n));
-        let v = &self.values[s0..s1];
-        let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
-        let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
-        if hi <= lo {
-            return None;
-        }
-        let mid = (lo + hi) / 2.0;
-        let h = (hi - lo) / 10.0;
-        let mut low = false;
-        let mut ups: Vec<f64> = vec![];
-        for (i, &x) in v.iter().enumerate() {
-            let x = x as f64;
-            if !x.is_finite() {
-                continue;
-            }
-            if x < mid - h {
-                low = true;
-            } else if low && x > mid + h {
-                low = false;
-                // where it passed the middle: back to the last sample at or below it
-                let mut k = i;
-                while k > 0 && (v[k - 1] as f64) > mid {
-                    k -= 1;
-                }
-                ups.push(self.t0 + (s0 + k) as f64 * self.dt);
-            }
-        }
+        let ups: Vec<f64> = self
+            .rising_crossings(s0, s1)?
+            .into_iter()
+            .map(|k| self.t0 + k as f64 * self.dt)
+            .collect();
         if ups.len() < 3 {
             return None;
         }
@@ -306,6 +284,40 @@ impl AnalogLine {
         gaps.sort_by(f64::total_cmp);
         let p = gaps[gaps.len() / 2];
         (p > 0.0).then_some((ups[near], p))
+    }
+
+    /// The rising crossings of the middle of its least and most in samples [s0, s1) (with a tenth of the swing for
+    /// hysteresis: the line has to go below the middle less that, then above the middle plus it), each the first
+    /// sample past the middle (an index into `values`); None: no sample there, or no swing.
+    pub fn rising_crossings(&self, s0: usize, s1: usize) -> Option<Vec<usize>> {
+        let v = self.values.get(s0..s1.min(self.values.len()))?;
+        let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
+        let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
+        if hi <= lo {
+            return None;
+        }
+        let mid = (lo + hi) / 2.0;
+        let h = (hi - lo) / 10.0;
+        let mut low = false;
+        let mut ups = vec![];
+        for (i, &x) in v.iter().enumerate() {
+            let x = x as f64;
+            if !x.is_finite() {
+                continue;
+            }
+            if x < mid - h {
+                low = true;
+            } else if low && x > mid + h {
+                low = false;
+                // where it passed the middle: back to the last sample at or below it
+                let mut k = i;
+                while k > 0 && (v[k - 1] as f64) > mid {
+                    k -= 1;
+                }
+                ups.push(s0 + k);
+            }
+        }
+        Some(ups)
     }
 
     pub fn end_tick(&self) -> Tick {

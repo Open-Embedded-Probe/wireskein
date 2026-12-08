@@ -1789,6 +1789,102 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
+/// The persistence panel: its line, scope and periods a sweep, the sweeps' count, a period and the line's range, and
+/// the grid drawn as brightness (`PersistView::shades`) in the accent colour, the crossing at the middle.
+pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::persist::{COLS, PERIODS_MAX, PersistCmd, ROWS};
+    let Some(d) = cx.s.doc.as_ref() else {
+        ui.label(tr(cx, "doc.none"));
+        return;
+    };
+    let mut cmds = vec![];
+    let set = cx.s.persist.clone();
+    let pal = cx.u.pal;
+    let tick_hz = d.tick_hz;
+    let lines: Vec<String> = d.analog.iter().map(|a| a.name.clone()).collect();
+    let line = cx.s.persist_line().map(|a| a.name.clone());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(cx, "persist.line"));
+        let r = egui::ComboBox::from_id_salt("persist-line")
+            .selected_text(line.clone().unwrap_or("–".into()))
+            .show_ui(ui, |ui| {
+                for n in &lines {
+                    if ui.selectable_label(line.as_ref() == Some(n), n).clicked() {
+                        cmds.push(Command::Persist(PersistCmd::Line(Some(n.clone()))));
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, tr(cx, "persist.line"));
+        if let Some(s) = scope_combo(ui, cx, "persist-scope", set.scope) {
+            cmds.push(Command::Persist(PersistCmd::Scope(s)));
+        }
+        ui.label(tr(cx, "persist.periods"));
+        let mut n = set.periods;
+        let r = ui.add(egui::DragValue::new(&mut n).range(1..=PERIODS_MAX));
+        crate::panels::read_as(ui, &r, tr(cx, "persist.periods"));
+        if n != set.periods {
+            cmds.push(Command::Persist(PersistCmd::Periods(n)));
+        }
+    });
+    match cx.s.persist_view() {
+        None => {
+            ui.label(RichText::new(tr(cx, "persist.none")).color(pal.dim));
+        }
+        Some(v) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{}: {} / {}", tr(cx, "persist.sweeps"), v.sweeps, v.crossings));
+                ui.label(format!("{}: {}", tr(cx, "persist.period"), v.period_text(tick_hz)));
+                ui.label(v.range_text());
+            });
+            if v.truncated {
+                ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.warn).small());
+            }
+            let w = ui.available_width().max(160.0);
+            let h = (w / 2.0).clamp(100.0, 400.0);
+            let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::hover());
+            let r = resp.rect;
+            painter.rect_filled(r, 2.0, pal.lane_alt);
+            // the grid as a texture, made again only for other sweeps or another colour (the sweeps it was made from
+            // kept with it, so another's can never be taken for them)
+            type Kept = (
+                std::sync::Arc<wireskein_view::persist::PersistView>,
+                egui::Color32,
+                egui::TextureHandle,
+            );
+            let id = ui.scope_id().with("persist-texture");
+            let a = pal.accent;
+            let kept = ui.data_mut(|m| m.get_temp::<Kept>(id));
+            let tex = match kept {
+                Some((k, c, t)) if std::sync::Arc::ptr_eq(&k, &v) && c == a => t,
+                _ => {
+                    let rgba: Vec<u8> = v.shades().iter().flat_map(|&s| [a.r(), a.g(), a.b(), s]).collect();
+                    let img = egui::ColorImage::from_rgba_unmultiplied([COLS, ROWS], &rgba);
+                    let t = ui.ctx().load_texture("persist", img, egui::TextureOptions::LINEAR);
+                    ui.data_mut(|m| m.insert_temp::<Kept>(id, (v.clone(), a, t.clone())));
+                    t
+                }
+            };
+            let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(tex.id(), r, uv, egui::Color32::WHITE);
+            // the crossing (the trigger) at the middle; the sweep's ends' times under it
+            painter.vline(r.center().x, r.y_range(), egui::Stroke::new(1.0, pal.grid));
+            let font = egui::FontId::proportional(10.0);
+            let [a, m, b] = v.ends_texts(tick_hz);
+            for (x, align, s) in [
+                (r.left() + 2.0, egui::Align2::LEFT_BOTTOM, a),
+                (r.center().x, egui::Align2::CENTER_BOTTOM, m),
+                (r.right() - 2.0, egui::Align2::RIGHT_BOTTOM, b),
+            ] {
+                painter.text(pos2(x, r.bottom() - 1.0), align, s, font.clone(), pal.dim);
+            }
+        }
+    }
+    ui.label(RichText::new(tr(cx, "persist.hint")).color(pal.dim).small());
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
 /// The XY panel: its X and Y lines (swapped by a button) and scope, the points' count and each line's range, and the
 /// plot: the points joined in their order on a square, the point nearest the pointer read.
 pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {

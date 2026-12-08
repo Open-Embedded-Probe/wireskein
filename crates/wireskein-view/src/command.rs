@@ -69,6 +69,8 @@ pub enum UiAction {
     ShowSpectrum,
     /// the XY panel brought forward
     ShowXy,
+    /// the persistence panel brought forward
+    ShowPersist,
     /// the pattern search's panel brought forward
     ShowPattern,
     /// the delay between two lines' panel brought forward
@@ -270,6 +272,8 @@ pub enum Command {
     Spectrum(crate::spectrum::SpectrumCmd),
     /// the XY panel: its X and Y lines, its scope (`xy`)
     Xy(crate::xy::XyCmd),
+    /// the persistence panel: its line, scope, periods a sweep (`persist`)
+    Persist(crate::persist::PersistCmd),
     /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
     Pattern(crate::pattern::PatternCmd),
     /// the delay of each edge of a line to the next edge of another: its lines, scope, limit; a row shown (`delay`)
@@ -1028,6 +1032,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "xy.show",
         "XY: one analog line against another",
         "XY: アナログの線どうし",
+        None,
+    ),
+    c(
+        "persist.show",
+        "Persistence: an analog line's periods over each other",
+        "残光: アナログの線の周期を重ねて",
         None,
     ),
     c("periods.next_outlier", "Next outlier period", "次の外れた周期", None),

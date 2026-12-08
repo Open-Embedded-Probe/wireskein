@@ -333,6 +333,22 @@ function check(ok, what) {
   const xyAlone = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.xy?.on && !window.__wsk.state()?.tools?.xy?.view));
   const xyNow = xyAlone || (await page.evaluate(() => JSON.stringify({ ...window.__wsk.state()?.tools?.xy, view: !!window.__wsk.state()?.tools?.xy?.view, math: window.__wsk.state()?.layout?.math })));
   check(xyAlone, `xy: one analog line is not enough${xyAlone ? '' : ` (${xyNow})`}`);
+  // persistence: A0's periods over each other on the canvas (some cell lit), three periods a sweep typed
+  await page.evaluate(() => window.__wsk.showPanel('persist'));
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const p = window.__wsk.state()?.tools?.persist;
+        const c = document.querySelector('.persist canvas');
+        if (p?.line !== 'A0' || !(p?.view?.sweeps > 0) || c?.width !== 256) return false;
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        return d.some((x, i) => i % 4 === 3 && x > 0);
+      }),
+    ),
+    'persist: A0\'s sweeps drawn',
+  );
+  await typeIn('input[data-persist-periods]', '3');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.periods === 3)), 'persist: three periods a sweep');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

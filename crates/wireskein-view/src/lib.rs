@@ -59,6 +59,7 @@ pub mod math;
 pub mod measure;
 pub mod overview;
 pub mod pattern;
+pub mod persist;
 pub mod protocols;
 pub mod remote;
 pub mod run;

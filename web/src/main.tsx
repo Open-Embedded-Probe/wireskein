@@ -80,6 +80,8 @@ function outcome(o: Outcome) {
       return showPanel('spectrum');
     case 'ShowXy':
       return showPanel('xy');
+    case 'ShowPersist':
+      return showPanel('persist');
     case 'ShowDelays':
       return showPanel('delays');
     case 'RenameTab':
@@ -420,7 +422,7 @@ function App() {
         </select>
         <select onChange={(e) => showPanel(e.currentTarget.value as never)} value="">
           <option value="">{t('menu.panels')}…</option>
-          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'delays', 'spectrum', 'xy', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
+          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'delays', 'spectrum', 'xy', 'persist', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
             {(k) => <option value={k}>{t(`panel.${k}`)}</option>}
           </For>
         </select>

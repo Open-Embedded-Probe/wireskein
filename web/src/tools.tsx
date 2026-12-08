@@ -1146,3 +1146,88 @@ export function XyPanel() {
     </Show>
   );
 }
+
+/** An analog line's periods over each other (persistence): its line, scope and periods a sweep, the sweeps' count, a
+ *  period and the line's range, and the grid drawn on a canvas, each cell's brightness (the core gives them as
+ *  base64) in the accent colour, the crossing at the middle. Worked out while this panel is shown. */
+export function PersistPanel() {
+  createEffect(
+    () => st()?.tools?.persist,
+    (p) => {
+      if (p && !p.on) cmd({ Persist: { On: true } });
+    },
+  );
+  onCleanup(() => void cmd({ Persist: { On: false } }));
+  const p = () => st()?.tools?.persist;
+  const v = () => p()?.view;
+  let canvas: HTMLCanvasElement | undefined;
+  createEffect(
+    () => v(),
+    (w) => {
+      if (!w || !canvas) return;
+      canvas.width = w.cols;
+      canvas.height = w.rows;
+      const g = canvas.getContext('2d');
+      if (!g) return;
+      const hex = getComputedStyle(canvas).getPropertyValue('--accent').trim();
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+      const [r, gr, b] = m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : [255, 209, 74];
+      const shades = Uint8Array.from(atob(w.shades), (c) => c.charCodeAt(0));
+      const img = g.createImageData(w.cols, w.rows);
+      for (let i = 0; i < shades.length; i++) {
+        img.data[4 * i] = r;
+        img.data[4 * i + 1] = gr;
+        img.data[4 * i + 2] = b;
+        img.data[4 * i + 3] = shades[i];
+      }
+      g.putImageData(img, 0, 0);
+    },
+  );
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <label>
+          {t('persist.line')}{' '}
+          <select data-persist-line value={p()?.line ?? ''} onChange={(e) => cmd({ Persist: { Line: e.currentTarget.value || null } })}>
+            <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
+          </select>
+        </label>
+        <ScopeSelect name="persist" now={p()?.scope ?? 'Selection'} on={(s) => cmd({ Persist: { Scope: s } })} />
+        <label>
+          {t('persist.periods')}{' '}
+          <input
+            type="number"
+            min="1"
+            max="16"
+            data-persist-periods
+            value={p()?.periods ?? 2}
+            onChange={(e) => {
+              const n = Number(e.currentTarget.value);
+              if (Number.isInteger(n) && n >= 1 && n <= 16) cmd({ Persist: { Periods: n } });
+            }}
+          />
+        </label>
+      </div>
+      <Show when={v()} fallback={<Dim>{t('persist.none')}</Dim>}>
+        <div class="row wrap">
+          <span data-persist-sweeps={v().sweeps}>
+            {t('persist.sweeps')}: {v().sweeps} / {v().crossings}
+          </span>
+          <span>
+            {t('persist.period')}: {v().period}
+          </span>
+          <span>{v().range}</span>
+        </div>
+        <Show when={v().truncated}>
+          <p class="warn small">{t('persist.truncated')}</p>
+        </Show>
+        <div class="persist">
+          <canvas ref={canvas} />
+          <div class="mid" />
+          <For each={v().ends}>{(e: string) => <span>{e}</span>}</For>
+        </div>
+      </Show>
+      <Dim>{t('persist.hint')}</Dim>
+    </Show>
+  );
+}

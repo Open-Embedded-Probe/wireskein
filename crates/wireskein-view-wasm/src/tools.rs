@@ -44,6 +44,7 @@ pub fn state(s: &Session) -> Value {
         },
         "spectrum": spectrum(s),
         "xy": xy(s),
+        "persist": persist(s),
         // the buses whose value a pattern or a limit can read (`busval`), with what the screen calls them
         "buses": s.bus_sources().into_iter().map(|(src, label)| json!({"source": src, "label": label})).collect::<Vec<_>>(),
         // the tools' findings drawn as bands on the waveform (`bands`)
@@ -106,6 +107,58 @@ fn xy(s: &Session) -> Value {
         "lines": lines,
         "view": view,
     })
+}
+
+/// The persistence panel's state: its settings, the analog lines, and the sweeps counted: the grid's size, each
+/// cell's brightness (`PersistView::shades`, row by row from the top) as base64, and the counts, period, range and
+/// the times under the grid as text; worked out only while the panel is shown (`on`).
+fn persist(s: &Session) -> Value {
+    use wireskein_view::persist::{COLS, ROWS};
+    let set = &s.persist;
+    let lines: Vec<&str> = s
+        .doc
+        .as_ref()
+        .map(|d| d.analog.iter().map(|a| a.name.as_str()).collect())
+        .unwrap_or_default();
+    let tick_hz = s.doc.as_ref().map_or(1.0, |d| d.tick_hz);
+    let view = set.on.then(|| s.persist_view()).flatten().map(|v| {
+        json!({
+            "cols": COLS,
+            "rows": ROWS,
+            "shades": base64(&v.shades()),
+            "sweeps": v.sweeps,
+            "crossings": v.crossings,
+            "period": v.period_text(tick_hz),
+            "range": v.range_text(),
+            "ends": v.ends_texts(tick_hz),
+            "truncated": v.truncated,
+        })
+    });
+    json!({
+        "line": s.persist_line().map(|a| a.name.clone()),
+        "scope": set.scope,
+        "periods": set.periods,
+        "on": set.on,
+        "lines": lines,
+        "view": view,
+    })
+}
+
+/// Bytes as base64 (the standard alphabet, padded).
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
 }
 
 /// The columns of the spectrum's plot (the panel stretches them to its width).
@@ -180,4 +233,16 @@ fn spectrum(s: &Session) -> Value {
         "lines": lines,
         "view": view,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_as_the_standard_s() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foo"), "Zm9v");
+        assert_eq!(super::base64(&[0xff, 0x00, 0x80, 0x7f]), "/wCAfw==");
+    }
 }

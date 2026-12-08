@@ -109,11 +109,13 @@ pub enum Tab {
     Spectrum,
     /// one analog line against another (`tools`)
     Xy,
+    /// an analog line's periods over each other (`tools`)
+    Persist,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 20] = [
+    pub const SINGLE: [Tab; 21] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -134,6 +136,7 @@ impl Tab {
         Tab::Delays,
         Tab::Spectrum,
         Tab::Xy,
+        Tab::Persist,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -160,6 +163,7 @@ impl Tab {
             Tab::Delays => "panel.delays",
             Tab::Spectrum => "panel.spectrum",
             Tab::Xy => "panel.xy",
+            Tab::Persist => "panel.persist",
         }
     }
 }
@@ -990,6 +994,7 @@ impl App {
                 UiAction::ShowDelays => self.show_tab(Tab::Delays),
                 UiAction::ShowSpectrum => self.show_tab(Tab::Spectrum),
                 UiAction::ShowXy => self.show_tab(Tab::Xy),
+                UiAction::ShowPersist => self.show_tab(Tab::Persist),
                 UiAction::RenameTab => self.begin_rename(self.active_tab()),
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
@@ -2072,6 +2077,7 @@ impl TabViewer for Viewer<'_, '_> {
             Tab::Delays => crate::tools::delays(ui, &mut self.cx),
             Tab::Spectrum => crate::tools::spectrum(ui, &mut self.cx),
             Tab::Xy => crate::tools::xy(ui, &mut self.cx),
+            Tab::Persist => crate::tools::persist(ui, &mut self.cx),
             other => {
                 crate::panels::panel(ui, &mut self.cx, other);
                 self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;

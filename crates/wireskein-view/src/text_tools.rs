@@ -8,6 +8,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("panel.periods", "Every period", "全周期"),
     ("panel.spectrum", "Spectrum", "スペクトル"),
     ("panel.xy", "XY", "XY"),
+    ("panel.persist", "Persistence", "残光"),
     ("panel.pattern", "Pattern search", "パターン検索"),
     ("job.measure", "Measurements", "測定の表"),
     ("job.periods", "Every period", "全周期"),
@@ -132,6 +133,26 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "xy.hint",
         "One analog line against another over the range (the selection's, the view's while none is selected): each sample of X with the sample of Y nearest its time, as shown, joined in their order (at most 4096: every k-th sample past it)",
         "範囲のアナログの線どうし（選んだ範囲、選んでいなければ表示中）: X のサンプルごとに、時刻の一番近い Y のサンプル（表示の値）。時刻の順に結ぶ（4096 点まで。越えると k 個おき）",
+    ),
+    // the persistence panel
+    ("persist.line", "Line", "線"),
+    ("persist.periods", "Periods a sweep", "1 回に描く周期"),
+    (
+        "persist.none",
+        "An analog line with two rising crossings in the range is needed",
+        "範囲に立ち上がりが 2 つあるアナログの線が要ります",
+    ),
+    ("persist.sweeps", "Sweeps", "重ねた数"),
+    ("persist.period", "Period", "周期"),
+    (
+        "persist.truncated",
+        "The range has more than 1048576 samples: its first ones read",
+        "範囲のサンプルが 1048576 を超えます: 始めの分だけ読みました",
+    ),
+    (
+        "persist.hint",
+        "An analog line's periods over each other, each rising crossing of the middle of its least and most at the middle, as a trigger would; brighter where it goes more often (a rare glitch faint)",
+        "アナログの線の周期を重ねて描く。最小と最大の真ん中を立ち上がって越える所をそれぞれ真ん中に（トリガのように）。よく通る所ほど明るい（まれなグリッチは薄く）",
     ),
     // every period
     ("periods.line", "Line", "線"),
