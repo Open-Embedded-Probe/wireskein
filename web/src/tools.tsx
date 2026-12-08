@@ -1212,6 +1212,32 @@ export function PersistPanel() {
   const p = () => st()?.tools?.persist;
   const v = () => p()?.view;
   let canvas: HTMLCanvasElement | undefined;
+  // the samples outside the mask's band, in the failing colour, over the sweeps
+  let fails: HTMLCanvasElement | undefined;
+  createEffect(
+    () => v(),
+    (w) => {
+      if (!w || !fails) return;
+      fails.width = w.cols;
+      fails.height = w.rows;
+      const g = fails.getContext('2d');
+      if (!g) return;
+      g.clearRect(0, 0, w.cols, w.rows);
+      if (!w.mask?.fails) return;
+      const hex = getComputedStyle(fails).getPropertyValue('--err').trim();
+      const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+      const [r, gr, b] = m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : [255, 80, 80];
+      const shades = Uint8Array.from(atob(w.mask.fails), (c) => c.charCodeAt(0));
+      const img = g.createImageData(w.cols, w.rows);
+      for (let i = 0; i < shades.length; i++) {
+        img.data[4 * i] = r;
+        img.data[4 * i + 1] = gr;
+        img.data[4 * i + 2] = b;
+        img.data[4 * i + 3] = shades[i];
+      }
+      g.putImageData(img, 0, 0);
+    },
+  );
   createEffect(
     () => v(),
     (w) => {
@@ -1285,6 +1311,46 @@ export function PersistPanel() {
           />
         </label>
       </div>
+      <div class="row wrap">
+        <label>
+          <input type="checkbox" data-mask-on checked={!!p()?.mask?.on} onChange={(e) => cmd({ Persist: { Mask: { On: e.currentTarget.checked } } })} />{' '}
+          {t('mask.on')}
+        </label>
+        <Show when={p()?.mask?.on}>
+          <label>
+            {t('mask.y_tol')}{' '}
+            <input
+              data-mask-y
+              size="7"
+              placeholder={t('mask.y_auto')}
+              value={p()?.mask?.y_tol ?? ''}
+              onChange={(e) => cmd({ Persist: { Mask: { YTolText: e.currentTarget.value } } })}
+            />
+          </label>
+          <label>
+            {t('mask.x_tol')}{' '}
+            <input
+              data-mask-x
+              size="7"
+              placeholder={t('mask.x_auto')}
+              value={p()?.mask?.x_tol ?? ''}
+              onChange={(e) => cmd({ Persist: { Mask: { XTolText: e.currentTarget.value } } })}
+            />
+          </label>
+          <Show
+            when={p()?.mask?.kept}
+            fallback={
+              <button class="small" data-mask-keep onClick={() => cmd({ Persist: { Mask: 'Keep' } })}>
+                {t('mask.keep')}
+              </button>
+            }
+          >
+            <button class="small" data-mask-free onClick={() => cmd({ Persist: { Mask: 'Free' } })}>
+              {t('mask.free')}
+            </button>
+          </Show>
+        </Show>
+      </div>
       <Show when={v()} fallback={<Dim>{t('persist.none')}</Dim>}>
         <div class="row wrap">
           <span data-persist-sweeps={v().sweeps}>
@@ -1301,8 +1367,35 @@ export function PersistPanel() {
         <Show when={v().truncated}>
           <p class="warn small">{t('persist.truncated')}</p>
         </Show>
+        <Show when={v().mask}>
+          <div class="row wrap">
+            <span style={{ color: v().mask.failed > 0 ? 'var(--err)' : 'var(--pass)' }} data-mask-failed={v().mask.failed}>
+              {t('mask.failed')}: {v().mask.count}
+            </span>
+            <Show when={v().mask.kept}>
+              <Dim>{t('mask.kept')}</Dim>
+            </Show>
+            <Show when={v().mask.other_span}>
+              <span class="warn small">{t('mask.other_span')}</span>
+            </Show>
+            <Show when={v().mask.failed > 0}>
+              <button class="small" data-mask-prev onClick={() => cmd({ Persist: { Mask: 'Prev' } })}>
+                {t('mask.prev')}
+              </button>
+              <button class="small" data-mask-next onClick={() => cmd({ Persist: { Mask: 'Next' } })}>
+                {t('mask.next')}
+              </button>
+            </Show>
+          </div>
+        </Show>
         <div class="persist">
           <canvas ref={canvas} />
+          <canvas ref={fails} class="fails" />
+          <Show when={v().mask}>
+            <svg class="band" viewBox={`0 0 ${v().cols} 1000`} preserveAspectRatio="none">
+              <path d={v().mask.band} />
+            </svg>
+          </Show>
           <div class="mid" />
           <Show when={v().level_y != null}>
             <div class="level" style={{ top: `${v().level_y * 100}%` }}>

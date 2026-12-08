@@ -180,6 +180,26 @@ fn persist(s: &Session) -> Value {
             "level": v.level_text(),
             // the level's place down the grid, 0 at its top (None: outside it)
             "level_y": Some(v.y_of(v.level)).filter(|y| (0.0..=1.0).contains(y)),
+            "mask": v.mask.as_ref().map(|m| {
+                // the band's edges as an SVG path on the grid's columns across and 1000 down
+                use std::fmt::Write;
+                let mut band = String::new();
+                for edge in [&m.band.lo, &m.band.hi] {
+                    for (c, &e) in edge.iter().enumerate() {
+                        let y = (v.y_of(e).clamp(-0.02, 1.02) * 1000.0).round();
+                        let _ = write!(band, "{}{:.1} {y}", if c == 0 { 'M' } else { 'L' }, c as f64 + 0.5);
+                    }
+                }
+                json!({
+                    "count": m.count_text(),
+                    "tested": m.tested,
+                    "failed": m.failed,
+                    "kept": m.kept,
+                    "other_span": m.other_span,
+                    "band": band,
+                    "fails": (m.failed > 0).then(|| base64(&m.fail_shades())),
+                })
+            }),
         })
     });
     json!({
@@ -189,6 +209,12 @@ fn persist(s: &Session) -> Value {
         "slope": set.slope,
         "level": set.level,
         "y": set.y,
+        "mask": {
+            "on": set.mask.on,
+            "y_tol": set.mask.y_tol,
+            "x_tol": set.mask.x_tol.map(|x| wireskein_view::time::fmt_time(x).replace(' ', "")),
+            "kept": set.mask.kept.is_some(),
+        },
         "on": set.on,
         "lines": lines,
         "view": view,

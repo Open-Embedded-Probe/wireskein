@@ -153,6 +153,33 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("persist.y_range", "The range's least to most", "範囲の最小〜最大"),
     ("persist.y_lane", "As its lane", "線の表示の範囲"),
     ("persist.sweeps", "Sweeps", "重ねた数"),
+    // the mask test (on the persistence panel)
+    ("mask.on", "Mask test", "マスクの試験"),
+    ("mask.y_tol", "Up and down", "上下の幅"),
+    ("mask.x_tol", "Each side", "左右の幅"),
+    ("mask.y_auto", "1/20 of the swing", "振れ幅の 1/20"),
+    ("mask.x_auto", "2 columns", "2 列"),
+    ("mask.keep", "Keep this band", "この帯を保つ"),
+    ("mask.free", "Let the band go", "帯を放す"),
+    ("mask.kept", "the band kept", "保った帯"),
+    (
+        "mask.other_span",
+        "The band was kept over a sweep of another length",
+        "保った帯は長さの違う回で作ったものです",
+    ),
+    ("mask.failed", "Failed", "外れ"),
+    ("mask.prev", "◀ Failed", "◀ 外れ"),
+    ("mask.next", "Failed ▶", "外れ ▶"),
+    (
+        "mask.none",
+        "The mask test is off, or there are no sweeps",
+        "マスクの試験が切ってあるか、回がありません",
+    ),
+    (
+        "mask.no_more",
+        "No more failed sweeps",
+        "これより先に外れた回はありません",
+    ),
     ("persist.period", "Period", "周期"),
     (
         "persist.truncated",

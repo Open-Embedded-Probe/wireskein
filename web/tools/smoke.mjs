@@ -383,6 +383,24 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level === 1000 && !window.__wsk.state()?.tools?.persist?.view)), 'persist: a level outside the swing crosses nothing');
   await typeIn('input[data-persist-level]', '');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level == null && !!window.__wsk.state()?.tools?.persist?.view)), 'persist: the level back to the middle');
+  // the mask test: the sweeps tested against the band made from them, the band drawn, the count shown; kept; a reach
+  // up and down as wide as the line's swing: none failed
+  await page.click('input[data-mask-on]');
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const m = window.__wsk.state()?.tools?.persist?.view?.mask;
+        return m?.tested > 0 && (m?.band ?? '').startsWith('M') && !!document.querySelector('.persist svg.band path') && !!document.querySelector('[data-mask-failed]');
+      }),
+    ),
+    'mask: the sweeps tested, the band drawn',
+  );
+  await page.click('button[data-mask-keep]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.kept === true && window.__wsk.state()?.tools?.persist?.view?.mask?.kept === true)), 'mask: the band kept');
+  await page.click('button[data-mask-free]');
+  await typeIn('input[data-mask-y]', '1000');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.y_tol === 1000 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: a wide band, none failed');
+  await page.click('input[data-mask-on]');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

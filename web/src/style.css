@@ -784,6 +784,21 @@ table.pattern button {
   bottom: 0;
   border-left: 1px solid var(--line);
 }
+/* the mask test over the sweeps: the samples outside its band and the band's edges, stretched the same */
+.persist canvas.fails,
+.persist svg.band {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.persist svg.band path {
+  fill: none;
+  stroke: var(--pass);
+  stroke-width: 1;
+  opacity: 0.8;
+  vector-effect: non-scaling-stroke;
+}
 /* the trigger's level across the grid, its edge and value on it at the left */
 .persist .level {
   position: absolute;

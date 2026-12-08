@@ -83,6 +83,9 @@ pub struct PersistSet {
     /// the grid's bottom and top
     #[serde(default)]
     pub y: YScale,
+    /// the mask test of the sweeps
+    #[serde(default)]
+    pub mask: crate::mask::MaskSet,
     /// whether a panel that is told of every change wants it (the web's, while it is shown)
     #[serde(default)]
     pub on: bool,
@@ -97,6 +100,7 @@ impl Default for PersistSet {
             slope: Slope::Rising,
             level: None,
             y: YScale::Range,
+            mask: Default::default(),
             on: false,
         }
     }
@@ -115,6 +119,8 @@ pub enum PersistCmd {
     /// the level as typed: a number, with an SI prefix and the unit or not ("1.65", "300 mV"; empty: the middle)
     LevelText(String),
     Y(YScale),
+    /// the mask test (`mask`)
+    Mask(crate::mask::MaskCmd),
     On(bool),
 }
 
@@ -140,6 +146,8 @@ pub struct PersistView {
     pub data: [f64; 2],
     /// whether the range had more than `SAMPLES_MAX` samples (the first ones read)
     pub truncated: bool,
+    /// the sweeps tested against the mask (None: the test off)
+    pub mask: Option<crate::mask::MaskView>,
     /// each cell's count, row by row from the top (`hi`), `COLS` a row
     #[serde(skip)]
     pub hits: Vec<u32>,
@@ -210,6 +218,9 @@ pub struct Counted {
     pub most: u32,
     pub range: [f64; 2],
     pub data: [f64; 2],
+    /// the crossings of the sweeps drawn, and a sweep's samples
+    pub starts: Vec<usize>,
+    pub width: f64,
     pub sweeps: usize,
     pub step: usize,
     pub period: f64,
@@ -272,9 +283,9 @@ pub fn persist_of(
             hits[rr * COLS + col] += 1;
         }
     };
-    let mut sweeps = 0;
-    for &c in inside.iter().step_by(step) {
-        sweeps += 1;
+    let starts: Vec<usize> = inside.iter().copied().step_by(step).collect();
+    let sweeps = starts.len();
+    for &c in &starts {
         let a = (c as f64 - w / 2.0).ceil() as usize;
         let b = (c as f64 + w / 2.0).floor() as usize;
         // joined to the sample before: in its column the rows between them; across the columns between them (fewer
@@ -310,6 +321,8 @@ pub fn persist_of(
         most,
         range: [lo, hi],
         data,
+        starts,
+        width: w,
         sweeps,
         step,
         period: p,
@@ -327,6 +340,8 @@ struct Key {
     slope: Slope,
     level: Option<u64>,
     scale: Option<(u64, u64)>,
+    /// the mask's reaches and the band kept, when it is on
+    mask: Option<(Option<u64>, Option<u64>, Option<crate::mask::Band>)>,
 }
 
 /// The last sweeps counted, kept until what they were made from changes.
@@ -379,6 +394,10 @@ impl Session {
             slope: set.slope,
             level: set.level.map(f64::to_bits),
             scale: scale.map(|[a, b]| (a.to_bits(), b.to_bits())),
+            mask: set.mask.on.then(|| {
+                let m = &set.mask;
+                (m.y_tol.map(f64::to_bits), m.x_tol.map(f64::to_bits), m.kept.clone())
+            }),
         };
         let mut g = self.persist_cache.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((k, v)) = g.as_ref()
@@ -397,10 +416,54 @@ impl Session {
                 most,
                 range: [lo, hi],
                 data,
+                starts,
+                width,
                 sweeps,
                 step,
                 period: p,
             } = persist_of(&shown, &ups, (k0, k1), set.periods, scale)?;
+            let mask = set.mask.on.then(|| {
+                use crate::mask::{Band, MaskFail, MaskView, X_COLS_DEFAULT, X_COLS_MAX, band_of, test};
+                let m = &set.mask;
+                let span = p * a.dt * set.periods as f64;
+                let y_tol = m.y_tol.unwrap_or((data[1] - data[0]) / 20.0);
+                let x_cols = m.x_tol.map_or(X_COLS_DEFAULT, |x| {
+                    ((x * d.tick_hz / span * COLS as f64).round() as usize).min(X_COLS_MAX)
+                });
+                let band = match &m.kept {
+                    Some(b) => b.clone(),
+                    None => {
+                        let (blo, bhi) = band_of(&shown, a.values.len(), &starts, width, x_cols, y_tol);
+                        Band {
+                            line: a.name.clone(),
+                            span,
+                            lo: blo,
+                            hi: bhi,
+                        }
+                    }
+                };
+                let t = test(&shown, &starts, width, k1, (&band.lo, &band.hi), [lo, hi]);
+                MaskView {
+                    kept: m.kept.is_some(),
+                    other_span: m.kept.is_some() && (band.span - span).abs() > span * 0.01,
+                    band,
+                    y_tol,
+                    x_cols,
+                    tested: t.tested,
+                    failed: t.failed,
+                    fail_samples: t.fail_samples,
+                    fails: t
+                        .fails
+                        .iter()
+                        .map(|&(c, samples, worst)| MaskFail {
+                            at: a.t0 + c as f64 * a.dt,
+                            samples,
+                            worst,
+                        })
+                        .collect(),
+                    fail_hits: t.fail_hits,
+                }
+            });
             Some(Arc::new(PersistView {
                 line: a.name.clone(),
                 unit: a.unit.clone(),
@@ -414,6 +477,7 @@ impl Session {
                 slope: set.slope,
                 level: set.level.unwrap_or((data[0] + data[1]) / 2.0),
                 data,
+                mask,
                 truncated,
                 hits,
                 most,
@@ -462,6 +526,7 @@ impl Session {
                 self.persist.level = l;
             }
             PersistCmd::Y(y) => self.persist.y = y,
+            PersistCmd::Mask(m) => self.apply_mask(m)?,
             PersistCmd::On(on) => self.persist.on = on,
         }
         Ok(())

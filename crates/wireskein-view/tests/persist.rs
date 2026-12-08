@@ -7,6 +7,7 @@ use std::sync::Arc;
 use wireskein_view::analog::AnalogLine;
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::document::{Document, Source};
+use wireskein_view::mask::{MaskCmd, X_COLS_DEFAULT};
 use wireskein_view::persist::{COLS, PersistCmd, ROWS, Slope, YScale};
 use wireskein_view::stats::Scope;
 use wireskein_view::{Session, Tick};
@@ -201,4 +202,77 @@ fn falling_edges_a_level_of_its_own_and_the_lane_s_scale() {
     s.apply(Command::Persist(PersistCmd::Level(Some(7.5)))).unwrap();
     let v = s.persist_view().unwrap();
     assert_eq!((v.data, v.level, v.crossings), ([0.0, 10.0], 7.5, 41));
+}
+
+fn mask(c: MaskCmd) -> Command {
+    Command::Persist(PersistCmd::Mask(c))
+}
+
+#[test]
+fn the_mask_test_finds_the_glitch_s_two_sweeps() {
+    let mut s = open();
+    assert!(s.persist_view().unwrap().mask.is_none());
+    // over the whole part: the band made from the 39 sweeps; the glitch (at 7250 ticks) in the sweeps about the
+    // rises at 6500 and 7500 only, one sample each, 0.45 outside the band of 0 ± 0.05
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((m.tested, m.failed, m.fail_samples, m.kept), (39, 2, 2, false));
+    assert_eq!((m.y_tol, m.x_cols), (0.05, X_COLS_DEFAULT));
+    assert_eq!(m.fails.iter().map(|f| f.at).collect::<Vec<_>>(), vec![6500.0, 7500.0]);
+    assert!(m.fails.iter().all(|f| f.samples == 1 && (f.worst - 0.45).abs() < 1e-9));
+    assert_eq!(m.count_text(), "2 / 39 (2)");
+    assert_eq!(m.fail_hits.iter().sum::<u32>(), 2);
+    assert!(m.fail_shades().iter().filter(|&&x| x > 0).all(|&x| x >= 96));
+    // gone through, the view zoomed in (4 ms) and centred on each: from its middle (20 000) back to 7500, 6500, then
+    // none; forward to 7500, then none
+    s.apply(Command::ShowRange {
+        t0: 18_000.0,
+        t1: 22_000.0,
+    })
+    .unwrap();
+    s.apply(mask(MaskCmd::Prev)).unwrap();
+    let mid = |s: &Session| s.view().vp.t0 + s.view().vp.span() / 2.0;
+    assert_eq!(mid(&s), 7500.0);
+    s.apply(mask(MaskCmd::Prev)).unwrap();
+    assert_eq!(mid(&s), 6500.0);
+    assert!(s.apply(mask(MaskCmd::Prev)).is_err());
+    s.apply(mask(MaskCmd::Next)).unwrap();
+    assert_eq!(mid(&s), 7500.0);
+    assert!(s.apply(mask(MaskCmd::Next)).is_err());
+    // a reach of 0.6 up and down: the glitch inside; typed with a unit; one not a number refused, kept as it was
+    s.apply(mask(MaskCmd::YTolText("600 mV".into()))).unwrap();
+    assert_eq!(s.persist.mask.y_tol, Some(0.6));
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 0);
+    assert!(s.apply(mask(MaskCmd::YTolText("wide".into()))).is_err());
+    assert!(s.apply(mask(MaskCmd::XTolText("-1 us".into()))).is_err());
+    assert_eq!(s.persist.mask.y_tol, Some(0.6));
+    s.apply(mask(MaskCmd::YTolText("".into()))).unwrap();
+    // each side 10 us: 10 us of a sweep of 2 ms is 1.28 columns, 1
+    s.apply(mask(MaskCmd::XTolText("10us".into()))).unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().x_cols, 1);
+    s.apply(mask(MaskCmd::XTol(None))).unwrap();
+    // the band kept, then a selection of 10 ms away from the glitch tested against it: 8 sweeps, none failed; the
+    // glitch's part selected: its two sweeps fail against the band kept
+    s.apply(mask(MaskCmd::Keep)).unwrap();
+    let kept = s.persist.mask.kept.clone().unwrap();
+    assert_eq!((kept.line.as_str(), kept.span, kept.lo.len()), ("Q", 2000.0, COLS));
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Selection))).unwrap();
+    s.apply(Command::SelectRange { t0: 15_000, t1: 25_000 }).unwrap();
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((m.tested, m.failed, m.kept, m.other_span), (8, 0, true, false));
+    assert_eq!(m.band, kept);
+    s.apply(Command::SelectRange { t0: 5_000, t1: 10_000 }).unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 2);
+    // three periods a sweep: the band kept over two, said
+    s.apply(Command::Persist(PersistCmd::Periods(3))).unwrap();
+    assert!(s.persist_view().unwrap().mask.as_ref().unwrap().other_span);
+    // let go: made from the sweeps again; off: none
+    s.apply(mask(MaskCmd::Free)).unwrap();
+    assert!(!s.persist_view().unwrap().mask.as_ref().unwrap().kept);
+    s.apply(mask(MaskCmd::On(false))).unwrap();
+    assert!(s.persist_view().unwrap().mask.is_none());
+    assert!(s.apply(mask(MaskCmd::Keep)).is_err());
 }

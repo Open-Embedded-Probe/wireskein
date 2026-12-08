@@ -42,6 +42,8 @@ pub struct ToolsUi {
     pub bus: HashMap<Option<usize>, (Option<BusSource>, String)>,
     /// the persistence panel's trigger level as typed, until sent (None: the level set shown)
     pub persist_level: Option<String>,
+    /// the mask's reaches (up and down, each side) as typed, until sent
+    pub mask_tol: [Option<String>; 2],
 }
 
 /// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
@@ -1794,6 +1796,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
 /// The persistence panel: its line, scope and periods a sweep, the sweeps' count, a period and the line's range, and
 /// the grid drawn as brightness (`PersistView::shades`) in the accent colour, the crossing at the middle.
 pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::mask::MaskCmd;
     use wireskein_view::persist::{COLS, PERIODS_MAX, PersistCmd, ROWS, Slope, YScale};
     let Some(d) = cx.s.doc.as_ref() else {
         ui.label(tr(cx, "doc.none"));
@@ -1873,6 +1876,56 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::Persist(PersistCmd::LevelText(t)));
         }
     });
+    // the mask test: on or off, its reaches (sent when typed), the band kept or let go
+    ui.horizontal_wrapped(|ui| {
+        let mut on = set.mask.on;
+        if ui.checkbox(&mut on, tr(cx, "mask.on")).changed() {
+            cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::On(on))));
+        }
+        if !set.mask.on {
+            return;
+        }
+        for (k, key, now) in [
+            (0, "mask.y_tol", set.mask.y_tol.map(|y| y.to_string())),
+            (
+                1,
+                "mask.x_tol",
+                set.mask
+                    .x_tol
+                    .map(|x| wireskein_view::time::fmt_time(x).replace(' ', "")),
+            ),
+        ] {
+            ui.label(tr(cx, key));
+            let mut text = cx.t.tools.mask_tol[k]
+                .clone()
+                .unwrap_or_else(|| now.unwrap_or_default());
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .desired_width(70.0)
+                    .hint_text(tr(cx, if k == 0 { "mask.y_auto" } else { "mask.x_auto" })),
+            );
+            crate::panels::read_as(ui, &r, tr(cx, key));
+            if r.changed() {
+                cx.t.tools.mask_tol[k] = Some(text.clone());
+            }
+            if r.lost_focus()
+                && let Some(t) = cx.t.tools.mask_tol[k].take()
+            {
+                cmds.push(Command::Persist(PersistCmd::Mask(if k == 0 {
+                    MaskCmd::YTolText(t)
+                } else {
+                    MaskCmd::XTolText(t)
+                })));
+            }
+        }
+        if set.mask.kept.is_some() {
+            if ui.small_button(tr(cx, "mask.free")).clicked() {
+                cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Free)));
+            }
+        } else if ui.small_button(tr(cx, "mask.keep")).clicked() {
+            cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Keep)));
+        }
+    });
     match cx.s.persist_view() {
         None => {
             ui.label(RichText::new(tr(cx, "persist.none")).color(pal.dim));
@@ -1887,6 +1940,25 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             });
             if v.truncated {
                 ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.warn).small());
+            }
+            if let Some(m) = &v.mask {
+                ui.horizontal_wrapped(|ui| {
+                    let color = if m.failed > 0 { pal.fail } else { pal.pass };
+                    ui.label(RichText::new(format!("{}: {}", tr(cx, "mask.failed"), m.count_text())).color(color));
+                    if m.kept {
+                        ui.label(RichText::new(tr(cx, "mask.kept")).color(pal.dim));
+                    }
+                    if m.other_span {
+                        ui.label(RichText::new(tr(cx, "mask.other_span")).color(pal.warn).small());
+                    }
+                    if m.failed > 0 {
+                        for (key, c) in [("mask.prev", MaskCmd::Prev), ("mask.next", MaskCmd::Next)] {
+                            if ui.small_button(tr(cx, key)).clicked() {
+                                cmds.push(Command::Persist(PersistCmd::Mask(c)));
+                            }
+                        }
+                    }
+                });
             }
             let w = ui.available_width().max(160.0);
             let h = (w / 2.0).clamp(100.0, 400.0);
@@ -1915,6 +1987,46 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             };
             let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(tex.id(), r, uv, egui::Color32::WHITE);
+            // the mask: its band's edges, and the samples outside it in the failing colour (a texture of their own,
+            // made again only for other sweeps)
+            if let Some(m) = &v.mask {
+                let stroke = egui::Stroke::new(1.0, pal.pass.gamma_multiply(0.8));
+                for edge in [&m.band.lo, &m.band.hi] {
+                    let pts: Vec<egui::Pos2> = edge
+                        .iter()
+                        .enumerate()
+                        .map(|(c, &e)| {
+                            let x = r.left() + (c as f32 + 0.5) / COLS as f32 * r.width();
+                            let y = r.top() + v.y_of(e).clamp(-0.02, 1.02) as f32 * r.height();
+                            pos2(x, y)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(pts, stroke));
+                }
+                if m.failed > 0 {
+                    type KeptFail = (
+                        std::sync::Arc<wireskein_view::persist::PersistView>,
+                        egui::TextureHandle,
+                    );
+                    let fid = ui.scope_id().with("persist-fails");
+                    let kept = ui.data_mut(|d| d.get_temp::<KeptFail>(fid));
+                    let ftex = match kept {
+                        Some((k, t)) if std::sync::Arc::ptr_eq(&k, &v) => t,
+                        _ => {
+                            let f = pal.fail;
+                            let rgba: Vec<u8> =
+                                m.fail_shades().iter().flat_map(|&s| [f.r(), f.g(), f.b(), s]).collect();
+                            let img = egui::ColorImage::from_rgba_unmultiplied([COLS, ROWS], &rgba);
+                            let t = ui
+                                .ctx()
+                                .load_texture("persist-fails", img, egui::TextureOptions::NEAREST);
+                            ui.data_mut(|d| d.insert_temp::<KeptFail>(fid, (v.clone(), t.clone())));
+                            t
+                        }
+                    };
+                    painter.image(ftex.id(), r, uv, egui::Color32::WHITE);
+                }
+            }
             // the crossing (the trigger) at the middle, its level across where it is on the grid; the sweep's ends'
             // times under it
             painter.vline(r.center().x, r.y_range(), egui::Stroke::new(1.0, pal.grid));
