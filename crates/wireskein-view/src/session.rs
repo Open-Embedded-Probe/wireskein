@@ -741,6 +741,7 @@ impl Session {
             "reference.prev_diff" => Command::PrevDifference,
             "capture.start" => Command::Capture(CaptureCmd::Start),
             "capture.stop" => Command::Capture(CaptureCmd::Stop),
+            "capture.force" => Command::Capture(CaptureCmd::ForceTrigger),
             "capture.repeat" => Command::Capture(CaptureCmd::RepeatLast),
             "capture.refresh" => Command::Capture(CaptureCmd::Refresh),
             "analysis.manual" => Command::Ui(UiAction::AddAnalysis),

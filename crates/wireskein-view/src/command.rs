@@ -680,6 +680,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("capture.start", "Start the capture", "取り込みを始める", Some("F5")),
     c("capture.stop", "Stop the capture", "取り込みを止める", Some("Shift+F5")),
     c(
+        "capture.force",
+        "Trigger now (capture without waiting)",
+        "今すぐトリガ（待たずに取り込む）",
+        None,
+    ),
+    c(
         "capture.repeat",
         "Capture again as last time",
         "前回と同じに取り込む",

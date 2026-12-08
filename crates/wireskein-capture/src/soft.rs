@@ -1444,6 +1444,8 @@ pub struct SoftReport {
     pub ticks: Vec<i64>,
     /// the count reached (the capture stopped for it)
     pub done: bool,
+    /// windows opened by "trigger now" (`Ctl::force_trigger`), not by the condition
+    pub forced: u64,
 }
 
 /// A software trigger as a capture runs it: its settings and what came of it (shared by the caller and the spool).
@@ -1451,14 +1453,25 @@ pub struct SoftReport {
 pub struct SoftRun {
     pub trigger: SoftTrigger,
     pub report: Mutex<SoftReport>,
+    /// "trigger now" (`Ctl::force_trigger`'s flag): the gate waiting opens a window at the newest sample
+    force: Arc<AtomicBool>,
 }
 
 impl SoftRun {
     pub fn new(trigger: SoftTrigger) -> Arc<SoftRun> {
+        SoftRun::forced_by(trigger, Arc::default())
+    }
+    /// One whose "trigger now" is `force` (a capture's `Ctl::force_flag`).
+    pub fn forced_by(trigger: SoftTrigger, force: Arc<AtomicBool>) -> Arc<SoftRun> {
         Arc::new(SoftRun {
             trigger,
             report: Mutex::new(SoftReport::default()),
+            force,
         })
+    }
+    /// "Trigger now" asked of it.
+    pub fn force(&self) {
+        self.force.store(true, Ordering::SeqCst);
     }
     pub fn report(&self) -> SoftReport {
         self.report.lock().map(|r| r.clone()).unwrap_or_default()
@@ -1489,6 +1502,7 @@ impl SoftRun {
             "short": r.short,
             "short_pretrigger": r.short_pre,
             "done": r.done,
+            "forced": r.forced,
         })
     }
 }
@@ -1792,6 +1806,24 @@ impl Gate {
                     }
                 }
                 State::Waiting => {
+                    // "trigger now": a window at the newest sample, as if the trigger came there
+                    if let Some(x) = self.ring_end().filter(|&x| x > self.rearm)
+                        && self.run.force.swap(false, Ordering::SeqCst)
+                    {
+                        let o = self.ring.front().map_or(x, |p| p.t);
+                        let ws = (x - self.pre).max(self.rearm).max(o);
+                        if ws > x - self.pre {
+                            self.run.with(|r| r.short_pre += 1);
+                        }
+                        self.run.with(|r| r.forced += 1);
+                        out.push(Out::Open { tick0: ws, trigger: x });
+                        self.state = State::Window {
+                            trigger: x,
+                            w: ws,
+                            end: x + self.post,
+                        };
+                        continue;
+                    }
                     // where the evaluator is, read before its triggers: every trigger before it is already there
                     let done_to = self.shared.done_to.load(Ordering::Acquire);
                     let next = {
@@ -2262,6 +2294,52 @@ mod tests {
             ),
             vec![last[1], last[5]]
         );
+    }
+
+    #[test]
+    fn trigger_now_opens_a_window_at_the_newest_sample() {
+        // a condition that never holds: "trigger now" asked after 1024 samples opens a window there, once
+        let l = vec![0u8; 4096];
+        let mut t = SoftTrigger::parse("A=rise").unwrap();
+        t.pre = Len::Samples(100);
+        t.post = Len::Samples(300);
+        t.count = Some(1);
+        let force = Arc::new(AtomicBool::new(false));
+        let run = SoftRun::forced_by(t, force.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut g = Gate::new(run.clone(), &["A".into()], 1e6, stop.clone()).unwrap();
+        let mut out = vec![];
+        for (k, c) in l.chunks(128).enumerate() {
+            if k == 8 {
+                force.store(true, Ordering::SeqCst);
+            }
+            g.put(k as i64 * 128, c.len() as u64, vec![pack(c)], &mut out);
+        }
+        g.finish(&mut out);
+        let opened: Vec<(i64, i64)> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::Open { tick0, trigger } => Some((*tick0, *trigger)),
+                _ => None,
+            })
+            .collect();
+        // (asked before the ninth piece: the eighth's end is the newest when the gate next looks)
+        assert_eq!(opened.len(), 1);
+        let (w0, at) = opened[0];
+        assert!(at == 1024 || at == 1152, "{at}");
+        assert_eq!(w0, at - 100);
+        let written: u64 = out
+            .iter()
+            .map(|o| match o {
+                Out::Write { n, .. } => *n,
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(written, 400);
+        assert!(stop.load(Ordering::SeqCst));
+        let r = run.report();
+        assert_eq!((r.forced, r.found, r.kept), (1, 0, 1));
+        assert!(!force.load(Ordering::SeqCst), "taken once");
     }
 
     #[test]

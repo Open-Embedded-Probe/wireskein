@@ -317,7 +317,12 @@ impl Options {
                 })
                 .collect(),
             options,
-            extra: Map::new(),
+            // (its trigger waited for at the rate asked: "trigger now" takes the samples from where it is)
+            extra: if self.memory_type {
+                [("force_trigger".to_string(), json!(true))].into_iter().collect()
+            } else {
+                Map::new()
+            },
         }
     }
 }
@@ -636,6 +641,56 @@ impl DemoDevice {
         }
     }
 
+    /// A memory device waiting for its trigger (`found`: where it comes, or why it never does), armed at sample
+    /// `from`: the trigger's sample once it comes - at the rate asked, with `real_pace`; at once, without - unless the
+    /// timeout passes first; or, "trigger now" asked (`Ctl::force_trigger`), the sample it has reached then.
+    fn wait_trigger(&self, req: &Request, ctl: &Ctl, from: u64, found: Result<u64>) -> Result<u64> {
+        let rate = req.rate_hz.max(1) as f64;
+        let due = found.as_ref().ok().map(|&a| a as f64 / rate);
+        let late = |e: Result<u64>| match (e, due) {
+            (Err(e), _) => Err(e),
+            (Ok(at), Some(secs)) => Err(Error::Runtime(format!(
+                "demo: no trigger within {} s (it comes at sample {at}, {secs:.3} s in)",
+                req.timeout_s
+            ))),
+            (Ok(_), None) => unreachable!("due from found"),
+        };
+        if !self.o.real_pace {
+            if ctl.take_force() {
+                return Ok(from);
+            }
+            return match due {
+                Some(secs) if secs <= req.timeout_s => found,
+                _ => late(found),
+            };
+        }
+        let t0 = Instant::now();
+        loop {
+            let el = t0.elapsed().as_secs_f64();
+            if ctl.take_force() {
+                return Ok(((el * rate) as u64).max(from));
+            }
+            if due.is_some_and(|s| el >= s && s <= req.timeout_s) {
+                return found;
+            }
+            if el >= req.timeout_s {
+                return late(found);
+            }
+            if ctl.stopped() {
+                return Err(Error::Runtime("demo: stopped while it waited for its trigger".into()));
+            }
+            ctl.tell(&Progress {
+                stage: Stage::Taking,
+                elapsed_s: el,
+                bytes: 0,
+                of_bytes: None,
+                backlog: 0,
+                losses: 0,
+            });
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Where a memory device's trigger falls: the first sample from `pretrigger` on that meets it (the counter's
     /// line k changes every 2^k samples).
     fn trigger_at(&self, req: &Request, from: u64) -> Result<u64> {
@@ -702,16 +757,13 @@ impl DemoDevice {
     fn oneshot(&self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let pre = req.pretrigger.unwrap_or(0);
         // arm_now: the trigger looked for from the first sample (fewer may come before it)
-        let at = self.trigger_at(req, if req.arm_now { 0 } else { pre })?;
-        if req.trigger.is_some() && self.o.memory_type {
-            let secs = at as f64 / req.rate_hz.max(1) as f64;
-            if secs > req.timeout_s {
-                return Err(Error::Runtime(format!(
-                    "demo: no trigger within {} s (it comes at sample {at}, {secs:.3} s in)",
-                    req.timeout_s
-                )));
-            }
-        }
+        let from = if req.arm_now { 0 } else { pre };
+        let found = self.trigger_at(req, from);
+        let at = if req.trigger.is_some() && self.o.memory_type {
+            self.wait_trigger(req, ctl, from, found)?
+        } else {
+            found?
+        };
         let first = at - pre.min(at);
         if self.o.memory_type {
             self.fill(req, ctl, req.samples);

@@ -184,3 +184,8 @@ Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1",
 "count": 3})`（時間は `"20us"`。`count` が None なら `duration_s` か止めるまで）。デスクトップのアプリ: 取り込みの
 パネルで流しを選び、「ソフトウェアのトリガ」。パターン検索の部品でパターンを作る（パターン検索から取る）、デコード
 した値、記法で書く、のどれかです。
+
+**今すぐトリガ**: 取り込みがトリガを待っている間に、取り込みのパネルの「今すぐトリガ」（コマンド `capture.force`）で、
+そこでトリガが来たものとしてその所からサンプルを取ります。ソフトウェアのトリガは最新のサンプルで窓を開き
+（`meta.soft_trigger.forced` に数える）、機材のトリガはできる機材だけ（caps の extra の `force_trigger`: デモの機材の
+メモリ型。OEP のプローブはまだ）。コードでは `Ctl::force_trigger`。

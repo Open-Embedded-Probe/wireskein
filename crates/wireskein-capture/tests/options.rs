@@ -183,4 +183,27 @@ fn the_demo_arms_at_once_and_times_out() {
         )
         .unwrap_err();
     assert!(e.to_string().contains("no trigger within 1 s"), "{e}");
+    // "trigger now": the samples from where it is (armed at once, without waiting: the first)
+    let ctl = Ctl::new();
+    ctl.force_trigger();
+    let a = reg()
+        .capture("demo:?type=memory&pace=fast&lines=24", &slow, &Open::new("t"), &ctl)
+        .unwrap();
+    assert_eq!(
+        (a.meta["trigger_sample"].as_u64(), a.meta["counter_start"].as_u64()),
+        (Some(0), Some(0))
+    );
+    // at the rate asked it waits, and takes them from where it has got to when asked (from another thread)
+    let ctl = Ctl::new();
+    let c2 = ctl.clone();
+    let asks = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        c2.force_trigger();
+    });
+    let a = reg()
+        .capture("demo:?type=memory&lines=24", &slow, &Open::new("t"), &ctl)
+        .unwrap();
+    asks.join().unwrap();
+    let start = a.meta["counter_start"].as_u64().unwrap();
+    assert!((100..900).contains(&start), "{start}");
 }

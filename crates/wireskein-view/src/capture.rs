@@ -520,6 +520,10 @@ pub enum CaptureCmd {
     Start,
     /// the capture running stopped (what was taken is kept)
     Stop,
+    /// "trigger now": the capture running, waiting for its trigger, takes its samples from where it is, as if the
+    /// trigger came there (a software trigger's window opened at the newest sample; a device's own trigger where the
+    /// device can: `Caps::extra`'s `force_trigger`)
+    ForceTrigger,
     /// the last capture started again, with its settings
     RepeatLast,
     /// the recording a capture gave (in memory) written to a file (feature `native`; .wireskein, .sr or .vcd by
@@ -884,6 +888,21 @@ impl CaptureModel {
         self.run
             .as_ref()
             .is_some_and(|r| matches!(r.state, RunState::Queued | RunState::Running))
+    }
+
+    /// Whether "trigger now" (`ForceTrigger`) is there to ask: a capture running with a trigger it waits for - a
+    /// software trigger, or a device's own where the device can take its samples at once (`force_trigger` in its
+    /// caps' extra).
+    pub fn can_force(&self) -> bool {
+        let Some(r) = self.run.as_ref().filter(|_| self.capturing()) else {
+            return false;
+        };
+        r.settings.soft.is_some()
+            || r.settings.trigger.is_some()
+                && self
+                    .device
+                    .as_ref()
+                    .is_some_and(|d| d.caps.extra.get("force_trigger") == Some(&Value::Bool(true)))
     }
 
     fn queue(&mut self, what: TaskWhat) -> u64 {
@@ -1272,6 +1291,14 @@ impl CaptureModel {
             },
             C::Start => self.start(lang)?,
             C::Stop => self.stop(),
+            C::ForceTrigger => {
+                if !self.can_force() {
+                    return Err(tr("cap.no_force", lang).into());
+                }
+                if let Some(r) = &self.run {
+                    r.ctl.force_trigger();
+                }
+            }
             C::RepeatLast => {
                 let last = self.last.clone().ok_or(tr("cap.no_last", lang))?;
                 self.settings = last;

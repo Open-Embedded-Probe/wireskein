@@ -1177,6 +1177,14 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         {
             cmds.push(K::Stop);
         }
+        if m.can_force()
+            && ui
+                .button(format!("▶! {}", t(cx, "cap.force")))
+                .on_hover_text(key("capture.force"))
+                .clicked()
+        {
+            cmds.push(K::ForceTrigger);
+        }
         if ui
             .add_enabled(
                 m.last.is_some() && !capturing,

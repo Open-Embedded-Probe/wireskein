@@ -187,3 +187,9 @@ Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1",
 "count": 3})` (`"20us"` for a time; `count` None: until `duration_s` or a stop). The desktop app: the capture panel in
 stream mode, *Software trigger*: a pattern with the pattern search's pieces (or taken from it), a decoded value, or a
 spec written.
+
+**Trigger now**: while a capture waits for its trigger, *Trigger now* in the capture panel (the command
+`capture.force`) takes its samples from where it is, as if the trigger came there: a software trigger opens a window
+at the newest sample (counted in `meta.soft_trigger.forced`); a device's own trigger where the device can
+(`force_trigger` in its caps' extra: the demo device's memory type; not an OEP probe yet). In code:
+`Ctl::force_trigger`.

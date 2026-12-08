@@ -489,6 +489,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("cap.start", "Start", "始める"),
     ("cap.stop", "Stop", "止める"),
+    ("cap.force", "Trigger now", "今すぐトリガ"),
+    (
+        "cap.no_force",
+        "No capture waiting for a trigger it can be given now (a software trigger, or a device that can)",
+        "今すぐトリガをかけられる取り込みがありません（ソフトウェアのトリガか、できる機材のトリガで待っているもの）",
+    ),
     ("cap.repeat", "Again as last time", "前回と同じに"),
     ("cap.state_queued", "Waiting", "待ち"),
     ("cap.state_running", "Capturing", "取り込み中"),

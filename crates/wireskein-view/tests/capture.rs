@@ -294,6 +294,55 @@ fn a_firmware_not_there_is_said_on_opening() {
 }
 
 #[test]
+fn trigger_now_for_a_capture_waiting_on_its_trigger() {
+    let mut s = session();
+    // a memory device at 1 kHz whose trigger (D20's first rise, 2^20 samples in) would come after 17 minutes
+    open(&mut s, "demo:?type=memory&lines=24");
+    cap(&mut s, K::AllLines(false)).unwrap();
+    cap(
+        &mut s,
+        K::SetLine {
+            id: "D20".into(),
+            on: true,
+        },
+    )
+    .unwrap();
+    cap(&mut s, K::SetRate(1_000)).unwrap();
+    cap(&mut s, K::SetLength(Length::Samples(20))).unwrap();
+    assert!(!s.capture.can_force(), "nothing running");
+    assert!(cap(&mut s, K::ForceTrigger).is_err());
+    cap(
+        &mut s,
+        K::SetTrigger(Some(Trigger {
+            line: "D20".into(),
+            kind: "rise".into(),
+        })),
+    )
+    .unwrap();
+    cap(&mut s, K::Start).unwrap();
+    let mut t = s.take_capture_task().unwrap();
+    assert!(s.capture.can_force());
+    assert!(matches!(
+        s.command_for("capture.force"),
+        Some(Command::Capture(K::ForceTrigger))
+    ));
+    let th = std::thread::spawn(move || {
+        t.run();
+        t
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    cap(&mut s, K::ForceTrigger).unwrap();
+    let t = th.join().unwrap();
+    assert!(s.finish_capture_task(t));
+    assert_eq!(s.capture.run.as_ref().unwrap().state, RunState::Done { lost: 0 });
+    let doc = s.doc.as_ref().unwrap();
+    assert_eq!(doc.n_ticks, 20);
+    // taken from where it had got to (about 100 samples in), not the trigger's
+    let start = doc.meta["counter_start"].as_u64().unwrap();
+    assert!((50..2000).contains(&start), "{start}");
+}
+
+#[test]
 fn a_stream_stopped_ends_complete_and_is_opened() {
     let mut s = session();
     open(&mut s, "demo:?lines=8");

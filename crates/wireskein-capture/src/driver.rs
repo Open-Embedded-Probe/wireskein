@@ -546,6 +546,8 @@ pub struct Ctl {
     runs: Arc<std::sync::atomic::AtomicU64>,
     /// a software trigger the spool runs (`soft`; put here by `capture_with` from the request)
     soft: Option<Arc<crate::soft::SoftRun>>,
+    /// "trigger now" asked (`force_trigger`): shared by every copy, taken by what waits for the trigger
+    force: Arc<AtomicBool>,
 }
 
 impl Ctl {
@@ -592,6 +594,18 @@ impl Ctl {
     }
     pub fn stop_flag(&self) -> Arc<AtomicBool> {
         self.stop.clone()
+    }
+    /// "Trigger now": a capture waiting for its trigger takes its samples from where it is, as if the trigger came
+    /// there (a device that can: `Caps::extra`'s `force_trigger`; a software trigger always), once.
+    pub fn force_trigger(&self) {
+        self.force.store(true, Ordering::SeqCst);
+    }
+    /// Whether "trigger now" was asked since the last time (taken: asked once, done once).
+    pub fn take_force(&self) -> bool {
+        self.force.swap(false, Ordering::SeqCst)
+    }
+    pub fn force_flag(&self) -> Arc<AtomicBool> {
+        self.force.clone()
     }
     pub fn tell(&self, p: &Progress) {
         if let Some(h) = &self.hear {
@@ -664,7 +678,7 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
             if r.duration_s.is_none() {
                 r.duration_s = Some(crate::soft::UNTIL_STOPPED_S);
             }
-            let run = crate::soft::SoftRun::new(t.clone());
+            let run = crate::soft::SoftRun::forced_by(t.clone(), ctl.force_flag());
             (
                 std::borrow::Cow::Owned(r),
                 ctl.clone().with_soft(run.clone()),
