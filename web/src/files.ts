@@ -60,7 +60,7 @@ const nameOf = (url: string) => decodeURIComponent(new URL(url, location.href).p
 const etags = new Map<string, string>();
 
 /** The ETag of a recording fetched from this page's server kept for its save. */
-function keepEtag(url: string, r: Response) {
+export function keepEtag(url: string, r: Response) {
   const o = originOf(url);
   const tag = r.headers.get('ETag');
   if (o && tag) etags.set(o, tag);

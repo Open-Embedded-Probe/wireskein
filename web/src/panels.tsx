@@ -176,7 +176,7 @@ export function ChannelsPanel() {
     return e.clientY < r.top + r.height / 2;
   };
   const dragFrom = (row: Row) => ({
-    draggable: true,
+    draggable: 'true' as const,
     onDragStart: (e: DragEvent) => {
       dragged = row;
       e.dataTransfer?.setData('text/plain', row.Channel ?? `bus ${row.Bus}`);

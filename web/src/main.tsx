@@ -15,7 +15,7 @@ import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFra
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
+import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepEtag, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { installScriptApi } from './script';
@@ -492,6 +492,7 @@ async function start() {
   } else if (file) {
     opening.t0 = performance.now();
     const r = await fetch(file);
+    keepEtag(file, r);
     const bytes = await r.arrayBuffer();
     opening.readMs = performance.now() - opening.t0;
     const name = decodeURIComponent(new URL(file, location.href).pathname.split('/').pop() || 'recording');
