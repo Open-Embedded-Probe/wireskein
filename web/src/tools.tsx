@@ -143,7 +143,11 @@ export function StatsPanel() {
   const chosen = (n: string) => !m()?.lines || m().lines.includes(n);
   const [lo, setLo] = signal('');
   const [hi, setHi] = signal('');
-  const levels = () => m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false, of_view: false };
+  // the line whose own levels are set ('': every line without its own)
+  const [levelsOf, setLevelsOf] = signal('');
+  const of = () => ((st()?.doc?.analog ?? []).includes(levelsOf()) ? levelsOf() : '');
+  const own = () => (of() ? m()?.setup?.lines?.[of()]?.levels : undefined);
+  const levels = () => own() ?? m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false, of_view: false };
   const shownLevel = (x: number) => (levels().absolute ? String(x) : String(Math.round(x * 1000) / 10));
   // shares of the range measured, shares of the scale shown (of_view), or values
   const setLevels = (absolute: boolean, of_view = !absolute && !!levels().of_view) => {
@@ -151,7 +155,8 @@ export function StatsPanel() {
     const b = Number(hi() || shownLevel(levels().hi));
     if (!Number.isFinite(a) || !Number.isFinite(b)) return;
     const same = absolute === levels().absolute;
-    cmd({ Measure: { Levels: same ? { lo: absolute ? a : a / 100, hi: absolute ? b : b / 100, absolute, of_view } : { ...(absolute ? { lo: levels().lo, hi: levels().hi } : { lo: 0.1, hi: 0.9 }), absolute, of_view } } });
+    const l = same ? { lo: absolute ? a : a / 100, hi: absolute ? b : b / 100, absolute, of_view } : { ...(absolute ? { lo: levels().lo, hi: levels().hi } : { lo: 0.1, hi: 0.9 }), absolute, of_view };
+    cmd({ Measure: of() ? { LineLevels: { line: of(), levels: l } } : { Levels: l } });
     setLo('');
     setHi('');
   };
@@ -197,6 +202,19 @@ export function StatsPanel() {
       </div>
       <Show when={(st()?.doc?.analog ?? []).length}>
         <div class="row wrap">
+          {t('stats.levels_of')}{' '}
+          <select
+            data-levels-of
+            value={of()}
+            onChange={(e) => {
+              setLevelsOf(e.currentTarget.value);
+              setLo('');
+              setHi('');
+            }}
+          >
+            <option value="">{t('stats.levels_every')}</option>
+            <For each={(st()?.doc?.analog ?? []) as string[]}>{(n) => <option value={n}>{n}</option>}</For>
+          </select>{' '}
           {t('stats.levels')}{' '}
           <input class="num" data-level="lo" value={lo() || shownLevel(levels().lo)} onInput={(e) => setLo(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && setLevels(levels().absolute)} />
           –
@@ -205,6 +223,9 @@ export function StatsPanel() {
           <button class={{ on: !levels().absolute && !!levels().of_view }} data-levels-view title={t('stats.levels_view_hint')} onClick={() => setLevels(false, true)}>{t('stats.levels_view')}</button>
           <button class={{ on: levels().absolute }} onClick={() => setLevels(true)}>{t('stats.levels_abs')}</button>
           <button onClick={() => setLevels(levels().absolute)}>{t('stats.set')}</button>
+          <Show when={own()}>
+            <button data-levels-drop onClick={() => cmd({ Measure: { LineLevels: { line: of(), levels: null } } })}>{t('stats.levels_drop')}</button>
+          </Show>
         </div>
       </Show>
       <Show when={v()?.range} fallback={<Dim>{t('stats.no_range')}</Dim>}>

@@ -509,6 +509,17 @@ impl Default for Levels {
 }
 
 impl Levels {
+    /// Refused: levels that are not two numbers apart, shares outside 0 to 1.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.lo.is_finite() && self.hi.is_finite()) || self.lo == self.hi {
+            return Err("two different levels".into());
+        }
+        if !self.absolute && !((0.0..=1.0).contains(&self.lo) && (0.0..=1.0).contains(&self.hi)) {
+            return Err("levels as shares are 0 to 1".into());
+        }
+        Ok(())
+    }
+
     /// The levels of a line whose vertical scale shown is `scale` (`of_view`: as values there; else as they are).
     pub fn on_scale(self, scale: Option<[f64; 2]>) -> Levels {
         match scale {
@@ -814,9 +825,9 @@ pub(crate) struct MeasureKey {
     range: (Tick, Tick),
     digital: Vec<usize>,
     analog: Vec<usize>,
-    levels: Levels,
-    /// each analog line's vertical scale shown (`analog`'s order), for levels `of_view` (else empty)
-    scales: Vec<[f64; 2]>,
+    /// each analog line's levels (`analog`'s order): its own or every line's, on its vertical scale shown when
+    /// they are shares of it (`Levels::on_scale`)
+    levels: Vec<Levels>,
     limits: Vec<(String, Quantity, Limit)>,
     tick_hz: f64,
     /// the buses measured: their names on the screen and where their values come from
@@ -832,7 +843,6 @@ pub struct Measures {
     pub scope: Scope,
     /// the lines measured by name, digital and analog (None: every line)
     pub lines: Option<Vec<String>>,
-    pub levels: Levels,
     /// the last table worked out (for `key`; while a job works out a newer one, the one before)
     pub table: Option<MeasureTable>,
     pub(crate) key: Option<MeasureKey>,
@@ -857,7 +867,13 @@ pub enum MeasureCmd {
         name: String,
         on: bool,
     },
+    /// the levels of every line without its own (kept in the setup)
     Levels(Levels),
+    /// an analog line's own levels (None: those of every line again; kept in the setup)
+    LineLevels {
+        line: String,
+        levels: Option<Levels>,
+    },
     /// the quantities shown of a line (None: all of them)
     Shown {
         line: String,
@@ -1016,7 +1032,7 @@ impl MeasureWork {
             items.push((l.name.clone(), String::new(), Item::Digital(Box::new(scan))));
         }
         for (j, &i) in key.analog.iter().enumerate() {
-            let levels = key.levels.on_scale(key.scales.get(j).copied());
+            let levels = key.levels[j];
             if let Some(mut sc) = AnalogScan::new(doc, i, a, b, levels) {
                 let l = &doc.analog[i];
                 let checks = AnalogChecks {
@@ -1431,9 +1447,8 @@ impl Session {
             generation: d.generation,
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
-            scales: self.analog_scales(&analog, m.levels),
+            levels: self.analog_levels(&analog),
             analog,
-            levels: m.levels,
             limits,
             tick_hz: d.tick_hz,
             buses: self.key_buses(&|_| true),
@@ -1441,22 +1456,29 @@ impl Session {
         })
     }
 
-    /// The vertical scale shown of each of the analog lines `analog` (their range set, else their data's least and
-    /// most), for levels `of_view`; else none.
-    fn analog_scales(&self, analog: &[usize], levels: Levels) -> Vec<[f64; 2]> {
-        let Some(d) = self.doc.as_ref().filter(|_| levels.of_view && !levels.absolute) else {
-            return vec![];
-        };
+    /// The levels each of the analog lines `analog` is measured with: its own, else every line's; shares of the
+    /// vertical scale shown (`of_view`) made values on it (its range set, else its data's least and most).
+    fn analog_levels(&self, analog: &[usize]) -> Vec<Levels> {
+        let Some(d) = self.doc.as_ref() else { return vec![] };
         analog
             .iter()
             .map(|&i| {
                 let a = &d.analog[i];
-                self.layout
-                    .style(&a.name)
-                    .and_then(|c| c.range)
-                    .unwrap_or([a.lo() as f64, a.hi() as f64])
+                let l = self.measures.setup.levels_of(&a.name);
+                let scale = (l.of_view && !l.absolute).then(|| {
+                    self.layout
+                        .style(&a.name)
+                        .and_then(|c| c.range)
+                        .unwrap_or([a.lo() as f64, a.hi() as f64])
+                });
+                l.on_scale(scale)
             })
             .collect()
+    }
+
+    /// The levels a line is measured with (its own, else every line's: `MeasureSetup::levels_of`).
+    pub fn levels_of(&self, line: &str) -> Levels {
+        self.measures.setup.levels_of(line)
     }
 
     /// The buses measured (the setup's) as a table's key holds them, those `pick` keeps by name; one that cannot
@@ -1575,9 +1597,8 @@ impl Session {
             generation: d.generation,
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
-            scales: self.analog_scales(&analog, self.measures.levels),
+            levels: self.analog_levels(&analog),
             analog,
-            levels: self.measures.levels,
             limits: self
                 .measures
                 .setup
@@ -1723,13 +1744,20 @@ impl Session {
                 m.lines = if ls.len() == all.len() { None } else { Some(ls) };
             }
             MeasureCmd::Levels(l) => {
-                if !(l.lo.is_finite() && l.hi.is_finite()) || l.lo == l.hi {
-                    return Err("two different levels".into());
+                l.check()?;
+                m.setup.levels = (l != Levels::default()).then_some(l);
+                self.measure_setup_changed();
+            }
+            MeasureCmd::LineLevels { line, levels } => {
+                let d = self.doc.as_ref().ok_or("no recording open")?;
+                if !d.analog.iter().any(|a| a.name == line) {
+                    return Err(format!("no analog line {line}"));
                 }
-                if !l.absolute && !((0.0..=1.0).contains(&l.lo) && (0.0..=1.0).contains(&l.hi)) {
-                    return Err("levels as shares are 0 to 1".into());
+                if let Some(l) = &levels {
+                    l.check()?;
                 }
-                m.levels = l;
+                self.measures.setup.line_mut(&line).levels = levels;
+                self.measure_setup_changed();
             }
             MeasureCmd::Shown { line, quantities } => {
                 let all = self.line_quantities(&line)?;
@@ -1788,6 +1816,12 @@ impl Session {
                     for x in l.limits.values() {
                         x.check()?;
                     }
+                    if let Some(x) = &l.levels {
+                        x.check()?;
+                    }
+                }
+                if let Some(x) = &s.levels {
+                    x.check()?;
                 }
                 self.measures.setup = s;
                 self.measure_setup_changed();
@@ -2040,8 +2074,9 @@ impl Session {
                         value(Some(Quantity::Rms), val(a.rms), &mut l);
                         value(Some(Quantity::Pp), val(a.pp()), &mut l);
                         value(None, format!("{} – {}", val(a.lo_level), val(a.hi_level)), &mut l);
+                        let own = setup.line(name).is_some_and(|x| x.levels.is_some());
                         if let Some(x) = l.values.last_mut() {
-                            x.0 = tr("stats.levels");
+                            x.0 = tr(if own { "stats.levels_own" } else { "stats.levels" });
                         }
                         value(
                             Some(Quantity::Frequency),

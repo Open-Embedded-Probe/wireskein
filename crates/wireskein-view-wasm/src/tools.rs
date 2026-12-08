@@ -14,7 +14,7 @@ pub fn state(s: &Session) -> Value {
             "on": s.measures.on,
             "scope": s.measures.scope,
             "lines": s.measures.lines,
-            "levels": s.measures.levels,
+            "levels": s.measures.setup.levels.unwrap_or_default(),
             // the quantities shown and the limits (the view has them as text too)
             "setup": s.measures.setup,
             "view": s.measure_view(),

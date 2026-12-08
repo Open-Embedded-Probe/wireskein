@@ -27,9 +27,10 @@ pub struct ToolsUi {
     /// the pattern's width condition as typed (seconds as `parse_secs` reads them)
     pub width_a: String,
     pub width_b: String,
-    /// the analog levels as typed
+    /// the analog levels as typed, and the line they are of (None: every line without its own)
     pub lo: String,
     pub hi: String,
+    pub levels_line: Option<String>,
     /// each line's quantity's limit as typed (its minimum and maximum), until set
     pub limits: HashMap<(String, Quantity), (String, String)>,
     /// the delay's limit as typed
@@ -458,9 +459,24 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
-/// The analog levels: shares of the range (in %) or values, applied with Enter or the button.
+/// The analog levels: shares of the range (in %) or values, applied with Enter or the button; of every line, or
+/// of one analog line (its own, dropped again by a button).
 fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
-    let lv = cx.s.measures.levels;
+    let analog: Vec<String> =
+        cx.s.doc
+            .as_ref()
+            .map(|d| d.analog.iter().map(|a| a.name.clone()).collect())
+            .unwrap_or_default();
+    if cx.t.tools.levels_line.as_ref().is_some_and(|n| !analog.contains(n)) {
+        cx.t.tools.levels_line = None;
+    }
+    let of = cx.t.tools.levels_line.clone();
+    let setup = &cx.s.measures.setup;
+    let own = of.as_ref().and_then(|n| setup.line(n)?.levels);
+    let lv = match &of {
+        Some(n) => setup.levels_of(n),
+        None => setup.levels.unwrap_or_default(),
+    };
     let shown = |x: f64| {
         if lv.absolute {
             format!("{x}")
@@ -478,7 +494,23 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
     let mut absolute = lv.absolute;
     let mut of_view = lv.of_view;
     let mut go = false;
+    let mut pick = None;
+    let mut drop = false;
     ui.horizontal_wrapped(|ui| {
+        ui.label(tr("stats.levels_of"));
+        let every = tr("stats.levels_every").to_string();
+        egui::ComboBox::from_id_salt("levels_line")
+            .selected_text(of.clone().unwrap_or(every.clone()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(of.is_none(), every).clicked() && of.is_some() {
+                    pick = Some(None);
+                }
+                for n in &analog {
+                    if ui.selectable_label(of.as_ref() == Some(n), n.as_str()).clicked() && of.as_ref() != Some(n) {
+                        pick = Some(Some(n.clone()));
+                    }
+                }
+            });
         ui.label(tr("stats.levels"));
         let a = ui.add(egui::TextEdit::singleline(&mut t.lo).desired_width(56.0));
         ui.label("–");
@@ -509,7 +541,28 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
             go = true;
         }
         go |= ui.small_button(tr("stats.set")).clicked();
+        if let Some(n) = &of
+            && own.is_some()
+            && ui.small_button(tr("stats.levels_drop")).clicked()
+        {
+            drop = true;
+            cmds.push(Command::Measure(MeasureCmd::LineLevels {
+                line: n.clone(),
+                levels: None,
+            }));
+        }
     });
+    if let Some(p) = pick {
+        t.levels_line = p;
+        t.lo.clear();
+        t.hi.clear();
+        return;
+    }
+    if drop {
+        t.lo.clear();
+        t.hi.clear();
+        return;
+    }
     if go {
         let num = |s: &str| s.trim().parse::<f64>().ok();
         if let (Some(lo), Some(hi)) = (num(&t.lo), num(&t.hi)) {
@@ -519,12 +572,16 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                 t.lo.clear();
                 t.hi.clear();
             }
-            cmds.push(Command::Measure(MeasureCmd::Levels(Levels {
+            let l = Levels {
                 lo,
                 hi,
                 absolute,
                 of_view,
-            })));
+            };
+            cmds.push(Command::Measure(match of {
+                Some(line) => MeasureCmd::LineLevels { line, levels: Some(l) },
+                None => MeasureCmd::Levels(l),
+            }));
         }
     }
 }

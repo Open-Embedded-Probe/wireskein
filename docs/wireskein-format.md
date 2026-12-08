@@ -459,7 +459,7 @@ A UTF-8 JSON object.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | `"wireskein-view-measures/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
-| `measures` | object | `{"lines": {CHANNEL: {"show": [QUANTITY, ...], "limits": {QUANTITY: {"min": X, "max": Y}}}}, "buses": [BUS, ...]}`: by channel name, the quantities shown (absent: all of them) and a limit per quantity (`min`, `max` or both); `buses` (optional): the buses whose value is measured too, `{"Parallel": NAME}` (a bus of the viewer's channel layout, §5.5) or `{"Words": {"claim": C, "layer": L, "field": F}}` (the values of a layer of the viewer's analysis), their rows in `lines` under the names the viewer gives them |
+| `measures` | object | `{"lines": {CHANNEL: {"show": [QUANTITY, ...], "limits": {QUANTITY: {"min": X, "max": Y}}, "levels": LEVELS}}, "buses": [BUS, ...], "levels": LEVELS}`: by channel name, the quantities shown (absent: all of them), a limit per quantity (`min`, `max` or both) and an analog channel's own levels (optional); `levels` (optional): the levels of every analog channel without its own (absent: 10 % and 90 % of its range), `{"lo": X, "hi": Y, "absolute": B, "of_view": B}` - X and Y values in the channel's unit when `absolute`, else shares 0 to 1 of its range in the stretch measured, or of its vertical scale shown when `of_view` (optional, false); `buses` (optional): the buses whose value is measured too, `{"Parallel": NAME}` (a bus of the viewer's channel layout, §5.5) or `{"Words": {"claim": C, "layer": L, "field": F}}` (the values of a layer of the viewer's analysis), their rows in `lines` under the names the viewer gives them |
 
 The quantities and the unit of their limits:
 
@@ -471,7 +471,7 @@ The quantities and the unit of their limits:
 | `period`, `high`, `low` | logic | seconds | each period (rising edge to rising edge), each high and low pulse |
 | `duty` | logic | a share, 0 to 1 | each period |
 | `min`, `max`, `mean`, `rms`, `pp` | analog | the channel's unit | once (a failed `min` or `max` is shown at its sample) |
-| `period`, `rise`, `fall` | analog | seconds (between the two levels the viewer sets: 10 % and 90 % by default) | each one |
+| `period`, `rise`, `fall` | analog | seconds (between the two levels `levels` sets: 10 % and 90 % by default) | each one |
 | `value` | a bus | a number | each stretch of one value (a parallel bus), each word (a layer) |
 
 - It names channels by their names in `capture.json`; a quantity a channel's kind has not is not used.

@@ -210,11 +210,14 @@ pub struct LineSetup {
     pub show: Option<Vec<Quantity>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limits: BTreeMap<Quantity, Limit>,
+    /// an analog line's own levels (None: those of every line, `MeasureSetup::levels`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<crate::stats::Levels>,
 }
 
 impl LineSetup {
     pub fn is_empty(&self) -> bool {
-        self.show.is_none() && self.limits.is_empty()
+        self.show.is_none() && self.limits.is_empty() && self.levels.is_none()
     }
     pub fn shows(&self, q: Quantity) -> bool {
         self.show.as_ref().is_none_or(|s| s.contains(&q))
@@ -229,6 +232,9 @@ pub struct MeasureSetup {
     /// the buses whose value is measured too (`busval`; their rows named as the screen names them)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<crate::busval::BusSource>,
+    /// the analog levels of every line without its own (None: the defaults, 10 % and 90 % of the range)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<crate::stats::Levels>,
 }
 
 impl MeasureSetup {
@@ -249,7 +255,14 @@ impl MeasureSetup {
         self.lines.retain(|_, l| !l.is_empty());
     }
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.buses.is_empty()
+        self.lines.is_empty() && self.buses.is_empty() && self.levels.is_none()
+    }
+    /// The levels a line is measured with: its own, else those of every line.
+    pub fn levels_of(&self, name: &str) -> crate::stats::Levels {
+        self.line(name)
+            .and_then(|l| l.levels)
+            .or(self.levels)
+            .unwrap_or_default()
     }
     /// Whether any limit is set.
     pub fn has_limits(&self) -> bool {

@@ -323,6 +323,131 @@ fn analog_values_and_times_between_levels() {
     );
 }
 
+/// The rise time (mean, ticks) of an analog line in the table.
+fn rise_of(s: &Session, name: &str) -> (f64, u64) {
+    let t = s.measures.table.as_ref().unwrap();
+    let LineStats::Analog(a) = &t.lines.iter().find(|l| l.0 == name).unwrap().2 else {
+        panic!()
+    };
+    (a.rise.mean, a.rise.n)
+}
+
+#[test]
+fn levels_of_a_line_of_its_own_and_kept_in_the_setup() {
+    let two = || {
+        let mut d = doc(capture(10_000, vec![line("clk", 0, vec![5])]));
+        d.analog.push(AnalogLine::new("A0", "V", 0.0, 1.0, trapezoid(100)));
+        d.analog.push(AnalogLine::new("A1", "V", 0.0, 1.0, trapezoid(100)));
+        d
+    };
+    let mut s = open(two());
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    // nothing set: nothing kept
+    assert_eq!(s.doc.as_ref().unwrap().view_measures, None);
+    // A1's own levels: 0.2 to 0.8 as values (6 ticks of the ramp), A0 still 10 % to 90 % (8 ticks)
+    let own = Levels {
+        lo: 0.2,
+        hi: 0.8,
+        absolute: true,
+        of_view: false,
+    };
+    s.apply(Command::Measure(MeasureCmd::LineLevels {
+        line: "A1".into(),
+        levels: Some(own),
+    }))
+    .unwrap();
+    assert!((rise_of(&s, "A0").0 - 8.0).abs() < 1e-6);
+    assert!((rise_of(&s, "A1").0 - 6.0).abs() < 1e-5);
+    assert_eq!(s.levels_of("A1"), own);
+    assert_eq!(s.levels_of("A0"), Levels::default());
+    // the row says they are its own
+    let v = s.measure_view();
+    let row = |n: &str| {
+        v.lines
+            .iter()
+            .find(|l| l.name == n)
+            .unwrap()
+            .values
+            .iter()
+            .find(|x| x.1.contains('–'))
+            .unwrap()
+            .0
+            .clone()
+    };
+    assert_eq!(row("A0"), "Levels");
+    assert_eq!(row("A1"), "Levels (its own)");
+    // kept with the recording
+    let kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+    assert_eq!(kept["lines"]["A1"]["levels"]["lo"], 0.2);
+    assert!(kept.get("levels").is_none());
+    // every line's levels: 30 % to 70 % (4 ticks) for A0, A1 keeps its own
+    s.apply(Command::Measure(MeasureCmd::Levels(Levels {
+        lo: 0.3,
+        hi: 0.7,
+        absolute: false,
+        of_view: false,
+    })))
+    .unwrap();
+    assert!((rise_of(&s, "A0").0 - 4.0).abs() < 1e-5);
+    assert!((rise_of(&s, "A1").0 - 6.0).abs() < 1e-5);
+    let kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+    assert_eq!(kept["levels"]["hi"], 0.7);
+    // opened again with its file's setup: the same levels
+    let mut d = two();
+    d.view_measures = Some(kept);
+    let mut s2 = open(d);
+    s2.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s2.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    assert!((rise_of(&s2, "A0").0 - 4.0).abs() < 1e-5);
+    assert!((rise_of(&s2, "A1").0 - 6.0).abs() < 1e-5);
+    // its own dropped: every line's again; the defaults again: nothing kept of them
+    s.apply(Command::Measure(MeasureCmd::LineLevels {
+        line: "A1".into(),
+        levels: None,
+    }))
+    .unwrap();
+    assert!((rise_of(&s, "A1").0 - 4.0).abs() < 1e-5);
+    s.apply(Command::Measure(MeasureCmd::Levels(Levels::default())))
+        .unwrap();
+    assert!((rise_of(&s, "A1").0 - 8.0).abs() < 1e-5);
+    let kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+    assert!(
+        kept.get("levels").is_none() && kept["lines"].as_object().unwrap().is_empty(),
+        "{kept}"
+    );
+    // refused: a line that is not analog, levels that are not
+    for (line, l) in [
+        ("clk", own),
+        ("A9", own),
+        (
+            "A0",
+            Levels {
+                lo: 0.5,
+                hi: 0.5,
+                ..own
+            },
+        ),
+        (
+            "A0",
+            Levels {
+                lo: 0.1,
+                hi: 1.2,
+                absolute: false,
+                of_view: false,
+            },
+        ),
+    ] {
+        assert!(
+            s.apply(Command::Measure(MeasureCmd::LineLevels {
+                line: line.into(),
+                levels: Some(l),
+            }))
+            .is_err()
+        );
+    }
+}
+
 /// A clock of 20-tick periods with one cycle stretched to 60 ticks (its low) at the 50th.
 fn clock_with_stretch() -> Vec<Tick> {
     let mut e = vec![];
