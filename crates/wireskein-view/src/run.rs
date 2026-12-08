@@ -284,6 +284,48 @@ fn section_status(results: &[RunResult], path: &str, file: Option<&str>) -> RunS
         .unwrap_or(RunStatus::None)
 }
 
+/// The verdicts a recording keeps (its `verify/verdicts.json`, wireskein-format §5.8, as `wireskein verify --mark`
+/// writes it) as sections of a run: every part's, each its span (`window`), path and status, `why` its checks one a
+/// line ("check: status - reason"); `file` none (they are the recording's own). None of an entry of another format.
+pub fn verdicts_of(data: &[u8]) -> Vec<RunSection> {
+    let Ok(doc) = serde_json::from_slice::<serde_json::Value>(data) else {
+        return vec![];
+    };
+    if doc["format"].as_str() != Some(wireskein_io::markers::VERDICTS_FORMAT) {
+        return vec![];
+    }
+    let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    doc["verdicts"]
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|v| {
+            let t = v["t"].as_f64()?.round() as Tick;
+            let end = v["end"].as_f64().map_or(t, |e| e.round() as Tick);
+            let why = v["checks"]
+                .as_array()
+                .map(|a| a.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .map(|c| match c["reason"].as_str().filter(|r| !r.is_empty()) {
+                    Some(r) => format!("{}: {} - {r}", s(&c["check"]), s(&c["status"])),
+                    None => format!("{}: {}", s(&c["check"]), s(&c["status"])),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(RunSection {
+                path: s(&v["path"]),
+                file: None,
+                part: v["part"].as_u64().unwrap_or(0) as usize,
+                window: Some((t.min(end), t.max(end))),
+                status: RunStatus::of(v["status"].as_str().unwrap_or("")),
+                why,
+            })
+        })
+        .collect()
+}
+
 /// verify's summary line of a report's `summary` (as `wireskein_verify::summary_line` and Python's
 /// `verify.summary_line` write it).
 pub fn summary_line(s: &serde_json::Value) -> String {

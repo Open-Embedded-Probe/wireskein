@@ -1157,6 +1157,53 @@ fn views_resized_each_by_its_id() {
     );
 }
 
+#[cfg(feature = "native")]
+#[test]
+fn a_recordings_own_verdicts_shown_as_the_runs_sections() {
+    // verify --mark's verify/verdicts.json (wireskein-format §5.8): OK / NG on the time axis from the file alone
+    let p = std::env::temp_dir().join(format!("wireskein-view-verdicts-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&p, &clock_and_glitch(), &[]).unwrap();
+    let v = r#"{"format": "wireskein-verdicts/1", "by": "verify", "verdicts": [
+        {"t": 6000, "end": 8000, "part": 0, "path": "t/b", "status": "ng",
+         "checks": [{"check": "square", "status": "ng", "reason": "duty 0.3, want 0.5"}]},
+        {"t": 1000, "end": 2000, "part": 0, "path": "t/a", "status": "ok", "checks": [{"check": "square", "status": "ok"}]},
+        {"t": 0, "end": 10, "part": 3, "path": "elsewhere", "status": "ng", "checks": []}]}"#;
+    wireskein_io::markers::put(&p, wireskein_io::markers::VERDICTS, v.as_bytes()).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: p.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    assert!(s.sections_recorded());
+    // this part's, in time order, their index the file's
+    let on: Vec<(usize, String)> = s.run_sections().into_iter().map(|(i, x)| (i, x.path.clone())).collect();
+    assert_eq!(on, [(1, "t/a".to_string()), (0, "t/b".to_string())]);
+    s.apply(Command::Fit).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    assert_eq!(sc.sections.len(), 2);
+    let tip = sc.sections.iter().find(|x| x.path == "t/b").unwrap().tip(s.lang);
+    assert!(
+        tip.contains("NG") && tip.contains("square: ng - duty 0.3, want 0.5"),
+        "{tip}"
+    );
+    let marks = s.overview(800).unwrap().marks;
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|m| m.kind == wireskein_view::overview::MarkKind::Ng)
+            .count(),
+        1
+    );
+    // the next NG: the view on it
+    s.apply(Command::NextNg).unwrap();
+    let vp = s.view().vp;
+    assert!(vp.t0 <= 6000.0 && vp.t1() >= 8000.0 && vp.t1() < 9000.0, "{vp:?}");
+    assert!(s.apply(Command::NextNg).is_err());
+    std::fs::remove_file(&p).ok();
+}
+
 #[cfg(feature = "native")] // a run is read from its directory on disk
 #[test]
 fn a_test_run_opened_with_its_results_and_sections() {

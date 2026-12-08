@@ -253,6 +253,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("run.unchecked", "unchecked", "確かめられず"),
     ("run.ng", "NG", "NG"),
     ("panel.run", "Test run", "試験の run"),
+    ("panel.verdicts", "Verdicts", "記録の合否"),
     // menus and layouts of panels
     ("menu.file", "File", "ファイル"),
     ("menu.view", "View", "表示"),

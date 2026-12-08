@@ -87,6 +87,20 @@ pub struct SectionShape {
     pub x1: f32,
     pub path: String,
     pub status: crate::run::RunStatus,
+    /// what more there is to say of it (`RunSection::why`: a verdict's checks one a line, or why no capture holds it)
+    pub detail: String,
+}
+
+impl SectionShape {
+    /// The text of its tip: its path and status, then its detail.
+    pub fn tip(&self, lang: crate::text::Lang) -> String {
+        let head = format!("{} · {}", self.path, crate::text::tr(self.status.text_key(), lang));
+        if self.detail.is_empty() {
+            head
+        } else {
+            format!("{head}\n{}", self.detail)
+        }
+    }
 }
 
 /// What a wave view draws.
@@ -260,6 +274,7 @@ impl Session {
                     x1,
                     path: s.path.clone(),
                     status: s.status,
+                    detail: s.why.clone(),
                 })
             })
             .collect();

@@ -598,10 +598,31 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         painter.text(
             pos2(rect.left() + 6.0, sect.center().y),
             Align2::LEFT_CENTER,
-            cx.s.tr("panel.run"),
+            cx.s.tr(if cx.s.sections_recorded() {
+                "panel.verdicts"
+            } else {
+                "panel.run"
+            }),
             FontId::proportional(10.5),
             pal.dim,
         );
+        // a section under the pointer: its path, status and checks
+        if let Some(p) = resp.hover_pos().filter(|p| sect.contains(*p))
+            && let Some(sh) = scene.sections.iter().find(|sh| {
+                let x = p.x - plot_l;
+                x >= sh.x0 - 1.0 && x <= sh.x1.max(sh.x0 + 2.0) + 1.0
+            })
+        {
+            let g = painter.layout_no_wrap(sh.tip(cx.s.lang), FontId::proportional(11.0), pal.text);
+            let x = (p.x + 8.0).min(rect.right() - g.size().x - 6.0).max(rect.left() + 2.0);
+            let at = pos2(x, sect.bottom() + 2.0);
+            painter.rect_filled(
+                Rect::from_min_size(at, g.size()).expand(3.0),
+                3.0,
+                pal.bg.gamma_multiply(0.94),
+            );
+            painter.galley(at, g, pal.text);
+        }
     }
 
     // ---------------------------------------------------------------- the tools' bands

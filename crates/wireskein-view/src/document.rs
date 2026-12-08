@@ -154,6 +154,9 @@ pub struct Document {
     /// view's entries - a cut's annotation rows, notes and attachments (`export::carried_range`) - written with it
     /// when it is saved
     pub carried: Vec<(String, Vec<u8>)>,
+    /// a test run's verdicts kept in the file (`verify/verdicts.json`, wireskein-format §5.8: `wireskein verify
+    /// --mark`), of every part: shown as the run's sections when no run is open
+    pub verdicts: Vec<crate::run::RunSection>,
 }
 
 /// A file's size and modification time: how a file read is told from the same file written by another tool since
@@ -259,6 +262,7 @@ impl Document {
             origin: None,
             notes_dirty: false,
             carried: vec![],
+            verdicts: vec![],
             disk: None,
             given: (false, false),
             title: title.into(),
@@ -306,7 +310,11 @@ impl Document {
         }
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         let mut view_measures = None;
+        let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
+            verdicts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VERDICTS)
+                .map(|d| crate::run::verdicts_of(&d))
+                .unwrap_or_default();
             view_layout = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_LAYOUT)
                 .ok()
                 .and_then(|d| layout_value(&d));
@@ -329,6 +337,7 @@ impl Document {
         d.view_hints = view_hints;
         d.view_measures = view_measures;
         d.alignment = alignment;
+        d.verdicts = verdicts;
         Ok(d)
     }
 
@@ -361,6 +370,7 @@ impl Document {
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
         let mut view_measures = None;
+        let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
@@ -373,6 +383,8 @@ impl Document {
                     view_measures = measures_value(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
+                } else if name == wireskein_io::markers::VERDICTS {
+                    verdicts = crate::run::verdicts_of(&data);
                 }
             }
         }
@@ -385,6 +397,7 @@ impl Document {
         d.view_hints = view_hints;
         d.view_measures = view_measures;
         d.alignment = alignment;
+        d.verdicts = verdicts;
         d.disk = disk;
         Ok(d)
     }
@@ -452,6 +465,7 @@ impl Document {
             origin: None,
             notes_dirty: false,
             carried: vec![],
+            verdicts: vec![],
             disk: None,
             given: (false, false),
         }
@@ -476,6 +490,7 @@ impl Document {
                 d.carried = self.carried.clone();
                 d.view_hints = self.view_hints.clone();
                 d.view_measures = self.view_measures.clone();
+                d.verdicts = self.verdicts.clone();
                 Ok(d)
             }
             Source::Live { .. } => Err("a capture still running: its parts come when it is done".into()),

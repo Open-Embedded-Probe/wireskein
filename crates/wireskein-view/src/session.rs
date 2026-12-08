@@ -671,20 +671,32 @@ impl Session {
         }
     }
 
-    /// The run's sections on the recording open (their index in `RunView::sections`), in time order.
+    /// The run's sections on the recording open (their index in `RunView::sections`), in time order; with no run
+    /// open, the verdicts the recording keeps (`Document::verdicts`, `wireskein verify --mark`: their index there).
     pub fn run_sections(&self) -> Vec<(usize, &crate::run::RunSection)> {
-        let (Some(run), Some(d), Some(file)) = (&self.run, &self.doc, self.file_name()) else {
+        let Some(d) = &self.doc else {
             return vec![];
         };
         let part = d.part_number();
-        let mut v: Vec<(usize, &crate::run::RunSection)> = run
-            .sections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.file.as_deref() == Some(file.as_str()) && s.part == part)
-            .collect();
+        let mut v: Vec<(usize, &crate::run::RunSection)> = match &self.run {
+            Some(run) => {
+                let Some(file) = self.file_name() else {
+                    return vec![];
+                };
+                run.sections
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.file.as_deref() == Some(file.as_str()) && s.part == part)
+                    .collect()
+            }
+            None => d.verdicts.iter().enumerate().filter(|(_, s)| s.part == part).collect(),
+        };
         v.sort_by_key(|(_, s)| s.window.map(|w| w.0).unwrap_or(0));
         v
+    }
+    /// The sections shown are the recording's own verdicts (no run open, and it keeps some: `run_sections`).
+    pub fn sections_recorded(&self) -> bool {
+        self.run.is_none() && self.doc.as_ref().is_some_and(|d| !d.verdicts.is_empty())
     }
     /// The whole recording's parts, gaps and losses along `width` pixels.
     pub fn part_strip(&self, width: f32) -> Option<PartStrip> {
@@ -1625,6 +1637,10 @@ impl Session {
             &markers,
             &notes,
         )?;
+        // (the verdicts cut as convert cuts them: shown on the cut too)
+        if let Some((_, v)) = carried.iter().find(|(n, _)| n == wireskein_io::markers::VERDICTS) {
+            doc.verdicts = crate::run::verdicts_of(v);
+        }
         // (the markers and the view's entries go with the session's, written at the save)
         doc.carried = carried
             .into_iter()
@@ -2173,6 +2189,15 @@ impl Session {
 
     /// A section of the run shown (its capture opened when another is open).
     fn show_section(&mut self, i: usize) -> Result<(), String> {
+        if self.run.is_none() {
+            // a verdict of the recording open: on this part (`run_sections` gives this part's only)
+            let s = self.doc()?.verdicts.get(i).ok_or("no such section")?;
+            let (a, b) = s.window.unwrap_or((0, self.doc()?.n_ticks));
+            let pad = ((b - a) as f64 * 0.05).max(1.0);
+            let w = self.view().vp.width;
+            self.set_view(Viewport::showing(a as f64 - pad, b as f64 + pad, w), true);
+            return Ok(());
+        }
         let s = self
             .run
             .as_ref()

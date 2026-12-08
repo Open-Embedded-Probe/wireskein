@@ -513,12 +513,38 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
         p.text(
             6.0,
             (a.sect_t + a.sect_b) / 2.0,
-            tr(s, "panel.run"),
+            tr(
+                s,
+                if s.sections_recorded() {
+                    "panel.verdicts"
+                } else {
+                    "panel.run"
+                },
+            ),
             theme(pal::DIM),
             LEFT + MIDDLE,
             10.5,
             2,
         );
+        // a section under the pointer: its path, status and checks
+        if let Some((px, _)) = ptr.at.filter(|&(x, y)| y >= a.sect_t && y < a.sect_b && x >= plot_l)
+            && let Some(sh) = scene.sections.iter().find(|sh| {
+                let x = px - plot_l;
+                x >= sh.x0 - 1.0 && x <= sh.x1.max(sh.x0 + 2.0) + 1.0
+            })
+        {
+            p.texts.push(Text(
+                px + 8.0,
+                a.sect_b + 2.0,
+                sh.tip(s.lang),
+                theme(pal::TEXT),
+                LEFT + TOP,
+                11.0,
+                3,
+                0.0,
+                Some(theme(pal::BG)),
+            ));
+        }
     }
 
     // ---------------------------------------------------------------- the tools' bands

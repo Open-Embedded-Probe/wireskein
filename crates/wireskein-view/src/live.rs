@@ -349,6 +349,7 @@ impl LiveBuild {
             origin: None,
             notes_dirty: false,
             carried: vec![],
+            verdicts: vec![],
             disk: None,
             given: (false, false),
             alignment: None,

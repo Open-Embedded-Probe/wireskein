@@ -501,7 +501,7 @@ Verdict:
 
 - `verify --mark` replaces the entry whole each time (an empty `verdicts` when the run has none on the file any more). Sections without a result on the capture have no verdict.
 - `convert` of a part or an excerpt cuts the verdicts as markers' spans (§5.4).
-- WireSkein's GUI draws them as the run's sections on the time axis (green OK, red NG, amber unchecked, grey measured; the next / previous NG) when no run is open, and keeps the entry as it is.
+- WireSkein's GUI draws them as the run's sections on the time axis (in the colours of the statuses, its checks in the tip, the next / previous NG, NG on the overview) when no run is open, and keeps the entry as it is.
 
 ## 6. Relation to other formats
 
