@@ -329,17 +329,18 @@ function check(ok, what) {
   await page.click('input[data-xy-time-color]');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.view?.pieces ?? []).length > 1 && document.querySelectorAll('.xy path').length > 1)), 'xy: coloured by time');
   const xyBox = await page.evaluate(() => {
-    const r = document.querySelector('.xy svg').getBoundingClientRect();
+    const el = document.querySelector('.xy svg');
+    const r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   });
-  await page.mouse.click(xyBox.x + xyBox.w * 0.25, xyBox.y + xyBox.h * 0.75);
+  // (in its upper part: the square's lower part can be below the page's window, and scrolling to it moves the rest)
+  await page.mouse.click(xyBox.x + xyBox.w * 0.25, xyBox.y + xyBox.h * 0.3);
   await page.keyboard.down('Shift');
-  await page.mouse.click(xyBox.x + xyBox.w * 0.75, xyBox.y + xyBox.h * 0.25);
+  await page.mouse.click(xyBox.x + xyBox.w * 0.75, xyBox.y + xyBox.h * 0.15);
   await page.keyboard.up('Shift');
-  check(
-    await until(() => page.evaluate(() => document.querySelectorAll('[data-xy-cursor]').length === 2 && document.querySelectorAll('[data-xy-read]').length === 3)),
-    'xy: cursors A and B read',
-  );
+  const xyRead = await until(() => page.evaluate(() => document.querySelectorAll('[data-xy-cursor]').length === 2 && document.querySelectorAll('[data-xy-read]').length === 3));
+  const xyCursors = xyRead || (await page.evaluate(() => JSON.stringify({ cursors: window.__wsk.state()?.tools?.xy?.cursors, read: window.__wsk.state()?.tools?.xy?.view?.read })));
+  check(xyRead, `xy: cursors A and B read${xyRead ? '' : ` (${xyCursors})`}`);
   await page.click('button[data-xy-clear]');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.cursors ?? []).every((c) => c == null))), 'xy: cursors cleared');
   await page.evaluate(() => window.__wsk.showPanel('channels'));

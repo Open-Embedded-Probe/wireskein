@@ -1103,10 +1103,13 @@ export function XyPanel() {
   const p = () => st()?.tools?.xy;
   const v = () => p()?.view;
   const S = 1000;
-  // a click on the square puts cursor A, a right click or a click with Shift cursor B: on the point nearest it, else
+  // a press on the square puts cursor A (on the press: the square drawn again under a click can lose it), a right click
+  // or a press with Shift cursor B: on the point nearest it, else
   // where it is (the core decides, `CursorAt`)
   const place = (e: MouseEvent, which: number) => {
-    const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+    const svg = (e.target as Element | null)?.closest('svg');
+    if (!svg) return;
+    const r = svg.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return;
     cmd({ Xy: { CursorAt: { which, u: (e.clientX - r.left) / r.width, w: 1 - (e.clientY - r.top) / r.height } } });
   };
@@ -1155,7 +1158,7 @@ export function XyPanel() {
           <svg
             viewBox={`0 0 ${S} ${S}`}
             preserveAspectRatio="none"
-            onClick={(e) => place(e, e.shiftKey ? 1 : 0)}
+            onPointerDown={(e) => e.button === 0 && place(e, e.shiftKey ? 1 : 0)}
             onContextMenu={(e) => {
               e.preventDefault();
               place(e, 1);
