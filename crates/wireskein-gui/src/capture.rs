@@ -1327,6 +1327,18 @@ fn presets(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         if ui.button(t(cx, "ui.save")).clicked() && !cx.t.capture.preset.trim().is_empty() {
             cmds.push(K::SavePreset(cx.t.capture.preset.clone()));
         }
+        if !cx.s.capture.presets.is_empty() && ui.button(t(cx, "cap.presets_export")).clicked() {
+            cmds.push(K::ExportPresets);
+        }
+        if cx.u.dialogs
+            && ui.button(t(cx, "cap.presets_import")).clicked()
+            && let Some(f) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file()
+        {
+            match std::fs::read_to_string(&f) {
+                Ok(text) => cmds.push(K::ImportPresets(text)),
+                Err(e) => cx.u.message(format!("{}: {e}", f.display()), true),
+            }
+        }
     });
     for p in cx.s.capture.presets.clone() {
         ui.horizontal(|ui| {

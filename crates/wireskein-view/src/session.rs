@@ -2478,6 +2478,13 @@ impl Session {
                 self.open(d);
             }
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
+            C::Capture(CaptureCmd::ExportPresets) => {
+                return Ok(Outcome::Text {
+                    name: "wireskein-presets.json".into(),
+                    mime: "application/json",
+                    text: crate::capture::presets_text(&self.capture.presets),
+                });
+            }
             C::Capture(CaptureCmd::SoftFromPattern) => {
                 // the pattern panel's pattern (and stages) as the stream's software trigger, lines by name
                 let (pattern, stages) = (self.pattern.pattern.clone(), self.pattern.stages.clone());

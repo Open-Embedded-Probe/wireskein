@@ -7,7 +7,7 @@ use wireskein_capture::driver::Stage;
 use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, RunState, TaskKind, Trigger};
 use wireskein_view::command::Command;
 use wireskein_view::overview::SpanKind;
-use wireskein_view::{Lang, Session};
+use wireskein_view::{Lang, Outcome, Session};
 
 fn demo() -> wireskein_capture::Registry {
     wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo))
@@ -538,6 +538,34 @@ fn presets_saving_repeating_and_the_commands() {
         s2.capture.settings, kept,
         "the preset kept as loaded once its device was opened"
     );
+    // as a file: written, read on another machine (one of the same name replaced, the others kept), refused when
+    // not one
+    let Ok(Outcome::Text { name, text, .. }) = s.apply(Command::Capture(K::ExportPresets)) else {
+        panic!("presets as text")
+    };
+    assert_eq!(name, "wireskein-presets.json");
+    let mut s3 = session();
+    let other = Preset {
+        name: "other".into(),
+        settings: Settings::default(),
+    };
+    let stale = Preset {
+        name: "two lines".into(),
+        settings: Settings::default(),
+    };
+    s3.apply(Command::Capture(K::SetPresets(vec![other.clone(), stale])))
+        .unwrap();
+    s3.apply(Command::Capture(K::ImportPresets(text.clone()))).unwrap();
+    assert_eq!(s3.capture.presets.len(), 2);
+    assert_eq!(s3.capture.presets[0], other);
+    assert_eq!(s3.capture.presets[1].settings, kept);
+    for bad in ["", "[]", r#"{"presets": []}"#, &text.replace(": 1,", ": 2,")] {
+        assert!(
+            s3.apply(Command::Capture(K::ImportPresets(bad.into()))).is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(s3.capture.presets.len(), 2);
     cap(&mut s, K::RemovePreset("two lines".into())).unwrap();
     assert!(s.capture.presets.is_empty());
     // a form as a command: a log replays it

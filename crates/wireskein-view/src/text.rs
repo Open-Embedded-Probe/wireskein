@@ -541,6 +541,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.presets", "Presets", "設定の保存"),
     ("cap.preset_save", "Keep the form as", "この設定を残す:"),
     ("cap.load", "Load", "読む"),
+    ("cap.presets_export", "Export…", "ファイルに書き出す…"),
+    ("cap.presets_import", "Import…", "ファイルから読み込む…"),
     (
         "cap.live_next",
         "The waveform grows as the device sends; the numbers above are what the device tells as it goes.",
@@ -611,6 +613,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.no_last", "No capture started yet", "まだ取り込んでいません"),
     ("cap.preset_name", "Give the preset a name", "名前を付けてください"),
     ("cap.no_preset", "No such preset", "その設定はありません"),
+    ("cap.presets_bad", "Not a presets file", "設定のファイルではありません"),
     (
         "cap.save_memory_only",
         "Only a capture taken here (in memory) is saved this way",

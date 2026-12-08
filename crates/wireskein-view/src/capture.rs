@@ -472,6 +472,40 @@ pub struct Preset {
     pub settings: Settings,
 }
 
+/// The presets file's mark (`{"wireskein_presets": 1, "presets": [...]}`).
+pub const PRESETS_FILE: &str = "wireskein_presets";
+
+/// Presets as a file's text (JSON: `{"wireskein_presets": 1, "presets": [{"name", "settings"}...]}`, the settings
+/// as the form is kept; a field a later version adds is read with its default).
+pub fn presets_text(presets: &[Preset]) -> String {
+    #[derive(Serialize)]
+    struct File<'a> {
+        wireskein_presets: u32,
+        presets: &'a [Preset],
+    }
+    let f = File {
+        wireskein_presets: 1,
+        presets,
+    };
+    serde_json::to_string_pretty(&f).unwrap_or_default()
+}
+
+/// Presets read from such a text (refused: not JSON, not a presets file, a number past 1, a preset without a name).
+pub fn presets_from_text(text: &str) -> Result<Vec<Preset>, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    match v.get(PRESETS_FILE).and_then(|n| n.as_u64()) {
+        Some(1) => {}
+        Some(n) => return Err(format!("{PRESETS_FILE} {n}")),
+        None => return Err(format!("no {PRESETS_FILE}")),
+    }
+    let ps: Vec<Preset> =
+        serde_json::from_value(v.get("presets").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+    if ps.iter().any(|p| p.name.trim().is_empty()) {
+        return Err("a preset without a name".into());
+    }
+    Ok(ps)
+}
+
 /// A change of the capture model (`Command::Capture`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 // a command now and then: the whole form (`Set`) is the big one, not boxed so its JSON stays as it is
@@ -551,6 +585,11 @@ pub enum CaptureCmd {
     RemovePreset(String),
     /// the presets the app kept, put in place
     SetPresets(Vec<Preset>),
+    /// the presets as a file's text to save (`Outcome::Text`, JSON: `presets_text`), for another machine or a
+    /// colleague
+    ExportPresets,
+    /// the presets of such a file added (a preset of the same name replaced by the file's)
+    ImportPresets(String),
     /// the waveform of the capture running follows its end (true), or stays where it was put (false; moving or
     /// zooming a view while it captures does that too)
     FollowLive(bool),
@@ -1370,6 +1409,16 @@ impl CaptureModel {
             }
             C::RemovePreset(name) => self.presets.retain(|p| p.name != name),
             C::SetPresets(p) => self.presets = p,
+            C::ExportPresets => unreachable!("the session gives the text back"),
+            C::ImportPresets(text) => {
+                let got = presets_from_text(&text).map_err(|e| format!("{}: {e}", tr("cap.presets_bad", lang)))?;
+                for p in got {
+                    match self.presets.iter_mut().find(|x| x.name == p.name) {
+                        Some(x) => *x = p,
+                        None => self.presets.push(p),
+                    }
+                }
+            }
             C::FollowLive(on) => {
                 if let Some(l) = self.live.as_mut() {
                     l.follow = on;
