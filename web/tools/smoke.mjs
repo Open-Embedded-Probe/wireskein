@@ -833,10 +833,12 @@ function check(ok, what) {
   const k = await S(() => window.__wsk.activeTab());
   await S((key) => window.__wsk.renameTab(key, 'kept name'), k);
   check(await S(() => (localStorage.getItem('wireskein.tabNames') ?? '').includes('kept name')), 'tabs: the name kept in the browser');
+  // one right after the other, each in a tab of its own, its state and its tab's name there as soon as it is open
+  // (the second once went into the first's tab: the tab's state came only with the next frame)
   await S(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
-  await until(() => S(() => window.__wsk.tabs().length === 2));
+  check(await S(() => window.__wsk.tabs().length === 2 && window.__wsk.state()?.doc?.origin?.endsWith('mixed-0.wireskein')), 'tabs: a recording opened is in front at once');
   await S(() => window.__wsk.openUrl('files/examples/mixed-1.wireskein'));
-  const named = await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2));
+  const named = await S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2);
   const namesNow = named || (await S(() => JSON.stringify({ names: window.__wsk.tabNames(), kept: localStorage.getItem('wireskein.tabNames'), origin: window.__wsk.state()?.doc?.origin })));
   check(named, `tabs: the recording opened again gets its tab's name${named ? '' : ` (${namesNow})`}`);
   check((wasmFetches.get('tables') ?? 0) <= 1, `tabs: the wasm fetched once for three tabs and their workers (${wasmFetches.get('tables') ?? 0})`);

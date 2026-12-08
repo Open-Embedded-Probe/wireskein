@@ -290,9 +290,11 @@ export const charWidth = () => charPx;
 
 export const anyUnsaved = () => tabList.some((x) => x.state?.unsaved);
 
-/** A tab for a recording to open in: the one in front when it holds none, else a new one. */
+/** A tab for a recording to open in: the one in front when it holds none, else a new one. Its worker asked what it
+ * holds now: the state kept here comes with the frames, and a recording opened a moment ago may not have come yet
+ * (two opened one after the other went into the same tab, the second in place of the first). */
 export async function tabToOpenIn() {
-  const s = stateOf(frontTab());
+  const s = await frontStateNow();
   if (s?.doc || s?.run) await newTab();
 }
 export const [texts, setTexts] = createSignal<Record<string, string>>({});
@@ -346,7 +348,10 @@ export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
  * there when served by `wireskein gui`). */
 export const openBytes = async (name: string, bytes: ArrayBuffer, part = 0, origin?: string, inPlace = false) => {
   if (!inPlace) await tabToOpenIn();
-  return request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+  const o = await request<Outcome>({ t: 'open', name, bytes, part, origin }, [bytes]).then(took);
+  // its state at once (the tab's title and the name it was given), not at the next frame
+  await frontStateNow();
+  return o;
 };
 /** A made-up recording, in a tab of its own (as `openBytes`). */
 export const openSynth = async (changes: number, lines = 16) => {
@@ -537,22 +542,7 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
     for (const w of waves) if (w.id === v.id) w.draw(v.inst, fj);
   }
   // the state first: the lists' rows are laid out by the columns it gives
-  if (r.state) {
-    const s = JSON.parse(r.state);
-    const x = frontTab();
-    const was = stateOf(x);
-    const langChanged = was?.lang !== s.lang;
-    const titleChanged = was?.doc?.title !== s.doc?.title || !!was?.unsaved !== !!s.unsaved;
-    // another recording in the tab in front: the name its tab was given last time
-    if (recordingKey(was) !== recordingKey(s) && recordingKey(s)) {
-      const kept = tabNameOf(s);
-      if (x && kept) x.name = kept;
-    }
-    setSt(s);
-    if (langChanged) loadTexts(s);
-    if (titleChanged) showTabs();
-    checkClosing(s);
-  }
+  if (r.state) takeState(JSON.parse(r.state));
   for (const l of r.lists) if (l.json !== null) for (const s of lists) if (s.id === l.id) s.rows(l.json);
   moving = anyMoving;
   setBusy(r.busy);
@@ -560,6 +550,34 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
   perf.mem = r.mem;
   perf.timings = r.timings;
   for (const f of frameHooks) f(r, roundTrip);
+}
+
+/** The tab in front's state `s` come in (with a frame, or asked for): kept; another recording in it gets the name its
+ * tab was given last time. */
+function takeState(s: State) {
+  const x = frontTab();
+  const was = stateOf(x);
+  const langChanged = was?.lang !== s?.lang;
+  let titleChanged = was?.doc?.title !== s?.doc?.title || !!was?.unsaved !== !!s?.unsaved;
+  if (recordingKey(was) !== recordingKey(s) && recordingKey(s)) {
+    const kept = tabNameOf(s);
+    if (x && kept && x.name !== kept) {
+      x.name = kept;
+      titleChanged = true;
+    }
+  }
+  setSt(s);
+  if (langChanged) loadTexts(s);
+  if (titleChanged) showTabs();
+  checkClosing(s);
+}
+
+/** The tab in front's state asked of its worker now, and kept when that tab is still in front. */
+async function frontStateNow(): Promise<State> {
+  const x = frontTab();
+  const s = await stateNow();
+  if (x && frontTab() === x) takeState(s);
+  return s;
 }
 
 async function loadTexts(s: State) {
