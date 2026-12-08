@@ -322,6 +322,12 @@ pub enum Command {
     /// the recording cut down to the selected range: a recording of its own in memory, to be saved as a capture's
     /// is (asks about what is unsaved first), its markers in the range kept
     CropToRange,
+    /// the recording cut down to what follows the selection's start (else cursor A, else B), as `CropToRange`
+    DeleteBefore,
+    /// the recording cut down to what comes before the selection's end (else cursor A, else B), as `CropToRange`
+    DeleteAfter,
+    /// the recording cut down to what the focused view shows, as `CropToRange`
+    CropToView,
     /// an item chosen (in a list or on the waveform)
     SelectItem {
         item: ItemRef,
@@ -729,6 +735,24 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "range.crop",
         "Keep only the selection (cut the rest)",
         "選んだ範囲だけを残す（ほかを切る）",
+        None,
+    ),
+    c(
+        "range.delete_before",
+        "Delete before the selection or cursor",
+        "選んだ範囲かカーソルより前を消す",
+        None,
+    ),
+    c(
+        "range.delete_after",
+        "Delete after the selection or cursor",
+        "選んだ範囲かカーソルより後を消す",
+        None,
+    ),
+    c(
+        "range.crop_view",
+        "Keep only what the view shows",
+        "表示している所だけを残す",
         None,
     ),
     c("job.cancel_all", "Cancel background work", "裏の仕事を取り消す", None),

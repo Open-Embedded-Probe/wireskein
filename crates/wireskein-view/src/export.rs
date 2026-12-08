@@ -135,57 +135,86 @@ pub fn range_capture(doc: &Document, a: Tick, b: Tick) -> Option<wireskein_io::C
     })
 }
 
-/// The part's ticks [a, b] written as a recording (.wireskein, .sr or .vcd by the path's extension); a WireSkein
-/// file's markers and annotations of that range carried as `convert` carries them.
-#[cfg(feature = "native")]
-pub fn write_range(doc: &Document, a: Tick, b: Tick, path: &std::path::Path) -> Result<(), String> {
-    let cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
-    let (a, b) = (a.min(b).max(0), a.max(b).min(doc.n_ticks));
-    let extras = match &doc.source {
-        crate::document::Source::Path(src) if doc.kind == Some(wireskein_io::Kind::WireSkein) => {
-            use wireskein_io::j::J;
-            use wireskein_io::markers::{MARKERS, MARKERS_FORMAT, dumps_indent};
-            // the markers as they are in the session (edited, maybe not kept yet)
-            let part = (doc.n_file_parts() > 1).then(|| doc.part_number());
-            let mk = J::Dict(vec![
-                ("format".into(), J::from(MARKERS_FORMAT)),
-                (
-                    "markers".into(),
-                    J::List(doc.markers.to_file(part.or(Some(doc.part_number())))),
-                ),
-            ]);
-            let mut ex: Vec<(String, Vec<u8>)> = wireskein_io::markers::extras(src)?
-                .into_iter()
-                .filter(|(n, _)| n != MARKERS)
-                .collect();
-            ex.push((MARKERS.into(), dumps_indent(&mk).into_bytes()));
-            wireskein_io::markers::cut_extras(&ex, doc.part_number() as i64, a, b, None)?
-        }
-        _ => vec![],
-    };
-    wireskein_io::write::write(path, &cap, &extras)
+/// What a recording of the part's ticks [a, b] carries besides its capture, as `convert` carries it (wireskein-format
+/// §5.4): the session's markers (edited, maybe not kept yet) and the source's annotation rows of that range, from a;
+/// its notes and attachments (an alignment moved to the new start); the hints and measurements as the session has
+/// them, else as the source holds them.
+pub fn carried_range(doc: &Document, a: Tick, b: Tick) -> Result<Vec<(String, Vec<u8>)>, String> {
+    carried_range_of(doc, doc.extras()?, a, b)
 }
 
-/// The part's ticks [a, b] as the bytes of a WireSkein file (the web: no disk, the frontend offers it as a
-/// download), with the session's markers of that range kept as `convert` keeps them. `id`: the new capture's id (32
-/// lowercase hex digits; None makes one from the clock, which wasm32-unknown-unknown lacks).
-pub fn range_bytes(doc: &Document, a: Tick, b: Tick, id: Option<String>) -> Result<Vec<u8>, String> {
+/// `carried_range` over the entries given for the source's (`extras`: none, the session's own only).
+fn carried_range_of(
+    doc: &Document,
+    extras: Vec<(String, Vec<u8>)>,
+    a: Tick,
+    b: Tick,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     use wireskein_io::j::J;
-    use wireskein_io::markers::{MARKERS, MARKERS_FORMAT, dumps_indent};
-    let mut cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
-    cap.id = id;
+    use wireskein_io::markers::{self as mk, MARKERS, MARKERS_FORMAT, VIEW_HINTS, VIEW_MEASURES, dumps_indent};
     let (a, b) = (a.min(b).max(0), a.max(b).min(doc.n_ticks));
-    let extras = if doc.markers.is_empty() {
-        vec![]
-    } else {
-        let part = doc.part_number();
-        let mk = J::Dict(vec![
+    let part = doc.part_number();
+    let mut ex: Vec<(String, Vec<u8>)> = extras
+        .into_iter()
+        .filter(|(n, _)| {
+            n != MARKERS
+                && !(n == VIEW_HINTS && doc.view_hints.is_some())
+                && !(n == VIEW_MEASURES && doc.view_measures.is_some())
+        })
+        .collect();
+    if !doc.markers.is_empty() {
+        let m = J::Dict(vec![
             ("format".into(), J::from(MARKERS_FORMAT)),
             ("markers".into(), J::List(doc.markers.to_file(Some(part)))),
         ]);
-        let ex = vec![(MARKERS.to_string(), dumps_indent(&mk).into_bytes())];
-        wireskein_io::markers::cut_extras(&ex, part as i64, a, b, None)?
-    };
+        ex.push((MARKERS.into(), dumps_indent(&m).into_bytes()));
+    }
+    if let Some(h) = &doc.view_hints {
+        ex.push((
+            VIEW_HINTS.into(),
+            mk::view_hints_entry(&J::parse(&h.to_string())?).into_bytes(),
+        ));
+    }
+    if let Some(m) = &doc.view_measures {
+        ex.push((
+            VIEW_MEASURES.into(),
+            mk::view_measures_entry(&J::parse(&m.to_string())?).into_bytes(),
+        ));
+    }
+    mk::cut_extras(&ex, part as i64, a, b, None)
+}
+
+/// The part's ticks [a, b] written as a recording (.wireskein, .sr or .vcd by the path's extension), with what it
+/// carries of that range (`carried_range`).
+#[cfg(feature = "native")]
+pub fn write_range(doc: &Document, a: Tick, b: Tick, path: &std::path::Path) -> Result<(), String> {
+    let cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
+    wireskein_io::write::write(path, &cap, &carried_range(doc, a, b)?)
+}
+
+/// The part's ticks [a, b] as the bytes of a WireSkein file (the web: no disk, the frontend offers it as a
+/// download), with what it carries of that range (`carried_range`). `id`: the new capture's id (32 lowercase hex
+/// digits; None makes one from the clock, which wasm32-unknown-unknown lacks).
+pub fn range_bytes(doc: &Document, a: Tick, b: Tick, id: Option<String>) -> Result<Vec<u8>, String> {
+    range_bytes_of(doc, a, b, id, doc.extras()?)
+}
+
+/// `range_bytes` with the session's own entries only (markers, hints, measurements): none of its source's, which may
+/// hold another recording now.
+pub fn range_bytes_own(doc: &Document, a: Tick, b: Tick, id: Option<String>) -> Result<Vec<u8>, String> {
+    range_bytes_of(doc, a, b, id, vec![])
+}
+
+fn range_bytes_of(
+    doc: &Document,
+    a: Tick,
+    b: Tick,
+    id: Option<String>,
+    extras: Vec<(String, Vec<u8>)>,
+) -> Result<Vec<u8>, String> {
+    let mut cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
+    cap.id = id;
+    let extras = carried_range_of(doc, extras, a, b)?;
     let mut out = std::io::Cursor::new(Vec::new());
     wireskein_io::write::write_wireskein_to(&mut out, &cap, &extras)?;
     Ok(out.into_inner())

@@ -348,6 +348,7 @@ impl LiveBuild {
             capture_id: None,
             origin: None,
             notes_dirty: false,
+            carried: vec![],
             disk: None,
             given: (false, false),
             alignment: None,

@@ -1584,3 +1584,124 @@ fn a_recording_cut_down_to_the_selection() {
     // a recording of its own in memory: to be saved as a capture's
     assert!(s.unsaved().unwrap().capture);
 }
+
+#[test]
+fn a_cut_carries_what_the_recording_holds() {
+    use wireskein_io::markers::{ANNOTATIONS, MARKERS, VIEW_HINTS};
+    // a WireSkein file held as bytes with markers, annotation rows, a note and hints
+    let extras: Vec<(String, Vec<u8>)> = vec![
+        (
+            MARKERS.into(),
+            br#"{"format":"wireskein-markers/1","markers":[{"t":2000,"label":"early"},{"t":5000,"label":"mid","note":"n"},{"t":4500,"end":6000,"label":"span"}]}"#.to_vec(),
+        ),
+        (
+            ANNOTATIONS.into(),
+            br#"{"format":"wireskein-annotations/1","rows":[{"name":"r","items":[{"s":1000,"e":1100,"text":"a"},{"s":4900,"e":5100,"text":"b"},{"s":3900,"e":4100,"text":"across"}],"part":0}]}"#.to_vec(),
+        ),
+        ("notes/0001.json".into(), br#"{"time":"2026-12-08T00:00:00Z","content":"kept"}"#.to_vec()),
+        (
+            VIEW_HINTS.into(),
+            br#"{"format":"wireskein-view-hints/1","hints":{"reject":[{"protocol":"uart","lines":["g"]}]}}"#.to_vec(),
+        ),
+    ];
+    let mut out = std::io::Cursor::new(Vec::new());
+    wireskein_io::write::write_wireskein_to(&mut out, &clock_and_glitch(), &extras).unwrap();
+    let doc = Document::from_bytes("rec.wireskein", Arc::new(out.into_inner()), 0).unwrap();
+    let mut s = Session::new();
+    s.open(doc);
+    assert!(!s.hints.is_empty());
+    // nothing to delete before the start, or with no cursor or range
+    assert!(s.cut_at(true).is_none());
+    assert!(s.apply(Command::DeleteBefore).is_err());
+    s.apply(Command::SetCursor {
+        which: Cursor::A,
+        t: 4000,
+    })
+    .unwrap();
+    assert!(matches!(
+        s.command_for("range.delete_before"),
+        Some(Command::DeleteBefore)
+    ));
+    s.apply(Command::DeleteBefore).unwrap();
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.n_ticks, 6000);
+    let marks: Vec<(String, Tick, Option<Tick>)> = d.markers.iter().map(|m| (m.name.clone(), m.t, m.end)).collect();
+    assert_eq!(
+        marks,
+        vec![("span".into(), 500, Some(2000)), ("mid".into(), 1000, None)]
+    );
+    assert_eq!(d.markers.iter().find(|m| m.name == "mid").unwrap().note, "n");
+    assert_eq!(d.notes.len(), 1);
+    assert_eq!(d.notes[0].text, "kept");
+    let ann = d
+        .carried
+        .iter()
+        .find(|(n, _)| n == ANNOTATIONS)
+        .expect("the annotations carried");
+    let ann = String::from_utf8_lossy(&ann.1);
+    assert!(
+        ann.contains(r#"{"s":900,"e":1100,"text":"b"}"#) && !ann.contains("across"),
+        "{ann}"
+    );
+    assert!(d.carried.iter().any(|(n, _)| n == "notes/0001.json"));
+    assert!(!d.carried.iter().any(|(n, _)| n == MARKERS || n == VIEW_HINTS));
+    assert!(!s.hints.is_empty(), "the hints kept");
+    assert!(s.unsaved().unwrap().capture);
+
+    // after: from the selection's end; the recording cut before carries on what it was given
+    s.apply(Command::SelectRange { t0: 1500, t1: 500 }).unwrap();
+    s.apply(Command::DeleteAfter).unwrap();
+    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
+        .unwrap();
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.n_ticks, 1500);
+    let marks: Vec<(String, Tick, Option<Tick>)> = d.markers.iter().map(|m| (m.name.clone(), m.t, m.end)).collect();
+    assert_eq!(
+        marks,
+        vec![("span".into(), 500, Some(1500)), ("mid".into(), 1000, None)]
+    );
+    let ann = d.carried.iter().find(|(n, _)| n == ANNOTATIONS).unwrap();
+    assert!(String::from_utf8_lossy(&ann.1).contains(r#""s":900,"e":1100"#));
+    // its range written out carries them too
+    s.apply(Command::SelectRange { t0: 0, t1: 1500 }).unwrap();
+    let (_, bytes) = s.range_bytes(None).unwrap();
+    let names = wireskein_io::wsk::names(&bytes).unwrap();
+    for n in [MARKERS, ANNOTATIONS, VIEW_HINTS, "notes/0001.json"] {
+        assert!(names.iter().any(|x| x == n), "{n} in {names:?}");
+    }
+    // saved as a capture is: with what it carries
+    let dir = std::env::temp_dir().join(format!("wireskein-view-cut-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cut.wireskein");
+    s.apply(Command::Capture(wireskein_view::capture::CaptureCmd::Save {
+        path: path.to_string_lossy().into(),
+    }))
+    .unwrap();
+    let names: Vec<String> = wireskein_io::markers::extras(&path)
+        .unwrap()
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for n in [MARKERS, ANNOTATIONS, VIEW_HINTS, "notes/0001.json"] {
+        assert!(names.iter().any(|x| x == n), "{n} in {names:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    // at the very end there is nothing after
+    s.apply(Command::ClearRange).unwrap();
+    s.apply(Command::SetCursor {
+        which: Cursor::A,
+        t: 1500,
+    })
+    .unwrap();
+    assert!(s.cut_at(false).is_none());
+    // what the view shows: none to cut when it shows the whole; a part of it kept
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    assert!(s.view_range().is_none());
+    s.apply(Command::SelectRange { t0: 200, t1: 700 }).unwrap();
+    s.apply(Command::ZoomToRange).unwrap();
+    let (a, b) = s.view_range().unwrap();
+    assert!(a <= 200 && b >= 700 && b - a < 1500, "{a} {b}");
+    s.apply(Command::CropToView).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().n_ticks, b - a);
+}

@@ -150,6 +150,10 @@ pub struct Document {
     pub view_measures: Option<Value>,
     /// the capture's losses as its file gives them (`capture.json`'s `lost`, §3.4: the analysis document's)
     pub lost_doc: Vec<Value>,
+    /// the entries a recording held in memory (`Source::Memory`) carries besides its capture, its markers and its
+    /// view's entries - a cut's annotation rows, notes and attachments (`export::carried_range`) - written with it
+    /// when it is saved
+    pub carried: Vec<(String, Vec<u8>)>,
 }
 
 /// A file's size and modification time: how a file read is told from the same file written by another tool since
@@ -254,6 +258,7 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            carried: vec![],
             disk: None,
             given: (false, false),
             title: title.into(),
@@ -446,6 +451,7 @@ impl Document {
             alignment: None,
             origin: None,
             notes_dirty: false,
+            carried: vec![],
             disk: None,
             given: (false, false),
         }
@@ -464,7 +470,13 @@ impl Document {
             }
             Source::Memory(cap) => {
                 let file = self.markers.to_file(None);
-                Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &[])
+                let notes: Vec<J> = self.notes.iter().map(|n| n.raw.clone()).collect();
+                let mut d =
+                    Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &notes)?;
+                d.carried = self.carried.clone();
+                d.view_hints = self.view_hints.clone();
+                d.view_measures = self.view_measures.clone();
+                Ok(d)
             }
             Source::Live { .. } => Err("a capture still running: its parts come when it is done".into()),
             Source::Synth { changes, lines } => {
@@ -474,6 +486,19 @@ impl Document {
                     Err(format!("part {part} of 1"))
                 }
             }
+        }
+    }
+
+    /// The entries the recording carries besides its capture, as its source holds them (a WireSkein file's or bytes':
+    /// markers, notes, annotation rows, attachments, view entries, as `convert` carries them; a recording held in
+    /// memory: what it was given, `carried`); none for another.
+    pub fn extras(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        match &self.source {
+            #[cfg(feature = "native")]
+            Source::Path(p) if self.kind == Some(wireskein_io::Kind::WireSkein) => wireskein_io::markers::extras(p),
+            Source::Bytes { bytes, .. } => wireskein_io::markers::extras_bytes(bytes),
+            Source::Memory(_) => Ok(self.carried.clone()),
+            _ => Ok(vec![]),
         }
     }
 
@@ -757,7 +782,7 @@ impl Document {
             // the file holds another recording now (a capture written over it): the copy is the recording as it
             // was read here - the part open, from memory - with the session's markers, never the markers put into
             // another recording's file. (The same recording with an entry added - a note - is copied as it is now.)
-            let bytes = crate::export::range_bytes(self, 0, self.n_ticks, None)?;
+            let bytes = crate::export::range_bytes_own(self, 0, self.n_ticks, None)?;
             let tmp = to.with_extension("wireskein.part");
             std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
             std::fs::rename(&tmp, to).map_err(|e| format!("{}: {e}", to.display()))?;

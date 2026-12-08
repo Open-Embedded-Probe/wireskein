@@ -119,6 +119,30 @@ pub fn extras(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     }
 }
 
+/// A WireSkein file's extras as `extras` gives them, of its bytes held in memory (a recording opened from bytes: the
+/// web's); none for another kind.
+pub fn extras_bytes(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if crate::sniff(bytes) != Some(crate::Kind::WireSkein) {
+        return Ok(vec![]);
+    }
+    let head = J::parse(&String::from_utf8_lossy(&crate::wsk::entry(bytes, CAPTURE)?))?;
+    let own: Vec<String> = head
+        .get("parts")
+        .list()
+        .iter()
+        .flat_map(|p| p.get("channels").list().iter().filter_map(|c| c.get("file").s()))
+        .map(String::from)
+        .collect();
+    let mut out = vec![];
+    for n in crate::wsk::names(bytes)? {
+        if n != IDENT && n != CAPTURE && !own.contains(&n) && !n.ends_with('/') {
+            let d = crate::wsk::entry(bytes, &n)?;
+            out.push((n, d));
+        }
+    }
+    Ok(out)
+}
+
 /// The markers of a WireSkein file ([{"t", "end"?, "label", "note"?, ...}], their keys in the file's order).
 pub fn markers(path: &Path) -> Result<Vec<J>, String> {
     let mut z = open(path)?;

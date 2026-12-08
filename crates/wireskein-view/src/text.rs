@@ -196,6 +196,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("msg.follow", "Follow the waveform", "波形と連動"),
     ("range.cut", "cut", "切り出し"),
+    (
+        "msg.no_cut",
+        "Nothing to delete there: select a range or put a cursor inside the recording",
+        "そこには消すものがありません。記録の中に範囲を選ぶかカーソルを置いてください",
+    ),
     // measure
     ("m.width", "width", "幅"),
     ("m.period", "period", "周期"),

@@ -770,6 +770,9 @@ impl Session {
             "view.page_right" => Command::PageRight,
             "view.zoom_range" => Command::ZoomToRange,
             "range.crop" => Command::CropToRange,
+            "range.delete_before" => Command::DeleteBefore,
+            "range.delete_after" => Command::DeleteAfter,
+            "range.crop_view" => Command::CropToView,
             "view.add" => Command::AddView,
             "time.start" => Command::SetTimeBase(TimeBase::Start),
             "time.trigger" => Command::SetTimeBase(TimeBase::Trigger),
@@ -1352,6 +1355,9 @@ impl Session {
             | C::Quit => true,
             // cut down to a range there is (else refused without asking)
             C::CropToRange => self.selection.is_some() && self.doc.is_some(),
+            C::DeleteBefore => self.cut_at(true).is_some(),
+            C::DeleteAfter => self.cut_at(false).is_some(),
+            C::CropToView => self.view_range().is_some(),
             // a capture's recording replaces the one open
             C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
             // another part read again from its source: the markers not written back go
@@ -1526,6 +1532,70 @@ impl Session {
         opened
     }
 
+    /// Where "delete before" (`before`) or "delete after" cuts: the selection's start or end, else cursor A, else B;
+    /// None where there is nothing to cut there (the recording's start or end, or past it) or no recording.
+    pub fn cut_at(&self, before: bool) -> Option<Tick> {
+        let n = self.doc.as_ref()?.n_ticks;
+        let t = match self.selection {
+            Some((a, b)) if before => a.min(b),
+            Some((a, b)) => a.max(b),
+            None => self.cursors[0].or(self.cursors[1])?,
+        };
+        (t > 0 && t < n).then_some(t)
+    }
+
+    /// The ticks the focused view shows, within the recording: what "keep only what the view shows" keeps; None
+    /// where it shows the whole of it (nothing to cut) or there is no recording.
+    pub fn view_range(&self) -> Option<(Tick, Tick)> {
+        let n = self.doc.as_ref()?.n_ticks;
+        let vp = &self.view().vp;
+        let (a, b) = ((vp.t0.floor() as Tick).max(0), (vp.t1().ceil() as Tick).min(n));
+        (b > a && (a > 0 || b < n)).then_some((a, b))
+    }
+
+    /// The recording cut down to its ticks [a, b): opened as a recording of its own in memory, to be saved as a
+    /// capture's is, with what it carries of that range (`export::carried_range`: its markers, annotation rows,
+    /// notes, attachments, the hints and measurements as the session has them). The lines, their layout and the
+    /// buses given by hand stay (the same lines).
+    fn crop(&mut self, a: Tick, b: Tick) -> Result<(), String> {
+        use wireskein_io::j::J;
+        use wireskein_io::markers::{MARKERS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
+        let d = self.doc()?;
+        let cap = crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
+        let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
+        let carried = crate::export::carried_range(d, a, b)?;
+        let parse = |data: &[u8]| J::parse(&String::from_utf8_lossy(data));
+        let markers = match carried.iter().find(|(n, _)| n == MARKERS) {
+            Some((_, m)) => parse(m)?.get("markers").list().to_vec(),
+            None => vec![],
+        };
+        let notes = carried
+            .iter()
+            .filter(|(n, _)| n.starts_with("notes/"))
+            .map(|(_, x)| parse(x))
+            .collect::<Result<Vec<J>, String>>()?;
+        let (hints, measures) = (d.view_hints.clone(), d.view_measures.clone());
+        let mut doc = Document::from_capture(
+            cap.clone(),
+            &title,
+            crate::document::Source::Memory(Arc::new(cap)),
+            0,
+            &markers,
+            &notes,
+        )?;
+        // (the markers and the view's entries go with the session's, written at the save)
+        doc.carried = carried
+            .into_iter()
+            .filter(|(n, _)| ![MARKERS, VIEW_HINTS, VIEW_MEASURES, VIEW_LAYOUT].contains(&n.as_str()))
+            .collect();
+        doc.view_hints = hints;
+        doc.view_measures = measures;
+        doc.markers.dirty = false;
+        self.drop_run();
+        self.open(doc);
+        Ok(())
+    }
+
     /// The recording a capture gave (in memory) written to a file and kept there (its markers with it).
     fn save_captured(&mut self, path: &str) -> Result<(), String> {
         #[cfg(feature = "native")]
@@ -1537,7 +1607,7 @@ impl Session {
                 return Err(crate::text::tr("cap.save_memory_only", lang).into());
             };
             let p = std::path::PathBuf::from(path);
-            wireskein_io::write::write(&p, cap, &[]).map_err(|e| format!("{path}: {e}"))?;
+            wireskein_io::write::write(&p, cap, &d.carried).map_err(|e| format!("{path}: {e}"))?;
             d.kind = std::fs::read(&p).ok().and_then(|b| wireskein_io::sniff(&b));
             d.source = crate::document::Source::Path(p.clone());
             d.title = p
@@ -2327,38 +2397,26 @@ impl Session {
             }
             C::CropToRange => {
                 let (a, b) = self.selection.ok_or("no range selected")?;
-                let (a, b) = (a.min(b), a.max(b));
-                let d = self.doc()?;
-                let cap =
-                    crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
-                let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
-                // the markers in the range, moved to its start
-                let kept: Vec<crate::markers::Marker> = d
-                    .markers
-                    .iter()
-                    .filter(|m| m.t >= a && m.t <= b && m.end.is_none_or(|e| e <= b))
-                    .cloned()
-                    .collect();
-                let mut doc = Document::from_capture(
-                    cap.clone(),
-                    &title,
-                    crate::document::Source::Memory(Arc::new(cap)),
-                    0,
-                    &[],
-                    &[],
-                )?;
-                for m in kept {
-                    let id = doc.markers.add(Some(&m.name), m.t - a, m.end.map(|e| e - a));
-                    doc.markers.edit(id, |x| {
-                        x.note = m.note.clone();
-                        x.color = m.color;
-                        x.by = m.by.clone();
-                        x.time = m.time.clone();
-                    });
-                }
-                doc.markers.dirty = false;
-                self.drop_run();
-                self.open(doc);
+                self.crop(a.min(b), a.max(b))?;
+            }
+            C::DeleteBefore => {
+                let t = self
+                    .cut_at(true)
+                    .ok_or_else(|| crate::text::tr("msg.no_cut", self.lang).to_string())?;
+                let n = self.doc()?.n_ticks;
+                self.crop(t, n)?;
+            }
+            C::DeleteAfter => {
+                let t = self
+                    .cut_at(false)
+                    .ok_or_else(|| crate::text::tr("msg.no_cut", self.lang).to_string())?;
+                self.crop(0, t)?;
+            }
+            C::CropToView => {
+                let (a, b) = self
+                    .view_range()
+                    .ok_or_else(|| crate::text::tr("msg.no_cut", self.lang).to_string())?;
+                self.crop(a, b)?;
             }
             C::OpenBytesFrom {
                 name,
