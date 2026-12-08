@@ -495,28 +495,124 @@ fn lowpass(x: &[f64], dt: f64, fc: f64) -> Vec<f64> {
         .collect()
 }
 
-/// `median` (module doc).
+/// A value of the window and the sample it is (`median`'s heaps): ordered by value (`total_cmp`, the zeros made
+/// +0.0 first so that equal values are equal bits), then by sample.
+#[derive(Clone, Copy, PartialEq)]
+struct Held(f64, usize);
+
+impl Eq for Held {}
+impl Ord for Held {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&o.0).then(self.1.cmp(&o.1))
+    }
+}
+impl PartialOrd for Held {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+/// `median` (module doc), without sorting each window: the window's values that are numbers kept in two heaps, the
+/// lower half (the most on top) and the upper (the least on top), the lower one as many or one more; a value that
+/// leaves the window counted out of its half at once and taken out of the heap when it comes to the top (each heap
+/// cleared of them when they are most of it). O(log w) a sample; the same values as sorting the window (a zero
+/// 0.0, as numpy's).
 fn median(x: &[f64], dt: f64, w: f64) -> Vec<f64> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
     let k = window(w, dt);
-    let mut buf: Vec<f64> = Vec::with_capacity(k);
-    (0..x.len())
-        .map(|i| {
-            let win = &x[(i + 1).saturating_sub(k)..=i];
-            if win.iter().any(|v| v.is_nan()) {
-                return f64::NAN;
-            }
-            buf.clear();
-            buf.extend_from_slice(win);
-            buf.sort_by(f64::total_cmp);
-            let m = buf.len();
-            // a zero 0.0 whatever the signs of the zeros (numpy's median's: the two command lines the same)
-            if m % 2 == 1 {
-                buf[m / 2] + 0.0
+    let n = x.len();
+    let mut lo: BinaryHeap<Held> = BinaryHeap::new();
+    let mut hi: BinaryHeap<Reverse<Held>> = BinaryHeap::new();
+    // which half each sample of the window went to (a ring of the window's length)
+    let ring = k.min(n).max(1);
+    let mut in_lo = vec![false; ring];
+    let (mut n_lo, mut n_hi, mut nan) = (0usize, 0usize, 0usize);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let start = (i + 1).saturating_sub(k);
+        // the sample that leaves
+        if i >= k {
+            let j = i - k;
+            if x[j].is_nan() {
+                nan -= 1;
+            } else if in_lo[j % ring] {
+                n_lo -= 1;
             } else {
-                (buf[m / 2 - 1] + buf[m / 2]) / 2.0 + 0.0
+                n_hi -= 1;
             }
-        })
-        .collect()
+        }
+        let prune_lo = |lo: &mut BinaryHeap<Held>| {
+            while lo.peek().is_some_and(|h| h.1 < start) {
+                lo.pop();
+            }
+        };
+        let prune_hi = |hi: &mut BinaryHeap<Reverse<Held>>| {
+            while hi.peek().is_some_and(|h| h.0.1 < start) {
+                hi.pop();
+            }
+        };
+        // the sample that comes in
+        let v = x[i];
+        if v.is_nan() {
+            nan += 1;
+        } else {
+            let v = v + 0.0;
+            prune_lo(&mut lo);
+            prune_hi(&mut hi);
+            let to_lo = if n_lo > 0 {
+                v <= lo.peek().map_or(f64::INFINITY, |h| h.0)
+            } else {
+                n_hi == 0 || v <= hi.peek().map_or(f64::INFINITY, |h| h.0.0)
+            };
+            if to_lo {
+                lo.push(Held(v, i));
+                n_lo += 1;
+            } else {
+                hi.push(Reverse(Held(v, i)));
+                n_hi += 1;
+            }
+            in_lo[i % ring] = to_lo;
+        }
+        // the halves evened
+        while n_lo > n_hi + 1 {
+            prune_lo(&mut lo);
+            let h = lo.pop().expect("a value in the lower half");
+            in_lo[h.1 % ring] = false;
+            hi.push(Reverse(h));
+            n_lo -= 1;
+            n_hi += 1;
+        }
+        while n_hi > n_lo {
+            prune_hi(&mut hi);
+            let Reverse(h) = hi.pop().expect("a value in the upper half");
+            in_lo[h.1 % ring] = true;
+            lo.push(h);
+            n_hi -= 1;
+            n_lo += 1;
+        }
+        // the heaps cleared of the values gone when those are most of them
+        if lo.len() > 2 * n_lo + 64 {
+            lo.retain(|h| h.1 >= start);
+        }
+        if hi.len() > 2 * n_hi + 64 {
+            hi.retain(|h| h.0.1 >= start);
+        }
+        if nan > 0 || n_lo == 0 {
+            out.push(f64::NAN);
+            continue;
+        }
+        prune_lo(&mut lo);
+        let a = lo.peek().map_or(f64::NAN, |h| h.0);
+        out.push(if n_lo > n_hi {
+            a + 0.0
+        } else {
+            prune_hi(&mut hi);
+            let b = hi.peek().map_or(f64::NAN, |h| h.0.0);
+            (a + b) / 2.0 + 0.0
+        });
+    }
+    out
 }
 
 /// A line's value at `t` read between its samples (linearly; `t0` and `dt` its first sample's time and the time
@@ -638,6 +734,63 @@ mod tests {
         assert_eq!(m[8], 7.0);
         for bad in ["lowpass(A0)", "highpass(A0, 0)", "median(A0, -1)"] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// `median` as it was: each window sorted (the reference the heaps are held to).
+    fn median_sorted(x: &[f64], dt: f64, w: f64) -> Vec<f64> {
+        let k = window(w, dt);
+        let mut buf: Vec<f64> = Vec::with_capacity(k);
+        (0..x.len())
+            .map(|i| {
+                let win = &x[(i + 1).saturating_sub(k)..=i];
+                if win.iter().any(|v| v.is_nan()) {
+                    return f64::NAN;
+                }
+                buf.clear();
+                buf.extend_from_slice(win);
+                buf.sort_by(f64::total_cmp);
+                let m = buf.len();
+                // a zero 0.0 whatever the signs of the zeros (numpy's median's: the two command lines the same)
+                if m % 2 == 1 {
+                    buf[m / 2] + 0.0
+                } else {
+                    (buf[m / 2 - 1] + buf[m / 2]) / 2.0 + 0.0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_heaps_median_is_the_sorted_one() {
+        // values with many alike, zeros of either sign, infinities and gaps that are not numbers, windows of 1 to
+        // past the whole: the same bits as sorting each window
+        let mut seed = 12345u64;
+        let mut r = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        for case in 0..6 {
+            let n = [0, 1, 7, 100, 1000, 3000][case];
+            let x: Vec<f64> = (0..n)
+                .map(|_| match r() % 40 {
+                    0 => f64::NAN,
+                    1 => -0.0,
+                    2 => 0.0,
+                    3 => f64::INFINITY,
+                    4 => f64::NEG_INFINITY,
+                    k if k < 20 => (r() % 5) as f64 - 2.0,
+                    _ => (r() % 100000) as f64 / 7.0 - 7000.0,
+                })
+                .collect();
+            for w in [1.0, 2.0, 3.0, 4.0, 9.0, 64.0, 65.0, 500.0, 5000.0] {
+                let (a, b) = (median(&x, 1.0, w), median_sorted(&x, 1.0, w));
+                let same = a
+                    .iter()
+                    .zip(&b)
+                    .all(|(p, q)| p.to_bits() == q.to_bits() || (p.is_nan() && q.is_nan()));
+                assert!(same && a.len() == b.len(), "{n} {w}");
+            }
         }
     }
 

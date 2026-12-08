@@ -321,6 +321,7 @@ def test_convert_to_csv_with_the_layouts_math(tmp_path):
                  {"name": "L", "expr": "lowpass(T, 2e3)"},
                  {"name": "H", "expr": "highpass(Df, 500)"},
                  {"name": "Md", "expr": "median(V * T, 0.0005)"},
+                 {"name": "Mw", "expr": "median(V - T, 0.009)"},
                  {"name": "T", "expr": "V"},
                  {"name": "bad", "expr": "V +"},
                  {"name": "nofn", "expr": "lowpass(V)"},
@@ -336,7 +337,7 @@ def test_convert_to_csv_with_the_layouts_math(tmp_path):
     py("convert", f, a, "--part", "0")
     head, *rows = a.read_text().splitlines()
     cols = head.split(",")
-    for c in ("Df (V)", "I (V·s)", "D (V/s)", "M (?)", "Q (V·V·s)", "L (V)", "H (V)", "Md (V·V)", "Df_d"):
+    for c in ("Df (V)", "I (V·s)", "D (V/s)", "M (?)", "Q (V·V·s)", "L (V)", "H (V)", "Md (V·V)", "Mw (V)", "Df_d"):
         assert c in cols, head
     assert not any(c.startswith(("bad", "nofn", "noline")) for c in cols) and cols.count("T (V)") == 1, head
     assert cols.index("T (V)") < cols.index("Df (V)") < cols.index("I (V·s)")

@@ -247,8 +247,16 @@ def _lowpass(x: np.ndarray, dt: float, fc: float) -> np.ndarray:
     return out
 
 
+#: the widest window `median` sorts a block of windows at a time (numpy's): wider ones go through the two heaps
+MEDIAN_SORTED_MAX = 32
+
+
 def _median(x: np.ndarray, dt: float, w: float) -> np.ndarray:
     k = window(w, dt)
+    return _median_heaps(x, k) if k > MEDIAN_SORTED_MAX else _median_sorted(x, k)
+
+
+def _median_sorted(x: np.ndarray, k: int) -> np.ndarray:
     n = len(x)
     out = np.empty(n)
     for i in range(min(k - 1, n)):
@@ -260,6 +268,80 @@ def _median(x: np.ndarray, dt: float, w: float) -> np.ndarray:
         for a in range(0, len(view), step):
             out[k - 1 + a:k - 1 + a + step] = np.median(view[a:a + step], axis=1)
     return out + 0.0                                    # a zero 0.0, never -0.0 (wireskein-io's `median`)
+
+
+def _median_heaps(x: np.ndarray, k: int) -> np.ndarray:
+    """`median` without sorting each window (wireskein-io's `median`): the window's values that are numbers in two
+    heaps, the lower half (the most on top) and the upper (the least on top), the lower one as many or one more; a
+    value that leaves the window counted out at once and taken out of its heap when it comes to the top."""
+    import heapq
+    xs = x.tolist()
+    n = len(xs)
+    lo: list = []                                       # (-value, sample)
+    hi: list = []                                       # (value, sample)
+    in_lo = bytearray(n)
+    n_lo = n_hi = nan = 0
+    out = np.empty(n)
+    for i, v in enumerate(xs):
+        start = i + 1 - k
+        if start > 0:
+            j = start - 1
+            if xs[j] != xs[j]:
+                nan -= 1
+            elif in_lo[j]:
+                n_lo -= 1
+            else:
+                n_hi -= 1
+        while lo and lo[0][1] < start:
+            heapq.heappop(lo)
+        while hi and hi[0][1] < start:
+            heapq.heappop(hi)
+        if v != v:
+            nan += 1
+        else:
+            v = v + 0.0
+            if (v <= -lo[0][0]) if n_lo else (not n_hi or v <= hi[0][0]):
+                heapq.heappush(lo, (-v, i))
+                in_lo[i] = 1
+                n_lo += 1
+            else:
+                heapq.heappush(hi, (v, i))
+                n_hi += 1
+        while n_lo > n_hi + 1:
+            while lo[0][1] < start:
+                heapq.heappop(lo)
+            nv, j = heapq.heappop(lo)
+            in_lo[j] = 0
+            heapq.heappush(hi, (-nv, j))
+            n_lo -= 1
+            n_hi += 1
+        while n_hi > n_lo:
+            while hi[0][1] < start:
+                heapq.heappop(hi)
+            pv, j = heapq.heappop(hi)
+            in_lo[j] = 1
+            heapq.heappush(lo, (-pv, j))
+            n_hi -= 1
+            n_lo += 1
+        if len(lo) > 2 * n_lo + 64:
+            lo = [h for h in lo if h[1] >= start]
+            heapq.heapify(lo)
+        if len(hi) > 2 * n_hi + 64:
+            hi = [h for h in hi if h[1] >= start]
+            heapq.heapify(hi)
+        if nan or not n_lo:
+            out[i] = math.nan
+            continue
+        while lo[0][1] < start:
+            heapq.heappop(lo)
+        a = -lo[0][0]
+        if n_lo > n_hi:
+            out[i] = a + 0.0
+        else:
+            while hi[0][1] < start:
+                heapq.heappop(hi)
+            out[i] = (a + hi[0][0]) / 2.0 + 0.0
+    return out
 
 
 def _eval(node: tuple, cols: list[np.ndarray], n: int, dt: float) -> np.ndarray:
