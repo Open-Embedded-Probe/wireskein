@@ -1,0 +1,136 @@
+"""Wrong claims the bench's tuning suites showed (rust plan notes §69), each case made as the bench makes it (eval's
+generator or frozen set, bench/wsbench/data.py's transforms): neither engine claims a protocol that is not on the
+lines. Truth from the generator."""
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from wireskein import _engines, _rust, decode
+
+ROOT = Path(__file__).resolve().parent.parent
+HAS_CORE = importlib.util.find_spec("wireskein._core") is not None
+ENGINES = [{}, {_engines.ENGINE_ENV: "rust"}] if HAS_CORE else [{}]
+
+
+def _case(ref: str, source: str, chain: str):
+    """The bench's case (bench/wsbench/data.py's load_case): its capture and truth."""
+    sys.path.insert(0, str(ROOT / "eval"))
+    data = sys.modules.get("_wsbench_data")
+    if data is None:
+        spec = importlib.util.spec_from_file_location("_wsbench_data", ROOT / "bench" / "wsbench" / "data.py")
+        data = importlib.util.module_from_spec(spec)
+        sys.modules["_wsbench_data"] = data      # (its dataclasses look their module up)
+        spec.loader.exec_module(data)
+    case = data.load_case(ref, source, chain)
+    return case.cap, case.truth
+
+
+def _claims(env: dict, cap):
+    """The claims of cap with WIRESKEIN_ENGINE as env says (Python's where empty), put back after."""
+    keep = {k: os.environ.pop(k, None) for k in (_rust.RUST_ENV, _engines.ENGINE_ENV)}
+    os.environ.update({_rust.RUST_ENV: "none", **env} if not env else env)
+    try:
+        return decode.export(decode.analyze(cap), cap)["claims"]
+    finally:
+        for k in (_rust.RUST_ENV, _engines.ENGINE_ENV):
+            os.environ.pop(k, None)
+            if keep[k] is not None:
+                os.environ[k] = keep[k]
+
+
+def _held(claims):
+    return [(c["protocol"], c["roles"]) for c in claims if c["verdict"] in ("confirmed", "likely")]
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_under_a_free_clock_is_no_mdio(env):
+    """spinor-5: a flash's SPI beside a free-running 12.5 MHz clock. The select's long low under that clock is 32 ones
+    and then zeros: clause 45's start 00, the rest 0 - its turnaround's first bit too, which a clause 45 frame has 1
+    (Python's decl/mdio.toml; the Rust core read the frame, MDIO likely on the clock and the select, the SPI without
+    its select)."""
+    cap, truth = _case("gen:spinor::5:0.0", "gen:spinor", "")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "mdio"], held
+    assert any(p == "spi" and r.get("cs") == bus["roles"]["cs"] for p, r in held), held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_no_i2c_on_a_clock_idling_low(env):
+    """nack-16 + bounce:0.1: an SPI in mode 0 (its clock idling low) whose bounced MOSI changes while the clock is
+    high. I2C's lines idle high, pulled up: no I2C there (Python read one of two frames, likely)."""
+    cap, truth = _case("gen:mixed:nack:16:0.0", "gen:mixed/nack", "bounce:0.1")
+    spi = next(b for b in truth["buses"] if b["protocol"] == "spi")
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "i2c" and spi["roles"]["clk"] in h[1].values()], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_no_i2c_on_a_clock_running_outside_its_frames(env):
+    """mixed-107 + bounce:0.5: a decoy's line as SCL, the bus's SCL as its SDA, one frame of 9n bits read where the
+    "SCL" runs on outside it, never resting high. A master clocks its transfers only (the Rust core's i2c rests,
+    Python's clock_rests): no I2C there (Python's likely 0.7)."""
+    ref = str(ROOT / "eval" / "corpus" / "synth" / "tuning" / "synth-mixed-107.wireskein")
+    cap, truth = _case(ref, "set:tuning", "bounce:0.5")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "i2c" and h[1] != bus["roles"]], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_mdio_beside_crosstalk_is_mdio(env):
+    """protomix-264 + xtalk:0.3: MDIO whose MDC takes a pulse of a tick inside its highs. Cleaned by dropping each
+    change within a third of a half period of the one before, the pulse went with the high's first part and the rise
+    moved past the PHY's next bit (a read's turnaround 11, a frame lost: MDIO 0.58, the SPI of its lines confirmed in
+    the Rust core). Short runs out the shortest first, every frame reads."""
+    cap, truth = _case("gen:protomix::264:0.0", "gen:protomix", "xtalk:0.3")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "mdio")
+    held = _held(_claims(env, cap))
+    assert ("mdio", bus["roles"]) in held, held
+    assert not [h for h in held if h[0] == "spi"], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_an_ir_receiver_under_crosstalk_has_no_carrier(env):
+    """protomix-133 + xtalk:0.3: an IR receiver's output (no carrier) beside a JTAG clock's crosstalk, ticks-wide
+    pulses outnumbering its marks. Modulated is told by the active pulses' time as well as their count: no carrier of
+    6.7 MHz."""
+    cap, truth = _case("gen:protomix::133:0.0", "gen:protomix", "xtalk:0.3")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "ir_nec")
+    claims = [c for c in _claims(env, cap) if c["protocol"] == "ir_nec" and c["verdict"] in ("confirmed", "likely")]
+    assert claims and all(c["roles"] == bus["roles"] and c["params"].get("carrier_hz") is None for c in claims), claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_can_fd_nominal_rate_refit_under_bounces(env):
+    """protocols-665 + bounce:0.1: CAN FD at 1 Mb/s (4 Mb/s data). The nominal bit time fit to the whole line took
+    the data phase's runs and the bounces' falls (Python 1.031 Mb/s, a wrong confirmed claim); refit to the frames'
+    nominal phases, as the Rust core's can::nominal_refit, both read 1.002 Mb/s."""
+    cap, truth = _case("gen:protocols::665:0.0", "gen:protocols", "bounce:0.1")
+    (c,) = [c for c in _claims(env, cap) if c["protocol"] == "can"]
+    assert abs(c["params"]["bitrate"] / 1e6 - 1) < 0.01, c["params"]
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_flat_line_of_crosstalk_is_no_spi_data(env):
+    """spixtalk-47: an SPI beside a decoy clock aliased flat at the rate, the SPI clock's crosstalk pulses on it at its
+    edges. Python read it as one more data line (its bits the pulses at the sampling edges), confirmed: a data line's
+    bits are held from before the edge (data_held), and the bus is read again without the line that holds none."""
+    cap, truth = _case("gen:spixtalk::47:0.0", "gen:spixtalk", "")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert not [h for h in held if h[0] == "spi" and set(h[1].values()) - set(bus["roles"].values())], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_data_line_under_crosstalk_stays_in_its_bus(env):
+    """mixed-256 + xtalk:0.3: an SPI's MOSI with the crosstalk of its own clock on 30 % of the clock's edges misses
+    its level at as many sampling edges (held 0.7). It changes no more often than the clock, so data_held lets it
+    be; weighed by it, the bus was confirmed without its MOSI, its roles wrong."""
+    cap, truth = _case("gen:mixed::256:0.0", "gen:mixed", "xtalk:0.3")
+    bus = next(b for b in truth["buses"] if b["roles"]["clk"] == "D7")
+    spi = [r for p, r in _held(_claims(env, cap)) if p == "spi" and r.get("clk") == "D7"]
+    assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
