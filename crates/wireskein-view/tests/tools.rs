@@ -6,6 +6,7 @@ use wireskein_view::analog::AnalogLine;
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::document::{Document, Source};
 use wireskein_view::job::{JobKind, JobState};
+use wireskein_view::limits::Quantity;
 use wireskein_view::overview::MarkKind;
 use wireskein_view::pattern::{Cmp, Edge, Hit, Level, Pattern, PatternCmd, Term, WidthCond, WidthOf};
 use wireskein_view::stats::{Levels, LineStats, MeasureCmd, PeriodCmd, Scope, Width};
@@ -321,6 +322,116 @@ fn analog_values_and_times_between_levels() {
         "{:?}",
         a0.values
     );
+}
+
+/// A pulse that rings: each 100 samples 30 at 0, a ramp of 10 up, 4 at 1.2 (an overshoot) then 36 at 1, a ramp of 10
+/// down, 4 at -0.1 (an undershoot) then 6 at 0; a sample a tick, `cycles` of them.
+fn ringing(cycles: usize) -> Vec<f32> {
+    let mut v = vec![];
+    for _ in 0..cycles {
+        v.extend(std::iter::repeat_n(0.0, 30));
+        v.extend((0..10).map(|k| k as f32 / 10.0));
+        v.extend(std::iter::repeat_n(1.2, 4));
+        v.extend(std::iter::repeat_n(1.0, 36));
+        v.extend((0..10).map(|k| 1.0 - k as f32 / 10.0));
+        v.extend(std::iter::repeat_n(-0.1, 4));
+        v.extend(std::iter::repeat_n(0.0, 6));
+    }
+    v
+}
+
+fn analog_of<'a>(s: &'a Session, name: &str) -> &'a wireskein_view::stats::AnalogStats {
+    let t = s.measures.table.as_ref().unwrap();
+    let LineStats::Analog(a) = &t.lines.iter().find(|l| l.0 == name).unwrap().2 else {
+        panic!()
+    };
+    a
+}
+
+#[test]
+fn an_oscilloscope_s_measurements_of_a_pulse_that_rings() {
+    let mut d = doc(capture(10_000, vec![line("clk", 0, vec![5])]));
+    d.analog.push(AnalogLine::new("R", "V", 0.0, 1.0, ringing(100)));
+    d.analog.push(AnalogLine::new("T", "V", 0.0, 1.0, trapezoid(100)));
+    let mut s = open(d);
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    let a = analog_of(&s, "R");
+    let near = |x: f64, want: f64, tol: f64| (x - want).abs() <= tol;
+    // the top and base where it dwells, not its most and least; the amplitude between them
+    assert!(near(a.top, 1.0, 1e-6) && near(a.base, 0.0, 1e-6), "{a:?}");
+    assert!((a.min, a.max) == (-0.1f32 as f64, 1.2f32 as f64), "{a:?}");
+    assert!(near(a.amplitude(), 1.0, 1e-6));
+    // 10 % to 90 % of the amplitude (not of the most and least, which the ringing would move): 8 ticks
+    assert!(near(a.lo_level, 0.1, 1e-6) && near(a.hi_level, 0.9, 1e-6), "{a:?}");
+    assert!(
+        near(a.rise.mean, 8.0, 1e-4) && near(a.fall.mean, 8.0, 1e-4),
+        "{:?} {:?}",
+        a.rise,
+        a.fall
+    );
+    // each high and low at the middle: the high from the rise's middle (35) to the fall's (85), 50; the duty half
+    assert!(
+        near(a.high.mean, 50.0, 1e-4) && a.high.sd < 1e-4 && a.high.n == 100,
+        "{:?}",
+        a.high
+    );
+    assert!(near(a.low.mean, 50.0, 1e-4) && a.low.n == 99, "{:?}", a.low);
+    assert!(near(a.duty.mean, 0.5, 1e-6) && a.duty.n == 99, "{:?}", a.duty);
+    // each high 20 % over the top, each low 10 % under the base (the last low not ended by a rise: not counted)
+    assert!(
+        near(a.overshoot.mean, 0.2, 1e-6) && a.overshoot.sd < 1e-6 && a.overshoot.n == 100,
+        "{:?}",
+        a.overshoot
+    );
+    assert!(
+        near(a.undershoot.mean, 0.1, 1e-6) && a.undershoot.n == 99,
+        "{:?}",
+        a.undershoot
+    );
+    // the RMS about the mean: the samples' σ
+    let v: Vec<f64> = ringing(100).iter().map(|&x| x as f64).collect();
+    let mean = v.iter().sum::<f64>() / v.len() as f64;
+    let sd = (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+    assert!(near(a.ac_rms, sd, 1e-6), "{} {sd}", a.ac_rms);
+    // a trapezoid: no overshoot, its top and base its levels, as before
+    let t = analog_of(&s, "T");
+    assert!(near(t.top, 1.0, 1e-9) && near(t.base, 0.0, 1e-9) && t.overshoot.max == 0.0 && t.undershoot.max == 0.0);
+    assert!(near(t.lo_level, 0.1, 1e-9) && near(t.hi_level, 0.9, 1e-9));
+    // limits on each cycle: an overshoot of at most 10 % fails on each of the 100 highs, at the rise; a duty within
+    // 45 % to 55 % holds
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "R".into(),
+        quantity: Quantity::Overshoot,
+        min: String::new(),
+        max: "10 %".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "R".into(),
+        quantity: Quantity::Duty,
+        min: "45 %".into(),
+        max: "55 %".into(),
+    }))
+    .unwrap();
+    let t = s.measures.table.as_ref().unwrap();
+    let c = t.check("R", Quantity::Overshoot).unwrap();
+    assert_eq!((c.checked, c.failed), (100, 100));
+    let c = t.check("R", Quantity::Duty).unwrap();
+    assert_eq!((c.checked, c.failed), (99, 0));
+    let f = t.fails.iter().find(|f| f.quantity == Quantity::Overshoot).unwrap();
+    assert!(near(f.value, 0.2, 1e-6) && f.t0 == 39, "{f:?}");
+    // the table's rows: the values of the whole range, and each cycle's statistics as shares
+    let v = s.measure_view();
+    let r = v.lines.iter().find(|l| l.name == "R").unwrap();
+    for k in ["Top", "Base", "Amplitude", "AC RMS"] {
+        assert!(r.values.iter().any(|(n, _)| n == k), "{k}: {:?}", r.values);
+    }
+    let o = r.stats.iter().find(|x| x.what == "Overshoot").unwrap();
+    assert_eq!((o.n, o.mean.as_str(), o.max.as_str()), (100, "20.00 %", "20.00 %"));
+    for k in ["High width", "Low width", "Duty", "Undershoot"] {
+        assert!(r.stats.iter().any(|x| x.what == k), "{k}");
+    }
 }
 
 /// The rise time (mean, ticks) of an analog line in the table.

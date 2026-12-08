@@ -300,7 +300,7 @@ fn quantities_shown_by_line() {
     s.apply(measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
     s.apply(measure(MeasureCmd::Shown {
         line: "A0".into(),
-        quantities: Some(vec![Quantity::Max, Quantity::Rise, Quantity::Duty]),
+        quantities: Some(vec![Quantity::Max, Quantity::Rise, Quantity::HighShare]),
     }))
     .unwrap();
     // (a digital quantity left out)

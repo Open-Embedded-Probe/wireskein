@@ -43,6 +43,16 @@ pub enum Quantity {
     Fall,
     /// a bus's value (`busval`): each stretch of a parallel bus, each word of a layer
     Value,
+    /// an analog line's RMS about its mean (its σ), in its unit
+    AcRms,
+    /// an analog line's top and base (the most common value in the upper and the lower half of its range:
+    /// `stats::top_base`) and the amplitude between them, in its unit
+    Top,
+    Base,
+    Amplitude,
+    /// each high's most above the top, each low's most below the base, as shares of the amplitude
+    Overshoot,
+    Undershoot,
 }
 
 /// The unit of a quantity's values and limits.
@@ -72,16 +82,25 @@ impl Quantity {
         Quantity::Duty,
     ];
     /// An analog line's quantities, in the table's order.
-    pub const ANALOG: [Quantity; 9] = [
+    pub const ANALOG: [Quantity; 18] = [
         Quantity::Min,
         Quantity::Max,
         Quantity::Mean,
         Quantity::Rms,
+        Quantity::AcRms,
         Quantity::Pp,
+        Quantity::Top,
+        Quantity::Base,
+        Quantity::Amplitude,
         Quantity::Frequency,
         Quantity::Period,
+        Quantity::High,
+        Quantity::Low,
+        Quantity::Duty,
         Quantity::Rise,
         Quantity::Fall,
+        Quantity::Overshoot,
+        Quantity::Undershoot,
     ];
     /// A bus's quantities.
     pub const BUS: [Quantity; 1] = [Quantity::Value];
@@ -93,9 +112,17 @@ impl Quantity {
         match self {
             Quantity::Edges => Unit::Count,
             Quantity::Frequency => Unit::Hertz,
-            Quantity::HighShare | Quantity::Duty => Unit::Share,
+            Quantity::HighShare | Quantity::Duty | Quantity::Overshoot | Quantity::Undershoot => Unit::Share,
             Quantity::Period | Quantity::High | Quantity::Low | Quantity::Rise | Quantity::Fall => Unit::Seconds,
-            Quantity::Min | Quantity::Max | Quantity::Mean | Quantity::Rms | Quantity::Pp => Unit::Value,
+            Quantity::Min
+            | Quantity::Max
+            | Quantity::Mean
+            | Quantity::Rms
+            | Quantity::Pp
+            | Quantity::AcRms
+            | Quantity::Top
+            | Quantity::Base
+            | Quantity::Amplitude => Unit::Value,
             Quantity::Value => Unit::Number,
         }
     }
@@ -120,6 +147,8 @@ impl Quantity {
                 | Quantity::Rise
                 | Quantity::Fall
                 | Quantity::Value
+                | Quantity::Overshoot
+                | Quantity::Undershoot
         )
     }
     /// The text key of its name (`text::tr`).
@@ -140,6 +169,12 @@ impl Quantity {
             Quantity::Rise => "stats.rise",
             Quantity::Fall => "stats.fall",
             Quantity::Value => "stats.value",
+            Quantity::AcRms => "stats.ac_rms",
+            Quantity::Top => "stats.top",
+            Quantity::Base => "stats.base",
+            Quantity::Amplitude => "stats.amplitude",
+            Quantity::Overshoot => "stats.overshoot",
+            Quantity::Undershoot => "stats.undershoot",
         }
     }
     /// Its name as JSON writes it ("high_share").
@@ -160,6 +195,12 @@ impl Quantity {
             Quantity::Rise => "rise",
             Quantity::Fall => "fall",
             Quantity::Value => "value",
+            Quantity::AcRms => "ac_rms",
+            Quantity::Top => "top",
+            Quantity::Base => "base",
+            Quantity::Amplitude => "amplitude",
+            Quantity::Overshoot => "overshoot",
+            Quantity::Undershoot => "undershoot",
         }
     }
 }
@@ -434,39 +475,48 @@ impl PulseChecks {
     }
 }
 
-/// The limits an analog scan checks (rise, fall and period in ticks) and the failures it finds.
+/// The limits an analog scan checks on each cycle (`AnalogChecks::EACH`: times in ticks, shares as they are) and the
+/// failures it finds.
 #[derive(Clone, Debug, Default)]
 pub struct AnalogChecks {
-    pub rise: Option<Limit>,
-    pub fall: Option<Limit>,
-    pub period: Option<Limit>,
-    /// (quantity, t0, t1, value in ticks)
+    /// by `EACH`
+    pub limits: [Option<Limit>; 8],
+    /// (quantity, t0, t1, value in ticks or a share)
     pub fails: Vec<(Quantity, f64, f64, f64)>,
-    /// checked and failed: rise, fall, period
-    pub checked: [u64; 3],
-    pub failed: [u64; 3],
+    /// checked and failed, by `EACH`
+    pub checked: [u64; 8],
+    pub failed: [u64; 8],
 }
 
 impl AnalogChecks {
-    fn slot(q: Quantity) -> usize {
-        match q {
-            Quantity::Rise => 0,
-            Quantity::Fall => 1,
-            _ => 2,
-        }
+    /// The quantities of an analog line measured on each cycle.
+    pub const EACH: [Quantity; 8] = [
+        Quantity::Rise,
+        Quantity::Fall,
+        Quantity::Period,
+        Quantity::High,
+        Quantity::Low,
+        Quantity::Duty,
+        Quantity::Overshoot,
+        Quantity::Undershoot,
+    ];
+    fn slot(q: Quantity) -> Option<usize> {
+        Self::EACH.iter().position(|&x| x == q)
+    }
+    pub fn any(&self) -> bool {
+        self.limits.iter().any(Option::is_some)
     }
     pub fn limit(&self, q: Quantity) -> Option<Limit> {
-        match q {
-            Quantity::Rise => self.rise,
-            Quantity::Fall => self.fall,
-            Quantity::Period => self.period,
-            _ => None,
-        }
+        self.limits[Self::slot(q)?]
     }
+    /// A time from t0 to t1 checked.
     pub fn check(&mut self, q: Quantity, t0: f64, t1: f64) {
+        self.check_value(q, t0, t1, t1 - t0);
+    }
+    /// A value of the cycle from t0 to t1 checked.
+    pub fn check_value(&mut self, q: Quantity, t0: f64, t1: f64, x: f64) {
         let Some(l) = self.limit(q) else { return };
-        let k = Self::slot(q);
-        let x = t1 - t0;
+        let Some(k) = Self::slot(q) else { return };
         self.checked[k] += 1;
         if !l.holds(x) {
             self.failed[k] += 1;
@@ -476,8 +526,7 @@ impl AnalogChecks {
         }
     }
     pub fn counts(&self, q: Quantity) -> (u64, u64) {
-        let k = Self::slot(q);
-        (self.checked[k], self.failed[k])
+        Self::slot(q).map_or((0, 0), |k| (self.checked[k], self.failed[k]))
     }
 }
 

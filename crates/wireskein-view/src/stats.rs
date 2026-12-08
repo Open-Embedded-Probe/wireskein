@@ -2,8 +2,10 @@
 //!
 //! - The measurements table ([`Measures`], `Command::Measure`): per line chosen, over the focused view, the selected
 //!   range or the whole part ([`Scope`]). A digital line: its edges, frequency, period, duty, high and low widths
-//!   (min / mean / max / σ of each). An analog line: min, max, mean, RMS, peak-to-peak, and its frequency and rise /
-//!   fall times between two levels the user sets (10 % and 90 % of its range by default, or two values).
+//!   (min / mean / max / σ of each). An analog line: min, max, mean, RMS, AC RMS, peak-to-peak, top, base and
+//!   amplitude (`top_base`), and its frequency and, on each cycle (min / mean / max / σ of each), period, high and low
+//!   widths, duty, rise / fall times between two levels the user sets (10 % and 90 % of its amplitude by default, or
+//!   two values), overshoot and undershoot.
 //! - Every period ([`Periods`], `Command::Periods`): a digital line's cycles (rising edge to rising edge: the high
 //!   width, the low width, the period) as rows, the statistics of each with its jitter (σ and peak-to-peak), and a
 //!   histogram of each (binned here, outliers past `OUTLIER_SD` σ marked).
@@ -483,8 +485,8 @@ impl PulseScan {
 // an analog line
 
 /// The two levels an analog line's rise and fall are timed between (its frequency is counted at their middle, the
-/// two levels its hysteresis): shares of its range in the measured stretch (0.1 and 0.9 by default), shares of its
-/// vertical scale as shown, or values.
+/// two levels its hysteresis): shares of its amplitude in the measured stretch, base to top (0.1 and 0.9 by default;
+/// `top_base`: a line that dwells at neither, its least to most), shares of its vertical scale as shown, or values.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Levels {
     pub lo: f64,
@@ -596,6 +598,15 @@ pub struct AnalogStats {
     pub max: f64,
     pub mean: f64,
     pub rms: f64,
+    /// the RMS about the mean (the samples' σ: what is left with the mean taken off)
+    #[serde(default)]
+    pub ac_rms: f64,
+    /// the top and the base: the most common value in the upper and the lower half of the range (`top_base`; a line
+    /// that dwells at neither, the most and the least)
+    #[serde(default)]
+    pub top: f64,
+    #[serde(default)]
+    pub base: f64,
     /// the levels the rise and fall were timed between, in the line's unit
     pub lo_level: f64,
     pub hi_level: f64,
@@ -603,19 +614,70 @@ pub struct AnalogStats {
     pub rise: Stat,
     pub fall: Stat,
     pub period: Stat,
+    /// each high and low pulse, from a crossing of the levels' middle to the next the other way (each a whole rise
+    /// or fall through both levels); ticks
+    #[serde(default)]
+    pub high: Stat,
+    #[serde(default)]
+    pub low: Stat,
+    /// each cycle's high share, rise to rise at the middle
+    #[serde(default)]
+    pub duty: Stat,
+    /// each high's most above the top and each low's most below the base, as shares of the amplitude (0 when it
+    /// stays within)
+    #[serde(default)]
+    pub overshoot: Stat,
+    #[serde(default)]
+    pub undershoot: Stat,
 }
 
 impl AnalogStats {
     pub fn pp(&self) -> f64 {
         self.max - self.min
     }
+    /// The top less the base.
+    pub fn amplitude(&self) -> f64 {
+        self.top - self.base
+    }
     pub fn frequency(&self, tick_hz: f64) -> Option<f64> {
         (self.period.n > 0 && self.period.mean > 0.0).then(|| tick_hz / self.period.mean)
     }
 }
 
-/// An analog line's samples over a range (copied: a job holds them), read in two passes: the values, then the
-/// crossings of the levels.
+/// The bins of the histogram the top and the base are read from.
+pub const TOP_BINS: usize = 256;
+
+/// The top and the base of values counted in bins from `min` to `max` (each bin's count and the sum of its values):
+/// in each half, the mean of the values in its fullest bin (the outermost of equal ones) when that holds at least
+/// twice the half's mean count (the line dwells there, as a square wave or a pulse at its levels), else the most
+/// (top) or the least (base): an oscilloscope's histogram method.
+pub fn top_base(bins: &[(u64, f64)], min: f64, max: f64) -> (f64, f64) {
+    let n = bins.len();
+    if n < 2 || max <= min {
+        return (max, min);
+    }
+    let half = n / 2;
+    let mode = |r: std::ops::Range<usize>, up: bool| {
+        let total: u64 = bins[r.clone()].iter().map(|b| b.0).sum();
+        let len = r.len() as u64;
+        let mut best: Option<usize> = None;
+        for k in r {
+            let (c, b) = (bins[k].0, best.map_or(0, |b| bins[b].0));
+            if best.is_none() || c > b || (up && c == b) {
+                best = Some(k);
+            }
+        }
+        match best.map(|k| bins[k]) {
+            Some((c, sum)) if total > 0 && c * len >= 2 * total => sum / c as f64,
+            _ if up => max,
+            _ => min,
+        }
+    };
+    (mode(half..n, true), mode(0..half, false))
+}
+
+/// An analog line's samples over a range (copied: a job holds them), read in three passes: the values, a histogram
+/// of them (the top and the base), then the crossings of the levels.
 pub struct AnalogScan {
     values: Arc<[f32]>,
     /// the tick of values[0] and ticks a sample
@@ -632,10 +694,24 @@ pub struct AnalogScan {
     lo_up: Option<f64>,
     hi_down: Option<f64>,
     mid_up: Option<f64>,
+    mid_down: Option<f64>,
     last_rise_mid: Option<f64>,
+    last_fall_mid: Option<f64>,
     rise: Acc,
     fall: Acc,
     period: Acc,
+    high: Acc,
+    low: Acc,
+    duty: Acc,
+    /// the histogram of the values (the second pass), and the top and the base read from it
+    bins: Vec<(u64, f64)>,
+    top: f64,
+    base: f64,
+    /// the most of the high going on and the tick it rose, the least of the low going on and the tick it fell
+    peak: Option<(f64, f64)>,
+    trough: Option<(f64, f64)>,
+    overshoot: Acc,
+    undershoot: Acc,
     /// the samples of the minimum and the maximum
     argmin: usize,
     argmax: usize,
@@ -666,10 +742,22 @@ impl AnalogScan {
             lo_up: None,
             hi_down: None,
             mid_up: None,
+            mid_down: None,
             last_rise_mid: None,
+            last_fall_mid: None,
             rise: Acc::default(),
             fall: Acc::default(),
             period: Acc::default(),
+            high: Acc::default(),
+            low: Acc::default(),
+            duty: Acc::default(),
+            bins: vec![],
+            top: 0.0,
+            base: 0.0,
+            peak: None,
+            trough: None,
+            overshoot: Acc::default(),
+            undershoot: Acc::default(),
             argmin: 0,
             argmax: 0,
             checks: None,
@@ -690,19 +778,20 @@ impl AnalogScan {
         self.values.is_empty()
     }
     pub fn is_done(&self) -> bool {
-        self.pass >= 2
+        self.pass >= 3
     }
     pub fn fraction(&self) -> f64 {
         let n = self.values.len().max(1) as f64;
-        ((self.pass.min(2) as f64) + self.i as f64 / n) / 2.0
+        ((self.pass.min(3) as f64) + self.i as f64 / n) / 3.0
     }
     fn begin_crossings(&mut self) {
-        let s = self.acc.stat();
+        // shares of the amplitude, base to top (as an oscilloscope's 10 % to 90 %: an overshoot or a spike not
+        // moving them; a line that dwells at neither, its least to most)
         let (lo, hi) = if self.levels.absolute {
             (self.levels.lo, self.levels.hi)
         } else {
-            let r = s.max - s.min;
-            (s.min + self.levels.lo * r, s.min + self.levels.hi * r)
+            let r = self.top - self.base;
+            (self.base + self.levels.lo * r, self.base + self.levels.hi * r)
         };
         let (lo, hi) = (lo.min(hi), lo.max(hi));
         self.lo = lo;
@@ -713,7 +802,7 @@ impl AnalogScan {
     pub fn step(&mut self, budget: usize) -> usize {
         let n = self.values.len();
         let mut read = 0;
-        while self.pass < 2 && read < budget {
+        while self.pass < 3 && read < budget {
             let end = (self.i + budget - read).min(n);
             if self.pass == 0 {
                 for (k, &v) in self.values[self.i..end].iter().enumerate() {
@@ -729,6 +818,15 @@ impl AnalogScan {
                         self.sumsq += x * x;
                     }
                 }
+            } else if self.pass == 1 {
+                let (min, k) = (self.acc.min, TOP_BINS as f64 / (self.acc.max - self.acc.min));
+                for &v in &self.values[self.i..end] {
+                    if v.is_finite() {
+                        let b = (((v as f64 - min) * k) as usize).min(TOP_BINS - 1);
+                        self.bins[b].0 += 1;
+                        self.bins[b].1 += v as f64;
+                    }
+                }
             } else {
                 for i in self.i.max(1)..end {
                     self.cross(i);
@@ -739,12 +837,25 @@ impl AnalogScan {
             if self.i >= n {
                 self.pass += 1;
                 self.i = 0;
+                let s = self.acc.stat();
                 if self.pass == 1 {
-                    if self.acc.stat().pp() <= 0.0 && !self.levels.absolute {
-                        self.pass = 2;
+                    if s.pp() <= 0.0 {
+                        // a flat line (or none): its top and base its value, no histogram; its crossings only of
+                        // levels given as values
+                        (self.top, self.base) = (s.max, s.min);
+                        if self.levels.absolute {
+                            self.pass = 2;
+                            self.begin_crossings();
+                        } else {
+                            self.pass = 3;
+                        }
                     } else {
-                        self.begin_crossings();
+                        self.bins = vec![(0, 0.0); TOP_BINS];
                     }
+                } else if self.pass == 2 {
+                    (self.top, self.base) = top_base(&self.bins, s.min, s.max);
+                    self.bins = vec![];
+                    self.begin_crossings();
                 }
             }
         }
@@ -758,6 +869,13 @@ impl AnalogScan {
         }
         let t0 = self.t0 + (i - 1) as f64 * self.dt;
         let at = |lvl: f64| t0 + (lvl - v0) / (v1 - v0) * self.dt;
+        let amp = (self.top - self.base).max(f64::MIN_POSITIVE);
+        if let Some((p, _)) = &mut self.peak {
+            *p = p.max(v1);
+        }
+        if let Some((p, _)) = &mut self.trough {
+            *p = p.min(v1);
+        }
         if v1 > v0 {
             if v0 < self.lo && v1 >= self.lo {
                 self.lo_up = Some(at(self.lo));
@@ -772,11 +890,33 @@ impl AnalogScan {
                     if let Some(c) = &mut self.checks {
                         c.check(Quantity::Rise, t, th);
                     }
+                    // the low before it ended: how far below the base it went
+                    if let Some((least, from)) = self.trough.take() {
+                        let x = ((self.base - least) / amp).max(0.0);
+                        self.undershoot.push(x);
+                        if let Some(c) = &mut self.checks {
+                            c.check_value(Quantity::Undershoot, from, t, x);
+                        }
+                    }
+                    self.peak = Some((v1, th));
                     if let Some(m) = self.mid_up {
+                        if let Some(f) = self.last_fall_mid.filter(|&f| f < m) {
+                            self.low.push(m - f);
+                            if let Some(c) = &mut self.checks {
+                                c.check(Quantity::Low, f, m);
+                            }
+                        }
                         if let Some(p) = self.last_rise_mid {
                             self.period.push(m - p);
                             if let Some(c) = &mut self.checks {
                                 c.check(Quantity::Period, p, m);
+                            }
+                            if let Some(f) = self.last_fall_mid.filter(|&f| f > p && f < m) {
+                                let x = (f - p) / (m - p);
+                                self.duty.push(x);
+                                if let Some(c) = &mut self.checks {
+                                    c.check_value(Quantity::Duty, p, m, x);
+                                }
                             }
                         }
                         self.last_rise_mid = Some(m);
@@ -788,12 +928,33 @@ impl AnalogScan {
             if v0 > self.hi && v1 <= self.hi {
                 self.hi_down = Some(at(self.hi));
             }
+            if v0 > self.mid && v1 <= self.mid {
+                self.mid_down = Some(at(self.mid));
+            }
             if v0 > self.lo && v1 <= self.lo {
                 if let Some(t) = self.hi_down.take() {
                     let tl = at(self.lo);
                     self.fall.push(tl - t);
                     if let Some(c) = &mut self.checks {
                         c.check(Quantity::Fall, t, tl);
+                    }
+                    // the high before it ended: how far above the top it went
+                    if let Some((most, from)) = self.peak.take() {
+                        let x = ((most - self.top) / amp).max(0.0);
+                        self.overshoot.push(x);
+                        if let Some(c) = &mut self.checks {
+                            c.check_value(Quantity::Overshoot, from, t, x);
+                        }
+                    }
+                    self.trough = Some((v1, tl));
+                    if let Some(f) = self.mid_down {
+                        if let Some(r) = self.last_rise_mid.filter(|&r| r < f) {
+                            self.high.push(f - r);
+                            if let Some(c) = &mut self.checks {
+                                c.check(Quantity::High, r, f);
+                            }
+                        }
+                        self.last_fall_mid = Some(f);
                     }
                 }
                 self.lo_up = None;
@@ -808,11 +969,19 @@ impl AnalogScan {
             max: s.max,
             mean: s.mean,
             rms: if s.n > 0 { (self.sumsq / s.n as f64).sqrt() } else { 0.0 },
+            ac_rms: s.sd,
+            top: self.top,
+            base: self.base,
             lo_level: self.lo,
             hi_level: self.hi,
             rise: self.rise.stat(),
             fall: self.fall.stat(),
             period: self.period.stat(),
+            high: self.high.stat(),
+            low: self.low.stat(),
+            duty: self.duty.stat(),
+            overshoot: self.overshoot.stat(),
+            undershoot: self.undershoot.stat(),
         }
     }
 }
@@ -1096,12 +1265,17 @@ impl MeasureWork {
             if let Some(mut sc) = AnalogScan::new(doc, i, a, b, levels) {
                 let l = &doc.analog[i];
                 let checks = AnalogChecks {
-                    rise: lim(&l.name, Quantity::Rise, hz),
-                    fall: lim(&l.name, Quantity::Fall, hz),
-                    period: lim(&l.name, Quantity::Period, hz),
+                    limits: AnalogChecks::EACH.map(|q| {
+                        let k = if q.unit() == crate::limits::Unit::Seconds {
+                            hz
+                        } else {
+                            1.0
+                        };
+                        lim(&l.name, q, k)
+                    }),
                     ..Default::default()
                 };
-                if checks.rise.is_some() || checks.fall.is_some() || checks.period.is_some() {
+                if checks.any() {
                     sc.checks = Some(Box::new(checks));
                 }
                 items.push((l.name.clone(), l.unit.clone(), Item::Analog(Box::new(sc))));
@@ -1219,8 +1393,12 @@ impl MeasureWork {
                             Quantity::Mean => total += whole(has.then_some(a.mean), ra),
                             Quantity::Rms => total += whole(has.then_some(a.rms), ra),
                             Quantity::Pp => total += whole(has.then_some(a.pp()), ra),
+                            Quantity::AcRms => total += whole(has.then_some(a.ac_rms), ra),
+                            Quantity::Top => total += whole(has.then_some(a.top), ra),
+                            Quantity::Base => total += whole(has.then_some(a.base), ra),
+                            Quantity::Amplitude => total += whole(has.then_some(a.amplitude()), ra),
                             Quantity::Frequency => total += whole(a.frequency(hz), ra),
-                            Quantity::Rise | Quantity::Fall | Quantity::Period => {
+                            q if AnalogChecks::EACH.contains(&q) => {
                                 let Some(c) = &s.checks else { continue };
                                 let (checked, failed) = c.counts(q);
                                 total += failed;
@@ -1231,13 +1409,18 @@ impl MeasureWork {
                                     checked,
                                     failed,
                                 });
+                                let k = if q.unit() == crate::limits::Unit::Seconds {
+                                    hz
+                                } else {
+                                    1.0
+                                };
                                 fails.extend(c.fails.iter().filter(|f| f.0 == q).map(|&(_, t0, t1, x)| Fail {
                                     line: name.clone(),
                                     quantity: q,
                                     t0: t0.round() as Tick,
                                     t1: t1.round() as Tick,
                                     at: t0.round() as Tick,
-                                    value: x / hz,
+                                    value: x / k,
                                 }));
                             }
                             _ => {}
@@ -2138,7 +2321,11 @@ impl Session {
                         value(Some(Quantity::Max), val(a.max), &mut l);
                         value(Some(Quantity::Mean), val(a.mean), &mut l);
                         value(Some(Quantity::Rms), val(a.rms), &mut l);
+                        value(Some(Quantity::AcRms), val(a.ac_rms), &mut l);
                         value(Some(Quantity::Pp), val(a.pp()), &mut l);
+                        value(Some(Quantity::Top), val(a.top), &mut l);
+                        value(Some(Quantity::Base), val(a.base), &mut l);
+                        value(Some(Quantity::Amplitude), val(a.amplitude()), &mut l);
                         value(None, format!("{} – {}", val(a.lo_level), val(a.hi_level)), &mut l);
                         let own = setup.line(name).is_some_and(|x| x.levels.is_some());
                         if let Some(x) = l.values.last_mut() {
@@ -2154,13 +2341,24 @@ impl Session {
                             a.frequency(hz).map(fmt_freq).unwrap_or("–".into()),
                             &mut l,
                         );
+                        let share = |x: f64| format!("{:.2} %", x * 100.0);
                         for (q, s) in [
                             (Quantity::Period, &a.period),
+                            (Quantity::High, &a.high),
+                            (Quantity::Low, &a.low),
+                            (Quantity::Duty, &a.duty),
                             (Quantity::Rise, &a.rise),
                             (Quantity::Fall, &a.fall),
+                            (Quantity::Overshoot, &a.overshoot),
+                            (Quantity::Undershoot, &a.undershoot),
                         ] {
                             if shows(q) {
-                                l.stats.push(row(name, q, s, &dur));
+                                let f: &dyn Fn(f64) -> String = if q.unit() == crate::limits::Unit::Share {
+                                    &share
+                                } else {
+                                    &dur
+                                };
+                                l.stats.push(row(name, q, s, f));
                             }
                         }
                     }

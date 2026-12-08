@@ -479,13 +479,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "msg.levels",
-        "Levels are LO..HI% (of the range), LO..HI% view (of the scale shown) or LO..HI (values)",
-        "レベルは LO..HI%（範囲の割合）、LO..HI% view（表示の縦の割合）か LO..HI（値）で",
+        "Levels are LO..HI% (of the amplitude), LO..HI% view (of the scale shown) or LO..HI (values)",
+        "レベルは LO..HI%（振幅の割合）、LO..HI% view（表示の縦の割合）か LO..HI（値）で",
     ),
     (
         "stats.levels_edit_hint",
-        "This line's levels: 10..90% of the range, 10..90% view of the scale shown, 0.2..0.8 values; empty: as every line",
-        "この線のレベル: 範囲の 10..90%、表示の縦の 10..90% view、値の 0.2..0.8。空で全部の線と同じに",
+        "This line's levels: 10..90% of the amplitude, 10..90% view of the scale shown, 0.2..0.8 values; empty: as every line",
+        "この線のレベル: 振幅の 10..90%、表示の縦の 10..90% view、値の 0.2..0.8。空で全部の線と同じに",
     ),
     ("run.compare", "Beside the recording's verdicts", "記録の合否と比べる"),
     ("run.differ", "differ:", "違う:"),

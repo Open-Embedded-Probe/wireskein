@@ -474,12 +474,21 @@ pub fn quantities(st: &LineStats, tick_hz: f64) -> Value {
                 put(&mut m, Quantity::Mean, json!(a.mean));
                 put(&mut m, Quantity::Rms, json!(a.rms));
                 put(&mut m, Quantity::Pp, json!(a.pp()));
+                put(&mut m, Quantity::AcRms, json!(a.ac_rms));
+                put(&mut m, Quantity::Top, json!(a.top));
+                put(&mut m, Quantity::Base, json!(a.base));
+                put(&mut m, Quantity::Amplitude, json!(a.amplitude()));
                 m.insert("levels".into(), json!([a.lo_level, a.hi_level]));
             }
             put(&mut m, Quantity::Frequency, json!(a.frequency(tick_hz)));
             put(&mut m, Quantity::Period, stat_json(&a.period, sec));
+            put(&mut m, Quantity::High, stat_json(&a.high, sec));
+            put(&mut m, Quantity::Low, stat_json(&a.low, sec));
+            put(&mut m, Quantity::Duty, stat_json(&a.duty, 1.0));
             put(&mut m, Quantity::Rise, stat_json(&a.rise, sec));
             put(&mut m, Quantity::Fall, stat_json(&a.fall, sec));
+            put(&mut m, Quantity::Overshoot, stat_json(&a.overshoot, 1.0));
+            put(&mut m, Quantity::Undershoot, stat_json(&a.undershoot, 1.0));
         }
     }
     Value::Object(m)
