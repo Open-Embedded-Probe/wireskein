@@ -105,11 +105,13 @@ pub enum Tab {
     AnalysisSettings,
     /// the delay between two lines (`tools`)
     Delays,
+    /// the spectrum of an analog line (`tools`)
+    Spectrum,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 18] = [
+    pub const SINGLE: [Tab; 19] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -128,6 +130,7 @@ impl Tab {
         Tab::Pattern,
         Tab::AnalysisSettings,
         Tab::Delays,
+        Tab::Spectrum,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -152,6 +155,7 @@ impl Tab {
             Tab::Terminal(_) => "panel.terminal",
             Tab::AnalysisSettings => "panel.analysis_settings",
             Tab::Delays => "panel.delays",
+            Tab::Spectrum => "panel.spectrum",
         }
     }
 }
@@ -980,6 +984,7 @@ impl App {
                 UiAction::ShowPeriods => self.show_tab(Tab::Periods),
                 UiAction::ShowPattern => self.show_tab(Tab::Pattern),
                 UiAction::ShowDelays => self.show_tab(Tab::Delays),
+                UiAction::ShowSpectrum => self.show_tab(Tab::Spectrum),
                 UiAction::RenameTab => self.begin_rename(self.active_tab()),
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
@@ -2059,6 +2064,7 @@ impl TabViewer for Viewer<'_, '_> {
             Tab::Periods => crate::tools::periods(ui, &mut self.cx),
             Tab::Pattern => crate::tools::pattern(ui, &mut self.cx),
             Tab::Delays => crate::tools::delays(ui, &mut self.cx),
+            Tab::Spectrum => crate::tools::spectrum(ui, &mut self.cx),
             other => {
                 crate::panels::panel(ui, &mut self.cx, other);
                 self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;

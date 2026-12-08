@@ -209,6 +209,14 @@ function check(ok, what) {
   await typeIn('table.channels input.math-expr', '');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0)), 'math: let go');
   check((await colours(page)) > 4, 'synth: still drawn after the math line');
+  // the spectrum panel: worked out while it is shown (the view's, nothing selected), its window changed, then closed
+  await page.evaluate(() => window.__wsk.showPanel('spectrum'));
+  const specN = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.n ?? 0));
+  check(specN > 1 && (await page.evaluate(() => !!document.querySelector('.spectrum polyline')?.getAttribute('points'))), `spectrum: worked out and drawn (${specN} samples)`);
+  await page.select('select[data-spectrum-window]', 'FlatTop');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.window === 'FlatTop')), 'spectrum: its window changed');
+  await page.evaluate(() => window.__wsk.showPanel('channels'));
+  await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first
   const order0 = await page.evaluate(() => (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel ?? `bus${r.Bus}`));
   await page.evaluate(() => {

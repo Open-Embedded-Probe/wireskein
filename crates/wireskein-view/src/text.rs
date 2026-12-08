@@ -498,8 +498,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.math", "Math line", "演算の線"),
     (
         "ui.math_hint",
-        "an analog line made from others: A0 - A1, A0 * A1, A0 * 2 + 0.1 (+ - * /, brackets and abs(x), sqrt(x), integ(x), deriv(x), avg(x, W seconds); the lines by name, as shown: probe and offset applied; empty: none). The measurements, CSV and a threshold read it",
-        "ほかのアナログの線から作る線: A0 - A1、A0 * A1、A0 * 2 + 0.1（+ - * /・括弧・abs(x)・sqrt(x)・integ(x) 積分・deriv(x) 微分・avg(x, W 秒) 移動平均。線は名前で、表示の値: プローブとオフセット込み。空で無し）。測定・CSV・閾値が読む",
+        "an analog line made from others: A0 - A1, A0 * A1, A0 * 2 + 0.1 (+ - * /, brackets and abs(x), sqrt(x), integ(x), deriv(x), avg(x, W seconds), lowpass(x, F Hz), highpass(x, F Hz), median(x, W seconds); the lines by name, as shown: probe and offset applied; empty: none). The measurements, CSV and a threshold read it",
+        "ほかのアナログの線から作る線: A0 - A1、A0 * A1、A0 * 2 + 0.1（+ - * /・括弧・abs(x)・sqrt(x)・integ(x) 積分・deriv(x) 微分・avg(x, W 秒) 移動平均・lowpass(x, F Hz) 低域・highpass(x, F Hz) 高域（一次）・median(x, W 秒) 移動中央値。線は名前で、表示の値: プローブとオフセット込み。空で無し）。測定・CSV・閾値が読む",
     ),
     ("ui.math_add", "Add", "足す"),
     ("ui.picked_up", "The picked lines up a place", "選んだ線を 1 つ上へ"),

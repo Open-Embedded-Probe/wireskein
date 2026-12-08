@@ -1514,3 +1514,135 @@ pub(crate) fn width_editor(
     });
     next
 }
+
+/// The spectrum of an analog line (`wireskein_view::spectrum`): its line, window and scope, dB or not, the plot
+/// (the most of each column's bins) with the frequency and level under the pointer, the peak.
+pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::spectrum::{SpectrumCmd, SpectrumView, Window};
+    let Some(d) = cx.s.doc.as_ref() else {
+        ui.label(tr(cx, "doc.none"));
+        return;
+    };
+    let mut cmds = vec![];
+    let set = cx.s.spectrum.clone();
+    let pal = cx.u.pal;
+    let lines: Vec<String> = d.analog.iter().map(|a| a.name.clone()).collect();
+    let line = cx.s.spectrum_line().map(|a| a.name.clone());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(cx, "spectrum.line"));
+        let r = egui::ComboBox::from_id_salt("spectrum-line")
+            .selected_text(line.clone().unwrap_or("–".into()))
+            .show_ui(ui, |ui| {
+                for n in &lines {
+                    if ui.selectable_label(line.as_ref() == Some(n), n).clicked() {
+                        cmds.push(Command::Spectrum(SpectrumCmd::Line(Some(n.clone()))));
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, tr(cx, "spectrum.line"));
+        ui.label(tr(cx, "spectrum.window"));
+        let r = egui::ComboBox::from_id_salt("spectrum-window")
+            .selected_text(tr(cx, set.window.text_key()))
+            .show_ui(ui, |ui| {
+                for w in Window::ALL {
+                    if ui.selectable_label(set.window == w, tr(cx, w.text_key())).clicked() {
+                        cmds.push(Command::Spectrum(SpectrumCmd::Window(w)));
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, tr(cx, "spectrum.window"));
+        if let Some(s) = scope_combo(ui, cx, "spectrum-scope", set.scope) {
+            cmds.push(Command::Spectrum(SpectrumCmd::Scope(s)));
+        }
+        let mut db = set.db;
+        if ui.checkbox(&mut db, tr(cx, "spectrum.db")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::Db(db)));
+        }
+    });
+    match cx.s.spectrum_view() {
+        None => {
+            ui.label(RichText::new(tr(cx, "spectrum.none")).color(pal.dim));
+        }
+        Some(v) => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{}: {} ({} FFT)", tr(cx, "spectrum.samples"), v.n, v.nfft));
+                ui.label(format!(
+                    "{}: {}",
+                    tr(cx, "spectrum.bin"),
+                    wireskein_view::time::fmt_freq(v.df)
+                ));
+                ui.label(RichText::new(format!("{}: {}", tr(cx, "spectrum.peak"), v.peak_text(set.db))).strong());
+            });
+            if v.truncated {
+                ui.label(RichText::new(tr(cx, "spectrum.truncated")).color(pal.warn).small());
+            }
+            plot(ui, cx, &v, set.db);
+        }
+    }
+    ui.label(RichText::new(tr(cx, "spectrum.hint")).color(pal.dim).small());
+    for c in cmds {
+        cx.run(c);
+    }
+
+    /// The plot: a line through the columns, the levels at the top and bottom, 0 Hz and fs / 2 below.
+    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &SpectrumView, db: bool) {
+        let pal = cx.u.pal;
+        let w = ui.available_width().max(160.0);
+        let h = (ui.available_height() - 24.0).clamp(120.0, 600.0);
+        let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::hover());
+        let r = resp.rect;
+        painter.rect_filled(r, 2.0, pal.lane_alt);
+        let cols = (r.width() - 4.0).max(1.0) as usize;
+        let (ys, [lo, hi]) = v.columns(cols, db);
+        let plot_h = r.height() - 16.0;
+        let y_of = |x: f64| {
+            let f = ((x - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
+            r.top() + 2.0 + (1.0 - f) * (plot_h - 4.0)
+        };
+        // a grid line every 20 dB (as it is: quarters)
+        let font = egui::FontId::proportional(10.0);
+        let steps: Vec<f64> = if db {
+            (0..=6).map(|k| hi - 20.0 * k as f64).collect()
+        } else {
+            (0..=4).map(|k| lo + (hi - lo) * k as f64 / 4.0).collect()
+        };
+        for s in steps {
+            let y = y_of(s);
+            painter.hline(r.left()..=r.right(), y, egui::Stroke::new(1.0, pal.grid));
+            painter.text(
+                pos2(r.left() + 2.0, y),
+                egui::Align2::LEFT_TOP,
+                v.level_text(s, db),
+                font.clone(),
+                pal.dim,
+            );
+        }
+        let pts: Vec<egui::Pos2> = ys
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| pos2(r.left() + 2.0 + i as f32, y_of(y)))
+            .collect();
+        painter.add(egui::Shape::line(pts, egui::Stroke::new(1.2, pal.accent)));
+        let nyq = v.fs / 2.0;
+        for (k, align) in [
+            (0.0, egui::Align2::LEFT_BOTTOM),
+            (0.5, egui::Align2::CENTER_BOTTOM),
+            (1.0, egui::Align2::RIGHT_BOTTOM),
+        ] {
+            painter.text(
+                pos2(r.left() + 2.0 + k as f32 * (r.width() - 4.0), r.bottom() - 1.0),
+                align,
+                wireskein_view::time::fmt_freq(nyq * k),
+                font.clone(),
+                pal.dim,
+            );
+        }
+        if let Some(p) = resp.hover_pos() {
+            let i = ((p.x - r.left() - 2.0).max(0.0) as usize).min(ys.len().saturating_sub(1));
+            painter.vline(p.x, r.top()..=r.bottom() - 14.0, egui::Stroke::new(1.0, pal.dim));
+            let f = nyq * (i as f64 + 0.5) / ys.len() as f64;
+            let tip = format!("{}: {}", wireskein_view::time::fmt_freq(f), v.level_text(ys[i], db));
+            resp.on_hover_text_at_pointer(tip);
+        }
+    }
+}

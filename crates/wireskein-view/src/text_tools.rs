@@ -6,6 +6,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // panels and jobs
     ("panel.stats", "Measurements", "測定の表"),
     ("panel.periods", "Every period", "全周期"),
+    ("panel.spectrum", "Spectrum", "スペクトル"),
     ("panel.pattern", "Pattern search", "パターン検索"),
     ("job.measure", "Measurements", "測定の表"),
     ("job.periods", "Every period", "全周期"),
@@ -64,6 +65,33 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "stats.analog_hint",
         "Analog: rise and fall timed between the two levels, the frequency counted at their middle",
         "アナログ: 立ち上がり・立ち下がりは 2 つのレベルの間、周波数はその中間で数えます",
+    ),
+    // the spectrum
+    ("spectrum.line", "Line", "線"),
+    ("spectrum.window", "Window", "窓"),
+    ("spectrum.db", "dB", "dB"),
+    ("spectrum.win_rect", "Rectangle (none)", "矩形（なし）"),
+    ("spectrum.win_hann", "Hann", "ハン"),
+    ("spectrum.win_hamming", "Hamming", "ハミング"),
+    ("spectrum.win_blackman", "Blackman", "ブラックマン"),
+    ("spectrum.win_flattop", "Flat top", "フラットトップ"),
+    (
+        "spectrum.none",
+        "No analog line, or fewer than 2 of its samples in the range",
+        "アナログの線が無いか、範囲のサンプルが 2 つより少ない",
+    ),
+    ("spectrum.samples", "Samples", "サンプル"),
+    ("spectrum.bin", "Bin", "1 目盛り"),
+    ("spectrum.peak", "Peak", "最大"),
+    (
+        "spectrum.truncated",
+        "The range has more samples than are transformed: the first 1048576 taken",
+        "範囲のサンプルが多すぎるので最初の 1048576 個だけ",
+    ),
+    (
+        "spectrum.hint",
+        "The amplitude of each frequency of the line's samples in the range (one-sided: a sine of amplitude A reads A; dB: 20 log10 of it in the line's unit, dBV for volts). The selection's, the view's while none is selected",
+        "範囲の線のサンプルの周波数ごとの振幅（片側: 振幅 A の正弦波が A。dB は線の単位で 20 log10、ボルトなら dBV）。選んだ範囲、選んでいなければ表示中",
     ),
     // every period
     ("periods.line", "Line", "線"),

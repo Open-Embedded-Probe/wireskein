@@ -65,6 +65,8 @@ pub enum UiAction {
     ShowStats,
     /// every period's panel brought forward
     ShowPeriods,
+    /// the spectrum's panel brought forward
+    ShowSpectrum,
     /// the pattern search's panel brought forward
     ShowPattern,
     /// the delay between two lines' panel brought forward
@@ -252,6 +254,8 @@ pub enum Command {
     Measure(crate::stats::MeasureCmd),
     /// every period of a line: its line, scope, histogram; a row shown (`stats`)
     Periods(crate::stats::PeriodCmd),
+    /// the spectrum panel: its line, window, scope, dB or not (`spectrum`)
+    Spectrum(crate::spectrum::SpectrumCmd),
     /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
     Pattern(crate::pattern::PatternCmd),
     /// the delay of each edge of a line to the next edge of another: its lines, scope, limit; a row shown (`delay`)
@@ -962,6 +966,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
     ),
     c("stats.show", "Measurements table", "測定の表", None),
     c("periods.show", "Every period of a line", "線の全周期", None),
+    c(
+        "spectrum.show",
+        "Spectrum of an analog line (FFT)",
+        "アナログの線のスペクトル（FFT）",
+        None,
+    ),
     c("periods.next_outlier", "Next outlier period", "次の外れた周期", None),
     c(
         "stats.next_fail",

@@ -219,6 +219,7 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Periods => crate::tools::periods(ui, cx),
         Tab::Pattern => crate::tools::pattern(ui, cx),
         Tab::Delays => crate::tools::delays(ui, cx),
+        Tab::Spectrum => crate::tools::spectrum(ui, cx),
         Tab::Terminal(x) => crate::steer::terminal(ui, cx, *x),
         Tab::AnalysisSettings => crate::steer::settings(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}

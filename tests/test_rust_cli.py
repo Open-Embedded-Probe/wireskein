@@ -318,9 +318,13 @@ def test_convert_to_csv_with_the_layouts_math(tmp_path):
                  {"name": "D", "expr": "deriv(T) / 1e3"},
                  {"name": "M", "expr": "avg(V, 0.0007) + sqrt(T - 20)"},
                  {"name": "Q", "expr": "`Df` * \"I\" / -3.5e-1"},
+                 {"name": "L", "expr": "lowpass(T, 2e3)"},
+                 {"name": "H", "expr": "highpass(Df, 500)"},
+                 {"name": "Md", "expr": "median(V * T, 0.0005)"},
                  {"name": "T", "expr": "V"},
                  {"name": "bad", "expr": "V +"},
                  {"name": "nofn", "expr": "lowpass(V)"},
+                 {"name": "nofn2", "expr": "nope(V)"},
                  {"name": "noline", "expr": "NOPE * 2"}],
         "derived": [{"name": "Df_d", "from": "Df", "low": 0, "high": 1}]}})
     for args in ([], ["--every", "0.00025"]):
@@ -332,7 +336,7 @@ def test_convert_to_csv_with_the_layouts_math(tmp_path):
     py("convert", f, a, "--part", "0")
     head, *rows = a.read_text().splitlines()
     cols = head.split(",")
-    for c in ("Df (V)", "I (V·s)", "D (V/s)", "M (?)", "Q (V·V·s)", "Df_d"):
+    for c in ("Df (V)", "I (V·s)", "D (V/s)", "M (?)", "Q (V·V·s)", "L (V)", "H (V)", "Md (V·V)", "Df_d"):
         assert c in cols, head
     assert not any(c.startswith(("bad", "nofn", "noline")) for c in cols) and cols.count("T (V)") == 1, head
     assert cols.index("T (V)") < cols.index("Df (V)") < cols.index("I (V·s)")

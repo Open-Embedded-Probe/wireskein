@@ -66,6 +66,7 @@ pub mod scene;
 pub mod search;
 pub mod session;
 pub mod shapes;
+pub mod spectrum;
 pub mod stats;
 pub mod synth;
 pub mod tables;

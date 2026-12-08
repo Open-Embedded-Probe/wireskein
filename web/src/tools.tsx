@@ -853,3 +853,103 @@ export function PatternPanel() {
     </Show>
   );
 }
+
+const WINDOWS: [string, string][] = [['Rect', 'spectrum.win_rect'], ['Hann', 'spectrum.win_hann'], ['Hamming', 'spectrum.win_hamming'], ['Blackman', 'spectrum.win_blackman'], ['FlatTop', 'spectrum.win_flattop']];
+
+/** The spectrum of an analog line: its line, window and scope, dB or not, the plot with the level under the
+ *  pointer, the peak. Worked out while this panel is shown (it follows the view while nothing is selected). */
+export function SpectrumPanel() {
+  createEffect(
+    () => st()?.tools?.spectrum,
+    (p) => {
+      if (p && !p.on) cmd({ Spectrum: { On: true } });
+    },
+  );
+  onCleanup(() => void cmd({ Spectrum: { On: false } }));
+  const p = () => st()?.tools?.spectrum;
+  const v = () => p()?.view;
+  const [hover, setHover] = createSignal<number | null>(null);
+  const W = 512;
+  const H = 200;
+  const y = (x: number) => {
+    const [lo, hi] = v().range;
+    return (1 - Math.min(1, Math.max(0, (x - lo) / (hi - lo || 1)))) * H;
+  };
+  const points = () => (v()?.cols ?? []).map((c: number, i: number) => `${i + 0.5},${y(c).toFixed(1)}`).join(' ');
+  const tip = () => {
+    const i = hover();
+    if (i === null || !v()) return null;
+    const f = (v().nyquist * (i + 0.5)) / v().cols.length;
+    const fs = f >= 1e6 ? `${(f / 1e6).toFixed(4)} MHz` : f >= 1e3 ? `${(f / 1e3).toFixed(4)} kHz` : `${f.toFixed(3)} Hz`;
+    return `${fs}: ${v().cols[i].toFixed(p()?.db ? 1 : 4)} ${v().unit}`;
+  };
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <div class="row wrap">
+        <label>
+          {t('spectrum.line')}{' '}
+          <select data-spectrum-line value={p()?.line ?? ''} onChange={(e) => cmd({ Spectrum: { Line: e.currentTarget.value || null } })}>
+            <For each={p()?.lines ?? []}>{(n: string) => <option value={n}>{n}</option>}</For>
+          </select>
+        </label>
+        <label>
+          {t('spectrum.window')}{' '}
+          <select data-spectrum-window value={p()?.window ?? 'Hann'} onChange={(e) => cmd({ Spectrum: { Window: e.currentTarget.value } })}>
+            <For each={WINDOWS}>{([w, k]) => <option value={w}>{t(k)}</option>}</For>
+          </select>
+        </label>
+        <ScopeSelect name="spectrum" now={p()?.scope ?? 'Selection'} on={(s) => cmd({ Spectrum: { Scope: s } })} />
+        <label>
+          <input type="checkbox" data-spectrum-db checked={!!p()?.db} onChange={(e) => cmd({ Spectrum: { Db: e.currentTarget.checked } })} /> {t('spectrum.db')}
+        </label>
+      </div>
+      <Show when={v()} fallback={<Dim>{t('spectrum.none')}</Dim>}>
+        <div class="row wrap">
+          <span data-spectrum-n={v().n}>
+            {t('spectrum.samples')}: {v().n} ({v().nfft} FFT)
+          </span>
+          <span>
+            {t('spectrum.bin')}: {v().bin}
+          </span>
+          <b data-spectrum-peak>
+            {t('spectrum.peak')}: {v().peak}
+          </b>
+        </div>
+        <Show when={v().truncated}>
+          <p class="warn small">{t('spectrum.truncated')}</p>
+        </Show>
+        <div class="spectrum">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            onPointerMove={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setHover(Math.min(v().cols.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * v().cols.length))));
+            }}
+            onPointerLeave={() => setHover(null)}
+          >
+            <For each={v().grid}>{(g: { at: number }) => <line class="grid" x1="0" x2={W} y1={y(g.at)} y2={y(g.at)} />}</For>
+            <polyline points={points()} />
+            <Show when={hover() !== null}>
+              <line class="hover" x1={hover()! + 0.5} x2={hover()! + 0.5} y1="0" y2={H} />
+            </Show>
+          </svg>
+          <div class="levels">
+            <For each={v().grid}>{(g: { at: number; text: string }) => <span style={{ top: `${(y(g.at) / H) * 100}%` }}>{g.text}</span>}</For>
+          </div>
+        </div>
+        <div class="row ends">
+          <span class="dim small">{v().freqs[0]}</span>
+          <span class="grow" />
+          <span class="dim small">{v().freqs[1]}</span>
+          <span class="grow" />
+          <span class="dim small">{v().freqs[2]}</span>
+        </div>
+        <div class="small" data-spectrum-tip>
+          {tip() ?? ' '}
+        </div>
+      </Show>
+      <Dim>{t('spectrum.hint')}</Dim>
+    </Show>
+  );
+}

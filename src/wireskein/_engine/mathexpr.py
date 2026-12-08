@@ -1,7 +1,7 @@
 """The expressions of math lines (wireskein-format §5.5's `math`), the same as wireskein-io's `mathexpr` to the bit:
-analog lines by name, numbers, `+ - * /`, brackets and the functions `abs(x)`, `sqrt(x)`, `integ(x)`, `deriv(x)` and
-`avg(x, W)`, worked out over the samples of the line named first, every step in float64 in the order written there
-(docs/interface.md §2).
+analog lines by name, numbers, `+ - * /`, brackets and the functions `abs(x)`, `sqrt(x)`, `integ(x)`, `deriv(x)`,
+`avg(x, W)`, `lowpass(x, F)`, `highpass(x, F)` and `median(x, W)`, worked out over the samples of the line named
+first, every step in float64 in the order written there (docs/interface.md §2).
 
 parse reads one (ValueError when it does not); eval_lines works it out; unit gives its unit from the lines'."""
 
@@ -12,13 +12,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
-FUNCS = ("abs", "sqrt", "integ", "deriv", "avg")
+FUNCS = ("abs", "sqrt", "integ", "deriv", "avg", "lowpass", "highpass", "median")
+# the functions of two values: the second a number above 0 (a window in seconds, a corner in Hz)
+TWO = {"avg": "a window above 0 seconds", "lowpass": "a corner above 0 Hz", "highpass": "a corner above 0 Hz",
+       "median": "a window above 0 seconds"}
 
 
 @dataclass
 class Expr:
     """An expression read: its tree and the lines it names, in the order they first come. A node is ("num", v),
-    ("line", i), ("neg", a), ("bin", op, a, b) or ("call", f, a, w) (`w` avg's window in seconds, else None)."""
+    ("line", i), ("neg", a), ("bin", op, a, b) or ("call", f, a, w) (`w` the second value of a function of two, else
+    None)."""
     node: tuple
     lines: list[str]
 
@@ -125,11 +129,11 @@ class _Parser:
             self.at += 2
             x = self.sum()
             w = None
-            if t[1] == "avg":
+            if t[1] in TWO:
                 self.expect(",")
                 w = self.number()
                 if not (math.isfinite(w) and w > 0):
-                    raise ValueError("avg: a window above 0 seconds wanted")
+                    raise ValueError(f"{t[1]}: {TWO[t[1]]} wanted")
             self.expect(")")
             return ("call", t[1], x, w)
         if t[0] == "name":
@@ -174,7 +178,7 @@ def unit(node: tuple, units: list[str]) -> str | None:
     if k == "call":
         u = unit(node[2], units)
         f = node[1]
-        if f in ("abs", "avg"):
+        if f in ("abs", "avg", "lowpass", "highpass", "median"):
             return u
         if f == "sqrt":
             return None if u is None else (f"√{u}" if u else u)
@@ -229,6 +233,35 @@ def _avg(x: np.ndarray, dt: float, w: float) -> np.ndarray:
     return np.where(bad[i + 1] > bad[lo], np.nan, out)
 
 
+def _lowpass(x: np.ndarray, dt: float, fc: float) -> np.ndarray:
+    rc = 1.0 / (2.0 * math.pi * fc)
+    a = dt / (rc + dt)
+    out = np.empty(len(x))
+    y = None
+    for i, v in enumerate(x.tolist()):
+        if not math.isfinite(v):
+            out[i] = math.nan
+            continue
+        y = v if y is None else y + a * (v - y)
+        out[i] = y
+    return out
+
+
+def _median(x: np.ndarray, dt: float, w: float) -> np.ndarray:
+    k = window(w, dt)
+    n = len(x)
+    out = np.empty(n)
+    for i in range(min(k - 1, n)):
+        out[i] = np.median(x[: i + 1])
+    if n >= k:
+        # the full windows a block at a time (np.median copies them: about 4 M values a block)
+        view = np.lib.stride_tricks.sliding_window_view(x, k)
+        step = max(1, (1 << 22) // k)
+        for a in range(0, len(view), step):
+            out[k - 1 + a:k - 1 + a + step] = np.median(view[a:a + step], axis=1)
+    return out
+
+
 def _eval(node: tuple, cols: list[np.ndarray], n: int, dt: float) -> np.ndarray:
     k = node[0]
     if k == "num":
@@ -250,7 +283,14 @@ def _eval(node: tuple, cols: list[np.ndarray], n: int, dt: float) -> np.ndarray:
         return _integ(x, dt)
     if f == "deriv":
         return _deriv(x, dt)
-    return _avg(x, dt, node[3] if node[3] is not None else dt)
+    w = node[3] if node[3] is not None else dt
+    if f == "lowpass":
+        return _lowpass(x, dt, w)
+    if f == "highpass":
+        return x - _lowpass(x, dt, w)
+    if f == "median":
+        return _median(x, dt, w)
+    return _avg(x, dt, w)
 
 
 def value_at(values: np.ndarray, t0: float, dt: float, t: np.ndarray) -> np.ndarray:

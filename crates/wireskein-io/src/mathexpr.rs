@@ -11,7 +11,14 @@
 //!   `(x[n-1] - x[n-2]) / dt` at the last (one sample: not a number); unit `U/s`;
 //! - `avg(x, W)`: the mean of the samples in the last W seconds, this one in: `w = max(1, floor(W / dt + 0.5))`
 //!   samples (fewer at the start), their sum the difference of two running sums (`c[i] = c[i-1] + x[i]`, a value
-//!   that is not a number adding 0 and making every window it is in not a number).
+//!   that is not a number adding 0 and making every window it is in not a number);
+//! - `lowpass(x, F)`: a first-order low-pass filter with its corner at F Hz (an RC's: `rc = 1 / (2 * pi * F)`,
+//!   `a = dt / (rc + dt)`), `y[i] = y[i-1] + a * (x[i] - y[i-1])` from `y = x` at the first sample that is a number;
+//!   a value that is not a number gives none and leaves `y` as it was;
+//! - `highpass(x, F)`: the rest, `x - lowpass(x, F)` (the same pole: a first-order high-pass filter);
+//! - `median(x, W)`: the median of the samples in the last W seconds, this one in (`w` as `avg`'s; fewer at the
+//!   start; an even count the mean of the two in the middle, `(a + b) / 2`); not a number where the window holds
+//!   one that is not a number.
 
 /// A function an expression may call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,10 +28,22 @@ pub enum Func {
     Integ,
     Deriv,
     Avg,
+    Lowpass,
+    Highpass,
+    Median,
 }
 
 impl Func {
-    pub const ALL: [Func; 5] = [Func::Abs, Func::Sqrt, Func::Integ, Func::Deriv, Func::Avg];
+    pub const ALL: [Func; 8] = [
+        Func::Abs,
+        Func::Sqrt,
+        Func::Integ,
+        Func::Deriv,
+        Func::Avg,
+        Func::Lowpass,
+        Func::Highpass,
+        Func::Median,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Func::Abs => "abs",
@@ -32,6 +51,17 @@ impl Func {
             Func::Integ => "integ",
             Func::Deriv => "deriv",
             Func::Avg => "avg",
+            Func::Lowpass => "lowpass",
+            Func::Highpass => "highpass",
+            Func::Median => "median",
+        }
+    }
+    /// What its second value is (a number above 0), for a function of two: a window in seconds, a corner in Hz.
+    pub fn second(self) -> Option<&'static str> {
+        match self {
+            Func::Avg | Func::Median => Some("a window above 0 seconds"),
+            Func::Lowpass | Func::Highpass => Some("a corner above 0 Hz"),
+            _ => None,
         }
     }
     fn of(name: &str) -> Option<Func> {
@@ -73,7 +103,7 @@ pub enum Node {
     Line(usize),
     Neg(Box<Node>),
     Bin(Op, Box<Node>, Box<Node>),
-    /// a function of a value (`avg`'s window in seconds as its number)
+    /// a function of a value (the second value of a function of two: `Func::second`)
     Call(Func, Box<Node>, Option<f64>),
 }
 
@@ -214,15 +244,16 @@ impl Parser {
                 let f = Func::of(&n).ok_or_else(|| format!("no function {n}"))?;
                 self.at += 2;
                 let x = self.sum()?;
-                let w = if f == Func::Avg {
-                    self.expect(',')?;
-                    let w = self.number()?;
-                    if !(w.is_finite() && w > 0.0) {
-                        return Err("avg: a window above 0 seconds wanted".into());
+                let w = match f.second() {
+                    Some(what) => {
+                        self.expect(',')?;
+                        let w = self.number()?;
+                        if !(w.is_finite() && w > 0.0) {
+                            return Err(format!("{}: {what} wanted", f.name()));
+                        }
+                        Some(w)
                     }
-                    Some(w)
-                } else {
-                    None
+                    None => None,
                 };
                 self.expect(')')?;
                 Ok(Node::Call(f, Box::new(x), w))
@@ -302,6 +333,12 @@ impl Node {
                     Func::Integ => integ(&x, dt),
                     Func::Deriv => deriv(&x, dt),
                     Func::Avg => avg(&x, dt, w.unwrap_or(dt)),
+                    Func::Lowpass => lowpass(&x, dt, w.unwrap_or(1.0)),
+                    Func::Highpass => {
+                        let y = lowpass(&x, dt, w.unwrap_or(1.0));
+                        x.iter().zip(y).map(|(a, b)| a - b).collect()
+                    }
+                    Func::Median => median(&x, dt, w.unwrap_or(dt)),
                 }
             }
         }
@@ -340,7 +377,7 @@ impl Node {
             Node::Call(f, a, _) => {
                 let u = a.unit(units);
                 match f {
-                    Func::Abs | Func::Avg => u,
+                    Func::Abs | Func::Avg | Func::Lowpass | Func::Highpass | Func::Median => u,
                     Func::Sqrt => u.map(|u| if u.is_empty() { u } else { format!("√{u}") }),
                     Func::Integ => Some(join(&u.unwrap_or_default(), '·', "s")),
                     Func::Deriv => Some(join(&u.unwrap_or_default(), '/', "s")),
@@ -433,6 +470,49 @@ fn avg(x: &[f64], dt: f64, w: f64) -> Vec<f64> {
                 f64::NAN
             } else {
                 (c[i + 1] - c[lo]) / (i + 1 - lo) as f64
+            }
+        })
+        .collect()
+}
+
+/// `lowpass` (module doc).
+fn lowpass(x: &[f64], dt: f64, fc: f64) -> Vec<f64> {
+    let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
+    let a = dt / (rc + dt);
+    let mut y: Option<f64> = None;
+    x.iter()
+        .map(|&v| {
+            if !v.is_finite() {
+                return f64::NAN;
+            }
+            let n = match y {
+                None => v,
+                Some(p) => p + a * (v - p),
+            };
+            y = Some(n);
+            n
+        })
+        .collect()
+}
+
+/// `median` (module doc).
+fn median(x: &[f64], dt: f64, w: f64) -> Vec<f64> {
+    let k = window(w, dt);
+    let mut buf: Vec<f64> = Vec::with_capacity(k);
+    (0..x.len())
+        .map(|i| {
+            let win = &x[(i + 1).saturating_sub(k)..=i];
+            if win.iter().any(|v| v.is_nan()) {
+                return f64::NAN;
+            }
+            buf.clear();
+            buf.extend_from_slice(win);
+            buf.sort_by(f64::total_cmp);
+            let m = buf.len();
+            if m % 2 == 1 {
+                buf[m / 2]
+            } else {
+                (buf[m / 2 - 1] + buf[m / 2]) / 2.0
             }
         })
         .collect()
@@ -535,6 +615,29 @@ mod tests {
         let a = ev("avg(A0, 1.5)", &[x], 1.0);
         assert_eq!(a[..4], [0.0, 0.5, -1.0, 0.5]);
         assert!(a[4].is_nan() && a[5].is_nan());
+        // a corner of 1/(2 pi) Hz at 1 s a sample: a = 0.5; a value that is not a number leaves it as it was
+        let l = ev(
+            "lowpass(A0, 0.15915494309189535)",
+            &[vec![f64::NAN, 2.0, 4.0, f64::NAN, 0.0]],
+            1.0,
+        );
+        assert!(l[0].is_nan() && l[3].is_nan());
+        let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12);
+        assert!(near(&[l[1], l[2], l[4]], &[2.0, 3.0, 1.5]), "{l:?}");
+        let h = ev("highpass(A0, 0.15915494309189535)", &[vec![2.0, 4.0, 0.0]], 1.0);
+        assert!(near(&h, &[0.0, 1.0, -1.5]), "{h:?}");
+        // 3 samples a window (fewer at the start, two: their mean); a NaN spoils its windows
+        let m = ev(
+            "median(A0, 3)",
+            &[vec![5.0, 1.0, 9.0, 2.0, 2.0, f64::NAN, 7.0, 8.0, 6.0]],
+            1.0,
+        );
+        assert_eq!(m[..5], [5.0, 3.0, 5.0, 2.0, 2.0]);
+        assert!(m[5..8].iter().all(|v| v.is_nan()));
+        assert_eq!(m[8], 7.0);
+        for bad in ["lowpass(A0)", "highpass(A0, 0)", "median(A0, -1)"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub fn state(s: &Session) -> Value {
             "shown": s.periods.shown,
             "view": s.period_view(),
         },
+        "spectrum": spectrum(s),
         // the buses whose value a pattern or a limit can read (`busval`), with what the screen calls them
         "buses": s.bus_sources().into_iter().map(|(src, label)| json!({"source": src, "label": label})).collect::<Vec<_>>(),
         // the tools' findings drawn as bands on the waveform (`bands`)
@@ -65,4 +66,50 @@ pub fn state(s: &Session) -> Value {
 /// Every period's rows `first..first + count` (as text).
 pub fn period_rows(s: &Session, first: usize, count: usize) -> Value {
     json!(s.period_rows(first, count))
+}
+
+/// The columns of the spectrum's plot (the panel stretches them to its width).
+const SPECTRUM_COLS: usize = 512;
+
+/// The spectrum panel's state: its settings, the analog lines, and the spectrum as the plot draws it (the most of
+/// each of `SPECTRUM_COLS` columns' bins, the range to draw them in, the levels of its grid as text, the
+/// frequencies under it) with its peak and sizes as text; worked out only while the panel is shown (`on`).
+fn spectrum(s: &Session) -> Value {
+    let set = &s.spectrum;
+    let lines: Vec<&str> = s
+        .doc
+        .as_ref()
+        .map(|d| d.analog.iter().map(|a| a.name.as_str()).collect())
+        .unwrap_or_default();
+    let view = set.on.then(|| s.spectrum_view()).flatten().map(|v| {
+        let (cols, [lo, hi]) = v.columns(SPECTRUM_COLS, set.db);
+        let steps: Vec<f64> = if set.db {
+            (0..=6).map(|k| hi - 20.0 * k as f64).collect()
+        } else {
+            (0..=4).map(|k| lo + (hi - lo) * k as f64 / 4.0).collect()
+        };
+        let fmt = wireskein_view::time::fmt_freq;
+        json!({
+            "n": v.n,
+            "nfft": v.nfft,
+            "truncated": v.truncated,
+            "bin": fmt(v.df),
+            "peak": v.peak_text(set.db),
+            "cols": cols,
+            "range": [lo, hi],
+            "grid": steps.iter().map(|&x| json!({"at": x, "text": v.level_text(x, set.db)})).collect::<Vec<_>>(),
+            "freqs": [fmt(0.0), fmt(v.fs / 4.0), fmt(v.fs / 2.0)],
+            "nyquist": v.fs / 2.0,
+            "unit": v.level_unit(set.db),
+        })
+    });
+    json!({
+        "line": s.spectrum_line().map(|a| a.name.clone()),
+        "window": set.window,
+        "scope": set.scope,
+        "db": set.db,
+        "on": set.on,
+        "lines": lines,
+        "view": view,
+    })
 }
