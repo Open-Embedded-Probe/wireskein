@@ -305,7 +305,15 @@ export const [lastError, setLastError] = createSignal<string | null>(null);
 /** A string of the core's catalogue in the session's language (its key when it has none). */
 export const t = (key: string) => texts()[key] ?? key;
 
+/** The messages sent to the core workers, counted (a worker answers in the order it is sent them). */
+let sent = 0;
+/** The count when the frame out was asked for, and when the state taken last was asked for (`frontStateNow`): a
+ * frame asked for before it carries an older state, not taken. */
+let frameSent = 0;
+let stateSent = 0;
+
 function send(m: ToCore, transfer: Transferable[] = []) {
+  sent++;
   worker.postMessage(m, transfer);
 }
 
@@ -476,7 +484,7 @@ export function onPresent(f: (t: number) => void) {
   return () => presentHooks.delete(f);
 }
 /** the core worker's answer come in, drawn at the next animation frame (what the screen shows next) */
-let answer: { r: FrameReply; roundTrip: number } | null = null;
+let answer: { r: FrameReply; roundTrip: number; asked: number } | null = null;
 let continuous = false;
 export function setContinuous(on: boolean) {
   continuous = on;
@@ -501,7 +509,7 @@ function tick(ts: number) {
   if (answer) {
     const a = answer;
     answer = null;
-    drawAnswer(a.r, a.roundTrip);
+    drawAnswer(a.r, a.roundTrip, a.asked);
     if (a.r.views.length) for (const f of presentHooks) f(ts);
   }
   if (!ready() || inFlight) return;
@@ -525,14 +533,15 @@ function tick(ts: number) {
   lastSent = now;
   const req: FrameRequest = { seq: perf.frames, charPx, views, lists: ls, bench: benchQueue.splice(0), sent: performance.timeOrigin + now };
   send({ t: 'frame', req });
+  frameSent = sent;
 }
 
 function onFrameReply(r: FrameReply) {
   inFlight = false;
-  answer = { r, roundTrip: performance.now() - lastSent };
+  answer = { r, roundTrip: performance.now() - lastSent, asked: frameSent };
 }
 
-function drawAnswer(r: FrameReply, roundTrip: number) {
+function drawAnswer(r: FrameReply, roundTrip: number, asked: number) {
   perf.frames++;
   const t0 = performance.now();
   let anyMoving = false;
@@ -542,7 +551,8 @@ function drawAnswer(r: FrameReply, roundTrip: number) {
     for (const w of waves) if (w.id === v.id) w.draw(v.inst, fj);
   }
   // the state first: the lists' rows are laid out by the columns it gives
-  if (r.state) takeState(JSON.parse(r.state));
+  // (not one older than the state asked for since: a recording opened would show as not open for a frame)
+  if (r.state && asked > stateSent) takeState(JSON.parse(r.state));
   for (const l of r.lists) if (l.json !== null) for (const s of lists) if (s.id === l.id) s.rows(l.json);
   moving = anyMoving;
   setBusy(r.busy);
@@ -575,8 +585,13 @@ function takeState(s: State) {
 /** The tab in front's state asked of its worker now, and kept when that tab is still in front. */
 async function frontStateNow(): Promise<State> {
   const x = frontTab();
-  const s = await stateNow();
-  if (x && frontTab() === x) takeState(s);
+  const asked = stateNow();
+  const at = sent;
+  const s = await asked;
+  if (x && frontTab() === x) {
+    takeState(s);
+    stateSent = Math.max(stateSent, at);
+  }
   return s;
 }
 
