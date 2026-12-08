@@ -823,7 +823,9 @@ function check(ok, what) {
   await S(() => window.__wsk.openUrl('files/examples/mixed-0.wireskein'));
   await until(() => S(() => window.__wsk.tabs().length === 2));
   await S(() => window.__wsk.openUrl('files/examples/mixed-1.wireskein'));
-  check(await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().includes('kept name') && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2)), 'tabs: the recording opened again gets its tab\'s name');
+  const named = await until(() => S(() => window.__wsk.tabs().length === 3 && window.__wsk.tabNames().filter((n) => n === 'kept name').length === 2));
+  const namesNow = named || (await S(() => JSON.stringify({ names: window.__wsk.tabNames(), kept: localStorage.getItem('wireskein.tabNames'), origin: window.__wsk.state()?.doc?.origin })));
+  check(named, `tabs: the recording opened again gets its tab's name${named ? '' : ` (${namesNow})`}`);
   check((wasmFetches.get('tables') ?? 0) <= 1, `tabs: the wasm fetched once for three tabs and their workers (${wasmFetches.get('tables') ?? 0})`);
   // a tab opened in a new window: the app with its recording's URL, the recording read there, the tab let go here
   const n0 = await S(() => window.__wsk.tabs().length);
