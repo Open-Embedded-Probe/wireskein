@@ -299,9 +299,33 @@ pub fn columns(c: char) -> usize {
 /// The height of a line of a callout's text (pixels; its text drawn at 11 px).
 pub const LINE_PX: f32 = 14.0;
 
-/// The lines of `text` (each of its lines) wrapped to `cols` columns (`columns`): broken at the last space that
-/// lets a line fit (the spaces at the break left out), before or after a wide character, else in the middle of a
-/// word; an empty line kept.
+/// The characters a line may not start with (the Japanese rules for breaking lines, 行頭禁則): the closing brackets
+/// and quotes, the commas and stops (Japanese and ASCII), the small kana, the long vowel and the iteration marks.
+const NO_LINE_START: &str = concat!(
+    "、。，．・：；？！‼⁇⁈⁉…‥〜～",
+    "」』）］｝〕〉》】〙〗〟’”｠»",
+    "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿｧｨｩｪｫｬｭｮｯ",
+    "ーｰ々〻ゝゞヽヾ゛゜｡､｣",
+    ",.:;!?)]}%％℃°",
+);
+/// The characters a line may not end with (行末禁則): the opening brackets and quotes.
+const NO_LINE_END: &str = "「『（［｛〔〈《【〘〖〝‘“｟«｢([{";
+
+/// Whether a line may not start with `c` (`NO_LINE_START`).
+pub fn no_line_start(c: char) -> bool {
+    NO_LINE_START.contains(c)
+}
+
+/// Whether a line may not end with `c` (`NO_LINE_END`).
+pub fn no_line_end(c: char) -> bool {
+    NO_LINE_END.contains(c)
+}
+
+/// The lines of `text` (each of its lines) wrapped to `cols` columns (`columns`): broken at the last place that
+/// lets a line fit, a space (the spaces at the break left out) or before or after a wide character, but not before
+/// a character a line may not start with nor after one it may not end with (`no_line_start`, `no_line_end`, the
+/// Japanese rules: the character before goes down with it); with no such place, in the middle of a word (by the
+/// same rules when it can); an empty line kept.
 pub fn wrap(text: &str, cols: usize) -> Vec<String> {
     let cols = cols.max(1);
     let mut out = vec![];
@@ -311,53 +335,36 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
         text.lines().collect()
     };
     for para in paras {
-        let mut cur: Vec<char> = vec![];
+        let cs: Vec<char> = para.chars().collect();
+        // the places to break: before `cs[p]` (after `cs[p - 1]`)
+        let by_rules = |p: usize| !no_line_start(cs[p]) && !no_line_end(cs[p - 1]);
+        let at_space = |p: usize| cs[p - 1].is_whitespace() || cs[p].is_whitespace();
+        let at_wide = |p: usize| (columns(cs[p - 1]) == 2 || columns(cs[p]) == 2) && by_rules(p);
+        let mut start = 0;
         let mut w = 0usize;
-        // where the line may be broken: the count of `cur`'s characters before the break
-        let mut brk: Option<usize> = None;
-        let mut wrapped = false;
-        let width = |cs: &[char]| cs.iter().copied().map(columns).sum::<usize>();
-        let emit = |cs: &[char], out: &mut Vec<String>| {
-            out.push(cs.iter().collect::<String>().trim_end().to_string());
-        };
-        for ch in para.chars() {
-            let cw = columns(ch);
-            if ch.is_whitespace() && cur.is_empty() && wrapped {
+        let mut j = 0;
+        while j < cs.len() {
+            let cw = columns(cs[j]);
+            // a character wider than the line alone on its line
+            if w + cw <= cols || j == start {
+                w += cw;
+                j += 1;
                 continue;
             }
-            // a space past the width: the line broken there, the space left out
-            if ch.is_whitespace() && w + cw > cols && !cur.is_empty() {
-                emit(&cur, &mut out);
-                cur.clear();
-                (w, brk, wrapped) = (0, None, true);
-                continue;
+            // `cs[j]` does not fit: the line broken at the last place it may be
+            let p = (start + 1..=j)
+                .rev()
+                .find(|&p| at_space(p) || at_wide(p))
+                .or_else(|| (start + 1..=j).rev().find(|&p| by_rules(p)))
+                .unwrap_or(j);
+            out.push(cs[start..p].iter().collect::<String>().trim_end().to_string());
+            start = p;
+            while start < cs.len() && cs[start].is_whitespace() {
+                start += 1;
             }
-            if cw == 2 && !cur.is_empty() {
-                brk = Some(cur.len());
-            }
-            while w + cw > cols && !cur.is_empty() {
-                wrapped = true;
-                match brk.filter(|&b| b > 0 && b < cur.len()) {
-                    Some(b) => {
-                        emit(&cur[..b], &mut out);
-                        let rest: Vec<char> = cur[b..].iter().copied().skip_while(|c| c.is_whitespace()).collect();
-                        cur = rest;
-                    }
-                    None => {
-                        emit(&cur, &mut out);
-                        cur.clear();
-                    }
-                }
-                w = width(&cur);
-                brk = None;
-            }
-            cur.push(ch);
-            w += cw;
-            if ch.is_whitespace() || cw == 2 {
-                brk = Some(cur.len());
-            }
+            (j, w) = (start, 0);
         }
-        emit(&cur, &mut out);
+        out.push(cs[start..].iter().collect::<String>().trim_end().to_string());
     }
     out
 }
@@ -505,5 +512,24 @@ mod tests {
         assert_eq!(wrap("", 3), [""]);
         // one column: a wide character alone on its line
         assert_eq!(wrap("注a", 1), ["注", "a"]);
+    }
+
+    #[test]
+    fn text_wrapped_by_the_japanese_rules() {
+        // a stop not at a line's start: the character before it goes down with it
+        assert_eq!(wrap("注記です。次", 8), ["注記で", "す。次"]);
+        // an opening bracket not at a line's end, a closing one not at a line's start
+        assert_eq!(wrap("これは（注）です", 8), ["これは", "（注）で", "す"]);
+        assert_eq!(wrap("値（注）", 6), ["値", "（注）"]);
+        // small kana and the long vowel kept after the character before them
+        assert_eq!(wrap("あいちょっと", 6), ["あい", "ちょっ", "と"]);
+        assert_eq!(wrap("あデータ", 4), ["あ", "デー", "タ"]);
+        // an ASCII comma after a wide character; in a word, by the rules too
+        assert_eq!(wrap("注記,abc", 4), ["注", "記,a", "bc"]);
+        assert_eq!(wrap("ab,cd", 2), ["a", "b,", "cd"]);
+        // nowhere the rules allow: broken where it does not fit
+        assert_eq!(wrap("。。。", 2), ["。", "。", "。"]);
+        // English as before
+        assert_eq!(wrap("one (two) three", 9), ["one (two)", "three"]);
     }
 }
