@@ -525,6 +525,12 @@ impl Document {
     pub fn part_number(&self) -> usize {
         self.parts[self.part].number
     }
+    /// The index in `parts` of the part numbered `number` in the file (or of the run of parts joined that holds it).
+    pub fn part_of_number(&self, number: usize) -> Option<usize> {
+        self.parts
+            .iter()
+            .position(|p| p.number == number || p.run.is_some_and(|(a, b)| (a..=b).contains(&number)))
+    }
     /// A line's index by its name.
     pub fn line_index(&self, name: &str) -> Option<usize> {
         self.lines.iter().position(|l| l.name == name)

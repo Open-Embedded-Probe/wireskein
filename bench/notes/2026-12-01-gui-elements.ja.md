@@ -187,7 +187,7 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 | 生データの書き出し | ◎ CSV・バイナリ・VCD・MATLAB、線と範囲を選ぶ | ◎ CSV・VCD・gnuplot、範囲 | ◎ CSV・TXT・MATLAB・PNG、一括変換（CLI） | ◎ 範囲を .wireskein / .sr / .vcd に（W は .wireskein のダウンロード）、見えている線（デジタルとアナログ）を CSV に（E・W）、`convert OUT.csv`（両方の CLI） | must | |
 | 画像・印刷 | ? | ◎ 画面の写真 | ◎ 画像・印刷・文字で写す | ◎ ビューの PNG（範囲と大きさも） | should | |
 | 他社の記録を開く | × .logicdata も開けない | × .dsl のみ | × | ◎ .sr・VCD | must | ★ |
-| 試験の記録（run）を開く・OK / NG を時間軸に | × | × | ○ マスク・測定の合否 | ◎ run を開くと区間ごとの OK / NG を時間軸の帯と一覧に、次の NG へ。◎ 記録だけを開いたときも（verify --mark が `verify/verdicts.json` に書いた区間ごとの合否、§18.42） | should | ★ |
+| 試験の記録（run）を開く・OK / NG を時間軸に | × | × | ○ マスク・測定の合否 | ◎ run を開くと区間ごとの OK / NG を時間軸の帯と一覧に、次の NG へ。◎ 記録だけを開いたときも（verify --mark が `verify/verdicts.json` に書いた区間ごとの合否、§18.42）。その表と NG で絞る（§18.47） | should | ★ |
 
 出典: https://github.com/saleae/gitbook-docs（navigating-the-software、saving-loading-and-exporting-data、exporting-data、measurements-timing-markers）、https://www.dreamsourcelab.com/doc/DSView_User_Guide.pdf（§2.9）、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§7.5、§8、§9、§12.3）
 
@@ -236,7 +236,7 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 残る穴（価値の高い順）:
 
 1. ~~記録だけを開いたときの OK / NG（★）~~ → verify --mark が `verify/verdicts.json` に区間ごとの合否を書き、両方のアプリが
-   run を開いていないときに試験の区間として出す（§18.42）。残り: その一覧（区間と確かめの表）を記録だけのときにも。
+   run を開いていないときに試験の区間として出す（§18.42）。その一覧（区間と確かめの表、NG で絞る）も run のパネルに（§18.47）。
 2. ~~段ごとの時間を画面で~~ → 前からあった（パターンのパネルと取り込みのパネルの欄、§18.46）。表の記述が古かった。
 3. ~~CSV の残り~~ → アナログの線と `convert OUT.csv`（§18.44）。
 4. そのほか（could・後で）: 閾値でデジタルに直す・算術の線などの派生の線、自動更新、E のアクセシビリティ（accesskit）、

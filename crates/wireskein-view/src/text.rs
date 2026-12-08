@@ -423,6 +423,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.section", "Section", "区間"),
     ("ui.check", "Check", "確かめ"),
     ("ui.reason", "Why", "理由"),
+    ("ui.ng_only", "NG only", "NG だけ"),
+    (
+        "ui.verdicts_hint",
+        "No test run open: the verdicts this recording keeps (wireskein verify --mark). A click shows the section",
+        "試験の run は開いていません。この記録が持つ合否（wireskein verify --mark）です。押すとその区間を表示",
+    ),
     // decode by hand
     (
         "ui.decode_hint",

@@ -1204,6 +1204,71 @@ fn a_recordings_own_verdicts_shown_as_the_runs_sections() {
     std::fs::remove_file(&p).ok();
 }
 
+#[cfg(feature = "native")]
+#[test]
+fn a_recordings_own_verdicts_listed_by_check() {
+    // the table of verify/verdicts.json when no run is open: a check a row, NG only, a click on another part's
+    let mut cap = clock_and_glitch();
+    let mut p1 = cap.parts[0].clone();
+    p1.part = 1;
+    p1.tick0 = Some(20_000);
+    cap.parts.push(p1);
+    cap.n_parts = 2;
+    let p = std::env::temp_dir().join(format!("wireskein-view-verdict-rows-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&p, &cap, &[]).unwrap();
+    let v = r#"{"format": "wireskein-verdicts/1", "by": "verify", "verdicts": [
+        {"t": 6000, "end": 8000, "part": 0, "path": "t/b", "status": "ng",
+         "checks": [{"check": "square", "status": "ng", "reason": "duty 0.3, want 0.5"},
+                    {"check": "freq", "status": "ok"}]},
+        {"t": 1000, "end": 2000, "part": 0, "path": "t/a", "status": "ok", "checks": [{"check": "square", "status": "ok"}]},
+        {"t": 3000, "end": 4000, "part": 1, "path": "t/c", "status": "ng", "checks": []}]}"#;
+    wireskein_io::markers::put(&p, wireskein_io::markers::VERDICTS, v.as_bytes()).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: p.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    use wireskein_view::run::RunStatus;
+    let rows = s.verdict_rows();
+    let got: Vec<(usize, usize, bool, &str, &str, RunStatus)> = rows
+        .iter()
+        .map(|r| (r.section, r.part, r.here, r.path.as_str(), r.check.as_str(), r.status))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (0, 0, true, "t/b", "square", RunStatus::Ng),
+            (0, 0, true, "t/b", "freq", RunStatus::Ok),
+            (1, 0, true, "t/a", "square", RunStatus::Ok),
+            (2, 1, false, "t/c", "", RunStatus::Ng),
+        ]
+    );
+    assert_eq!(rows[0].reason, "duty 0.3, want 0.5");
+    assert_eq!(
+        (rows[0].at.as_str(), rows[0].length.as_str()),
+        ("6.0000 ms", "2.0000 ms")
+    );
+    // NG only
+    s.apply(Command::RunNgOnly(true)).unwrap();
+    let ng: Vec<(usize, String)> = s.verdict_rows().into_iter().map(|r| (r.section, r.check)).collect();
+    assert_eq!(ng, [(0, "square".to_string()), (2, String::new())]);
+    // a click on this part's: the view on it
+    s.apply(Command::ShowSection(0)).unwrap();
+    let vp = s.view().vp;
+    assert!(vp.t0 <= 6000.0 && vp.t1() >= 8000.0 && vp.t1() < 9000.0, "{vp:?}");
+    // on the other part's: that part opened, the view on it
+    s.apply(Command::ShowSection(2)).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().part_number(), 1);
+    let vp = s.view().vp;
+    assert!(vp.t0 <= 3000.0 && vp.t1() >= 4000.0 && vp.t1() < 5000.0, "{vp:?}");
+    assert_eq!(s.run_sections().len(), 1);
+    assert!(s.verdict_rows().iter().all(|r| r.here == (r.part == 1)));
+    assert!(s.apply(Command::ShowSection(9)).is_err());
+    std::fs::remove_file(&p).ok();
+}
+
 #[cfg(feature = "native")] // a run is read from its directory on disk
 #[test]
 fn a_test_run_opened_with_its_results_and_sections() {

@@ -12,6 +12,7 @@ use crate::list::{ListId, ListModel};
 use crate::markers::MarkerId;
 use crate::measure::{self, EdgeKind, PairMeasure, Pulse};
 use crate::overview::{Overview, PartStrip};
+use crate::run::{RunStatus, VerdictRow};
 use crate::search::{ItemRef, Search};
 use crate::shapes::Seg;
 use crate::terminal::TermRow;
@@ -199,6 +200,8 @@ pub struct Session {
     deliveries: VecDeque<Delivery>,
     /// the test run open, if any (its captures are the recordings opened from it)
     pub run: Option<crate::run::RunView>,
+    /// the run's results and the recording's verdicts listed only where NG (`Command::RunNgOnly`)
+    pub run_ng_only: bool,
     /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
     pub reference: Option<crate::compare::Reference>,
     /// the reference's line under the pointer (`Command::HoverReference`; `hover` holds the tick)
@@ -293,6 +296,7 @@ impl Session {
             terminals: vec![],
             deliveries: VecDeque::new(),
             run: None,
+            run_ng_only: false,
             reference: None,
             hover_ref: None,
             differences: None,
@@ -694,6 +698,52 @@ impl Session {
         v.sort_by_key(|(_, s)| s.window.map(|w| w.0).unwrap_or(0));
         v
     }
+    /// The verdicts the recording keeps (`Document::verdicts`, every part's) as the rows of a table: a check of a
+    /// section a row, a section of no checks a row of its own; only those of NG with `run_ng_only`. In the file's
+    /// order (by part, then time).
+    pub fn verdict_rows(&self) -> Vec<VerdictRow> {
+        let Some(d) = &self.doc else {
+            return vec![];
+        };
+        let axis = self.axis();
+        let mut rows = vec![];
+        for (i, v) in d.verdicts.iter().enumerate() {
+            let k = d.part_of_number(v.part);
+            let here = k == Some(d.part);
+            let (a, b) = v.window.unwrap_or((0, 0));
+            // on another part: its own time from its start
+            let at = if here {
+                axis.label(a as f64)
+            } else {
+                crate::time::fmt_time(a as f64 / d.tick_hz)
+            };
+            let length = axis.duration((b - a) as f64);
+            let mut row = |status: RunStatus, check: &str, reason: &str| {
+                if !self.run_ng_only || status == RunStatus::Ng {
+                    rows.push(VerdictRow {
+                        section: i,
+                        part: v.part,
+                        here,
+                        at: at.clone(),
+                        length: length.clone(),
+                        path: v.path.clone(),
+                        section_status: v.status,
+                        status,
+                        check: check.into(),
+                        reason: reason.into(),
+                    });
+                }
+            };
+            if v.checks.is_empty() {
+                row(v.status, "", "");
+            }
+            for c in &v.checks {
+                row(c.status, &c.check, &c.reason);
+            }
+        }
+        rows
+    }
+
     /// The sections shown are the recording's own verdicts (no run open, and it keeps some: `run_sections`).
     pub fn sections_recorded(&self) -> bool {
         self.run.is_none() && self.doc.as_ref().is_some_and(|d| !d.verdicts.is_empty())
@@ -1382,6 +1432,18 @@ impl Session {
                 .doc
                 .as_ref()
                 .is_some_and(|d| d.markers.dirty && !matches!(d.source, crate::document::Source::Memory(_))),
+            // a verdict of another part: that part read again as `OpenPart`
+            C::ShowSection(i) => {
+                self.run.is_none()
+                    && self.doc.as_ref().is_some_and(|d| {
+                        d.markers.dirty
+                            && !matches!(d.source, crate::document::Source::Memory(_))
+                            && d.verdicts
+                                .get(*i)
+                                .and_then(|v| d.part_of_number(v.part))
+                                .is_some_and(|k| k != d.part)
+                    })
+            }
             _ => false,
         }
     }
@@ -2190,9 +2252,19 @@ impl Session {
     /// A section of the run shown (its capture opened when another is open).
     fn show_section(&mut self, i: usize) -> Result<(), String> {
         if self.run.is_none() {
-            // a verdict of the recording open: on this part (`run_sections` gives this part's only)
-            let s = self.doc()?.verdicts.get(i).ok_or("no such section")?;
-            let (a, b) = s.window.unwrap_or((0, self.doc()?.n_ticks));
+            // a verdict of the recording open: its part opened first when another is in view
+            let d = self.doc()?;
+            let s = d.verdicts.get(i).ok_or("no such section")?;
+            let window = s.window;
+            match d.part_of_number(s.part) {
+                Some(k) if k != d.part => {
+                    let d = d.reopen(k)?;
+                    self.open(d);
+                }
+                Some(_) => {}
+                None => return Err(format!("no part {} in the recording", s.part)),
+            }
+            let (a, b) = window.unwrap_or((0, self.doc()?.n_ticks));
             let pad = ((b - a) as f64 * 0.05).max(1.0);
             let w = self.view().vp.width;
             self.set_view(Viewport::showing(a as f64 - pad, b as f64 + pad, w), true);
@@ -2613,6 +2685,7 @@ impl Session {
                 self.open(d);
             }
             C::CloseRun => self.drop_run(),
+            C::RunNgOnly(on) => self.run_ng_only = on,
             C::OpenReference { path } => {
                 #[cfg(feature = "native")]
                 {

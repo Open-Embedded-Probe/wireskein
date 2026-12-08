@@ -820,6 +820,66 @@ async function showResult(x: RunResult) {
   cmd({ ShowSection: x.section });
 }
 
+/** The run's results and the recording's verdicts listed only where NG. */
+function NgOnly() {
+  return (
+    <label class="small">
+      <input type="checkbox" data-ng-only checked={!!st()?.run_ng_only} onChange={(e) => cmd({ RunNgOnly: e.currentTarget.checked })} />{' '}
+      {t('ui.ng_only')}
+    </label>
+  );
+}
+
+/** A row of the recording's verdicts (`Session::verdict_rows`). */
+interface VerdictRow {
+  section: number;
+  part: number;
+  here: boolean;
+  at: string;
+  length: string;
+  path: string;
+  status: string;
+  ng: boolean;
+  check: string;
+  reason: string;
+}
+
+/** No run open: the verdicts the recording keeps (verify/verdicts.json), a check a row; a click shows the section
+ * (its part opened first when another is in view). */
+function Verdicts() {
+  const v = () => st()?.verdicts;
+  return (
+    <>
+      <p class="dim small">{t('ui.verdicts_hint')}</p>
+      <div class="row">
+        <button onClick={() => runId('run.prev_ng')}>{t('run.prev_ng')}</button>
+        <button onClick={() => runId('run.next_ng')}>{t('run.next_ng')}</button>
+        <NgOnly />
+      </div>
+      <table class="grid" data-verdicts>
+        <thead>
+          <tr>
+            <th>{t('col.status')}</th>
+            <Show when={v()?.parts}><th>{t('doc.part')}</th></Show>
+            <th>{t('col.time')}</th><th>{t('col.duration')}</th><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('ui.reason')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={v()?.rows ?? []}>
+            {(x: VerdictRow) => (
+              <tr class={{ ng: x.ng, link: true }} onClick={() => cmd({ ShowSection: x.section })}>
+                <td>{x.status}</td>
+                <Show when={v()?.parts}><td>{x.part}</td></Show>
+                <td>{x.at}</td><td>{x.length}</td><td>{x.path}</td><td>{x.check}</td><td>{x.reason}</td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 /** The test run (served by `wireskein gui`, or none): its summary, its captures, the NG steps, its results (a click
  * shows the section); its sections are the bands on the time axis. */
 export function RunPanel() {
@@ -828,12 +888,14 @@ export function RunPanel() {
     <Show
       when={r()}
       fallback={
-        <>
+        <Show when={st()?.verdicts} fallback={<>
           <p class="dim">{t('ui.no_run')}</p>
           <Show when={served()?.runs} fallback={<p class="dim small">{t('web.run_native')}</p>}>
             <p class="small"><a href="/browse" target="_blank">{t('web.run_browse')}</a></p>
           </Show>
-        </>
+        </>}>
+          <Verdicts />
+        </Show>
       }
     >
       <p class="small dim">{r().dir}</p>
@@ -868,11 +930,12 @@ export function RunPanel() {
         <button onClick={() => runId('run.prev_ng')}>{t('run.prev_ng')}</button>
         <button onClick={() => runId('run.next_ng')}>{t('run.next_ng')}</button>
         <button onClick={() => cmd('CloseRun')}>{t('ui.close_run')}</button>
+        <NgOnly />
       </div>
       <table class="grid">
         <thead><tr><th>{t('col.status')}</th><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('ui.reason')}</th></tr></thead>
         <tbody>
-          <For each={r().results}>
+          <For each={r().results.filter((x: RunResult) => !st()?.run_ng_only || x.ng)}>
             {(x: RunResult) => (
               <tr class={{ ng: x.ng, link: x.section !== null }} onClick={() => showResult(x)}>
                 <td>{x.status}</td><td>{x.path}</td><td>{x.check}</td><td>{x.reason}</td>

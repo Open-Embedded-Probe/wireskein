@@ -352,6 +352,23 @@ fn run(s: &Session) -> Value {
     })
 }
 
+/// No run open: the verdicts the recording keeps, a check a row (`Session::verdict_rows`), or null when it keeps
+/// none.
+fn verdicts(s: &Session) -> Value {
+    if !s.sections_recorded() {
+        return Value::Null;
+    }
+    let parts = s.doc.as_ref().is_some_and(|d| d.parts.len() > 1);
+    json!({
+        "parts": parts,
+        "rows": s.verdict_rows().iter().map(|x| json!({
+            "section": x.section, "part": x.part, "here": x.here, "at": x.at, "length": x.length, "path": x.path,
+            "status": tr(s, x.status.text_key()), "ng": x.status == wireskein_view::run::RunStatus::Ng,
+            "check": x.check, "reason": x.reason,
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// The state the panels show.
 pub fn state(s: &Session) -> Value {
     json!({
@@ -390,6 +407,8 @@ pub fn state(s: &Session) -> Value {
         },
         "error": s.last_error,
         "run": run(s),
+        "run_ng_only": s.run_ng_only,
+        "verdicts": verdicts(s),
         "reference": reference(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
         "confirm": s.confirm().map(|c| {

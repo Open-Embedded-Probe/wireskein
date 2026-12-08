@@ -169,8 +169,11 @@ pub enum Command {
     /// the next / previous section of the run on this recording whose result is NG
     NextNg,
     PrevNg,
-    /// a section of the run shown (an index of `RunView::sections`)
+    /// a section of the run shown (an index of `RunView::sections`); with no run open, a verdict the recording
+    /// keeps (an index of `Document::verdicts`: its part opened first when another is in view)
     ShowSection(usize),
+    /// the run's results and the recording's verdicts listed only where NG (`Session::verdict_rows`)
+    RunNgOnly(bool),
     /// a second recording opened beside the main one (feature `native`: its path), aligned in time (`compare`:
     /// automatically, `AlignBy::Auto`); its lines under the main one's
     OpenReference {

@@ -1173,6 +1173,10 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
 fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let Some(r) = cx.s.run.clone() else {
+        if cx.s.sections_recorded() {
+            verdicts(ui, cx);
+            return;
+        }
         ui.label(RichText::new(tr(cx, "ui.no_run")).color(pal.dim));
         if ui.button(tr(cx, "ui.open_run")).clicked()
             && let Some(c) = cx.s.command_for("app.open_run")
@@ -1219,8 +1223,17 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
         if ui.button(tr(cx, "ui.close_run")).clicked() {
             cmds.push(Command::CloseRun);
         }
+        let mut ng = cx.s.run_ng_only;
+        if ui.checkbox(&mut ng, tr(cx, "ui.ng_only")).changed() {
+            cmds.push(Command::RunNgOnly(ng));
+        }
     });
     ui.separator();
+    let results: Vec<_> = r
+        .results
+        .iter()
+        .filter(|x| !cx.s.run_ng_only || x.status == RunStatus::Ng)
+        .collect();
     TableBuilder::new(ui)
         .id_salt("run-results")
         .striped(true)
@@ -1238,8 +1251,8 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         })
         .body(|b| {
-            b.rows(18.0, r.results.len(), |mut row| {
-                let x = &r.results[row.index()];
+            b.rows(18.0, results.len(), |mut row| {
+                let x = results[row.index()];
                 row.col(|ui| {
                     ui.colored_label(pal.run(x.status), tr(cx, x.status.text_key()));
                 });
@@ -1261,7 +1274,83 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
         });
-    let _ = RunStatus::None;
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// No run open: the verdicts the recording keeps (`verify/verdicts.json`), a check a row (a click shows its
+/// section, opening its part first), NG only if asked; Next / previous NG as the run's.
+fn verdicts(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let mut cmds = vec![];
+    ui.label(RichText::new(tr(cx, "ui.verdicts_hint")).color(pal.dim));
+    ui.horizontal(|ui| {
+        for id in ["run.prev_ng", "run.next_ng"] {
+            let name = wireskein_view::command::info(id)
+                .map(|c| c.label(cx.s.lang))
+                .unwrap_or(id);
+            if ui.button(name).clicked()
+                && let Some(c) = cx.s.command_for(id)
+            {
+                cmds.push(c);
+            }
+        }
+        let mut ng = cx.s.run_ng_only;
+        if ui.checkbox(&mut ng, tr(cx, "ui.ng_only")).changed() {
+            cmds.push(Command::RunNgOnly(ng));
+        }
+    });
+    ui.separator();
+    let rows = cx.s.verdict_rows();
+    let parts = cx.s.doc.as_ref().is_some_and(|d| d.parts.len() > 1);
+    let mut t = TableBuilder::new(ui)
+        .id_salt("verdicts")
+        .striped(true)
+        .resizable(true)
+        .sense(egui::Sense::click())
+        .column(Column::auto().at_least(70.0));
+    if parts {
+        t = t.column(Column::auto().at_least(40.0));
+    }
+    t.column(Column::auto().at_least(90.0))
+        .column(Column::auto().at_least(70.0))
+        .column(Column::auto().at_least(140.0))
+        .column(Column::auto().at_least(70.0))
+        .column(Column::remainder())
+        .header(18.0, |mut h| {
+            let mut heads = vec!["col.status"];
+            if parts {
+                heads.push("doc.part");
+            }
+            heads.extend(["col.time", "col.duration", "ui.section", "ui.check", "ui.reason"]);
+            for k in heads {
+                h.col(|ui| {
+                    ui.strong(tr(cx, k));
+                });
+            }
+        })
+        .body(|b| {
+            b.rows(18.0, rows.len(), |mut row| {
+                let x = &rows[row.index()];
+                row.col(|ui| {
+                    ui.colored_label(pal.run(x.status), tr(cx, x.status.text_key()));
+                });
+                if parts {
+                    row.col(|ui| {
+                        ui.label(x.part.to_string());
+                    });
+                }
+                for v in [&x.at, &x.length, &x.path, &x.check, &x.reason] {
+                    row.col(|ui| {
+                        ui.label(v.as_str());
+                    });
+                }
+                if row.response().clicked() {
+                    cmds.push(Command::ShowSection(x.section));
+                }
+            });
+        });
     for c in cmds {
         cx.run(c);
     }

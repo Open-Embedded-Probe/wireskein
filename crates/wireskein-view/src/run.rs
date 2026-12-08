@@ -65,6 +65,28 @@ pub struct RunSection {
     /// the worst status of its results on this capture
     pub status: RunStatus,
     pub why: String,
+    /// its checks (a recording's own verdicts: `verdicts_of`; a run's are in `RunView::results`, so empty there)
+    pub checks: Vec<RunResult>,
+}
+
+/// A row of the table of a recording's verdicts (`Session::verdict_rows`): a check of a section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerdictRow {
+    /// the section: its index in `Document::verdicts` (`Command::ShowSection`)
+    pub section: usize,
+    /// its part (its number in the file), and whether that is the part in view
+    pub part: usize,
+    pub here: bool,
+    /// where it starts (under the time base on the part in view; else from its part's start) and how long it is
+    pub at: String,
+    pub length: String,
+    pub path: String,
+    /// the section's worst status, and the check's
+    pub section_status: RunStatus,
+    pub status: RunStatus,
+    /// the check (empty: a section of no checks) and why it is so
+    pub check: String,
+    pub reason: String,
 }
 
 /// A run opened.
@@ -185,6 +207,7 @@ impl RunView {
                     part: x["part"].as_i64().unwrap_or(0).max(0) as usize,
                     window,
                     why: s(&x["why"]),
+                    checks: vec![],
                 }
             })
             .collect();
@@ -268,6 +291,7 @@ pub fn place_sections_with(
                 window,
                 status,
                 why: s.why,
+                checks: vec![],
             });
         }
         Ok(sections)
@@ -303,6 +327,20 @@ pub fn verdicts_of(data: &[u8]) -> Vec<RunSection> {
         .filter_map(|v| {
             let t = v["t"].as_f64()?.round() as Tick;
             let end = v["end"].as_f64().map_or(t, |e| e.round() as Tick);
+            let path = s(&v["path"]);
+            let checks: Vec<RunResult> = v["checks"]
+                .as_array()
+                .map(|a| a.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .map(|c| RunResult {
+                    path: path.clone(),
+                    capture: None,
+                    check: s(&c["check"]),
+                    status: RunStatus::of(c["status"].as_str().unwrap_or("")),
+                    reason: s(&c["reason"]),
+                })
+                .collect();
             let why = v["checks"]
                 .as_array()
                 .map(|a| a.as_slice())
@@ -315,12 +353,13 @@ pub fn verdicts_of(data: &[u8]) -> Vec<RunSection> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Some(RunSection {
-                path: s(&v["path"]),
+                path,
                 file: None,
                 part: v["part"].as_u64().unwrap_or(0) as usize,
                 window: Some((t.min(end), t.max(end))),
                 status: RunStatus::of(v["status"].as_str().unwrap_or("")),
                 why,
+                checks,
             })
         })
         .collect()

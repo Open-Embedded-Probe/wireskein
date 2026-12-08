@@ -692,8 +692,8 @@ function check(ok, what) {
 }
 
 // 5. served by `wireskein gui` (Python's server, the app as dist/): a temporary copy of a recording given a marker
-// and a note and saved back in place (read back with Python), a run opened with its verification, two recordings
-// compared from the list's choice
+// and a note and saved back in place (read back with Python), a run opened with its verification, its verdicts
+// marked into its capture and listed with the capture alone, two recordings compared from the list's choice
 if (python) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-gui-'));
   const data = path.join(here, '..', '..', 'tests', 'data');
@@ -841,6 +841,29 @@ if (python) {
     const p = await page.evaluate(() => window.__wsk.runProgressLast());
     check(!!p && p.judged[1] > 0 && p.judged[0] === p.judged[1] && p.progress === 1,
       `served-run: the verification's progress polled (${JSON.stringify(p)})`);
+    await page.close();
+  }
+
+  // the run's verdicts written into its capture (verify --mark): the capture opened alone lists them in the run panel
+  {
+    const r = spawnSync(python, ['-m', 'wireskein', 'verify', path.join(tmp, 'run1'), '--mark'], { encoding: 'utf8' });
+    check(r.status === 0 || r.status === 1, `served-verdicts: verify --mark (${r.status}: ${r.stderr.slice(0, 200)})`);
+    const page = await open('', 'served-verdicts', at('/?file=/files/run1/c0001.wireskein'));
+    const v = await until(() => page.evaluate(() => window.__wsk.state()?.verdicts));
+    check(!!v && v.rows.length > 0, `served-verdicts: the recording's verdicts as rows (${v?.rows.length})`);
+    await page.evaluate(() => window.__wsk.showPanel('run'));
+    const shown = await until(() => page.evaluate(() => document.querySelectorAll('table[data-verdicts] tbody tr').length));
+    check(shown === v?.rows.length, `served-verdicts: listed in the run panel (${shown})`);
+    const t0 = await page.evaluate(() => window.__wsk.state()?.views?.length);
+    await page.evaluate(() => document.querySelector('table[data-verdicts] tbody tr')?.click());
+    check(!!t0 && !(await page.evaluate(() => window.__wsk.state()?.error)), 'served-verdicts: a row clicked shows its section');
+    await page.evaluate(() => document.querySelector('input[data-ng-only]')?.click());
+    const ng = v ? v.rows.filter((x) => x.ng).length : -1;
+    check(
+      await until(() => page.evaluate((n) => window.__wsk.state()?.run_ng_only === true
+        && document.querySelectorAll('table[data-verdicts] tbody tr').length === n, ng)),
+      `served-verdicts: NG only (${ng})`,
+    );
     await page.close();
   }
 
