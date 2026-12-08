@@ -1964,6 +1964,128 @@ fn the_analog_lines_as_csv_too() {
 }
 
 #[test]
+fn an_analog_lines_probe_and_offset() {
+    // 0.5 V a sample, every 4 ticks from tick 1; a ×10 probe and 1 V on top: shown, measured and written so
+    let cap = clock_and_glitch();
+    let mut d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    let vals: Vec<f32> = (0..2500).map(|k| k as f32 * 0.5).collect();
+    d.analog
+        .push(wireskein_view::analog::AnalogLine::new("A0", "V", 1.0, 4.0, vals));
+    let mut s = Session::new();
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::SetAnalogRange {
+        key: "A0".into(),
+        range: "0..100".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogProbe {
+        key: "A0".into(),
+        probe: "x10".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogOffset {
+        key: "A0".into(),
+        offset: "+1".into(),
+    })
+    .unwrap();
+    let st = s.layout.style("A0").unwrap();
+    assert_eq!((st.probe, st.offset), (Some(10.0), Some(1.0)));
+    // the scale set moved with them: the same part of the waveform in view
+    assert_eq!(st.range, Some([1.0, 1001.0]));
+    // kept in view/layout.json
+    let j = serde_json::to_value(&s.layout).unwrap();
+    let c = j["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "A0")
+        .unwrap();
+    assert_eq!((c["probe"].as_f64(), c["offset"].as_f64()), (Some(10.0), Some(1.0)));
+    // shown
+    s.apply(Command::SetAnalogRange {
+        key: "A0".into(),
+        range: String::new(),
+    })
+    .unwrap();
+    s.apply(Command::Fit).unwrap();
+    let sc = s.scene(V, 7.0).unwrap();
+    let (min, max) = sc
+        .lanes
+        .iter()
+        .find_map(|l| match &l.content {
+            wireskein_view::scene::LaneContent::Analog { min, max, .. } => Some((*min, *max)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((min, max), (1.0, 12496.0));
+    // written
+    s.apply(Command::HideChannel {
+        key: "clk".into(),
+        hidden: true,
+    })
+    .unwrap();
+    s.apply(Command::SelectRange { t0: 2995, t1: 3002 }).unwrap();
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert_eq!(
+        text,
+        "time_s,tick,g,A0 (V)\n0.002995000000,2995,0,3741.0\n0.002997000000,2997,0,3746.0\n\
+         0.003000000000,3000,1,3746.0\n0.003001000000,3001,1,3751.0\n"
+    );
+    // measured
+    s.apply(Command::ClearRange).unwrap();
+    s.apply(Command::Measure(wireskein_view::stats::MeasureCmd::On(true)))
+        .unwrap();
+    s.apply(Command::Measure(wireskein_view::stats::MeasureCmd::Scope(
+        wireskein_view::stats::Scope::Whole,
+    )))
+    .unwrap();
+    let max = |s: &Session| {
+        let v = s.measure_view();
+        let a = v.lines.iter().find(|l| l.name == "A0").unwrap().clone();
+        a.values.iter().find(|x| x.0 == "Max").map(|x| x.1.clone())
+    };
+    assert_eq!(max(&s).as_deref(), Some("12496.0000 V"));
+    // refused: 0, words; empty: as the samples are
+    assert!(
+        s.apply(Command::SetAnalogProbe {
+            key: "A0".into(),
+            probe: "0".into()
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(Command::SetAnalogOffset {
+            key: "A0".into(),
+            offset: "a lot".into()
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(Command::SetAnalogProbe {
+            key: "g".into(),
+            probe: "10".into()
+        })
+        .is_err()
+    );
+    for c in [
+        Command::SetAnalogProbe {
+            key: "A0".into(),
+            probe: String::new(),
+        },
+        Command::SetAnalogOffset {
+            key: "A0".into(),
+            offset: String::new(),
+        },
+    ] {
+        s.apply(c).unwrap();
+    }
+    assert_eq!(max(&s).as_deref(), Some("1249.5000 V"));
+}
+
+#[test]
 fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
     // g: a pulse 3000-3100, a 2-tick glitch at 5000, a pulse 7000-7400 (1 MHz: a tick a microsecond)
     let mut s = open(clock_and_glitch());

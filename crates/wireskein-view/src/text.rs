@@ -424,6 +424,24 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.check", "Check", "確かめ"),
     ("ui.reason", "Why", "理由"),
     ("ui.ng_only", "NG only", "NG だけ"),
+    ("ui.analog_probe", "Probe", "プローブ"),
+    (
+        "ui.analog_probe_hint",
+        "The probe's attenuation: the samples times this (10 for a ×10 probe; empty: 1), in the waveform, the measurements and CSV",
+        "プローブの減衰比: サンプルにこれを掛ける（×10 のプローブなら 10、空なら 1）。波形・測定・CSV に効く",
+    ),
+    ("ui.analog_offset", "Offset", "オフセット"),
+    (
+        "ui.analog_offset_hint",
+        "Added after the probe's factor, in the line's unit (empty: 0)",
+        "プローブの比を掛けた後に足す。線の単位で（空なら 0）",
+    ),
+    (
+        "msg.analog_probe",
+        "A probe's attenuation is a number above 0",
+        "プローブの減衰比は 0 より大きい数",
+    ),
+    ("msg.analog_offset", "An offset is a number", "オフセットは数"),
     ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),
     (
         "ui.csv_every_hint",

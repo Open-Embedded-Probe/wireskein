@@ -117,6 +117,12 @@ pub struct ChannelStyle {
     /// and most); values beyond are drawn at the edge
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f64; 2]>,
+    /// an analog line's probe attenuation: its samples times this (10 for a ×10 probe; above 0; None: 1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<f64>,
+    /// an analog line's offset, in its unit, added after the probe's factor (None: 0)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
 }
 
 impl ChannelStyle {
@@ -243,6 +249,8 @@ impl Layout {
                     analog,
                     glitch_s: None,
                     range: None,
+                    probe: None,
+                    offset: None,
                 });
                 self.order.push(RowKey::Channel(name));
             }
@@ -458,6 +466,34 @@ pub fn parse_range(text: &str) -> Option<Option<[f64; 2]>> {
         return None;
     }
     Some(Some([lo, hi]))
+}
+
+/// A probe's attenuation as typed ("10", "x10", "×10", "10x"; empty: none); None when not a number above 0.
+pub fn parse_probe(text: &str) -> Option<Option<f64>> {
+    let t = text.trim();
+    let t = t.strip_prefix(['x', 'X', '×']).unwrap_or(t);
+    let t = t.strip_suffix(['x', 'X', '×']).unwrap_or(t).trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    let v: f64 = t.parse().ok().filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    Some((v != 1.0).then_some(v))
+}
+
+/// An offset as typed ("-1.5", "+0.2"; empty: none); None when not a number.
+pub fn parse_offset(text: &str) -> Option<Option<f64>> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(None);
+    }
+    let v: f64 = t
+        .strip_prefix('+')
+        .unwrap_or(t)
+        .trim()
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite())?;
+    Some((v != 0.0).then_some(v))
 }
 
 /// A scale as typed back ("0..3.3").

@@ -19,8 +19,13 @@ pub struct AnalogLine {
     pub values: Vec<f32>,
     /// level k: bands of 4^(k+1) samples
     levels: Vec<Vec<Band>>,
+    /// its samples' least and most, as they are (`lo` / `hi`: as shown)
     pub min: f32,
     pub max: f32,
+    /// what is shown, measured and written of a sample v: v × gain + offset (a probe's attenuation and an offset,
+    /// `ChannelStyle::probe` / `offset`, set by the session: `set_map`); the samples kept as they are
+    pub gain: f32,
+    pub offset: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +75,26 @@ impl AnalogLine {
             levels,
             min: lo,
             max: hi,
+            gain: 1.0,
+            offset: 0.0,
         }
+    }
+
+    /// A sample's value as shown (`gain`, `offset`).
+    pub fn map(&self, v: f32) -> f32 {
+        v * self.gain + self.offset
+    }
+    /// Its least and most value as shown.
+    pub fn lo(&self) -> f32 {
+        self.map(self.min)
+    }
+    pub fn hi(&self) -> f32 {
+        self.map(self.max)
+    }
+    /// The gain (above 0) and offset applied to its samples as shown.
+    pub fn set_map(&mut self, gain: f64, offset: f64) {
+        self.gain = gain as f32;
+        self.offset = offset as f32;
     }
 
     /// The summary's levels, to move the line to another thread or wasm instance (`from_parts` makes it again
@@ -102,10 +126,12 @@ impl AnalogLine {
             levels,
             min: lo,
             max: hi,
+            gain: 1.0,
+            offset: 0.0,
         }
     }
 
-    /// The least and most value of its samples in ticks [t0, t1] (None: no sample there).
+    /// The least and most value of its samples (as shown) in ticks [t0, t1] (None: no sample there).
     pub fn extent_in(&self, t0: f64, t1: f64) -> Option<(f32, f32)> {
         let n = self.values.len();
         let s0 = ((t0 - self.t0) / self.dt).floor().max(0.0) as usize;
@@ -113,7 +139,7 @@ impl AnalogLine {
         let v = self.values.get(s0..s1.max(s0))?;
         let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)?;
         let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)?;
-        Some((lo, hi))
+        Some((self.map(lo), self.map(hi)))
     }
 
     pub fn end_tick(&self) -> Tick {
@@ -134,7 +160,7 @@ impl AnalogLine {
             let b = (s1 + 1).min(n);
             return AnalogView::Points(
                 (a..b)
-                    .map(|i| (vp.x_of(self.t0 + i as f64 * self.dt), self.values[i]))
+                    .map(|i| (vp.x_of(self.t0 + i as f64 * self.dt), self.map(self.values[i])))
                     .collect(),
             );
         }
@@ -184,6 +210,15 @@ impl AnalogLine {
             for (j, &band) in src.iter().enumerate().take(b).skip(a) {
                 let t = self.t0 + (j * per) as f64 * self.dt;
                 put(((t - vp.t0) / vp.tpp).floor(), band);
+            }
+        }
+        if self.gain != 1.0 || self.offset != 0.0 {
+            for b in out.iter_mut().flatten() {
+                *b = Band {
+                    min: self.map(b.min),
+                    max: self.map(b.max),
+                    mean: self.map(b.mean),
+                };
             }
         }
         AnalogView::Bands(out)

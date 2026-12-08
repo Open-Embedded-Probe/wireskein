@@ -564,7 +564,7 @@ impl AnalogScan {
         let n = l.values.len();
         let s0 = (((a as f64 - l.t0) / l.dt).ceil().max(0.0) as usize).min(n);
         let s1 = (((b as f64 - l.t0) / l.dt).ceil().max(0.0) as usize).min(n);
-        let values: Arc<[f32]> = l.values[s0..s1.max(s0)].into();
+        let values: Arc<[f32]> = l.values[s0..s1.max(s0)].iter().map(|&v| l.map(v)).collect();
         Some(AnalogScan {
             values,
             t0: l.t0 + s0 as f64 * l.dt,

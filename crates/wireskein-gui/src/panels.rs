@@ -762,6 +762,54 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                         {
                             cmds.push(Command::FitAnalog { key: k.clone() });
                         }
+                        if c.analog {
+                            // the probe's attenuation and an offset: typed, sent when the field is left
+                            let fields = [
+                                (
+                                    "probe",
+                                    c.probe.map(|v| format!("×{v}")),
+                                    "ui.analog_probe",
+                                    "ui.analog_probe_hint",
+                                ),
+                                (
+                                    "offset",
+                                    c.offset.map(|v| format!("{v:+}")),
+                                    "ui.analog_offset",
+                                    "ui.analog_offset_hint",
+                                ),
+                            ];
+                            for (what, cur, name, hint) in fields {
+                                let cur = cur.unwrap_or_default();
+                                let fid = egui::Id::unique((what, k.as_str()));
+                                let mut text: String = ui.data(|d| d.get_temp(fid)).unwrap_or_else(|| cur.clone());
+                                let r = ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut text)
+                                            .hint_text(tr(cx, name))
+                                            .desired_width(52.0),
+                                    )
+                                    .on_hover_text(format!("{}: {}", tr(cx, name), tr(cx, hint)));
+                                if r.changed() {
+                                    ui.data_mut(|d| d.insert_temp(fid, text.clone()));
+                                }
+                                if r.lost_focus() {
+                                    ui.data_mut(|d| d.remove::<String>(fid));
+                                    if text.trim() != cur {
+                                        cmds.push(if what == "probe" {
+                                            Command::SetAnalogProbe {
+                                                key: k.clone(),
+                                                probe: text,
+                                            }
+                                        } else {
+                                            Command::SetAnalogOffset {
+                                                key: k.clone(),
+                                                offset: text,
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         let mut shown = !c.hidden;
                         if ui.checkbox(&mut shown, tr(cx, "ui.shown")).changed() {
                             cmds.push(Command::HideChannel {

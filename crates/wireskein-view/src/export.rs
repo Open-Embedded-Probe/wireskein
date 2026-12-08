@@ -81,7 +81,7 @@ pub fn changes_csv(
             if t >= b {
                 break;
             }
-            let v = v as f64;
+            let v = x.map(v) as f64;
             if t <= a {
                 before = Some(v);
             } else {

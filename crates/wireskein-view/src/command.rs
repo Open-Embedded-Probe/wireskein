@@ -444,6 +444,17 @@ pub enum Command {
         key: String,
         range: String,
     },
+    /// an analog line's probe attenuation ("10", "x10"; empty: none) and its offset in its unit ("-1.5"; empty:
+    /// none): its values shown, measured and written as the samples × probe + offset (`ChannelStyle::probe`,
+    /// `offset`, kept in view/layout.json)
+    SetAnalogProbe {
+        key: String,
+        probe: String,
+    },
+    SetAnalogOffset {
+        key: String,
+        offset: String,
+    },
     /// an analog line's vertical scale zoomed by `zoom` (above 1: in) about the value at `at` (0 its lane's foot, 1
     /// its top), then moved by `pan` lane heights (positive: the waveform up), from the scale it has (set, else its
     /// data's) (`analog::scaled`; a drag or the wheel on the lane)

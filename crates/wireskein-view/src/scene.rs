@@ -309,7 +309,7 @@ impl Session {
                     // its vertical scale as set, else its data's
                     let (min, max) = match self.layout.style(&a.name).and_then(|c| c.range) {
                         Some([lo, hi]) => (lo as f32, hi as f32),
-                        None => (a.min, a.max),
+                        None => (a.lo(), a.hi()),
                     };
                     LaneContent::Analog {
                         view: a.read_view(&vp),

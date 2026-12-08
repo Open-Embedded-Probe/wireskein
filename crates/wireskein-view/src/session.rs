@@ -1966,6 +1966,7 @@ impl Session {
         for l in &mut self.lists {
             l.invalidate();
         }
+        analog_maps(&self.layout, &mut doc);
         self.tiles.clear();
         self.glitch_lines.clear();
         let names: Vec<String> = doc.lines.iter().map(|l| l.name.clone()).collect();
@@ -3228,6 +3229,16 @@ impl Session {
                     .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_range", self.lang), range.trim()))?;
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range = r;
             }
+            C::SetAnalogProbe { key, probe } => {
+                let v = crate::layout::parse_probe(&probe)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_probe", self.lang), probe.trim()))?;
+                self.set_analog_map(&key, |c| c.probe = v)?;
+            }
+            C::SetAnalogOffset { key, offset } => {
+                let v = crate::layout::parse_offset(&offset)
+                    .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_offset", self.lang), offset.trim()))?;
+                self.set_analog_map(&key, |c| c.offset = v)?;
+            }
             C::ScaleAnalog { key, zoom, at, pan } => {
                 let [lo, hi] = self.analog_scale(&key)?;
                 let r = crate::analog::scaled(lo, hi, zoom, at, pan);
@@ -3417,6 +3428,29 @@ impl Session {
     }
 
     /// An analog line's vertical scale as drawn: the one set, else its data's least and most.
+    /// An analog line's probe or offset changed: its vertical scale moved with it (the same part of the waveform
+    /// in view), its values as shown and the measurements made again.
+    fn set_analog_map(&mut self, key: &str, set: impl FnOnce(&mut crate::layout::ChannelStyle)) -> Result<(), String> {
+        let c = self.layout.style_mut(key).ok_or(format!("no channel {key}"))?;
+        if !c.analog {
+            return Err(format!("{key} is not an analog line"));
+        }
+        let (g0, o0) = (c.probe.unwrap_or(1.0), c.offset.unwrap_or(0.0));
+        set(c);
+        let (g1, o1) = (c.probe.unwrap_or(1.0), c.offset.unwrap_or(0.0));
+        if let Some(r) = c.range.as_mut() {
+            // value v shown before is (v - o0) / g0 as a sample: shown now as that × g1 + o1
+            let f = |v: f64| (v - o0) / g0 * g1 + o1;
+            *r = crate::analog::tidy([f(r[0]), f(r[1])]);
+        }
+        if let Some(d) = self.doc.as_mut() {
+            analog_maps(&self.layout, d);
+        }
+        self.tiles.clear();
+        self.measures.key = None;
+        Ok(())
+    }
+
     fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {
         if let Some(r) = self.layout.style(key).and_then(|c| c.range) {
             return Ok(r);
@@ -3427,7 +3461,7 @@ impl Session {
             .iter()
             .find(|a| a.name == key)
             .ok_or(format!("no analog line {key}"))?;
-        Ok([a.min as f64, (a.max as f64).max(a.min as f64 + 1e-6)])
+        Ok([a.lo() as f64, (a.hi() as f64).max(a.lo() as f64 + 1e-6)])
     }
 
     fn check_channels(&self, keys: &[String]) -> Result<(), String> {
@@ -3649,4 +3683,15 @@ pub(crate) fn fit_layout(mut l: Layout, d: &Document) -> Layout {
     }
     l.sync(d);
     l
+}
+
+/// Each analog line of `doc` shown as its style says (`ChannelStyle::probe`, `offset`).
+fn analog_maps(layout: &Layout, doc: &mut Document) {
+    for a in &mut doc.analog {
+        let (g, o) = layout
+            .style(&a.name)
+            .map(|c| (c.probe.unwrap_or(1.0), c.offset.unwrap_or(0.0)))
+            .unwrap_or((1.0, 0.0));
+        a.set_map(g, o);
+    }
 }

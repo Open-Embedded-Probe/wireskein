@@ -186,6 +186,8 @@ export function ChannelsPanel() {
                       >
                         <input class="range" style={{ width: '5.5em' }} title={`${t('ui.analog_range')}: ${t('ui.analog_range_hint')}`} placeholder={t('ui.analog_range_short')} value={c()?.range ? `${c().range[0]}..${c().range[1]}` : ''} onChange={(e) => cmd({ SetAnalogRange: { key: k, range: e.currentTarget.value } })} />
                         <button class="fit" title={t('ui.analog_fit_hint')} onClick={() => cmd({ FitAnalog: { key: k } })}>{t('ui.analog_fit')}</button>
+                        <input class="probe" style={{ width: '4em' }} title={`${t('ui.analog_probe')}: ${t('ui.analog_probe_hint')}`} placeholder={t('ui.analog_probe')} value={c()?.probe ? `×${c().probe}` : ''} onChange={(e) => cmd({ SetAnalogProbe: { key: k, probe: e.currentTarget.value } })} />
+                        <input class="offset" style={{ width: '4em' }} title={`${t('ui.analog_offset')}: ${t('ui.analog_offset_hint')}`} placeholder={t('ui.analog_offset')} value={c()?.offset ? `${c().offset > 0 ? '+' : ''}${c().offset}` : ''} onChange={(e) => cmd({ SetAnalogOffset: { key: k, offset: e.currentTarget.value } })} />
                       </Show>
                     </td>
                     <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>
