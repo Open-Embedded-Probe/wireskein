@@ -244,6 +244,7 @@ fn analog_values_and_times_between_levels() {
         lo: 0.2,
         hi: 0.8,
         absolute: true,
+        of_view: false,
     })))
     .unwrap();
     let t = s.measures.table.as_ref().unwrap();
@@ -256,10 +257,62 @@ fn analog_values_and_times_between_levels() {
         s.apply(Command::Measure(MeasureCmd::Levels(Levels {
             lo: 0.1,
             hi: 1.5,
-            absolute: false
+            absolute: false,
+            of_view: false,
         })))
         .is_err()
     );
+    // shares of the scale shown: 0..2 shown, 10 % to 40 % of it is 0.2 to 0.8 again
+    s.apply(Command::SetAnalogRange {
+        key: "A0".into(),
+        range: "0..2".into(),
+    })
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Levels(Levels {
+        lo: 0.1,
+        hi: 0.4,
+        absolute: false,
+        of_view: true,
+    })))
+    .unwrap();
+    let t = s.measures.table.as_ref().unwrap();
+    let LineStats::Analog(a) = &t.lines.iter().find(|l| l.0 == "A0").unwrap().2 else {
+        panic!()
+    };
+    assert!(
+        (a.lo_level - 0.2).abs() < 1e-9 && (a.hi_level - 0.8).abs() < 1e-9,
+        "{a:?}"
+    );
+    assert!((a.rise.mean - 6.0).abs() < 1e-5, "{:?}", a.rise);
+    // the scale moved: measured again on it (-2..2: 10 % to 40 % is -1.6 to -0.4, no crossing)
+    s.apply(Command::SetAnalogRange {
+        key: "A0".into(),
+        range: "-2..2".into(),
+    })
+    .unwrap();
+    let t = s.measures.table.as_ref().unwrap();
+    let LineStats::Analog(a) = &t.lines.iter().find(|l| l.0 == "A0").unwrap().2 else {
+        panic!()
+    };
+    assert!((a.lo_level + 1.6).abs() < 1e-9 && a.rise.n == 0, "{a:?}");
+    // without a range set: the data's 0..1, so 0.1 to 0.4
+    s.apply(Command::SetAnalogRange {
+        key: "A0".into(),
+        range: String::new(),
+    })
+    .unwrap();
+    let t = s.measures.table.as_ref().unwrap();
+    let LineStats::Analog(a) = &t.lines.iter().find(|l| l.0 == "A0").unwrap().2 else {
+        panic!()
+    };
+    assert!(
+        (a.lo_level - 0.1).abs() < 1e-9 && (a.hi_level - 0.4).abs() < 1e-9,
+        "{a:?}"
+    );
+    // its JSON as the web app sends it (of_view left out: false)
+    let l: Levels = serde_json::from_str(r#"{"lo": 0.1, "hi": 0.9, "absolute": false}"#).unwrap();
+    assert!(!l.of_view);
+    s.apply(Command::Measure(MeasureCmd::Levels(l))).unwrap();
     let v = s.measure_view();
     let a0 = v.lines.iter().find(|l| l.name == "A0").unwrap();
     assert!(a0.analog);

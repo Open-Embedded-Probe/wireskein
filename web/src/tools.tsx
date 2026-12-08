@@ -143,14 +143,15 @@ export function StatsPanel() {
   const chosen = (n: string) => !m()?.lines || m().lines.includes(n);
   const [lo, setLo] = signal('');
   const [hi, setHi] = signal('');
-  const levels = () => m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false };
+  const levels = () => m()?.levels ?? { lo: 0.1, hi: 0.9, absolute: false, of_view: false };
   const shownLevel = (x: number) => (levels().absolute ? String(x) : String(Math.round(x * 1000) / 10));
-  const setLevels = (absolute: boolean) => {
+  // shares of the range measured, shares of the scale shown (of_view), or values
+  const setLevels = (absolute: boolean, of_view = !absolute && !!levels().of_view) => {
     const a = Number(lo() || shownLevel(levels().lo));
     const b = Number(hi() || shownLevel(levels().hi));
     if (!Number.isFinite(a) || !Number.isFinite(b)) return;
     const same = absolute === levels().absolute;
-    cmd({ Measure: { Levels: same ? { lo: absolute ? a : a / 100, hi: absolute ? b : b / 100, absolute } : { ...(absolute ? { lo: levels().lo, hi: levels().hi } : { lo: 0.1, hi: 0.9 }), absolute } } });
+    cmd({ Measure: { Levels: same ? { lo: absolute ? a : a / 100, hi: absolute ? b : b / 100, absolute, of_view } : { ...(absolute ? { lo: levels().lo, hi: levels().hi } : { lo: 0.1, hi: 0.9 }), absolute, of_view } } });
     setLo('');
     setHi('');
   };
@@ -200,7 +201,8 @@ export function StatsPanel() {
           <input class="num" data-level="lo" value={lo() || shownLevel(levels().lo)} onInput={(e) => setLo(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && setLevels(levels().absolute)} />
           –
           <input class="num" data-level="hi" value={hi() || shownLevel(levels().hi)} onInput={(e) => setHi(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && setLevels(levels().absolute)} />
-          <button class={{ on: !levels().absolute }} onClick={() => setLevels(false)}>{t('stats.levels_share')}</button>
+          <button class={{ on: !levels().absolute && !levels().of_view }} onClick={() => setLevels(false, false)}>{t('stats.levels_share')}</button>
+          <button class={{ on: !levels().absolute && !!levels().of_view }} data-levels-view title={t('stats.levels_view_hint')} onClick={() => setLevels(false, true)}>{t('stats.levels_view')}</button>
           <button class={{ on: levels().absolute }} onClick={() => setLevels(true)}>{t('stats.levels_abs')}</button>
           <button onClick={() => setLevels(levels().absolute)}>{t('stats.set')}</button>
         </div>

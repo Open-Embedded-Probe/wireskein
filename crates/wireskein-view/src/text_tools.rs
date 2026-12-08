@@ -48,6 +48,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("stats.lo", "Low level", "下のレベル"),
     ("stats.hi", "High level", "上のレベル"),
     ("stats.levels_share", "% of the range", "範囲の %"),
+    ("stats.levels_view", "% of the scale shown", "表示の縦の %"),
+    (
+        "stats.levels_view_hint",
+        "Shares of each analog line's vertical scale as its lane shows it (the range set, else its data's least and most), not of its range in the stretch measured",
+        "各アナログの線の、レーンが見せている縦の範囲（決めた範囲、なければデータの最小と最大）の割合。測る範囲の中の最小・最大ではなく",
+    ),
     ("stats.levels_abs", "Values", "値"),
     ("stats.set", "Set", "設定"),
     (

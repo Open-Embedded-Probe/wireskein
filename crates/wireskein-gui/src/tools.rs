@@ -476,6 +476,7 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
     let lang = cx.s.lang;
     let tr = |k| wireskein_view::text::tr(k, lang);
     let mut absolute = lv.absolute;
+    let mut of_view = lv.of_view;
     let mut go = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(tr("stats.levels"));
@@ -483,12 +484,28 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
         ui.label("–");
         let b = ui.add(egui::TextEdit::singleline(&mut t.hi).desired_width(56.0));
         go |= (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if ui.selectable_label(!absolute, tr("stats.levels_share")).clicked() && absolute {
+        if ui
+            .selectable_label(!absolute && !of_view, tr("stats.levels_share"))
+            .clicked()
+            && (absolute || of_view)
+        {
             absolute = false;
+            of_view = false;
+            go = true;
+        }
+        if ui
+            .selectable_label(!absolute && of_view, tr("stats.levels_view"))
+            .on_hover_text(tr("stats.levels_view_hint"))
+            .clicked()
+            && (absolute || !of_view)
+        {
+            absolute = false;
+            of_view = true;
             go = true;
         }
         if ui.selectable_label(absolute, tr("stats.levels_abs")).clicked() && !absolute {
             absolute = true;
+            of_view = false;
             go = true;
         }
         go |= ui.small_button(tr("stats.set")).clicked();
@@ -502,7 +519,12 @@ fn levels_row(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
                 t.lo.clear();
                 t.hi.clear();
             }
-            cmds.push(Command::Measure(MeasureCmd::Levels(Levels { lo, hi, absolute })));
+            cmds.push(Command::Measure(MeasureCmd::Levels(Levels {
+                lo,
+                hi,
+                absolute,
+                of_view,
+            })));
         }
     }
 }

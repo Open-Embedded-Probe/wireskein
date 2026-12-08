@@ -483,13 +483,18 @@ impl PulseScan {
 // an analog line
 
 /// The two levels an analog line's rise and fall are timed between (its frequency is counted at their middle, the
-/// two levels its hysteresis): shares of its range in the measured stretch (0.1 and 0.9 by default), or values.
+/// two levels its hysteresis): shares of its range in the measured stretch (0.1 and 0.9 by default), shares of its
+/// vertical scale as shown, or values.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Levels {
     pub lo: f64,
     pub hi: f64,
-    /// lo and hi are values in the line's unit (else shares of its range, 0 to 1)
+    /// lo and hi are values in the line's unit (else shares, 0 to 1)
     pub absolute: bool,
+    /// shares of each line's vertical scale as shown (its range set, else its data's least and most: what its lane
+    /// spans), not of its range in the stretch measured
+    #[serde(default)]
+    pub of_view: bool,
 }
 
 impl Default for Levels {
@@ -498,6 +503,22 @@ impl Default for Levels {
             lo: 0.1,
             hi: 0.9,
             absolute: false,
+            of_view: false,
+        }
+    }
+}
+
+impl Levels {
+    /// The levels of a line whose vertical scale shown is `scale` (`of_view`: as values there; else as they are).
+    pub fn on_scale(self, scale: Option<[f64; 2]>) -> Levels {
+        match scale {
+            Some([a, b]) if self.of_view && !self.absolute => Levels {
+                lo: a + self.lo * (b - a),
+                hi: a + self.hi * (b - a),
+                absolute: true,
+                of_view: false,
+            },
+            _ => self,
         }
     }
 }
@@ -794,6 +815,8 @@ pub(crate) struct MeasureKey {
     digital: Vec<usize>,
     analog: Vec<usize>,
     levels: Levels,
+    /// each analog line's vertical scale shown (`analog`'s order), for levels `of_view` (else empty)
+    scales: Vec<[f64; 2]>,
     limits: Vec<(String, Quantity, Limit)>,
     tick_hz: f64,
     /// the buses measured: their names on the screen and where their values come from
@@ -992,8 +1015,9 @@ impl MeasureWork {
             }
             items.push((l.name.clone(), String::new(), Item::Digital(Box::new(scan))));
         }
-        for &i in &key.analog {
-            if let Some(mut sc) = AnalogScan::new(doc, i, a, b, key.levels) {
+        for (j, &i) in key.analog.iter().enumerate() {
+            let levels = key.levels.on_scale(key.scales.get(j).copied());
+            if let Some(mut sc) = AnalogScan::new(doc, i, a, b, levels) {
                 let l = &doc.analog[i];
                 let checks = AnalogChecks {
                     rise: lim(&l.name, Quantity::Rise, hz),
@@ -1402,17 +1426,37 @@ impl Session {
             .filter(|(n, _)| pick(n))
             .flat_map(|(n, l)| l.limits.iter().map(|(q, x)| (n.clone(), *q, *x)))
             .collect();
+        let analog: Vec<usize> = (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect();
         Some(MeasureKey {
             generation: d.generation,
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
-            analog: (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect(),
+            scales: self.analog_scales(&analog, m.levels),
+            analog,
             levels: m.levels,
             limits,
             tick_hz: d.tick_hz,
             buses: self.key_buses(&|_| true),
             analysis_gen: self.analysis_gen,
         })
+    }
+
+    /// The vertical scale shown of each of the analog lines `analog` (their range set, else their data's least and
+    /// most), for levels `of_view`; else none.
+    fn analog_scales(&self, analog: &[usize], levels: Levels) -> Vec<[f64; 2]> {
+        let Some(d) = self.doc.as_ref().filter(|_| levels.of_view && !levels.absolute) else {
+            return vec![];
+        };
+        analog
+            .iter()
+            .map(|&i| {
+                let a = &d.analog[i];
+                self.layout
+                    .style(&a.name)
+                    .and_then(|c| c.range)
+                    .unwrap_or([a.lo() as f64, a.hi() as f64])
+            })
+            .collect()
     }
 
     /// The buses measured (the setup's) as a table's key holds them, those `pick` keeps by name; one that cannot
@@ -1526,11 +1570,13 @@ impl Session {
             return Err(format!("no line {n}"));
         }
         let pick = |name: &str| lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
+        let analog: Vec<usize> = (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect();
         let key = MeasureKey {
             generation: d.generation,
             range,
             digital: (0..d.lines.len()).filter(|&i| pick(&d.lines[i].name)).collect(),
-            analog: (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect(),
+            scales: self.analog_scales(&analog, self.measures.levels),
+            analog,
             levels: self.measures.levels,
             limits: self
                 .measures
