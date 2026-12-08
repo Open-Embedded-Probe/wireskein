@@ -1313,6 +1313,16 @@ export function PersistPanel() {
             onChange={(e) => cmd({ Persist: { LevelText: e.currentTarget.value } })}
           />
         </label>
+        <label>
+          {t('persist.holdoff')}{' '}
+          <input
+            data-persist-holdoff
+            size="8"
+            placeholder={t('persist.holdoff_none')}
+            value={p()?.holdoff ?? ''}
+            onChange={(e) => cmd({ Persist: { HoldoffText: e.currentTarget.value } })}
+          />
+        </label>
       </div>
       <div class="row wrap">
         <label>
@@ -1366,6 +1376,11 @@ export function PersistPanel() {
           <span data-persist-trigger={v().slope}>
             {t('persist.slope')}: {v().slope === 'Rising' ? '↑' : '↓'} {v().level}
           </span>
+          <Show when={v().holdoff}>
+            <span data-persist-held={v().held}>
+              {t('persist.holdoff')}: {v().holdoff} ({v().held} {t('persist.held')})
+            </span>
+          </Show>
         </div>
         <Show when={v().truncated}>
           <p class="warn small">{t('persist.truncated')}</p>

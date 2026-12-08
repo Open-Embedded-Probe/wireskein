@@ -384,6 +384,11 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level === 1000 && !window.__wsk.state()?.tools?.persist?.view)), 'persist: a level outside the swing crosses nothing');
   await typeIn('input[data-persist-level]', '');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.level == null && !!window.__wsk.state()?.tools?.persist?.view)), 'persist: the level back to the middle');
+  // a holdoff longer than the range: every crossing after the first left out, said; empty: none again
+  await typeIn('input[data-persist-holdoff]', '1 s');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.holdoff != null && window.__wsk.state()?.tools?.persist?.view?.held > 0 && !!document.querySelector('[data-persist-held]'))), 'persist: a holdoff leaves crossings out');
+  await typeIn('input[data-persist-holdoff]', '');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.holdoff == null && window.__wsk.state()?.tools?.persist?.view?.held === 0)), 'persist: no holdoff again');
   // the mask test: the sweeps tested against the band made from them, the band drawn, the count shown; kept; a reach
   // up and down as wide as the line's swing: none failed
   await page.click('input[data-mask-on]');

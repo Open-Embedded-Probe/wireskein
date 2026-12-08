@@ -178,6 +178,8 @@ fn persist(s: &Session) -> Value {
             "truncated": v.truncated,
             "slope": v.slope,
             "level": v.level_text(),
+            "held": v.held,
+            "holdoff": (v.holdoff > 0.0).then(|| wireskein_view::time::fmt_time(v.holdoff / tick_hz)),
             // the level's place down the grid, 0 at its top (None: outside it)
             "level_y": Some(v.y_of(v.level)).filter(|y| (0.0..=1.0).contains(y)),
             "mask": v.mask.as_ref().map(|m| {
@@ -208,6 +210,7 @@ fn persist(s: &Session) -> Value {
         "periods": set.periods,
         "slope": set.slope,
         "level": set.level,
+        "holdoff": set.holdoff.map(|h| wireskein_view::time::fmt_time(h).replace(' ', "")),
         "y": set.y,
         "mask": {
             "on": set.mask.on,

@@ -42,6 +42,8 @@ pub struct ToolsUi {
     pub bus: HashMap<Option<usize>, (Option<BusSource>, String)>,
     /// the persistence panel's trigger level as typed, until sent (None: the level set shown)
     pub persist_level: Option<String>,
+    /// the holdoff as typed, until sent (None: the one set shown)
+    pub persist_holdoff: Option<String>,
     /// the mask's reaches (up and down, each side) as typed, until sent
     pub mask_tol: [Option<String>; 2],
 }
@@ -1875,6 +1877,26 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
         {
             cmds.push(Command::Persist(PersistCmd::LevelText(t)));
         }
+        ui.label(tr(cx, "persist.holdoff"));
+        let mut text = cx.t.tools.persist_holdoff.clone().unwrap_or_else(|| {
+            set.holdoff
+                .map(|h| wireskein_view::time::fmt_time(h).replace(' ', ""))
+                .unwrap_or_default()
+        });
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .desired_width(80.0)
+                .hint_text(tr(cx, "persist.holdoff_none")),
+        );
+        crate::panels::read_as(ui, &r, tr(cx, "persist.holdoff"));
+        if r.changed() {
+            cx.t.tools.persist_holdoff = Some(text.clone());
+        }
+        if r.lost_focus()
+            && let Some(t) = cx.t.tools.persist_holdoff.take()
+        {
+            cmds.push(Command::Persist(PersistCmd::HoldoffText(t)));
+        }
     });
     // the mask test: on or off, its reaches (sent when typed), the band kept or let go
     ui.horizontal_wrapped(|ui| {
@@ -1937,6 +1959,15 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.label(v.range_text());
                 let arrow = if v.slope == Slope::Rising { "↑" } else { "↓" };
                 ui.label(format!("{}: {arrow} {}", tr(cx, "persist.slope"), v.level_text()));
+                if v.holdoff > 0.0 {
+                    ui.label(format!(
+                        "{}: {} ({} {})",
+                        tr(cx, "persist.holdoff"),
+                        wireskein_view::time::fmt_time(v.holdoff / tick_hz),
+                        v.held,
+                        tr(cx, "persist.held")
+                    ));
+                }
             });
             if v.truncated {
                 ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.warn).small());

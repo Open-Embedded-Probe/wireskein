@@ -1,7 +1,8 @@
 //! Persistence (an oscilloscope's persistence for a recording): an analog line's periods drawn over each other. Each
 //! crossing of the trigger's level in the range (the selection's, the view's while none is selected, or the whole
 //! part), rising or falling (`Slope`), the level the middle of its least and most there unless one is set
-//! (`AnalogLine::crossings`, with its hysteresis), starts a sweep of `periods` periods (the median gap between the
+//! (`AnalogLine::crossings`, with its hysteresis), and not within the holdoff after the last one that did
+//! (`PersistSet::holdoff`: a glitch or a runt between two edges not taken as one), starts a sweep of `periods` periods (the median gap between the
 //! crossings) with the crossing at its middle, as a trigger would; every sweep's samples, as shown, joined, are
 //! counted in a grid of `COLS` × `ROWS` cells over the sweep's time and, upward, the range's least to most or the
 //! line's scale as its lane shows it (`YScale`; what is outside it left out, as a screen would). Drawn in both apps
@@ -80,6 +81,10 @@ pub struct PersistSet {
     pub slope: Slope,
     #[serde(default)]
     pub level: Option<f64>,
+    /// the holdoff, in seconds: a crossing within it after the last one that started a sweep starts none (None: every
+    /// crossing starts one)
+    #[serde(default)]
+    pub holdoff: Option<f64>,
     /// the grid's bottom and top
     #[serde(default)]
     pub y: YScale,
@@ -99,6 +104,7 @@ impl Default for PersistSet {
             periods: 2,
             slope: Slope::Rising,
             level: None,
+            holdoff: None,
             y: YScale::Range,
             mask: Default::default(),
             on: false,
@@ -118,6 +124,10 @@ pub enum PersistCmd {
     Level(Option<f64>),
     /// the level as typed: a number, with an SI prefix and the unit or not ("1.65", "300 mV"; empty: the middle)
     LevelText(String),
+    /// the holdoff, in seconds (None: none)
+    Holdoff(Option<f64>),
+    /// it as typed ("800 us", "0.8 ms"; empty: none)
+    HoldoffText(String),
     Y(YScale),
     /// the mask test (`mask`)
     Mask(crate::mask::MaskCmd),
@@ -129,10 +139,14 @@ pub enum PersistCmd {
 pub struct PersistView {
     pub line: String,
     pub unit: String,
-    /// the sweeps drawn, of the crossings found (every `step`-th taken)
+    /// the sweeps drawn, of the crossings found (every `step`-th taken), and the crossings within the holdoff (none
+    /// started)
     pub sweeps: usize,
     pub crossings: usize,
     pub step: usize,
+    pub held: usize,
+    /// the holdoff, in ticks (0: none)
+    pub holdoff: f64,
     /// a period and a sweep, in ticks
     pub period: f64,
     pub span: f64,
@@ -224,18 +238,38 @@ pub struct Counted {
     pub sweeps: usize,
     pub step: usize,
     pub period: f64,
+    /// the crossings within the holdoff
+    pub held: usize,
+}
+
+/// The crossings `ups` (in order) that a trigger with a holdoff of `holdoff` samples takes: each one at least
+/// `holdoff` after the last one taken (0 or less: all of them).
+pub fn held_off(ups: &[usize], holdoff: f64) -> Vec<usize> {
+    if holdoff <= 0.0 {
+        return ups.to_vec();
+    }
+    let mut out: Vec<usize> = Vec::with_capacity(ups.len());
+    for &c in ups {
+        if out.last().is_none_or(|&l| (c - l) as f64 >= holdoff) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The sweeps of `values` (sample k as shown) around the crossings `ups` (indices into the samples), in samples
 /// `k0..k1`: `periods` periods each, the crossing at the middle; a sweep not all in the range left out. The grid from
-/// `scale`'s bottom to its top (None: the values' least and most in the range; what is outside it left out). None:
-/// fewer than two crossings.
+/// `scale`'s bottom to its top (None: the values' least and most in the range; what is outside it left out). A
+/// crossing within `holdoff` samples after the last one taken starts none (`held_off`); the period is the median gap
+/// between all of them all the same (a holdoff of a period and a half: every other period, each sweep as long).
+/// None: fewer than two crossings.
 pub fn persist_of(
     value: &dyn Fn(usize) -> f64,
     ups: &[usize],
     (k0, k1): (usize, usize),
     periods: usize,
     scale: Option<[f64; 2]>,
+    holdoff: f64,
 ) -> Option<Counted> {
     if ups.len() < 2 || k1 <= k0 {
         return None;
@@ -262,7 +296,9 @@ pub fn persist_of(
     if let Some([a, b]) = scale.filter(|[a, b]| a.is_finite() && b.is_finite() && b > a) {
         (lo, hi) = (a, b);
     }
-    let inside: Vec<usize> = ups
+    let taken = held_off(ups, holdoff);
+    let held = ups.len() - taken.len();
+    let inside: Vec<usize> = taken
         .iter()
         .copied()
         .filter(|&c| c as f64 - w / 2.0 >= k0 as f64 && c as f64 + w / 2.0 <= k1 as f64)
@@ -326,6 +362,7 @@ pub fn persist_of(
         sweeps,
         step,
         period: p,
+        held,
     })
 }
 
@@ -339,6 +376,7 @@ struct Key {
     periods: usize,
     slope: Slope,
     level: Option<u64>,
+    holdoff: Option<u64>,
     scale: Option<(u64, u64)>,
     /// the mask's reaches and the band kept, when it is on
     mask: Option<(Option<u64>, Option<u64>, Option<crate::mask::Band>)>,
@@ -393,6 +431,7 @@ impl Session {
             periods: set.periods,
             slope: set.slope,
             level: set.level.map(f64::to_bits),
+            holdoff: set.holdoff.map(f64::to_bits),
             scale: scale.map(|[a, b]| (a.to_bits(), b.to_bits())),
             mask: set.mask.on.then(|| {
                 let m = &set.mask;
@@ -410,6 +449,8 @@ impl Session {
         // the level set, as the samples have it (the gain is above 0)
         let raw = set.level.map(|l| (l - o0) / g0);
         let falling = set.slope == Slope::Falling;
+        // the holdoff in samples
+        let holdoff = set.holdoff.map_or(0.0, |h| h * d.tick_hz / a.dt);
         let v = a.crossings(k0, k1, falling, raw).and_then(|ups| {
             let Counted {
                 hits,
@@ -421,7 +462,8 @@ impl Session {
                 sweeps,
                 step,
                 period: p,
-            } = persist_of(&shown, &ups, (k0, k1), set.periods, scale)?;
+                held,
+            } = persist_of(&shown, &ups, (k0, k1), set.periods, scale, holdoff)?;
             let mask = set.mask.on.then(|| {
                 use crate::mask::{Band, MaskFail, MaskView, X_COLS_DEFAULT, X_COLS_MAX, band_of, test};
                 let m = &set.mask;
@@ -470,6 +512,8 @@ impl Session {
                 sweeps,
                 crossings: ups.len(),
                 step,
+                held,
+                holdoff: holdoff * a.dt,
                 period: p * a.dt,
                 span: p * a.dt * set.periods as f64,
                 lo,
@@ -525,6 +569,25 @@ impl Session {
                 };
                 self.persist.level = l;
             }
+            PersistCmd::Holdoff(h) => {
+                if h.is_some_and(|h| !h.is_finite() || h < 0.0) {
+                    return Err(format!("{}: {h:?}", crate::text::tr("persist.holdoff", self.lang)));
+                }
+                self.persist.holdoff = h.filter(|&h| h > 0.0);
+            }
+            PersistCmd::HoldoffText(t) => {
+                let t = t.trim();
+                let h = if t.is_empty() {
+                    None
+                } else {
+                    Some(
+                        crate::time::parse_secs(t, false)
+                            .filter(|h| h.is_finite() && *h >= 0.0)
+                            .ok_or_else(|| format!("{}: {t}", crate::text::tr("persist.holdoff", self.lang)))?,
+                    )
+                };
+                self.persist.holdoff = h.filter(|&h| h > 0.0);
+            }
             PersistCmd::Y(y) => self.persist.y = y,
             PersistCmd::Mask(m) => self.apply_mask(m)?,
             PersistCmd::On(on) => self.persist.on = on,
@@ -550,7 +613,7 @@ mod tests {
             step,
             period: p,
             ..
-        } = persist_of(&value, &ups, (0, 2000), 2, None).unwrap();
+        } = persist_of(&value, &ups, (0, 2000), 2, None, 0.0).unwrap();
         assert_eq!((range, p, step), ([0.0, 1.0], 100.0, 1));
         // the crossings a sweep's half (100 samples) inside the range: 150 .. 1850
         assert_eq!(sweeps, 18);
@@ -574,7 +637,7 @@ mod tests {
         assert!(top[first..first + 20].iter().all(|&c| c > 0), "{top:?}");
         assert!(most >= 18);
         // fewer than two crossings: none
-        assert!(persist_of(&value, &[50], (0, 2000), 2, None).is_none());
+        assert!(persist_of(&value, &[50], (0, 2000), 2, None, 0.0).is_none());
     }
 
     #[test]
@@ -583,7 +646,7 @@ mod tests {
         // on the row two thirds of the way up; the edges from 0.5 up to 1
         let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
         let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
-        let c = persist_of(&value, &ups, (0, 2000), 2, Some([0.5, 2.0])).unwrap();
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([0.5, 2.0]), 0.0).unwrap();
         assert_eq!((c.range, c.data), ([0.5, 2.0], [0.0, 1.0]));
         let row = |r: usize| &c.hits[r * COLS..(r + 1) * COLS];
         let bottom = row(ROWS - 1).iter().filter(|&&n| n > 0).count();
@@ -595,7 +658,23 @@ mod tests {
         assert!(row(high).iter().filter(|&&n| n > 0).count() > COLS / 3);
         assert!((0..high - 1).all(|r| row(r).iter().all(|&n| n == 0)));
         // a scale with nothing in it: the values' own
-        let c = persist_of(&value, &ups, (0, 2000), 2, Some([1.0, 1.0])).unwrap();
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([1.0, 1.0]), 0.0).unwrap();
         assert_eq!(c.range, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_holdoff_takes_no_crossing_within_it() {
+        // a crossing 30 samples after each one: within a holdoff of 80, left; the period the median of all the gaps
+        let ups = [100, 130, 200, 230, 300, 330];
+        assert_eq!(held_off(&ups, 80.0), vec![100, 200, 300]);
+        assert_eq!(held_off(&ups, 0.0), ups.to_vec());
+        // a holdoff of a gap exactly: taken
+        assert_eq!(held_off(&[0, 50, 100], 50.0), vec![0, 50, 100]);
+        // a holdoff past a period and a half: every other one
+        assert_eq!(held_off(&[0, 100, 200, 300, 400], 150.0), vec![0, 200, 400]);
+        let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
+        let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
+        let c = persist_of(&value, &ups, (0, 2000), 2, None, 150.0).unwrap();
+        assert_eq!((c.period, c.sweeps, c.held), (100.0, 9, 10));
     }
 }

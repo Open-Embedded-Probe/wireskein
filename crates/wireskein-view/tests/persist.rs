@@ -276,3 +276,45 @@ fn the_mask_test_finds_the_glitch_s_two_sweeps() {
     assert!(s.persist_view().unwrap().mask.is_none());
     assert!(s.apply(mask(MaskCmd::Keep)).is_err());
 }
+
+#[test]
+fn a_holdoff_keeps_the_glitch_from_starting_a_sweep() {
+    let mut s = open();
+    // a level of 0.25 V rising: the glitch's way up to 0.5 crosses it too, 25 samples before the rise at 750, and
+    // starts a sweep a quarter period off the others (a runt's trigger), which the mask fails with the glitch's two
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Level(Some(0.25)))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((v.crossings, v.held, v.holdoff), (42, 0, 0.0));
+    assert_eq!((m.tested, m.failed), (40, 3));
+    assert!(m.fails.iter().any(|f| f.at == (GLITCH * 10) as f64));
+    // a holdoff of 800 us (0.8 of a period): the glitch's crossing 750 us after the rise at 6500, not taken; the rise
+    // at 7500 is (1 ms after); the glitch's two sweeps fail as before, the runt's is gone; the period the same
+    s.apply(Command::Persist(PersistCmd::HoldoffText("800 us".into())))
+        .unwrap();
+    assert_eq!(s.persist.holdoff, Some(8e-4));
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((v.crossings, v.held, v.holdoff, v.period), (42, 1, 800.0, 1000.0));
+    assert_eq!((m.tested, m.failed), (39, 2));
+    assert_eq!(m.fails.iter().map(|f| f.at).collect::<Vec<_>>(), vec![6500.0, 7500.0]);
+    // a holdoff of a period and a half: every other rise (50, 250, .. 4050; the first and last left out), each sweep
+    // as long
+    s.apply(Command::Persist(PersistCmd::Holdoff(Some(1.5e-3)))).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.sweeps, v.span), (19, 2000.0));
+    // one not a time or below 0 refused, kept as it was; empty or 0: none
+    assert!(
+        s.apply(Command::Persist(PersistCmd::HoldoffText("long".into())))
+            .is_err()
+    );
+    assert!(s.apply(Command::Persist(PersistCmd::Holdoff(Some(-1.0)))).is_err());
+    assert_eq!(s.persist.holdoff, Some(1.5e-3));
+    s.apply(Command::Persist(PersistCmd::HoldoffText("".into()))).unwrap();
+    assert_eq!(s.persist.holdoff, None);
+    s.apply(Command::Persist(PersistCmd::Holdoff(Some(0.0)))).unwrap();
+    assert_eq!(s.persist.holdoff, None);
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 3);
+}

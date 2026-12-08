@@ -156,7 +156,27 @@ fn the_persistence_and_xy_panels_drawn() {
     // samples in the failing one
     assert!(count(px, pal.accent, 40) > 200, "sweeps: {}", count(px, pal.accent, 40));
     assert!(count(px, pal.pass, 60) > 100, "band: {}", count(px, pal.pass, 60));
-    assert!(count(px, pal.fail, 60) > 0, "outside: {}", count(px, pal.fail, 60));
+    let outside = count(px, pal.fail, 60);
+    assert!(outside > 0, "outside: {outside}");
+    // the three failed: the two sweeps with the glitch in them and the one the glitch's own rising crossing started (a
+    // runt's trigger, the whole sweep a quarter period off); a holdoff of 800 us after each crossing taken (the glitch
+    // is 750 us after the rise before it) leaves the glitch's crossing out, the other two fail as before
+    assert_eq!((m.failed, m.tested), (3, 40), "{}", m.count_text());
+    app.s
+        .apply(Command::Persist(PersistCmd::HoldoffText("800 us".into())))
+        .unwrap();
+    let v = app.s.persist_view().unwrap();
+    let m = v.mask.clone().unwrap();
+    assert_eq!((m.failed, m.tested, v.held), (2, 39, 1), "{}", m.count_text());
+    let pic = app.panel_image(&Tab::Persist, (720.0, 560.0), 1.0);
+    keep("persist-holdoff.png", &pic);
+    let (px, _, _) = &pic;
+    let held = count(px, pal.fail, 60);
+    assert!(
+        held > 0 && held < outside,
+        "outside with the holdoff: {held} (without: {outside})"
+    );
+    app.s.apply(Command::Persist(PersistCmd::Holdoff(None))).unwrap();
     // S against C over the whole part, coloured by time, the cursors on two points
     for c in [
         XyCmd::X(Some("S".into())),
