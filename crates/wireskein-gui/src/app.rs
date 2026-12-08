@@ -166,6 +166,27 @@ impl Tab {
             Tab::Persist => "panel.persist",
         }
     }
+
+    /// Its name in the automation API (`GET /api/screenshot?panel=`), as the web app names its panels: the text
+    /// key's last part ("persist", "claims", "info"), "analysis" for the analysis settings, a terminal with its id
+    /// ("terminal-1"); None for a waveform view (the API's view) and a list (drawn with the views).
+    pub fn api_name(&self) -> Option<String> {
+        match self {
+            Tab::Wave(_) | Tab::List(_) => None,
+            Tab::Terminal(id) => Some(format!("terminal-{id}")),
+            Tab::AnalysisSettings => Some("analysis".into()),
+            t => t.text_key().strip_prefix("panel.").map(str::to_string),
+        }
+    }
+
+    /// The panel an API name names (`api_name`).
+    pub fn from_api_name(name: &str) -> Option<Tab> {
+        let name = name.trim();
+        if let Some(id) = name.strip_prefix("terminal-") {
+            return id.parse().ok().map(Tab::Terminal);
+        }
+        Tab::SINGLE.into_iter().find(|t| t.api_name().as_deref() == Some(name))
+    }
 }
 
 /// A file the app asks where to save, or a recording to open.

@@ -14,7 +14,8 @@
 //!
 //! The requests go to the app's frame, which answers them from the session of the tab asked (`?tab=I`, the tab in
 //! front by default) with the core's `remote::handle`; the app's own: `GET /api/info`, `GET /api/tabs`,
-//! `POST /api/tab`, `POST /api/open`, `GET /api/screenshot` (a waveform view drawn on its own as PNG: `shot`).
+//! `POST /api/tab`, `POST /api/open`, `GET /api/screenshot` (a waveform view drawn on its own as PNG: `shot`; or a
+//! panel, `panel=persist`: `App::panel_image`).
 //! A command with `"wait": true` is answered once its tab's jobs are done.
 //!
 //! `GET /api/events` is answered by the connection's own thread from the events the frame tells (`Events`: what
@@ -764,7 +765,7 @@ impl App {
 impl App {
     /// `GET /api/screenshot` of the tab in front: `view=ID` (the focused one), `t0` / `t1` ticks or `from` / `to`
     /// times (as the view shows now), `width` / `height` in points (as drawn now), `scale` pixels a point (the
-    /// window's): the PNG.
+    /// window's): the PNG. `panel=NAME` (`Tab::api_name`): that panel instead (`App::panel_image`).
     fn screenshot(&mut self, q: &str) -> Result<Vec<u8>, (u16, String)> {
         use wireskein_view::remote::{query_range, query_value};
         let num = |k: &str| -> Result<Option<f64>, (u16, String)> {
@@ -778,6 +779,21 @@ impl App {
                     .ok_or((400, format!("{k}: a positive number"))),
             }
         };
+        // a panel (`panel=persist`, ...): drawn on its own as the window would, at the size asked (800 × 600 points
+        // unless one is given); one with no recording draws what it shows then
+        if let Some(name) = query_value(q, "panel") {
+            let tab = crate::app::Tab::from_api_name(&name).ok_or_else(|| {
+                let names: Vec<String> = crate::app::Tab::SINGLE.iter().filter_map(|t| t.api_name()).collect();
+                (
+                    400,
+                    format!("panel: one of {}, terminal-ID (not {name})", names.join(", ")),
+                )
+            })?;
+            let (w, h) = (num("width")?.unwrap_or(800.0), num("height")?.unwrap_or(600.0));
+            let ppp = num("scale")?.map_or(self.ppp, |x| x as f32);
+            let (px, w, h) = self.panel_image(&tab, (w as f32, h as f32), ppp);
+            return Ok(crate::png::encode(w, h, &px));
+        }
         if self.s.doc.is_none() {
             return Err((409, "no recording open in this tab".into()));
         }

@@ -79,6 +79,9 @@ TAB = {"type": "integer", "minimum": 0, "description": "The app's tab (an index 
        "when left out."}
 TIME = {"type": "string", "description": 'A time from the part\'s start as typed: "1ms", "250 us", "0.002" (seconds).'}
 TICK = {"type": "integer", "description": "A tick of the part (an integer)."}
+PANEL = {"type": "string", "description": "One of the desktop app's panels, as the web app names them: persist, xy, "
+         "spectrum, stats (the measurements table), periods, delays, pattern, measure, markers, channels, claims, "
+         "search, jobs, info, run, decode, keys, capture, perf, compare, analysis, terminal-ID."}
 CMD = {"description": "A core command as JSON: a name (\"ZoomIn\") or {\"Name\": value}."}
 
 
@@ -555,7 +558,7 @@ class Server:
     def t_screenshot(self, a: dict) -> Any:
         q = {"view": a.get("view"), "t0": a.get("t0"), "t1": a.get("t1"), "from": a.get("from"),
              "to": a.get("to"), "width": a.get("width"), "height": a.get("height"), "scale": a.get("scale"),
-             "tab": a.get("tab")}
+             "tab": a.get("tab"), "panel": a.get("panel")}
         c = self.app()
         try:
             raw, kind = c.request_raw("GET", "/api/screenshot", q, timeout=max(self.timeout, 60))
@@ -1084,13 +1087,15 @@ TOOLS: dict[str, dict] = {
     "gui_screenshot": _tool(
         "A picture of the waveform",
         "A waveform view drawn as PNG (an image content): the focused view as the app shows it, or another view, "
-        "a range (t0 / t1 ticks, or from / to times) and a size (width / height in points, scale pixels a point). "
+        "a range (t0 / t1 ticks, or from / to times) and a size (width / height in points, scale pixels a point); "
+        "panel draws one of the app's panels instead (persist, xy, spectrum, stats, ...: the names as the web app's). "
         "The app draws it on its own, so it works while its window is hidden or minimised. save_to also writes "
         "the file.",
         _obj({"view": {"type": "integer", "minimum": 1}, "t0": TICK, "t1": TICK, "from": TIME, "to": TIME,
               "width": {"type": "number", "minimum": 200, "maximum": 8192},
               "height": {"type": "number", "minimum": 80, "maximum": 8192},
               "scale": {"type": "number", "minimum": 0.5, "maximum": 4},
+              "panel": PANEL,
               "save_to": {"type": "string"}}), Server.t_screenshot, RO),
     "gui_wait_event": _tool(
         "Wait for something to change",

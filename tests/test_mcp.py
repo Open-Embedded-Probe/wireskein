@@ -318,6 +318,9 @@ def test_a_picture_and_the_events(mcp, tmp_path):
     assert png.startswith(PNG) and (tmp_path / "v.png").read_bytes() == png
     assert r["structuredContent"]["width"] == 64 and r["structuredContent"]["height"] == 32
     assert _App.seen[-1][1] == "/api/screenshot" and _App.seen[-1][2] == {"from": "1ms", "to": "2ms", "width": "800"}
+    # a panel: passed on as it is
+    r = mcp.ask("tools/call", {"name": "gui_screenshot", "arguments": {"panel": "persist"}})["result"]
+    assert not r["isError"] and _App.seen[-1][2] == {"panel": "persist"}
     # waited for: the events after `since`, and where to ask from next
     r = mcp.call("gui_wait_event", since=0, kinds=["analysis"], timeout=1)["structuredContent"]
     assert r["events"][0]["kind"] == "analysis" and r["next"] == 1 and not r["timeout"]

@@ -168,13 +168,14 @@ class Client:
 
     def screenshot(self, *, view: int | None = None, t0: int | None = None, t1: int | None = None,
                    start: str | None = None, end: str | None = None, width: float | None = None,
-                   height: float | None = None, scale: float | None = None, tab: int | None = None) -> bytes:
+                   height: float | None = None, scale: float | None = None, tab: int | None = None,
+                   panel: str | None = None) -> bytes:
         """A waveform view drawn on its own as PNG bytes: the focused view as shown now unless a view, a range
-        (ticks, or times typed) or a size in points (`scale`: pixels a point) is given. It works while the app's
-        window is hidden or minimised."""
+        (ticks, or times typed) or a size in points (`scale`: pixels a point) is given; with `panel` ("persist",
+        "xy", "stats", ...), that panel instead. It works while the app's window is hidden or minimised."""
         raw, kind = self.request_raw("GET", "/api/screenshot", {
             "view": view, "t0": t0, "t1": t1, "from": start, "to": end, "width": width, "height": height,
-            "scale": scale, "tab": tab})
+            "scale": scale, "tab": tab, "panel": panel})
         if not kind.startswith("image/png"):
             raise RemoteError(0, f"not a PNG: {kind}")
         return raw

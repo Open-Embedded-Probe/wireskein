@@ -178,6 +178,31 @@ fn the_view_as_png_and_the_events_through_the_api() {
         assert_eq!(http(port, t, "GET", "/api/screenshot?width=-3", "").0, 400);
         assert_eq!(http(port, t, "GET", "/api/screenshot?tab=7", "").0, 404);
         assert_eq!(http(port, t, "GET", "/api/screenshot?view=99", "").0, 400);
+        // a panel: the persistence of the first analog line (800 x 600 points unless asked), the measurements table at
+        // a size and scale of its own; one not a panel refused, with the names
+        let (code, kind, png) = raw(port, t, "GET", "/api/screenshot?panel=persist", "");
+        assert_eq!(
+            (code, kind.as_str()),
+            (200, "image/png"),
+            "{}",
+            String::from_utf8_lossy(&png)
+        );
+        let (w, hh, px) = decode_png(&png);
+        assert_eq!((w, hh), (800, 600));
+        assert!(colours(&px) > 10, "{} colours", colours(&px));
+        let (code, _, png) = raw(
+            port,
+            t,
+            "GET",
+            "/api/screenshot?panel=stats&width=500&height=400&scale=2",
+            "",
+        );
+        assert_eq!(code, 200);
+        assert_eq!(decode_png(&png).0, 1000);
+        let (code, r) = http(port, t, "GET", "/api/screenshot?panel=nothing", "");
+        assert_eq!(code, 400);
+        assert!(r["error"].as_str().unwrap().contains("persist"), "{r}");
+        assert_eq!(http(port, t, "GET", "/api/screenshot?panel=terminal-x", "").0, 400);
 
         // events: a long poll waits for a marker added
         let since = {
