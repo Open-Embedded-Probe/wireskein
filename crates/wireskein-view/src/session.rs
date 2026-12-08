@@ -769,6 +769,7 @@ impl Session {
             "view.page_left" => Command::PageLeft,
             "view.page_right" => Command::PageRight,
             "view.zoom_range" => Command::ZoomToRange,
+            "range.crop" => Command::CropToRange,
             "view.add" => Command::AddView,
             "time.start" => Command::SetTimeBase(TimeBase::Start),
             "time.trigger" => Command::SetTimeBase(TimeBase::Trigger),
@@ -1349,6 +1350,8 @@ impl Session {
             | C::OpenRunCapture(_)
             | C::OpenRunCaptureBytes { .. }
             | C::Quit => true,
+            // cut down to a range there is (else refused without asking)
+            C::CropToRange => self.selection.is_some() && self.doc.is_some(),
             // a capture's recording replaces the one open
             C::Capture(CaptureCmd::Start) | C::Capture(CaptureCmd::RepeatLast) => !self.capture.capturing(),
             // another part read again from its source: the markers not written back go
@@ -2321,6 +2324,41 @@ impl Session {
                 let d = Document::from_bytes(&name, Arc::new(bytes), part)?;
                 self.drop_run();
                 self.open(d);
+            }
+            C::CropToRange => {
+                let (a, b) = self.selection.ok_or("no range selected")?;
+                let (a, b) = (a.min(b), a.max(b));
+                let d = self.doc()?;
+                let cap =
+                    crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
+                let title = format!("{} [{}]", d.title, crate::text::tr("range.cut", self.lang));
+                // the markers in the range, moved to its start
+                let kept: Vec<crate::markers::Marker> = d
+                    .markers
+                    .iter()
+                    .filter(|m| m.t >= a && m.t <= b && m.end.is_none_or(|e| e <= b))
+                    .cloned()
+                    .collect();
+                let mut doc = Document::from_capture(
+                    cap.clone(),
+                    &title,
+                    crate::document::Source::Memory(Arc::new(cap)),
+                    0,
+                    &[],
+                    &[],
+                )?;
+                for m in kept {
+                    let id = doc.markers.add(Some(&m.name), m.t - a, m.end.map(|e| e - a));
+                    doc.markers.edit(id, |x| {
+                        x.note = m.note.clone();
+                        x.color = m.color;
+                        x.by = m.by.clone();
+                        x.time = m.time.clone();
+                    });
+                }
+                doc.markers.dirty = false;
+                self.drop_run();
+                self.open(doc);
             }
             C::OpenBytesFrom {
                 name,

@@ -195,6 +195,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "ここではできません（ディスクの上のファイルが要る）",
     ),
     ("msg.follow", "Follow the waveform", "波形と連動"),
+    ("range.cut", "cut", "切り出し"),
     // measure
     ("m.width", "width", "幅"),
     ("m.period", "period", "周期"),

@@ -1551,3 +1551,36 @@ fn a_copy_over_another_recording_is_the_one_read() {
     assert_eq!(m.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_recording_cut_down_to_the_selection() {
+    use wireskein_view::session::Answer;
+    let mut s = open(clock_and_glitch());
+    s.apply(Command::AddMarker {
+        t: Some(5001),
+        name: Some("in".into()),
+    })
+    .unwrap();
+    s.apply(Command::AddMarker {
+        t: Some(9000),
+        name: Some("out".into()),
+    })
+    .unwrap();
+    assert!(s.apply(Command::CropToRange).is_err(), "no range selected");
+    assert!(s.confirm().is_none(), "refused without asking");
+    s.apply(Command::SelectRange { t0: 6000, t1: 4000 }).unwrap();
+    assert!(matches!(s.command_for("range.crop"), Some(Command::CropToRange)));
+    // the capture open is not saved: asked first
+    s.apply(Command::CropToRange).unwrap();
+    assert!(s.confirm().is_some());
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.n_ticks, 2000);
+    assert!(d.title.ends_with("[cut]"), "{}", d.title);
+    let g = d.io_lines.iter().find(|l| l.name == "g").unwrap();
+    assert_eq!((g.initial, g.edges.clone()), (0, vec![1000, 1002]));
+    let marks: Vec<(String, Tick)> = d.markers.iter().map(|m| (m.name.clone(), m.t)).collect();
+    assert_eq!(marks, vec![("in".to_string(), 1001)]);
+    // a recording of its own in memory: to be saved as a capture's
+    assert!(s.unsaved().unwrap().capture);
+}

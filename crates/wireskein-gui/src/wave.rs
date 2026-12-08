@@ -1519,6 +1519,7 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         "marker.add",
         "view.zoom_range",
         "range.clear",
+        "range.crop",
         "export.range",
         "export.png",
         "view.fit",

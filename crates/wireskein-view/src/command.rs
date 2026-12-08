@@ -319,6 +319,9 @@ pub enum Command {
     },
     ClearRange,
     ZoomToRange,
+    /// the recording cut down to the selected range: a recording of its own in memory, to be saved as a capture's
+    /// is (asks about what is unsaved first), its markers in the range kept
+    CropToRange,
     /// an item chosen (in a list or on the waveform)
     SelectItem {
         item: ItemRef,
@@ -720,6 +723,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "export.range",
         "Save the selection as a recording…",
         "選んだ範囲を記録として保存…",
+        None,
+    ),
+    c(
+        "range.crop",
+        "Keep only the selection (cut the rest)",
+        "選んだ範囲だけを残す（ほかを切る）",
         None,
     ),
     c("job.cancel_all", "Cancel background work", "裏の仕事を取り消す", None),
