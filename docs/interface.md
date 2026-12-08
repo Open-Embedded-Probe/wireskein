@@ -94,7 +94,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | `wireskein.plugins` | `add_definitions`, `remove_definitions`; `definitions`, `protocols`, `buses`, `registry` | S (`add_definitions`, `remove_definitions`, as [extending](extending.md) documents them); P (the rest) |
 | `wireskein.states`, `wireskein.survey`, `wireskein.annotate`, `wireskein.align` | What the subcommands of the same names use | P |
 | `wireskein.gui_remote` | `Client` (`state`, `claims`, `rows`, `measure`, `periods`, `delays`, `pattern`, `commands`, `command`, `open`, `tabs`, `tab`, `info`), `connect`, `RemoteError`: the desktop app's automation API (§7.1) from Python. Standard library only | P |
-| `wireskein.mcp` | `wireskein mcp`'s server (§7.2): `main`, `serve`, `Server`, `TOOLS`. Standard library only | P |
+| `wireskein.mcp` | `wireskein mcp`'s server (§7.2): `main`, `serve`, `Server`, `TOOLS`, `PROMPTS`, `RESOURCE_TEMPLATES`. Standard library only | P |
 
 ## 6. Where the two command lines differ
 
@@ -215,6 +215,20 @@ The web app has no such API (a page in a browser cannot serve); `wireskein gui`'
 Every `gui_` tool but `gui_tabs`, `gui_open`, `gui_tab`, `gui_commands` and `gui_wait_event` takes `tab` (an index of `gui_tabs`; the tab in front by default). Times are ticks of the part, or times typed from the part's start (`"1.5ms"`).
 
 The server declares the `logging` capability: a client that sets its level to `info` or below (`logging/setLevel`) gets the app's events as `notifications/message` (`logger` `wireskein.events`, `data` the event) as they come, from a thread of the server's own; a level above `info` stops them. A client that does not uses `gui_wait_event`.
+
+It also declares `resources` (no subscriptions) and `prompts`. The resources are what an agent's client may read or attach without a tool call:
+
+| Resource | What it holds |
+| --- | --- |
+| `wireskein://app/tabs` | The app's tabs and the app, as `gui_tabs` (JSON) |
+| `wireskein://app/tab/{tab}/state`, `.../claims` | A tab's state and claims, as `gui_state` / `gui_claims` (JSON) |
+| `wireskein://app/tab/{tab}/screenshot` | A tab's waveform as shown (PNG, a `blob`) |
+| `wireskein://file/survey{?path}` | A file read once without the app: how each line moves (`wireskein survey --json`, 20 bins, shortened) |
+| `wireskein://file/analysis{?path,mode}` | A file analysed without the app (`mode` `final` or `all`), as `analyze_file`'s summary; kept while the file's size and modification time stay |
+
+`resources/list` gives `wireskein://app/tabs` and, while the app answers (in 3 s), each tab's three and the survey and analysis of each tab's file; `resources/templates/list` gives the five as URI templates (RFC 6570; `path` percent-encoded, absolute or relative to the server's working directory). A URI it does not know is error -32002 (`data.uri`); one it could not read (no app, no such file, the analysis failed) -32603 with the reason.
+
+The prompts (`prompts/list`, `prompts/get`; their arguments are strings) are a user message that walks an agent through a task with the tools above: `analyze_recording` (`path` or `tab`, `focus`: find the buses, read the traffic, look for what is wrong, mark the findings), `find_pattern` (`description`, required; `lines`, `path`, `tab`: levels and edges with `gui_pattern`, a decoded value in the rows, a timing; mark the hits) and `check_timing` (`line`, required; `quantity`, `min`, `max`, `path`, `tab`: measure, set the limit, read and mark the fails). A prompt it does not know, or a required argument left out: -32602.
 
 Registering it in a client, e.g. a `mcpServers` configuration (Claude Desktop's `claude_desktop_config.json`, a project's `.mcp.json`):
 

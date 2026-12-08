@@ -94,7 +94,7 @@
 | `wireskein.plugins` | `add_definitions`、`remove_definitions`。`definitions`、`protocols`、`buses`、`registry` | S（[独自の分析](extending.ja.md) に書いた `add_definitions`、`remove_definitions`）。P（ほか） |
 | `wireskein.states`、`wireskein.survey`、`wireskein.annotate`、`wireskein.align` | 同じ名前のサブコマンドが使うもの | P |
 | `wireskein.gui_remote` | `Client`（`state`、`claims`、`rows`、`measure`、`periods`、`delays`、`pattern`、`commands`、`command`、`open`、`tabs`、`tab`、`info`）、`connect`、`RemoteError`: デスクトップのアプリの自動化の API（§7.1）を Python から。標準ライブラリだけ | P |
-| `wireskein.mcp` | `wireskein mcp` のサーバ（§7.2）: `main`、`serve`、`Server`、`TOOLS`。標準ライブラリだけ | P |
+| `wireskein.mcp` | `wireskein mcp` のサーバ（§7.2）: `main`、`serve`、`Server`、`TOOLS`、`PROMPTS`、`RESOURCE_TEMPLATES`。標準ライブラリだけ | P |
 
 ## 6. 二つのコマンドラインの違い
 
@@ -215,6 +215,20 @@ web のアプリにこの API はありません（ブラウザのページは�
 `gui_tabs`・`gui_open`・`gui_tab`・`gui_commands`・`gui_wait_event` 以外の `gui_` の道具は `tab`（`gui_tabs` の index。既定は前のタブ）を取ります。時刻は区画の刻み、または区画の先頭からの時刻の文字（`"1.5ms"`）。
 
 サーバは `logging` の capability を示します: クライアントが level を `info` 以下にすると（`logging/setLevel`）、アプリの事象を来たときに `notifications/message`（`logger` は `wireskein.events`、`data` が事象）で送ります（サーバの別のスレッドから）。`info` より上にすると止めます。そうしないクライアントは `gui_wait_event` を使います。
+
+`resources`（購読はなし）と `prompts` の capability も示します。リソースは、エージェントのクライアントが道具を呼ばずに読んだり添えたりできるものです:
+
+| リソース | 中身 |
+| --- | --- |
+| `wireskein://app/tabs` | アプリのタブとアプリ。`gui_tabs` と同じ（JSON） |
+| `wireskein://app/tab/{tab}/state`、`.../claims` | タブの状態と主張。`gui_state` / `gui_claims` と同じ（JSON） |
+| `wireskein://app/tab/{tab}/screenshot` | タブの波形を見えているとおりに（PNG、`blob`） |
+| `wireskein://file/survey{?path}` | アプリなしでファイルを 1 回読んだ概観: 各線の動き方（`wireskein survey --json`、20 区間、短くしたもの） |
+| `wireskein://file/analysis{?path,mode}` | アプリなしでファイルを解析したもの（`mode` は `final` か `all`）。`analyze_file` の要約と同じ。ファイルの大きさと更新時刻が変わらない間は持っておく |
+
+`resources/list` は `wireskein://app/tabs` と、アプリが（3 秒以内に）答える間は各タブの 3 つと、各タブのファイルの survey と analysis を返します。`resources/templates/list` は 5 つを URI テンプレート（RFC 6570。`path` はパーセントエンコード、絶対パスかサーバの作業ディレクトリからの相対）で返します。知らない URI は誤り -32002（`data.uri`）、読めなかったもの（アプリがない、ファイルがない、解析に失敗）は -32603 で理由を付けます。
+
+プロンプト（`prompts/list`、`prompts/get`。引数は文字列）は、上の道具で作業を進める手順を書いた user のメッセージです: `analyze_recording`（`path` か `tab`、`focus`: バスを見つけ、やりとりを読み、おかしな所を探し、見つけた所に印を付ける）、`find_pattern`（`description` は必須。`lines`、`path`、`tab`: レベルとエッジは `gui_pattern`、復号した値は行から、時間の条件。当たりに印）、`check_timing`（`line` は必須。`quantity`、`min`、`max`、`path`、`tab`: 測り、限度を置き、外れを読んで印を付ける）。知らないプロンプトや必須の引数がないときは -32602 です。
 
 クライアントへの登録は、たとえば `mcpServers` の設定（Claude Desktop の `claude_desktop_config.json`、プロジェクトの `.mcp.json`）に:
 

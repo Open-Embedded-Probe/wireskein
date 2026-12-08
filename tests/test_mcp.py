@@ -49,7 +49,7 @@ class _App(BaseHTTPRequestHandler):
         if p == "/api/info":
             return self._answer(200, {"app": "wireskein-gui", "api": 1, "tabs": 1, "front": 0})
         if p == "/api/tabs":
-            return self._answer(200, [{"index": 0, "title": "a", "front": True}])
+            return self._answer(200, [{"index": 0, "title": "a", "front": True, "file": "/rec/a b.wireskein"}])
         if p == "/api/state":
             return self._answer(200, {"api": 1, "recording": {"title": "a", "tick_hz": 1e6, "lines": ["clk"]},
                                       "view": {"text": "0 s..1 ms"}, "cursors": {"a": None},
@@ -329,3 +329,72 @@ def test_a_picture_and_the_events(mcp, tmp_path):
     assert kinds == ["analysis", "marker"]
     assert all(n["params"]["logger"] == "wireskein.events" for n in notes)
     assert mcp.ask("logging/setLevel", {"level": "warning"})["result"] == {}
+
+
+def test_resources_and_prompts(mcp, tmp_path):
+    import base64
+    caps = mcp.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]["capabilities"]
+    assert caps["resources"] == {"subscribe": False, "listChanged": False} and "prompts" in caps
+    res = {r["uri"]: r for r in mcp.ask("resources/list")["result"]["resources"]}
+    assert {"wireskein://app/tabs", "wireskein://app/tab/0/state", "wireskein://app/tab/0/claims",
+            "wireskein://app/tab/0/screenshot", "wireskein://file/analysis?path=%2Frec%2Fa%20b.wireskein",
+            "wireskein://file/survey?path=%2Frec%2Fa%20b.wireskein"} <= set(res)
+    assert res["wireskein://app/tab/0/screenshot"]["mimeType"] == "image/png"
+    tpl = {t["uriTemplate"] for t in mcp.ask("resources/templates/list")["result"]["resourceTemplates"]}
+    assert "wireskein://file/analysis{?path,mode}" in tpl and "wireskein://app/tab/{tab}/claims" in tpl
+    c = mcp.ask("resources/read", {"uri": "wireskein://app/tab/0/claims"})["result"]["contents"][0]
+    assert c["mimeType"] == "application/json" and json.loads(c["text"])["claims"][0]["protocol"] == "uart"
+    assert _App.seen[-1][1:3] == ("/api/claims", {"tab": "0"})
+    tabs = json.loads(mcp.ask("resources/read", {"uri": "wireskein://app/tabs"})["result"]["contents"][0]["text"])
+    assert tabs["tabs"][0]["title"] == "a"
+    c = mcp.ask("resources/read", {"uri": "wireskein://app/tab/0/screenshot"})["result"]["contents"][0]
+    assert c["mimeType"] == "image/png" and base64.b64decode(c["blob"]).startswith(PNG)
+    e = mcp.ask("resources/read", {"uri": "wireskein://app/nothing"})["error"]
+    assert e["code"] == -32002 and e["data"]["uri"] == "wireskein://app/nothing"
+    assert mcp.ask("resources/read", {"uri": "wireskein://file/analysis"})["error"]["code"] == -32603  # path needed
+    e = mcp.ask("resources/read", {"uri": "wireskein://file/survey?path=" + str(tmp_path / "none.wireskein")})
+    assert e["error"]["code"] == -32603
+    assert mcp.ask("resources/read", {})["error"]["code"] == -32602
+    prompts = {p["name"]: p for p in mcp.ask("prompts/list")["result"]["prompts"]}
+    assert set(prompts) == {"analyze_recording", "find_pattern", "check_timing"}
+    for p in prompts.values():
+        assert p["description"] and all({"name", "description", "required"} <= set(x) for x in p["arguments"])
+    r = mcp.ask("prompts/get", {"name": "analyze_recording", "arguments": {"path": "x.sr", "focus": "the I2C"}})
+    m = r["result"]["messages"][0]
+    assert m["role"] == "user" and m["content"]["type"] == "text"
+    text = m["content"]["text"]
+    assert "x.sr" in text and "the I2C" in text and "gui_claims" in text
+    t = mcp.ask("prompts/get", {"name": "check_timing", "arguments": {"line": "clk", "max": "21us", "tab": "1"}})
+    text = t["result"]["messages"][0]["content"]["text"]
+    assert "max=21us" in text and "tab=1" in text
+    assert mcp.ask("prompts/get", {"name": "find_pattern", "arguments": {}})["error"]["code"] == -32602
+    assert mcp.ask("prompts/get", {"name": "nope"})["error"]["code"] == -32602
+
+
+FAKE_CLI = """import json, pathlib, sys
+c = pathlib.Path(sys.argv[-1] + ".count")
+c.write_text((c.read_text() if c.exists() else "") + sys.argv[1] + " ")
+doc = {"format": "wireskein-analysis/1", "parts": [{"part": 0, "claims": [{"protocol": "spi", "result": {}}]}]}
+print(json.dumps(doc if sys.argv[1] == "analyze" else {"lines": [{"name": "clk"}]}))
+"""
+
+
+def test_a_file_as_resources(tmp_path):
+    """A file's overview and analysis, read by the command line and kept while the file is unchanged."""
+    fake = tmp_path / "fake.py"
+    fake.write_text(FAKE_CLI)
+    rec = tmp_path / "r.wireskein"
+    rec.write_bytes(b"x")
+    m = Mcp(env={"WIRESKEIN_MCP_CLI": f"{sys.executable} {fake}"})
+    try:
+        # no app: only the tabs' resource listed
+        assert [r["uri"] for r in m.ask("resources/list")["result"]["resources"]] == ["wireskein://app/tabs"]
+        for _ in range(2):
+            c = m.ask("resources/read", {"uri": "wireskein://file/analysis?path=" + str(rec)})["result"]["contents"]
+            assert json.loads(c[0]["text"])["summary"]["parts"][0]["claims"][0]["protocol"] == "spi"
+        c = m.ask("resources/read", {"uri": "wireskein://file/survey?path=" + str(rec)})["result"]["contents"]
+        assert json.loads(c[0]["text"])["lines"][0]["name"] == "clk"
+        # the analysis kept: the command line ran once for each
+        assert (tmp_path / "r.wireskein.count").read_text().split() == ["analyze", "survey"]
+    finally:
+        m.close()

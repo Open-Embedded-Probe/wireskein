@@ -21,13 +21,14 @@ import sys
 import tempfile
 import threading
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
 from . import gui_remote
 
-__all__ = ["Server", "TOOLS", "main", "serve"]
+__all__ = ["PROMPTS", "RESOURCE_TEMPLATES", "Server", "TOOLS", "main", "serve"]
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL = "2025-06-18"
@@ -42,7 +43,9 @@ markers and notes, exports, and any core command (gui_command; the catalogue in 
 a picture of the waveform (PNG) and gui_wait_event waits for what changes (an analysis done, a capture's end, a
 marker, the view moved). Times: ticks of the part (integers) or times typed like "1ms" from the part's start. Each
 gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). analyze_file and decode_file work without
-the app, on a file.
+the app, on a file. Resources: the app's tabs, each tab's state, claims and picture, and a file's overview or
+analysis without the app (wireskein://file/survey?path=..., wireskein://file/analysis?path=...). Prompts:
+analyze_recording, find_pattern, check_timing.
 """
 
 LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
@@ -58,6 +61,10 @@ class Image:
 
 class ToolError(Exception):
     """A tool that could not do what it was asked: said to the agent as the tool's result (isError)."""
+
+
+class ResourceNotFound(Exception):
+    """No resource (or prompt) of that name: JSON-RPC error -32002 for a resource, -32602 for a prompt."""
 
 
 def _log(*a: Any) -> None:
@@ -214,6 +221,8 @@ class Server:
         # the app's events sent as notifications/message while the client's log level lets "info" through
         self._watching: threading.Event | None = None
         self.watch_kinds: list | None = None
+        # the files' overviews and analyses read as resources, by (what, path, mode, mtime, size)
+        self._file_docs: dict = {}
 
     def send(self, msg: Any) -> None:
         if self.out is None:
@@ -498,8 +507,8 @@ class Server:
         env = os.environ.get("WIRESKEIN_MCP_CLI")
         return shlex.split(env) if env else [sys.executable, "-m", "wireskein"]
 
-    def _run_cli(self, args: list, a: dict) -> Any:
-        timeout = float(a.get("timeout", 600))
+    def _cli_json(self, args: list, timeout: float) -> tuple[Any, str, list]:
+        """The command line run with `args`: its JSON document, its output as written and its notes (stderr)."""
         try:
             p = subprocess.run(self.cli() + args, capture_output=True, text=True, timeout=timeout,
                                stdin=subprocess.DEVNULL)
@@ -513,14 +522,17 @@ class Server:
             doc = json.loads(p.stdout)
         except ValueError:
             raise ToolError("the command line's output is not JSON: " + p.stdout[:400]) from None
+        return doc, p.stdout, [ln for ln in p.stderr.splitlines() if ln.strip()]
+
+    def _run_cli(self, args: list, a: dict) -> Any:
+        doc, stdout, notes = self._cli_json(args, float(a.get("timeout", 600)))
         if a.get("out"):
-            Path(_abs(a["out"])).write_text(p.stdout, encoding="utf-8")
-        notes = [ln for ln in p.stderr.splitlines() if ln.strip()]
+            Path(_abs(a["out"])).write_text(stdout, encoding="utf-8")
         if a.get("detail") == "full":
-            text, cut = _truncate(p.stdout, int(a.get("max_chars", MAX_CHARS)))
+            text, cut = _truncate(stdout, int(a.get("max_chars", MAX_CHARS)))
             if not cut:
                 return {"document": doc, "notes": notes, "saved": _abs(a.get("out"))}
-            return {"document_text": text, "truncated": f"the first {len(text)} of {len(p.stdout)} characters "
+            return {"document_text": text, "truncated": f"the first {len(text)} of {len(stdout)} characters "
                     "(`out` writes it all)", "notes": notes, "saved": _abs(a.get("out"))}
         return {"summary": summarize(doc, int(a.get("max_items", 20))), "notes": notes, "saved": _abs(a.get("out"))}
 
@@ -550,6 +562,98 @@ class Server:
         finally:
             os.unlink(f.name)
 
+    # ---- resources (what an agent may read without a tool: the app's tabs, a tab's state / claims / picture,
+    #      a file's overview and analysis)
+    def resources(self) -> list:
+        """The resources there are now: the app's tabs and, while the app answers, each tab's state, claims and
+        picture and its file's overview and analysis."""
+        out = [{"uri": "wireskein://app/tabs", "name": "tabs", "title": "The app's tabs",
+                "description": "The desktop app's tabs and the app (gui_tabs as a resource).",
+                "mimeType": "application/json"}]
+        try:
+            tabs = self.req("GET", "/api/tabs", timeout=min(self.timeout, 3.0))
+        except ToolError:
+            return out
+        files = set()
+        for t in tabs if isinstance(tabs, list) else []:
+            i = t.get("index") if isinstance(t, dict) else None
+            if not isinstance(i, int):
+                continue
+            title = t.get("title") or t.get("name") or f"tab {i}"
+            for what, mime, desc in (("state", "application/json", "what the tab shows: view, cursors, selection, "
+                                      "markers, the recording"),
+                                     ("claims", "application/json", "the analysis's claims (the buses found)"),
+                                     ("screenshot", "image/png", "a picture of the waveform as shown")):
+                out.append({"uri": f"wireskein://app/tab/{i}/{what}", "name": f"tab-{i}-{what}",
+                            "title": f"{title}: {what}", "description": f"Tab {i} ({title}): {desc}.",
+                            "mimeType": mime})
+            f = t.get("file")
+            if isinstance(f, str) and f and f not in files:
+                files.add(f)
+                for what, desc in FILE_RESOURCES.items():
+                    out.append({"uri": file_uri(what, f), "name": f"{what}-{Path(f).name}",
+                                "title": f"{Path(f).name}: {what}", "description": f"{f}: {desc}.",
+                                "mimeType": "application/json"})
+        return out
+
+    def read_resource(self, uri: str) -> list:
+        """A resource's contents ([{uri, mimeType, text | blob}]). ResourceNotFound: no such resource; ToolError:
+        it could not be read."""
+        u = urllib.parse.urlsplit(uri)
+        if u.scheme != "wireskein":
+            raise ResourceNotFound(uri)
+        parts = [p for p in u.path.split("/") if p]
+        if u.netloc == "app":
+            if parts == ["tabs"]:
+                return [_json_content(uri, self.t_tabs({}))]
+            if len(parts) == 3 and parts[0] == "tab" and parts[1].isdigit():
+                tab = int(parts[1])
+                if parts[2] == "state":
+                    return [_json_content(uri, self.req("GET", "/api/state", {"tab": tab}))]
+                if parts[2] == "claims":
+                    return [_json_content(uri, self.req("GET", "/api/claims", {"tab": tab}))]
+                if parts[2] == "screenshot":
+                    img = self.t_screenshot({"tab": tab})
+                    return [{"uri": uri, "mimeType": "image/png", "blob": base64.b64encode(img.png).decode("ascii")}]
+        if u.netloc == "file" and len(parts) == 1 and parts[0] in FILE_RESOURCES:
+            q = urllib.parse.parse_qs(u.query)
+            path = (q.get("path") or [None])[0]
+            if not path:
+                raise ToolError(f"{uri}: ?path= is needed (the recording's file)")
+            return [_json_content(uri, self.file_doc(parts[0], _abs(path), (q.get("mode") or ["final"])[0]))]
+        raise ResourceNotFound(uri)
+
+    def file_doc(self, what: str, path: str, mode: str = "final") -> Any:
+        """A file's overview (survey) or its analysis's summary, kept while the file stays as it was."""
+        try:
+            st = os.stat(path)
+        except OSError as e:
+            raise ToolError(f"{path}: {e.strerror}") from None
+        key = (what, path, mode, st.st_mtime_ns, st.st_size)
+        if key in self._file_docs:
+            return self._file_docs[key]
+        if what == "survey":
+            doc, _, _ = self._cli_json(["survey", "--json", "--bins", "20", "--top", "5", path], 600)
+            v = _shorten(doc, 20)
+        else:
+            if mode not in ("final", "all"):
+                raise ToolError("mode: final or all")
+            doc, _, notes = self._cli_json(["analyze", "--mode", mode, path], 600)
+            v = {"summary": summarize(doc), "notes": notes}
+        self._file_docs[key] = v
+        return v
+
+    # ---- prompts
+    def get_prompt(self, name: str, args: dict) -> dict:
+        p = PROMPTS.get(name)
+        if p is None:
+            raise ResourceNotFound(name)
+        missing = [x["name"] for x in p["arguments"] if x.get("required") and not args.get(x["name"])]
+        if missing:
+            raise ToolError(f"missing: {', '.join(missing)}")
+        return {"description": p["description"],
+                "messages": [{"role": "user", "content": {"type": "text", "text": p["text"](args)}}]}
+
     # ---- JSON-RPC
     def handle(self, msg: Any) -> dict | None:
         """One message: its answer (None for a notification)."""
@@ -566,7 +670,9 @@ class Server:
                 self.protocol = v if v in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
                 return _result(mid, {
                     "protocolVersion": self.protocol,
-                    "capabilities": {"tools": {"listChanged": False}, "logging": {}},
+                    "capabilities": {"tools": {"listChanged": False}, "logging": {},
+                                     "resources": {"subscribe": False, "listChanged": False},
+                                     "prompts": {"listChanged": False}},
                     "serverInfo": {"name": "wireskein", "title": "WireSkein", "version": __version__},
                     "instructions": INSTRUCTIONS,
                 })
@@ -594,6 +700,36 @@ class Server:
                 if tool is None:
                     return _result(mid, _tool_result({"error": f"no tool {params['name']}"}, True))
                 return _result(mid, self.call(tool, args))
+            if method == "resources/list":
+                return _result(mid, {"resources": self.resources()})
+            if method == "resources/templates/list":
+                return _result(mid, {"resourceTemplates": RESOURCE_TEMPLATES})
+            if method == "resources/read":
+                uri = params.get("uri") if isinstance(params, dict) else None
+                if not isinstance(uri, str):
+                    return _error(mid, -32602, "resources/read needs uri")
+                try:
+                    return _result(mid, {"contents": self.read_resource(uri)})
+                except ResourceNotFound:
+                    return {"jsonrpc": "2.0", "id": mid,
+                            "error": {"code": -32002, "message": "Resource not found", "data": {"uri": uri}}}
+                except ToolError as e:
+                    return _error(mid, -32603, str(e))
+            if method == "prompts/list":
+                return _result(mid, {"prompts": [
+                    {"name": n, "title": p["title"], "description": p["description"], "arguments": p["arguments"]}
+                    for n, p in PROMPTS.items()]})
+            if method == "prompts/get":
+                name = params.get("name") if isinstance(params, dict) else None
+                args = (params.get("arguments") or {}) if isinstance(params, dict) else {}
+                if not isinstance(name, str) or not isinstance(args, dict):
+                    return _error(mid, -32602, "prompts/get needs name (and arguments: an object)")
+                try:
+                    return _result(mid, self.get_prompt(name, args))
+                except ResourceNotFound:
+                    return _error(mid, -32602, f"no prompt {name}")
+                except ToolError as e:
+                    return _error(mid, -32602, str(e))
             return _error(mid, -32601, f"no method {method}")
         except Exception as e:           # noqa: BLE001 - an answer, whatever happened
             _log(f"{method}: {type(e).__name__}: {e}")
@@ -836,6 +972,148 @@ TOOLS: dict[str, dict] = {
               "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},
               "timeout": {"type": "number", "default": 600}}, ["path", "spec"], tab=False),
         Server.t_decode_file, {"readOnlyHint": True, "openWorldHint": False}),
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# resources and prompts
+
+FILE_RESOURCES = {
+    "survey": "an overview read once, no analysis: how each line moves (edges, rates, activity over the time, the "
+              "longest stills)",
+    "analysis": "the analysis's summary: each part's buses and claims with their layers' first items",
+}
+
+
+def file_uri(what: str, path: str, mode: str | None = None) -> str:
+    q = {"path": path}
+    if mode:
+        q["mode"] = mode
+    return f"wireskein://file/{what}?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
+
+
+def _json_content(uri: str, v: Any) -> dict:
+    return {"uri": uri, "mimeType": "application/json", "text": json.dumps(v, ensure_ascii=False)}
+
+
+RESOURCE_TEMPLATES = [
+    {"uriTemplate": "wireskein://app/tab/{tab}/state", "name": "tab-state", "title": "A tab's state",
+     "description": "What a tab of the desktop app shows (gui_state): the recording, view, cursors, selection, "
+                    "markers. tab: an index of wireskein://app/tabs.", "mimeType": "application/json"},
+    {"uriTemplate": "wireskein://app/tab/{tab}/claims", "name": "tab-claims", "title": "A tab's claims",
+     "description": "The analysis's claims of a tab (gui_claims): the buses found, their roles and verdicts.",
+     "mimeType": "application/json"},
+    {"uriTemplate": "wireskein://app/tab/{tab}/screenshot", "name": "tab-screenshot", "title": "A tab's picture",
+     "description": "The waveform of a tab as it shows it (PNG).", "mimeType": "image/png"},
+    {"uriTemplate": "wireskein://file/survey{?path}", "name": "file-survey", "title": "A recording's overview",
+     "description": "A file (.wireskein, .sr, .vcd) read once without the app: " + FILE_RESOURCES["survey"] +
+                    ". path: the file (absolute, or relative to the server's working directory).",
+     "mimeType": "application/json"},
+    {"uriTemplate": "wireskein://file/analysis{?path,mode}", "name": "file-analysis",
+     "title": "A recording's analysis",
+     "description": "A file analysed without the app (`wireskein analyze`, as analyze_file's summary): " +
+                    FILE_RESOURCES["analysis"] + ". mode: final (default) or all (as analyze_file). Kept while the "
+                    "file is unchanged.",
+     "mimeType": "application/json"},
+]
+
+
+def _where(a: dict) -> str:
+    """Where a prompt's recording is: a file, a tab of the app, or the tab in front."""
+    if a.get("path"):
+        return (f"the recording {a['path']} (with the desktop app: gui_open it; without: analyze_file, or read the "
+                f"resource {file_uri('analysis', a['path'])})")
+    if a.get("tab") not in (None, ""):
+        return f"tab {a['tab']} of the desktop app (pass tab={a['tab']} to the gui_ tools)"
+    return "the recording in the desktop app's front tab (gui_tabs shows what is open)"
+
+
+def _p_analyze(a: dict) -> str:
+    focus = f"\nWhat matters most here: {a['focus']}." if a.get("focus") else ""
+    return (
+        f"Analyse {_where(a)} with WireSkein.{focus}\n\n"
+        "1. Find out what was recorded: the lines, the tick rate and length (gui_state, or the file's survey "
+        "resource).\n"
+        "2. See which buses WireSkein found and how sure it is (gui_claims; analyze_file's summary). If an expected "
+        "bus is missing, run it again with hints (gui_analyze / analyze_file: hints such as {\"protocols\": "
+        "[\"i2c\"]}) or decode it with exactly the roles you know (decode_file).\n"
+        "3. Read the decoded traffic where it says something (gui_rows: a claim's layer, page it with first / "
+        "count; rows with status warn / error first). Tell what the devices say to each other, not each byte.\n"
+        "4. Look for what is wrong or odd: errors, gaps, retries, timing out of the usual (gui_measure, "
+        "gui_periods), lost data in the recording itself.\n"
+        "5. Mark each finding in the app (gui_marker with a name and a note) so a person can jump to it, and look "
+        "at it (gui_screenshot of that range) when a picture helps.\n\n"
+        "Report: the buses and their settings, what the traffic does, each finding with its time, and what you are "
+        "not sure of.")
+
+
+def _p_pattern(a: dict) -> str:
+    lines = f" Lines to look at: {a['lines']}." if a.get("lines") else ""
+    return (
+        f"Find where this happens in {_where(a)}: {a['description']}.{lines}\n\n"
+        "Choose how to look for it:\n"
+        "- Levels and edges on the lines (\"cs low while clk rises\", a pulse narrower than 1 us, one thing then "
+        "another within 5 ms): gui_pattern with setup terms, e.g. [\"Clear\", {\"Term\": {\"line\": \"cs\", "
+        "\"level\": \"Low\", \"edge\": \"None\"}}, {\"Term\": {\"line\": \"clk\", \"level\": \"X\", \"edge\": "
+        "\"Rising\"}}] and run=true; widths with {\"Width\": ...}, stages after one another with AddStage / "
+        "StageTerm / StageWithin (gui_commands query \"pattern\" shows them).\n"
+        "- A decoded value (an address, a byte, a frame's id): the claim's rows (gui_rows), searched by their "
+        "text and fields.\n"
+        "- Timing (a period, a delay between two lines, a duty out of bounds): gui_periods, gui_delays, or a "
+        "limit (gui_set_limit) and the measurement's fails (gui_measure).\n\n"
+        "Check a few hits by eye (gui_screenshot around them). Mark each hit worth seeing (gui_marker, named), "
+        "and report how many there are, where (times) and what they have in common.")
+
+
+def _p_timing(a: dict) -> str:
+    lim = []
+    if a.get("min"):
+        lim.append(f"at least {a['min']}")
+    if a.get("max"):
+        lim.append(f"at most {a['max']}")
+    what = f"the {a.get('quantity') or 'period'} of {a['line']}"
+    bound = f" should be {' and '.join(lim)}" if lim else ""
+    return (
+        f"Check the timing in {_where(a)}: {what}{bound}.\n\n"
+        f"1. Measure the whole recording (gui_measure scope=whole, lines=[\"{a['line']}\"]): n, min, mean, max, "
+        "sd.\n"
+        + (f"2. Set the limit (gui_set_limit line={a['line']}, quantity={a.get('quantity') or 'period'}"
+           + (f", min={a['min']}" if a.get("min") else "") + (f", max={a['max']}" if a.get("max") else "")
+           + ") and read the fails with their times (gui_measure).\n" if lim else
+           "2. Say what range the values keep to and what falls outside it (gui_periods for each period).\n")
+        + "3. Mark the worst cases (gui_marker) and look at them (gui_screenshot).\n\n"
+        "Report pass or fail, the numbers, and where it fails.")
+
+
+def _arg(name: str, description: str, required: bool = False) -> dict:
+    return {"name": name, "description": description, "required": required}
+
+
+PATH_ARG = _arg("path", "A recording's file; left out: what the desktop app shows.")
+TAB_ARG = _arg("tab", "A tab of the desktop app (an index); left out: the one in front.")
+
+PROMPTS: dict[str, dict] = {
+    "analyze_recording": {
+        "title": "Analyse a recording",
+        "description": "Find the buses on a recording, read what they say and point at what is wrong.",
+        "arguments": [PATH_ARG, TAB_ARG, _arg("focus", "What to look at first (a device, an error seen, a time).")],
+        "text": _p_analyze},
+    "find_pattern": {
+        "title": "Find a pattern",
+        "description": "Find where something happens on a recording: levels and edges, a decoded value or a "
+                       "timing, and mark the hits.",
+        "arguments": [_arg("description", "What to find, in words.", True), _arg("lines", "Lines it is on."),
+                      PATH_ARG, TAB_ARG],
+        "text": _p_pattern},
+    "check_timing": {
+        "title": "Check a timing",
+        "description": "Measure a line's period / high / low / duty / frequency over a recording and check it "
+                       "against limits.",
+        "arguments": [_arg("line", "The line.", True),
+                      _arg("quantity", "period (default), high, low, duty or frequency."),
+                      _arg("min", "The least allowed (\"9us\", \"0.4\")."), _arg("max", "The most allowed."),
+                      PATH_ARG, TAB_ARG],
+        "text": _p_timing},
 }
 
 
