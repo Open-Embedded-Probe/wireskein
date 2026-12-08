@@ -257,10 +257,19 @@ impl Document {
         for a in &p.analog {
             let volts = a.volts();
             let unit = if volts.is_some() { "V" } else { &a.unit };
-            let vals: Vec<f32> = volts.as_ref().unwrap_or(&a.values).iter().map(|&v| v as f32).collect();
+            let v64 = volts.as_ref().unwrap_or(&a.values);
+            let vals: Vec<f32> = v64.iter().map(|&v| v as f32).collect();
             let rate = a.rate_hz.0 as f64 / a.rate_hz.1 as f64;
             let t0 = a.t0_ticks.0 as f64 / a.t0_ticks.1 as f64;
-            analog.push(AnalogLine::new(&a.name, unit, t0, tick_hz / rate, vals));
+            let ints = match (a.encoding.as_str(), a.zero, a.scale_nv, &volts) {
+                ("analog-f32", ..) | (_, _, _, None) => None,
+                (_, Some(z), Some(s), Some(_)) => Some((&a.values[..], z, s)),
+                _ => None,
+            };
+            let exact = crate::analog::Exact::of(a.rate_hz, a.t0_ticks, v64, &vals, ints);
+            let mut line = AnalogLine::new(&a.name, unit, t0, tick_hz / rate, vals);
+            line.exact = Some(exact);
+            analog.push(line);
         }
         let number = parts[part].number;
         // the capture's meta under the part's own, as a file's reader gives a part (a capture taken here comes with

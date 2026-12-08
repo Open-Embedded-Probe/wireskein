@@ -20,7 +20,7 @@ use wireskein_capture::Caps;
 /// What a derived channel gives.
 pub enum DerivedOutput {
     Digital(Arc<dyn EdgeSource>),
-    Analog(AnalogLine),
+    Analog(Box<AnalogLine>),
 }
 
 /// A channel made from others (not implemented yet: no derived channel ships).

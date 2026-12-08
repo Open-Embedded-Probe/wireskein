@@ -29,6 +29,62 @@ pub struct AnalogLine {
     /// `ChannelStyle::probe` / `offset`, set by the session: `set_map`); the samples kept as they are
     pub gain: f32,
     pub offset: f32,
+    /// the gain and offset as set (`set_map`), for what is written in f64
+    pub map64: (f64, f64),
+    /// the samples and their times as the recording has them (None: a line made here, its f32 samples all there
+    /// is), for CSV to write what the command line writes to the bit (`values_f64`, `sample_tick`)
+    pub exact: Option<Exact>,
+}
+
+/// A recording's analog line as it has it: its rate and first sample's tick exact, and its samples in f64.
+#[derive(Clone, Debug)]
+pub struct Exact {
+    pub rate_hz: (i64, i64),
+    pub t0_ticks: (i64, i64),
+    pub values: ExactValues,
+}
+
+/// A recording's samples in f64, kept as small as they can be.
+#[derive(Clone, Debug)]
+pub enum ExactValues {
+    /// the f32 samples are they (each the same to the bit)
+    Same,
+    /// raw integers and their conversion: (v - zero) × scale_nv × 1e-9 volts (`wireskein_io::Analog::volts`)
+    Ints { raw: Vec<i32>, zero: f64, scale_nv: f64 },
+    /// as they are
+    F64(Vec<f64>),
+}
+
+impl Exact {
+    /// The form of these samples (`f64s`: in f64, as the recording gives them; `f32s`: as the line keeps them;
+    /// `ints`: the raw integers and their conversion when the f64 ones are volts made from them).
+    pub fn of(
+        rate_hz: (i64, i64),
+        t0_ticks: (i64, i64),
+        f64s: &[f64],
+        f32s: &[f32],
+        ints: Option<(&[f64], f64, f64)>,
+    ) -> Exact {
+        let same = |a: f64, b: f32| (b as f64).to_bits() == a.to_bits() || (a.is_nan() && b.is_nan());
+        let values = if f64s.iter().zip(f32s).all(|(&a, &b)| same(a, b)) {
+            ExactValues::Same
+        } else if let Some((raw, zero, scale_nv)) =
+            ints.filter(|(r, _, _)| r.iter().all(|v| v.fract() == 0.0 && v.abs() <= i32::MAX as f64))
+        {
+            ExactValues::Ints {
+                raw: raw.iter().map(|&v| v as i32).collect(),
+                zero,
+                scale_nv,
+            }
+        } else {
+            ExactValues::F64(f64s.to_vec())
+        };
+        Exact {
+            rate_hz,
+            t0_ticks,
+            values,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +137,8 @@ impl AnalogLine {
             max: hi,
             gain: 1.0,
             offset: 0.0,
+            map64: (1.0, 0.0),
+            exact: None,
         }
     }
 
@@ -99,6 +157,40 @@ impl AnalogLine {
     pub fn set_map(&mut self, gain: f64, offset: f64) {
         self.gain = gain as f32;
         self.offset = offset as f32;
+        self.map64 = (gain, offset);
+    }
+
+    /// Its samples in f64 as the recording has them (`exact`; else its f32 ones), as shown in f64 when `shown`
+    /// (`wireskein_io::csv::as_shown` with `map64`: what the command line's CSV writes).
+    pub fn values_f64(&self, shown: bool) -> Vec<f64> {
+        let mut v: Vec<f64> = match self.exact.as_ref().map(|e| &e.values) {
+            Some(ExactValues::Ints { raw, zero, scale_nv }) => {
+                raw.iter().map(|&r| (r as f64 - zero) * scale_nv * 1e-9).collect()
+            }
+            Some(ExactValues::F64(v)) => v.clone(),
+            _ => self.values.iter().map(|&v| v as f64).collect(),
+        };
+        if shown {
+            wireskein_io::csv::as_shown(&mut v, self.map64.0, self.map64.1);
+        }
+        v
+    }
+
+    /// Sample k's tick: the first at or after its time (exact from the recording's ratios when it has them).
+    pub fn sample_tick(&self, k: usize, tick_hz: (i64, i64)) -> Tick {
+        match &self.exact {
+            Some(e) => wireskein_io::csv::sample_tick_at(e.t0_ticks, e.rate_hz, tick_hz, k),
+            None => (self.t0 + k as f64 * self.dt - 1e-9).ceil() as Tick,
+        }
+    }
+
+    /// Its first sample's time and the time between two in ticks, and the seconds between two, as math lines read
+    /// them (exact from the recording's ratios when it has them: `wireskein_io::csv::analog_timing`).
+    pub fn timing(&self, tick_hz: (i64, i64)) -> (f64, f64, f64) {
+        match &self.exact {
+            Some(e) => wireskein_io::csv::analog_timing(e.t0_ticks, e.rate_hz, tick_hz),
+            None => (self.t0, self.dt, self.dt * tick_hz.1 as f64 / tick_hz.0 as f64),
+        }
     }
     /// The unit it is shown in (a current probe's "A"; None: its own).
     pub fn set_unit(&mut self, unit: Option<&str>) {
@@ -137,6 +229,8 @@ impl AnalogLine {
             max: hi,
             gain: 1.0,
             offset: 0.0,
+            map64: (1.0, 0.0),
+            exact: None,
         }
     }
 
@@ -236,7 +330,12 @@ impl AnalogLine {
 
 impl MemSize for AnalogLine {
     fn mem_bytes(&self) -> usize {
-        self.values.capacity() * 4 + self.levels.iter().map(|l| l.capacity() * 12).sum::<usize>()
+        let exact = match self.exact.as_ref().map(|e| &e.values) {
+            Some(ExactValues::Ints { raw, .. }) => raw.capacity() * 4,
+            Some(ExactValues::F64(v)) => v.capacity() * 8,
+            _ => 0,
+        };
+        self.values.capacity() * 4 + self.levels.iter().map(|l| l.capacity() * 12).sum::<usize>() + exact
     }
 }
 

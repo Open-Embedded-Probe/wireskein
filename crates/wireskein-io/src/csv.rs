@@ -201,10 +201,15 @@ fn lines_csv_at(
 
 /// The tick of an analog channel's sample k: the first tick at or after it (t0_ticks + k * tick_hz / rate_hz, exact).
 pub fn sample_tick(x: &Analog, tick_hz: (i64, i64), k: usize) -> i64 {
+    sample_tick_at(x.t0_ticks, x.rate_hz, tick_hz, k)
+}
+
+/// `sample_tick` of a line whose first sample is at `t0_ticks` and that has `rate_hz` samples a second.
+pub fn sample_tick_at(t0_ticks: (i64, i64), rate_hz: (i64, i64), tick_hz: (i64, i64), k: usize) -> i64 {
     // t0 = a / b, a sample = (tn * rd) / (td * rn) ticks
-    let (a, b) = (x.t0_ticks.0 as i128, x.t0_ticks.1 as i128);
+    let (a, b) = (t0_ticks.0 as i128, t0_ticks.1 as i128);
     let (tn, td) = (tick_hz.0 as i128, tick_hz.1 as i128);
-    let (rn, rd) = (x.rate_hz.0 as i128, x.rate_hz.1 as i128);
+    let (rn, rd) = (rate_hz.0 as i128, rate_hz.1 as i128);
     let num = a * td * rn + k as i128 * tn * rd * b;
     let den = b * td * rn;
     num.div_euclid(den) as i64 + (num.rem_euclid(den) != 0) as i64
@@ -382,19 +387,112 @@ pub fn capture_csv_shown(cap: &Capture, every: Option<f64>, shown: &[(String, Sh
     capture_csv_view(cap, every, shown, &[], &[])
 }
 
-/// A line an expression names, for CSV: its values, unit, the analog line it is timed by, its first sample's time
-/// and the time between two in ticks, and the seconds between two.
-type Src<'v, 'a> = (&'v [f64], String, &'a Analog, f64, f64, f64);
+/// A line a math line may name (`make_math`): its name, its values as shown, its unit, the line its samples are
+/// timed by (an index the caller gives meaning to), its first sample's time and the time between two in ticks, and
+/// the seconds between two.
+#[derive(Clone, Copy)]
+pub struct MathSource<'v> {
+    pub name: &'v str,
+    pub values: &'v [f64],
+    pub unit: &'v str,
+    pub base: usize,
+    pub t0: f64,
+    pub dt: f64,
+    pub dt_s: f64,
+}
 
-/// A math line worked out for CSV: its values at the samples of the analog line it is timed by (`base`).
-struct MadeMath<'a> {
-    name: String,
-    unit: String,
-    vals: Vec<f64>,
-    base: &'a Analog,
-    t0: f64,
-    dt: f64,
-    dt_s: f64,
+/// A math line worked out (`make_math`): its values at the samples of the line it is timed by (`base`, as its first
+/// line's), its unit, and that line's timing.
+#[derive(Clone, Debug)]
+pub struct MadeMath {
+    pub name: String,
+    pub unit: String,
+    pub values: Vec<f64>,
+    pub base: usize,
+    pub t0: f64,
+    pub dt: f64,
+    pub dt_s: f64,
+}
+
+/// An analog line's first sample's time and the time between two in ticks, and the seconds between two, as CSV and
+/// math lines read them (each from the exact ratios, in f64).
+pub fn analog_timing(t0_ticks: (i64, i64), rate_hz: (i64, i64), tick_hz: (i64, i64)) -> (f64, f64, f64) {
+    let (tn, td) = (tick_hz.0 as i128, tick_hz.1 as i128);
+    let (rn, rd) = (rate_hz.0 as i128, rate_hz.1 as i128);
+    let t0 = t0_ticks.0 as f64 / t0_ticks.1 as f64;
+    let dt = (tn * rd) as f64 / (td * rn) as f64;
+    let dt_s = rd as f64 / rn as f64;
+    (t0, dt, dt_s)
+}
+
+/// An analog line's values as shown: × gain, then + offset (each only when it changes them: a -0.0 stays so).
+pub fn as_shown(vals: &mut [f64], gain: f64, offset: f64) {
+    for v in vals {
+        if gain != 1.0 {
+            *v *= gain;
+        }
+        if offset != 0.0 {
+            *v += offset;
+        }
+    }
+}
+
+/// The math lines in order (one may name those before it, and the lines of `src`), worked out in f64
+/// (`mathexpr::eval_lines`, at the samples of the line each names first). One named as `taken` says or as an earlier
+/// one, one that does not read or names a line it may not, left out.
+pub fn make_math(math: &[MathLine], src: &[MathSource], taken: &dyn Fn(&str) -> bool) -> Vec<MadeMath> {
+    let mut made: Vec<MadeMath> = vec![];
+    for m in math {
+        if taken(&m.name) || made.iter().any(|x| x.name == m.name) {
+            continue;
+        }
+        let Ok(e) = crate::mathexpr::parse(&m.expr) else {
+            continue;
+        };
+        // each line named, of `src` or made before
+        let mut lines: Vec<MathSource> = vec![];
+        for n in &e.lines {
+            if let Some(s) = src.iter().find(|s| s.name == n) {
+                lines.push(*s);
+            } else if let Some(x) = made.iter().find(|x| x.name == *n) {
+                lines.push(MathSource {
+                    name: &x.name,
+                    values: &x.values,
+                    unit: &x.unit,
+                    base: x.base,
+                    t0: x.t0,
+                    dt: x.dt,
+                    dt_s: x.dt_s,
+                });
+            } else {
+                break;
+            }
+        }
+        if lines.len() != e.lines.len() {
+            continue;
+        }
+        let srcs: Vec<crate::mathexpr::Source> = lines
+            .iter()
+            .map(|s| crate::mathexpr::Source {
+                values: s.values,
+                t0: s.t0,
+                dt: s.dt,
+            })
+            .collect();
+        let values = crate::mathexpr::eval_lines(&e, &srcs, lines[0].dt_s);
+        let units: Vec<String> = lines.iter().map(|s| s.unit.to_string()).collect();
+        let (base, t0, dt, dt_s) = (lines[0].base, lines[0].t0, lines[0].dt, lines[0].dt_s);
+        made.push(MadeMath {
+            name: m.name.clone(),
+            unit: e.node.unit(&units).unwrap_or_default(),
+            values,
+            base,
+            t0,
+            dt,
+            dt_s,
+        });
+    }
+    made
 }
 
 /// `capture_csv_shown` with the digital lines a viewer makes by a threshold (`thresholds_of_layout`) after the
@@ -452,15 +550,7 @@ pub fn capture_csv_view(
                 None => (x.values.clone(), "raw"),
             };
             if let Some((_, s)) = shown.iter().find(|(n, _)| *n == x.name) {
-                // as shown: × gain, + offset (each only when it changes them: a -0.0 stays so)
-                for v in &mut vals {
-                    if s.gain != 1.0 {
-                        *v *= s.gain;
-                    }
-                    if s.offset != 0.0 {
-                        *v += s.offset;
-                    }
-                }
+                as_shown(&mut vals, s.gain, s.offset);
                 if let Some(u) = &s.unit {
                     unit = u;
                 }
@@ -470,54 +560,25 @@ pub fn capture_csv_view(
         .collect();
     let taken = |n: &str| p.lines.iter().any(|l| l.name == n) || p.analog.iter().any(|a| a.name == n);
     // the math lines, in order (one may name those before it)
-    let (tn, td) = (cap.tick_hz.0 as i128, cap.tick_hz.1 as i128);
-    let mut maths: Vec<MadeMath> = vec![];
-    for m in math {
-        if taken(&m.name) || maths.iter().any(|x| x.name == m.name) {
-            continue;
-        }
-        let Ok(e) = crate::mathexpr::parse(&m.expr) else {
-            continue;
-        };
-        // each line named: (values, unit, base analog line, t0 and dt in ticks, dt in seconds)
-        let mut src: Vec<Src> = vec![];
-        for n in &e.lines {
-            if let Some(i) = p.analog.iter().position(|a| a.name == *n) {
-                let x = &p.analog[i];
-                let (rn, rd) = (x.rate_hz.0 as i128, x.rate_hz.1 as i128);
-                let t0 = x.t0_ticks.0 as f64 / x.t0_ticks.1 as f64;
-                let dt = (tn * rd) as f64 / (td * rn) as f64;
-                let dt_s = rd as f64 / rn as f64;
-                src.push((&vals_of[i].0, vals_of[i].1.to_string(), x, t0, dt, dt_s));
-            } else if let Some(x) = maths.iter().find(|x| x.name == *n) {
-                src.push((&x.vals, x.unit.clone(), x.base, x.t0, x.dt, x.dt_s));
-            } else {
-                break;
+    let src: Vec<MathSource> = p
+        .analog
+        .iter()
+        .zip(&vals_of)
+        .enumerate()
+        .map(|(i, (x, (vals, unit)))| {
+            let (t0, dt, dt_s) = analog_timing(x.t0_ticks, x.rate_hz, cap.tick_hz);
+            MathSource {
+                name: &x.name,
+                values: vals,
+                unit,
+                base: i,
+                t0,
+                dt,
+                dt_s,
             }
-        }
-        if src.len() != e.lines.len() {
-            continue;
-        }
-        let lines: Vec<crate::mathexpr::Source> = src
-            .iter()
-            .map(|s| crate::mathexpr::Source {
-                values: s.0,
-                t0: s.3,
-                dt: s.4,
-            })
-            .collect();
-        let vals = crate::mathexpr::eval_lines(&e, &lines, src[0].5);
-        let units: Vec<String> = src.iter().map(|s| s.1.clone()).collect();
-        maths.push(MadeMath {
-            name: m.name.clone(),
-            unit: e.node.unit(&units).unwrap_or_default(),
-            vals,
-            base: src[0].2,
-            t0: src[0].3,
-            dt: src[0].4,
-            dt_s: src[0].5,
-        });
-    }
+        })
+        .collect();
+    let maths = make_math(math, &src, &taken);
     // the thresholds' lines, from their analog or math lines' values as shown
     let mut made: Vec<(&str, u8, Vec<i64>)> = vec![];
     let col = |name: &str, unit: &str, x: &Analog, vals: &[f64]| {
@@ -547,10 +608,11 @@ pub fn capture_csv_view(
     }
     for m in &maths {
         for th in thresholds.iter().filter(|t| t.from == m.name) {
-            let (level, edges) = threshold_edges(th, &m.vals, |k| sample_tick(m.base, cap.tick_hz, k), b);
+            let base = &p.analog[m.base];
+            let (level, edges) = threshold_edges(th, &m.values, |k| sample_tick(base, cap.tick_hz, k), b);
             made.push((&th.name, level, edges));
         }
-        analog.push(col(&m.name, &m.unit, m.base, &m.vals));
+        analog.push(col(&m.name, &m.unit, &p.analog[m.base], &m.values));
     }
     // in the layout's order, after the recording's lines; a name of the recording's or a math line's left out
     for th in thresholds {

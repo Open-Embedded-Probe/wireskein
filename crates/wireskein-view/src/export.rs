@@ -23,11 +23,15 @@ pub const CSV_ROWS_MAX: usize = wireskein_io::csv::ROWS_MAX;
 /// then each tick of a change or a sample (the time under the time base, the tick of the part; an analog sample at the
 /// first tick at or after it, its value held until the next). `names`: the digital lines (by index) and the names to
 /// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows. With `every`: a row every so many
-/// ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at the row's tick).
+/// ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at the row's tick). The values
+/// are the command line's (`convert OUT.csv`) to the bit: the recording's in f64 as shown, and the math lines made
+/// again from them in f64 by `math` (the layout's, on the values as shown).
+#[allow(clippy::too_many_arguments)]
 pub fn changes_csv(
     doc: &Document,
     names: &[(usize, String)],
     analog: &[(usize, String)],
+    math: &[crate::math::Math],
     a: Tick,
     b: Tick,
     every: Option<Tick>,
@@ -69,19 +73,66 @@ pub fn changes_csv(
             edges: e,
         })
         .collect();
+    // the values written: in f64 as the command line's CSV writes them (`AnalogLine::values_f64`, as shown), the
+    // math lines worked out again in f64 from them (`wireskein_io::csv::make_math`; the app's own are f32)
+    let own = doc.n_own_analog();
+    let tick_hz = doc.tick_hz_exact;
+    let any_math = analog.iter().any(|(i, _)| *i >= own) && !math.is_empty();
+    let vals: Vec<Option<Vec<f64>>> = (0..own)
+        .map(|i| (any_math || analog.iter().any(|(k, _)| *k == i)).then(|| doc.analog[i].values_f64(true)))
+        .collect();
+    let made = if any_math {
+        let units: Vec<String> = doc.analog[..own].iter().map(|x| x.unit.clone()).collect();
+        let src: Vec<wireskein_io::csv::MathSource> = (0..own)
+            .map(|i| {
+                let x = &doc.analog[i];
+                let (t0, dt, dt_s) = x.timing(tick_hz);
+                wireskein_io::csv::MathSource {
+                    name: &x.name,
+                    values: vals[i].as_deref().unwrap_or(&[]),
+                    unit: &units[i],
+                    base: i,
+                    t0,
+                    dt,
+                    dt_s,
+                }
+            })
+            .collect();
+        let defs: Vec<wireskein_io::csv::MathLine> = math
+            .iter()
+            .map(|m| wireskein_io::csv::MathLine {
+                name: m.name.clone(),
+                expr: m.expr.clone(),
+            })
+            .collect();
+        let taken =
+            |n: &str| doc.lines[..doc.n_own_lines()].iter().any(|l| l.name == n) || src.iter().any(|s| s.name == n);
+        wireskein_io::csv::make_math(&defs, &src, &taken)
+    } else {
+        vec![]
+    };
     let mut cols = vec![];
     for (i, n) in analog {
         let x = &doc.analog[*i];
+        // a math line: its values made again, at its first line's samples (as shown as its own style says)
+        let (values, timer): (std::borrow::Cow<[f64]>, &crate::analog::AnalogLine) = if *i < own {
+            (vals[*i].as_deref().unwrap_or(&[]).into(), x)
+        } else if let Some(m) = made.iter().find(|m| m.name == x.name) {
+            let mut v = m.values.clone();
+            wireskein_io::csv::as_shown(&mut v, x.map64.0, x.map64.1);
+            (v.into(), &doc.analog[m.base])
+        } else {
+            let v: Vec<f64> = x.values.iter().map(|&v| x.map(v) as f64).collect();
+            (v.into(), x)
+        };
         // sample k at the first tick at or after t0 + k dt
-        let tick = |k: usize| (x.t0 + k as f64 * x.dt - 1e-9).ceil() as Tick;
-        let first = (((a as f64 - x.t0) / x.dt).floor() as i64 - 1).max(0) as usize;
+        let first = (((a as f64 - timer.t0) / timer.dt).floor() as i64 - 1).max(0) as usize;
         let (mut before, mut samples) = (None, vec![]);
-        for (k, &v) in x.values.iter().enumerate().skip(first) {
-            let t = tick(k);
+        for (k, &v) in values.iter().enumerate().skip(first) {
+            let t = timer.sample_tick(k, tick_hz);
             if t >= b {
                 break;
             }
-            let v = x.map(v) as f64;
             if t <= a {
                 before = Some(v);
             } else {

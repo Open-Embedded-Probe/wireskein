@@ -3886,7 +3886,7 @@ impl Session {
             })?),
             None => None,
         };
-        let text = crate::export::changes_csv(doc, &names, &analog, a, b, every, &axis)?;
+        let text = crate::export::changes_csv(doc, &names, &analog, &self.layout.math, a, b, every, &axis)?;
         let name = format!("{}-{a}-{b}.csv", doc.title).replace(['/', '\\', ' '], "_");
         Ok(Outcome::Text {
             name,

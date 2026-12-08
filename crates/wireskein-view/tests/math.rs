@@ -303,3 +303,132 @@ fn functions_over_the_samples() {
     assert!(math(&mut s, None, "avg(P)").is_err());
     assert!(math(&mut s, None, "avg(P, 0)").is_err());
 }
+
+/// An analog line of a recording: raw integers of 16 bits converted by `conv` (zero, scale_nv), or f32 volts.
+fn io_analog(
+    name: &str,
+    rate: i64,
+    t0: (i64, i64),
+    values: Vec<f64>,
+    conv: Option<(f64, f64)>,
+) -> wireskein_io::Analog {
+    wireskein_io::Analog {
+        name: name.into(),
+        encoding: if conv.is_some() { "analog" } else { "analog-f32" }.into(),
+        rate_hz: (rate, 1),
+        t0_ticks: t0,
+        width: if conv.is_some() { 16 } else { 32 },
+        value_bits: conv.map(|_| 12),
+        zero: conv.map(|c| c.0),
+        scale_nv: conv.map(|c| c.1),
+        unit: "V".into(),
+        values,
+        acquisition: Default::default(),
+    }
+}
+
+#[test]
+fn the_apps_csv_is_the_command_lines() {
+    // a recording of two analog lines at other rates (T volts in f32 from tick 40 on, V raw 12-bit integers whose
+    // volts f32 cannot hold), T shown through a ×10 probe and 0.5 up, math lines of every function on them
+    let n = 20_000;
+    let t: Vec<f64> = (0..50).map(|k| (k as f32 * 3.3 / 49.0) as f64).collect();
+    let v: Vec<f64> = (0..100).map(|k| ((k * 37) % 4096) as f64).collect();
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: n,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![line("A", 0, vec![100, 200, 5000, 5003])],
+        events: vec![],
+        analog: vec![
+            io_analog("T", 5000, (40, 1), t, None),
+            io_analog("V", 10_000, (0, 1), v, Some((2048.0, 805664.0))),
+        ],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    // the layout made in the app and kept with the recording, as a save keeps it
+    let mut s =
+        open(Document::from_capture(cap.clone(), "r", Source::Memory(Arc::new(cap.clone())), 0, &[], &[]).unwrap());
+    s.apply(Command::SetAnalogProbe {
+        key: "T".into(),
+        probe: "10".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetAnalogOffset {
+        key: "T".into(),
+        offset: "0.5".into(),
+    })
+    .unwrap();
+    for (name, expr) in [
+        ("Df", "T - V * 2"),
+        ("I", "integ(abs(Df))"),
+        ("D", "deriv(T) / 1e3"),
+        ("M", "avg(V, 0.0007) + sqrt(T - 20)"),
+        ("Q", "`Df` * \"I\" / -3.5e-1"),
+    ] {
+        math(&mut s, Some(name), expr).unwrap();
+    }
+    let layout = serde_json::json!({"format": "wireskein-view-layout/1", "layout": s.layout});
+    let layout = serde_json::to_vec(&layout).unwrap();
+    let path = std::env::temp_dir().join(format!("wireskein-view-csv-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&path, &cap, &[("view/layout.json".into(), layout.clone())]).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).ok();
+    // the command line's (`convert OUT.csv`)
+    let read = wireskein_io::read_bytes(&bytes).unwrap();
+    let cli = |every| {
+        wireskein_io::csv::capture_csv_view(
+            &read,
+            every,
+            &wireskein_io::csv::shown_of_layout(&layout),
+            &[],
+            &wireskein_io::csv::math_of_layout(&layout),
+        )
+        .unwrap()
+    };
+    // the app's, over the whole recording
+    let d = Document::from_bytes("r.wireskein", Arc::new(bytes), 0).unwrap();
+    let mut s = open(d);
+    assert_eq!(s.doc.as_ref().unwrap().analog.len(), 7);
+    s.apply(Command::SelectRange { t0: 0, t1: n }).unwrap();
+    let app = |s: &mut Session| {
+        let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+            panic!("text")
+        };
+        text
+    };
+    let text = app(&mut s);
+    assert!(
+        text.starts_with("time_s,tick,A,T (V),V (V),Df (V),I (V·s),D (V/s),M (?),Q (V·V·s)\n"),
+        "{text}"
+    );
+    assert_eq!(text, cli(None));
+    // the same at a row every 250 µs
+    s.apply(Command::SetCsvEvery { every: "250us".into() }).unwrap();
+    assert_eq!(app(&mut s), cli(Some(0.00025)));
+    // the app's own (f32) values of a math line are not all the command line's: the CSV's are made again
+    let q = analog(&s, "Q").unwrap();
+    let rows: Vec<&str> = text.lines().skip(1).collect();
+    let k = text
+        .lines()
+        .next()
+        .unwrap()
+        .split(',')
+        .position(|c| c.starts_with("Q "))
+        .unwrap();
+    let written: Vec<f64> = rows.iter().filter_map(|r| r.split(',').nth(k)?.parse().ok()).collect();
+    assert!(q.values.iter().any(|&v| !written.contains(&(v as f64))));
+}
