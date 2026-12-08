@@ -89,12 +89,18 @@ fn spectrum(s: &Session) -> Value {
             (0..=4).map(|k| lo + (hi - lo) * k as f64 / 4.0).collect()
         };
         let fmt = wireskein_view::time::fmt_freq;
+        let m = v.markers(set.markers, set.db);
         json!({
             "n": v.n,
             "nfft": v.nfft,
             "truncated": v.truncated,
             "bin": fmt(v.df),
             "peak": v.peak_text(set.db),
+            "fine": v.fine_text(set.db),
+            "segments": v.segments,
+            "markers": [v.marker_text(m.a, set.db), v.marker_text(m.b, set.db)],
+            "marker_set": [m.a.is_some(), m.b.is_some()],
+            "delta": v.delta_text(m.delta, set.db),
             "cols": cols,
             "range": [lo, hi],
             "grid": steps.iter().map(|&x| json!({"at": x, "text": v.level_text(x, set.db)})).collect::<Vec<_>>(),
@@ -109,6 +115,9 @@ fn spectrum(s: &Session) -> Value {
         "scope": set.scope,
         "db": set.db,
         "on": set.on,
+        "segments": set.segments,
+        "max_hold": set.max_hold,
+        "marker_at": set.markers,
         "lines": lines,
         "view": view,
     })

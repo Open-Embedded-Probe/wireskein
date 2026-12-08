@@ -856,8 +856,10 @@ export function PatternPanel() {
 
 const WINDOWS: [string, string][] = [['Rect', 'spectrum.win_rect'], ['Hann', 'spectrum.win_hann'], ['Hamming', 'spectrum.win_hamming'], ['Blackman', 'spectrum.win_blackman'], ['FlatTop', 'spectrum.win_flattop']];
 
-/** The spectrum of an analog line: its line, window and scope, dB or not, the plot with the level under the
- *  pointer, the peak. Worked out while this panel is shown (it follows the view while nothing is selected). */
+/** The spectrum of an analog line: its line, window and scope, dB or not, the pieces put together (their mean or
+ *  most), the plot with the level under the pointer and the two markers (a click puts the first, Shift+click or a
+ *  right click the second), the peak (at its bin and between bins), the markers' levels and difference. Worked out
+ *  while this panel is shown (it follows the view while nothing is selected). */
 export function SpectrumPanel() {
   createEffect(
     () => st()?.tools?.spectrum,
@@ -902,6 +904,25 @@ export function SpectrumPanel() {
         <label>
           <input type="checkbox" data-spectrum-db checked={!!p()?.db} onChange={(e) => cmd({ Spectrum: { Db: e.currentTarget.checked } })} /> {t('spectrum.db')}
         </label>
+        <label>
+          {t('spectrum.segments')}{' '}
+          <input
+            type="number"
+            data-spectrum-segments
+            min="1"
+            max="1024"
+            style={{ width: '5em' }}
+            value={p()?.segments ?? 1}
+            onChange={(e) => {
+              const n = Math.round(Number(e.currentTarget.value));
+              if (n >= 1 && n <= 1024) cmd({ Spectrum: { Segments: n } });
+            }}
+          />
+        </label>
+        <label>
+          <input type="checkbox" data-spectrum-hold checked={!!p()?.max_hold} onChange={(e) => cmd({ Spectrum: { MaxHold: e.currentTarget.checked } })} />{' '}
+          {t('spectrum.max_hold')}
+        </label>
       </div>
       <Show when={v()} fallback={<Dim>{t('spectrum.none')}</Dim>}>
         <div class="row wrap">
@@ -914,6 +935,32 @@ export function SpectrumPanel() {
           <b data-spectrum-peak>
             {t('spectrum.peak')}: {v().peak}
           </b>
+          <span data-spectrum-fine>
+            {t('spectrum.fine')}: {v().fine}
+          </span>
+          <Show when={v().segments > 1}>
+            <span>
+              {v().segments} × {v().n}
+            </span>
+          </Show>
+        </div>
+        <div class="row wrap">
+          <For each={[0, 1]}>
+            {(k) => (
+              <span>
+                {t(k === 0 ? 'spectrum.marker_a' : 'spectrum.marker_b')}: <span data-spectrum-marker={k}>{v().markers[k]}</span>{' '}
+                <button class="small" data-spectrum-at-peak={k} onClick={() => cmd({ Spectrum: { MarkerAtPeak: k } })}>
+                  {t('spectrum.at_peak')}
+                </button>
+                <Show when={v().marker_set[k]}>
+                  <button class="small" onClick={() => cmd({ Spectrum: { Marker: { which: k, freq: null } } })}>
+                    ×
+                  </button>
+                </Show>
+              </span>
+            )}
+          </For>
+          <b data-spectrum-delta>{v().delta}</b>
         </div>
         <Show when={v().truncated}>
           <p class="warn small">{t('spectrum.truncated')}</p>
@@ -927,12 +974,26 @@ export function SpectrumPanel() {
               setHover(Math.min(v().cols.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * v().cols.length))));
             }}
             onPointerLeave={() => setHover(null)}
+            onPointerDown={(e) => {
+              if (e.button !== 0 && e.button !== 2) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * v().nyquist;
+              cmd({ Spectrum: { Marker: { which: e.button === 2 || e.shiftKey ? 1 : 0, freq: f } } });
+            }}
+            onContextMenu={(e) => e.preventDefault()}
           >
             <For each={v().grid}>{(g: { at: number }) => <line class="grid" x1="0" x2={W} y1={y(g.at)} y2={y(g.at)} />}</For>
             <polyline points={points()} />
             <Show when={hover() !== null}>
               <line class="hover" x1={hover()! + 0.5} x2={hover()! + 0.5} y1="0" y2={H} />
             </Show>
+            <For each={[0, 1]}>
+              {(k) => (
+                <Show when={p()?.marker_at?.[k] != null}>
+                  <line class="marker" data-spectrum-mline={k} x1={(p()!.marker_at[k] / v().nyquist) * W} x2={(p()!.marker_at[k] / v().nyquist) * W} y1="0" y2={H} />
+                </Show>
+              )}
+            </For>
           </svg>
           <div class="levels">
             <For each={v().grid}>{(g: { at: number; text: string }) => <span style={{ top: `${(y(g.at) / H) * 100}%` }}>{g.text}</span>}</For>
@@ -950,6 +1011,7 @@ export function SpectrumPanel() {
         </div>
       </Show>
       <Dim>{t('spectrum.hint')}</Dim>
+      <Dim>{t('spectrum.marker_hint')}</Dim>
     </Show>
   );
 }

@@ -1515,8 +1515,10 @@ pub(crate) fn width_editor(
     next
 }
 
-/// The spectrum of an analog line (`wireskein_view::spectrum`): its line, window and scope, dB or not, the plot
-/// (the most of each column's bins) with the frequency and level under the pointer, the peak.
+/// The spectrum of an analog line (`wireskein_view::spectrum`): its line, window and scope, dB or not, the pieces
+/// put together (their mean or most), the plot (the most of each column's bins) with the frequency and level under
+/// the pointer and the two markers (a click puts the first, Shift+click or a right click the second), the peak (at
+/// its bin and between bins) and the markers' levels and difference.
 pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
     use wireskein_view::spectrum::{SpectrumCmd, SpectrumView, Window};
     let Some(d) = cx.s.doc.as_ref() else {
@@ -1558,6 +1560,17 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
         if ui.checkbox(&mut db, tr(cx, "spectrum.db")).changed() {
             cmds.push(Command::Spectrum(SpectrumCmd::Db(db)));
         }
+        ui.label(tr(cx, "spectrum.segments"));
+        let mut n = set.segments;
+        let r = ui.add(egui::DragValue::new(&mut n).range(1..=wireskein_view::spectrum::SEGMENTS_MAX));
+        crate::panels::read_as(ui, &r, tr(cx, "spectrum.segments"));
+        if n != set.segments {
+            cmds.push(Command::Spectrum(SpectrumCmd::Segments(n)));
+        }
+        let mut hold = set.max_hold;
+        if ui.checkbox(&mut hold, tr(cx, "spectrum.max_hold")).changed() {
+            cmds.push(Command::Spectrum(SpectrumCmd::MaxHold(hold)));
+        }
     });
     match cx.s.spectrum_view() {
         None => {
@@ -1572,24 +1585,46 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                     wireskein_view::time::fmt_freq(v.df)
                 ));
                 ui.label(RichText::new(format!("{}: {}", tr(cx, "spectrum.peak"), v.peak_text(set.db))).strong());
+                ui.label(format!("{}: {}", tr(cx, "spectrum.fine"), v.fine_text(set.db)));
+                if v.segments > 1 {
+                    ui.label(format!("{} × {}", v.segments, v.n));
+                }
             });
             if v.truncated {
                 ui.label(RichText::new(tr(cx, "spectrum.truncated")).color(pal.warn).small());
             }
-            plot(ui, cx, &v, set.db);
+            // the markers: each one's level, to the peak, taken away; the second's less the first's
+            let read = v.markers(set.markers, set.db);
+            ui.horizontal_wrapped(|ui| {
+                for (k, key, x) in [(0, "spectrum.marker_a", read.a), (1, "spectrum.marker_b", read.b)] {
+                    ui.label(format!("{}: {}", tr(cx, key), v.marker_text(x, set.db)));
+                    if ui.small_button(tr(cx, "spectrum.at_peak")).clicked() {
+                        cmds.push(Command::Spectrum(SpectrumCmd::MarkerAtPeak(k)));
+                    }
+                    if x.is_some() && ui.small_button("×").clicked() {
+                        cmds.push(Command::Spectrum(SpectrumCmd::Marker { which: k, freq: None }));
+                    }
+                }
+                ui.label(RichText::new(v.delta_text(read.delta, set.db)).strong());
+            });
+            if let Some(c) = plot(ui, cx, &v, set.db, set.markers) {
+                cmds.push(Command::Spectrum(c));
+            }
         }
     }
     ui.label(RichText::new(tr(cx, "spectrum.hint")).color(pal.dim).small());
+    ui.label(RichText::new(tr(cx, "spectrum.marker_hint")).color(pal.dim).small());
     for c in cmds {
         cx.run(c);
     }
 
-    /// The plot: a line through the columns, the levels at the top and bottom, 0 Hz and fs / 2 below.
-    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &SpectrumView, db: bool) {
+    /// The plot: a line through the columns, the levels at the top and bottom, 0 Hz and fs / 2 below, the markers;
+    /// a click puts a marker (the first; Shift or the right button: the second).
+    fn plot(ui: &mut egui::Ui, cx: &Ctx, v: &SpectrumView, db: bool, markers: [Option<f64>; 2]) -> Option<SpectrumCmd> {
         let pal = cx.u.pal;
         let w = ui.available_width().max(160.0);
         let h = (ui.available_height() - 24.0).clamp(120.0, 600.0);
-        let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::hover());
+        let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::click());
         let r = resp.rect;
         painter.rect_filled(r, 2.0, pal.lane_alt);
         let cols = (r.width() - 4.0).max(1.0) as usize;
@@ -1637,6 +1672,33 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 pal.dim,
             );
         }
+        // the markers: a line at each one's frequency, its number at the top
+        let x_of = |f: f64| r.left() + 2.0 + (f / nyq).clamp(0.0, 1.0) as f32 * (r.width() - 4.0);
+        for (k, f) in markers.iter().enumerate() {
+            let Some(f) = f else { continue };
+            let x = x_of(*f);
+            painter.vline(x, r.top()..=r.bottom() - 14.0, egui::Stroke::new(1.0, pal.warn));
+            painter.text(
+                pos2(x + 2.0, r.top() + 2.0),
+                egui::Align2::LEFT_TOP,
+                format!("{}", k + 1),
+                font.clone(),
+                pal.warn,
+            );
+        }
+        let f_at = |x: f32| nyq * (((x - r.left() - 2.0) / (r.width() - 4.0)).clamp(0.0, 1.0)) as f64;
+        let put = |p: egui::Pos2, which: usize| SpectrumCmd::Marker {
+            which,
+            freq: Some(f_at(p.x)),
+        };
+        let shift = ui.input(|i| i.modifiers.shift);
+        let cmd = if resp.secondary_clicked() {
+            resp.interact_pointer_pos().map(|p| put(p, 1))
+        } else if resp.clicked() {
+            resp.interact_pointer_pos().map(|p| put(p, shift as usize))
+        } else {
+            None
+        };
         if let Some(p) = resp.hover_pos() {
             let i = ((p.x - r.left() - 2.0).max(0.0) as usize).min(ys.len().saturating_sub(1));
             painter.vline(p.x, r.top()..=r.bottom() - 14.0, egui::Stroke::new(1.0, pal.dim));
@@ -1644,5 +1706,6 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
             let tip = format!("{}: {}", wireskein_view::time::fmt_freq(f), v.level_text(ys[i], db));
             resp.on_hover_text_at_pointer(tip);
         }
+        cmd
     }
 }

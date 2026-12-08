@@ -690,6 +690,11 @@ table.pattern button {
 .spectrum line.hover {
   stroke: var(--dim);
 }
+.spectrum line.marker {
+  stroke: var(--warn);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
 .spectrum .levels span {
   position: absolute;
   left: 3px;

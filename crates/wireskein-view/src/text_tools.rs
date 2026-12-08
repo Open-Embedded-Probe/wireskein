@@ -93,6 +93,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "The amplitude of each frequency of the line's samples in the range (one-sided: a sine of amplitude A reads A; dB: 20 log10 of it in the line's unit, dBV for volts). The selection's, the view's while none is selected",
         "範囲の線のサンプルの周波数ごとの振幅（片側: 振幅 A の正弦波が A。dB は線の単位で 20 log10、ボルトなら dBV）。選んだ範囲、選んでいなければ表示中",
     ),
+    ("spectrum.segments", "Pieces", "分割"),
+    ("spectrum.max_hold", "Most of each bin", "最大の保持"),
+    ("spectrum.fine", "Between bins", "ビンの間"),
+    ("spectrum.marker_a", "Marker 1", "マーカー 1"),
+    ("spectrum.marker_b", "Marker 2", "マーカー 2"),
+    ("spectrum.at_peak", "At the peak", "最大へ"),
+    (
+        "spectrum.marker_hint",
+        "Click the spectrum to put marker 1, Shift+click (or right-click) marker 2; Pieces cuts the range into that many and puts their spectra together (the power's mean, or each bin's most)",
+        "スペクトルをクリックでマーカー 1、Shift+クリック（または右クリック）でマーカー 2。分割は範囲をその数に切って、それぞれのスペクトルをまとめる（電力の平均、またはビンごとの最大）",
+    ),
     // every period
     ("periods.line", "Line", "線"),
     (

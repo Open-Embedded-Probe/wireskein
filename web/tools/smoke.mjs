@@ -215,6 +215,25 @@ function check(ok, what) {
   check(specN > 1 && (await page.evaluate(() => !!document.querySelector('.spectrum polyline')?.getAttribute('points'))), `spectrum: worked out and drawn (${specN} samples)`);
   await page.select('select[data-spectrum-window]', 'FlatTop');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.window === 'FlatTop')), 'spectrum: its window changed');
+  // cut in 4 and averaged, then each bin's most; the markers: the first at the peak, the second by a click on the plot
+  await typeIn('input[data-spectrum-segments]', '4');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.segments === 4)), 'spectrum: cut in 4 and averaged');
+  await page.click('input[data-spectrum-hold]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.max_hold === true)), 'spectrum: the most held');
+  await page.click('button[data-spectrum-at-peak="0"]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.marker_at?.[0] != null)), 'spectrum: marker 1 at the peak');
+  const svg = await page.$('.spectrum svg');
+  const sbox = await svg.boundingBox();
+  await page.mouse.click(sbox.x + sbox.width * 0.6, sbox.y + sbox.height / 2, { button: 'right' });
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const sp = window.__wsk.state()?.tools?.spectrum;
+        return sp?.marker_at?.[1] != null && !!document.querySelector('.spectrum line.marker[data-spectrum-mline="1"]') && (sp?.view?.delta ?? '').startsWith('Δ');
+      }),
+    ),
+    'spectrum: marker 2 by a click, their difference',
+  );
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

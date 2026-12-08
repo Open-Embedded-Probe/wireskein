@@ -5,7 +5,13 @@
 //! Hann's scalloping; the flat top's least). Shown in the spectrum panel of both apps, in dB (20 log10 of the
 //! amplitude in the line's unit: dBV for volts) or as it is.
 //!
-//! Worked out when it is asked for and kept until the line, its samples, the range or the window change
+//! The range may be cut into equal pieces, each transformed alone and their spectra put together (`segments`):
+//! their power's mean (the amplitudes' root mean square: a steady sine reads the same, noise's spread less), or each
+//! bin's most (`max_hold`). The highest bin's frequency and amplitude are read between the bins too (a parabola
+//! through the logarithms of it and its two neighbours, `SpectrumView::fine_peak`), and two markers on the spectrum
+//! read the level at their frequencies and the difference of the two.
+//!
+//! Worked out when it is asked for and kept until the line, its samples, the range, the window or the pieces change
 //! (`Session::spectrum_view`).
 
 use crate::session::Session;
@@ -15,6 +21,8 @@ use std::sync::{Arc, Mutex};
 
 /// The most samples transformed: a longer range takes its first ones (`SpectrumView::truncated`).
 pub const SAMPLES_MAX: usize = 1 << 20;
+/// The most pieces a range is cut into (`SpectrumSet::segments`).
+pub const SEGMENTS_MAX: usize = 1024;
 
 /// A window function over the samples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -83,6 +91,19 @@ pub struct SpectrumSet {
     /// spectrum only then; the desktop's works it out when it draws)
     #[serde(default)]
     pub on: bool,
+    /// the pieces the range is cut into, each transformed alone (1: one transform of all of it)
+    #[serde(default = "one")]
+    pub segments: usize,
+    /// the pieces put together by each bin's most (else their power's mean)
+    #[serde(default)]
+    pub max_hold: bool,
+    /// the two markers' frequencies (Hz)
+    #[serde(default)]
+    pub markers: [Option<f64>; 2],
+}
+
+fn one() -> usize {
+    1
 }
 
 impl Default for SpectrumSet {
@@ -93,6 +114,9 @@ impl Default for SpectrumSet {
             scope: Scope::Selection,
             db: true,
             on: false,
+            segments: 1,
+            max_hold: false,
+            markers: [None, None],
         }
     }
 }
@@ -105,6 +129,16 @@ pub enum SpectrumCmd {
     Scope(Scope),
     Db(bool),
     On(bool),
+    /// the pieces the range is cut into (1 to `SEGMENTS_MAX`)
+    Segments(usize),
+    MaxHold(bool),
+    /// marker 0 or 1 put at a frequency (Hz), or taken away
+    Marker {
+        which: usize,
+        freq: Option<f64>,
+    },
+    /// marker 0 or 1 put at the highest bin's frequency read between bins
+    MarkerAtPeak(usize),
 }
 
 /// A spectrum worked out.
@@ -117,6 +151,9 @@ pub struct SpectrumView {
     pub nfft: usize,
     /// whether the range had more than `SAMPLES_MAX` samples (the first ones taken)
     pub truncated: bool,
+    /// the pieces transformed (each of `n / segments` samples), and whether they were put together by the most
+    pub segments: usize,
+    pub max_hold: bool,
     /// the samples a second, and the hertz between two bins
     pub fs: f64,
     pub df: f64,
@@ -125,6 +162,8 @@ pub struct SpectrumView {
     pub amp: Vec<f64>,
     /// the highest bin above 0 Hz: its frequency and amplitude
     pub peak: Option<(f64, f64)>,
+    /// the same read between the bins (`fine_peak`)
+    pub fine: Option<(f64, f64)>,
 }
 
 impl SpectrumView {
@@ -167,6 +206,57 @@ impl SpectrumView {
         }
     }
 
+    /// The bin nearest `f` Hz: its frequency and amplitude (None: past fs / 2 or before 0 Hz by more than a bin).
+    pub fn at(&self, f: f64) -> Option<(f64, f64)> {
+        let k = (f / self.df).round();
+        if !k.is_finite() || k < 0.0 || k as usize >= self.amp.len() {
+            return None;
+        }
+        let k = k as usize;
+        Some((k as f64 * self.df, self.amp[k]))
+    }
+
+    /// The markers read (`at`): each one's frequency, the bin's and its level in the panel's terms, and the second's
+    /// less the first's (frequency, level: dB, else the amplitude's difference).
+    pub fn markers(&self, m: [Option<f64>; 2], db: bool) -> MarkersRead {
+        let read = |f: Option<f64>| f.and_then(|f| self.at(f)).map(|(fb, a)| (fb, Self::level(a, db)));
+        let (a, b) = (read(m[0]), read(m[1]));
+        MarkersRead {
+            a,
+            b,
+            delta: a.zip(b).map(|(a, b)| (b.0 - a.0, b.1 - a.1)),
+        }
+    }
+
+    /// A marker read as text ("1.0010 kHz: -6.0 dBV").
+    pub fn marker_text(&self, x: Option<(f64, f64)>, db: bool) -> String {
+        match x {
+            Some((f, l)) => format!("{}: {}", crate::time::fmt_freq(f), self.level_text(l, db)),
+            None => "–".into(),
+        }
+    }
+
+    /// The difference of the markers as text ("Δ 2.000 kHz, -20.0 dB").
+    pub fn delta_text(&self, d: Option<(f64, f64)>, db: bool) -> String {
+        match d {
+            Some((df, dl)) => {
+                let sign = if df < 0.0 { "-" } else { "" };
+                let l = if db {
+                    format!("{dl:.1} dB")
+                } else {
+                    crate::stats::fmt_value(dl, &self.unit)
+                };
+                format!("Δ {sign}{}, {l}", crate::time::fmt_freq(df.abs()))
+            }
+            None => "–".into(),
+        }
+    }
+
+    /// The highest bin read between the bins as text ("1.0012 kHz: -0.1 dBV").
+    pub fn fine_text(&self, db: bool) -> String {
+        self.marker_text(self.fine.map(|(f, a)| (f, Self::level(a, db))), db)
+    }
+
     /// The plot over `cols` columns, 0 Hz to fs / 2: each column the most of its bins (in dB or as they are), and
     /// the range to draw them in (dB: 120 dB below the most; else 0 to the most).
     pub fn columns(&self, cols: usize, db: bool) -> (Vec<f64>, [f64; 2]) {
@@ -193,42 +283,108 @@ impl SpectrumView {
     }
 }
 
+/// The markers of a spectrum read (`SpectrumView::markers`): each one's frequency (its bin's) and level, and the
+/// second's less the first's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MarkersRead {
+    pub a: Option<(f64, f64)>,
+    pub b: Option<(f64, f64)>,
+    pub delta: Option<(f64, f64)>,
+}
+
 /// The amplitude spectrum of `values` (`fs` samples a second) through `window` (module doc); values that are not
 /// numbers taken as 0.
 pub fn spectrum(line: &str, unit: &str, values: &[f64], fs: f64, window: Window, truncated: bool) -> SpectrumView {
-    let n = values.len();
-    let nfft = n.max(2).next_power_of_two();
-    let w = window.weights(n);
+    spectrum_of(line, unit, values, fs, window, truncated, 1, false)
+}
+
+/// Each bin's amplitude of one piece of samples (`spectrum`'s steps): windowed, zero-padded to `nfft`, single-sided
+/// and scaled by the window's sum.
+fn amplitudes(values: &[f64], w: &[f64], nfft: usize) -> Vec<f64> {
     let sum: f64 = w.iter().sum();
     let mut re = vec![0.0f64; nfft];
     let mut im = vec![0.0f64; nfft];
-    for (i, (&v, &wi)) in values.iter().zip(&w).enumerate() {
+    for (i, (&v, &wi)) in values.iter().zip(w).enumerate() {
         re[i] = if v.is_finite() { v * wi } else { 0.0 };
     }
     fft(&mut re, &mut im);
     let half = nfft / 2;
     let scale = if sum > 0.0 { 1.0 / sum } else { 0.0 };
-    let amp: Vec<f64> = (0..=half)
+    (0..=half)
         .map(|k| {
             let m = re[k].hypot(im[k]) * scale;
             if k == 0 || k == half { m } else { 2.0 * m }
         })
-        .collect();
+        .collect()
+}
+
+/// `spectrum` of the samples cut into `segments` equal pieces (the last samples that do not fill one left out; as
+/// many as leave each 2 samples at least), each transformed alone, put together by each bin's most (`max_hold`) or
+/// their power's mean (the root mean square of the amplitudes).
+#[allow(clippy::too_many_arguments)]
+pub fn spectrum_of(
+    line: &str,
+    unit: &str,
+    values: &[f64],
+    fs: f64,
+    window: Window,
+    truncated: bool,
+    segments: usize,
+    max_hold: bool,
+) -> SpectrumView {
+    let segments = segments.clamp(1, SEGMENTS_MAX).min((values.len() / 2).max(1));
+    let n = values.len() / segments;
+    let nfft = n.max(2).next_power_of_two();
+    let w = window.weights(n);
+    let mut amp = vec![0.0f64; nfft / 2 + 1];
+    for s in 0..segments {
+        let a = amplitudes(&values[s * n..(s + 1) * n], &w, nfft);
+        for (x, y) in amp.iter_mut().zip(a) {
+            *x = if max_hold { x.max(y) } else { *x + y * y };
+        }
+    }
+    if !max_hold {
+        for x in &mut amp {
+            *x = (*x / segments as f64).sqrt();
+        }
+    }
     let df = fs / nfft as f64;
     let peak = (1..amp.len())
         .max_by(|&a, &b| amp[a].total_cmp(&amp[b]))
         .map(|k| (k as f64 * df, amp[k]));
+    let fine = peak.map(|(f, _)| fine_peak(&amp, (f / df).round() as usize, df));
     SpectrumView {
         line: line.into(),
         unit: unit.into(),
         n,
         nfft,
         truncated,
+        segments,
+        max_hold,
         fs,
         df,
         amp,
         peak,
+        fine,
     }
+}
+
+/// Bin `k`'s peak read between the bins: the top of the parabola through the natural logarithms of its amplitude and
+/// its two neighbours' (`p = (a - c) / (2 (a - 2b + c))` bins from it, at most half a bin; the amplitude
+/// `exp(b - (a - c) p / 4)`); the bin as it is at either end, or where the three are not a peak.
+pub fn fine_peak(amp: &[f64], k: usize, df: f64) -> (f64, f64) {
+    let at = (k as f64 * df, amp.get(k).copied().unwrap_or(0.0));
+    if k == 0 || k + 1 >= amp.len() {
+        return at;
+    }
+    let ln = |x: f64| x.max(1e-300).ln();
+    let (a, b, c) = (ln(amp[k - 1]), ln(amp[k]), ln(amp[k + 1]));
+    let den = a - 2.0 * b + c;
+    if den.is_nan() || den >= 0.0 {
+        return at;
+    }
+    let p = (0.5 * (a - c) / den).clamp(-0.5, 0.5);
+    ((k as f64 + p) * df, (b - 0.25 * (a - c) * p).exp())
 }
 
 /// An in-place radix-2 FFT (decimation in time) of a length that is a power of two.
@@ -279,6 +435,8 @@ pub struct Key {
     pub map: (u64, u64),
     pub range: (i64, i64),
     pub window: Window,
+    pub segments: usize,
+    pub max_hold: bool,
 }
 
 /// The last spectrum worked out, kept until what it was made from changes.
@@ -352,11 +510,23 @@ impl Session {
             map: (a.map64.0.to_bits(), a.map64.1.to_bits()),
             range: (k0 as i64, k1 as i64),
             window: self.spectrum.window,
+            segments: self.spectrum.segments,
+            max_hold: self.spectrum.max_hold,
         };
         Some(self.spectrum_cache.get(key, || {
             let (g, o) = a.map64;
             let v: Vec<f64> = a.values[k0..k1].iter().map(|&v| v as f64 * g + o).collect();
-            spectrum(&a.name, &a.unit, &v, fs, self.spectrum.window, truncated)
+            let set = &self.spectrum;
+            spectrum_of(
+                &a.name,
+                &a.unit,
+                &v,
+                fs,
+                set.window,
+                truncated,
+                set.segments,
+                set.max_hold,
+            )
         }))
     }
 
@@ -375,6 +545,26 @@ impl Session {
             SpectrumCmd::Scope(s) => self.spectrum.scope = s,
             SpectrumCmd::Db(on) => self.spectrum.db = on,
             SpectrumCmd::On(on) => self.spectrum.on = on,
+            SpectrumCmd::Segments(n) => {
+                if !(1..=SEGMENTS_MAX).contains(&n) {
+                    return Err(format!("{}: {n}", crate::text::tr("spectrum.segments", self.lang)));
+                }
+                self.spectrum.segments = n;
+            }
+            SpectrumCmd::MaxHold(on) => self.spectrum.max_hold = on,
+            SpectrumCmd::Marker { which, freq } => {
+                if which > 1 || freq.is_some_and(|f| !(f.is_finite() && f >= 0.0)) {
+                    return Err("a marker is 0 or 1, at a frequency of 0 Hz or more".into());
+                }
+                self.spectrum.markers[which] = freq;
+            }
+            SpectrumCmd::MarkerAtPeak(which) => {
+                if which > 1 {
+                    return Err("a marker is 0 or 1".into());
+                }
+                let f = self.spectrum_view().and_then(|v| v.fine).map(|(f, _)| f);
+                self.spectrum.markers[which] = Some(f.ok_or_else(|| crate::text::tr("spectrum.none", self.lang))?);
+            }
         }
         Ok(())
     }

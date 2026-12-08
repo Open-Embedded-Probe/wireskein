@@ -135,3 +135,65 @@ fn a_math_lines_spectrum() {
     assert_eq!(cols.len(), 64);
     assert!(range[1] > range[0]);
 }
+
+#[test]
+fn pieces_put_together_the_peak_between_bins_and_the_markers() {
+    // a sine half-way between two bins (40.5): Hann reads it 15 % low on the bins; read between them, its frequency
+    // within a twentieth of a bin and its amplitude within 4 % (the worst place for a parabola through Hann's logs)
+    let tau = std::f64::consts::TAU;
+    let f0 = 40.5 * 100e3 / 4096.0;
+    let x: Vec<f64> = (0..4096).map(|k| (tau * f0 * k as f64 / 100e3).sin()).collect();
+    let v = wireskein_view::spectrum::spectrum("x", "V", &x, 100e3, Window::Hann, false);
+    let (f, a) = v.fine.unwrap();
+    assert!((f - f0).abs() < v.df / 20.0, "{f}");
+    assert!((a - 1.0).abs() < 0.04 && v.peak.unwrap().1 < 0.9, "{a} {:?}", v.peak);
+    // the recording's 1 kHz (bin 40.96)
+    let mut s = open();
+    let v = s.spectrum_view().unwrap();
+    let (f, a) = v.fine.unwrap();
+    assert!((f - 1e3).abs() < v.df / 20.0 && (a - 1.0).abs() < 0.02, "{f} {a}");
+    // 8 pieces of 512: their power's mean reads the sine as one transform does (a coarser bin), and each bin's
+    // most is at least that
+    s.apply(Command::Spectrum(SpectrumCmd::Segments(8))).unwrap();
+    let m = s.spectrum_view().unwrap();
+    assert_eq!((m.segments, m.n, m.nfft, m.max_hold), (8, 512, 512, false));
+    assert!((m.fine.unwrap().0 - 1e3).abs() < m.df / 10.0);
+    s.apply(Command::Spectrum(SpectrumCmd::MaxHold(true))).unwrap();
+    let h = s.spectrum_view().unwrap();
+    assert!(h.max_hold && h.amp.iter().zip(&m.amp).all(|(x, y)| *x >= *y - 1e-12));
+    assert!(s.apply(Command::Spectrum(SpectrumCmd::Segments(0))).is_err());
+    // the markers: one at the peak, one at 12.5 kHz; their levels and difference (dB)
+    s.apply(Command::Spectrum(SpectrumCmd::Segments(1))).unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::MaxHold(false))).unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::Window(Window::FlatTop)))
+        .unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::MarkerAtPeak(0))).unwrap();
+    s.apply(Command::Spectrum(SpectrumCmd::Marker {
+        which: 1,
+        freq: Some(12.5e3),
+    }))
+    .unwrap();
+    let v = s.spectrum_view().unwrap();
+    let r = v.markers(s.spectrum.markers, true);
+    let (a, b, d) = (r.a.unwrap(), r.b.unwrap(), r.delta.unwrap());
+    assert!((a.0 - 1e3).abs() <= v.df && a.1.abs() < 0.2, "{a:?}");
+    assert!((b.0 - 12.5e3).abs() <= v.df / 2.0 && (b.1 + 20.0).abs() < 0.2, "{b:?}");
+    assert!((d.0 - (b.0 - a.0)).abs() < 1e-9 && (d.1 + 20.0).abs() < 0.3, "{d:?}");
+    assert!(v.delta_text(r.delta, true).starts_with("Δ "));
+    s.apply(Command::Spectrum(SpectrumCmd::Marker { which: 1, freq: None }))
+        .unwrap();
+    assert!(
+        s.spectrum_view()
+            .unwrap()
+            .markers(s.spectrum.markers, true)
+            .delta
+            .is_none()
+    );
+    assert!(
+        s.apply(Command::Spectrum(SpectrumCmd::Marker {
+            which: 2,
+            freq: Some(1.0)
+        }))
+        .is_err()
+    );
+}
