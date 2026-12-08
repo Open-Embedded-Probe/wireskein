@@ -285,7 +285,8 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     let sign = if r.offset < 0.0 { "−" } else { "+" };
-    // how it is aligned, and on the same row its math lines: its own file's, else the main recording's expressions
+    // how it is aligned, and on the same row (short, the panel no taller) its math and threshold lines: its own
+    // file's, else the main recording's
     ui.horizontal_wrapped(|ui| {
         ui.label(format!(
             "{} · {sign}{} · ×{:.6}",
@@ -295,7 +296,8 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         ));
         let mut own = r.math_own;
         if ui
-            .checkbox(&mut own, format!("{} ({})", t("ref.math_own"), r.own_math.len()))
+            .checkbox(&mut own, format!("{} ({})", t("ref.math_own_short"), r.own_math.len()))
+            .on_hover_text(t("ref.math_own"))
             .changed()
         {
             cmds.push(Command::SetReferenceMath { own });
@@ -303,7 +305,11 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         // its threshold lines: its own file's, else the main recording's thresholds
         let mut own = r.derived_own;
         if ui
-            .checkbox(&mut own, format!("{} ({})", t("ref.derived_own"), r.own_derived.len()))
+            .checkbox(
+                &mut own,
+                format!("{} ({})", t("ref.derived_own_short"), r.own_derived.len()),
+            )
+            .on_hover_text(t("ref.derived_own"))
             .changed()
         {
             cmds.push(Command::SetReferenceDerived { own });

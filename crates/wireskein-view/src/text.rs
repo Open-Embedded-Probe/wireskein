@@ -140,6 +140,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Its own math lines (else the main recording's)",
         "自分の演算の線（でなければ主の記録の式）",
     ),
+    ("ref.math_own_short", "Own math", "自分の演算"),
+    ("ref.derived_own_short", "Own thresholds", "自分の閾値"),
     (
         "ref.derived_own",
         "Its own threshold lines (else the main recording's)",
