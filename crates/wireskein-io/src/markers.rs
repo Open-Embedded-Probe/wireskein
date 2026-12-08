@@ -656,12 +656,26 @@ pub fn cut_extras(
                 let mut doc = parse()?;
                 (doc.get("format").s() == Some(VIEW_CALLOUTS_FORMAT)).then(|| {
                     let mut kept = cut_markers(&doc, "callouts", part, s0, s1);
-                    // a tip on a line not written goes to the time axis
-                    if let Some(ch) = channels {
-                        for c in &mut kept {
-                            if c.get("line").s().is_some_and(|l| !ch.iter().any(|x| x == l)) {
-                                c.set("line", J::Null);
+                    let off = |c: &J| {
+                        c.get("line")
+                            .s()
+                            .is_some_and(|l| channels.is_some_and(|ch| !ch.iter().any(|x| x == l)))
+                    };
+                    for c in &mut kept {
+                        // a tip on a line not written goes to the time axis
+                        if off(c) {
+                            c.set("line", J::Null);
+                        }
+                        // its other arrows cut as its first (those outside left out)
+                        if c.has("more") {
+                            let tips = J::Dict(vec![("callouts".into(), c.get("more").clone())]);
+                            let mut more = cut_markers(&tips, "callouts", 0, s0, s1);
+                            for m in &mut more {
+                                if off(m) {
+                                    m.set("line", J::Null);
+                                }
                             }
+                            c.set("more", J::List(more));
                         }
                     }
                     doc.set("callouts", J::List(kept));
@@ -741,7 +755,8 @@ mod cut_tests {
     #[test]
     fn callouts_cut_as_markers_their_lines_kept_if_written() {
         let text = r#"{"format":"wireskein-view-callouts/1","callouts":[
-            {"part":1,"t":15,"line":"A","text":"a"},{"part":1,"t":20,"line":"B","text":"b"},
+            {"part":1,"t":15,"line":"A","text":"a","more":[{"t":12,"line":"B"},{"t":50},{"t":5,"end":30,"line":"A"}]},
+            {"part":1,"t":20,"line":"B","text":"b"},
             {"part":1,"t":5,"text":"before"},{"part":0,"t":15,"text":"other"}]}"#;
         let ch = ["A".to_string()];
         let got = cut_extras(
@@ -755,7 +770,7 @@ mod cut_tests {
         let c = view_callouts_of(&got[0].1).unwrap();
         assert_eq!(
             J::List(c).dumps(),
-            r#"[{"part":0,"t":5,"line":"A","text":"a"},{"part":0,"t":10,"line":null,"text":"b"}]"#
+            r#"[{"part":0,"t":5,"line":"A","text":"a","more":[{"t":2,"line":null},{"t":0,"end":20,"line":"A"}]},{"part":0,"t":10,"line":null,"text":"b"}]"#
         );
     }
 

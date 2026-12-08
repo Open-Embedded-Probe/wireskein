@@ -843,10 +843,29 @@ def cut_extras(extras: dict[str, bytes], part: int, s0: int, s1: int,
                     m = {**m, "t": max(lo, s0) - s0, "end": min(hi, s1) - s0}
                 if "part" in m:
                     m["part"] = 0
-                # a callout's tip on a line not written goes to the time axis
+                # a callout's tip on a line not written goes to the time axis; its other arrows cut as its first
                 if key == "callouts" and channels is not None and m.get("line") is not None \
                         and m["line"] not in channels:
                     m["line"] = None
+                if key == "callouts" and isinstance(m.get("more"), list):
+                    more = []
+                    for x in m["more"]:
+                        if not isinstance(x, dict) or not num(x.get("t")):
+                            continue
+                        xt, xe = x["t"], x.get("end")
+                        if not num(xe) or xe == xt:
+                            if not _in(xt, s0, s1):
+                                continue
+                            x = {**x, "t": xt - s0, **({"end": xe - s0} if num(xe) else {})}
+                        else:
+                            lo, hi = min(xt, xe), max(xt, xe)
+                            if not (lo < s1 and hi > s0):
+                                continue
+                            x = {**x, "t": max(lo, s0) - s0, "end": min(hi, s1) - s0}
+                        if channels is not None and x.get("line") is not None and x["line"] not in channels:
+                            x["line"] = None
+                        more.append(x)
+                    m["more"] = more
                 kept.append(m)
             out[entry] = json.dumps({**doc, key: kept}, ensure_ascii=False, indent=1).encode()
     if ANNOTATIONS in out:

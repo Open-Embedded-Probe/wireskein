@@ -703,16 +703,31 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                     p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
                     p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
                 }
-                let tip = (ox + c.tip.0, oy + c.tip.1);
-                let f = arrow_from(c.bx, c.tip);
-                let from = (ox + f.0, oy + f.1);
-                p.seg(from.0, from.1, tip.0, tip.1, col, ca, 1.5);
-                for h in head(f, c.tip, 7.0) {
-                    p.seg(tip.0, tip.1, ox + h.0, oy + h.1, col, ca, 1.5);
+                // its other arrows' ranges, as its first's
+                for m in &c.more {
+                    if let Some((sx0, sx1)) = m.span {
+                        let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
+                        let (bx0, bx1, by0, by1) = (ox + sx0, ox + sx1.max(sx0 + 1.0), oy + ly, oy + ly + lh);
+                        p.rect(bx0, by0, bx1, by1, col, ca * 0.18);
+                        p.seg(bx0, by0, bx0, by1, col, ca, 1.5);
+                        p.seg(bx1, by0, bx1, by1, col, ca, 1.5);
+                    }
+                }
+                // an arrow from the box to each tip
+                for t in std::iter::once(c.tip).chain(c.more.iter().map(|m| m.tip)) {
+                    let tip = (ox + t.0, oy + t.1);
+                    let f = arrow_from(c.bx, t);
+                    p.seg(ox + f.0, oy + f.1, tip.0, tip.1, col, ca, 1.5);
+                    for h in head(f, t, 7.0) {
+                        p.seg(tip.0, tip.1, ox + h.0, oy + h.1, col, ca, 1.5);
+                    }
                 }
                 let [x0, y0, x1, y1] = [ox + c.bx[0], oy + c.bx[1], ox + c.bx[2], oy + c.bx[3]];
                 p.rect(x0, y0, x1, y1, theme(pal::BG), 0.92);
                 p.outline(x0, y0, x1, y1, col, ca, 1.0);
+                // the corner a drag makes it larger or smaller by
+                p.seg(x1 - 7.0, y1 - 2.0, x1 - 2.0, y1 - 7.0, col, ca, 1.0);
+                p.seg(x1 - 4.0, y1 - 2.0, x1 - 2.0, y1 - 4.0, col, ca, 1.0);
                 for (i, l) in c.text.lines().enumerate() {
                     p.text(
                         x0 + 5.0,

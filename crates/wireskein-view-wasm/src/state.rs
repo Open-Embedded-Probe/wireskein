@@ -58,6 +58,13 @@ fn callouts(s: &Session) -> Value {
                 "until": c.end.map(|e| axis.label(e as f64)),
                 "line": c.line.as_ref().map(|l| s.layout.shown_name(l).to_string()), "text": c.text,
                 "color": c.color.map(|c| c.hex()),
+                // its box made larger (pixels), and its other arrows
+                "size": c.size.map(|(w, h)| [w, h]),
+                "more": c.more.iter().map(|m| json!({
+                    "at": axis.label(m.t as f64), "until": m.end.map(|e| axis.label(e as f64)),
+                    "t": m.t, "end": m.end,
+                    "line": m.line.as_ref().map(|l| s.layout.shown_name(l).to_string()),
+                })).collect::<Vec<_>>(),
             })
         })
         .collect()

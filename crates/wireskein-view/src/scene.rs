@@ -95,6 +95,18 @@ pub struct CalloutShape {
     pub span: Option<(f32, f32)>,
     /// its line's lane's top and height (on the time axis: none), for the band
     pub lane: Option<(f32, f32)>,
+    /// its other arrows (`Callout::more`), in order
+    pub more: Vec<ArrowShape>,
+}
+
+/// Another arrow of a callout in view: its tip, whether on its line, a range's ends and its lane (as
+/// `CalloutShape`'s).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArrowShape {
+    pub tip: (f32, f32),
+    pub on_line: bool,
+    pub span: Option<(f32, f32)>,
+    pub lane: Option<(f32, f32)>,
 }
 
 /// What of a callout the pointer is on.
@@ -102,7 +114,14 @@ pub struct CalloutShape {
 pub enum CalloutPart {
     Box,
     Tip,
+    /// another arrow's tip (`CalloutShape::more`'s index)
+    More(usize),
+    /// the box's lower right corner: a drag makes the box larger or smaller
+    Corner,
 }
+
+/// How near the box's lower right corner the pointer takes it (pixels).
+pub const CORNER_PX: f32 = 6.0;
 
 /// How near the arrow's tip the pointer takes it (pixels).
 pub const TIP_PX: f32 = 7.0;
@@ -168,18 +187,53 @@ pub struct Scene {
 /// The callout of `callouts` (a scene's, as drawn) under the pointer at (x, y) (x from the plot's left, y from the
 /// lanes' top as the scene's): its tip (within `TIP_PX`) first, then its box; the one on top first.
 pub fn callout_at(callouts: &[CalloutShape], x: f32, y: f32) -> Option<(CalloutId, CalloutPart)> {
-    let near = |c: &CalloutShape| (c.tip.0 - x).hypot(c.tip.1 - y) <= TIP_PX;
+    let near_at = |p: (f32, f32)| (p.0 - x).hypot(p.1 - y) <= TIP_PX;
+    let near = |c: &CalloutShape| near_at(c.tip);
     let inside = |c: &CalloutShape| c.bx[0] <= x && x <= c.bx[2] && c.bx[1] <= y && y <= c.bx[3];
+    let corner = |c: &CalloutShape| (c.bx[2] - x).abs() <= CORNER_PX && (c.bx[3] - y).abs() <= CORNER_PX;
     callouts
         .iter()
         .rev()
         .find_map(|c| near(c).then_some((c.id, CalloutPart::Tip)))
+        .or_else(|| {
+            callouts.iter().rev().find_map(|c| {
+                let k = c.more.iter().position(|m| near_at(m.tip))?;
+                Some((c.id, CalloutPart::More(k)))
+            })
+        })
+        .or_else(|| {
+            callouts
+                .iter()
+                .rev()
+                .find_map(|c| corner(c).then_some((c.id, CalloutPart::Corner)))
+        })
         .or_else(|| {
             callouts
                 .iter()
                 .rev()
                 .find_map(|c| inside(c).then_some((c.id, CalloutPart::Box)))
         })
+}
+
+/// The commands that make callout `now`'s box reach (x, y) with its lower right corner (in the scene's pixels, as
+/// `callout_at`'s), its upper left corner where it is: its size (at least `callouts::MIN_W` × `MIN_H`; never below
+/// its text's, as `box_of` draws it) and its place from the tip.
+pub fn resize_callout(now: &CalloutShape, at: (f32, f32)) -> Vec<crate::command::Command> {
+    use crate::callouts::{MIN_H, MIN_W};
+    let w = (at.0 - now.bx[0]).max(MIN_W);
+    let h = (at.1 - now.bx[1]).max(MIN_H);
+    let (cx, cy) = (now.bx[0] + w / 2.0, now.bx[1] + h / 2.0);
+    vec![
+        crate::command::Command::ResizeCallout {
+            id: now.id,
+            size: Some((w, h)),
+        },
+        crate::command::Command::MoveCallout {
+            id: now.id,
+            dx: cx - now.tip.0,
+            dy: cy - now.tip.1,
+        },
+    ]
 }
 
 /// The most changes of a line in view whose hidden pulses are marked.
@@ -462,8 +516,26 @@ impl Session {
                 let lane = c.line.as_deref().and_then(lane_y);
                 let tip = (x_f(c.tip_t()), lane.map(|(y, h)| y + h / 2.0).unwrap_or(0.0));
                 let span = c.end.map(|e| (x(c.t), x(e)));
-                let bx = crate::callouts::box_of(tip, c.dx, c.dy, &c.text, char_px);
-                let seen = inside(tip.0, tip.0) || inside(bx[0], bx[2]) || span.is_some_and(|(a, b)| inside(a, b));
+                let bx = crate::callouts::box_of(tip, c.dx, c.dy, &c.text, char_px, c.size);
+                let more: Vec<ArrowShape> = c
+                    .more
+                    .iter()
+                    .map(|m| {
+                        let lane = m.line.as_deref().and_then(lane_y);
+                        ArrowShape {
+                            tip: (x_f(m.tip_t()), lane.map(|(y, h)| y + h / 2.0).unwrap_or(0.0)),
+                            on_line: lane.is_some(),
+                            span: m.end.map(|e| (x(m.t), x(e))),
+                            lane,
+                        }
+                    })
+                    .collect();
+                let seen = inside(tip.0, tip.0)
+                    || inside(bx[0], bx[2])
+                    || span.is_some_and(|(a, b)| inside(a, b))
+                    || more
+                        .iter()
+                        .any(|m| inside(m.tip.0, m.tip.0) || m.span.is_some_and(|(a, b)| inside(a, b)));
                 seen.then(|| CalloutShape {
                     id: c.id,
                     tip,
@@ -473,6 +545,7 @@ impl Session {
                     on_line: lane.is_some(),
                     span,
                     lane,
+                    more,
                 })
             })
             .collect();
@@ -704,6 +777,24 @@ impl Session {
                 dy: my - ty,
             },
         ])
+    }
+
+    /// The commands that point callout `now`'s other arrow `k` at (x, y) (x from the plot's left, y from the lanes'
+    /// top): the tick there and the line of the lane there (none: the time axis); its box and other arrows stay.
+    pub fn point_callout_arrow(
+        &self,
+        view: ViewId,
+        now: &CalloutShape,
+        k: usize,
+        at: (f32, f32),
+    ) -> Option<Vec<crate::command::Command>> {
+        let vp = self.view_by(view)?.vp;
+        Some(vec![crate::command::Command::PointCalloutArrow {
+            id: now.id,
+            k,
+            t: vp.t_of(at.0).round() as Tick,
+            line: self.channel_at(at.1),
+        }])
     }
 
     /// The analog line whose lane is at `y` (from the lanes' top), the place of y in its scale (0 at the foot, 1 at

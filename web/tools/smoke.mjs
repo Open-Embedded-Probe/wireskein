@@ -299,7 +299,31 @@ function check(ok, what) {
     e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
   });
   check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.text === 'reset here')), 'callout: its text changed in place');
-  await page.evaluate(() => [...document.querySelectorAll('.callout button')].at(-1).click());
+  // arrows from the same box to two picked lines (↗), one taken away; the box made bigger, then back to its text (▭)
+  await page.evaluate(() => {
+    const keys = (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel).filter((c) => c != null);
+    window.__wsk.cmd({ PickChannels: { keys: keys.slice(0, 2) } });
+  });
+  await until(() => page.evaluate(() => !!document.querySelector('.callout button.callout-arrows')));
+  await page.evaluate(() => document.querySelector('.callout button.callout-arrows').click());
+  const more = await until(() => page.evaluate(() => (window.__wsk.state()?.callouts?.[0]?.more ?? []).length));
+  check(
+    more >= 1 && (await until(() => page.evaluate((m) => document.querySelectorAll('.callout-more').length === m, more))),
+    `callout: arrows to the picked lines (${more}), listed`,
+  );
+  await page.evaluate(() => document.querySelector('.callout-more button.callout-more-remove').click());
+  check(await until(() => page.evaluate((m) => (window.__wsk.state()?.callouts?.[0]?.more ?? []).length === m - 1, more)), 'callout: an arrow taken away');
+  await page.evaluate(() => {
+    const c = window.__wsk.state().callouts[0];
+    window.__wsk.cmd({ ResizeCallout: { id: c.id, size: [240, 90] } });
+    window.__wsk.cmd({ PickChannels: { keys: [] } });
+  });
+  check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts?.[0]?.size ?? [])[0] === 240)), 'callout: its box made bigger');
+  check((await colours(page)) > 4, 'synth: still drawn with a bigger callout');
+  await until(() => page.evaluate(() => !!document.querySelector('.callout button.callout-fit')));
+  await page.evaluate(() => document.querySelector('.callout button.callout-fit').click());
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.callouts?.[0]?.size == null)), 'callout: its box back to its text');
+  await page.evaluate(() => document.querySelector('.callout button.callout-remove').click());
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.callouts ?? []).length === 0)), 'callout: gone');
   // a name beside the waves Ctrl+clicked: picked (the channels panel's picked lines are the same)
   const at = await page.evaluate((v) => {

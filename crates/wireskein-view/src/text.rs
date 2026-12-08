@@ -512,8 +512,23 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.callouts", "Callouts", "注記"),
     (
         "ui.callouts_hint",
-        "Boxes of text over the waves with an arrow to a time on a line, or to a range of it (a band): Shift+M or the waveform's menu puts one at the pointer, on the line under it, or over the selection; drag the box to move it, the arrow's tip to point it elsewhere; double-click the box to change its text there; kept with the markers",
-        "波形の上の、線の時刻（または範囲: 帯）を矢印で指す文字の箱: Shift+M か波形のメニューでポインタの所（その下の線）、または選んだ範囲に置く。箱をドラッグで動かし、矢印の先をドラッグで指す所を変える。箱をダブルクリックでその場で文字を直す。マーカーと一緒に残る",
+        "Boxes of text over the waves with an arrow to a time on a line, or to a range of it (a band): Shift+M or the waveform's menu puts one at the pointer, on the line under it, or over the selection; drag the box to move it, its lower right corner to make it larger, the arrow's tip to point it elsewhere; double-click the box to change its text there; ↗ adds an arrow to each line picked (Ctrl+click on the names); kept with the markers",
+        "波形の上の、線の時刻（または範囲: 帯）を矢印で指す文字の箱: Shift+M か波形のメニューでポインタの所（その下の線）、または選んだ範囲に置く。箱をドラッグで動かし、右下の角のドラッグで大きさを変え、矢印の先をドラッグで指す所を変える。箱をダブルクリックでその場で文字を直す。↗ で選んだ線（名前の Ctrl+クリック）それぞれへ矢印を足す。マーカーと一緒に残る",
+    ),
+    (
+        "ui.callout_arrows",
+        "An arrow to each line picked too",
+        "選んだ線それぞれへも矢印を",
+    ),
+    (
+        "ui.callout_fit",
+        "Its box as large as its text",
+        "箱を文字の大きさに戻す",
+    ),
+    (
+        "msg.callout_pick",
+        "Pick the lines to point at (Ctrl+click on their names) that it does not point at yet",
+        "まだ指していない線を選んでください（名前の Ctrl+クリック）",
     ),
     ("ui.callout_axis", "time axis", "時間軸"),
     ("ui.add_callout", "Add a callout", "注記を置く"),

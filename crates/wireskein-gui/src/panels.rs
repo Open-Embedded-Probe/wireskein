@@ -285,20 +285,22 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     let sign = if r.offset < 0.0 { "−" } else { "+" };
-    ui.label(format!(
-        "{} · {sign}{} · ×{:.6}",
-        t(r.by.text_key()),
-        axis.duration(r.offset.abs()),
-        r.scale
-    ));
-    // its math lines: its own file's, else the main recording's expressions
-    let mut own = r.math_own;
-    if ui
-        .checkbox(&mut own, format!("{} ({})", t("ref.math_own"), r.own_math.len()))
-        .changed()
-    {
-        cmds.push(Command::SetReferenceMath { own });
-    }
+    // how it is aligned, and on the same row its math lines: its own file's, else the main recording's expressions
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "{} · {sign}{} · ×{:.6}",
+            t(r.by.text_key()),
+            axis.duration(r.offset.abs()),
+            r.scale
+        ));
+        let mut own = r.math_own;
+        if ui
+            .checkbox(&mut own, format!("{} ({})", t("ref.math_own"), r.own_math.len()))
+            .changed()
+        {
+            cmds.push(Command::SetReferenceMath { own });
+        }
+    });
     heading(ui, t("ref.align"));
     ui.horizontal_wrapped(|ui| {
         for (by, key) in [
@@ -687,10 +689,42 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                     _ => {}
                 }
+                if !cx.s.picked.is_empty()
+                    && ui
+                        .small_button("↗")
+                        .on_hover_text(tr(cx, "ui.callout_arrows"))
+                        .clicked()
+                {
+                    cmds.push(Command::AddCalloutArrows(c.id));
+                }
+                if c.size.is_some() && ui.small_button("▭").on_hover_text(tr(cx, "ui.callout_fit")).clicked() {
+                    cmds.push(Command::ResizeCallout { id: c.id, size: None });
+                }
                 if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
                     cmds.push(Command::RemoveCallout(c.id));
                 }
             });
+            // its other arrows: where each points, taken away
+            for (k, m) in c.more.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    let when = match m.end {
+                        Some(e) => format!("↗ {} – {}", axis.label(m.t as f64), axis.label(e as f64)),
+                        None => format!("↗ {}", axis.label(m.t as f64)),
+                    };
+                    if ui.link(when).on_hover_text(tr(cx, "ui.jump")).clicked() {
+                        cmds.push(Command::CenterOn { t: m.tip_t() });
+                    }
+                    let line = match &m.line {
+                        Some(l) => cx.s.layout.shown_name(l).to_string(),
+                        None => tr(cx, "ui.callout_axis").to_string(),
+                    };
+                    ui.label(RichText::new(line).color(cx.u.pal.dim));
+                    if ui.small_button("⊠").on_hover_text(tr(cx, "ui.remove")).clicked() {
+                        cmds.push(Command::RemoveCalloutArrow { id: c.id, k });
+                    }
+                });
+            }
             let mut text = c.text.clone();
             if ui
                 .add(

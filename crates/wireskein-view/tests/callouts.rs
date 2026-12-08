@@ -335,3 +335,121 @@ fn a_cut_in_the_app_keeps_the_callouts_inside() {
         .collect();
     assert_eq!(kept, [(1000, Some("clk".to_string()), "b".to_string())]);
 }
+
+#[test]
+fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
+    let cap = capture();
+    let mut s = Session::new();
+    let doc = wireskein_view::document::Document::from_capture(
+        cap.clone(),
+        "t",
+        wireskein_view::document::Source::Memory(std::sync::Arc::new(cap)),
+        0,
+        &[],
+        &[],
+    )
+    .unwrap();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    s.apply(Command::AddCallout {
+        t: Some(3000),
+        line: Some("g".into()),
+        text: "glitch".into(),
+        range: None,
+    })
+    .unwrap();
+    let id = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().id;
+    // no line picked: no arrow to add
+    assert!(s.apply(Command::AddCalloutArrows(id)).is_err());
+    // its box's corner dragged: larger, its upper left corner where it was; never below its text
+    let scene = s.scene(V, 7.0).unwrap();
+    let now = scene.callouts[0].clone();
+    let corner = callout_at(&scene.callouts, now.bx[2], now.bx[3]);
+    assert_eq!(corner, Some((id, CalloutPart::Corner)));
+    for c in wireskein_view::scene::resize_callout(&now, (now.bx[0] + 200.0, now.bx[1] + 80.0)) {
+        s.apply(c).unwrap();
+    }
+    let b = s.scene(V, 7.0).unwrap().callouts[0].bx;
+    assert!(
+        (b[0] - now.bx[0]).abs() < 1.0 && (b[1] - now.bx[1]).abs() < 1.0,
+        "{b:?} {:?}",
+        now.bx
+    );
+    assert!(
+        (b[2] - b[0] - 200.0).abs() < 1.0 && (b[3] - b[1] - 80.0).abs() < 1.0,
+        "{b:?}"
+    );
+    for c in wireskein_view::scene::resize_callout(&now, (now.bx[0] + 1.0, now.bx[1] + 1.0)) {
+        s.apply(c).unwrap();
+    }
+    let b = s.scene(V, 7.0).unwrap().callouts[0].bx;
+    assert!(b[2] - b[0] >= now.bx[2] - now.bx[0] - 0.5, "{b:?}");
+    // back to its text's size
+    s.apply(Command::ResizeCallout { id, size: None }).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().callouts.get(id).unwrap().size, None);
+    // the lines picked: an arrow to each it does not point at yet, at its time (g is its own: none again)
+    s.apply(Command::PickChannels {
+        keys: vec!["clk".into(), "g".into()],
+    })
+    .unwrap();
+    s.apply(Command::AddCalloutArrows(id)).unwrap();
+    let c = s.doc.as_ref().unwrap().callouts.get(id).unwrap().clone();
+    assert_eq!(c.more.len(), 1);
+    assert_eq!((c.more[0].t, c.more[0].line.as_deref()), (3000, Some("clk")));
+    assert!(s.apply(Command::AddCalloutArrows(id)).is_err());
+    // drawn: its tip on clk's lane, taken by the pointer and dragged elsewhere
+    let scene = s.scene(V, 7.0).unwrap();
+    let sh = scene.callouts[0].clone();
+    assert_eq!(sh.more.len(), 1);
+    let m = sh.more[0].tip;
+    assert!(sh.more[0].on_line && m.1 != sh.tip.1);
+    assert_eq!(callout_at(&scene.callouts, m.0, m.1), Some((id, CalloutPart::More(0))));
+    let cmds = s
+        .point_callout_arrow(V, &sh, 0, (scene.viewport.x_of(4000.0), sh.tip.1))
+        .unwrap();
+    for c in cmds {
+        s.apply(c).unwrap();
+    }
+    let c = s.doc.as_ref().unwrap().callouts.get(id).unwrap().clone();
+    assert_eq!((c.more[0].t, c.more[0].line.as_deref()), (4000, Some("g")));
+    assert_eq!((c.t, c.line.as_deref()), (3000, Some("g")));
+    // written with its size and arrows, read back the same
+    s.apply(Command::ResizeCallout {
+        id,
+        size: Some((150.0, 40.0)),
+    })
+    .unwrap();
+    let j = s.doc.as_ref().unwrap().callouts.to_file(None);
+    assert_eq!(
+        (j[0].get("w"), j[0].get("h")),
+        (&wireskein_io::j::J::Int(150), &wireskein_io::j::J::Int(40))
+    );
+    let back = wireskein_view::callouts::CalloutSet::from_file(&j, 0);
+    let r = back.iter().next().unwrap();
+    assert_eq!((r.size, r.more.len(), r.more[0].t), (Some((150.0, 40.0)), 1, 4000));
+    // cut with a range: the arrows inside kept and moved, those outside left out
+    s.apply(Command::PickChannels {
+        keys: vec!["clk".into()],
+    })
+    .unwrap();
+    s.apply(Command::AddCalloutArrows(id)).unwrap();
+    s.apply(Command::PointCalloutArrow {
+        id,
+        k: 1,
+        t: 9500,
+        line: Some("clk".into()),
+    })
+    .unwrap();
+    s.apply(Command::SelectRange { t0: 2000, t1: 6000 }).unwrap();
+    s.apply(Command::CropToRange).unwrap();
+    s.apply(Command::Unsaved(wireskein_view::session::Answer::Discard))
+        .unwrap();
+    let c = s.doc.as_ref().unwrap().callouts.iter().next().unwrap().clone();
+    assert_eq!(c.t, 1000);
+    assert_eq!(c.more.len(), 1);
+    assert_eq!((c.more[0].t, c.more[0].line.as_deref()), (2000, Some("g")));
+    // an arrow taken away; one that is not refused
+    s.apply(Command::RemoveCalloutArrow { id: c.id, k: 0 }).unwrap();
+    assert!(s.apply(Command::RemoveCalloutArrow { id: c.id, k: 0 }).is_err());
+}

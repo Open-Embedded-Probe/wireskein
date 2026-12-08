@@ -244,6 +244,18 @@ impl WaveInput {
                                 cmds.extend(cs);
                             }
                         }
+                        Some(Drag::Callout(id, CalloutPart::More(k))) => {
+                            if let Some(now) = self.callouts.iter().find(|c| c.id == *id)
+                                && let Some(cs) = s.point_callout_arrow(view, now, *k, (x - a.plot_l, lane_y(y)))
+                            {
+                                cmds.extend(cs);
+                            }
+                        }
+                        Some(Drag::Callout(id, CalloutPart::Corner)) => {
+                            if let Some(now) = self.callouts.iter().find(|c| c.id == *id) {
+                                cmds.extend(wireskein_view::scene::resize_callout(now, (x - a.plot_l, lane_y(y))));
+                            }
+                        }
                         Some(Drag::Analog(key, h)) => {
                             let d = y - self.last.1;
                             if d != 0.0 {

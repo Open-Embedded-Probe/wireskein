@@ -2,7 +2,8 @@
 //! recording's `view/callouts.json` (wireskein-format §5.10) through wireskein-io, with the markers.
 //!
 //! The arrow's tip is a tick and a channel's name; the box sits a number of pixels from the tip (`dx`, `dy`), so that
-//! it reads the same at any zoom. Those of the file's other parts are carried as they were read and written back with
+//! it reads the same at any zoom, as large as its text or as made larger (`w`, `h`). More arrows may leave the same
+//! box for other lines or times (`more`: each a tip of its own, a time or a range on a line). Those of the file's other parts are carried as they were read and written back with
 //! them; keys this crate does not know stay as they are.
 
 use crate::Tick;
@@ -17,6 +18,61 @@ pub struct CalloutId(pub u32);
 /// Where a new callout's box goes from its tip: up and to the right.
 pub const DX: f32 = 24.0;
 pub const DY: f32 = -30.0;
+
+/// The least a box is made (pixels; `Callout::w`, `h`).
+pub const MIN_W: f32 = 24.0;
+pub const MIN_H: f32 = 16.0;
+/// The most arrows a callout has besides its first (`Callout::more`).
+pub const MORE_MAX: usize = 32;
+
+/// Another arrow of a callout: its tip a tick (or a range's middle) on a line, or on the time axis.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tip {
+    pub t: Tick,
+    pub end: Option<Tick>,
+    pub line: Option<String>,
+}
+
+impl Tip {
+    /// The tick it points at: `t`, or the middle of its range.
+    pub fn tip_t(&self) -> f64 {
+        match self.end {
+            Some(e) => (self.t as f64 + e as f64) / 2.0,
+            None => self.t as f64,
+        }
+    }
+    fn from_j(c: &J) -> Option<Self> {
+        let t = num(c.get("t"))?.round() as Tick;
+        let end = num(c.get("end")).map(|e| e.round() as Tick).filter(|e| *e != t);
+        let (t, end) = match end {
+            Some(e) if e < t => (e, Some(t)),
+            e => (t, e),
+        };
+        Some(Tip {
+            t,
+            end,
+            line: c.get("line").s().map(String::from),
+        })
+    }
+    fn to_j(&self) -> J {
+        let mut d: Vec<(String, J)> = vec![("t".into(), J::Int(self.t))];
+        if let Some(e) = self.end {
+            d.push(("end".into(), J::Int(e)));
+        }
+        if let Some(l) = &self.line {
+            d.push(("line".into(), J::from(l.as_str())));
+        }
+        J::Dict(d)
+    }
+}
+
+fn num(v: &J) -> Option<f64> {
+    match v {
+        J::Int(i) => Some(*i as f64),
+        J::Float(f) => Some(*f),
+        _ => None,
+    }
+}
 
 /// A callout of the part in view.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +89,10 @@ pub struct Callout {
     pub dx: f32,
     pub dy: f32,
     pub color: Option<Rgba>,
+    /// the box's size in pixels as made larger than its text (None: its text's)
+    pub size: Option<(f32, f32)>,
+    /// the arrows besides the first, to other lines or times
+    pub more: Vec<Tip>,
     /// the keys this crate does not know, as read
     pub extra: Vec<(String, J)>,
 }
@@ -48,11 +108,6 @@ impl Callout {
 
     /// From an entry of callouts.json (None when it has no number t).
     pub fn from_j(id: CalloutId, c: &J) -> Option<Self> {
-        let num = |v: &J| match v {
-            J::Int(i) => Some(*i as f64),
-            J::Float(f) => Some(*f),
-            _ => None,
-        };
         let t = num(c.get("t"))?.round() as Tick;
         let end = num(c.get("end")).map(|e| e.round() as Tick).filter(|e| *e != t);
         let (t, end) = match end {
@@ -65,7 +120,7 @@ impl Callout {
             .filter(|(k, _)| {
                 !matches!(
                     k.as_str(),
-                    "t" | "end" | "line" | "text" | "dx" | "dy" | "color" | "part"
+                    "t" | "end" | "line" | "text" | "dx" | "dy" | "color" | "part" | "w" | "h" | "more"
                 )
             })
             .cloned()
@@ -79,6 +134,17 @@ impl Callout {
             dx: num(c.get("dx")).map(|v| v as f32).unwrap_or(DX),
             dy: num(c.get("dy")).map(|v| v as f32).unwrap_or(DY),
             color: c.get("color").s().and_then(Rgba::from_hex),
+            size: num(c.get("w"))
+                .zip(num(c.get("h")))
+                .filter(|(w, h)| w.is_finite() && h.is_finite())
+                .map(|(w, h)| ((w as f32).max(MIN_W), (h as f32).max(MIN_H))),
+            more: c
+                .get("more")
+                .list()
+                .iter()
+                .filter_map(Tip::from_j)
+                .take(MORE_MAX)
+                .collect(),
             extra,
         })
     }
@@ -97,6 +163,13 @@ impl Callout {
         d.push(("dy".into(), J::Int(self.dy.round() as i64)));
         if let Some(c) = self.color {
             d.push(("color".into(), J::from(c.hex().as_str())));
+        }
+        if let Some((w, h)) = self.size {
+            d.push(("w".into(), J::Int(w.round() as i64)));
+            d.push(("h".into(), J::Int(h.round() as i64)));
+        }
+        if !self.more.is_empty() {
+            d.push(("more".into(), J::List(self.more.iter().map(Tip::to_j).collect())));
         }
         if let Some(p) = part {
             d.push(("part".into(), J::Int(p as i64)));
@@ -166,6 +239,8 @@ impl CalloutSet {
             dx: DX,
             dy: DY,
             color: None,
+            size: None,
+            more: vec![],
             extra: vec![],
         });
         id
@@ -216,9 +291,9 @@ pub fn columns(c: char) -> usize {
 pub const LINE_PX: f32 = 14.0;
 
 /// A callout's box: its middle at the tip moved by (dx, dy), as wide as its longest line of text at `char_px` a
-/// column (`columns`) and as tall as its lines; [x0, y0, x1, y1] in the same pixels as the tip. Its text goes 5 px in
-/// from the left and 3 px down, a line every `LINE_PX`.
-pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32) -> [f32; 4] {
+/// column (`columns`) and as tall as its lines, or as `size` where that is larger; [x0, y0, x1, y1] in the same pixels
+/// as the tip. Its text goes 5 px in from the left and 3 px down, a line every `LINE_PX`.
+pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32, size: Option<(f32, f32)>) -> [f32; 4] {
     let lines: Vec<&str> = if text.is_empty() {
         vec![" "]
     } else {
@@ -227,6 +302,10 @@ pub fn box_of(tip: (f32, f32), dx: f32, dy: f32, text: &str, char_px: f32) -> [f
     let cols = |l: &&str| l.chars().map(columns).sum::<usize>();
     let w = lines.iter().map(cols).max().unwrap_or(1).max(1) as f32 * char_px + 10.0;
     let h = lines.len().max(1) as f32 * LINE_PX + 6.0;
+    let (w, h) = match size {
+        Some((sw, sh)) => (w.max(sw), h.max(sh)),
+        None => (w, h),
+    };
     let (cx, cy) = (tip.0 + dx, tip.1 + dy);
     [cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0]
 }
@@ -268,7 +347,11 @@ mod tests {
     #[test]
     fn callouts_round_trip_their_unknown_keys_and_other_parts() {
         let entries = vec![
-            J::parse(r#"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0}"#).unwrap(),
+            J::parse(
+                r#"{"t": 10, "line": "SDA", "text": "a\nb", "dx": 5, "dy": -7, "x": 1, "part": 0, "w": 80, "h": 3,
+                    "more": [{"t": 12, "line": "SCL"}, {"t": 30, "end": 20}, {"line": "x"}]}"#,
+            )
+            .unwrap(),
             J::parse(r#"{"t": 5, "text": "other", "part": 1}"#).unwrap(),
             J::parse(r##"{"t": 3, "end": 1, "text": "c", "color": "#ff0000"}"##).unwrap(),
         ];
@@ -279,6 +362,11 @@ mod tests {
             (a.t, a.line.as_deref(), a.text.as_str(), a.dx, a.dy),
             (10, Some("SDA"), "a\nb", 5.0, -7.0)
         );
+        // its size (not below the least) and its other arrows (one without t left out, a range in order)
+        assert_eq!(a.size, Some((80.0, MIN_H)));
+        assert_eq!(a.more.len(), 2);
+        assert_eq!((a.more[0].t, a.more[0].line.as_deref()), (12, Some("SCL")));
+        assert_eq!((a.more[1].t, a.more[1].end, a.more[1].tip_t()), (20, Some(30), 25.0));
         let c = s.iter().nth(1).unwrap();
         assert_eq!((c.line.as_deref(), c.dx, c.dy), (None, DX, DY));
         assert_eq!(c.color, Some(Rgba([255, 0, 0, 255])));
@@ -289,6 +377,10 @@ mod tests {
         let out = s.to_file(Some(0));
         assert_eq!(out.len(), 4);
         assert_eq!(out[0].get("x"), &J::Int(1));
+        assert_eq!((out[0].get("w"), out[0].get("h")), (&J::Int(80), &J::Int(16)));
+        assert_eq!(out[0].get("more").list().len(), 2);
+        assert_eq!(out[0].get("more").list()[1].get("end"), &J::Int(30));
+        assert_eq!(out[2].get("more"), &J::Null);
         assert_eq!(out[2].get("dx"), &J::Int(40));
         assert_eq!((out[1].get("t"), out[1].get("end")), (&J::Int(1), &J::Int(3)));
         assert!(s.remove(id) && !s.remove(id));
@@ -296,7 +388,7 @@ mod tests {
 
     #[test]
     fn box_and_arrow() {
-        let b = box_of((100.0, 100.0), 0.0, -40.0, "ab\nabcd", 7.0);
+        let b = box_of((100.0, 100.0), 0.0, -40.0, "ab\nabcd", 7.0, None);
         assert_eq!(b, [100.0 - 19.0, 60.0 - 17.0, 100.0 + 19.0, 60.0 + 17.0]);
         // straight down from the box's middle: the foot of the box
         assert_eq!(arrow_from(b, (100.0, 100.0)), (100.0, 77.0));
@@ -304,7 +396,10 @@ mod tests {
         let [l, r] = head((100.0, 77.0), (100.0, 100.0), 6.0);
         assert!(l.1 < 100.0 && r.1 < 100.0 && l.0 != r.0);
         // a wide character takes two columns
-        let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0);
+        let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0, None);
         assert_eq!(b[2] - b[0], 5.0 * 7.0 + 10.0);
+        // made larger: as large as it is made, not smaller than its text
+        let b = box_of((0.0, 0.0), 0.0, 0.0, "注記a", 7.0, Some((100.0, 10.0)));
+        assert_eq!((b[2] - b[0], b[3] - b[1]), (100.0, LINE_PX + 6.0));
     }
 }

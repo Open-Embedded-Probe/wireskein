@@ -417,6 +417,28 @@ pub enum Command {
         line: Option<String>,
     },
     RemoveCallout(CalloutId),
+    /// a callout's box made this size in pixels (at least `callouts::MIN_W` × `MIN_H`; never smaller than its text),
+    /// None: as large as its text
+    ResizeCallout {
+        id: CalloutId,
+        size: Option<(f32, f32)>,
+    },
+    /// another arrow of a callout to each line picked (`Session::picked`) that none of its arrows points at, at its
+    /// time (or range)
+    AddCalloutArrows(CalloutId),
+    /// a callout's other arrow `k` pointed at tick t of the channel `line` (None: the time axis); a range's middle
+    /// put there (its length kept)
+    PointCalloutArrow {
+        id: CalloutId,
+        k: usize,
+        t: Tick,
+        line: Option<String>,
+    },
+    /// a callout's other arrow `k` taken away
+    RemoveCalloutArrow {
+        id: CalloutId,
+        k: usize,
+    },
     RenameMarker {
         id: MarkerId,
         name: String,

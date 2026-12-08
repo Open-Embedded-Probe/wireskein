@@ -3342,6 +3342,68 @@ impl Session {
                     None => (c.t, c.line) = (t.clamp(0, n), line),
                 })?
             }
+            C::ResizeCallout { id, size } => {
+                if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite())) {
+                    return Err("not a size".into());
+                }
+                let size = size.map(|(w, h)| {
+                    (
+                        w.clamp(crate::callouts::MIN_W, 4000.0),
+                        h.clamp(crate::callouts::MIN_H, 4000.0),
+                    )
+                });
+                self.edit_callout(id, |c| c.size = size)?
+            }
+            C::AddCalloutArrows(id) => {
+                let picked: Vec<String> = self.picked.to_vec();
+                if picked.is_empty() {
+                    return Err(crate::text::tr("msg.callout_pick", self.lang).into());
+                }
+                let c = self.doc()?.callouts.get(id).ok_or("no such callout")?.clone();
+                let mut more = c.more.clone();
+                for l in picked {
+                    let taken = c.line.as_deref() == Some(&l) || more.iter().any(|m| m.line.as_deref() == Some(&l));
+                    if !taken && more.len() < crate::callouts::MORE_MAX {
+                        more.push(crate::callouts::Tip {
+                            t: c.t,
+                            end: c.end,
+                            line: Some(l),
+                        });
+                    }
+                }
+                if more.len() == c.more.len() {
+                    return Err(crate::text::tr("msg.callout_pick", self.lang).into());
+                }
+                self.edit_callout(id, |c| c.more = more)?
+            }
+            C::PointCalloutArrow { id, k, t, line } => {
+                self.check_callout_line(line.as_deref())?;
+                let n = self.doc()?.n_ticks;
+                let c = self.doc()?.callouts.get(id).ok_or("no such callout")?;
+                if k >= c.more.len() {
+                    return Err("no such arrow".into());
+                }
+                self.edit_callout(id, |c| {
+                    let m = &mut c.more[k];
+                    match m.end {
+                        Some(e) => {
+                            let len = e - m.t;
+                            let a = (t - len / 2).clamp(0, (n - len).max(0));
+                            (m.t, m.end, m.line) = (a, Some(a + len), line);
+                        }
+                        None => (m.t, m.line) = (t.clamp(0, n), line),
+                    }
+                })?
+            }
+            C::RemoveCalloutArrow { id, k } => {
+                let c = self.doc()?.callouts.get(id).ok_or("no such callout")?;
+                if k >= c.more.len() {
+                    return Err("no such arrow".into());
+                }
+                self.edit_callout(id, |c| {
+                    c.more.remove(k);
+                })?
+            }
             C::RemoveCallout(id) => {
                 let d = self.doc_mut()?;
                 if !d.callouts.remove(id) {

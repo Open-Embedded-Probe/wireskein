@@ -837,15 +837,37 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             cp.line_segment([band.left_top(), band.left_bottom()], stroke);
             cp.line_segment([band.right_top(), band.right_bottom()], stroke);
         }
-        let tip = at(c.tip);
-        let from = at(wireskein_view::callouts::arrow_from(c.bx, c.tip));
-        cp.line_segment([from, tip], stroke);
-        for h in wireskein_view::callouts::head(wireskein_view::callouts::arrow_from(c.bx, c.tip), c.tip, 7.0) {
-            cp.line_segment([tip, at(h)], stroke);
+        // its other arrows' ranges, as its first's
+        for m in &c.more {
+            if let Some((x0, x1)) = m.span {
+                let (ly, lh) = m.lane.unwrap_or((0.0, 6.0));
+                let band = Rect::from_min_max(at((x0, ly)), at((x1.max(x0 + 1.0), ly + lh)));
+                cp.rect_filled(band, 0.0, col.gamma_multiply(0.18));
+                cp.line_segment([band.left_top(), band.left_bottom()], stroke);
+                cp.line_segment([band.right_top(), band.right_bottom()], stroke);
+            }
+        }
+        // an arrow from the box to each tip
+        for t in std::iter::once(c.tip).chain(c.more.iter().map(|m| m.tip)) {
+            let from = wireskein_view::callouts::arrow_from(c.bx, t);
+            cp.line_segment([at(from), at(t)], stroke);
+            for h in wireskein_view::callouts::head(from, t, 7.0) {
+                cp.line_segment([at(t), at(h)], stroke);
+            }
         }
         let b = Rect::from_min_max(at((c.bx[0], c.bx[1])), at((c.bx[2], c.bx[3])));
         cp.rect_filled(b, 3.0, pal.bg.gamma_multiply(0.92));
         cp.rect_stroke(b, 3.0, Stroke::new(1.0, col), egui::StrokeKind::Inside);
+        // the corner a drag makes it larger or smaller by
+        let k = b.right_bottom();
+        cp.line_segment(
+            [k + egui::vec2(-7.0, -2.0), k + egui::vec2(-2.0, -7.0)],
+            Stroke::new(1.0, col),
+        );
+        cp.line_segment(
+            [k + egui::vec2(-4.0, -2.0), k + egui::vec2(-2.0, -4.0)],
+            Stroke::new(1.0, col),
+        );
         for (i, l) in c.text.lines().enumerate() {
             cp.text(
                 b.min + egui::vec2(5.0, 3.0 + i as f32 * wireskein_view::callouts::LINE_PX),
@@ -1609,6 +1631,26 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                             cx.s.point_callout(view, &now, (p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y))
                     {
                         for c in cmds {
+                            cx.run(c);
+                        }
+                    }
+                }
+                CalloutPart::More(k) => {
+                    let now = st.callouts.iter().find(|c| c.id == id).cloned();
+                    if let Some(now) = now
+                        && let Some(cmds) =
+                            cx.s.point_callout_arrow(view, &now, k, (p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y))
+                    {
+                        for c in cmds {
+                            cx.run(c);
+                        }
+                    }
+                }
+                CalloutPart::Corner => {
+                    let now = st.callouts.iter().find(|c| c.id == id).cloned();
+                    if let Some(now) = now {
+                        let at = (p.x - a.plot_l, p.y - a.lanes_top + st.scroll_y);
+                        for c in wireskein_view::scene::resize_callout(&now, at) {
                             cx.run(c);
                         }
                     }

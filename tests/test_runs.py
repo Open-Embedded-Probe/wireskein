@@ -115,10 +115,13 @@ def test_callouts_cut_as_markers_points():
     import json
     # view/callouts.json (wireskein-format §5.10): as wireskein-io's cut_extras (markers.rs' cut_tests)
     text = json.dumps({"format": "wireskein-view-callouts/1", "callouts": [
-        {"part": 1, "t": 15, "line": "A", "text": "a"}, {"part": 1, "t": 20, "line": "B", "text": "b"},
+        {"part": 1, "t": 15, "line": "A", "text": "a",
+         "more": [{"t": 12, "line": "B"}, {"t": 50}, {"t": 5, "end": 30, "line": "A"}]},
+        {"part": 1, "t": 20, "line": "B", "text": "b"},
         {"part": 1, "t": 5, "text": "before"}, {"part": 0, "t": 15, "text": "other"}]}).encode()
     cut = json.loads(ff.cut_extras({ff.VIEW_CALLOUTS: text}, 1, 10, 40, {"A"})[ff.VIEW_CALLOUTS])
-    assert cut["callouts"] == [{"part": 0, "t": 5, "line": "A", "text": "a"},
+    assert cut["callouts"] == [{"part": 0, "t": 5, "line": "A", "text": "a",
+                                "more": [{"t": 2, "line": None}, {"t": 0, "end": 20, "line": "A"}]},
                                {"part": 0, "t": 10, "line": None, "text": "b"}]
 
 

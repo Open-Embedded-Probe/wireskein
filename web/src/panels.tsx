@@ -148,7 +148,18 @@ export function MarkersPanel() {
       </div>
       <Dim>{t('ui.callouts_hint')}</Dim>
       <For each={st()?.callouts ?? []}>
-        {(c: { id: number; at: string; t: number; end: number | null; until: string | null; line: string | null; text: string; color: string | null }) => (
+        {(c: {
+          id: number;
+          at: string;
+          t: number;
+          end: number | null;
+          until: string | null;
+          line: string | null;
+          text: string;
+          color: string | null;
+          size: [number, number] | null;
+          more: { at: string; until: string | null; t: number; end: number | null; line: string | null }[];
+        }) => (
           <div class="callout">
             <div class="row">
               <input type="color" class="callout-color" title={t('ui.callout_color')} value={c.color ?? '#3b8ef2'} onChange={(e) => cmd({ SetCalloutColor: { id: c.id, color: rgbOf(e.currentTarget.value) } })} />
@@ -163,8 +174,27 @@ export function MarkersPanel() {
               <Show when={c.end !== null}>
                 <button class="callout-to-tick" title={t('ui.callout_to_tick')} onClick={() => cmd({ SetCalloutRange: { id: c.id, range: null } })}>↓</button>
               </Show>
-              <button title={t('ui.remove')} onClick={() => cmd({ RemoveCallout: c.id })}>×</button>
+              <Show when={(st()?.picked ?? []).length > 0}>
+                <button class="callout-arrows" title={t('ui.callout_arrows')} onClick={() => cmd({ AddCalloutArrows: c.id })}>↗</button>
+              </Show>
+              <Show when={c.size}>
+                <button class="callout-fit" title={t('ui.callout_fit')} onClick={() => cmd({ ResizeCallout: { id: c.id, size: null } })}>▭</button>
+              </Show>
+              <button class="callout-remove" title={t('ui.remove')} onClick={() => cmd({ RemoveCallout: c.id })}>×</button>
             </div>
+            {/* its other arrows: where each points, taken away */}
+            <For each={c.more}>
+              {(m, k) => (
+                <div class="row callout-more">
+                  <a href="#" title={t('ui.jump')} onClick={(e) => (e.preventDefault(), cmd({ CenterOn: { t: m.end !== null ? (m.t + m.end) / 2 : m.t } }))}>
+                    ↗ {m.at}
+                    {m.until ? ` – ${m.until}` : ''}
+                  </a>
+                  <span class="dim">{m.line ?? t('ui.callout_axis')}</span>
+                  <button class="callout-more-remove" title={t('ui.remove')} onClick={() => cmd({ RemoveCalloutArrow: { id: c.id, k: k() } })}>×</button>
+                </div>
+              )}
+            </For>
             <textarea class="callout-text" rows={1} value={c.text} onChange={(e) => cmd({ SetCalloutText: { id: c.id, text: e.currentTarget.value } })} />
           </div>
         )}
