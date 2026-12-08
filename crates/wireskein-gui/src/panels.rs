@@ -12,7 +12,7 @@ use wireskein_view::command::{Command, CommandId};
 use wireskein_view::job::JobState;
 use wireskein_view::layout::{Radix, RowKey};
 use wireskein_view::protocols::{self, ManualBus, SettingKind};
-use wireskein_view::run::RunStatus;
+use wireskein_view::run::RunColumn;
 use wireskein_view::time::{TimeBase, fmt_freq};
 
 /// A string of the core's catalogue in the session's language (a key it lacks shown as is).
@@ -1300,11 +1300,7 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     ui.separator();
-    let results: Vec<_> = r
-        .results
-        .iter()
-        .filter(|x| !cx.s.run_ng_only || x.status == RunStatus::Ng)
-        .collect();
+    let results = cx.s.run_results();
     TableBuilder::new(ui)
         .id_salt("run-results")
         .striped(true)
@@ -1315,10 +1311,13 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
         .column(Column::auto().at_least(70.0))
         .column(Column::remainder())
         .header(18.0, |mut h| {
-            for k in ["col.status", "ui.section", "ui.check", "ui.reason"] {
-                h.col(|ui| {
-                    ui.strong(tr(cx, k));
-                });
+            for c in [
+                RunColumn::Status,
+                RunColumn::Section,
+                RunColumn::Check,
+                RunColumn::Reason,
+            ] {
+                h.col(|ui| sort_head(ui, cx, c, &mut cmds));
             }
         })
         .body(|b| {
@@ -1347,6 +1346,37 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx) {
         });
     for c in cmds {
         cx.run(c);
+    }
+}
+
+/// A column's head of the run's results or the recording's verdicts: a click sorts by it, again descending, again
+/// in their order (`Command::RunSort`).
+fn sort_head(ui: &mut egui::Ui, cx: &Ctx, c: RunColumn, cmds: &mut Vec<Command>) {
+    let key = match c {
+        RunColumn::Status => "col.status",
+        RunColumn::Part => "doc.part",
+        RunColumn::Time => "col.time",
+        RunColumn::Length => "col.duration",
+        RunColumn::Section => "ui.section",
+        RunColumn::Check => "ui.check",
+        RunColumn::Reason => "ui.reason",
+    };
+    let now = cx.s.run_sort.filter(|(x, _)| *x == c).map(|(_, d)| d);
+    let arrow = match now {
+        Some(false) => " ▲",
+        Some(true) => " ▼",
+        None => "",
+    };
+    let r = ui
+        .add(egui::Label::new(RichText::new(format!("{}{arrow}", tr(cx, key))).strong()).sense(egui::Sense::click()))
+        .on_hover_text(tr(cx, "ui.sort_hint"));
+    if r.clicked() {
+        let (column, desc) = match now {
+            None => (Some(c), false),
+            Some(false) => (Some(c), true),
+            Some(true) => (None, false),
+        };
+        cmds.push(Command::RunSort { column, desc });
     }
 }
 
@@ -1390,15 +1420,8 @@ fn verdicts(ui: &mut egui::Ui, cx: &mut Ctx) {
         .column(Column::auto().at_least(70.0))
         .column(Column::remainder())
         .header(18.0, |mut h| {
-            let mut heads = vec!["col.status"];
-            if parts {
-                heads.push("doc.part");
-            }
-            heads.extend(["col.time", "col.duration", "ui.section", "ui.check", "ui.reason"]);
-            for k in heads {
-                h.col(|ui| {
-                    ui.strong(tr(cx, k));
-                });
+            for c in RunColumn::ALL.into_iter().filter(|&c| parts || c != RunColumn::Part) {
+                h.col(|ui| sort_head(ui, cx, c, &mut cmds));
             }
         })
         .body(|b| {

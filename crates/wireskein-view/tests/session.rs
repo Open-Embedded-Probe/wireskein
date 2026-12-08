@@ -1250,8 +1250,46 @@ fn a_recordings_own_verdicts_listed_by_check() {
         (rows[0].at.as_str(), rows[0].length.as_str()),
         ("6.0000 ms", "2.0000 ms")
     );
-    // NG only
+    // sorted by a column: time (by part, then tick), worst first, the longest first; ties in the file's order
+    use wireskein_view::run::RunColumn;
+    let by = |s: &mut Session, c: Option<RunColumn>, desc: bool| -> Vec<(usize, String)> {
+        s.apply(Command::RunSort { column: c, desc }).unwrap();
+        s.verdict_rows().into_iter().map(|r| (r.section, r.check)).collect()
+    };
+    let o = |v: &[(usize, &str)]| v.iter().map(|&(i, c)| (i, c.to_string())).collect::<Vec<_>>();
+    assert_eq!(
+        by(&mut s, Some(RunColumn::Time), false),
+        o(&[(1, "square"), (0, "square"), (0, "freq"), (2, "")])
+    );
+    assert_eq!(
+        by(&mut s, Some(RunColumn::Status), true),
+        o(&[(0, "square"), (2, ""), (0, "freq"), (1, "square")])
+    );
+    assert_eq!(
+        by(&mut s, Some(RunColumn::Length), true),
+        o(&[(0, "square"), (0, "freq"), (1, "square"), (2, "")])
+    );
+    assert_eq!(
+        by(&mut s, Some(RunColumn::Check), false),
+        o(&[(2, ""), (0, "freq"), (0, "square"), (1, "square")])
+    );
+    assert_eq!(
+        by(&mut s, None, false),
+        o(&[(0, "square"), (0, "freq"), (1, "square"), (2, "")])
+    );
+    // its JSON as the web app sends it
+    let c: Command = serde_json::from_str(r#"{"RunSort": {"column": "Time", "desc": true}}"#).unwrap();
+    s.apply(c).unwrap();
+    assert_eq!(s.run_sort, Some((RunColumn::Time, true)));
+    // NG only (sorted still)
     s.apply(Command::RunNgOnly(true)).unwrap();
+    let ng: Vec<(usize, String)> = s.verdict_rows().into_iter().map(|r| (r.section, r.check)).collect();
+    assert_eq!(ng, [(2, String::new()), (0, "square".to_string())]);
+    s.apply(Command::RunSort {
+        column: None,
+        desc: false,
+    })
+    .unwrap();
     let ng: Vec<(usize, String)> = s.verdict_rows().into_iter().map(|r| (r.section, r.check)).collect();
     assert_eq!(ng, [(0, "square".to_string()), (2, String::new())]);
     // a click on this part's: the view on it

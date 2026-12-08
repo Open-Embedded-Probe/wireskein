@@ -834,6 +834,21 @@ function NgOnly() {
   );
 }
 
+/** A column's head of the run's results or the recording's verdicts: a click sorts by it, again descending, again
+ * in their order (`RunSort`). */
+function SortHead(p: { col: string; label: string }) {
+  const now = () => {
+    const s = st()?.run_sort as [string, boolean] | null;
+    return s && s[0] === p.col ? s[1] : null;
+  };
+  return (
+    <th class="link" data-sort={p.col} title={t('ui.sort_hint')} onClick={() => cmd({ RunSort: now() === null ? { column: p.col, desc: false } : now() === false ? { column: p.col, desc: true } : { column: null, desc: false } })}>
+      {t(p.label)}
+      {now() === null ? '' : now() ? ' ▼' : ' ▲'}
+    </th>
+  );
+}
+
 /** A row of the recording's verdicts (`Session::verdict_rows`). */
 interface VerdictRow {
   section: number;
@@ -863,9 +878,13 @@ function Verdicts() {
       <table class="grid" data-verdicts>
         <thead>
           <tr>
-            <th>{t('col.status')}</th>
-            <Show when={v()?.parts}><th>{t('doc.part')}</th></Show>
-            <th>{t('col.time')}</th><th>{t('col.duration')}</th><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('ui.reason')}</th>
+            <SortHead col="Status" label="col.status" />
+            <Show when={v()?.parts}><SortHead col="Part" label="doc.part" /></Show>
+            <SortHead col="Time" label="col.time" />
+            <SortHead col="Length" label="col.duration" />
+            <SortHead col="Section" label="ui.section" />
+            <SortHead col="Check" label="ui.check" />
+            <SortHead col="Reason" label="ui.reason" />
           </tr>
         </thead>
         <tbody>
@@ -937,9 +956,16 @@ export function RunPanel() {
         <NgOnly />
       </div>
       <table class="grid">
-        <thead><tr><th>{t('col.status')}</th><th>{t('ui.section')}</th><th>{t('ui.check')}</th><th>{t('ui.reason')}</th></tr></thead>
+        <thead>
+          <tr>
+            <SortHead col="Status" label="col.status" />
+            <SortHead col="Section" label="ui.section" />
+            <SortHead col="Check" label="ui.check" />
+            <SortHead col="Reason" label="ui.reason" />
+          </tr>
+        </thead>
         <tbody>
-          <For each={r().results.filter((x: RunResult) => !st()?.run_ng_only || x.ng)}>
+          <For each={r().results}>
             {(x: RunResult) => (
               <tr class={{ ng: x.ng, link: x.section !== null }} onClick={() => showResult(x)}>
                 <td>{x.status}</td><td>{x.path}</td><td>{x.check}</td><td>{x.reason}</td>

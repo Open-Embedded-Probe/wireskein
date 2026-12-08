@@ -864,6 +864,13 @@ if (python) {
         && document.querySelectorAll('table[data-verdicts] tbody tr').length === n, ng)),
       `served-verdicts: NG only (${ng})`,
     );
+    // sorted by a column's head: once ascending, again descending, again in the file's order
+    const sortClick = (want) =>
+      page.evaluate(() => document.querySelector('table[data-verdicts] th[data-sort="Time"]')?.click())
+        .then(() => until(() => page.evaluate((w) => JSON.stringify(window.__wsk.state()?.run_sort ?? null) === w, want)));
+    check(await sortClick('["Time",false]'), 'served-verdicts: sorted by time');
+    check(await sortClick('["Time",true]'), 'served-verdicts: by time, descending');
+    check(await sortClick('null'), "served-verdicts: in the file's order again");
     await page.close();
   }
 

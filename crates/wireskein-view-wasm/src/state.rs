@@ -336,9 +336,10 @@ fn run(s: &Session) -> Value {
         "error": r.error,
         "captures": r.captures,
         "here": s.file_name(),
-        // each result with the section it shows (an index of "sections": on its capture, as the desktop app's
-        // table finds it), the section with its capture's file and part (another capture to open first)
-        "results": r.results.iter().map(|x| json!({
+        // each result listed (NG only, sorted: `Session::run_results`) with the section it shows (an index of
+        // "sections": on its capture, as the desktop app's table finds it), the section with its capture's file and
+        // part (another capture to open first)
+        "results": s.run_results().into_iter().map(|x| json!({
             "path": x.path, "capture": x.capture, "check": x.check, "status": tr(s, x.status.text_key()),
             "ng": x.status == wireskein_view::run::RunStatus::Ng, "reason": x.reason,
             "section": r.sections.iter().position(|sc| {
@@ -408,6 +409,7 @@ pub fn state(s: &Session) -> Value {
         "error": s.last_error,
         "run": run(s),
         "run_ng_only": s.run_ng_only,
+        "run_sort": s.run_sort,
         "csv_every": s.csv_every,
         "verdicts": verdicts(s),
         "reference": reference(s),

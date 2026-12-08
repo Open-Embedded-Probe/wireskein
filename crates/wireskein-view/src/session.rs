@@ -202,6 +202,9 @@ pub struct Session {
     pub run: Option<crate::run::RunView>,
     /// the run's results and the recording's verdicts listed only where NG (`Command::RunNgOnly`)
     pub run_ng_only: bool,
+    /// the run's results and the recording's verdicts sorted by a column, descending or not (`Command::RunSort`;
+    /// None: in their order)
+    pub run_sort: Option<(crate::run::RunColumn, bool)>,
     /// the lines as CSV at a row every so many seconds (`Command::SetCsvEvery`; None: a row where any changes)
     pub csv_every: Option<f64>,
     /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
@@ -299,6 +302,7 @@ impl Session {
             deliveries: VecDeque::new(),
             run: None,
             run_ng_only: false,
+            run_sort: None,
             csv_every: None,
             reference: None,
             hover_ref: None,
@@ -703,7 +707,7 @@ impl Session {
     }
     /// The verdicts the recording keeps (`Document::verdicts`, every part's) as the rows of a table: a check of a
     /// section a row, a section of no checks a row of its own; only those of NG with `run_ng_only`. In the file's
-    /// order (by part, then time).
+    /// order (by part, then time), unless sorted by a column (`run_sort`).
     pub fn verdict_rows(&self) -> Vec<VerdictRow> {
         let Some(d) = &self.doc else {
             return vec![];
@@ -729,6 +733,8 @@ impl Session {
                         here,
                         at: at.clone(),
                         length: length.clone(),
+                        t0: a,
+                        ticks: b.saturating_sub(a),
                         path: v.path.clone(),
                         section_status: v.status,
                         status,
@@ -744,6 +750,20 @@ impl Session {
                 row(c.status, &c.check, &c.reason);
             }
         }
+        crate::run::sort_rows(&mut rows, self.run_sort, |r, c| r.key(c));
+        rows
+    }
+
+    /// The run's results as its table lists them: only those of NG with `run_ng_only`, sorted by a column if asked
+    /// (`run_sort`; else in the run's order).
+    pub fn run_results(&self) -> Vec<&crate::run::RunResult> {
+        let Some(r) = &self.run else { return vec![] };
+        let mut rows: Vec<_> = r
+            .results
+            .iter()
+            .filter(|x| !self.run_ng_only || x.status == crate::run::RunStatus::Ng)
+            .collect();
+        crate::run::sort_rows(&mut rows, self.run_sort, |r, c| r.key(c));
         rows
     }
 
@@ -2699,6 +2719,7 @@ impl Session {
             }
             C::CloseRun => self.drop_run(),
             C::RunNgOnly(on) => self.run_ng_only = on,
+            C::RunSort { column, desc } => self.run_sort = column.map(|c| (c, desc)),
             C::OpenReference { path } => {
                 #[cfg(feature = "native")]
                 {

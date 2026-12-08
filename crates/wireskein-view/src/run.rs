@@ -69,6 +69,81 @@ pub struct RunSection {
     pub checks: Vec<RunResult>,
 }
 
+/// A column of the run's results and of a recording's verdicts to sort them by (`Command::RunSort`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum RunColumn {
+    /// worst first when descending
+    Status,
+    /// the part (verdicts only)
+    Part,
+    /// where it starts (verdicts only: by part, then tick)
+    Time,
+    /// how long it is (verdicts only)
+    Length,
+    /// the section's path
+    Section,
+    Check,
+    Reason,
+}
+
+impl RunColumn {
+    /// Every column, in the verdicts table's order.
+    pub const ALL: [RunColumn; 7] = [
+        RunColumn::Status,
+        RunColumn::Part,
+        RunColumn::Time,
+        RunColumn::Length,
+        RunColumn::Section,
+        RunColumn::Check,
+        RunColumn::Reason,
+    ];
+}
+
+/// Rows sorted by a column (`by`: None keeps their order; ties keep it too), descending if asked.
+pub fn sort_rows<T>(rows: &mut [T], by: Option<(RunColumn, bool)>, key: impl Fn(&T, RunColumn) -> RowKey) {
+    let Some((c, desc)) = by else { return };
+    rows.sort_by(|a, b| {
+        let o = key(a, c).cmp(&key(b, c));
+        if desc { o.reverse() } else { o }
+    });
+}
+
+/// A row's key in a column: a status, numbers or text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowKey {
+    Status(RunStatus),
+    Num(i64, i64),
+    Text(String),
+}
+
+impl RunResult {
+    /// Its key in a column (those it has not: the same for all).
+    pub fn key(&self, c: RunColumn) -> RowKey {
+        match c {
+            RunColumn::Status => RowKey::Status(self.status),
+            RunColumn::Section => RowKey::Text(self.path.clone()),
+            RunColumn::Check => RowKey::Text(self.check.clone()),
+            RunColumn::Reason => RowKey::Text(self.reason.clone()),
+            RunColumn::Part | RunColumn::Time | RunColumn::Length => RowKey::Num(0, 0),
+        }
+    }
+}
+
+impl VerdictRow {
+    /// Its key in a column.
+    pub fn key(&self, c: RunColumn) -> RowKey {
+        match c {
+            RunColumn::Status => RowKey::Status(self.status),
+            RunColumn::Part => RowKey::Num(self.part as i64, 0),
+            RunColumn::Time => RowKey::Num(self.part as i64, self.t0),
+            RunColumn::Length => RowKey::Num(self.ticks, 0),
+            RunColumn::Section => RowKey::Text(self.path.clone()),
+            RunColumn::Check => RowKey::Text(self.check.clone()),
+            RunColumn::Reason => RowKey::Text(self.reason.clone()),
+        }
+    }
+}
+
 /// A row of the table of a recording's verdicts (`Session::verdict_rows`): a check of a section.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VerdictRow {
@@ -80,6 +155,9 @@ pub struct VerdictRow {
     /// where it starts (under the time base on the part in view; else from its part's start) and how long it is
     pub at: String,
     pub length: String,
+    /// the same in its part's ticks (to sort by)
+    pub t0: Tick,
+    pub ticks: Tick,
     pub path: String,
     /// the section's worst status, and the check's
     pub section_status: RunStatus,

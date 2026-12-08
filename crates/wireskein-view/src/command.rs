@@ -174,6 +174,11 @@ pub enum Command {
     ShowSection(usize),
     /// the run's results and the recording's verdicts listed only where NG (`Session::verdict_rows`)
     RunNgOnly(bool),
+    /// the run's results and the recording's verdicts sorted by a column, descending or not (None: in their order)
+    RunSort {
+        column: Option<crate::run::RunColumn>,
+        desc: bool,
+    },
     /// a second recording opened beside the main one (feature `native`: its path), aligned in time (`compare`:
     /// automatically, `AlignBy::Auto`); its lines under the main one's
     OpenReference {

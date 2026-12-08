@@ -424,6 +424,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.check", "Check", "確かめ"),
     ("ui.reason", "Why", "理由"),
     ("ui.ng_only", "NG only", "NG だけ"),
+    (
+        "ui.sort_hint",
+        "Click: sort by this column; again: descending; again: in their order",
+        "押す: この列で並べる。もう一度: 逆順。もう一度: 元の順",
+    ),
     ("ui.analog_probe", "Probe", "プローブ"),
     (
         "ui.analog_probe_hint",
