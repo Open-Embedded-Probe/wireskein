@@ -244,6 +244,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("m.delta", "Δt", "Δt"),
     // time bases
     ("tb.start", "From the start", "先頭から"),
+    ("a11y.time_base", "Times from", "時刻の基準"),
+    (
+        "a11y.compare_path",
+        "The path of the recording to compare",
+        "比べる記録のパス",
+    ),
     ("tb.trigger", "From the trigger", "トリガから"),
     ("tb.marker", "From a marker", "マーカーから"),
     ("tb.clock", "Probe clock", "プローブの時計"),

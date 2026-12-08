@@ -402,7 +402,7 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             TimeBase::Clock => tr("tb.clock").to_string(),
             TimeBase::Wall => tr("tb.wall").to_string(),
         };
-        egui::ComboBox::from_id_salt(("tb", view.0))
+        let r = egui::ComboBox::from_id_salt(("tb", view.0))
             .selected_text(name(tb))
             .width(140.0)
             .show_ui(ui, |ui| {
@@ -427,6 +427,7 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                     }
                 }
             });
+        crate::panels::read_as(ui, &r.response, tr("a11y.time_base"));
         ui.separator();
         let mut linked = v.linked;
         if ui

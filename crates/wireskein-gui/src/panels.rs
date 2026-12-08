@@ -20,6 +20,13 @@ fn tr<'k>(cx: &Ctx, k: &'k str) -> &'k str {
     wireskein_view::text::tr(k, cx.s.lang)
 }
 
+/// A control's name for a screen reader (egui's AccessKit tree), where egui gives it none: a box to tick with no
+/// text, a text box or a list to choose from beside its own label.
+pub(crate) fn read_as(ui: &egui::Ui, r: &egui::Response, name: impl Into<String>) {
+    let name = name.into();
+    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
+}
+
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
     ui.label(RichText::new(text).strong());
@@ -241,6 +248,7 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.horizontal(|ui| {
         let f = &mut cx.t.compare;
         let r = ui.add(egui::TextEdit::singleline(&mut f.path).desired_width(260.0));
+        read_as(ui, &r, t("a11y.compare_path"));
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if cx.u.dialogs
             && ui.button(t("ui.browse")).clicked()
@@ -551,10 +559,9 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                     });
                 }
                 let mut name = m.name.clone();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut name).desired_width(120.0))
-                    .changed()
-                {
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0));
+                read_as(ui, &r, format!("{} {}", tr(cx, "ui.math_name"), m.name));
+                if r.changed() {
                     cmds.push(Command::RenameMarker { id: m.id, name });
                 }
                 let (a, b) = m.range();
@@ -684,6 +691,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                     .desired_width(72.0),
             )
             .on_hover_text(tr(cx, "ui.csv_every_hint"));
+        read_as(ui, &r, tr(cx, "ui.csv_every"));
         if r.changed() {
             ui.data_mut(|d| d.insert_temp(gid, text.clone()));
         }
@@ -725,7 +733,9 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                     RowKey::Channel(k) => {
                         let Some(c) = layout.style(k) else { return };
                         let mut on = sel.contains(k);
-                        if ui.checkbox(&mut on, "").changed() {
+                        let r = ui.checkbox(&mut on, "");
+                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.picked")));
+                        if r.changed() {
                             sel.retain(|x| x != k);
                             if on {
                                 sel.push(k.clone());
@@ -739,14 +749,13 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                             });
                         }
                         let mut name = c.label.clone().unwrap_or_default();
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut name)
-                                    .hint_text(k.as_str())
-                                    .desired_width(110.0),
-                            )
-                            .changed()
-                        {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut name)
+                                .hint_text(k.as_str())
+                                .desired_width(110.0),
+                        );
+                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.math_name")));
+                        if r.changed() {
                             cmds.push(Command::RenameChannel {
                                 key: k.clone(),
                                 name: Some(name),
@@ -787,6 +796,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                     .desired_width(64.0),
                             )
                             .on_hover_text(tip);
+                        read_as(ui, &r, format!("{} {k}", tr(cx, hint)));
                         if r.changed() {
                             ui.data_mut(|d| d.insert_temp(gid, text.clone()));
                         }
@@ -842,6 +852,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                             .desired_width(52.0),
                                     )
                                     .on_hover_text(format!("{}: {}", tr(cx, name), tr(cx, hint)));
+                                read_as(ui, &r, format!("{} {k}", tr(cx, name)));
                                 if r.changed() {
                                     ui.data_mut(|d| d.insert_temp(fid, text.clone()));
                                 }
@@ -866,6 +877,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                             let r = ui
                                 .add(egui::TextEdit::singleline(&mut text).desired_width(110.0))
                                 .on_hover_text(format!("{}: {}", tr(cx, "ui.math"), tr(cx, "ui.math_hint")));
+                            read_as(ui, &r, format!("{} {k}", tr(cx, "ui.math")));
                             if r.changed() {
                                 ui.data_mut(|d| d.insert_temp(mid, text.clone()));
                             }
@@ -1024,14 +1036,13 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             ui.label(tr(cx, "ui.math")).on_hover_text(tr(cx, "ui.math_hint"));
             let mut name: String = ui.data(|d| d.get_temp(nid)).unwrap_or_default();
             let mut expr: String = ui.data(|d| d.get_temp(eid)).unwrap_or_default();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut name)
-                        .hint_text(tr(cx, "ui.math_name"))
-                        .desired_width(56.0),
-                )
-                .changed()
-            {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut name)
+                    .hint_text(tr(cx, "ui.math_name"))
+                    .desired_width(56.0),
+            );
+            read_as(ui, &r, format!("{}: {}", tr(cx, "ui.math"), tr(cx, "ui.math_name")));
+            if r.changed() {
                 ui.data_mut(|d| d.insert_temp(nid, name.clone()));
             }
             ui.label("=");
@@ -1042,6 +1053,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                         .desired_width(150.0),
                 )
                 .on_hover_text(tr(cx, "ui.math_hint"));
+            read_as(ui, &r, tr(cx, "ui.math"));
             if r.changed() {
                 ui.data_mut(|d| d.insert_temp(eid, expr.clone()));
             }
@@ -1267,6 +1279,7 @@ fn search(ui: &mut egui::Ui, cx: &mut Ctx) {
                 .hint_text(hint)
                 .desired_width(ui.available_width() - 90.0),
         );
+        read_as(ui, &r, tr(cx, "panel.search"));
         if std::mem::take(&mut cx.t.focus_search) {
             r.request_focus();
         }

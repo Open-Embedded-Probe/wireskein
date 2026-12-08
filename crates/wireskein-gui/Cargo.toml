@@ -21,7 +21,7 @@ wireskein-view = { path = "../wireskein-view" }
 # the capture panel's kinds of device (the demo and OEP) and the demo alone for the tests
 wireskein-sources = { path = "../wireskein-sources" }
 wireskein-capture = { path = "../wireskein-capture" }
-eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "clipboard"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu", "default_fonts", "x11", "wayland", "clipboard"] }
 egui_extras = { version = "0.38", default-features = false }
 egui_dock = { version = "0.23", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
