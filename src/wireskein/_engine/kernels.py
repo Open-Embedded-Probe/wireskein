@@ -232,7 +232,15 @@ def shortest_first(edges: np.ndarray, k: int, middle: bool = False) -> np.ndarra
     inside a run splits it in three of a sample, and the two at the ends hold the run's own edges); else every
     other from the first (a train of crosstalk pulses on a quiet line)."""
     e = np.asarray(edges, np.int64)
-    for w in range(1, k):
+    # the widths in turn from the shortest, skipping those no run has (a removal joins runs into a longer one, never
+    # a shorter: the same as every width from 1, and a k of hundreds of samples costs only the widths there are)
+    w = 0
+    while len(e) > 1:
+        d = np.diff(e)
+        short = d[(d > w) & (d < k)]
+        if not len(short):
+            break
+        w = int(short.min())
         while len(e) > 1:
             i = np.flatnonzero(np.diff(e) == w)
             if not len(i):

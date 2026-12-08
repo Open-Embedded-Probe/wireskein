@@ -55,7 +55,14 @@ pub fn shortest_first(edges: &[i64], k: i64) -> Vec<i64> {
 /// samples: a pulse inside a run splits it in three of a sample, the two at the ends holding the run's own edges).
 pub fn shortest_first_middle(edges: &[i64], k: i64, middle: bool) -> Vec<i64> {
     let mut e = edges.to_vec();
-    for w in 1..k {
+    // the widths in turn from the shortest, skipping those no run has (a removal joins runs into a longer one, never a
+    // shorter: the same as every width from 1, and a k of hundreds of samples costs only the widths there are)
+    let mut w = 0;
+    while e.len() > 1 {
+        let Some(next) = e.windows(2).map(|p| p[1] - p[0]).filter(|&d| d > w && d < k).min() else {
+            break;
+        };
+        w = next;
         loop {
             if e.len() < 2 {
                 break;
