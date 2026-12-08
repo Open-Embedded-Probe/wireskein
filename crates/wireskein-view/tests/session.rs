@@ -723,6 +723,8 @@ fn every_catalogue_command_has_a_command_in_context() {
         name: None,
     })
     .unwrap();
+    // a range selected (`analysis.range` reads it)
+    s.apply(Command::SelectRange { t0: 10, t1: 20 }).unwrap();
     for c in wireskein_view::command::CATALOGUE {
         if c.id == "file.prev_part" {
             assert!(s.command_for(c.id).is_none());
@@ -1225,7 +1227,8 @@ fn a_recordings_own_verdicts_shown_as_the_runs_sections() {
         verified: true,
         error: None,
     });
-    let cmp: Vec<(String, String, Option<RunStatus>, Option<RunStatus>, bool)> = s
+    type Row = (String, String, Option<RunStatus>, Option<RunStatus>, bool);
+    let cmp: Vec<Row> = s
         .run_vs_recorded()
         .into_iter()
         .map(|r| (r.path.clone(), r.check.clone(), r.run, r.recorded, r.differs()))
