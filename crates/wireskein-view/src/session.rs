@@ -3143,6 +3143,29 @@ impl Session {
                     .ok_or_else(|| format!("{}: {}", crate::text::tr("msg.analog_range", self.lang), range.trim()))?;
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range = r;
             }
+            C::ScaleAnalog { key, zoom, at, pan } => {
+                let [lo, hi] = self.analog_scale(&key)?;
+                let r = crate::analog::scaled(lo, hi, zoom, at, pan);
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range = Some(r);
+            }
+            C::FitAnalog { key } => {
+                let d = self.doc()?;
+                let a = d
+                    .analog
+                    .iter()
+                    .find(|a| a.name == key)
+                    .ok_or(format!("no analog line {key}"))?;
+                let vp = self.view().vp;
+                let (lo, hi) = a.extent_in(vp.t0, vp.t1()).ok_or("no sample of it in view")?;
+                let (lo, hi) = (lo as f64, hi as f64);
+                let spare = if hi > lo {
+                    (hi - lo) / 20.0
+                } else {
+                    lo.abs().max(1e-3) / 10.0
+                };
+                self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.range =
+                    Some(crate::analog::tidy([lo - spare, hi + spare]));
+            }
             C::MoveRow { row, to } => {
                 if !self.layout.move_row(&row, to) {
                     return Err("no such row".into());
@@ -3294,6 +3317,20 @@ impl Session {
         } else {
             Err("no such marker".into())
         }
+    }
+
+    /// An analog line's vertical scale as drawn: the one set, else its data's least and most.
+    fn analog_scale(&self, key: &str) -> Result<[f64; 2], String> {
+        if let Some(r) = self.layout.style(key).and_then(|c| c.range) {
+            return Ok(r);
+        }
+        let a = self
+            .doc()?
+            .analog
+            .iter()
+            .find(|a| a.name == key)
+            .ok_or(format!("no analog line {key}"))?;
+        Ok([a.min as f64, (a.max as f64).max(a.min as f64 + 1e-6)])
     }
 
     fn check_channels(&self, keys: &[String]) -> Result<(), String> {

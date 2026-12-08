@@ -203,9 +203,9 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const onDown = (e: PointerEvent) => {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     box.focus();
-    pointer(id, { k: 'down', ...pos(e), b: e.button, shift: e.shiftKey, t: e.timeStamp });
+    pointer(id, { k: 'down', ...pos(e), b: e.button, shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
   };
-  const onMove = (e: PointerEvent) => pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, t: e.timeStamp });
+  const onMove = (e: PointerEvent) => pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
   const onUp = async (e: PointerEvent) => {
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, t: e.timeStamp });
@@ -214,7 +214,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
-    pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey });
+    pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey, alt: e.altKey });
   };
 
   function waveMenu(x: number, y: number, claim: { index: number; title: string } | null) {

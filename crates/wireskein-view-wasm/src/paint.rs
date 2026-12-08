@@ -828,6 +828,25 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                 let (lo, hi) = (*min, max.max(*min + 1e-6));
                 // (values beyond a scale set are drawn at the lane's edge)
                 let ymap = |v: f32| (bot - 4.0 - (v - lo) / (hi - lo) * (h - 8.0)).clamp(top + 1.0, bot - 1.0);
+                // its grid: a line a division, the division's size at the lane's top left
+                let (step, lines) = wireskein_view::analog::grid(lo as f64, hi as f64, h - 8.0);
+                for v in lines {
+                    let y = ymap(v as f32);
+                    p.rect(plot_l, y, w, y + 1.0, theme(pal::GRID), 0.5);
+                }
+                if step > 0.0 {
+                    p.texts.push(Text(
+                        plot_l + 4.0,
+                        top + 1.0,
+                        wireskein_view::analog::per_div(step, unit),
+                        theme(pal::DIM),
+                        LEFT + TOP,
+                        9.5,
+                        4,
+                        0.0,
+                        None,
+                    ));
+                }
                 match view {
                     AnalogView::Points(pts) => {
                         for k in pts.windows(2) {

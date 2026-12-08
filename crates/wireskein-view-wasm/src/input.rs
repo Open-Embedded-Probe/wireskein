@@ -32,6 +32,9 @@ pub struct PointerEvent {
     pub b: u8,
     #[serde(default)]
     pub shift: bool,
+    /// Alt held: a drag or the wheel on an analog lane scales it (`Command::ScaleAnalog`)
+    #[serde(default)]
+    pub alt: bool,
     /// the wheel's movement (pixels; positive: down / right)
     #[serde(default)]
     pub dx: f32,
@@ -56,6 +59,8 @@ enum Drag {
     /// from x of the plot; zoom to it when let go (a right drag)
     Select(f32, bool),
     Row(RowKey),
+    /// an analog line's vertical scale (Alt): its name and its scale's height in pixels
+    Analog(String, f32),
     Nothing,
 }
 
@@ -66,6 +71,8 @@ pub struct WaveInput {
     pub ptr: PointerView,
     /// pressed at, with which button and Shift
     press: Option<(f32, f32, u8, bool)>,
+    /// Alt held when pressed
+    press_alt: bool,
     drag: Option<Drag>,
     last: (f32, f32),
     /// inertia after a drag, pixels a second
@@ -170,6 +177,7 @@ impl WaveInput {
                         cmds.push(Command::FocusView(view));
                     }
                     self.press = Some((x, y, ev.b, ev.shift));
+                    self.press_alt = ev.alt;
                     self.drag = None;
                     self.vel = 0.0;
                     self.hist.clear();
@@ -177,7 +185,12 @@ impl WaveInput {
                 } else if let Some((px, py, b, shift)) = self.press {
                     if self.drag.is_none() && ((x - px).abs() > DRAG_PX || (y - py).abs() > DRAG_PX) {
                         // the drag starts where it was pressed
-                        let d = if px < a.plot_l && py >= a.lanes_top {
+                        let analog = (self.press_alt && a.in_plot(px, py) && b == 0)
+                            .then(|| s.analog_at(lane_y(py)))
+                            .flatten();
+                        let d = if let Some((key, _, h)) = analog {
+                            Drag::Analog(key, h)
+                        } else if px < a.plot_l && py >= a.lanes_top {
                             s.lane_at(lane_y(py))
                                 .and_then(|(lane, _)| row_key(s, &lane.kind))
                                 .map(Drag::Row)
@@ -206,6 +219,17 @@ impl WaveInput {
                                 Grab::Marker(id) => Command::MoveMarker { id, t },
                                 Grab::Cursor(which) => Command::SetCursor { which, t },
                             });
+                        }
+                        Some(Drag::Analog(key, h)) => {
+                            let d = y - self.last.1;
+                            if d != 0.0 {
+                                cmds.push(Command::ScaleAnalog {
+                                    key: key.clone(),
+                                    zoom: 1.0,
+                                    at: 0.5,
+                                    pan: (-d / h) as f64,
+                                });
+                            }
                         }
                         Some(Drag::Pan) => {
                             let d = x - self.last.0;
@@ -274,8 +298,21 @@ impl WaveInput {
             }
             "dbl" => self.click(s, view, &a, x, y, true, &mut cmds),
             "wheel" => {
+                let analog = (ev.alt && a.in_plot(x, y)).then(|| s.analog_at(lane_y(y))).flatten();
                 if x < a.plot_l && y >= a.lanes_top {
                     self.ptr.scroll_y = (self.ptr.scroll_y + ev.dy).max(0.0);
+                } else if let Some((key, at, _)) = analog {
+                    // Alt and the wheel on an analog lane: its vertical scale about the value under the pointer
+                    let wheel = ev.dy + ev.dx;
+                    if wheel != 0.0 {
+                        let zoom = (-(wheel as f64) * 0.002).exp();
+                        cmds.push(Command::ScaleAnalog {
+                            key,
+                            zoom,
+                            at,
+                            pan: 0.0,
+                        });
+                    }
                 } else {
                     let f = (-(ev.dy as f64) * 0.002).exp();
                     if f != 1.0 {

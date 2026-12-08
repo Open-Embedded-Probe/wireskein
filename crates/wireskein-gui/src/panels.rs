@@ -731,6 +731,14 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 });
                             }
                         }
+                        if c.analog
+                            && ui
+                                .small_button(tr(cx, "ui.analog_fit"))
+                                .on_hover_text(tr(cx, "ui.analog_fit_hint"))
+                                .clicked()
+                        {
+                            cmds.push(Command::FitAnalog { key: k.clone() });
+                        }
                         let mut shown = !c.hidden;
                         if ui.checkbox(&mut shown, tr(cx, "ui.shown")).changed() {
                             cmds.push(Command::HideChannel {

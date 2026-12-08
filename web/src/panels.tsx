@@ -183,6 +183,7 @@ export function ChannelsPanel() {
                         fallback={<input class="glitch" style={{ width: '5.5em' }} title={t('ui.glitch_hint')} placeholder={t('ui.glitch_short')} value={c()?.glitch_s ? fmtSecs(c().glitch_s) : ''} onChange={(e) => cmd({ SetGlitchFilter: { key: k, width: e.currentTarget.value } })} />}
                       >
                         <input class="range" style={{ width: '5.5em' }} title={`${t('ui.analog_range')}: ${t('ui.analog_range_hint')}`} placeholder={t('ui.analog_range_short')} value={c()?.range ? `${c().range[0]}..${c().range[1]}` : ''} onChange={(e) => cmd({ SetAnalogRange: { key: k, range: e.currentTarget.value } })} />
+                        <button class="fit" title={t('ui.analog_fit_hint')} onClick={() => cmd({ FitAnalog: { key: k } })}>{t('ui.analog_fit')}</button>
                       </Show>
                     </td>
                     <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>

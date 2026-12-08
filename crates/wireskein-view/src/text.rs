@@ -210,8 +210,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.analog_range_short", "auto", "自動"),
     (
         "ui.analog_range_hint",
-        "The values at the lane's foot and top, in the line's unit (0..3.3; one value: from 0); empty: the data's least and most",
-        "レーンの下端と上端の値、線の単位で（0..3.3。1 つなら 0 から）。空でデータの最小と最大",
+        "The values at the lane's foot and top, in the line's unit (0..3.3; one value: from 0); empty: the data's least and most. On the lane: Alt and a drag moves it, Alt and the wheel scales it",
+        "レーンの下端と上端の値、線の単位で（0..3.3。1 つなら 0 から）。空でデータの最小と最大。レーンの上で Alt を押してドラッグで動かし、Alt とホイールで拡大縮小",
+    ),
+    ("ui.analog_fit", "Fit", "合わせる"),
+    (
+        "ui.analog_fit_hint",
+        "The vertical scale fitted to the data in view",
+        "縦の範囲を表示しているデータに合わせる",
     ),
     ("ui.glitch", "Hide pulses under", "これより短いパルスを隠す"),
     ("ui.glitch_short", "glitch <", "グリッチ <"),

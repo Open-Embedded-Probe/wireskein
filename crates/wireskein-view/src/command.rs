@@ -441,6 +441,19 @@ pub enum Command {
         key: String,
         range: String,
     },
+    /// an analog line's vertical scale zoomed by `zoom` (above 1: in) about the value at `at` (0 its lane's foot, 1
+    /// its top), then moved by `pan` lane heights (positive: the waveform up), from the scale it has (set, else its
+    /// data's) (`analog::scaled`; a drag or the wheel on the lane)
+    ScaleAnalog {
+        key: String,
+        zoom: f64,
+        at: f64,
+        pan: f64,
+    },
+    /// an analog line's vertical scale fitted to its data in the view (a twentieth of it spare above and below)
+    FitAnalog {
+        key: String,
+    },
     MoveRow {
         row: RowKey,
         to: usize,

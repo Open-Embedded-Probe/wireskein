@@ -525,6 +525,24 @@ impl Session {
         }
         None
     }
+
+    /// The analog line whose lane is at `y` (from the lanes' top), the place of y in its scale (0 at the foot, 1 at
+    /// the top, as the apps draw it: 4 pixels in from each edge) and the scale's height in pixels: what a drag or the
+    /// wheel on it scales (`Command::ScaleAnalog`).
+    pub fn analog_at(&self, y: f32) -> Option<(String, f64, f32)> {
+        let d = self.doc.as_ref()?;
+        let mut top = 0.0;
+        for lane in self.lanes() {
+            if y >= top && y < top + lane.height {
+                let LaneKind::Analog(i) = lane.kind else { return None };
+                let h = (lane.height - 8.0).max(1.0);
+                let frac = ((top + lane.height - 4.0 - y) / h) as f64;
+                return Some((d.analog.get(i)?.name.clone(), frac, h));
+            }
+            top += lane.height;
+        }
+        None
+    }
 }
 
 /// A reference's header lane: its title, how it is aligned and where its tick 0 falls on the main one's time

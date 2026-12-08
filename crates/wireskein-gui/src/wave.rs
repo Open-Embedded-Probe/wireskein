@@ -44,6 +44,8 @@ pub struct WaveUi {
     scroll_y: f32,
     grab: Option<Grab>,
     row_drag: Option<(RowKey, f32)>,
+    /// an analog line's vertical scale dragged (Alt): its name and its scale's height in pixels
+    analog_drag: Option<(String, f32)>,
     on_minimap: bool,
     /// the overview drawn, kept while its key holds
     overview: Option<OverviewDrawn>,
@@ -1059,6 +1061,28 @@ fn draw_lanes(
                     (pr.bottom() - 4.0 - (v - lo) / (hi - lo) * (pr.height() - 8.0))
                         .clamp(pr.top() + 1.0, pr.bottom() - 1.0)
                 };
+                // its grid: a line a division, the division's size at the lane's top left
+                let (step, lines) = wireskein_view::analog::grid(lo as f64, hi as f64, pr.height() - 8.0);
+                for v in lines {
+                    let y = ymap(v as f32);
+                    rect_x(
+                        &mut mesh,
+                        plot_l,
+                        rect.right(),
+                        y,
+                        y + 1.0,
+                        pal.grid.gamma_multiply(0.5),
+                    );
+                }
+                if step > 0.0 {
+                    plot_painter.text(
+                        pos2(plot_l + 4.0, pr.top() + 1.0),
+                        Align2::LEFT_TOP,
+                        wireskein_view::analog::per_div(step, unit),
+                        FontId::proportional(9.5),
+                        pal.dim,
+                    );
+                }
                 match view {
                     AnalogView::Points(pts) => {
                         let ps: Vec<Pos2> = pts.iter().map(|&(x, v)| pos2(plot_l + x, ymap(v))).collect();
@@ -1315,6 +1339,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         cx.run(Command::FocusView(view));
     }
     let shift = ui.input(|i| i.modifiers.shift);
+    let alt = ui.input(|i| i.modifiers.alt);
     let dt = ui.input(|i| i.stable_dt).min(0.1);
     let in_plot = |p: Pos2| p.x >= a.plot_l && p.y >= a.lanes_top;
 
@@ -1345,8 +1370,23 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
     // the wheel
     if let Some(p) = hover {
         let (sd, zd) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+        let analog = (alt && in_plot(p))
+            .then(|| cx.s.analog_at(p.y - a.lanes_top + st.scroll_y))
+            .flatten();
         if p.x < a.plot_l && p.y >= a.lanes_top {
             st.scroll_y = (st.scroll_y - sd.y).max(0.0);
+        } else if let Some((key, at, _)) = analog {
+            // Alt and the wheel on an analog lane: its vertical scale about the value under the pointer
+            let wheel = sd.y + sd.x;
+            if wheel != 0.0 {
+                let zoom = (wheel as f64 * 0.003).exp();
+                cx.run(Command::ScaleAnalog {
+                    key,
+                    zoom,
+                    at,
+                    pan: 0.0,
+                });
+            }
         } else {
             let f = (sd.y as f64 * 0.003).exp() * zd as f64;
             if f != 1.0 {
@@ -1377,8 +1417,15 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         st.on_minimap = press.is_some_and(|p| a.mm.top() <= p.y && p.y < a.ruler.top() && p.x >= a.plot_l);
         st.grab = None;
         st.row_drag = None;
+        st.analog_drag = None;
         if let Some(p) = press {
-            if p.x < a.plot_l && p.y >= a.lanes_top {
+            if alt
+                && in_plot(p)
+                && let Some((key, _, h)) = cx.s.analog_at(p.y - a.lanes_top + st.scroll_y)
+            {
+                // Alt and a drag on an analog lane: its vertical scale moved
+                st.analog_drag = Some((key, h));
+            } else if p.x < a.plot_l && p.y >= a.lanes_top {
                 // a row's label: reordered by dragging
                 if let Some((lane, _)) = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y)
                     && let Some(k) = row_key(cx.s, &lane.kind)
@@ -1398,6 +1445,16 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         if st.on_minimap {
             let t = (p.x - a.plot_l) as f64 / a.mm.width() as f64 * n as f64;
             cx.run(Command::CenterOn { t });
+        } else if let Some((key, h)) = &st.analog_drag {
+            let d = resp.drag_delta().y;
+            if d != 0.0 {
+                cx.run(Command::ScaleAnalog {
+                    key: key.clone(),
+                    zoom: 1.0,
+                    at: 0.5,
+                    pan: (-d / h) as f64,
+                });
+            }
         } else if let Some(g) = st.grab {
             let t = vp.t_of(p.x - a.plot_l).round() as Tick;
             match g {
@@ -1432,6 +1489,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             if let Some(to) = drop_index(cx.s, p.y - a.lanes_top + st.scroll_y, &k) {
                 cx.run(Command::MoveRow { row: k, to });
             }
+        } else if st.analog_drag.take().is_some() {
         } else if st.grab.is_none() && !st.on_minimap && st.drag_hist.len() >= 2 {
             let (t0, _) = st.drag_hist[0];
             let (t1, _) = *st.drag_hist.last().unwrap_or(&(t0, 0.0));

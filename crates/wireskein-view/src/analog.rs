@@ -105,6 +105,17 @@ impl AnalogLine {
         }
     }
 
+    /// The least and most value of its samples in ticks [t0, t1] (None: no sample there).
+    pub fn extent_in(&self, t0: f64, t1: f64) -> Option<(f32, f32)> {
+        let n = self.values.len();
+        let s0 = ((t0 - self.t0) / self.dt).floor().max(0.0) as usize;
+        let s1 = (((t1 - self.t0) / self.dt).ceil().max(0.0) as usize + 1).min(n);
+        let v = self.values.get(s0..s1.max(s0))?;
+        let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)?;
+        let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)?;
+        Some((lo, hi))
+    }
+
     pub fn end_tick(&self) -> Tick {
         (self.t0 + self.dt * self.values.len() as f64).ceil() as Tick
     }
@@ -183,4 +194,70 @@ impl MemSize for AnalogLine {
     fn mem_bytes(&self) -> usize {
         self.values.capacity() * 4 + self.levels.iter().map(|l| l.capacity() * 12).sum::<usize>()
     }
+}
+
+/// The grid of an analog lane `height` pixels tall showing values `lo` to `hi`: the step of its divisions (1, 2 or 5
+/// times a power of ten, about 20 pixels or more each, at least two divisions) and the values of its lines in the
+/// lane, from the foot up.
+pub fn grid(lo: f64, hi: f64, height: f32) -> (f64, Vec<f64>) {
+    let span = hi - lo;
+    if !(span.is_finite() && span > 0.0) {
+        return (0.0, vec![]);
+    }
+    let divs = (height as f64 / 20.0).floor().max(2.0);
+    let raw = span / divs;
+    let p = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * p)
+        .find(|s| *s >= raw * (1.0 - 1e-9))
+        .unwrap_or(10.0 * p);
+    let first = (lo / step).ceil() as i64;
+    let last = (hi / step).floor() as i64;
+    let lines = (first..=last).take(64).map(|k| k as f64 * step).collect();
+    (step, lines)
+}
+
+/// A grid's step as "500 mV/div" (an SI prefix on the unit).
+pub fn per_div(step: f64, unit: &str) -> String {
+    let a = step.abs();
+    let (scale, prefix) = if a == 0.0 {
+        (1.0, "")
+    } else if a < 1e-6 {
+        (1e-9, "n")
+    } else if a < 1e-3 {
+        (1e-6, "µ")
+    } else if a < 1.0 {
+        (1e-3, "m")
+    } else if a < 1e3 {
+        (1.0, "")
+    } else if a < 1e6 {
+        (1e3, "k")
+    } else {
+        (1e6, "M")
+    };
+    let v = (step / scale * 1e6).round() / 1e6;
+    format!("{v} {prefix}{unit}/div")
+}
+
+/// An analog lane's scale `[lo, hi]` zoomed by `zoom` (above 1: in) about the value at `at` (0 the lane's foot, 1 its
+/// top), then moved by `pan` lane heights (positive: the waveform up).
+pub fn scaled(lo: f64, hi: f64, zoom: f64, at: f64, pan: f64) -> [f64; 2] {
+    let span = (hi - lo).max(f64::MIN_POSITIVE);
+    let z = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
+    let pivot = lo + at.clamp(0.0, 1.0) * span;
+    let (lo, hi) = (pivot - (pivot - lo) / z, pivot + (hi - pivot) / z);
+    let d = pan * (hi - lo);
+    tidy([lo - d, hi - d])
+}
+
+/// A scale's ends rounded to a ten-thousandth of its span or finer (a short text to show and type: `layout::range_text`).
+pub fn tidy(r: [f64; 2]) -> [f64; 2] {
+    let span = (r[1] - r[0]).abs();
+    if !(span.is_finite() && span > 0.0) {
+        return r;
+    }
+    let d = (-(span / 10000.0).log10().floor()).clamp(0.0, 15.0) as usize;
+    let f = |v: f64| format!("{v:.d$}").parse().unwrap_or(v);
+    [f(r[0]), f(r[1])]
 }

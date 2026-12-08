@@ -9,6 +9,7 @@ export interface PointerEv {
   y: number;
   b?: number;
   shift?: boolean;
+  alt?: boolean;
   dx?: number;
   dy?: number;
   t?: number;

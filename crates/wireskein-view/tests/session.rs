@@ -1790,6 +1790,71 @@ fn the_lines_as_csv_a_row_a_change() {
 }
 
 #[test]
+fn an_analog_scale_dragged_wheeled_fitted_and_its_grid() {
+    use wireskein_view::analog::{AnalogLine, grid, per_div};
+    let cap = clock_and_glitch();
+    let mut d = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    // 0 to 3 V over the first half, then 1 V
+    let vals: Vec<f32> = (0..1000)
+        .map(|k| if k < 500 { k as f32 * 0.006 } else { 1.0 })
+        .collect();
+    d.analog.push(AnalogLine::new("A0", "V", 0.0, 10.0, vals));
+    let mut s = Session::new();
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    let range = |s: &Session| s.layout.style("A0").unwrap().range;
+    // the wheel about the foot: twice as fine, from its data's 0 .. 2.994
+    s.apply(Command::ScaleAnalog {
+        key: "A0".into(),
+        zoom: 2.0,
+        at: 0.0,
+        pan: 0.0,
+    })
+    .unwrap();
+    assert_eq!(range(&s), Some([0.0, 1.497]));
+    // a drag up by half the lane: the waveform up, the scale down by half its span
+    s.apply(Command::ScaleAnalog {
+        key: "A0".into(),
+        zoom: 1.0,
+        at: 0.5,
+        pan: 0.5,
+    })
+    .unwrap();
+    assert_eq!(range(&s), Some([-0.7485, 0.7485]));
+    // fitted to the data in view: the second half only, 1 V with a tenth spare
+    s.apply(Command::SelectRange { t0: 6000, t1: 9000 }).unwrap();
+    s.apply(Command::ZoomToRange).unwrap();
+    s.apply(Command::FitAnalog { key: "A0".into() }).unwrap();
+    assert_eq!(range(&s), Some([0.9, 1.1]));
+    // where an analog lane is, and the place in its scale
+    let top: f32 = {
+        let lanes = s.lanes();
+        lanes
+            .iter()
+            .take_while(|l| !matches!(l.kind, LaneKind::Analog(_)))
+            .map(|l| l.height)
+            .sum()
+    };
+    let h = s
+        .lanes()
+        .iter()
+        .find(|l| matches!(l.kind, LaneKind::Analog(_)))
+        .unwrap()
+        .height;
+    let (key, at, px) = s.analog_at(top + h - 4.0).unwrap();
+    assert_eq!((key.as_str(), at, px), ("A0", 0.0, h - 8.0));
+    assert!(s.analog_at(0.0).is_none());
+    // the grid: 1, 2 or 5 a division, two at least
+    let (step, lines) = grid(0.0, 3.3, 80.0);
+    assert_eq!(step, 1.0);
+    assert_eq!(lines, [0.0, 1.0, 2.0, 3.0]);
+    assert_eq!(grid(0.9, 1.1, 100.0).0, 0.05);
+    assert_eq!(per_div(0.05, "V"), "50 mV/div");
+    assert_eq!(per_div(2.0, "V"), "2 V/div");
+}
+
+#[test]
 fn the_analog_lines_as_csv_too() {
     // an analog line sampled every 4 ticks from tick 1 (0.5 V a sample): a row at each sample, the digital lines'
     // levels and its value held; its value at the range's start from the sample before
