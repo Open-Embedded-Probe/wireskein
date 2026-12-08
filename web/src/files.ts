@@ -5,7 +5,7 @@
 // then its verification).
 
 import { createSignal } from 'solid-js';
-import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, t, tabToOpenIn } from './core';
+import { cmd, openBytes, openReference, openRunCaptureBytes, rangeBytes, served, setLastError, setNotice, st, t, tabToOpenIn } from './core';
 
 export function download(name: string, data: BlobPart, mime: string) {
   const url = URL.createObjectURL(new Blob([data], { type: mime }));
@@ -267,4 +267,94 @@ export async function exportRange() {
   const r = await rangeBytes(id);
   if (r.ok && r.bytes) download(r.name ?? 'range.wireskein', r.bytes, 'application/zip');
   else setLastError(r.error ?? t('msg.no_range'));
+}
+
+// ------------------------------------------------------------------------------------------------ the file changed
+
+/** The recording in front changed on the server's disk since it was fetched (its ETag not the one kept), and was
+ * not kept over the change: the bar that offers to read it again. */
+export const [diskChanged, setDiskChanged] = createSignal(false);
+/** By origin: the ETag the user kept the recording open over (`keepOpen`), the one last read again by itself (each
+ * change read once: a question cancelled leaves the bar until the next change), and the last seen. */
+const keptOver = new Map<string, string>();
+const triedTag = new Map<string, string>();
+const seenTag = new Map<string, string>();
+const AUTO_KEY = 'wireskein.autoReload';
+
+/** Whether the recording is read again by itself when its file changes (kept in this browser). */
+export const autoReloadKept = () => localStorage.getItem(AUTO_KEY) === '1';
+/** Read again by itself or not: kept in this browser, and the tab in front's core told. */
+export async function setAutoReload(on: boolean) {
+  if (on) localStorage.setItem(AUTO_KEY, '1');
+  else localStorage.removeItem(AUTO_KEY);
+  await cmd({ SetAutoReload: on });
+}
+
+/** A read again waiting on the question about what is unsaved: its ETag becomes the recording's once the tab holds
+ * another opening (`generation`), and is dropped when the question went with the recording kept. */
+let reading: { origin: string; tag: string | null; generation: number } | null = null;
+
+/** The recording in front read again from the server, in its tab (what is unsaved asked about first). Its ETag is
+ * kept only once it is open: a question cancelled leaves the file told as changed. */
+export async function reloadFront() {
+  const d = st()?.doc;
+  if (!d?.origin) return;
+  const r = await fetch(d.origin, { cache: 'no-store' });
+  if (!r.ok) {
+    setLastError(`${d.origin}: ${r.status}`);
+    return;
+  }
+  reading = { origin: d.origin, tag: r.headers.get('ETag'), generation: d.generation };
+  // (settled at the next look: the tab's state comes with a frame)
+  await openBytes(nameOf(d.origin), await r.arrayBuffer(), d.part ?? 0, d.origin, true);
+}
+
+/** The read again waiting: its ETag kept once the recording was read again, let go once the question went. */
+function settleReading() {
+  const s = st();
+  if (!reading || s?.confirm) return;
+  if (s?.doc?.origin === reading.origin && s.doc.generation !== reading.generation) {
+    if (reading.tag) etags.set(reading.origin, reading.tag);
+    setDiskChanged(false);
+  }
+  reading = null;
+}
+
+/** The recording in front kept open over the change (not told again until it changes again). */
+export function keepOpen() {
+  const o = st()?.doc?.origin;
+  const tag = o ? seenTag.get(o) : undefined;
+  if (o && tag) keptOver.set(o, tag);
+  setDiskChanged(false);
+}
+
+/** The file of the recording in front looked at on the server about every 2 s (`HEAD`, its ETag; when served by
+ * `wireskein gui`; the desktop app's `Session::watch_disk`): told, or with *read again when it changes* read again
+ * at once, once a change. */
+export function watchServer() {
+  const look = async () => {
+    settleReading();
+    if (reading) return;
+    const o: string | undefined = st()?.doc?.origin ?? undefined;
+    if (!served()?.save || !o?.startsWith('/files/') || !etags.get(o)) {
+      setDiskChanged(false);
+      return;
+    }
+    let tag: string | null = null;
+    try {
+      tag = (await fetch(o, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' })).headers.get('ETag');
+    } catch {
+      return;
+    }
+    if (!tag) return;
+    seenTag.set(o, tag);
+    const changed = tag !== etags.get(o) && keptOver.get(o) !== tag;
+    if (changed && st()?.auto_reload && !st()?.confirm && triedTag.get(o) !== tag) {
+      triedTag.set(o, tag);
+      await reloadFront();
+      return;
+    }
+    setDiskChanged(changed);
+  };
+  setInterval(look, 2000);
 }

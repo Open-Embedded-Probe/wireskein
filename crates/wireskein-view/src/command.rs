@@ -417,6 +417,9 @@ pub enum Command {
     },
     /// markers placed or moved snap to the nearest edge
     SetSnap(bool),
+    /// the recording open read again by itself when its file changes (`Session::watch_disk`; the web: on the server
+    /// it came from)
+    SetAutoReload(bool),
     JumpMarker(MarkerId),
     NextMarker,
     PrevMarker,
@@ -761,6 +764,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "file.reload",
         "Read the recording again from its file",
         "記録をファイルから読み直す",
+        None,
+    ),
+    c(
+        "file.auto_reload",
+        "Read the recording again when its file changes (on / off)",
+        "ファイルが変わったら読み直す（入 / 切）",
         None,
     ),
     c("file.next_part", "Next part", "次の区画", Some("Ctrl+PageDown")),

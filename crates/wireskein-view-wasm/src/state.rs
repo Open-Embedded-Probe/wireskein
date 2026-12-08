@@ -41,6 +41,7 @@ fn doc(s: &Session) -> Value {
         "markers_dirty": d.markers.dirty,
         "notes_dirty": d.notes_dirty,
         "origin": d.origin,
+        "generation": d.generation,
     })
 }
 
@@ -407,6 +408,7 @@ pub fn state(s: &Session) -> Value {
         "markers": markers(s),
         "callouts": callouts(s),
         "snap": s.snap,
+        "auto_reload": s.auto_reload,
         "measure": measure(s),
         "search": {"query": s.search.query, "count": s.search.count, "cur": s.search.cur},
         "lists": lists(s),

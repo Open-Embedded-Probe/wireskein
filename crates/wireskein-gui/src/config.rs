@@ -31,6 +31,8 @@ pub struct Config {
     pub layouts: BTreeMap<String, serde_json::Value>,
     pub keymap: Option<Keymap>,
     pub snap: bool,
+    /// the recording open read again when its file changes on its disk
+    pub auto_reload: bool,
     /// a recording's channel layout (names, colours, order, groups, buses) by its path, the latest last
     pub channels: Vec<(String, serde_json::Value)>,
     /// the capture forms kept by name

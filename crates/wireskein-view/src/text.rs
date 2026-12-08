@@ -121,6 +121,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("disk.reload", "Reload", "読み直す"),
     ("disk.keep", "Keep this one", "このままにする"),
+    ("disk.auto", "Read again when it changes", "変わったら読み直す"),
     (
         "disk.not_a_file",
         "The recording open is not a file on a disk",

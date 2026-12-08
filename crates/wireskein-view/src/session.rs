@@ -227,6 +227,13 @@ pub struct Session {
     /// again until it changes again
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
     disk_kept: Option<crate::document::DiskStamp>,
+    /// the recording open read again by itself when its file changes on its disk (`watch_disk`;
+    /// `Command::SetAutoReload`): what is unsaved asked about first
+    pub auto_reload: bool,
+    /// the file's stamp the last read by itself was for (each change read once; a question cancelled, or a file
+    /// caught half written, waits for the next change or the bar)
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    auto_tried: Option<crate::document::DiskStamp>,
     /// the capture panel's model (devices, the form, the capture running; `Command::Capture`)
     pub capture: crate::capture::CaptureModel,
     /// ask before a recording with something unsaved is let go (`confirm`; on by default: both frontends draw
@@ -312,6 +319,8 @@ impl Session {
             diff_pairs: vec![],
             difference: None,
             disk_kept: None,
+            auto_reload: false,
+            auto_tried: None,
             capture: Default::default(),
             ask_unsaved: true,
             measures: Default::default(),
@@ -905,6 +914,7 @@ impl Session {
             "marker.next" => Command::NextMarker,
             "marker.prev" => Command::PrevMarker,
             "marker.snap" => Command::SetSnap(!self.snap),
+            "file.auto_reload" => Command::SetAutoReload(!self.auto_reload),
             "marker.save" => Command::SaveMarkers,
             "error.next" => Command::NextError,
             "error.prev" => Command::PrevError,
@@ -1437,6 +1447,30 @@ impl Session {
     /// wrote it, or it is gone), and the user has not kept the recording over this change (`KeepOpenVersion`).
     /// A stat of the file: a frontend asks every second or so and offers `Command::Reload` / `KeepOpenVersion`.
     /// False when not a file on a disk (the web) or its stamp is not known.
+    /// The file open looked at on its disk (a frontend asks every second or so instead of `file_changed_on_disk`):
+    /// whether it changed and the user has not kept the recording over it (the bar to show). With `auto_reload`, a
+    /// change is read again at once, once a change (`Command::Reload`: the part and views kept, what is unsaved
+    /// asked about first; a question cancelled, or a file that does not read yet, leaves the bar until the next
+    /// change, and its error given back to show).
+    pub fn watch_disk(&mut self) -> (bool, Option<String>) {
+        if !self.file_changed_on_disk() {
+            return (false, None);
+        }
+        #[cfg(feature = "native")]
+        if self.auto_reload && self.confirm.is_none() {
+            let now = match self.doc.as_ref().map(|d| &d.source) {
+                Some(crate::document::Source::Path(p)) => crate::document::DiskStamp::of(p),
+                _ => None,
+            };
+            if now.is_some() && now != self.auto_tried {
+                self.auto_tried = now;
+                let err = self.apply(Command::Reload).err();
+                return (self.file_changed_on_disk(), err);
+            }
+        }
+        (true, None)
+    }
+
     pub fn file_changed_on_disk(&self) -> bool {
         #[cfg(feature = "native")]
         {
@@ -3269,6 +3303,7 @@ impl Session {
                 self.edit_marker(id, |m| m.t = t)?
             }
             C::SetSnap(on) => self.snap = on,
+            C::SetAutoReload(on) => self.auto_reload = on,
             C::JumpMarker(id) => {
                 let t = self.doc()?.markers.get(id).ok_or("no such marker")?.t;
                 self.go_to(t);

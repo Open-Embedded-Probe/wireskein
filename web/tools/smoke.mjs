@@ -903,6 +903,31 @@ if (python) {
     await page.close();
   }
 
+  // the file changed on the server's disk while open: told in a bar (kept as it is), then read again by itself
+  {
+    const page = await open('', 'served-reload', at('/?file=/files/kept.wireskein'));
+    const file = path.join(tmp, 'kept.wireskein');
+    const noteCode = 'import sys; from wireskein import _fileformat as f; f.note(sys.argv[1], sys.argv[2])';
+    const notes = () => page.evaluate(() => window.__wsk.state()?.doc?.notes?.length ?? -1);
+    const n0 = await until(async () => {
+      const n = await notes();
+      return n >= 0 ? n + 1 : null;
+    });
+    spawnSync(python, ['-c', noteCode, file, 'reload one'], { encoding: 'utf8' });
+    const bar = () => page.evaluate(() => !!document.querySelector('.disk-changed'));
+    check(await until(bar, 10000), 'served-reload: the change told in a bar');
+    check((await notes()) === n0 - 1, 'served-reload: not read while off');
+    await page.evaluate(() => document.querySelector('.disk-changed button:nth-of-type(2)')?.click());
+    check(await until(async () => !(await bar())), 'served-reload: "keep this one" closes the bar');
+    // on: the next change read again at once, the bar not shown
+    await page.evaluate(() => window.__wsk.cmd({ SetAutoReload: true }));
+    spawnSync(python, ['-c', noteCode, file, 'reload two'], { encoding: 'utf8' });
+    check(await until(async () => (await notes()) === n0 + 1, 10000), `served-reload: read again by itself (${await notes()} notes)`);
+    await pause(2500);
+    check(!(await bar()), 'served-reload: no bar once read again');
+    await page.close();
+  }
+
   // a run: its capture open, verified by the server, its sections on the recording
   {
     const page = await open('', 'served-run', at('/?run=run1'));

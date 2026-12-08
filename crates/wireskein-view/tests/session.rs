@@ -1080,6 +1080,57 @@ fn a_file_changed_on_the_disk_told_reloaded_or_kept() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Read again by itself (`auto_reload`): a change read at once with nothing unsaved; with a marker unsaved asked
+/// first, a cancel not asked again for that change (the bar stays), the next change asked again; off: only told.
+#[cfg(feature = "native")]
+#[test]
+fn a_file_changed_on_the_disk_read_again_by_itself() {
+    use wireskein_view::session::Answer;
+    let dir = std::env::temp_dir().join(format!("wireskein-view-auto-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &clock_and_glitch(), &[]).unwrap();
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    let other = |text: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        wireskein_io::attach::note(&path, &wireskein_io::j::J::from(text), &[]).unwrap();
+    };
+    // off: told, not read
+    other("one");
+    assert_eq!(s.watch_disk(), (true, None));
+    assert_eq!(s.doc.as_ref().unwrap().notes.len(), 0);
+    // on (the palette's toggle): read at once
+    assert_eq!(s.command_for("file.auto_reload"), Some(Command::SetAutoReload(true)));
+    s.apply(Command::SetAutoReload(true)).unwrap();
+    assert_eq!(s.watch_disk(), (false, None));
+    assert_eq!(s.doc.as_ref().unwrap().notes.len(), 1);
+    assert_eq!(s.watch_disk(), (false, None));
+    // a marker unsaved: asked; cancelled, the bar stays and it is not asked again for this change
+    s.apply(Command::AddMarker {
+        t: Some(100),
+        name: None,
+    })
+    .unwrap();
+    other("two");
+    assert!(s.watch_disk().0);
+    assert!(s.confirm().is_some());
+    s.apply(Command::Unsaved(Answer::Cancel)).unwrap();
+    assert_eq!(s.watch_disk(), (true, None));
+    assert!(s.confirm().is_none());
+    // the next change: asked again; discarded, read
+    other("three");
+    assert!(s.watch_disk().0);
+    s.apply(Command::Unsaved(Answer::Discard)).unwrap();
+    assert_eq!(s.doc.as_ref().unwrap().notes.len(), 3);
+    assert_eq!(s.watch_disk(), (false, None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_wall_clock_from_the_probe_clock_reading() {
     // tick 0 at the probe's 5 s; the host's wall clock read when the probe was at 4 s: 2026-12-01 09:30:00 UTC

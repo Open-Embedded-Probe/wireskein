@@ -599,6 +599,7 @@ impl App {
             let _ = s.apply(Command::SetKeymap(k.clone()));
         }
         let _ = s.apply(Command::SetSnap(config.snap));
+        let _ = s.apply(Command::SetAutoReload(config.auto_reload));
         // the definitions directories the user chose, else the environment's (as the command line takes them)
         let defs: Vec<String> = if !config.definitions.is_empty() {
             config.definitions.clone()
@@ -842,6 +843,7 @@ impl App {
         self.config.dark = Some(self.u.pal.dark);
         self.config.keymap = Some(self.s.keymap.clone());
         self.config.snap = self.s.snap;
+        self.config.auto_reload = self.s.auto_reload;
         self.config.dock = serde_json::to_value(&self.dock).ok();
         if let Err(e) = self.config.save_to(&p) {
             self.u.message(format!("{}: {e}", p.display()), true);
@@ -1085,6 +1087,8 @@ impl App {
                     "app.open",
                     "app.open_run",
                     "file.close",
+                    "file.reload",
+                    "file.auto_reload",
                     "file.prev_part",
                     "file.next_part",
                     "app.capture",
@@ -1650,7 +1654,12 @@ impl App {
             return;
         }
         if self.t.disk_checked.is_none_or(|t| t.elapsed() >= DISK_POLL) {
-            self.t.disk_changed = self.s.file_changed_on_disk();
+            // read again by itself when that is on (what is unsaved asked about first)
+            let (changed, err) = self.s.watch_disk();
+            self.t.disk_changed = changed;
+            if let Some(e) = err {
+                self.u.message(e, true);
+            }
             self.t.disk_checked = Some(Instant::now());
         }
         ctx.request_repaint_after(DISK_POLL);
@@ -1669,6 +1678,10 @@ impl App {
             }
             if ui.button(t("disk.keep")).clicked() {
                 cmd = Some(Command::KeepOpenVersion);
+            }
+            let mut auto = self.s.auto_reload;
+            if ui.checkbox(&mut auto, t("disk.auto")).changed() {
+                cmd = Some(Command::SetAutoReload(auto));
             }
         });
         if let Some(c) = cmd {

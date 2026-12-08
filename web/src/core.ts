@@ -109,11 +109,11 @@ export function moveTab(key: number, to: number) {
 }
 /** The tab whose name is being typed in the bar (`UiAction::RenameTab`, a double click). */
 export const [renaming, setRenaming] = createSignal<number | null>(null);
-/** The commands every tab takes (the language, the keys, the definitions), the last of each kind: a new tab is given
- * them too. */
+/** The commands every tab takes (the language, the keys, the definitions, reading again by itself), the last of each
+ * kind: a new tab is given them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
-const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles']);
+const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetAutoReload']);
 
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });

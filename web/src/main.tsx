@@ -15,7 +15,7 @@ import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFra
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
-import { acceptDrops, download, exportRange, keepFile, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, runProgressLast } from './files';
+import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
 import { installScriptApi } from './script';
@@ -427,6 +427,18 @@ function App() {
         <button onClick={() => setDark(!dark())} title={t('app.theme')}>{dark() ? '☾' : '☀'}</button>
       </header>
       <TabBar />
+      {/* the file of the recording in front changed on the server's disk: read it again, or keep this one */}
+      <Show when={diskChanged()}>
+        <div class="disk-changed row">
+          <strong>{t('disk.changed')}</strong>
+          <button onClick={() => reloadFront()}>{t('disk.reload')}</button>
+          <button onClick={() => keepOpen()}>{t('disk.keep')}</button>
+          <label>
+            <input type="checkbox" checked={!!st()?.auto_reload} onChange={(e) => setAutoReload(e.currentTarget.checked)} />
+            {t('disk.auto')}
+          </label>
+        </div>
+      </Show>
       <Show when={doc()?.failed}>
         <div class="failed">{t('doc.lost')}</div>
       </Show>
@@ -464,6 +476,9 @@ async function start() {
   await restoreDefinitions();
   installScriptApi();
   watchOpening();
+  // the recording's file on the server looked at, read again by itself when that was left on
+  if (autoReloadKept()) await setAutoReload(true);
+  watchServer();
   const gpu = await gpuDevice();
   const renderer = () => (params.get('gpu') === 'webgl2' || !gpu ? 'WebGL2' : 'WebGPU');
   if (params.get('bench') === '1') startBench(renderer);
