@@ -1,6 +1,6 @@
 """`wireskein gui`: the web app (web/, built into web/dist) on a local web server.
 
-    wireskein gui capture.wireskein    # opens the browser on that recording (.wireskein, .sr or .vcd)
+    wireskein gui capture.wireskein    # opens the browser on that recording (.wireskein, .sr, .vcd or a CSV of lines)
     wireskein gui runs/run1/           # a run's directory: the run (its captures, sections, OK / NG, the run panel)
     wireskein gui runs/                # another directory: a page listing the recordings and runs below it
 

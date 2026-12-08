@@ -250,6 +250,7 @@ fn read_file<'py>(
         wireskein_io::Kind::WireSkein => "wireskein",
         wireskein_io::Kind::Sr => "sr",
         wireskein_io::Kind::Vcd => "vcd",
+        wireskein_io::Kind::Csv => "csv",
     };
     let d = PyDict::new(py);
     d.set_item("kind", kind)?;

@@ -424,6 +424,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.check", "Check", "確かめ"),
     ("ui.reason", "Why", "理由"),
     ("ui.ng_only", "NG only", "NG だけ"),
+    ("ui.csv_every", "CSV: a row every", "CSV: 行の間隔"),
+    (
+        "ui.csv_every_hint",
+        "Save the lines as CSV writes a row at each such interval (rounded to whole ticks) with each line's level and value there; empty: a row where any line changes",
+        "「線を CSV で保存」がこの間隔ごとに 1 行（刻みに丸める）、その時の各線のレベルと値を書く。空なら線が変わる所ごと",
+    ),
+    ("msg.csv_every", "A CSV row's interval", "CSV の行の間隔"),
     (
         "ui.verdicts_hint",
         "No test run open: the verdicts this recording keeps (wireskein verify --mark). A click shows the section",

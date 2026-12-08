@@ -408,6 +408,7 @@ pub fn state(s: &Session) -> Value {
         "error": s.last_error,
         "run": run(s),
         "run_ng_only": s.run_ng_only,
+        "csv_every": s.csv_every,
         "verdicts": verdicts(s),
         "reference": reference(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),

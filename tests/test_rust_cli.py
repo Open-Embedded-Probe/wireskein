@@ -275,6 +275,78 @@ def test_convert_to_csv(tmp_path, f):
         assert a.read_text().startswith("time_s,tick,")
 
 
+def _csv_of(tmp_path, f):
+    """A file of the examples (or "rich") as Python's convert writes its CSV; None where it writes none."""
+    if f == "rich":
+        f = _rich(tmp_path)
+    else:
+        f = f.relative_to(ROOT)
+    out = tmp_path / "in.csv"
+    args = ["--part", "0"] if fileformat.sniff(f) == "wireskein" and len(fileformat.read_header(f)["parts"]) > 1 else []
+    return f, args, (out if py("convert", f, out, *args)[2] == 0 else None)
+
+
+@pytest.mark.parametrize("every", ["1e-6", "0.00025", "0.01"])
+@pytest.mark.parametrize("f", ["rich", *EXAMPLES[:4]], ids=lambda x: x if isinstance(x, str) else x.name)
+def test_convert_to_csv_every(tmp_path, f, every):
+    # a row at each interval (--every): the same text from both command lines, each row at the interval
+    if f == "rich":
+        f = _rich(tmp_path)
+    else:
+        f = f.relative_to(ROOT)
+    a, b = tmp_path / "py.csv", tmp_path / "rs.csv"
+    args = ["--part", "0"] if fileformat.sniff(f) == "wireskein" and len(fileformat.read_header(f)["parts"]) > 1 else []
+    p, r = py("convert", f, a, "--every", every, *args), rs("convert", f, b, "--every", every, *args)
+    assert (p[0].replace(str(a), "OUT"), p[1], p[2]) == (r[0].replace(str(b), "OUT"), r[1], r[2]), (p, r)
+    if a.exists():
+        assert a.read_text() == b.read_text()
+        ticks = [int(x.split(",")[1]) for x in a.read_text().splitlines()[1:]]
+        assert len(set(np.diff(ticks).tolist())) <= 1
+
+
+def test_convert_every_only_to_csv(tmp_path):
+    f = EXAMPLES[0].relative_to(ROOT)
+    for args in (["--every", "1e-3"], ["--every", "1e-12"]):
+        out = tmp_path / ("x.wireskein" if args[1] == "1e-3" else "x.csv")
+        p, r = py("convert", f, out, *args), rs("convert", f, out, *args)
+        assert (p[1], p[2]) == (r[1], r[2]) and p[2] != 0, (p, r)
+
+
+@pytest.mark.parametrize("f", ["rich", *EXAMPLES], ids=lambda x: x if isinstance(x, str) else x.name)
+def test_convert_from_csv(tmp_path, f):
+    # a CSV of lines read back (convert IN.csv): the same capture from both command lines, and written again as CSV
+    # the same text as it was read from
+    _, _, src = _csv_of(tmp_path, f)
+    if src is None:
+        return
+    assert fileformat.sniff(src) == "csv"
+    a, b = tmp_path / "py.wireskein", tmp_path / "rs.wireskein"
+    p, r = py("convert", src, a), rs("convert", src, b)
+    assert (p[0].replace(str(a), "OUT"), p[1], p[2]) == (r[0].replace(str(b), "OUT"), r[1], r[2]), (p, r)
+    if p[2] != 0:
+        return
+    assert _view(a) == _view(b)
+    c, d = tmp_path / "py2.csv", tmp_path / "rs2.csv"
+    p, r = py("convert", src, c), rs("convert", src, d)
+    assert (p[2], r[2]) == (0, 0), (p, r)
+    assert c.read_text() == d.read_text() == src.read_text()
+
+
+@pytest.mark.parametrize("text", [
+    "time_s,tick,A\n0.0,0,1\n",                              # one row: no tick rate
+    "a,b,c\n0,0,1\n1,1,0\n",                                # not this form
+    "time_s,tick,A\n0.0,0,1\n0.001,0,0\n",                   # ticks not going forward
+    "time_s,tick,A,V (V)\n0.0,0,1,0.5\n0.001,1,0,\n",        # a value then none
+    "time_s,tick,V (V)\n0.0,0,\n0.001,1,0.5\n0.004,4,1.5\n0.006,6,1.0\n0.009,9,3\n",  # not evenly spaced
+    "time_s,tick,A\n0.0,0,1\n0.001,1,0,1\n",                 # a field too many
+])
+def test_convert_from_a_bad_csv(tmp_path, text):
+    f = tmp_path / "bad.csv"
+    f.write_text(text)
+    p, r = py("convert", f, tmp_path / "py.wireskein"), rs("convert", f, tmp_path / "rs.wireskein")
+    assert (p[1], p[2]) == (r[1], r[2]) and p[2] != 0, (p, r)
+
+
 def test_convert_from_sr_and_a_part(tmp_path):
     f = EXAMPLES[0]
     sr = tmp_path / "m.sr"

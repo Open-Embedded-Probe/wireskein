@@ -157,6 +157,8 @@ export function ChannelsPanel() {
         </For>
         <span>{t('ui.ann_layers')}</span>
         <input type="number" min={0} max={8} style={{ width: '4em' }} value={lay()?.ann_layers ?? 0} onChange={(e) => cmd({ SetAnnLayers: Number(e.currentTarget.value) })} />
+        <span title={t('ui.csv_every_hint')}>{t('ui.csv_every')}</span>
+        <input class="csv-every" style={{ width: '5.5em' }} placeholder="1 ms" title={t('ui.csv_every_hint')} value={st()?.csv_every != null ? fmtSecs(st().csv_every) : ''} onChange={(e) => cmd({ SetCsvEvery: { every: e.currentTarget.value } })} />
       </div>
       <Dim>{t('ui.channels_hint')}</Dim>
       <table class="grid channels">

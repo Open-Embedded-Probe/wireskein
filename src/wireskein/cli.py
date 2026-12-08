@@ -641,6 +641,9 @@ def _fewer(raw: dict, req) -> None:
 def convert(args) -> None:
     from .decode import _load as load_file, _save as save
     part = getattr(args, "part", None)
+    every = getattr(args, "every", None)
+    if every is not None and Path(args.output).suffix.lower() != ".csv":
+        raise ValueError("--every: rows at an interval are a CSV's (OUT.csv)")
     from . import _fileformat as fileformat
     if part is None and fileformat.sniff(args.input) == "wireskein":
         head = fileformat.read_header(args.input)
@@ -705,7 +708,13 @@ def convert(args) -> None:
         for k in ("n_parts", "part", "layout"):
             meta.pop(k, None)
         meta.update(lost=lost, complete=not lost)          # a .sr / VCD keeps them in wireskein's own data
-    out = save(args.output, cap, **meta)
+    if every is not None:
+        from ._engine import fileio
+        from ._engine.csvio import write_csv
+        fileio.refuse_if_skipped(cap, Path(args.output))
+        out = write_csv(args.output, cap, every)
+    else:
+        out = save(args.output, cap, **meta)
     slow = [f"{c.name}/{c.step}" for c in cap.channels if c.step != 1]
     print(f"{args.input} -> {out}: {_count(cap)}, {cap.n_samples} ticks at {cap.rate:g} Hz"
           + (f", decimated: {', '.join(slow)}" if slow else ""))
@@ -845,6 +854,9 @@ def main() -> None:
     cv.add_argument("--part", type=int, default=None,
                     help="of a capture in parts (wireskein-format §3.4): write this one (from 0) on its own; .sr and "
                          "VCD hold one gapless run")
+    cv.add_argument("--every", type=float, default=None,
+                    help="seconds: a CSV (OUT.csv) of a row at each such interval (rounded to whole ticks), each "
+                         "line's level and value there, instead of a row where any changes")
     cp = sub.add_parser("capture", help="capture logic channels from a device into a .wireskein (sources: oep, sigrok, demo)")
     cp.add_argument("--list", action="store_true", help="list the devices the Rust drivers see now "
                     "(SOURCE<TAB>LABEL; --source KIND narrows) and stop")

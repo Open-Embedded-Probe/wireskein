@@ -76,8 +76,11 @@ def _load(path, part: int | None = None) -> Capture:
     if kind == "vcd":
         from ._engine.vcdio import read_vcd
         return read_vcd(path)
-    raise ValueError(f"{path}: not a WireSkein file, a sigrok session (.sr) or a VCD (another format: convert it to a "
-                     f"WireSkein file with wireskein.capture)")
+    if kind == "csv":
+        from ._engine.csvio import read_csv
+        return read_csv(path)
+    raise ValueError(f"{path}: not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines (another format: "
+                     f"convert it to a WireSkein file with wireskein.capture)")
 
 
 def _save(path: str | Path, cap: Capture, **meta) -> Path:

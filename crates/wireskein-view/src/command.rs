@@ -588,6 +588,11 @@ pub enum Command {
     /// the lines shown (digital and analog), as CSV a row a change or a sample, over the selected range (else what the
     /// view shows), given back as `Outcome::Text` (`export::changes_csv`)
     ExportCsv,
+    /// `ExportCsv` at a row every such interval (a time as typed, "1ms"; empty: a row where any line changes;
+    /// `Session::csv_every`)
+    SetCsvEvery {
+        every: String,
+    },
     /// a waveform tool's table (the measurements, the limits' failures, every period, the delays, the pattern's
     /// hits, a terminal's lines) as text, given back as `Outcome::Text` (`tables`)
     ExportTool {

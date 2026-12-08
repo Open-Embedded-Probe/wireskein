@@ -202,6 +202,8 @@ pub struct Session {
     pub run: Option<crate::run::RunView>,
     /// the run's results and the recording's verdicts listed only where NG (`Command::RunNgOnly`)
     pub run_ng_only: bool,
+    /// the lines as CSV at a row every so many seconds (`Command::SetCsvEvery`; None: a row where any changes)
+    pub csv_every: Option<f64>,
     /// a second recording beside the main one, aligned in time (`compare`): its lanes under the main one's
     pub reference: Option<crate::compare::Reference>,
     /// the reference's line under the pointer (`Command::HoverReference`; `hover` holds the tick)
@@ -297,6 +299,7 @@ impl Session {
             deliveries: VecDeque::new(),
             run: None,
             run_ng_only: false,
+            csv_every: None,
             reference: None,
             hover_ref: None,
             differences: None,
@@ -3344,6 +3347,18 @@ impl Session {
             C::ExportTable { list, format } => return self.export_table(list, format),
             C::ExportTool { table, format } => return self.export_tool(table, format),
             C::ExportCsv => return self.export_csv(),
+            C::SetCsvEvery { every } => {
+                let w = every.trim();
+                self.csv_every = if w.is_empty() || w == "0" {
+                    None
+                } else {
+                    Some(
+                        crate::time::parse_secs(w, false)
+                            .filter(|s| *s > 0.0 && s.is_finite())
+                            .ok_or_else(|| format!("{}: {w}", crate::text::tr("msg.csv_every", self.lang)))?,
+                    )
+                };
+            }
             C::SetBands { kind, on } => self.bands.set(kind, on),
             C::ExportRange { path } => {
                 #[cfg(feature = "native")]
@@ -3450,7 +3465,17 @@ impl Session {
                 _ => None,
             })
             .collect();
-        let text = crate::export::changes_csv(doc, &names, &analog, a, b, &axis)?;
+        let every = match self.csv_every {
+            Some(s) => Some(wireskein_io::csv::every_ticks(s, doc.tick_hz_exact).map_err(|_| {
+                format!(
+                    "{}: {}",
+                    crate::text::tr("msg.csv_every", self.lang),
+                    crate::time::fmt_time(s)
+                )
+            })?),
+            None => None,
+        };
+        let text = crate::export::changes_csv(doc, &names, &analog, a, b, every, &axis)?;
         let name = format!("{}-{a}-{b}.csv", doc.title).replace(['/', '\\', ' '], "_");
         Ok(Outcome::Text {
             name,

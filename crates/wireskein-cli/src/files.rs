@@ -410,7 +410,7 @@ fn count(p: &Part) -> String {
 /// `wireskein convert IN OUT`.
 pub fn convert(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--from", "--to", "--pins", "--part"],
+        values: &["--from", "--to", "--pins", "--part", "--every"],
         flags: &[],
         lists: &[],
     };
@@ -428,9 +428,9 @@ pub fn convert(args: &[String]) -> ExitCode {
             Some(Err(_)) => Err(usage_error("convert", &format!("argument {k}: invalid float value"))),
         }
     };
-    let (t0, t1) = match (num("--from"), num("--to")) {
-        (Ok(x), Ok(y)) => (x, y),
-        (Err(c), _) | (_, Err(c)) => return c,
+    let (t0, t1, every) = match (num("--from"), num("--to"), num("--every")) {
+        (Ok(x), Ok(y), Ok(z)) => (x, y, z),
+        (Err(c), _, _) | (_, Err(c), _) | (_, _, Err(c)) => return c,
     };
     let part = match a.get("--part").map(|v| v.parse::<usize>()) {
         None => None,
@@ -444,6 +444,7 @@ pub fn convert(args: &[String]) -> ExitCode {
         t1,
         names(a.get("--pins")),
         part,
+        every,
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("convert", &e),
@@ -457,8 +458,16 @@ fn convert_file(
     t1: Option<f64>,
     pins: Option<Vec<String>>,
     part: Option<usize>,
+    every: Option<f64>,
 ) -> Result<(), String> {
     let kind = wireskein_io::sniff_path(input);
+    let is_csv = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if every.is_some() && !is_csv {
+        return Err("--every: rows at an interval are a CSV's (OUT.csv)".into());
+    }
     if part.is_none() && kind == Some(Kind::WireSkein) {
         let head = read_header(input)?;
         let n = head.get("parts").list().len();
@@ -622,7 +631,10 @@ fn convert_file(
         ex
     };
     let n_extras = extras(input)?.len();
-    wireskein_io::write::write(output, &cap, &ex)?;
+    match every {
+        Some(s) => wireskein_io::csv::write_csv_every(output, &cap, Some(s))?,
+        None => wireskein_io::write::write(output, &cap, &ex)?,
+    }
     let p = &cap.parts[0];
     if straight {
         println!(

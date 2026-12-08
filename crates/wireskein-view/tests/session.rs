@@ -1852,6 +1852,22 @@ fn the_lines_as_csv_a_row_a_change() {
         "{text}"
     );
     assert_eq!(s.command_for("export.csv"), Some(Command::ExportCsv));
+    // a row every 10 µs: each line's level there
+    s.apply(Command::SetCsvEvery { every: "10us".into() }).unwrap();
+    assert_eq!(s.csv_every, Some(1e-5));
+    let Outcome::Text { text, .. } = s.apply(Command::ExportCsv).unwrap() else {
+        panic!("text")
+    };
+    assert_eq!(
+        text,
+        "time_s,tick,gate\n0.002995000000,2995,0\n0.003005000000,3005,1\n0.003015000000,3015,1\n"
+    );
+    // shorter than a tick: refused when written; nonsense refused when typed; empty: where it changes again
+    s.apply(Command::SetCsvEvery { every: "1ns".into() }).unwrap();
+    assert!(s.apply(Command::ExportCsv).is_err());
+    assert!(s.apply(Command::SetCsvEvery { every: "soon".into() }).is_err());
+    s.apply(Command::SetCsvEvery { every: String::new() }).unwrap();
+    assert_eq!(s.csv_every, None);
 }
 
 #[test]

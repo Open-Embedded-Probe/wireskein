@@ -2,16 +2,24 @@
 wireskein-io's `csv::capture_csv`: a row where any logic line changes or an analog line has a sample, `time_s,tick,`
 then a column a logic line (0 / 1) and a column an analog line (`name (unit)`, in volts when it converts, else its raw
 values with the unit "raw"; its value as `repr(float)`, the latest sample at or before the row, empty before its
-first). The first row is at tick 0 with each line's level and value there."""
+first). The first row is at tick 0 with each line's level and value there. With `every` (`--every S`): a row every
+S seconds (rounded to whole ticks) instead, each line's level and value at the row's tick.
+
+read_csv reads such a CSV back as wireskein-io's `csv::read` does: a capture of one part, its ticks from the first
+row's, its tick rate from the time and tick columns, a column of only 0 and 1 a logic line, any other an analog line
+(`name (unit)`, its samples evenly spaced on the rows)."""
 
 from __future__ import annotations
 
+import csv
+import io
+import math
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
-from .model import Capture
+from .model import AnalogTrace, Capture, Channel
 
 ROWS_MAX = 2_000_000
 
@@ -33,7 +41,15 @@ def sample_ticks(a, n: int, tick_hz) -> np.ndarray:
     return np.array([-(-(num0 + k * step) // den) for k in range(n)], dtype=np.int64)
 
 
-def capture_csv(cap: Capture) -> str:
+def every_ticks(seconds: float, tick_hz) -> int:
+    """The ticks of an interval of `seconds` (rounded to whole ticks; refused under one)."""
+    t = math.floor(seconds * (tick_hz.numerator / tick_hz.denominator) + 0.5) if math.isfinite(seconds) else 0
+    if t < 1:
+        raise ValueError(f"--every {seconds!r}: shorter than a tick")
+    return int(t)
+
+
+def capture_csv(cap: Capture, every: float | None = None) -> str:
     hid = [t.name for t in cap.events if t.hidden]
     if hid:
         raise ValueError(f"a CSV has no form for lines kept as changes whose quanta hide changes: {', '.join(hid)} "
@@ -60,7 +76,10 @@ def capture_csv(cap: Capture) -> str:
         ev.extend((int(t), nd + k, float(x)) for t, x in zip(ticks[inside], v[inside]))
     if not heads:
         raise ValueError("no line to write")
-    if len(ev) > ROWS_MAX:
+    step = every_ticks(every, tick_hz) if every is not None else None
+    if step is not None and (max(b, 1) + step - 1) // step > ROWS_MAX:
+        raise ValueError(f"more than {ROWS_MAX} rows in the range at that interval: choose a longer one")
+    if step is None and len(ev) > ROWS_MAX:
         raise ValueError(f"more than {ROWS_MAX} changes and samples in the range: choose a shorter one")
     ev.sort(key=lambda e: e[0])
     num, den = tick_hz.numerator, tick_hz.denominator
@@ -71,6 +90,24 @@ def capture_csv(cap: Capture) -> str:
             + ["" if x is None else repr(x) for x in values]
         out.append(",".join(cells))
 
+    def put(e) -> None:
+        _, k, x = e
+        if k < nd:
+            levels[k] ^= 1
+        else:
+            values[k - nd] = x
+
+    if step is not None:                                 # a row at each interval, what came up to its tick put first
+        i, t = 0, 0
+        while True:
+            while i < len(ev) and ev[i][0] <= t:
+                put(ev[i])
+                i += 1
+            row(t)
+            t += step
+            if t >= b:
+                break
+        return "\n".join(out) + "\n"
     row(0)
     i = 0
     while i < len(ev):
@@ -86,7 +123,160 @@ def capture_csv(cap: Capture) -> str:
     return "\n".join(out) + "\n"
 
 
-def write_csv(path: str | Path, cap: Capture) -> Path:
+def write_csv(path: str | Path, cap: Capture, every: float | None = None) -> Path:
     path = Path(path)
-    path.write_text(capture_csv(cap), newline="\n")
+    path.write_text(capture_csv(cap, every), newline="\n")
     return path
+
+
+def looks_like(head: bytes) -> bool:
+    """Whether a file's first bytes are such a CSV's head (`time_s,tick`, after a byte order mark)."""
+    h = head[3:] if head.startswith(b"\xef\xbb\xbf") else head
+    return h.startswith(b"time_s,tick") and h[11:12] in (b"", b",", b"\r", b"\n")
+
+
+def _tick_rate(dt: int, ds: float) -> Fraction:
+    """A whole number of hertz when the times fit one to the 12 decimals they are written with, else to a
+    thousandth of a hertz (wireskein-io's `tick_rate`)."""
+    hz = dt / ds
+    r = math.floor(hz + 0.5)
+    if r >= 1 and abs(dt / r - ds) <= 1e-12 + 1e-9 * ds:
+        return Fraction(r)
+    return Fraction(max(math.floor(hz * 1000.0 + 0.5), 1), 1000)
+
+
+def _ceil_div(n: int, d: int) -> int:
+    return -(-n // d)
+
+
+def _analog_grid(name: str, ticks: list[int], cells: list, dig: list[bool]):
+    """((count, span): a sample every span / count ticks, the first sample's tick times count, the values)."""
+    r = [i for i in range(1, len(ticks)) if cells[i] is not None]
+    t = [i for i in r if not dig[i]]
+    if len(t) < 2:
+        t = r
+    import bisect
+
+    def held(x: int):
+        k = bisect.bisect_right(ticks, x)
+        return cells[k - 1] if k else None
+
+    if not t:
+        if cells[0] is None:
+            raise ValueError(f"{name}: an analog column with no value")
+        return (1, 1), 0, [cells[0]]
+    if len(t) == 1:
+        x, v1 = ticks[t[0]], cells[t[0]]
+        return ((1, x), 0, [cells[0], v1]) if cells[0] is not None else ((1, 1), x, [v1])
+    tt = [ticks[i] for i in t]
+    diffs = sorted(b - a for a, b in zip(tt, tt[1:]))
+    m = diffs[(len(diffs) - 1) // 2]
+    t0, span = tt[0], tt[-1] - tt[0]
+    count = max((2 * span + m) // (2 * m), 1)
+    for x in tt:
+        k = (2 * (x - t0) * count + span) // (2 * span)
+        if _ceil_div(t0 * count + k * span, count) != x:
+            raise ValueError(f"{name}: an analog column whose samples are not evenly spaced on the rows")
+    have = set(ticks)
+    first = t0 * count
+    while True:                                          # back to the first on the grid after the first row
+        c = first - span
+        x = _ceil_div(c, count)
+        if x > 0 and x in have:
+            first = c
+        else:
+            break
+    values = []
+    if cells[0] is not None:                             # the value at the first row: a sample a step before
+        first -= span
+        values.append(cells[0])
+    last = tt[-1] * count
+    k = len(values)
+    while first + k * span <= last:
+        v = held(_ceil_div(first + k * span, count))
+        values.append(0.0 if v is None else v)
+        k += 1
+    return (count, span), first, values
+
+
+def read_csv(path: str | Path) -> Capture:
+    """A CSV of lines (as capture_csv writes it) read back: a capture of one part (module doc)."""
+    path = Path(path)
+    try:
+        return _read(path.read_bytes().decode("utf-8", "replace"))
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}") from None
+
+
+def _read(text: str) -> Capture:
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    try:
+        recs = [r for r in csv.reader(io.StringIO(text, newline=""), strict=True) if r and r != [""]]
+    except csv.Error:
+        raise ValueError("a quoted field not closed") from None
+    if not recs:
+        raise ValueError("an empty CSV")
+    head, rows = recs[0], recs[1:]
+    if len(head) < 2 or head[0] != "time_s" or head[1] != "tick":
+        raise ValueError("not a CSV of lines: its head is not time_s,tick,...")
+    if not rows:
+        raise ValueError("a CSV of no rows")
+    times, ticks = [], []
+    for i, r in enumerate(rows):
+        at = i + 2
+        if len(r) != len(head):
+            raise ValueError(f"line {at}: {len(r)} fields, the head has {len(head)}")
+        try:
+            s = float(r[0].strip())
+        except ValueError:
+            raise ValueError(f"line {at}: time_s {r[0]!r} is no number") from None
+        try:
+            t = int(r[1].strip())
+        except ValueError:
+            raise ValueError(f"line {at}: tick {r[1]!r} is no whole number") from None
+        if ticks and t <= ticks[-1]:
+            raise ValueError(f"line {at}: tick {t} not after the row before's")
+        times.append(s)
+        ticks.append(t)
+    if len(rows) < 2:
+        raise ValueError("a CSV of one row: no time to tell its tick rate from")
+    dt, ds = ticks[-1] - ticks[0], times[-1] - times[0]
+    if not ds > 0:
+        raise ValueError("its times do not go forward: no tick rate")
+    tick_hz = _tick_rate(dt, ds)
+    base = ticks[0]
+    ticks = [t - base for t in ticks]
+    ncol = len(head) - 2
+    is_dig = [all(r[j + 2] in ("0", "1") for r in rows) for j in range(ncol)]
+    dig = [False] + [any(is_dig[j] and rows[i][j + 2] != rows[i - 1][j + 2] for j in range(ncol))
+                     for i in range(1, len(rows))]
+    channels, analog = [], []
+    for j in range(ncol):
+        name = head[j + 2]
+        if is_dig[j]:
+            e = [ticks[i] for i in range(1, len(rows)) if rows[i][j + 2] != rows[i - 1][j + 2]]
+            channels.append(Channel(name, int(rows[0][j + 2] == "1"), np.array(e, dtype=np.int64)))
+            continue
+        unit = ""
+        if name.endswith(")") and " (" in name:
+            n, u = name[:-1].rsplit(" (", 1)
+            if "(" not in u and ")" not in u:
+                name, unit = n, u
+        cells, seen = [], False
+        for i, r in enumerate(rows):
+            c = r[j + 2].strip()
+            if not c:
+                if seen:
+                    raise ValueError(f"line {i + 2}: {name} is empty after a value")
+                cells.append(None)
+                continue
+            seen = True
+            try:
+                cells.append(float(c))
+            except ValueError:
+                raise ValueError(f"line {i + 2}: {name}: {c!r} is no number") from None
+        (count, span), first, values = _analog_grid(name, ticks, cells, dig)
+        analog.append(AnalogTrace(name, np.array(values, dtype=np.float64), tick_hz * count / span,
+                                  Fraction(first, count), "analog-f32", width=32, unit=unit))
+    return Capture(float(tick_hz), ticks[-1] + 1, channels, meta={"tick_hz": tick_hz}, analog=analog)

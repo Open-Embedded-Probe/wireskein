@@ -134,6 +134,8 @@ pub enum Kind {
     WireSkein,
     Sr,
     Vcd,
+    /// the lines as CSV (`csv::lines_csv`'s form)
+    Csv,
 }
 
 /// A capture: its tick (exact, numerator and denominator), whether it is complete, its parts.
@@ -172,6 +174,9 @@ pub fn sniff(bytes: &[u8]) -> Option<Kind> {
         }
         return (names.iter().any(|n| n == "version") && names.iter().any(|n| n == "metadata")).then_some(Kind::Sr);
     }
+    if csv::looks_like(bytes) {
+        return Some(Kind::Csv);
+    }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
     let t = head.trim_start();
     ["$date", "$version", "$timescale", "$comment", "$scope", "$var"]
@@ -186,7 +191,8 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Capture, String> {
         Some(Kind::WireSkein) => wsk::read(bytes),
         Some(Kind::Sr) => sr::read(bytes),
         Some(Kind::Vcd) => vcd::read(&String::from_utf8_lossy(bytes)),
-        None => Err("not a WireSkein file, a sigrok session (.sr) or a VCD".into()),
+        Some(Kind::Csv) => csv::read(&String::from_utf8_lossy(bytes)),
+        None => Err("not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines".into()),
     }
 }
 
@@ -224,9 +230,13 @@ pub fn read(path: &Path) -> Result<Capture, String> {
             let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
             vcd::read(&String::from_utf8_lossy(&t)).map_err(at)
         }
+        Some(Kind::Csv) => {
+            let t = std::fs::read(path).map_err(|e| at(e.to_string()))?;
+            csv::read(&String::from_utf8_lossy(&t)).map_err(at)
+        }
         None => Err(at(
-            "not a WireSkein file, a sigrok session (.sr) or a VCD (another format: convert it to a WireSkein file \
-             with wireskein.capture)"
+            "not a WireSkein file, a sigrok session (.sr), a VCD or a CSV of lines (another format: convert it to a \
+             WireSkein file with wireskein.capture)"
                 .into(),
         )),
     }

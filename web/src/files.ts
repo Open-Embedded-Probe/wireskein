@@ -26,7 +26,7 @@ export async function openFile(f: File) {
 export function pickFile() {
   const i = document.createElement('input');
   i.type = 'file';
-  i.accept = '.wireskein,.sr,.vcd,application/zip';
+  i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
   i.onchange = () => {
     const f = i.files?.[0];
     if (f) openFile(f);
@@ -38,7 +38,7 @@ export function pickFile() {
 export function pickReference() {
   const i = document.createElement('input');
   i.type = 'file';
-  i.accept = '.wireskein,.sr,.vcd,application/zip';
+  i.accept = '.wireskein,.sr,.vcd,.csv,application/zip';
   i.onchange = async () => {
     const f = i.files?.[0];
     if (f) openReference(f.name, await f.arrayBuffer());

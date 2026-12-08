@@ -10,7 +10,7 @@
 //!                  [--out FILE]
 //!     wireskein-rs verify RUN_DIR [--junit FILE] [--json FILE] [--log] [--allow-unchecked] [-v] [--mark]
 //!     wireskein-rs survey CAPTURE [--pins A,B] [--bins N] [--top N] [--plan] [--split S] [--json] [--out FILE]
-//!     wireskein-rs convert IN OUT [--from S] [--to S] [--pins A,B] [--part K]
+//!     wireskein-rs convert IN OUT [--from S] [--to S] [--pins A,B] [--part K] [--every S]
 //!     wireskein-rs info FILE.wireskein
 //!     wireskein-rs states FILE|RUN_DIR [--section GLOB] [--pin P ...] [--part K] [--tol X] [--min-periods N]
 //!                  [--max-odd N] [--json]

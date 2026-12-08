@@ -883,12 +883,15 @@ def _rewrite(path: str | Path, drop: str) -> None:
 
 def sniff(path: str | Path) -> str | None:
     """What a file is, by its content (wireskein-format §2.3): "wireskein",
-    "sr" (a sigrok session), "vcd" (a Value Change Dump), or None. A WireSkein file of a version this one
+    "sr" (a sigrok session), "vcd" (a Value Change Dump), "csv" (the lines as CSV, as convert OUT.csv writes them), or None. A WireSkein file of a version this one
     does not know is "wireskein" too; read_header() says why it cannot read it."""
     try:
         with open(path, "rb") as f:
             head = f.read(4096)
-        if head[:4] != b"PK\x03\x04":                 # not a zip: a VCD (text) or nothing we read
+        if head[:4] != b"PK\x03\x04":                 # not a zip: a VCD or a CSV (text) or nothing we read
+            from ._engine.csvio import looks_like
+            if looks_like(head):
+                return "csv"
             text = head.decode("utf-8", "replace").lstrip()
             import re
             return "vcd" if re.match(r"\$(date|version|timescale|comment|scope|var)\b", text) else None

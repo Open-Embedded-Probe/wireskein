@@ -22,16 +22,18 @@ pub const CSV_ROWS_MAX: usize = wireskein_io::csv::ROWS_MAX;
 /// exports): `time_s,tick,<line>,...,<analog line (unit)>,...`, the first row at `a` with the levels and values there,
 /// then each tick of a change or a sample (the time under the time base, the tick of the part; an analog sample at the
 /// first tick at or after it, its value held until the next). `names`: the digital lines (by index) and the names to
-/// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows.
+/// head them with; `analog`: the analog lines so. Refused past `CSV_ROWS_MAX` rows. With `every`: a row every so many
+/// ticks instead (`wireskein_io::csv::lines_csv_every`: each line's level and value at the row's tick).
 pub fn changes_csv(
     doc: &Document,
     names: &[(usize, String)],
     analog: &[(usize, String)],
     a: Tick,
     b: Tick,
+    every: Option<Tick>,
     axis: &TimeAxis,
 ) -> Result<String, String> {
-    use wireskein_io::csv::{AnalogCol, DigitalCol, analog_head, lines_csv};
+    use wireskein_io::csv::{AnalogCol, DigitalCol, analog_head, lines_csv, lines_csv_every};
     if names.is_empty() && analog.is_empty() {
         return Err("no line to write".into());
     }
@@ -98,7 +100,10 @@ pub fn changes_csv(
             samples,
         });
     }
-    lines_csv(&digital, &cols, a, |t| axis.secs(t as f64))
+    match every {
+        Some(step) => lines_csv_every(&digital, &cols, a, b, step, |t| axis.secs(t as f64)),
+        None => lines_csv(&digital, &cols, a, |t| axis.secs(t as f64)),
+    }
 }
 
 /// A list's rows as CSV: a header of its columns shown, then a line a row (time and duration in seconds under the

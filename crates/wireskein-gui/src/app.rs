@@ -1739,7 +1739,7 @@ impl App {
                     if dialogs && ui.button(t("ui.browse")).clicked() {
                         let picked = if open {
                             rfd::FileDialog::new()
-                                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "json"])
+                                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "json"])
                                 .pick_file()
                         } else {
                             let pb = PathBuf::from(&path);

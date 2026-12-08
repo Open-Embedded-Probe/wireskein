@@ -245,7 +245,7 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
         if cx.u.dialogs
             && ui.button(t("ui.browse")).clicked()
             && let Some(p) = rfd::FileDialog::new()
-                .add_filter("WireSkein", &["wireskein", "sr", "vcd"])
+                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv"])
                 .pick_file()
         {
             cx.t.compare.path = p.to_string_lossy().into();
@@ -624,6 +624,29 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
         let mut n = layout.ann_layers;
         if ui.add(egui::DragValue::new(&mut n).range(0..=8)).changed() {
             cmds.push(Command::SetAnnLayers(n));
+        }
+    });
+    // the lines as CSV at a row every so often: typed, sent when the field is left
+    ui.horizontal(|ui| {
+        ui.label(tr(cx, "ui.csv_every"));
+        let gid = egui::Id::unique("csv-every");
+        let cur = cx.s.csv_every.map(wireskein_view::time::fmt_time).unwrap_or_default();
+        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text("1 ms")
+                    .desired_width(72.0),
+            )
+            .on_hover_text(tr(cx, "ui.csv_every_hint"));
+        if r.changed() {
+            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(gid));
+            if text.trim() != cur {
+                cmds.push(Command::SetCsvEvery { every: text });
+            }
         }
     });
     ui.label(RichText::new(tr(cx, "ui.channels_hint")).color(cx.u.pal.dim).small());
