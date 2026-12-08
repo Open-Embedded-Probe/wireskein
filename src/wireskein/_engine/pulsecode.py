@@ -194,13 +194,16 @@ NEC = {"leader": 9000e-6, "space": 4500e-6, "repeat_space": 2250e-6, "mark": 562
 def ir_marks(ch: Channel, n: int, rate: float) -> dict:
     """The marks of an IR line: a carrier's bursts merged (the line as the LED is driven: idle low), or the active
     lows of a receiver's output (idle high). A line is modulated when its active pulses are mostly shorter than
-    100 us: bursts are pulses less than 150 us apart."""
+    100 us, in number and in time: bursts are pulses less than 150 us apart."""
     idle = int(ch.initial)
     st, w = pulses(ch, n, 1 - idle)
     out = {"idle": idle, "marks": np.zeros((0, 2), np.int64)}
     if len(st) == 0:
         return out
-    if np.median(w) < 100e-6 * rate and len(st) > 4:
+    # (modulated: its active pulses short, by count and by time - a receiver's output under a neighbour's crosstalk
+    # has many more pulses of a tick than marks, its active time the marks', no carrier: protomix-133 + xtalk:0.3)
+    short = w < 100e-6 * rate
+    if np.median(w) < 100e-6 * rate and len(st) > 4 and w[short].sum() >= w[~short].sum():
         gap = st[1:] - (st[:-1] + w[:-1])
         inside = gap <= 150e-6 * rate
         b = np.concatenate(([0], np.flatnonzero(~inside) + 1, [len(st)]))

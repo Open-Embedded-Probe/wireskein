@@ -26,7 +26,11 @@ fn marks(ch: &Channel, rate: f64) -> (Vec<(i64, i64)>, Option<f64>) {
         return (vec![], None);
     }
     let wf: Vec<f64> = w.iter().map(|&x| x as f64).collect();
-    if median(&wf) < 100e-6 * rate && st.len() > 4 {
+    // (modulated: its active pulses short, by count and by time - a receiver's output under a neighbour's crosstalk
+    // has many more pulses of a tick than marks, its active time the marks', no carrier: Python's ir_marks)
+    let short: f64 = wf.iter().filter(|&&x| x < 100e-6 * rate).sum();
+    let long: f64 = wf.iter().filter(|&&x| x >= 100e-6 * rate).sum();
+    if median(&wf) < 100e-6 * rate && st.len() > 4 && short >= long {
         let inside: Vec<bool> = (1..st.len())
             .map(|i| (st[i] - (st[i - 1] + w[i - 1])) as f64 <= 150e-6 * rate)
             .collect();
