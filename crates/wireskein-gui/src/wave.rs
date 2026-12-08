@@ -771,6 +771,30 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         fp.rect_filled(r, 2.0, c);
         fp.galley(pos2(a + 1.0, lanes_top + 1.0), g, Color32::WHITE);
     }
+    // a ring capture running: what goes when it stops shaded, a line where what it keeps starts
+    if let Some((x0, _)) = scene.ring_kept {
+        let x = plot_l + x0.clamp(0.0, rect.right() - plot_l);
+        if x > plot_l {
+            fp.rect_filled(
+                Rect::from_min_max(pos2(plot_l, lanes_top), pos2(x, rect.bottom())),
+                0.0,
+                pal.dim.gamma_multiply(0.12),
+            );
+        }
+        if x0 >= 0.0 {
+            fp.line_segment(
+                [pos2(x, ruler.top()), pos2(x, rect.bottom())],
+                Stroke::new(1.0, pal.accent),
+            );
+            fp.text(
+                pos2(x + 3.0, lanes_top + 1.0),
+                Align2::LEFT_TOP,
+                cx.s.tr("live.ring_kept"),
+                FontId::proportional(10.5),
+                pal.accent,
+            );
+        }
+    }
     if let Some(x) = scene.trigger {
         let x = plot_l + x;
         fp.line_segment(

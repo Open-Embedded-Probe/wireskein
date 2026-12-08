@@ -129,6 +129,9 @@ pub struct Scene {
     /// where a line's glitch filter hid pulses: (the lane's index in `lanes`, x0, x1), at least a pixel wide, merged
     /// where they touch; none for a line with more than `HIDDEN_MAX` changes in view (drawn as it is filtered then)
     pub hidden: Vec<(usize, f32, f32)>,
+    /// a ring capture running: the stretch it would keep if stopped now (x0, x1; `Session::ring_kept`), drawn over
+    /// the growing waveform so the part before it shows as what goes
+    pub ring_kept: Option<(f32, f32)>,
 }
 
 /// The most changes of a line in view whose hidden pulses are marked.
@@ -279,6 +282,7 @@ impl Session {
             })
             .collect();
         out.bands = self.bands_in(&vp);
+        out.ring_kept = self.ring_kept().map(|(a, b)| (vp.x_of(a as f64), vp.x_of(b as f64)));
         Some(out)
     }
 
@@ -415,6 +419,7 @@ impl Session {
             bands: vec![],
             ref_markers: vec![],
             hidden,
+            ring_kept: None,
         })
     }
 

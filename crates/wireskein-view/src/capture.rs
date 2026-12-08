@@ -654,6 +654,8 @@ pub struct LiveState {
     pub expected: crate::Tick,
     /// the windows the session last gave each view while following (moved since: the user's)
     pub followed: Vec<(crate::command::ViewId, crate::Viewport)>,
+    /// a ring capture (`CaptureMode::Ring`): the length it keeps when stopped, its last ticks
+    pub ring: Option<crate::Tick>,
 }
 
 impl CaptureRun {
@@ -1498,6 +1500,7 @@ impl CaptureModel {
             follow: true,
             expected,
             followed: vec![],
+            ring: (s.mode == CaptureMode::Ring).then_some(expected),
         });
         self.live_doc = Some(doc);
         self.run = Some(CaptureRun {

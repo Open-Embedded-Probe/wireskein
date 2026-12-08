@@ -1329,6 +1329,15 @@ impl Session {
         true
     }
 
+    /// A ring capture running (`CaptureMode::Ring`): the ticks of its growing recording it would keep if stopped now
+    /// (its last ones, as long as asked: all while it is shorter).
+    pub fn ring_kept(&self) -> Option<(Tick, Tick)> {
+        let l = self.capture.live.as_ref()?;
+        let len = l.ring?;
+        let d = self.doc.as_ref().filter(|d| d.generation == l.build.generation)?;
+        Some(((d.n_ticks - len).max(0), d.n_ticks))
+    }
+
     /// A capture's growing recording opened in place of the one before (kept aside until the capture ends: back
     /// if it fails with nothing taken). No jobs: its summaries grow as it comes, its analysis is the capture's.
     fn open_live(&mut self, doc: Document) {

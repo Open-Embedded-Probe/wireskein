@@ -496,6 +496,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.mode_repeat", "Repeat (segments)", "繰り返し（区切って）"),
     ("cap.mode_stream", "Stream", "流し"),
     ("cap.mode_ring", "Ring (the last kept)", "輪（最後だけ残す）"),
+    ("live.ring_kept", "Kept if stopped now →", "今止めたらここから残る →"),
     (
         "cap.ring_hint",
         "Streams until stopped, shown as it comes; only the last of this length is kept",

@@ -656,6 +656,26 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 Some(c),
             ));
         }
+        // a ring capture running: what goes when it stops shaded, a line where what it keeps starts (the desktop
+        // app's: the web has no capture yet)
+        if let Some((x0, _)) = scene.ring_kept {
+            let x = plot_l + x0.clamp(0.0, a.w - plot_l);
+            if x > plot_l {
+                p.rect(plot_l, a.lanes_top, x, a.h, theme(pal::DIM), 0.12);
+            }
+            if x0 >= 0.0 {
+                p.vline(x, a.ruler_t, a.h, theme(pal::ACCENT), 1.0, 1.0);
+                p.text(
+                    x + 3.0,
+                    a.lanes_top + 1.0,
+                    wireskein_view::text::tr("live.ring_kept", s.lang),
+                    theme(pal::ACCENT),
+                    LEFT + TOP,
+                    10.5,
+                    0,
+                );
+            }
+        }
         if let Some(x) = scene.trigger {
             let x = plot_l + x;
             p.vline(x, a.ruler_t, a.h, theme(pal::FAIL), 1.0, 1.0);
