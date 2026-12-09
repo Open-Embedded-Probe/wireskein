@@ -244,3 +244,16 @@ def test_a_select_split_by_a_fast_neighbours_crosstalk_is_read(env):
     cap, truth = _case("gen:spicsx:lowrate:3:0.0", "gen:spicsx/lowrate", "")
     spi = _spi_on(env, cap, truth["buses"][0]["roles"]["clk"])
     assert spi and {r.get("cs") for r in spi} == {b["roles"]["cs"] for b in truth["buses"]}, spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_free_clocks_burst_away_from_the_frames_is_no_targets_data(env):
+    """spimulti-107 + xtalk:0.3: one SPI clock with a target on each of three selects, beside a free 1 MHz clock that
+    runs in one burst away from the transfers. Read without a select it kept to the clock as a third data line (flat
+    through the frames), and with the selects found from the frames each target was read with it - Python confirmed
+    all three so. A line moving as captured that its data view leaves with no data in the frames is none of the bus's,
+    in no reading of its clock (rust plan notes §73, spimulti-1053's shape)."""
+    cap, truth = _case("gen:spimulti::107:0.0", "gen:spimulti", "xtalk:0.3")
+    spi = _spi_on(env, cap, truth["buses"][0]["roles"]["clk"])
+    want = {frozenset(b["roles"].values()) for b in truth["buses"]}
+    assert spi and {frozenset(r.values()) for r in spi} == want, spi

@@ -271,7 +271,9 @@ type RoleView<'a> = (&'a str, Vec<i64>, f64);
 /// sampling edges, a select (where the reading has none) where its windows at one level hold the frames, each inside
 /// one, in two windows at least, snug at their start. (data lines, selects) in the lines' order, a select's with how
 /// surely it is one (the share of the frames its windows hold, times the share of them snug); and, where the selects
-/// found share the frames, of `own` (the reading's data lines) those no data in that view.
+/// found share the frames, of `own` (the reading's data lines) those no data in that view, each with whether that view
+/// is flat (fewer than ROLE_MIN changes left).
+#[allow(clippy::type_complexity)]
 fn roles<'a>(
     view: &View<'a>,
     t: &[i64],
@@ -279,7 +281,7 @@ fn roles<'a>(
     taken: &[&str],
     has_select: bool,
     own: &[&str],
-) -> (Vec<RoleView<'a>>, Vec<RoleView<'a>>, Vec<&'a str>) {
+) -> (Vec<RoleView<'a>>, Vec<RoleView<'a>>, Vec<(&'a str, bool)>) {
     let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
     let diffs: Vec<f64> = b
         .iter()
@@ -385,7 +387,8 @@ fn roles<'a>(
         }
         sel.extend(surest);
     }
-    let mut unfit: Vec<&'a str> = vec![];
+    // (each with whether its data view is flat: fewer than ROLE_MIN changes left)
+    let mut unfit: Vec<(&'a str, bool)> = vec![];
     if !has_select && sel.is_empty() {
         sel = role_select_set(&held_by);
         // (where selects share the frames, the reading's own data lines that are none in a data line's view -
@@ -393,16 +396,19 @@ fn roles<'a>(
         // clock's crosstalk left, a slow PWM - are left out of its readings with them: read without a select, the
         // frames of every target, such a line kept to the clock by chance, and with the selects found it would be
         // read as the bus's data (spixtalk-35, spimulti-46 + xtalk:0.3:01))
+        // (a line changing ROLE_MIN times or more as captured that its data view leaves with fewer, flat through the
+        // frames - a free clock's burst away from them, rubbed out at the bus's pace - is no data either: read
+        // without a select, it kept a level the frames read as bits, and with the selects found it would be every
+        // target's (spimulti-1053 + xtalk:0.3:01, 107 + xtalk:0.3))
         if !sel.is_empty() {
             unfit = view
                 .channels
                 .iter()
-                .filter(|x| own.contains(&x.name))
-                .filter(|x| {
+                .filter(|x| own.contains(&x.name) && x.edges.len() >= ROLE_MIN)
+                .filter_map(|x| {
                     let e = shortest(x.edges, k_data);
-                    e.len() >= ROLE_MIN && !is_data(&e)
+                    (!is_data(&e)).then_some((x.name, e.len() < ROLE_MIN))
                 })
-                .map(|x| x.name)
                 .collect();
         }
     }
@@ -1090,6 +1096,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     // (and its transfers' windows, a target's selections where the bus is shared)
     type Kept = (Candidate, Sampled, String, Win);
     let mut best: std::collections::BTreeMap<Vec<(String, String)>, Kept> = Default::default();
+    // (clock, line, none of its data): a reading's own data line its frames say is none, where selects share them
+    // (`roles`' unfit)
+    let mut unfit_on: Vec<(String, String, bool)> = vec![];
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
         .channels
@@ -1316,7 +1325,24 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                             let (rd, rs, unfit) = roles(view, take, &p.frames, &taken, cs.is_some(), &base);
                             // (the reading's data lines, those no data in their role's view out: read with what
                             // was found, they would be the bus's too)
-                            let own: Vec<&str> = base.iter().copied().filter(|d| !unfit.contains(d)).collect();
+                            let own: Vec<&str> = base
+                                .iter()
+                                .copied()
+                                .filter(|d| !unfit.iter().any(|u| u.0 == *d))
+                                .collect();
+                            // (each line of a reading where selects share its frames: flat in its data view there or
+                            // not - none of the bus's data where every such reading of the clock says so; a real data
+                            // line under crosstalk at a few samples a period is unfit in some, never flat)
+                            if cs.is_none() && !rs.is_empty() {
+                                for &d in &base {
+                                    let i = unfit_on.iter().position(|x| x.0 == clk.name && x.1 == d);
+                                    let i = i.unwrap_or_else(|| {
+                                        unfit_on.push((clk.name.to_string(), d.to_string(), true));
+                                        unfit_on.len() - 1
+                                    });
+                                    unfit_on[i].2 &= unfit.iter().any(|u| u.0 == d && u.1);
+                                }
+                            }
                             let all: Vec<&str> = {
                                 let mut a: Vec<&str> = own.iter().copied().chain(rd.iter().map(|x| x.0)).collect();
                                 a.sort();
@@ -1412,6 +1438,19 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     }
     let (mut out, windows): (Vec<Candidate>, Vec<Win>) = best
         .into_values()
+        // (no reading of a clock with a line its frames said is none of its data, where selects share them: read
+        // with each select it frames that select's transfers too, as every target's line - a free clock's burst away
+        // from the frames, flat in them - and those targets tied the ones without it, spimulti-1053 + xtalk:0.3:01,
+        // rust plan notes §73)
+        .filter(|(c, ..)| {
+            let clk = c.roles.get("clk").map(String::as_str);
+            !c.roles.iter().any(|(k, v)| {
+                k.starts_with("data")
+                    && unfit_on
+                        .iter()
+                        .any(|(ck, u, no)| *no && u == v && clk == Some(ck.as_str()))
+            })
+        })
         .map(|(mut c, bits, m, ws)| {
             c.layers = crate::sampled::joined(&c.layers, &bits.members(), &m);
             (c, ws)

@@ -1270,10 +1270,13 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         # crosstalk left, a slow PWM - are left out of its readings with them: read without a select, the frames of
         # every target, such a line kept to the clock by chance, and with the selects found it would be read as the
         # bus's data (spixtalk-35, spimulti-46 + xtalk:0.3:01))
+        # (a line changing ROLE_MIN times or more as captured that its data view leaves with fewer, flat through the
+        # frames - a free clock's burst away from them, rubbed out at the bus's pace - is no data either: read without
+        # a select, it kept a level the frames read as bits, and with the selects found it would be every target's
+        # (spimulti-1053 + xtalk:0.3:01, 107 + xtalk:0.3))
         if sel:
-            unfit = tuple(x.name for x in cap.channels if x.name in own
-                          and len(e := K.shortest_first(np.asarray(x.edges, np.int64), k_data)) >= ROLE_MIN
-                          and not is_data(e))
+            unfit = tuple(x.name for x in cap.channels if x.name in own and len(x.edges) >= ROLE_MIN
+                          and not is_data(K.shortest_first(np.asarray(x.edges, np.int64), k_data)))
     return data, sel, unfit
 
 
