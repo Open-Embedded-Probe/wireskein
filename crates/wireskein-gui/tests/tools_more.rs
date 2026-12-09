@@ -863,3 +863,59 @@ fn a_rules_sound_taken_from_the_session() {
     assert!(!h.state().u.status.as_ref().is_some_and(|s| s.1));
     assert_eq!(h.state().s.auto.states[0].fired, 1);
 }
+
+/// Two fingers in one frame as egui-winit gives them: each its touch; the first one's also as the pointer.
+fn fingers(h: &mut Harness<'static, App>, at: [egui::Pos2; 2], phase: egui::TouchPhase) {
+    let ev = &mut h.input_mut().events;
+    for (k, p) in at.iter().enumerate() {
+        ev.push(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(k as u64 + 1),
+            phase,
+            pos: *p,
+            force: None,
+        });
+    }
+    ev.push(egui::Event::PointerMoved(at[0]));
+    if matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::End) {
+        ev.push(egui::Event::PointerButton {
+            pos: at[0],
+            button: egui::PointerButton::Primary,
+            pressed: phase == egui::TouchPhase::Start,
+            modifiers: Default::default(),
+        });
+    }
+    h.step();
+}
+
+#[test]
+fn two_fingers_pinched_apart_zoom_in_about_the_point_between_them() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    let view = h.state().s.focus;
+    let rect = *h.state().t.wave_rects.get(&view.0).expect("the waveform drawn");
+    // a little right of the middle: the point between the fingers, not the view's middle nor the first finger
+    let c = rect.center() + egui::vec2(100.0, 0.0);
+    let vp = |h: &Harness<'static, App>| h.state().s.view_by(view).unwrap().vp;
+    // the screen's x of the plot's left (the waveform's rect is the panel's; the plot starts after the names)
+    let before = vp(&h);
+    let plot_l = rect.right() - before.width;
+    let t_at = |v: &wireskein_view::Viewport, x: f32| v.t_of(x - plot_l);
+    let t_mid = t_at(&before, c.x);
+    let apart = |d: f32| [c - egui::vec2(d, 0.0), c + egui::vec2(d, 0.0)];
+    fingers(&mut h, apart(40.0), egui::TouchPhase::Start);
+    for k in 1..=4 {
+        fingers(&mut h, apart(40.0 + 20.0 * k as f32), egui::TouchPhase::Move);
+    }
+    fingers(&mut h, apart(120.0), egui::TouchPhase::End);
+    h.run_steps(2);
+    let now = vp(&h);
+    // 80 px apart to 240: about 3 times nearer
+    let zoom = before.tpp / now.tpp;
+    assert!(zoom > 2.0 && zoom < 4.0, "zoomed {zoom}");
+    // what was between the fingers stays there (within a few pixels)
+    let moved = now.x_of(t_mid) - before.x_of(t_mid);
+    assert!(moved.abs() < 6.0, "the time between the fingers moved {moved} px");
+}

@@ -1570,9 +1570,14 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 });
             }
         } else {
+            // two fingers on a touch screen (egui's zoom_delta is their pinch): zoomed about the point between them
+            // and moved with them; the first finger's drag does not pan as well (below)
+            let pinch = ui.input(|i| i.multi_touch());
             let f = (sd.y as f64 * 0.003).exp() * zd as f64;
             if f != 1.0 {
-                let x = if p.y < a.ruler.top() {
+                let x = if let Some(m) = &pinch {
+                    m.center_pos.x - a.plot_l
+                } else if p.y < a.ruler.top() {
                     vp.width / 2.0
                 } else {
                     p.x - a.plot_l
@@ -1582,6 +1587,13 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             }
             if sd.x != 0.0 {
                 cx.run(Command::Pan { px: -sd.x });
+            }
+            if let Some(m) = &pinch
+                && m.translation_delta.x != 0.0
+            {
+                cx.run(Command::Pan {
+                    px: -m.translation_delta.x,
+                });
             }
         }
     }
@@ -1722,7 +1734,12 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             && st.callout_drag.is_none()
             && press.is_some_and(in_plot)
         {
-            let d = resp.drag_delta().x;
+            // (two fingers down: the pinch moves the view, above)
+            let d = if ui.input(|i| i.multi_touch()).is_some() {
+                0.0
+            } else {
+                resp.drag_delta().x
+            };
             if d != 0.0 {
                 cx.run(Command::Pan { px: -d });
             }
