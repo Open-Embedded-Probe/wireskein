@@ -472,12 +472,12 @@ fn select_holds(e: &[i64], initial: u8, a: u8, first: &[i64], last: &[i64], peri
 }
 
 /// A target on each select (one clock and its data lines, a CS a target, rust plan notes §72; Python's
-/// `staged._role_select_set`): where no line's windows hold the frames, the lines whose windows hold them between them
-/// - each frame in one line's only, the lines two at least, together ROLE_FRAMED of the frames; of such sets the one
+/// `staged._role_select_set`): where no line's windows hold the frames, the lines whose windows hold them between them:
+/// each frame in one line's only, the lines two at least, together ROLE_FRAMED of the frames; of such sets the one
 /// holding the most, then of the fewest lines, then the surest (spimulti + xtalk, spivar-1037: a select under
 /// crosstalk read by no reading, the frames of its target read without one). `held_by`: (line, level, what its
 /// windows hold, its view) in the lines' order; each line chosen in its view, as sure as the share the set holds times
-/// its windows' snug share, in the lines' order.
+/// its windows' snug share and the share of the time its view keeps the line's level, in the lines' order.
 fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleView<'a>> {
     let order: Vec<&str> = held_by.iter().fold(vec![], |mut o, h| {
         if !o.contains(&h.0) {
