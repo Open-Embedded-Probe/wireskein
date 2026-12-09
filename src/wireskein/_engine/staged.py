@@ -1195,8 +1195,8 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
     changes (in that view) fall in the frames and a quarter period or more from the sampling edges, a select (where
     the reading has none) where its windows at one level hold the frames, each inside one, in two windows at least.
     (data lines, selects): {name: its changes in that view}, in the lines' order, a select's with how surely it is
-    one (the share of the frames its windows hold, times the share of them snug); and of `own` (the reading's data
-    lines) those no data in that view. The Rust core's spi::roles."""
+    one (the share of the frames its windows hold, times the share of them snug); and, where the selects found share
+    the frames, of `own` (the reading's data lines) those no data in that view. The Rust core's spi::roles."""
     t = np.asarray(t, np.int64)
     b = np.asarray(bounds, np.int64).reshape(-1, 2)
     b = b[b[:, 1] - b[:, 0] >= 2]
@@ -1214,6 +1214,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
     # (the frames' share of the capture: the share of a line's changes falling in them by chance)
     span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
     chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
+
     def is_data(e) -> bool:
         j = np.searchsorted(lo, e, side="right") - 1
         ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
@@ -1228,12 +1229,6 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         return away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins))
 
     data, sel = {}, {}
-    # (the reading's own data lines that are none in a data line's view: ROLE_MIN changes there or more, not in the
-    # frames past chance or not between the sampling edges - a free clock's crosstalk left, a slow PWM - left out of
-    # its readings again here: with the selects found they would be read as the bus's data, spixtalk-35, spimulti-46)
-    unfit = tuple(x.name for x in cap.channels if x.name in own
-                  and len(e := K.shortest_first(np.asarray(x.edges, np.int64), k_data)) >= ROLE_MIN
-                  and not is_data(e))
     held_by: dict = {}        # (line, level): the frames its windows hold at the scale holding most (_role_select_set)
     for x in cap.channels:
         if x.name in taken or len(x.edges) < 2:
@@ -1263,8 +1258,18 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
                 sure = float(got[0].mean()) * got[2]
                 if x.name not in sel or sure > sel[x.name][1]:
                     sel[x.name] = (e, sure)
+    unfit = ()
     if not has_select and not sel:
         sel = _role_select_set(held_by)
+        # (where selects share the frames, the reading's own data lines that are none in a data line's view - ROLE_MIN
+        # changes there or more, not in the frames past chance or not between the sampling edges: a free clock's
+        # crosstalk left, a slow PWM - are left out of its readings with them: read without a select, the frames of
+        # every target, such a line kept to the clock by chance, and with the selects found it would be read as the
+        # bus's data (spixtalk-35, spimulti-46 + xtalk:0.3:01))
+        if sel:
+            unfit = tuple(x.name for x in cap.channels if x.name in own
+                          and len(e := K.shortest_first(np.asarray(x.edges, np.int64), k_data)) >= ROLE_MIN
+                          and not is_data(e))
     return data, sel, unfit
 
 

@@ -270,8 +270,8 @@ type RoleView<'a> = (&'a str, Vec<i64>, f64);
 /// data where its changes (in that view) fall in the frames past chance and a quarter period or more from the
 /// sampling edges, a select (where the reading has none) where its windows at one level hold the frames, each inside
 /// one, in two windows at least, snug at their start. (data lines, selects) in the lines' order, a select's with how
-/// surely it is one (the share of the frames its windows hold, times the share of them snug); and of `own` (the
-/// reading's data lines) those no data in that view.
+/// surely it is one (the share of the frames its windows hold, times the share of them snug); and, where the selects
+/// found share the frames, of `own` (the reading's data lines) those no data in that view.
 fn roles<'a>(
     view: &View<'a>,
     t: &[i64],
@@ -332,19 +332,6 @@ fn roles<'a>(
         away >= ROLE_PHASE * k && away - 0.5 * k >= ROLE_Z * 0.5 * k.sqrt()
     };
     let (mut data, mut sel) = (vec![], vec![]);
-    // (the reading's own data lines that are none in a data line's view: ROLE_MIN changes there or more, not in the
-    // frames past chance or not between the sampling edges - a free clock's crosstalk left, a slow PWM - left out of
-    // its readings again here: with the selects found they would be read as the bus's data, spixtalk-35, spimulti-46)
-    let unfit: Vec<&'a str> = view
-        .channels
-        .iter()
-        .filter(|x| own.contains(&x.name))
-        .filter(|x| {
-            let e = shortest(x.edges, k_data);
-            e.len() >= ROLE_MIN && !is_data(&e)
-        })
-        .map(|x| x.name)
-        .collect();
     // (line, level): the frames its windows hold at the scale holding most (`role_select_set`)
     let mut held_by: Vec<(&'a str, u8, Holds, Vec<i64>)> = vec![];
     for x in &view.channels {
@@ -393,8 +380,26 @@ fn roles<'a>(
         }
         sel.extend(surest);
     }
+    let mut unfit: Vec<&'a str> = vec![];
     if !has_select && sel.is_empty() {
         sel = role_select_set(&held_by);
+        // (where selects share the frames, the reading's own data lines that are none in a data line's view -
+        // ROLE_MIN changes there or more, not in the frames past chance or not between the sampling edges: a free
+        // clock's crosstalk left, a slow PWM - are left out of its readings with them: read without a select, the
+        // frames of every target, such a line kept to the clock by chance, and with the selects found it would be
+        // read as the bus's data (spixtalk-35, spimulti-46 + xtalk:0.3:01))
+        if !sel.is_empty() {
+            unfit = view
+                .channels
+                .iter()
+                .filter(|x| own.contains(&x.name))
+                .filter(|x| {
+                    let e = shortest(x.edges, k_data);
+                    e.len() >= ROLE_MIN && !is_data(&e)
+                })
+                .map(|x| x.name)
+                .collect();
+        }
     }
     (data, sel, unfit)
 }
