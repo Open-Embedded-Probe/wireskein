@@ -255,7 +255,6 @@ pub const ROLE_PHASE: f64 = 0.75; // ... of those, this share a quarter period o
 pub const ROLE_Z: f64 = 3.0; // ... and that many past chance (a half) by this many standard deviations
 pub const ROLE_MIN: usize = 8; // ... this many of them at least
 pub const ROLE_FRAMED: f64 = 0.95; // a select's windows at one level holding this share of the frames, each in one
-pub const ROLE_CS_FEWER: usize = 8; // ... the select changing this many times less than the clock samples at least
 pub const ROLE_SNUG: f64 = 0.5; // ... and this share of those windows snug at their start
 
 /// A line's view in a role: (name, its changes there, how surely it is in that role).
@@ -354,7 +353,7 @@ fn roles<'a>(
         let mut surest: Option<RoleView<'a>> = None;
         for k in select_scales(k_sel, &first, &last) {
             let e = shortest(x.edges, k);
-            if e.len() < 2 || e.len() * ROLE_CS_FEWER > bits {
+            if e.len() < 2 {
                 continue;
             }
             // (the share of the time the view keeps the line's level: a select's crosstalk pulses take little of it,
@@ -364,6 +363,14 @@ fn roles<'a>(
                 let Some(mut got) = select_holds(&e, x.initial, a, &first, &last, period) else {
                     continue;
                 };
+                // (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
+                // a selection with no clock in it is a select's too, a line toggling on its own frames few of its
+                // windows. Once the select's changes against the frames' bits, a line changing more than an eighth
+                // as often: a select of few transfers and some empty selections was none, spicsx-59, rust plan notes
+                // §74)
+                if (got.windows as f64) < SELECT_USED * level_windows(e.len(), x.initial, a) as f64 {
+                    continue;
+                }
                 got.kept = kept;
                 let count = got.held.iter().filter(|&&h| h).count();
                 let at = held_by.iter().position(|h| h.0 == x.name && h.1 == a);
@@ -439,6 +446,13 @@ struct Holds {
     snug: f64,
     /// the share of the time the view keeps the line's level (set by `roles`)
     kept: f64,
+}
+
+/// A line's windows at level `a` (its runs, the capture's first and last included) where it changes `changes` times
+/// from `initial` (Python's `staged._level_windows`).
+fn level_windows(changes: usize, initial: u8, a: u8) -> usize {
+    let n = changes + 1;
+    if initial == a { n.div_ceil(2) } else { n / 2 }
 }
 
 /// A line's windows at level `a` (Python's `staged._select_holds`): the frames they hold whole, and the share of the
@@ -1733,7 +1747,15 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             let e = |k: &str| c.evidence.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0);
             let f = e("select_frames");
             let out = (f * f * (e("covered") / 0.9).min(1.0) * e("inside") * e("single_window")).max(1e-12);
-            (c.score / out).min(0.99)
+            // (the share of the time its data lines are as captured outside the cap: a free clock at the bus's pace
+            // kept as one more data line, half of it rubbed out, read for every target and as sure as the bus
+            // without it - spixtalk/multi-147, 187, rust plan notes §74)
+            let kept = e("data_kept");
+            if kept > 0.0 {
+                (c.score / kept / out).min(0.99) * kept
+            } else {
+                0.0
+            }
         };
         // (a target's selections: the windows its transfers were read in)
         let spans = |c: &Candidate| -> Vec<(i64, i64)> {

@@ -49,7 +49,7 @@ from . import survey as survey_mod
 from .scoring import DefaultScorer, degenerate, two_values
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
-from .declarative import load_all
+from .declarative import SELECT_USED, load_all
 from .export import _hex, ten_bit
 from .rvswd import SwioPlugin
 
@@ -1177,7 +1177,6 @@ ROLE_PHASE = 0.75       # ... and of those, this share a quarter period or more 
 ROLE_Z = 3.0            # ... and that many past chance (a half) by this many standard deviations
 ROLE_MIN = 8            # ... this many of them at least
 ROLE_FRAMED = 0.95      # a select's windows at one level holding this share of the frames, each inside one
-ROLE_CS_FEWER = 8       # ... the select changing this many times less than the clock samples at least
 ROLE_SNUG = 0.5         # ... and this share of those windows snug at their start
 
 
@@ -1245,13 +1244,20 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         # windows (spivar-1035 + xtalk:0.3, spicsx); its windows hold whole frames at every scale)
         for k in _select_scales(k_sel, last - first):
             e = K.shortest_first(raw, k)
-            if len(e) < 2 or len(e) * ROLE_CS_FEWER > bits:
+            if len(e) < 2:
                 continue
             # (the share of the time the view keeps the line's level: a select's crosstalk pulses take little of it,
             # a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
             kept = same_time(x, replace(x, edges=e), int(cap.n_samples))
             for a in (0, 1):
                 got = _select_holds(e, int(x.initial), a, first, last, period)
+                # (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
+                # a selection with no clock in it is a select's too, a line toggling on its own frames few of its
+                # windows. Once the select's changes against the frames' bits, a line changing more than an eighth
+                # as often: a select of few transfers and some empty selections was none, spicsx-59, rust plan
+                # notes §74)
+                if got is not None and got[1] < SELECT_USED * _level_windows(len(e), int(x.initial), a):
+                    got = None
                 if got is not None and ((x.name, a) not in held_by
                                         or got[0].sum() > held_by[(x.name, a)][0].sum()):
                     held_by[(x.name, a)] = (*got, e, kept)
@@ -1282,6 +1288,13 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
 
 ROLE_SCALES = 3          # a select's views: at the clock's period, and twice and four times it (up to a frame)
 ROLE_SET_MAX = 8         # select-like lines tried in sets at most (a target on each: _role_select_set)
+
+
+def _level_windows(changes: int, initial: int, a: int) -> int:
+    """A line's windows at level `a` (its runs, the capture's first and last included) where it changes `changes`
+    times from `initial`."""
+    n = changes + 1
+    return (n + 1) // 2 if initial == a else n // 2
 
 
 def _select_scales(k: int, spans: np.ndarray) -> list[int]:
@@ -1647,8 +1660,14 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
 
         def adjusted(n):
+            # (the share of the time its data lines are as captured outside the cap: a free clock at the bus's pace
+            # kept as one more data line, half of it rubbed out, read for every target and as sure as the bus without
+            # it - spixtalk/multi-147, 187, rust plan notes §74)
             sb = n.metrics.get("select_boundary")
-            return float(min(0.99, n.total / sb)) if sb else float(n.total)
+            if not sb:
+                return float(n.total)
+            kept = float(n.metrics.get("data_kept", 1.0))
+            return float(min(0.99, n.total / kept / sb) * kept) if kept > 0 else 0.0
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
         cands = [x for x in cands if len(x[1])][:SHARED_MAX]
 

@@ -115,15 +115,27 @@ def _own_clock(sv, clock: str, lines) -> float:
     return f
 
 
+def _regular(t: np.ndarray, at: np.ndarray) -> tuple[int, float]:
+    """The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
+    them that length in time: within a bit of it in the clock's edges, and within half a bit of its time. A bit clock
+    rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges where 32 were sent: rust plan
+    notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time."""
+    lens = np.diff(at)
+    vals, cnt = np.unique(lens, return_counts=True)
+    slot = int(vals[np.argmax(cnt)])
+    dur = np.diff(np.asarray(t, np.int64)[at]).astype(float)
+    span = float(np.median(dur[lens == slot]))
+    ok = (np.abs(lens - slot) <= 1) & (np.abs(dur - span) <= span / slot / 2)
+    return slot, float(ok.mean())
+
+
 def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray):
     """The frames of an I2S-like stream from WS and SD sampled at the bit clock's sampling edges: (frames, metrics,
     params) or None when WS changes at no regular slot."""
     ch, runs = _runs(ws)
     if len(runs) < 4:
         return None
-    vals, cnt = np.unique(runs, return_counts=True)
-    slot = int(vals[np.argmax(cnt)])
-    regular = float(cnt.max() / len(runs))
+    slot, regular = _regular(t, ch)
     if not I2S_SLOT_MIN <= slot <= I2S_SLOT_MAX or regular < I2S_REGULAR:
         return None
     # the slots as WS has them, each starting where WS changed: whole ones only
@@ -177,7 +189,7 @@ TDM_DISTINCT = 4             # distinct slots, at least, for their padding to te
 TDM_WORD_BITS = (8, 12, 16, 20, 24, 32)   # word lengths a TDM slot carries
 
 
-def _frame_starts(fs: np.ndarray):
+def _frame_starts(t: np.ndarray, fs: np.ndarray):
     """A TDM frame sync's frame starts (at the sampling edges): where FS turns to its active level, the level of its
     shorter run (a pulse a bit or a slot long; at 50 % duty, high). (starts, frame bits, regular share, active
     level) or None."""
@@ -192,10 +204,8 @@ def _frame_starts(fs: np.ndarray):
     starts = ch[fs[ch] == active]
     if len(starts) < 3:
         return None
-    period = np.diff(starts)
-    vals, cnt = np.unique(period, return_counts=True)
-    frame = int(vals[np.argmax(cnt)])
-    return starts, frame, float(cnt.max() / len(period)), active
+    frame, regular = _regular(t, starts)
+    return starts, frame, regular, active
 
 
 def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray):
@@ -204,7 +214,7 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray):
     (DSP mode A and I2S-style TDM, `offset` 1), told by the padding as in I2S. The slot width is the one whose
     slots share padding at their end (or start); with none, 32 bits where the frame holds three or more of them.
     (frames, metrics, params) or None. A frame sync of two equal runs of up to I2S_SLOT_MAX each is I2S's."""
-    fr = _frame_starts(fs)
+    fr = _frame_starts(t, fs)
     if fr is None:
         return None
     starts, frame, regular, active = fr

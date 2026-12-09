@@ -142,12 +142,35 @@ struct Read {
     params: Map<String, Value>,
 }
 
+/// The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
+/// them that length in time: within a bit of it in the clock's edges, and within half a bit of its time (Python's
+/// `i2s._regular`). A bit clock rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges
+/// where 32 were sent: rust plan notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time.
+fn regular(t: &[i64], at: &[usize]) -> (usize, f64) {
+    let lens: Vec<usize> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    let (slot, _) = mode(&lens);
+    let dur: Vec<f64> = at.windows(2).map(|w| (t[w[1]] - t[w[0]]) as f64).collect();
+    let same: Vec<f64> = lens
+        .iter()
+        .zip(&dur)
+        .filter(|&(&l, _)| l == slot)
+        .map(|(_, &d)| d)
+        .collect();
+    let span = crate::kernels::median(&same);
+    let ok = lens
+        .iter()
+        .zip(&dur)
+        .filter(|&(&l, &d)| l.abs_diff(slot) <= 1 && (d - span).abs() <= span / slot.max(1) as f64 / 2.0)
+        .count();
+    (slot, ok as f64 / lens.len().max(1) as f64)
+}
+
 fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8]) -> Option<Read> {
     let (ch, r) = runs(ws);
     if r.len() < 4 {
         return None;
     }
-    let (slot, regular) = mode(&r);
+    let (slot, regular) = regular(t, &ch);
     if !(SLOT_MIN..=SLOT_MAX).contains(&slot) || regular < REGULAR {
         return None;
     }
@@ -240,8 +263,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
     if starts.len() < 3 {
         return None;
     }
-    let period: Vec<usize> = starts.windows(2).map(|w| w[1] - w[0]).collect();
-    let (frame, regular) = mode(&period);
+    let (frame, regular) = regular(t, &starts);
     let two_equal = mh == ml && mh <= SLOT_MAX as f64;
     if two_equal || regular < REGULAR || !(3 * SLOT_MIN..=TDM_FRAME_MAX).contains(&frame) {
         return None;
