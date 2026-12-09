@@ -383,13 +383,7 @@ pub fn drafts(ui: &mut egui::Ui, cx: &mut Ctx) {
         let r = ui.add(egui::TextEdit::singleline(&mut cx.u.settings.draft_path).desired_width(260.0));
         crate::panels::read_as(ui, &r, tr(cx, "ui.draft_path"));
     });
-    let r = ui.add(
-        egui::TextEdit::multiline(&mut cx.u.settings.draft_text)
-            .code_editor()
-            .desired_rows(10)
-            .desired_width(f32::INFINITY),
-    );
-    crate::panels::read_as(ui, &r, tr(cx, "ui.draft_text"));
+    draft_editor(ui, cx);
     if let Some(e) = &cx.u.settings.draft_error {
         ui.colored_label(pal.fail, e);
     }
@@ -419,6 +413,111 @@ pub fn drafts(ui: &mut egui::Ui, cx: &mut Ctx) {
     });
 }
 
+/// A piece of a definition's text's colour (`draft_text::tokens`; the web app's `.tk-*` the same).
+fn token_colour(pal: &crate::theme::Pal, k: wireskein_view::draft_text::TokenKind) -> egui::Color32 {
+    use wireskein_view::draft_text::TokenKind as K;
+    match k {
+        K::Comment => pal.dim,
+        K::Header => pal.accent,
+        K::Key => pal.cursor[1],
+        K::String => pal.pass,
+        K::Number => pal.warn,
+        K::Bool => pal.cursor[0],
+        K::Punct => pal.text,
+        K::Error => pal.fail,
+    }
+}
+
+/// The text of a definition coloured as TOML (`draft_text::tokens`), monospace.
+fn draft_job(text: &str, pal: &crate::theme::Pal, font: egui::FontId, wrap: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    let plain = TextFormat::simple(font.clone(), pal.text);
+    let mut at = 0;
+    for t in wireskein_view::draft_text::tokens(text) {
+        if t.start > at {
+            job.append(&text[at..t.start], 0.0, plain.clone());
+        }
+        let mut f = TextFormat::simple(font.clone(), token_colour(pal, t.kind));
+        if t.kind == wireskein_view::draft_text::TokenKind::Error {
+            f.underline = egui::Stroke::new(1.0, pal.fail);
+        }
+        job.append(&text[t.start..t.end], 0.0, f);
+        at = t.end;
+    }
+    if at < text.len() {
+        job.append(&text[at..], 0.0, plain);
+    }
+    job.wrap.max_width = wrap;
+    job
+}
+
+/// The definition's text: coloured as TOML, and what may be written at the cursor under it (`draft_text::completions`:
+/// keys, values, sections by its place), one chosen by a click or the first by Ctrl+Space (the text from where the
+/// word starts to the cursor replaced, the cursor after it).
+fn draft_editor(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let id = ui.make_persistent_id("draft_text");
+    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        ui.fonts_mut(|f| f.layout_job(draft_job(buf.as_str(), &pal, font, wrap)))
+    };
+    let out = egui::TextEdit::multiline(&mut cx.u.settings.draft_text)
+        .id(id)
+        .code_editor()
+        .desired_rows(10)
+        .desired_width(f32::INFINITY)
+        .layouter(&mut layouter)
+        .show(ui);
+    crate::panels::read_as(ui, &out.response.response, tr(cx, "ui.draft_text"));
+    if let Some(r) = out.cursor_range {
+        cx.u.settings.draft_cursor = Some(r.primary.index.0);
+    }
+    let Some(cur) = cx.u.settings.draft_cursor else {
+        return;
+    };
+    let text = &cx.u.settings.draft_text;
+    let byte = text.char_indices().nth(cur).map_or(text.len(), |(i, _)| i);
+    let comp = wireskein_view::draft_text::completions(&cx.u.settings.draft_path, text, byte);
+    let mut chosen = None;
+    if out.response.response.has_focus()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space))
+        && !comp.items.is_empty()
+    {
+        chosen = Some(0);
+    }
+    if !comp.items.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("{}:", tr(cx, "ui.draft_complete")))
+                    .color(pal.dim)
+                    .small(),
+            );
+            for (k, c) in comp.items.iter().take(16).enumerate() {
+                if ui
+                    .small_button(RichText::new(&c.label).monospace())
+                    .on_hover_text(&c.detail)
+                    .clicked()
+                {
+                    chosen = Some(k);
+                }
+            }
+        });
+    }
+    if let Some(k) = chosen {
+        let c = &comp.items[k];
+        let text = &mut cx.u.settings.draft_text;
+        text.replace_range(comp.from..byte, &c.insert);
+        let at = text[..comp.from + c.insert.len()].chars().count();
+        cx.u.settings.draft_cursor = Some(at);
+        let mut st = out.state;
+        st.cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+        st.store(ui.ctx(), id);
+        ui.ctx().memory_mut(|m| m.request_focus(id));
+    }
+}
+
 /// What the analysis settings keep while typed: a directory to add.
 #[derive(Default)]
 pub struct SettingsUi {
@@ -426,6 +525,8 @@ pub struct SettingsUi {
     /// the definition written here being edited: its place and text
     pub draft_path: String,
     pub draft_text: String,
+    /// where the cursor was in the text last (chars; None: not in it yet), for what may be written there
+    pub draft_cursor: Option<usize>,
     /// why the last one applied was refused (shown under it; the fields kept)
     pub draft_error: Option<String>,
 }

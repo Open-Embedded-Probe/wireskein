@@ -1672,6 +1672,22 @@ function check(ok, what) {
   await S(() => document.querySelector('[data-draft="protocols/link.toml"] button[title]').click());
   await S(() => document.querySelector('[data-draft="devices/i2c/my/sensor.toml"] button[title]').click());
   check(await until(() => S(() => window.__wsk.state()?.drafts?.length === 0 && !localStorage.getItem('wireskein.drafts'))), 'drafts: removed');
+  // the text coloured as TOML and what may be written at the cursor (the core's draft_text), one chosen put in
+  await typed('input[data-draft-path]', 'protocols/x.toml');
+  await S(() => {
+    const ta = document.querySelector('textarea[data-draft-text]');
+    ta.focus();
+    ta.value = 'fo';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.setSelectionRange(2, 2);
+    ta.dispatchEvent(new KeyboardEvent('keyup', { key: 'o', bubbles: true }));
+  });
+  const keyNamed = (name) => S((name) => [...document.querySelectorAll('[data-draft-complete] button')].some((b) => b.textContent === name), name);
+  check(await until(() => keyNamed('format')), 'drafts: the keys that may be written at the cursor');
+  await S(() => [...document.querySelectorAll('[data-draft-complete] button')].find((b) => b.textContent === 'format').click());
+  check(await until(() => S(() => document.querySelector('textarea[data-draft-text]').value === 'format = ')), 'drafts: one chosen put in');
+  check(await until(() => keyNamed('"wireskein-protocol/1"')), "drafts: then the values of its key");
+  check(await until(() => S(() => document.querySelector('.draft-hl .tk-key')?.textContent === 'format')), 'drafts: the text coloured');
   await page.close();
 }
 

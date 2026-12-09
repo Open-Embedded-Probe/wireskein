@@ -51,6 +51,7 @@ pub mod delay;
 pub mod derived;
 pub mod digital;
 pub mod document;
+pub mod draft_text;
 pub mod drafts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod drafts_process;

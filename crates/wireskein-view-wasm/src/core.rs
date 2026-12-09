@@ -686,6 +686,19 @@ impl Core {
             .collect()
     }
 
+    /// A definition's text as the editor shows it (`draft_text`): its pieces and what may be written at the cursor,
+    /// offsets as UTF-16 code units (the browser's): `{"tokens": [[start, end, kind]], "from", "items": [{"label",
+    /// "insert", "detail"}]}`.
+    pub fn draft_text(&self, path: &str, text: &str, cursor: usize) -> Value {
+        use wireskein_view::draft_text as dt;
+        let c = dt::completions(path, text, dt::byte_of_utf16(text, cursor));
+        json!({
+            "tokens": dt::tokens_utf16(text).iter().map(|t| json!([t.start, t.end, t.kind])).collect::<Vec<_>>(),
+            "from": dt::utf16_of(text, c.from),
+            "items": c.items,
+        })
+    }
+
     pub fn protocols(&self) -> Value {
         use wireskein_view::protocols::SettingKind;
         wireskein_view::protocols::protocols()

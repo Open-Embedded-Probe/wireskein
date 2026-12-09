@@ -1050,6 +1050,7 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ),
     ("ui.draft_device", "Device pack", "デバイスの定義"),
     ("ui.draft_apply", "Apply", "当てる"),
+    ("ui.draft_complete", "Complete (Ctrl+Space)", "補完（Ctrl+Space）"),
     ("ui.draft_edit", "Edit", "直す"),
     ("ui.draft_write", "Write into a directory…", "ディレクトリに書き出す…"),
     ("ui.draft_dialect", "Marker dialect", "マーカーの方言"),

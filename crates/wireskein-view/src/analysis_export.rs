@@ -90,8 +90,12 @@ impl ExportWork {
             Value::Object(m) => {
                 let m: Map<String, Value> = m
                     .iter()
-                    .filter(|(k, _)| !matches!(k.as_str(), "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY | crate::drafts::DIALECTS_KEY
-                    ))
+                    .filter(|(k, _)| {
+                        !matches!(
+                            k.as_str(),
+                            "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY | crate::drafts::DIALECTS_KEY
+                        )
+                    })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if m.is_empty() { Value::Null } else { Value::Object(m) }

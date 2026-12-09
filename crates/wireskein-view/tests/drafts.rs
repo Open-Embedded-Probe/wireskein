@@ -483,11 +483,25 @@ fn a_definitions_directorys_protocol_tables_run() {
     let rows = s.definition_rows();
     assert_eq!(rows[0].len(), 3);
     let link = rows[0].iter().find(|r| r.path == "protocols/demo_link.toml").unwrap();
-    let on = link.run.as_ref().unwrap().on.iter().find(|o| o.bus.starts_with("uart")).unwrap();
+    let on = link
+        .run
+        .as_ref()
+        .unwrap()
+        .on
+        .iter()
+        .find(|o| o.bus.starts_with("uart"))
+        .unwrap();
     assert!(on.shown && on.failed == 0 && on.passed as usize == n, "{on:?}");
-    assert!(link.lines(wireskein_view::Lang::En).iter().any(|(t, _)| *t == Tone::Pass));
+    assert!(
+        link.lines(wireskein_view::Lang::En)
+            .iter()
+            .any(|(t, _)| *t == Tone::Pass)
+    );
     // the telemetry table rides on CAN and LIN: on no bus here
-    let tel = rows[0].iter().find(|r| r.path == "protocols/demo_telemetry.toml").unwrap();
+    let tel = rows[0]
+        .iter()
+        .find(|r| r.path == "protocols/demo_telemetry.toml")
+        .unwrap();
     assert!(tel.run.as_ref().unwrap().on.is_empty());
     // a draft of the same name: declared twice, said in its row
     let text = std::fs::read_to_string(example("demo_link.toml")).unwrap();
@@ -503,13 +517,25 @@ fn a_definitions_directorys_protocol_tables_run() {
     // a directory of its own: its table changed on the disk, read again when analysed again
     let dir = std::env::temp_dir().join(format!("wireskein-defs-tables-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("protocols")).unwrap();
-    std::fs::write(dir.join("protocols/link.toml"), text.replace("examples.demo_link", "my.link")).unwrap();
-    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()])).unwrap();
+    std::fs::write(
+        dir.join("protocols/link.toml"),
+        text.replace("examples.demo_link", "my.link"),
+    )
+    .unwrap();
+    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()]))
+        .unwrap();
     run_jobs(&mut s);
     assert_eq!(layer(&s, "examples.demo_link"), 0);
     assert_eq!(layer(&s, "my.link"), n);
-    std::fs::write(dir.join("protocols/link.toml"), text.replace("examples.demo_link", "my.other")).unwrap();
-    s.apply(Command::Analyze { hints: s.analysis_hints() }).unwrap();
+    std::fs::write(
+        dir.join("protocols/link.toml"),
+        text.replace("examples.demo_link", "my.other"),
+    )
+    .unwrap();
+    s.apply(Command::Analyze {
+        hints: s.analysis_hints(),
+    })
+    .unwrap();
     run_jobs(&mut s);
     assert_eq!(layer(&s, "my.link"), 0);
     assert_eq!(layer(&s, "my.other"), n);
@@ -526,7 +552,10 @@ fn a_definitions_directorys_protocol_tables_run() {
     .unwrap();
     run_jobs(&mut s);
     assert_eq!(layer(&s, "examples.demo_link"), n);
-    assert_eq!(s.definition_rows()[0][0].run.as_ref().unwrap().path, "examples/protocols/demo_link.toml");
+    assert_eq!(
+        s.definition_rows()[0][0].run.as_ref().unwrap().path,
+        "examples/protocols/demo_link.toml"
+    );
 }
 
 /// A UART line at 100 ticks a bit (10 MHz: 100 kbaud) sending these lines of text one after another, encoded here
@@ -659,10 +688,16 @@ fn a_marker_dialect_put_on_the_recording() {
     let dir = std::env::temp_dir().join(format!("wireskein-defs-markers-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("markers")).unwrap();
     std::fs::write(dir.join("markers/cases.toml"), text).unwrap();
-    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()])).unwrap();
+    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()]))
+        .unwrap();
     run_jobs(&mut s);
     let d = s.definition_rows();
-    assert_eq!(d[0][0].lines(wireskein_view::Lang::En)[1].0, Tone::Pass, "{:?}", d[0][0]);
+    assert_eq!(
+        d[0][0].lines(wireskein_view::Lang::En)[1].0,
+        Tone::Pass,
+        "{:?}",
+        d[0][0]
+    );
     let l = s.draft_rows()[0].lines(wireskein_view::Lang::En);
     assert!(l[1].0 == Tone::Fail && l[1].1.contains("declared twice"), "{l:?}");
     std::fs::remove_dir_all(&dir).ok();

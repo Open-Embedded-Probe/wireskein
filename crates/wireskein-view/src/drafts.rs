@@ -188,7 +188,10 @@ pub fn check(path: &str, text: &str) -> Result<DraftKind, String> {
             for m in markers.into_iter().flatten() {
                 let a = m.get("action").and_then(|v| v.as_str()).unwrap_or("");
                 if !ACTIONS.contains(&a) {
-                    return Err(format!("{path}: a marker's action is one of {}: {a:?}", ACTIONS.join(", ")));
+                    return Err(format!(
+                        "{path}: a marker's action is one of {}: {a:?}",
+                        ACTIONS.join(", ")
+                    ));
                 }
             }
             // its patterns as the segments read them (Rust's regex)
@@ -414,10 +417,7 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
                 None => levels.push((name, vec![m])),
             }
         }
-        if let Some(l) = part["claims"]
-            .get_mut(k)
-            .and_then(|c| c["layers"].as_object_mut())
-        {
+        if let Some(l) = part["claims"].get_mut(k).and_then(|c| c["layers"].as_object_mut()) {
             for (name, msgs) in levels {
                 l.insert(name, json!({ "messages": msgs }));
             }

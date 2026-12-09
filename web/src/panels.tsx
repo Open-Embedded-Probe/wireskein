@@ -3,7 +3,7 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { cmd, draftTemplates, keysChanged, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
+import { cmd, draftInfo, draftTemplates, keysChanged, type DraftInfo, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
@@ -678,15 +678,7 @@ function Drafts() {
         <span>{t('ui.draft_path')}:</span>
         <input data-draft-path class="grow mono" value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
       </label>
-      <textarea
-        data-draft-text
-        class="draft-text mono"
-        aria-label={t('ui.draft_text')}
-        rows={12}
-        spellcheck={false}
-        value={text()}
-        onInput={(e) => setText(e.currentTarget.value)}
-      />
+      <DraftEditor path={path()} text={text()} setText={setText} />
       <Show when={why()}><p class="small error" data-draft-error>{why()}</p></Show>
       <div class="row wrap">
         <button
@@ -698,6 +690,106 @@ function Drafts() {
         </button>
       </div>
     </div>
+  );
+}
+
+/** A definition's text: a text field over its text coloured as TOML (the core's `draft_text` pieces, `.tk-*`), and
+ * what may be written at the cursor under it (keys, values, sections by its place), one chosen by a click or the
+ * first by Ctrl+Space (the word before the cursor replaced, the cursor after it), as the desktop app's. */
+function DraftEditor(p: { path: string; text: string; setText: (s: string) => void }) {
+  let ta!: HTMLTextAreaElement;
+  let pre!: HTMLPreElement;
+  const [info, setInfo] = createSignal<(DraftInfo & { text: string; path: string }) | null>(null);
+  let asked = 0;
+  const ask = () => {
+    const n = ++asked;
+    const [path, text] = [p.path, p.text];
+    const cur = ta ? ta.selectionStart : text.length;
+    void draftInfo(path, text, cur).then((x) => n === asked && setInfo({ ...x, text, path }));
+  };
+  createEffect(
+    () => [p.text, p.path],
+    () => ask(),
+  );
+  // the pieces as spans (none while the pieces are another text's)
+  const shown = () => {
+    const x = info();
+    const s = p.text;
+    if (!x || x.text !== s) return [s, '\n'];
+    const out: (string | HTMLElement)[] = [];
+    let at = 0;
+    for (const [a, b, kind] of x.tokens) {
+      if (a > at) out.push(s.slice(at, a));
+      const span = document.createElement('span');
+      span.className = `tk-${kind}`;
+      span.textContent = s.slice(a, b);
+      out.push(span);
+      at = b;
+    }
+    out.push(s.slice(at) + '\n');
+    return out;
+  };
+  const items = () => {
+    const x = info();
+    return x && x.text === p.text && x.path === p.path && document.activeElement === ta ? x.items.slice(0, 16) : [];
+  };
+  const complete = (k: number) => {
+    const x = info();
+    const c = x?.items[k];
+    if (!x || !c || x.text !== p.text) return;
+    const cur = ta.selectionStart;
+    const s = p.text;
+    p.setText(s.slice(0, x.from) + c.insert + s.slice(cur));
+    const at = x.from + c.insert.length;
+    queueMicrotask(() => {
+      ta.focus();
+      ta.setSelectionRange(at, at);
+      ask();
+    });
+  };
+  return (
+    <>
+      <div class="draft-edit">
+        <pre class="draft-hl mono" aria-hidden="true" ref={pre}>{shown()}</pre>
+        <textarea
+          ref={ta}
+          data-draft-text
+          class="draft-text mono"
+          aria-label={t('ui.draft_text')}
+          rows={12}
+          wrap="off"
+          spellcheck={false}
+          value={p.text}
+          onInput={(e) => p.setText(e.currentTarget.value)}
+          onScroll={() => {
+            pre.scrollTop = ta.scrollTop;
+            pre.scrollLeft = ta.scrollLeft;
+          }}
+          onKeyUp={(e) => !e.ctrlKey && !e.metaKey && ask()}
+          onClick={ask}
+          onFocus={ask}
+          onBlur={() => setInfo((x) => (x ? { ...x } : x))}
+          onKeyDown={(e) => {
+            if (e.key === ' ' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              complete(0);
+            }
+          }}
+        />
+      </div>
+      <Show when={items().length}>
+        <div class="row wrap" data-draft-complete>
+          <span class="dim small">{t('ui.draft_complete')}:</span>
+          <For each={items()}>
+            {(c, k) => (
+              <button class="mono small" title={c.detail} onMouseDown={(e) => e.preventDefault()} onClick={() => complete(k())}>
+                {c.label}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
   );
 }
 

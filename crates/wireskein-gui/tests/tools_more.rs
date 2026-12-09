@@ -1178,6 +1178,21 @@ fn definitions_written_in_the_settings() {
     h.run_steps(3);
     assert_eq!(h.state().s.drafts.len(), 2);
     assert_eq!(h.state().config.drafts.len(), 2);
+    // what may be written at the cursor (§18.148): a protocol's keys, one clicked put in with the cursor after it,
+    // then the values of that key; the text coloured (its layout job's pieces)
+    front(&mut h, Tab::AnalysisSettings);
+    h.state_mut().u.settings.draft_path = "protocols/x.toml".into();
+    h.state_mut().u.settings.draft_text = "fo".into();
+    h.state_mut().u.settings.draft_cursor = Some(2);
+    h.run_steps(3);
+    h.get_by_label("Complete (Ctrl+Space):");
+    press(&mut h, "format");
+    h.run_steps(3);
+    assert_eq!(h.state().u.settings.draft_text, "format = ");
+    assert_eq!(h.state().u.settings.draft_cursor, Some(9));
+    press(&mut h, "\"wireskein-protocol/1\"");
+    h.run_steps(3);
+    assert_eq!(h.state().u.settings.draft_text, "format = \"wireskein-protocol/1\"");
     // in Japanese too
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     front(&mut h, Tab::AnalysisSettings);

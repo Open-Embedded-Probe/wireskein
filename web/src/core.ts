@@ -490,6 +490,15 @@ export const keysList = () => request<{ id: string; label: string; keys: string[
 export const protocols = () => request<Protocol[]>({ t: 'protocols' });
 /** The starting points of a definition written here (the core's `drafts::TEMPLATES`). */
 export const draftTemplates = () => request<{ key: string; path: string; text: string }[]>({ t: 'draft_templates' });
+/** A definition's text as the editor shows it (the core's `draft_text`): its pieces and what may be written at the
+ * cursor, offsets in UTF-16 code units. */
+export interface DraftInfo {
+  tokens: [number, number, string][];
+  from: number;
+  items: { label: string; insert: string; detail: string }[];
+}
+export const draftInfo = (path: string, text: string, cursor: number) =>
+  request<DraftInfo>({ t: 'draft_text', path, text, cursor });
 export const rangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'range', capId });
 /** The core's state now (`take`: the screen keeps it as the tab's, `frontStateNow`). */

@@ -1020,3 +1020,56 @@ textarea.draft-text {
   resize: vertical;
   font-size: 12px;
 }
+/* the text field over its text coloured (the same font, padding and border, so the two lie on one another) */
+.draft-edit {
+  position: relative;
+}
+.draft-edit pre.draft-hl,
+.draft-edit textarea.draft-text {
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+  box-sizing: border-box;
+}
+.draft-edit pre.draft-hl {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--text);
+  background: var(--raise);
+  border-color: transparent;
+}
+.draft-edit textarea.draft-text {
+  position: relative;
+  color: transparent;
+  background: transparent;
+  caret-color: var(--text);
+}
+.tk-comment {
+  color: var(--dim);
+}
+.tk-header {
+  color: var(--accent);
+}
+.tk-key {
+  color: var(--cur-b);
+}
+.tk-string {
+  color: var(--pass);
+}
+.tk-number {
+  color: var(--warn);
+}
+.tk-bool {
+  color: var(--cur-a);
+}
+.tk-error {
+  color: var(--err);
+  text-decoration: underline wavy;
+}
