@@ -13,7 +13,7 @@ from .stack import Node, Stream
 
 SYNC_TICKS = 56
 TICK_S = (2.5e-6, 100e-6)
-NIBBLE = (11.5, 27.5)          # a nibble's ticks (12 to 27)
+NIBBLE = (11.5, 27.5)          # a nibble's ticks (12 to 27; 27.5 rounds to 28, no nibble: the top end left out)
 EVIDENCE_BITS = 8
 SENT_TICK_TOL = 0.05       # a message's tick within this share of the median: the same sensor's
 SENT_MIN = 6               # messages checking, at least (a sensor sends on and on)
@@ -58,7 +58,7 @@ def messages(ch, n: int, rate: float) -> list[dict]:
     nib_ok = np.ones(len(d) - 3, bool)
     for k in (1, 2, 3):
         r = d[k:len(d) - 3 + k] / tick_all[:len(d) - 3]
-        nib_ok &= (r >= NIBBLE[0]) & (r <= NIBBLE[1])
+        nib_ok &= (r >= NIBBLE[0]) & (r < NIBBLE[1])
     syncs = np.flatnonzero(ok_tick[:len(d) - 3] & nib_ok)
     if not len(syncs):
         return []
@@ -66,14 +66,14 @@ def messages(ch, n: int, rate: float) -> list[dict]:
     while i + 3 < len(d):
         tick = d[i] / SYNC_TICKS
         nxt = d[i + 1:i + 4] / tick
-        if not (TICK_S[0] * rate <= tick <= TICK_S[1] * rate) or not np.all((nxt >= NIBBLE[0]) & (nxt <= NIBBLE[1])):
+        if not (TICK_S[0] * rate <= tick <= TICK_S[1] * rate) or not np.all((nxt >= NIBBLE[0]) & (nxt < NIBBLE[1])):
             k = int(np.searchsorted(syncs, i + 1))
             if k >= len(syncs):
                 break
             i = int(syncs[k])
             continue
         j, nib = i + 1, []
-        while j < len(d) and NIBBLE[0] <= d[j] / tick <= NIBBLE[1] and len(nib) < 9:
+        while j < len(d) and NIBBLE[0] <= d[j] / tick < NIBBLE[1] and len(nib) < 9:
             nib.append(int(round(d[j] / tick)) - 12)
             j += 1
         # the next sync (or a pause before it) ends the message

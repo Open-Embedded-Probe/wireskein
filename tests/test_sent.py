@@ -43,3 +43,20 @@ def test_messages():
     (c,) = [c for c in ex["claims"] if c["verdict"] in ("confirmed", "likely")]
     assert c["protocol"] == "sent" and c["params"]["data_nibbles"] == 6
     assert [m["data"] for m in c["result"]["messages"] if m["ok"]] == want
+
+
+def test_a_pulse_of_27_5_ticks_is_no_nibble():
+    """A sync of 224 samples (a tick of 4) and pulses of 110: 27.5 ticks, rounded to 28, read once as a nibble of 16
+    (the CRC's table out of its 16, in either engine). No nibble now, and nothing raised."""
+    w, t = gen.Wave(1), 1e-3
+    for _ in range(12):
+        for d in (224, 110, 110, 110, 110, 110):
+            w.set(t, 0)
+            w.set(t + 10e-6, 1)
+            t += d * 1e-6
+    w.set(t, 0)
+    w.set(t + 10e-6, 1)
+    cap = gen.quantize({"S": w}, 1e6, t + 1e-3, np.random.default_rng(0))
+    from wireskein._engine import sent
+    assert all(max(m["data"], default=0) < 16 for m in sent.messages(cap.channels[0], cap.n_samples, cap.rate))
+    decode.export(decode.analyze(cap), cap)

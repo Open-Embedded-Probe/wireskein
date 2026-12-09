@@ -22,7 +22,7 @@ import sys
 import time
 import tomllib
 import traceback
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -108,6 +108,7 @@ _EXTRA: list[str] = []
 TIMEOUT_S = 60.0        # one algorithm on one case: past this it is stopped and recorded as timed out (a case that
                         # needs longer wants its algorithm, or its data, looked at again)
 MAX_TIMEOUTS = 10       # timeouts in one run (one shard) past which the rest is not run: something is broken
+STALL_MIN_S = 600.0     # no case back from the workers for max(4 timeouts, this): one died, the run stops (not waits)
 _TIMEOUT = TIMEOUT_S
 
 
@@ -179,7 +180,11 @@ def _work(job):
                 r["error"] = f"timeout: stopped after {_TIMEOUT:g} s"
                 r["timeout"] = True
                 r["rows"] = []
-            except Exception as e:  # noqa: BLE001 - an algorithm's failure is a result
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:  # noqa: BLE001 - an algorithm's failure is a result; the Rust core's panic
+                # (pyo3's PanicException) is a BaseException: let through, it ended the worker and the run waited
+                # on its case for ever
                 r["cpu"], r["seconds"] = time.process_time() - c1, time.perf_counter() - t1
                 r["error"] = f"{type(e).__name__}: {e}"
                 r["trace"] = traceback.format_exc(limit=4)
@@ -253,6 +258,15 @@ def machine() -> dict:
                        f"{os.environ.get('GITHUB_RUN_ID')}"} or None}
 
 
+def _say_error(text: str) -> None:
+    """A case's or an algorithm's error, said as it comes: on GitHub Actions an annotation too (the run's page
+    shows it; a line among hundreds of progress lines went unseen)."""
+    line = text.splitlines()[0][:300] if text else text
+    print(f"  error: {line}", file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::error title=bench error::{line}", flush=True)
+
+
 def run(stage_names: list[str], algos_by_stage: dict[str, list], dsets: list[tuple[str, str, str, str]],
         jobs: int, note: str, extra: list[str], label: str = "", memory: bool = False,
         shard: tuple[int, int] | None = None, run_id: str | None = None, timeout: float = TIMEOUT_S,
@@ -290,15 +304,34 @@ def run(stage_names: list[str], algos_by_stage: dict[str, list], dsets: list[tup
     with (runs_dir / f"{stem}.jsonl").open("w") as fh, \
             mp.get_context("fork").Pool(jobs, _init, (extra, timeout)) as pool:
         timeouts = 0
-        for k, out in enumerate(pool.imap_unordered(_work, work, chunksize=1), 1):
+        it = pool.imap_unordered(_work, work, chunksize=1)
+        left = Counter((str(w[0]).rsplit("/", 1)[-1], w[2]) for w in work)   # (file, chain): the cases not back
+        # no case back for this long: a worker died (a crash outside Python) and its case never comes; the run stops
+        # and says which cases did not come back, in place of waiting for ever
+        stall = max(4 * timeout, STALL_MIN_S) if timeout else None
+        for k in range(1, len(work) + 1):
+            try:
+                out = it.next(stall)
+            except mp.TimeoutError:
+                gone = sorted(f"{f}+{c}" if c else f for (f, c), m in left.items() if m > 0)
+                meta["stalled"] = {"after": k - 1, "seconds": stall, "cases": gone[:50]}
+                _say_error(f"stopped: no case back in {stall:g} s after {k - 1} of {len(work)} (a worker died?); "
+                           f"not back: {', '.join(gone[:10])}{' ...' if len(gone) > 10 else ''}")
+                pool.terminate()
+                break
+            left[(out["from"][0].rsplit("/", 1)[-1], out["from"][2]) if "from" in out
+                 else (out["case"], out.get("chain"))] -= 1
             fh.write(json.dumps(out, default=_json) + "\n")
             if "error" in out:
-                print(f"  case {out['case']}: {out['error']}", file=sys.stderr)
+                _say_error(f"{out['case']}: {out['error']}")
+            for r in out.get("results", []):
+                if "error" in r and not r.get("timeout"):
+                    _say_error(f"{out['case']} {r['stage']}/{r['algo']}: {r['error']}")
             timeouts += sum(1 for r in out.get("results", []) if r.get("timeout"))
             if max_timeouts and timeouts > max_timeouts:
                 # something is broken (an algorithm far slower than it was): the rest would only spend the limit
                 meta["aborted"] = f"{timeouts} timeouts after {k} of {len(work)} cases: the rest not run"
-                print(f"  stopped: {meta['aborted']}", file=sys.stderr)
+                _say_error(f"stopped: {meta['aborted']}")
                 pool.terminate()
                 break
             if k % 20 == 0 or k == len(work):

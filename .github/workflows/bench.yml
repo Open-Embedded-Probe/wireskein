@@ -257,6 +257,8 @@ jobs:
             uv run "${UVR[@]}" python bench/report.py --run "$RUN_ID"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # the errors at the top of the run's page (annotations) and in the summary: not only in a shard's log
+          uv run "${UVR[@]}" python bench/errors.py "$RUN_ID" "$WSBENCH_RESULTS/runs" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the run
         uses: actions/upload-artifact@v7

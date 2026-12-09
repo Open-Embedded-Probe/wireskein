@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 const SYNC_TICKS: f64 = 56.0;
 const TICK_S: (f64, f64) = (2.5e-6, 100e-6);
-const NIBBLE: (f64, f64) = (11.5, 27.5);
+const NIBBLE: (f64, f64) = (11.5, 27.5); // 12 to 27 ticks: the top end left out, 27.5 rounds to 28, no nibble
 const TICK_TOL: f64 = 0.05; // a message's tick within this share of the median: the same sensor's
 const MIN: usize = 6; // messages checking, at least
 const GOOD: f64 = 0.8; // messages of one tick and length whose CRC holds, this share of all at least
@@ -84,7 +84,7 @@ fn messages(ch: &Channel, rate: f64) -> Vec<Msg> {
         return vec![];
     }
     let in_tick = |t: f64| t >= TICK_S.0 * rate && t <= TICK_S.1 * rate;
-    let in_nib = |r: f64| (NIBBLE.0..=NIBBLE.1).contains(&r);
+    let in_nib = |r: f64| (NIBBLE.0..NIBBLE.1).contains(&r);
     // where a sync may be: 56 ticks of SENT's range followed by three nibbles
     let syncs: Vec<usize> = (0..d.len() - 3)
         .filter(|&i| {
@@ -346,5 +346,25 @@ mod tests {
             assert_eq!(c.evidence["explained"], 1.0);
             assert_eq!(c.evidence["ok"], 10);
         }
+    }
+
+    #[test]
+    fn a_pulse_of_27_5_ticks_is_no_nibble() {
+        // a sync of 224 samples (a tick of 4 samples) then pulses of 110 samples: 27.5 ticks, rounded to 28, a nibble
+        // of 16 once (the CRC's table read out of its 16)
+        let mut e = vec![];
+        let mut t = 1000i64;
+        for _ in 0..12 {
+            for d in [224, 110, 110, 110, 110, 110] {
+                e.push(t);
+                e.push(t + 10);
+                t += d;
+            }
+        }
+        e.push(t);
+        e.push(t + 10);
+        let v = View::new(1e6, t + 1000, vec![Channel::new("S", 1, &e)]).unwrap();
+        let _ = candidates(&v);
+        assert!(messages(&Channel::new("S", 1, &e), 1e6).iter().all(|m| m.data_len <= 6));
     }
 }
