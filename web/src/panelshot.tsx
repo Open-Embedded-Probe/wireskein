@@ -3,10 +3,12 @@
 // CSS px unless given; the one shown on the screen, if any, stays as it is and keeps its tool on), left to take the
 // core's state for a few passes (a tool turned on, the persistence's grid asked for its size), then copied (the
 // canvases as images, the fields' values) into an SVG's foreignObject with the page's style sheets and painted on a
-// 2D canvas. Only the tab in front: its panels read the state the screen shows.
+// 2D canvas. A tab behind is brought to the front for it and the one in front before brought back (its panels read the
+// state, the lists and the frames the screen takes from the tab in front: shown on the screen while the picture is
+// made); one picture at a time.
 
 import { render } from '@solidjs/web';
-import { activeKey, frontStateNow, st, t, tabKeyAt } from './core';
+import { frontStateNow, st, switchTab, t, tabKeyAt, tabsInfo } from './core';
 import { PANELS, type Single } from './dock';
 import { TerminalPanel } from './terminal';
 
@@ -99,12 +101,35 @@ function styleText() {
   return out.join('\n').replaceAll(']]>', ']]\\>');
 }
 
-/** A panel of the tab in front as a PNG (`image/png` Blob); a ShotError for another name (400) or a tab behind (409). */
+/** The pictures one after another (a tab brought to the front for one is not switched by another). */
+let queue: Promise<unknown> = Promise.resolve();
+
+/** A panel of a tab (the one in front unless given) as a PNG (`image/png` Blob); a ShotError for another name (400)
+ * or no such tab (404). A tab behind is brought to the front while it is made, then the one in front before. */
 export async function panelShot(ask: PanelAsk): Promise<Blob> {
   const what = parse(ask.panel);
   const key = tabKeyAt(ask.tab);
   if (key === null) throw new ShotError(404, `no tab ${ask.tab}`);
-  if (key !== activeKey()) throw new ShotError(409, 'panel: only of the tab in front (switch to it first)');
+  const run = queue.then(() => shotOf(key, what, ask));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function shotOf(key: number, what: { single: Single } | { term: number }, ask: PanelAsk): Promise<Blob> {
+  const back = tabKeyAt() as number;
+  if (key !== back) {
+    switchTab(key);
+    await frontStateNow();
+  }
+  try {
+    return await shotInFront(what, ask);
+  } finally {
+    // the one in front before brought back, unless the user switched meanwhile or it is gone
+    if (key !== back && tabKeyAt() === key && tabsInfo().some((x) => x.key === back)) switchTab(back);
+  }
+}
+
+async function shotInFront(what: { single: Single } | { term: number }, ask: PanelAsk): Promise<Blob> {
   const scale = Math.min(Math.max(ask.scale ?? (window.devicePixelRatio || 1), 0.5), 4);
   const w = Math.round(Math.min(Math.max(ask.width ?? 800, 40), MAX_SIDE / scale));
   const h = Math.round(Math.min(Math.max(ask.height ?? 600, 40), MAX_SIDE / scale));

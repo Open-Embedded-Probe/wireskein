@@ -175,7 +175,8 @@ export const api = {
     return tabsInfo();
   },
   screenshot: (ask: ShotAsk = {}) => screenshot(ask),
-  /** A panel of the tab in front as PNG (as `GET /api/screenshot?panel=`: the desktop app's names). */
+  /** A panel of a tab as PNG (as `GET /api/screenshot?panel=`: the desktop app's names; a tab behind is brought to
+   * the front while it is made). */
   panelShot: (ask: PanelAsk) => panelShot(ask),
   /** The picture saved as a download. */
   saveScreenshot: async (ask: ShotAsk = {}, name = 'wireskein-view.png') => download(name, await screenshot(ask), 'image/png'),

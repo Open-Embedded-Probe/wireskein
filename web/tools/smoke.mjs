@@ -974,6 +974,16 @@ function check(ok, what) {
   check(await until(() => S(() => window.__wsk.tabs().length === 2 && window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: a second recording in a tab of its own');
   check(await until(async () => (await colours(page)) > 4), 'tabs: the second drawn');
   check(await S(() => document.querySelectorAll('nav.tabs .tab').length === 2), 'tabs: the bar shows both');
+  // a panel of the tab behind: brought to the front while it is made, then the one in front again
+  const behind = await S(async (k) => {
+    const index = window.__wsk.tabs().indexOf(k);
+    const r = await window.wireskein.request('GET', `/api/screenshot?panel=pattern&tab=${index}&width=480&height=320&scale=1`);
+    if (r.status !== 200) return { status: r.status, error: r.body?.error };
+    const im = await createImageBitmap(r.body);
+    return { type: r.body.type, w: im.width, h: im.height, front: window.__wsk.activeTab() !== k };
+  }, first);
+  check(behind.type === 'image/png' && behind.w === 480 && behind.h === 320 && behind.front, `tabs: a panel of the tab behind drawn, the other still in front (${JSON.stringify(behind)})`);
+  check(await until(() => S(() => window.__wsk.state()?.doc?.title === 'mixed-0.wireskein')), 'tabs: the state shown again the one in front');
   await S((k) => window.__wsk.switchTab(k), first);
   check(await until(() => S(() => window.__wsk.state()?.doc?.title === 'mixed-1.wireskein' && window.__wsk.state()?.tools?.pattern?.count > 0)), 'tabs: switched back, the first as it was (its pattern hits)');
   check(await until(async () => (await colours(page)) > 4), 'tabs: the first drawn again');
