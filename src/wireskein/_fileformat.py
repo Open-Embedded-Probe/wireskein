@@ -736,6 +736,9 @@ VERDICTS, VERDICTS_FORMAT = "verify/verdicts.json", "wireskein-verdicts/1"   # a
 VIEW_ANALYSIS, VIEW_ANALYSIS_FORMAT = "view/analysis.json", "wireskein-view-analysis/1"
 # the callouts a viewer put over the waves (§5.10)
 VIEW_CALLOUTS, VIEW_CALLOUTS_FORMAT = "view/callouts.json", "wireskein-view-callouts/1"
+# the mask a viewer tests the persistence's sweeps against (§5.11)
+VIEW_MASK, VIEW_MASK_FORMAT = "view/mask.json", "wireskein-view-mask/1"
+MASK_POLYGONS_MAX, MASK_CORNERS_MAX = 32, 256
 
 
 def markers(path: str | Path) -> list[dict]:
@@ -752,6 +755,67 @@ def markers(path: str | Path) -> list[dict]:
     if bad:
         raise ValueError(f"{path}: markers of a part the file does not have (of {n}): {bad[:3]}")
     return out
+
+
+def view_mask(path: str | Path) -> dict | None:
+    """The mask a viewer keeps with the recording (wireskein-format §5.11), as `view_mask_of` reads it; None when
+    the file has none."""
+    data = get(path, VIEW_MASK)
+    return None if data is None else view_mask_of(data)
+
+
+def view_mask_of(data: bytes) -> dict | None:
+    """A `view/mask.json` entry read as WireSkein's GUI reads it (wireskein-view's `mask::MaskFile::from_value`):
+    {"line": str | None, "band": bool, "y_tol": float | None, "x_tol": float | None, "kept": {"line", "span", "lo",
+    "hi"} | None, "polygons": [[[x, y], ...], ...]}, what does not read left out as if it were not there (a reach not
+    a number at or above 0, a band kept whose edges are not of one length of finite numbers, a polygon not of 3 to
+    256 finite corners each across the sweep 0 to 1; 32 polygons at most). None: not JSON, another format, or its
+    `mask` not an object."""
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or doc.get("format") != VIEW_MASK_FORMAT or not isinstance(doc.get("mask"), dict):
+        return None
+    m = doc["mask"]
+
+    def num(v):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+    def reach(k):
+        v = num(m.get(k))
+        return v if v is not None and v >= 0 else None
+
+    def corners(p):
+        if not isinstance(p, list) or not 3 <= len(p) <= MASK_CORNERS_MAX:
+            return None
+        out = []
+        for c in p:
+            xy = [num(x) for x in c] if isinstance(c, list) and len(c) == 2 else [None]
+            if None in xy or not 0 <= xy[0] <= 1:
+                return None
+            out.append(xy)
+        return out
+
+    kept = m.get("kept")
+    if isinstance(kept, dict):
+        lo, hi, span = kept.get("lo"), kept.get("hi"), num(kept.get("span"))
+        edges = [num(x) for x in lo + hi] if isinstance(lo, list) and isinstance(hi, list) else [None]
+        ok = (isinstance(kept.get("line"), str) and span is not None and span > 0 and lo and len(lo) == len(hi)
+              and None not in edges)
+        kept = {"line": kept["line"], "span": span, "lo": edges[:len(lo)], "hi": edges[len(lo):]} if ok else None
+    else:
+        kept = None
+    polys = [c for c in map(corners, m.get("polygons") if isinstance(m.get("polygons"), list) else [])
+             if c is not None][:MASK_POLYGONS_MAX]
+    return {
+        "line": m["line"] if isinstance(m.get("line"), str) else None,
+        "band": m["band"] if isinstance(m.get("band"), bool) else True,
+        "y_tol": reach("y_tol"),
+        "x_tol": reach("x_tol"),
+        "kept": kept,
+        "polygons": polys,
+    }
 
 
 def add_markers(path: str | Path, items: list[dict], by: str) -> None:

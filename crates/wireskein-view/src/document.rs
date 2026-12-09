@@ -151,6 +151,9 @@ pub struct Document {
     /// the measurements' quantities shown and limits kept in the file (`view/measures.json`'s, wireskein-format §5.7:
     /// `limits::MeasureSetup` as JSON), and the ones written with the markers at the next save
     pub view_measures: Option<Value>,
+    /// the mask the persistence's sweeps are tested against kept in the file (`view/mask.json`'s `mask`,
+    /// wireskein-format §5.11: `mask::MaskFile`), and then the session's as it changes; written with the markers
+    pub view_mask: Option<Value>,
     /// the ranges analyzed alone kept in the file (`view/analysis.json`'s `ranges`, wireskein-format §5.9: `[{"part",
     /// "t", "end"}]`, every part's), and the ones written with the markers at the next save (the session keeps this
     /// part's here as it changes: `set_analysis_range`)
@@ -281,6 +284,7 @@ impl Document {
             view_layout: None,
             view_hints: None,
             view_measures: None,
+            view_mask: None,
             view_analysis: None,
             callouts: Default::default(),
             lost_doc: cap.lost.clone(),
@@ -339,7 +343,7 @@ impl Document {
             }
         }
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
-        let (mut view_measures, mut view_analysis) = (None, None);
+        let (mut view_measures, mut view_analysis, mut view_mask) = (None, None, None);
         let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
@@ -361,6 +365,9 @@ impl Document {
             callouts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_CALLOUTS)
                 .ok()
                 .and_then(|d| wireskein_io::markers::view_callouts_of(&d));
+            view_mask = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_MASK)
+                .ok()
+                .and_then(|d| mask_value(&d));
             alignment = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::ALIGNMENT)
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok());
@@ -373,6 +380,7 @@ impl Document {
         d.view_layout = view_layout;
         d.view_hints = view_hints;
         d.view_measures = view_measures;
+        d.view_mask = view_mask;
         d.keep_analysis(view_analysis);
         d.keep_callouts(callouts);
         d.alignment = alignment;
@@ -408,7 +416,7 @@ impl Document {
         let cap = wireskein_io::read(path)?;
         let (mut markers, mut notes) = (vec![], vec![]);
         let (mut view_layout, mut alignment, mut view_hints) = (None, None, None);
-        let (mut view_measures, mut view_analysis) = (None, None);
+        let (mut view_measures, mut view_analysis, mut view_mask) = (None, None, None);
         let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
         if cap.kind == wireskein_io::Kind::WireSkein {
@@ -425,6 +433,8 @@ impl Document {
                     view_analysis = analysis_value(&data);
                 } else if name == wireskein_io::markers::VIEW_CALLOUTS {
                     callouts = wireskein_io::markers::view_callouts_of(&data);
+                } else if name == wireskein_io::markers::VIEW_MASK {
+                    view_mask = mask_value(&data);
                 } else if name == wireskein_io::markers::ALIGNMENT {
                     alignment = serde_json::from_slice(&data).ok();
                 } else if name == wireskein_io::markers::VERDICTS {
@@ -440,6 +450,7 @@ impl Document {
         d.view_layout = view_layout;
         d.view_hints = view_hints;
         d.view_measures = view_measures;
+        d.view_mask = view_mask;
         d.keep_analysis(view_analysis);
         d.keep_callouts(callouts);
         d.alignment = alignment;
@@ -505,6 +516,7 @@ impl Document {
             view_layout: None,
             view_hints: None,
             view_measures: None,
+            view_mask: None,
             view_analysis: None,
             callouts: Default::default(),
             lost_doc: vec![],
@@ -541,6 +553,7 @@ impl Document {
                 d.carried = self.carried.clone();
                 d.view_hints = self.view_hints.clone();
                 d.view_measures = self.view_measures.clone();
+                d.view_mask = self.view_mask.clone();
                 d.keep_analysis(self.view_analysis.clone());
                 d.keep_callouts(Some(self.callouts.to_file(Some(self.part_number()))));
                 d.verdicts = self.verdicts.clone();
@@ -1127,6 +1140,14 @@ impl Document {
                 wireskein_io::markers::view_measures_entry(&j),
             ));
         }
+        // the mask (§5.11), when there is or was one
+        if let Some(m) = &self.view_mask {
+            let j = J::parse(&m.to_string())?;
+            out.push((
+                wireskein_io::markers::VIEW_MASK,
+                wireskein_io::markers::view_mask_entry(&j),
+            ));
+        }
         Ok(out)
     }
 
@@ -1229,6 +1250,12 @@ impl Document {
 /// A `view/hints.json` entry's hints as JSON (None: not one this version reads).
 fn hints_value(data: &[u8]) -> Option<Value> {
     let j = wireskein_io::markers::view_hints_of(data)?;
+    serde_json::from_str(&j.dumps()).ok()
+}
+
+/// A `view/mask.json` entry's mask as JSON (None: not one this version reads).
+fn mask_value(data: &[u8]) -> Option<Value> {
+    let j = wireskein_io::markers::view_mask_of(data)?;
     serde_json::from_str(&j.dumps()).ok()
 }
 

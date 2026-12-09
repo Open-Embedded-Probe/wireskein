@@ -29,6 +29,10 @@ pub const VIEW_ANALYSIS_FORMAT: &str = "wireskein-view-analysis/1";
 /// The callouts a viewer put over the waves (wireskein-format §5.10): optional, written with the markers.
 pub const VIEW_CALLOUTS: &str = "view/callouts.json";
 pub const VIEW_CALLOUTS_FORMAT: &str = "wireskein-view-callouts/1";
+/// The mask a viewer tests the persistence's sweeps against (wireskein-format §5.11): optional, written with the
+/// markers.
+pub const VIEW_MASK: &str = "view/mask.json";
+pub const VIEW_MASK_FORMAT: &str = "wireskein-view-mask/1";
 
 fn open(path: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -350,6 +354,23 @@ pub fn view_callouts_entry(callouts: Vec<J>) -> String {
     let doc = J::Dict(vec![
         ("format".into(), J::from(VIEW_CALLOUTS_FORMAT)),
         ("callouts".into(), J::List(callouts)),
+    ]);
+    dumps_indent(&doc)
+}
+
+/// The mask kept with a recording (`view/mask.json`'s `mask`: `{"line", "band", "y_tol", "x_tol", "kept",
+/// "polygons"}`), when the entry is there and of a format this version reads; else None.
+pub fn view_mask_of(data: &[u8]) -> Option<J> {
+    let doc = J::parse(&String::from_utf8_lossy(data)).ok()?;
+    (doc.get("format").s() == Some(VIEW_MASK_FORMAT) && matches!(doc.get("mask"), J::Dict(_)))
+        .then(|| doc.get("mask").clone())
+}
+
+/// `view/mask.json` holding a viewer's mask.
+pub fn view_mask_entry(mask: &J) -> String {
+    let doc = J::Dict(vec![
+        ("format".into(), J::from(VIEW_MASK_FORMAT)),
+        ("mask".into(), mask.clone()),
     ]);
     dumps_indent(&doc)
 }

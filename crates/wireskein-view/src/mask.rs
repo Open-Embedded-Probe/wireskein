@@ -25,6 +25,15 @@ pub const CORNERS_MAX: usize = 256;
 pub struct Polygon(pub Vec<[f64; 2]>);
 
 impl Polygon {
+    /// Whether it is one to keep: 3 to `CORNERS_MAX` corners, each finite and across the sweep 0 to 1.
+    pub fn fits(&self) -> bool {
+        (3..=CORNERS_MAX).contains(&self.0.len())
+            && self
+                .0
+                .iter()
+                .all(|[x, y]| x.is_finite() && y.is_finite() && (0.0..=1.0).contains(x))
+    }
+
     /// Whether the point (across the sweep, value) is inside it (even-odd: a side crossed by a ray to the right).
     pub fn contains(&self, x: f64, y: f64) -> bool {
         let p = &self.0;
@@ -150,6 +159,94 @@ pub enum MaskCmd {
     /// a polygon taken away (its index), or all of them
     RemovePolygon(usize),
     ClearPolygons,
+    /// a polygon's corner moved (across the sweep 0 to 1, a value as shown)
+    MoveCorner { polygon: usize, corner: usize, to: [f64; 2] },
+    /// a polygon's corner taken away (one of 3 corners is not: the polygon is taken away whole)
+    RemoveCorner { polygon: usize, corner: usize },
+}
+
+/// What of the mask is kept with the recording (`view/mask.json`'s `mask`, wireskein-format §5.11): the band's
+/// reaches, whether it is tested, the band kept and the polygons, with the persistence's line they were made on (its
+/// values are that line's as shown); not whether the test is on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaskFile {
+    #[serde(default)]
+    pub line: Option<String>,
+    #[serde(default = "yes")]
+    pub band: bool,
+    #[serde(default)]
+    pub y_tol: Option<f64>,
+    #[serde(default)]
+    pub x_tol: Option<f64>,
+    #[serde(default)]
+    pub kept: Option<Band>,
+    #[serde(default)]
+    pub polygons: Vec<Polygon>,
+}
+
+impl MaskFile {
+    /// The mask's settings as kept, made on the line `line`.
+    pub fn of(set: &MaskSet, line: Option<String>) -> Self {
+        MaskFile {
+            line,
+            band: set.band,
+            y_tol: set.y_tol,
+            x_tol: set.x_tol,
+            kept: set.kept.clone(),
+            polygons: set.polygons.clone(),
+        }
+    }
+
+    /// Whether it holds nothing but the defaults (the line aside): not written unless the file had one.
+    pub fn is_empty(&self) -> bool {
+        self.band && self.y_tol.is_none() && self.x_tol.is_none() && self.kept.is_none() && self.polygons.is_empty()
+    }
+
+    /// Read from the entry's `mask` (None: not an object). What does not read is left out, as if not there: a reach
+    /// that is not a number at or above 0, a band kept whose edges are not of one length of finite numbers, a
+    /// polygon that `AddPolygon` would refuse; at most `POLYGONS_MAX`.
+    pub fn from_value(v: &serde_json::Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let reach = |k: &str| o.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
+        let kept = o
+            .get("kept")
+            .and_then(|b| serde_json::from_value::<Band>(b.clone()).ok())
+            .filter(|b| {
+                !b.lo.is_empty()
+                    && b.lo.len() == b.hi.len()
+                    && b.span.is_finite()
+                    && b.span > 0.0
+                    && b.lo.iter().chain(&b.hi).all(|x| x.is_finite())
+            });
+        let polygons = o
+            .get("polygons")
+            .and_then(|p| p.as_array())
+            .map(|ps| {
+                ps.iter()
+                    .filter_map(|p| serde_json::from_value::<Polygon>(p.clone()).ok())
+                    .filter(Polygon::fits)
+                    .take(POLYGONS_MAX)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(MaskFile {
+            line: o.get("line").and_then(|l| l.as_str()).map(str::to_string),
+            band: o.get("band").and_then(|b| b.as_bool()).unwrap_or(true),
+            y_tol: reach("y_tol"),
+            x_tol: reach("x_tol"),
+            kept,
+            polygons,
+        })
+    }
+
+    /// Put into the mask's settings (whether it is tested left as it is).
+    pub fn apply(&self, set: &mut MaskSet) {
+        set.band = self.band;
+        set.y_tol = self.y_tol;
+        set.x_tol = self.x_tol;
+        set.kept = self.kept.clone();
+        set.polygons = self.polygons.clone();
+    }
 }
 
 /// A failed sweep: the tick of its crossing (its middle), its samples outside the band and the most one was outside.
@@ -360,7 +457,51 @@ pub fn test(
 // the session's side
 
 impl Session {
+    /// The mask's settings as kept with the recording, on the persistence's line now.
+    pub fn mask_file(&self) -> MaskFile {
+        MaskFile::of(&self.persist.mask, self.persist_line().map(|a| a.name.clone()))
+    }
+
+    /// A command to the mask test; what of it is kept with the recording (`view/mask.json`), when that changed,
+    /// put in the recording to write with its markers (unsaved as they are).
     pub(crate) fn apply_mask(&mut self, c: MaskCmd) -> Result<(), String> {
+        let before = self.mask_file();
+        self.apply_mask_setting(c)?;
+        let now = self.mask_file();
+        if now != before
+            && let Some(d) = self.doc.as_mut()
+            && (d.view_mask.is_some() || !now.is_empty())
+        {
+            d.view_mask = serde_json::to_value(&now).ok();
+            d.markers.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// The mask kept in the recording opened (`Document::view_mask`) put into the settings (unless it is the file
+    /// open, `again`: its settings as the user left them); the settings then kept in it when there is anything to
+    /// keep, as the measurements' are.
+    pub(crate) fn mask_on_open(&mut self, doc: &mut crate::document::Document, again: bool) {
+        if !again && let Some(f) = doc.view_mask.as_ref().and_then(MaskFile::from_value) {
+            f.apply(&mut self.persist.mask);
+            if let Some(l) = f.line.filter(|l| doc.analog.iter().any(|a| &a.name == l)) {
+                self.persist.line = Some(l);
+            }
+        }
+        let line = self
+            .persist
+            .line
+            .as_ref()
+            .filter(|l| doc.analog.iter().any(|a| &a.name == *l))
+            .or(doc.analog.first().map(|a| &a.name))
+            .cloned();
+        let now = MaskFile::of(&self.persist.mask, line);
+        if doc.view_mask.is_some() || !now.is_empty() {
+            doc.view_mask = serde_json::to_value(&now).ok();
+        }
+    }
+
+    fn apply_mask_setting(&mut self, c: MaskCmd) -> Result<(), String> {
         let m = &mut self.persist.mask;
         let tr = |k| crate::text::tr(k, self.lang);
         match c {
@@ -411,11 +552,7 @@ impl Session {
             MaskCmd::Free => m.kept = None,
             MaskCmd::Band(on) => m.band = on,
             MaskCmd::AddPolygon(p) => {
-                let ok = (3..=CORNERS_MAX).contains(&p.0.len())
-                    && p.0
-                        .iter()
-                        .all(|[x, y]| x.is_finite() && y.is_finite() && (0.0..=1.0).contains(x));
-                if !ok {
+                if !p.fits() {
                     return Err(tr("mask.bad_polygon").to_string());
                 }
                 if m.polygons.len() >= POLYGONS_MAX {
@@ -430,6 +567,33 @@ impl Session {
                 m.polygons.remove(i);
             }
             MaskCmd::ClearPolygons => m.polygons.clear(),
+            MaskCmd::MoveCorner { polygon, corner, to } => {
+                let p = m
+                    .polygons
+                    .get_mut(polygon)
+                    .ok_or_else(|| format!("{}: {polygon}", tr("mask.no_polygon")))?;
+                let [x, y] = to;
+                if !(x.is_finite() && y.is_finite()) {
+                    return Err(tr("mask.bad_polygon").to_string());
+                }
+                *p.0
+                    .get_mut(corner)
+                    .ok_or_else(|| format!("{}: {corner}", tr("mask.no_corner")))? = [x.clamp(0.0, 1.0), y];
+            }
+            MaskCmd::RemoveCorner { polygon, corner } => {
+                let p = m
+                    .polygons
+                    .get_mut(polygon)
+                    .ok_or_else(|| format!("{}: {polygon}", tr("mask.no_polygon")))?;
+                if corner >= p.0.len() {
+                    return Err(format!("{}: {corner}", tr("mask.no_corner")));
+                }
+                if p.0.len() > 3 {
+                    p.0.remove(corner);
+                } else {
+                    m.polygons.remove(polygon);
+                }
+            }
             MaskCmd::Next | MaskCmd::Prev => {
                 let v = self.persist_view().ok_or_else(|| tr("persist.none").to_string())?;
                 let mv = v.mask.as_ref().ok_or_else(|| tr("mask.none").to_string())?;

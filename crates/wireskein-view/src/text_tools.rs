@@ -190,6 +190,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("mask.too_many_polygons", "Too many polygons", "多角形が多すぎます"),
     ("mask.no_polygon", "No such polygon", "その多角形はありません"),
+    ("mask.no_corner", "No such corner", "その角はありません"),
+    ("mask.polygon", "Polygon", "多角形"),
+    ("mask.remove_polygon", "Remove this polygon", "この多角形を消す"),
+    (
+        "mask.corner_hint",
+        "Drag a corner to move it, right-click it to remove it",
+        "角はドラッグで動かし、右クリックで消す",
+    ),
     ("mask.prev", "◀ Failed", "◀ 外れ"),
     ("mask.next", "Failed ▶", "外れ ▶"),
     (

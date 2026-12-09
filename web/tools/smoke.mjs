@@ -461,6 +461,41 @@ function check(ok, what) {
     ),
     'mask: a polygon drawn, the sweeps through it failed',
   );
+  // its corners on the grid: the first dragged to the left (its place across the sweep follows), the last taken away
+  // by a right click (three left); a second polygon taken away alone by its button, the first kept
+  const cornerAt = (id) =>
+    page.evaluate((id) => {
+      const el = document.querySelector(`.persist .corner[data-corner="${id}"]`);
+      // (the panel scrolled to it: the mouse reaches only what is shown)
+      el?.scrollIntoView({ block: 'center' });
+      const r = el?.getBoundingClientRect();
+      return r ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+    }, id);
+  const corners = () => page.evaluate(() => window.__wsk.state()?.tools?.persist?.view?.mask?.corners ?? []);
+  check(await until(async () => (await page.$$('.persist .corner')).length === 4), 'mask: the polygon\'s four corners shown');
+  const c0 = await cornerAt('0-0');
+  const grid = await page.evaluate(() => {
+    const r = document.querySelector('.persist').getBoundingClientRect();
+    return [r.left, r.width];
+  });
+  await page.mouse.move(c0[0], c0[1]);
+  await page.mouse.down();
+  await page.mouse.move(c0[0] - 0.1 * grid[1], c0[1], { steps: 4 });
+  await page.mouse.up();
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c.length === 1 && Math.abs(c[0][0][0] - 0.45) < 0.02 && Math.abs(c[0][1][0] - 0.6) < 0.01;
+    }),
+    `mask: a corner dragged across the sweep (${JSON.stringify((await corners())[0]?.[0])})`,
+  );
+  const c3 = await cornerAt('0-3');
+  await page.mouse.click(c3[0], c3[1], { button: 'right' });
+  check(await until(async () => (await corners())[0]?.length === 3 && (await page.$$('.persist .corner')).length === 3), 'mask: a corner taken away by a right click');
+  await page.evaluate(() => window.wireskein.command({ Persist: { Mask: { AddPolygon: [[0.1, 0], [0.2, 0], [0.2, 0.5]] } } }));
+  check(await until(() => page.evaluate(() => !!document.querySelector('button[data-mask-remove="1"]'))), 'mask: a second polygon, a button for each');
+  await page.click('button[data-mask-remove="1"]');
+  check(await until(async () => (await corners()).length === 1 && (await corners())[0].length === 3), 'mask: the second polygon taken away alone');
   await page.click('input[data-mask-band]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false && document.querySelectorAll('.persist svg.band path').length === 1)), 'mask: the band let go, the polygon alone');
   await page.click('button[data-mask-clear]');

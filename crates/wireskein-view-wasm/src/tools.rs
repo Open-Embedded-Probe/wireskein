@@ -209,9 +209,17 @@ fn persist(s: &Session) -> Value {
                         d
                     })
                     .collect();
+                // each polygon's corners on the grid (0 to 1 across, 0 at the top down), to move and remove them
+                let corners: Vec<Vec<[f64; 2]>> = set
+                    .mask
+                    .polygons
+                    .iter()
+                    .map(|p| p.0.iter().map(|&[x, y]| [x, v.y_of(y)]).collect())
+                    .collect();
                 json!({
                     "count": m.count_text(),
                     "polygons": polygons,
+                    "corners": corners,
                     "band_on": set.mask.band,
                     "tested": m.tested,
                     "failed": m.failed,

@@ -41,6 +41,7 @@ A zip file. The extension is `.wireskein`. Its contents are:
 | `view/measures.json` | Optional | The measurements a viewer shows of each channel and their pass / fail limits (§5.7) |
 | `view/analysis.json` | Optional | The range of each part a viewer analyzes alone (§5.9) |
 | `view/callouts.json` | Optional | Boxes of text a viewer put over the waves, with an arrow to a time on a channel (§5.10) |
+| `view/mask.json` | Optional | The mask a viewer tests an analog line's sweeps against: polygons drawn by hand and a band kept (§5.11) |
 | `verify/verdicts.json` | Optional | A test run's verdicts on the capture (§5.8) |
 | the rest of `verify/` and `view/` | — | Reserved (§2.4) |
 
@@ -90,6 +91,7 @@ Writers choose the output format by extension (`.sr` for sigrok, anything else f
 | `view/measures.json` | Defined (§5.7) | The measurements a viewer shows and their pass / fail limits |
 | `view/analysis.json` | Defined (§5.9) | The range of each part a viewer analyzes alone |
 | `view/callouts.json` | Defined (§5.10) | Boxes of text over the waves with an arrow to a time on a channel |
+| `view/mask.json` | Defined (§5.11) | The mask an analog line's sweeps are tested against |
 | `view/` (other names) | Reserved | Viewer display state |
 
 - The contents of a reserved name are decided when it is defined. Writers MUST NOT use these names before they are defined.
@@ -561,6 +563,38 @@ Callout:
 - `convert` of a part or an excerpt cuts the callouts as markers (§5.4): one without `end` as a point, one with it as
   a span; a `line` naming a channel not written becomes null. Each arrow of `more` is cut the same way (one outside
   left out) when its callout is kept.
+
+### 5.11 The mask a viewer tests an analog line's sweeps against (`view/mask.json`)
+
+An oscilloscope's mask for a recording: on a viewer's persistence panel, an analog line's periods are drawn over each
+other (sweeps, each about a crossing of a trigger level at its middle), and each sweep is tested against a band the
+line must stay in and polygons it must not go into. This entry keeps the polygons drawn by hand, the band kept from a
+range known to be good and the band's settings, so that the next opening tests the same way. It is optional and only a
+viewer reads it: the capture's meaning does not depend on it, and readers that do not know it ignore it (§2.2).
+Defining it does not change `format` (§7).
+
+A UTF-8 JSON object.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | `"wireskein-view-mask/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
+| `mask` | object | The mask (table below) |
+
+The mask (each key optional):
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `line` | string or null | The analog channel the persistence showed when the mask was last changed (its values are that line's), by its name in `capture.json` or a viewer's line of `view/layout.json` (§5.5). A viewer shows that line again when it is there. Absent or null: the viewer's first analog line |
+| `band` | boolean | Whether the band is tested (false: the polygons alone). Absent: true |
+| `y_tol` | number or null | The band's reach up and down from the line, a value as shown (at or above 0). Absent or null: a twentieth of the line's swing |
+| `x_tol` | number or null | Its reach each side in time, in seconds (at or above 0). Absent or null: a 128th of a sweep |
+| `kept` | object or null | A band kept, tested against in place of the one made from the sweeps: `line` (string, the line it was made on), `span` (number above 0, the ticks of a sweep it was made over), `lo` and `hi` (arrays of numbers of one length, at least one: each column's least and most allowed, as shown, from the sweep's left end to its right; a viewer drawing another number of columns takes each of its columns as the least / the most of those it covers). Absent or null: none |
+| `polygons` | array | Polygons the line must not go into, at most 32: each an array of 3 to 256 corners in order, each `[x, y]`: `x` across the sweep (0 its left end, 0.5 the trigger's crossing, 1 its right end), `y` a value of the line as shown. Inside by the even-odd rule. Absent: none |
+
+- What does not read is left out as if it were not there (a reach not a number at or above 0, a band kept whose edges are not of one length of finite numbers, a polygon not of 3 to 256 finite corners with `x` in 0 to 1, a polygon past the 32nd); the rest is used.
+- Whether the test is on is not kept: a viewer turns it on by the user's hand.
+- WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file, and the mask changed is unsaved as a marker is) once it holds something other than the defaults (written back with the defaults once all is gone), and reads it when the recording is opened (`wireskein._fileformat.view_mask` reads it in Python).
+- `convert` of a part or an excerpt carries it as it is (its places are across a sweep, not ticks).
 
 ## 6. Relation to other formats
 

@@ -687,3 +687,33 @@ def test_a_part_the_file_does_not_have(tmp_path, io_part):
         if RS is not None and k == "2":
             assert rs("convert", src, tmp_path / "r.wireskein", "--part", k)[1:] == (
                 f"wireskein-rs convert: {src}: part {k} of 2\n", 1)
+
+
+def test_a_viewers_mask_read_as_the_viewer_reads_it(tmp_path):
+    """view/mask.json (§5.11): read as wireskein-view's `mask::MaskFile::from_value` reads it (the same entry as its
+    tests/mask_file.rs `what_does_not_read_is_left_out`): what does not read left out; carried as it is into a part or
+    a range written out (a sweep's, not ticks)."""
+    p = synthetic(tmp_path / "m.wireskein")
+    assert fileformat.view_mask(p) is None
+    entry = {"format": "wireskein-view-mask/1", "mask": {
+        "line": "Q", "band": False, "y_tol": -1, "x_tol": "2 us",
+        "kept": {"line": "Q", "span": 200, "lo": [0, 1], "hi": [1]},
+        "polygons": [[[0.1, 0], [0.2, 0], [0.2, 1]], [[0.1, 0], [0.2, 0]], [[0.1, 0], [1.5, 0], [0.2, 1]], "x",
+                     [[0.5, 0], [0.6, 0], [0.6, 1], [0.5, 1]]]}}
+    fileformat.put(p, fileformat.VIEW_MASK, entry)
+    m = fileformat.view_mask(p)
+    assert m == {"line": "Q", "band": False, "y_tol": None, "x_tol": None, "kept": None,
+                 "polygons": [[[0.1, 0.0], [0.2, 0.0], [0.2, 1.0]],
+                              [[0.5, 0.0], [0.6, 0.0], [0.6, 1.0], [0.5, 1.0]]]}
+    # a band kept that reads, the reaches; another format or not an object: none
+    good = {"format": "wireskein-view-mask/1", "mask": {"y_tol": 0.1, "x_tol": 2e-6,
+                                                        "kept": {"line": "Q", "span": 200, "lo": [0, 1], "hi": [1, 2]}}}
+    m = fileformat.view_mask_of(json.dumps(good).encode())
+    assert (m["band"], m["y_tol"], m["x_tol"], m["line"], m["polygons"]) == (True, 0.1, 2e-6, None, [])
+    assert m["kept"] == {"line": "Q", "span": 200.0, "lo": [0.0, 1.0], "hi": [1.0, 2.0]}
+    assert fileformat.view_mask_of(b'{"format": "wireskein-view-mask/2", "mask": {}}') is None
+    assert fileformat.view_mask_of(b'{"format": "wireskein-view-mask/1", "mask": []}') is None
+    assert fileformat.view_mask_of(b"not json") is None
+    # a range cut: the entry as it was
+    text = json.dumps(entry).encode()
+    assert fileformat.cut_extras({fileformat.VIEW_MASK: text}, 0, 10, 40)[fileformat.VIEW_MASK] == text

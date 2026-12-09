@@ -363,7 +363,8 @@ fn carried_range_of(
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
     use wireskein_io::j::J;
     use wireskein_io::markers::{
-        self as mk, MARKERS, MARKERS_FORMAT, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_MEASURES, dumps_indent,
+        self as mk, MARKERS, MARKERS_FORMAT, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_MASK, VIEW_MEASURES,
+        dumps_indent,
     };
     let (a, b) = (a.min(b).max(0), a.max(b).min(doc.n_ticks));
     let part = doc.part_number();
@@ -374,6 +375,7 @@ fn carried_range_of(
                 && n != VIEW_CALLOUTS
                 && !(n == VIEW_HINTS && doc.view_hints.is_some())
                 && !(n == VIEW_MEASURES && doc.view_measures.is_some())
+                && !(n == VIEW_MASK && doc.view_mask.is_some())
                 && !(n == VIEW_ANALYSIS && doc.view_analysis.is_some())
         })
         .collect();
@@ -394,6 +396,13 @@ fn carried_range_of(
         ex.push((
             VIEW_MEASURES.into(),
             mk::view_measures_entry(&J::parse(&m.to_string())?).into_bytes(),
+        ));
+    }
+    // the mask as the session has it (a sweep's, not the range's: as it is)
+    if let Some(m) = &doc.view_mask {
+        ex.push((
+            VIEW_MASK.into(),
+            mk::view_mask_entry(&J::parse(&m.to_string())?).into_bytes(),
         ));
     }
     // the ranges analyzed alone as the session has them (cut to the range with the markers)

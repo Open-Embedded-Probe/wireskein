@@ -1810,7 +1810,7 @@ impl Session {
             .filter(|(n, _)| n.starts_with("notes/"))
             .map(|(_, x)| parse(x))
             .collect::<Result<Vec<J>, String>>()?;
-        let (hints, measures) = (d.view_hints.clone(), d.view_measures.clone());
+        let (hints, measures, mask) = (d.view_hints.clone(), d.view_measures.clone(), d.view_mask.clone());
         // the range analyzed alone: the cut's own (the carried entry cut to it), as its markers are
         let analysis = carried
             .iter()
@@ -1844,12 +1844,14 @@ impl Session {
                     VIEW_LAYOUT,
                     VIEW_ANALYSIS,
                     VIEW_CALLOUTS,
+                    wireskein_io::markers::VIEW_MASK,
                 ]
                 .contains(&n.as_str())
             })
             .collect();
         doc.view_hints = hints;
         doc.view_measures = measures;
+        doc.view_mask = mask;
         doc.keep_analysis(analysis);
         doc.keep_callouts(callouts);
         doc.markers.dirty = false;
@@ -2114,6 +2116,8 @@ impl Session {
         if !self.measures.setup.is_empty() || doc.view_measures.is_some() {
             doc.view_measures = serde_json::to_value(&self.measures.setup).ok();
         }
+        // the mask's: the file's, else the one before
+        self.mask_on_open(&mut doc, again);
         if matches!(self.time_base, TimeBase::Marker(_)) || self.time_base == TimeBase::Wall && doc.wall_ns().is_none()
         {
             self.time_base = TimeBase::Start;

@@ -1249,6 +1249,38 @@ export function PersistPanel() {
     setDrawing(null);
     if (d && d.length >= 3) cmd({ Persist: { Mask: { AddPolygon: d } } });
   };
+  // a polygon's corner being dragged: which, and where on the grid (0 to 1 across and down) it is now; sent as a
+  // value when it is let go. Followed on the handle's window (the handles are made again with each state, so one
+  // under the pointer may be gone before it is let go)
+  const [moving, setMoving] = createSignal<{ poly: number; corner: number; x: number; y: number } | null>(null);
+  const grab = (e: PointerEvent, poly: number, corner: number) => {
+    if (e.button !== 0 || drawing()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    const grid = el.parentElement as HTMLElement;
+    const win = el.ownerDocument.defaultView ?? window;
+    const on = (ev: PointerEvent) => {
+      const r = grid.getBoundingClientRect();
+      return [Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1), Math.min(Math.max((ev.clientY - r.top) / r.height, 0), 1)];
+    };
+    const [x, y] = on(e);
+    setMoving({ poly, corner, x, y });
+    const drag = (ev: PointerEvent) => {
+      const [x, y] = on(ev);
+      setMoving({ poly, corner, x, y });
+    };
+    const drop = (ev: PointerEvent) => {
+      win.removeEventListener('pointermove', drag);
+      win.removeEventListener('pointerup', drop);
+      const [x, y] = on(ev);
+      const w = v();
+      setMoving(null);
+      if (w) cmd({ Persist: { Mask: { MoveCorner: { polygon: poly, corner, to: [x, w.hi - y * (w.hi - w.lo)] } } } });
+    };
+    win.addEventListener('pointermove', drag);
+    win.addEventListener('pointerup', drop);
+  };
   // the corners drawn so far on the grid's SVG (its columns across, 1000 down)
   const drawn = () => {
     const w = v();
@@ -1434,6 +1466,18 @@ export function PersistPanel() {
             </button>
           </Show>
         </div>
+        <Show when={(v()?.mask?.corners ?? []).length > 0 && !drawing()}>
+          <div class="row wrap">
+            <For each={v()?.mask?.corners ?? []}>
+              {(c: [number, number][], i) => (
+                <button class="small" data-mask-remove={i()} title={t('mask.remove_polygon')} onClick={() => cmd({ Persist: { Mask: { RemovePolygon: i() } } })}>
+                  × {t('mask.polygon')} {i() + 1} ({c.length})
+                </button>
+              )}
+            </For>
+            <Dim>{t('mask.corner_hint')}</Dim>
+          </div>
+        </Show>
       </Show>
       <Show when={v()} fallback={<Dim>{t('persist.none')}</Dim>}>
         <div class="row wrap">
@@ -1490,6 +1534,34 @@ export function PersistPanel() {
                 <path class="drawn" d={drawn()} />
               </Show>
             </svg>
+            <Show when={!drawing()}>
+              <For each={v().mask.corners ?? []}>
+                {(c: [number, number][], i) => (
+                  <For each={c}>
+                    {(xy: [number, number], j) => {
+                      const at = () => {
+                        const m = moving();
+                        return m && m.poly === i() && m.corner === j() ? [m.x, m.y] : xy;
+                      };
+                      return (
+                        <div
+                          class="corner"
+                          data-corner={`${i()}-${j()}`}
+                          style={{ left: `${at()[0] * 100}%`, top: `${Math.min(Math.max(at()[1], 0), 1) * 100}%` }}
+                          onPointerDown={(e: PointerEvent) => grab(e, i(), j())}
+                          onClick={(e: MouseEvent) => e.stopPropagation()}
+                          onContextMenu={(e: MouseEvent) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            cmd({ Persist: { Mask: { RemoveCorner: { polygon: i(), corner: j() } } } });
+                          }}
+                        />
+                      );
+                    }}
+                  </For>
+                )}
+              </For>
+            </Show>
           </Show>
           <div class="mid" />
           <Show when={v().level_y != null}>

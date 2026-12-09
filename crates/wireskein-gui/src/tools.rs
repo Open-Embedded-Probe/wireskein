@@ -48,6 +48,9 @@ pub struct ToolsUi {
     pub mask_tol: [Option<String>; 2],
     /// a polygon of the mask being drawn: its corners so far (across the sweep, value), None while none is
     pub mask_draw: Option<Vec<[f64; 2]>>,
+    /// a polygon's corner being dragged: the polygon, the corner and where on the grid it is now (0 to 1 across and
+    /// down); sent as a value when it is let go
+    pub mask_move: Option<(usize, usize, [f32; 2])>,
 }
 
 /// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
@@ -1989,8 +1992,24 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::ClearPolygons)));
             }
         });
+        // each polygon taken away alone; its corners moved and taken away on the grid
+        if !set.mask.polygons.is_empty() && cx.t.tools.mask_draw.is_none() {
+            ui.horizontal_wrapped(|ui| {
+                for (i, p) in set.mask.polygons.iter().enumerate() {
+                    if ui
+                        .small_button(format!("× {} {} ({})", tr(cx, "mask.polygon"), i + 1, p.0.len()))
+                        .on_hover_text(tr(cx, "mask.remove_polygon"))
+                        .clicked()
+                    {
+                        cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemovePolygon(i))));
+                    }
+                }
+                ui.label(RichText::new(tr(cx, "mask.corner_hint")).color(pal.dim).small());
+            });
+        }
     } else {
         cx.t.tools.mask_draw = None;
+        cx.t.tools.mask_move = None;
     }
     match cx.s.persist_view() {
         None => {
@@ -2038,9 +2057,67 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             let w = ui.available_width().max(160.0);
             let h = (w / 2.0).clamp(100.0, 400.0);
             let drawing = cx.t.tools.mask_draw.is_some();
-            let (resp, painter) =
-                ui.allocate_painter(vec2(w, h), if drawing { Sense::click() } else { Sense::hover() });
+            let corners = set.mask.on && !set.mask.polygons.is_empty() && !drawing;
+            let sense = if drawing {
+                Sense::click()
+            } else if corners {
+                Sense::click_and_drag()
+            } else {
+                Sense::hover()
+            };
+            let (resp, painter) = ui.allocate_painter(vec2(w, h), sense);
             let r = resp.rect;
+            // a polygon's corner on the grid, and the one nearest a point within 7 points (to move or take away)
+            let corner_at = |&[x, y]: &[f64; 2]| {
+                pos2(
+                    r.left() + x as f32 * r.width(),
+                    r.top() + v.y_of(y).clamp(-0.02, 1.02) as f32 * r.height(),
+                )
+            };
+            let nearest = |p: egui::Pos2| {
+                set.mask
+                    .polygons
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, poly)| poly.0.iter().enumerate().map(move |(j, c)| (i, j, c)))
+                    .map(|(i, j, c)| (i, j, corner_at(c).distance(p)))
+                    .filter(|&(_, _, d)| d <= 7.0)
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .map(|(i, j, _)| (i, j))
+            };
+            let on_grid = |p: egui::Pos2| {
+                [
+                    ((p.x - r.left()) / r.width()).clamp(0.0, 1.0),
+                    ((p.y - r.top()) / r.height()).clamp(0.0, 1.0),
+                ]
+            };
+            if corners {
+                if resp.drag_started()
+                    && let Some(p) = resp.interact_pointer_pos()
+                    && let Some((i, j)) = nearest(p)
+                {
+                    cx.t.tools.mask_move = Some((i, j, on_grid(p)));
+                }
+                if let Some((_, _, at)) = cx.t.tools.mask_move.as_mut()
+                    && let Some(p) = resp.interact_pointer_pos()
+                {
+                    *at = on_grid(p);
+                }
+                if resp.drag_stopped()
+                    && let Some((polygon, corner, [x, y])) = cx.t.tools.mask_move.take()
+                {
+                    let to = [x as f64, v.hi - y as f64 * (v.hi - v.lo)];
+                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::MoveCorner { polygon, corner, to })));
+                }
+                if resp.secondary_clicked()
+                    && let Some(p) = resp.interact_pointer_pos()
+                    && let Some((polygon, corner)) = nearest(p)
+                {
+                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemoveCorner { polygon, corner })));
+                }
+            } else {
+                cx.t.tools.mask_move = None;
+            }
             painter.rect_filled(r, 2.0, pal.lane_alt);
             // a corner of the polygon being drawn: where the grid is clicked, across the sweep and as a value
             if drawing
@@ -2125,16 +2202,30 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             }
             // the polygons (closed, in the failing colour) and the one being drawn (its corners so far)
-            let at = |&[x, y]: &[f64; 2]| {
-                pos2(
-                    r.left() + x as f32 * r.width(),
-                    r.top() + v.y_of(y).clamp(-0.02, 1.02) as f32 * r.height(),
-                )
-            };
+            let at = corner_at;
             if set.mask.on {
-                for p in &set.mask.polygons {
-                    let pts: Vec<egui::Pos2> = p.0.iter().map(at).collect();
-                    painter.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.5, pal.fail)));
+                let moving = cx.t.tools.mask_move;
+                for (i, p) in set.mask.polygons.iter().enumerate() {
+                    // (the corner being dragged where the pointer is)
+                    let pts: Vec<egui::Pos2> = p
+                        .0
+                        .iter()
+                        .enumerate()
+                        .map(|(j, c)| match moving {
+                            Some((mi, mj, [x, y])) if mi == i && mj == j => {
+                                pos2(r.left() + x * r.width(), r.top() + y * r.height())
+                            }
+                            _ => at(c),
+                        })
+                        .collect();
+                    painter.add(egui::Shape::closed_line(pts.clone(), egui::Stroke::new(1.5, pal.fail)));
+                    if !drawing {
+                        for q in pts {
+                            let b = egui::Rect::from_center_size(q, vec2(7.0, 7.0));
+                            painter.rect_filled(b, 1.0, pal.bg);
+                            painter.rect_stroke(b, 1.0, egui::Stroke::new(1.0, pal.fail), egui::StrokeKind::Inside);
+                        }
+                    }
                 }
             }
             if let Some(corners) = &cx.t.tools.mask_draw {
