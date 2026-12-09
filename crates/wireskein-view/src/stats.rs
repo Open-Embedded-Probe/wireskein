@@ -1334,7 +1334,7 @@ pub fn analog_cycles(a: &crate::analog::AnalogLine, (t0, t1): (Tick, Tick)) -> V
 
 /// A line's quantity over the range as the table found it (a quantity of each cycle: its mean), for an item of
 /// one's own's `LINE.QUANTITY`.
-fn quantity_value(st: &LineStats, q: Quantity, hz: f64) -> Option<f64> {
+pub(crate) fn quantity_value(st: &LineStats, q: Quantity, hz: f64) -> Option<f64> {
     let mean = |s: &Stat, k: f64| (s.n > 0).then(|| s.mean / k);
     match st {
         LineStats::Digital(d) => match q {

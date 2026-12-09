@@ -1164,7 +1164,10 @@ impl Session {
                 }
                 if let Some(open) = self.run.as_mut().filter(|r| r.dir == dir) {
                     match run {
-                        Ok(r) => *open = r,
+                        Ok(r) => {
+                            *open = r;
+                            self.auto.runs_done += 1;
+                        }
                         Err(e) => open.error = Some(e),
                     }
                 }
@@ -2908,7 +2911,10 @@ impl Session {
                 let run = self.run.as_mut().filter(|r| r.dir == dir).ok_or("not the run open")?;
                 match error {
                     Some(e) => run.error = Some(e),
-                    None => run.given_report(&report, &sections),
+                    None => {
+                        run.given_report(&report, &sections);
+                        self.auto.runs_done += 1;
+                    }
                 }
                 self.tiles.clear();
             }

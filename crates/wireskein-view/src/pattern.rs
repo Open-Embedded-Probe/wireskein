@@ -1178,6 +1178,7 @@ impl Session {
             self.pattern.job = None;
             self.pattern.found = Some(hits);
             self.pattern.cur = None;
+            self.auto.patterns_done += 1;
         }
     }
 }

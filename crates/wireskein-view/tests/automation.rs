@@ -1,7 +1,8 @@
 //! Automated actions (`automation`, gui study §18.120) driven by commands and `Session::automate`, as a frontend
 //! calls it each frame: captures of the demo device saved as each ends and started again twice (three files, the
 //! rule off after its times), a marker at each failed sweep of the mask and at each failure of a limit (the
-//! places from how the waves were made), conditions, the checks of a rule, the rules as a file.
+//! places from how the waves were made), conditions, the checks of a rule, the rules as a file; a capture's losses,
+//! an analysis's end, a pattern's hits, a run's NG, a condition on the measurements.
 
 use std::sync::Arc;
 use wireskein_view::automation::{Action, AutoCmd, Event, Rule, save_name, utc_stamp};
@@ -21,6 +22,7 @@ fn rule(on: Event, then: Vec<Action>) -> Rule {
         at_least: None,
         every: None,
         times: None,
+        when: None,
         then,
         enabled: true,
     }
@@ -404,4 +406,248 @@ fn rules_checked_kept_as_a_file_and_names_made() {
         save_name("out/{date}_{n}_{title}.wireskein", 0.0, 7, "cap 1/2.sr"),
         "out/19700101T000000Z_7_cap 1_2.wireskein"
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the other events: a capture's losses, an analysis's end, a pattern's hits, a run's NG
+
+#[cfg(feature = "native")]
+#[test]
+fn a_capture_that_lost_data_is_a_loss_before_its_end() {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo)));
+    let cap = |s: &mut Session, c: K| s.apply(Command::Capture(c)).map(|_| ());
+    // the demo device drops its second chunk
+    cap(&mut s, K::OpenDevice("demo:?lines=8&pace=fast&chunk=4096&drop=1".into())).unwrap();
+    s.step_capture_tasks();
+    cap(&mut s, K::SetLength(Length::Samples(200_000))).unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::Loss, vec![Action::Command("marker.add".into())])),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            at_least: Some(1),
+            ..rule(Event::CaptureEnd, vec![Action::Command("marker.add".into())])
+        }),
+    )
+    .unwrap();
+    cap(&mut s, K::Start).unwrap();
+    let mut acted = 0;
+    for _ in 0..400 {
+        s.step_capture_tasks();
+        run_jobs(&mut s);
+        acted += s.automate(1.0);
+        if acted >= 2 {
+            break;
+        }
+    }
+    let lost = s.doc.as_ref().map_or(0, |d| d.losses.len()) as u64;
+    assert!(lost > 0, "{:?}", s.capture.run.as_ref().map(|r| &r.state));
+    // both acted, each once; their counts the losses
+    assert_eq!(acted, 2);
+    for st in &s.auto.states {
+        assert_eq!((st.fired, st.log[0].count), (1, lost), "{st:?}");
+    }
+    assert_eq!(s.doc.as_ref().unwrap().markers.len(), 2);
+    assert_eq!(s.automate(2.0), 0);
+
+    // a capture with nothing lost: no loss, and the end's "at least 1" not met
+    cap(&mut s, K::OpenDevice("demo:?lines=8&pace=fast".into())).unwrap();
+    s.step_capture_tasks();
+    cap(&mut s, K::SetLength(Length::Samples(5000))).unwrap();
+    cap(&mut s, K::Start).unwrap();
+    for _ in 0..200 {
+        s.step_capture_tasks();
+        run_jobs(&mut s);
+        s.automate(3.0);
+        if !s.capture.capturing() && !s.capture.busy() && !s.busy() && s.doc.as_ref().is_some_and(|d| d.n_ticks == 5000)
+        {
+            break;
+        }
+    }
+    s.automate(4.0);
+    assert_eq!(s.doc.as_ref().unwrap().n_ticks, 5000);
+    assert_eq!(s.auto.states[0].fired, 1);
+    assert_eq!(s.auto.states[1].fired, 1);
+}
+
+#[test]
+fn an_analysis_put_in_place_and_not_one_from_before() {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let i2c = |s: &mut Session| {
+        let cap = wireskein_view::synth::i2c_capture(20, 3);
+        let d = Document::from_capture(cap.clone(), "i2c", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+        open(s, d);
+    };
+    // an analysis before any rule: no event once a rule is put in place
+    i2c(&mut s);
+    assert!(s.analysis().is_some_and(|a| !a.claims.is_empty()));
+    assert_eq!(s.automate(1.0), 0);
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            at_least: Some(1),
+            ..rule(Event::AnalysisEnd, vec![Action::Command("marker.add".into())])
+        }),
+    )
+    .unwrap();
+    assert_eq!(s.automate(2.0), 0);
+    // read again: an event, its count the claims
+    s.apply(s.command_for("analysis.run").unwrap()).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.automate(3.0), 1);
+    let claims = s.analysis().unwrap().claims.len() as u64;
+    assert_eq!(s.auto.states[0].log[0].count, claims);
+    assert_eq!(s.automate(4.0), 0);
+    // another recording's own analysis: an event too
+    i2c(&mut s);
+    assert_eq!(s.automate(5.0), 1);
+    assert_eq!(s.auto.states[0].fired, 2);
+}
+
+#[test]
+fn a_marker_at_each_hit_of_the_pattern() {
+    use wireskein_view::pattern::{Edge, Level, PatternCmd};
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    open(&mut s, square(&[]));
+    auto(&mut s, AutoCmd::Add(rule(Event::PatternHit, vec![Action::Mark]))).unwrap();
+    s.apply(Command::Pattern(PatternCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Pattern(PatternCmd::Term {
+        line: "g".into(),
+        level: Level::X,
+        edge: Edge::Rising,
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    assert_eq!(s.automate(1.0), 0, "not ended yet");
+    run_jobs(&mut s);
+    assert_eq!(s.automate(2.0), 1);
+    assert_eq!(marker_ticks(&s), vec![1000, 5000, 9000]);
+    assert_eq!(s.auto.states[0].log[0].count, 3);
+    // searched again: an event, its places not marked twice
+    s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.automate(3.0), 1);
+    assert_eq!(marker_ticks(&s).len(), 3);
+    // a falling edge with the line high: no hits, no event
+    s.apply(Command::Pattern(PatternCmd::Term {
+        line: "g".into(),
+        level: Level::High,
+        edge: Edge::Falling,
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.pattern.found.as_ref().map(|f| f.count), Some(0));
+    assert_eq!(s.automate(4.0), 0);
+}
+
+#[test]
+fn a_run_verified_with_results_ng() {
+    let mut s = Session::new();
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            at_least: Some(2),
+            ..rule(Event::RunNg, vec![Action::Command("marker.add".into())])
+        }),
+    )
+    .unwrap();
+    let report = |ng: usize| {
+        let mut results = vec![serde_json::json!({"path": "t/ok", "check": "c", "status": "ok", "reason": ""})];
+        for k in 0..ng {
+            results.push(serde_json::json!({"path": format!("t/{k}"), "check": "c", "status": "ng", "reason": "x"}));
+        }
+        serde_json::json!({"results": results, "summary": {}})
+    };
+    // 1 NG: not at least 2; 3: acted; none: no event
+    for (ng, fired) in [(1, 0), (3, 1), (0, 1)] {
+        s.apply(Command::OpenRunGiven {
+            dir: "r".into(),
+            captures: vec![],
+        })
+        .unwrap();
+        s.apply(Command::RunVerified {
+            dir: "r".into(),
+            report: report(ng),
+            sections: serde_json::json!([]),
+            error: None,
+        })
+        .unwrap();
+        s.automate(1.0);
+        assert_eq!(s.auto.states[0].fired, fired, "{ng}");
+    }
+    assert_eq!(s.auto.states[0].log[0].count, 3);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// a condition on the measurements
+
+#[test]
+fn a_condition_on_the_measurements_table() {
+    use wireskein_view::automation::{CmpOp, parse_cond};
+    assert_eq!(parse_cond("g.edges >= 2 * 3").unwrap().op, CmpOp::Ge);
+    assert_eq!(parse_cond(" \"my <item>\" != 1").unwrap().op, CmpOp::Ne);
+    for bad in [
+        "g.edges",
+        "mean(Q) > 1",
+        "span < 1",
+        "edges(g) > 1",
+        "g.nothing > 1",
+        "> 1",
+    ] {
+        assert!(parse_cond(bad).is_err(), "{bad}");
+    }
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    let e = auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            when: Some("mean(Q) > 1".into()),
+            ..rule(Event::LimitFail, vec![Action::Mark])
+        }),
+    )
+    .unwrap_err();
+    assert!(e.contains("condition"), "{e}");
+    open(&mut s, square(&[]));
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "g".into(),
+        quantity: Quantity::High,
+        min: "10us".into(),
+        max: "".into(),
+    }))
+    .unwrap();
+    run_jobs(&mut s);
+    // g has 6 edges: "more than 6" not met, "half of them 3" met
+    assert_eq!(s.table_value("g", Some(Quantity::Edges)), Some(6.0));
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            when: Some("g.edges > 6".into()),
+            ..rule(Event::LimitFail, vec![Action::Mark])
+        }),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            when: Some("g.edges / 2 == 3".into()),
+            ..rule(Event::LimitFail, vec![Action::Command("marker.add".into())])
+        }),
+    )
+    .unwrap();
+    assert!(s.rule_texts(&s.auto.rules[0]).when.contains("g.edges > 6"));
+    assert_eq!(s.automate(1.0), 1);
+    assert_eq!(s.auto.states[0].fired, 0);
+    assert_eq!(s.auto.states[1].fired, 1);
+    // not counted for `every` when not met
+    assert_eq!(s.auto.states[0].met, 0);
 }

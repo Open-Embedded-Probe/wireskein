@@ -36,33 +36,191 @@ pub const RULES_FILE: &str = "wireskein_rules";
 pub enum Event {
     /// a capture ended (done or failed), its recording open and its jobs done; its count: the losses
     CaptureEnd,
+    /// a capture ended with data lost (as `CaptureEnd`, when it lost any); its count: the losses
+    Loss,
     /// the mask test found failed sweeps past the most seen on the recording; its count: the failed sweeps
     MaskFail,
     /// the measurements' limits failed past the most seen on the recording; its count: the failures
     LimitFail,
+    /// an analysis was put in place (the automatic one, a decode, the buses asked for by hand; a failed one too);
+    /// its count: the claims
+    AnalysisEnd,
+    /// a pattern search ended with hits; its count: the hits
+    PatternHit,
+    /// a run's verification ended with results NG; its count: those results
+    RunNg,
 }
 
 impl Event {
-    pub const ALL: [Event; 3] = [Event::CaptureEnd, Event::MaskFail, Event::LimitFail];
+    pub const ALL: [Event; 7] = [
+        Event::CaptureEnd,
+        Event::Loss,
+        Event::MaskFail,
+        Event::LimitFail,
+        Event::AnalysisEnd,
+        Event::PatternHit,
+        Event::RunNg,
+    ];
     /// Its name in a rules file ("capture_end").
     pub fn key(self) -> &'static str {
         match self {
             Event::CaptureEnd => "capture_end",
+            Event::Loss => "loss",
             Event::MaskFail => "mask_fail",
             Event::LimitFail => "limit_fail",
+            Event::AnalysisEnd => "analysis_end",
+            Event::PatternHit => "pattern_hit",
+            Event::RunNg => "run_ng",
         }
     }
     /// The text key of its name.
     pub fn text_key(self) -> &'static str {
         match self {
             Event::CaptureEnd => "auto.ev_capture_end",
+            Event::Loss => "auto.ev_loss",
             Event::MaskFail => "auto.ev_mask_fail",
             Event::LimitFail => "auto.ev_limit_fail",
+            Event::AnalysisEnd => "auto.ev_analysis_end",
+            Event::PatternHit => "auto.ev_pattern_hit",
+            Event::RunNg => "auto.ev_run_ng",
         }
     }
     /// Whether it happens at places in the recording (a mark can be put there).
     pub fn has_places(self) -> bool {
-        !matches!(self, Event::CaptureEnd)
+        matches!(self, Event::MaskFail | Event::LimitFail | Event::PatternHit)
+    }
+}
+
+/// A comparison of a condition on the measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmpOp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+}
+
+impl CmpOp {
+    /// Their signs, the longer first.
+    const ALL: [(&'static str, CmpOp); 6] = [
+        ("<=", CmpOp::Le),
+        (">=", CmpOp::Ge),
+        ("==", CmpOp::Eq),
+        ("!=", CmpOp::Ne),
+        ("<", CmpOp::Lt),
+        (">", CmpOp::Gt),
+    ];
+    fn holds(self, a: f64, b: f64) -> bool {
+        match self {
+            CmpOp::Lt => a < b,
+            CmpOp::Le => a <= b,
+            CmpOp::Gt => a > b,
+            CmpOp::Ge => a >= b,
+            CmpOp::Eq => a == b,
+            CmpOp::Ne => a != b,
+        }
+    }
+}
+
+/// A rule's condition on the measurements table (`Rule::when`): two expressions of the table's values compared.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cond {
+    pub left: crate::custom::Node,
+    pub op: CmpOp,
+    pub right: crate::custom::Node,
+}
+
+/// A condition as typed read: `EXPR OP EXPR`, OP one of `< <= > >= == !=`, each side an expression in the
+/// language of the measurements' own items (`custom`) over the table's values alone: numbers, `+ - * /`,
+/// brackets, `abs` `sqrt` `log10`, `LINE.QUANTITY` (`D0.frequency`) and the items of one's own by name. What reads
+/// the waveform over a window (`mean(A0)`, `edges(D0)`, `span`) is refused: a condition reads the table as it is.
+pub fn parse_cond(text: &str) -> Result<Cond, String> {
+    // the comparison: the first outside quotes
+    let cs: Vec<char> = text.chars().collect();
+    let mut quote = None;
+    let mut found = None;
+    for i in 0..cs.len() {
+        let c = cs[i];
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '`' => quote = Some(c),
+            None => {
+                let rest: String = cs[i..cs.len().min(i + 2)].iter().collect();
+                if let Some((s, op)) = CmpOp::ALL.iter().find(|(s, _)| rest.starts_with(s)) {
+                    found = Some((i, s.len(), *op));
+                    break;
+                }
+            }
+        }
+    }
+    let (at, len, op) = found.ok_or("a comparison is needed (< <= > >= == !=)")?;
+    let left: String = cs[..at].iter().collect();
+    let right: String = cs[at + len..].iter().collect();
+    let side = |t: &str| -> Result<crate::custom::Node, String> {
+        let t = t.trim();
+        let e = crate::custom::parse(t).map_err(|e| format!("{t}: {e}"))?;
+        if !e.series.is_empty() || !e.digital.is_empty() || reads_windows(&e.node) {
+            return Err(format!("{t}: only the table's values (LINE.QUANTITY, items) and numbers"));
+        }
+        Ok(e.node)
+    };
+    Ok(Cond {
+        left: side(&left)?,
+        op,
+        right: side(&right)?,
+    })
+}
+
+fn reads_windows(n: &crate::custom::Node) -> bool {
+    use crate::custom::Node;
+    match n {
+        Node::Span | Node::Agg(..) | Node::Dig(..) => true,
+        Node::Neg(a) | Node::Fun(_, a) => reads_windows(a),
+        Node::Bin(_, a, b) => reads_windows(a) || reads_windows(b),
+        _ => false,
+    }
+}
+
+/// What gives a condition the table's values: a line's quantity, or (no quantity) an item's value; None: not there.
+pub type Values<'a> = &'a dyn Fn(&str, Option<crate::limits::Quantity>) -> Option<f64>;
+
+/// An expression of the table's values worked out (not a number when a value is not there).
+pub fn eval_node(n: &crate::custom::Node, value: Values) -> f64 {
+    use crate::custom::{Fun, Node};
+    match n {
+        Node::Num(v) => *v,
+        Node::Neg(a) => -eval_node(a, value),
+        Node::Bin(op, a, b) => {
+            let (x, y) = (eval_node(a, value), eval_node(b, value));
+            match op {
+                '+' => x + y,
+                '-' => x - y,
+                '*' => x * y,
+                _ => x / y,
+            }
+        }
+        Node::Fun(f, a) => {
+            let x = eval_node(a, value);
+            match f {
+                Fun::Abs => x.abs(),
+                Fun::Sqrt => x.sqrt(),
+                Fun::Log10 => x.log10(),
+            }
+        }
+        Node::Ref(l, q) => value(l, Some(*q)).unwrap_or(f64::NAN),
+        Node::Item(i) => value(i, None).unwrap_or(f64::NAN),
+        Node::Span | Node::Agg(..) | Node::Dig(..) => f64::NAN,
+    }
+}
+
+impl Cond {
+    /// Whether it holds (a side not a number: no).
+    pub fn holds(&self, value: Values) -> bool {
+        let (a, b) = (eval_node(&self.left, value), eval_node(&self.right, value));
+        !a.is_nan() && !b.is_nan() && self.op.holds(a, b)
     }
 }
 
@@ -82,8 +240,8 @@ pub enum Action {
     Mark,
 }
 
-/// A rule: when `on` happens (and its count is at least `at_least`, and it is the `every`-th time), do `then`; at
-/// most `times` times, then off.
+/// A rule: when `on` happens (and its count is at least `at_least`, the measurements meet `when`, and it is the
+/// `every`-th time), do `then`; at most `times` times, then off.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
     #[serde(default)]
@@ -95,6 +253,10 @@ pub struct Rule {
     pub every: Option<u32>,
     #[serde(default)]
     pub times: Option<u32>,
+    /// a condition on the measurements table as it is when the event is found (`parse_cond`: `D0.frequency >
+    /// 1e6`, `power < 0.5`); not met when there is no table or a value it reads is not there
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     pub then: Vec<Action>,
     #[serde(default = "yes")]
     pub enabled: bool,
@@ -160,6 +322,9 @@ pub struct Automation {
     /// each rule's, in its order
     pub states: Vec<RuleState>,
     seen: Seen,
+    /// the pattern searches and the runs' verifications that ended (counted where they land)
+    pub(crate) patterns_done: u64,
+    pub(crate) runs_done: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,6 +334,11 @@ struct Seen {
     /// the recording (its generation) and the most failed sweeps / limit failures seen on it
     mask: (u64, u64),
     limit: (u64, u64),
+    /// the analyses put in place, the pattern searches and the runs' verifications that ended, as last seen (None:
+    /// not looked at yet: what was there before is no event)
+    analysis: Option<u64>,
+    pattern: Option<u64>,
+    run: Option<u64>,
     /// the places each rule marked on the recording (its generation)
     marked: (u64, BTreeSet<(usize, Tick)>),
 }
@@ -280,6 +450,9 @@ impl Session {
         if let Some(n) = r.every {
             when.push(format!("{} {n}", tr("auto.every")));
         }
+        if let Some(c) = &r.when {
+            when.push(format!("{} {c}", tr("auto.when")));
+        }
         if let Some(n) = r.times {
             when.push(format!("{} {n}", tr("auto.times")));
         }
@@ -303,8 +476,9 @@ impl Session {
         }
     }
 
-    /// Whether a rule can be put in place: at least one action; each command a catalogue one that is not the
-    /// frontend's own; a save with a name (and not in a browser); a mark on an event with places.
+    /// Whether a rule can be put in place: at least one action; a condition on the measurements that reads; each
+    /// command a catalogue one that is not the frontend's own; a save with a name (and not in a browser); a mark on
+    /// an event with places.
     pub fn check_rule(&self, r: &Rule) -> Result<(), String> {
         let lang = self.lang;
         let tr = move |k| crate::text::tr(k, lang);
@@ -313,6 +487,9 @@ impl Session {
         }
         if r.every == Some(0) || r.times == Some(0) {
             return Err(tr("auto.zero").into());
+        }
+        if let Some(c) = &r.when {
+            parse_cond(c).map_err(|e| format!("{}: {e}", tr("auto.when_bad")))?;
         }
         for a in &r.then {
             match a {
@@ -483,36 +660,133 @@ impl Session {
         })
     }
 
-    /// The capture's end not yet taken, once its recording is open (no question waits) and its jobs are done.
-    fn capture_happened(&mut self, take: bool) -> Option<Happened> {
+    /// The capture's end not yet taken, once its recording is open (no question waits) and its jobs are done; with
+    /// its losses, a loss too.
+    fn capture_happened(&mut self, take: bool) -> Vec<Happened> {
         use crate::capture::RunState;
-        let r = self.capture.run.as_ref()?;
+        let Some(r) = self.capture.run.as_ref() else {
+            return vec![];
+        };
         let lost = match &r.state {
             RunState::Done { lost } => *lost as u64,
             RunState::Failed(_) => 0,
-            _ => return None,
+            _ => return vec![],
         };
         if self.auto.seen.capture == Some(r.id) {
-            return None;
+            return vec![];
         }
         if take && (self.captured.is_some() || self.confirm.is_some() || self.busy() || self.capture.busy()) {
-            return None;
+            return vec![];
         }
         self.auto.seen.capture = Some(r.id);
-        take.then_some(Happened {
-            event: Event::CaptureEnd,
+        if !take {
+            return vec![];
+        }
+        let end = |event| Happened {
+            event,
             count: lost,
             at: vec![],
-        })
+        };
+        // the loss first: said of before the recording is saved or the next is started
+        let mut out = vec![];
+        if lost > 0 {
+            out.push(end(Event::Loss));
+        }
+        out.push(end(Event::CaptureEnd));
+        out
+    }
+
+    /// The analyses put in place, the pattern searches and the runs' verifications that ended since last looked
+    /// (the first look only takes them as seen). `wants`: whether a rule waits for each.
+    fn counted_happened(&mut self, wants: [bool; 3]) -> Vec<Happened> {
+        let now = [self.analysis_gen, self.auto.patterns_done, self.auto.runs_done];
+        let seen = [
+            &mut self.auto.seen.analysis,
+            &mut self.auto.seen.pattern,
+            &mut self.auto.seen.run,
+        ];
+        let mut new = [false; 3];
+        for (k, s) in seen.into_iter().enumerate() {
+            new[k] = s.is_some_and(|x| x != now[k]);
+            *s = Some(now[k]);
+        }
+        let mut out = vec![];
+        if wants[0] && new[0] {
+            out.push(Happened {
+                event: Event::AnalysisEnd,
+                count: self.analysis().map_or(0, |a| a.claims.len() as u64),
+                at: vec![],
+            });
+        }
+        if wants[1]
+            && new[1]
+            && let Some(f) = &self.pattern.found
+            && f.count > 0
+        {
+            out.push(Happened {
+                event: Event::PatternHit,
+                count: f.count,
+                at: f.hits.iter().take(MARK_MAX).map(|h| h.at).collect(),
+            });
+        }
+        if wants[2] && new[2] {
+            let ng = self.run.as_ref().map_or(0, |r| {
+                r.results
+                    .iter()
+                    .filter(|x| x.status == crate::run::RunStatus::Ng)
+                    .count() as u64
+            });
+            if ng > 0 {
+                out.push(Happened {
+                    event: Event::RunNg,
+                    count: ng,
+                    at: vec![],
+                });
+            }
+        }
+        out
+    }
+
+    /// A value of the measurements table as a condition reads it: a line's quantity, or an item's value (None: no
+    /// table, its job still running, or not in it).
+    pub fn table_value(&self, name: &str, q: Option<crate::limits::Quantity>) -> Option<f64> {
+        use crate::stats::LineStats;
+        let t = self.measures.table.as_ref().filter(|_| self.measures.job.is_none())?;
+        let hz = self.doc.as_ref()?.tick_hz;
+        let (_, _, st) = t.lines.iter().find(|(n, _, _)| n == name)?;
+        match q {
+            Some(q) => crate::stats::quantity_value(st, q, hz),
+            None => match st {
+                LineStats::Custom(c) => (c.value.n > 0).then_some(c.value.mean),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether rule `r`'s condition on the measurements holds now (none: yes).
+    fn cond_holds(&self, r: &Rule) -> bool {
+        let Some(text) = &r.when else {
+            return true;
+        };
+        match parse_cond(text) {
+            Ok(c) => c.holds(&|n, q| self.table_value(n, q)),
+            Err(_) => false,
+        }
     }
 
     /// The rules' pass (each frame, the frontend's clock's Unix seconds): the events found, the rules on them acted;
     /// what the actions changed at once taken as seen. The number of rules that acted.
     pub fn automate(&mut self, now: f64) -> usize {
+        let counted = [
+            self.wants(Event::AnalysisEnd),
+            self.wants(Event::PatternHit),
+            self.wants(Event::RunNg),
+        ];
+        // looked at with no rules too: what ended before a rule was put in place is no event
+        let mut found = self.counted_happened(counted);
         if self.auto.rules.is_empty() {
             return 0;
         }
-        let mut found = vec![];
         if self.wants(Event::MaskFail) {
             found.extend(self.mask_happened());
         }
@@ -520,7 +794,7 @@ impl Session {
             found.extend(self.limit_happened());
         }
         // the end last: the marks of its failures before it is saved or the next is started
-        let take = self.wants(Event::CaptureEnd);
+        let take = self.wants(Event::CaptureEnd) || self.wants(Event::Loss);
         found.extend(self.capture_happened(take));
         let mut acted = 0;
         let mut done = vec![false; self.auto.rules.len()];
@@ -528,6 +802,9 @@ impl Session {
             for i in 0..self.auto.rules.len() {
                 let r = &self.auto.rules[i];
                 if done[i] || !r.enabled || r.on != h.event || r.at_least.is_some_and(|n| h.count < n) {
+                    continue;
+                }
+                if !self.cond_holds(r) {
                     continue;
                 }
                 let st = &mut self.auto.states[i];
@@ -548,6 +825,7 @@ impl Session {
             if self.wants(Event::LimitFail) {
                 let _ = self.limit_happened();
             }
+            let _ = self.counted_happened([false; 3]);
         }
         acted
     }
@@ -632,6 +910,7 @@ impl Session {
                 let mut put = 0;
                 let name = tr(match h.event {
                     Event::MaskFail => "auto.mark_mask",
+                    Event::PatternHit => "auto.mark_pattern",
                     _ => "auto.mark_limit",
                 })
                 .to_string();

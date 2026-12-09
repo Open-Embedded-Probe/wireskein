@@ -13,6 +13,7 @@ export interface Rule {
   at_least: number | null;
   every: number | null;
   times: number | null;
+  when?: string | null;
   then: Action[];
   enabled: boolean;
 }
@@ -75,6 +76,7 @@ export function AutoPanel() {
   const [atLeast, setAtLeast] = createSignal('');
   const [every, setEvery] = createSignal('');
   const [times, setTimes] = createSignal('');
+  const [when, setWhen] = createSignal('');
   const [then, setThen] = createSignal<Action[]>([]);
   const [kind, setKind] = createSignal('mark');
   const [command, setCommand] = createSignal('marker.save');
@@ -90,6 +92,7 @@ export function AutoPanel() {
     setAtLeast('');
     setEvery('');
     setTimes('');
+    setWhen('');
     setThen([]);
     setEditing(null);
   };
@@ -99,6 +102,7 @@ export function AutoPanel() {
     setAtLeast(r.at_least?.toString() ?? '');
     setEvery(r.every?.toString() ?? '');
     setTimes(r.times?.toString() ?? '');
+    setWhen(r.when ?? '');
     setThen(r.then);
     setEditing(i);
   };
@@ -106,7 +110,8 @@ export function AutoPanel() {
   const submit = async () => {
     const n = [num(atLeast()), num(every()), num(times())];
     if (n.some((x) => Number.isNaN(x))) return setSaid(t('auto.bad_number'));
-    const rule: Rule = { name: name().trim(), on: on(), at_least: n[0], every: n[1], times: n[2], then: then(), enabled: true };
+    const w = when().trim();
+    const rule: Rule = { name: name().trim(), on: on(), at_least: n[0], every: n[1], times: n[2], when: w || null, then: then(), enabled: true };
     const i = editing();
     const o = await cmd({ Auto: i === null ? { Add: rule } : { Replace: { index: i, rule } } });
     if (o.ok) {
@@ -204,6 +209,12 @@ export function AutoPanel() {
             <td>{t('auto.times')}</td>
             <td>
               <input class="num" data-auto-times value={times()} onInput={(e) => setTimes(e.currentTarget.value)} />
+            </td>
+          </tr>
+          <tr>
+            <td>{t('auto.when')}</td>
+            <td>
+              <input data-auto-when value={when()} placeholder={t('auto.when_hint')} title={t('auto.when_hint')} onInput={(e) => setWhen(e.currentTarget.value)} />
             </td>
           </tr>
           <tr>

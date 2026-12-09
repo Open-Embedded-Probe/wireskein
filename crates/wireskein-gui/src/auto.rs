@@ -15,6 +15,8 @@ pub struct AutoForm {
     pub at_least: String,
     pub every: String,
     pub times: String,
+    /// the condition on the measurements (`automation::parse_cond`; empty: none)
+    pub when: String,
     pub then: Vec<Action>,
     /// the action being made: its kind (0 a command, 1 a save, 2 a mark), the command chosen, the save's name
     pub kind: usize,
@@ -32,6 +34,7 @@ impl Default for AutoForm {
             at_least: String::new(),
             every: String::new(),
             times: String::new(),
+            when: String::new(),
             then: vec![],
             kind: 0,
             command: "capture.repeat".into(),
@@ -51,6 +54,7 @@ impl AutoForm {
             at_least: n(r.at_least),
             every: n(r.every.map(u64::from)),
             times: n(r.times.map(u64::from)),
+            when: r.when.clone().unwrap_or_default(),
             then: r.then.clone(),
             editing: Some(index),
             ..Default::default()
@@ -77,6 +81,7 @@ impl AutoForm {
             at_least: num(&self.at_least)?,
             every: small(num(&self.every)?),
             times: small(num(&self.times)?),
+            when: Some(self.when.trim().to_string()).filter(|w| !w.is_empty()),
             then: self.then.clone(),
             enabled: true,
         })
@@ -210,7 +215,9 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
         tr(cx, "auto.every"),
         tr(cx, "auto.times"),
         tr(cx, "auto.actions"),
+        tr(cx, "auto.when"),
     ];
+    let when_hint = tr(cx, "auto.when_hint").to_string();
     let ev_names: Vec<(Event, String)> = Event::ALL
         .iter()
         .map(|e| (*e, tr(cx, e.text_key()).to_string()))
@@ -248,6 +255,12 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
             crate::panels::read_as(ui, &r, names[k]);
             ui.end_row();
         }
+        ui.label(names[6]);
+        let r = ui
+            .add(egui::TextEdit::singleline(&mut f.when).desired_width(200.0))
+            .on_hover_text(&when_hint);
+        crate::panels::read_as(ui, &r, names[6]);
+        ui.end_row();
         ui.label(names[5]);
         ui.vertical(|ui| {
             let mut drop = None;
