@@ -323,6 +323,32 @@ about = "the same, other seeds"
 sources = ["gen:spixtalk[1000:1100]"]
 transforms = [""]
 
+[suite.spi-multi-xtalk]
+role = "tune"
+about = "spi-multi's buses (a target on each of 2-3 CS, transfers interleaved) with crosstalk on every line from its neighbour: a select under crosstalk read by no reading, its target's transfers read without a select and confirmed so - the shape of spivar-1037 + xtalk:0.3:01's wrong confirmation, which spi-shapes' ten cases of the shape did not show (rust plan notes §71, §72)"
+sources = ["gen:spimulti[0:80]"]
+transforms = ["xtalk:0.3", "xtalk:0.3:01"]
+cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
+
+[suite.spi-multi-xtalk-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:spimulti[1000:1080]"]
+transforms = ["xtalk:0.3", "xtalk:0.3:01"]
+cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
+
+[suite.spi-csx]
+role = "tune"
+about = "SPI in each shape with a captured select (eval/synth.py's spicsx), a fast line in bursts beside every select, its changes 1.2-4 samples apart, each select taking a share of them as crosstalk; at the scenario's rate and at 3-4 times the bus clock (stress lowrate): pulses so many that some run on past a clock period, splitting the select's windows - the shape of spivar-1035 + xtalk:0.3's wrong confirmation (rust plan notes §71, §72)"
+sources = ["gen:spicsx[0:60]", "gen:spicsx/lowrate[0:60]"]
+transforms = [""]
+
+[suite.spi-csx-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:spicsx[1000:1060]", "gen:spicsx/lowrate[1000:1060]"]
+transforms = [""]
+
 [suite.spi-checked]
 role = "tune"
 about = "SPI whose upper reading checks what it read (eval/synth.py's sdspi: an SD card in SPI mode, CRC on, every command its CRC7 and every data block its CRC16, fixed content; spinor: a JEDEC flash, a device pack's commands, half the cases another SPI), clean and with data bits flipped at the clock's edges (dflip: the frames whole, the values wrong): what an upper reading's checks tell of a reading (L7, rust plan notes §61)"

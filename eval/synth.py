@@ -981,6 +981,7 @@ PROTOCOLS = ("cec", "swim", "dali", "dcc", "sent", "j1850", "wiegand", "ps2", "u
              "cjtag", "mdio", "i2s", "dht", "can_fd")
 
 SPI_VARIANTS = ("cs", "nocs", "cs_high", "cs_tied", "cs_tied2", "sessions", "session1", "multi", "uncaptured", "empty")
+CSX_VARIANTS = ("cs", "cs_high", "sessions", "multi", "uncaptured", "empty")    # spicsx: the shapes with a select
 
 
 def scl_name(i): return f"i2c{i}_scl"
@@ -1031,9 +1032,10 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
              "spixtalk": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
              # one protocol of "protocols" a case, every seed (its shapes eighteen times as often)
-             "audio": ["i2s"], "canfd": ["can_fd"]}[profile]
+             "audio": ["i2s"], "canfd": ["can_fd"], "spicsx": []}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
-             else int(rng.integers(2, 4)) if profile == "protomix" else 0 if profile in ("spivar", "spixtalk", "protocols")
+             else int(rng.integers(2, 4)) if profile == "protomix"
+             else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx")
              else 1)
     for i in range(n_bus):
         getattr(b, "add_" + str(rng.choice(kinds)))(i)
@@ -1050,6 +1052,8 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
         b.decoys.append({"kind": "clock", "channel": "xclk", "freq": f, "crosstalk_from": "spi1_clk"})
         b._deferred.append(lambda t1, w=w, f=f: gen.pwm(w, 0, t1, f, 0.5))
         coupled = ("spi1_clk", "xclk", float(rng.uniform(0.1, 0.5)))
+    if profile == "spicsx":                     # the shapes with a captured select in turn (the fast line: below)
+        b.add_spi_variant(1, CSX_VARIANTS[seed % len(CSX_VARIANTS)])
     if profile == "protocols":                  # one bus, the protocols in turn (any run of seeds covers them all)
         getattr(b, "add_" + PROTOCOLS[seed % len(PROTOCOLS)])(0)
     for i in range(int(rng.integers(0, 4))):
@@ -1078,6 +1082,30 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     jitter = float(st.get("jitter", rng.choice([0, 0, 0.02, 0.1]))) / rate     # seconds: the same at any rate
     if rate_given:
         rate = float(rate_given)
+    coupled_cs = []
+    if profile == "spicsx":
+        # a fast line in bursts beside each select, its changes 1.2-4 samples apart at the rate (a clock near or past
+        # the rate's half), each select taking a share of them as crosstalk: pulses of a sample or two, so many that
+        # some run on longer than a clock period of the bus (rust plan notes §72: spivar-1035 + xtalk:0.3, a 530 kHz
+        # burst clock beside the CS at 1 MS/s)
+        f = rate / (2 * float(rng.uniform(1.2, 4.0)))
+        w = b.wave("xclk", 0)
+        t = 0.0
+        while t < t_end:
+            n = int(rng.integers(8, 64))
+            gen.pwm(w, t, min(t_end, t + n / f), f, 0.5)
+            w.set(min(t_end, t + n / f), 0)
+            t += n / f + rng.uniform(20, 200) / f
+        info = {"kind": "burst_clock", "channel": "xclk", "freq": f, "crosstalk_into": "the selects"}
+        if len(w.times) > DECOY_MAX:
+            k = int(rng.integers(0, len(w.times) - DECOY_MAX + 1))
+            w.initial = w.initial ^ (k & 1)
+            w.times = w.times[k:k + DECOY_MAX]
+            w.level = w.initial ^ (len(w.times) & 1)
+            info["changes_kept"] = DECOY_MAX
+        b.decoys.append(info)
+        coupled_cs = [("xclk", name, float(rng.uniform(0.1, 0.5))) for name in sorted(b.waves)
+                      if name.startswith("spi1_cs")]
     glitches = None
     if "glitches" in st:
         glitches = {k: int(rng.poisson(max(1, len(w.times)) * st["glitches"])) + 1 for k, w in b.waves.items()
@@ -1086,6 +1114,8 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
     cap = gen.quantize(b.waves, rate, t_end, rng, jitter_s=jitter, glitches=glitches, t_start=t_start)
     if coupled is not None:
         cap = _crosstalk(cap, *coupled, rng)
+    for c in coupled_cs:
+        cap = _crosstalk(cap, *c, rng)
     anon, mapping = anonymize(cap, seed)
     back = {v: k for k, v in mapping.items()}
 
