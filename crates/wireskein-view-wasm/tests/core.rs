@@ -210,6 +210,41 @@ fn two_fingers_zoom_and_move_the_view() {
 }
 
 #[test]
+fn a_finger_held_still_asks_for_the_menu_or_selects_a_range() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 500_000, "lines": 4}}).to_string());
+    let (_, j) = frame(&mut c);
+    let a = &j["areas"];
+    let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
+    let ev = |v: Value| v.to_string();
+    let vp0 = c.s.view().vp;
+    // held, lifted still: the menu, no click (no cursor), the view as it was
+    c.pointer(1, &ev(json!({"k": "down", "x": pl + 300.0, "y": lt + 10.0, "b": 0})));
+    c.pointer(1, &ev(json!({"k": "long", "x": pl + 300.0, "y": lt + 10.0})));
+    let o = c.pointer(1, &ev(json!({"k": "up", "x": pl + 300.0, "y": lt + 10.0, "b": 0})));
+    assert!(o["menu"].is_array(), "{o}");
+    assert_eq!(c.s.view().vp.t0, vp0.t0);
+    // held, then dragged: a range selected from where it was pressed, the view not zoomed to it, no menu
+    c.pointer(1, &ev(json!({"k": "down", "x": pl + 200.0, "y": lt + 10.0, "b": 0})));
+    c.pointer(1, &ev(json!({"k": "long", "x": pl + 200.0, "y": lt + 10.0})));
+    c.pointer(1, &ev(json!({"k": "move", "x": pl + 260.0, "y": lt + 10.0})));
+    c.pointer(1, &ev(json!({"k": "move", "x": pl + 400.0, "y": lt + 10.0})));
+    let o = c.pointer(1, &ev(json!({"k": "up", "x": pl + 400.0, "y": lt + 10.0, "b": 0})));
+    assert!(o["menu"].is_null(), "{o}");
+    let sel = c.s.selection.expect("a range selected");
+    assert!((sel.0 as f64 - vp0.t_of(200.0)).abs() <= vp0.tpp + 1.0, "{sel:?}");
+    assert!((sel.1 as f64 - vp0.t_of(400.0)).abs() <= vp0.tpp + 1.0, "{sel:?}");
+    assert_eq!(c.s.view().vp.t0, vp0.t0);
+    assert_eq!(c.s.view().vp.tpp, vp0.tpp);
+    // a long press after the finger moved (a pan going on): nothing
+    c.pointer(1, &ev(json!({"k": "down", "x": pl + 300.0, "y": lt + 10.0, "b": 0})));
+    c.pointer(1, &ev(json!({"k": "move", "x": pl + 340.0, "y": lt + 10.0})));
+    c.pointer(1, &ev(json!({"k": "long", "x": pl + 300.0, "y": lt + 10.0})));
+    let o = c.pointer(1, &ev(json!({"k": "up", "x": pl + 340.0, "y": lt + 10.0, "b": 0})));
+    assert!(o["menu"].is_null(), "{o}");
+}
+
+#[test]
 fn keys_palette_and_texts() {
     let mut c = Core::new();
     c.apply_json(&json!({"OpenSynth": {"changes": 100_000, "lines": 2}}).to_string());

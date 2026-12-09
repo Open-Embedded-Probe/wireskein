@@ -24,7 +24,8 @@ const DRAG_PX: f32 = 3.0;
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct PointerEvent {
     /// "move", "down", "up", "wheel", "leave", "dbl", "pinch" (two fingers on a touch screen: x and y their middle,
-    /// `zoom` how much farther apart they are than at the last one, `dx` how far their middle moved)
+    /// `zoom` how much farther apart they are than at the last one, `dx` how far their middle moved), "long" (one
+    /// finger held still where it was pressed: as the right button there)
     pub k: String,
     #[serde(default)]
     pub x: f32,
@@ -84,6 +85,9 @@ pub struct WaveInput {
     press: Option<(f32, f32, u8, bool)>,
     /// Alt held when pressed
     press_alt: bool,
+    /// the press held still long (a finger on a touch screen, "long"): a drag from it selects a range, lifted still
+    /// it asks for the menu
+    long: bool,
     drag: Option<Drag>,
     last: (f32, f32),
     /// inertia after a drag, pixels a second
@@ -182,6 +186,7 @@ impl WaveInput {
                     }
                     self.press = Some((x, y, ev.b, ev.shift));
                     self.press_alt = ev.alt;
+                    self.long = false;
                     self.drag = None;
                     self.vel = 0.0;
                     self.hist.clear();
@@ -195,7 +200,9 @@ impl WaveInput {
                         let callout = (a.in_plot(px, py) && b == 0)
                             .then(|| wireskein_view::scene::callout_at(&self.callouts, px - a.plot_l, lane_y(py)))
                             .flatten();
-                        let d = if let Some((id, part)) = callout {
+                        let d = if self.long && a.in_plot(px, py) {
+                            Drag::Select(px - a.plot_l, false)
+                        } else if let Some((id, part)) = callout {
                             Drag::Callout(id, part)
                         } else if let Some((key, _, h)) = analog {
                             Drag::Analog(key, h)
@@ -288,6 +295,7 @@ impl WaveInput {
             }
             "up" => {
                 let pressed = self.press.take();
+                let long = std::mem::take(&mut self.long);
                 match self.drag.take() {
                     Some(Drag::Select(x0, zoom)) => {
                         self.ptr.select_from = None;
@@ -319,7 +327,7 @@ impl WaveInput {
                     Some(_) => {}
                     None => {
                         if let Some((_, _, b, _)) = pressed {
-                            if b == 2 {
+                            if b == 2 || long {
                                 asked.menu = Some((x, y));
                                 asked.menu_claim = (y >= a.lanes_top)
                                     .then(|| s.lane_at(y - a.lanes_top + self.ptr.scroll_y))
@@ -359,7 +367,17 @@ impl WaveInput {
                     _ => self.click(s, view, &a, x, y, true, false, &mut cmds),
                 }
             }
+            "long" => {
+                // one finger held still where it was pressed: as the right button there (a drag from it selects a
+                // range, without zooming to it; lifted still, the menu); nothing once it moved or let go
+                if self.press.is_some() && self.drag.is_none() {
+                    self.long = true;
+                    self.hist.clear();
+                    self.vel = 0.0;
+                }
+            }
             "pinch" => {
+                self.long = false;
                 // two fingers: whatever one finger started is let go (no click, no selection, no inertia); the view
                 // zoomed about their middle as they move apart or together, and moved with it
                 self.press = None;

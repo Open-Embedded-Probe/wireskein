@@ -4,7 +4,7 @@
 export type Cmd = string | Record<string, unknown>;
 
 export interface PointerEv {
-  k: 'move' | 'down' | 'up' | 'wheel' | 'leave' | 'dbl' | 'pinch';
+  k: 'move' | 'down' | 'up' | 'wheel' | 'leave' | 'dbl' | 'pinch' | 'long';
   x: number;
   y: number;
   b?: number;

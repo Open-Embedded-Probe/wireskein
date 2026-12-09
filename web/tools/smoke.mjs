@@ -207,6 +207,32 @@ function check(ok, what) {
   await touch('pointerup', 11, 0.2, 0.6);
   await pause(200);
   check((await span()).join() === s2.join() && !(await page.evaluate(() => window.__wsk.state().measure.selection)), 'touch: the finger left after a pinch moves nothing');
+  // one finger held still: lifted, the waveform's menu (closed again by Escape); held, then dragged, a range selected
+  // (the view not zoomed to it); a finger that moves before is a pan, no menu
+  const menuShown = () => page.evaluate(() => !!document.querySelector('.menu'));
+  await touch('pointerdown', 21, 0.5, 0.6);
+  await pause(800);
+  await touch('pointerup', 21, 0.5, 0.6);
+  check(await until(menuShown, 3000), 'touch: a long press shows the menu');
+  await page.keyboard.press('Escape');
+  await until(async () => !(await menuShown()), 3000);
+  const s3 = await span();
+  await touch('pointerdown', 22, 0.4, 0.6);
+  await pause(800);
+  await touch('pointermove', 22, 0.5, 0.6);
+  await touch('pointermove', 22, 0.6, 0.6);
+  await touch('pointerup', 22, 0.6, 0.6);
+  const sel = await until(() => page.evaluate(() => window.__wsk.state().measure.selection), 3000);
+  check(!!sel && (await span()).join() === s3.join() && !(await menuShown()), `touch: held, then dragged, a range selected (${JSON.stringify(sel)})`);
+  // (let go: the sections after this one start with no range selected)
+  await page.evaluate(() => window.__wsk.cmd('ClearRange'));
+  await until(() => page.evaluate(() => !window.__wsk.state().measure.selection), 3000);
+  await touch('pointerdown', 23, 0.5, 0.6);
+  await touch('pointermove', 23, 0.45, 0.6);
+  await pause(800);
+  await touch('pointerup', 23, 0.45, 0.6);
+  await pause(300);
+  check(!(await menuShown()), 'touch: a finger that moved first is no long press');
   await page.keyboard.press('Digit1');
   await page.keyboard.press('KeyM');
   await pause(300);

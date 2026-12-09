@@ -206,6 +206,15 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const fingers = new Map<number, { x: number; y: number }>();
   let pinch: { d: number; x: number } | null = null;
   let pinched = false;
+  // one finger held still for LONG_MS (within LONG_PX): the core takes it as the right button (a drag from there
+  // selects a range; lifted still, the waveform's menu)
+  let long: { timer: number; x: number; y: number } | null = null;
+  const LONG_MS = 500;
+  const LONG_PX = 8;
+  const longOff = () => {
+    if (long) clearTimeout(long.timer);
+    long = null;
+  };
   const spread = () => {
     const [a, b] = [...fingers.values()];
     return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -216,6 +225,14 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     if (k === 'down') fingers.set(e.pointerId, pos(e));
     else if (k === 'move' && fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e));
     else if (k === 'up') fingers.delete(e.pointerId);
+    if (k === 'down' && fingers.size === 1 && !pinched) {
+      const p = pos(e);
+      longOff();
+      long = { timer: window.setTimeout(() => {
+        if (long) pointer(id, { k: 'long', x: long.x, y: long.y });
+        long = null;
+      }, LONG_MS), x: p.x, y: p.y };
+    } else if (long && (k === 'up' || fingers.size !== 1 || (k === 'move' && Math.hypot(pos(e).x - long.x, pos(e).y - long.y) > LONG_PX))) longOff();
     if (k === 'down' && fingers.size === 2) {
       const s = spread();
       pinch = { d: s.d, x: s.x };
