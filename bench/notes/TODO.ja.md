@@ -80,11 +80,17 @@
   - SPI の役目の誤り（クロストーク）: 読みのフレームから役目の見方で線を探す段を足した（§71）。一つのクロックに複数の
     CS と重いクロストークで割れる CS は、調整用に spi-multi-xtalk・spi-csx を足し、選択の見方を窓の尺度で・選択の組・
     組のときの自分のデータ線の確かめを足した（§72、調整用の誤確定 Python 24 → 7・Rust 20 → 5、確かめの組で Python
-    30 → 14・Rust 24 → 13。spivar-1035・1037 が直った）。残り: 確かめの組の spivar-1021（Rust、正解にない選択）、
-    spixtalk-1090（データに余分な線）、§72 の確かめの組で新しく出た spimulti-1053 + xtalk 0.3:01（組の選択ごとに
-    相手に共通のデータ線を配る。Rust は前から）・spimulti-1037 + xtalk 0.3（Rust の params）・spixtalk-1095（残りの線を
-    I2C）・mixed-1063 + xtalk 0.3:01（Python の誤有力）。調整用の spicsx-59・lowrate-59（窓のない選択と
-    `ROLE_CS_FEWER`）・lowrate-31（92 %）、spivar-160（Rust）・178・208、mixed-363、spixtalk-40・91、spimulti-46（Rust）。
+    30 → 14・Rust 24 → 13。spivar-1035・1037 が直った）。§72 の確かめの組で新しく出た spimulti-1053 + xtalk 0.3:01
+    （組の選択ごとに、フレームの中で平らなおとりのクロックを共通のデータ線として配る）は、調整用に spi-multi-xtalk を
+    種 160 まで広げて同じ形（107・113・125）を出し、データの見方で平らな自分のデータ線も外して直した（§73、調整用の
+    focus の誤確定 Python 16 → 6・Rust 14 → 9、確かめの組 Python 20 → 14・Rust 20 → 14）。残り: 確かめの組の
+    spivar-1021（Rust、正解にない選択）、spixtalk-1090（データに余分な線）、spimulti-1037 + xtalk 0.3（Rust の params）、
+    spixtalk-1095・spixtalk/multi-1095（Python、自走のクロックと CS を I2C: 語が 0x1FF と 0x000 だけで static_data に
+    掛からない。調整用の spixtalk/multi[0:100] には出ず、直していない）、mixed-1063 + xtalk 0.3:01（Python、別のバスの
+    CS を点数 0.198 の読みのまま shared_buses が二つ目の相手に取る。調整用に出ていない）、spicsx・lowrate の 1002・1035
+    ほか、spimulti-1102・1125・1146 + xtalk 0.3:01。調整用の spicsx-59・lowrate-59（窓のない選択と
+    `ROLE_CS_FEWER`）・lowrate-31（92 %）、spivar-160（Rust）・178・208、mixed-363、spixtalk-40・91・113、
+    spimulti-46・spixtalk/multi-94・spixtalk-189（Rust）。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
