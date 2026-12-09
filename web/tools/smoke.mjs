@@ -450,24 +450,32 @@ function check(ok, what) {
   await until(() => page.evaluate(() => !!document.querySelector('.callout button.callout-to-range')));
   await page.evaluate(() => document.querySelector('.callout button.callout-to-range').click());
   check(await until(() => page.evaluate((e) => window.__wsk.state()?.callouts?.[0]?.end === e, a1)), 'callout: pointed at the selection');
-  // its text changed in place: a double click on its box (put 60 px below its tip, on the time axis), typed, Ctrl+Enter
+  // its text changed in place: a double click on its box (put 60 px below its tip), typed, Ctrl+Enter. The box where a
+  // frame drawn after the commands put it (the core takes the pointer on the boxes of the last frame it made, as the
+  // screen shows them: a click where the box will be, before that frame comes, misses it; it came after 300 ms on a
+  // busy machine)
   const v = await page.evaluate(() => window.__wsk.state().views[0].id);
-  await page.evaluate(([n, v]) => {
+  const b0 = await page.evaluate(async ([n, v]) => {
     const s = window.__wsk.state();
-    window.__wsk.cmd({ ShowRange: { t0: 0, t1: n } });
-    window.__wsk.cmd({ MoveCallout: { id: s.callouts[0].id, dx: 0, dy: 60 } });
-    return v;
+    const b0 = window.__wsk.callouts(v)[0]?.box ?? null;
+    await window.__wsk.cmd({ ShowRange: { t0: 0, t1: n } });
+    await window.__wsk.cmd({ MoveCallout: { id: s.callouts[0].id, dx: 0, dy: 60 } });
+    return b0;
   }, [n, v]);
-  await new Promise((r) => setTimeout(r, 300));
-  await page.evaluate(([n, v, a0, a1]) => {
-    const a = window.__wsk.areas(v);
+  await until(() => page.evaluate(([v, b0]) => {
+    const b = window.__wsk.callouts(v)[0]?.box;
+    return !!b && JSON.stringify(b) !== JSON.stringify(b0);
+  }, [v, b0]));
+  const atBox = await page.evaluate(([v]) => {
+    const c = window.__wsk.callouts(v)[0];
     const box = document.querySelector('.canvas-box');
     const r = box.getBoundingClientRect();
-    const x = a.plot_l + ((a0 + a1) / 2 / n) * (a.w - a.plot_l);
-    const y = a.lanes_top + 60;
+    const [x, y] = [(c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2];
     box.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: r.left + x, clientY: r.top + y }));
-  }, [n, v, a0, a1]);
-  check(!!(await until(() => page.evaluate(() => !!document.querySelector('textarea.callout-edit')))), 'callout: edited in place');
+    return { box: c.box.map(Math.round), lanes_top: window.__wsk.areas(v).lanes_top };
+  }, [v]);
+  const editing = !!(await until(() => page.evaluate(() => !!document.querySelector('textarea.callout-edit'))));
+  check(editing, `callout: edited in place${editing ? '' : ` (its box ${JSON.stringify(atBox)})`}`);
   await page.evaluate(() => {
     const e = document.querySelector('textarea.callout-edit');
     e.value = 'reset here';

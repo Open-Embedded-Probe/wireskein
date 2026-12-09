@@ -394,9 +394,19 @@ impl Core {
             shapes: p.shapes(),
             texts: p.texts.len(),
         };
+        // each callout's box as drawn, on the canvas (what the pointer takes: `Wave::callouts`)
+        let boxes: Vec<_> = scene
+            .callouts
+            .iter()
+            .map(|c| {
+                let (ox, oy) = (a.plot_l, a.lanes_top - ptr.scroll_y);
+                json!({"id": c.id, "box": [c.bx[0] + ox, c.bx[1] + oy, c.bx[2] + ox, c.bx[3] + oy]})
+            })
+            .collect();
         self.frame_json = json!({
             "areas": a,
             "texts": p.texts,
+            "callouts": boxes,
             "open": true,
             "scroll": ptr.scroll_y,
             "height": scene.height,

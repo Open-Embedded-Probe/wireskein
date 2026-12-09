@@ -518,15 +518,26 @@ async function start() {
 }
 
 // for drivers (tools/smoke.mjs) and the console: the core's state as the screen has it, the last frame's areas of
-// each wave view (where its strips are), a command sent as the screen sends it
+// each wave view (where its strips are) and its callouts' boxes, a command sent as the screen sends it
 const lastAreas = new Map<number, unknown>();
+const lastCallouts = new Map<number, unknown>();
+let framesSeen = 0;
 onFrame((r) => {
-  for (const v of r.views) if (v.frame) lastAreas.set(v.id, (v.frame as { areas?: unknown }).areas);
+  for (const v of r.views) {
+    if (!v.frame) continue;
+    const f = v.frame as { areas?: unknown; callouts?: unknown };
+    lastAreas.set(v.id, f.areas);
+    lastCallouts.set(v.id, f.callouts ?? []);
+  }
+  framesSeen++;
 });
 (window as unknown as { __wsk: object }).__wsk = {
   state: st,
   cmd,
   areas: (view: number) => lastAreas.get(view) ?? null,
+  // the callouts' boxes as the last frame drew them on the canvas ({id, box: [x0, y0, x1, y1]}), and the frames seen
+  callouts: (view: number) => lastCallouts.get(view) ?? [],
+  frames: () => framesSeen,
   openUrl,
   tabs: () => tabsShown().map((x) => x.key),
   activeTab: activeKey,
