@@ -24,8 +24,8 @@ const DRAG_PX: f32 = 3.0;
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct PointerEvent {
     /// "move", "down", "up", "wheel", "leave", "dbl", "pinch" (two fingers on a touch screen: x and y their middle,
-    /// `zoom` how much farther apart they are than at the last one, `dx` how far their middle moved), "long" (one
-    /// finger held still where it was pressed: as the right button there)
+    /// `zoom` how much farther apart they are than at the last one, `dx` and `dy` how far their middle moved),
+    /// "long" (one finger held still where it was pressed: as the right button there)
     pub k: String,
     #[serde(default)]
     pub x: f32,
@@ -396,11 +396,25 @@ impl WaveInput {
                 if ev.dx != 0.0 {
                     cmds.push(Command::Pan { px: -ev.dx });
                 }
+                // their middle moved up or down: the lanes scrolled with it (the pinch zooms the time only)
+                if ev.dy != 0.0 {
+                    cmds.push(Command::ScrollLanes {
+                        view,
+                        dy: -ev.dy,
+                        room: a.h - a.lanes_top,
+                    });
+                }
             }
             "wheel" => {
                 let analog = (ev.alt && a.in_plot(x, y)).then(|| s.analog_at(lane_y(y))).flatten();
                 if x < a.plot_l && y >= a.lanes_top {
-                    self.ptr.scroll_y = (self.ptr.scroll_y + ev.dy).max(0.0);
+                    if ev.dy != 0.0 {
+                        cmds.push(Command::ScrollLanes {
+                            view,
+                            dy: ev.dy,
+                            room: a.h - a.lanes_top,
+                        });
+                    }
                 } else if let Some((key, at, _)) = analog {
                     // Alt and the wheel on an analog lane: its vertical scale about the value under the pointer
                     let wheel = ev.dy + ev.dx;

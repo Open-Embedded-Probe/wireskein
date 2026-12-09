@@ -220,6 +220,7 @@ pub fn state(s: &Session) -> Value {
             "from": at(s, v.vp.t0.floor() as Tick),
             "to": at(s, v.vp.t1().ceil() as Tick),
             "linked": v.linked,
+            "scroll": v.scroll_y,
         })
     };
     let item = s.item.map(|it| {

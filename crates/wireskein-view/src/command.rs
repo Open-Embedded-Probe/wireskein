@@ -303,6 +303,13 @@ pub enum Command {
     Pan {
         px: f32,
     },
+    /// a view's lanes scrolled by pixels (positive: the lanes below come up; the wheel over the names, two fingers
+    /// moved up or down), kept within them: `room` the height the frontend shows them in (`Session::lanes_scroll`)
+    ScrollLanes {
+        view: ViewId,
+        dy: f32,
+        room: f32,
+    },
     PageLeft,
     PageRight,
     Fit,

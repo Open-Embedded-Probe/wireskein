@@ -986,3 +986,84 @@ fn two_fingers_pinched_apart_zoom_in_about_the_point_between_them() {
     let moved = now.x_of(t_mid) - before.x_of(t_mid);
     assert!(moved.abs() < 6.0, "the time between the fingers moved {moved} px");
 }
+
+#[test]
+fn two_fingers_moved_up_scroll_the_lanes_and_keep_the_time() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    let view = h.state().s.focus;
+    // lanes taller than the panel
+    let keys: Vec<String> = h
+        .state()
+        .s
+        .doc
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.name.clone())
+        .collect();
+    for key in keys {
+        h.state_mut()
+            .s
+            .apply(Command::SetChannelHeight { key, height: 400.0 })
+            .unwrap();
+    }
+    h.run_steps(2);
+    let rect = *h.state().t.wave_rects.get(&view.0).expect("the waveform drawn");
+    let scroll = |h: &Harness<'static, App>| h.state().s.view_by(view).unwrap().scroll_y;
+    let vp = |h: &Harness<'static, App>| h.state().s.view_by(view).unwrap().vp;
+    let before = vp(&h);
+    assert_eq!(scroll(&h), 0.0);
+    let c = rect.center() + egui::vec2(100.0, 60.0);
+    let at = |dy: f32| [c + egui::vec2(-40.0, dy), c + egui::vec2(40.0, dy)];
+    fingers(&mut h, at(0.0), egui::TouchPhase::Start);
+    for k in 1..=4 {
+        fingers(&mut h, at(-30.0 * k as f32), egui::TouchPhase::Move);
+    }
+    h.run_steps(1);
+    // 120 px up: the lanes scrolled about as far; the time neither zoomed nor moved
+    let up = scroll(&h);
+    let lanes: f32 = {
+        let s = &h.state().s;
+        s.layout.lanes(s.doc.as_ref().unwrap()).iter().map(|l| l.height).sum()
+    };
+    assert!(
+        (90.0..=130.0).contains(&up),
+        "scrolled {up} (lanes {lanes}, panel {rect:?}, now {:?})",
+        h.state().t.wave_rects.get(&view.0)
+    );
+    let now = vp(&h);
+    assert!(
+        (now.tpp / before.tpp - 1.0).abs() < 1e-6,
+        "zoomed {} -> {}",
+        before.tpp,
+        now.tpp
+    );
+    assert!(
+        (now.t0 - before.t0).abs() <= before.tpp,
+        "moved {} -> {}",
+        before.t0,
+        now.t0
+    );
+    // down again past where they started: back at the top, not above it
+    for k in 1..=6 {
+        fingers(&mut h, at(-120.0 + 40.0 * k as f32), egui::TouchPhase::Move);
+    }
+    fingers(&mut h, at(120.0), egui::TouchPhase::End);
+    h.run_steps(2);
+    assert_eq!(scroll(&h), 0.0);
+    // the wheel over the names scrolls them through the same command
+    h.state_mut()
+        .s
+        .apply(Command::ScrollLanes {
+            view,
+            dy: 1e9,
+            room: rect.height(),
+        })
+        .unwrap();
+    let max = scroll(&h);
+    assert!(max > 0.0 && max < 400.0 * 16.0, "kept within the lanes: {max}");
+}

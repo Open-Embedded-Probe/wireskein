@@ -1556,7 +1556,13 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             .then(|| cx.s.analog_at(p.y - a.lanes_top + st.scroll_y))
             .flatten();
         if p.x < a.plot_l && p.y >= a.lanes_top {
-            st.scroll_y = (st.scroll_y - sd.y).max(0.0);
+            if sd.y != 0.0 {
+                cx.run(Command::ScrollLanes {
+                    view,
+                    dy: -sd.y,
+                    room: a.plot.height(),
+                });
+            }
         } else if let Some((key, at, _)) = analog {
             // Alt and the wheel on an analog lane: its vertical scale about the value under the pointer
             let wheel = sd.y + sd.x;
@@ -1595,14 +1601,20 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     px: -m.translation_delta.x,
                 });
             }
+            // their middle moved up or down: the lanes scrolled with it (the pinch zooms the time only)
+            if let Some(m) = &pinch
+                && m.translation_delta.y != 0.0
+            {
+                cx.run(Command::ScrollLanes {
+                    view,
+                    dy: -m.translation_delta.y,
+                    room: a.plot.height(),
+                });
+            }
         }
     }
-    let total_h: f32 =
-        cx.s.doc
-            .as_ref()
-            .map(|d| cx.s.layout.lanes(d).iter().map(|l| l.height).sum())
-            .unwrap_or(0.0);
-    st.scroll_y = st.scroll_y.min((total_h - a.plot.height() + 20.0).max(0.0));
+    // the lanes' scroll as the core keeps it (`Command::ScrollLanes`), within them as drawn
+    st.scroll_y = cx.s.lanes_scroll(view, a.plot.height());
 
     // drags
     let press = ui.input(|i| i.pointer.press_origin());

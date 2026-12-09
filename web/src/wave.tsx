@@ -201,10 +201,10 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   // the fingers on a touch screen: one acts as a mouse's button; a second makes a pinch (the core lets the first one's
-  // press go), zooming about their middle as they move apart or together and moving with it; once two were down,
-  // none is the mouse's again until all are lifted
+  // press go), zooming about their middle as they move apart or together and moving with it (up or down: the lanes
+  // scrolled); once two were down, none is the mouse's again until all are lifted
   const fingers = new Map<number, { x: number; y: number }>();
-  let pinch: { d: number; x: number } | null = null;
+  let pinch: { d: number; x: number; y: number } | null = null;
   let pinched = false;
   // one finger held still for LONG_MS (within LONG_PX): the core takes it as the right button (a drag from there
   // selects a range; lifted still, the waveform's menu)
@@ -235,7 +235,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     } else if (long && (k === 'up' || fingers.size !== 1 || (k === 'move' && Math.hypot(pos(e).x - long.x, pos(e).y - long.y) > LONG_PX))) longOff();
     if (k === 'down' && fingers.size === 2) {
       const s = spread();
-      pinch = { d: s.d, x: s.x };
+      pinch = { d: s.d, x: s.x, y: s.y };
       pinched = true;
       pointer(id, { k: 'pinch', x: s.x, y: s.y, zoom: 1 });
       return true;
@@ -243,8 +243,9 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     if (k === 'move' && pinch && fingers.size >= 2) {
       const s = spread();
       const zoom = pinch.d > 0 && s.d > 0 ? s.d / pinch.d : 1;
-      pointer(id, { k: 'pinch', x: s.x, y: s.y, zoom, dx: s.x - pinch.x });
-      pinch = { d: s.d, x: s.x };
+      // their middle's move: along the time (dx) and over the lanes (dy, scrolled with it)
+      pointer(id, { k: 'pinch', x: s.x, y: s.y, zoom, dx: s.x - pinch.x, dy: s.y - pinch.y });
+      pinch = { d: s.d, x: s.x, y: s.y };
       return true;
     }
     if (fingers.size < 2) pinch = null;

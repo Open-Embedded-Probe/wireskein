@@ -207,6 +207,30 @@ function check(ok, what) {
   await touch('pointerup', 11, 0.2, 0.6);
   await pause(200);
   check((await span()).join() === s2.join() && !(await page.evaluate(() => window.__wsk.state().measure.selection)), 'touch: the finger left after a pinch moves nothing');
+  // two fingers moved up together: the lanes scrolled (the core's `ScrollLanes`; the time's span kept), moved down
+  // past the top: back to it. The lanes made taller than the panel first (undone after)
+  const lines = await page.evaluate(() => window.__wsk.state().doc.lines);
+  for (const key of lines) await page.evaluate((key) => window.wireskein.command({ SetChannelHeight: { key, height: 120 } }), key);
+  const scroll = () => page.evaluate(async () => (await window.wireskein.state()).view.focused.scroll);
+  const len = (s) => s[1] - s[0];
+  const sv = await span();
+  await touch('pointerdown', 31, 0.45, 0.8);
+  await touch('pointerdown', 32, 0.55, 0.8);
+  for (const y of [0.7, 0.6, 0.5, 0.4]) {
+    await touch('pointermove', 31, 0.45, y);
+    await touch('pointermove', 32, 0.55, y);
+  }
+  const scrolled = await until(() => scroll().then((v) => v > 0 && v));
+  const sw = await span();
+  check(scrolled > 100 && Math.abs(len(sw) - len(sv)) <= 2, `touch: two fingers moved up scroll the lanes (${scrolled} px), the span kept (${sv} -> ${sw})`);
+  for (const y of [0.6, 0.8, 0.95]) {
+    await touch('pointermove', 31, 0.45, y);
+    await touch('pointermove', 32, 0.55, y);
+  }
+  await touch('pointerup', 31, 0.45, 0.95);
+  await touch('pointerup', 32, 0.55, 0.95);
+  check(await until(() => scroll().then((v) => v === 0)), 'touch: moved down past the top, the lanes back at it');
+  for (const _ of lines) await page.evaluate(() => window.wireskein.command('Undo'));
   // one finger held still: lifted, the waveform's menu (closed again by Escape); held, then dragged, a range selected
   // (the view not zoomed to it); a finger that moves before is a pan, no menu
   const menuShown = () => page.evaluate(() => !!document.querySelector('.menu'));

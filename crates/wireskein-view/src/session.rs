@@ -36,6 +36,8 @@ pub struct WaveView {
     pub linked: bool,
     /// moves to the item chosen in a list
     pub follow: bool,
+    /// the lanes scrolled down by this many pixels (`Command::ScrollLanes`; read through `Session::lanes_scroll`)
+    pub scroll_y: f32,
 }
 
 /// What `apply` gives back beside the change of state.
@@ -313,6 +315,7 @@ impl Session {
                 back: vec![],
                 linked: true,
                 follow: true,
+                scroll_y: 0.0,
             }],
             focus: ViewId(1),
             time_base: TimeBase::Start,
@@ -410,6 +413,23 @@ impl Session {
         self.views.iter().find(|v| v.id == id)
     }
 
+    /// How far a view's lanes can scroll down when the frontend shows them `room` high (the last lane's bottom
+    /// with 20 pixels below it).
+    fn lanes_scroll_max(&self, room: f32) -> f32 {
+        let total: f32 = self
+            .doc
+            .as_ref()
+            .map(|d| self.layout.lanes(d).iter().map(|l| l.height).sum())
+            .unwrap_or(0.0);
+        (total - room + 20.0).max(0.0)
+    }
+
+    /// How far view `id`'s lanes are scrolled down as drawn `room` high: kept within them (lanes hidden or made
+    /// lower since, a taller panel).
+    pub fn lanes_scroll(&self, id: ViewId, room: f32) -> f32 {
+        let y = self.view_by(id).map(|v| v.scroll_y).unwrap_or(0.0);
+        y.min(self.lanes_scroll_max(room))
+    }
     pub fn list(&self, id: ListId) -> Option<&ListModel> {
         self.lists.iter().find(|l| l.id == id)
     }
@@ -3214,6 +3234,17 @@ impl Session {
                 let v = self.view().vp;
                 self.set_view(v.zoomed(factor, x), false);
             }
+            C::ScrollLanes { view, dy, room } => {
+                let max = self.lanes_scroll_max(room);
+                let v = self
+                    .views
+                    .iter_mut()
+                    .find(|v| v.id == view)
+                    .ok_or(format!("no view {}", view.0))?;
+                if dy.is_finite() {
+                    v.scroll_y = (v.scroll_y.min(max) + dy).clamp(0.0, max);
+                }
+            }
             C::Pan { px } => {
                 let v = self.view().vp;
                 self.set_view(
@@ -3277,6 +3308,7 @@ impl Session {
                 v.id = id;
                 v.back.clear();
                 v.linked = false;
+                v.scroll_y = 0.0;
                 self.views.push(v);
                 self.focus = id;
             }
