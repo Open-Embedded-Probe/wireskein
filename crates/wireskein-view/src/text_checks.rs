@@ -54,10 +54,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A number from the range (or each cycle of a line): mean, min, max, rms, pp, sd, area of an analog \
          line or an expression of them (mean(A0 * A1)); edges, rises, falls, high, low, first_rise, first_fall, \
          last_rise, last_fall of a digital line (counts, seconds); LINE.QUANTITY from the table (D0.frequency); \
-         span; + - * / abs sqrt log10.",
+         another item by its name; span; + - * / abs sqrt log10.",
         "範囲（か線の周期ごと）の数: アナログの線かその式の mean、min、max、rms、pp、sd、area（mean(A0 * A1)）、\
          デジタルの線の edges、rises、falls、high、low、first_rise、first_fall、last_rise、last_fall（数と秒）、表の\
-         値の 線.項目（D0.frequency）、span、+ - * / abs sqrt log10。",
+         値の 線.項目（D0.frequency）、ほかの項目の名前、span、+ - * / abs sqrt log10。",
     ),
     // the delay between two lines
     ("panel.delays", "Delay between lines", "線の間の遅れ"),

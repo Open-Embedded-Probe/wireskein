@@ -1091,6 +1091,12 @@ function check(ok, what) {
     check(await until(async () => (await item('ratio'))?.values?.[0]?.[1] === '2.0000'), 'custom: put in place of the one of its name');
     const e = await S(() => window.__wsk.cmd({ Measure: { Custom: { name: 'bad', expr: 'mean(nope)', provider: 'expr' } } }));
     check(!e.ok && /nope is not an analog line/.test(e.error), `custom: one naming no line refused (${e.error})`);
+    // another item read by its name; one reading itself through it refused
+    await S(() => window.__wsk.cmd({ Measure: { Custom: { name: 'twice', expr: 'ratio * 2', provider: 'expr' } } }));
+    check(await until(async () => (await item('twice'))?.values?.[0]?.[1] === '4.0000'), 'custom: an item read by another');
+    const l = await S(() => window.__wsk.cmd({ Measure: { Custom: { name: 'ratio', expr: 'twice / 2', provider: 'expr' } } }));
+    check(!l.ok && /reads itself: ratio → twice → ratio/.test(l.error), `custom: a loop of items refused (${l.error})`);
+    await S(() => window.__wsk.cmd({ Measure: { RemoveCustom: 'twice' } }));
     await S(() => document.querySelector('[data-custom-row="hi"] [data-custom-remove]').click());
     await S(() => document.querySelector('[data-custom-row="ratio"] [data-custom-remove]').click());
     check(await until(async () => !(await item('hi')) && !(await item('ratio'))), 'custom: taken away');

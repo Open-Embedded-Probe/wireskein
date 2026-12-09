@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use wireskein_view::analog::AnalogLine;
 use wireskein_view::command::Command;
-use wireskein_view::custom::{Custom, CustomStats, MeasureProvider, Prepared, TableLookup};
+use wireskein_view::custom::{Custom, CustomStats, Known, MeasureProvider, Prepared};
 use wireskein_view::document::{Document, Source};
 use wireskein_view::limits::{Limit, Quantity};
 use wireskein_view::stats::{LineStats, MeasureCmd, Scope};
@@ -236,6 +236,78 @@ fn items_on_each_cycle_of_an_analog_line() {
 }
 
 #[test]
+fn items_read_other_items() {
+    let mut s = session();
+    // read before it is there: refused; then in the order they ask, whatever order they are kept in
+    let e = s
+        .apply(Command::Measure(MeasureCmd::Custom(item("P2", "P * 2", None))))
+        .unwrap_err();
+    assert!(e.contains("no item P"), "{e}");
+    add(&mut s, item("P", "mean(A0 * I0)", None));
+    add(&mut s, item("P2", "P * 2", None));
+    add(&mut s, item("P3", "1", None));
+    add(&mut s, item("P", "mean(A0 * I0) + P3", None)); // P now reads P3, kept after it
+    let e = s
+        .apply(Command::Measure(MeasureCmd::Custom(item("P3", "P2 + 1", None))))
+        .unwrap_err();
+    assert_eq!(e, "P3: reads itself: P3 → P2 → P → P3");
+    let (unit, p) = row(&s, "P");
+    assert!(p.error.is_none() && near(p.value.mean, 1.25), "{p:?}");
+    assert_eq!(unit, "V·A");
+    let (unit, p2) = row(&s, "P2");
+    assert!(near(p2.value.mean, 2.5), "{p2:?}");
+    // its unit from the item's
+    assert_eq!(unit, "V·A");
+    // a reference to itself refused, and a line by its name alone
+    for (c, why) in [
+        (item("Q", "Q + 1", None), "Q: reads itself: Q → Q"),
+        (item("Q", "A0 * 2", None), "A0: a line is read through a function"),
+    ] {
+        let e = s.apply(Command::Measure(MeasureCmd::Custom(c))).unwrap_err();
+        assert!(e.contains(why), "{e} / {why}");
+    }
+    // on each cycle of the same line: the value of the same cycle; of another or over the range: its value over
+    // the range
+    add(&mut s, item("delay", "first_rise(d)", Some("clk")));
+    add(
+        &mut s,
+        item("dd", "delay * 1000000 - first_rise(d) * 1000000", Some("clk")),
+    );
+    add(&mut s, item("m", "mean(A0) - delay * 0", Some("A0")));
+    add(&mut s, item("dr", "delay", None));
+    let dd = row(&s, "dd").1;
+    assert!(dd.error.is_none() && dd.value.n > 400, "{dd:?}");
+    assert!(dd.value.min.abs() < 1e-9 && dd.value.max.abs() < 1e-9, "{:?}", dd.value);
+    assert!(near(row(&s, "m").1.value.mean, 0.5));
+    assert!(near(row(&s, "dr").1.value.mean, 3e-6));
+    // the rows in the order kept
+    let t = s.measures.table.as_ref().unwrap();
+    let names: Vec<&str> = t.lines.iter().map(|l| l.0.as_str()).skip(4).collect();
+    assert_eq!(names, ["P", "P2", "P3", "delay", "dd", "m", "dr"]);
+    // kept in a loop (from a recording): their rows say so; one reading an item not worked out says so
+    let mut setup = s.measures.setup.clone();
+    setup.custom = vec![
+        item("a", "b + 1", None),
+        item("b", "a + 1", None),
+        item("c", "mean(B9)", None),
+        item("e", "c", None),
+    ];
+    s.apply(Command::Measure(MeasureCmd::Setup(setup))).unwrap();
+    while s.step_jobs(1 << 12) {}
+    assert_eq!(
+        row(&s, "a").1.error.as_deref(),
+        Some("b: reads itself through other items")
+    );
+    // the other, worked out after it, reads one not worked out
+    assert_eq!(row(&s, "b").1.error.as_deref(), Some("a: not worked out"));
+    assert_eq!(row(&s, "e").1.error.as_deref(), Some("c: not worked out"));
+    // an item taken away: those that read it say so
+    s.apply(Command::Measure(MeasureCmd::RemoveCustom("c".into()))).unwrap();
+    while s.step_jobs(1 << 12) {}
+    assert_eq!(row(&s, "e").1.error.as_deref(), Some("no item c"));
+}
+
+#[test]
 fn items_that_do_not_read_are_refused_or_say_why() {
     let mut s = session();
     for (c, why) in [
@@ -320,8 +392,8 @@ impl MeasureProvider for Ticks {
 }
 
 impl Prepared for TicksRun {
-    fn values(&mut self, windows: &[(Tick, Tick)], _: f64, table: TableLookup) -> Result<Vec<f64>, String> {
-        let edges = table("clk", Quantity::Edges).ok_or("no clk")?;
+    fn values(&mut self, windows: &[(Tick, Tick)], _: f64, known: &Known) -> Result<Vec<f64>, String> {
+        let edges = known.line("clk", Quantity::Edges).ok_or("no clk")?;
         Ok(windows.iter().map(|(a, b)| (b - a) as f64 + edges * 0.0).collect())
     }
 }

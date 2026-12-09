@@ -1160,8 +1160,12 @@ pub struct MeasureWork {
     out: Option<MeasureTable>,
     limits: Vec<(String, Quantity, Limit)>,
     tick_hz: f64,
-    /// the table's values the items of one's own read (once the lines are done)
-    known: Option<Vec<(String, Quantity, f64)>>,
+    /// the table's values the items of one's own read (once the lines are done), and the items worked out
+    known: Option<crate::custom::Known>,
+    /// the order `items` are worked out in (the lines, then each item after those it reads)
+    order: Vec<usize>,
+    /// every item of one's own's name
+    names: Vec<String>,
 }
 
 enum Item {
@@ -1185,6 +1189,9 @@ struct CustomScan {
     failed: u64,
     fails: Vec<(Tick, Tick, f64)>,
     done: bool,
+    /// its cycles' line, and its value in each window once worked out (for the items that read it)
+    each: Option<String>,
+    values: Vec<f64>,
 }
 
 impl CustomScan {
@@ -1209,6 +1216,8 @@ impl CustomScan {
             failed: 0,
             fails: vec![],
             done: false,
+            each: item.each.clone(),
+            values: vec![],
         };
         let made = (|| {
             let p = providers
@@ -1245,7 +1254,7 @@ impl CustomScan {
             None => 0.0,
         }
     }
-    fn step(&mut self, budget: usize, tick_hz: f64, known: &[(String, Quantity, f64)]) -> usize {
+    fn step(&mut self, budget: usize, tick_hz: f64, known: &crate::custom::Known) -> usize {
         if self.done {
             return 0;
         }
@@ -1259,8 +1268,7 @@ impl CustomScan {
             (None, Some(c)) => c,
             (None, None) => vec![self.range],
         };
-        let table = |l: &str, q: Quantity| known.iter().find(|(a, b, _)| a == l && *b == q).map(|x| x.2);
-        let got = self.prepared.as_mut().map(|p| p.values(&windows, tick_hz, &table));
+        let got = self.prepared.as_mut().map(|p| p.values(&windows, tick_hz, known));
         self.done = true;
         self.basis = None;
         self.prepared = None;
@@ -1285,11 +1293,22 @@ impl CustomScan {
                     }
                 }
                 self.st.value = acc.stat();
+                self.values = vs;
             }
             Some(Err(e)) => self.st.error = Some(e),
             None => {}
         }
         windows.len().max(1)
+    }
+    /// What it found, as the items that read it see it.
+    fn known(&self, name: &str) -> crate::custom::KnownItem {
+        crate::custom::KnownItem {
+            name: name.into(),
+            each: self.each.clone(),
+            values: self.values.clone(),
+            value: (self.st.value.n > 0).then_some(self.st.value.mean),
+            error: self.st.error.clone(),
+        }
     }
 }
 
@@ -1489,17 +1508,34 @@ impl MeasureWork {
                 Item::Bus(Box::new(BusScan::new(doc, bus, a, b, limit))),
             ));
         }
-        // the items of one's own last: they may read the lines' values
-        for c in &key.custom {
-            let unit = if c.unit.is_empty() {
-                providers.find(&c.provider).map(|p| p.unit(c, doc)).unwrap_or_default()
+        // the items of one's own last: they may read the lines' values, and each other's in the order they ask
+        let lines = items.len();
+        let custom_order = providers.order(&key.custom);
+        let mut units: Vec<Option<String>> = vec![None; key.custom.len()];
+        for &i in &custom_order {
+            let c = &key.custom[i];
+            let u = if c.unit.is_empty() {
+                let of = |n: &str| {
+                    key.custom
+                        .iter()
+                        .position(|x| x.name == n)
+                        .and_then(|j| units[j].clone())
+                        .unwrap_or_default()
+                };
+                providers
+                    .find(&c.provider)
+                    .map(|p| p.unit(c, doc, &of))
+                    .unwrap_or_default()
             } else {
                 c.unit.clone()
             };
+            units[i] = Some(u);
+        }
+        for (c, unit) in key.custom.iter().zip(units) {
             let limit = lim(&c.name, Quantity::Custom, 1.0);
             items.push((
                 c.name.clone(),
-                unit,
+                unit.unwrap_or_default(),
                 Item::Custom(Box::new(CustomScan::new(doc, c, providers, key.range, limit))),
             ));
         }
@@ -1511,6 +1547,8 @@ impl MeasureWork {
             limits: key.limits.clone(),
             tick_hz: hz,
             known: None,
+            order: (0..lines).chain(custom_order.into_iter().map(|i| lines + i)).collect(),
+            names: key.custom.iter().map(|c| c.name.clone()).collect(),
         }
     }
 
@@ -1678,11 +1716,12 @@ impl MeasureWork {
     fn advance(&mut self, budget: usize) -> bool {
         let mut left = budget;
         while self.k < self.items.len() && left > 0 {
-            if matches!(self.items[self.k].2, Item::Custom(_)) && self.known.is_none() {
+            let i = self.order[self.k];
+            if matches!(self.items[i].2, Item::Custom(_)) && self.known.is_none() {
                 // the lines done: their values, for the items that read them
                 let hz = self.tick_hz;
                 let mut known = vec![];
-                for (n, _, it) in &self.items[..self.k] {
+                for (n, _, it) in &self.items[..i] {
                     let st = match it {
                         Item::Digital(s) => LineStats::Digital(s.stats()),
                         Item::Analog(s) => LineStats::Analog(s.stats()),
@@ -1695,15 +1734,26 @@ impl MeasureWork {
                         }
                     }
                 }
-                self.known = Some(known);
+                self.known = Some(crate::custom::Known {
+                    lines: known,
+                    items: vec![],
+                    names: self.names.clone(),
+                });
             }
             let hz = self.tick_hz;
-            let known = self.known.as_deref().unwrap_or(&[]);
-            let (read, done) = match &mut self.items[self.k].2 {
+            let (name, _, item) = &mut self.items[i];
+            let (read, done) = match item {
                 Item::Digital(s) => (s.step(left), s.is_done()),
                 Item::Analog(s) => (s.step(left), s.is_done()),
                 Item::Bus(s) => (s.step(left), s.is_done()),
-                Item::Custom(s) => (s.step(left, hz, known), s.is_done()),
+                Item::Custom(s) => {
+                    let known = self.known.get_or_insert_with(Default::default);
+                    let r = (s.step(left, hz, known), s.is_done());
+                    if r.1 {
+                        known.items.push(s.known(name));
+                    }
+                    r
+                }
             };
             left = left.saturating_sub(read.max(1));
             if done {
@@ -1739,7 +1789,7 @@ impl MeasureWork {
     }
     fn fraction(&self) -> f64 {
         let n = self.items.len().max(1) as f64;
-        let cur = match self.items.get(self.k).map(|x| &x.2) {
+        let cur = match self.order.get(self.k).and_then(|&i| self.items.get(i)).map(|x| &x.2) {
             Some(Item::Digital(s)) => s.fraction(),
             Some(Item::Analog(s)) => s.fraction(),
             Some(Item::Bus(s)) => s.fraction(),
@@ -2437,13 +2487,29 @@ impl Session {
         {
             return Err(format!("{}: {n} is not a line", c.name));
         }
-        if let Some(e) = e {
-            crate::custom::check_lines(&e, d).map_err(|x| format!("{}: {x}", c.name))?;
+        if let Some(e) = &e {
+            crate::custom::check_lines(e, d).map_err(|x| format!("{}: {x}", c.name))?;
             for n in e.lines() {
                 if !is_line(&n) && !self.measured_buses().contains(&n) {
                     return Err(format!("{}: no line {n}", c.name));
                 }
             }
+            for n in e.items() {
+                if n == c.name || self.measures.setup.custom(&n).is_some() {
+                    continue;
+                }
+                return Err(if is_line(&n) {
+                    format!(
+                        "{}: {n}: a line is read through a function (mean(A0), edges(D0)) or as LINE.QUANTITY",
+                        c.name
+                    )
+                } else {
+                    format!("{}: no item {n}", c.name)
+                });
+            }
+        }
+        if let Some(path) = self.measures.providers.loop_of(c, &self.measures.setup.custom) {
+            return Err(format!("{}: reads itself: {}", c.name, path.join(" → ")));
         }
         Ok(())
     }
