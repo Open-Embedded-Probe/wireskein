@@ -12,7 +12,7 @@ use wireskein_view::command::{Command, TableFormat, ViewId};
 use wireskein_view::delay::{DelayCmd, EdgeSel};
 use wireskein_view::limits::Quantity;
 use wireskein_view::pattern::Stage;
-use wireskein_view::pattern::{Cmp, Edge, Level, PatternCmd, WidthCond, WidthOf};
+use wireskein_view::pattern::{AnalogCond, Cmp, Edge, Level, PatternCmd, WidthCond, WidthOf};
 use wireskein_view::stats::{Levels, MeasureCmd, MeasureLineView, PeriodCmd, RowCheck, Scope, Width};
 use wireskein_view::tables::ToolTable;
 use wireskein_view::time::parse_secs;
@@ -40,6 +40,8 @@ pub struct ToolsUi {
     pub within: HashMap<usize, String>,
     /// each stage's bus (None: the first stage) as chosen and its value as typed, until sent
     pub bus: HashMap<Option<usize>, (Option<BusSource>, String)>,
+    /// each stage's analog crossing (None: the first stage) as typed: its level, hysteresis and holdoff
+    pub analog: HashMap<Option<usize>, [String; 3]>,
     /// the persistence panel's trigger level as typed, until sent (None: the level set shown)
     pub persist_level: Option<String>,
     /// the holdoff as typed, until sent (None: the one set shown)
@@ -141,6 +143,87 @@ fn bus_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<Bu
         }));
     }
     cx.t.tools.bus.insert(stage, (src, text));
+}
+
+/// A stage's analog crossing (an analog trigger searched in the recording): the line (none: none), the edge, the
+/// level, the hysteresis and the holdoff as typed; the line and the edge sent when chosen, the rest when typed.
+fn analog_row(ui: &mut egui::Ui, cx: &mut Ctx, stage: Option<usize>, now: Option<AnalogCond>, cmds: &mut Vec<Command>) {
+    let Some(d) = cx.s.doc.as_ref() else { return };
+    if d.analog.is_empty() && now.is_none() {
+        return;
+    }
+    let lines: Vec<(String, String)> = d.analog.iter().map(|a| (a.name.clone(), a.unit.clone())).collect();
+    let lang = cx.s.lang;
+    let t = |k| wireskein_view::text::tr(k, lang);
+    let mut texts = cx.t.tools.analog.get(&stage).cloned().unwrap_or_else(|| {
+        now.as_ref()
+            .map(|c| {
+                let unit = lines.iter().find(|(n, _)| *n == c.line).map_or("", |(_, u)| u.as_str());
+                c.texts(unit)
+            })
+            .unwrap_or_default()
+    });
+    let mut line = now.as_ref().map(|c| c.line.clone());
+    let mut edge = now.as_ref().map_or(Edge::Rising, |c| c.edge);
+    let mut send = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("pattern.analog")).on_hover_text(t("pattern.analog_hint"));
+        let r = egui::ComboBox::from_id_salt(("pattern-analog", stage))
+            .selected_text(line.clone().unwrap_or_else(|| t("pattern.analog_none").to_string()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(line.is_none(), t("pattern.analog_none")).clicked() {
+                    line = None;
+                    send = true;
+                }
+                for (n, _) in &lines {
+                    if ui.selectable_label(line.as_ref() == Some(n), n).clicked() {
+                        line = Some(n.clone());
+                        send = true;
+                    }
+                }
+            });
+        crate::panels::read_as(ui, &r.response, t("pattern.analog"));
+        if line.is_none() {
+            return;
+        }
+        for (e, s, k) in [
+            (Edge::Rising, "↑", "pattern.rising"),
+            (Edge::Falling, "↓", "pattern.falling"),
+            (Edge::Any, "↕", "pattern.either"),
+        ] {
+            if ui.selectable_label(edge == e, s).on_hover_text(t(k)).clicked() {
+                edge = e;
+                send = true;
+            }
+        }
+        for (i, k, w, hint) in [
+            (0, "pattern.analog_level", 80.0, t("pattern.analog_auto")),
+            (1, "pattern.analog_hysteresis", 70.0, t("pattern.analog_auto")),
+            (2, "persist.holdoff", 70.0, "0"),
+        ] {
+            ui.label(t(k));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut texts[i])
+                    .desired_width(w)
+                    .hint_text(hint),
+            );
+            crate::panels::read_as(ui, &r, t(k));
+            if r.lost_focus() {
+                send = true;
+            }
+        }
+    });
+    if send {
+        cmds.push(Command::Pattern(PatternCmd::AnalogText {
+            stage,
+            line,
+            edge,
+            level: texts[0].clone(),
+            hysteresis: texts[1].clone(),
+            holdoff: texts[2].clone(),
+        }));
+    }
+    cx.t.tools.analog.insert(stage, texts);
 }
 
 /// A row's limit and its verdict: the limit, then ✓ or × with how many failed (nothing without a limit).
@@ -1472,6 +1555,7 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
             cmds.push(Command::Pattern(PatternCmd::RemoveStage(k)));
             cx.t.tools.within.clear();
             cx.t.tools.bus.clear();
+            cx.t.tools.analog.clear();
             continue;
         }
         terms_grid(
@@ -1485,6 +1569,7 @@ fn stages(ui: &mut egui::Ui, cx: &mut Ctx, lines: &[String], cmds: &mut Vec<Comm
             cmds,
         );
         bus_row(ui, cx, Some(k), s.pattern.bus.clone(), cmds);
+        analog_row(ui, cx, Some(k), s.pattern.analog.clone(), cmds);
     }
     ui.horizontal(|ui| {
         if ui.button(tr(cx, "pattern.add_stage")).clicked() {
@@ -1528,6 +1613,7 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
                 &mut cmds,
             );
             bus_row(ui, cx, None, first.bus.clone(), &mut cmds);
+            analog_row(ui, cx, None, first.analog.clone(), &mut cmds);
             width_row(ui, cx, &lines, &mut cmds);
             stages(ui, cx, &lines, &mut cmds);
         });
@@ -1553,6 +1639,7 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
         cx.t.tools.width_b.clear();
         cx.t.tools.within.clear();
         cx.t.tools.bus.clear();
+        cx.t.tools.analog.clear();
     }
     let ps = &cx.s.pattern;
     ui.horizontal(|ui| {
@@ -1575,6 +1662,15 @@ pub fn pattern(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                     if ui.button("▶").on_hover_text(tr(cx, "ui.next")).clicked() {
                         cmds.push(Command::Pattern(PatternCmd::Next));
+                    }
+                    if ui
+                        .add_enabled(
+                            f.hits.len() <= wireskein_view::pattern::MARK_MAX,
+                            egui::Button::new(tr(cx, "pattern.mark")),
+                        )
+                        .clicked()
+                    {
+                        cmds.push(Command::Pattern(PatternCmd::Mark));
                     }
                 }
             }

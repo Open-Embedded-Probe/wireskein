@@ -298,13 +298,28 @@ impl AnalogLine {
     /// the line has to go below the level less that, then above the level plus it), each the first sample past the
     /// level (an index into `values`); None: no sample there, or no swing. A level outside the swing: none crossed.
     pub fn crossings(&self, s0: usize, s1: usize, falling: bool, level: Option<f64>) -> Option<Vec<usize>> {
+        self.crossings_with(s0, s1, falling, level, None)
+    }
+
+    /// The same with the hysteresis set (`hysteresis`, as the samples are, at least 0: the line has to go that far
+    /// past the level each way; None: a tenth of the swing there).
+    pub fn crossings_with(
+        &self,
+        s0: usize,
+        s1: usize,
+        falling: bool,
+        level: Option<f64>,
+        hysteresis: Option<f64>,
+    ) -> Option<Vec<usize>> {
         let v = self.values.get(s0..s1.min(self.values.len()))?;
         let lo = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::min)? as f64;
         let hi = v.iter().copied().filter(|x| x.is_finite()).reduce(f32::max)? as f64;
         if hi <= lo {
             return None;
         }
-        let h = (hi - lo) / 10.0;
+        let h = hysteresis
+            .filter(|h| h.is_finite() && *h >= 0.0)
+            .unwrap_or((hi - lo) / 10.0);
         // falling: the same on the samples turned upside down
         let s = if falling { -1.0 } else { 1.0 };
         let mid = s * level.unwrap_or((lo + hi) / 2.0);

@@ -1233,6 +1233,7 @@ impl App {
                     "pattern.show",
                     "pattern.next",
                     "pattern.prev",
+                    "pattern.mark_hits",
                     "stats.next_fail",
                     "stats.prev_fail",
                     "delays.show",

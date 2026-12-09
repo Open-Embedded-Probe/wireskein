@@ -277,7 +277,12 @@ fn soft_pattern(
     match c {
         P::Term { line, level, edge } => crate::pattern::set_term(pattern, order, line, level, edge),
         P::Width(w) => pattern.width = w,
-        P::Set(p) => *pattern = p,
+        P::Set(p) => {
+            if p.analog.is_some() {
+                return Err("a software trigger's pattern takes no analog line".into());
+            }
+            *pattern = p
+        }
         P::Clear => {
             *pattern = Default::default();
             stages.clear();
@@ -294,11 +299,25 @@ fn soft_pattern(
         } if stage < stages.len() => crate::pattern::set_term(&mut stages[stage].pattern, order, line, level, edge),
         P::StageWidth { stage, width } if stage < stages.len() => stages[stage].pattern.width = width,
         P::StageWithin { stage, within } if stage < stages.len() => stages[stage].within = within,
-        P::SetStages(s) => *stages = s,
+        P::SetStages(s) => {
+            if s.iter().any(|st| st.pattern.analog.is_some()) {
+                return Err("a software trigger's pattern takes no analog line".into());
+            }
+            *stages = s
+        }
         P::RemoveStage(_) | P::StageTerm { .. } | P::StageWidth { .. } | P::StageWithin { .. } => {
             return Err("no such stage".into());
         }
-        P::Scope(_) | P::Run | P::Next | P::Prev | P::Show(_) => {
+        // the stream's samples are a logic analyser's: an analog crossing is the pattern panel's, in the recording
+        P::Analog { analog: None, .. } => {}
+        P::Analog { .. } | P::AnalogText { .. } => {
+            return Err(
+                "a software trigger's pattern takes no analog line: search the recording for it (the pattern \
+                        panel)"
+                    .into(),
+            );
+        }
+        P::Scope(_) | P::Run | P::Next | P::Prev | P::Show(_) | P::Mark => {
             return Err("a software trigger's pattern is not searched".into());
         }
         // the trigger sees the lines as they stream, not an analysis's words: a bus's value is a decoded-value

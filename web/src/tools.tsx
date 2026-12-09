@@ -84,6 +84,67 @@ function BusRow(p: { stage: number | null; now: { source: unknown; cmp: Record<s
   );
 }
 
+interface AnalogCond {
+  line: string;
+  edge: string;
+}
+
+/** A stage's analog crossing (an analog trigger searched in the recording): the line (none: none), the edge, the
+ * level, the hysteresis and the holdoff as typed; all of it sent as text when any changes (`PatternCmd::AnalogText`). */
+function AnalogRow(p: { stage: number | null; now: AnalogCond | null }) {
+  const lines = () => (st()?.doc?.analog ?? []) as string[];
+  const texts = () => ((st()?.tools?.pattern?.analog_texts ?? [])[p.stage === null ? 0 : p.stage + 1] ?? ['', '', '']) as string[];
+  let sel!: HTMLSelectElement;
+  const fields: HTMLInputElement[] = [];
+  const send = (edge?: string) =>
+    cmd({
+      Pattern: {
+        AnalogText: {
+          stage: p.stage,
+          line: sel.value || null,
+          edge: edge ?? p.now?.edge ?? 'Rising',
+          level: fields[0]?.value ?? '',
+          hysteresis: fields[1]?.value ?? '',
+          holdoff: fields[2]?.value ?? '',
+        },
+      },
+    });
+  return (
+    <Show when={lines().length || p.now}>
+      <div class="row wrap" data-pattern-analog={p.stage === null ? 1 : p.stage + 2}>
+        <span title={t('pattern.analog_hint')}>{t('pattern.analog')}</span>
+        <select ref={sel} data-analog-line aria-label={t('pattern.analog')} value={p.now?.line ?? ''} onChange={() => send()}>
+          <option value="">{t('pattern.analog_none')}</option>
+          <For each={lines()}>{(n) => <option value={n}>{n}</option>}</For>
+        </select>
+        <Show when={p.now}>
+          <For each={[['Rising', '↑', 'pattern.rising'], ['Falling', '↓', 'pattern.falling'], ['Any', '↕', 'pattern.either']]}>
+            {([e, s, k]) => (
+              <button class={{ on: (p.now?.edge === 'None' ? 'Rising' : p.now?.edge) === e }} data-analog-edge={e} title={t(k)} onClick={() => send(e)}>{s}</button>
+            )}
+          </For>
+          <For each={[['pattern.analog_level', 'pattern.analog_auto'], ['pattern.analog_hysteresis', 'pattern.analog_auto'], ['persist.holdoff', '']]}>
+            {([k, hint], i) => (
+              <label>
+                {t(k)}{' '}
+                <input
+                  ref={(el) => (fields[i()] = el)}
+                  class="num"
+                  data-analog-field={i()}
+                  placeholder={hint ? t(hint) : '0'}
+                  value={texts()[i()] ?? ''}
+                  onChange={() => send()}
+                  onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && send()}
+                />
+              </label>
+            )}
+          </For>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 function ScopeSelect(p: { now: string; on: (s: string) => void; name: string }) {
   return (
     <label>
@@ -814,6 +875,7 @@ function Stages() {
             </div>
             <Terms terms={s.pattern.terms} stage={k()} />
             <BusRow stage={k()} now={(s.pattern as { bus?: { source: unknown; cmp: Record<string, unknown> } }).bus ?? null} />
+            <AnalogRow stage={k()} now={(s.pattern as { analog?: AnalogCond }).analog ?? null} />
           </div>
         )}
       </For>
@@ -859,6 +921,7 @@ export function PatternPanel() {
       </div>
       <Terms terms={ps()?.pattern?.terms ?? []} stage={null} />
       <BusRow stage={null} now={ps()?.pattern?.bus ?? null} />
+      <AnalogRow stage={null} now={ps()?.pattern?.analog ?? null} />
       <div class="row wrap">
         {t('pattern.width')}{' '}
         <select
@@ -911,6 +974,7 @@ export function PatternPanel() {
               <b>{ps()?.cur !== null && ps()?.cur !== undefined ? `${ps().cur + 1} / ` : ''}{ps()?.count} {t('pattern.hits')}</b>
               <button title={t('ui.prev')} onClick={() => cmd({ Pattern: 'Prev' })}>◀</button>
               <button title={t('ui.next')} data-pattern-next onClick={() => cmd({ Pattern: 'Next' })}>▶</button>
+              <button data-pattern-mark disabled={(ps()?.count ?? 0) > 1000} onClick={() => cmd({ Pattern: 'Mark' })}>{t('pattern.mark')}</button>
             </Show>
           </Show>
         </Show>

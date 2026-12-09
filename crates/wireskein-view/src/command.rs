@@ -1073,6 +1073,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         Some("Shift+F4"),
     ),
     c(
+        "pattern.mark_hits",
+        "Markers at the pattern's hits",
+        "パターンの当たりにマーカー",
+        None,
+    ),
+    c(
         "stats.export_csv",
         "Export the measurements as CSV",
         "測定の表を CSV で書き出す",

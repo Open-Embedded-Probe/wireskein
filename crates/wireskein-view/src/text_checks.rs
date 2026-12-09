@@ -103,6 +103,29 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A hit is stage 1, then each next stage's first hit after the one before (within its time when set)",
         "当たりは段 1 の後、次の段ごとにその前の段より後の最初の当たり（時間を決めればその中）",
     ),
+    // an analog crossing in a pattern (an analog trigger in the recording)
+    ("pattern.analog", "Analog", "アナログ"),
+    ("pattern.analog_none", "No analog line", "アナログの線なし"),
+    ("pattern.analog_level", "Level", "レベル"),
+    ("pattern.analog_hysteresis", "Hysteresis", "ヒステリシス"),
+    ("pattern.analog_auto", "auto", "自動"),
+    (
+        "pattern.analog_hint",
+        "The line crossing the level, as a trigger would (the device need not trigger on it): the hits its crossings \
+         where the lines' levels above hold (not their edges, a width or a bus). Level empty: the middle of the line \
+         in the range; hysteresis empty: a tenth of its swing; holdoff: a crossing within it after the last one is \
+         not one",
+        "線がレベルを横切る所、トリガと同じに（機材がそのトリガを持たなくてよい）: 横切る所のうち上の線のレベルが合う所\
+         （線のエッジ・幅・バスとは一緒にしない）。レベルが空なら範囲の線の真ん中、ヒステリシスが空なら振れ幅の 10 分の 1、\
+         ホールドオフはその間の次の横切りを数えない",
+    ),
+    ("pattern.mark", "Markers at the hits", "当たりにマーカー"),
+    ("pattern.mark_name", "T", "T"),
+    (
+        "pattern.mark_too_many",
+        "Too many hits for markers",
+        "マーカーを置くには当たりが多すぎます",
+    ),
     // the tabs
     ("tab.rename", "Rename", "名前を変える"),
     (

@@ -120,6 +120,51 @@ impl WidthCond {
     }
 }
 
+/// An analog line crossing a level (an analog trigger, searched in the recording whatever the device that took it
+/// could trigger on): rising, falling or either (`Edge::None` taken as rising), the level as shown (None: the middle
+/// of the line's least and most in the range), with a hysteresis (as shown; None: a tenth of the swing in the
+/// range: the line has to go that far below the level, then that far above it, for a rising crossing), and a holdoff
+/// (seconds: a crossing within it after the last one taken is not one; None: none). The hit is at the first sample
+/// past the level.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnalogCond {
+    pub line: String,
+    #[serde(default)]
+    pub edge: Edge,
+    #[serde(default)]
+    pub level: Option<f64>,
+    #[serde(default)]
+    pub hysteresis: Option<f64>,
+    #[serde(default)]
+    pub holdoff: Option<f64>,
+}
+
+impl AnalogCond {
+    /// Its level, hysteresis and holdoff as a field shows them (`PatternCmd::AnalogText` reads them back; empty: not
+    /// set), the line's unit `unit`.
+    pub fn texts(&self, unit: &str) -> [String; 3] {
+        // "250.0000 mV" as "250 mV"
+        let v = |x: Option<f64>| {
+            x.map(|x| {
+                let t = crate::stats::fmt_value(x, unit);
+                let (n, u) = t.split_once(' ').unwrap_or((&t, ""));
+                let n = if n.contains('.') {
+                    n.trim_end_matches('0').trim_end_matches('.')
+                } else {
+                    n
+                };
+                format!("{n} {u}").trim_end().to_string()
+            })
+            .unwrap_or_default()
+        };
+        [
+            v(self.level),
+            v(self.hysteresis),
+            self.holdoff.map(crate::time::fmt_time).unwrap_or_default(),
+        ]
+    }
+}
+
 /// A pattern.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pattern {
@@ -128,6 +173,10 @@ pub struct Pattern {
     /// a bus's value asked for (`busval`): a parallel bus's at the hit, or the word spanning it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bus: Option<BusCond>,
+    /// an analog line's crossing asked for (`AnalogCond`): the hits are its crossings, each where the levels asked
+    /// of the logic lines hold (their edges, a width or a bus not taken with it)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analog: Option<AnalogCond>,
 }
 
 impl Pattern {
@@ -135,10 +184,20 @@ impl Pattern {
     pub fn term(&self, line: &str) -> Option<&Term> {
         self.terms.iter().find(|t| t.line == line)
     }
+    /// Its analog crossing's fields as text (`AnalogCond::texts`, the unit of its line in `doc`).
+    pub fn analog_texts(&self, doc: Option<&Document>) -> Option<[String; 3]> {
+        let c = self.analog.as_ref()?;
+        let unit = doc
+            .and_then(|d| d.analog.iter().find(|a| a.name == c.line))
+            .map(|a| a.unit.as_str())
+            .unwrap_or("");
+        Some(c.texts(unit))
+    }
     /// Whether it asks for anything.
     pub fn is_empty(&self) -> bool {
         self.width.is_none()
             && self.bus.is_none()
+            && self.analog.is_none()
             && self.terms.iter().all(|t| t.level == Level::X && t.edge == Edge::None)
     }
 }
@@ -245,6 +304,139 @@ pub enum PatternCmd {
         source: Option<BusSource>,
         text: String,
     },
+    /// the analog crossing asked for by the first stage (None) or a stage after it (`analog` None: none)
+    Analog {
+        stage: Option<usize>,
+        analog: Option<AnalogCond>,
+    },
+    /// the same typed: the line (None: none), the edge, the level and the hysteresis as a number with an SI prefix and
+    /// the unit or not ("1.65", "300 mV"; empty: the middle, a tenth of the swing), the holdoff as a time ("800 us";
+    /// empty: none)
+    AnalogText {
+        stage: Option<usize>,
+        line: Option<String>,
+        edge: Edge,
+        level: String,
+        hysteresis: String,
+        holdoff: String,
+    },
+    /// a marker at each hit of the last search (named by its number; at most `MARK_MAX` hits)
+    Mark,
+}
+
+/// The most hits `PatternCmd::Mark` puts a marker at.
+pub const MARK_MAX: usize = 1000;
+
+/// An analog crossing as typed (`PatternCmd::AnalogText`); None: none asked.
+pub fn analog_from_text(
+    line: Option<String>,
+    edge: Edge,
+    level: &str,
+    hysteresis: &str,
+    holdoff: &str,
+    lang: crate::Lang,
+) -> Result<Option<AnalogCond>, String> {
+    let Some(line) = line.filter(|l| !l.is_empty()) else {
+        return Ok(None);
+    };
+    let value = |t: &str, key: &str, min0: bool| -> Result<Option<f64>, String> {
+        let t = t.trim();
+        if t.is_empty() {
+            return Ok(None);
+        }
+        crate::limits::parse_si(t)
+            .filter(|v| v.is_finite() && (!min0 || *v >= 0.0))
+            .map(Some)
+            .ok_or_else(|| format!("{}: {t}", crate::text::tr(key, lang)))
+    };
+    let level = value(level, "pattern.analog_level", false)?;
+    let hysteresis = value(hysteresis, "pattern.analog_hysteresis", true)?;
+    let h = holdoff.trim();
+    let holdoff = if h.is_empty() {
+        None
+    } else {
+        Some(
+            crate::time::parse_secs(h, false)
+                .filter(|h| h.is_finite() && *h >= 0.0)
+                .ok_or_else(|| format!("{}: {h}", crate::text::tr("persist.holdoff", lang)))?,
+        )
+        .filter(|&h| h > 0.0)
+    };
+    Ok(Some(AnalogCond {
+        line,
+        edge,
+        level,
+        hysteresis,
+        holdoff,
+    }))
+}
+
+/// The hits of an analog crossing `c` in ticks [a, b) of a recording: each crossing (`AnalogLine::crossings_with`)
+/// not within the holdoff after the last one taken, where every line of `levels` (a line and the level asked of it,
+/// 0 or 1) is at it.
+pub fn analog_hits(
+    doc: &Document,
+    c: &AnalogCond,
+    levels: &[(DLine, u8)],
+    a: Tick,
+    b: Tick,
+) -> Result<PatternHits, String> {
+    let l = doc
+        .analog
+        .iter()
+        .find(|x| x.name == c.line)
+        .ok_or(format!("no analog line {}", c.line))?;
+    if c.level.is_some_and(|v| !v.is_finite())
+        || c.hysteresis.is_some_and(|h| !(h.is_finite() && h >= 0.0))
+        || c.holdoff.is_some_and(|h| !(h.is_finite() && h >= 0.0))
+    {
+        return Err("an analog crossing's level, hysteresis and holdoff are numbers".into());
+    }
+    let mut out = PatternHits {
+        range: (a, b),
+        ..Default::default()
+    };
+    let n = l.values.len();
+    if n == 0 || l.dt <= 0.0 || b <= a {
+        return Ok(out);
+    }
+    let k = |t: Tick| (((t as f64 - l.t0) / l.dt).ceil().max(0.0) as usize).min(n);
+    let (k0, k1) = (k(a), k(b));
+    // as shown to as the samples are (the gain is above 0)
+    let (g, o) = l.map64;
+    let raw = c.level.map(|v| (v - o) / g);
+    let hyst = c.hysteresis.map(|h| h / g.abs());
+    let mut ks = match c.edge {
+        Edge::Falling => l.crossings_with(k0, k1, true, raw, hyst),
+        Edge::Rising | Edge::None => l.crossings_with(k0, k1, false, raw, hyst),
+        Edge::Any => l.crossings_with(k0, k1, false, raw, hyst).map(|mut up| {
+            up.extend(l.crossings_with(k0, k1, true, raw, hyst).unwrap_or_default());
+            up.sort_unstable();
+            up.dedup();
+            up
+        }),
+    }
+    .unwrap_or_default();
+    if let Some(h) = c.holdoff {
+        ks = crate::persist::held_off(&ks, h * doc.tick_hz / l.dt);
+    }
+    for kk in ks {
+        let at = (l.t0 + kk as f64 * l.dt).round() as Tick;
+        if at < a || at >= b {
+            continue;
+        }
+        if levels
+            .iter()
+            .any(|(dl, want)| crate::measure::level_before(dl, at + 1) != *want)
+        {
+            continue;
+        }
+        out.count += 1;
+        if out.hits.len() < MAX_HITS {
+            out.hits.push(Hit { t0: at, t1: at, at });
+        }
+    }
+    Ok(out)
 }
 
 /// The hits of a search in stages: each stage's hits (sorted by where they are) made into sequences.
@@ -334,6 +526,30 @@ impl PatternWork {
     ) -> Result<PatternWork, String> {
         if p.is_empty() {
             return Err("the pattern asks for nothing".into());
+        }
+        if let Some(c) = &p.analog {
+            // an analog crossing: found at once over the line's samples, the levels asked looked up at each
+            if p.terms.iter().any(|t| t.edge != Edge::None) || p.width.is_some() || p.bus.is_some() {
+                return Err("an analog crossing takes the lines' levels, not their edges, a width or a bus".into());
+            }
+            let mut levels = vec![];
+            for t in &p.terms {
+                let want = match t.level {
+                    Level::X => continue,
+                    Level::Low => 0,
+                    Level::High => 1,
+                };
+                let l = &doc.lines[doc.line_index(&t.line).ok_or(format!("no line {}", t.line))?];
+                levels.push((
+                    DLine {
+                        name: l.name.clone(),
+                        src: l.src.clone(),
+                        lod: l.lod.clone(),
+                    },
+                    want,
+                ));
+            }
+            return Ok(PatternWork::done_with(analog_hits(doc, c, &levels, a, b)?, a, b));
         }
         let mut idx: Vec<usize> = vec![];
         let mut want_level = vec![];
@@ -428,32 +644,7 @@ impl PatternWork {
                     });
                 }
             }
-            return Ok(PatternWork {
-                lines: vec![],
-                want_level: vec![],
-                want_edge: vec![],
-                edge_terms: vec![],
-                width: None,
-                b,
-                pos: b,
-                span: 1,
-                levels: vec![],
-                last: vec![],
-                prev: vec![],
-                last_any: None,
-                quiet: a,
-                idle: None,
-                was_ok: false,
-                open: None,
-                out,
-                buf: vec![],
-                merged: vec![],
-                a,
-                done: true,
-                bus_k,
-                bus_cmp,
-                words: None,
-            });
+            return Ok(PatternWork::done_with(out, a, b));
         }
         if idx.is_empty() {
             // a gap alone: on every line
@@ -620,6 +811,36 @@ impl PatternWork {
         self.last_any = Some(t);
         self.quiet = t;
         self.was_ok = ok;
+    }
+
+    /// A search already done: its hits `out`.
+    fn done_with(out: PatternHits, a: Tick, b: Tick) -> PatternWork {
+        PatternWork {
+            lines: vec![],
+            want_level: vec![],
+            want_edge: vec![],
+            edge_terms: vec![],
+            width: None,
+            b,
+            pos: b,
+            span: 1,
+            levels: vec![],
+            last: vec![],
+            prev: vec![],
+            last_any: None,
+            quiet: a,
+            idle: None,
+            was_ok: false,
+            open: None,
+            out,
+            buf: vec![],
+            merged: vec![],
+            a,
+            done: true,
+            bus_k: vec![],
+            bus_cmp: None,
+            words: None,
+        }
     }
 
     /// Reads up to about `budget` changes; false once done.
@@ -805,6 +1026,52 @@ impl Session {
                     None => PatternCmd::Bus(bus),
                     Some(stage) => PatternCmd::StageBus { stage, bus },
                 });
+            }
+            PatternCmd::Analog { stage: k, analog } => {
+                if let Some(c) = &analog {
+                    let d = self.doc.as_ref().ok_or("no recording open")?;
+                    if !d.analog.iter().any(|a| a.name == c.line) {
+                        return Err(format!("no analog line {}", c.line));
+                    }
+                }
+                let p = &mut self.pattern;
+                match k {
+                    None => p.pattern.analog = analog,
+                    Some(k) => {
+                        stage(p, k)?;
+                        p.stages[k].pattern.analog = analog;
+                    }
+                }
+            }
+            PatternCmd::AnalogText {
+                stage,
+                line,
+                edge,
+                level,
+                hysteresis,
+                holdoff,
+            } => {
+                let analog = analog_from_text(line, edge, &level, &hysteresis, &holdoff, self.lang)?;
+                return self.apply_pattern(PatternCmd::Analog { stage, analog });
+            }
+            PatternCmd::Mark => {
+                let f = self.pattern.found.as_ref().ok_or("not searched")?;
+                if f.hits.is_empty() {
+                    return Err("no hits".into());
+                }
+                if f.hits.len() > MARK_MAX {
+                    return Err(format!(
+                        "{}: {} > {MARK_MAX}",
+                        crate::text::tr("pattern.mark_too_many", self.lang),
+                        f.hits.len()
+                    ));
+                }
+                let ats: Vec<Tick> = f.hits.iter().map(|h| h.at).collect();
+                let name = crate::text::tr("pattern.mark_name", self.lang).to_string();
+                let m = &mut self.doc.as_mut().ok_or("no recording open")?.markers;
+                for (i, at) in ats.into_iter().enumerate() {
+                    m.add(Some(&format!("{name}{}", i + 1)), at, None);
+                }
             }
             PatternCmd::Width(w) => p.pattern.width = w,
             PatternCmd::Scope(s) => p.scope = s,

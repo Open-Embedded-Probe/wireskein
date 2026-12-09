@@ -52,6 +52,11 @@ pub fn state(s: &Session) -> Value {
         "pattern": {
             "pattern": p.pattern,
             "stages": p.stages,
+            // each stage's analog crossing as its fields show it (`AnalogCond::texts`; null: none)
+            "analog_texts": std::iter::once(&p.pattern)
+                .chain(p.stages.iter().map(|st| &st.pattern))
+                .map(|pat| pat.analog_texts(s.doc.as_ref()))
+                .collect::<Vec<_>>(),
             "scope": p.scope,
             "busy": p.job.is_some(),
             "searched": p.found.is_some(),

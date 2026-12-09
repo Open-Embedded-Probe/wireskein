@@ -238,6 +238,52 @@ fn small_recording(path: &std::path::Path) {
 }
 
 #[test]
+fn an_analog_trigger_searched_in_the_recording_its_hits_marked() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut app = App::headless(a);
+    // the pattern panel beside the waveform, as wide as a panel usually is
+    let v = app.s.views[0].id.0;
+    let mut d = egui_dock::DockState::new(vec![Tab::Wave(v)]);
+    d.main_surface_mut()
+        .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Tab::Pattern]);
+    app.dock = d;
+    let mut h = harness(app);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    settle(&mut h);
+    // the analog row there (the synthetic recording has A0); its line chosen, then the rest typed
+    assert!(h.query_all_by_label("Analog").count() > 0);
+    let s = &mut h.state_mut().s;
+    s.apply(Command::Pattern(PatternCmd::AnalogText {
+        stage: None,
+        line: Some("A0".into()),
+        edge: Edge::Rising,
+        level: "1.65 V".into(),
+        hysteresis: "0.3".into(),
+        holdoff: "".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Pattern(PatternCmd::Scope(Scope::Whole))).unwrap();
+    h.state_mut().t.tools.analog.clear();
+    h.run_steps(3);
+    // its fields as the core gives them back, and the edge's buttons
+    assert!(h.query_all_by_label("Level").count() > 0);
+    let lines = h.state().s.doc.as_ref().unwrap().lines.len();
+    assert_eq!(h.query_all_by_label("↕").count(), lines + 1);
+    h.state_mut().s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    settle(&mut h);
+    let n = h.state().s.pattern.found.as_ref().unwrap().hits.len();
+    // the slow sine rises through its middle about twice in 100,000 ticks' samples
+    assert!((1..=1000).contains(&n), "{n} hits");
+    let before = h.state().s.doc.as_ref().unwrap().markers.iter().count();
+    h.get_by_label("Markers at the hits").click();
+    h.run_steps(3);
+    let m = &h.state().s.doc.as_ref().unwrap().markers;
+    assert_eq!(m.iter().count(), before + n, "{:?}", h.state().s.last_error);
+    assert!(m.iter().any(|m| m.name == "T1"));
+}
+
+#[test]
 fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     let mut a = args();
     a.synth = Some(100_000);

@@ -1038,6 +1038,7 @@ impl Session {
             "pattern.show" => Command::Ui(UiAction::ShowPattern),
             "pattern.next" => Command::Pattern(crate::pattern::PatternCmd::Next),
             "pattern.prev" => Command::Pattern(crate::pattern::PatternCmd::Prev),
+            "pattern.mark_hits" => Command::Pattern(crate::pattern::PatternCmd::Mark),
             "tab.new" => Command::Ui(UiAction::NewTab),
             "tab.close" => Command::Ui(UiAction::CloseTab),
             "tab.next" => Command::Ui(UiAction::NextTab),

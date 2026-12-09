@@ -668,6 +668,36 @@ function check(ok, what) {
   check(!!grid0 && !!(await until(async () => (await gridOf()) === grid0)), `panel picture: the panel shown kept on, its grid as before (${grid0}, ${await gridOf()})`);
   const badp = await page.evaluate(() => window.wireskein.request('GET', '/api/screenshot?panel=nope'));
   check(badp.status === 400 && /^panel: one of measure, markers, .*, persist, terminal-ID \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
+  // the analog trigger searched in the recording: A0 rising through its middle over the whole part, a holdoff of an
+  // eighth of it (a few hits), gone to, a marker at each
+  await page.evaluate(() => window.__wsk.showPanel('pattern'));
+  await until(() => page.evaluate(() => !!document.querySelector('select[data-analog-line]')));
+  await page.evaluate(() => {
+    const s = document.querySelector('select[data-analog-line]');
+    s.value = 'A0';
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+    const sc = document.querySelector('select[data-scope="pattern"]');
+    sc.value = 'Whole';
+    sc.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await until(() => page.evaluate(() => window.__wsk.state()?.tools?.pattern?.pattern?.analog?.line === 'A0' && !!document.querySelector('input[data-analog-field="2"]')));
+  const eighth = await page.evaluate(() => window.__wsk.state().doc.n_ticks / window.__wsk.state().doc.tick_hz / 8);
+  await typeIn('input[data-analog-field="2"]', `${eighth}s`);
+  const held = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.pattern?.pattern?.analog?.holdoff > 0));
+  await page.click('button[data-pattern-run]');
+  const ahits = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.pattern?.count));
+  check(held && ahits >= 2 && ahits <= 9, `analog trigger: A0's rising crossings with a holdoff (${ahits} hits)`);
+  const m0 = await page.evaluate(() => window.__wsk.state().markers.length);
+  await page.click('button[data-pattern-next]');
+  check(await until(() => page.evaluate(() => Number.isInteger(window.__wsk.state()?.tools?.pattern?.cur))), 'analog trigger: the next hit shown');
+  await page.click('button[data-pattern-mark]');
+  check(await until(() => page.evaluate((n) => window.__wsk.state().markers.length === n, m0 + ahits)), 'analog trigger: a marker at each hit');
+  await page.evaluate(() => {
+    const s = document.querySelector('select[data-analog-line]');
+    s.value = '';
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await until(() => page.evaluate(() => !window.__wsk.state()?.tools?.pattern?.pattern?.analog));
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first
