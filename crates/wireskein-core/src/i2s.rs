@@ -145,11 +145,23 @@ struct Read {
 /// The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
 /// them that length in time: within a bit of it in the clock's edges, and within half a bit of its time (Python's
 /// `i2s._regular`). A bit clock rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges
-/// where 32 were sent: rust plan notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time.
-fn regular(t: &[i64], at: &[usize]) -> (usize, f64) {
+/// where 32 were sent: rust plan notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change
+/// at the line's first change (`edges`, the line's own) after the sampling edge before it, where it has one.
+fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64) {
     let lens: Vec<usize> = at.windows(2).map(|w| w[1] - w[0]).collect();
     let (slot, _) = mode(&lens);
-    let dur: Vec<f64> = at.windows(2).map(|w| (t[w[1]] - t[w[0]]) as f64).collect();
+    let when: Vec<i64> = at
+        .iter()
+        .map(|&i| {
+            let prev = t[i.saturating_sub(1)];
+            let j = edges.partition_point(|&e| e <= prev);
+            match edges.get(j.min(edges.len().saturating_sub(1))) {
+                Some(&e) if e <= t[i] => e,
+                _ => t[i],
+            }
+        })
+        .collect();
+    let dur: Vec<f64> = when.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
     let same: Vec<f64> = lens
         .iter()
         .zip(&dur)
@@ -165,12 +177,12 @@ fn regular(t: &[i64], at: &[usize]) -> (usize, f64) {
     (slot, ok as f64 / lens.len().max(1) as f64)
 }
 
-fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8]) -> Option<Read> {
+fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
     let (ch, r) = runs(ws);
     if r.len() < 4 {
         return None;
     }
-    let (slot, regular) = regular(t, &ch);
+    let (slot, regular) = regular(t, &ch, ws_edges);
     if !(SLOT_MIN..=SLOT_MAX).contains(&slot) || regular < REGULAR {
         return None;
     }
@@ -246,7 +258,7 @@ fn median_usize(v: &[usize]) -> f64 {
     crate::kernels::median(&v.iter().map(|&x| x as f64).collect::<Vec<_>>())
 }
 
-fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
+fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
     let (ch, r) = runs(fs);
     if r.len() < 4 {
         return None;
@@ -263,7 +275,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8]) -> Option<Read> {
     if starts.len() < 3 {
         return None;
     }
-    let (frame, regular) = regular(t, &starts);
+    let (frame, regular) = regular(t, &starts, fs_edges);
     let two_equal = mh == ml && mh <= SLOT_MAX as f64;
     if two_equal || regular < REGULAR || !(3 * SLOT_MIN..=TDM_FRAME_MAX).contains(&frame) {
         return None;
@@ -426,7 +438,9 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             if si == wi {
                 continue;
             }
-            let Some(r) = read_i2s(t, &bits[wi], &bits[si]).or_else(|| read_tdm(t, &bits[wi], &bits[si])) else {
+            let we = &lines[wi].edges;
+            let Some(r) = read_i2s(t, &bits[wi], &bits[si], we).or_else(|| read_tdm(t, &bits[wi], &bits[si], we))
+            else {
                 continue;
             };
             if r.bits < MIN_WORD {

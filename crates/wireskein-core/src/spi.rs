@@ -1747,15 +1747,7 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             let e = |k: &str| c.evidence.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0);
             let f = e("select_frames");
             let out = (f * f * (e("covered") / 0.9).min(1.0) * e("inside") * e("single_window")).max(1e-12);
-            // (the share of the time its data lines are as captured outside the cap: a free clock at the bus's pace
-            // kept as one more data line, half of it rubbed out, read for every target and as sure as the bus
-            // without it - spixtalk/multi-147, 187, rust plan notes §74)
-            let kept = e("data_kept");
-            if kept > 0.0 {
-                (c.score / kept / out).min(0.99) * kept
-            } else {
-                0.0
-            }
+            (c.score / out).min(0.99)
         };
         // (a target's selections: the windows its transfers were read in)
         let spans = |c: &Candidate| -> Vec<(i64, i64)> {

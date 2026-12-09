@@ -1660,14 +1660,8 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
 
         def adjusted(n):
-            # (the share of the time its data lines are as captured outside the cap: a free clock at the bus's pace
-            # kept as one more data line, half of it rubbed out, read for every target and as sure as the bus without
-            # it - spixtalk/multi-147, 187, rust plan notes §74)
             sb = n.metrics.get("select_boundary")
-            if not sb:
-                return float(n.total)
-            kept = float(n.metrics.get("data_kept", 1.0))
-            return float(min(0.99, n.total / kept / sb) * kept) if kept > 0 else 0.0
+            return float(min(0.99, n.total / sb)) if sb else float(n.total)
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
         cands = [x for x in cands if len(x[1])][:SHARED_MAX]
 

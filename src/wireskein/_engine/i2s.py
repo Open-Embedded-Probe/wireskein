@@ -115,27 +115,34 @@ def _own_clock(sv, clock: str, lines) -> float:
     return f
 
 
-def _regular(t: np.ndarray, at: np.ndarray) -> tuple[int, float]:
+def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float]:
     """The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
     them that length in time: within a bit of it in the clock's edges, and within half a bit of its time. A bit clock
     rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges where 32 were sent: rust plan
-    notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time."""
+    notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change at the line's first change
+    (`edges`, the line's own) after the sampling edge before it, where it has one."""
     lens = np.diff(at)
     vals, cnt = np.unique(lens, return_counts=True)
     slot = int(vals[np.argmax(cnt)])
-    dur = np.diff(np.asarray(t, np.int64)[at]).astype(float)
+    t = np.asarray(t, np.int64)
+    when = t[at]
+    if edges is not None and len(edges):
+        e = np.asarray(edges, np.int64)
+        j = np.minimum(np.searchsorted(e, t[np.maximum(at - 1, 0)], side="right"), len(e) - 1)
+        when = np.where(e[j] <= when, e[j], when)
+    dur = np.diff(when).astype(float)
     span = float(np.median(dur[lens == slot]))
     ok = (np.abs(lens - slot) <= 1) & (np.abs(dur - span) <= span / slot / 2)
     return slot, float(ok.mean())
 
 
-def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray):
+def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray, ws_edges=None):
     """The frames of an I2S-like stream from WS and SD sampled at the bit clock's sampling edges: (frames, metrics,
     params) or None when WS changes at no regular slot."""
     ch, runs = _runs(ws)
     if len(runs) < 4:
         return None
-    slot, regular = _regular(t, ch)
+    slot, regular = _regular(t, ch, ws_edges)
     if not I2S_SLOT_MIN <= slot <= I2S_SLOT_MAX or regular < I2S_REGULAR:
         return None
     # the slots as WS has them, each starting where WS changed: whole ones only
@@ -189,7 +196,7 @@ TDM_DISTINCT = 4             # distinct slots, at least, for their padding to te
 TDM_WORD_BITS = (8, 12, 16, 20, 24, 32)   # word lengths a TDM slot carries
 
 
-def _frame_starts(t: np.ndarray, fs: np.ndarray):
+def _frame_starts(t: np.ndarray, fs: np.ndarray, fs_edges=None):
     """A TDM frame sync's frame starts (at the sampling edges): where FS turns to its active level, the level of its
     shorter run (a pulse a bit or a slot long; at 50 % duty, high). (starts, frame bits, regular share, active
     level) or None."""
@@ -204,17 +211,17 @@ def _frame_starts(t: np.ndarray, fs: np.ndarray):
     starts = ch[fs[ch] == active]
     if len(starts) < 3:
         return None
-    frame, regular = _regular(t, starts)
+    frame, regular = _regular(t, starts, fs_edges)
     return starts, frame, regular, active
 
 
-def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray):
+def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     """TDM: a frame sync (FS) once a frame of three slots or more, the frame's slots one after another on SD. The
     frame starts where FS turns active; its first slot's MSB at that edge (DSP mode B, `offset` 0) or a bit after
     (DSP mode A and I2S-style TDM, `offset` 1), told by the padding as in I2S. The slot width is the one whose
     slots share padding at their end (or start); with none, 32 bits where the frame holds three or more of them.
     (frames, metrics, params) or None. A frame sync of two equal runs of up to I2S_SLOT_MAX each is I2S's."""
-    fr = _frame_starts(t, fs)
+    fr = _frame_starts(t, fs, fs_edges)
     if fr is None:
         return None
     starts, frame, regular, active = fr
@@ -288,7 +295,8 @@ class I2sPlugin:
             for si, d in enumerate(sb.data):
                 if si == wi:
                     continue
-                r = read_i2s(sb.t, sb.bits[wi], sb.bits[si]) or read_tdm(sb.t, sb.bits[wi], sb.bits[si])
+                we = getattr(sb, "view", c.cap).channel(w).edges
+                r = read_i2s(sb.t, sb.bits[wi], sb.bits[si], we) or read_tdm(sb.t, sb.bits[wi], sb.bits[si], we)
                 if r is None:
                     continue
                 frames, m, params = r
