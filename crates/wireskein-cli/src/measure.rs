@@ -1,6 +1,7 @@
 //! `measure` (Python's `wireskein measure`): the items of one's own a recording keeps in `view/measures.json`
 //! worked out by the apps' core (`wireskein_view::measure_report`), as text or JSON; the same values from both
-//! command lines.
+//! command lines. A run's directory, or `--sections` (the verdicts the recording keeps), is worked out section by
+//! section; a limit that fails is said on stderr and the exit is 1 (as `verify`'s NG), the result printed all the same.
 
 use crate::{Args, Takes, fail, usage_error};
 use std::path::Path;
@@ -25,7 +26,7 @@ pub fn measure_files(given: Vec<&str>) -> Vec<String> {
 pub fn measure(args: &[String]) -> ExitCode {
     let takes = Takes {
         values: &["--part", "--from", "--to", "--measures", "--out"],
-        flags: &["--json", "--all"],
+        flags: &["--json", "--all", "--sections"],
         lists: &[],
     };
     let a = match Args::parse(args, &takes) {
@@ -33,7 +34,7 @@ pub fn measure(args: &[String]) -> ExitCode {
         Err(e) => return usage_error("measure", &e),
     };
     let [file] = a.pos.as_slice() else {
-        return usage_error("measure", "give FILE (one)");
+        return usage_error("measure", "give FILE or RUN_DIR (one)");
     };
     let part = match a.get("--part").map(|v| v.parse::<usize>()) {
         None => 0,
@@ -63,6 +64,7 @@ pub fn measure(args: &[String]) -> ExitCode {
         to: secs[1],
         providers,
         all,
+        sections: a.has("--sections"),
     }) {
         Ok(r) => r,
         Err(e) => return fail("measure", &e),
@@ -82,5 +84,8 @@ pub fn measure(args: &[String]) -> ExitCode {
         }
         _ => print!("{text}"),
     }
-    ExitCode::SUCCESS
+    match report.failed() {
+        Some(why) => fail("measure", &why),
+        None => ExitCode::SUCCESS,
+    }
 }

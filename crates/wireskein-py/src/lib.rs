@@ -1000,12 +1000,14 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// measure_file(path, part=0, start=None, end=None, measures=[], python=None, all=False) -> (json, text): the items of
-/// one's own the recording keeps in view/measures.json worked out by the apps' core over the part or a window of it
-/// (seconds), as `wireskein-rs measure` gives them (wireskein_view::measure_report): the JSON (`wireskein-measures/1`,
-/// pretty, with a newline) and the text. `measures`: files of Python's functions (run by `python`).
+/// measure_file(path, part=0, start=None, end=None, measures=[], python=None, all=False, sections=False) ->
+/// (json, text, failed): the items of one's own the recording keeps in view/measures.json worked out by the apps'
+/// core over the part or a window of it (seconds), or over each section of a run's directory or of the verdicts the
+/// recording keeps (`sections`), as `wireskein-rs measure` gives them (wireskein_view::measure_report): the JSON
+/// (`wireskein-measures/1`, pretty, with a newline), the text, and the limits that failed as a line (None: none).
+/// `measures`: files of Python's functions (run by `python`).
 #[pyfunction]
-#[pyo3(signature = (path, part=0, start=None, end=None, measures=vec![], python=None, all=false))]
+#[pyo3(signature = (path, part=0, start=None, end=None, measures=vec![], python=None, all=false, sections=false))]
 #[allow(clippy::too_many_arguments)]
 fn measure_file(
     py: Python<'_>,
@@ -1016,7 +1018,8 @@ fn measure_file(
     measures: Vec<String>,
     python: Option<String>,
     all: bool,
-) -> PyResult<(String, String)> {
+    sections: bool,
+) -> PyResult<(String, String, Option<String>)> {
     py.detach(|| {
         let mut providers: Vec<std::sync::Arc<dyn wireskein_view::custom::MeasureProvider>> = vec![];
         if !measures.is_empty() {
@@ -1031,10 +1034,11 @@ fn measure_file(
             to: end,
             providers,
             all,
+            sections,
         })
         .map_err(PyValueError::new_err)?;
         let mut j = serde_json::to_string_pretty(&r.json()).unwrap_or_default();
         j.push('\n');
-        Ok((j, r.text()))
+        Ok((j, r.text(), r.failed()))
     })
 }

@@ -672,8 +672,10 @@ def test_measure(env, tmp_path):
                    {"name": "twice", "expr": "rises * 2"},
                    {"name": "py", "expr": "n_edges(D0)", "provider": "python"}]}})
     env.setenv("WIRESKEIN_PYTHON", sys.executable)
-    text = same("measure", f, "--measures", m)[0]
+    text, err, code = same("measure", f, "--measures", m)
     assert "rises" in text and "each cycle of D0" in text and "FAIL" in text
+    # a limit not held: said on stderr, exit 1 (the result printed all the same)
+    assert code == 1 and "limits failed: hi " in err
     doc = json.loads(same("measure", f, "--measures", m, "--json")[0])
     items = {i["name"]: i for i in doc["items"]}
     assert items["twice"]["value"] == 2 * items["rises"]["value"] > 0
@@ -685,6 +687,40 @@ def test_measure(env, tmp_path):
     same("measure", f, "--from", "0.001", "--to", "0.003", "--all")
     same("measure", f, "--from", "0.003", "--to", "0.001")
     same("measure", tmp_path / "missing.wireskein")
+
+
+def test_measure_by_section(tmp_path):
+    """A run's directory worked out section by section (each one's capture, part and window), and the sections a
+    recording keeps (verify --mark's verdicts) with --sections: the same from both command lines; a limit that fails
+    in any of them exits 1."""
+    run = tmp_path / "run"
+    shutil.copytree(DATA / "i2c_bench" / "h417_a", run)
+    cap = run / "c0001.wireskein"
+    fileformat.put(cap, "view/measures.json", {"format": "wireskein-view-measures/1", "measures": {
+        "lines": {"len": {"limits": {"custom": {"max": 1e-9}}}},
+        "custom": [{"name": "len", "expr": "span"}]}})
+    js, err, code = same("measure", run, "--json")
+    doc = json.loads(js)
+    secs = doc["sections"]
+    assert doc["format"] == "wireskein-measures/1" and len(secs) > 1
+    for x in secs:
+        assert x["file"] == "c0001.wireskein" and x["status"]
+        (a, b), it = x["range"], x["items"][0]
+        assert it["name"] == "len" and abs(it["value"] - (b - a)) < 1e-9 and it["pass"] is False
+    assert code == 1 and "limits failed: " in err and secs[0]["path"] + ": len" in err
+    text = same("measure", run / "run.json")[0]
+    assert text.startswith("section ")
+    # the verdicts a recording keeps, each its window
+    f = tmp_path / "a.wireskein"
+    shutil.copy(cap, f)
+    fileformat.put(f, "verify/verdicts.json", {"format": "wireskein-verdicts/1", "by": "verify", "verdicts": [
+        {"t": 0, "end": 1000, "part": 0, "path": "t/a", "status": "ok", "checks": []},
+        {"t": 1000, "end": 3000, "part": 0, "path": "t/b", "status": "ng", "checks": []}]})
+    doc = json.loads(same("measure", f, "--sections", "--json")[0])
+    assert [x["path"] for x in doc["sections"]] == ["t/a", "t/b"]
+    assert doc["sections"][1]["status"] == "ng"
+    # without --sections: the whole part, as before
+    assert "sections" not in json.loads(same("measure", f, "--json")[0])
 
 
 def test_note_bad_json(tmp_path):

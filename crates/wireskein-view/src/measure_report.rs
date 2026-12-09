@@ -4,6 +4,10 @@
 //! it, and the items given as JSON (`wireskein-measures/1`) or as text. Both command lines call this, so they give
 //! the same values to the bit.
 //!
+//! A run's directory (its run.json), or a recording with `sections` (the verdicts it keeps, `verify --mark`), is
+//! worked out over each section: the section's capture and part, its window, its status as verify gave it. A limit
+//! that fails anywhere is told (`Report::failed`: the command lines exit 1 with it).
+//!
 //! ```text
 //! {"format": "wireskein-measures/1", "part": K, "range": [START, END],     seconds from the part's start
 //!  "items": [{"name", "provider", "expr", "unit", "each": LINE | null,
@@ -12,6 +16,8 @@
 //!             "error": WHY | null,
 //!             "limit": {"min", "max"} | null, "checked", "failed", "pass": true | false | null}, ...],
 //!  "table": {...}}                                                        with `all`: the whole table as the core has it
+//! {"format": "wireskein-measures/1", "sections": [{"path", "status", "file", "part", "range", "items", "table"?}]}
+//!                                                                         a run's or the verdicts' sections
 //! ```
 
 use crate::Session;
@@ -34,34 +40,123 @@ pub struct Request<'a> {
     pub to: Option<f64>,
     pub providers: Vec<Arc<dyn MeasureProvider>>,
     pub all: bool,
+    /// each section the recording keeps (its verdicts) as a window (a run's directory: always its sections)
+    pub sections: bool,
 }
 
-/// The items worked out (`json`, `text`).
+/// The items worked out over a window (`json`, `text`).
 pub struct Report {
     pub part: usize,
     pub range: (f64, f64),
     pub items: Vec<Value>,
     pub table: MeasureTable,
     all: bool,
+    /// asked by section (a run's directory, or the verdicts): `sections` holds each one's
+    pub by_section: bool,
+    /// each section's (a run's or the verdicts'), when asked by section: its path, status and capture
+    pub sections: Vec<(Section, Report)>,
 }
 
-/// The recording opened and its table worked out (the module doc).
+/// A section measured: its path, its status as verify gave it, its capture's file.
+pub struct Section {
+    pub path: String,
+    pub status: crate::run::RunStatus,
+    pub file: String,
+}
+
+/// The recording opened and its table worked out (the module doc); a run's directory or the verdicts by section.
 pub fn measure(r: &Request) -> Result<Report, String> {
-    let doc = crate::document::Document::open_path(r.path, r.part)?;
+    let out = measure_inner(r);
+    // Python's worker stopped once all is worked out
+    for p in &r.providers {
+        p.stop();
+    }
+    out
+}
+
+fn measure_inner(r: &Request) -> Result<Report, String> {
+    let run_dir = r.path.is_dir() || r.path.file_name().is_some_and(|n| n == "run.json");
+    if !(run_dir || r.sections) {
+        let doc = crate::document::Document::open_path(r.path, r.part)?;
+        let ticks = window_ticks(&doc, r.from, r.to)?;
+        return over(r, doc, ticks);
+    }
+    let (dir, sections) = if run_dir {
+        let run = crate::run::RunView::open(r.path)?;
+        (std::path::PathBuf::from(&run.dir), run.sections)
+    } else {
+        let doc = crate::document::Document::open_path(r.path, r.part)?;
+        let dir = r.path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        (dir, doc.verdicts)
+    };
+    let mut out = vec![];
+    for sec in sections {
+        // a run's section on its capture (none: no capture holds it), a verdict on the recording itself
+        let (file, p) = if run_dir {
+            let Some(file) = sec.file.clone() else { continue };
+            let p = dir.join(&file);
+            (file, p)
+        } else {
+            let name = r
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (name, r.path.to_path_buf())
+        };
+        let doc = crate::document::Document::open_path(&p, sec.part)?;
+        let ticks = sec.window.unwrap_or((0, doc.n_ticks));
+        let rep = over(r, doc, ticks)?;
+        out.push((
+            Section {
+                path: sec.path,
+                status: sec.status,
+                file,
+            },
+            rep,
+        ));
+    }
+    Ok(Report {
+        part: r.part,
+        range: (0.0, 0.0),
+        items: vec![],
+        table: MeasureTable::default(),
+        all: r.all,
+        by_section: true,
+        sections: out,
+    })
+}
+
+/// A window of seconds as ticks of the part (refused when empty).
+fn window_ticks(
+    doc: &crate::document::Document,
+    from: Option<f64>,
+    to: Option<f64>,
+) -> Result<(crate::Tick, crate::Tick), String> {
+    let (hz, n) = (doc.tick_hz, doc.n_ticks);
+    let tick = |x: f64| ((x * hz).round() as crate::Tick).clamp(0, n);
+    let (a, b) = (from.map_or(0, tick), to.map_or(n, tick));
+    if b <= a {
+        return Err(format!("an empty window: {} .. {} s", a as f64 / hz, b as f64 / hz));
+    }
+    Ok((a, b))
+}
+
+/// The table worked out over ticks `a..b` of the part open.
+fn over(r: &Request, doc: crate::document::Document, (a, b): (crate::Tick, crate::Tick)) -> Result<Report, String> {
     let hz = doc.tick_hz;
     let n = doc.n_ticks;
+    let part = doc.part;
     let mut s = Session::new();
     for p in &r.providers {
         s.measures.providers.add(p.clone());
     }
     s.open(doc);
     while s.step_jobs(1 << 14) {}
-    let tick = |x: f64| ((x * hz).round() as crate::Tick).clamp(0, n);
-    let (a, b) = (r.from.map_or(0, tick), r.to.map_or(n, tick));
     if b <= a {
         return Err(format!("an empty window: {} .. {} s", a as f64 / hz, b as f64 / hz));
     }
-    if r.from.is_some() || r.to.is_some() {
+    if (a, b) != (0, n) {
         s.apply(Command::SelectRange { t0: a, t1: b })?;
         s.apply(Command::Measure(MeasureCmd::Scope(Scope::Selection)))?;
     } else {
@@ -108,21 +203,36 @@ pub fn measure(r: &Request) -> Result<Report, String> {
             "pass": check.map(|c| c.pass()),
         }));
     }
-    for p in &r.providers {
-        p.stop();
-    }
     Ok(Report {
-        part: r.part,
+        part,
         range: (a as f64 / hz, b as f64 / hz),
         items,
         table,
         all: r.all,
+        by_section: false,
+        sections: vec![],
     })
 }
 
 impl Report {
     /// As JSON (the module doc).
     pub fn json(&self) -> Value {
+        if self.is_by_section() {
+            return json!({
+                "format": FORMAT,
+                "sections": self.sections.iter().map(|(s, r)| {
+                    let mut v = r.json();
+                    let o = v.as_object_mut().expect("an object");
+                    o.remove("format");
+                    let mut out = serde_json::Map::new();
+                    out.insert("path".into(), json!(s.path));
+                    out.insert("status".into(), json!(status_name(s.status)));
+                    out.insert("file".into(), json!(s.file));
+                    out.extend(std::mem::take(o));
+                    Value::Object(out)
+                }).collect::<Vec<_>>(),
+            });
+        }
         let mut v = json!({
             "format": FORMAT,
             "part": self.part,
@@ -138,6 +248,17 @@ impl Report {
     /// As text: a line an item, its value (an item on each cycle: their mean, and n, min, max, σ), its limit and
     /// whether it held, or why it was not worked out.
     pub fn text(&self) -> String {
+        if self.is_by_section() {
+            if self.sections.is_empty() {
+                return "no sections\n".into();
+            }
+            let mut out = String::new();
+            for (s, r) in &self.sections {
+                out.push_str(&format!("section {} ({}): {}, ", s.path, status_name(s.status), s.file));
+                out.push_str(&r.text());
+            }
+            return out;
+        }
         let t = crate::time::fmt_time;
         let mut out = format!("part {}, {} .. {}\n", self.part, t(self.range.0), t(self.range.1));
         if self.items.is_empty() {
@@ -185,5 +306,46 @@ impl Report {
             out.push('\n');
         }
         out
+    }
+}
+
+impl Report {
+    /// Whether it was asked by section (a run's directory, or the verdicts).
+    pub fn is_by_section(&self) -> bool {
+        self.by_section
+    }
+
+    /// The limits that failed, said in a line ("limits failed: hi 37/40, D0 period 3/120"; a section's path
+    /// before them), or None when every limit held (or none is set).
+    pub fn failed(&self) -> Option<String> {
+        let mut said = vec![];
+        let mut one = |prefix: &str, t: &MeasureTable| {
+            for c in t.checks.iter().filter(|c| !c.pass()) {
+                let what = if c.quantity == Quantity::Custom {
+                    c.line.clone()
+                } else {
+                    format!("{} {}", c.line, c.quantity.key())
+                };
+                said.push(format!("{prefix}{what} {}/{}", c.failed, c.checked));
+            }
+        };
+        if self.sections.is_empty() {
+            one("", &self.table);
+        }
+        for (s, r) in &self.sections {
+            one(&format!("{}: ", s.path), &r.table);
+        }
+        (!said.is_empty()).then(|| format!("limits failed: {}", said.join(", ")))
+    }
+}
+
+fn status_name(s: crate::run::RunStatus) -> &'static str {
+    use crate::run::RunStatus as S;
+    match s {
+        S::None => "none",
+        S::Measured => "measured",
+        S::Ok => "ok",
+        S::Unchecked => "unchecked",
+        S::Ng => "ng",
     }
 }

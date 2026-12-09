@@ -11,8 +11,9 @@
     wireskein capture --source demo:|oep:... --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
                       (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
-    wireskein measure FILE [--part K] [--from S] [--to S] [--measures FILE.py] [--json] [--all]
-                                        the items of one's own of view/measures.json worked out (as the apps)
+    wireskein measure FILE|RUN_DIR [--part K] [--from S] [--to S] [--sections] [--measures FILE.py] [--json] [--all]
+                                        the items of one's own of view/measures.json worked out (as the apps);
+                                        exit 1 when a limit fails
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
     wireskein attach FILE.wireskein NAME [SRC | --text TEXT] [--replace]
@@ -93,13 +94,16 @@ def measure_cmd(args) -> None:
     `wireskein-rs measure` gives them (the same code: wireskein._core.measure_file)."""
     from . import _rust
     files = args.measures or [p for p in os.environ.get("WIRESKEIN_MEASURES", "").split(os.pathsep) if p]
-    js, text = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files, sys.executable,
-                                         args.all)
+    js, text, failed = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files,
+                                                 sys.executable, args.all, args.sections)
     out = js if args.json or args.all else text
     if args.out and args.out != "-":
         Path(args.out).write_text(out, encoding="utf-8")
     else:
         sys.stdout.write(out)
+    if failed:                                   # a limit not held: said, exit 1 (as verify's NG)
+        print(f"wireskein measure: {failed}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def info(args) -> None:
@@ -948,8 +952,10 @@ def main() -> None:
     st.add_argument("--json", action="store_true", help="the stretches as JSON")
     ms = sub.add_parser("measure", help="the items of one's own a recording keeps (view/measures.json) worked out "
                                         "as the apps work them out, with their limits")
-    ms.add_argument("file", type=Path)
+    ms.add_argument("file", type=Path, help="a recording, or a run's directory (each of its sections)")
     ms.add_argument("--part", type=int, default=0, help="the part (from 0)")
+    ms.add_argument("--sections", action="store_true",
+                    help="each section the recording keeps (verify/verdicts.json, written by verify --mark) as a window")
     ms.add_argument("--from", dest="start", type=float, default=None, help="the window's start, seconds")
     ms.add_argument("--to", dest="end", type=float, default=None, help="the window's end, seconds")
     ms.add_argument("--measures", action="append", default=None, metavar="FILE.py",
