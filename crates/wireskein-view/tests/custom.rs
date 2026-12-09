@@ -416,7 +416,8 @@ fn a_provider_put_beside_the_expressions() {
 }
 
 /// Python's provider (`custom_process`, src/wireskein/measures.py) run on the session's recording: a python3 with
-/// numpy (else the test says so and checks only what needs none).
+/// numpy (else the test says so and checks only what needs none). Not on wasm (no processes there).
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn python_s_provider() {
     use wireskein_view::custom_process::ProcessProvider;
