@@ -23,6 +23,7 @@ import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './
 import { opening, startBench, watchOpening } from './bench';
 import { gpuDevice } from './gpu';
 import type { Outcome } from './protocol';
+import { watchTouch } from './touch';
 
 const params = new URLSearchParams(location.search);
 
@@ -124,6 +125,9 @@ function keyName(e: KeyboardEvent): string | null {
 }
 const chordText = (c: { ctrl: boolean; alt: boolean; shift: boolean; key: string }) =>
   `${c.ctrl ? 'Ctrl+' : ''}${c.alt ? 'Alt+' : ''}${c.shift ? 'Shift+' : ''}${c.key}`;
+
+// the panels' widgets a finger's size while the screen is used by touch
+watchTouch(window);
 
 window.addEventListener('keydown', (e) => {
   if (e.isComposing) return;

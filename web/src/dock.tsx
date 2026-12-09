@@ -13,6 +13,7 @@ import * as P from './panels';
 import * as T from './tools';
 import { cmd, dark, st, stateNow, t } from './core';
 import dockviewCss from 'virtual:dockview-css';
+import { watchTouch } from './touch';
 
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
@@ -102,6 +103,7 @@ export function popout(panelId: string) {
       e.window.document.documentElement.dataset.theme = dark() ? 'dark' : 'light';
       for (const s of document.querySelectorAll('style')) e.window.document.head.appendChild(s.cloneNode(true));
       e.window.document.title = title(kindOf(panelId));
+      watchTouch(e.window);
     },
   });
 }

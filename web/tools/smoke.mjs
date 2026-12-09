@@ -233,6 +233,19 @@ function check(ok, what) {
   await touch('pointerup', 23, 0.45, 0.6);
   await pause(300);
   check(!(await menuShown()), 'touch: a finger that moved first is no long press');
+  // the fingers lifted: the panels' widgets a finger's size (a moment after, past the tap's click); a mouse moved: as
+  // they were
+  const sizes = () =>
+    page.evaluate(() => {
+      const b = [...document.querySelectorAll('.dv-content-container button')].find((x) => x.offsetParent);
+      return { touch: 'touch' in document.documentElement.dataset, button: b ? b.getBoundingClientRect().height : 0 };
+    });
+  check(await until(async () => (await sizes()).touch, 3000), 'touch: the screen used by touch once a finger is lifted');
+  const big = await sizes();
+  check(big.button >= 40, `touch: a panel's button a finger's size (${big.button} px)`);
+  await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementX: 3, movementY: 1 })));
+  const small = await sizes();
+  check(!small.touch && small.button > 0 && small.button < 32, `touch: a mouse moved, the widgets as they were (${small.button} px)`);
   await page.keyboard.press('Digit1');
   await page.keyboard.press('KeyM');
   await pause(300);

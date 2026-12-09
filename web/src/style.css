@@ -912,3 +912,69 @@ table.pattern button {
   padding: 0 8px;
   font-size: 12px;
 }
+/* the screen used by touch (touch.ts: data-touch on the root): the widgets a finger's size, about 40 px high (and
+   check boxes, a mask's corners and the tabs as large to hit), the rows of a panel apart so a finger finds one; the
+   waveform, the lists' rows and the text as they are */
+:root[data-touch] button,
+:root[data-touch] select,
+:root[data-touch] input:not([type='checkbox']):not([type='color']):not([type='range']) {
+  min-height: 40px;
+  padding: 6px 12px;
+}
+:root[data-touch] button {
+  min-width: 40px;
+}
+:root[data-touch] input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+}
+:root[data-touch] input[type='color'] {
+  width: 44px;
+  height: 36px;
+}
+:root[data-touch] input[type='range'] {
+  min-height: 40px;
+}
+:root[data-touch] details > summary {
+  min-height: 40px;
+  padding: 10px 0;
+}
+:root[data-touch] label:not(.block) {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+}
+:root[data-touch] .row,
+:root[data-touch] .top,
+:root[data-touch] .bar {
+  gap: 10px;
+}
+:root[data-touch] .row.wrap {
+  margin: 8px 0;
+}
+:root[data-touch] table.grid tr.link td,
+:root[data-touch] table.grid td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+:root[data-touch] .menu button,
+:root[data-touch] .palette .items button {
+  min-height: 44px;
+}
+:root[data-touch] nav.tabs .tab {
+  min-height: 44px;
+}
+:root[data-touch] nav.tabs button.x {
+  min-width: 36px;
+  min-height: 36px;
+}
+:root[data-touch] [class*='dockview-theme'] {
+  --dv-tabs-and-actions-container-height: 44px;
+}
+:root[data-touch] .persist .corner {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 4px;
+}
