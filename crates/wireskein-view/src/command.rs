@@ -274,6 +274,8 @@ pub enum Command {
     Xy(crate::xy::XyCmd),
     /// the persistence panel: its line, scope, periods a sweep (`persist`)
     Persist(crate::persist::PersistCmd),
+    /// the rules of automated actions: added, changed, turned on or off, as a file (`automation`)
+    Auto(crate::automation::AutoCmd),
     /// the pattern search on the waveform: its form, a search, its hits gone through (`pattern`)
     Pattern(crate::pattern::PatternCmd),
     /// the delay of each edge of a line to the next edge of another: its lines, scope, limit; a row shown (`delay`)

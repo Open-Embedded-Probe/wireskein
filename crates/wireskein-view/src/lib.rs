@@ -35,6 +35,7 @@ pub mod analog;
 pub mod analysis;
 pub mod analysis_export;
 pub mod ann;
+pub mod automation;
 pub mod bands;
 pub mod busval;
 pub mod callouts;

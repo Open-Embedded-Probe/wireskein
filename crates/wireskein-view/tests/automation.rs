@@ -1,0 +1,407 @@
+//! Automated actions (`automation`, gui study §18.120) driven by commands and `Session::automate`, as a frontend
+//! calls it each frame: captures of the demo device saved as each ends and started again twice (three files, the
+//! rule off after its times), a marker at each failed sweep of the mask and at each failure of a limit (the
+//! places from how the waves were made), conditions, the checks of a rule, the rules as a file.
+
+use std::sync::Arc;
+use wireskein_view::automation::{Action, AutoCmd, Event, Rule, save_name, utc_stamp};
+use wireskein_view::capture::{CaptureCmd as K, Length};
+use wireskein_view::command::Command;
+use wireskein_view::document::{Document, Source};
+use wireskein_view::limits::Quantity;
+use wireskein_view::mask::MaskCmd;
+use wireskein_view::persist::PersistCmd;
+use wireskein_view::stats::{MeasureCmd, Scope};
+use wireskein_view::{Outcome, Session, Tick};
+
+fn rule(on: Event, then: Vec<Action>) -> Rule {
+    Rule {
+        name: String::new(),
+        on,
+        at_least: None,
+        every: None,
+        times: None,
+        then,
+        enabled: true,
+    }
+}
+
+fn auto(s: &mut Session, c: AutoCmd) -> Result<Outcome, String> {
+    s.apply(Command::Auto(c))
+}
+
+fn run_jobs(s: &mut Session) {
+    while s.step_jobs(1 << 14) {}
+}
+
+fn marker_ticks(s: &Session) -> Vec<Tick> {
+    let mut v: Vec<Tick> = s.doc.as_ref().unwrap().markers.iter().map(|m| m.t).collect();
+    v.sort();
+    v
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// a capture's end
+
+#[cfg(feature = "native")]
+#[test]
+fn captures_saved_as_each_ends_and_started_again_twice() {
+    let dir = std::env::temp_dir().join(format!("wsk-view-auto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut s = Session::new();
+    s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo)));
+    let cap = |s: &mut Session, c: K| s.apply(Command::Capture(c)).map(|_| ());
+    cap(&mut s, K::OpenDevice("demo:?lines=8&pace=fast".into())).unwrap();
+    s.step_capture_tasks();
+    cap(&mut s, K::SetLength(Length::Samples(5000))).unwrap();
+    // saved each time (`{n}`: the rule's acting), started again twice: three captures
+    let pattern = dir.join("sub").join("run-{n}.wireskein").to_string_lossy().to_string();
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            name: "save".into(),
+            ..rule(Event::CaptureEnd, vec![Action::Save(pattern)])
+        }),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            name: "again".into(),
+            times: Some(2),
+            ..rule(Event::CaptureEnd, vec![Action::Command("capture.repeat".into())])
+        }),
+    )
+    .unwrap();
+    // nothing ended yet: nothing done
+    assert_eq!(s.automate(1.0), 0);
+    cap(&mut s, K::Start).unwrap();
+    let mut acted = 0;
+    for frame in 0..200 {
+        s.step_capture_tasks();
+        run_jobs(&mut s);
+        acted += s.automate(100.0 + frame as f64);
+        if !s.capture.capturing() && !s.capture.busy() && !s.busy() && !s.auto.rules[1].enabled && frame > 3 {
+            // one more pass for the last end
+            acted += s.automate(400.0);
+            break;
+        }
+    }
+    // three ends: saved three times, started again twice, then that rule off
+    assert_eq!(acted, 5);
+    assert_eq!(s.auto.states[0].fired, 3);
+    assert_eq!(s.auto.states[1].fired, 2);
+    assert!(!s.auto.rules[1].enabled && s.auto.rules[0].enabled);
+    for n in 1..=3 {
+        let p = dir.join("sub").join(format!("run-{n}.wireskein"));
+        assert_eq!(Document::open_path(&p, 0).unwrap().n_ticks, 5000, "{n}");
+    }
+    assert!(!dir.join("sub").join("run-4.wireskein").exists());
+    let log = &s.auto.states[0].log;
+    assert_eq!(log.len(), 3);
+    assert!(log.iter().all(|e| e.ok && e.event == Event::CaptureEnd && e.count == 0));
+    assert!(log[2].text.contains("run-3.wireskein"), "{}", log[2].text);
+    assert_eq!(s.doc.as_ref().unwrap().title, "run-3.wireskein");
+    // the last end taken: nothing again
+    assert_eq!(s.automate(500.0), 0);
+
+    // a file there is not written over: the rule's log says why, and the actions after it are not done
+    let again = s.command_for("capture.repeat").unwrap();
+    auto(&mut s, AutoCmd::Remove(1)).unwrap();
+    auto(&mut s, AutoCmd::Remove(0)).unwrap();
+    let fixed = dir.join("fixed.wireskein");
+    std::fs::write(&fixed, b"kept").unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(
+            Event::CaptureEnd,
+            vec![
+                Action::Save(fixed.to_string_lossy().into()),
+                Action::Command("capture.repeat".into()),
+            ],
+        )),
+    )
+    .unwrap();
+    s.apply(again).unwrap();
+    for _ in 0..50 {
+        s.step_capture_tasks();
+        run_jobs(&mut s);
+        s.automate(600.0);
+        if s.auto.states[0].fired > 0 {
+            break;
+        }
+    }
+    let e = &s.auto.states[0].log[0];
+    assert!(!e.ok && e.text.contains("fixed.wireskein"), "{e:?}");
+    assert_eq!(std::fs::read(&fixed).unwrap(), b"kept");
+    assert!(!s.capture.capturing(), "not started again after the save failed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the mask's and the limits' failures
+
+fn analog(name: &str, values: Vec<f64>) -> wireskein_io::Analog {
+    wireskein_io::Analog {
+        name: name.into(),
+        encoding: "analog-f32".into(),
+        rate_hz: (100_000, 1),
+        t0_ticks: (0, 1),
+        width: 4,
+        value_bits: None,
+        zero: None,
+        scale_nv: None,
+        unit: "V".into(),
+        values,
+        acquisition: Default::default(),
+    }
+}
+
+/// A square wave of 100 samples a period (a sample 10 ticks) with glitches at the samples `glitches`.
+fn square(glitches: &[usize]) -> Document {
+    let n = 4096;
+    let sq: Vec<f64> = (0..n)
+        .map(|k| {
+            if glitches.contains(&k) {
+                0.5
+            } else if k % 100 >= 50 {
+                1.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: 40_960,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![wireskein_io::Line {
+            name: "g".into(),
+            initial: 0,
+            // high pulses of 100 ticks, and one of 2 (a glitch) at 5000
+            edges: vec![1000, 1100, 5000, 5002, 9000, 9100],
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        }],
+        events: vec![],
+        analog: vec![analog("Q", sq)],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    Document::from_capture(cap.clone(), "sq.wireskein", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap()
+}
+
+fn open(s: &mut Session, d: Document) {
+    s.open(d);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    run_jobs(s);
+}
+
+fn mask_on(s: &mut Session) {
+    s.apply(Command::Persist(PersistCmd::Line(Some("Q".into())))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Mask(MaskCmd::On(true)))).unwrap();
+}
+
+#[test]
+fn a_marker_at_each_failed_sweep_of_the_mask() {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    // the rules set before (as the app's kept ones are), then a recording with a glitch at sample 725
+    auto(&mut s, AutoCmd::Add(rule(Event::MaskFail, vec![Action::Mark]))).unwrap();
+    open(&mut s, square(&[725]));
+    mask_on(&mut s);
+    let fails: Vec<Tick> = {
+        let v = s.persist_view().unwrap();
+        v.mask
+            .as_ref()
+            .unwrap()
+            .fails
+            .iter()
+            .map(|f| f.at.round() as Tick)
+            .collect()
+    };
+    // two sweeps hold the glitch (it is a sweep each side of the rise at 7500): their crossings
+    assert_eq!(fails.len(), 2, "{fails:?}");
+    assert_eq!(s.automate(10.0), 1);
+    assert_eq!(marker_ticks(&s), fails);
+    let st = &s.auto.states[0];
+    assert_eq!((st.fired, st.last), (1, Some(10.0)));
+    assert_eq!(st.log[0].count, 2);
+    // seen: not again, nor when the view moves (the most seen on the recording)
+    assert_eq!(s.automate(11.0), 0);
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::View))).unwrap();
+    s.apply(Command::ZoomIn).unwrap();
+    assert_eq!(s.automate(12.0), 0);
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    assert_eq!(s.automate(13.0), 0);
+    assert_eq!(marker_ticks(&s).len(), 2);
+
+    // another recording with two glitches: from 0 again, four sweeps; at least 5 not met, at least 4 met
+    auto(
+        &mut s,
+        AutoCmd::Replace {
+            index: 0,
+            rule: Rule {
+                at_least: Some(5),
+                ..rule(Event::MaskFail, vec![Action::Mark])
+            },
+        },
+    )
+    .unwrap();
+    open(&mut s, square(&[725, 2225]));
+    assert_eq!(s.automate(20.0), 0);
+    assert!(marker_ticks(&s).is_empty());
+    open(&mut s, square(&[725, 2225, 3025]));
+    assert_eq!(s.automate(21.0), 1);
+    assert_eq!(marker_ticks(&s).len(), 6);
+    // off: nothing
+    auto(&mut s, AutoCmd::Enable { index: 0, on: false }).unwrap();
+    open(&mut s, square(&[725, 2225, 3025]));
+    assert_eq!(s.automate(22.0), 0);
+}
+
+#[test]
+fn a_marker_at_each_failure_of_a_limit_every_second_time() {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    open(&mut s, square(&[]));
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    // a high pulse at least 10 µs: the glitch at 5000 fails
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "g".into(),
+        quantity: Quantity::High,
+        min: "10us".into(),
+        max: "".into(),
+    }))
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.measures.table.as_ref().unwrap().fails_total, 1);
+    // every second time: the first recording's not, the second's marked
+    auto(
+        &mut s,
+        AutoCmd::Add(Rule {
+            every: Some(2),
+            times: Some(1),
+            ..rule(Event::LimitFail, vec![Action::Mark])
+        }),
+    )
+    .unwrap();
+    assert_eq!(s.automate(1.0), 0);
+    assert_eq!(s.auto.states[0].met, 1);
+    open(&mut s, square(&[]));
+    run_jobs(&mut s);
+    assert_eq!(s.automate(2.0), 1);
+    let at = s.measures.table.as_ref().unwrap().fails[0].at;
+    assert_eq!(marker_ticks(&s), vec![at]);
+    assert!((5000..=5002).contains(&at), "{at}");
+    // its times reached: off
+    assert!(!s.auto.rules[0].enabled);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the rules themselves
+
+#[test]
+fn rules_checked_kept_as_a_file_and_names_made() {
+    let mut s = Session::new();
+    for (bad, why) in [
+        (rule(Event::CaptureEnd, vec![]), "action"),
+        (rule(Event::CaptureEnd, vec![Action::Mark]), "place"),
+        (
+            rule(Event::MaskFail, vec![Action::Command("no.such".into())]),
+            "No such",
+        ),
+        (
+            rule(Event::MaskFail, vec![Action::Command("app.open".into())]),
+            "screen",
+        ),
+        (rule(Event::CaptureEnd, vec![Action::Save(" ".into())]), "name"),
+        (
+            Rule {
+                times: Some(0),
+                ..rule(Event::MaskFail, vec![Action::Mark])
+            },
+            "1",
+        ),
+    ] {
+        let e = auto(&mut s, AutoCmd::Add(bad)).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+    assert!(auto(&mut s, AutoCmd::Remove(0)).is_err());
+    let a = Rule {
+        name: "a".into(),
+        ..rule(
+            Event::MaskFail,
+            vec![Action::Mark, Action::Command("marker.save".into())],
+        )
+    };
+    let b = Rule {
+        name: "b".into(),
+        at_least: Some(3),
+        ..rule(Event::LimitFail, vec![Action::Mark])
+    };
+    auto(&mut s, AutoCmd::Add(a.clone())).unwrap();
+    auto(&mut s, AutoCmd::Add(b.clone())).unwrap();
+    let Ok(Outcome::Text { name, text, .. }) = auto(&mut s, AutoCmd::Export) else {
+        panic!("the rules as text")
+    };
+    assert_eq!(name, "wireskein-rules.json");
+    assert!(
+        text.contains("\"wireskein_rules\": 1") && text.contains("\"on\": \"mask_fail\""),
+        "{text}"
+    );
+    // read elsewhere: one of the same name replaced, the others kept
+    let mut s2 = Session::new();
+    let old_b = Rule {
+        name: "b".into(),
+        ..rule(Event::MaskFail, vec![Action::Mark])
+    };
+    let c = Rule {
+        name: "c".into(),
+        ..rule(Event::MaskFail, vec![Action::Mark])
+    };
+    auto(&mut s2, AutoCmd::SetRules(vec![old_b, c.clone()])).unwrap();
+    auto(&mut s2, AutoCmd::Import(text.clone())).unwrap();
+    assert_eq!(s2.auto.rules, vec![b, c, a]);
+    for bad in ["", "[]", r#"{"rules": []}"#, &text.replace(": 1,", ": 2,")] {
+        assert!(auto(&mut s2, AutoCmd::Import(bad.into())).is_err(), "{bad}");
+    }
+    // the app's kept rules: one that does not check is kept, off
+    auto(
+        &mut s2,
+        AutoCmd::SetRules(vec![rule(Event::CaptureEnd, vec![Action::Mark])]),
+    )
+    .unwrap();
+    assert!(!s2.auto.rules[0].enabled);
+    assert!(auto(&mut s2, AutoCmd::Enable { index: 0, on: true }).is_err());
+    // a log replays them
+    let c = Command::Auto(AutoCmd::Add(rule(Event::LimitFail, vec![Action::Mark])));
+    let c2: Command = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert_eq!(c, c2);
+
+    // names: UTC, the acting's number, the recording's name without its extension
+    assert_eq!(utc_stamp(0.0), "19700101T000000Z");
+    assert_eq!(utc_stamp(1_796_830_200.5), "20261209T153000Z");
+    assert_eq!(utc_stamp(951_782_400.0), "20000229T000000Z");
+    assert_eq!(
+        save_name("out/{date}_{n}_{title}.wireskein", 0.0, 7, "cap 1/2.sr"),
+        "out/19700101T000000Z_7_cap 1_2.wireskein"
+    );
+}

@@ -267,9 +267,11 @@ pub struct Session {
     pub bands: crate::bands::BandsShown,
     /// counts the analyses put in place (what reads an analysis's words knows it changed)
     pub analysis_gen: u64,
-    confirm: Option<Confirm>,
+    /// the rules of automated actions and what they did (`automation`; `Command::Auto`, `automate`)
+    pub auto: crate::automation::Automation,
+    pub(crate) confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
-    captured: Option<Document>,
+    pub(crate) captured: Option<Document>,
     /// the recording the user agreed to let go (its generation)
     discard_ok: Option<u64>,
     /// the app may close (`Command::Quit` with nothing unsaved, or once answered)
@@ -353,6 +355,7 @@ impl Session {
             delays: Default::default(),
             bands: Default::default(),
             analysis_gen: 0,
+            auto: Default::default(),
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -2242,6 +2245,11 @@ impl Session {
         Ok(())
     }
 
+    /// Something for the frontend to take with the jobs' (`take_delivery`): an automated action's outcome.
+    pub(crate) fn push_delivery(&mut self, d: Delivery) {
+        self.deliveries.push_back(d);
+    }
+
     /// What a job made for the frontend, in turn (an export to save, a file to keep, a notice, a failure).
     pub fn take_delivery(&mut self) -> Option<Delivery> {
         self.deliveries.pop_front()
@@ -3158,6 +3166,7 @@ impl Session {
             C::Spectrum(p) => self.apply_spectrum(p)?,
             C::Xy(p) => self.apply_xy(p)?,
             C::Persist(p) => self.apply_persist(p)?,
+            C::Auto(a) => return self.apply_auto(a),
             C::Pattern(p) => self.apply_pattern(p)?,
             C::Delays(p) => self.apply_delays(p)?,
             C::ViewTime { start, end, width } => self.view_time(start, end, width)?,
