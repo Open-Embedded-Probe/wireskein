@@ -2153,7 +2153,6 @@ mod tests {
         let (data, sel, _) = roles(&v, &rises, &frames, &["SCK"], true, &[]);
         assert_eq!(data.iter().map(|d| d.0).collect::<Vec<_>>(), ["MISO"]);
         assert!(sel.is_empty());
-    }
         // a free clock of 4 ticks a period beside it, rubbed out at the bus's pace: flat through the frames in a data
         // line's view though busy as captured, a line of no word; MISO under its pulses is no such line
         let free: Vec<i64> = (1..n / 2).map(|k| 2 * k).collect();
@@ -2161,6 +2160,7 @@ mod tests {
         let mc = Channel::new("MISO", 0, &noisy);
         assert!(flat_data(&rises, &frames, &[&fc]));
         assert!(!flat_data(&rises, &frames, &[&mc]));
+    }
 
     #[test]
     fn roles_finds_selects_that_share_the_frames_and_one_split_by_pulses() {
