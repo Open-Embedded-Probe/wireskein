@@ -476,6 +476,7 @@ impl Core {
         Some(match self.s.take_delivery()? {
             Delivery::Outcome(o) => self.outcome(Ok(o)),
             Delivery::Notice(k) => json!({"ok": true, "notice": wireskein_view::text::tr(k, self.s.lang)}),
+            Delivery::Note(t) => json!({"ok": true, "notice": t}),
             Delivery::Failed(e) => json!({"ok": false, "error": e}),
         })
     }

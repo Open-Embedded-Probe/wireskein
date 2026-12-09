@@ -71,6 +71,8 @@ pub enum Delivery {
     Outcome(Outcome),
     /// done, said so (a text key: `text::tr`)
     Notice(&'static str),
+    /// said so in its own words (a rule's notice, `automation::Action::Notify`)
+    Note(String),
     /// it could not be done, and why
     Failed(String),
 }

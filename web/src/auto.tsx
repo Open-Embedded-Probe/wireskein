@@ -17,7 +17,7 @@ export interface Rule {
   then: Action[];
   enabled: boolean;
 }
-type Action = { command: string } | { save: string } | 'mark';
+type Action = { command: string } | { save: string } | { notify: string } | { run: { program: string; args: string[]; timeout: number } } | 'mark';
 
 const KEY = 'wireskein.auto_rules';
 
@@ -80,11 +80,14 @@ export function AutoPanel() {
   const [then, setThen] = createSignal<Action[]>([]);
   const [kind, setKind] = createSignal('mark');
   const [command, setCommand] = createSignal('marker.save');
+  const [notice, setNotice] = createSignal('{event}: {count}');
   const [editing, setEditing] = createSignal<number | null>(null);
   const [said, setSaid] = createSignal('');
   const label = (x: Action) => {
     if (x === 'mark') return t('auto.act_mark');
     if ('save' in x) return `${t('auto.act_save')} ${x.save}`;
+    if ('notify' in x) return `${t('auto.act_notify')} ${x.notify}`;
+    if ('run' in x) return `${t('auto.act_run')} ${x.run.program}`;
     return a()?.commands.find((c: { id: string }) => c.id === x.command)?.label ?? x.command;
   };
   const clear = () => {
@@ -106,7 +109,7 @@ export function AutoPanel() {
     setThen(r.then);
     setEditing(i);
   };
-  const addAction = () => setThen([...then(), kind() === 'mark' ? 'mark' : { command: command() }]);
+  const addAction = () => setThen([...then(), kind() === 'mark' ? 'mark' : kind() === 'notify' ? { notify: notice() } : { command: command() }]);
   const submit = async () => {
     const n = [num(atLeast()), num(every()), num(times())];
     if (n.some((x) => Number.isNaN(x))) return setSaid(t('auto.bad_number'));
@@ -232,7 +235,11 @@ export function AutoPanel() {
                 <select data-auto-kind value={kind()} onChange={(e) => setKind(e.currentTarget.value)}>
                   <option value="mark">{t('auto.act_mark')}</option>
                   <option value="command">{t('auto.act_command')}</option>
+                  <option value="notify">{t('auto.act_notify')}</option>
                 </select>
+                <Show when={kind() === 'notify'}>
+                  <input data-auto-notice value={notice()} onInput={(e) => setNotice(e.currentTarget.value)} />
+                </Show>
                 <Show when={kind() === 'command'}>
                   <select data-auto-command value={command()} onChange={(e) => setCommand(e.currentTarget.value)}>
                     <For each={a()?.commands ?? []}>{(c: { id: string; label: string }) => <option value={c.id}>{c.label}</option>}</For>

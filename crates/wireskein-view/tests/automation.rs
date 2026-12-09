@@ -419,7 +419,11 @@ fn a_capture_that_lost_data_is_a_loss_before_its_end() {
     s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo)));
     let cap = |s: &mut Session, c: K| s.apply(Command::Capture(c)).map(|_| ());
     // the demo device drops its second chunk
-    cap(&mut s, K::OpenDevice("demo:?lines=8&pace=fast&chunk=4096&drop=1".into())).unwrap();
+    cap(
+        &mut s,
+        K::OpenDevice("demo:?lines=8&pace=fast&chunk=4096&drop=1".into()),
+    )
+    .unwrap();
     s.step_capture_tasks();
     cap(&mut s, K::SetLength(Length::Samples(200_000))).unwrap();
     auto(
@@ -650,4 +654,157 @@ fn a_condition_on_the_measurements_table() {
     assert_eq!(s.auto.states[1].fired, 1);
     // not counted for `every` when not met
     assert_eq!(s.auto.states[0].met, 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// a notice, a program
+
+/// A session with a limit that fails once on `square`: a recording opened again is the event again.
+fn limit_session() -> Session {
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    open(&mut s, square(&[]));
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "g".into(),
+        quantity: Quantity::High,
+        min: "10us".into(),
+        max: "".into(),
+    }))
+    .unwrap();
+    run_jobs(&mut s);
+    s
+}
+
+#[test]
+fn a_notice_in_its_own_words() {
+    let mut s = limit_session();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(
+            Event::LimitFail,
+            vec![Action::Notify("{event}: {count} on {title} ({n})".into())],
+        )),
+    )
+    .unwrap();
+    assert_eq!(s.automate(1.0), 1);
+    assert_eq!(
+        s.take_delivery(),
+        Some(wireskein_view::session::Delivery::Note(
+            "limit_fail: 1 on sq.wireskein (1)".into()
+        ))
+    );
+    assert!(s.rule_texts(&s.auto.rules[0]).then.contains("{event}"));
+}
+
+#[cfg(all(feature = "native", unix))]
+#[test]
+fn a_program_run_with_its_arguments_as_given_and_stopped_past_its_time() {
+    let dir = std::env::temp_dir().join(format!("wsk-view-auto-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |program: &str, args: &[&str], timeout: f64| Action::Run {
+        program: program.into(),
+        args: args.iter().map(|a| a.to_string()).collect(),
+        timeout,
+    };
+    let mut s = limit_session();
+    // not where programs may run (a browser, the API's own sessions)
+    let e = auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::LimitFail, vec![run("true", &[], 5.0)])),
+    )
+    .unwrap_err();
+    assert!(e.contains("desktop"), "{e}");
+    s.auto.programs = true;
+    for bad in [run(" ", &[], 5.0), run("true", &[], 0.0), run("true", &[], 4000.0)] {
+        assert!(auto(&mut s, AutoCmd::Add(rule(Event::LimitFail, vec![bad]))).is_err());
+    }
+    // an argument with a shell's characters is one argument, as given: no shell reads it
+    let odd = dir.join("a b; touch x $(n)-{n}-{count}");
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(
+            Event::LimitFail,
+            vec![run("touch", &[odd.to_str().unwrap()], 5.0)],
+        )),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::LimitFail, vec![run("false", &[], 5.0)])),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::LimitFail, vec![run("sleep", &["5"], 0.3)])),
+    )
+    .unwrap();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::LimitFail, vec![run("no-such-program-wsk", &[], 5.0)])),
+    )
+    .unwrap();
+    assert_eq!(s.automate(1.0), 4);
+    // the program that could not start: said at once
+    assert!(!s.auto.states[3].log[0].ok && s.auto.states[3].log[0].text.contains("no-such-program-wsk"));
+    let t0 = std::time::Instant::now();
+    while s.auto.programs_running() > 0 && t0.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        s.automate(2.0);
+    }
+    assert!(t0.elapsed().as_secs() < 3, "stopped past its time, not waited for");
+    let last = |s: &Session, i: usize| s.auto.states[i].log.back().cloned().unwrap();
+    let ok = last(&s, 0);
+    assert!(ok.ok && ok.text.contains("ended, 0"), "{ok:?}");
+    assert!(dir.join("a b; touch x $(n)-1-1").exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing else made");
+    let f = last(&s, 1);
+    assert!(!f.ok && f.text.contains("false: ended, 1"), "{f:?}");
+    let t = last(&s, 2);
+    assert!(!t.ok && t.text.contains("stopped after"), "{t:?}");
+
+    // the API cannot put one in place or turn one on; it can still add other rules
+    let post = |s: &mut Session, c: &Command| {
+        let body = serde_json::to_vec(c).unwrap();
+        wireskein_view::remote::handle(
+            s,
+            &wireskein_view::remote::Request {
+                method: "POST",
+                path: "/api/command",
+                query: "",
+                body: &body,
+            },
+        )
+        .status
+    };
+    let n = s.auto.rules.len();
+    let c = Command::Auto(AutoCmd::Add(rule(Event::LimitFail, vec![run("true", &[], 5.0)])));
+    assert_eq!(post(&mut s, &c), 403);
+    auto(&mut s, AutoCmd::Enable { index: 0, on: false }).unwrap();
+    assert_eq!(
+        post(&mut s, &Command::Auto(AutoCmd::Enable { index: 0, on: true })),
+        403
+    );
+    assert!(!s.auto.rules[0].enabled);
+    assert_eq!(
+        post(&mut s, &Command::Auto(AutoCmd::Enable { index: 0, on: false })),
+        200
+    );
+    let c = Command::Auto(AutoCmd::Add(rule(Event::LimitFail, vec![Action::Mark])));
+    assert_eq!(post(&mut s, &c), 200);
+    assert_eq!(s.auto.rules.len(), n + 1);
+
+    // imported: off, its log says why; turned on in the app's panel
+    let text = wireskein_view::automation::rules_text(&[Rule {
+        name: "prog".into(),
+        ..rule(Event::LimitFail, vec![run("true", &[], 5.0)])
+    }]);
+    auto(&mut s, AutoCmd::Import(text)).unwrap();
+    let i = s.auto.rules.len() - 1;
+    assert!(!s.auto.rules[i].enabled);
+    assert!(s.auto.states[i].log[0].text.contains("Imported off"));
+    auto(&mut s, AutoCmd::Enable { index: i, on: true }).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

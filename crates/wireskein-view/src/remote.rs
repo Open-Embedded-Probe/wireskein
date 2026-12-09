@@ -656,6 +656,15 @@ fn command(s: &mut Session, body: &[u8]) -> Reply {
                 return Reply::error(400, format!("not a command: {c}: {e}"));
             }
         };
+        // a rule that runs a program is the user's own, put in place or turned on in the app only
+        if let Command::Auto(a) = &cmd
+            && s.brings_program(a)
+        {
+            let mut r = Reply::error(403, crate::text::tr("auto.program_by_api", s.lang));
+            r.body["done"] = json!(outcomes);
+            r.ui = ui;
+            return r;
+        }
         match s.apply(cmd) {
             Ok(o) => {
                 if let Outcome::Ui(a) = &o {
@@ -693,6 +702,7 @@ pub fn finish_wait(s: &Session, r: &mut Reply, deliveries: Vec<Delivery>) {
                 outcome_json(&o, r.save_to.as_deref()).unwrap_or_else(|e| json!({"kind": "failed", "error": e}))
             }
             Delivery::Notice(k) => json!({"kind": "notice", "text": crate::text::tr(k, s.lang)}),
+            Delivery::Note(t) => json!({"kind": "notice", "text": t}),
             Delivery::Failed(e) => json!({"kind": "failed", "error": e}),
         });
     }

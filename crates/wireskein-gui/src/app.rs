@@ -274,6 +274,7 @@ impl Ctx<'_> {
                 let m = tr(k, self.s.lang).to_string();
                 self.u.message(m, false);
             }
+            Delivery::Note(t) => self.u.message(t, false),
             Delivery::Failed(e) => self.u.message(e, true),
         }
     }
@@ -656,6 +657,8 @@ impl App {
         }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
+        // a rule may run a program here (the desktop app's own: written in its panel, or kept in its settings)
+        s.auto.programs = true;
         let _ = s.apply(Command::Auto(AutoCmd::SetRules(config.auto_rules.clone())));
         if let Some(f) = &config.capture_form {
             let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
@@ -1509,7 +1512,7 @@ impl App {
                 // else asks for a frame: a command's change, made after this pass, is then taken)
                 if s.automate(crate::auto::unix_now()) > 0 {
                     ctx.request_repaint();
-                } else if s.auto.rules.iter().any(|r| r.enabled) {
+                } else if s.auto.rules.iter().any(|r| r.enabled) || s.auto.programs_running() > 0 {
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                 }
             }

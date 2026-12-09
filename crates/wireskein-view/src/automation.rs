@@ -163,7 +163,9 @@ pub fn parse_cond(text: &str) -> Result<Cond, String> {
         let t = t.trim();
         let e = crate::custom::parse(t).map_err(|e| format!("{t}: {e}"))?;
         if !e.series.is_empty() || !e.digital.is_empty() || reads_windows(&e.node) {
-            return Err(format!("{t}: only the table's values (LINE.QUANTITY, items) and numbers"));
+            return Err(format!(
+                "{t}: only the table's values (LINE.QUANTITY, items) and numbers"
+            ));
         }
         Ok(e.node)
     };
@@ -238,6 +240,39 @@ pub enum Action {
     /// a marker at each new place of the event (a failed sweep's crossing, a limit's failure), not twice at one
     /// place, at most `MARK_MAX` an acting
     Mark,
+    /// a notice in the app (`Delivery::Note`), its text with `{event}`, `{count}`, `{n}`, `{date}`, `{title}`,
+    /// `{file}` filled in
+    Notify(String),
+    /// a program run (the desktop app only, `Automation::programs`; `automation_run`): its arguments as given, one
+    /// by one, no shell between, each with `{file}` (the recording's file, or the one an action before saved),
+    /// `{event}`, `{count}`, `{n}`, `{date}`, `{title}` filled in; stopped past `timeout` seconds. Its end comes
+    /// later, in the rule's log. Only a rule written in the app runs one: an imported one comes off, and the
+    /// automation API cannot put one in place or turn one on (`Session::brings_program`)
+    Run {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default = "timeout_default")]
+        timeout: f64,
+    },
+}
+
+fn timeout_default() -> f64 {
+    60.0
+}
+
+impl Action {
+    /// Whether it runs a program.
+    pub fn is_program(&self) -> bool {
+        matches!(self, Action::Run { .. })
+    }
+}
+
+impl Rule {
+    /// Whether one of its actions runs a program.
+    pub fn runs_program(&self) -> bool {
+        self.then.iter().any(Action::is_program)
+    }
 }
 
 /// A rule: when `on` happens (and its count is at least `at_least`, the measurements meet `when`, and it is the
@@ -325,6 +360,38 @@ pub struct Automation {
     /// the pattern searches and the runs' verifications that ended (counted where they land)
     pub(crate) patterns_done: u64,
     pub(crate) runs_done: u64,
+    /// a rule may run a program (the desktop app sets it; never in a browser)
+    pub programs: bool,
+    /// the file an action of the rule acting saved (`{file}`)
+    saved: Option<String>,
+    /// the programs running
+    #[cfg(feature = "native")]
+    running: crate::automation_run::Programs,
+}
+
+impl Automation {
+    /// How many programs of the rules run.
+    pub fn programs_running(&self) -> usize {
+        #[cfg(feature = "native")]
+        {
+            self.running.len()
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            0
+        }
+    }
+    /// Whether rule `i`'s program still runs.
+    pub fn runs_program(&self, _i: usize) -> bool {
+        #[cfg(feature = "native")]
+        {
+            self.running.runs(_i)
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            false
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -439,6 +506,31 @@ impl Session {
             .collect()
     }
 
+    /// An action as text: a program with each of its arguments as given (in brackets, so what runs is seen).
+    pub fn action_text(&self, a: &Action) -> String {
+        let lang = self.lang;
+        let tr = move |k| crate::text::tr(k, lang);
+        match a {
+            Action::Command(id) => crate::command::CATALOGUE
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.label(self.lang).to_string())
+                .unwrap_or_else(|| id.clone()),
+            Action::Save(p) => format!("{} {p}", tr("auto.act_save")),
+            Action::Mark => tr("auto.act_mark").to_string(),
+            Action::Notify(t) => format!("{} {t}", tr("auto.act_notify")),
+            Action::Run { program, args, timeout } => {
+                let args: Vec<String> = args.iter().map(|a| format!("[{a}]")).collect();
+                format!(
+                    "{} {program} {} ({} {timeout} s)",
+                    tr("auto.act_run"),
+                    args.join(" "),
+                    tr("auto.timeout")
+                )
+            }
+        }
+    }
+
     /// A rule's event, condition and actions as text (as both apps show them).
     pub fn rule_texts(&self, r: &Rule) -> RuleTexts {
         let lang = self.lang;
@@ -456,19 +548,7 @@ impl Session {
         if let Some(n) = r.times {
             when.push(format!("{} {n}", tr("auto.times")));
         }
-        let then: Vec<String> = r
-            .then
-            .iter()
-            .map(|a| match a {
-                Action::Command(id) => crate::command::CATALOGUE
-                    .iter()
-                    .find(|c| c.id == id)
-                    .map(|c| c.label(self.lang).to_string())
-                    .unwrap_or_else(|| id.clone()),
-                Action::Save(p) => format!("{} {p}", tr("auto.act_save")),
-                Action::Mark => tr("auto.act_mark").to_string(),
-            })
-            .collect();
+        let then: Vec<String> = r.then.iter().map(|a| self.action_text(a)).collect();
         RuleTexts {
             event: tr(r.on.text_key()).to_string(),
             when: when.join(", "),
@@ -513,9 +593,33 @@ impl Session {
                         return Err(tr("auto.mark_no_places").into());
                     }
                 }
+                Action::Notify(_) => {}
+                Action::Run { program, timeout, .. } => {
+                    if !cfg!(feature = "native") || !self.auto.programs {
+                        return Err(tr("auto.no_programs").into());
+                    }
+                    if program.trim().is_empty() {
+                        return Err(tr("auto.no_program").into());
+                    }
+                    if !(*timeout > 0.0 && *timeout <= 3600.0) {
+                        return Err(format!("{}: {timeout}", tr("auto.bad_seconds")));
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// Whether a change of the rules would put in place, or turn on, one that runs a program: what only the app's
+    /// own panel and settings may do (the automation API is refused it: a script outside does not get to run
+    /// programs through the app). An import does not (what it brings comes off).
+    pub fn brings_program(&self, c: &AutoCmd) -> bool {
+        match c {
+            AutoCmd::Add(r) | AutoCmd::Replace { rule: r, .. } => r.runs_program(),
+            AutoCmd::SetRules(v) => v.iter().any(|r| r.enabled && r.runs_program()),
+            AutoCmd::Enable { index, on: true } => self.auto.rules.get(*index).is_some_and(Rule::runs_program),
+            _ => false,
+        }
     }
 
     pub(crate) fn apply_auto(&mut self, c: AutoCmd) -> Result<Outcome, String> {
@@ -546,6 +650,8 @@ impl Session {
                 }
                 self.auto.rules.remove(i);
                 self.auto.states.remove(i);
+                #[cfg(feature = "native")]
+                self.auto.running.removed(i);
                 // the places it marked, and the later rules' numbers
                 let m = &mut self.auto.seen.marked.1;
                 *m = m
@@ -589,7 +695,19 @@ impl Session {
                     self.check_rule(r)
                         .map_err(|e| format!("{} {}: {e}", tr("auto.rule"), r.name))?;
                 }
-                for r in got {
+                for mut r in got {
+                    // a program comes off: the user reads what it runs in the table and turns it on
+                    let mut st = RuleState::default();
+                    if r.runs_program() && r.enabled {
+                        r.enabled = false;
+                        st.log.push_back(LogEntry {
+                            at: 0.0,
+                            event: r.on,
+                            count: 0,
+                            ok: false,
+                            text: tr("auto.imported_off").into(),
+                        });
+                    }
                     match self
                         .auto
                         .rules
@@ -598,14 +716,14 @@ impl Session {
                     {
                         Some(i) => {
                             self.auto.rules[i] = r;
-                            self.auto.states[i] = RuleState::default();
+                            self.auto.states[i] = st;
                         }
                         None => {
                             if self.auto.rules.len() >= RULES_MAX {
                                 return Err(format!("{} ({RULES_MAX})", tr("auto.too_many")));
                             }
                             self.auto.rules.push(r);
-                            self.auto.states.push(RuleState::default());
+                            self.auto.states.push(st);
                         }
                     }
                 }
@@ -782,6 +900,7 @@ impl Session {
             self.wants(Event::PatternHit),
             self.wants(Event::RunNg),
         ];
+        self.programs_ended(now);
         // looked at with no rules too: what ended before a rule was put in place is no event
         let mut found = self.counted_happened(counted);
         if self.auto.rules.is_empty() {
@@ -830,12 +949,55 @@ impl Session {
         acted
     }
 
+    /// A notice's text or a program's argument filled in: `{file}` (the file an action before saved, else the
+    /// recording's own file; empty: none), `{event}`, `{count}`, `{n}`, `{date}`, `{title}`.
+    fn fill(&self, t: &str, h: &Happened, now: f64, n: u64) -> String {
+        let title = self.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
+        let file = self
+            .auto
+            .saved
+            .clone()
+            .or_else(|| match self.doc.as_ref().map(|d| &d.source) {
+                #[cfg(feature = "native")]
+                Some(crate::document::Source::Path(p)) => Some(p.to_string_lossy().into_owned()),
+                _ => None,
+            });
+        t.replace("{file}", file.as_deref().unwrap_or(""))
+            .replace("{event}", h.event.key())
+            .replace("{count}", &h.count.to_string())
+            .replace("{n}", &n.to_string())
+            .replace("{date}", &utc_stamp(now))
+            .replace("{title}", &title)
+    }
+
+    /// The programs that ended since the last pass, each in its rule's log.
+    fn programs_ended(&mut self, _now: f64) {
+        #[cfg(feature = "native")]
+        for e in self.auto.running.finished() {
+            let Some(st) = self.auto.states.get_mut(e.rule) else {
+                continue;
+            };
+            let event = self.auto.rules.get(e.rule).map_or(Event::CaptureEnd, |r| r.on);
+            st.log.push_back(LogEntry {
+                at: _now,
+                event,
+                count: 0,
+                ok: e.ok,
+                text: e.text,
+            });
+            while st.log.len() > LOG_MAX {
+                st.log.pop_front();
+            }
+        }
+    }
+
     /// Rule `i`'s actions on `h`, in order, up to the first that fails; logged.
     fn act(&mut self, i: usize, h: &Happened, now: f64) {
         let rule = self.auto.rules[i].clone();
         let n = self.auto.states[i].fired + 1;
         let mut said = vec![];
         let mut ok = true;
+        self.auto.saved = None;
         for a in &rule.then {
             match self.act_one(i, a, h, now, n) {
                 Ok(t) => said.push(t),
@@ -895,7 +1057,34 @@ impl Session {
                 self.apply(crate::command::Command::Capture(crate::capture::CaptureCmd::Save {
                     path: path.clone(),
                 }))?;
+                self.auto.saved = Some(path.clone());
                 Ok(format!("{} {path}", tr("auto.saved")))
+            }
+            Action::Notify(text) => {
+                let t = self.fill(text, h, now, n);
+                self.push_delivery(Delivery::Note(t.clone()));
+                Ok(format!("{} {t}", tr("auto.act_notify")))
+            }
+            #[cfg(not(feature = "native"))]
+            Action::Run { .. } => Err(tr("auto.no_programs").into()),
+            #[cfg(feature = "native")]
+            Action::Run { program, args, timeout } => {
+                if !self.auto.programs {
+                    return Err(tr("auto.no_programs").into());
+                }
+                if self.auto.running.runs(i) {
+                    return Err(format!("{}: {program}", tr("auto.still_running")));
+                }
+                if self.auto.running.len() >= crate::automation_run::RUNNING_MAX {
+                    return Err(format!(
+                        "{} ({})",
+                        tr("auto.too_many_running"),
+                        crate::automation_run::RUNNING_MAX
+                    ));
+                }
+                let args: Vec<String> = args.iter().map(|a| self.fill(a, h, now, n)).collect();
+                self.auto.running.start(i, program, &args, *timeout)?;
+                Ok(format!("{} {program}", tr("auto.started")))
             }
             Action::Mark => {
                 let generation = self

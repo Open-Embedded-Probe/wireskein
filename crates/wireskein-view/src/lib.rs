@@ -36,6 +36,8 @@ pub mod analysis;
 pub mod analysis_export;
 pub mod ann;
 pub mod automation;
+#[cfg(feature = "native")]
+pub mod automation_run;
 pub mod bands;
 pub mod busval;
 pub mod callouts;

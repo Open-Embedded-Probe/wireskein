@@ -18,10 +18,16 @@ pub struct AutoForm {
     /// the condition on the measurements (`automation::parse_cond`; empty: none)
     pub when: String,
     pub then: Vec<Action>,
-    /// the action being made: its kind (0 a command, 1 a save, 2 a mark), the command chosen, the save's name
+    /// the action being made: its kind (0 a command, 1 a save, 2 a mark, 3 a program, 4 a notice), the command
+    /// chosen, the save's name, the program, its arguments (one a line: no shell splits them), its time (seconds),
+    /// the notice's text
     pub kind: usize,
     pub command: String,
     pub save: String,
+    pub program: String,
+    pub args: String,
+    pub timeout: String,
+    pub notice: String,
     /// the rule it will replace (None: added)
     pub editing: Option<usize>,
 }
@@ -39,6 +45,10 @@ impl Default for AutoForm {
             kind: 0,
             command: "capture.repeat".into(),
             save: "{date}_{n}.wireskein".into(),
+            program: String::new(),
+            args: "{file}".into(),
+            timeout: "60".into(),
+            notice: "{event}: {count}".into(),
             editing: None,
         }
     }
@@ -143,6 +153,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
             };
             ui.label(when);
             ui.label(format!("→ {}", tx.then));
+            if cx.s.auto.runs_program(i) {
+                ui.label(RichText::new(tr(cx, "auto.running")).color(pal.dim).small());
+            }
             let fired = match r.times {
                 Some(t) => format!("{} {}/{t}", tr(cx, "auto.fired"), st.fired),
                 None => format!("{} {}", tr(cx, "auto.fired"), st.fired),
@@ -226,7 +239,16 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
         tr(cx, "auto.act_command").to_string(),
         tr(cx, "auto.act_save").to_string(),
         tr(cx, "auto.act_mark").to_string(),
+        tr(cx, "auto.act_run").to_string(),
+        tr(cx, "auto.act_notify").to_string(),
     ];
+    let fields = [
+        tr(cx, "auto.program").to_string(),
+        tr(cx, "auto.args").to_string(),
+        tr(cx, "auto.timeout").to_string(),
+        tr(cx, "auto.run_hint").to_string(),
+    ];
+    let then_texts: Vec<String> = cx.t.tools.auto.then.iter().map(|a| cx.s.action_text(a)).collect();
     let f = &mut cx.t.tools.auto;
     let mut said = None;
     egui::Grid::new("auto-form").num_columns(2).show(ui, |ui| {
@@ -264,13 +286,8 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
         ui.label(names[5]);
         ui.vertical(|ui| {
             let mut drop = None;
-            for (i, a) in f.then.iter().enumerate() {
+            for (i, text) in then_texts.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    let text = match a {
-                        Action::Command(id) => label_of(id),
-                        Action::Save(p) => format!("{} {p}", kinds[1]),
-                        Action::Mark => kinds[2].clone(),
-                    };
                     ui.label(format!("{}. {text}", i + 1));
                     if ui.small_button("×").clicked() {
                         drop = Some(i);
@@ -306,14 +323,54 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
                         let r = ui.add(egui::TextEdit::singleline(&mut f.save).desired_width(200.0));
                         crate::panels::read_as(ui, &r, kinds[1].clone());
                     }
+                    3 => {
+                        // the program and its arguments one a line: nothing splits them or reads them as a shell
+                        ui.label(RichText::new(&fields[3]).small());
+                        ui.label(&fields[0]);
+                        let r = ui.add(egui::TextEdit::singleline(&mut f.program).desired_width(200.0));
+                        crate::panels::read_as(ui, &r, fields[0].clone());
+                        ui.label(&fields[1]);
+                        let r = ui.add(
+                            egui::TextEdit::multiline(&mut f.args)
+                                .desired_width(200.0)
+                                .desired_rows(3),
+                        );
+                        crate::panels::read_as(ui, &r, fields[1].clone());
+                        ui.label(&fields[2]);
+                        let r = ui.add(egui::TextEdit::singleline(&mut f.timeout).desired_width(60.0));
+                        crate::panels::read_as(ui, &r, fields[2].clone());
+                    }
+                    4 => {
+                        let r = ui.add(egui::TextEdit::singleline(&mut f.notice).desired_width(200.0));
+                        crate::panels::read_as(ui, &r, kinds[4].clone());
+                    }
                     _ => {}
                 }
                 if ui.button(wireskein_view::text::tr("auto.add_action", lang)).clicked() {
-                    f.then.push(match f.kind {
-                        0 => Action::Command(f.command.clone()),
-                        1 => Action::Save(f.save.trim().to_string()),
-                        _ => Action::Mark,
-                    });
+                    let a = match f.kind {
+                        0 => Ok(Action::Command(f.command.clone())),
+                        1 => Ok(Action::Save(f.save.trim().to_string())),
+                        3 => f
+                            .timeout
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|t| *t > 0.0 && t.is_finite())
+                            .map(|t| Action::Run {
+                                program: f.program.trim().to_string(),
+                                args: f.args.lines().map(str::to_string).filter(|a| !a.is_empty()).collect(),
+                                timeout: t,
+                            })
+                            .ok_or_else(|| {
+                                format!("{}: {}", fields[2], wireskein_view::text::tr("auto.bad_seconds", lang))
+                            }),
+                        4 => Ok(Action::Notify(f.notice.clone())),
+                        _ => Ok(Action::Mark),
+                    };
+                    match a {
+                        Ok(a) => f.then.push(a),
+                        Err(e) => said = Some(e),
+                    }
                 }
             }
         });
