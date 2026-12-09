@@ -476,7 +476,9 @@ impl Core {
         Some(match self.s.take_delivery()? {
             Delivery::Outcome(o) => self.outcome(Ok(o)),
             Delivery::Notice(k) => json!({"ok": true, "notice": wireskein_view::text::tr(k, self.s.lang)}),
-            Delivery::Note(t) => json!({"ok": true, "notice": t}),
+            // a rule's notice (`note`: the browser's notification too, when on) and its sound
+            Delivery::Note(t) => json!({"ok": true, "notice": t, "note": true}),
+            Delivery::Sound => json!({"ok": true, "sound": true}),
             Delivery::Failed(e) => json!({"ok": false, "error": e}),
         })
     }

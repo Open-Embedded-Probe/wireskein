@@ -4,7 +4,7 @@
 // core's worker with the events). The rules are kept in this browser's storage and given to every new tab.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { cmd, shareWithNewTabs, st, t } from './core';
+import { browserNotices, cmd, setBrowserNotices, shareWithNewTabs, st, t } from './core';
 
 /** A rule as the core keeps it. */
 export interface Rule {
@@ -17,7 +17,7 @@ export interface Rule {
   then: Action[];
   enabled: boolean;
 }
-type Action = { command: string } | { save: string } | { notify: string } | { run: { program: string; args: string[]; timeout: number } } | 'mark';
+type Action = { command: string } | { save: string } | { notify: string } | { run: { program: string; args: string[]; timeout: number } } | 'mark' | 'sound';
 
 const KEY = 'wireskein.auto_rules';
 
@@ -85,6 +85,7 @@ export function AutoPanel() {
   const [said, setSaid] = createSignal('');
   const label = (x: Action) => {
     if (x === 'mark') return t('auto.act_mark');
+    if (x === 'sound') return t('auto.act_sound');
     if ('save' in x) return `${t('auto.act_save')} ${x.save}`;
     if ('notify' in x) return `${t('auto.act_notify')} ${x.notify}`;
     if ('run' in x) return `${t('auto.act_run')} ${x.run.program}`;
@@ -109,7 +110,8 @@ export function AutoPanel() {
     setThen(r.then);
     setEditing(i);
   };
-  const addAction = () => setThen([...then(), kind() === 'mark' ? 'mark' : kind() === 'notify' ? { notify: notice() } : { command: command() }]);
+  const addAction = () =>
+    setThen([...then(), kind() === 'mark' ? 'mark' : kind() === 'sound' ? 'sound' : kind() === 'notify' ? { notify: notice() } : { command: command() }]);
   const submit = async () => {
     const n = [num(atLeast()), num(every()), num(times())];
     if (n.some((x) => Number.isNaN(x))) return setSaid(t('auto.bad_number'));
@@ -236,6 +238,7 @@ export function AutoPanel() {
                   <option value="mark">{t('auto.act_mark')}</option>
                   <option value="command">{t('auto.act_command')}</option>
                   <option value="notify">{t('auto.act_notify')}</option>
+                  <option value="sound">{t('auto.act_sound')}</option>
                 </select>
                 <Show when={kind() === 'notify'}>
                   <input data-auto-notice value={notice()} onInput={(e) => setNotice(e.currentTarget.value)} />
@@ -258,6 +261,17 @@ export function AutoPanel() {
         </Show>
         <Show when={said()}>
           <span class="fail small" data-auto-said>{said()}</span>
+        </Show>
+      </div>
+      <hr />
+      {/* the rules' notices shown by the browser too (asked for once); kept in this browser */}
+      <div class="row wrap">
+        <label>
+          <input type="checkbox" data-auto-browser checked={browserNotices() === 'on'} disabled={!('Notification' in window)} onChange={(e) => void setBrowserNotices(e.currentTarget.checked)} />{' '}
+          {t('auto.browser_notices')}
+        </label>
+        <Show when={browserNotices() === 'denied'}>
+          <span class="fail small" data-auto-browser-denied>{t('auto.browser_denied')}</span>
         </Show>
       </div>
       <hr />

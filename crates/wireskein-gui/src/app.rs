@@ -239,6 +239,8 @@ pub struct Ui {
     /// OS file dialogs (off in tests and the bench)
     pub dialogs: bool,
     pub bench_running: bool,
+    /// the rules' sounds asked for (played by the system's player while there are OS dialogs: not in tests)
+    pub sounds: u64,
     /// what the analysis settings keep while typed
     pub settings: crate::steer::SettingsUi,
 }
@@ -275,6 +277,15 @@ impl Ctx<'_> {
                 self.u.message(m, false);
             }
             Delivery::Note(t) => self.u.message(t, false),
+            Delivery::Sound => {
+                self.u.sounds += 1;
+                if self.u.dialogs
+                    && let Err(e) = crate::sound::play()
+                {
+                    self.u
+                        .message(format!("{}: {e}", tr("auto.no_sound", self.s.lang)), true);
+                }
+            }
             Delivery::Failed(e) => self.u.message(e, true),
         }
     }
@@ -693,6 +704,7 @@ impl App {
             dialogs: true,
             settings: Default::default(),
             bench_running: bench.is_some(),
+            sounds: 0,
         };
         let mut app = App {
             s,

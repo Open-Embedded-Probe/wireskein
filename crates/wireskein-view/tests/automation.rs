@@ -698,6 +698,34 @@ fn a_notice_in_its_own_words() {
     assert!(s.rule_texts(&s.auto.rules[0]).then.contains("{event}"));
 }
 
+#[test]
+fn a_sound_handed_to_the_frontend_and_kept_in_a_rules_file() {
+    let mut s = limit_session();
+    auto(
+        &mut s,
+        AutoCmd::Add(rule(Event::LimitFail, vec![Action::Notify("x".into()), Action::Sound])),
+    )
+    .unwrap();
+    assert_eq!(s.automate(1.0), 1);
+    use wireskein_view::session::Delivery;
+    assert_eq!(s.take_delivery(), Some(Delivery::Note("x".into())));
+    assert_eq!(s.take_delivery(), Some(Delivery::Sound));
+    let log = &s.auto.states[0].log;
+    assert!(
+        log.back().is_some_and(|e| e.ok && e.text.contains("Play a sound")),
+        "{log:?}"
+    );
+    // in a rules file: "sound", read back
+    let text = match auto(&mut s, AutoCmd::Export).unwrap() {
+        Outcome::Text { text, .. } => text,
+        o => panic!("{o:?}"),
+    };
+    assert!(text.contains("\"sound\""), "{text}");
+    auto(&mut s, AutoCmd::Remove(0)).unwrap();
+    auto(&mut s, AutoCmd::Import(text)).unwrap();
+    assert_eq!(s.auto.rules[0].then, vec![Action::Notify("x".into()), Action::Sound]);
+}
+
 #[cfg(all(feature = "native", unix))]
 #[test]
 fn a_program_run_with_its_arguments_as_given_and_stopped_past_its_time() {

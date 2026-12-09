@@ -819,3 +819,47 @@ fn the_edit_menu_and_the_bar_undo_and_redo_by_name() {
     assert_eq!(markers(&h), 1);
     assert_eq!(h.state().s.undo_name(), Some("Add a marker"));
 }
+
+#[test]
+fn a_rules_sound_taken_from_the_session() {
+    use wireskein_view::automation::{Action, AutoCmd, Event, Rule};
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    // a rule that sounds when a pattern search ends with hits, then a search
+    h.state_mut()
+        .s
+        .apply(Command::Auto(AutoCmd::Add(Rule {
+            name: "beep".into(),
+            on: Event::PatternHit,
+            at_least: None,
+            every: None,
+            times: None,
+            when: None,
+            then: vec![Action::Sound],
+            enabled: true,
+        })))
+        .unwrap();
+    let line = h.state().s.doc.as_ref().unwrap().lines[0].name.clone();
+    h.state_mut()
+        .s
+        .apply(Command::Pattern(PatternCmd::Term {
+            line,
+            level: Level::X,
+            edge: Edge::Rising,
+        }))
+        .unwrap();
+    h.state_mut().s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    for _ in 0..200 {
+        h.step();
+        if h.state().u.sounds > 0 {
+            break;
+        }
+    }
+    // taken and counted; not played without a window (no OS dialogs), so no error said
+    assert_eq!(h.state().u.sounds, 1);
+    assert!(!h.state().u.status.as_ref().is_some_and(|s| s.1));
+    assert_eq!(h.state().s.auto.states[0].fired, 1);
+}

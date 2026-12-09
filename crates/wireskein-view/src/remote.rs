@@ -703,6 +703,7 @@ pub fn finish_wait(s: &Session, r: &mut Reply, deliveries: Vec<Delivery>) {
             }
             Delivery::Notice(k) => json!({"kind": "notice", "text": crate::text::tr(k, s.lang)}),
             Delivery::Note(t) => json!({"kind": "notice", "text": t}),
+            Delivery::Sound => json!({"kind": "sound"}),
             Delivery::Failed(e) => json!({"kind": "failed", "error": e}),
         });
     }

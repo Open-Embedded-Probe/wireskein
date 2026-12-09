@@ -73,6 +73,8 @@ pub enum Delivery {
     Notice(&'static str),
     /// said so in its own words (a rule's notice, `automation::Action::Notify`)
     Note(String),
+    /// a sound to play (a rule's, `automation::Action::Sound`)
+    Sound,
     /// it could not be done, and why
     Failed(String),
 }

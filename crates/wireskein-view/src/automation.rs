@@ -243,6 +243,8 @@ pub enum Action {
     /// a notice in the app (`Delivery::Note`), its text with `{event}`, `{count}`, `{n}`, `{date}`, `{title}`,
     /// `{file}` filled in
     Notify(String),
+    /// a sound played (`Delivery::Sound`): the desktop app the system's, the web app a short tone
+    Sound,
     /// a program run (the desktop app only, `Automation::programs`; `automation_run`): its arguments as given, one
     /// by one, no shell between, each with `{file}` (the recording's file, or the one an action before saved),
     /// `{event}`, `{count}`, `{n}`, `{date}`, `{title}` filled in; stopped past `timeout` seconds. Its end comes
@@ -519,6 +521,7 @@ impl Session {
             Action::Save(p) => format!("{} {p}", tr("auto.act_save")),
             Action::Mark => tr("auto.act_mark").to_string(),
             Action::Notify(t) => format!("{} {t}", tr("auto.act_notify")),
+            Action::Sound => tr("auto.act_sound").to_string(),
             Action::Run { program, args, timeout } => {
                 let args: Vec<String> = args.iter().map(|a| format!("[{a}]")).collect();
                 format!(
@@ -593,7 +596,7 @@ impl Session {
                         return Err(tr("auto.mark_no_places").into());
                     }
                 }
-                Action::Notify(_) => {}
+                Action::Notify(_) | Action::Sound => {}
                 Action::Run { program, timeout, .. } => {
                     if !cfg!(feature = "native") || !self.auto.programs {
                         return Err(tr("auto.no_programs").into());
@@ -1109,6 +1112,10 @@ impl Session {
                 let t = self.fill(text, h, now, n);
                 self.push_delivery(Delivery::Note(t.clone()));
                 Ok(format!("{} {t}", tr("auto.act_notify")))
+            }
+            Action::Sound => {
+                self.push_delivery(Delivery::Sound);
+                Ok(tr("auto.act_sound").to_string())
             }
             #[cfg(not(feature = "native"))]
             Action::Run { .. } => Err(tr("auto.no_programs").into()),

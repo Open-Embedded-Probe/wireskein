@@ -1410,6 +1410,28 @@ function check(ok, what) {
   await until(() => field('input[data-auto-every]', '0'));
   await S(() => document.querySelector('button[data-auto-add-action]').click());
   check(await until(() => S(() => !!document.querySelector('[data-auto-action="0"]'))), 'auto: the mark added to the form');
+  // a sound and a notice too; the notices by the browser too (its Notification stood in for: granted)
+  await until(() => field('select[data-auto-kind]', 'sound', 'change'));
+  await S(() => document.querySelector('button[data-auto-add-action]').click());
+  await until(() => field('select[data-auto-kind]', 'notify', 'change'));
+  await S(() => document.querySelector('button[data-auto-add-action]').click());
+  check(await until(() => S(() => !!document.querySelector('[data-auto-action="2"]'))), 'auto: the sound and the notice added to the form');
+  await S(() => {
+    window.__notes = [];
+    window.Notification = class {
+      static permission = 'default';
+      static async requestPermission() {
+        window.Notification.permission = 'granted';
+        return 'granted';
+      }
+      constructor(title, o) {
+        window.__notes.push(`${title}: ${o.body}`);
+      }
+    };
+  });
+  await S(() => document.querySelector('input[data-auto-browser]').click());
+  check(await until(() => S(() => document.querySelector('input[data-auto-browser]').checked)), 'auto: the browser notices on, once allowed');
+  const beeps0 = await S(() => window.__wsk.beeps());
   await S(() => document.querySelector('button[data-auto-submit]').click());
   check(await until(() => S(() => !!document.querySelector('[data-auto-said]'))), 'auto: a count of 0 refused');
   await until(() => field('input[data-auto-every]', ''));
@@ -1424,6 +1446,9 @@ function check(ok, what) {
   await S((n) => window.__wsk.cmd({ Measure: { LimitText: { line: n, quantity: 'period', min: '', max: '1ns' } } }), line0);
   const fired = await until(() => S(() => window.__wsk.state()?.tools?.auto?.rules?.[0]?.state?.fired));
   check(fired === 1, `auto: the rule acted on the failures (${fired})`);
+  check(await until(() => S((b) => window.__wsk.beeps() === b + 1, beeps0)), 'auto: its sound played');
+  const notes = await until(() => S(() => window.__notes.length && window.__notes));
+  check(notes?.length === 1 && notes[0].startsWith('WireSkein: '), `auto: its notice by the browser (${JSON.stringify(notes)})`);
   const fails = await S(() => window.__wsk.state()?.tools?.measures?.view?.fails_total);
   const markers = await until(() => S((m0) => (window.__wsk.state().markers?.length ?? 0) > m0 && window.__wsk.state().markers.length, markers0));
   check(markers - markers0 === Math.min(fails, 100), `auto: a marker at each failure (${markers - markers0} of ${fails})`);

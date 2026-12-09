@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createSignal, getOwner, runWithOwner } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
@@ -571,6 +571,8 @@ onFrame((r) => {
   perf,
   served,
   notice,
+  // the rules' tones played (core.ts's beep)
+  beeps: beepsPlayed,
   showPanel,
   runProgressLast: () => runProgressLast,
 };

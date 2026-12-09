@@ -83,6 +83,10 @@ export interface Outcome {
   bound?: boolean;
   /** a job done, said so (an export kept in the file) */
   notice?: string;
+  /** the notice is a rule's (automation's Notify) */
+  note?: boolean;
+  /** a rule's sound (automation's Sound) */
+  sound?: boolean;
   /** the claim of the annotation band a menu was asked over: its index and title */
   claim?: { index: number; title: string } | null;
   menu?: [number, number];

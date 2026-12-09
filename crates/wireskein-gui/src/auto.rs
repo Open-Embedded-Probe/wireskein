@@ -241,6 +241,7 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
         tr(cx, "auto.act_mark").to_string(),
         tr(cx, "auto.act_run").to_string(),
         tr(cx, "auto.act_notify").to_string(),
+        tr(cx, "auto.act_sound").to_string(),
     ];
     let fields = [
         tr(cx, "auto.program").to_string(),
@@ -365,6 +366,7 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<AutoCmd>) {
                                 format!("{}: {}", fields[2], wireskein_view::text::tr("auto.bad_seconds", lang))
                             }),
                         4 => Ok(Action::Notify(f.notice.clone())),
+                        5 => Ok(Action::Sound),
                         _ => Ok(Action::Mark),
                     };
                     match a {

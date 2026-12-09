@@ -406,6 +406,68 @@ export async function probeServer() {
 }
 /** A message that is not an error (a file saved). */
 export const [notice, setNotice] = createSignal<string | null>(null);
+
+// ---------------------------------------------------------------------------------------------- the rules' notices
+
+const NOTICES_KEY = 'wireskein.browser_notices';
+/** The rules' notices shown by the browser too: 'on' (and allowed), 'off', or 'denied' (the browser refused). */
+export const [browserNotices, setNoticesSignal] = createSignal<'on' | 'off' | 'denied'>(
+  (() => {
+    try {
+      const on = localStorage.getItem(NOTICES_KEY) === 'on';
+      if (!on || !('Notification' in window)) return 'off';
+      return Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'denied' : 'off';
+    } catch {
+      return 'off';
+    }
+  })(),
+);
+
+/** The browser's notices turned on (its permission asked for first, when not given yet) or off; kept here. */
+export async function setBrowserNotices(on: boolean) {
+  let v: 'on' | 'off' | 'denied' = 'off';
+  if (on && 'Notification' in window) {
+    const p = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+    v = p === 'granted' ? 'on' : p === 'denied' ? 'denied' : 'off';
+  }
+  setNoticesSignal(v);
+  try {
+    if (v === 'on') localStorage.setItem(NOTICES_KEY, 'on');
+    else localStorage.removeItem(NOTICES_KEY);
+  } catch {
+    // no storage here: for while the page is open
+  }
+}
+
+/** A rule's notice shown by the browser (when turned on and allowed). */
+function browserNotice(text: string) {
+  if (browserNotices() !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification('WireSkein', { body: text, tag: 'wireskein-auto' });
+  } catch {
+    // (a browser that only notifies from a service worker: the notice in the status line stays)
+  }
+}
+
+/** A rule's sound: a short tone (Web Audio; a page the user has not touched yet may stay silent). */
+export function beep() {
+  const C = window.AudioContext;
+  if (!C) return;
+  const a = new C();
+  const o = a.createOscillator();
+  const g = a.createGain();
+  o.frequency.value = 880;
+  g.gain.setValueAtTime(0.2, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.35);
+  o.connect(g).connect(a.destination);
+  o.onended = () => void a.close();
+  o.start();
+  o.stop(a.currentTime + 0.35);
+  beeps++;
+}
+/** The tones played (the smoke test reads it). */
+let beeps = 0;
+export const beepsPlayed = () => beeps;
 /** A recording opened as the reference beside the one open (compared, aligned in time). */
 export const openReference = (name: string, bytes: ArrayBuffer) =>
   request<Outcome>({ t: 'reference', name, bytes }, [bytes]).then(took);
@@ -634,6 +696,9 @@ function onMessage(tab: Tab, e: MessageEvent) {
   if (m.t === 'delivery') {
     const o = m.v as Outcome;
     if (o.notice) setNotice(o.notice);
+    // a rule's notice by the browser too, and its sound (automation's Notify, Sound)
+    if (o.note && o.notice) browserNotice(o.notice);
+    if (o.sound) beep();
     took(o);
     return;
   }

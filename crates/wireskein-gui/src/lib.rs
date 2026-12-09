@@ -27,6 +27,7 @@ pub mod png;
 pub mod prof;
 pub mod remote;
 pub mod shot;
+pub mod sound;
 pub mod steer;
 pub mod tabs;
 pub mod theme;

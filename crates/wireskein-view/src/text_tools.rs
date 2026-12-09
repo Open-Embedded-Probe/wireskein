@@ -368,6 +368,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("auto.when_bad", "The condition does not read", "条件が読めません"),
     ("auto.mark_pattern", "Pattern ", "パターン "),
     ("auto.act_notify", "Notify:", "知らせる:"),
+    ("auto.act_sound", "Play a sound", "音を鳴らす"),
+    ("auto.no_sound", "No sound could be played", "音を鳴らせません"),
+    (
+        "auto.browser_notices",
+        "Notify by the browser too",
+        "ブラウザの通知にも出す",
+    ),
+    (
+        "auto.browser_denied",
+        "The browser refused notifications",
+        "ブラウザが通知を断りました",
+    ),
     ("auto.act_run", "Run:", "プログラム:"),
     ("auto.program", "Program", "プログラム"),
     ("auto.args", "Arguments, one a line", "引数（1 行に 1 つ）"),
