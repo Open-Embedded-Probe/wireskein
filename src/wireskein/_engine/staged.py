@@ -1185,7 +1185,7 @@ def _half_up(x: float) -> int:
     return int(math.floor(x + 0.5))
 
 
-def spi_roles(cap, t, bounds, taken, has_select: bool) -> tuple[dict, dict]:
+def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple[dict, dict, tuple]:
     """The lines a reading leaves out that its frames say are its bus's: each line read in the view of the role it is
     tried for, at the clock's scale - a data line holds a bit a period, a select a window around transfers - its
     shorter runs taken out (shortest first): a line beside a fast neighbour takes its crosstalk in pulses of a few
@@ -1195,15 +1195,16 @@ def spi_roles(cap, t, bounds, taken, has_select: bool) -> tuple[dict, dict]:
     changes (in that view) fall in the frames and a quarter period or more from the sampling edges, a select (where
     the reading has none) where its windows at one level hold the frames, each inside one, in two windows at least.
     (data lines, selects): {name: its changes in that view}, in the lines' order, a select's with how surely it is
-    one (the share of the frames its windows hold, times the share of them snug). The Rust core's spi::roles."""
+    one (the share of the frames its windows hold, times the share of them snug); and of `own` (the reading's data
+    lines) those no data in that view. The Rust core's spi::roles."""
     t = np.asarray(t, np.int64)
     b = np.asarray(bounds, np.int64).reshape(-1, 2)
     b = b[b[:, 1] - b[:, 0] >= 2]
     if not len(b):
-        return {}, {}
+        return {}, {}, ()
     diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
     if len(diffs) < ROLE_MIN:
-        return {}, {}
+        return {}, {}, ()
     period = float(np.median(diffs))
     k_data, k_sel = max(2, _half_up(ROLE_DATA * period)), max(2, _half_up(period))
     # (a data line changes between a frame's first and last sampling edges, a select at its ends only)
@@ -1213,51 +1214,125 @@ def spi_roles(cap, t, bounds, taken, has_select: bool) -> tuple[dict, dict]:
     # (the frames' share of the capture: the share of a line's changes falling in them by chance)
     span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
     chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
+    def is_data(e) -> bool:
+        j = np.searchsorted(lo, e, side="right") - 1
+        ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
+        if len(ins) < ROLE_MIN or len(ins) - chance * len(e) < ROLE_INSIDE * (1 - chance) * len(e) \
+                or len(ins) > bits:
+            return False
+        k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
+        d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))
+        away = int(np.count_nonzero(d >= period / 4))
+        # (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left in
+        # its view fall there by chance)
+        return away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins))
+
     data, sel = {}, {}
+    # (the reading's own data lines that are none in a data line's view: ROLE_MIN changes there or more, not in the
+    # frames past chance or not between the sampling edges - a free clock's crosstalk left, a slow PWM - left out of
+    # its readings again here: with the selects found they would be read as the bus's data, spixtalk-35, spimulti-46)
+    unfit = tuple(x.name for x in cap.channels if x.name in own
+                  and len(e := K.shortest_first(np.asarray(x.edges, np.int64), k_data)) >= ROLE_MIN
+                  and not is_data(e))
+    held_by: dict = {}        # (line, level): the frames its windows hold at the scale holding most (_role_select_set)
     for x in cap.channels:
         if x.name in taken or len(x.edges) < 2:
             continue
         raw = np.asarray(x.edges, np.int64)
         e = K.shortest_first(raw, k_data)
-        j = np.searchsorted(lo, e, side="right") - 1
-        ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
-        if len(ins) >= ROLE_MIN and len(ins) - chance * len(e) >= ROLE_INSIDE * (1 - chance) * len(e) \
-                and len(ins) <= bits:
-            k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
-            d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))
-            away = int(np.count_nonzero(d >= period / 4))
-            # (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line
-            # left in its view fall there by chance)
-            if away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins)):
-                data[x.name] = e
-                continue
+        if is_data(e):
+            data[x.name] = e
+            continue
         if has_select:
             continue
-        e = K.shortest_first(raw, k_sel)
-        if len(e) < 2 or len(e) * ROLE_CS_FEWER > bits:
-            continue
-        # (the window each frame starts in, and whether it ends there too: at the level of most such windows)
-        w = np.searchsorted(e, first, side="right")
-        whole = w == np.searchsorted(e, last, side="left")
-        level = int(x.initial) ^ (w & 1)
-        for a in (0, 1):
-            held = whole & (level == a)
-            if held.mean() < ROLE_FRAMED or len(np.unique(w[held])) < 2:
+        # (a select's view at the clock's period, and at twice and four times that up to a frame's length: a select
+        # beside a fast line takes its crosstalk in pulses so many that some run on past a period, splitting its
+        # windows (spivar-1035 + xtalk:0.3, spicsx); its windows hold whole frames at every scale)
+        for k in _select_scales(k_sel, last - first):
+            e = K.shortest_first(raw, k)
+            if len(e) < 2 or len(e) * ROLE_CS_FEWER > bits:
                 continue
-            # (snug at its start: made active just before the first frame it holds - a margin no longer than that
-            # frame and two periods; another target's select holds the frames in its idle level, as a slow line does
-            # in its levels, its windows starting anywhere before them)
-            ws, at = np.unique(w[held & (w > 0)], return_index=True)
-            snug = 1.0
-            if len(ws):
-                f0, l0 = first[held & (w > 0)][at], last[held & (w > 0)][at]
-                snug = float(np.mean(f0 - e[ws - 1] <= (l0 - f0) + 2 * period))
-                if snug < ROLE_SNUG:
+            for a in (0, 1):
+                got = _select_holds(e, int(x.initial), a, first, last, period)
+                if got is not None and ((x.name, a) not in held_by
+                                        or got[0].sum() > held_by[(x.name, a)][0].sum()):
+                    held_by[(x.name, a)] = (*got, e)
+                if got is None or got[0].mean() < ROLE_FRAMED or got[1] < 2:
                     continue
-            # (as sure as its windows frame and are snug)
-            sel[x.name] = (e, float(held.mean()) * snug)
-            break
-    return data, sel
+                # (as sure as its windows frame and are snug; of the scales, the surest, then the finest)
+                sure = float(got[0].mean()) * got[2]
+                if x.name not in sel or sure > sel[x.name][1]:
+                    sel[x.name] = (e, sure)
+    if not has_select and not sel:
+        sel = _role_select_set(held_by)
+    return data, sel, unfit
+
+
+ROLE_SCALES = 3          # a select's views: at the clock's period, and twice and four times it (up to a frame)
+ROLE_SET_MAX = 8         # select-like lines tried in sets at most (a target on each: _role_select_set)
+
+
+def _select_scales(k: int, spans: np.ndarray) -> list[int]:
+    """The run lengths a select's views take out below: the clock's period, then doubled up to the frames' middle
+    length (a select's window holds a whole frame), ROLE_SCALES at most."""
+    top = int(np.median(spans)) if len(spans) else k
+    out = [k]
+    while len(out) < ROLE_SCALES and 2 * out[-1] <= top:
+        out.append(2 * out[-1])
+    return out
+
+
+def _select_holds(e, initial: int, a: int, first, last, period: float):
+    """The frames a line's windows at level `a` hold, each whole inside one (a mask), how many windows hold them, and
+    the share of those windows snug at their start (made active just before the first frame it holds - a margin no
+    longer than that frame and two periods; another target's select holds the frames in its idle level, as a slow
+    line does in its levels, its windows starting anywhere before them). None where they hold none or are not snug."""
+    w = np.searchsorted(e, first, side="right")
+    held = (w == np.searchsorted(e, last, side="left")) & ((initial ^ (w & 1)) == a)
+    if not held.any():
+        return None
+    ws, at = np.unique(w[held & (w > 0)], return_index=True)
+    snug = 1.0
+    if len(ws):
+        f0, l0 = first[held & (w > 0)][at], last[held & (w > 0)][at]
+        snug = float(np.mean(f0 - e[ws - 1] <= (l0 - f0) + 2 * period))
+    if snug < ROLE_SNUG:
+        return None
+    return held, len(np.unique(w[held])), snug
+
+
+def _role_select_set(held_by: dict) -> dict:
+    """A target on each select (one clock and its data lines, a CS a target, rust plan notes §72): where no line's
+    windows hold the frames, the lines whose windows hold them between them - each frame in one line's only, the
+    lines two at least, together ROLE_FRAMED of the frames; of such sets the one holding the most, then of the fewest
+    lines, then the surest (spimulti + xtalk, spivar-1037: a select under crosstalk read by no reading, the frames of
+    its target read without one). held_by: {(line, level): (frames held, windows, snug, view)}, in the lines' order.
+    {name: (its view, the share they hold times its windows' snug share)}, in the lines' order."""
+    order = list(dict.fromkeys(name for name, _ in held_by))
+    cands = sorted(held_by.items(), key=lambda kv: (-int(kv[1][0].sum()), order.index(kv[0][0]), kv[0][1]))
+    cands = cands[:ROLE_SET_MAX]
+    if len(cands) < 2:
+        return {}
+    n = len(cands[0][1][0])
+    best: list = [(0, 0, 0.0), ()]
+
+    def dfs(i, used, chosen):
+        if i == len(cands):
+            if len(chosen) >= 2:
+                key = (int(used.sum()), -len(chosen), sum(cands[j][1][2] for j in chosen))
+                if key > best[0]:
+                    best[:] = [key, tuple(chosen)]
+            return
+        dfs(i + 1, used, chosen)
+        h = cands[i][1][0]
+        if not (h & used).any() and all(cands[j][0][0] != cands[i][0][0] for j in chosen):
+            dfs(i + 1, used | h, chosen + [i])
+    dfs(0, np.zeros(n, bool), [])
+    if best[0][0] < ROLE_FRAMED * n:
+        return {}
+    share = best[0][0] / n
+    got = {cands[j][0][0]: (cands[j][1][3], share * cands[j][1][2]) for j in best[1]}
+    return {name: got[name] for name in order if name in got}
 
 
 def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
@@ -1270,14 +1345,17 @@ def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
         if fr is None:
             continue
         taken = {g.clock, *g.data, *([g.select] if g.select else [])}
-        data, sel = spi_roles(cap, fr.source.t, fr.bounds, taken, g.select is not None)
+        data, sel, unfit = spi_roles(cap, fr.source.t, fr.bounds, taken, g.select is not None, g.data)
         if not data and not sel:
             continue
-        sets = [(tuple(sorted({*g.data, *data})), s) for s in ([g.select] if g.select else [None]) + list(sel)]
-        sets += [(tuple(sorted({*g.data, d})), g.select) for d in data if len(data) > 1]
-        sets += [(g.data, s) for s in sel if data]
+        # (the reading's data lines, those no data in their role's view out: read with what was found, they would be
+        # the bus's too)
+        own = tuple(x for x in g.data if x not in unfit)
+        sets = [(tuple(sorted({*own, *data})), s) for s in ([g.select] if g.select else [None]) + list(sel)]
+        sets += [(tuple(sorted({*own, d})), g.select) for d in data if len(data) > 1]
+        sets += [(own, s) for s in sel if data]
         for d, s in dict.fromkeys(sets):
-            if d == g.data and s == g.select:
+            if not d or (d == g.data and s == g.select):
                 continue
             chans = []
             for x in view_cap.channels:

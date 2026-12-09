@@ -270,21 +270,23 @@ type RoleView<'a> = (&'a str, Vec<i64>, f64);
 /// data where its changes (in that view) fall in the frames past chance and a quarter period or more from the
 /// sampling edges, a select (where the reading has none) where its windows at one level hold the frames, each inside
 /// one, in two windows at least, snug at their start. (data lines, selects) in the lines' order, a select's with how
-/// surely it is one (the share of the frames its windows hold, times the share of them snug).
+/// surely it is one (the share of the frames its windows hold, times the share of them snug); and of `own` (the
+/// reading's data lines) those no data in that view.
 fn roles<'a>(
     view: &View<'a>,
     t: &[i64],
     frames: &[(usize, usize)],
     taken: &[&str],
     has_select: bool,
-) -> (Vec<RoleView<'a>>, Vec<RoleView<'a>>) {
+    own: &[&str],
+) -> (Vec<RoleView<'a>>, Vec<RoleView<'a>>, Vec<&'a str>) {
     let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
     let diffs: Vec<f64> = b
         .iter()
         .flat_map(|&(x, y)| t[x..y].windows(2).map(|w| (w[1] - w[0]) as f64))
         .collect();
     if diffs.len() < ROLE_MIN {
-        return (vec![], vec![]);
+        return (vec![], vec![], vec![]);
     }
     let period = median(&diffs);
     let half_up = |x: f64| (x + 0.5).floor() as i64;
@@ -302,12 +304,7 @@ fn roles<'a>(
         .map(|(&a, &z)| (z.min(n) - a.max(0)).max(0))
         .sum();
     let chance = (span as f64 / n.max(1) as f64).min(1.0);
-    let (mut data, mut sel) = (vec![], vec![]);
-    for x in &view.channels {
-        if taken.contains(&x.name) || x.edges.len() < 2 {
-            continue;
-        }
-        let e = shortest(x.edges, k_data);
+    let is_data = |e: &[i64]| {
         let ins: Vec<i64> = e
             .iter()
             .copied()
@@ -317,71 +314,233 @@ fn roles<'a>(
             })
             .collect();
         let k = ins.len() as f64;
-        if ins.len() >= ROLE_MIN
-            && k - chance * e.len() as f64 >= ROLE_INSIDE * (1.0 - chance) * e.len() as f64
-            && ins.len() <= bits
+        if ins.len() < ROLE_MIN
+            || k - chance * (e.len() as f64) < ROLE_INSIDE * (1.0 - chance) * e.len() as f64
+            || ins.len() > bits
         {
-            let away = ins
-                .iter()
-                .filter(|&&v| {
-                    let j = t.partition_point(|&y| y < v).clamp(1, t.len() - 1);
-                    (v - t[j]).abs().min((v - t[j - 1]).abs()) as f64 >= period / 4.0
-                })
-                .count();
-            // (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line
-            // left in its view fall there by chance)
-            let away = away as f64;
-            if away >= ROLE_PHASE * k && away - 0.5 * k >= ROLE_Z * 0.5 * k.sqrt() {
-                data.push((x.name, e, 1.0));
-                continue;
-            }
+            return false;
+        }
+        let away = ins
+            .iter()
+            .filter(|&&v| {
+                let j = t.partition_point(|&y| y < v).clamp(1, t.len() - 1);
+                (v - t[j]).abs().min((v - t[j - 1]).abs()) as f64 >= period / 4.0
+            })
+            .count() as f64;
+        // (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left
+        // in its view fall there by chance)
+        away >= ROLE_PHASE * k && away - 0.5 * k >= ROLE_Z * 0.5 * k.sqrt()
+    };
+    let (mut data, mut sel) = (vec![], vec![]);
+    // (the reading's own data lines that are none in a data line's view: ROLE_MIN changes there or more, not in the
+    // frames past chance or not between the sampling edges - a free clock's crosstalk left, a slow PWM - left out of
+    // its readings again here: with the selects found they would be read as the bus's data, spixtalk-35, spimulti-46)
+    let unfit: Vec<&'a str> = view
+        .channels
+        .iter()
+        .filter(|x| own.contains(&x.name))
+        .filter(|x| {
+            let e = shortest(x.edges, k_data);
+            e.len() >= ROLE_MIN && !is_data(&e)
+        })
+        .map(|x| x.name)
+        .collect();
+    // (line, level): the frames its windows hold at the scale holding most (`role_select_set`)
+    let mut held_by: Vec<(&'a str, u8, Holds, Vec<i64>)> = vec![];
+    for x in &view.channels {
+        if taken.contains(&x.name) || x.edges.len() < 2 {
+            continue;
+        }
+        let e = shortest(x.edges, k_data);
+        if is_data(&e) {
+            data.push((x.name, e, 1.0));
+            continue;
         }
         if has_select {
             continue;
         }
-        let e = shortest(x.edges, k_sel);
-        if e.len() < 2 || e.len() * ROLE_CS_FEWER > bits {
-            continue;
-        }
-        // (the window each frame starts in, and whether it ends there too)
-        let w: Vec<usize> = first.iter().map(|&f| e.partition_point(|&y| y <= f)).collect();
-        let whole: Vec<bool> = last
-            .iter()
-            .zip(&w)
-            .map(|(&l, &wi)| e.partition_point(|&y| y < l) == wi)
-            .collect();
-        for a in 0..2u8 {
-            let held: Vec<usize> = (0..w.len())
-                .filter(|&i| whole[i] && (x.initial ^ (w[i] & 1) as u8) == a)
-                .collect();
-            let windows: std::collections::BTreeSet<usize> = held.iter().map(|&i| w[i]).collect();
-            if (held.len() as f64) < ROLE_FRAMED * w.len() as f64 || windows.len() < 2 {
+        // (a select's view at the clock's period, and at twice and four times that up to a frame's length: a select
+        // beside a fast line takes its crosstalk in pulses so many that some run on past a period, splitting its
+        // windows (spivar-1035 + xtalk:0.3, spicsx); its windows hold whole frames at every scale)
+        let mut surest: Option<RoleView<'a>> = None;
+        for k in select_scales(k_sel, &first, &last) {
+            let e = shortest(x.edges, k);
+            if e.len() < 2 || e.len() * ROLE_CS_FEWER > bits {
                 continue;
             }
-            // (snug at its start: made active just before the first frame it holds - a margin no longer than that
-            // frame and two periods; another target's select holds the frames in its idle level, as a slow line does
-            // in its levels, its windows starting anywhere before them)
-            let mut seen_w = std::collections::BTreeSet::new();
-            let (mut started, mut snug) = (0usize, 0usize);
-            for &i in &held {
-                if w[i] == 0 || !seen_w.insert(w[i]) {
+            for a in 0..2u8 {
+                let Some(got) = select_holds(&e, x.initial, a, &first, &last, period) else {
+                    continue;
+                };
+                let count = got.held.iter().filter(|&&h| h).count();
+                let at = held_by.iter().position(|h| h.0 == x.name && h.1 == a);
+                if at.is_none_or(|i| count > held_by[i].2.held.iter().filter(|&&h| h).count()) {
+                    let entry = (x.name, a, got.clone(), e.clone());
+                    match at {
+                        Some(i) => held_by[i] = entry,
+                        None => held_by.push(entry),
+                    }
+                }
+                if (count as f64) < ROLE_FRAMED * first.len() as f64 || got.windows < 2 {
                     continue;
                 }
-                started += 1;
-                if ((first[i] - e[w[i] - 1]) as f64) <= (last[i] - first[i]) as f64 + 2.0 * period {
-                    snug += 1;
+                // (as sure as its windows frame and are snug; of the scales, the surest, then the finest)
+                let sure = count as f64 / first.len() as f64 * got.snug;
+                if surest.as_ref().is_none_or(|s| sure > s.2) {
+                    surest = Some((x.name, e.clone(), sure));
                 }
             }
-            let snug = if started > 0 { snug as f64 / started as f64 } else { 1.0 };
-            if snug < ROLE_SNUG {
-                continue;
-            }
-            // (as sure as its windows frame and are snug)
-            sel.push((x.name, e, held.len() as f64 / w.len() as f64 * snug));
-            break;
+        }
+        sel.extend(surest);
+    }
+    if !has_select && sel.is_empty() {
+        sel = role_select_set(&held_by);
+    }
+    (data, sel, unfit)
+}
+
+pub const ROLE_SCALES: usize = 3; // a select's views: at the clock's period, and twice and four times it (up to a frame)
+pub const ROLE_SET_MAX: usize = 8; // select-like lines tried in sets at most (a target on each: `role_select_set`)
+
+/// The run lengths a select's views take out below: the clock's period, then doubled up to the frames' middle length
+/// (a select's window holds a whole frame), ROLE_SCALES at most (Python's `staged._select_scales`).
+fn select_scales(k: i64, first: &[i64], last: &[i64]) -> Vec<i64> {
+    let spans: Vec<f64> = first.iter().zip(last).map(|(&f, &l)| (l - f) as f64).collect();
+    let top = if spans.is_empty() { k } else { median(&spans) as i64 };
+    let mut out = vec![k];
+    while out.len() < ROLE_SCALES && 2 * out[out.len() - 1] <= top {
+        out.push(2 * out[out.len() - 1]);
+    }
+    out
+}
+
+/// The frames a line's windows at one level hold, each whole inside one, how many windows hold them, and the share
+/// of those windows snug at their start.
+#[derive(Clone)]
+struct Holds {
+    held: Vec<bool>,
+    windows: usize,
+    snug: f64,
+}
+
+/// A line's windows at level `a` (Python's `staged._select_holds`): the frames they hold whole, and the share of the
+/// windows snug at their start (made active just before the first frame it holds - a margin no longer than that frame
+/// and two periods; another target's select holds the frames in its idle level, as a slow line does in its levels,
+/// its windows starting anywhere before them). None where they hold none or are not snug.
+fn select_holds(e: &[i64], initial: u8, a: u8, first: &[i64], last: &[i64], period: f64) -> Option<Holds> {
+    // (the window each frame starts in, and whether it ends there too)
+    let w: Vec<usize> = first.iter().map(|&f| e.partition_point(|&y| y <= f)).collect();
+    let held: Vec<bool> = last
+        .iter()
+        .zip(&w)
+        .map(|(&l, &wi)| e.partition_point(|&y| y < l) == wi && (initial ^ (wi & 1) as u8) == a)
+        .collect();
+    if !held.iter().any(|&h| h) {
+        return None;
+    }
+    let windows: std::collections::BTreeSet<usize> = (0..w.len()).filter(|&i| held[i]).map(|i| w[i]).collect();
+    let mut seen_w = std::collections::BTreeSet::new();
+    let (mut started, mut snug) = (0usize, 0usize);
+    for i in 0..w.len() {
+        if !held[i] || w[i] == 0 || !seen_w.insert(w[i]) {
+            continue;
+        }
+        started += 1;
+        if ((first[i] - e[w[i] - 1]) as f64) <= (last[i] - first[i]) as f64 + 2.0 * period {
+            snug += 1;
         }
     }
-    (data, sel)
+    let snug = if started > 0 { snug as f64 / started as f64 } else { 1.0 };
+    (snug >= ROLE_SNUG).then_some(Holds {
+        held,
+        windows: windows.len(),
+        snug,
+    })
+}
+
+/// A target on each select (one clock and its data lines, a CS a target, rust plan notes §72; Python's
+/// `staged._role_select_set`): where no line's windows hold the frames, the lines whose windows hold them between them
+/// - each frame in one line's only, the lines two at least, together ROLE_FRAMED of the frames; of such sets the one
+/// holding the most, then of the fewest lines, then the surest (spimulti + xtalk, spivar-1037: a select under
+/// crosstalk read by no reading, the frames of its target read without one). `held_by`: (line, level, what its
+/// windows hold, its view) in the lines' order; each line chosen in its view, as sure as the share the set holds times
+/// its windows' snug share, in the lines' order.
+fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleView<'a>> {
+    let order: Vec<&str> = held_by.iter().fold(vec![], |mut o, h| {
+        if !o.contains(&h.0) {
+            o.push(h.0);
+        }
+        o
+    });
+    let count = |h: &Holds| h.held.iter().filter(|&&x| x).count();
+    let mut cands: Vec<usize> = (0..held_by.len()).collect();
+    cands.sort_by_key(|&i| {
+        let h = &held_by[i];
+        (
+            std::cmp::Reverse(count(&h.2)),
+            order.iter().position(|&o| o == h.0),
+            h.1,
+        )
+    });
+    cands.truncate(ROLE_SET_MAX);
+    if cands.len() < 2 {
+        return vec![];
+    }
+    let n = held_by[cands[0]].2.held.len();
+    // (frames held, -lines, the snug shares' sum) and the set
+    let mut best: ((usize, i64, f64), Vec<usize>) = ((0, 0, 0.0), vec![]);
+    fn dfs(
+        i: usize,
+        used: &mut Vec<bool>,
+        chosen: &mut Vec<usize>,
+        cands: &[usize],
+        held_by: &[(&str, u8, Holds, Vec<i64>)],
+        best: &mut ((usize, i64, f64), Vec<usize>),
+    ) {
+        if i == cands.len() {
+            if chosen.len() >= 2 {
+                let key = (
+                    used.iter().filter(|&&u| u).count(),
+                    -(chosen.len() as i64),
+                    chosen.iter().map(|&j| held_by[cands[j]].2.snug).sum::<f64>(),
+                );
+                if key.0 > best.0.0
+                    || (key.0 == best.0.0 && (key.1 > best.0.1 || (key.1 == best.0.1 && key.2 > best.0.2)))
+                {
+                    *best = (key, chosen.clone());
+                }
+            }
+            return;
+        }
+        dfs(i + 1, used, chosen, cands, held_by, best);
+        let h = &held_by[cands[i]];
+        let free = h.2.held.iter().zip(used.iter()).all(|(&a, &b)| !(a && b));
+        if free && chosen.iter().all(|&j| held_by[cands[j]].0 != h.0) {
+            let before = used.clone();
+            for (u, &x) in used.iter_mut().zip(&h.2.held) {
+                *u |= x;
+            }
+            chosen.push(i);
+            dfs(i + 1, used, chosen, cands, held_by, best);
+            chosen.pop();
+            *used = before;
+        }
+    }
+    dfs(0, &mut vec![false; n], &mut vec![], &cands, held_by, &mut best);
+    if (best.0.0 as f64) < ROLE_FRAMED * n as f64 {
+        return vec![];
+    }
+    let share = best.0.0 as f64 / n as f64;
+    let mut got: Vec<RoleView<'a>> = best
+        .1
+        .iter()
+        .map(|&j| {
+            let h = &held_by[cands[j]];
+            (h.0, h.3.clone(), share * h.2.snug)
+        })
+        .collect();
+    got.sort_by_key(|x| order.iter().position(|&o| o == x.0));
+    got
 }
 
 /// A line as a reading takes it: in its role's view where `roles` found it, else as the reading's view has it.
@@ -1139,11 +1298,14 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 .chain(cs.map(|c| c.name))
                                 .chain(set.iter().map(|d| d.name))
                                 .collect();
-                            let (rd, rs) = roles(view, take, &p.frames, &taken, cs.is_some());
                             let mut base: Vec<&str> = set.iter().map(|d| d.name).collect();
                             base.sort();
+                            let (rd, rs, unfit) = roles(view, take, &p.frames, &taken, cs.is_some(), &base);
+                            // (the reading's data lines, those no data in their role's view out: read with what
+                            // was found, they would be the bus's too)
+                            let own: Vec<&str> = base.iter().copied().filter(|d| !unfit.contains(d)).collect();
                             let all: Vec<&str> = {
-                                let mut a: Vec<&str> = base.iter().copied().chain(rd.iter().map(|x| x.0)).collect();
+                                let mut a: Vec<&str> = own.iter().copied().chain(rd.iter().map(|x| x.0)).collect();
                                 a.sort();
                                 a
                             };
@@ -1153,18 +1315,24 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 .collect();
                             if rd.len() > 1 {
                                 for x in &rd {
-                                    let mut d = base.clone();
+                                    let mut d = own.clone();
                                     d.push(x.0);
                                     d.sort();
                                     props.push((d, cs.map(|c| c.name)));
                                 }
                             }
                             if !rd.is_empty() {
-                                props.extend(rs.iter().map(|x| (base.clone(), Some(x.0))));
+                                props.extend(rs.iter().map(|x| (own.clone(), Some(x.0))));
+                            }
+                            if rd.is_empty() && rs.is_empty() {
+                                props.clear();
                             }
                             let mut done: Vec<(Vec<&str>, Option<&str>)> = vec![];
                             for (dn, sn) in props {
-                                if (dn == base && sn == cs.map(|c| c.name)) || done.contains(&(dn.clone(), sn)) {
+                                if dn.is_empty()
+                                    || (dn == base && sn == cs.map(|c| c.name))
+                                    || done.contains(&(dn.clone(), sn))
+                                {
                                     continue;
                                 }
                                 done.push((dn.clone(), sn));
@@ -1832,9 +2000,61 @@ mod tests {
         )
         .unwrap();
         let rises: Vec<i64> = clk.iter().copied().step_by(2).collect();
-        let (data, sel) = roles(&v, &rises, &frames, &["SCK"], true);
+        let (data, sel, _) = roles(&v, &rises, &frames, &["SCK"], true, &[]);
         assert_eq!(data.iter().map(|d| d.0).collect::<Vec<_>>(), ["MISO"]);
         assert!(sel.is_empty());
+    }
+
+    #[test]
+    fn roles_finds_selects_that_share_the_frames_and_one_split_by_pulses() {
+        // six frames of 16 bits at 10 ticks a period; CS0 low around frames 0, 2, 4, CS1 around 1, 3, 5 (rust plan
+        // notes §72): neither holds the frames alone, the two together do. CS2 low around every frame, but pulses of
+        // 12 ticks (past a period) in the middle of each window split it: whole at twice the period
+        let (mut clk, mut cs0, mut cs1, mut cs2) = (vec![], vec![], vec![], vec![]);
+        let (mut t, mut frames) = (100i64, vec![]);
+        for i in 0..6usize {
+            let cs = if i % 2 == 0 { &mut cs0 } else { &mut cs1 };
+            cs.push(t);
+            cs2.push(t);
+            t += 10;
+            for k in 0..16 {
+                t += 5;
+                clk.push(t);
+                t += 5;
+                clk.push(t);
+                if k == 7 {
+                    cs2.extend([t - 3, t + 9]);
+                }
+            }
+            frames.push((16 * i, 16 * i + 16));
+            t += 10;
+            cs.push(t);
+            cs2.push(t);
+            t += 200;
+        }
+        let v = View::new(
+            1e6,
+            t + 100,
+            vec![
+                Channel::new("SCK", 0, &clk),
+                Channel::new("CS0", 1, &cs0),
+                Channel::new("CS1", 1, &cs1),
+            ],
+        )
+        .unwrap();
+        let rises: Vec<i64> = clk.iter().copied().step_by(2).collect();
+        let (_, sel, _) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
+        assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), ["CS0", "CS1"]);
+        assert!(sel.iter().all(|s| (s.2 - 1.0).abs() < 1e-9));
+        let v = View::new(
+            1e6,
+            t + 100,
+            vec![Channel::new("SCK", 0, &clk), Channel::new("CS2", 1, &cs2)],
+        )
+        .unwrap();
+        let (_, sel, _) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
+        assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), ["CS2"]);
+        assert_eq!(sel[0].1.len(), 12);
     }
 
     #[test]
