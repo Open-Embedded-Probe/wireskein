@@ -15,17 +15,6 @@ use serde::{Deserialize, Serialize};
 
 /// The most failed sweeps listed (the count goes on past it).
 pub const FAILS_MAX: usize = 4096;
-/// The mask's edits kept to undo.
-pub const UNDO_MAX: usize = 64;
-
-/// The mask's edits undone and done again (`MaskCmd::Undo` / `Redo`): what of it is kept with the recording
-/// (`MaskFile`) before each edit that changed it; a new edit lets what was undone go. Let go when another
-/// recording's mask is read.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct History {
-    pub undo: Vec<MaskFile>,
-    pub redo: Vec<MaskFile>,
-}
 /// The most polygons, and the most corners of one.
 pub const POLYGONS_MAX: usize = 32;
 pub const CORNERS_MAX: usize = 256;
@@ -227,7 +216,7 @@ pub enum MaskCmd {
         at: [f64; 2],
     },
     /// the last edit of the mask (its polygons, its band kept, its reaches, whether the band is tested) undone, or
-    /// the last undone done again (`History`)
+    /// the last undone done again (the session's journal, `undo`)
     Undo,
     Redo,
 }
@@ -530,51 +519,35 @@ impl Session {
     }
 
     /// A command to the mask test; what of it is kept with the recording (`view/mask.json`), when that changed,
-    /// put in the recording to write with its markers (unsaved as they are).
+    /// put in the recording to write with its markers (unsaved as they are). Its edits are undone in the session's
+    /// journal (`undo`: its own *Undo* / *Redo* undo the last of the mask's there).
     pub(crate) fn apply_mask(&mut self, c: MaskCmd) -> Result<(), String> {
-        let before = self.mask_file();
-        match c {
-            MaskCmd::Undo | MaskCmd::Redo => {
-                let undo = matches!(c, MaskCmd::Undo);
-                let h = &mut self.mask_history;
-                let (from, to) = if undo {
-                    (&mut h.undo, &mut h.redo)
-                } else {
-                    (&mut h.redo, &mut h.undo)
-                };
-                let f = from.pop().ok_or_else(|| {
-                    crate::text::tr(if undo { "mask.no_undo" } else { "mask.no_redo" }, self.lang).to_string()
-                })?;
-                to.push(before.clone());
-                f.apply(&mut self.persist.mask);
-                if undo {
-                    self.edits.mask_undone();
-                } else {
-                    self.edits.mask_redone();
-                }
-            }
-            c => {
-                self.apply_mask_setting(c)?;
-                if self.mask_file() != before {
-                    let h = &mut self.mask_history;
-                    h.undo.push(before.clone());
-                    if h.undo.len() > UNDO_MAX {
-                        h.undo.remove(0);
-                    }
-                    h.redo.clear();
-                    self.edits.made(crate::undo::Edit::Mask, None);
-                }
-            }
+        if let MaskCmd::Undo | MaskCmd::Redo = c {
+            return self.undo_edit(Some(crate::undo::Tool::Mask), c == MaskCmd::Undo);
         }
+        let before = self.mask_file();
+        self.apply_mask_setting(c)?;
+        self.mask_kept_since(&before);
+        Ok(())
+    }
+
+    /// The mask as kept before an edit put back (`undo`).
+    pub(crate) fn mask_put_back(&mut self, f: &MaskFile) {
+        let before = self.mask_file();
+        f.apply(&mut self.persist.mask);
+        self.mask_kept_since(&before);
+    }
+
+    /// What of the mask is kept with the recording put in it when it changed since `before`.
+    fn mask_kept_since(&mut self, before: &MaskFile) {
         let now = self.mask_file();
-        if now != before
+        if now != *before
             && let Some(d) = self.doc.as_mut()
             && (d.view_mask.is_some() || !now.is_empty())
         {
             d.view_mask = serde_json::to_value(&now).ok();
             d.markers.dirty = true;
         }
-        Ok(())
     }
 
     /// The mask kept in the recording opened (`Document::view_mask`) put into the settings (unless it is the file
@@ -583,7 +556,6 @@ impl Session {
     pub(crate) fn mask_on_open(&mut self, doc: &mut crate::document::Document, again: bool) {
         if !again {
             // another recording's: its edits are not undone here
-            self.mask_history = History::default();
             self.edits.clear();
         }
         if !again && let Some(f) = doc.view_mask.as_ref().and_then(MaskFile::from_value) {

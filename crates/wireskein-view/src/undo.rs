@@ -1,44 +1,101 @@
 //! The edits undone and done again across the tools (`Command::Undo` / `Redo`, Ctrl+Z / Ctrl+Shift+Z; gui study
-//! §18.129): one journal of what was edited, in order, so the last edit is undone whichever tool made it. Each tool
-//! keeps what it was before in its own way; the journal holds which tool and, for the markers and the callouts, what
-//! they were:
-//! - the mask: its own `mask::History` (what of it is kept with the recording); the journal only says "the mask",
-//!   and its own *Undo* / *Redo* move its entry here too, so both ways stay in one order;
-//! - the markers and the callouts: both as they were before the edit (a few hundred at most: copied whole). A drag's
-//!   moves of one marker or callout come as many commands; one after another on the same one are one edit (two drags of
-//!   it with no other edit between them too: no command says a drag ended).
+//! §18.129, §18.130): one journal of what was edited, in order, so the last edit is undone whichever tool made it.
+//! Each entry holds which tool, what the edit was called (`Edit::what`, shown on the buttons: "Undo: move a marker")
+//! and what the tool's part was before it, copied whole (none of them is more than a few hundred things):
+//! - the mask: what of it is kept with the recording (`MaskFile`); its own *Undo* / *Redo* (the persistence panel's)
+//!   undo the last of its entries here, so both ways stay in one order;
+//! - the markers and the callouts;
+//! - the lines' layout: their order, groups, buses, looks and the math and threshold lines (`Layout`);
+//! - the measurements table: the lines measured and its setup (the quantities shown, the limits, the levels, the
+//!   buses and the items of one's own);
+//! - the hints on the reading (the annotation bands' corrections);
+//! - the pattern searched for (its stages and scope);
+//! - the rules of automated actions (session-wide: undone on any recording).
+//!
+//! An edit is a command that changed its tool's part (one that changed nothing is not kept; the markers' always are).
+//! A drag's moves of one thing (a marker, a callout, an analog lane's scale) come as many commands; one after another
+//! on the same one are one edit until the frontend says the drag ended (`Command::EndDrag`) or another edit comes.
+//! Putting a whole part in place as the app restores it (`SetLayout`, the rules' `SetRules`) is not an edit.
 //!
 //! The view's way back (`ViewBack`) is not an edit (it changes nothing kept) and stays apart. Another recording
 //! opened lets the journal go (what it holds is the recording before's).
 
+use crate::automation::{Rule, RuleState};
 use crate::callouts::CalloutSet;
 use crate::command::Command;
+use crate::hints::Hint;
+use crate::layout::Layout;
+use crate::limits::MeasureSetup;
 use crate::markers::MarkerSet;
-use crate::mask::MaskCmd;
+use crate::mask::{MaskCmd, MaskFile};
+use crate::pattern::{Pattern, PatternCmd, Stage};
 use crate::session::{Outcome, Session};
+use crate::stats::{MeasureCmd, Scope};
 use crate::text::tr;
 use crate::time::TimeBase;
 
 /// The most edits kept (the oldest let go).
 pub const MAX: usize = 64;
 
-/// An edit as the journal keeps it.
-#[derive(Clone, Debug)]
-pub enum Edit {
-    /// the mask (what it was is in `mask::History`)
+/// The tools whose edits are undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
     Mask,
-    /// the markers and the callouts as they were (on the recording of that generation)
+    Marks,
+    Layout,
+    Measures,
+    Hints,
+    Pattern,
+    Rules,
+}
+
+/// A tool's part as it was before an edit.
+#[derive(Clone, Debug)]
+pub enum Kept {
+    Mask(Box<MaskFile>),
     Marks {
-        generation: u64,
         markers: MarkerSet,
         callouts: CalloutSet,
     },
+    Layout(Box<Layout>),
+    Measures {
+        lines: Option<Vec<String>>,
+        setup: Box<MeasureSetup>,
+    },
+    Hints(Vec<Hint>),
+    Pattern {
+        pattern: Box<Pattern>,
+        stages: Vec<Stage>,
+        scope: Scope,
+    },
+    Rules {
+        rules: Vec<Rule>,
+        states: Vec<RuleState>,
+    },
 }
 
-impl Edit {
-    fn is_mask(&self) -> bool {
-        matches!(self, Edit::Mask)
+impl Kept {
+    pub fn tool(&self) -> Tool {
+        match self {
+            Kept::Mask(_) => Tool::Mask,
+            Kept::Marks { .. } => Tool::Marks,
+            Kept::Layout(_) => Tool::Layout,
+            Kept::Measures { .. } => Tool::Measures,
+            Kept::Hints(_) => Tool::Hints,
+            Kept::Pattern { .. } => Tool::Pattern,
+            Kept::Rules { .. } => Tool::Rules,
+        }
     }
+}
+
+/// An edit as the journal keeps it.
+#[derive(Clone, Debug)]
+pub struct Edit {
+    /// what it is called (a text key, `edit.what.*`)
+    pub what: &'static str,
+    /// the recording it was of (None: the rules, of none)
+    pub generation: Option<u64>,
+    pub kept: Kept,
 }
 
 /// The journal (`Session::edits`).
@@ -51,79 +108,134 @@ pub struct Edits {
 }
 
 /// A move that goes on over many commands (a drag).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Moving {
     Marker(crate::markers::MarkerId),
     Callout(crate::callouts::CalloutId),
+    /// an analog lane's scale (by its line)
+    Scale(String),
 }
 
-/// Whether a command edits the markers or the callouts (what is copied before it), and the move it goes on with.
-pub(crate) fn marks_edit(c: &Command) -> Option<Option<Moving>> {
+/// Whether a command edits a tool's part: the tool, what the edit is called, and the move it goes on with.
+pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Moving>)> {
     use Command as C;
-    Some(match c {
-        C::MoveMarker { id, .. } => Some(Moving::Marker(*id)),
+    use Tool as T;
+    let plain = |t, w| Some((t, w, None));
+    match c {
+        C::MoveMarker { id, .. } => Some((T::Marks, "edit.what.move_marker", Some(Moving::Marker(*id)))),
         C::MoveCallout { id, .. }
         | C::PointCallout { id, .. }
         | C::ResizeCallout { id, .. }
-        | C::PointCalloutArrow { id, .. } => Some(Moving::Callout(*id)),
-        C::AddMarker { .. }
-        | C::AddSpanMarker { .. }
-        | C::RemoveMarker(_)
-        | C::RenameMarker { .. }
-        | C::SetMarkerNote { .. }
-        | C::SetMarkerColor { .. }
-        | C::SnapMarker { .. }
-        | C::AddCallout { .. }
-        | C::SetCalloutText { .. }
+        | C::PointCalloutArrow { id, .. } => Some((T::Marks, "edit.what.move_callout", Some(Moving::Callout(*id)))),
+        C::AddMarker { .. } | C::AddSpanMarker { .. } => plain(T::Marks, "edit.what.add_marker"),
+        C::RemoveMarker(_) => plain(T::Marks, "edit.what.remove_marker"),
+        C::SnapMarker { .. } => plain(T::Marks, "edit.what.move_marker"),
+        C::RenameMarker { .. } | C::SetMarkerNote { .. } | C::SetMarkerColor { .. } => {
+            plain(T::Marks, "edit.what.marker")
+        }
+        C::AddCallout { .. } => plain(T::Marks, "edit.what.add_callout"),
+        C::RemoveCallout(_) => plain(T::Marks, "edit.what.remove_callout"),
+        C::SetCalloutText { .. }
         | C::SetCalloutColor { .. }
         | C::SetCalloutRange { .. }
-        | C::RemoveCallout(_)
         | C::AddCalloutArrows(_)
         | C::RemoveCalloutArrow { .. }
-        | C::SetCalloutArrowColor { .. } => None,
-        _ => return None,
-    })
+        | C::SetCalloutArrowColor { .. } => plain(T::Marks, "edit.what.callout"),
+        C::Pattern(PatternCmd::Mark) => plain(T::Marks, "edit.what.mark_hits"),
+        C::Persist(crate::persist::PersistCmd::Mask(m)) => match m {
+            MaskCmd::Undo | MaskCmd::Redo | MaskCmd::Next | MaskCmd::Prev | MaskCmd::On(_) => None,
+            _ => plain(T::Mask, "edit.what.mask"),
+        },
+        C::ScaleAnalog { key, .. } => Some((T::Layout, "edit.what.line_look", Some(Moving::Scale(key.clone())))),
+        C::RenameChannel { .. }
+        | C::SetChannelColor { .. }
+        | C::SetChannelHeight { .. }
+        | C::HideChannel { .. }
+        | C::SetGlitchFilter { .. }
+        | C::SetAnalogRange { .. }
+        | C::SetAnalogProbe { .. }
+        | C::SetAnalogOffset { .. }
+        | C::SetAnalogUnit { .. }
+        | C::FitAnalog { .. }
+        | C::Autoset => plain(T::Layout, "edit.what.line_look"),
+        C::MoveRow { .. }
+        | C::MoveChannels { .. }
+        | C::MoveRowsBefore { .. }
+        | C::AddGroup { .. }
+        | C::RemoveGroup(_)
+        | C::CollapseGroup { .. }
+        | C::GroupClaim(_)
+        | C::AddBus { .. }
+        | C::RemoveBus(_)
+        | C::SetBusRadix { .. } => plain(T::Layout, "edit.what.rows"),
+        C::SetDerived { .. } => plain(T::Layout, "edit.what.threshold"),
+        C::SetMath { .. } => plain(T::Layout, "edit.what.math"),
+        C::Measure(m) => match m {
+            MeasureCmd::Lines(_) | MeasureCmd::Line { .. } => plain(T::Measures, "edit.what.measure_lines"),
+            MeasureCmd::Limit { .. } | MeasureCmd::LimitText { .. } | MeasureCmd::Setup(_) => {
+                plain(T::Measures, "edit.what.limits")
+            }
+            MeasureCmd::Levels(_)
+            | MeasureCmd::LineLevels { .. }
+            | MeasureCmd::LineLevelsText { .. }
+            | MeasureCmd::Shown { .. }
+            | MeasureCmd::Show { .. }
+            | MeasureCmd::Bus { .. }
+            | MeasureCmd::Custom(_)
+            | MeasureCmd::RemoveCustom(_) => plain(T::Measures, "edit.what.measure_items"),
+            MeasureCmd::On(_)
+            | MeasureCmd::Scope(_)
+            | MeasureCmd::NextFail
+            | MeasureCmd::PrevFail
+            | MeasureCmd::ShowFail(_) => None,
+        },
+        C::AddHint(_) | C::RemoveHint(_) | C::ClearHints => plain(T::Hints, "edit.what.hints"),
+        C::Pattern(p) => match p {
+            PatternCmd::Run | PatternCmd::Next | PatternCmd::Prev | PatternCmd::Show(_) | PatternCmd::Mark => None,
+            _ => plain(T::Pattern, "edit.what.pattern"),
+        },
+        C::Auto(a) => {
+            use crate::automation::AutoCmd as A;
+            match a {
+                A::Add(_) | A::Replace { .. } | A::Remove(_) | A::Enable { .. } | A::Import(_) => {
+                    plain(T::Rules, "edit.what.rules")
+                }
+                A::SetRules(_) | A::Export | A::ClearLog => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 impl Edits {
-    fn push_undo(&mut self, e: Edit) {
-        self.undo.push(e);
-        if self.undo.len() > MAX {
-            self.undo.remove(0);
+    fn push(to: &mut Vec<Edit>, e: Edit) {
+        to.push(e);
+        if to.len() > MAX {
+            to.remove(0);
         }
     }
 
     /// An edit made: kept to undo, what was undone let go. `moving`: a move that goes on (one edit while it does).
     pub(crate) fn made(&mut self, e: Edit, moving: Option<Moving>) {
-        if moving.is_some() && moving == self.moving {
-            return;
-        }
         self.moving = moving;
-        self.push_undo(e);
+        Self::push(&mut self.undo, e);
         self.redo.clear();
     }
 
-    /// Whether `c`, a marks edit going on with `moving`, continues the move recorded last (nothing to copy).
-    pub(crate) fn goes_on(&self, moving: Option<Moving>) -> bool {
-        moving.is_some() && moving == self.moving
+    /// Whether a move continues the move recorded last (nothing to copy).
+    pub(crate) fn goes_on(&self, moving: &Option<Moving>) -> bool {
+        moving.is_some() && *moving == self.moving
     }
 
-    /// The mask's edit undone by its own button: its entry moved to be done again.
-    pub(crate) fn mask_undone(&mut self) {
-        if let Some(i) = self.undo.iter().rposition(Edit::is_mask) {
-            self.undo.remove(i);
-        }
-        self.redo.push(Edit::Mask);
+    /// A drag ended: its next move is another edit.
+    pub(crate) fn drag_ended(&mut self) {
         self.moving = None;
     }
 
-    /// The mask's edit done again by its own button.
-    pub(crate) fn mask_redone(&mut self) {
-        if let Some(i) = self.redo.iter().rposition(Edit::is_mask) {
-            self.redo.remove(i);
-        }
-        self.push_undo(Edit::Mask);
-        self.moving = None;
+    /// How many edits of `tool` there are to undo and to do again.
+    pub fn count(&self, tool: Tool) -> (usize, usize) {
+        let n = |v: &[Edit]| v.iter().filter(|e| e.kept.tool() == tool).count();
+        (n(&self.undo), n(&self.redo))
     }
 
     /// Everything let go (another recording).
@@ -133,92 +245,176 @@ impl Edits {
 }
 
 impl Session {
-    /// A command, what it edits kept in the journal first (`Session::apply`); `Command::Undo` / `Redo` here.
+    /// A command, what it edits kept in the journal first (`Session::apply`); `Command::Undo` / `Redo`, the mask's
+    /// own and `EndDrag` here.
     pub(crate) fn apply_journaled(&mut self, cmd: Command) -> Result<Outcome, String> {
+        use crate::persist::PersistCmd;
         match cmd {
-            Command::Undo => return self.undo_edit(true).map(|()| Outcome::None),
-            Command::Redo => return self.undo_edit(false).map(|()| Outcome::None),
+            Command::Undo => return self.undo_edit(None, true).map(|()| Outcome::None),
+            Command::Redo => return self.undo_edit(None, false).map(|()| Outcome::None),
+            Command::EndDrag => {
+                self.edits.drag_ended();
+                return Ok(Outcome::None);
+            }
+            Command::Persist(PersistCmd::Mask(m @ (MaskCmd::Undo | MaskCmd::Redo))) => {
+                return self
+                    .undo_edit(Some(Tool::Mask), m == MaskCmd::Undo)
+                    .map(|()| Outcome::None);
+            }
             _ => {}
         }
-        let Some(moving) = marks_edit(&cmd) else {
+        let Some((tool, what, moving)) = journaled(&cmd) else {
             return self.apply_inner(cmd);
         };
-        let before = if self.edits.goes_on(moving) {
-            None
-        } else {
-            self.doc.as_ref().map(|d| Edit::Marks {
-                generation: d.generation,
-                markers: d.markers.clone(),
-                callouts: d.callouts.clone(),
-            })
-        };
+        if self.edits.goes_on(&moving) {
+            return self.apply_inner(cmd);
+        }
+        let generation = self.doc.as_ref().map(|d| d.generation);
+        let before = self.kept(tool);
         let r = self.apply_inner(cmd);
         if r.is_ok()
-            && let Some(e) = before
+            && let Some(kept) = before
+            && self.changed(&kept)
         {
-            self.edits.made(e, moving);
+            let generation = if tool == Tool::Rules { None } else { generation };
+            self.edits.made(Edit { what, generation, kept }, moving);
         }
         r
     }
 
-    /// The last edit undone (`undo`) or the one undone last done again.
-    fn undo_edit(&mut self, undo: bool) -> Result<(), String> {
-        let last = if undo {
-            self.edits.undo.last()
-        } else {
-            self.edits.redo.last()
-        };
-        match last {
-            None => Err(tr(if undo { "edit.no_undo" } else { "edit.no_redo" }, self.lang).into()),
-            Some(Edit::Mask) => {
-                let r = self.apply_mask(if undo { MaskCmd::Undo } else { MaskCmd::Redo });
-                if r.is_err() {
-                    // the mask kept nothing of it (let go past its own most): its entry too
-                    if undo {
-                        &mut self.edits.undo
-                    } else {
-                        &mut self.edits.redo
-                    }
-                    .pop();
+    /// A tool's part as it is now (None: the markers' without a recording).
+    fn kept(&self, tool: Tool) -> Option<Kept> {
+        Some(match tool {
+            Tool::Mask => Kept::Mask(Box::new(self.mask_file())),
+            Tool::Marks => {
+                let d = self.doc.as_ref()?;
+                Kept::Marks {
+                    markers: d.markers.clone(),
+                    callouts: d.callouts.clone(),
                 }
-                r
             }
-            Some(Edit::Marks { .. }) => {
-                let lang = self.lang;
-                let (from, to) = if undo {
-                    (&mut self.edits.undo, &mut self.edits.redo)
-                } else {
-                    (&mut self.edits.redo, &mut self.edits.undo)
-                };
-                let Some(Edit::Marks {
-                    generation,
-                    markers,
-                    callouts,
-                }) = from.pop()
-                else {
-                    unreachable!("the last is the markers'")
-                };
-                let Some(d) = self.doc.as_mut().filter(|d| d.generation == generation) else {
-                    return Err(tr("edit.other_recording", lang).into());
-                };
-                let was = Edit::Marks {
-                    generation,
-                    markers: std::mem::replace(&mut d.markers, markers),
-                    callouts: std::mem::replace(&mut d.callouts, callouts),
-                };
+            Tool::Layout => Kept::Layout(Box::new(self.layout.clone())),
+            Tool::Measures => Kept::Measures {
+                lines: self.measures.lines.clone(),
+                setup: Box::new(self.measures.setup.clone()),
+            },
+            Tool::Hints => Kept::Hints(self.hints.clone()),
+            Tool::Pattern => Kept::Pattern {
+                pattern: Box::new(self.pattern.pattern.clone()),
+                stages: self.pattern.stages.clone(),
+                scope: self.pattern.scope,
+            },
+            Tool::Rules => Kept::Rules {
+                rules: self.auto.rules.clone(),
+                states: self.auto.states.clone(),
+            },
+        })
+    }
+
+    /// Whether the part kept before differs from the tool's now (the markers': always taken as changed).
+    fn changed(&self, k: &Kept) -> bool {
+        match k {
+            Kept::Mask(f) => **f != self.mask_file(),
+            Kept::Marks { .. } => true,
+            Kept::Layout(l) => **l != self.layout,
+            Kept::Measures { lines, setup } => *lines != self.measures.lines || **setup != self.measures.setup,
+            Kept::Hints(h) => *h != self.hints,
+            Kept::Pattern { pattern, stages, scope } => {
+                **pattern != self.pattern.pattern || *stages != self.pattern.stages || *scope != self.pattern.scope
+            }
+            Kept::Rules { rules, .. } => *rules != self.auto.rules,
+        }
+    }
+
+    /// A part kept put back in place of the tool's now (what it was then returned, to go the other way).
+    fn put_back(&mut self, k: Kept) -> Result<Kept, String> {
+        let tool = k.tool();
+        let now = self.kept(tool).ok_or("no recording open")?;
+        match k {
+            Kept::Mask(f) => self.mask_put_back(&f),
+            Kept::Marks { markers, callouts } => {
+                let d = self.doc.as_mut().ok_or("no recording open")?;
+                d.markers = markers;
+                d.callouts = callouts;
                 d.markers.dirty = true;
                 if let TimeBase::Marker(id) = self.time_base
                     && d.markers.get(id).is_none()
                 {
                     self.time_base = TimeBase::Start;
                 }
-                to.push(was);
-                if to.len() > MAX {
-                    to.remove(0);
-                }
-                self.edits.moving = None;
-                Ok(())
             }
+            Kept::Layout(l) => {
+                self.apply_inner(Command::SetLayout(*l))?;
+            }
+            Kept::Measures { lines, setup } => {
+                self.measures.lines = lines;
+                self.apply_measure(MeasureCmd::Setup(*setup))?;
+            }
+            Kept::Hints(h) => {
+                self.hints = h;
+                if self.doc.is_some() {
+                    self.hints_changed()?;
+                }
+            }
+            Kept::Pattern { pattern, stages, scope } => {
+                self.pattern.pattern = *pattern;
+                self.pattern.stages = stages;
+                self.pattern.scope = scope;
+            }
+            Kept::Rules { rules, states } => self.rules_put_back(rules, states),
         }
+        Ok(now)
+    }
+
+    /// The last edit (of `tool`, the mask's own buttons; else of any) undone (`undo`) or the one undone last done
+    /// again.
+    pub(crate) fn undo_edit(&mut self, tool: Option<Tool>, undo: bool) -> Result<(), String> {
+        let lang = self.lang;
+        let from = if undo { &self.edits.undo } else { &self.edits.redo };
+        let Some(i) = from.iter().rposition(|e| tool.is_none_or(|t| e.kept.tool() == t)) else {
+            let k = match (tool, undo) {
+                (Some(_), true) => "mask.no_undo",
+                (Some(_), false) => "mask.no_redo",
+                (None, true) => "edit.no_undo",
+                (None, false) => "edit.no_redo",
+            };
+            return Err(tr(k, lang).into());
+        };
+        let e = if undo {
+            self.edits.undo.remove(i)
+        } else {
+            self.edits.redo.remove(i)
+        };
+        self.edits.moving = None;
+        if let Some(g) = e.generation
+            && self.doc.as_ref().map(|d| d.generation) != Some(g)
+        {
+            return Err(tr("edit.other_recording", lang).into());
+        }
+        let now = self.put_back(e.kept)?;
+        let back = Edit {
+            what: e.what,
+            generation: e.generation,
+            kept: now,
+        };
+        Edits::push(
+            if undo {
+                &mut self.edits.redo
+            } else {
+                &mut self.edits.undo
+            },
+            back,
+        );
+        Ok(())
+    }
+
+    /// What the next undo would undo (the edit's name, in the session's language), if any.
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.edits.undo.last().map(|e| tr(e.what, self.lang))
+    }
+
+    /// What the next redo would do again, if any.
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.edits.redo.last().map(|e| tr(e.what, self.lang))
     }
 }

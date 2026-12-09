@@ -622,6 +622,51 @@ impl Session {
         }
     }
 
+    /// The rules as they were before an edit put back (`undo`). A rule added or taken away: the later rules'
+    /// programs running and places marked follow its number, the one put back with its counts and log as they were;
+    /// a rule changed in place with its own; the others keep theirs.
+    pub(crate) fn rules_put_back(&mut self, rules: Vec<Rule>, states: Vec<RuleState>) {
+        let a = &mut self.auto;
+        let (now, then) = (a.rules.len(), rules.len());
+        let first = (0..now.min(then))
+            .find(|&i| a.rules[i] != rules[i])
+            .unwrap_or(now.min(then));
+        let marked = &mut a.seen.marked.1;
+        if then == now + 1 && a.rules[first..] == rules[first + 1..] {
+            // a rule taken away put back at `first`
+            #[cfg(feature = "native")]
+            a.running.inserted(first);
+            *marked = marked
+                .iter()
+                .map(|&(r, t)| (if r >= first { r + 1 } else { r }, t))
+                .collect();
+            let st = states.get(first).cloned().unwrap_or_default();
+            a.states.insert(first, st);
+        } else if now == then + 1 && a.rules[first + 1..] == rules[first..] {
+            // a rule added taken away
+            #[cfg(feature = "native")]
+            a.running.removed(first);
+            *marked = marked
+                .iter()
+                .filter(|(r, _)| *r != first)
+                .map(|&(r, t)| (if r > first { r - 1 } else { r }, t))
+                .collect();
+            a.states.remove(first);
+        } else if now == then {
+            for (i, st) in states.into_iter().enumerate() {
+                if a.rules[i] != rules[i] {
+                    a.states[i] = st;
+                }
+            }
+        } else {
+            // many at once (an import): as they were
+            a.states = states;
+            a.states.resize(then, RuleState::default());
+            marked.clear();
+        }
+        a.rules = rules;
+    }
+
     pub(crate) fn apply_auto(&mut self, c: AutoCmd) -> Result<Outcome, String> {
         let lang = self.lang;
         let tr = move |k| crate::text::tr(k, lang);

@@ -161,6 +161,15 @@ impl Programs {
         out
     }
 
+    /// A rule put in at `i` (one taken away put back): the numbers of those from it on one up.
+    pub fn inserted(&mut self, i: usize) {
+        for r in &mut self.running {
+            if r.rule >= i {
+                r.rule += 1;
+            }
+        }
+    }
+
     /// Rule `i` removed: its programs no longer told (they still end in their time), the later rules' numbers.
     pub fn removed(&mut self, i: usize) {
         self.running.retain(|r| r.rule != i);

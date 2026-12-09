@@ -271,8 +271,6 @@ pub struct Session {
     pub analysis_gen: u64,
     /// the rules of automated actions and what they did (`automation`; `Command::Auto`, `automate`)
     pub auto: crate::automation::Automation,
-    /// the mask's edits to undo and do again (`MaskCmd::Undo` / `Redo`)
-    pub mask_history: crate::mask::History,
     /// the edits of every tool to undo and do again, in order (`Command::Undo` / `Redo`; `undo`)
     pub edits: crate::undo::Edits,
     pub(crate) confirm: Option<Confirm>,
@@ -362,7 +360,6 @@ impl Session {
             bands: Default::default(),
             analysis_gen: 0,
             auto: Default::default(),
-            mask_history: Default::default(),
             edits: Default::default(),
             confirm: None,
             captured: None,
@@ -2251,7 +2248,7 @@ impl Session {
 
     /// The hints changed: kept with the recording (written with its markers), the part read again (unless buses
     /// asked for by hand are decoded in its place).
-    fn hints_changed(&mut self) -> Result<(), String> {
+    pub(crate) fn hints_changed(&mut self) -> Result<(), String> {
         let entry = self.hints_entry();
         let d = self.doc_mut()?;
         d.view_hints = Some(entry);
@@ -2735,7 +2732,7 @@ impl Session {
         match cmd {
             C::Quit => self.quit = true,
             // the journal's (`undo`), here only when one waited for the answer about an unsaved recording
-            c @ (C::Undo | C::Redo) => return self.apply_journaled(c),
+            c @ (C::Undo | C::Redo | C::EndDrag) => return self.apply_journaled(c),
             C::Unsaved(a) => return self.answer(a),
             C::OpenPath { path, part } => {
                 #[cfg(feature = "native")]

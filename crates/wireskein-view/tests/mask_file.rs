@@ -8,6 +8,7 @@ use wireskein_view::command::Command;
 use wireskein_view::mask::{MaskCmd, MaskFile, Polygon};
 use wireskein_view::persist::PersistCmd;
 use wireskein_view::stats::Scope;
+use wireskein_view::undo::Tool;
 use wireskein_view::{Session, Tick};
 
 const TICKS: Tick = 40_960;
@@ -373,7 +374,7 @@ fn the_mask_edits_undone_and_done_again() {
     // turning the test on and off is not an edit of the mask: nothing to undo
     s.apply(mask(MaskCmd::On(true))).unwrap();
     s.apply(mask(MaskCmd::Band(false))).unwrap();
-    assert_eq!(s.mask_history.undo.len(), 1);
+    assert_eq!(s.edits.count(Tool::Mask).0, 1);
     assert!(s.apply(mask(MaskCmd::Redo)).is_err());
     let square = Polygon(vec![[0.35, 0.3], [0.40, 0.3], [0.40, 0.7], [0.35, 0.7]]);
     s.apply(mask(MaskCmd::AddPolygon(square.clone()))).unwrap();
@@ -384,10 +385,10 @@ fn the_mask_edits_undone_and_done_again() {
         to: [0.30, 0.3],
     }))
     .unwrap();
-    assert_eq!(s.mask_history.undo.len(), 3);
+    assert_eq!(s.edits.count(Tool::Mask).0, 3);
     // a refused edit is not one
     assert!(s.apply(mask(MaskCmd::RemoveCorner { polygon: 3, corner: 0 })).is_err());
-    assert_eq!(s.mask_history.undo.len(), 3);
+    assert_eq!(s.edits.count(Tool::Mask).0, 3);
 
     // undone one at a time: the corner back, then the polygon gone (no sweep fails), then the band tested again
     s.apply(mask(MaskCmd::Undo)).unwrap();
@@ -410,16 +411,16 @@ fn the_mask_edits_undone_and_done_again() {
     assert_eq!(kept.polygons, vec![square.clone()]);
     // a new edit lets what was undone go
     s.apply(mask(MaskCmd::ClearPolygons)).unwrap();
-    assert!(s.mask_history.redo.is_empty());
+    assert!((s.edits.count(Tool::Mask).1 == 0));
     assert!(s.apply(mask(MaskCmd::Redo)).is_err());
     s.apply(mask(MaskCmd::Undo)).unwrap();
     assert_eq!(s.persist.mask.polygons, vec![square]);
 
     // at most UNDO_MAX kept
-    for k in 0..wireskein_view::mask::UNDO_MAX + 10 {
+    for k in 0..wireskein_view::undo::MAX + 10 {
         s.apply(mask(MaskCmd::YTol(Some(0.01 * (k + 1) as f64)))).unwrap();
     }
-    assert_eq!(s.mask_history.undo.len(), wireskein_view::mask::UNDO_MAX);
+    assert_eq!(s.edits.count(Tool::Mask).0, wireskein_view::undo::MAX);
 
     // another recording opened: its edits are not undone here
     let other = dir.join("b.wireskein");
@@ -430,8 +431,8 @@ fn the_mask_edits_undone_and_done_again() {
         part: 0,
     })
     .unwrap();
-    assert!(s.mask_history.undo.is_empty());
-    assert!(s.mask_history.redo.is_empty());
+    assert!((s.edits.count(Tool::Mask).0 == 0));
+    assert!((s.edits.count(Tool::Mask).1 == 0));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -517,5 +518,157 @@ fn the_edits_of_every_tool_undone_in_order() {
     .unwrap();
     assert!(s.edits.undo.is_empty());
     assert!(s.apply(Command::Undo).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_other_tools_edits_undone_and_a_drag_ended() {
+    use wireskein_view::automation::{Action, AutoCmd, Event, Rule};
+    use wireskein_view::limits::Quantity;
+    use wireskein_view::pattern::PatternCmd;
+    use wireskein_view::stats::MeasureCmd;
+    let dir = std::env::temp_dir().join(format!("wireskein-view-tools-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    let mut s = open_path(&path);
+    let label = |s: &Session| s.layout.style("K").and_then(|c| c.label.clone());
+
+    // the layout: a line renamed, a math line and a threshold line; the app's own layout put in place is not an edit
+    s.apply(Command::SetLayout(s.layout.clone())).unwrap();
+    assert!(s.edits.undo.is_empty());
+    s.apply(Command::RenameChannel {
+        key: "K".into(),
+        name: Some("flat".into()),
+    })
+    .unwrap();
+    s.apply(Command::SetMath {
+        name: Some("S".into()),
+        expr: "K + Q".into(),
+    })
+    .unwrap();
+    s.apply(Command::SetDerived {
+        name: None,
+        from: "Q".into(),
+        threshold: "0.5".into(),
+    })
+    .unwrap();
+    let digital = |s: &Session| s.doc.as_ref().unwrap().lines.len();
+    assert_eq!(digital(&s), 1);
+    assert_eq!(s.undo_name(), Some("Change a threshold line"));
+    // the measurements: a limit, the lines measured
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "Q".into(),
+        quantity: Quantity::Frequency,
+        min: "900".into(),
+        max: "1.1k".into(),
+    }))
+    .unwrap();
+    s.apply(Command::Measure(MeasureCmd::Lines(Some(vec!["Q".into()]))))
+        .unwrap();
+    // turning the table on: not an edit
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    // the pattern: a stage added
+    s.apply(Command::Pattern(PatternCmd::AddStage)).unwrap();
+    // a rule
+    s.apply(Command::Auto(AutoCmd::Add(Rule {
+        name: "n".into(),
+        on: Event::CaptureEnd,
+        at_least: None,
+        every: None,
+        times: None,
+        when: None,
+        then: vec![Action::Notify("x".into())],
+        enabled: true,
+    })))
+    .unwrap();
+    // the rules the app kept put in place: not an edit
+    s.apply(Command::Auto(AutoCmd::SetRules(s.auto.rules.clone()))).unwrap();
+    assert_eq!(s.edits.undo.len(), 7);
+    assert_eq!(s.undo_name(), Some("Change the rules"));
+
+    // undone in turn
+    s.apply(Command::Undo).unwrap();
+    assert!(s.auto.rules.is_empty() && s.auto.states.is_empty());
+    s.apply(Command::Undo).unwrap();
+    assert!(s.pattern.stages.is_empty());
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.measures.lines, None);
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.measures.setup.limit("Q", Quantity::Frequency), None);
+    s.apply(Command::Undo).unwrap();
+    assert!(s.layout.derived.is_empty());
+    assert_eq!(digital(&s), 0);
+    s.apply(Command::Undo).unwrap();
+    assert!(s.layout.math.is_empty());
+    assert!(!s.doc.as_ref().unwrap().analog.iter().any(|a| a.name == "S"));
+    assert_eq!(s.redo_name(), Some("Change a math line"));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(label(&s), None);
+    assert!(s.apply(Command::Undo).is_err());
+    // done again: the math line made again, the rule back
+    for _ in 0..7 {
+        s.apply(Command::Redo).unwrap();
+    }
+    assert_eq!(label(&s).as_deref(), Some("flat"));
+    assert!(s.doc.as_ref().unwrap().analog.iter().any(|a| a.name == "S"));
+    assert_eq!(digital(&s), 1);
+    assert!(s.measures.setup.limit("Q", Quantity::Frequency).is_some());
+    assert_eq!(s.pattern.stages.len(), 1);
+    assert_eq!(s.auto.rules.len(), 1);
+    assert_eq!(s.auto.states.len(), 1);
+
+    // a drag of an analog lane's scale: its moves one edit until the frontend says it ended
+    let range = |s: &Session| s.layout.style("Q").and_then(|c| c.range);
+    let at = s.edits.undo.len();
+    for _ in 0..3 {
+        s.apply(Command::ScaleAnalog {
+            key: "Q".into(),
+            zoom: 1.0,
+            at: 0.5,
+            pan: 0.1,
+        })
+        .unwrap();
+    }
+    s.apply(Command::EndDrag).unwrap();
+    let after_one = range(&s);
+    s.apply(Command::ScaleAnalog {
+        key: "Q".into(),
+        zoom: 1.0,
+        at: 0.5,
+        pan: 0.1,
+    })
+    .unwrap();
+    assert_eq!(s.edits.undo.len(), at + 2);
+    assert_eq!(s.undo_name(), Some("Change a line's look"));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(range(&s), after_one);
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(range(&s), None);
+
+    // two drags of one marker, the end said between: two edits
+    s.apply(Command::AddMarker {
+        t: Some(1000),
+        name: None,
+    })
+    .unwrap();
+    let id = s.doc.as_ref().unwrap().markers.iter().next().unwrap().id;
+    let t = |s: &Session| s.doc.as_ref().unwrap().markers.get(id).map(|m| m.t);
+    s.apply(Command::MoveMarker { id, t: 1500 }).unwrap();
+    s.apply(Command::MoveMarker { id, t: 2000 }).unwrap();
+    s.apply(Command::EndDrag).unwrap();
+    s.apply(Command::MoveMarker { id, t: 3000 }).unwrap();
+    assert_eq!(s.undo_name(), Some("Move a marker"));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(t(&s), Some(2000));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(t(&s), Some(1000));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(t(&s), None);
+    // the journal keeps at most its MAX, the mask's among them
+    for k in 0..wireskein_view::undo::MAX + 5 {
+        s.apply(mask(MaskCmd::YTol(Some(0.01 * (k + 1) as f64)))).unwrap();
+    }
+    assert_eq!(s.edits.count(Tool::Mask).0, wireskein_view::undo::MAX);
     std::fs::remove_dir_all(&dir).ok();
 }

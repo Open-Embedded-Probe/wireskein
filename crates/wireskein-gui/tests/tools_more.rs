@@ -686,7 +686,7 @@ fn the_mask_s_edits_undone_and_done_again_by_its_buttons() {
     press(&mut h, "Redo (2)");
     h.run_steps(2);
     assert_eq!(h.state().s.persist.mask.y_tol, Some(0.1));
-    assert_eq!(h.state().s.mask_history.redo.len(), 1);
+    assert_eq!(h.state().s.edits.count(wireskein_view::undo::Tool::Mask).1, 1);
     std::fs::remove_dir_all(&dir).ok();
 }
 

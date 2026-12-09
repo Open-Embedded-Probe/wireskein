@@ -2233,7 +2233,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Keep)));
         }
         // the mask's edits undone and done again (`MaskCmd::Undo` / `Redo`)
-        let (undo, redo) = (cx.s.mask_history.undo.len(), cx.s.mask_history.redo.len());
+        let (undo, redo) = cx.s.edits.count(wireskein_view::undo::Tool::Mask);
         for (n, key, c) in [(undo, "mask.undo", MaskCmd::Undo), (redo, "mask.redo", MaskCmd::Redo)] {
             let label = if n > 0 {
                 format!("{} ({n})", tr(cx, key))

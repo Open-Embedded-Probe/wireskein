@@ -132,10 +132,14 @@ pub enum Command {
     /// the app is to close: at once, or once the question about an unsaved recording is answered
     /// (`Session::take_quit`, `Session::confirm`)
     Quit,
-    /// the last edit undone, whichever tool made it: the mask's, the markers' or the callouts' (`undo::Edits`)
+    /// the last edit undone, whichever tool made it (`undo::Edits`: the mask, the markers and the callouts, the
+    /// lines' layout, the measurements table, the hints, the pattern, the rules)
     Undo,
     /// the edit undone last done again
     Redo,
+    /// a drag ended (a frontend sends it when a marker, a callout or an analog lane's scale is let go): its moves
+    /// one edit, the next drag of the same another
+    EndDrag,
     /// the answer to the question about an unsaved recording (`Session::confirm`)
     Unsaved(crate::session::Answer),
     /// the file given back to keep (`Outcome::File`) could not be written where it came from, `origin`: it changed

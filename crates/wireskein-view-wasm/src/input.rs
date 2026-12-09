@@ -324,6 +324,10 @@ impl WaveInput {
                         }
                         self.hist.clear();
                     }
+                    // a marker, a callout or an analog lane's scale let go: its moves one edit, the next drag another
+                    Some(Drag::Grab(Grab::Marker(_)) | Drag::Callout(..) | Drag::Analog(..)) => {
+                        cmds.push(Command::EndDrag)
+                    }
                     Some(_) => {}
                     None => {
                         if let Some((_, _, b, _)) = pressed {

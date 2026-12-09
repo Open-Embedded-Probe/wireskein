@@ -1734,6 +1734,10 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         }
     }
     if resp.drag_stopped() {
+        // a marker, a callout or an analog lane's scale let go: its moves one edit, the next drag another
+        if matches!(st.grab, Some(Grab::Marker(_))) || st.analog_drag.is_some() || st.callout_drag.is_some() {
+            cx.run(Command::EndDrag);
+        }
         let end = resp.interact_pointer_pos();
         if let (Some((x0, zoom)), Some(p)) = (st.select_from.take(), end) {
             let x1 = p.x - a.plot_l;
