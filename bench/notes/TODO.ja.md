@@ -83,19 +83,23 @@
     30 → 14・Rust 24 → 13。spivar-1035・1037 が直った）。§72 の確かめの組で新しく出た spimulti-1053 + xtalk 0.3:01
     （組の選択ごとに、フレームの中で平らなおとりのクロックを共通のデータ線として配る）は、調整用に spi-multi-xtalk を
     種 160 まで広げて同じ形（107・113・125）を出し、データの見方で平らな自分のデータ線も外して直した（§73、調整用の
-    focus の誤確定 Python 16 → 6・Rust 14 → 9、確かめの組 Python 20 → 14・Rust 20 → 14）。残り: 確かめの組の
-    spivar-1021（Rust、正解にない選択）、spixtalk-1090（データに余分な線）、spimulti-1037 + xtalk 0.3（Rust の params）、
-    spixtalk-1095・spixtalk/multi-1095（Python、自走のクロックと CS を I2C: 語が 0x1FF と 0x000 だけで static_data に
-    掛からない。調整用の spixtalk/multi[0:100] には出ず、直していない）、mixed-1063 + xtalk 0.3:01（Python、別のバスの
-    CS を点数 0.198 の読みのまま shared_buses が二つ目の相手に取る。調整用に出ていない）、spicsx・lowrate の 1002・1035
-    ほか、spimulti-1102・1125・1146 + xtalk 0.3:01。調整用の spicsx-59・lowrate-59（窓のない選択と
-    `ROLE_CS_FEWER`）・lowrate-31（92 %）、spivar-160（Rust）・178・208、mixed-363、spixtalk-40・91・113、
-    spimulti-46・spixtalk/multi-94・spixtalk-189（Rust）。
+    focus の誤確定 Python 16 → 6・Rust 14 → 9、確かめの組 Python 20 → 14・Rust 20 → 14）。§74: `ROLE_CS_FEWER` を
+    外し、フレームから見つけた選択はその水準の窓の SELECT_USED にフレームを持つことにした（spicsx-59・lowrate-59 が
+    直った）。spi-xtalk の spixtalk/multi を種 300 に広げた（調整用 Python 12 → 9・Rust 16 → 14、確かめの組 Python 15 → 14・Rust 16 → 16）。
+    残り: 確かめの組の spixtalk-1095・spixtalk/multi-1095（Python の I2C、自走のクロックと CS。調整用の
+    spixtalk/multi[0:300] にも出ない）、mixed-1063 + xtalk 0.3:01（Python、点数 0.198 の二つ目の相手。調整用に出ない）、
+    spimulti-1037 + xtalk 0.3（Rust の params、作り直しの見方で D3 の相手だけ mode 2 に読み、共有のバスの中で mode が
+    揃わない）、spivar-1021（Rust）、spixtalk-1090。調整用の lowrate-31（窓がフレームの 92 %）、spivar-160（Rust）・208、
+    mixed-363、spixtalk/multi-187・280（Python）、spixtalk/multi-94・147・277・284・spimulti-46・spixtalk-189（Rust、
+    バスと同じ速さの自走のクロックを相手ごとのデータに。§74 で cap の外の data_kept を試し spimulti-132 が戻ったので
+    外した）。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
-  - §70 の調整用の組に残るもの（§72 で調べた）: audio-31・98 + bounce 0.1（ビットクロックの見方が周期を足し落とし、WS の
-    Run が 31〜34 で規則性 < 0.9。audio-98 は Python が 1 フレームを囲むおとりの CS で SPI を確定）、canfd-29 + spike
+  - §70 の調整用の組に残るもの: audio-31・98 + bounce 0.1 は §74 で WS / FS の規則性を時間で見る（各 Run の長さが
+    最頻の ±1 ビット、時間が半ビット以内、変わり目はその線の標本化の直前の辺の後の最初の変化）ようにして I2S が
+    読めるようになった（点数は最頻の長さちょうどの割合のまま。Python は曖昧、Rust は有力）。残りは audio-98 で
+    Python が 1 フレームを囲むおとりの CS で SPI を確定すること、canfd-29 + spike
     0.02・pulse-lowrate-11 + spike 0.1（バーストのクロックのおとりを 1-Wire / UART の有力）。
 - （済み、2026-12-08、rust-plan §68）**Rust の SPI の 3 本以上のデータ線の組に、おとりの線が入る**: 調整用に spi-xtalk
   （SPI のクロストークを受ける自走のクロックが隣）を足し、そこで選んだ: 読みのデータ線ごとに、見方の線がそのままの線と
