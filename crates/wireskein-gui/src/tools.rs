@@ -46,6 +46,8 @@ pub struct ToolsUi {
     pub persist_holdoff: Option<String>,
     /// the mask's reaches (up and down, each side) as typed, until sent
     pub mask_tol: [Option<String>; 2],
+    /// a polygon of the mask being drawn: its corners so far (across the sweep, value), None while none is
+    pub mask_draw: Option<Vec<[f64; 2]>>,
 }
 
 /// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
@@ -1948,6 +1950,48 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Keep)));
         }
     });
+    // the polygons drawn by hand where the line must not go: drawn by clicks on the grid, closed or let go; the band
+    // tested too or not
+    if set.mask.on {
+        ui.horizontal_wrapped(|ui| {
+            let mut band = set.mask.band;
+            if ui.checkbox(&mut band, tr(cx, "mask.band")).changed() {
+                cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Band(band))));
+            }
+            match cx.t.tools.mask_draw.as_ref().map(Vec::len) {
+                None => {
+                    if ui.small_button(tr(cx, "mask.draw")).clicked() {
+                        cx.t.tools.mask_draw = Some(vec![]);
+                    }
+                }
+                Some(n) => {
+                    ui.label(RichText::new(tr(cx, "mask.drawing")).color(pal.dim).small());
+                    if ui
+                        .add_enabled(n >= 3, egui::Button::new(tr(cx, "mask.close")).small())
+                        .clicked()
+                        && let Some(p) = cx.t.tools.mask_draw.take()
+                    {
+                        cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::AddPolygon(
+                            wireskein_view::mask::Polygon(p),
+                        ))));
+                    }
+                    if ui.small_button(tr(cx, "mask.cancel")).clicked() {
+                        cx.t.tools.mask_draw = None;
+                    }
+                }
+            }
+            let n = set.mask.polygons.len();
+            if n > 0
+                && ui
+                    .small_button(format!("{} ({n})", tr(cx, "mask.clear_polygons")))
+                    .clicked()
+            {
+                cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::ClearPolygons)));
+            }
+        });
+    } else {
+        cx.t.tools.mask_draw = None;
+    }
     match cx.s.persist_view() {
         None => {
             ui.label(RichText::new(tr(cx, "persist.none")).color(pal.dim));
@@ -1993,9 +2037,22 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
             let w = ui.available_width().max(160.0);
             let h = (w / 2.0).clamp(100.0, 400.0);
-            let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::hover());
+            let drawing = cx.t.tools.mask_draw.is_some();
+            let (resp, painter) =
+                ui.allocate_painter(vec2(w, h), if drawing { Sense::click() } else { Sense::hover() });
             let r = resp.rect;
             painter.rect_filled(r, 2.0, pal.lane_alt);
+            // a corner of the polygon being drawn: where the grid is clicked, across the sweep and as a value
+            if drawing
+                && resp.clicked()
+                && let Some(p) = resp.interact_pointer_pos()
+                && let Some(corners) = cx.t.tools.mask_draw.as_mut()
+                && corners.len() < wireskein_view::mask::CORNERS_MAX
+            {
+                let x = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
+                let y = ((p.y - r.top()) / r.height()) as f64;
+                corners.push([x, v.hi - y * (v.hi - v.lo)]);
+            }
             // a cell a pixel or so: the grid asked for as large as it is drawn (counted again the next frame), so the
             // texture is not stretched into steps
             let ppp = ui.ctx().pixels_per_point();
@@ -2029,7 +2086,9 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             // made again only for other sweeps)
             if let Some(m) = &v.mask {
                 let stroke = egui::Stroke::new(1.0, pal.pass.gamma_multiply(0.8));
-                for edge in [&m.band.lo, &m.band.hi] {
+                // the band's edges only while it is tested (the polygons alone: none)
+                let edges: &[&Vec<f64>] = if set.mask.band { &[&m.band.lo, &m.band.hi] } else { &[] };
+                for edge in edges {
                     let pts: Vec<egui::Pos2> = edge
                         .iter()
                         .enumerate()
@@ -2063,6 +2122,26 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     };
                     painter.image(ftex.id(), r, uv, egui::Color32::WHITE);
+                }
+            }
+            // the polygons (closed, in the failing colour) and the one being drawn (its corners so far)
+            let at = |&[x, y]: &[f64; 2]| {
+                pos2(
+                    r.left() + x as f32 * r.width(),
+                    r.top() + v.y_of(y).clamp(-0.02, 1.02) as f32 * r.height(),
+                )
+            };
+            if set.mask.on {
+                for p in &set.mask.polygons {
+                    let pts: Vec<egui::Pos2> = p.0.iter().map(at).collect();
+                    painter.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.5, pal.fail)));
+                }
+            }
+            if let Some(corners) = &cx.t.tools.mask_draw {
+                let pts: Vec<egui::Pos2> = corners.iter().map(at).collect();
+                painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(1.0, pal.warn)));
+                for p in pts {
+                    painter.circle_filled(p, 2.5, pal.warn);
                 }
             }
             // the crossing (the trigger) at the middle, its level across where it is on the grid; the sweep's ends'

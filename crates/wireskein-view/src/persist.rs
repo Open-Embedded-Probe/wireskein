@@ -414,8 +414,15 @@ struct Key {
     holdoff: Option<u64>,
     scale: Option<(u64, u64)>,
     grid: (usize, usize),
-    /// the mask's reaches and the band kept, when it is on
-    mask: Option<(Option<u64>, Option<u64>, Option<crate::mask::Band>)>,
+    /// the mask's reaches, the band kept, whether the band is tested and the polygons, when it is on
+    #[allow(clippy::type_complexity)]
+    mask: Option<(
+        Option<u64>,
+        Option<u64>,
+        Option<crate::mask::Band>,
+        bool,
+        Vec<crate::mask::Polygon>,
+    )>,
 }
 
 /// The last sweeps counted, kept until what they were made from changes.
@@ -473,7 +480,13 @@ impl Session {
             grid,
             mask: set.mask.on.then(|| {
                 let m = &set.mask;
-                (m.y_tol.map(f64::to_bits), m.x_tol.map(f64::to_bits), m.kept.clone())
+                (
+                    m.y_tol.map(f64::to_bits),
+                    m.x_tol.map(f64::to_bits),
+                    m.kept.clone(),
+                    m.band,
+                    m.polygons.clone(),
+                )
             }),
         };
         let mut g = self.persist_cache.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -528,7 +541,17 @@ impl Session {
                         }
                     }
                 };
-                let t = test(&shown, &starts, width, k1, (&band.lo, &band.hi), [lo, hi], grid);
+                let t = test(
+                    &shown,
+                    &starts,
+                    width,
+                    k1,
+                    (&band.lo, &band.hi),
+                    m.band,
+                    &m.polygons,
+                    [lo, hi],
+                    grid,
+                );
                 MaskView {
                     kept: m.kept.is_some(),
                     other_span: m.kept.is_some() && (band.span - span).abs() > span * 0.01,

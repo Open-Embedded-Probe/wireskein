@@ -177,6 +177,9 @@ fn persist(s: &Session) -> Value {
             "truncated": v.truncated,
             "slope": v.slope,
             "level": v.level_text(),
+            // the grid's top and bottom as shown (a click on it as a value)
+            "lo": v.lo,
+            "hi": v.hi,
             "held": v.held,
             "holdoff": (v.holdoff > 0.0).then(|| wireskein_view::time::fmt_time(v.holdoff / tick_hz)),
             // the level's place down the grid, 0 at its top (None: outside it)
@@ -191,8 +194,25 @@ fn persist(s: &Session) -> Value {
                         let _ = write!(band, "{}{:.1} {y}", if c == 0 { 'M' } else { 'L' }, c as f64 + 0.5);
                     }
                 }
+                // the polygons as SVG paths on the same grid (closed)
+                let polygons: Vec<String> = set
+                    .mask
+                    .polygons
+                    .iter()
+                    .map(|p| {
+                        let mut d = String::new();
+                        for (i, &[x, y]) in p.0.iter().enumerate() {
+                            let y = (v.y_of(y).clamp(-0.02, 1.02) * 1000.0).round();
+                            let _ = write!(d, "{}{:.1} {y}", if i == 0 { 'M' } else { 'L' }, x * v.cols as f64);
+                        }
+                        d.push('Z');
+                        d
+                    })
+                    .collect();
                 json!({
                     "count": m.count_text(),
+                    "polygons": polygons,
+                    "band_on": set.mask.band,
                     "tested": m.tested,
                     "failed": m.failed,
                     "kept": m.kept,
@@ -216,6 +236,8 @@ fn persist(s: &Session) -> Value {
             "y_tol": set.mask.y_tol,
             "x_tol": set.mask.x_tol.map(|x| wireskein_view::time::fmt_time(x).replace(' ', "")),
             "kept": set.mask.kept.is_some(),
+            "band": set.mask.band,
+            "polygons": set.mask.polygons.len(),
         },
         "on": set.on,
         "lines": lines,

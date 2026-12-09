@@ -10,7 +10,7 @@ use wireskein_gui::App;
 use wireskein_gui::app::Tab;
 use wireskein_gui::args::Args;
 use wireskein_view::command::Command;
-use wireskein_view::mask::MaskCmd;
+use wireskein_view::mask::{MaskCmd, Polygon};
 use wireskein_view::persist::{PersistCmd, YScale};
 use wireskein_view::stats::Scope;
 use wireskein_view::xy::{TIME_COLORS, XyCmd};
@@ -177,6 +177,29 @@ fn the_persistence_and_xy_panels_drawn() {
         "outside with the holdoff: {held} (without: {outside})"
     );
     app.s.apply(Command::Persist(PersistCmd::Holdoff(None))).unwrap();
+    // a polygon drawn by hand over the whole height of a strip a twentieth of the sweep wide, the band not tested:
+    // every sweep goes through it and fails; its outline and the samples in it in the failing colour, the band's
+    // edges gone
+    let (lo, hi) = (v.lo, v.hi);
+    for c in [
+        MaskCmd::Band(false),
+        MaskCmd::AddPolygon(Polygon(vec![[0.55, lo], [0.60, lo], [0.60, hi], [0.55, hi]])),
+    ] {
+        app.s.apply(Command::Persist(PersistCmd::Mask(c))).unwrap();
+    }
+    let m = app.s.persist_view().unwrap().mask.clone().unwrap();
+    assert_eq!(m.failed, m.tested, "{}", m.count_text());
+    let pic = app.panel_image(&Tab::Persist, (720.0, 560.0), 1.0);
+    keep("persist-polygon.png", &pic);
+    let (px, _, _) = &pic;
+    let in_polygon = count(px, pal.fail, 60);
+    assert!(
+        in_polygon > outside,
+        "in the polygon: {in_polygon} (outside the band: {outside})"
+    );
+    for c in [MaskCmd::ClearPolygons, MaskCmd::Band(true)] {
+        app.s.apply(Command::Persist(PersistCmd::Mask(c))).unwrap();
+    }
     // S against C over the whole part, coloured by time, the cursors on two points
     for c in [
         XyCmd::X(Some("S".into())),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use wireskein_view::analog::AnalogLine;
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::document::{Document, Source};
-use wireskein_view::mask::{MaskCmd, X_COLS_DEFAULT};
+use wireskein_view::mask::{MaskCmd, Polygon, X_COLS_DEFAULT};
 use wireskein_view::persist::{COLS, PersistCmd, ROWS, Slope, YScale};
 use wireskein_view::stats::Scope;
 use wireskein_view::{Session, Tick};
@@ -317,6 +317,51 @@ fn a_holdoff_keeps_the_glitch_from_starting_a_sweep() {
     s.apply(Command::Persist(PersistCmd::Holdoff(Some(0.0)))).unwrap();
     assert_eq!(s.persist.holdoff, None);
     assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 3);
+}
+
+#[test]
+fn a_polygon_drawn_where_the_line_must_not_go() {
+    let mut s = open();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    // the glitch (0.5 at 7250) is 0.375 across the sweep about the rise at 7500 and 0.875 across the one about 6500:
+    // a box about the first, the band not tested: that sweep alone fails, its one sample (0 outside: in a polygon)
+    let square = |x0: f64, x1: f64, y0: f64, y1: f64| Polygon(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    s.apply(mask(MaskCmd::Band(false))).unwrap();
+    s.apply(mask(MaskCmd::AddPolygon(square(0.35, 0.40, 0.3, 0.7))))
+        .unwrap();
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((m.tested, m.failed, m.fail_samples), (39, 1, 1));
+    assert_eq!(m.fails[0].at, 7500.0);
+    assert_eq!(m.fails[0].worst, 0.0);
+    // a second about the other: both; with the band too, the same two sweeps, how far outside from the band
+    s.apply(mask(MaskCmd::AddPolygon(square(0.85, 0.90, 0.3, 0.7))))
+        .unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 2);
+    s.apply(mask(MaskCmd::Band(true))).unwrap();
+    let v = s.persist_view().unwrap();
+    let m = v.mask.as_ref().unwrap();
+    assert_eq!((m.failed, m.fail_samples), (2, 2));
+    assert!(m.fails.iter().all(|f| (f.worst - 0.45).abs() < 1e-9));
+    // one over the line's high level (every sweep's samples there), the band off: all fail
+    s.apply(mask(MaskCmd::Band(false))).unwrap();
+    s.apply(mask(MaskCmd::AddPolygon(square(0.55, 0.60, 0.9, 1.1))))
+        .unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 39);
+    // taken away (the last), then refused: too few corners, a corner off the sweep, one that is not there
+    s.apply(mask(MaskCmd::RemovePolygon(2))).unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 2);
+    assert!(
+        s.apply(mask(MaskCmd::AddPolygon(Polygon(vec![[0.1, 0.0], [0.2, 0.0]]))))
+            .is_err()
+    );
+    assert!(s.apply(mask(MaskCmd::AddPolygon(square(0.9, 1.2, 0.0, 1.0)))).is_err());
+    assert!(s.apply(mask(MaskCmd::RemovePolygon(5))).is_err());
+    assert_eq!(s.persist.mask.polygons.len(), 2);
+    // all gone, the band off: none tested fails
+    s.apply(mask(MaskCmd::ClearPolygons)).unwrap();
+    assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 0);
 }
 
 #[test]

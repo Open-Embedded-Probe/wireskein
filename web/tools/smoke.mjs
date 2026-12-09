@@ -408,6 +408,34 @@ function check(ok, what) {
   await page.click('button[data-mask-free]');
   await typeIn('input[data-mask-y]', '1000');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.y_tol === 1000 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: a wide band, none failed');
+  // a polygon drawn by hand: four corners clicked on the grid (a strip a twentieth of the sweep wide, nearly its whole
+  // height: every sweep goes through it), closed; its path drawn, the sweeps failing in it though the band is wide;
+  // the band let go (its edges not drawn); the polygons removed: none failed
+  await page.click('button[data-mask-draw]');
+  await until(() => page.evaluate(() => !!document.querySelector('button[data-mask-close]')));
+  for (const [x, y] of [[0.55, 0.02], [0.6, 0.02], [0.6, 0.98], [0.55, 0.98]]) {
+    await page.evaluate(([x, y]) => {
+      const g = document.querySelector('.persist');
+      const r = g.getBoundingClientRect();
+      g.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + x * r.width, clientY: r.top + y * r.height }));
+    }, [x, y]);
+  }
+  check(await until(() => page.evaluate(() => !!document.querySelector('.persist svg.band path.drawn') && !document.querySelector('button[data-mask-close]').disabled)), 'mask: a polygon\'s corners drawn');
+  await page.click('button[data-mask-close]');
+  check(
+    await until(() =>
+      page.evaluate(() => {
+        const p = window.__wsk.state()?.tools?.persist;
+        return p?.mask?.polygons === 1 && p?.view?.mask?.failed > 0 && p?.view?.mask?.failed === p?.view?.mask?.tested && !!document.querySelector('.persist svg.band path.polygon');
+      }),
+    ),
+    'mask: a polygon drawn, the sweeps through it failed',
+  );
+  await page.click('input[data-mask-band]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false && document.querySelectorAll('.persist svg.band path').length === 1)), 'mask: the band let go, the polygon alone');
+  await page.click('button[data-mask-clear]');
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.polygons === 0 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: the polygons removed');
+  await page.click('input[data-mask-band]');
   await page.click('input[data-mask-on]');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));

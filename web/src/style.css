@@ -799,6 +799,19 @@ table.pattern button {
   opacity: 0.8;
   vector-effect: non-scaling-stroke;
 }
+/* the mask's polygons drawn by hand (the line must not go in them), and the one being drawn */
+.persist svg.band path.polygon {
+  stroke: var(--err);
+  stroke-width: 1.5;
+  fill: var(--err);
+  fill-opacity: 0.12;
+}
+.persist svg.band path.drawn {
+  stroke: var(--warn);
+}
+.persist.drawing {
+  cursor: crosshair;
+}
 /* the trigger's level across the grid, its edge and value on it at the left */
 .persist .level {
   position: absolute;

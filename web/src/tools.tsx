@@ -1228,6 +1228,29 @@ export function PersistPanel() {
     cmd({ Persist: { GridFor: { width, height } } });
   });
   onCleanup(() => fit.disconnect());
+  // a polygon of the mask being drawn: its corners so far (across the sweep 0 to 1, a value), null while none is
+  const [drawing, setDrawing] = createSignal<[number, number][] | null>(null);
+  const corner = (e: MouseEvent) => {
+    const d = drawing();
+    const w = v();
+    if (!d || !w || d.length >= 256) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
+    const y = (e.clientY - r.top) / r.height;
+    setDrawing([...d, [x, w.hi - y * (w.hi - w.lo)]]);
+  };
+  const close = () => {
+    const d = drawing();
+    setDrawing(null);
+    if (d && d.length >= 3) cmd({ Persist: { Mask: { AddPolygon: d } } });
+  };
+  // the corners drawn so far on the grid's SVG (its columns across, 1000 down)
+  const drawn = () => {
+    const w = v();
+    const d = drawing();
+    if (!w || !d) return '';
+    return d.map(([x, y], i) => `${i ? 'L' : 'M'}${(x * w.cols).toFixed(1)} ${Math.round(((w.hi - y) / (w.hi - w.lo)) * 1000)}`).join('');
+  };
   let canvas: HTMLCanvasElement | undefined;
   // the samples outside the mask's band, in the failing colour, over the sweeps
   let fails: HTMLCanvasElement | undefined;
@@ -1378,6 +1401,35 @@ export function PersistPanel() {
           </Show>
         </Show>
       </div>
+      <Show when={p()?.mask?.on}>
+        <div class="row wrap">
+          <label>
+            <input type="checkbox" data-mask-band checked={p()?.mask?.band !== false} onChange={(e) => cmd({ Persist: { Mask: { Band: e.currentTarget.checked } } })} />{' '}
+            {t('mask.band')}
+          </label>
+          <Show
+            when={drawing()}
+            fallback={
+              <button class="small" data-mask-draw onClick={() => setDrawing([])}>
+                {t('mask.draw')}
+              </button>
+            }
+          >
+            <Dim>{t('mask.drawing')}</Dim>
+            <button class="small" data-mask-close disabled={(drawing()?.length ?? 0) < 3} onClick={close}>
+              {t('mask.close')}
+            </button>
+            <button class="small" data-mask-cancel onClick={() => setDrawing(null)}>
+              {t('mask.cancel')}
+            </button>
+          </Show>
+          <Show when={(p()?.mask?.polygons ?? 0) > 0}>
+            <button class="small" data-mask-clear onClick={() => cmd({ Persist: { Mask: 'ClearPolygons' } })}>
+              {t('mask.clear_polygons')} ({p()?.mask?.polygons})
+            </button>
+          </Show>
+        </div>
+      </Show>
       <Show when={v()} fallback={<Dim>{t('persist.none')}</Dim>}>
         <div class="row wrap">
           <span data-persist-sweeps={v().sweeps}>
@@ -1420,12 +1472,18 @@ export function PersistPanel() {
             </Show>
           </div>
         </Show>
-        <div class="persist" ref={(el: HTMLDivElement) => fit.observe(el)}>
+        <div class={['persist', { drawing: !!drawing() }]} ref={(el: HTMLDivElement) => fit.observe(el)} onClick={corner}>
           <canvas ref={canvas} />
           <canvas ref={fails} class="fails" />
           <Show when={v().mask}>
             <svg class="band" viewBox={`0 0 ${v().cols} 1000`} preserveAspectRatio="none">
-              <path d={v().mask.band} />
+              <Show when={v().mask.band_on}>
+                <path d={v().mask.band} />
+              </Show>
+              <For each={v().mask.polygons ?? []}>{(d: string) => <path class="polygon" d={d} />}</For>
+              <Show when={drawing()}>
+                <path class="drawn" d={drawn()} />
+              </Show>
             </svg>
           </Show>
           <div class="mid" />

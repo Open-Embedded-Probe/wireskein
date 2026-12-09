@@ -2,7 +2,9 @@
 //! allowed in, over the sweep's time, and each sweep tested against it. The band is made from the sweeps themselves
 //! (each column's median of their values at its middle, as the line usually goes; widened by `x_tol` each side and
 //! by `y_tol` up and down: `band_of`), or kept from a range that is known to be good and tested elsewhere
-//! (`MaskCmd::Keep`). A sweep with a sample outside the band fails; the failed sweeps are counted, their samples
+//! (`MaskCmd::Keep`); and polygons drawn by hand where the line must not go (`MaskSet::polygons`: a sample in one
+//! fails its sweep, as an oscilloscope's mask; with the band or alone, `MaskSet::band`). A sweep with a sample outside
+//! the band fails; the failed sweeps are counted, their samples
 //! outside drawn on the persistence grid and gone through on the waveform (`MaskCmd::Next` / `Prev`).
 //!
 //! Worked out with the sweeps (`Session::persist_view`), kept until they or the mask's settings change.
@@ -13,6 +15,31 @@ use serde::{Deserialize, Serialize};
 
 /// The most failed sweeps listed (the count goes on past it).
 pub const FAILS_MAX: usize = 4096;
+/// The most polygons, and the most corners of one.
+pub const POLYGONS_MAX: usize = 32;
+pub const CORNERS_MAX: usize = 256;
+
+/// A polygon the line must not go into, drawn by hand on the persistence grid: its corners in order, each across the
+/// sweep (0 its left end, 0.5 the crossing, 1 its right end) and its value as shown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Polygon(pub Vec<[f64; 2]>);
+
+impl Polygon {
+    /// Whether the point (across the sweep, value) is inside it (even-odd: a side crossed by a ray to the right).
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        let p = &self.0;
+        let mut inside = false;
+        let mut j = p.len().wrapping_sub(1);
+        for i in 0..p.len() {
+            let ([xi, yi], [xj, yj]) = (p[i], p[j]);
+            if (yi > y) != (yj > y) && x < xj + (y - yj) / (yi - yj) * (xi - xj) {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+}
 /// The columns the band reaches each side unless a time is set (on the grid of `COLS` columns; on another, as much
 /// of the sweep: `x_cols_default`), and the most it can (an eighth of the columns: `x_cols_max`).
 pub const X_COLS_DEFAULT: usize = 2;
@@ -50,7 +77,7 @@ pub fn resample(edge: &[f64], cols: usize, up: bool) -> Vec<f64> {
 }
 
 /// The mask test's settings (`PersistCmd::Mask`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaskSet {
     /// whether the sweeps are tested
     pub on: bool,
@@ -63,6 +90,29 @@ pub struct MaskSet {
     /// a band kept, tested against in place of the one made from the sweeps now
     #[serde(default)]
     pub kept: Option<Band>,
+    /// whether the band is tested (off: the polygons alone)
+    #[serde(default = "yes")]
+    pub band: bool,
+    /// the polygons the line must not go into
+    #[serde(default)]
+    pub polygons: Vec<Polygon>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for MaskSet {
+    fn default() -> Self {
+        MaskSet {
+            on: false,
+            y_tol: None,
+            x_tol: None,
+            kept: None,
+            band: true,
+            polygons: vec![],
+        }
+    }
 }
 
 /// A band: each column's least and most allowed (as shown), over a sweep of `span` ticks of a line.
@@ -93,6 +143,13 @@ pub enum MaskCmd {
     /// the waveform centred on the next (after the view's middle) or the previous failed sweep, its zoom kept
     Next,
     Prev,
+    /// the band tested or not (the polygons alone)
+    Band(bool),
+    /// a polygon drawn (3 to `CORNERS_MAX` corners, each across the sweep 0 to 1 and a value as shown)
+    AddPolygon(Polygon),
+    /// a polygon taken away (its index), or all of them
+    RemovePolygon(usize),
+    ClearPolygons,
 }
 
 /// A failed sweep: the tick of its crossing (its middle), its samples outside the band and the most one was outside.
@@ -233,13 +290,17 @@ pub struct Tested {
 }
 
 /// Each sweep about `starts` (`w` samples, the samples before `k1`) tested: a sample outside the band of its column
-/// fails it. The grid `cols` × `rows`, as the band's columns.
+/// (`band`: else none) or inside one of `polygons` fails it (how far outside: from the band; 0 in a polygon only).
+/// The grid `cols` × `rows`, as the band's columns.
+#[allow(clippy::too_many_arguments)]
 pub fn test(
     value: &dyn Fn(usize) -> f64,
     starts: &[usize],
     w: f64,
     k1: usize,
     (lo, hi): (&[f64], &[f64]),
+    band: bool,
+    polygons: &[Polygon],
     grid: [f64; 2],
     (cols, rows): (usize, usize),
 ) -> Tested {
@@ -264,11 +325,14 @@ pub fn test(
             if !v.is_finite() {
                 continue;
             }
-            let col = col_of(across(k, c, w), cols);
-            let off = if v < lo[col] {
+            let x = across(k, c, w);
+            let col = col_of(x, cols);
+            let off = if band && v < lo[col] {
                 lo[col] - v
-            } else if v > hi[col] {
+            } else if band && v > hi[col] {
                 v - hi[col]
+            } else if polygons.iter().any(|p| p.contains(x, v)) {
+                0.0
             } else {
                 continue;
             };
@@ -345,6 +409,27 @@ impl Session {
                 self.persist.mask.kept = Some(band);
             }
             MaskCmd::Free => m.kept = None,
+            MaskCmd::Band(on) => m.band = on,
+            MaskCmd::AddPolygon(p) => {
+                let ok = (3..=CORNERS_MAX).contains(&p.0.len())
+                    && p.0
+                        .iter()
+                        .all(|[x, y]| x.is_finite() && y.is_finite() && (0.0..=1.0).contains(x));
+                if !ok {
+                    return Err(tr("mask.bad_polygon").to_string());
+                }
+                if m.polygons.len() >= POLYGONS_MAX {
+                    return Err(format!("{} ({POLYGONS_MAX})", tr("mask.too_many_polygons")));
+                }
+                m.polygons.push(p);
+            }
+            MaskCmd::RemovePolygon(i) => {
+                if i >= m.polygons.len() {
+                    return Err(format!("{}: {i}", tr("mask.no_polygon")));
+                }
+                m.polygons.remove(i);
+            }
+            MaskCmd::ClearPolygons => m.polygons.clear(),
             MaskCmd::Next | MaskCmd::Prev => {
                 let v = self.persist_view().ok_or_else(|| tr("persist.none").to_string())?;
                 let mv = v.mask.as_ref().ok_or_else(|| tr("mask.none").to_string())?;
@@ -391,7 +476,17 @@ mod tests {
         assert!(near((lo[3 * q], hi[3 * q]), (-0.05, 0.05)));
         assert!(near((lo[COLS / 2], hi[COLS / 2]), (-0.05, 1.05)));
         // the glitch: in the sweeps about 650 and 750 only, one sample each
-        let t = test(&value, &starts, 200.0, 2000, (&lo, &hi), [0.0, 1.0], (COLS, ROWS));
+        let t = test(
+            &value,
+            &starts,
+            200.0,
+            2000,
+            (&lo, &hi),
+            true,
+            &[],
+            [0.0, 1.0],
+            (COLS, ROWS),
+        );
         assert_eq!((t.tested, t.failed, t.fail_samples), (18, 2, 2));
         assert_eq!(t.fails.iter().map(|f| f.0).collect::<Vec<_>>(), vec![650, 750]);
         assert!((t.fails[0].2 - 0.45).abs() < 1e-12);
@@ -401,7 +496,17 @@ mod tests {
         assert_eq!(t.fail_hits.iter().sum::<u32>(), 2);
         // a band reaching 0.6 up and down: the glitch in it
         let (lo6, hi6) = band_of(&value, 2000, &starts, 200.0, 2, 0.6, COLS);
-        let t = test(&value, &starts, 200.0, 2000, (&lo6, &hi6), [0.0, 1.0], (COLS, ROWS));
+        let t = test(
+            &value,
+            &starts,
+            200.0,
+            2000,
+            (&lo6, &hi6),
+            true,
+            &[],
+            [0.0, 1.0],
+            (COLS, ROWS),
+        );
         assert_eq!((t.tested, t.failed), (18, 0));
     }
 
@@ -420,5 +525,45 @@ mod tests {
             (2, 8, 1)
         );
         assert_eq!(x_cols_max(1024), 128);
+    }
+
+    #[test]
+    fn a_polygon_s_inside() {
+        // a square and a triangle; on an edge's line outside, a corner's height
+        let sq = Polygon(vec![[0.2, 0.0], [0.4, 0.0], [0.4, 1.0], [0.2, 1.0]]);
+        assert!(sq.contains(0.3, 0.5) && !sq.contains(0.1, 0.5) && !sq.contains(0.5, 0.5) && !sq.contains(0.3, 1.5));
+        let tri = Polygon(vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]]);
+        assert!(tri.contains(0.5, 0.5) && !tri.contains(0.1, 0.9) && !tri.contains(0.9, 0.9));
+        // a sweep through the square: tested with the polygon alone (no band), each of its samples in it fails it
+        let value = |_k: usize| 0.5;
+        let flat = vec![0.0; COLS];
+        let t = test(
+            &value,
+            &[100],
+            100.0,
+            1000,
+            (&flat, &flat),
+            false,
+            std::slice::from_ref(&sq),
+            [0.0, 1.0],
+            (COLS, ROWS),
+        );
+        // the samples 50 to 150 across 0 to 1: those from 70 to 90 (0.2 to 0.4) in it, an end on its side or not
+        assert_eq!((t.tested, t.failed), (1, 1));
+        assert!((20..=21).contains(&t.fail_samples), "{}", t.fail_samples);
+        assert_eq!(t.fails[0].2, 0.0);
+        // a line beside it: none
+        let t = test(
+            &|_| 1.5,
+            &[100],
+            100.0,
+            1000,
+            (&flat, &flat),
+            false,
+            &[sq],
+            [0.0, 1.0],
+            (COLS, ROWS),
+        );
+        assert_eq!(t.failed, 0);
     }
 }
