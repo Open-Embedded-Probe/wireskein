@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Web: the bench (`web/tools/bench.mjs`) ends its browser and removes its profile however it ends, as the smoke test does (gui-study §18.110): an exception on the way, its time out, Ctrl+C, a hang-up (the browser's process group killed on the process's exit, the signals mapped to exit 130, the profile in a temporary directory of its own removed, tried again while the browser killed still writes).
+- (JA) web: ベンチ（`web/tools/bench.mjs`）がどう終わってもブラウザを止めプロファイルを消す（smoke と同じに。gui-study §18.110）: 途中の例外・時間切れ・Ctrl+C・ハングアップ（プロセスの終わりにブラウザのプロセスグループを止め、シグナルは終了コード 130 に、自分の一時ディレクトリのプロファイルを消す。止めたブラウザがまだ書いている間はやり直す）。
 - (EN) Web: a picture of a panel of a tab behind (`GET /api/screenshot?panel=...&tab=I`, `wireskein.panelShot({tab})`; docs/interface.md §7, gui-study §18.109), no longer a 409: the tab is brought to the front while the picture is made and the one in front before brought back (the panels read the state, lists and frames of the tab in front; shown on the screen meanwhile), one picture at a time. Smoke.
 - (JA) web: 後ろのタブのパネルの絵（`GET /api/screenshot?panel=...&tab=I`、`wireskein.panelShot({tab})`。docs/interface.ja.md §7、gui-study §18.109）。409 をやめ、描く間だけそのタブを前に出して、前にあったタブに戻す（パネルは前面のタブの状態・リスト・フレームを読む。その間は画面にも出る）。1 枚ずつ。smoke。
 - (EN) Web: one finger held still on a touch screen acts as the right button (docs/interface.md §7, gui-study §18.108): half a second without moving more than 8 px sends the core a pointer event `long`; lifted still, the waveform's menu; dragged on, a range selected from where it was pressed, the view not zoomed to it (`input.rs`: the press kept as a long one, `Drag::Select` without the zoom); a pinch or another press lets it go. Tests (the core's pointer), smoke.

@@ -11,6 +11,8 @@
 
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { execSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
@@ -73,9 +75,44 @@ function treeRss(pid) {
   return { total, by };
 }
 
+// what the bench leaves running or on the disk, ended and removed however it ends (an exception on the way, a time
+// out, Ctrl+C), as the smoke test does: the browser and its profile's directory
+let browserProc = null;
+const temps = new Set();
+function cleanUp() {
+  if (browserProc && browserProc.exitCode === null && browserProc.signalCode === null) {
+    // the browser's whole process group (puppeteer starts it as a group of its own: its renderers and GPU process
+    // with it), else the browser alone
+    try {
+      process.kill(-browserProc.pid, 'SIGKILL');
+    } catch {
+      browserProc.kill('SIGKILL');
+    }
+  }
+  browserProc = null;
+  // (a browser just killed may still be writing its profile for a moment: tried again for up to 3 s)
+  for (const d of temps) {
+    try {
+      fs.rmSync(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+    } catch (e) {
+      console.error(`not removed: ${d} (${e.code ?? e})`);
+    }
+  }
+  temps.clear();
+}
+process.on('exit', cleanUp);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130));
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wireskein-bench-'));
+temps.add(profile);
+
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: !headful,
+  userDataDir: profile,
+  // the signals are this script's (above): it ends the browser and removes the profile
+  handleSIGINT: false,
+  handleSIGTERM: false,
+  handleSIGHUP: false,
   protocolTimeout: 1_800_000,
   defaultViewport: { width: size[0], height: size[1] },
   args: [
@@ -89,9 +126,9 @@ const browser = await puppeteer.launch({
     '--no-first-run',
   ],
 });
-setTimeout(async () => {
+browserProc = browser.process();
+setTimeout(() => {
   console.log(`timed out after ${timeoutS} s`);
-  await browser.close();
   process.exit(1);
 }, timeoutS * 1000).unref();
 const page = await browser.newPage();
