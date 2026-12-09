@@ -207,6 +207,35 @@ fn items_on_each_cycle_and_their_limits() {
 }
 
 #[test]
+fn items_on_each_cycle_of_an_analog_line() {
+    let mut s = session();
+    add(&mut s, item("m", "mean(A0)", Some("A0")));
+    add(&mut s, item("T", "span", Some("A0")));
+    add(&mut s, item("hi", "high(clk)", Some("A0")));
+    // the trapezoid crosses its middle (0.5 V) rising once in each of its 100 periods of 100 samples, from the
+    // first: 99 cycles, each 100 µs, its mean 0.5 V (a whole period), clk high 50 ticks of each 100
+    let (unit, m) = row(&s, "m");
+    assert_eq!(unit, "V");
+    assert!(m.each && m.error.is_none(), "{m:?}");
+    assert_eq!((m.windows, m.value.n), (99, 99));
+    assert!(near(m.value.min, 0.5) && near(m.value.max, 0.5), "{:?}", m.value);
+    let t = row(&s, "T").1;
+    assert!(near(t.value.min, 100e-6) && near(t.value.max, 100e-6), "{:?}", t.value);
+    assert!(near(row(&s, "hi").1.value.mean, 50e-6));
+    // the cycles' crossings: the first sample past the middle (0.6 V at sample 46), so the windows [46, 146), ...
+    let a = &s.doc.as_ref().unwrap().analog[0];
+    let c = wireskein_view::stats::analog_cycles(a, (0, 10_000));
+    assert_eq!(c.len(), 99);
+    assert_eq!(c[0], (46, 146));
+    // over half the range: its cycles only
+    assert_eq!(wireskein_view::stats::analog_cycles(a, (0, 5000)).len(), 49);
+    // a line with no swing: no cycle, no value
+    add(&mut s, item("flat", "mean(I0)", Some("I0")));
+    let f = row(&s, "flat").1;
+    assert!(f.error.is_none() && f.windows == 0 && f.value.n == 0, "{f:?}");
+}
+
+#[test]
 fn items_that_do_not_read_are_refused_or_say_why() {
     let mut s = session();
     for (c, why) in [
@@ -214,7 +243,7 @@ fn items_that_do_not_read_are_refused_or_say_why() {
         (item("x", "mean(nope)", None), "nope is not an analog line"),
         (item("x", "mean(A0", None), ") missing"),
         (item("x", "edges(A0)", None), "A0 is not a digital line"),
-        (item("x", "edges(clk)", Some("A0")), "A0 is not a digital line"),
+        (item("x", "edges(clk)", Some("B9")), "B9 is not a line"),
         (item("x", "nope.top", None), "no line nope"),
         (item("x", "clk.nope", None), "no quantity nope"),
         (item("a.b", "edges(clk)", None), "a dot"),

@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) Items of one's own on each cycle of an analog line too (docs/interface.md §7, docs/wireskein-format.md §5.7, gui-study §18.111): a rising crossing of the middle of its least and most over the range to the next, with a tenth of the swing for hysteresis, as the persistence's period (`stats::analog_cycles` over `AnalogLine::crossings`); both apps' *On each cycle of* lists the analog lines after the digital ones. Tests (custom).
+- (JA) 自分の項目をアナログの線の周期ごとにも（docs/interface.ja.md §7、docs/wireskein-format.ja.md §5.7、gui-study §18.111）: 範囲の最小と最大の真ん中を上へ横切ってから次に横切るまで（振れ幅の 1/10 のヒステリシス。残光の周期と同じ: `AnalogLine::crossings` の上の `stats::analog_cycles`）。両方のアプリの「周期ごと:」にデジタルの線の後にアナログの線も。試験（custom）。
 - (EN) Web: the bench (`web/tools/bench.mjs`) ends its browser and removes its profile however it ends, as the smoke test does (gui-study §18.110): an exception on the way, its time out, Ctrl+C, a hang-up (the browser's process group killed on the process's exit, the signals mapped to exit 130, the profile in a temporary directory of its own removed, tried again while the browser killed still writes).
 - (JA) web: ベンチ（`web/tools/bench.mjs`）がどう終わってもブラウザを止めプロファイルを消す（smoke と同じに。gui-study §18.110）: 途中の例外・時間切れ・Ctrl+C・ハングアップ（プロセスの終わりにブラウザのプロセスグループを止め、シグナルは終了コード 130 に、自分の一時ディレクトリのプロファイルを消す。止めたブラウザがまだ書いている間はやり直す）。
 - (EN) Web: a picture of a panel of a tab behind (`GET /api/screenshot?panel=...&tab=I`, `wireskein.panelShot({tab})`; docs/interface.md §7, gui-study §18.109), no longer a 409: the tab is brought to the front while the picture is made and the one in front before brought back (the panels read the state, lists and frames of the tab in front; shown on the screen meanwhile), one picture at a time. Smoke.

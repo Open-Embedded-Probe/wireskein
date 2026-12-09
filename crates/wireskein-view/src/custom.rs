@@ -1,5 +1,5 @@
 //! The measurements table's own items (an extension of it, as Logic 2's measurement extensions are): a name, a
-//! unit, a calculation and whether it is worked out once over the range or on each cycle of a digital line. Kept
+//! unit, a calculation and whether it is worked out once over the range or on each cycle of a line. Kept
 //! with the recording in `view/measures.json` (`MeasureSetup::custom`, wireskein-format §5.7) and checked against
 //! limits as any quantity (`Quantity::Custom`).
 //!
@@ -21,8 +21,9 @@
 //! - `LINE.QUANTITY`: a value of the table over the range (`D0.frequency`, `A0.top`; a quantity of each cycle its
 //!   mean, `D0.period`), the same in every cycle. The line must be in the table.
 //!
-//! An item on each cycle takes the cycles of its digital line (a rising edge to the next, as every period's table)
-//! as its windows: one value each, each one checked against the limit (a failure in time each), the table showing
+//! An item on each cycle takes the cycles of its line as its windows: of a digital line a rising edge to the next
+//! (as every period's table), of an analog line a rising crossing of the middle of its least and most over the
+//! range to the next (`stats::analog_cycles`, with a tenth of the swing for hysteresis, as the persistence's): one value each, each one checked against the limit (a failure in time each), the table showing
 //! their min, mean, max and σ. The expressions of the analog lines are worked out once over the range and read in
 //! each window (so `integ`, `avg` and the filters run on as they do on a math line).
 
@@ -52,7 +53,7 @@ pub struct Custom {
     /// its values' unit as shown and typed in its limits ("W", "s"; empty: the expression's own, when it tells)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
-    /// worked out on each cycle of this digital line (None: once over the range)
+    /// worked out on each cycle of this line, digital or analog (None: once over the range)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub each: Option<String>,
     /// the provider that works it out (`MeasureProvider::kind`)

@@ -1174,7 +1174,10 @@ enum Item {
 /// An item of one's own over a range: the cycles of its line read first when it is on each, then its values.
 struct CustomScan {
     range: (Tick, Tick),
+    /// a digital line's cycles, read in steps
     basis: Option<Box<PulseScan>>,
+    /// an analog line's cycles, found at once (`analog_cycles`)
+    cycles: Option<Vec<(Tick, Tick)>>,
     prepared: Option<Box<dyn crate::custom::Prepared>>,
     limit: Option<Limit>,
     st: crate::custom::CustomStats,
@@ -1195,6 +1198,7 @@ impl CustomScan {
         let mut sc = CustomScan {
             range,
             basis: None,
+            cycles: None,
             prepared: None,
             limit,
             st: crate::custom::CustomStats {
@@ -1211,11 +1215,13 @@ impl CustomScan {
                 .find(&item.provider)
                 .ok_or_else(|| format!("no provider {} here", item.provider))?;
             if let Some(n) = &item.each {
-                let l = doc
-                    .line_index(n)
-                    .map(|i| &doc.lines[i])
-                    .ok_or_else(|| format!("{n}: each cycle of a digital line"))?;
-                sc.basis = Some(Box::new(PulseScan::new(l, range.0, range.1, true)));
+                if let Some(i) = doc.line_index(n) {
+                    sc.basis = Some(Box::new(PulseScan::new(&doc.lines[i], range.0, range.1, true)));
+                } else if let Some(a) = doc.analog.iter().find(|a| a.name == *n) {
+                    sc.cycles = Some(analog_cycles(a, range));
+                } else {
+                    return Err(format!("{n}: each cycle of a digital or an analog line"));
+                }
             }
             p.prepare(item, doc, range)
         })();
@@ -1248,9 +1254,10 @@ impl CustomScan {
         {
             return b.step(budget);
         }
-        let windows: Vec<(Tick, Tick)> = match &mut self.basis {
-            Some(b) => b.take_rows().iter().map(|c| (c.start, c.start + c.period)).collect(),
-            None => vec![self.range],
+        let windows: Vec<(Tick, Tick)> = match (&mut self.basis, self.cycles.take()) {
+            (Some(b), _) => b.take_rows().iter().map(|c| (c.start, c.start + c.period)).collect(),
+            (None, Some(c)) => c,
+            (None, None) => vec![self.range],
         };
         let table = |l: &str, q: Quantity| known.iter().find(|(a, b, _)| a == l && *b == q).map(|x| x.2);
         let got = self.prepared.as_mut().map(|p| p.values(&windows, tick_hz, &table));
@@ -1284,6 +1291,26 @@ impl CustomScan {
         }
         windows.len().max(1)
     }
+}
+
+/// The cycles of an analog line over ticks [a, b), an item of one's own's windows on it: from a rising crossing of
+/// the middle of its least and most there to the next (`AnalogLine::crossings`, with its hysteresis of a tenth of
+/// the swing, as the persistence's and Autoset's period), each at the first sample past the middle. None (no swing,
+/// fewer than two crossings): no cycle.
+pub fn analog_cycles(a: &crate::analog::AnalogLine, (t0, t1): (Tick, Tick)) -> Vec<(Tick, Tick)> {
+    let n = a.values.len();
+    if a.dt <= 0.0 {
+        return vec![];
+    }
+    let s0 = (((t0 as f64 - a.t0) / a.dt).ceil().max(0.0) as usize).min(n);
+    let s1 = (((t1 as f64 - a.t0) / a.dt).ceil().max(0.0) as usize).min(n);
+    let ups: Vec<Tick> = a
+        .crossings(s0, s1, false, None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|k| (a.t0 + k as f64 * a.dt).ceil() as Tick)
+        .collect();
+    ups.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
 /// A line's quantity over the range as the table found it (a quantity of each cycle: its mean), for an item of
@@ -2406,9 +2433,9 @@ impl Session {
             return Err(format!("{}: the name of a line", c.name));
         }
         if let Some(n) = &c.each
-            && d.line_index(n).is_none()
+            && !is_line(n)
         {
-            return Err(format!("{}: {n} is not a digital line", c.name));
+            return Err(format!("{}: {n} is not a line", c.name));
         }
         if let Some(e) = e {
             crate::custom::check_lines(&e, d).map_err(|x| format!("{}: {x}", c.name))?;

@@ -51,11 +51,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("custom.cycles", "Cycles", "周期"),
     (
         "custom.hint",
-        "A number from the range (or each cycle of a digital line): mean, min, max, rms, pp, sd, area of an analog \
+        "A number from the range (or each cycle of a line): mean, min, max, rms, pp, sd, area of an analog \
          line or an expression of them (mean(A0 * A1)); edges, rises, falls, high, low, first_rise, first_fall, \
          last_rise, last_fall of a digital line (counts, seconds); LINE.QUANTITY from the table (D0.frequency); \
          span; + - * / abs sqrt log10.",
-        "範囲（かデジタルの線の周期ごと）の数: アナログの線かその式の mean、min、max、rms、pp、sd、area（mean(A0 * A1)）、\
+        "範囲（か線の周期ごと）の数: アナログの線かその式の mean、min、max、rms、pp、sd、area（mean(A0 * A1)）、\
          デジタルの線の edges、rises、falls、high、low、first_rise、first_fall、last_rise、last_fall（数と秒）、表の\
          値の 線.項目（D0.frequency）、span、+ - * / abs sqrt log10。",
     ),

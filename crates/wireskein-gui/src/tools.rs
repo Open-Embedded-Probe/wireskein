@@ -496,14 +496,18 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
 }
 
 /// An item of one's own to add (or to put in place of the one of its name): its name, unit, expression and whether
-/// it is worked out once or on each cycle of a digital line; kept with the button or Enter in the expression.
+/// it is worked out once or on each cycle of a line (digital, then analog); kept with the button or Enter in the
+/// expression.
 fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
     let lang = cx.s.lang;
     let t = |k| wireskein_view::text::tr(k, lang);
-    let digital: Vec<String> =
+    let cyclic: Vec<String> =
         cx.s.doc
             .as_ref()
-            .map(|d| d.lines.iter().map(|l| l.name.clone()).collect())
+            .map(|d| {
+                let analog = d.analog.iter().map(|l| l.name.clone());
+                d.lines.iter().map(|l| l.name.clone()).chain(analog).collect()
+            })
             .unwrap_or_default();
     let n = cx.s.measures.setup.custom.len();
     let title = if n > 0 {
@@ -536,7 +540,7 @@ fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
                         if ui.selectable_label(f.each.is_none(), once).clicked() {
                             f.each = None;
                         }
-                        for l in &digital {
+                        for l in &cyclic {
                             let on = f.each.as_ref() == Some(l);
                             if ui.selectable_label(on, format!("{} {l}", t("custom.each"))).clicked() {
                                 f.each = Some(l.clone());

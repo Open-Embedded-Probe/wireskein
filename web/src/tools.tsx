@@ -336,7 +336,7 @@ const [form, setForm] = createSignal({ name: '', expr: '', unit: '', each: '' })
 const [formOpen, setFormOpen] = createSignal(false);
 
 /** An item of one's own to add, or to put in place of the one of its name (`MeasureCmd::Custom`): its name, unit,
- * expression and whether it is worked out once or on each cycle of a digital line. */
+ * expression and whether it is worked out once or on each cycle of a line (digital, then analog). */
 function CustomForm() {
   const n = () => (st()?.tools?.measures?.setup?.custom ?? []).length;
   const set = (k: 'name' | 'expr' | 'unit' | 'each', x: string) => setForm({ ...form(), [k]: x });
@@ -353,7 +353,7 @@ function CustomForm() {
         {t('custom.unit')} <input data-custom="unit" style={{ width: '4em' }} value={form().unit} onInput={(e) => set('unit', e.currentTarget.value)} />
         <select data-custom="each" value={form().each} onChange={(e) => set('each', e.currentTarget.value)}>
           <option value="">{t('custom.once')}</option>
-          <For each={(st()?.doc?.lines ?? []) as string[]}>{(n) => <option value={n}>{`${t('custom.each')} ${n}`}</option>}</For>
+          <For each={[...(st()?.doc?.lines ?? []), ...(st()?.doc?.analog ?? [])] as string[]}>{(n) => <option value={n}>{`${t('custom.each')} ${n}`}</option>}</For>
         </select>
       </div>
       <div class="row wrap">
