@@ -3,7 +3,7 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { cmd, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
+import { cmd, keysChanged, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
@@ -713,7 +713,15 @@ export function RecordingPanel() {
         <pre class="small">{d().meta}</pre>
       </details>
       <h4>{t('panel.notes')}</h4>
-      <For each={d().notes}>{(n: { time: string; text: string }) => <p><span class="dim small">{n.time}</span><br />{n.text}</p>}</For>
+      <For each={d().notes}>
+        {(n: { time: string; text: string; withdrawn?: boolean }) => (
+          <p>
+            <span class="dim small">{n.time}</span>
+            <br />
+            {n.withdrawn ? <s class="dim" data-withdrawn title={t('notes.withdrawn')}>{n.text}</s> : n.text}
+          </p>
+        )}
+      </For>
       <Show when={d().kind === 'WireSkein'}>
         <NoteForm />
         <Dim>{t('web.notes_kept')}</Dim>
@@ -894,7 +902,7 @@ export function KeysPanel() {
   const [rows, setRows] = createSignal<Awaited<ReturnType<typeof keysList>> | undefined>(undefined);
   const refetch = () => keysList().then(setRows);
   createEffect(
-    () => [st()?.lang, JSON.stringify(st()?.layout?.radix)],
+    () => [st()?.lang, JSON.stringify(st()?.layout?.radix), keysChanged()],
     () => void refetch(),
   );
   // the list again when a key is bound or the language changes (each change gives a new state)

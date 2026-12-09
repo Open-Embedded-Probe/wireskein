@@ -672,3 +672,67 @@ fn the_other_tools_edits_undone_and_a_drag_ended() {
     assert_eq!(s.edits.count(Tool::Mask).0, wireskein_view::undo::MAX);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A note added is undone by a note that withdraws it (notes are never rewritten nor removed, wireskein-format
+/// §5), done again by withdrawing the withdrawal; a key bound undone and done again, on any recording.
+#[test]
+fn a_note_undone_by_a_withdrawal_and_a_key_bound_undone() {
+    use wireskein_view::markers::withdrawn;
+    let dir = std::env::temp_dir().join(format!("wireskein-view-notes-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    let mut s = open_path(&path);
+    let notes = |s: &Session| s.doc.as_ref().unwrap().notes.clone();
+    for text in ["first", "second"] {
+        s.apply(Command::AddNote { text: text.into() }).unwrap();
+    }
+    assert_eq!(s.undo_name(), Some("Add a note"));
+    // undone: a third note withdraws the second, written to the file
+    s.apply(Command::Undo).unwrap();
+    let n = notes(&s);
+    assert_eq!(n.len(), 3);
+    assert_eq!(n[2].withdraws(), Some(2));
+    assert_eq!(withdrawn(&n), [false, true, false]);
+    assert_eq!(wireskein_io::attach::notes(&path).unwrap().len(), 3);
+    // done again: the withdrawal withdrawn, the second note stands again
+    assert_eq!(s.redo_name(), Some("Add a note"));
+    s.apply(Command::Redo).unwrap();
+    let n = notes(&s);
+    assert_eq!(n[3].withdraws(), Some(3));
+    assert_eq!(withdrawn(&n), [false, false, true, false]);
+    // undone twice: the second withdrawn again, then the first
+    s.apply(Command::Undo).unwrap();
+    s.apply(Command::Undo).unwrap();
+    let n = notes(&s);
+    assert_eq!(withdrawn(&n), [true, true, false, true, false, false]);
+    assert_eq!(n[5].withdraws(), Some(1));
+    assert!(s.apply(Command::Undo).is_err(), "nothing more");
+    // read again from the file as written
+    let again = open_path(&path);
+    assert_eq!(withdrawn(&again.doc.as_ref().unwrap().notes), withdrawn(&n));
+
+    // a key bound and unbound, undone and done again
+    let k = wireskein_view::KeyChord::parse("Shift+N").unwrap();
+    let before = s.keymap.clone();
+    s.apply(Command::BindKey {
+        chord: k.clone(),
+        id: "view.fit".into(),
+    })
+    .unwrap();
+    assert_eq!(s.undo_name(), Some("Change a key"));
+    assert_eq!(s.command_for_key(&k), Some(Command::Fit));
+    s.apply(Command::UnbindKey(k.clone())).unwrap();
+    assert_eq!(s.command_for_key(&k), None);
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.command_for_key(&k), Some(Command::Fit));
+    // session-wide: undone on another recording too
+    let mut other = open_path(&path);
+    other.edits = s.edits.clone();
+    other.keymap = s.keymap.clone();
+    other.apply(Command::Undo).unwrap();
+    assert_eq!(other.keymap, before);
+    other.apply(Command::Redo).unwrap();
+    assert_eq!(other.command_for_key(&k), Some(Command::Fit));
+    std::fs::remove_dir_all(&dir).ok();
+}

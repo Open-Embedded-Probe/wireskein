@@ -33,7 +33,8 @@ fn doc(s: &Session) -> Value {
         "failed": d.failed(),
         "losses": d.losses.iter().map(|l| json!({"after_part": l.after_part, "reason": l.reason, "stopped": l.stopped})).collect::<Vec<_>>(),
         "meta": serde_json::to_string_pretty(&d.meta).unwrap_or_default(),
-        "notes": d.notes.iter().map(|n| json!({"time": n.time, "text": n.text})).collect::<Vec<_>>(),
+        // withdrawn notes marked, the withdrawals themselves left out (undone notes, `markers::withdrawn`)
+        "notes": d.notes.iter().zip(wireskein_view::markers::withdrawn(&d.notes)).filter(|(n, _)| n.withdraws().is_none()).map(|(n, w)| json!({"time": n.time, "text": n.text, "withdrawn": w})).collect::<Vec<_>>(),
         "wall": d.wall_ns().and_then(|w| TimeAxis::wall(1.0, w).date_label(0.0)),
         "trigger": d.part_info().trigger_tick.is_some(),
         "clock": d.part_info().start_ns.is_some(),

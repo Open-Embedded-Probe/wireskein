@@ -275,6 +275,9 @@ pub struct Session {
     pub auto: crate::automation::Automation,
     /// the edits of every tool to undo and do again, in order (`Command::Undo` / `Redo`; `undo`)
     pub edits: crate::undo::Edits,
+    /// the time now as the notes' log writes it ("2026-12-10T10:00:00+09:00"), where the core has no clock of its
+    /// own (the web's wasm core gives the browser's); None: the system's (`native`)
+    pub clock: Option<fn() -> String>,
     pub(crate) confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     pub(crate) captured: Option<Document>,
@@ -363,6 +366,7 @@ impl Session {
             analysis_gen: 0,
             auto: Default::default(),
             edits: Default::default(),
+            clock: None,
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -405,6 +409,7 @@ impl Session {
     pub fn view_by(&self, id: ViewId) -> Option<&WaveView> {
         self.views.iter().find(|v| v.id == id)
     }
+
     pub fn list(&self, id: ListId) -> Option<&ListModel> {
         self.lists.iter().find(|l| l.id == id)
     }
@@ -2206,7 +2211,7 @@ impl Session {
     }
 
     /// The buses asked for by hand decoded (or the automatic analysis when none is left).
-    fn decode_manual(&mut self) -> Result<(), String> {
+    pub(crate) fn decode_manual(&mut self) -> Result<(), String> {
         let hints = self.analysis_hints();
         let d = self.doc()?;
         let j = if self.manual.is_empty() {

@@ -199,6 +199,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("edit.what.hints", "Correct the reading", "注釈の読みを直す"),
     ("edit.what.pattern", "Change the pattern", "パターンを変える"),
     ("edit.what.rules", "Change the rules", "自動化の規則を変える"),
+    ("edit.what.add_manual_bus", "Add a bus by hand", "手でバスを足す"),
+    (
+        "edit.what.remove_manual_bus",
+        "Remove a bus added by hand",
+        "手で足したバスを外す",
+    ),
+    ("edit.what.analysis_range", "Analyze a range alone", "区間だけ解析する"),
+    ("edit.what.add_note", "Add a note", "メモを足す"),
+    ("edit.what.keys", "Change a key", "キーの割り当てを変える"),
     ("mask.undo", "Undo", "取り消す"),
     ("mask.redo", "Redo", "やり直す"),
     (

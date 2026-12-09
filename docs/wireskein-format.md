@@ -307,6 +307,7 @@ An ADC with parallel output whose pins are captured as logic and turned back int
   - The number is a decimal of 4 digits or more starting at 1 (`0001`), incremented by 1 for each addition (writers take the number of notes already there plus 1).
   - The content is a JSON object that MUST have `time` (ISO 8601, with time zone offset) and `content` (a string or a JSON value). Other keys (e.g. `kind`) are optional.
   - A written note MUST NOT be rewritten or deleted.
+  - A note is withdrawn by a later note with `"kind": "withdraw"` and `"note": N` (the number of the note withdrawn; the viewers write it when a note added is undone). A withdrawal that is itself withdrawn no longer withdraws its note. Readers MAY show withdrawn notes as such; those that do not know `withdraw` read it as any note.
 - Both can be added to an existing file just by adding entries to the zip. The channel data is not rewritten.
 
 ### 5.1 Time alignment (`attach/alignment.json`)

@@ -81,6 +81,8 @@ export interface Outcome {
   file?: { name: string; mime: string; bytes: ArrayBuffer; origin: string | null; overwrite?: boolean };
   ui?: string;
   bound?: boolean;
+  /** the keys bound, changed by an undo or redo (the core's `Keymap`; handed to the other tabs) */
+  keymap?: unknown;
   /** a job done, said so (an export kept in the file) */
   notice?: string;
   /** the notice is a rule's (automation's Notify) */

@@ -114,10 +114,16 @@ impl Core {
         }
     }
 
-    /// A command applied.
+    /// A command applied. An undo or redo that changed the keys bound gives them (`"keymap"`): the frontend hands
+    /// them to its other tabs, as it does a key bound.
     pub fn apply(&mut self, cmd: Command) -> Value {
+        let keys = matches!(cmd, Command::Undo | Command::Redo).then(|| self.s.keymap.clone());
         let r = self.s.apply(cmd);
-        self.outcome(r)
+        let mut v = self.outcome(r);
+        if keys.is_some_and(|k| k != self.s.keymap) {
+            v["keymap"] = serde_json::to_value(&self.s.keymap).unwrap_or_default();
+        }
+        v
     }
 
     /// An outcome as JSON, a file's bytes kept for `take_file`.

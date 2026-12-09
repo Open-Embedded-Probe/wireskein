@@ -1542,9 +1542,19 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
     });
     ui.separator();
     heading(ui, tr(cx, "panel.notes"));
-    for n in &d.notes {
+    // an undone note stays (notes are never removed), struck through; the withdrawals themselves not shown
+    let withdrawn = wireskein_view::markers::withdrawn(&d.notes);
+    for (n, gone) in d.notes.iter().zip(withdrawn) {
+        if n.withdraws().is_some() {
+            continue;
+        }
         ui.label(RichText::new(&n.time).color(pal.dim).small());
-        ui.label(&n.text);
+        if gone {
+            ui.label(RichText::new(&n.text).strikethrough().color(pal.dim))
+                .on_hover_text(tr(cx, "notes.withdrawn"));
+        } else {
+            ui.label(&n.text);
+        }
     }
     let hint = tr(cx, "ui.note_hint");
     ui.add(

@@ -355,3 +355,58 @@ fn a_range_analyzed_alone() {
     // refused: an empty range
     assert!(s.apply(Command::AnalyzeRange { range: Some((5, 5)) }).is_err());
 }
+
+/// The decoding asked for by hand undone and done again (`undo`): a bus added by hand, a range analyzed alone, a bus
+/// removed, each read again.
+#[test]
+fn the_decoding_by_hand_undone() {
+    let (d, _) = doc();
+    let mut s = open(d);
+    let whole = items_on(&s, "TX");
+    let bus = wireskein_view::protocols::ManualBus {
+        protocol: "uart".into(),
+        pins: vec![("data".into(), "TX".into())],
+        params: serde_json::json!({"baud": 10000, "data_bits": 8, "parity": "none", "stop_bits": 1})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    };
+    s.apply(Command::AddManualBus(bus)).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.undo_name(), Some("Add a bus by hand"));
+    let by_hand = items_on(&s, "TX");
+    s.apply(Command::AnalyzeRange {
+        range: Some((29_000, 37_000)),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.undo_name(), Some("Analyze a range alone"));
+    assert_eq!(items_on(&s, "TX").len(), 6);
+    // the range undone: all of the part by hand again
+    s.apply(Command::Undo).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.doc.as_ref().unwrap().analysis_range, None);
+    assert_eq!(items_on(&s, "TX"), by_hand);
+    // the bus undone: the automatic analysis again
+    s.apply(Command::Undo).unwrap();
+    run_jobs(&mut s);
+    assert!(s.manual.is_empty());
+    assert_eq!(items_on(&s, "TX"), whole);
+    // both done again
+    s.apply(Command::Redo).unwrap();
+    s.apply(Command::Redo).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.manual.len(), 1);
+    assert_eq!(s.doc.as_ref().unwrap().analysis_range, Some((29_000, 37_000)));
+    assert_eq!(items_on(&s, "TX").len(), 6);
+    // a bus removed, undone
+    s.apply(Command::RemoveManualBus(0)).unwrap();
+    assert_eq!(s.undo_name(), Some("Remove a bus added by hand"));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.manual.len(), 1);
+    // refused commands are not edits
+    let n = s.edits.undo.len();
+    assert!(s.apply(Command::RemoveManualBus(5)).is_err());
+    assert!(s.apply(Command::AnalyzeRange { range: Some((5, 5)) }).is_err());
+    assert_eq!(s.edits.undo.len(), n);
+}

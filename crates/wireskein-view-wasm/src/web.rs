@@ -11,6 +11,46 @@ extern "C" {
     fn error(s: &str);
 }
 
+#[wasm_bindgen]
+extern "C" {
+    type Date;
+    #[wasm_bindgen(constructor)]
+    fn new() -> Date;
+    #[wasm_bindgen(method, js_name = getFullYear)]
+    fn year(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getMonth)]
+    fn month(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getDate)]
+    fn day(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getHours)]
+    fn hours(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getMinutes)]
+    fn minutes(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getSeconds)]
+    fn seconds(this: &Date) -> f64;
+    #[wasm_bindgen(method, js_name = getTimezoneOffset)]
+    fn zone_offset(this: &Date) -> f64;
+}
+
+/// The browser's time now as the notes' log writes it ("2026-12-10T10:00:00+09:00"; the session's `clock`: a note's
+/// withdrawal, an undo, written at it).
+fn local_now() -> String {
+    let d = Date::new();
+    let off = -(d.zone_offset() as i64);
+    let sign = if off >= 0 { '+' } else { '-' };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}:{:02}",
+        d.year() as i64,
+        d.month() as i64 + 1,
+        d.day() as i64,
+        d.hours() as i64,
+        d.minutes() as i64,
+        d.seconds() as i64,
+        off.abs() / 60,
+        off.abs() % 60
+    )
+}
+
 #[wasm_bindgen(start)]
 pub fn start() {
     std::panic::set_hook(Box::new(|p| error(&format!("wireskein-view-wasm: {p}"))));
@@ -29,8 +69,10 @@ pub struct WebCore {
 impl WebCore {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WebCore {
+        let mut core = Core::new();
+        core.s.clock = Some(local_now);
         WebCore {
-            core: Core::new(),
+            core,
             range_name: String::new(),
             engine: None,
         }

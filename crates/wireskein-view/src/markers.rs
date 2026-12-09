@@ -223,6 +223,33 @@ impl Note {
             raw: n.clone(),
         }
     }
+
+    /// The number of the note this one withdraws (`{"kind": "withdraw", "note": N}`: an edit undone; notes are
+    /// never rewritten nor removed, wireskein-format §5), if it is one.
+    pub fn withdraws(&self) -> Option<usize> {
+        (self.raw.get("kind").s() == Some("withdraw"))
+            .then(|| self.raw.get("note").i())
+            .flatten()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n >= 1)
+    }
+}
+
+/// Which of the notes (in their numbers' order) are withdrawn: named by a later withdrawal that stands itself (one
+/// withdrawn again puts its note back). The withdrawals themselves are `Note::withdraws`.
+pub fn withdrawn(notes: &[Note]) -> Vec<bool> {
+    let mut out = vec![false; notes.len()];
+    for i in (0..notes.len()).rev() {
+        if out[i] {
+            continue;
+        }
+        if let Some(n) = notes[i].withdraws()
+            && n - 1 < i
+        {
+            out[n - 1] = true;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

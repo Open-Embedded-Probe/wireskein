@@ -11,7 +11,7 @@
 import './style.css';
 import { For, Show, createEffect, createSignal, getOwner, runWithOwner } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
 import { Palette, setPaletteOpen } from './menu';
@@ -353,7 +353,7 @@ function App() {
   keepRules();
   // the keys bound, again when the language changes
   createEffect(
-    () => [st()?.lang, ready()] as const,
+    () => [st()?.lang, ready(), keysChanged()] as const,
     ([, r]) => void (r && refreshKeys()),
   );
   // the dock once the core is ready: its effects owned by the app (an effect's apply owns nothing)

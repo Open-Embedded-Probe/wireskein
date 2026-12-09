@@ -1212,6 +1212,16 @@ impl Document {
     /// `attach::note` writes it on a disk (`{"time", "content", "by": "viewer"}`; `time` the frontend's, a wasm
     /// core has no clock of its own), kept until given back with the markers (`save_markers_bytes`).
     pub fn add_note_bytes(&mut self, text: &str, time: &str) -> Result<(), String> {
+        let entry = J::Dict(vec![
+            ("time".into(), J::from(time)),
+            ("content".into(), J::from(text)),
+            ("by".into(), J::from("viewer")),
+        ]);
+        self.put_note_bytes(entry).map(|_| ())
+    }
+
+    /// A note's entry written into the bytes of a WireSkein file held in memory: its number.
+    fn put_note_bytes(&mut self, entry: J) -> Result<usize, String> {
         if self.kind != Some(wireskein_io::Kind::WireSkein) {
             return Err("notes are kept in a WireSkein file only".into());
         }
@@ -1223,18 +1233,52 @@ impl Document {
             .filter(|x| x.starts_with("notes/"))
             .count()
             + 1;
-        let entry = J::Dict(vec![
-            ("time".into(), J::from(time)),
-            ("content".into(), J::from(text)),
-            ("by".into(), J::from("viewer")),
-        ]);
         let data = entry.dumps_py();
         let entry_name = format!("notes/{n:04}.json");
         let new = wireskein_io::markers::put_all_bytes(&bytes[..], name, &[(entry_name.as_str(), data.as_bytes())])?;
         *bytes = Arc::new(new);
         self.notes.push(Note::from_j(&entry));
         self.notes_dirty = true;
-        Ok(())
+        Ok(n)
+    }
+
+    /// A note withdrawn (an added note's edit undone): a note of its own appended that says so, `{"kind":
+    /// "withdraw", "note": N}` (notes are never rewritten nor removed, wireskein-format §5; `markers::withdrawn`).
+    /// `time`: now, as the log writes it. The withdrawal's number (withdrawn in turn to put the note back).
+    pub fn withdraw_note(&mut self, n: usize, time: &str) -> Result<usize, String> {
+        if n == 0 || n > self.notes.len() {
+            return Err(format!("no note {n}"));
+        }
+        let content = J::from(format!("note {n} withdrawn"));
+        let fields: Vec<(String, J)> = vec![
+            ("kind".into(), J::from("withdraw")),
+            ("note".into(), J::from(n)),
+            ("by".into(), J::from("viewer")),
+        ];
+        match &self.source {
+            Source::Bytes { .. } => {
+                let mut entry = J::Dict(vec![("time".into(), J::from(time)), ("content".into(), content)]);
+                for (k, v) in &fields {
+                    entry.set(k, v.clone());
+                }
+                self.put_note_bytes(entry)
+            }
+            #[cfg(feature = "native")]
+            Source::Path(path) => {
+                if self.kind != Some(wireskein_io::Kind::WireSkein) {
+                    return Err("notes are kept in a WireSkein file only".into());
+                }
+                let path = path.clone();
+                let was = !self.disk_changed();
+                let k = wireskein_io::attach::note_at(&path, &content, &fields, time).map_err(|e| e.to_string())?;
+                if was {
+                    self.disk = DiskStamp::of(&path);
+                }
+                self.notes = wireskein_io::attach::notes(&path)?.iter().map(Note::from_j).collect();
+                Ok(k)
+            }
+            _ => Err("notes are kept in a WireSkein file only".into()),
+        }
     }
 
     /// The parts the file has (a run of parts joined counts its parts).

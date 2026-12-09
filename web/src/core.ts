@@ -330,7 +330,17 @@ let onOutcome: (o: Outcome) => void = () => {};
 export function setOutcomeHandler(f: (o: Outcome) => void) {
   onOutcome = f;
 }
+/** Counts the keys changed by an undo or redo (`Outcome::keymap`): what lists them reads them again. */
+export const [keysChanged, setKeysChanged] = createSignal(0);
+
 function took(o: Outcome) {
+  if (o.keymap) {
+    // an undo or redo of a key bound: every tab's keys as this one's, and a new tab's too
+    const c = { SetKeymap: o.keymap };
+    keyLog.push(c);
+    for (const x of tabList) if (x.worker !== worker) x.worker.postMessage({ t: 'cmd', cmd: c });
+    setKeysChanged((n) => n + 1);
+  }
   if (!o.ok && o.error) setLastError(o.error);
   else if (o.ok) setLastError(null);
   onOutcome(o);

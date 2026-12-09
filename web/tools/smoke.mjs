@@ -1500,6 +1500,16 @@ function check(ok, what) {
   check(redoText === undoText.replace(/^[^:]*/, (v) => (v === 'Undo' ? 'Redo' : 'やり直す')), `undo: the redo names it (${redoText})`);
   await S(() => document.querySelector('button[data-redo]').click());
   check(await until(() => S((n) => window.__wsk.state().markers.length === n, nm)), 'undo: the header button did it again');
+  // a note undone: a withdrawal written at the browser's time (notes are never removed), the note struck through
+  await S(() => window.wireskein.command({ AddNoteAt: { text: 'undone note', time: '2026-12-10T10:00:00+09:00' } }));
+  check(await until(() => S(() => /Add a note|メモを足す/.test(document.querySelector('button[data-undo]')?.title ?? ''))), 'undo: the button names the note');
+  await S(() => document.querySelector('button[data-undo]').click());
+  check(
+    await until(() => S(() => window.__wsk.state().doc.notes.some((n) => n.text === 'undone note' && n.withdrawn))),
+    `undo: the note withdrawn, not removed (${JSON.stringify(await S(() => window.__wsk.state().doc.notes))})`,
+  );
+  await S(() => window.__wsk.showPanel('info'));
+  check(await until(() => S(() => [...document.querySelectorAll('s[data-withdrawn]')].some((e) => e.textContent === 'undone note'))), 'undo: the withdrawn note struck through');
   // a command that waits for its jobs: what they made with it
   const ex = await S(() => window.wireskein.command('ExportAnalysis', { wait: true }));
   check(ex.ok && ex.deliveries?.[0]?.kind === 'text' && ex.deliveries[0].name.endsWith('.analysis.json'), 'script: the analysis exported, waited for');

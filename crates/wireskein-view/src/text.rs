@@ -40,6 +40,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("panel.keys", "Keys", "キーの一覧"),
     ("panel.channels", "Channels", "線"),
     ("panel.notes", "Notes", "メモ"),
+    (
+        "notes.withdrawn",
+        "Withdrawn (an undone note: notes are never removed)",
+        "取り消したメモ（メモは消さない）",
+    ),
     ("panel.capture", "Capture", "取り込み"),
     // list columns
     ("col.index", "#", "#"),

@@ -10,7 +10,12 @@
 //!   buses and the items of one's own);
 //! - the hints on the reading (the annotation bands' corrections);
 //! - the pattern searched for (its stages and scope);
-//! - the rules of automated actions (session-wide: undone on any recording).
+//! - the rules of automated actions (session-wide: undone on any recording);
+//! - the decoding asked for by hand: the buses added by hand and the range analyzed alone (`AddManualBus`,
+//!   `RemoveManualBus`, `AnalyzeRange`), read again when undone;
+//! - a note added: notes are never rewritten nor removed (wireskein-format §5), so undoing one appends a note that
+//!   withdraws it (`Document::withdraw_note`) and doing it again withdraws the withdrawal;
+//! - the keys bound (`BindKey`, `UnbindKey`; session-wide).
 //!
 //! An edit is a command that changed its tool's part (one that changed nothing is not kept; the markers' always are).
 //! A drag's moves of one thing (a marker, a callout, an analog lane's scale) come as many commands; one after another
@@ -20,15 +25,17 @@
 //! The view's way back (`ViewBack`) is not an edit (it changes nothing kept) and stays apart. Another recording
 //! opened lets the journal go (what it holds is the recording before's).
 
+use crate::Tick;
 use crate::automation::{Rule, RuleState};
 use crate::callouts::CalloutSet;
-use crate::command::Command;
+use crate::command::{Command, Keymap};
 use crate::hints::Hint;
 use crate::layout::Layout;
 use crate::limits::MeasureSetup;
 use crate::markers::MarkerSet;
 use crate::mask::{MaskCmd, MaskFile};
 use crate::pattern::{Pattern, PatternCmd, Stage};
+use crate::protocols::ManualBus;
 use crate::session::{Outcome, Session};
 use crate::stats::{MeasureCmd, Scope};
 use crate::text::tr;
@@ -47,6 +54,9 @@ pub enum Tool {
     Hints,
     Pattern,
     Rules,
+    Decode,
+    Note,
+    Keys,
 }
 
 /// A tool's part as it was before an edit.
@@ -72,6 +82,14 @@ pub enum Kept {
         rules: Vec<Rule>,
         states: Vec<RuleState>,
     },
+    /// the buses asked for by hand and the part's range analyzed alone
+    Decode {
+        manual: Vec<ManualBus>,
+        range: Option<(Tick, Tick)>,
+    },
+    /// the number of the note an undo withdraws (a note added, or a withdrawal to withdraw in turn)
+    Note(usize),
+    Keys(Box<Keymap>),
 }
 
 impl Kept {
@@ -84,6 +102,9 @@ impl Kept {
             Kept::Hints(_) => Tool::Hints,
             Kept::Pattern { .. } => Tool::Pattern,
             Kept::Rules { .. } => Tool::Rules,
+            Kept::Decode { .. } => Tool::Decode,
+            Kept::Note(_) => Tool::Note,
+            Kept::Keys(_) => Tool::Keys,
         }
     }
 }
@@ -203,6 +224,11 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
                 A::SetRules(_) | A::Export | A::ClearLog => None,
             }
         }
+        C::AddManualBus(_) => plain(T::Decode, "edit.what.add_manual_bus"),
+        C::RemoveManualBus(_) => plain(T::Decode, "edit.what.remove_manual_bus"),
+        C::AnalyzeRange { .. } => plain(T::Decode, "edit.what.analysis_range"),
+        C::AddNote { .. } | C::AddNoteAt { .. } => plain(T::Note, "edit.what.add_note"),
+        C::BindKey { .. } | C::UnbindKey(_) => plain(T::Keys, "edit.what.keys"),
         _ => None,
     }
 }
@@ -276,7 +302,16 @@ impl Session {
             && let Some(kept) = before
             && self.changed(&kept)
         {
-            let generation = if tool == Tool::Rules { None } else { generation };
+            let generation = if matches!(tool, Tool::Rules | Tool::Keys) {
+                None
+            } else {
+                generation
+            };
+            // a note's undo withdraws the note added (the last), not the one before
+            let kept = match tool {
+                Tool::Note => self.kept(tool).unwrap_or(kept),
+                _ => kept,
+            };
             self.edits.made(Edit { what, generation, kept }, moving);
         }
         r
@@ -308,6 +343,12 @@ impl Session {
                 rules: self.auto.rules.clone(),
                 states: self.auto.states.clone(),
             },
+            Tool::Decode => Kept::Decode {
+                manual: self.manual.clone(),
+                range: self.doc.as_ref()?.analysis_range,
+            },
+            Tool::Note => Kept::Note(self.doc.as_ref()?.notes.len()),
+            Tool::Keys => Kept::Keys(Box::new(self.keymap.clone())),
         })
     }
 
@@ -323,11 +364,22 @@ impl Session {
                 **pattern != self.pattern.pattern || *stages != self.pattern.stages || *scope != self.pattern.scope
             }
             Kept::Rules { rules, .. } => *rules != self.auto.rules,
+            Kept::Decode { manual, range } => {
+                *manual != self.manual || Some(*range) != self.doc.as_ref().map(|d| d.analysis_range)
+            }
+            Kept::Note(n) => Some(*n) != self.doc.as_ref().map(|d| d.notes.len()),
+            Kept::Keys(k) => **k != self.keymap,
         }
     }
 
     /// A part kept put back in place of the tool's now (what it was then returned, to go the other way).
     fn put_back(&mut self, k: Kept) -> Result<Kept, String> {
+        if let Kept::Note(n) = k {
+            // withdrawn by a note of its own, which the other way withdraws in turn
+            let time = self.local_now().ok_or("no clock to write a note's time by")?;
+            let d = self.doc.as_mut().ok_or("no recording open")?;
+            return d.withdraw_note(n, &time).map(Kept::Note);
+        }
         let tool = k.tool();
         let now = self.kept(tool).ok_or("no recording open")?;
         match k {
@@ -362,6 +414,16 @@ impl Session {
                 self.pattern.scope = scope;
             }
             Kept::Rules { rules, states } => self.rules_put_back(rules, states),
+            Kept::Decode { manual, range } => {
+                self.manual = manual;
+                let d = self.doc.as_mut().ok_or("no recording open")?;
+                if d.analysis_range != range {
+                    d.set_analysis_range(range);
+                }
+                self.decode_manual()?;
+            }
+            Kept::Note(_) => unreachable!("put back above"),
+            Kept::Keys(k) => self.keymap = *k,
         }
         Ok(now)
     }
@@ -406,6 +468,17 @@ impl Session {
             back,
         );
         Ok(())
+    }
+
+    /// The time now as the notes' log writes it: the frontend's clock (`clock`), else the system's (`native`).
+    pub fn local_now(&self) -> Option<String> {
+        if let Some(c) = self.clock {
+            return Some(c());
+        }
+        #[cfg(feature = "native")]
+        return Some(wireskein_io::attach::now_local());
+        #[cfg(not(feature = "native"))]
+        None
     }
 
     /// What the next undo would undo (the edit's name, in the session's language), if any.
