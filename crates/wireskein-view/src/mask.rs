@@ -25,6 +25,35 @@ pub const CORNERS_MAX: usize = 256;
 pub struct Polygon(pub Vec<[f64; 2]>);
 
 impl Polygon {
+    /// The same polygon moved by `by`: across, as far as its corners stay in 0 to 1 (its shape kept).
+    pub fn moved(&self, by: [f64; 2]) -> Polygon {
+        let lo = self.0.iter().map(|c| c[0]).fold(f64::INFINITY, f64::min);
+        let hi = self.0.iter().map(|c| c[0]).fold(f64::NEG_INFINITY, f64::max);
+        let dx = by[0].clamp(-lo, 1.0 - hi);
+        Polygon(self.0.iter().map(|c| [c[0] + dx, c[1] + by[1]]).collect())
+    }
+    /// The edge nearest a point (its first corner's index) and how far it is, with `scale` turning a corner's
+    /// across and value into a distance (as the grid draws them: its width, and its height over the value's range).
+    pub fn nearest_edge(&self, p: [f64; 2], scale: [f64; 2]) -> Option<(usize, f64)> {
+        let n = self.0.len();
+        let s = |c: [f64; 2]| [c[0] * scale[0], c[1] * scale[1]];
+        let q = s(p);
+        (0..n)
+            .map(|i| {
+                let (a, b) = (s(self.0[i]), s(self.0[(i + 1) % n]));
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 > 0.0 {
+                    (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (x, y) = (a[0] + t * dx - q[0], a[1] + t * dy - q[1]);
+                (i, (x * x + y * y).sqrt())
+            })
+            .filter(|x| x.1.is_finite())
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
     /// Whether it is one to keep: 3 to `CORNERS_MAX` corners, each finite and across the sweep 0 to 1.
     pub fn fits(&self) -> bool {
         (3..=CORNERS_MAX).contains(&self.0.len())
@@ -169,6 +198,22 @@ pub enum MaskCmd {
     RemoveCorner {
         polygon: usize,
         corner: usize,
+    },
+    /// a polygon moved whole by `by` (across the sweep, a value as shown): across, as far as it stays in 0 to 1
+    MovePolygon {
+        polygon: usize,
+        by: [f64; 2],
+    },
+    /// a copy of a polygon added, moved by `by` as `MovePolygon` moves one
+    CopyPolygon {
+        polygon: usize,
+        by: [f64; 2],
+    },
+    /// a corner added to a polygon after its corner `after` (on the edge from it to the next), at `at`
+    InsertCorner {
+        polygon: usize,
+        after: usize,
+        at: [f64; 2],
     },
 }
 
@@ -585,6 +630,38 @@ impl Session {
                 }
                 *p.0.get_mut(corner)
                     .ok_or_else(|| format!("{}: {corner}", tr("mask.no_corner")))? = [x.clamp(0.0, 1.0), y];
+            }
+            MaskCmd::MovePolygon { polygon, by } | MaskCmd::CopyPolygon { polygon, by } => {
+                let copy = matches!(c, MaskCmd::CopyPolygon { .. });
+                let p = m
+                    .polygons
+                    .get(polygon)
+                    .ok_or_else(|| format!("{}: {polygon}", tr("mask.no_polygon")))?;
+                if !(by[0].is_finite() && by[1].is_finite()) {
+                    return Err(tr("mask.bad_polygon").to_string());
+                }
+                let q = p.moved(by);
+                if copy {
+                    if m.polygons.len() >= POLYGONS_MAX {
+                        return Err(format!("{} ({POLYGONS_MAX})", tr("mask.too_many_polygons")));
+                    }
+                    m.polygons.push(q);
+                } else {
+                    m.polygons[polygon] = q;
+                }
+            }
+            MaskCmd::InsertCorner { polygon, after, at } => {
+                let p = m
+                    .polygons
+                    .get_mut(polygon)
+                    .ok_or_else(|| format!("{}: {polygon}", tr("mask.no_polygon")))?;
+                if after >= p.0.len() {
+                    return Err(format!("{}: {after}", tr("mask.no_corner")));
+                }
+                if p.0.len() >= CORNERS_MAX || !(at[0].is_finite() && at[1].is_finite()) {
+                    return Err(tr("mask.bad_polygon").to_string());
+                }
+                p.0.insert(after + 1, [at[0].clamp(0.0, 1.0), at[1]]);
             }
             MaskCmd::RemoveCorner { polygon, corner } => {
                 let p = m

@@ -195,8 +195,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("mask.remove_polygon", "Remove this polygon", "この多角形を消す"),
     (
         "mask.corner_hint",
-        "Drag a corner to move it, right-click it to remove it",
-        "角はドラッグで動かし、右クリックで消す",
+        "Drag a corner to move it, right-click it to remove it; click an edge to add a corner; drag inside a polygon \
+         to move it (with Ctrl, a copy)",
+        "角はドラッグで動かし、右クリックで消す。辺をクリックで角を足す。多角形の中をドラッグで動かす（Ctrl で写す）",
+    ),
+    ("mask.copy", "Copy", "写す"),
+    (
+        "mask.copy_hint",
+        "Add a copy of this polygon beside it",
+        "この多角形を写して横に足す",
     ),
     ("mask.prev", "◀ Failed", "◀ 外れ"),
     ("mask.next", "Failed ▶", "外れ ▶"),

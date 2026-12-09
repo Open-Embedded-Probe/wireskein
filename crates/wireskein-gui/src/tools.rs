@@ -51,6 +51,8 @@ pub struct ToolsUi {
     /// a polygon's corner being dragged: the polygon, the corner and where on the grid it is now (0 to 1 across and
     /// down); sent as a value when it is let go
     pub mask_move: Option<(usize, usize, [f32; 2])>,
+    /// a polygon being dragged whole: the polygon, where on the grid it was taken and where the pointer is now
+    pub mask_shift: Option<(usize, [f32; 2], [f32; 2])>,
     /// an item of one's own of the measurements as typed, until kept (`MeasureCmd::Custom`)
     pub custom: CustomForm,
 }
@@ -602,6 +604,13 @@ fn custom_row(
             cmds.push(Command::Measure(MeasureCmd::RemoveCustom(l.name.clone())));
         }
     });
+}
+
+/// How far across a copy of a polygon is put beside it: a twentieth of the sweep to the right, else to the left
+/// when that would leave the grid.
+pub fn copy_shift(p: &wireskein_view::mask::Polygon) -> f64 {
+    let hi = p.0.iter().map(|c| c[0]).fold(0.0, f64::max);
+    if hi + 0.05 <= 1.0 { 0.05 } else { -0.05 }
 }
 
 /// The analog levels: shares of the range (in %) or values, applied with Enter or the button; of every line, or
@@ -2131,6 +2140,20 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                     {
                         cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemovePolygon(i))));
                     }
+                    let r = ui
+                        .small_button(format!("⧉ {}", tr(cx, "mask.copy")))
+                        .on_hover_text(tr(cx, "mask.copy_hint"));
+                    crate::panels::read_as(
+                        ui,
+                        &r,
+                        format!("{} {} {}", tr(cx, "mask.copy"), tr(cx, "mask.polygon"), i + 1),
+                    );
+                    if r.clicked() {
+                        cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::CopyPolygon {
+                            polygon: i,
+                            by: [copy_shift(p), 0.0],
+                        })));
+                    }
                 }
                 ui.label(RichText::new(tr(cx, "mask.corner_hint")).color(pal.dim).small());
             });
@@ -2138,6 +2161,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
     } else {
         cx.t.tools.mask_draw = None;
         cx.t.tools.mask_move = None;
+        cx.t.tools.mask_shift = None;
     }
     match cx.s.persist_view() {
         None => {
@@ -2219,17 +2243,72 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                     ((p.y - r.top()) / r.height()).clamp(0.0, 1.0),
                 ]
             };
+            // a point on the grid as the polygons hold theirs (across the sweep, a value), and what they are scaled by
+            // to points
+            let value_of = |p: egui::Pos2| {
+                let [x, y] = on_grid(p);
+                [x as f64, v.hi - y as f64 * (v.hi - v.lo)]
+            };
+            let scale = [
+                r.width() as f64,
+                r.height() as f64 / (v.hi - v.lo).abs().max(f64::MIN_POSITIVE),
+            ];
             if corners {
                 if resp.drag_started()
                     && let Some(p) = resp.interact_pointer_pos()
-                    && let Some((i, j)) = nearest(p)
                 {
-                    cx.t.tools.mask_move = Some((i, j, on_grid(p)));
+                    if let Some((i, j)) = nearest(p) {
+                        cx.t.tools.mask_move = Some((i, j, on_grid(p)));
+                    } else {
+                        // inside a polygon (the last drawn on top): taken whole
+                        let [x, y] = value_of(p);
+                        if let Some(i) = set.mask.polygons.iter().rposition(|q| q.contains(x, y)) {
+                            cx.t.tools.mask_shift = Some((i, on_grid(p), on_grid(p)));
+                        }
+                    }
                 }
                 if let Some((_, _, at)) = cx.t.tools.mask_move.as_mut()
                     && let Some(p) = resp.interact_pointer_pos()
                 {
                     *at = on_grid(p);
+                }
+                if let Some((_, _, at)) = cx.t.tools.mask_shift.as_mut()
+                    && let Some(p) = resp.interact_pointer_pos()
+                {
+                    *at = on_grid(p);
+                }
+                if resp.drag_stopped()
+                    && let Some((polygon, [x0, y0], [x1, y1])) = cx.t.tools.mask_shift.take()
+                {
+                    let by = [(x1 - x0) as f64, -((y1 - y0) as f64) * (v.hi - v.lo)];
+                    let copy = ui.input(|i| i.modifiers.command);
+                    cmds.push(Command::Persist(PersistCmd::Mask(if copy {
+                        MaskCmd::CopyPolygon { polygon, by }
+                    } else {
+                        MaskCmd::MovePolygon { polygon, by }
+                    })));
+                }
+                // a click on an edge (not at a corner): a corner added there
+                if resp.clicked()
+                    && let Some(p) = resp.interact_pointer_pos()
+                    && nearest(p).is_none()
+                {
+                    let at = value_of(p);
+                    let hit = set
+                        .mask
+                        .polygons
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, q)| q.nearest_edge(at, scale).map(|(e, d)| (i, e, d)))
+                        .filter(|x| x.2 <= 6.0)
+                        .min_by(|a, b| a.2.total_cmp(&b.2));
+                    if let Some((polygon, after, _)) = hit {
+                        cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::InsertCorner {
+                            polygon,
+                            after,
+                            at,
+                        })));
+                    }
                 }
                 if resp.drag_stopped()
                     && let Some((polygon, corner, [x, y])) = cx.t.tools.mask_move.take()
@@ -2252,6 +2331,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             } else {
                 cx.t.tools.mask_move = None;
+                cx.t.tools.mask_shift = None;
             }
             painter.rect_filled(r, 2.0, pal.lane_alt);
             // a corner of the polygon being drawn: where the grid is clicked, across the sweep and as a value
@@ -2340,7 +2420,16 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             let at = corner_at;
             if set.mask.on {
                 let moving = cx.t.tools.mask_move;
+                let shift = cx.t.tools.mask_shift;
                 for (i, p) in set.mask.polygons.iter().enumerate() {
+                    // (a polygon being dragged whole drawn where it would go too, a copy's outline beside it)
+                    if let Some((si, [x0, y0], [x1, y1])) = shift
+                        && si == i
+                    {
+                        let d = vec2((x1 - x0) * r.width(), (y1 - y0) * r.height());
+                        let pts: Vec<egui::Pos2> = p.0.iter().map(|c| at(c) + d).collect();
+                        painter.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.0, pal.warn)));
+                    }
                     // (the corner being dragged where the pointer is)
                     let pts: Vec<egui::Pos2> =
                         p.0.iter()

@@ -1336,6 +1336,86 @@ export function PersistPanel() {
     win.addEventListener('pointermove', drag);
     win.addEventListener('pointerup', drop);
   };
+  // on the grid, not at a corner (their handles take their own): a click on an edge adds a corner there, a drag
+  // inside a polygon moves it whole (with Ctrl or ⌘, a copy), its outline followed until it is let go
+  const [shifting, setShifting] = createSignal<{ poly: number; dx: number; dy: number } | null>(null);
+  const press = (e: PointerEvent) => {
+    const w = v();
+    const cs: [number, number][][] = w?.mask?.corners ?? [];
+    if (e.button !== 0 || drawing() || !w || !cs.length) return;
+    const grid = e.currentTarget as HTMLElement;
+    const r = grid.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const y = (e.clientY - r.top) / r.height;
+    const value = (y: number) => w.hi - y * (w.hi - w.lo);
+    // the nearest edge within 6 px
+    let edge: [number, number, number] | null = null;
+    cs.forEach((c, i) =>
+      c.forEach((a, j) => {
+        const b = c[(j + 1) % c.length];
+        const [ax, ay, bx, by] = [a[0] * r.width, a[1] * r.height, b[0] * r.width, b[1] * r.height];
+        const [px, py] = [x * r.width, y * r.height];
+        const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
+        const t = l2 > 0 ? Math.min(Math.max(((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / l2, 0), 1) : 0;
+        const d = Math.hypot(ax + t * (bx - ax) - px, ay + t * (by - ay) - py);
+        if (d <= 6 && (!edge || d < edge[2])) edge = [i, j, d];
+      }),
+    );
+    const hit = edge as [number, number, number] | null;
+    if (hit) {
+      e.preventDefault();
+      const [polygon, after] = hit;
+      cmd({ Persist: { Mask: { InsertCorner: { polygon, after, at: [Math.min(Math.max(x, 0), 1), value(y)] } } } });
+      return;
+    }
+    // inside a polygon (even-odd, the last drawn on top)
+    const inside = (c: [number, number][]) => {
+      let a = false;
+      for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
+        const [xi, yi] = c[i];
+        const [xj, yj] = c[j];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) a = !a;
+      }
+      return a;
+    };
+    let poly = -1;
+    cs.forEach((c, i) => {
+      if (inside(c)) poly = i;
+    });
+    if (poly < 0) return;
+    e.preventDefault();
+    const win = grid.ownerDocument.defaultView ?? window;
+    const at = (ev: PointerEvent) => {
+      const r = grid.getBoundingClientRect();
+      return [(ev.clientX - r.left) / r.width - x, (ev.clientY - r.top) / r.height - y];
+    };
+    setShifting({ poly, dx: 0, dy: 0 });
+    const drag = (ev: PointerEvent) => {
+      const [dx, dy] = at(ev);
+      setShifting({ poly, dx, dy });
+    };
+    const drop = (ev: PointerEvent) => {
+      win.removeEventListener('pointermove', drag);
+      win.removeEventListener('pointerup', drop);
+      const [dx, dy] = at(ev);
+      setShifting(null);
+      if (dx === 0 && dy === 0) return;
+      const by = [dx, -dy * (w.hi - w.lo)];
+      cmd({ Persist: { Mask: ev.ctrlKey || ev.metaKey ? { CopyPolygon: { polygon: poly, by } } : { MovePolygon: { polygon: poly, by } } } });
+    };
+    win.addEventListener('pointermove', drag);
+    win.addEventListener('pointerup', drop);
+  };
+  // the polygon being dragged whole where it would go, on the grid's SVG
+  const shifted = () => {
+    const w = v();
+    const s = shifting();
+    const c: [number, number][] | undefined = w?.mask?.corners?.[s?.poly ?? -1];
+    if (!w || !s || !c) return '';
+    return c.map(([x, y], i) => `${i ? 'L' : 'M'}${((x + s.dx) * w.cols).toFixed(1)} ${Math.round((y + s.dy) * 1000)}`).join('') + 'Z';
+  };
+  // a copy of a polygon put beside it: a twentieth of the sweep to the right, else to the left
+  const copyShift = (c: [number, number][]) => (Math.max(...c.map((p) => p[0])) + 0.05 <= 1 ? 0.05 : -0.05);
   // the corners drawn so far on the grid's SVG (its columns across, 1000 down)
   const drawn = () => {
     const w = v();
@@ -1525,9 +1605,14 @@ export function PersistPanel() {
           <div class="row wrap">
             <For each={v()?.mask?.corners ?? []}>
               {(c: [number, number][], i) => (
-                <button class="small" data-mask-remove={i()} title={t('mask.remove_polygon')} onClick={() => cmd({ Persist: { Mask: { RemovePolygon: i() } } })}>
-                  × {t('mask.polygon')} {i() + 1} ({c.length})
-                </button>
+                <>
+                  <button class="small" data-mask-remove={i()} title={t('mask.remove_polygon')} onClick={() => cmd({ Persist: { Mask: { RemovePolygon: i() } } })}>
+                    × {t('mask.polygon')} {i() + 1} ({c.length})
+                  </button>
+                  <button class="small" data-mask-copy={i()} title={t('mask.copy_hint')} onClick={() => cmd({ Persist: { Mask: { CopyPolygon: { polygon: i(), by: [copyShift(c), 0] } } } })}>
+                    ⧉ {t('mask.copy')}
+                  </button>
+                </>
               )}
             </For>
             <Dim>{t('mask.corner_hint')}</Dim>
@@ -1576,7 +1661,7 @@ export function PersistPanel() {
             </Show>
           </div>
         </Show>
-        <div class={['persist', { drawing: !!drawing() }]} ref={(el: HTMLDivElement) => fit.observe(el)} onClick={corner}>
+        <div class={['persist', { drawing: !!drawing() }]} ref={(el: HTMLDivElement) => fit.observe(el)} onClick={corner} onPointerDown={press}>
           <canvas ref={canvas} />
           <canvas ref={fails} class="fails" />
           <Show when={v().mask}>
@@ -1587,6 +1672,9 @@ export function PersistPanel() {
               <For each={v().mask.polygons ?? []}>{(d: string) => <path class="polygon" d={d} />}</For>
               <Show when={drawing()}>
                 <path class="drawn" d={drawn()} />
+              </Show>
+              <Show when={shifting()}>
+                <path class="drawn" d={shifted()} />
               </Show>
             </svg>
             <Show when={!drawing()}>

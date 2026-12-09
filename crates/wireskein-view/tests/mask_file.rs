@@ -167,6 +167,100 @@ fn corners_moved_and_taken_away() {
 }
 
 #[test]
+fn polygons_moved_copied_and_given_corners() {
+    let mut s = Session::new();
+    let dir = std::env::temp_dir().join(format!("wireskein-view-mask-polygons-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    s.apply(Command::OpenPath {
+        path: path.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    s.apply(Command::Persist(PersistCmd::Line(Some("Q".into())))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    s.apply(mask(MaskCmd::Band(false))).unwrap();
+    let boxed = Polygon(vec![[0.10, 0.3], [0.15, 0.3], [0.15, 0.7], [0.10, 0.7]]);
+    s.apply(mask(MaskCmd::AddPolygon(boxed.clone()))).unwrap();
+    assert_eq!(failed(&s), 0);
+    // moved whole onto the glitch: its sweep fails; up and down too
+    s.apply(mask(MaskCmd::MovePolygon {
+        polygon: 0,
+        by: [0.25, 0.1],
+    }))
+    .unwrap();
+    let p = &s.persist.mask.polygons[0].0;
+    assert!((p[0][0] - 0.35).abs() < 1e-12 && (p[0][1] - 0.4).abs() < 1e-12, "{p:?}");
+    assert_eq!(failed(&s), 1);
+    // past the end of the sweep: as far as it stays on it, its shape kept
+    s.apply(mask(MaskCmd::MovePolygon {
+        polygon: 0,
+        by: [5.0, -0.1],
+    }))
+    .unwrap();
+    let p = &s.persist.mask.polygons[0].0;
+    assert!((p[1][0] - 1.0).abs() < 1e-12 && (p[0][0] - 0.95).abs() < 1e-12, "{p:?}");
+    assert_eq!(failed(&s), 0);
+    // a copy put back on the glitch: two polygons, the first where it was
+    s.apply(mask(MaskCmd::CopyPolygon {
+        polygon: 0,
+        by: [-0.6, 0.0],
+    }))
+    .unwrap();
+    assert_eq!(s.persist.mask.polygons.len(), 2);
+    assert!((s.persist.mask.polygons[0].0[0][0] - 0.95).abs() < 1e-12);
+    assert!((s.persist.mask.polygons[1].0[0][0] - 0.35).abs() < 1e-12);
+    assert_eq!(failed(&s), 1);
+    // a corner added on the copy's first edge (its bottom): five corners, the new one second
+    s.apply(mask(MaskCmd::InsertCorner {
+        polygon: 1,
+        after: 0,
+        at: [0.375, 0.2],
+    }))
+    .unwrap();
+    let p = &s.persist.mask.polygons[1].0;
+    assert_eq!(p.len(), 5);
+    assert_eq!(p[1], [0.375, 0.2]);
+    assert_eq!(failed(&s), 1);
+    // refused: not a number, no such polygon or corner
+    for c in [
+        MaskCmd::MovePolygon {
+            polygon: 0,
+            by: [f64::NAN, 0.0],
+        },
+        MaskCmd::MovePolygon {
+            polygon: 2,
+            by: [0.0, 0.0],
+        },
+        MaskCmd::CopyPolygon {
+            polygon: 2,
+            by: [0.0, 0.0],
+        },
+        MaskCmd::InsertCorner {
+            polygon: 1,
+            after: 5,
+            at: [0.5, 0.5],
+        },
+        MaskCmd::InsertCorner {
+            polygon: 1,
+            after: 0,
+            at: [0.5, f64::INFINITY],
+        },
+    ] {
+        assert!(s.apply(mask(c.clone())).is_err(), "{c:?}");
+    }
+    // the edge nearest a point: the box's right edge, a twentieth of the width from it
+    let (e, d) = boxed.nearest_edge([0.2, 0.5], [100.0, 10.0]).unwrap();
+    assert_eq!(e, 1);
+    assert!((d - 5.0).abs() < 1e-9, "{d}");
+    let (e, _) = boxed.nearest_edge([0.12, 0.29], [100.0, 10.0]).unwrap();
+    assert_eq!(e, 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn the_mask_kept_with_the_recording() {
     let dir = std::env::temp_dir().join(format!("wireskein-view-mask-file-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

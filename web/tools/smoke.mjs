@@ -531,6 +531,65 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => !!document.querySelector('button[data-mask-remove="1"]'))), 'mask: a second polygon, a button for each');
   await page.click('button[data-mask-remove="1"]');
   check(await until(async () => (await corners()).length === 1 && (await corners())[0].length === 3), 'mask: the second polygon taken away alone');
+  // a click on an edge adds a corner there; a drag inside the polygon moves it whole, with Ctrl a copy; its copy
+  // button puts one beside it
+  const on = (x, y) =>
+    page.evaluate(
+      ([x, y]) => {
+        const g = document.querySelector('.persist');
+        g.scrollIntoView({ block: 'center' });
+        const r = g.getBoundingClientRect();
+        return [r.left + x * r.width, r.top + y * r.height, r.width];
+      },
+      [x, y],
+    );
+  const [ex, ey] = await on(0.6, 0.5);
+  await page.mouse.click(ex, ey);
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c[0]?.length === 4 && Math.abs(c[0][2][0] - 0.6) < 0.01 && Math.abs(c[0][2][1] - 0.5) < 0.02;
+    }),
+    `mask: a corner added by a click on an edge (${JSON.stringify((await corners())[0])})`,
+  );
+  const [ix, iy, w] = await on(0.57, 0.3);
+  await page.mouse.move(ix, iy);
+  await page.mouse.down();
+  await page.mouse.move(ix - 0.2 * w, iy, { steps: 4 });
+  await page.mouse.up();
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c.length === 1 && Math.abs(c[0][0][0] - 0.25) < 0.02 && Math.abs(c[0][1][0] - 0.4) < 0.02;
+    }),
+    `mask: a polygon dragged whole (${JSON.stringify((await corners())[0]?.[0])})`,
+  );
+  const [jx, jy] = await on(0.37, 0.3);
+  await page.keyboard.down('Control');
+  await page.mouse.move(jx, jy);
+  await page.mouse.down();
+  await page.mouse.move(jx + 0.3 * w, jy, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c.length === 2 && Math.abs(c[0][0][0] - 0.25) < 0.02 && Math.abs(c[1][0][0] - 0.55) < 0.02;
+    }),
+    `mask: a copy dragged with Ctrl (${JSON.stringify((await corners()).map((c) => c[0]))})`,
+  );
+  await page.click('button[data-mask-copy="0"]');
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c.length === 3 && Math.abs(c[2][0][0] - 0.3) < 0.02;
+    }),
+    'mask: a copy beside it by its button',
+  );
+  await page.click('button[data-mask-remove="2"]');
+  await until(async () => (await corners()).length === 2);
+  await page.click('button[data-mask-remove="1"]');
+  await until(async () => (await corners()).length === 1);
   await page.click('input[data-mask-band]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false && document.querySelectorAll('.persist svg.band path').length === 1)), 'mask: the band let go, the polygon alone');
   await page.click('button[data-mask-clear]');
