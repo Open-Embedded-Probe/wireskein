@@ -238,14 +238,23 @@ function check(ok, what) {
   const sizes = () =>
     page.evaluate(() => {
       const b = [...document.querySelectorAll('.dv-content-container button')].find((x) => x.offsetParent);
-      return { touch: 'touch' in document.documentElement.dataset, button: b ? b.getBoundingClientRect().height : 0 };
+      const row = [...document.querySelectorAll('.lrow')].find((x) => x.offsetParent);
+      return {
+        touch: 'touch' in document.documentElement.dataset,
+        button: b ? b.getBoundingClientRect().height : 0,
+        row: row ? row.getBoundingClientRect().height : 0,
+        next: row?.nextElementSibling ? row.nextElementSibling.getBoundingClientRect().top - row.getBoundingClientRect().top : 0,
+      };
     });
   check(await until(async () => (await sizes()).touch, 3000), 'touch: the screen used by touch once a finger is lifted');
   const big = await sizes();
   check(big.button >= 40, `touch: a panel's button a finger's size (${big.button} px)`);
+  // a list's rows a finger high, the next one right below (the rows in view asked for at that height)
+  check(await until(async () => { const z = await sizes(); return z.row >= 36 && z.next === z.row; }, 3000), `touch: a list's rows a finger high (${JSON.stringify(await sizes())})`);
   await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementX: 3, movementY: 1 })));
   const small = await sizes();
   check(!small.touch && small.button > 0 && small.button < 32, `touch: a mouse moved, the widgets as they were (${small.button} px)`);
+  check(await until(async () => (await sizes()).row === 20, 3000), `touch: a list's rows as they were (${JSON.stringify(await sizes())})`);
   await page.keyboard.press('Digit1');
   await page.keyboard.press('KeyM');
   await pause(300);
@@ -624,6 +633,22 @@ function check(ok, what) {
       return c.length === 3 && Math.abs(c[2][0][0] - 0.3) < 0.02;
     }),
     'mask: a copy beside it by its button',
+  );
+  // a finger held still on a corner of the copy (no right button on a touch screen): taken away, the rest as they were
+  await page.evaluate(async () => {
+    const el = document.querySelector('.persist .corner[data-corner="2-1"]');
+    const r = el.getBoundingClientRect();
+    const at = { bubbles: true, pointerId: 31, pointerType: 'touch', isPrimary: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    el.dispatchEvent(new PointerEvent('pointerdown', { ...at, button: 0 }));
+    await new Promise((f) => setTimeout(f, 800));
+    el.dispatchEvent(new PointerEvent('pointerup', at));
+  });
+  check(
+    await until(async () => {
+      const c = await corners();
+      return c.length === 3 && c[2].length === 3 && c[0].length === 4 && c[1].length === 4;
+    }),
+    `mask: a corner taken away by a finger held on it (${JSON.stringify((await corners()).map((c) => c.length))})`,
   );
   await page.click('button[data-mask-remove="2"]');
   await until(async () => (await corners()).length === 2);

@@ -7,7 +7,9 @@ import { addList, cmd, requestDraw, st, stateNow, t } from './core';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
 
+/** A row's height: a finger's while the screen is used by touch (touch.ts; style.css's `.lrow` the same). */
 const ROW_H = 20;
+const ROW_H_TOUCH = 36;
 const MAX_PX = 8_000_000;
 const STATUS = ['ok', 'note', 'warn', 'error', 'unread'];
 
@@ -57,23 +59,28 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const colW = (c: string) => widths()[c] ?? (c === '#' ? 64 : c === 'time' ? 120 : c === 'duration' ? 92 : 90);
   const template = () => (model()?.columns ?? []).map((c: string) => `${colW(c)}px`).join(' ') + ' 1fr';
 
+  // the rows' height now (it follows the screen's use by touch)
+  const rowH = () => (body?.ownerDocument.documentElement.dataset.touch !== undefined ? ROW_H_TOUCH : ROW_H);
   // (`n`: the rows' count just come, before the signal shows it)
   const geometry = (n = len()) => {
+    const rh = rowH();
     const ch = body?.clientHeight ?? 400;
-    const vis = Math.ceil(ch / ROW_H) + 1;
-    const v = n * ROW_H;
+    const vis = Math.ceil(ch / rh) + 1;
+    const v = n * rh;
     const h = Math.min(v, MAX_PX);
     return { n, ch, vis, h, scaled: v > MAX_PX };
   };
   const firstRow = () => {
+    const rh = rowH();
     const g = geometry();
     const top = body?.scrollTop ?? 0;
-    if (!g.scaled) return Math.floor(top / ROW_H);
+    if (!g.scaled) return Math.floor(top / rh);
     return Math.floor((top / Math.max(1, g.h - g.ch)) * Math.max(0, g.n - g.vis + 1));
   };
 
   function show(json: string) {
     const r = JSON.parse(json) as { len: number; columns: string[]; first: number; rows: (number | boolean | string)[][]; scroll: number | null };
+    const rh = rowH();
     setLen(r.len);
     const g = geometry(r.len);
     spacer.style.height = `${g.h}px`;
@@ -81,12 +88,12 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
     if (scrollTo !== null) {
       const row = scrollTo;
       scrollTo = null;
-      if (!g.scaled) body.scrollTop = Math.max(0, row * ROW_H - g.ch / 2 + ROW_H / 2);
+      if (!g.scaled) body.scrollTop = Math.max(0, row * rh - g.ch / 2 + rh / 2);
       else body.scrollTop = (Math.max(0, row - g.vis / 2) / Math.max(1, g.n - g.vis)) * (g.h - g.ch);
       requestDraw();
     }
     const top = body.scrollTop;
-    rowsEl.style.top = `${g.scaled ? top : top - (top % ROW_H)}px`;
+    rowsEl.style.top = `${g.scaled ? top : top - (top % rh)}px`;
     const doc = body.ownerDocument;
     while (rowsEl.childElementCount < r.rows.length) rowsEl.appendChild(doc.createElement('div'));
     while (rowsEl.childElementCount > r.rows.length) rowsEl.lastElementChild!.remove();
@@ -115,7 +122,12 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
       want: () => (body ? { first: firstRow(), count: geometry().vis + 1 } : null),
       rows: show,
     });
+    // the screen's use by touch changed: the rows asked for again at their new height
+    const root = body?.ownerDocument.documentElement;
+    const watch = new MutationObserver(() => requestDraw());
+    if (root) watch.observe(root, { attributes: true, attributeFilter: ['data-touch'] });
     return () => {
+      watch.disconnect();
       unreg();
       shown.delete(id);
     };

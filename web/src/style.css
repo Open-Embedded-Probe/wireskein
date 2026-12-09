@@ -972,6 +972,13 @@ table.pattern button {
 :root[data-touch] [class*='dockview-theme'] {
   --dv-tabs-and-actions-container-height: 44px;
 }
+/* a list's rows a finger high (list.tsx's ROW_H_TOUCH) */
+:root[data-touch] .lrow {
+  height: 36px;
+}
+:root[data-touch] .lrow span {
+  line-height: 36px;
+}
 :root[data-touch] .persist .corner {
   width: 22px;
   height: 22px;

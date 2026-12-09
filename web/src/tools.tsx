@@ -1373,6 +1373,10 @@ export function PersistPanel() {
   // value when it is let go. Followed on the handle's window (the handles are made again with each state, so one
   // under the pointer may be gone before it is let go)
   const [moving, setMoving] = createSignal<{ poly: number; corner: number; x: number; y: number } | null>(null);
+  // a finger held still on a corner (half a second within 8 px) takes it away, as a right click does (a touch screen
+  // has no right button; the browser's own long-press menu, where it has one, then does nothing more)
+  let longAt = 0;
+  const remove = (poly: number, corner: number) => cmd({ Persist: { Mask: { RemoveCorner: { polygon: poly, corner } } } });
   const grab = (e: PointerEvent, poly: number, corner: number) => {
     if (e.button !== 0 || drawing()) return;
     e.preventDefault();
@@ -1380,6 +1384,19 @@ export function PersistPanel() {
     const el = e.currentTarget as HTMLElement;
     const grid = el.parentElement as HTMLElement;
     const win = el.ownerDocument.defaultView ?? window;
+    const [x0, y0] = [e.clientX, e.clientY];
+    let held: ReturnType<typeof setTimeout> | undefined;
+    if (e.pointerType === 'touch')
+      held = setTimeout(() => {
+        win.removeEventListener('pointermove', drag);
+        win.removeEventListener('pointerup', drop);
+        win.removeEventListener('pointercancel', drop);
+        setMoving(null);
+        // (the browser's own long press may have come first: one corner a press)
+        if (performance.now() - longAt < 1500) return;
+        longAt = performance.now();
+        remove(poly, corner);
+      }, 500);
     const on = (ev: PointerEvent) => {
       const r = grid.getBoundingClientRect();
       return [Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1), Math.min(Math.max((ev.clientY - r.top) / r.height, 0), 1)];
@@ -1387,19 +1404,26 @@ export function PersistPanel() {
     const [x, y] = on(e);
     setMoving({ poly, corner, x, y });
     const drag = (ev: PointerEvent) => {
+      if (held !== undefined && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) {
+        clearTimeout(held);
+        held = undefined;
+      }
       const [x, y] = on(ev);
       setMoving({ poly, corner, x, y });
     };
     const drop = (ev: PointerEvent) => {
+      clearTimeout(held);
       win.removeEventListener('pointermove', drag);
       win.removeEventListener('pointerup', drop);
+      win.removeEventListener('pointercancel', drop);
       const [x, y] = on(ev);
       const w = v();
       setMoving(null);
-      if (w) cmd({ Persist: { Mask: { MoveCorner: { polygon: poly, corner, to: [x, w.hi - y * (w.hi - w.lo)] } } } });
+      if (w && ev.type === 'pointerup') cmd({ Persist: { Mask: { MoveCorner: { polygon: poly, corner, to: [x, w.hi - y * (w.hi - w.lo)] } } } });
     };
     win.addEventListener('pointermove', drag);
     win.addEventListener('pointerup', drop);
+    win.addEventListener('pointercancel', drop);
   };
   // on the grid, not at a corner (their handles take their own): a click on an edge adds a corner there, a drag
   // inside a polygon moves it whole (with Ctrl or ⌘, a copy), its outline followed until it is let go
@@ -1761,7 +1785,10 @@ export function PersistPanel() {
                           onContextMenu={(e: MouseEvent) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            cmd({ Persist: { Mask: { RemoveCorner: { polygon: i(), corner: j() } } } });
+                            // a finger's long press took it away already
+                            if (performance.now() - longAt < 1500) return;
+                            longAt = performance.now();
+                            remove(i(), j());
                           }}
                         />
                       );
