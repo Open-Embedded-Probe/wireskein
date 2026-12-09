@@ -11,9 +11,10 @@
     wireskein capture --source demo:|oep:... --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
                       (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
-    wireskein measure FILE|RUN_DIR [--part K] [--from S] [--to S] [--sections] [--measures FILE.py] [--json] [--all]
+    wireskein measure FILE|RUN_DIR [--part K] [--from S] [--to S] [--sections] [--section GLOB]
+                      [--measures FILE.py] [--json] [--all]
                                         the items of one's own of view/measures.json worked out (as the apps);
-                                        exit 1 when a limit fails
+                                        by section the window from each one's start; exit 1 when a limit fails
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
     wireskein attach FILE.wireskein NAME [SRC | --text TEXT] [--replace]
@@ -95,7 +96,7 @@ def measure_cmd(args) -> None:
     from . import _rust
     files = args.measures or [p for p in os.environ.get("WIRESKEIN_MEASURES", "").split(os.pathsep) if p]
     js, text, failed = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files,
-                                                 sys.executable, args.all, args.sections)
+                                                 sys.executable, args.all, args.sections, args.section)
     out = js if args.json or args.all else text
     if args.out and args.out != "-":
         Path(args.out).write_text(out, encoding="utf-8")
@@ -956,8 +957,12 @@ def main() -> None:
     ms.add_argument("--part", type=int, default=0, help="the part (from 0)")
     ms.add_argument("--sections", action="store_true",
                     help="each section the recording keeps (verify/verdicts.json, written by verify --mark) as a window")
-    ms.add_argument("--from", dest="start", type=float, default=None, help="the window's start, seconds")
-    ms.add_argument("--to", dest="end", type=float, default=None, help="the window's end, seconds")
+    ms.add_argument("--section", default=None, metavar="GLOB",
+                    help="only the sections whose path matches (a glob, e.g. 'pwm*/value=*'; by section by itself)")
+    ms.add_argument("--from", dest="start", type=float, default=None,
+                    help="the window's start, seconds (by section: from each section's start)")
+    ms.add_argument("--to", dest="end", type=float, default=None,
+                    help="the window's end, seconds (by section: from each section's start, cut at its end)")
     ms.add_argument("--measures", action="append", default=None, metavar="FILE.py",
                     help="a file of Python's functions for the items of provider python (repeatable; "
                          "else WIRESKEIN_MEASURES)")

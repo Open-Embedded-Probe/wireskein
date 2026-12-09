@@ -75,6 +75,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         providers: vec![],
         all: false,
         sections: false,
+        section: None,
     })
     .unwrap();
     assert!(r.items.is_empty() && r.text().contains("no items"));
@@ -108,6 +109,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         providers: vec![],
         all: true,
         sections: false,
+        section: None,
     })
     .unwrap();
     assert_eq!(r.range, (0.0, 0.04096));
@@ -154,6 +156,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         providers: vec![],
         all: false,
         sections: false,
+        section: None,
     })
     .unwrap();
     assert_eq!(w.range, (0.005, 0.015));
@@ -170,6 +173,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
             providers: vec![],
             all: false,
             sections: false,
+            section: None,
         })
         .is_err()
     );
@@ -216,6 +220,7 @@ fn each_section_the_recording_keeps_worked_out_over_its_window() {
         providers: vec![],
         all: false,
         sections,
+        section: None,
     };
     let r = measure(&req(true)).unwrap();
     assert!(r.is_by_section());
@@ -247,5 +252,36 @@ fn each_section_the_recording_keeps_worked_out_over_its_window() {
     // not asked by section: the whole part, as before
     let w = measure(&req(false)).unwrap();
     assert!(!w.is_by_section() && w.json().get("sections").is_none());
+
+    // by name (a glob, by section by itself), a window within each: 2 ms to 6 ms of t/b's, 2 ms to its end
+    let sec = |section, from, to| Request {
+        section,
+        from,
+        to,
+        ..req(false)
+    };
+    let r = measure(&sec(Some("*/b"), Some(0.002), Some(0.006))).unwrap();
+    let j = r.json();
+    let secs = j["sections"].as_array().unwrap();
+    assert_eq!(secs.len(), 1);
+    assert_eq!(secs[0]["path"], "t/b");
+    let range = |x: &serde_json::Value| (x["range"][0].as_f64().unwrap(), x["range"][1].as_f64().unwrap());
+    let (a, b) = range(&secs[0]);
+    assert!((a - 0.022).abs() < 1e-9 && (b - 0.026).abs() < 1e-9, "{a} .. {b}");
+    let n = secs[0]["items"][0]["n"].as_u64().unwrap();
+    assert!((3..=4).contains(&n), "{n} cycles in 4 ms");
+    let r = measure(&sec(Some("t/*"), Some(0.002), Some(1.0))).unwrap();
+    let j = r.json();
+    let secs = j["sections"].as_array().unwrap();
+    assert_eq!(secs.len(), 2);
+    for x in secs {
+        let (a, b) = range(x);
+        assert!((b - a - 0.008).abs() < 1e-9, "{a} .. {b}: cut at the section's end");
+    }
+    // a window past a section's end, a glob no section matches: refused, why said
+    let e = measure(&sec(Some("t/a"), Some(0.02), None)).err().unwrap();
+    assert!(e.contains("t/a: an empty window"), "{e}");
+    let e = measure(&sec(Some("nothing*"), None, None)).err().unwrap();
+    assert!(e.contains("no section") && e.contains("nothing*"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }

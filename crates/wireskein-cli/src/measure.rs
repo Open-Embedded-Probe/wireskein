@@ -1,7 +1,9 @@
 //! `measure` (Python's `wireskein measure`): the items of one's own a recording keeps in `view/measures.json`
 //! worked out by the apps' core (`wireskein_view::measure_report`), as text or JSON; the same values from both
 //! command lines. A run's directory, or `--sections` (the verdicts the recording keeps), is worked out section by
-//! section; a limit that fails is said on stderr and the exit is 1 (as `verify`'s NG), the result printed all the same.
+//! section (`--section GLOB`: only those whose path matches, by section by itself; `--from` / `--to` then from each
+//! section's start); a limit that fails is said on stderr and the exit is 1 (as `verify`'s NG), the result printed all
+//! the same.
 
 use crate::{Args, Takes, fail, usage_error};
 use std::path::Path;
@@ -25,7 +27,7 @@ pub fn measure_files(given: Vec<&str>) -> Vec<String> {
 
 pub fn measure(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--part", "--from", "--to", "--measures", "--out"],
+        values: &["--part", "--from", "--to", "--measures", "--out", "--section"],
         flags: &["--json", "--all", "--sections"],
         lists: &[],
     };
@@ -65,6 +67,7 @@ pub fn measure(args: &[String]) -> ExitCode {
         providers,
         all,
         sections: a.has("--sections"),
+        section: a.get("--section"),
     }) {
         Ok(r) => r,
         Err(e) => return fail("measure", &e),

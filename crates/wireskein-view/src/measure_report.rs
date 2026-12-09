@@ -5,8 +5,10 @@
 //! the same values to the bit.
 //!
 //! A run's directory (its run.json), or a recording with `sections` (the verdicts it keeps, `verify --mark`), is
-//! worked out over each section: the section's capture and part, its window, its status as verify gave it. A limit
-//! that fails anywhere is told (`Report::failed`: the command lines exit 1 with it).
+//! worked out over each section: the section's capture and part, its window, its status as verify gave it; only the
+//! sections whose path matches a glob (`section`, as `states --section`: it asks by section by itself); within each
+//! a window of its own (`from`, `to`: seconds from the section's start, cut at its end). A limit that fails
+//! anywhere is told (`Report::failed`: the command lines exit 1 with it).
 //!
 //! ```text
 //! {"format": "wireskein-measures/1", "part": K, "range": [START, END],     seconds from the part's start
@@ -31,8 +33,9 @@ use std::sync::Arc;
 /// The format of the JSON given.
 pub const FORMAT: &str = "wireskein-measures/1";
 
-/// What is asked: the recording's part, a window of it (seconds from its start; None: its start, its end), the
-/// providers besides the expressions' (Python's), and whether the whole table is given too.
+/// What is asked: the recording's part, a window of it (seconds from its start, or from each section's start when
+/// by section; None: its start, its end), the providers besides the expressions' (Python's), and whether the whole
+/// table is given too.
 pub struct Request<'a> {
     pub path: &'a std::path::Path,
     pub part: usize,
@@ -42,6 +45,13 @@ pub struct Request<'a> {
     pub all: bool,
     /// each section the recording keeps (its verdicts) as a window (a run's directory: always its sections)
     pub sections: bool,
+    /// only the sections whose path matches this glob (`pwm*/value=*`; given: by section)
+    pub section: Option<&'a str>,
+}
+
+/// Whether a section's path matches a glob as `states --section` matches it (`[` taken as itself).
+pub fn section_matches(path: &str, pattern: &str) -> bool {
+    wireskein_analysis::fnmatch(path, &pattern.replace('[', "[[]"))
 }
 
 /// The items worked out over a window (`json`, `text`).
@@ -76,7 +86,7 @@ pub fn measure(r: &Request) -> Result<Report, String> {
 
 fn measure_inner(r: &Request) -> Result<Report, String> {
     let run_dir = r.path.is_dir() || r.path.file_name().is_some_and(|n| n == "run.json");
-    if !(run_dir || r.sections) {
+    if !(run_dir || r.sections || r.section.is_some()) {
         let doc = crate::document::Document::open_path(r.path, r.part)?;
         let ticks = window_ticks(&doc, r.from, r.to)?;
         return over(r, doc, ticks);
@@ -91,6 +101,9 @@ fn measure_inner(r: &Request) -> Result<Report, String> {
     };
     let mut out = vec![];
     for sec in sections {
+        if r.section.is_some_and(|g| !section_matches(&sec.path, g)) {
+            continue;
+        }
         // a run's section on its capture (none: no capture holds it), a verdict on the recording itself
         let (file, p) = if run_dir {
             let Some(file) = sec.file.clone() else { continue };
@@ -105,7 +118,20 @@ fn measure_inner(r: &Request) -> Result<Report, String> {
             (name, r.path.to_path_buf())
         };
         let doc = crate::document::Document::open_path(&p, sec.part)?;
-        let ticks = sec.window.unwrap_or((0, doc.n_ticks));
+        let (a, b) = sec.window.unwrap_or((0, doc.n_ticks));
+        // a window of its own within it: seconds from its start, cut at its end
+        let hz = doc.tick_hz;
+        let at = |x: f64| (a + (x * hz).round() as crate::Tick).clamp(a, b);
+        let ticks = (r.from.map_or(a, at), r.to.map_or(b, at));
+        if ticks.1 <= ticks.0 {
+            return Err(format!(
+                "{}: an empty window: {} .. {} s of a section {} s long",
+                sec.path,
+                r.from.unwrap_or(0.0),
+                r.to.unwrap_or((b - a) as f64 / hz),
+                (b - a) as f64 / hz
+            ));
+        }
         let rep = over(r, doc, ticks)?;
         out.push((
             Section {
@@ -115,6 +141,11 @@ fn measure_inner(r: &Request) -> Result<Report, String> {
             },
             rep,
         ));
+    }
+    if let Some(g) = r.section
+        && out.is_empty()
+    {
+        return Err(format!("no section with a capture matches {g}"));
     }
     Ok(Report {
         part: r.part,

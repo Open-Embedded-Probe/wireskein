@@ -719,6 +719,15 @@ def test_measure_by_section(tmp_path):
     doc = json.loads(same("measure", f, "--sections", "--json")[0])
     assert [x["path"] for x in doc["sections"]] == ["t/a", "t/b"]
     assert doc["sections"][1]["status"] == "ng"
+    # by name (by section by itself), a window within it from its start, cut at its end
+    doc = json.loads(same("measure", f, "--section", "*/b", "--from", "0", "--to", "1", "--json")[0])
+    assert [x["path"] for x in doc["sections"]] == ["t/b"]
+    (a, b), len_b = doc["sections"][0]["range"], doc["sections"][0]["items"][0]["value"]
+    assert b > a and abs(len_b - (b - a)) < 1e-9
+    whole = json.loads(same("measure", f, "--sections", "--json")[0])["sections"][1]["range"]
+    assert (a, b) == tuple(whole)
+    p, r = py("measure", f, "--section", "nothing*"), rs("measure", f, "--section", "nothing*")
+    assert p[2] == r[2] == 1 and "nothing*" in p[1] and p[1].split(": ", 1)[1] == r[1].split(": ", 1)[1], (p, r)
     # without --sections: the whole part, as before
     assert "sections" not in json.loads(same("measure", f, "--json")[0])
 
