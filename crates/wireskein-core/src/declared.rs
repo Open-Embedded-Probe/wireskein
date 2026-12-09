@@ -257,7 +257,7 @@ fn grouped(d: &str, g: char, n: usize) -> String {
     let c: Vec<char> = d.chars().collect();
     let mut out = String::new();
     for (k, x) in c.iter().enumerate() {
-        if k > 0 && (c.len() - k) % n == 0 {
+        if k > 0 && (c.len() - k).is_multiple_of(n) {
             out.push(g);
         }
         out.push(*x);
@@ -536,6 +536,8 @@ pub fn text(template: &str, values: &Map<String, Value>) -> R<String> {
 // ---------------- frames ----------------
 
 type Vals = Map<String, Value>;
+/// The frames found in a byte unit (start, values), the checks passed and failed.
+type Found = (Vec<(usize, Vals)>, u64, u64);
 
 struct Frames {
     fields: Vec<Map<String, Value>>,
@@ -765,7 +767,7 @@ impl Frames {
     }
 
     /// (frames (start, values), passed, failed) in a byte unit: the whole of it, or searched.
-    fn read(&self, data: &[u8], whole: bool, attrs: &Vals) -> R<(Vec<(usize, Vals)>, u64, u64)> {
+    fn read(&self, data: &[u8], whole: bool, attrs: &Vals) -> R<Found> {
         if whole {
             return Ok(match self.at(data, 0, true, attrs)? {
                 None => (vec![], 0, 0),
