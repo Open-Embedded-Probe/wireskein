@@ -5,7 +5,7 @@
 
 import { createDockview, themeDark, themeLight, type DockviewApi, type IContentRenderer, type DockviewPanelApi } from 'dockview-core';
 import { render } from '@solidjs/web';
-import { createEffect } from 'solid-js';
+import { createEffect, type Component } from 'solid-js';
 import { WavePanel, viewForPanel } from './wave';
 import { ListPanel, listForPanel } from './list';
 import { TerminalPanel, termForPanel } from './terminal';
@@ -25,6 +25,15 @@ const TITLE: Record<Kind, string> = {
   keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist',
   terminal: 'panel.terminal', analysis: 'panel.analysis_settings',
+};
+
+/** The panels one of which is enough, each one's content (a wave view, a list and a terminal are many). */
+export type Single = Exclude<Kind, 'wave' | 'list' | 'terminal'>;
+export const PANELS: Record<Single, Component> = {
+  measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
+  search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
+  capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
+  stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, delays: T.DelaysPanel, spectrum: T.SpectrumPanel, xy: T.XyPanel, persist: T.PersistPanel, analysis: P.AnalysisPanel,
 };
 
 const kindOf = (id: string) => id.split('-')[0] as Kind;
@@ -65,12 +74,7 @@ function makePanel(name: string): IContentRenderer {
           mount(() => <TerminalPanel term={term} />);
         });
       } else {
-        const C = {
-          measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
-          search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
-          capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
-          stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, delays: T.DelaysPanel, spectrum: T.SpectrumPanel, xy: T.XyPanel, persist: T.PersistPanel, analysis: P.AnalysisPanel,
-        }[kind as Exclude<Kind, 'wave' | 'list' | 'terminal'>];
+        const C = PANELS[kind as Single];
         mount(() => (
           <div class="pad">
             <C />

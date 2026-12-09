@@ -437,6 +437,39 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.polygons === 0 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: the polygons removed');
   await page.click('input[data-mask-band]');
   await page.click('input[data-mask-on]');
+  // a picture of the persistence panel by the API (as the desktop app's ?panel=): one of its own at the size asked,
+  // the sweeps' canvas in it (pixels in the accent colour); the panel on the screen still worked out, its grid its
+  // own size again; another name refused with the names
+  const gridOf = () => page.evaluate(() => {
+    const p = window.__wsk.state()?.tools?.persist;
+    return p?.on && p?.view ? `${p.view.cols}x${p.view.rows}` : null;
+  });
+  const grid0 = await gridOf();
+  const pp = await page.evaluate(async () => {
+    const r = await window.wireskein.request('GET', '/api/screenshot?panel=persist&width=640&height=420&scale=1');
+    if (r.status !== 200) return { status: r.status, error: r.body?.error };
+    const im = await createImageBitmap(r.body);
+    const c = document.createElement('canvas');
+    c.width = im.width;
+    c.height = im.height;
+    const x = c.getContext('2d');
+    x.drawImage(im, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    let accent = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] > 90 && d[i] - d[i + 2] > 50 && d[i + 1] - d[i + 2] > 20) accent++;
+    return { type: r.body.type, w: im.width, h: im.height, accent };
+  });
+  check(pp.type === 'image/png' && pp.w === 640 && pp.h === 420 && pp.accent > 300, `panel picture: the persistence panel drawn on its own (${JSON.stringify(pp)})`);
+  if (shots) {
+    const b64 = await page.evaluate(async () => {
+      const b = await window.wireskein.panelShot({ panel: 'persist', width: 640, height: 420, scale: 1 });
+      return btoa(Array.from(new Uint8Array(await b.arrayBuffer()), (x) => String.fromCharCode(x)).join(''));
+    });
+    fs.writeFileSync(path.join(shots, 'smoke-panel-persist.png'), Buffer.from(b64, 'base64'));
+  }
+  check(!!grid0 && !!(await until(async () => (await gridOf()) === grid0)), `panel picture: the panel shown kept on, its grid as before (${grid0}, ${await gridOf()})`);
+  const badp = await page.evaluate(() => window.wireskein.request('GET', '/api/screenshot?panel=nope'));
+  check(badp.status === 400 && /^panel: one of measure, markers, .*, persist, terminal-ID \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
   await page.evaluate(() => window.__wsk.showPanel('channels'));
   await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first

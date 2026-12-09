@@ -5,6 +5,22 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { cmd, delayRows, periodRows, st, t } from './core';
 
+/** The panels of each tool shown now (a picture's for the automation API too, `panelshot.tsx`). */
+const showing: Record<string, number> = {};
+/** A tool worked out while a panel of it is shown, in whichever tab is in front (each tab's session has its own):
+ *  turned on when its state says it is off, and off when the last of its panels goes (a panel drawn for a picture
+ *  leaves the one on the screen working). */
+function keepOn(tool: 'Measure' | 'Spectrum' | 'Xy' | 'Persist', state: () => { on?: boolean } | undefined) {
+  showing[tool] = (showing[tool] ?? 0) + 1;
+  createEffect(state, (p) => {
+    if (p && !p.on) cmd({ [tool]: { On: true } } as never);
+  });
+  onCleanup(() => {
+    showing[tool]--;
+    if (!showing[tool]) void cmd({ [tool]: { On: false } } as never);
+  });
+}
+
 const SCOPES = ['View', 'Selection', 'Whole'] as const;
 const scopeKey = (s: string) => ({ View: 'stats.scope_view', Selection: 'stats.scope_selection', Whole: 'stats.scope_whole' })[s] ?? s;
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
@@ -128,14 +144,7 @@ export function SpanField(p: { view: number }) {
 
 /** The measurements table: worked out while this panel is shown (it follows every move of the view). */
 export function StatsPanel() {
-  // on while shown, in whichever tab is in front (each tab's session has its own)
-  createEffect(
-    () => st()?.tools?.measures,
-    (m) => {
-      if (m && !m.on) cmd({ Measure: { On: true } });
-    },
-  );
-  onCleanup(() => void cmd({ Measure: { On: false } }));
+  keepOn('Measure', () => st()?.tools?.measures);
   const m = () => st()?.tools?.measures;
   const v = () => m()?.view;
   const names = () => [...(st()?.doc?.lines ?? []).map((n: string) => [n, false]), ...(st()?.doc?.analog ?? []).map((n: string) => [n, true])] as [string, boolean][];
@@ -861,13 +870,7 @@ const WINDOWS: [string, string][] = [['Rect', 'spectrum.win_rect'], ['Hann', 'sp
  *  right click the second), the peak (at its bin and between bins), the markers' levels and difference. Worked out
  *  while this panel is shown (it follows the view while nothing is selected). */
 export function SpectrumPanel() {
-  createEffect(
-    () => st()?.tools?.spectrum,
-    (p) => {
-      if (p && !p.on) cmd({ Spectrum: { On: true } });
-    },
-  );
-  onCleanup(() => void cmd({ Spectrum: { On: false } }));
+  keepOn('Spectrum', () => st()?.tools?.spectrum);
   const p = () => st()?.tools?.spectrum;
   const v = () => p()?.view;
   const [hover, setHover] = createSignal<number | null>(null);
@@ -1093,13 +1096,7 @@ export function SpectrumPanel() {
  *  each line's range, the points joined on a square (the core gives them as a path). Worked out while this panel is
  *  shown (it follows the view while nothing is selected). */
 export function XyPanel() {
-  createEffect(
-    () => st()?.tools?.xy,
-    (p) => {
-      if (p && !p.on) cmd({ Xy: { On: true } });
-    },
-  );
-  onCleanup(() => void cmd({ Xy: { On: false } }));
+  keepOn('Xy', () => st()?.tools?.xy);
   const p = () => st()?.tools?.xy;
   const v = () => p()?.view;
   const S = 1000;
@@ -1201,33 +1198,41 @@ export function XyPanel() {
   );
 }
 
+/** The persistence panels shown, each one's grid asked for again (`refit`). */
+const persistPanels = new Set<() => void>();
+
 /** An analog line's periods over each other (persistence): its line, scope and periods a sweep, the sweeps' count, a
  *  period and the line's range, and the grid drawn on a canvas, each cell's brightness (the core gives them as
  *  base64) in the accent colour, the crossing at the middle. Worked out while this panel is shown. */
 export function PersistPanel() {
-  createEffect(
-    () => st()?.tools?.persist,
-    (p) => {
-      if (p && !p.on) cmd({ Persist: { On: true } });
-    },
-  );
-  onCleanup(() => void cmd({ Persist: { On: false } }));
+  keepOn('Persist', () => st()?.tools?.persist);
   const p = () => st()?.tools?.persist;
   const v = () => p()?.view;
   // a cell a pixel or so: the grid asked for as large as the panel draws it (the core rounds it up), so the canvas is
   // not stretched into steps; asked again only when that changes
   let asked = '';
+  let size: { width: number; height: number } | null = null;
   const fit = new ResizeObserver((es) => {
     const r = es[es.length - 1]?.contentRect;
     const d = window.devicePixelRatio || 1;
     if (!r || r.width <= 0 || r.height <= 0) return;
     const [width, height] = [r.width * d, r.height * d];
+    size = { width, height };
     const key = `${Math.ceil(width / 32)}x${Math.ceil(height / 32)}`;
     if (key === asked) return;
     asked = key;
-    cmd({ Persist: { GridFor: { width, height } } });
+    cmd({ Persist: { GridFor: size } });
   });
-  onCleanup(() => fit.disconnect());
+  // another panel of it gone (one drawn for a picture, at its own size): this one's size asked for again
+  const refit = () => {
+    if (size) cmd({ Persist: { GridFor: size } });
+  };
+  persistPanels.add(refit);
+  onCleanup(() => {
+    fit.disconnect();
+    persistPanels.delete(refit);
+    for (const f of persistPanels) f();
+  });
   // a polygon of the mask being drawn: its corners so far (across the sweep 0 to 1, a value), null while none is
   const [drawing, setDrawing] = createSignal<[number, number][] | null>(null);
   const corner = (e: MouseEvent) => {

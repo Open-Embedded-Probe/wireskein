@@ -38,9 +38,10 @@ export function termForPanel(want: number | null, source: unknown = null): Promi
 
 type Row = [number, string, string, number, boolean, boolean, boolean];
 
-export function TerminalPanel(props: { term: number }) {
+/** `shot`: drawn for a picture (`panelshot.tsx`), the terminal not taken as shown by it. */
+export function TerminalPanel(props: { term: number; shot?: boolean }) {
   const id = props.term;
-  shown.add(id);
+  if (!props.shot) shown.add(id);
   const model = () => (st()?.terminals ?? []).find((x: { id: number }) => x.id === id);
   const sources = () => (st()?.term_sources ?? []) as { source: unknown; title: string }[];
   const [rows, setRows] = createSignal<Row[]>([]);
@@ -94,7 +95,7 @@ export function TerminalPanel(props: { term: number }) {
     });
     return () => {
       off();
-      shown.delete(id);
+      if (!props.shot) shown.delete(id);
     };
   });
 

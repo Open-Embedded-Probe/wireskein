@@ -8,12 +8,14 @@
 //   await wireskein.command({ShowRange: {t0: 0, t1: 1000}})          -> the outcome (as POST /api/command)
 //   await wireskein.command({Analyze: {hints: {}}}, {wait: true})    -> once the jobs are done, what they made
 //   const png = await wireskein.screenshot({from: '1ms', to: '2ms', width: 800})   -> a Blob (image/png)
+//   const p = await wireskein.panelShot({panel: 'persist', width: 600})            -> a panel's (as ?panel=)
 //   wireskein.on('analysis', (e) => ...)                             -> as they come (also a `wireskein-event`)
 //   await wireskein.events({since: 0, kinds: ['marker'], timeout: 10})
 
 import { closeTab, cmd, detachTab, moveTab, newTab, renameTab, requestDraw, requestTab, st, switchTab, tabKeyAt, tabsInfo, uiAction } from './core';
 import { KINDS, eventsSince, on } from './events';
 import { screenshot, type ShotAsk } from './shot';
+import { ShotError, panelShot, type PanelAsk } from './panelshot';
 import { download, openFile, openUrl } from './files';
 
 export interface Answer {
@@ -63,6 +65,21 @@ async function request(method: string, path: string, opts: { query?: Record<stri
       return { status: 200, body: { ok: true, tabs: tabsInfo() } };
     }
     case 'GET /api/screenshot': {
+      // a panel (`panel=persist`, ...): mounted on its own at the size asked (800 x 600 unless given)
+      if (params.has('panel')) {
+        const pa: PanelAsk = { tab: tabIndex, panel: params.get('panel')! };
+        for (const k of ['width', 'height', 'scale'] as const) {
+          if (!params.has(k)) continue;
+          const x = Number(params.get(k));
+          if (!(Number.isFinite(x) && x > 0)) return err(400, `${k}: a positive number`);
+          pa[k] = x;
+        }
+        try {
+          return { status: 200, body: await panelShot(pa) };
+        } catch (e) {
+          return err(e instanceof ShotError ? e.status : 409, String((e as Error).message ?? e));
+        }
+      }
       const ask: ShotAsk = { tab: tabIndex };
       for (const k of ['view', 't0', 't1', 'width', 'height', 'scale'] as const) if (params.has(k)) ask[k] = Number(params.get(k));
       for (const k of ['from', 'to'] as const) if (params.has(k)) ask[k] = params.get(k)!;
@@ -158,6 +175,8 @@ export const api = {
     return tabsInfo();
   },
   screenshot: (ask: ShotAsk = {}) => screenshot(ask),
+  /** A panel of the tab in front as PNG (as `GET /api/screenshot?panel=`: the desktop app's names). */
+  panelShot: (ask: PanelAsk) => panelShot(ask),
   /** The picture saved as a download. */
   saveScreenshot: async (ask: ShotAsk = {}, name = 'wireskein-view.png') => download(name, await screenshot(ask), 'image/png'),
   events: (o: { since?: number; kinds?: string[]; timeout?: number } = {}) => eventsSince(o.since, o.kinds, o.timeout ?? 30),

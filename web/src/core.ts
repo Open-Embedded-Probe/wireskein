@@ -584,7 +584,7 @@ function takeState(s: State) {
 }
 
 /** The tab in front's state asked of its worker now, and kept when that tab is still in front. */
-async function frontStateNow(): Promise<State> {
+export async function frontStateNow(): Promise<State> {
   const x = frontTab();
   const asked = stateNow(true);
   const at = sent;
