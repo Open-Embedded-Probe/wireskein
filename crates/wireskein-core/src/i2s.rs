@@ -146,10 +146,11 @@ struct Read {
 /// them that length in time: within a bit of it in the clock's edges, and within half a bit of its time (Python's
 /// `i2s._regular`). A bit clock rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges
 /// where 32 were sent: rust plan notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change
-/// at the line's first change (`edges`, the line's own) after the sampling edge before it, where it has one.
-fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64) {
+/// at the line's first change (`edges`, the line's own) after the sampling edge before it, where it has one. (slot,
+/// that share, the share of exactly the slot's edges: how cleanly the clock reads the slots, the reading's score)
+fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64, f64) {
     let lens: Vec<usize> = at.windows(2).map(|w| w[1] - w[0]).collect();
-    let (slot, _) = mode(&lens);
+    let (slot, exact) = mode(&lens);
     let when: Vec<i64> = at
         .iter()
         .map(|&i| {
@@ -174,7 +175,7 @@ fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64) {
         .zip(&dur)
         .filter(|&(&l, &d)| l.abs_diff(slot) <= 1 && (d - span).abs() <= span / slot.max(1) as f64 / 2.0)
         .count();
-    (slot, ok as f64 / lens.len().max(1) as f64)
+    (slot, ok as f64 / lens.len().max(1) as f64, exact)
 }
 
 fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
@@ -182,8 +183,8 @@ fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
     if r.len() < 4 {
         return None;
     }
-    let (slot, regular) = regular(t, &ch, ws_edges);
-    if !(SLOT_MIN..=SLOT_MAX).contains(&slot) || regular < REGULAR {
+    let (slot, timed, regular) = regular(t, &ch, ws_edges);
+    if !(SLOT_MIN..=SLOT_MAX).contains(&slot) || timed < REGULAR {
         return None;
     }
     let mut starts: Vec<usize> = (0..r.len()).filter(|&k| r[k] == slot).map(|k| ch[k]).collect();
@@ -275,9 +276,9 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
     if starts.len() < 3 {
         return None;
     }
-    let (frame, regular) = regular(t, &starts, fs_edges);
+    let (frame, timed, regular) = regular(t, &starts, fs_edges);
     let two_equal = mh == ml && mh <= SLOT_MAX as f64;
-    if two_equal || regular < REGULAR || !(3 * SLOT_MIN..=TDM_FRAME_MAX).contains(&frame) {
+    if two_equal || timed < REGULAR || !(3 * SLOT_MIN..=TDM_FRAME_MAX).contains(&frame) {
         return None;
     }
     let at = |off: usize| -> Vec<usize> {

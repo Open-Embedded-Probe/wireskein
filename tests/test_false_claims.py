@@ -257,3 +257,28 @@ def test_a_free_clocks_burst_away_from_the_frames_is_no_targets_data(env):
     spi = _spi_on(env, cap, truth["buses"][0]["roles"]["clk"])
     want = {frozenset(b["roles"].values()) for b in truth["buses"]}
     assert spi and {frozenset(r.values()) for r in spi} == want, spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_with_empty_selections_is_found_from_the_frames(env):
+    """spicsx-59: an SPI of four transfers (88 bits) whose select also makes two selections with no clock in them, a
+    fast burst line beside the select. Its view at two and four periods changes 12 times, more than an eighth as often
+    as the frames' bits, and the role step left it out: the bus was confirmed without its select. A select found from
+    the frames needs half of its windows at the level, at least, to hold frames - 4 of 6 here (rust plan notes §74)."""
+    cap, truth = _case("gen:spicsx::59:0.0", "gen:spicsx", "")
+    (bus,) = truth["buses"]
+    spi = _spi_on(env, cap, bus["roles"]["clk"])
+    assert spi and all(r.get("cs") == bus["roles"]["cs"] for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_i2s_through_bounces_whose_clock_gains_edges(env):
+    """audio-31 + bounce:0.1: right-justified I2S, 24-bit words in 32-bit slots, at 8.5 samples a bit with bounces.
+    The bit clock rebuilt through them gains or loses an edge now and then, WS's runs 31 to 34 sampling edges where
+    32 were sent, under 90 % of one length: no I2S (the Rust core's SPI likely in its place). WS's runs are counted
+    in time, within an edge and half a bit of the slot, each change at WS's own (rust plan notes §74)."""
+    cap, truth = _case("gen:audio::31:0.0", "gen:audio", "bounce:0.1")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert ("i2s", bus["roles"]) in held, held
+    assert not [h for h in held if h[0] == "spi" and set(h[1].values()) & set(bus["roles"].values())], held

@@ -115,12 +115,13 @@ def _own_clock(sv, clock: str, lines) -> float:
     return f
 
 
-def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float]:
+def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float, float]:
     """The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
     them that length in time: within a bit of it in the clock's edges, and within half a bit of its time. A bit clock
     rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges where 32 were sent: rust plan
     notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change at the line's first change
-    (`edges`, the line's own) after the sampling edge before it, where it has one."""
+    (`edges`, the line's own) after the sampling edge before it, where it has one. (slot, that share, the share of
+    exactly the slot's edges: how cleanly the clock reads the slots, the reading's score)"""
     lens = np.diff(at)
     vals, cnt = np.unique(lens, return_counts=True)
     slot = int(vals[np.argmax(cnt)])
@@ -133,7 +134,7 @@ def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float]:
     dur = np.diff(when).astype(float)
     span = float(np.median(dur[lens == slot]))
     ok = (np.abs(lens - slot) <= 1) & (np.abs(dur - span) <= span / slot / 2)
-    return slot, float(ok.mean())
+    return slot, float(ok.mean()), float(cnt.max() / len(lens))
 
 
 def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray, ws_edges=None):
@@ -142,8 +143,8 @@ def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray, ws_edges=None):
     ch, runs = _runs(ws)
     if len(runs) < 4:
         return None
-    slot, regular = _regular(t, ch, ws_edges)
-    if not I2S_SLOT_MIN <= slot <= I2S_SLOT_MAX or regular < I2S_REGULAR:
+    slot, timed, regular = _regular(t, ch, ws_edges)
+    if not I2S_SLOT_MIN <= slot <= I2S_SLOT_MAX or timed < I2S_REGULAR:
         return None
     # the slots as WS has them, each starting where WS changed: whole ones only
     starts = ch[:-1][runs == slot]
@@ -198,8 +199,8 @@ TDM_WORD_BITS = (8, 12, 16, 20, 24, 32)   # word lengths a TDM slot carries
 
 def _frame_starts(t: np.ndarray, fs: np.ndarray, fs_edges=None):
     """A TDM frame sync's frame starts (at the sampling edges): where FS turns to its active level, the level of its
-    shorter run (a pulse a bit or a slot long; at 50 % duty, high). (starts, frame bits, regular share, active
-    level) or None."""
+    shorter run (a pulse a bit or a slot long; at 50 % duty, high). (starts, frame bits, its share in time and
+    exactly (_regular), active level) or None."""
     ch, runs = _runs(fs)
     if len(runs) < 4:
         return None
@@ -211,8 +212,8 @@ def _frame_starts(t: np.ndarray, fs: np.ndarray, fs_edges=None):
     starts = ch[fs[ch] == active]
     if len(starts) < 3:
         return None
-    frame, regular = _regular(t, starts, fs_edges)
-    return starts, frame, regular, active
+    frame, timed, regular = _regular(t, starts, fs_edges)
+    return starts, frame, timed, regular, active
 
 
 def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
@@ -224,12 +225,12 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     fr = _frame_starts(t, fs, fs_edges)
     if fr is None:
         return None
-    starts, frame, regular, active = fr
+    starts, frame, timed, regular, active = fr
     ch, runs = _runs(fs)
     lv = fs[ch[:-1]]
     hi, lo = float(np.median(runs[lv == 1])), float(np.median(runs[lv == 0]))
     two_equal = hi == lo and hi <= I2S_SLOT_MAX
-    if two_equal or regular < I2S_REGULAR or not 3 * I2S_SLOT_MIN <= frame <= TDM_FRAME_MAX:
+    if two_equal or timed < I2S_REGULAR or not 3 * I2S_SLOT_MIN <= frame <= TDM_FRAME_MAX:
         return None
     best = None
     for off in (1, 0):
