@@ -360,3 +360,77 @@ fn what_does_not_read_is_left_out() {
     let d = MaskFile::from_value(&serde_json::json!({})).unwrap();
     assert!(d.is_empty() && d.band);
 }
+
+#[test]
+fn the_mask_edits_undone_and_done_again() {
+    let dir = std::env::temp_dir().join(format!("wireskein-view-mask-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    let mut s = open_path(&path);
+    s.apply(Command::Persist(PersistCmd::Line(Some("Q".into())))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    // turning the test on and off is not an edit of the mask: nothing to undo
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    s.apply(mask(MaskCmd::Band(false))).unwrap();
+    assert_eq!(s.mask_history.undo.len(), 1);
+    assert!(s.apply(mask(MaskCmd::Redo)).is_err());
+    let square = Polygon(vec![[0.35, 0.3], [0.40, 0.3], [0.40, 0.7], [0.35, 0.7]]);
+    s.apply(mask(MaskCmd::AddPolygon(square.clone()))).unwrap();
+    assert_eq!(failed(&s), 1);
+    s.apply(mask(MaskCmd::MoveCorner {
+        polygon: 0,
+        corner: 0,
+        to: [0.30, 0.3],
+    }))
+    .unwrap();
+    assert_eq!(s.mask_history.undo.len(), 3);
+    // a refused edit is not one
+    assert!(s.apply(mask(MaskCmd::RemoveCorner { polygon: 3, corner: 0 })).is_err());
+    assert_eq!(s.mask_history.undo.len(), 3);
+
+    // undone one at a time: the corner back, then the polygon gone (no sweep fails), then the band tested again
+    s.apply(mask(MaskCmd::Undo)).unwrap();
+    assert_eq!(s.persist.mask.polygons, vec![square.clone()]);
+    s.apply(mask(MaskCmd::Undo)).unwrap();
+    assert!(s.persist.mask.polygons.is_empty());
+    assert_eq!(failed(&s), 0);
+    s.apply(mask(MaskCmd::Undo)).unwrap();
+    assert!(s.persist.mask.band);
+    assert!(s.apply(mask(MaskCmd::Undo)).is_err());
+    assert!(s.persist.mask.on);
+    // done again, in order; the recording's mask follows (unsaved as markers are)
+    s.apply(mask(MaskCmd::Redo)).unwrap();
+    s.apply(mask(MaskCmd::Redo)).unwrap();
+    assert_eq!(s.persist.mask.polygons, vec![square.clone()]);
+    assert!(!s.persist.mask.band);
+    assert_eq!(failed(&s), 1);
+    assert!(s.unsaved().unwrap().markers);
+    let kept = MaskFile::from_value(s.doc.as_ref().unwrap().view_mask.as_ref().unwrap()).unwrap();
+    assert_eq!(kept.polygons, vec![square.clone()]);
+    // a new edit lets what was undone go
+    s.apply(mask(MaskCmd::ClearPolygons)).unwrap();
+    assert!(s.mask_history.redo.is_empty());
+    assert!(s.apply(mask(MaskCmd::Redo)).is_err());
+    s.apply(mask(MaskCmd::Undo)).unwrap();
+    assert_eq!(s.persist.mask.polygons, vec![square]);
+
+    // at most UNDO_MAX kept
+    for k in 0..wireskein_view::mask::UNDO_MAX + 10 {
+        s.apply(mask(MaskCmd::YTol(Some(0.01 * (k + 1) as f64)))).unwrap();
+    }
+    assert_eq!(s.mask_history.undo.len(), wireskein_view::mask::UNDO_MAX);
+
+    // another recording opened: its edits are not undone here
+    let other = dir.join("b.wireskein");
+    wireskein_io::write::write(&other, &capture(), &[]).unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::OpenPath {
+        path: other.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(s.mask_history.undo.is_empty());
+    assert!(s.mask_history.redo.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}

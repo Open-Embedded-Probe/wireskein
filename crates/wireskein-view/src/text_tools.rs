@@ -164,6 +164,18 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("persist.sweeps", "Sweeps", "重ねた数"),
     // the mask test (on the persistence panel)
     ("mask.on", "Mask test", "マスクの試験"),
+    ("mask.undo", "Undo", "取り消す"),
+    ("mask.redo", "Redo", "やり直す"),
+    (
+        "mask.no_undo",
+        "Nothing of the mask to undo",
+        "取り消すマスクの編集はありません",
+    ),
+    (
+        "mask.no_redo",
+        "Nothing of the mask to redo",
+        "やり直すマスクの編集はありません",
+    ),
     ("mask.y_tol", "Up and down", "上下の幅"),
     ("mask.x_tol", "Each side", "左右の幅"),
     ("mask.y_auto", "1/20 of the swing", "振れ幅の 1/20"),

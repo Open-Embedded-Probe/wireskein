@@ -15,6 +15,17 @@ use serde::{Deserialize, Serialize};
 
 /// The most failed sweeps listed (the count goes on past it).
 pub const FAILS_MAX: usize = 4096;
+/// The mask's edits kept to undo.
+pub const UNDO_MAX: usize = 64;
+
+/// The mask's edits undone and done again (`MaskCmd::Undo` / `Redo`): what of it is kept with the recording
+/// (`MaskFile`) before each edit that changed it; a new edit lets what was undone go. Let go when another
+/// recording's mask is read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    pub undo: Vec<MaskFile>,
+    pub redo: Vec<MaskFile>,
+}
 /// The most polygons, and the most corners of one.
 pub const POLYGONS_MAX: usize = 32;
 pub const CORNERS_MAX: usize = 256;
@@ -215,6 +226,10 @@ pub enum MaskCmd {
         after: usize,
         at: [f64; 2],
     },
+    /// the last edit of the mask (its polygons, its band kept, its reaches, whether the band is tested) undone, or
+    /// the last undone done again (`History`)
+    Undo,
+    Redo,
 }
 
 /// What of the mask is kept with the recording (`view/mask.json`'s `mask`, wireskein-format §5.11): the band's
@@ -518,7 +533,33 @@ impl Session {
     /// put in the recording to write with its markers (unsaved as they are).
     pub(crate) fn apply_mask(&mut self, c: MaskCmd) -> Result<(), String> {
         let before = self.mask_file();
-        self.apply_mask_setting(c)?;
+        match c {
+            MaskCmd::Undo | MaskCmd::Redo => {
+                let undo = matches!(c, MaskCmd::Undo);
+                let h = &mut self.mask_history;
+                let (from, to) = if undo {
+                    (&mut h.undo, &mut h.redo)
+                } else {
+                    (&mut h.redo, &mut h.undo)
+                };
+                let f = from.pop().ok_or_else(|| {
+                    crate::text::tr(if undo { "mask.no_undo" } else { "mask.no_redo" }, self.lang).to_string()
+                })?;
+                to.push(before.clone());
+                f.apply(&mut self.persist.mask);
+            }
+            c => {
+                self.apply_mask_setting(c)?;
+                if self.mask_file() != before {
+                    let h = &mut self.mask_history;
+                    h.undo.push(before.clone());
+                    if h.undo.len() > UNDO_MAX {
+                        h.undo.remove(0);
+                    }
+                    h.redo.clear();
+                }
+            }
+        }
         let now = self.mask_file();
         if now != before
             && let Some(d) = self.doc.as_mut()
@@ -534,6 +575,10 @@ impl Session {
     /// open, `again`: its settings as the user left them); the settings then kept in it when there is anything to
     /// keep, as the measurements' are.
     pub(crate) fn mask_on_open(&mut self, doc: &mut crate::document::Document, again: bool) {
+        if !again {
+            // another recording's: its edits are not undone here
+            self.mask_history = History::default();
+        }
         if !again && let Some(f) = doc.view_mask.as_ref().and_then(MaskFile::from_value) {
             f.apply(&mut self.persist.mask);
             if let Some(l) = f.line.filter(|l| doc.analog.iter().any(|a| &a.name == l)) {
@@ -677,6 +722,7 @@ impl Session {
                     m.polygons.remove(polygon);
                 }
             }
+            MaskCmd::Undo | MaskCmd::Redo => unreachable!("in apply_mask"),
             MaskCmd::Next | MaskCmd::Prev => {
                 let v = self.persist_view().ok_or_else(|| tr("persist.none").to_string())?;
                 let mv = v.mask.as_ref().ok_or_else(|| tr("mask.none").to_string())?;

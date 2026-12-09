@@ -2232,6 +2232,18 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
         } else if ui.small_button(tr(cx, "mask.keep")).clicked() {
             cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::Keep)));
         }
+        // the mask's edits undone and done again (`MaskCmd::Undo` / `Redo`)
+        let (undo, redo) = (cx.s.mask_history.undo.len(), cx.s.mask_history.redo.len());
+        for (n, key, c) in [(undo, "mask.undo", MaskCmd::Undo), (redo, "mask.redo", MaskCmd::Redo)] {
+            let label = if n > 0 {
+                format!("{} ({n})", tr(cx, key))
+            } else {
+                tr(cx, key).to_string()
+            };
+            if ui.add_enabled(n > 0, egui::Button::new(label).small()).clicked() {
+                cmds.push(Command::Persist(PersistCmd::Mask(c)));
+            }
+        }
     });
     // the polygons drawn by hand where the line must not go: drawn by clicks on the grid, closed or let go; the band
     // tested too or not

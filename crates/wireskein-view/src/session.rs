@@ -269,6 +269,8 @@ pub struct Session {
     pub analysis_gen: u64,
     /// the rules of automated actions and what they did (`automation`; `Command::Auto`, `automate`)
     pub auto: crate::automation::Automation,
+    /// the mask's edits to undo and do again (`MaskCmd::Undo` / `Redo`)
+    pub mask_history: crate::mask::History,
     pub(crate) confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     pub(crate) captured: Option<Document>,
@@ -356,6 +358,7 @@ impl Session {
             bands: Default::default(),
             analysis_gen: 0,
             auto: Default::default(),
+            mask_history: Default::default(),
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -1002,6 +1005,8 @@ impl Session {
             "xy.show" => Command::Ui(UiAction::ShowXy),
             "persist.show" => Command::Ui(UiAction::ShowPersist),
             "auto.show" => Command::Ui(UiAction::ShowAuto),
+            "mask.undo" => Command::Persist(crate::persist::PersistCmd::Mask(crate::mask::MaskCmd::Undo)),
+            "mask.redo" => Command::Persist(crate::persist::PersistCmd::Mask(crate::mask::MaskCmd::Redo)),
             "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
             "stats.next_fail" => Command::Measure(crate::stats::MeasureCmd::NextFail),
             "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),

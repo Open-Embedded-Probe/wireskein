@@ -1038,6 +1038,13 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "XY: アナログの線どうし",
         None,
     ),
+    c("mask.undo", "Undo the mask's last edit", "マスクの編集を取り消す", None),
+    c(
+        "mask.redo",
+        "Redo the mask's edit undone",
+        "マスクの編集をやり直す",
+        None,
+    ),
     c(
         "auto.show",
         "Automation: rules of actions done by themselves",

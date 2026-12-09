@@ -658,6 +658,18 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.band === false && document.querySelectorAll('.persist svg.band path').length === 1)), 'mask: the band let go, the polygon alone');
   await page.click('button[data-mask-clear]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask?.polygons === 0 && window.__wsk.state()?.tools?.persist?.view?.mask?.failed === 0)), 'mask: the polygons removed');
+  // the edits undone (the polygon back), done again (gone again), undone once more (back) and done again
+  const maskOf = () => page.evaluate(() => window.__wsk.state()?.tools?.persist?.mask);
+  check(await until(async () => (await maskOf())?.undo > 0 && (await maskOf())?.redo === 0), 'mask: edits to undo');
+  await page.click('button[data-mask-undo]');
+  check(await until(async () => (await maskOf())?.polygons === 1 && (await maskOf())?.redo === 1), 'mask: the removal undone');
+  await page.click('button[data-mask-redo]');
+  check(await until(async () => (await maskOf())?.polygons === 0 && (await maskOf())?.redo === 0), 'mask: done again');
+  await page.click('button[data-mask-undo]');
+  await until(async () => (await maskOf())?.polygons === 1);
+  // a new edit lets what was undone go
+  await page.click('button[data-mask-clear]');
+  check(await until(async () => (await maskOf())?.polygons === 0 && (await maskOf())?.redo === 0 && (await page.evaluate(() => document.querySelector('button[data-mask-redo]')?.disabled))), 'mask: a new edit, nothing to redo');
   await page.click('input[data-mask-band]');
   await page.click('input[data-mask-on]');
   // a picture of the persistence panel by the API (as the desktop app's ?panel=): one of its own at the size asked,

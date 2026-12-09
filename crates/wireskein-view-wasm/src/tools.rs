@@ -266,6 +266,8 @@ fn persist(s: &Session) -> Value {
             "kept": set.mask.kept.is_some(),
             "band": set.mask.band,
             "polygons": set.mask.polygons.len(),
+            "undo": s.mask_history.undo.len(),
+            "redo": s.mask_history.redo.len(),
         },
         "on": set.on,
         "lines": lines,

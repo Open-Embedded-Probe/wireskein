@@ -656,3 +656,36 @@ fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
     assert_eq!(h.state().s.auto.rules.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_mask_s_edits_undone_and_done_again_by_its_buttons() {
+    use wireskein_view::mask::MaskCmd;
+    use wireskein_view::persist::PersistCmd;
+    let dir = std::env::temp_dir().join(format!("wsk-gui-mask-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("small.wireskein");
+    small_recording(&path);
+    let mut h = harness(App::headless(args()));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut().open_path(&path.to_string_lossy());
+    settle(&mut h);
+    front(&mut h, Tab::Persist);
+    let mask = |c| Command::Persist(PersistCmd::Mask(c));
+    h.state_mut().s.apply(mask(MaskCmd::On(true))).unwrap();
+    h.state_mut().s.apply(mask(MaskCmd::YTol(Some(0.1)))).unwrap();
+    h.state_mut().s.apply(mask(MaskCmd::YTol(Some(0.2)))).unwrap();
+    h.run_steps(2);
+    // the buttons with how many there are to undo and do again
+    press(&mut h, "Undo (2)");
+    h.run_steps(2);
+    assert_eq!(h.state().s.persist.mask.y_tol, Some(0.1));
+    press(&mut h, "Undo (1)");
+    h.run_steps(2);
+    assert_eq!(h.state().s.persist.mask.y_tol, None);
+    press(&mut h, "Redo (2)");
+    h.run_steps(2);
+    assert_eq!(h.state().s.persist.mask.y_tol, Some(0.1));
+    assert_eq!(h.state().s.mask_history.redo.len(), 1);
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -1660,6 +1660,14 @@ export function PersistPanel() {
               {t('mask.free')}
             </button>
           </Show>
+          <button class="small" data-mask-undo={p()?.mask?.undo ?? 0} disabled={!p()?.mask?.undo} onClick={() => cmd({ Persist: { Mask: 'Undo' } })}>
+            {t('mask.undo')}
+            {p()?.mask?.undo ? ` (${p()?.mask?.undo})` : ''}
+          </button>
+          <button class="small" data-mask-redo={p()?.mask?.redo ?? 0} disabled={!p()?.mask?.redo} onClick={() => cmd({ Persist: { Mask: 'Redo' } })}>
+            {t('mask.redo')}
+            {p()?.mask?.redo ? ` (${p()?.mask?.redo})` : ''}
+          </button>
         </Show>
       </div>
       <Show when={p()?.mask?.on}>
