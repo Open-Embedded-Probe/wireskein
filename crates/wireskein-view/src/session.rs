@@ -2295,6 +2295,11 @@ impl Session {
         self.deliveries.pop_front()
     }
 
+    /// Whether something waits to be taken (`take_delivery`).
+    pub fn has_delivery(&self) -> bool {
+        !self.deliveries.is_empty()
+    }
+
     /// An export's text handed over: the analysis document to save, the annotation rows into the recording.
     fn deliver_export(&mut self, what: crate::analysis_export::ExportWhat, text: String) -> Result<Delivery, String> {
         use crate::analysis_export::ExportWhat;

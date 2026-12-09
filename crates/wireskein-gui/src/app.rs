@@ -270,38 +270,60 @@ impl Ctx<'_> {
     /// What a job made for the frontend (`Session::take_delivery`) handled as a command's outcome, a notice or an
     /// error in the status line.
     pub fn delivered(&mut self, d: Delivery) {
+        self.delivered_from(d, None)
+    }
+    /// The same for a tab behind (`from`: its name; None: the one in front): what it says begins with its name, the
+    /// system's notice has it in its title, a file to save waits in the tab's own prompt (said so), and an action of
+    /// the frontend's, which would act on the tab in front, is left.
+    pub fn delivered_from(&mut self, d: Delivery, from: Option<&str>) {
+        let said = |m: String| match from {
+            Some(f) => format!("{f}: {m}"),
+            None => m,
+        };
         match d {
-            Delivery::Outcome(o) => {
-                self.outcome(Ok(o));
-            }
+            Delivery::Outcome(o) => match (from, o) {
+                (None, o) => {
+                    self.outcome(Ok(o));
+                }
+                (Some(_), Outcome::Ui(_) | Outcome::None) => {}
+                (Some(_), o) => {
+                    self.outcome(Ok(o));
+                    let m = said(tr("tab.waits_behind", self.s.lang).to_string());
+                    self.u.message(m, false);
+                }
+            },
             Delivery::Notice(k) => {
-                let m = tr(k, self.s.lang).to_string();
+                let m = said(tr(k, self.s.lang).to_string());
                 self.u.message(m, false);
             }
             Delivery::Note(t) => {
                 if self.s.auto.system_notices {
                     self.u.system_notices += 1;
+                    let title = match from {
+                        Some(f) => format!("WireSkein — {f}"),
+                        None => "WireSkein".to_string(),
+                    };
                     if self.u.dialogs
-                        && let Err(e) = crate::notify::show("WireSkein", &t)
+                        && let Err(e) = crate::notify::show(&title, &t)
                     {
                         // the notice still shown, with why the system's was not
-                        let m = format!("{t} ({}: {e})", tr("auto.no_system_notice", self.s.lang));
+                        let m = said(format!("{t} ({}: {e})", tr("auto.no_system_notice", self.s.lang)));
                         self.u.message(m, true);
                         return;
                     }
                 }
-                self.u.message(t, false)
+                self.u.message(said(t), false)
             }
             Delivery::Sound => {
                 self.u.sounds += 1;
                 if self.u.dialogs
                     && let Err(e) = crate::sound::play()
                 {
-                    self.u
-                        .message(format!("{}: {e}", tr("auto.no_sound", self.s.lang)), true);
+                    let m = said(format!("{}: {e}", tr("auto.no_sound", self.s.lang)));
+                    self.u.message(m, true);
                 }
             }
-            Delivery::Failed(e) => self.u.message(e, true),
+            Delivery::Failed(e) => self.u.message(said(e), true),
         }
     }
     /// An outcome handled: an export or a file offered to save, an action of the frontend's, an error said in the
@@ -1607,6 +1629,26 @@ impl App {
         // what jobs made for the frontend (an export to save, annotations kept)
         while let Some(d) = self.s.take_delivery() {
             self.ctx().delivered(d);
+        }
+        // and every tab's behind (in the main window or in one of its own) at once, said with its name, in the
+        // language and with the system's notices as every tab shares them (carried in when it comes to the front)
+        let (lang, sys) = (self.s.lang, self.s.auto.system_notices);
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].parked.is_none() || !self.tab_session(i).is_some_and(|s| s.has_delivery()) {
+                continue;
+            }
+            let name = self.tab_title(i).trim_end_matches(" •").to_string();
+            let Some((mut cx, _)) = self.tab_parts(i) else { continue };
+            if cx.s.lang != lang {
+                let _ = cx.s.apply(Command::SetLang(lang));
+            }
+            if cx.s.auto.system_notices != sys {
+                let _ =
+                    cx.s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(sys)));
+            }
+            while let Some(d) = cx.s.take_delivery() {
+                cx.delivered_from(d, Some(&name));
+            }
         }
         // the definitions directories kept for the user when they changed
         let defs: Vec<String> = self.s.definitions.iter().map(|d| d.dir.clone()).collect();

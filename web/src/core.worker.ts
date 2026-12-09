@@ -245,6 +245,8 @@ function pollEvents() {
   if (core.automate(Date.now() / 1e3) > 0) {
     stateDirty = true;
     post({ t: 'changed' });
+    // what they made (a notice, a sound) taken at once, a tab behind's too (no frame asks for it there)
+    schedule();
   }
   const r = JSON.parse(core.events(performance.now() / 1e3)) as { events: unknown[]; pending: boolean };
   if (r.events.length) post({ t: 'events', v: r.events });

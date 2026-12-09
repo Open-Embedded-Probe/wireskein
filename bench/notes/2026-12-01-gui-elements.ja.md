@@ -200,7 +200,7 @@ W は取り込みを持たない（冒頭）。印は E のもの。
 | マーケット | ◎ 中で探して入れる | × | × | × | could | |
 | 自動化の API | ◎ Python（gRPC）、取る・解析・書き出し・保存 | × | ◎ PicoSDK（Python・C・C#・LabVIEW・MATLAB） | ◎ E はローカルの HTTP（コアのコマンドそのまま、画像、事象）、W はページの `window.wireskein`。画像はビューとパネル（E・W とも同じ名前、§18.98・§18.102）。CLI・JSON | should | |
 | AI から操る（MCP） | ◎ 実験的（取る・解析・書き出し・問う） | × | ○ 開発中、PicoBridge（β） | ◎ `wireskein mcp`（道具・リソースと購読・プロンプト。アプリなしのファイルも） | could | ★ |
-| 動作の自動化（事象で動く） | × | × | ◎ 取るたび・バッファ満杯で保存・止めるなど | ◎ アプリの中の規則（§18.121・§18.122: コアの `automate`、事象は取り込みの終わり・マスクの外れ・限界の外れ、データ落ち・解析の終わり・パターンの当たり・run の NG（§18.125）、条件は数・おき・回数・測定の表の値の式（§18.125）、動作はコマンド・保存（E）・マーカー・知らせ・外のプログラム（E、シェルを通さず時間切れ付き、アプリで書いた規則だけ §18.127）・音（W のブラウザの通知も §18.132、E の OS の通知 §18.135）。両方のアプリの「自動化」のパネル、設定・ブラウザに残し、ファイルに）と事象の口（外のスクリプト） | could | |
+| 動作の自動化（事象で動く） | × | × | ◎ 取るたび・バッファ満杯で保存・止めるなど | ◎ アプリの中の規則（§18.121・§18.122: コアの `automate`、事象は取り込みの終わり・マスクの外れ・限界の外れ、データ落ち・解析の終わり・パターンの当たり・run の NG（§18.125）、条件は数・おき・回数・測定の表の値の式（§18.125）、動作はコマンド・保存（E）・マーカー・知らせ・外のプログラム（E、シェルを通さず時間切れ付き、アプリで書いた規則だけ §18.127）・音（W のブラウザの通知も §18.132、E の OS の通知 §18.135、後ろのタブの知らせもすぐにタブの名前付きで §18.137）。両方のアプリの「自動化」のパネル、設定・ブラウザに残し、ファイルに）と事象の口（外のスクリプト） | could | |
 
 出典: https://github.com/saleae/gitbook-docs（extensions-apis-and-sdks）、https://saleae.github.io/logic2-automation/ 、https://docs.saleae.com/mcp/guides/getting-started 、https://github.com/DreamSourceLab/DSView 、https://www.tehencom.com/files/brands/pico/picoscope7/pico-technology-picoscope7-software-user-guide.pdf（§7.8）、https://www.picotech.com/ai-oscilloscope
 

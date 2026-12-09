@@ -705,6 +705,10 @@ function onMessage(tab: Tab, e: MessageEvent) {
   // what a job made, unasked (an export to save, a file to keep, a notice)
   if (m.t === 'delivery') {
     const o = m.v as Outcome;
+    // a tab behind's said with its name (the status line, the browser's notification)
+    const from = tab.worker === worker ? null : (tab.name ?? tab.state?.doc?.title ?? null);
+    if (from && o.notice) o.notice = `${from}: ${o.notice}`;
+    if (from && !o.ok && o.error) o.error = `${from}: ${o.error}`;
     if (o.notice) setNotice(o.notice);
     // a rule's notice by the browser too, and its sound (automation's Notify, Sound)
     if (o.note && o.notice) browserNotice(o.notice);

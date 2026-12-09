@@ -6,6 +6,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("tab.detach", "Open in a new window", "新しいウィンドウで開く"),
     ("tab.attach", "Back into the main window", "メインのウィンドウに戻す"),
     (
+        "tab.waits_behind",
+        "a file to save waits in this tab (asked when it is in front)",
+        "このタブで保存を待つものがあります（前に出すと問います）",
+    ),
+    (
         "tab.in_window",
         "In a window of its own (click to bring it forward)",
         "別のウィンドウで開いている（クリックで前に）",

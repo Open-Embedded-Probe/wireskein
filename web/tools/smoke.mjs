@@ -1480,6 +1480,21 @@ function check(ok, what) {
   check(await until(() => S(() => /Done 1\/1/.test(document.querySelector('[data-rule-fired="0"]')?.textContent ?? ''))), 'auto: its count in the table');
   const kept = await until(() => S(() => JSON.parse(localStorage.getItem('wireskein.auto_rules') ?? '[]')[0]));
   check(kept?.name === 'limits' && kept?.enabled === false, `auto: kept in this browser (${JSON.stringify(kept)})`);
+  // a rule of a tab behind: its notice taken at once, said with the tab's name (gui study §18.137)
+  await S(() => window.__wsk.newTab());
+  check(await until(() => S(() => window.__wsk.tabs().length === 2 && window.__wsk.tabs()[0] !== window.__wsk.activeTab())), 'auto: the recording\'s tab behind a new one');
+  await S(() =>
+    window.wireskein.command(
+      { Auto: { Add: { name: 'behind', on: 'analysis_end', at_least: null, every: null, times: 1, when: null, then: [{ notify: 'behind {count}' }], enabled: true } } },
+      { tab: 0 },
+    ),
+  );
+  await S(() => window.wireskein.command({ Analyze: { hints: {} } }, { tab: 0 }));
+  const behind = await until(() => S(() => window.__notes.find((n) => n.includes('behind ')) ?? null));
+  check(/^WireSkein: mixed-1\.wireskein: behind \d+/.test(behind ?? ''), `auto: a tab behind's notice with its name (${behind})`);
+  const said = await until(() => S(() => (window.__wsk.notice() ?? '').startsWith('mixed-1.wireskein: behind ') && window.__wsk.notice()));
+  check(!!said, `auto: in the status line too (${said})`);
+  check(await S(() => window.__wsk.tabs()[0] !== window.__wsk.activeTab()), 'auto: the tab left behind');
   // the page opened again (a new one: the markers the rule added are unsaved, and this one would ask before it
   // goes): the rule given back from the storage
   await page.close();

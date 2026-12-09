@@ -931,6 +931,66 @@ fn a_rules_notice_by_the_system_too_when_chosen() {
     assert!(h.state().s.auto.system_notices);
 }
 
+#[test]
+fn a_rules_notice_and_sound_from_a_tab_behind_taken_at_once_with_its_name() {
+    use wireskein_view::automation::{Action, AutoCmd, Event, Rule};
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    // the recording's tab goes behind a new one, the system's notices chosen there (every tab's)
+    h.state_mut().new_tab();
+    h.run_steps(2);
+    assert_eq!(h.state().active_tab(), 1);
+    h.state_mut()
+        .s
+        .apply(Command::Auto(AutoCmd::SystemNotices(true)))
+        .unwrap();
+    let name = h.state().tab_title(0).trim_end_matches(" •").to_string();
+    // a rule of the tab behind: a notice and a sound when a pattern search ends with hits
+    {
+        let (cx, _) = h.state_mut().tab_parts(0).unwrap();
+        assert!(!cx.s.auto.system_notices);
+        cx.s.apply(Command::Auto(AutoCmd::Add(Rule {
+            name: "tell".into(),
+            on: Event::PatternHit,
+            at_least: None,
+            every: None,
+            times: None,
+            when: None,
+            then: vec![Action::Notify("hits: {count}".into()), Action::Sound],
+            enabled: true,
+        })))
+        .unwrap();
+        let line = cx.s.doc.as_ref().unwrap().lines[0].name.clone();
+        cx.s.apply(Command::Pattern(PatternCmd::Term {
+            line,
+            level: Level::X,
+            edge: Edge::Rising,
+        }))
+        .unwrap();
+        cx.s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+    }
+    let fired = |h: &mut Harness<'static, App>| h.state_mut().tab_parts(0).unwrap().0.s.auto.states[0].fired;
+    for _ in 0..200 {
+        h.step();
+        if fired(&mut h) > 0 {
+            break;
+        }
+    }
+    h.run_steps(2);
+    assert_eq!(fired(&mut h), 1);
+    // taken while it stays behind: the status line says whose, the sound and the system's notice asked for
+    assert_eq!(h.state().active_tab(), 1);
+    let status = h.state().u.status.clone().unwrap();
+    assert!(status.0.starts_with(&format!("{name}: hits: ")), "{status:?}");
+    assert!(!status.1);
+    assert_eq!(h.state().u.sounds, 1);
+    assert_eq!(h.state().u.system_notices, 1);
+    assert!(!h.state_mut().tab_parts(0).unwrap().0.s.has_delivery());
+}
+
 /// Two fingers in one frame as egui-winit gives them: each its touch; the first one's also as the pointer.
 fn fingers(h: &mut Harness<'static, App>, at: [egui::Pos2; 2], phase: egui::TouchPhase) {
     let ev = &mut h.input_mut().events;
