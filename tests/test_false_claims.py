@@ -222,3 +222,25 @@ def test_a_free_clock_is_no_select_in_its_role_view(env):
     (bus,) = truth["buses"]
     spi = _spi_on(env, cap, bus["roles"]["clk"])
     assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_selects_sharing_a_clocks_frames_are_read(env):
+    """spimulti-3 + xtalk:0.3:01: one SPI clock with a target on each of its selects, one select under its neighbour's
+    crosstalk read by no reading - the frames of its target were read without a select and confirmed so (Python). No
+    one line's windows hold the frames, the selects' between them do, each frame in one only: each of them is read as
+    a select of the bus (rust plan notes §72, spivar-1037's shape)."""
+    cap, truth = _case("gen:spimulti::3:0.0", "gen:spimulti", "xtalk:0.3:01")
+    spi = _spi_on(env, cap, truth["buses"][0]["roles"]["clk"])
+    assert spi and {r.get("cs") for r in spi} == {b["roles"]["cs"] for b in truth["buses"]}, spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_split_by_a_fast_neighbours_crosstalk_is_read(env):
+    """spicsx/lowrate-3: an SPI at 3-4 samples a clock period whose selects lie beside a fast line in bursts: their
+    crosstalk's pulses run on past a clock period and split each select's windows, and both engines confirmed the bus
+    without them. A select's view is also taken at twice and four times the period (up to a frame), where its windows
+    hold the frames whole (rust plan notes §72, spivar-1035's shape)."""
+    cap, truth = _case("gen:spicsx:lowrate:3:0.0", "gen:spicsx/lowrate", "")
+    spi = _spi_on(env, cap, truth["buses"][0]["roles"]["clk"])
+    assert spi and {r.get("cs") for r in spi} == {b["roles"]["cs"] for b in truth["buses"]}, spi
