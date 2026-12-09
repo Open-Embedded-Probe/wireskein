@@ -129,8 +129,9 @@ def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float, flo
     when = t[at]
     if edges is not None and len(edges):
         e = np.asarray(edges, np.int64)
-        j = np.minimum(np.searchsorted(e, t[np.maximum(at - 1, 0)], side="right"), len(e) - 1)
-        when = np.where(e[j] <= when, e[j], when)
+        j = np.searchsorted(e, t[np.maximum(at - 1, 0)], side="right")
+        got = e[np.minimum(j, len(e) - 1)]
+        when = np.where((j < len(e)) & (got <= when), got, when)
     dur = np.diff(when).astype(float)
     span = float(np.median(dur[lens == slot]))
     ok = (np.abs(lens - slot) <= 1) & (np.abs(dur - span) <= span / slot / 2)

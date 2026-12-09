@@ -156,7 +156,7 @@ fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64, f64) {
         .map(|&i| {
             let prev = t[i.saturating_sub(1)];
             let j = edges.partition_point(|&e| e <= prev);
-            match edges.get(j.min(edges.len().saturating_sub(1))) {
+            match edges.get(j) {
                 Some(&e) if e <= t[i] => e,
                 _ => t[i],
             }
@@ -577,7 +577,7 @@ mod tests {
             }
         }
         let fs: Vec<u8> = fs[1..].iter().copied().chain([0]).collect();
-        let r = read_tdm(&(0..fs.len() as i64).collect::<Vec<_>>(), &fs, &sd).expect("a TDM reading");
+        let r = read_tdm(&(0..fs.len() as i64).collect::<Vec<_>>(), &fs, &sd, &[]).expect("a TDM reading");
         assert_eq!(r.params["slots_per_frame"], json!(4));
         assert_eq!(r.params["word_bits"], json!(24));
         assert_eq!(r.frames[2]["slots"][1], json!(rows[3][1])); // (the first frame has no FS before it)
