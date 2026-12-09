@@ -9,6 +9,9 @@
 //! - [`state`]: the state the panels show
 //! - `web` (wasm32 only): the wasm-bindgen classes `WebCore` and `WebEngine`
 
+// the state's one `json!` (`state::state`) is deeper than serde_json's macro goes by default
+#![recursion_limit = "256"]
+
 pub mod core;
 pub mod input;
 pub mod paint;

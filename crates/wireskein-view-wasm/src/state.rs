@@ -394,6 +394,14 @@ fn run(s: &Session) -> Value {
     })
 }
 
+/// What the undo and the redo would do (`undo::Edit::what`; null: nothing), and their buttons' labels.
+fn edits(s: &Session) -> Value {
+    json!({
+        "undo": s.undo_name(), "redo": s.redo_name(),
+        "undo_label": s.edit_label(true), "redo_label": s.edit_label(false),
+    })
+}
+
 /// No run open: the verdicts the recording keeps, a check a row (`Session::verdict_rows`), or null when it keeps
 /// none.
 fn verdicts(s: &Session) -> Value {
@@ -463,6 +471,7 @@ pub fn state(s: &Session) -> Value {
         }),
         "verdicts": verdicts(s),
         "reference": reference(s),
+        "edits": edits(s),
         "unsaved": s.unsaved().map(|u| json!({"title": u.title, "capture": u.capture, "markers": u.markers, "notes": u.notes})),
         "confirm": s.confirm().map(|c| {
             use wireskein_view::session::{Reason, Then};

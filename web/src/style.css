@@ -124,6 +124,13 @@ input[type='color'] {
   letter-spacing: 0.04em;
   margin-right: 6px;
 }
+/* undo / redo, named by the edit: long names cut */
+.edit-step {
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sep {
   width: 1px;
   height: 18px;

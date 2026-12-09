@@ -1465,6 +1465,16 @@ function check(ok, what) {
   check(await until(() => S(() => window.__seen.includes('marker'))), 'script: the marker told as an event');
   const ev = await S(() => window.wireskein.events({ since: 0, kinds: ['marker'], timeout: 5 }));
   check(ev.events.length === 1 && ev.events[0].name === 'from a script' && ev.next >= ev.events[0].id, 'script: the marker by a long poll');
+  // the header's undo names the edit; clicked, the marker gone, the redo names it, clicked, back
+  const nm = await S(() => window.__wsk.state().markers.length);
+  const undoText = await until(() => S(() => document.querySelector('button[data-undo]:not([disabled])')?.textContent?.trim()));
+  check(/: /.test(undoText ?? ''), `undo: the button names the edit (${undoText})`);
+  await S(() => document.querySelector('button[data-undo]').click());
+  check(await until(() => S((n) => window.__wsk.state().markers.length === n - 1, nm)), 'undo: the header button undid the marker');
+  const redoText = await until(() => S(() => document.querySelector('button[data-redo]:not([disabled])')?.textContent?.trim()));
+  check(redoText === undoText.replace(/^[^:]*/, (v) => (v === 'Undo' ? 'Redo' : 'やり直す')), `undo: the redo names it (${redoText})`);
+  await S(() => document.querySelector('button[data-redo]').click());
+  check(await until(() => S((n) => window.__wsk.state().markers.length === n, nm)), 'undo: the header button did it again');
   // a command that waits for its jobs: what they made with it
   const ex = await S(() => window.wireskein.command('ExportAnalysis', { wait: true }));
   check(ex.ok && ex.deliveries?.[0]?.kind === 'text' && ex.deliveries[0].name.endsWith('.analysis.json'), 'script: the analysis exported, waited for');

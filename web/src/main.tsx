@@ -439,6 +439,14 @@ function App() {
           </For>
         </select>
         <button onClick={() => setPaletteOpen(true)} title="Ctrl+Shift+P">{t('ui.commands')}</button>
+        <span class="sep" />
+        {/* the last edit undone / done again, named (undo::Edit::what) */}
+        <button data-undo class="edit-step" disabled={!st()?.edits?.undo} onClick={() => runId('edit.undo')} title={`${st()?.edits?.undo_label ?? t('edit.undo_short')} (Ctrl+Z)`}>
+          {st()?.edits?.undo_label ?? t('edit.undo_short')}
+        </button>
+        <button data-redo class="edit-step" disabled={!st()?.edits?.redo} onClick={() => runId('edit.redo')} title={`${st()?.edits?.redo_label ?? t('edit.redo_short')} (Ctrl+Shift+Z)`}>
+          {st()?.edits?.redo_label ?? t('edit.redo_short')}
+        </button>
         <span class="grow" />
         <button class={{ on: st()?.lang === 'En' }} onClick={() => cmd({ SetLang: 'En' })}>EN</button>
         <button class={{ on: st()?.lang === 'Ja' }} onClick={() => cmd({ SetLang: 'Ja' })}>日本語</button>

@@ -417,4 +417,19 @@ impl Session {
     pub fn redo_name(&self) -> Option<&'static str> {
         self.edits.redo.last().map(|e| tr(e.what, self.lang))
     }
+
+    /// The undo's (`undo`) or the redo's button and menu item, with what it would undo or do again: "Undo: Move a
+    /// marker", "取り消す: マーカーを動かす"; "Undo" alone when there is nothing.
+    pub fn edit_label(&self, undo: bool) -> String {
+        let (key, name) = if undo {
+            ("edit.undo_short", self.undo_name())
+        } else {
+            ("edit.redo_short", self.redo_name())
+        };
+        let verb = tr(key, self.lang);
+        match name {
+            Some(n) => format!("{verb}: {n}"),
+            None => verb.to_string(),
+        }
+    }
 }

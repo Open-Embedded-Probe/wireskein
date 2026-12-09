@@ -1139,6 +1139,8 @@ impl App {
         let mut save_layout = false;
         let mut toggle_remote = false;
         let serving = self.remote.as_ref().map(|r| r.url());
+        // whether there is an edit to undo, to do again
+        let steps = (!self.s.edits.undo.is_empty(), !self.s.edits.redo.is_empty());
         egui::MenuBar::new().ui(ui, |ui| {
             ui.strong("WireSkein");
             ui.menu_button(t("menu.file"), |ui| {
@@ -1200,6 +1202,20 @@ impl App {
                 if r.on_hover_text(t("remote.hint")).clicked() {
                     toggle_remote = true;
                     ui.close();
+                }
+            });
+            // the last edit undone / done again, named by what it was (`undo::Edit::what`)
+            ui.menu_button(t("menu.edit"), |ui| {
+                for (id, can) in [("edit.undo", steps.0), ("edit.redo", steps.1)] {
+                    let name = self.s.edit_label(id == "edit.undo");
+                    let text = match self.s.keymap.keys_of(id).first() {
+                        Some(k) => format!("{name}    {k}"),
+                        None => name,
+                    };
+                    if ui.add_enabled(can, egui::Button::new(text)).clicked() {
+                        cmds.push(id.into());
+                        ui.close();
+                    }
                 }
             });
             ui.menu_button(t("menu.view"), |ui| {
@@ -1325,6 +1341,21 @@ impl App {
             }
             if ja != (self.s.lang == Lang::Ja) {
                 cmds.push(if ja { "app.lang_ja" } else { "app.lang_en" }.into());
+            }
+            ui.separator();
+            // undo / redo on the bar: what they would do on the pointer (and as their accessible description)
+            for (id, key, can, undo) in [
+                ("edit.undo", "edit.undo_short", steps.0, true),
+                ("edit.redo", "edit.redo_short", steps.1, false),
+            ] {
+                let mut what = self.s.edit_label(undo);
+                if let Some(k) = self.s.keymap.keys_of(id).first() {
+                    what = format!("{what}    {k}");
+                }
+                let r = ui.add_enabled(can, egui::Button::new(t(key))).on_hover_text(what);
+                if r.clicked() {
+                    cmds.push(id.into());
+                }
             }
             ui.separator();
             if ui

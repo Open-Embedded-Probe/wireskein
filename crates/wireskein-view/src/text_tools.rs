@@ -164,6 +164,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("persist.sweeps", "Sweeps", "重ねた数"),
     // the mask test (on the persistence panel)
     ("mask.on", "Mask test", "マスクの試験"),
+    ("menu.edit", "Edit", "編集"),
+    ("edit.undo_short", "Undo", "取り消す"),
+    ("edit.redo_short", "Redo", "やり直す"),
     ("edit.no_undo", "Nothing to undo", "取り消す編集はありません"),
     ("edit.no_redo", "Nothing to redo", "やり直す編集はありません"),
     (
