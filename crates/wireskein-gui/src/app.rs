@@ -518,6 +518,12 @@ pub struct App {
     pub(crate) started: Instant,
     /// the tab drawn in its own window just now (what only the main window does is left)
     pub(crate) in_window: Option<u64>,
+    /// how many times a tab behind was swapped into the front and back (`with_tab`, `switch_tab`; the tests see that
+    /// a tab in a window of its own is drawn from its parts without)
+    pub swaps: u64,
+    /// what every tab shares as last made the same between a tab in a window of its own (its key) and the one in
+    /// front (`App::sync_shared`)
+    pub(crate) shared_synced: HashMap<u64, crate::tabs::Shared>,
     /// a recording asked to be opened from a tab's own window (opened by the main window)
     pub(crate) open_later: Vec<String>,
     /// what a tab's own window asked of the main one (put back, closed)
@@ -794,6 +800,8 @@ impl App {
             tabs_seen: None,
             started: Instant::now(),
             in_window: None,
+            swaps: 0,
+            shared_synced: HashMap::new(),
             open_later: vec![],
             tab_window_asks: vec![],
             title: String::new(),
@@ -966,53 +974,10 @@ impl App {
         }
     }
 
-    /// Keys: the palette's and the binding's first, else the keymap's commands.
+    /// Keys (`keys`) of the tab in front.
     pub(crate) fn keys(&mut self, ui: &egui::Ui) {
-        let events: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-                .collect()
-        });
-        if self.t.palette.is_some() {
-            return;
-        }
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        for (k, m) in events {
-            if let Some(id) = self.u.binding.clone() {
-                if k == egui::Key::Escape {
-                    self.u.binding = None;
-                } else if let Some(c) = crate::keys::chords(k, m).into_iter().next() {
-                    let _ = self.s.apply(Command::BindKey {
-                        chord: c,
-                        id: id.as_str().into(),
-                    });
-                    self.u.binding = None;
-                    self.config_dirty = true;
-                }
-                continue;
-            }
-            for c in crate::keys::chords(k, m) {
-                if typing && !(c.ctrl || c.alt || k == egui::Key::Escape) {
-                    break;
-                }
-                // a field's own undo (Ctrl+Z / Ctrl+Y) is the field's, not the edits' (edit.undo)
-                if typing && c.ctrl && !c.alt && matches!(k, egui::Key::Z | egui::Key::Y) {
-                    break;
-                }
-                if let Some(cmd) = self.s.command_for_key(&c) {
-                    self.ctx().run(cmd);
-                    break;
-                }
-            }
+        if keys(ui, &mut self.ctx()) {
+            self.config_dirty = true;
         }
     }
 
@@ -1128,11 +1093,7 @@ impl App {
 
     /// A panel brought forward (added beside the first waveform if it is not in the dock).
     pub(crate) fn show_tab(&mut self, t: Tab) {
-        if let Some(i) = self.dock.find_tab(&t) {
-            let _ = self.dock.set_active_tab(i);
-        } else {
-            self.dock.push_to_focused_leaf(t);
-        }
+        show_in(&mut self.dock, t)
     }
 
     /// Screenshots asked for (the view as PNG, --shot) as they arrive.
@@ -1469,91 +1430,9 @@ impl App {
         }
     }
 
+    /// The status line (`status_bar`) of the tab in front.
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let pal = self.u.pal;
-        let lang = self.s.lang;
-        ui.horizontal(|ui| {
-            let (fps, avg) = self.u.perf.fps();
-            ui.label(
-                RichText::new(format!("{fps:.0} fps · {avg:.1} ms · {:.2} ms", self.u.perf.wave_avg()))
-                    .color(pal.dim)
-                    .small(),
-            );
-            let jobs = self.s.jobs();
-            let live: Vec<_> = jobs
-                .iter()
-                .filter(|j| {
-                    matches!(
-                        j.state,
-                        wireskein_view::job::JobState::Pending | wireskein_view::job::JobState::Running
-                    )
-                })
-                .collect();
-            if !live.is_empty() {
-                ui.spinner();
-                let p = live.iter().map(|j| j.progress).sum::<f64>() / live.len() as f64;
-                ui.label(format!("{} {} ({:.0}%)", tr("panel.jobs", lang), live.len(), p * 100.0));
-                if ui.small_button("×").on_hover_text(tr("ui.cancel", lang)).clicked() {
-                    let _ = self.s.apply(Command::CancelAllJobs);
-                }
-            }
-            if let Some(p) = self.s.capture.progress()
-                && self.s.capture.capturing()
-            {
-                ui.spinner();
-                let at = p.fraction.map(|f| format!(" ({:.0}%)", f * 100.0)).unwrap_or_default();
-                ui.label(
-                    RichText::new(format!(
-                        "{}{at} · {}",
-                        tr("cap.state_running", lang),
-                        crate::capture::fmt_bytes(p.bytes)
-                    ))
-                    .color(if p.losses > 0 { pal.fail } else { pal.accent }),
-                );
-                if ui.small_button("■").on_hover_text(tr("cap.stop", lang)).clicked() {
-                    let _ = self.s.apply(Command::Capture(CaptureCmd::Stop));
-                }
-            }
-            if let Some(d) = &self.s.doc {
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {:.2e}",
-                        d.title,
-                        d.lines.len(),
-                        d.total_edges as f64
-                    ))
-                    .color(pal.dim)
-                    .small(),
-                );
-                if d.failed() {
-                    ui.label(RichText::new(tr("doc.lost", lang)).color(pal.fail).small());
-                }
-            }
-            if let Some(r) = &self.s.run {
-                if let Some(p) = self.s.run_progress() {
-                    ui.label(
-                        RichText::new(match self.s.run_sections_judged() {
-                            Some((d, n)) => format!("{} {:.0} % ({d} / {n})", tr("job.verify", lang), p * 100.0),
-                            None => format!("{} {:.0} %", tr("job.verify", lang), p * 100.0),
-                        })
-                        .color(pal.dim)
-                        .small(),
-                    );
-                } else if r.error.is_some() {
-                    ui.label(RichText::new(tr("ui.run_failed", lang)).color(pal.fail).small());
-                } else {
-                    ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
-                }
-            }
-            if let Some(m) = crate::meter::rss_mb() {
-                ui.label(RichText::new(format!("{m:.0} MB")).color(pal.dim).small());
-            }
-            if let Some((m, err, at)) = &self.u.status
-                && at.elapsed().as_secs() < 12
-            {
-                ui.label(RichText::new(m).color(if *err { pal.fail } else { pal.text }).small());
-            }
-        });
+        status_bar(ui, &mut self.ctx())
     }
 
     /// One frame (the tests' harness): the work behind (`tick`), then the window drawn (`draw`).
@@ -1631,21 +1510,15 @@ impl App {
             self.ctx().delivered(d);
         }
         // and every tab's behind (in the main window or in one of its own) at once, said with its name, in the
-        // language and with the system's notices as every tab shares them (carried in when it comes to the front)
-        let (lang, sys) = (self.s.lang, self.s.auto.system_notices);
+        // language and with the system's notices as every tab shares them (carried in first)
         for i in 0..self.tabs.len() {
             if self.tabs[i].parked.is_none() || !self.tab_session(i).is_some_and(|s| s.has_delivery()) {
                 continue;
             }
             let name = self.tab_title(i).trim_end_matches(" •").to_string();
+            let shared = self.shared_settings();
             let Some((mut cx, _)) = self.tab_parts(i) else { continue };
-            if cx.s.lang != lang {
-                let _ = cx.s.apply(Command::SetLang(lang));
-            }
-            if cx.s.auto.system_notices != sys {
-                let _ =
-                    cx.s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(sys)));
-            }
+            shared.carry_into(cx.s);
             while let Some(d) = cx.s.take_delivery() {
                 cx.delivered_from(d, Some(&name));
             }
@@ -1903,81 +1776,18 @@ impl App {
 
     /// The open and save prompts: a path typed or picked with the OS's dialog, the recent ones.
     pub(crate) fn prompts(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.t.prompt.clone() else { return };
-        let lang = self.s.lang;
-        let t = |k: &'static str| tr(k, lang);
-        let (open, mut path) = match &p {
-            Prompt::Open { path } => (true, path.clone()),
-            Prompt::Save { path, .. } => (false, path.clone()),
-        };
-        let mut keep = true;
-        let mut go = false;
-        let dialogs = self.u.dialogs;
-        let recent = self.u.recent.clone();
-        egui::Window::new(if open { t("ui.open") } else { t("ui.save") })
-            .collapsible(false)
-            .resizable(true)
-            .default_width(560.0)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let r = ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        go = true;
-                    }
-                    if dialogs && ui.button(t("ui.browse")).clicked() {
-                        let picked = if open {
-                            rfd::FileDialog::new()
-                                .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "json"])
-                                .pick_file()
-                        } else {
-                            let pb = PathBuf::from(&path);
-                            let mut d = rfd::FileDialog::new();
-                            if let Some(n) = pb.file_name() {
-                                d = d.set_file_name(n.to_string_lossy());
-                            }
-                            if let Some(dir) = pb.parent() {
-                                d = d.set_directory(dir);
-                            }
-                            d.save_file()
-                        };
-                        if let Some(f) = picked {
-                            path = f.to_string_lossy().into();
-                            go = true;
-                        }
-                    }
-                });
-                if open {
-                    ui.label(RichText::new(t("ui.open_hint")).small());
-                    for r in &recent {
-                        if ui.selectable_label(false, r).clicked() {
-                            path = r.clone();
-                            go = true;
-                        }
-                    }
-                }
-                ui.horizontal(|ui| {
-                    if ui.button(if open { t("ui.open") } else { t("ui.save") }).clicked() {
-                        go = true;
-                    }
-                    if ui.button(t("ui.cancel")).clicked() {
-                        keep = false;
-                    }
-                });
-            });
-        let np = match p {
-            Prompt::Open { .. } => Prompt::Open { path },
-            Prompt::Save { what, .. } => Prompt::Save { what, path },
-        };
-        if go {
-            self.t.prompt = None;
-            match np {
-                Prompt::Open { path } if self.in_window.is_some() => self.open_later.push(path),
-                Prompt::Open { path } => self.open_path(&path),
-                Prompt::Save { what, path } => self.save(what, &path),
-            }
-        } else {
-            self.t.prompt = keep.then_some(np);
+        if let Some(p) = prompt_drawn(ctx, &mut self.ctx()) {
+            self.prompt_go(p);
+        }
+    }
+
+    /// A prompt's choice done for the tab in front (a file asked for in a tab's own window: opened in a tab of its
+    /// own after the frame).
+    pub(crate) fn prompt_go(&mut self, p: Prompt) {
+        match p {
+            Prompt::Open { path } if self.in_window.is_some() => self.open_later.push(path),
+            Prompt::Open { path } => self.open_path(&path),
+            Prompt::Save { what, path } => self.save(what, &path),
         }
     }
 
@@ -1986,111 +1796,7 @@ impl App {
     /// written): overwrite it anyway, save a copy (the file as it is now with these markers, at a path named here)
     /// or cancel. What waited (opening another, a new capture, closing) goes on once answered.
     pub(crate) fn unsaved(&mut self, ctx: &egui::Context) {
-        let Some(c) = self.s.confirm().cloned() else {
-            self.t.unsaved_path = None;
-            return;
-        };
-        let changed = c.reason == Reason::Changed;
-        let lang = self.s.lang;
-        let t = |k: &'static str| tr(k, lang);
-        let opened = self.s.doc.as_ref().and_then(|d| match &d.source {
-            wireskein_view::document::Source::Path(p) => Some(p.clone()),
-            _ => None,
-        });
-        let mut path = self.t.unsaved_path.clone().unwrap_or_else(|| match (&opened, changed) {
-            // a copy beside the file that changed
-            (Some(p), true) => {
-                let stem = p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                p.with_file_name(format!("{stem}-copy.wireskein"))
-                    .to_string_lossy()
-                    .into()
-            }
-            _ => {
-                let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
-                default_dir()
-                    .join(format!("{}.wireskein", name.trim_matches('-')))
-                    .to_string_lossy()
-                    .into()
-            }
-        });
-        let mut answer = None;
-        let dialogs = self.u.dialogs;
-        let pal = self.u.pal;
-        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
-            ui.set_max_width(560.0);
-            ui.heading(t(if changed {
-                "unsaved.changed_title"
-            } else {
-                "unsaved.title"
-            }));
-            ui.label(RichText::new(&c.unsaved.title).strong());
-            if changed {
-                ui.label(RichText::new(t("unsaved.changed")).color(pal.warn));
-                ui.label(t("unsaved.changed_ask"));
-                ui.label(RichText::new(t("unsaved.save_copy_hint")).small());
-            }
-            if c.unsaved.capture {
-                ui.label(RichText::new(t("unsaved.capture")).color(pal.warn));
-            }
-            if c.unsaved.markers {
-                ui.label(RichText::new(t("unsaved.markers")).color(pal.warn));
-            }
-            if c.then == Then::OpenCaptured {
-                ui.label(t("unsaved.captured"));
-            }
-            if !changed {
-                ui.label(t("unsaved.ask"));
-            }
-            if c.unsaved.capture || changed {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
-                    if dialogs && ui.button(t("ui.browse")).clicked() {
-                        let pb = PathBuf::from(&path);
-                        let mut d = rfd::FileDialog::new();
-                        if let Some(n) = pb.file_name() {
-                            d = d.set_file_name(n.to_string_lossy());
-                        }
-                        if let Some(dir) = pb.parent() {
-                            d = d.set_directory(dir);
-                        }
-                        if let Some(f) = d.save_file() {
-                            path = f.to_string_lossy().into();
-                        }
-                    }
-                });
-            }
-            ui.horizontal(|ui| {
-                if changed {
-                    if ui.button(t("unsaved.overwrite")).clicked() {
-                        answer = Some(Answer::Overwrite);
-                    }
-                    if ui.button(RichText::new(t("unsaved.save_copy")).strong()).clicked() {
-                        answer = Some(Answer::SaveCopy {
-                            path: Some(path.clone()),
-                        });
-                    }
-                } else {
-                    if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
-                        answer = Some(Answer::Save {
-                            path: c.unsaved.capture.then(|| path.clone()),
-                        });
-                    }
-                    if ui.button(t("unsaved.discard")).clicked() {
-                        answer = Some(Answer::Discard);
-                    }
-                }
-                if c.can_cancel()
-                    && (ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
-                {
-                    answer = Some(Answer::Cancel);
-                }
-            });
-        });
-        self.t.unsaved_path = Some(path);
-        if let Some(a) = answer {
+        if let Some(a) = unsaved_drawn(ctx, &mut self.ctx()) {
             self.answer_unsaved(a);
         }
     }
@@ -2140,44 +1846,387 @@ impl App {
         }
     }
 
-    /// Results lists in windows of their own (the OS's; closed: back into the dock).
+    /// Results lists in windows of their own (`detached`) of the tab in front.
     pub(crate) fn detached(&mut self, ctx: &egui::Context) {
-        for l in std::mem::take(&mut self.t.detach) {
-            if let Some(i) = self.dock.find_tab(&Tab::List(l)) {
-                self.dock.remove_tab(i);
-            }
-            if !self.t.os_lists.contains(&l) {
-                self.t.os_lists.push(l);
-            }
-        }
         let key = self.active_key();
-        let mut back = vec![];
-        for l in self.t.os_lists.clone() {
-            let vid = egui::ViewportId::from_hash_of(("list-window", key, l));
-            let title = format!("{} {l}", tr("panel.list", self.s.lang));
-            let mut cx = Ctx {
-                s: &mut self.s,
-                u: &mut self.u,
-                t: &mut self.t,
-            };
-            let close = ctx.show_viewport_immediate(
-                vid,
-                egui::ViewportBuilder::default()
-                    .with_title(title)
-                    .with_inner_size([640.0, 760.0]),
-                |ui, _| {
-                    egui::CentralPanel::default().show(ui, |ui| crate::list::show(ui, &mut cx, ListId(l)));
-                    ui.input(|i| i.viewport().close_requested())
-                },
-            );
-            if close {
-                back.push(l);
+        let mut cx = Ctx {
+            s: &mut self.s,
+            u: &mut self.u,
+            t: &mut self.t,
+        };
+        detached(ctx, &mut cx, &mut self.dock, key)
+    }
+}
+
+/// The status line: the frame's pace, a tab's jobs and capture (with their stops), its recording, its run, the
+/// memory, the last message. Drawn from any tab's parts (`App::tab_parts`: a tab in a window of its own).
+pub(crate) fn status_bar(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    let lang = cx.s.lang;
+    ui.horizontal(|ui| {
+        let (fps, avg) = cx.u.perf.fps();
+        ui.label(
+            RichText::new(format!("{fps:.0} fps · {avg:.1} ms · {:.2} ms", cx.u.perf.wave_avg()))
+                .color(pal.dim)
+                .small(),
+        );
+        let jobs = cx.s.jobs();
+        let live: Vec<_> = jobs
+            .iter()
+            .filter(|j| {
+                matches!(
+                    j.state,
+                    wireskein_view::job::JobState::Pending | wireskein_view::job::JobState::Running
+                )
+            })
+            .collect();
+        if !live.is_empty() {
+            ui.spinner();
+            let p = live.iter().map(|j| j.progress).sum::<f64>() / live.len() as f64;
+            ui.label(format!("{} {} ({:.0}%)", tr("panel.jobs", lang), live.len(), p * 100.0));
+            if ui.small_button("×").on_hover_text(tr("ui.cancel", lang)).clicked() {
+                let _ = cx.s.apply(Command::CancelAllJobs);
             }
         }
-        for l in back {
-            self.t.os_lists.retain(|x| *x != l);
-            self.dock.push_to_focused_leaf(Tab::List(l));
+        if let Some(p) = cx.s.capture.progress()
+            && cx.s.capture.capturing()
+        {
+            ui.spinner();
+            let at = p.fraction.map(|f| format!(" ({:.0}%)", f * 100.0)).unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "{}{at} · {}",
+                    tr("cap.state_running", lang),
+                    crate::capture::fmt_bytes(p.bytes)
+                ))
+                .color(if p.losses > 0 { pal.fail } else { pal.accent }),
+            );
+            if ui.small_button("■").on_hover_text(tr("cap.stop", lang)).clicked() {
+                let _ = cx.s.apply(Command::Capture(CaptureCmd::Stop));
+            }
         }
+        if let Some(d) = &cx.s.doc {
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} · {:.2e}",
+                    d.title,
+                    d.lines.len(),
+                    d.total_edges as f64
+                ))
+                .color(pal.dim)
+                .small(),
+            );
+            if d.failed() {
+                ui.label(RichText::new(tr("doc.lost", lang)).color(pal.fail).small());
+            }
+        }
+        if let Some(r) = &cx.s.run {
+            if let Some(p) = cx.s.run_progress() {
+                ui.label(
+                    RichText::new(match cx.s.run_sections_judged() {
+                        Some((d, n)) => format!("{} {:.0} % ({d} / {n})", tr("job.verify", lang), p * 100.0),
+                        None => format!("{} {:.0} %", tr("job.verify", lang), p * 100.0),
+                    })
+                    .color(pal.dim)
+                    .small(),
+                );
+            } else if r.error.is_some() {
+                ui.label(RichText::new(tr("ui.run_failed", lang)).color(pal.fail).small());
+            } else {
+                ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
+            }
+        }
+        if let Some(m) = crate::meter::rss_mb() {
+            ui.label(RichText::new(format!("{m:.0} MB")).color(pal.dim).small());
+        }
+        if let Some((m, err, at)) = &cx.u.status
+            && at.elapsed().as_secs() < 12
+        {
+            ui.label(RichText::new(m).color(if *err { pal.fail } else { pal.text }).small());
+        }
+    });
+}
+
+/// Keys: the palette's and the binding's first, else the keymap's commands; for any tab's parts. True when a key was
+/// bound (the settings to keep).
+pub(crate) fn keys(ui: &egui::Ui, cx: &mut Ctx) -> bool {
+    let events: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            })
+            .collect()
+    });
+    if cx.t.palette.is_some() {
+        return false;
+    }
+    let mut bound = false;
+    let typing = ui.ctx().egui_wants_keyboard_input();
+    for (k, m) in events {
+        if let Some(id) = cx.u.binding.clone() {
+            if k == egui::Key::Escape {
+                cx.u.binding = None;
+            } else if let Some(c) = crate::keys::chords(k, m).into_iter().next() {
+                let _ = cx.s.apply(Command::BindKey {
+                    chord: c,
+                    id: id.as_str().into(),
+                });
+                cx.u.binding = None;
+                bound = true;
+            }
+            continue;
+        }
+        for c in crate::keys::chords(k, m) {
+            if typing && !(c.ctrl || c.alt || k == egui::Key::Escape) {
+                break;
+            }
+            // a field's own undo (Ctrl+Z / Ctrl+Y) is the field's, not the edits' (edit.undo)
+            if typing && c.ctrl && !c.alt && matches!(k, egui::Key::Z | egui::Key::Y) {
+                break;
+            }
+            if let Some(cmd) = cx.s.command_for_key(&c) {
+                cx.run(cmd);
+                break;
+            }
+        }
+    }
+    bound
+}
+
+/// A tab's prompt to open or save a file drawn, from any tab's parts; what was chosen given back to be done
+/// (`App::prompt_go`).
+pub(crate) fn prompt_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Prompt> {
+    let p = cx.t.prompt.clone()?;
+    let lang = cx.s.lang;
+    let t = |k: &'static str| tr(k, lang);
+    let (open, mut path) = match &p {
+        Prompt::Open { path } => (true, path.clone()),
+        Prompt::Save { path, .. } => (false, path.clone()),
+    };
+    let mut keep = true;
+    let mut go = false;
+    let dialogs = cx.u.dialogs;
+    let recent = cx.u.recent.clone();
+    egui::Window::new(if open { t("ui.open") } else { t("ui.save") })
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 80.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    go = true;
+                }
+                if dialogs && ui.button(t("ui.browse")).clicked() {
+                    let picked = if open {
+                        rfd::FileDialog::new()
+                            .add_filter("WireSkein", &["wireskein", "sr", "vcd", "csv", "json"])
+                            .pick_file()
+                    } else {
+                        let pb = PathBuf::from(&path);
+                        let mut d = rfd::FileDialog::new();
+                        if let Some(n) = pb.file_name() {
+                            d = d.set_file_name(n.to_string_lossy());
+                        }
+                        if let Some(dir) = pb.parent() {
+                            d = d.set_directory(dir);
+                        }
+                        d.save_file()
+                    };
+                    if let Some(f) = picked {
+                        path = f.to_string_lossy().into();
+                        go = true;
+                    }
+                }
+            });
+            if open {
+                ui.label(RichText::new(t("ui.open_hint")).small());
+                for r in &recent {
+                    if ui.selectable_label(false, r).clicked() {
+                        path = r.clone();
+                        go = true;
+                    }
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button(if open { t("ui.open") } else { t("ui.save") }).clicked() {
+                    go = true;
+                }
+                if ui.button(t("ui.cancel")).clicked() {
+                    keep = false;
+                }
+            });
+        });
+    let np = match p {
+        Prompt::Open { .. } => Prompt::Open { path },
+        Prompt::Save { what, .. } => Prompt::Save { what, path },
+    };
+    if go {
+        cx.t.prompt = None;
+        return Some(np);
+    }
+    cx.t.prompt = keep.then_some(np);
+    None
+}
+
+/// A tab's question about what is unsaved drawn (`App::unsaved`), from any tab's parts; the answer given back to
+/// be done (`App::answer_unsaved`).
+pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer> {
+    let Some(c) = cx.s.confirm().cloned() else {
+        cx.t.unsaved_path = None;
+        return None;
+    };
+    let changed = c.reason == Reason::Changed;
+    let lang = cx.s.lang;
+    let t = |k: &'static str| tr(k, lang);
+    let opened = cx.s.doc.as_ref().and_then(|d| match &d.source {
+        wireskein_view::document::Source::Path(p) => Some(p.clone()),
+        _ => None,
+    });
+    let mut path = cx.t.unsaved_path.clone().unwrap_or_else(|| match (&opened, changed) {
+        // a copy beside the file that changed
+        (Some(p), true) => {
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            p.with_file_name(format!("{stem}-copy.wireskein"))
+                .to_string_lossy()
+                .into()
+        }
+        _ => {
+            let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
+            default_dir()
+                .join(format!("{}.wireskein", name.trim_matches('-')))
+                .to_string_lossy()
+                .into()
+        }
+    });
+    let mut answer = None;
+    let dialogs = cx.u.dialogs;
+    let pal = cx.u.pal;
+    egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+        ui.set_max_width(560.0);
+        ui.heading(t(if changed {
+            "unsaved.changed_title"
+        } else {
+            "unsaved.title"
+        }));
+        ui.label(RichText::new(&c.unsaved.title).strong());
+        if changed {
+            ui.label(RichText::new(t("unsaved.changed")).color(pal.warn));
+            ui.label(t("unsaved.changed_ask"));
+            ui.label(RichText::new(t("unsaved.save_copy_hint")).small());
+        }
+        if c.unsaved.capture {
+            ui.label(RichText::new(t("unsaved.capture")).color(pal.warn));
+        }
+        if c.unsaved.markers {
+            ui.label(RichText::new(t("unsaved.markers")).color(pal.warn));
+        }
+        if c.then == Then::OpenCaptured {
+            ui.label(t("unsaved.captured"));
+        }
+        if !changed {
+            ui.label(t("unsaved.ask"));
+        }
+        if c.unsaved.capture || changed {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut path).desired_width(420.0));
+                if dialogs && ui.button(t("ui.browse")).clicked() {
+                    let pb = PathBuf::from(&path);
+                    let mut d = rfd::FileDialog::new();
+                    if let Some(n) = pb.file_name() {
+                        d = d.set_file_name(n.to_string_lossy());
+                    }
+                    if let Some(dir) = pb.parent() {
+                        d = d.set_directory(dir);
+                    }
+                    if let Some(f) = d.save_file() {
+                        path = f.to_string_lossy().into();
+                    }
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            if changed {
+                if ui.button(t("unsaved.overwrite")).clicked() {
+                    answer = Some(Answer::Overwrite);
+                }
+                if ui.button(RichText::new(t("unsaved.save_copy")).strong()).clicked() {
+                    answer = Some(Answer::SaveCopy {
+                        path: Some(path.clone()),
+                    });
+                }
+            } else {
+                if ui.button(RichText::new(t("unsaved.save")).strong()).clicked() {
+                    answer = Some(Answer::Save {
+                        path: c.unsaved.capture.then(|| path.clone()),
+                    });
+                }
+                if ui.button(t("unsaved.discard")).clicked() {
+                    answer = Some(Answer::Discard);
+                }
+            }
+            if c.can_cancel() && (ui.button(t("ui.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)))
+            {
+                answer = Some(Answer::Cancel);
+            }
+        });
+    });
+    cx.t.unsaved_path = Some(path);
+    answer
+}
+
+/// A panel brought forward in a dock (added beside the first waveform if it is not in it).
+pub(crate) fn show_in(dock: &mut DockState<Tab>, t: Tab) {
+    if let Some(i) = dock.find_tab(&t) {
+        let _ = dock.set_active_tab(i);
+    } else {
+        dock.push_to_focused_leaf(t);
+    }
+}
+
+/// Results lists in windows of their own (the OS's; closed: back into the dock), of any tab's parts (`key`: the
+/// tab's).
+pub(crate) fn detached(ctx: &egui::Context, cx: &mut Ctx, dock: &mut DockState<Tab>, key: u64) {
+    for l in std::mem::take(&mut cx.t.detach) {
+        if let Some(i) = dock.find_tab(&Tab::List(l)) {
+            dock.remove_tab(i);
+        }
+        if !cx.t.os_lists.contains(&l) {
+            cx.t.os_lists.push(l);
+        }
+    }
+    let mut back = vec![];
+    for l in cx.t.os_lists.clone() {
+        let vid = egui::ViewportId::from_hash_of(("list-window", key, l));
+        let title = format!("{} {l}", tr("panel.list", cx.s.lang));
+        let close = ctx.show_viewport_immediate(
+            vid,
+            egui::ViewportBuilder::default()
+                .with_title(title)
+                .with_inner_size([640.0, 760.0]),
+            |ui, _| {
+                egui::CentralPanel::default().show(ui, |ui| crate::list::show(ui, cx, ListId(l)));
+                ui.input(|i| i.viewport().close_requested())
+            },
+        );
+        if close {
+            back.push(l);
+        }
+    }
+    for l in back {
+        cx.t.os_lists.retain(|x| *x != l);
+        dock.push_to_focused_leaf(Tab::List(l));
     }
 }
 

@@ -9,9 +9,11 @@
 //!
 //! Tabs can be drawn in windows of their own (`detach_tab`; egui's immediate viewports), several to a window with a
 //! tab bar of its own: such a tab stays parked, and each frame, after the main window, the one shown in each window
-//! has its dock and panels drawn into its window from its own parts (`tab_parts`: its session and `TabUi`, with the
-//! app's `Ui`, a panel's `Ctx` for any tab), and is swapped in for the while only for the rest (its status line,
-//! lists in windows of the OS's, prompts, the question about what is unsaved, its keys). Everything the frontend
+//! is drawn into its window from its own parts (`tab_parts`: its session and `TabUi`, with the app's `Ui`, a panel's
+//! `Ctx` for any tab): its status line, dock, panels, keys, lists in windows of the OS's, prompt and question about
+//! what is unsaved; it is swapped in for the while only to do what was chosen there (a file opened or saved, the
+//! question answered, the frontend's actions). What every tab shares is carried into it and, changed there, back
+//! into the one in front. Their notices are taken each frame, said with their names. Everything the frontend
 //! keeps for one tab is in its `TabUi` (the app's `t` for the one in front). Their jobs and capture go on as every
 //! parked tab's. While a tab is dragged, every bar it would go into marks where. A tab dragged from any tab bar and
 //! dropped on another window goes into it (into the main one from a window's), dropped outside every window it
@@ -243,14 +245,8 @@ impl App {
     }
 
     /// What every tab shares: the language, the keys, the snapping, the definitions directories.
-    fn shared_settings(&self) -> Shared {
-        Shared {
-            lang: self.s.lang,
-            keymap: self.s.keymap.clone(),
-            snap: self.s.snap,
-            defs: self.s.definitions.iter().map(|d| d.dir.clone()).collect(),
-            system_notices: self.s.auto.system_notices,
-        }
+    pub(crate) fn shared_settings(&self) -> Shared {
+        Shared::of(&self.s)
     }
 
     /// Tab i's state swapped with the one in front's (nothing else done: `switch_tab` and `with_tab` do the rest).
@@ -267,6 +263,7 @@ impl App {
         std::mem::swap(&mut self.opening, &mut p.opening);
         std::mem::swap(&mut self.t, &mut p.ui);
         self.tabs[a].parked = Some(p);
+        self.swaps += 1;
     }
 
     /// `f` done with tab i in front for the while (its own state: a picture of it, its own window), then the tab in
@@ -286,39 +283,30 @@ impl App {
 
     /// The settings every tab shares carried into the session in front.
     fn carry_settings(&mut self, sh: Shared) {
-        let Shared {
-            lang,
-            keymap,
-            snap,
-            defs,
-            system_notices,
-        } = sh;
-        if self.s.auto.system_notices != system_notices {
-            let _ = self
-                .s
-                .apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(
-                    system_notices,
-                )));
-        }
-        if self.s.lang != lang {
-            let _ = self.s.apply(Command::SetLang(lang));
-        }
-        if self.s.keymap != keymap {
-            let _ = self.s.apply(Command::SetKeymap(keymap));
-        }
-        if self.s.snap != snap {
-            let _ = self.s.apply(Command::SetSnap(snap));
-        }
-        // the definitions directories are the app's too (the analysis settings)
-        if self
-            .s
-            .definitions
-            .iter()
-            .map(|d| d.dir.as_str())
-            .ne(defs.iter().map(|d| d.as_str()))
-        {
-            let _ = self.s.apply(Command::SetDefinitions(defs));
-        }
+        sh.carry_into(&mut self.s);
+    }
+
+    /// What every tab shares made the same between tab i (in a window of its own, behind) and the one in front:
+    /// changed in tab i since they were last made the same (in its window, through the automation API), carried
+    /// into the one in front; else the one in front's carried into tab i.
+    pub(crate) fn sync_shared(&mut self, i: usize) {
+        let Some(key) = self.tabs.get(i).map(|t| t.key) else {
+            return;
+        };
+        let front = self.shared_settings();
+        let last = self.shared_synced.get(&key).cloned();
+        let Some((cx, _)) = self.tab_parts(i) else { return };
+        let mine = Shared::of(cx.s);
+        let now = if mine != front && last.is_some_and(|l| l != mine) {
+            mine.clone().carry_into(&mut self.s);
+            mine
+        } else {
+            if mine != front {
+                front.clone().carry_into(cx.s);
+            }
+            front
+        };
+        self.shared_synced.insert(key, now);
     }
 
     /// A session as the app makes its first: the shared settings, the capture's presets and form, the devices.
@@ -705,13 +693,61 @@ impl App {
 }
 
 /// What every tab shares (`shared_settings`).
-struct Shared {
+#[derive(Clone, PartialEq)]
+pub(crate) struct Shared {
     lang: wireskein_view::Lang,
     keymap: wireskein_view::Keymap,
     snap: bool,
     defs: Vec<String>,
     /// the rules' notices by the system's notifications too
     system_notices: bool,
+}
+
+impl Shared {
+    /// A session's.
+    pub(crate) fn of(s: &Session) -> Shared {
+        Shared {
+            lang: s.lang,
+            keymap: s.keymap.clone(),
+            snap: s.snap,
+            defs: s.definitions.iter().map(|d| d.dir.clone()).collect(),
+            system_notices: s.auto.system_notices,
+        }
+    }
+
+    /// Carried into a session (the one in front, or a tab's behind drawn or taken from without bringing it to the
+    /// front), by its commands, each only when it differs.
+    pub(crate) fn carry_into(self, s: &mut Session) {
+        let Shared {
+            lang,
+            keymap,
+            snap,
+            defs,
+            system_notices,
+        } = self;
+        if s.auto.system_notices != system_notices {
+            let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(
+                system_notices,
+            )));
+        }
+        if s.lang != lang {
+            let _ = s.apply(Command::SetLang(lang));
+        }
+        if s.keymap != keymap {
+            let _ = s.apply(Command::SetKeymap(keymap));
+        }
+        if s.snap != snap {
+            let _ = s.apply(Command::SetSnap(snap));
+        }
+        // the definitions directories are the app's too (the analysis settings)
+        if s.definitions
+            .iter()
+            .map(|d| d.dir.as_str())
+            .ne(defs.iter().map(|d| d.as_str()))
+        {
+            let _ = s.apply(Command::SetDefinitions(defs));
+        }
+    }
 }
 
 /// The viewport of the window of tabs with this key.
@@ -824,6 +860,10 @@ impl App {
     /// done after, and the tabs dropped on the bars put where they go.
     pub(crate) fn tab_windows(&mut self, ctx: &egui::Context) {
         self.tidy_windows();
+        // what was last made the same is kept only while the tab is shown in its window (one shown again starts
+        // from the one in front's)
+        let shown: Vec<u64> = self.windows.iter().map(|w| w.front).collect();
+        self.shared_synced.retain(|k, _| shown.contains(k));
         for w in self.windows.clone() {
             let Some(i) = self.tabs.iter().position(|t| t.key == w.front) else {
                 continue;
@@ -943,9 +983,10 @@ impl App {
     }
 
     /// The tab window `w` shows (tab i, behind the main window's), drawn in that window: a bar (the window's tabs,
-    /// back, close), its panels' dock and windows drawn from its own parts (`tab_parts`), and with it brought to the
-    /// front for the while, the status line, its lists in windows of the OS's, its prompts and question, the keys.
-    /// True when the window was closed.
+    /// back, close), and from its own parts (`tab_parts`, the tab left behind) its status line, its panels' dock
+    /// and windows, its keys, its lists in windows of the OS's, its prompt and its question; brought to the front
+    /// for the while only to do what was chosen there (a file opened or saved, the question answered, the
+    /// frontend's actions). True when the window was closed.
     fn tab_window(&mut self, ctx: &egui::Context, w: &TabWindow, i: usize) -> bool {
         let lang = self.s.lang;
         let key = w.front;
@@ -1040,8 +1081,14 @@ impl App {
                     local: p,
                 });
             }
-            egui::Panel::bottom(egui::Id::unique(("tab-window-status", w.id)))
-                .show(ui, |ui| self.with_tab(i, |app| app.status_bar(ui)));
+            // what every tab shares made the same as the one in front's, before and after its window is drawn
+            // (changed here: a key bound, the language, the system's notices: carried to the one in front)
+            self.sync_shared(i);
+            egui::Panel::bottom(egui::Id::unique(("tab-window-status", w.id))).show(ui, |ui| {
+                if let Some((mut cx, _)) = self.tab_parts(i) {
+                    crate::app::status_bar(ui, &mut cx);
+                }
+            });
             // its panels from its own parts
             let mut added: Vec<Tab> = vec![];
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -1058,27 +1105,48 @@ impl App {
                     .show_leaf_collapse_buttons(false)
                     .show_inside(ui, &mut v);
             });
-            if let Some((mut cx, _)) = self.tab_parts(i) {
+            // its panels' windows, the panels added, its keys, its lists in windows of the OS's, its prompt and its
+            // question: from its own parts too
+            let mut bound = false;
+            let mut go = None;
+            let mut answer = None;
+            if let Some((mut cx, dock)) = self.tab_parts(i) {
                 crate::panels::windows(&wctx, &mut cx);
-            }
-            self.with_tab(i, |app| {
-                app.in_window = Some(key);
                 for t in added {
-                    app.show_tab(t);
+                    crate::app::show_in(dock, t);
                 }
                 // keys: its own window's (embedded in the main one, the main window's keys are its)
                 if class != egui::ViewportClass::EmbeddedWindow {
-                    app.keys(ui);
+                    bound = crate::app::keys(ui, &mut cx);
                 }
-                app.detached(&wctx);
-                app.prompts(&wctx);
-                app.unsaved(&wctx);
-                app.actions(&wctx);
-                for t in std::mem::take(&mut app.t.tabs_wanted) {
-                    app.show_tab(t);
+                crate::app::detached(&wctx, &mut cx, dock, key);
+                go = crate::app::prompt_drawn(&wctx, &mut cx);
+                answer = crate::app::unsaved_drawn(&wctx, &mut cx);
+            }
+            if bound {
+                self.config_dirty = true;
+            }
+            // brought to the front for the while only for what acts beyond its parts: a file opened or saved, the
+            // question answered (what waited goes on), the frontend's actions (they may change the tabs)
+            if go.is_some() || answer.is_some() || !self.u.actions.is_empty() {
+                self.with_tab(i, |app| {
+                    app.in_window = Some(key);
+                    if let Some(p) = go {
+                        app.prompt_go(p);
+                    }
+                    if let Some(a) = answer {
+                        app.answer_unsaved(a);
+                    }
+                    app.actions(&wctx);
+                    app.in_window = None;
+                });
+            }
+            if let Some((cx, dock)) = self.tab_parts(i) {
+                for t in std::mem::take(&mut cx.t.tabs_wanted) {
+                    crate::app::show_in(dock, t);
                 }
-                app.in_window = None;
-            });
+            }
+            self.sync_shared(i);
             if let Some(k) = close {
                 self.tab_window_asks.push((k, WindowAsk::Close));
             }

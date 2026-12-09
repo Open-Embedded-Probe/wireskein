@@ -316,6 +316,41 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     assert_eq!(parked.s.doc.as_ref().unwrap().lines.len(), 4);
     assert_eq!(app.s.doc.as_ref().unwrap().lines.len(), 3);
     let _ = h.get_by_label("Back into the main window");
+    // drawn from its own parts frame after frame, never brought to the front for it: its status line (its own
+    // recording's 4 lines, the main one's 3), its prompt kept and drawn
+    let swaps = h.state().swaps;
+    h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = Some(wireskein_gui::app::Prompt::Save {
+        what: wireskein_gui::app::SaveWhat::Text { text: "x".into() },
+        path: "never-written.txt".into(),
+    });
+    h.run_steps(3);
+    assert_eq!(h.state().swaps, swaps);
+    assert!(
+        h.query_all_by_label_contains(" · 4 · ").count() >= 1,
+        "the window's status line"
+    );
+    assert!(
+        h.query_all_by_label_contains(" · 3 · ").count() >= 1,
+        "the main window's status line"
+    );
+    assert!(h.state().tabs[0].parked.as_ref().unwrap().ui.prompt.is_some());
+    assert!(h.state().t.prompt.is_none());
+    h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = None;
+    // what every tab shares, changed in the window's tab, carried into the one in front (and back again)
+    let snap = h.state().s.snap;
+    h.state_mut()
+        .tab_parts(0)
+        .unwrap()
+        .0
+        .s
+        .apply(Command::SetSnap(!snap))
+        .unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().s.snap, !snap);
+    h.state_mut().s.apply(Command::SetSnap(snap)).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().tabs[0].parked.as_ref().unwrap().s.snap, snap);
+    assert_eq!(h.state().swaps, swaps);
     // its parts reached without bringing it to the front (its panels drawn from them)
     let (cx, _) = h.state_mut().tab_parts(0).unwrap();
     assert_eq!(cx.s.doc.as_ref().unwrap().lines.len(), 4);
