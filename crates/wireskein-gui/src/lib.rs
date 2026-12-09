@@ -98,9 +98,12 @@ pub fn run(args: args::Args) -> eframe::Result {
         },
         ..Default::default()
     };
-    eframe::run_native(
+    let r = eframe::run_native(
         "wireskein-gui",
         opts,
         Box::new(move |cc| Ok(Box::new(App::new(cc, args)))),
-    )
+    );
+    // however it ended (on_exit stops them too)
+    wireskein_view::custom::stop_every();
+    r
 }

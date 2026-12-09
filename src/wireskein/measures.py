@@ -16,10 +16,12 @@ with the window and the lines the item names, and returns a number (None or not 
         return (r1[0] - r0[0]) if len(r0) and len(r1) else None
 
 The desktop app runs them when it is started with them (`wireskein-gui --measures ripple.py`, or the environment's
-WIRESKEIN_MEASURES: files separated by os.pathsep): it starts `python -m wireskein.measures FILE...` (the Python
-WIRESKEIN_PYTHON names, else python3) for each item it works out, gives it the item's lines over the range and its
-windows (a JSON request, `wireskein-measure/1`: crates/wireskein-view/src/custom_process.rs) and reads a value a
-window. The web app has no such provider: an item of it says it cannot be worked out there.
+WIRESKEIN_MEASURES: files separated by os.pathsep): it starts `python -m wireskein.measures FILE... --serve` (the
+Python WIRESKEIN_PYTHON names, else python3) once and keeps it, gives it each item's lines over the range and its
+windows (a JSON request a line, `wireskein-measure/1`: crates/wireskein-view/src/custom_process.rs) and reads a
+value a window; a file changed is read again before the next request. The web app has no such provider: an item of
+it says it cannot be worked out there. What a function prints goes to standard error (standard output is the
+answers').
 
 - `w`: the window: `start`, `end` (seconds from the recording's start), `span`, `index`, `table` (the measurements
   table's values over the range so far: "A0.top", "D0.frequency", another item's name).
@@ -29,13 +31,16 @@ window. The web app has no such provider: an item of it says it cannot be worked
   `falls()`, `name`.
 
     python -m wireskein.measures FILE.py ...            a request on standard input, its answer on standard output
+    python -m wireskein.measures FILE.py ... --serve    a request a line until standard input ends, an answer a line
     python -m wireskein.measures FILE.py ... --list     the functions the files define
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
+import os
 import runpy
 import sys
 from dataclasses import dataclass, field
@@ -43,7 +48,7 @@ from typing import Callable
 
 import numpy as np
 
-__all__ = ["Analog", "Digital", "FORMAT", "Window", "functions", "load", "measure", "run"]
+__all__ = ["Analog", "Digital", "FORMAT", "Window", "functions", "load", "measure", "run", "serve"]
 
 FORMAT = "wireskein-measure/1"
 
@@ -149,26 +154,73 @@ def run(request: dict) -> dict:
     return {"values": out}
 
 
+def _load_all(files: list[str]) -> str | None:
+    """The files run again from nothing (their functions only); why one did not run, or None."""
+    _FUNCS.clear()
+    for p in files:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                load(p)
+        except Exception as e:
+            return f"{p}: {type(e).__name__}: {e}"
+    return None
+
+
+def _mtimes(files: list[str]) -> list:
+    out = []
+    for p in files:
+        try:
+            out.append(os.stat(p).st_mtime_ns)
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _answer(line: str, failed: str | None) -> dict:
+    if failed:
+        return {"error": failed}
+    try:
+        req = json.loads(line)
+    except ValueError as e:
+        return {"error": f"not a request: {e}"}
+    with contextlib.redirect_stdout(sys.stderr):
+        return run(req)
+
+
+def serve(files: list[str], inp=None, out=None) -> int:
+    """A request a line from `inp` (standard input) answered a line on `out` (standard output) until it ends; the
+    files read again when one has changed since (a file that does not run: every request's answer says why)."""
+    inp = sys.stdin if inp is None else inp
+    out = sys.stdout if out is None else out
+    failed = _load_all(files)
+    seen = _mtimes(files)
+    for line in inp:
+        if not line.strip():
+            continue
+        now = _mtimes(files)
+        if now != seen:
+            failed, seen = _load_all(files), now
+        out.write(json.dumps(_answer(line, failed)) + "\n")
+        out.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     listing = "--list" in args
-    files = [a for a in args if a != "--list"]
-    try:
-        for p in files:
-            load(p)
-    except Exception as e:
-        print(json.dumps({"error": f"{p}: {type(e).__name__}: {e}"}))
+    serving = "--serve" in args
+    files = [a for a in args if a not in ("--list", "--serve")]
+    if serving:
+        return serve(files)
+    failed = _load_all(files)
+    if failed:
+        print(json.dumps({"error": failed}))
         return 0
     if listing:
         for n in sorted(_FUNCS):
             print(n)
         return 0
-    try:
-        req = json.load(sys.stdin)
-    except ValueError as e:
-        print(json.dumps({"error": f"not a request: {e}"}))
-        return 0
-    print(json.dumps(run(req)))
+    print(json.dumps(_answer(sys.stdin.read(), None)))
     return 0
 
 

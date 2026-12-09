@@ -92,3 +92,56 @@ def test_the_program(tmp_path):
     out = subprocess.run([sys.executable, "-m", "wireskein.measures", str(g)], input="{}", capture_output=True,
                          text=True, check=True)
     assert "RuntimeError: broken" in json.loads(out.stdout)["error"]
+
+
+def test_serving_answers_a_line_each_and_reads_a_changed_file_again(tmp_path):
+    import io
+    import os
+
+    f = tmp_path / "m.py"
+    f.write_text("from wireskein.measures import measure\n"
+                 "@measure\n"
+                 "def k(w):\n    print('to standard error, not the answers')\n    return 1\n")
+    req = json.dumps(request("k", [], [[0, 1]], {}))
+    out = io.StringIO()
+    measures.serve([str(f)], io.StringIO(req + "\n\n" + "not json\n" + req + "\n"), out)
+    lines = out.getvalue().splitlines()
+    assert [json.loads(x) for x in lines[::2]] == [{"values": [1.0]}, {"values": [1.0]}]
+    assert json.loads(lines[1])["error"].startswith("not a request")
+
+    # the file changed between two requests: read again (its new function, the old one gone)
+    def changing():
+        yield req + "\n"
+        st = os.stat(f)
+        f.write_text("from wireskein.measures import measure\n@measure\ndef k2(w):\n    return 2\n")
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        yield json.dumps(request("k2", [], [[0, 1]], {})) + "\n"
+        yield req + "\n"
+        f.write_text("raise RuntimeError('broken')\n")
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 2 * 10**9))
+        yield req + "\n"
+
+    out = io.StringIO()
+    measures.serve([str(f)], changing(), out)
+    a = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert a[0] == {"values": [1.0]} and a[1] == {"values": [2.0]}
+    assert a[2]["error"].startswith("no function k ")
+    assert "RuntimeError: broken" in a[3]["error"]
+
+
+def test_the_program_serving(tmp_path):
+    f = tmp_path / "m.py"
+    f.write_text("from wireskein.measures import measure\n@measure\ndef n(w):\n    return w.index\n")
+    p = subprocess.Popen([sys.executable, "-m", "wireskein.measures", str(f), "--serve"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, text=True)
+    try:
+        for _ in range(3):
+            p.stdin.write(json.dumps(request("n", [], [[0, 1], [1, 2]], {})) + "\n")
+            p.stdin.flush()
+            assert json.loads(p.stdout.readline()) == {"values": [0.0, 1.0]}
+        # its standard input closed: it ends by itself
+        p.stdin.close()
+        assert p.wait(timeout=30) == 0
+    finally:
+        p.kill()
+        p.wait()

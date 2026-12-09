@@ -357,14 +357,13 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     assert_eq!(s.measures.setup.custom[0].name, "hi");
     // another provider than the expressions' (Python's, a program that is not there): chosen in the form, kept with
     // it, its row saying why it was not worked out, edited back into the form with it
-    h.state_mut()
-        .s
-        .measures
-        .providers
-        .add(std::sync::Arc::new(wireskein_view::custom_process::ProcessProvider {
-            kind: "python".into(),
-            program: vec!["wireskein-no-such-program".into()],
-        }));
+    h.state_mut().s.measures.providers.add(std::sync::Arc::new(
+        wireskein_view::custom_process::ProcessProvider::new(
+            "python",
+            vec!["wireskein-no-such-program".into()],
+            Some("--serve".into()),
+        ),
+    ));
     h.state_mut().t.tools.custom = wireskein_gui::tools::CustomForm {
         name: "sw".into(),
         expr: "swing(D0)".into(),

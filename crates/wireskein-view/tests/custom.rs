@@ -443,20 +443,22 @@ fn python_s_provider() {
         .args(["-c", "import numpy"])
         .status()
         .is_ok_and(|s| s.success());
-    let p = ProcessProvider {
-        kind: "python".into(),
-        program: vec![
-            py.clone(),
-            "-c".into(),
-            format!(
-                "import sys; sys.path.insert(0, {:?}); from wireskein.measures import main; sys.exit(main())",
-                src.to_string_lossy()
-            ),
-            file.to_string_lossy().into_owned(),
-        ],
-    };
+    let program = vec![
+        py.clone(),
+        "-c".into(),
+        format!(
+            "import sys; sys.path.insert(0, {:?}); from wireskein.measures import main; sys.exit(main())",
+            src.to_string_lossy()
+        ),
+        file.to_string_lossy().into_owned(),
+    ];
+    // kept running (`--serve`), and one started for each item
+    let p = Arc::new(ProcessProvider::new("python", program.clone(), Some("--serve".into())));
     let mut s = session();
-    s.measures.providers.add(Arc::new(p));
+    s.measures.providers.add(p.clone());
+    s.measures
+        .providers
+        .add(Arc::new(ProcessProvider::new("once", program, None)));
     let py_item = |name: &str, expr: &str, each: Option<&str>| Custom {
         provider: "python".into(),
         ..item(name, expr, each)
@@ -487,8 +489,39 @@ fn python_s_provider() {
     assert_eq!(row(&s, "boom").1.error.as_deref(), Some("boom: ValueError: no"));
     let e = row(&s, "nope").1.error.clone().unwrap();
     assert!(e.starts_with("no function nope"), "{e}");
+    // one program served them all, kept: the same one when the table is worked out again
+    let pid = p.worker_pid().expect("serving");
     // another item reads one of Python's
     add(&mut s, item("swing2", "swing * 2", None));
     assert!(near(row(&s, "swing2").1.value.mean, 2.0));
+    assert_eq!(p.worker_pid(), Some(pid));
+    // the program ended (killed): started again by the next request, the values the same
+    #[cfg(unix)]
+    {
+        std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        add(&mut s, item("swing3", "swing * 3", None));
+        assert!(near(row(&s, "swing").1.value.mean, 1.0), "{:?}", row(&s, "swing").1);
+        assert!(near(row(&s, "swing3").1.value.mean, 3.0));
+        let again = p.worker_pid().expect("serving again");
+        assert_ne!(again, pid);
+        // stopped: gone, no process left
+        p.stop();
+        assert_eq!(p.worker_pid(), None);
+        assert!(!std::path::Path::new(&format!("/proc/{again}")).exists());
+    }
+    // a program started for the item alone gives the same
+    add(
+        &mut s,
+        Custom {
+            provider: "once".into(),
+            ..item("swing1", "swing(A0)", None)
+        },
+    );
+    assert!(near(row(&s, "swing1").1.value.mean, 1.0), "{:?}", row(&s, "swing1").1);
+    p.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }

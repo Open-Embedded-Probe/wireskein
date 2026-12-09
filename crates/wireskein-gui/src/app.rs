@@ -2174,5 +2174,7 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.keep_every_tab_channels();
         self.save_config();
+        // a program serving the items of one's own (Python's) stopped
+        wireskein_view::custom::stop_every();
     }
 }

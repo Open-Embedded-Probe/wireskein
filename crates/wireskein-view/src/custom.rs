@@ -185,6 +185,8 @@ pub trait MeasureProvider: Send + Sync {
     fn items(&self, _item: &Custom) -> Vec<String> {
         vec![]
     }
+    /// What it keeps running stopped (a program serving: `custom_process`); started again when it is asked again.
+    fn stop(&self) {}
 }
 
 /// An item made ready (`MeasureProvider::prepare`).
@@ -216,6 +218,13 @@ pub fn add_to_every_session(p: Arc<dyn MeasureProvider>) {
     let mut g = EVERY.lock().unwrap_or_else(|e| e.into_inner());
     g.retain(|x| x.kind() != p.kind());
     g.push(p);
+}
+
+/// What the providers of every session keep running stopped (`MeasureProvider::stop`): an app's, as it ends.
+pub fn stop_every() {
+    for p in EVERY.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        p.stop();
+    }
 }
 
 impl std::fmt::Debug for Providers {
