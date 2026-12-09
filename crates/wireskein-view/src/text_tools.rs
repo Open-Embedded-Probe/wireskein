@@ -167,7 +167,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("mask.y_tol", "Up and down", "上下の幅"),
     ("mask.x_tol", "Each side", "左右の幅"),
     ("mask.y_auto", "1/20 of the swing", "振れ幅の 1/20"),
-    ("mask.x_auto", "2 columns", "2 列"),
+    ("mask.x_auto", "1/128 of a sweep", "回の 1/128"),
     ("mask.keep", "Keep this band", "この帯を保つ"),
     ("mask.free", "Let the band go", "帯を放す"),
     ("mask.kept", "the band kept", "保った帯"),

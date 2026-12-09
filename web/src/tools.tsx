@@ -1214,6 +1214,20 @@ export function PersistPanel() {
   onCleanup(() => void cmd({ Persist: { On: false } }));
   const p = () => st()?.tools?.persist;
   const v = () => p()?.view;
+  // a cell a pixel or so: the grid asked for as large as the panel draws it (the core rounds it up), so the canvas is
+  // not stretched into steps; asked again only when that changes
+  let asked = '';
+  const fit = new ResizeObserver((es) => {
+    const r = es[es.length - 1]?.contentRect;
+    const d = window.devicePixelRatio || 1;
+    if (!r || r.width <= 0 || r.height <= 0) return;
+    const [width, height] = [r.width * d, r.height * d];
+    const key = `${Math.ceil(width / 32)}x${Math.ceil(height / 32)}`;
+    if (key === asked) return;
+    asked = key;
+    cmd({ Persist: { GridFor: { width, height } } });
+  });
+  onCleanup(() => fit.disconnect());
   let canvas: HTMLCanvasElement | undefined;
   // the samples outside the mask's band, in the failing colour, over the sweeps
   let fails: HTMLCanvasElement | undefined;
@@ -1406,7 +1420,7 @@ export function PersistPanel() {
             </Show>
           </div>
         </Show>
-        <div class="persist">
+        <div class="persist" ref={(el: HTMLDivElement) => fit.observe(el)}>
           <canvas ref={canvas} />
           <canvas ref={fails} class="fails" />
           <Show when={v().mask}>

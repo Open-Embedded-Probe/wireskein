@@ -1799,7 +1799,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
 /// the grid drawn as brightness (`PersistView::shades`) in the accent colour, the crossing at the middle.
 pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
     use wireskein_view::mask::MaskCmd;
-    use wireskein_view::persist::{COLS, PERIODS_MAX, PersistCmd, ROWS, Slope, YScale};
+    use wireskein_view::persist::{PERIODS_MAX, PersistCmd, Slope, YScale, grid_for};
     let Some(d) = cx.s.doc.as_ref() else {
         ui.label(tr(cx, "doc.none"));
         return;
@@ -1996,6 +1996,13 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             let (resp, painter) = ui.allocate_painter(vec2(w, h), Sense::hover());
             let r = resp.rect;
             painter.rect_filled(r, 2.0, pal.lane_alt);
+            // a cell a pixel or so: the grid asked for as large as it is drawn (counted again the next frame), so the
+            // texture is not stretched into steps
+            let ppp = ui.ctx().pixels_per_point();
+            let want = grid_for((r.width() * ppp) as f64, (r.height() * ppp) as f64);
+            if set.grid != Some(want) {
+                cmds.push(Command::Persist(PersistCmd::Grid(Some(want))));
+            }
             // the grid as a texture, made again only for other sweeps or another colour (the sweeps it was made from
             // kept with it, so another's can never be taken for them)
             type Kept = (
@@ -2010,7 +2017,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 Some((k, c, t)) if std::sync::Arc::ptr_eq(&k, &v) && c == a => t,
                 _ => {
                     let rgba: Vec<u8> = v.shades().iter().flat_map(|&s| [a.r(), a.g(), a.b(), s]).collect();
-                    let img = egui::ColorImage::from_rgba_unmultiplied([COLS, ROWS], &rgba);
+                    let img = egui::ColorImage::from_rgba_unmultiplied([v.cols, v.rows], &rgba);
                     let t = ui.ctx().load_texture("persist", img, egui::TextureOptions::LINEAR);
                     ui.data_mut(|m| m.insert_temp::<Kept>(id, (v.clone(), a, t.clone())));
                     t
@@ -2027,7 +2034,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                         .iter()
                         .enumerate()
                         .map(|(c, &e)| {
-                            let x = r.left() + (c as f32 + 0.5) / COLS as f32 * r.width();
+                            let x = r.left() + (c as f32 + 0.5) / edge.len() as f32 * r.width();
                             let y = r.top() + v.y_of(e).clamp(-0.02, 1.02) as f32 * r.height();
                             pos2(x, y)
                         })
@@ -2047,7 +2054,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                             let f = pal.fail;
                             let rgba: Vec<u8> =
                                 m.fail_shades().iter().flat_map(|&s| [f.r(), f.g(), f.b(), s]).collect();
-                            let img = egui::ColorImage::from_rgba_unmultiplied([COLS, ROWS], &rgba);
+                            let img = egui::ColorImage::from_rgba_unmultiplied([v.cols, v.rows], &rgba);
                             let t = ui
                                 .ctx()
                                 .load_texture("persist-fails", img, egui::TextureOptions::NEAREST);

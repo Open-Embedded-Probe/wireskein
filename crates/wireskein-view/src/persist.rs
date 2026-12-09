@@ -4,7 +4,8 @@
 //! (`AnalogLine::crossings`, with its hysteresis), and not within the holdoff after the last one that did
 //! (`PersistSet::holdoff`: a glitch or a runt between two edges not taken as one), starts a sweep of `periods` periods (the median gap between the
 //! crossings) with the crossing at its middle, as a trigger would; every sweep's samples, as shown, joined, are
-//! counted in a grid of `COLS` × `ROWS` cells over the sweep's time and, upward, the range's least to most or the
+//! counted in a grid of cells (`COLS` × `ROWS` unless the panel asks for one as large as it draws it:
+//! `PersistSet::grid`, `grid_for`) over the sweep's time and, upward, the range's least to most or the
 //! line's scale as its lane shows it (`YScale`; what is outside it left out, as a screen would). Drawn in both apps
 //! with each cell's count as its brightness (logarithmic: one stray sweep still shows), so what the line does most
 //! often stands out and a rare glitch shows faintly.
@@ -17,9 +18,26 @@ use crate::stats::{Scope, scope_range};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
-/// The grid's columns (time) and rows (value).
+/// The grid's columns (time) and rows (value) unless the panel asks for others (`PersistSet::grid`), and the least
+/// and most it can ask for.
 pub const COLS: usize = 256;
 pub const ROWS: usize = 128;
+pub const COLS_MIN: usize = 64;
+pub const ROWS_MIN: usize = 32;
+pub const COLS_MAX: usize = 2048;
+pub const ROWS_MAX: usize = 1024;
+/// A grid asked for by a size is a whole number of this many cells each way (a panel resized a little keeps it).
+pub const GRID_STEP: usize = 32;
+
+/// The grid for a panel drawing it `width` × `height` pixels: a cell a pixel or so (so it is drawn without
+/// stretching each cell into steps), rounded up to `GRID_STEP`, within the least and the most.
+pub fn grid_for(width: f64, height: f64) -> (usize, usize) {
+    let fit = |x: f64, min: usize, max: usize| {
+        let x = if x.is_finite() { x.max(0.0).ceil() as usize } else { 0 };
+        (x.div_ceil(GRID_STEP) * GRID_STEP).clamp(min, max)
+    };
+    (fit(width, COLS_MIN, COLS_MAX), fit(height, ROWS_MIN, ROWS_MAX))
+}
 /// The most samples of the range read (a longer range: its first ones, `PersistView::truncated`), and the most
 /// sweeps drawn (past it: every k-th crossing).
 pub const SAMPLES_MAX: usize = 1 << 20;
@@ -88,6 +106,9 @@ pub struct PersistSet {
     /// the grid's bottom and top
     #[serde(default)]
     pub y: YScale,
+    /// the grid's columns and rows (None: `COLS` × `ROWS`)
+    #[serde(default)]
+    pub grid: Option<(usize, usize)>,
     /// the mask test of the sweeps
     #[serde(default)]
     pub mask: crate::mask::MaskSet,
@@ -106,6 +127,7 @@ impl Default for PersistSet {
             level: None,
             holdoff: None,
             y: YScale::Range,
+            grid: None,
             mask: Default::default(),
             on: false,
         }
@@ -129,6 +151,13 @@ pub enum PersistCmd {
     /// it as typed ("800 us", "0.8 ms"; empty: none)
     HoldoffText(String),
     Y(YScale),
+    /// the grid's columns and rows (each within its least and most; None: `COLS` × `ROWS`)
+    Grid(Option<(usize, usize)>),
+    /// the grid for a panel drawing it so many pixels wide and high (`grid_for`)
+    GridFor {
+        width: f64,
+        height: f64,
+    },
     /// the mask test (`mask`)
     Mask(crate::mask::MaskCmd),
     On(bool),
@@ -162,7 +191,10 @@ pub struct PersistView {
     pub truncated: bool,
     /// the sweeps tested against the mask (None: the test off)
     pub mask: Option<crate::mask::MaskView>,
-    /// each cell's count, row by row from the top (`hi`), `COLS` a row
+    /// the grid's columns and rows
+    pub cols: usize,
+    pub rows: usize,
+    /// each cell's count, row by row from the top (`hi`), `cols` a row
     #[serde(skip)]
     pub hits: Vec<u32>,
     /// the most of a cell
@@ -262,7 +294,8 @@ pub fn held_off(ups: &[usize], holdoff: f64) -> Vec<usize> {
 /// `scale`'s bottom to its top (None: the values' least and most in the range; what is outside it left out). A
 /// crossing within `holdoff` samples after the last one taken starts none (`held_off`); the period is the median gap
 /// between all of them all the same (a holdoff of a period and a half: every other period, each sweep as long).
-/// None: fewer than two crossings.
+/// None: fewer than two crossings. The grid `cols` × `rows`.
+#[allow(clippy::too_many_arguments)]
 pub fn persist_of(
     value: &dyn Fn(usize) -> f64,
     ups: &[usize],
@@ -270,6 +303,7 @@ pub fn persist_of(
     periods: usize,
     scale: Option<[f64; 2]>,
     holdoff: f64,
+    (cols, rows): (usize, usize),
 ) -> Option<Counted> {
     if ups.len() < 2 || k1 <= k0 {
         return None;
@@ -304,10 +338,11 @@ pub fn persist_of(
         .filter(|&c| c as f64 - w / 2.0 >= k0 as f64 && c as f64 + w / 2.0 <= k1 as f64)
         .collect();
     let step = inside.len().div_ceil(SWEEPS_MAX).max(1);
-    let mut hits = vec![0u32; COLS * ROWS];
+    let (cols, rows) = (cols.max(1), rows.max(2));
+    let mut hits = vec![0u32; cols * rows];
     // a value's row from the top, not yet rounded (above the top or below the bottom outside 0 to ROWS - 1); a
     // column's cells from one such row to another counted once, those outside the grid left out
-    let last = (ROWS - 1) as f64;
+    let last = (rows - 1) as f64;
     let row = |v: f64| ((hi - v) / (hi - lo)) * last;
     let mark = |hits: &mut [u32], col: usize, a: f64, b: f64| {
         let (a, b) = (a.min(b).round(), a.max(b).round());
@@ -316,7 +351,7 @@ pub fn persist_of(
         }
         let (r0, r1) = (a.max(0.0) as usize, b.min(last) as usize);
         for rr in r0..=r1 {
-            hits[rr * COLS + col] += 1;
+            hits[rr * cols + col] += 1;
         }
     };
     let starts: Vec<usize> = inside.iter().copied().step_by(step).collect();
@@ -334,7 +369,7 @@ pub fn persist_of(
                 continue;
             }
             let x = ((k as f64 - c as f64) / w + 0.5).clamp(0.0, 1.0);
-            let col = ((x * COLS as f64) as usize).min(COLS - 1);
+            let col = ((x * cols as f64) as usize).min(cols - 1);
             let r = row(v);
             match prev {
                 None => mark(&mut hits, col, r, r),
@@ -378,6 +413,7 @@ struct Key {
     level: Option<u64>,
     holdoff: Option<u64>,
     scale: Option<(u64, u64)>,
+    grid: (usize, usize),
     /// the mask's reaches and the band kept, when it is on
     mask: Option<(Option<u64>, Option<u64>, Option<crate::mask::Band>)>,
 }
@@ -419,6 +455,7 @@ impl Session {
         let truncated = k1 > k0 + SAMPLES_MAX;
         k1 = k1.min(k0 + SAMPLES_MAX);
         let set = &self.persist;
+        let grid = set.grid.unwrap_or((COLS, ROWS));
         let scale = match set.y {
             YScale::Range => None,
             YScale::Lane => self.analog_scale(&a.name).ok(),
@@ -433,6 +470,7 @@ impl Session {
             level: set.level.map(f64::to_bits),
             holdoff: set.holdoff.map(f64::to_bits),
             scale: scale.map(|[a, b]| (a.to_bits(), b.to_bits())),
+            grid,
             mask: set.mask.on.then(|| {
                 let m = &set.mask;
                 (m.y_tol.map(f64::to_bits), m.x_tol.map(f64::to_bits), m.kept.clone())
@@ -463,19 +501,25 @@ impl Session {
                 step,
                 period: p,
                 held,
-            } = persist_of(&shown, &ups, (k0, k1), set.periods, scale, holdoff)?;
+            } = persist_of(&shown, &ups, (k0, k1), set.periods, scale, holdoff, grid)?;
             let mask = set.mask.on.then(|| {
-                use crate::mask::{Band, MaskFail, MaskView, X_COLS_DEFAULT, X_COLS_MAX, band_of, test};
+                use crate::mask::{Band, MaskFail, MaskView, band_of, resample, test, x_cols_default, x_cols_max};
                 let m = &set.mask;
                 let span = p * a.dt * set.periods as f64;
                 let y_tol = m.y_tol.unwrap_or((data[1] - data[0]) / 20.0);
-                let x_cols = m.x_tol.map_or(X_COLS_DEFAULT, |x| {
-                    ((x * d.tick_hz / span * COLS as f64).round() as usize).min(X_COLS_MAX)
+                let cols = grid.0;
+                let x_cols = m.x_tol.map_or(x_cols_default(cols), |x| {
+                    ((x * d.tick_hz / span * cols as f64).round() as usize).min(x_cols_max(cols))
                 });
                 let band = match &m.kept {
-                    Some(b) => b.clone(),
+                    // kept on a grid of other columns: on these (each the least and most of those it covers)
+                    Some(b) => Band {
+                        lo: resample(&b.lo, cols, false),
+                        hi: resample(&b.hi, cols, true),
+                        ..b.clone()
+                    },
                     None => {
-                        let (blo, bhi) = band_of(&shown, a.values.len(), &starts, width, x_cols, y_tol);
+                        let (blo, bhi) = band_of(&shown, a.values.len(), &starts, width, x_cols, y_tol, cols);
                         Band {
                             line: a.name.clone(),
                             span,
@@ -484,7 +528,7 @@ impl Session {
                         }
                     }
                 };
-                let t = test(&shown, &starts, width, k1, (&band.lo, &band.hi), [lo, hi]);
+                let t = test(&shown, &starts, width, k1, (&band.lo, &band.hi), [lo, hi], grid);
                 MaskView {
                     kept: m.kept.is_some(),
                     other_span: m.kept.is_some() && (band.span - span).abs() > span * 0.01,
@@ -523,6 +567,8 @@ impl Session {
                 data,
                 mask,
                 truncated,
+                cols: grid.0,
+                rows: grid.1,
                 hits,
                 most,
             }))
@@ -589,6 +635,10 @@ impl Session {
                 self.persist.holdoff = h.filter(|&h| h > 0.0);
             }
             PersistCmd::Y(y) => self.persist.y = y,
+            PersistCmd::Grid(g) => {
+                self.persist.grid = g.map(|(c, r)| (c.clamp(COLS_MIN, COLS_MAX), r.clamp(ROWS_MIN, ROWS_MAX)));
+            }
+            PersistCmd::GridFor { width, height } => self.persist.grid = Some(grid_for(width, height)),
             PersistCmd::Mask(m) => self.apply_mask(m)?,
             PersistCmd::On(on) => self.persist.on = on,
         }
@@ -613,7 +663,7 @@ mod tests {
             step,
             period: p,
             ..
-        } = persist_of(&value, &ups, (0, 2000), 2, None, 0.0).unwrap();
+        } = persist_of(&value, &ups, (0, 2000), 2, None, 0.0, (COLS, ROWS)).unwrap();
         assert_eq!((range, p, step), ([0.0, 1.0], 100.0, 1));
         // the crossings a sweep's half (100 samples) inside the range: 150 .. 1850
         assert_eq!(sweeps, 18);
@@ -637,7 +687,7 @@ mod tests {
         assert!(top[first..first + 20].iter().all(|&c| c > 0), "{top:?}");
         assert!(most >= 18);
         // fewer than two crossings: none
-        assert!(persist_of(&value, &[50], (0, 2000), 2, None, 0.0).is_none());
+        assert!(persist_of(&value, &[50], (0, 2000), 2, None, 0.0, (COLS, ROWS)).is_none());
     }
 
     #[test]
@@ -646,7 +696,7 @@ mod tests {
         // on the row two thirds of the way up; the edges from 0.5 up to 1
         let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
         let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
-        let c = persist_of(&value, &ups, (0, 2000), 2, Some([0.5, 2.0]), 0.0).unwrap();
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([0.5, 2.0]), 0.0, (COLS, ROWS)).unwrap();
         assert_eq!((c.range, c.data), ([0.5, 2.0], [0.0, 1.0]));
         let row = |r: usize| &c.hits[r * COLS..(r + 1) * COLS];
         let bottom = row(ROWS - 1).iter().filter(|&&n| n > 0).count();
@@ -658,7 +708,7 @@ mod tests {
         assert!(row(high).iter().filter(|&&n| n > 0).count() > COLS / 3);
         assert!((0..high - 1).all(|r| row(r).iter().all(|&n| n == 0)));
         // a scale with nothing in it: the values' own
-        let c = persist_of(&value, &ups, (0, 2000), 2, Some([1.0, 1.0]), 0.0).unwrap();
+        let c = persist_of(&value, &ups, (0, 2000), 2, Some([1.0, 1.0]), 0.0, (COLS, ROWS)).unwrap();
         assert_eq!(c.range, [0.0, 1.0]);
     }
 
@@ -674,7 +724,30 @@ mod tests {
         assert_eq!(held_off(&[0, 100, 200, 300, 400], 150.0), vec![0, 200, 400]);
         let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
         let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
-        let c = persist_of(&value, &ups, (0, 2000), 2, None, 150.0).unwrap();
+        let c = persist_of(&value, &ups, (0, 2000), 2, None, 150.0, (COLS, ROWS)).unwrap();
         assert_eq!((c.period, c.sweeps, c.held), (100.0, 9, 10));
+    }
+
+    #[test]
+    fn a_grid_as_large_as_it_is_drawn() {
+        // rounded up to 32 each way, within the least and the most
+        assert_eq!(grid_for(720.0, 360.0), (736, 384));
+        assert_eq!(grid_for(704.0, 352.0), (704, 352));
+        assert_eq!(grid_for(10.0, 0.0), (COLS_MIN, ROWS_MIN));
+        assert_eq!(grid_for(1e6, f64::NAN), (COLS_MAX, ROWS_MIN));
+        // the square wave on a grid of 1024 x 512: its levels' rows each a single row, every column of a level
+        // between two edges lit (no gap where the samples are fewer than the columns)
+        let value = |k: usize| if k % 100 >= 50 { 1.0 } else { 0.0 };
+        let ups: Vec<usize> = (0..20).map(|i| 50 + 100 * i).collect();
+        let c = persist_of(&value, &ups, (0, 2000), 2, None, 0.0, (1024, 512)).unwrap();
+        assert_eq!(c.hits.len(), 1024 * 512);
+        let top = &c.hits[..1024];
+        let first = top.iter().position(|&n| n > 0).unwrap();
+        assert!(
+            top[first..first + 200].iter().all(|&n| n == 18),
+            "{:?}",
+            &top[first..first + 200]
+        );
+        assert!(c.hits[1024..2 * 1024].iter().all(|&n| n == 0 || n == 18));
     }
 }

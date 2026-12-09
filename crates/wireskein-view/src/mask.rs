@@ -7,15 +7,47 @@
 //!
 //! Worked out with the sweeps (`Session::persist_view`), kept until they or the mask's settings change.
 
-use crate::persist::{COLS, ROWS};
+use crate::persist::COLS;
 use crate::session::Session;
 use serde::{Deserialize, Serialize};
 
 /// The most failed sweeps listed (the count goes on past it).
 pub const FAILS_MAX: usize = 4096;
-/// The columns the band reaches each side unless a time is set, and the most it can.
+/// The columns the band reaches each side unless a time is set (on the grid of `COLS` columns; on another, as much
+/// of the sweep: `x_cols_default`), and the most it can (an eighth of the columns: `x_cols_max`).
 pub const X_COLS_DEFAULT: usize = 2;
 pub const X_COLS_MAX: usize = COLS / 8;
+
+/// The reach each side unless a time is set, on a grid of `cols` columns: a 128th of the sweep, at least a column.
+pub fn x_cols_default(cols: usize) -> usize {
+    (cols * X_COLS_DEFAULT / COLS).max(1)
+}
+
+/// The most reach each side on a grid of `cols` columns.
+pub fn x_cols_max(cols: usize) -> usize {
+    cols / 8
+}
+
+/// A band's edge on `cols` columns: each the most (`up`) or the least of the columns it covers of the edge's own (a
+/// band kept on another grid; as it is when the columns are the same).
+pub fn resample(edge: &[f64], cols: usize, up: bool) -> Vec<f64> {
+    let n = edge.len();
+    if n == cols || n == 0 {
+        return edge.to_vec();
+    }
+    (0..cols)
+        .map(|c| {
+            let a = (c * n / cols).min(n - 1);
+            let b = ((c + 1) * n).div_ceil(cols).clamp(a + 1, n);
+            let it = edge[a..b].iter().copied();
+            if up {
+                it.fold(f64::NEG_INFINITY, f64::max)
+            } else {
+                it.fold(f64::INFINITY, f64::min)
+            }
+        })
+        .collect()
+}
 
 /// The mask test's settings (`PersistCmd::Mask`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -122,14 +154,14 @@ fn across(k: usize, c: usize, w: f64) -> f64 {
     (k as f64 - c as f64) / w + 0.5
 }
 
-fn col_of(x: f64) -> usize {
-    ((x.clamp(0.0, 1.0) * COLS as f64) as usize).min(COLS - 1)
+fn col_of(x: f64, cols: usize) -> usize {
+    ((x.clamp(0.0, 1.0) * cols as f64) as usize).min(cols - 1)
 }
 
 /// The band of the sweeps about `starts` (`w` samples each, the crossing at the middle; the samples before `len`
 /// read): each column's median of the sweeps' values at its middle (between the two samples about it), then each
 /// column the least and most of those `x_cols` each side (past the sweep's ends too), less and plus `y_tol`. A
-/// column no sweep reaches: from the nearest one that does.
+/// column no sweep reaches: from the nearest one that does. `cols` columns.
 pub fn band_of(
     value: &dyn Fn(usize) -> f64,
     len: usize,
@@ -137,16 +169,18 @@ pub fn band_of(
     w: f64,
     x_cols: usize,
     y_tol: f64,
+    cols: usize,
 ) -> (Vec<f64>, Vec<f64>) {
     // the medians of the columns and of `x` more each side (past the sweep's ends: an edge at an end reached too)
-    let x = x_cols.min(X_COLS_MAX);
-    let mut mid = vec![f64::NAN; COLS + 2 * x];
+    let cols = cols.max(1);
+    let x = x_cols.min(x_cols_max(cols));
+    let mut mid = vec![f64::NAN; cols + 2 * x];
     let mut vals = Vec::with_capacity(starts.len());
     for (i, m) in mid.iter_mut().enumerate() {
         let col = i as f64 - x as f64;
         vals.clear();
         for &c in starts {
-            let t = c as f64 + ((col + 0.5) / COLS as f64 - 0.5) * w;
+            let t = c as f64 + ((col + 0.5) / cols as f64 - 0.5) * w;
             let (k, f) = (t.floor(), t - t.floor());
             if k < 0.0 || k as usize + usize::from(f > 0.0) >= len {
                 continue;
@@ -177,8 +211,8 @@ pub fn band_of(
             }
         }
     }
-    let (mut lo, mut hi) = (vec![0.0; COLS], vec![0.0; COLS]);
-    for col in 0..COLS {
+    let (mut lo, mut hi) = (vec![0.0; cols], vec![0.0; cols]);
+    for col in 0..cols {
         let near = &mid[col..=col + 2 * x];
         lo[col] = near.iter().copied().fold(f64::INFINITY, f64::min) - y_tol;
         hi[col] = near.iter().copied().fold(f64::NEG_INFINITY, f64::max) + y_tol;
@@ -199,7 +233,7 @@ pub struct Tested {
 }
 
 /// Each sweep about `starts` (`w` samples, the samples before `k1`) tested: a sample outside the band of its column
-/// fails it.
+/// fails it. The grid `cols` × `rows`, as the band's columns.
 pub fn test(
     value: &dyn Fn(usize) -> f64,
     starts: &[usize],
@@ -207,15 +241,18 @@ pub fn test(
     k1: usize,
     (lo, hi): (&[f64], &[f64]),
     grid: [f64; 2],
+    (cols, rows): (usize, usize),
 ) -> Tested {
+    let cols = cols.min(lo.len()).min(hi.len()).max(1);
+    let rows = rows.max(2);
     let mut out = Tested {
         tested: 0,
         failed: 0,
         fail_samples: 0,
         fails: vec![],
-        fail_hits: vec![0; COLS * ROWS],
+        fail_hits: vec![0; cols * rows],
     };
-    let last = (ROWS - 1) as f64;
+    let last = (rows - 1) as f64;
     let span = grid[1] - grid[0];
     for &c in starts {
         out.tested += 1;
@@ -227,7 +264,7 @@ pub fn test(
             if !v.is_finite() {
                 continue;
             }
-            let col = col_of(across(k, c, w));
+            let col = col_of(across(k, c, w), cols);
             let off = if v < lo[col] {
                 lo[col] - v
             } else if v > hi[col] {
@@ -240,7 +277,7 @@ pub fn test(
             if span > 0.0 {
                 let r = ((grid[1] - v) / span * last).round();
                 if (0.0..=last).contains(&r) {
-                    out.fail_hits[r as usize * COLS + col] += 1;
+                    out.fail_hits[r as usize * cols + col] += 1;
                 }
             }
         }
@@ -329,6 +366,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::persist::ROWS;
 
     #[test]
     fn a_square_wave_s_band_and_a_glitch_outside_it() {
@@ -344,7 +382,7 @@ mod tests {
             }
         };
         let starts: Vec<usize> = (1..19).map(|i| 50 + 100 * i).collect();
-        let (lo, hi) = band_of(&value, 2000, &starts, 200.0, 2, 0.05);
+        let (lo, hi) = band_of(&value, 2000, &starts, 200.0, 2, 0.05, COLS);
         // the levels' columns (a sweep: high, low, the rise at the middle, high, low): a band of 0.1 about each; the
         // edges' columns: from the low to the high
         let near = |(a, b): (f64, f64), (c, d): (f64, f64)| (a - c).abs() < 1e-12 && (b - d).abs() < 1e-12;
@@ -353,7 +391,7 @@ mod tests {
         assert!(near((lo[3 * q], hi[3 * q]), (-0.05, 0.05)));
         assert!(near((lo[COLS / 2], hi[COLS / 2]), (-0.05, 1.05)));
         // the glitch: in the sweeps about 650 and 750 only, one sample each
-        let t = test(&value, &starts, 200.0, 2000, (&lo, &hi), [0.0, 1.0]);
+        let t = test(&value, &starts, 200.0, 2000, (&lo, &hi), [0.0, 1.0], (COLS, ROWS));
         assert_eq!((t.tested, t.failed, t.fail_samples), (18, 2, 2));
         assert_eq!(t.fails.iter().map(|f| f.0).collect::<Vec<_>>(), vec![650, 750]);
         assert!((t.fails[0].2 - 0.45).abs() < 1e-12);
@@ -362,8 +400,25 @@ mod tests {
         assert_eq!(t.fail_hits[row * COLS..(row + 1) * COLS].iter().sum::<u32>(), 2);
         assert_eq!(t.fail_hits.iter().sum::<u32>(), 2);
         // a band reaching 0.6 up and down: the glitch in it
-        let (lo6, hi6) = band_of(&value, 2000, &starts, 200.0, 2, 0.6);
-        let t = test(&value, &starts, 200.0, 2000, (&lo6, &hi6), [0.0, 1.0]);
+        let (lo6, hi6) = band_of(&value, 2000, &starts, 200.0, 2, 0.6, COLS);
+        let t = test(&value, &starts, 200.0, 2000, (&lo6, &hi6), [0.0, 1.0], (COLS, ROWS));
         assert_eq!((t.tested, t.failed), (18, 0));
+    }
+
+    #[test]
+    fn a_band_kept_on_another_grid() {
+        // to fewer columns: each the least / most of those it covers; to more: each the one it falls in
+        let e = [0.0, 1.0, 2.0, 3.0];
+        assert_eq!(resample(&e, 2, false), vec![0.0, 2.0]);
+        assert_eq!(resample(&e, 2, true), vec![1.0, 3.0]);
+        assert_eq!(resample(&e, 8, true), vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
+        assert_eq!(resample(&e, 3, true), vec![1.0, 2.0, 3.0]);
+        assert_eq!(resample(&e, 4, true), e.to_vec());
+        // the reach each side: a 128th of the sweep, at least a column; at most an eighth of the columns
+        assert_eq!(
+            (x_cols_default(COLS), x_cols_default(1024), x_cols_default(64)),
+            (2, 8, 1)
+        );
+        assert_eq!(x_cols_max(1024), 128);
     }
 }

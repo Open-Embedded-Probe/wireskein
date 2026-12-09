@@ -358,12 +358,14 @@ function check(ok, what) {
       page.evaluate(() => {
         const p = window.__wsk.state()?.tools?.persist;
         const c = document.querySelector('.persist canvas');
-        if (p?.line !== 'A0' || !(p?.view?.sweeps > 0) || c?.width !== 256) return false;
+        // the grid as large as the canvas is drawn (a cell a pixel or so, rounded up to 32), not stretched
+        const want = Math.ceil((c?.clientWidth ?? 0) * (window.devicePixelRatio || 1) / 32) * 32;
+        if (p?.line !== 'A0' || !(p?.view?.sweeps > 0) || c?.width !== p.view.cols || p.view.cols !== Math.min(Math.max(want, 64), 2048)) return false;
         const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         return d.some((x, i) => i % 4 === 3 && x > 0);
       }),
     ),
-    'persist: A0\'s sweeps drawn',
+    'persist: A0\'s sweeps drawn on a grid of the canvas\'s size',
   );
   await typeIn('input[data-persist-periods]', '3');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.persist?.periods === 3)), 'persist: three periods a sweep');

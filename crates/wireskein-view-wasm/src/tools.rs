@@ -157,7 +157,6 @@ fn xy(s: &Session) -> Value {
 /// cell's brightness (`PersistView::shades`, row by row from the top) as base64, and the counts, period, range and
 /// the times under the grid as text; worked out only while the panel is shown (`on`).
 fn persist(s: &Session) -> Value {
-    use wireskein_view::persist::{COLS, ROWS};
     let set = &s.persist;
     let lines: Vec<&str> = s
         .doc
@@ -167,8 +166,8 @@ fn persist(s: &Session) -> Value {
     let tick_hz = s.doc.as_ref().map_or(1.0, |d| d.tick_hz);
     let view = set.on.then(|| s.persist_view()).flatten().map(|v| {
         json!({
-            "cols": COLS,
-            "rows": ROWS,
+            "cols": v.cols,
+            "rows": v.rows,
             "shades": base64(&v.shades()),
             "sweeps": v.sweeps,
             "crossings": v.crossings,

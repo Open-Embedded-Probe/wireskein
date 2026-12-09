@@ -318,3 +318,49 @@ fn a_holdoff_keeps_the_glitch_from_starting_a_sweep() {
     assert_eq!(s.persist.holdoff, None);
     assert_eq!(s.persist_view().unwrap().mask.as_ref().unwrap().failed, 3);
 }
+
+#[test]
+fn a_grid_as_large_as_the_panel_draws_it() {
+    let mut s = open();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    // the band kept on the grid of 256 x 128
+    s.apply(mask(MaskCmd::Keep)).unwrap();
+    assert_eq!(s.persist.mask.kept.as_ref().unwrap().lo.len(), COLS);
+    // a panel drawing it 1000 x 500 pixels: a grid of 1024 x 512, the counts and the mask's on it
+    s.apply(Command::Persist(PersistCmd::GridFor {
+        width: 1000.0,
+        height: 500.0,
+    }))
+    .unwrap();
+    assert_eq!(s.persist.grid, Some((1024, 512)));
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.cols, v.rows, v.hits.len(), v.sweeps), (1024, 512, 1024 * 512, 39));
+    let m = v.mask.as_ref().unwrap();
+    // the band kept on 256 columns tested on 1024 (each column the kept one's it falls in): the glitch's two sweeps
+    // fail as before, the samples outside in the grid's cells
+    assert_eq!((m.band.lo.len(), m.failed, m.x_cols), (1024, 2, 8));
+    assert_eq!((m.fail_hits.len(), m.fail_hits.iter().sum::<u32>()), (1024 * 512, 2));
+    assert_eq!(m.fail_shades().len(), 1024 * 512);
+    // the glitch on the middle row of a grid this fine: its peak in the last column of its way up and the first of its
+    // way down (a sample is 5 columns), of each of its two sweeps
+    let row = ((511.0 * v.y_of(0.5)).round()) as usize;
+    assert_eq!(
+        v.hits[row * 1024..(row + 1) * 1024]
+            .iter()
+            .filter(|&&n| (1..=2).contains(&n))
+            .count(),
+        4
+    );
+    // the band made on this grid: the same failed sweeps; each side 8 columns here, as much of the sweep as 2 of 256
+    s.apply(mask(MaskCmd::Free)).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!(v.mask.as_ref().unwrap().failed, 2);
+    // a size of its own, clamped; none: the grid of 256 x 128 again
+    s.apply(Command::Persist(PersistCmd::Grid(Some((10, 100_000)))))
+        .unwrap();
+    assert_eq!(s.persist.grid, Some((64, 1024)));
+    s.apply(Command::Persist(PersistCmd::Grid(None))).unwrap();
+    let v = s.persist_view().unwrap();
+    assert_eq!((v.cols, v.rows), (COLS, ROWS));
+}
