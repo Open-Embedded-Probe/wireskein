@@ -36,6 +36,7 @@
 mod analyze;
 mod capture;
 mod files;
+mod measure;
 mod notes;
 mod views;
 
@@ -344,7 +345,7 @@ pub fn hint_j(text: Option<&str>, hints: &serde_json::Value) -> wireskein_io::j:
 
 fn help() {
     println!(
-        "usage: {PROG} [--version] {{analyze,decode,segments,verify,survey,convert,info,states,annotate,align,note,attach,capture}} ..."
+        "usage: {PROG} [--version] {{analyze,decode,segments,verify,survey,convert,info,states,annotate,align,note,attach,capture,measure}} ..."
     );
     println!();
     println!("WireSkein's command line in Rust: the subcommands of `wireskein` with the same arguments and output.");
@@ -471,6 +472,7 @@ fn main() -> ExitCode {
         "align" => views::align(rest),
         "convert" => files::convert(rest),
         "info" => files::info(rest),
+        "measure" => measure::measure(rest),
         "note" => notes::note(rest),
         "attach" => notes::attach(rest),
         "capture" => capture::capture(rest),
@@ -482,7 +484,7 @@ fn main() -> ExitCode {
             "",
             &format!(
                 "argument cmd: invalid choice: {} (choose from analyze, decode, segments, verify, survey, convert, \
-                 info, states, annotate, align, note, attach, capture)",
+                 info, states, annotate, align, note, attach, capture, measure)",
                 wireskein_io::j::py_str_repr(cmd)
             ),
         ),

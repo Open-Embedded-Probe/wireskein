@@ -61,6 +61,8 @@ pub mod markers;
 pub mod mask;
 pub mod math;
 pub mod measure;
+#[cfg(feature = "native")]
+pub mod measure_report;
 pub mod overview;
 pub mod pattern;
 pub mod persist;

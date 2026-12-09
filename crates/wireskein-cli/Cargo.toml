@@ -21,3 +21,4 @@ wireskein-analysis = { path = "../wireskein-analysis" }
 wireskein-oep = { path = "../wireskein-oep" }
 wireskein-capture = { path = "../wireskein-capture" }
 wireskein-sources = { path = "../wireskein-sources" }
+wireskein-view = { path = "../wireskein-view" }

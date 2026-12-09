@@ -44,7 +44,8 @@ def _binary() -> str | None:
 RS = _binary()
 pytestmark = pytest.mark.skipif(RS is None, reason="wireskein-rs not built (cargo build -p wireskein-cli)")
 engine = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
-CMDS = ("analyze", "decode", "segments", "survey", "states", "convert", "info", "annotate", "align", "note", "attach")
+CMDS = ("analyze", "decode", "segments", "survey", "states", "convert", "info", "annotate", "align", "note", "attach",
+        "measure")
 
 
 @pytest.fixture
@@ -651,6 +652,39 @@ def test_note_and_attach(tmp_path):
     assert len([n for n in ea if n.startswith("notes/")]) == 4
     assert fileformat.notes(b)[2]["kind"] == "setup" and fileformat.attachments(b)["readme.txt"] == b"replaced"
     assert _view(b) == _view(a)
+
+
+@engine
+def test_measure(env, tmp_path):
+    """The items of one's own a recording keeps (view/measures.json) worked out by both command lines through the
+    apps' core: the same text and JSON, a limit failed, a window, Python's functions too, an empty window refused."""
+    f = tmp_path / "a.wireskein"
+    shutil.copy(DATA / "examples" / "mixed-1.wireskein", f)
+    same("measure", f)
+    m = tmp_path / "m.py"
+    m.write_text("from wireskein.measures import measure\n"
+                 "@measure\n"
+                 "def n_edges(w, d):\n    return len(d.edges)\n")
+    fileformat.put(f, "view/measures.json", {"format": "wireskein-view-measures/1", "measures": {
+        "lines": {"hi": {"limits": {"custom": {"max": 1e-6}}}},
+        "custom": [{"name": "rises", "expr": "rises(D0)"},
+                   {"name": "hi", "expr": "high(D0)", "each": "D0"},
+                   {"name": "twice", "expr": "rises * 2"},
+                   {"name": "py", "expr": "n_edges(D0)", "provider": "python"}]}})
+    env.setenv("WIRESKEIN_PYTHON", sys.executable)
+    text = same("measure", f, "--measures", m)[0]
+    assert "rises" in text and "each cycle of D0" in text and "FAIL" in text
+    doc = json.loads(same("measure", f, "--measures", m, "--json")[0])
+    items = {i["name"]: i for i in doc["items"]}
+    assert items["twice"]["value"] == 2 * items["rises"]["value"] > 0
+    assert items["py"]["error"] is None and items["py"]["value"] >= items["rises"]["value"]
+    assert items["hi"]["pass"] is False and items["hi"]["n"] > 1
+    # without the functions' file: its item says why, the rest worked out
+    doc = json.loads(same("measure", f, "--json")[0])
+    assert {i["name"]: i for i in doc["items"]}["py"]["error"]
+    same("measure", f, "--from", "0.001", "--to", "0.003", "--all")
+    same("measure", f, "--from", "0.003", "--to", "0.001")
+    same("measure", tmp_path / "missing.wireskein")
 
 
 def test_note_bad_json(tmp_path):

@@ -4346,6 +4346,7 @@ dependencies = [
  "wireskein-oep",
  "wireskein-sources",
  "wireskein-verify",
+ "wireskein-view",
 ]
 
 [[package]]
@@ -4419,6 +4420,7 @@ dependencies = [
  "wireskein-oep",
  "wireskein-sources",
  "wireskein-verify",
+ "wireskein-view",
 ]
 
 [[package]]

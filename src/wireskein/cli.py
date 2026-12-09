@@ -11,6 +11,8 @@
     wireskein capture --source demo:|oep:... --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
                       (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
+    wireskein measure FILE [--part K] [--from S] [--to S] [--measures FILE.py] [--json] [--all]
+                                        the items of one's own of view/measures.json worked out (as the apps)
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
     wireskein note FILE.wireskein TEXT [--json] [--kind K]
     wireskein attach FILE.wireskein NAME [SRC | --text TEXT] [--replace]
@@ -84,6 +86,20 @@ def states_cmd(args) -> None:
     else:
         doc = states.of_file(args.file, args.pin, args.part, args.tol, args.min_periods, args.max_odd or None)
     print(json.dumps(doc, indent=1) if args.json else "\n".join(states.text(doc)))
+
+
+def measure_cmd(args) -> None:
+    """The items of one's own the recording keeps (view/measures.json) worked out by the apps' core, as
+    `wireskein-rs measure` gives them (the same code: wireskein._core.measure_file)."""
+    from . import _rust
+    files = args.measures or [p for p in os.environ.get("WIRESKEIN_MEASURES", "").split(os.pathsep) if p]
+    js, text = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files, sys.executable,
+                                         args.all)
+    out = js if args.json or args.all else text
+    if args.out and args.out != "-":
+        Path(args.out).write_text(out, encoding="utf-8")
+    else:
+        sys.stdout.write(out)
 
 
 def info(args) -> None:
@@ -930,6 +946,18 @@ def main() -> None:
                     help="odd pulses in a row kept one by one up to this many, more as one stretch of activity "
                          "(0: always one by one; default 3)")
     st.add_argument("--json", action="store_true", help="the stretches as JSON")
+    ms = sub.add_parser("measure", help="the items of one's own a recording keeps (view/measures.json) worked out "
+                                        "as the apps work them out, with their limits")
+    ms.add_argument("file", type=Path)
+    ms.add_argument("--part", type=int, default=0, help="the part (from 0)")
+    ms.add_argument("--from", dest="start", type=float, default=None, help="the window's start, seconds")
+    ms.add_argument("--to", dest="end", type=float, default=None, help="the window's end, seconds")
+    ms.add_argument("--measures", action="append", default=None, metavar="FILE.py",
+                    help="a file of Python's functions for the items of provider python (repeatable; "
+                         "else WIRESKEIN_MEASURES)")
+    ms.add_argument("--json", action="store_true", help="as JSON (wireskein-measures/1)")
+    ms.add_argument("--all", action="store_true", help="the whole table too (JSON)")
+    ms.add_argument("--out", default=None, help="write it to this file")
     inf = sub.add_parser("info", help="what a WireSkein file holds: channels, rates, metadata, attachments, notes")
     inf.add_argument("file", type=Path)
     nt = sub.add_parser("note", help="append a note to a WireSkein file (its log is append-only)")
@@ -975,7 +1003,8 @@ def main() -> None:
         from . import mcp
         return mcp.main(args=args)
     files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert, "capture": capture_cmd,
-             "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd}
+             "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd,
+             "measure": measure_cmd}
     if args.cmd in files:
         try:
             return files[args.cmd](args)

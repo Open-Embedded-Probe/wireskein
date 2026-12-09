@@ -996,5 +996,45 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyze_part, m)?)?;
     m.add_function(wrap_pyfunction!(candidates, m)?)?;
     m.add_function(wrap_pyfunction!(readings, m)?)?;
+    m.add_function(wrap_pyfunction!(measure_file, m)?)?;
     Ok(())
+}
+
+/// measure_file(path, part=0, start=None, end=None, measures=[], python=None, all=False) -> (json, text): the items of
+/// one's own the recording keeps in view/measures.json worked out by the apps' core over the part or a window of it
+/// (seconds), as `wireskein-rs measure` gives them (wireskein_view::measure_report): the JSON (`wireskein-measures/1`,
+/// pretty, with a newline) and the text. `measures`: files of Python's functions (run by `python`).
+#[pyfunction]
+#[pyo3(signature = (path, part=0, start=None, end=None, measures=vec![], python=None, all=false))]
+#[allow(clippy::too_many_arguments)]
+fn measure_file(
+    py: Python<'_>,
+    path: &str,
+    part: usize,
+    start: Option<f64>,
+    end: Option<f64>,
+    measures: Vec<String>,
+    python: Option<String>,
+    all: bool,
+) -> PyResult<(String, String)> {
+    py.detach(|| {
+        let mut providers: Vec<std::sync::Arc<dyn wireskein_view::custom::MeasureProvider>> = vec![];
+        if !measures.is_empty() {
+            providers.push(std::sync::Arc::new(
+                wireskein_view::custom_process::ProcessProvider::python(python, &measures),
+            ));
+        }
+        let r = wireskein_view::measure_report::measure(&wireskein_view::measure_report::Request {
+            path: std::path::Path::new(path),
+            part,
+            from: start,
+            to: end,
+            providers,
+            all,
+        })
+        .map_err(PyValueError::new_err)?;
+        let mut j = serde_json::to_string_pretty(&r.json()).unwrap_or_default();
+        j.push('\n');
+        Ok((j, r.text()))
+    })
 }
