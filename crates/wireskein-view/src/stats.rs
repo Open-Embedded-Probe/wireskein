@@ -2402,7 +2402,7 @@ impl Session {
         };
         let Some(d) = self.doc.as_ref() else { return Ok(()) };
         let is_line = |n: &str| d.line_index(n).is_some() || d.analog.iter().any(|a| a.name == n);
-        if is_line(&c.name) || self.measured_buses().iter().any(|b| *b == c.name) {
+        if is_line(&c.name) || self.measured_buses().contains(&c.name) {
             return Err(format!("{}: the name of a line", c.name));
         }
         if let Some(n) = &c.each
