@@ -56,7 +56,13 @@ pub struct WaveUi {
     edit_callout: Option<(CalloutId, String, bool)>,
     /// the overview drawn, kept while its key holds
     overview: Option<OverviewDrawn>,
+    /// a finger held still on the lanes past `HOLD_S`: a drag from there selects a range (`input`)
+    touch_hold: bool,
 }
+
+/// How long a finger is held still on the lanes before a drag selects a range (seconds; egui's own long touch,
+/// held on to 0.8 s, opens the menu).
+pub const HOLD_S: f64 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
@@ -1589,6 +1595,30 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
     // drags
     let press = ui.input(|i| i.pointer.press_origin());
     let secondary = resp.drag_started_by(egui::PointerButton::Secondary);
+    // one finger held still half a second on the lanes, then dragged: a range selected from where it was pressed
+    // (the view not zoomed to it), as the web app's; held on still, egui's long touch opens the menu (a secondary
+    // click, its claim taken below). A finger that moved first pans as before.
+    let (touch, down, now, started) = ui.input(|i| {
+        (
+            i.any_touches(),
+            i.pointer.primary_down(),
+            i.time,
+            i.pointer.press_start_time(),
+        )
+    });
+    if !(touch && down) {
+        if !resp.dragged() {
+            st.touch_hold = false;
+        }
+    } else if !st.touch_hold && !resp.dragged() && press.is_some_and(in_plot) {
+        match started {
+            Some(s) if now - s >= HOLD_S => st.touch_hold = true,
+            Some(s) => ui
+                .ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64((HOLD_S - (now - s)).max(0.01))),
+            None => {}
+        }
+    }
     if resp.drag_started() {
         st.on_minimap = press.is_some_and(|p| a.mm.top() <= p.y && p.y < a.ruler.top() && p.x >= a.plot_l);
         st.grab = None;
@@ -1617,7 +1647,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                 }
             } else if (a.ruler.top()..a.ruler.bottom()).contains(&p.y) {
                 st.grab = grab_at(cx, &vp, p.x - a.plot_l);
-            } else if !st.on_minimap && in_plot(p) && (secondary || shift) {
+            } else if !st.on_minimap && in_plot(p) && (secondary || shift || st.touch_hold) {
                 st.select_from = Some((p.x - a.plot_l, secondary));
             }
         }
@@ -1732,6 +1762,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
         st.drag_hist.clear();
         st.grab = None;
         st.on_minimap = false;
+        st.touch_hold = false;
     }
     if st.vel != 0.0 && !resp.dragged() {
         cx.run(Command::Pan { px: st.vel * dt });

@@ -689,3 +689,90 @@ fn the_mask_s_edits_undone_and_done_again_by_its_buttons() {
     assert_eq!(h.state().s.mask_history.redo.len(), 1);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A finger on the screen as egui-winit gives it: the touch and the pointer it stands for.
+fn finger(h: &mut Harness<'static, App>, p: egui::Pos2, phase: egui::TouchPhase) {
+    let ev = &mut h.input_mut().events;
+    ev.push(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: p,
+        force: None,
+    });
+    match phase {
+        egui::TouchPhase::Start | egui::TouchPhase::End => {
+            ev.push(egui::Event::PointerMoved(p));
+            ev.push(egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: phase == egui::TouchPhase::Start,
+                modifiers: Default::default(),
+            });
+        }
+        _ => ev.push(egui::Event::PointerMoved(p)),
+    }
+    h.step();
+}
+
+#[test]
+fn a_finger_held_still_then_dragged_selects_a_range_and_held_on_opens_the_menu() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.run_steps(2);
+    let view = h.state().s.focus;
+    let rect = *h.state().t.wave_rects.get(&view.0).expect("the waveform drawn");
+    let p = rect.center();
+    let vp = |h: &Harness<'static, App>| h.state().s.view_by(view).unwrap().vp;
+    let before = vp(&h);
+    // held still 0.75 s (a step is 0.25 s), then dragged 200 px: a range from where it was pressed, the view as it was
+    finger(&mut h, p, egui::TouchPhase::Start);
+    h.step();
+    h.step();
+    for k in 1..=4 {
+        finger(&mut h, p + egui::vec2(50.0 * k as f32, 0.0), egui::TouchPhase::Move);
+    }
+    finger(&mut h, p + egui::vec2(200.0, 0.0), egui::TouchPhase::End);
+    h.run_steps(2);
+    let (t0, t1) = h.state().s.selection.expect("a range selected");
+    let now = vp(&h);
+    assert_eq!(
+        (now.t0, now.tpp),
+        (before.t0, before.tpp),
+        "the view not moved nor zoomed"
+    );
+    let px = (t1 - t0) as f64 / now.tpp;
+    assert!((px - 200.0).abs() < 2.0, "{t0}..{t1}: {px} px");
+    assert!(
+        now.x_of(t0 as f64) > 0.0 && now.x_of(t1 as f64) < now.width,
+        "within the view"
+    );
+    // a finger that moves at once pans the view, nothing selected
+    h.state_mut().s.apply(Command::ClearRange).unwrap();
+    finger(&mut h, p, egui::TouchPhase::Start);
+    for k in 1..=4 {
+        finger(&mut h, p + egui::vec2(-50.0 * k as f32, 0.0), egui::TouchPhase::Move);
+    }
+    finger(&mut h, p + egui::vec2(-200.0, 0.0), egui::TouchPhase::End);
+    h.run_steps(2);
+    assert!(h.state().s.selection.is_none());
+    assert!(vp(&h).t0 > now.t0, "panned");
+    // held on still: egui's long touch, the waveform's menu
+    let fit = wireskein_view::command::CATALOGUE
+        .iter()
+        .find(|c| c.id == "cursor.clear")
+        .unwrap()
+        .label(Lang::En);
+    assert!(h.query_by_label_contains(fit).is_none());
+    finger(&mut h, p, egui::TouchPhase::Start);
+    for _ in 0..4 {
+        h.step();
+    }
+    finger(&mut h, p, egui::TouchPhase::End);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains(fit).is_some(), "the menu open");
+    assert!(h.state().s.selection.is_none());
+}
