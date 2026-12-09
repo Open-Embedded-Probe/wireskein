@@ -721,6 +721,20 @@ pub enum Command {
     /// browser; `hints::definitions_from_files`), all of them, after the directories on a disk; the part read again
     /// with them
     SetDefinitionFiles(Vec<crate::hints::DefinitionFiles>),
+    /// a definition written in the app (`drafts`: its place in a definitions directory, `devices/<bus>/...toml`,
+    /// `protocols/x.toml` or `markers/x.toml`, and its text) kept, in place of one at that place; checked first
+    /// (`drafts::check`, refused with why); the part read again with it
+    PutDraft {
+        path: String,
+        text: String,
+    },
+    /// the definition written in the app at that place let go; the part read again without it
+    RemoveDraft(String),
+    /// every definition written in the app, as given (the app's settings given back, another tab's), each checked
+    SetDrafts(Vec<crate::hints::DefinitionFile>),
+    /// the definitions written in the app written into a directory as a definitions directory (feature `native`:
+    /// for `wireskein --definitions DIR`)
+    WriteDrafts(String),
     /// the analysis of the part (as `wireskein analyze --mode all` writes it; a decode's when buses were asked for
     /// by hand) made as a job and handed to the frontend to save (`Session::take_delivery`: `Outcome::Text`)
     ExportAnalysis,

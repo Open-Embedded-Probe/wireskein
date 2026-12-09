@@ -1600,6 +1600,40 @@ function check(ok, what) {
   await S(() => document.querySelector('[data-definition="acme30.toml"] button').click());
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0 && !localStorage.getItem('wireskein.definitions'))), 'defs: removed');
   fs.rmSync(dir, { recursive: true, force: true });
+  // definitions written here (the analysis panel's "Written here"): a template applied, kept in the browser and
+  // listed with what it is; one refused keeps the fields and says why; a protocol table said to run in the desktop app
+  const typed = (sel, v) =>
+    S((sel, v) => {
+      const el = document.querySelector(sel);
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, sel, v);
+  await until(() => S(() => !!document.querySelector('button[data-draft-template="ui.draft_device"]')));
+  await S(() => document.querySelector('button[data-draft-template="ui.draft_device"]').click());
+  check(await until(() => S(() => document.querySelector('input[data-draft-path]').value === 'devices/i2c/my/sensor.toml')), 'drafts: a template in the fields');
+  await S(() => document.querySelector('button[data-draft-apply]').click());
+  check(
+    await until(() => S(() => (window.__wsk.state()?.drafts?.[0]?.lines ?? []).some((l) => l.text === 'Device pack MySensor (i2c)'))),
+    'drafts: a device pack kept and listed',
+  );
+  check(await S(() => (localStorage.getItem('wireskein.drafts') ?? '').includes('MySensor')), 'drafts: kept in the browser');
+  await typed('input[data-draft-path]', 'sensor.toml');
+  await S(() => document.querySelector('button[data-draft-apply]').click());
+  const why = await until(() => S(() => document.querySelector('[data-draft-error]')?.textContent));
+  check(why?.includes('holds devices/') && (await S(() => window.__wsk.state().drafts.length)) === 1, `drafts: one refused says why (${why})`);
+  await S(() => document.querySelector('button[data-draft-template="ui.draft_frame"]').click());
+  await until(() => S(() => document.querySelector('input[data-draft-path]').value === 'protocols/link.toml'));
+  await S(() => document.querySelector('button[data-draft-apply]').click());
+  check(
+    await until(() =>
+      S(() => (window.__wsk.state()?.drafts?.[1]?.lines ?? []).some((l) => l.tone === 'fail' && l.text.includes('desktop app'))),
+    ),
+    'drafts: a protocol table said to run in the desktop app',
+  );
+  check(!(await S(() => document.querySelector('[data-draft-error]'))), 'drafts: the refusal gone once one is kept');
+  await S(() => document.querySelector('[data-draft="protocols/link.toml"] button[title]').click());
+  await S(() => document.querySelector('[data-draft="devices/i2c/my/sensor.toml"] button[title]').click());
+  check(await until(() => S(() => window.__wsk.state()?.drafts?.length === 0 && !localStorage.getItem('wireskein.drafts'))), 'drafts: removed');
   await page.close();
 }
 

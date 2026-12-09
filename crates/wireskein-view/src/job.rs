@@ -391,14 +391,19 @@ impl PartInput {
 pub struct AnalysisWork {
     input: PartInput,
     hints: Value,
+    /// the protocol tables written in the app, run after the engine (`crate::drafts`; taken out of the hints)
+    tables: Vec<crate::hints::DefinitionFile>,
     out: Option<Analysis>,
 }
 
 impl AnalysisWork {
-    pub fn new(input: PartInput, hints: Value) -> Self {
+    /// hints: analyze's, and the protocol tables to run after it (`drafts::HINTS_KEY`, not given to the engine).
+    pub fn new(input: PartInput, mut hints: Value) -> Self {
+        let tables = crate::drafts::take_tables(&mut hints);
         AnalysisWork {
             input,
             hints,
+            tables,
             out: None,
         }
     }
@@ -445,7 +450,13 @@ impl AnalysisWork {
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
         }
-        Ok(json!({ "parts": [part] }))
+        let mut doc = json!({ "parts": [part] });
+        // the tables written in the app, as `wireskein --definitions DIR analyze` runs a directory's after its engine
+        if !self.tables.is_empty() {
+            let pr = crate::drafts::provider();
+            crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
+        }
+        Ok(doc)
     }
 }
 
@@ -461,7 +472,13 @@ impl Work for AnalysisWork {
         false
     }
     fn request(&self) -> Option<Value> {
-        Some(self.input.with(json!({"analyze": self.hints})))
+        let mut hints = self.hints.clone();
+        if !self.tables.is_empty()
+            && let Some(m) = hints.as_object_mut()
+        {
+            m.insert(crate::drafts::HINTS_KEY.into(), json!(self.tables));
+        }
+        Some(self.input.with(json!({"analyze": hints})))
     }
     fn finish(self: Box<Self>) -> JobOutput {
         JobOutput::Analysis(

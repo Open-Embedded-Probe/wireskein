@@ -39,7 +39,8 @@ pub use app::App;
 
 /// The app in a window of its own.
 /// Python's provider of the items of one's own put in every session, when files of functions are given
-/// (`--measures`, else WIRESKEIN_MEASURES).
+/// (`--measures`, else WIRESKEIN_MEASURES); and Python's runner of the protocol tables written in the app
+/// (`drafts_process`, always: started only when a table is run).
 pub fn measures_from(args: &args::Args) {
     let files: Vec<String> = if args.measures.is_empty() {
         std::env::var_os("WIRESKEIN_MEASURES")
@@ -58,6 +59,10 @@ pub fn measures_from(args: &args::Args) {
             wireskein_view::custom_process::ProcessProvider::python(None, &files),
         ));
     }
+    // the protocol tables written in the app run by Python's wireskein (started when one is first run)
+    wireskein_view::drafts::set_provider(Some(std::sync::Arc::new(
+        wireskein_view::drafts_process::ProcessTables::python(None),
+    )));
 }
 
 pub fn run(args: args::Args) -> eframe::Result {
@@ -108,5 +113,6 @@ pub fn run(args: args::Args) -> eframe::Result {
     );
     // however it ended (on_exit stops them too)
     wireskein_view::custom::stop_every();
+    wireskein_view::drafts::stop();
     r
 }

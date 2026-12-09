@@ -319,6 +319,9 @@ impl App {
             let dirs = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
             let _ = s.apply(Command::SetDefinitions(dirs));
         }
+        if !self.s.drafts.is_empty() {
+            let _ = s.apply(Command::SetDrafts(self.s.drafts.clone()));
+        }
         s.ask_unsaved = true;
         s.capture.owner = self.s.capture.owner.clone();
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(
@@ -699,6 +702,8 @@ pub(crate) struct Shared {
     keymap: wireskein_view::Keymap,
     snap: bool,
     defs: Vec<String>,
+    /// the definitions written in the app
+    drafts: Vec<wireskein_view::hints::DefinitionFile>,
     /// the rules' notices by the system's notifications too
     system_notices: bool,
 }
@@ -711,6 +716,7 @@ impl Shared {
             keymap: s.keymap.clone(),
             snap: s.snap,
             defs: s.definitions.iter().map(|d| d.dir.clone()).collect(),
+            drafts: s.drafts.clone(),
             system_notices: s.auto.system_notices,
         }
     }
@@ -723,6 +729,7 @@ impl Shared {
             keymap,
             snap,
             defs,
+            drafts,
             system_notices,
         } = self;
         if s.auto.system_notices != system_notices {
@@ -746,6 +753,10 @@ impl Shared {
             .ne(defs.iter().map(|d| d.as_str()))
         {
             let _ = s.apply(Command::SetDefinitions(defs));
+        }
+        // and the definitions written in the app
+        if s.drafts != drafts {
+            let _ = s.apply(Command::SetDrafts(drafts));
         }
     }
 }

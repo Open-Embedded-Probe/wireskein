@@ -1,0 +1,764 @@
+//! Definitions written in the app (bench/notes/2026-11-25-gui-study.ja.md §18.140): the tables a definitions
+//! directory holds (docs/extending.md §2), written in the analysis settings and put on the recording open at once,
+//! as a directory chosen there is.
+//!
+//! A draft is a file of that directory as a path in it and a text: a device pack (`devices/<bus>/.../x.toml`,
+//! wireskein-device/1), a protocol of one's own (`protocols/x.toml`, wireskein-protocol/1), a marker dialect
+//! (`markers/x.toml`, wireskein-marker-dialect/1). They are the app's, as the directories are (every tab's, kept
+//! with its settings), not the recording's. Only tables: no code of the user's runs.
+//!
+//! - **Device packs** are read by the analysis here, as the packs of a directory chosen in the browser are
+//!   (`hints::definitions_from_files`, `device_packs` in analyze's hints): in both apps.
+//! - **Protocol tables** are read by Python's wireskein only (`wireskein._declared`). The analysis job runs them
+//!   after the engine, as `wireskein --definitions DIR analyze` does (its upper stage): the buses whose protocol a
+//!   table rides on are given, their lowest layers only, to a [`TablesProvider`] (the desktop app's: Python's
+//!   `python -m wireskein.tables --serve`, kept running, `drafts_process`), and what each table found on each bus
+//!   comes back: a table whose checks give it a score of [`SHOWN`] or more becomes a layer of that bus (its
+//!   messages as rows), and every table's outcome is kept in the part (`"tables"`: `Analysis::tables`). Where there
+//!   is no provider (the web app) a table's outcome says so.
+//! - **Marker dialects** read a test's log lines, not the analysis: kept and checked, not put on anything here.
+//!
+//! The request and its answer (`wireskein-tables/1`, src/wireskein/tables.py):
+//!
+//! ```text
+//! {"format": "wireskein-tables/1", "tables": [{"path", "text"}], "tick_hz": HZ,
+//!  "claims": [{"protocol", "roles", "params", "score", "layers"}]}       the buses' lowest layers only
+//! -> {"tables": [{"path", "name"} | {"path", "error"}],
+//!     "claims": [{NAME: {"messages", "checks_passed", "checks_failed", "score"[, "error"]}}],   one a bus given
+//!     "relations": [{"protocol", "roles", "score", "messages", "user": true, ...}]}            on UART pairs
+//! ```
+
+use crate::hints::DefinitionFile;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex};
+
+/// The most text a draft holds.
+pub const MAX_TEXT: usize = 64 * 1024;
+/// The most drafts.
+pub const MAX_DRAFTS: usize = 32;
+/// The name of the definitions the drafts make (as a directory's name is shown).
+pub const NAME: &str = "written here";
+/// The score at which a protocol's reading is shown (Python's `_upper.SHOWN`).
+pub const SHOWN: f64 = 0.3;
+/// The request's and answer's format.
+pub const FORMAT: &str = "wireskein-tables/1";
+/// The key of analyze's hints the protocol tables ride in, to the analysis job (taken out before the engine).
+pub const HINTS_KEY: &str = "protocol_tables";
+/// The buses a protocol table rides on (Python's `_declared`: byte streams, frames, a UART pair).
+pub const OVER: [&str; 7] = ["uart", "spi", "i2c", "can", "lin", "dmx512", "uart_pair"];
+/// The lowest layers of a bus a table reads (the analysis format's).
+const LOW: [&str; 5] = ["bytes", "transfers", "transactions", "frames", "packets"];
+/// What a table's outcome says where no provider runs it.
+pub const NOT_HERE: &str =
+    "protocol tables are run by Python's wireskein: the desktop app (python -m wireskein.tables)";
+
+/// What a draft is, as its path and text say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DraftKind {
+    /// a device pack: its bus and its device's name
+    Device { bus: String, name: String },
+    /// a protocol of one's own: its name and the buses it rides on
+    Protocol { name: String, over: Vec<String> },
+    /// a marker dialect: its name
+    Markers { name: String },
+}
+
+/// A protocol's or an addition's name: owner.name, each a lowercase letter then lowercase letters, digits and `_`
+/// (Python's `plugins.NAME`).
+pub fn owner_name(s: &str) -> bool {
+    let word = |w: &str| {
+        let mut c = w.chars();
+        c.next().is_some_and(|x| x.is_ascii_lowercase())
+            && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_')
+    };
+    s.split_once('.').is_some_and(|(a, b)| word(a) && word(b))
+}
+
+/// A draft checked before it is kept: its path (a place in a definitions directory), its size, its text a table of
+/// the kind its place holds. What only Python reads in a protocol table (its fields, checks, patterns) is checked
+/// where it runs (its outcome).
+pub fn check(path: &str, text: &str) -> Result<DraftKind, String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if path.contains('\\')
+        || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..")
+        || !path.ends_with(".toml")
+        || path.len() > 200
+    {
+        return Err(format!(
+            "{path}: a place in a definitions directory, as devices/<bus>/<name>.toml, protocols/<name>.toml or \
+             markers/<name>.toml"
+        ));
+    }
+    if text.len() > MAX_TEXT {
+        return Err(format!("{path}: more than {} KiB", MAX_TEXT / 1024));
+    }
+    let doc: toml::Table = toml::from_str(text).map_err(|e| format!("{path}: {}", e.message()))?;
+    let format = doc.get("format").and_then(|v| v.as_str()).unwrap_or("");
+    let want = |f: &str| {
+        if format == f {
+            Ok(())
+        } else {
+            Err(format!("{path}: format must be {f:?}"))
+        }
+    };
+    match parts[..] {
+        ["devices", bus, .., _] if parts.len() >= 3 => {
+            want("wireskein-device/1")?;
+            let dev = doc
+                .get("device")
+                .and_then(|v| v.as_table())
+                .ok_or_else(|| format!("{path}: no [device]"))?;
+            let b = dev.get("bus").and_then(|v| v.as_str()).unwrap_or("");
+            if b != bus {
+                return Err(format!("{path}: [device] bus is {b:?}, its folder {bus:?}"));
+            }
+            if wireskein_core::devices::pack_bus(text).as_deref() != Some(bus) {
+                return Err(format!("{path}: its [device] is not read (format and [device] first)"));
+            }
+            let name = dev
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("{path}: [device] has no name"))?;
+            Ok(DraftKind::Device {
+                bus: bus.into(),
+                name: name.into(),
+            })
+        }
+        ["protocols", _] => {
+            want("wireskein-protocol/1")?;
+            let name = doc.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if !owner_name(name) {
+                return Err(format!(
+                    "{path}: a protocol's name is its owner's namespace and its own, owner.name (lowercase letters, \
+                     digits and _): {name:?}"
+                ));
+            }
+            let over: Vec<String> = doc
+                .get("over")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            if over.is_empty() || over.iter().any(|b| !OVER.contains(&b.as_str())) {
+                return Err(format!("{path}: over names buses among {}", OVER.join(", ")));
+            }
+            let (frame, lines) = (doc.contains_key("frame"), doc.contains_key("lines"));
+            if frame == lines {
+                return Err(format!("{path}: one of [frame] and [lines]"));
+            }
+            let pair = over.iter().any(|b| b == "uart_pair");
+            if lines && over.iter().any(|b| b != "uart_pair") {
+                return Err(format!("{path}: [lines] rides on uart_pair"));
+            }
+            if frame && pair {
+                return Err(format!(
+                    "{path}: [frame] rides on byte streams and frames, not uart_pair"
+                ));
+            }
+            Ok(DraftKind::Protocol {
+                name: name.into(),
+                over,
+            })
+        }
+        ["markers", _] => {
+            want("wireskein-marker-dialect/1")?;
+            let name = doc
+                .get("dialect")
+                .and_then(|v| v.get("name"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("{path}: [dialect] has no name"))?;
+            Ok(DraftKind::Markers { name: name.into() })
+        }
+        _ => Err(format!(
+            "{path}: a definitions directory holds devices/<bus>/.../<name>.toml, protocols/<name>.toml and \
+             markers/<name>.toml (a protocol on the wire itself is the analysis engine's: docs/protocols.md §5)"
+        )),
+    }
+}
+
+/// The drafts with one put in (in place of one at its path), checked: its kind, and no name twice among them.
+pub fn put(drafts: &[DefinitionFile], path: &str, text: &str) -> Result<Vec<DefinitionFile>, String> {
+    let path = path.trim().trim_start_matches("./");
+    let kind = check(path, text)?;
+    let mut out: Vec<DefinitionFile> = drafts.to_vec();
+    match out.iter_mut().find(|d| d.path == path) {
+        Some(d) => d.text = text.into(),
+        None => {
+            if out.len() >= MAX_DRAFTS {
+                return Err(format!("{MAX_DRAFTS} drafts at most"));
+            }
+            out.push(DefinitionFile {
+                path: path.into(),
+                text: text.into(),
+            });
+        }
+    }
+    if let DraftKind::Protocol { name, .. } = &kind
+        && let Some(o) = out.iter().find(|d| {
+            d.path != path && matches!(check(&d.path, &d.text), Ok(DraftKind::Protocol { name: n, .. }) if n == *name)
+        })
+    {
+        return Err(format!("{path}: {name} is declared in {} too", o.path));
+    }
+    Ok(out)
+}
+
+/// The drafts the analysis reads as a directory's device packs (`hints::definitions_from_files`).
+pub fn definitions(drafts: &[DefinitionFile]) -> Option<crate::hints::Definitions> {
+    let packs: Vec<DefinitionFile> = drafts
+        .iter()
+        .filter(|d| matches!(check(&d.path, &d.text), Ok(DraftKind::Device { .. })))
+        .cloned()
+        .collect();
+    (!packs.is_empty()).then(|| crate::hints::definitions_from_files(NAME, &packs))
+}
+
+/// The protocol tables among the drafts (those checked).
+pub fn tables(drafts: &[DefinitionFile]) -> Vec<DefinitionFile> {
+    drafts
+        .iter()
+        .filter(|d| matches!(check(&d.path, &d.text), Ok(DraftKind::Protocol { .. })))
+        .cloned()
+        .collect()
+}
+
+/// The drafts written into a directory as their places in it (a definitions directory for `wireskein
+/// --definitions DIR`): each one checked again, its folders made, a file there written over; the files written.
+#[cfg(feature = "native")]
+pub fn write_dir(drafts: &[DefinitionFile], dir: &std::path::Path) -> Result<usize, String> {
+    if drafts.is_empty() {
+        return Err("no definitions written here".into());
+    }
+    for d in drafts {
+        check(&d.path, &d.text)?;
+    }
+    for d in drafts {
+        let p = dir.join(&d.path);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&p, &d.text).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(drafts.len())
+}
+
+/// Runs protocol tables on the buses of an analysis (the module doc's request, its answer).
+pub trait TablesProvider: Send + Sync {
+    fn run(&self, request: &Value) -> Result<Value, String>;
+    /// What it keeps running stopped (the app ends).
+    fn stop(&self) {}
+}
+
+static PROVIDER: Mutex<Option<Arc<dyn TablesProvider>>> = Mutex::new(None);
+
+/// The provider the analysis jobs run protocol tables with from now on (None: none, the tables' outcomes say so).
+pub fn set_provider(p: Option<Arc<dyn TablesProvider>>) {
+    let mut g = PROVIDER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = g.take() {
+        old.stop();
+    }
+    *g = p;
+}
+
+/// The provider in use.
+pub fn provider() -> Option<Arc<dyn TablesProvider>> {
+    PROVIDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// What the provider in use keeps running stopped (an app, as it ends).
+pub fn stop() {
+    if let Some(p) = provider() {
+        p.stop();
+    }
+}
+
+/// A table's outcome on a part: read or not, and what it found on each bus it rides on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TableRun {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// why it did not run (not read, no provider here, the provider failed)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub on: Vec<TableOn>,
+}
+
+/// What a table found on a bus (or a UART pair).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TableOn {
+    /// the claim (an index of the part's claims); None: a UART pair (a relation)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<usize>,
+    /// the bus as said: its protocol and its lines ("uart rx=D0")
+    pub bus: String,
+    pub messages: usize,
+    pub passed: u64,
+    pub failed: u64,
+    pub score: f64,
+    /// a layer of the bus now (its score at SHOWN or more)
+    pub shown: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The protocol tables a job carries taken out of analyze's hints (the engine never sees them).
+pub fn take_tables(hints: &mut Value) -> Vec<DefinitionFile> {
+    hints
+        .as_object_mut()
+        .and_then(|m| m.remove(HINTS_KEY))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+fn bus_text(c: &Value) -> String {
+    let roles = c["roles"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, v)| format!("{k}={}", v.as_str().map(String::from).unwrap_or(v.to_string())))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    format!("{} {roles}", c["protocol"].as_str().unwrap_or("?"))
+        .trim()
+        .to_string()
+}
+
+/// The protocol tables run on an analysis document's first part (in place): the buses they ride on given to the
+/// provider (None: none here), each table's layer added where it shows, every table's outcome kept as the part's
+/// `"tables"`.
+pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider: Option<&dyn TablesProvider>) {
+    if tables.is_empty() {
+        return;
+    }
+    let Some(part) = doc
+        .get_mut("parts")
+        .and_then(|p| p.as_array_mut())
+        .and_then(|a| a.first_mut())
+    else {
+        return;
+    };
+    let mut runs: Vec<TableRun> = tables
+        .iter()
+        .map(|t| TableRun {
+            path: t.path.clone(),
+            name: match check(&t.path, &t.text) {
+                Ok(DraftKind::Protocol { name, .. }) => Some(name),
+                _ => None,
+            },
+            ..Default::default()
+        })
+        .collect();
+    let overs: Vec<String> = tables
+        .iter()
+        .filter_map(|t| match check(&t.path, &t.text) {
+            Ok(DraftKind::Protocol { over, .. }) => Some(over),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let pair = overs.iter().any(|b| b == "uart_pair");
+    let claims = part["claims"].as_array().cloned().unwrap_or_default();
+    // the buses given: those a table rides on (a UART for a pair), not a target's (it shares another's bus)
+    let given: Vec<usize> = (0..claims.len())
+        .filter(|&i| {
+            let c = &claims[i];
+            let p = c["protocol"].as_str().unwrap_or("");
+            c.get("bus").is_none_or(|b| b.is_null())
+                && c["layers"].is_object()
+                && (overs.iter().any(|b| b == p) || (pair && p == "uart"))
+        })
+        .collect();
+    let answer = match provider {
+        None => Err(NOT_HERE.to_string()),
+        Some(pr) => {
+            let sent: Vec<Value> = given
+                .iter()
+                .map(|&i| {
+                    let c = &claims[i];
+                    let mut low = Map::new();
+                    for k in LOW {
+                        if let Some(v) = c["layers"].get(k) {
+                            low.insert(k.into(), v.clone());
+                        }
+                    }
+                    json!({"protocol": c["protocol"], "roles": c["roles"], "params": c["params"],
+                           "score": c["score"], "layers": low})
+                })
+                .collect();
+            let req = json!({"format": FORMAT, "tables": tables, "tick_hz": tick_hz, "claims": sent});
+            pr.run(&req)
+                .and_then(|a| match a.get("error").and_then(|e| e.as_str()) {
+                    Some(e) => Err(e.to_string()),
+                    None => Ok(a),
+                })
+        }
+    };
+    match answer {
+        Err(e) => {
+            for r in runs.iter_mut() {
+                r.error = Some(e.clone());
+            }
+        }
+        Ok(a) => {
+            for (r, t) in runs.iter_mut().zip(a["tables"].as_array().into_iter().flatten()) {
+                if let Some(e) = t.get("error").and_then(|e| e.as_str()) {
+                    r.error = Some(e.into());
+                }
+                if let Some(n) = t.get("name").and_then(|e| e.as_str()) {
+                    r.name = Some(n.into());
+                }
+            }
+            let by_name =
+                |runs: &mut Vec<TableRun>, name: &str| runs.iter().position(|r| r.name.as_deref() == Some(name));
+            let found: Vec<Value> = a["claims"].as_array().cloned().unwrap_or_default();
+            let mut layers_added: Vec<(usize, String, Value)> = vec![];
+            for (k, users) in found.iter().enumerate() {
+                let Some(&i) = given.get(k) else { break };
+                for (name, m) in users.as_object().into_iter().flatten() {
+                    let score = m["score"].as_f64().unwrap_or(0.0);
+                    let msgs = m["messages"].as_array().cloned().unwrap_or_default();
+                    let on = TableOn {
+                        claim: Some(i),
+                        bus: bus_text(&claims[i]),
+                        messages: msgs.len(),
+                        passed: m["checks_passed"].as_u64().unwrap_or(0),
+                        failed: m["checks_failed"].as_u64().unwrap_or(0),
+                        score,
+                        shown: score >= SHOWN,
+                        error: m.get("error").and_then(|e| e.as_str()).map(String::from),
+                    };
+                    if on.shown {
+                        layers_added.push((
+                            i,
+                            name.clone(),
+                            json!({"messages": msgs, "checks_passed": on.passed, "checks_failed": on.failed}),
+                        ));
+                    }
+                    if let Some(j) = by_name(&mut runs, name) {
+                        runs[j].on.push(on);
+                    }
+                }
+            }
+            if let Some(cs) = part["claims"].as_array_mut() {
+                for (i, name, layer) in layers_added {
+                    if let Some(l) = cs.get_mut(i).and_then(|c| c["layers"].as_object_mut()) {
+                        l.insert(name, layer);
+                    }
+                }
+            }
+            let rels: Vec<Value> = a["relations"].as_array().cloned().unwrap_or_default();
+            for r in &rels {
+                let name = r["protocol"].as_str().unwrap_or("");
+                let score = r["score"].as_f64().unwrap_or(0.0);
+                if let Some(j) = by_name(&mut runs, name) {
+                    runs[j].on.push(TableOn {
+                        claim: None,
+                        bus: bus_text(&json!({"protocol": "uart_pair", "roles": r["roles"]})),
+                        messages: r["messages"].as_array().map(|m| m.len()).unwrap_or(0),
+                        passed: r["checks_passed"].as_u64().unwrap_or(0),
+                        failed: r["checks_failed"].as_u64().unwrap_or(0),
+                        score,
+                        shown: score >= SHOWN,
+                        error: None,
+                    });
+                }
+            }
+            let shown: Vec<Value> = rels
+                .into_iter()
+                .filter(|r| r["score"].as_f64().unwrap_or(0.0) >= SHOWN)
+                .collect();
+            if !shown.is_empty() {
+                match part["relations"].as_array_mut() {
+                    Some(a) => a.extend(shown),
+                    None => part["relations"] = Value::Array(shown),
+                }
+            }
+        }
+    }
+    part["tables"] = serde_json::to_value(&runs).unwrap_or(Value::Null);
+}
+
+/// A draft as the settings list it: its place, what it is (or why it is not read), and what it did on the
+/// recording open.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftRow {
+    pub path: String,
+    /// what it is; Err: why it is not read
+    pub kind: Result<DraftKind, String>,
+    /// a protocol table's outcome on the part analysed (None: not analysed with it yet)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<TableRun>,
+    /// a device pack's device found on these buses (the claims' titles)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub found_on: Vec<String>,
+}
+
+/// The drafts as the settings list them, with what they did on this analysis.
+pub fn rows(drafts: &[DefinitionFile], analysis: Option<&crate::analysis::Analysis>) -> Vec<DraftRow> {
+    drafts
+        .iter()
+        .map(|d| {
+            let kind = check(&d.path, &d.text);
+            let run = analysis.and_then(|a| a.tables.iter().find(|r| r.path == d.path).cloned());
+            let found_on = match (&kind, analysis) {
+                (Ok(DraftKind::Device { name, .. }), Some(a)) => a
+                    .claims
+                    .iter()
+                    .filter(|c| c.layers.iter().any(|l| l.name == *name))
+                    .map(|c| c.title())
+                    .collect(),
+                _ => vec![],
+            };
+            DraftRow {
+                path: d.path.clone(),
+                kind,
+                run,
+                found_on,
+            }
+        })
+        .collect()
+}
+
+/// How a line of a draft's row reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Pass,
+    Dim,
+    Warn,
+    Fail,
+}
+
+impl DraftRow {
+    /// Its row's lines as both apps show them: what it is, then what it did (each bus a line) or why not.
+    pub fn lines(&self, lang: crate::text::Lang) -> Vec<(Tone, String)> {
+        let tr = |k: &str| crate::text::tr(k, lang).to_string();
+        let mut out = vec![];
+        match &self.kind {
+            Err(e) => out.push((Tone::Fail, e.clone())),
+            Ok(DraftKind::Markers { name }) => out.push((Tone::Dim, format!("{name}: {}", tr("ui.draft_markers")))),
+            Ok(DraftKind::Device { bus, name }) => {
+                out.push((Tone::Dim, format!("{} {name} ({bus})", tr("ui.draft_device"))));
+                if self.found_on.is_empty() {
+                    out.push((Tone::Dim, tr("ui.draft_nothing")));
+                } else {
+                    out.push((
+                        Tone::Pass,
+                        format!("{}: {}", tr("ui.draft_found"), self.found_on.join(", ")),
+                    ));
+                }
+            }
+            Ok(DraftKind::Protocol { name, over }) => {
+                out.push((Tone::Dim, format!("{name} ({})", over.join(", "))));
+                match &self.run {
+                    None => out.push((Tone::Dim, tr("ui.draft_waiting"))),
+                    Some(r) => {
+                        if let Some(e) = &r.error {
+                            let e = if e == NOT_HERE {
+                                tr("ui.draft_not_here")
+                            } else {
+                                e.clone()
+                            };
+                            out.push((Tone::Fail, e));
+                        } else if r.on.is_empty() {
+                            out.push((Tone::Dim, tr("ui.draft_nothing")));
+                        }
+                        for o in &r.on {
+                            let mut t = format!(
+                                "{}: {} ✓ {} ✗, {} msg, {:.2}",
+                                o.bus, o.passed, o.failed, o.messages, o.score
+                            );
+                            if !o.shown {
+                                t += &format!(" ({})", tr("ui.draft_hidden"));
+                            }
+                            if let Some(e) = &o.error {
+                                t += &format!(": {e}");
+                            }
+                            let tone = if o.error.is_some() {
+                                Tone::Fail
+                            } else if o.shown {
+                                Tone::Pass
+                            } else {
+                                Tone::Warn
+                            };
+                            out.push((tone, t));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A starting point for a draft: its key (`ui.draft_*`), its path and text.
+pub const TEMPLATES: [(&str, &str, &str); 3] = [
+    (
+        "ui.draft_frame",
+        "protocols/link.toml",
+        r#"# Frames on a UART, SPI or I2C byte stream, or in CAN / LIN / DMX512 frames (docs/protocols.md §2)
+format = "wireskein-protocol/1"
+name = "my.link"
+over = ["uart", "spi"]
+
+[frame]
+fields = [
+    { name = "sof", equals = 0xA5 },
+    { name = "len", max = 32 },
+    { name = "cmd" },
+    { name = "payload", size = "len", as = "hex" },
+    { name = "crc", check = { kind = "crc8", over = ["len", "cmd", "payload"] } },
+]
+show = ["cmd", "payload"]
+text = "cmd {cmd:#x} {payload|-}"
+"#,
+    ),
+    (
+        "ui.draft_lines",
+        "protocols/cmd.toml",
+        r#"# Text commands on one UART line and their answers on another (docs/protocols.md §3)
+format = "wireskein-protocol/1"
+name = "my.cmd"
+over = ["uart_pair"]
+
+[lines]
+command = '^(?P<verb>[A-Z]+)(?P<args>(?: \S+)*)$'
+answer = '^(?P<status>OK|ERR)(?P<values>(?: \S+)*)$'
+words = ["args", "values"]
+warn = { status = "ERR" }
+answered = "{command} -> {status}{values}"
+"#,
+    ),
+    (
+        "ui.draft_device",
+        "devices/i2c/my/sensor.toml",
+        r#"# The registers of a device on I2C (src/wireskein/decl/devices/README.md)
+format = "wireskein-device/1"
+
+[device]
+name = "MySensor"
+bus = "i2c"
+kind = "register_map"
+addresses = [0x40]
+pointer_bytes = 1
+
+[[identify]]
+register = 0x0F
+value = 0x42
+
+[[register]]
+address = 0x0F
+name = "WHO_AM_I"
+
+[[register]]
+address = 0x10
+name = "DATA"
+"#,
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_are_read_as_their_kind() {
+        let kinds: Vec<DraftKind> = TEMPLATES.iter().map(|(_, p, t)| check(p, t).unwrap()).collect();
+        assert!(matches!(&kinds[0], DraftKind::Protocol { name, over } if name == "my.link" && over.len() == 2));
+        assert!(matches!(&kinds[1], DraftKind::Protocol { over, .. } if over == &["uart_pair"]));
+        assert!(matches!(&kinds[2], DraftKind::Device { bus, name } if bus == "i2c" && name == "MySensor"));
+    }
+
+    #[test]
+    fn places_and_tables_refused() {
+        let frame = TEMPLATES[0].2;
+        for (p, t, why) in [
+            ("link.toml", frame, "holds devices/"),
+            ("protocols/../x.toml", frame, "a place in"),
+            ("/protocols/x.toml", frame, "a place in"),
+            ("protocols/x.txt", frame, "a place in"),
+            ("protocols/a/x.toml", frame, "holds devices/"),
+            ("protocols/x.toml", "format = ", "x.toml"),
+            ("protocols/x.toml", &frame.replace("my.link", "link"), "owner.name"),
+            ("protocols/x.toml", &frame.replace("\"spi\"", "\"usb\""), "over names"),
+            (
+                "protocols/x.toml",
+                &frame.replace("[frame]", "[lines]\n[frame]"),
+                "one of",
+            ),
+            ("devices/spi/x.toml", TEMPLATES[2].2, "its folder"),
+            ("devices/x.toml", TEMPLATES[2].2, "holds devices/"),
+            ("markers/x.toml", frame, "format must be"),
+        ] {
+            let e = check(p, t).unwrap_err();
+            assert!(e.contains(why), "{p}: {e} / {why}");
+        }
+        assert!(
+            check("protocols/x.toml", &"#".repeat(MAX_TEXT + 1))
+                .unwrap_err()
+                .contains("KiB")
+        );
+    }
+
+    #[test]
+    fn put_replaces_and_refuses_a_name_twice() {
+        let (p, t) = (TEMPLATES[0].1, TEMPLATES[0].2);
+        let d = put(&[], p, t).unwrap();
+        let d = put(&d, p, &t.replace("max = 32", "max = 16")).unwrap();
+        assert_eq!(d.len(), 1);
+        assert!(d[0].text.contains("max = 16"));
+        let e = put(&d, "protocols/other.toml", t).unwrap_err();
+        assert!(e.contains("declared in protocols/link.toml"), "{e}");
+        let d = put(&d, TEMPLATES[2].1, TEMPLATES[2].2).unwrap();
+        assert_eq!(tables(&d).len(), 1);
+        let defs = definitions(&d).unwrap();
+        assert_eq!(defs.packs.len(), 1);
+        assert_eq!(defs.packs[0].0, "i2c/my/sensor.toml");
+    }
+
+    struct Fake;
+    impl TablesProvider for Fake {
+        fn run(&self, r: &Value) -> Result<Value, String> {
+            assert_eq!(r["format"], FORMAT);
+            let n = r["claims"].as_array().unwrap().len();
+            assert_eq!(
+                r["claims"][0]["layers"].as_object().unwrap().keys().collect::<Vec<_>>(),
+                ["bytes"]
+            );
+            Ok(json!({"tables": [{"path": "protocols/link.toml", "name": "my.link"}],
+                      "claims": (0..n).map(|_| json!({"my.link": {"messages": [{"s": 5, "text": "hi"}],
+                          "checks_passed": 3, "checks_failed": 0, "score": 0.8}})).collect::<Vec<_>>(),
+                      "relations": []}))
+        }
+    }
+
+    #[test]
+    fn run_on_adds_a_layer_and_keeps_the_outcome() {
+        let mut doc = json!({"parts": [{"part": 0, "claims": [
+            {"protocol": "uart", "roles": {"rx": "D0"}, "score": 0.9, "layers": {"bytes": {"hex": "a5", "s": [5]},
+             "bits": [{"s": 1, "bit": 1}]}},
+            {"protocol": "i2c", "roles": {"scl": "D1", "sda": "D2"}, "score": 0.9, "layers": {}}]}]});
+        let t = put(&[], TEMPLATES[0].1, TEMPLATES[0].2).unwrap();
+        let mut none = doc.clone();
+        run_on(&mut none, &t, 1e6, None);
+        assert_eq!(none["parts"][0]["tables"][0]["error"], NOT_HERE);
+        run_on(&mut doc, &t, 1e6, Some(&Fake));
+        let p = &doc["parts"][0];
+        assert_eq!(p["claims"][0]["layers"]["my.link"]["messages"][0]["text"], "hi");
+        assert!(p["claims"][1]["layers"].get("my.link").is_none());
+        let runs: Vec<TableRun> = serde_json::from_value(p["tables"].clone()).unwrap();
+        assert_eq!(runs[0].on.len(), 1);
+        assert_eq!(runs[0].on[0].bus, "uart rx=D0");
+        assert!(runs[0].on[0].shown);
+        let a = crate::analysis::from_document(&doc, 0, &["D0".into(), "D1".into(), "D2".into()]);
+        assert_eq!(a.tables.len(), 1);
+        let l = a.claims[0].layers.iter().find(|l| l.name == "my.link").unwrap();
+        assert_eq!(l.track.item(0).s, 5);
+        assert_eq!(crate::analysis::item_text(&l.value(0)).0, "hi");
+    }
+}

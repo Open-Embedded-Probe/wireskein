@@ -42,6 +42,7 @@ export type ToCore = { id?: number } & (
   | { t: 'keys' }
   | { t: 'texts' }
   | { t: 'protocols' }
+  | { t: 'draft_templates' }
   | { t: 'range'; capId: string }
   // (take: the screen keeps it, so the frames after it tell the state only when it changed from this one)
   | { t: 'state'; take?: boolean }

@@ -709,6 +709,12 @@ impl App {
         if !defs.is_empty() {
             let _ = s.apply(Command::SetDefinitions(defs));
         }
+        // the definitions written here (one refused, as a file of another version may be: none kept, said so)
+        if !config.drafts.is_empty()
+            && let Err(e) = s.apply(Command::SetDrafts(config.drafts.clone()))
+        {
+            s.last_error = Some(e);
+        }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
         // a rule may run a program here (the desktop app's own: written in its panel, or kept in its settings)
@@ -1527,6 +1533,10 @@ impl App {
         let defs: Vec<String> = self.s.definitions.iter().map(|d| d.dir.clone()).collect();
         if self.config.definitions != defs {
             self.config.definitions = defs;
+            self.config_dirty = true;
+        }
+        if self.config.drafts != self.s.drafts {
+            self.config.drafts = self.s.drafts.clone();
             self.config_dirty = true;
         }
         // hidden, the work behind goes on at the jobs' pace (`logic` is called when a repaint is asked)
@@ -2363,5 +2373,6 @@ impl eframe::App for App {
         self.save_config();
         // a program serving the items of one's own (Python's) stopped
         wireskein_view::custom::stop_every();
+        wireskein_view::drafts::stop();
     }
 }

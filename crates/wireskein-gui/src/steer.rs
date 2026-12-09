@@ -337,10 +337,105 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
     }
 }
 
+/// The definitions written here (`wireskein_view::drafts`): each one's place and what it did on the recording
+/// (else why it is not read), Edit and ×; a place and a text from a template, Apply (refused: the fields kept, why
+/// under them), and the lot written into a directory.
+pub fn drafts(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::drafts::{TEMPLATES, Tone};
+    let pal = cx.u.pal;
+    ui.label(RichText::new(tr(cx, "ui.drafts")).strong());
+    ui.label(RichText::new(tr(cx, "ui.drafts_hint")).color(pal.dim).small());
+    let rows = cx.s.draft_rows();
+    let mut remove = None;
+    let mut edit = None;
+    for (i, r) in rows.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("×").on_hover_text(tr(cx, "ui.cancel")).clicked() {
+                remove = Some(r.path.clone());
+            }
+            ui.label(RichText::new(&r.path).monospace());
+            if ui.small_button(tr(cx, "ui.draft_edit")).clicked() {
+                edit = Some(i);
+            }
+        });
+        for (tone, t) in r.lines(cx.s.lang) {
+            let c = match tone {
+                Tone::Pass => pal.pass,
+                Tone::Dim => pal.dim,
+                Tone::Warn => pal.warn,
+                Tone::Fail => pal.fail,
+            };
+            ui.label(RichText::new(t).color(c).small());
+        }
+    }
+    if let Some(p) = remove {
+        cx.run(Command::RemoveDraft(p));
+    }
+    if let Some(d) = edit.and_then(|i| cx.s.drafts.get(i)) {
+        cx.u.settings.draft_path = d.path.clone();
+        cx.u.settings.draft_text = d.text.clone();
+        cx.u.settings.draft_error = None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("{}:", tr(cx, "ui.draft_template")));
+        for (key, path, text) in TEMPLATES {
+            if ui.button(tr(cx, key)).clicked() {
+                cx.u.settings.draft_path = path.to_string();
+                cx.u.settings.draft_text = text.to_string();
+                cx.u.settings.draft_error = None;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(format!("{}:", tr(cx, "ui.draft_path")));
+        let r = ui.add(egui::TextEdit::singleline(&mut cx.u.settings.draft_path).desired_width(260.0));
+        crate::panels::read_as(ui, &r, tr(cx, "ui.draft_path"));
+    });
+    let r = ui.add(
+        egui::TextEdit::multiline(&mut cx.u.settings.draft_text)
+            .code_editor()
+            .desired_rows(10)
+            .desired_width(f32::INFINITY),
+    );
+    crate::panels::read_as(ui, &r, tr(cx, "ui.draft_text"));
+    if let Some(e) = &cx.u.settings.draft_error {
+        ui.colored_label(pal.fail, e);
+    }
+    ui.horizontal_wrapped(|ui| {
+        let ok = !cx.u.settings.draft_path.trim().is_empty() && !cx.u.settings.draft_text.trim().is_empty();
+        if ui
+            .add_enabled(ok, egui::Button::new(tr(cx, "ui.draft_apply")))
+            .clicked()
+        {
+            let c = Command::PutDraft {
+                path: cx.u.settings.draft_path.trim().to_string(),
+                text: cx.u.settings.draft_text.clone(),
+            };
+            match cx.s.apply(c) {
+                Ok(_) => cx.u.settings.draft_error = None,
+                Err(e) => cx.u.settings.draft_error = Some(e),
+            }
+        }
+        if cx.u.dialogs
+            && ui
+                .add_enabled(!cx.s.drafts.is_empty(), egui::Button::new(tr(cx, "ui.draft_write")))
+                .clicked()
+            && let Some(p) = rfd::FileDialog::new().pick_folder()
+        {
+            cx.run(Command::WriteDrafts(p.to_string_lossy().to_string()));
+        }
+    });
+}
+
 /// What the analysis settings keep while typed: a directory to add.
 #[derive(Default)]
 pub struct SettingsUi {
     pub dir: String,
+    /// the definition written here being edited: its place and text
+    pub draft_path: String,
+    pub draft_text: String,
+    /// why the last one applied was refused (shown under it; the fields kept)
+    pub draft_error: Option<String>,
 }
 
 /// The analysis settings: the definitions directories (their device packs read; what only Python's wireskein reads
@@ -404,6 +499,8 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     if changed {
         cx.run(Command::SetDefinitions(dirs));
     }
+    ui.separator();
+    drafts(ui, cx);
     ui.separator();
     let has = cx.s.doc.is_some();
     ui.horizontal_wrapped(|ui| {

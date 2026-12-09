@@ -41,6 +41,8 @@ pub struct Config {
     pub capture_form: Option<wireskein_view::capture::Settings>,
     /// the definitions directories the analysis reads (their device packs)
     pub definitions: Vec<String>,
+    /// the definitions written in the app (`wireskein_view::drafts`: their places and texts)
+    pub drafts: Vec<wireskein_view::hints::DefinitionFile>,
     /// the rules of automated actions (`wireskein_view::automation`)
     pub auto_rules: Vec<wireskein_view::automation::Rule>,
     /// the rules' notices shown by the system's notifications too

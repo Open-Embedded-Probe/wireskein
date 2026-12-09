@@ -3,12 +3,13 @@
 // (the desktop app's for now), the test run, frame times.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
-import { cmd, keysChanged, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
+import { cmd, draftTemplates, keysChanged, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
 import { gpuInfo } from './gpu';
 import { pickDefinitions, removeDefinitions } from './defs';
+import { draftText, putDraft, removeDraft } from './drafts';
 import { benchText } from './bench';
 
 const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -617,7 +618,73 @@ export function AnalysisPanel() {
         <button data-def-dir onClick={() => pickDefinitions(true)}>{t('ui.definitions_add')}</button>
         <button data-def-files onClick={() => pickDefinitions(false)}>{t('web.definitions_files')}</button>
       </div>
+      <Drafts />
     </>
+  );
+}
+
+/** The definitions written here (the core's `drafts`, kept in this browser: `drafts.ts`): each one's place and what
+ * it did on the recording (else why not), Edit and ×; a place and a text from a template, Apply (refused: the fields
+ * kept, why under them). */
+function Drafts() {
+  type Row = { path: string; lines: { tone: 'pass' | 'dim' | 'warn' | 'fail'; text: string }[] };
+  const rows = (): Row[] => st()?.drafts ?? [];
+  const [path, setPath] = createSignal('');
+  const [text, setText] = createSignal('');
+  const [why, setWhy] = createSignal<string | null>(null);
+  const [templates, setTemplates] = createSignal<{ key: string; path: string; text: string }[]>([]);
+  void draftTemplates().then(setTemplates);
+  const start = (p: string, x: string) => {
+    setPath(p);
+    setText(x);
+    setWhy(null);
+  };
+  return (
+    <div data-drafts>
+      <h4>{t('ui.drafts')}</h4>
+      <Dim>{t('ui.drafts_hint')}</Dim>
+      <For each={rows()}>
+        {(r: Row) => (
+          <div class="def" data-draft={r.path}>
+            <div class="row">
+              <b class="grow mono">{r.path}</b>
+              <button data-draft-edit onClick={() => start(r.path, draftText(r.path))}>{t('ui.draft_edit')}</button>
+              <button title={t('ui.remove')} onClick={() => void removeDraft(r.path)}>×</button>
+            </div>
+            <For each={r.lines}>{(l) => <p class={`small draft-${l.tone}`}>{l.text}</p>}</For>
+          </div>
+        )}
+      </For>
+      <div class="row wrap">
+        <span>{t('ui.draft_template')}:</span>
+        <For each={templates()}>
+          {(x) => <button data-draft-template={x.key} onClick={() => start(x.path, x.text)}>{t(x.key)}</button>}
+        </For>
+      </div>
+      <label class="row">
+        <span>{t('ui.draft_path')}:</span>
+        <input data-draft-path class="grow mono" value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
+      </label>
+      <textarea
+        data-draft-text
+        class="draft-text mono"
+        aria-label={t('ui.draft_text')}
+        rows={12}
+        spellcheck={false}
+        value={text()}
+        onInput={(e) => setText(e.currentTarget.value)}
+      />
+      <Show when={why()}><p class="small error" data-draft-error>{why()}</p></Show>
+      <div class="row wrap">
+        <button
+          data-draft-apply
+          disabled={!path().trim() || !text().trim()}
+          onClick={async () => setWhy(await putDraft(path(), text()))}
+        >
+          {t('ui.draft_apply')}
+        </button>
+      </div>
+    </div>
   );
 }
 

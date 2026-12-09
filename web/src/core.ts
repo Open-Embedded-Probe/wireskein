@@ -119,7 +119,7 @@ export const [renaming, setRenaming] = createSignal<number | null>(null);
  * kind: a new tab is given them too. */
 const shared = new Map<string, Cmd>();
 const sharedKind = (c: Cmd) => (typeof c === 'object' ? Object.keys(c)[0] : c);
-const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetAutoReload']);
+const SHARED = new Set(['SetLang', 'BindKey', 'UnbindKey', 'SetKeymap', 'SetDefinitionFiles', 'SetDrafts', 'SetAutoReload']);
 
 function makeTab(): Tab {
   const w = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module', name: workerName });
@@ -488,6 +488,8 @@ export const pointer = (view: number, ev: PointerEv) => {
 export const palette = (q: string) => request<{ id: string; label: string; keys: string[] }[]>({ t: 'palette', q });
 export const keysList = () => request<{ id: string; label: string; keys: string[] }[]>({ t: 'keys' });
 export const protocols = () => request<Protocol[]>({ t: 'protocols' });
+/** The starting points of a definition written here (the core's `drafts::TEMPLATES`). */
+export const draftTemplates = () => request<{ key: string; path: string; text: string }[]>({ t: 'draft_templates' });
 export const rangeBytes = (capId: string) =>
   request<{ ok: boolean; name?: string; bytes?: ArrayBuffer; error?: string }>({ t: 'range', capId });
 /** The core's state now (`take`: the screen keeps it as the tab's, `frontStateNow`). */

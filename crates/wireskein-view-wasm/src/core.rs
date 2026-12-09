@@ -678,6 +678,14 @@ impl Core {
     }
 
     /// The protocols a bus can be decoded as by hand: name, role sets, settings (with the session's language).
+    /// The starting points of a definition written here (`drafts::TEMPLATES`): each one's text key, place and text.
+    pub fn draft_templates(&self) -> Value {
+        wireskein_view::drafts::TEMPLATES
+            .iter()
+            .map(|(key, path, text)| json!({"key": key, "path": path, "text": text}))
+            .collect()
+    }
+
     pub fn protocols(&self) -> Value {
         use wireskein_view::protocols::SettingKind;
         wireskein_view::protocols::protocols()

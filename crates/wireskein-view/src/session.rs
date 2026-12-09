@@ -201,6 +201,9 @@ pub struct Session {
     pub hints: Vec<crate::hints::Hint>,
     /// the definitions directories whose device packs the analysis reads (`Command::SetDefinitions`)
     pub definitions: Vec<crate::hints::Definitions>,
+    /// the definitions written in the app (`drafts`: device packs, protocol tables, marker dialects; the app's, as
+    /// the directories are: `Command::PutDraft`, `RemoveDraft`, `SetDrafts`)
+    pub drafts: Vec<crate::hints::DefinitionFile>,
     /// the terminals open (`terminal`)
     pub terminals: Vec<crate::terminal::TerminalModel>,
     /// what jobs made for the frontend (`take_delivery`)
@@ -336,6 +339,7 @@ impl Session {
             manual: vec![],
             hints: vec![],
             definitions: vec![],
+            drafts: vec![],
             terminals: vec![],
             deliveries: VecDeque::new(),
             run: None,
@@ -2215,7 +2219,7 @@ impl Session {
         }
         let summaries = doc.summary_jobs();
         let analysis = if self.manual.is_empty() {
-            doc.analysis_job(self.analysis_hints())
+            doc.analysis_job(self.job_hints())
         } else {
             doc.decode_job(crate::protocols::spec(&self.manual))
         };
@@ -2232,7 +2236,7 @@ impl Session {
 
     /// The buses asked for by hand decoded (or the automatic analysis when none is left).
     pub(crate) fn decode_manual(&mut self) -> Result<(), String> {
-        let hints = self.analysis_hints();
+        let hints = self.job_hints();
         let d = self.doc()?;
         let j = if self.manual.is_empty() {
             d.analysis_job(hints)
@@ -2250,10 +2254,41 @@ impl Session {
     /// `device_dirs`, read without one `device_packs`).
     pub fn analysis_hints(&self) -> serde_json::Value {
         let mut h = crate::hints::analyze_hints(&self.hints, &crate::hints::device_dirs(&self.definitions));
-        if let (Some(p), Some(m)) = (crate::hints::device_packs(&self.definitions), h.as_object_mut()) {
+        // the device packs written in the app after those of the definitions chosen
+        let mut defs = self.definitions.clone();
+        defs.extend(crate::drafts::definitions(&self.drafts));
+        if let (Some(p), Some(m)) = (crate::hints::device_packs(&defs), h.as_object_mut()) {
             m.insert("device_packs".into(), p);
         }
         h
+    }
+
+    /// The hints the analysis job is given: `analysis_hints` and the protocol tables written in the app, run after
+    /// the engine (`drafts::HINTS_KEY`).
+    pub fn job_hints(&self) -> serde_json::Value {
+        let mut h = self.analysis_hints();
+        let t = crate::drafts::tables(&self.drafts);
+        if !t.is_empty()
+            && let Some(m) = h.as_object_mut()
+        {
+            m.insert(crate::drafts::HINTS_KEY.into(), serde_json::json!(t));
+        }
+        h
+    }
+
+    /// The drafts changed: the part read again when what the analysis is given did.
+    fn drafts_changed(&mut self, drafts: Vec<crate::hints::DefinitionFile>) -> Result<(), String> {
+        let before = self.job_hints();
+        self.drafts = drafts;
+        if self.job_hints() != before && self.doc.is_some() && self.manual.is_empty() {
+            self.decode_manual()?;
+        }
+        Ok(())
+    }
+
+    /// The drafts as the analysis settings list them, with what they did on the analysis in view.
+    pub fn draft_rows(&self) -> Vec<crate::drafts::DraftRow> {
+        crate::drafts::rows(&self.drafts, self.doc.as_ref().and_then(|d| d.analysis.as_ref()))
     }
 
     /// The definitions in use changed: the part read again when the packs they give did.
@@ -3142,6 +3177,38 @@ impl Session {
                     dirs.iter().map(|d| crate::hints::definitions(d)).collect();
                 defs.extend(self.definitions.iter().filter(|d| d.from_files).cloned());
                 self.definitions_changed(defs)?;
+            }
+            C::PutDraft { path, text } => {
+                let d = crate::drafts::put(&self.drafts, &path, &text)?;
+                self.drafts_changed(d)?;
+            }
+            C::RemoveDraft(path) => {
+                if !self.drafts.iter().any(|d| d.path == path) {
+                    return Err(format!("no draft {path}"));
+                }
+                let d = self.drafts.iter().filter(|d| d.path != path).cloned().collect();
+                self.drafts_changed(d)?;
+            }
+            C::SetDrafts(all) => {
+                // as given back (the app's settings, another tab's): each one checked, none of them kept when one
+                // is refused
+                let mut d = vec![];
+                for x in &all {
+                    d = crate::drafts::put(&d, &x.path, &x.text)?;
+                }
+                self.drafts_changed(d)?;
+            }
+            C::WriteDrafts(dir) => {
+                #[cfg(feature = "native")]
+                {
+                    crate::drafts::write_dir(&self.drafts, std::path::Path::new(&dir))?;
+                    self.push_delivery(Delivery::Notice("msg.drafts_written"));
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    let _ = dir;
+                    return Err("definitions are written to a directory on a disk (the desktop app)".into());
+                }
             }
             C::SetDefinitionFiles(sets) => {
                 let mut defs: Vec<crate::hints::Definitions> =

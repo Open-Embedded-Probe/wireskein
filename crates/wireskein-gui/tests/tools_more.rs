@@ -1127,3 +1127,61 @@ fn two_fingers_moved_up_scroll_the_lanes_and_keep_the_time() {
     let max = scroll(&h);
     assert!(max > 0.0 && max < 400.0 * 16.0, "kept within the lanes: {max}");
 }
+
+/// The analysis settings' "Written here" (`steer::drafts`, gui-study §18.140): a template applied is kept and listed
+/// with what it is, one refused keeps the fields and says why under them, Edit brings one back; a new tab has them
+/// (every tab's, as the definitions directories), and the settings keep them.
+#[test]
+fn definitions_written_in_the_settings() {
+    let mut h = harness(App::headless(args()));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    front(&mut h, Tab::AnalysisSettings);
+    press(&mut h, "Device pack");
+    h.run_steps(2);
+    assert_eq!(h.state().u.settings.draft_path, "devices/i2c/my/sensor.toml");
+    press(&mut h, "Apply");
+    h.run_steps(3);
+    assert_eq!(h.state().s.drafts.len(), 1);
+    h.get_by_label("devices/i2c/my/sensor.toml");
+    h.get_by_label("Device pack MySensor (i2c)");
+    h.get_by_label("on no bus of this recording");
+    // refused: the fields kept, why under them; nothing kept
+    h.state_mut().u.settings.draft_path = "sensor.toml".into();
+    h.run_steps(2);
+    press(&mut h, "Apply");
+    h.run_steps(3);
+    assert_eq!(h.state().s.drafts.len(), 1);
+    assert_eq!(h.state().u.settings.draft_path, "sensor.toml");
+    let why = h.state().u.settings.draft_error.clone().expect("why");
+    assert!(why.contains("holds devices/"), "{why}");
+    h.get_by_label(&why);
+    // a protocol table: kept, its row says what it is
+    press(&mut h, "Protocol: frames");
+    h.run_steps(2);
+    press(&mut h, "Apply");
+    h.run_steps(3);
+    assert_eq!(h.state().s.drafts.len(), 2);
+    assert!(h.state().u.settings.draft_error.is_none());
+    h.get_by_label("my.link (uart, spi)");
+    // Edit: the first one back in the fields
+    h.state_mut().u.settings.draft_path.clear();
+    h.run_steps(2);
+    let n = h.get_all_by_label("Edit").count();
+    h.get_all_by_label("Edit").nth(n - 2).unwrap().scroll_to_me();
+    h.run_steps(30);
+    h.get_all_by_label("Edit").nth(n - 2).unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.state().u.settings.draft_path, "devices/i2c/my/sensor.toml");
+    // every tab's, and kept in the settings
+    h.state_mut().new_tab();
+    h.run_steps(3);
+    assert_eq!(h.state().s.drafts.len(), 2);
+    assert_eq!(h.state().config.drafts.len(), 2);
+    // in Japanese too
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    front(&mut h, Tab::AnalysisSettings);
+    h.run_steps(3);
+    h.get_by_label("ここで書く");
+    h.get_by_label("デバイスの定義 MySensor (i2c)");
+}

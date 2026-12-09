@@ -101,7 +101,7 @@ impl ProcessProvider {
 /// A program kept running: its standard input written by a thread of its own (a request that fills the pipe while
 /// the program does not read does not hold the job past the timeout), its standard output read by one into lines,
 /// its standard error's last lines kept by another.
-struct Worker {
+pub(crate) struct Worker {
     child: Child,
     to: Option<Sender<Vec<u8>>>,
     lines: Receiver<std::io::Result<String>>,
@@ -395,24 +395,37 @@ impl ProcessRun {
 }
 
 impl ProcessRun {
-    /// The request asked of the program serving (started when none runs or the one there has ended; once again when
-    /// one that was running ends without an answer: it may have ended on its own before), its answer.
-    fn ask(&self, serve: &str, mut req: Vec<u8>) -> Result<Value, String> {
-        let prog = self.program.first().cloned().unwrap_or_default();
+    fn ask(&self, serve: &str, req: Vec<u8>) -> Result<Value, String> {
+        ask_served(&self.program, serve, self.timeout, &self.worker, req)
+    }
+}
+
+/// A request asked of a program serving, kept in `worker` (started when none runs or the one there has ended; once
+/// again when one that was running ends without an answer: it may have ended on its own before), its answer: one
+/// line of JSON each way. Stopped when it does not answer in `timeout`.
+pub(crate) fn ask_served(
+    program: &[String],
+    serve: &str,
+    timeout: Duration,
+    worker: &Mutex<Option<Worker>>,
+    mut req: Vec<u8>,
+) -> Result<Value, String> {
+    {
+        let prog = program.first().cloned().unwrap_or_default();
         req.push(b'\n');
-        let mut g = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = worker.lock().unwrap_or_else(|e| e.into_inner());
         for again in [true, false] {
             if g.as_mut().is_some_and(|w| w.child.try_wait().ok().flatten().is_some()) {
                 *g = None;
             }
             let fresh = g.is_none();
             if fresh {
-                *g = Some(Worker::start(&self.program, serve)?);
+                *g = Some(Worker::start(program, serve)?);
             }
             let w = g.as_mut().expect("started");
             let sent = w.to.as_ref().is_some_and(|t| t.send(req.clone()).is_ok());
             let got = if sent {
-                w.lines.recv_timeout(self.timeout)
+                w.lines.recv_timeout(timeout)
             } else {
                 Err(RecvTimeoutError::Disconnected)
             };
@@ -422,10 +435,7 @@ impl ProcessRun {
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     *g = None;
-                    return Err(format!(
-                        "{prog}: no answer in {} s: stopped",
-                        self.timeout.as_secs_f64()
-                    ));
+                    return Err(format!("{prog}: no answer in {} s: stopped", timeout.as_secs_f64()));
                 }
                 Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
                     let why = w.why(&prog);
@@ -438,7 +448,16 @@ impl ProcessRun {
         }
         Err(format!("{prog}: no answer"))
     }
+}
 
+/// The process id of the program serving in `worker`, while it runs.
+pub(crate) fn served_pid(worker: &Mutex<Option<Worker>>) -> Option<u32> {
+    let mut g = worker.lock().unwrap_or_else(|e| e.into_inner());
+    let w = g.as_mut()?;
+    w.child.try_wait().ok().flatten().is_none().then(|| w.child.id())
+}
+
+impl ProcessRun {
     /// The request run by a program started for it alone, its answer.
     fn once(&self, req: Vec<u8>) -> Result<Value, String> {
         let (prog, args) = self.program.split_first().ok_or("no program")?;

@@ -22,10 +22,11 @@ and "_"), so it never meets one of WireSkein's own, which have none (registry.to
 
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
-__all__ = ["add_definitions", "buses", "definitions", "protocols", "registry", "remove_definitions"]
+__all__ = ["add_definitions", "buses", "definitions", "only_protocols", "protocols", "registry", "remove_definitions"]
 
 NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")     # an addition's name: owner.name (B13)
 REGISTRY = Path(__file__).with_name("registry.toml")
@@ -92,9 +93,26 @@ def definitions() -> list[Path]:
 
 def protocols() -> dict[str, object]:
     """The protocols declared in the definitions directories (protocols/*.toml): name -> a protocol with name, over
-    and decode(bus) (wireskein._declared)."""
+    and decode(bus) (wireskein._declared); inside only_protocols, those given there instead."""
+    if _ONLY is not None:
+        return dict(_ONLY)
     from . import _declared
     return _declared.declared(definitions())
+
+
+_ONLY: dict | None = None
+
+
+@contextlib.contextmanager
+def only_protocols(protos: dict):
+    """The protocols in use for the while only these (name -> protocol), not the definitions directories': tables
+    written in an app (wireskein.tables) read as a directory's are."""
+    global _ONLY
+    before, _ONLY = _ONLY, dict(protos)
+    try:
+        yield
+    finally:
+        _ONLY = before
 
 
 def load_environment() -> None:

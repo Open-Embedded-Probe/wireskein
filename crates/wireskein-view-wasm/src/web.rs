@@ -206,6 +206,9 @@ impl WebCore {
     pub fn texts(&self) -> String {
         self.core.texts().to_string()
     }
+    pub fn draft_templates(&self) -> String {
+        self.core.draft_templates().to_string()
+    }
     pub fn protocols(&self) -> String {
         self.core.protocols().to_string()
     }

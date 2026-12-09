@@ -415,6 +415,9 @@ function handle(m: ToCore) {
     case 'protocols':
       reply(JSON.parse(core.protocols()));
       break;
+    case 'draft_templates':
+      reply(JSON.parse(core.draft_templates()));
+      break;
     case 'range': {
       try {
         const bytes = core.range_bytes(m.capId);

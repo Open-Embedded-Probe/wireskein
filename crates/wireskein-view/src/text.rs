@@ -1027,6 +1027,62 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
          マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます（wireskein --definitions DIR analyze FILE）。",
     ),
     ("ui.definitions_add", "Add a directory", "ディレクトリを足す"),
+    ("ui.drafts", "Written here", "ここで書く"),
+    (
+        "ui.drafts_hint",
+        "Write a definition here and apply it: it is put on the recording at once, as a definitions directory's file \
+         at its place is (docs/extending.md). Device packs are read by the analysis here; protocol tables by Python's \
+         wireskein (the desktop app runs it); marker dialects are kept only. Tables, not code. Kept with the app's \
+         settings, for every recording.",
+        "ここで定義を書いて当てると、すぐ今の記録に効きます（定義のディレクトリのその場所にファイルを置いたのと同じ、\
+         docs/extending.ja.md）。デバイスの定義はここの解析が、方式の表は Python の wireskein が読みます（デスクトップの\
+         アプリが動かす）。マーカーの方言は残すだけ。書けるのは表で、コードではありません。アプリの設定に残り、どの記録にも\
+         効きます。",
+    ),
+    ("ui.draft_path", "Place", "場所"),
+    ("ui.draft_text", "Definition", "定義"),
+    ("ui.draft_template", "Start from", "ひな形"),
+    ("ui.draft_frame", "Protocol: frames", "方式: 枠"),
+    (
+        "ui.draft_lines",
+        "Protocol: lines on a UART pair",
+        "方式: UART の組の行",
+    ),
+    ("ui.draft_device", "Device pack", "デバイスの定義"),
+    ("ui.draft_apply", "Apply", "当てる"),
+    ("ui.draft_edit", "Edit", "直す"),
+    ("ui.draft_write", "Write into a directory…", "ディレクトリに書き出す…"),
+    (
+        "ui.draft_markers",
+        "a marker dialect: read by Python's wireskein from a test's log lines, not put on the analysis",
+        "マーカーの方言: Python の wireskein が試験の記録の行から読む。解析には当てない",
+    ),
+    (
+        "ui.draft_waiting",
+        "not analysed with it yet",
+        "まだこれで解析していない",
+    ),
+    (
+        "ui.draft_nothing",
+        "on no bus of this recording",
+        "この記録のどのバスにも当たらない",
+    ),
+    ("ui.draft_found", "found on", "見つかった所"),
+    (
+        "ui.draft_hidden",
+        "below the score shown (0.3)",
+        "出す点数（0.3）より下",
+    ),
+    (
+        "ui.draft_not_here",
+        "protocol tables are run by Python's wireskein: in the desktop app",
+        "方式の表は Python の wireskein が動かします: デスクトップのアプリで",
+    ),
+    (
+        "msg.drafts_written",
+        "The definitions written here are written into the directory",
+        "ここで書いた定義をディレクトリに書き出しました",
+    ),
     ("ui.devices_read", "devices/ read", "devices/ を読む"),
     ("ui.no_devices", "no devices/", "devices/ なし"),
     (

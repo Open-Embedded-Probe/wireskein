@@ -453,6 +453,11 @@ pub fn state(s: &Session) -> Value {
             "dir": d.dir, "devices": d.devices, "python_only": d.python_only, "error": d.error,
             "packs": d.packs.iter().map(|(rel, _)| rel).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        // the definitions written here, each with what it did (or why not), as the desktop app lists them
+        "drafts": s.draft_rows().iter().map(|r| json!({
+            "path": r.path,
+            "lines": r.lines(s.lang).into_iter().map(|(tone, text)| json!({"tone": tone, "text": text})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "term_sources": s.terminal_sources().into_iter().map(|(src, title)| json!({"source": src, "title": title})).collect::<Vec<_>>(),
         "jobs": jobs(s),
         "busy": s.busy(),

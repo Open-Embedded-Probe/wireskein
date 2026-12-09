@@ -997,3 +997,26 @@ table.pattern button {
 .auto .fail {
   color: var(--err);
 }
+
+/* the definitions written here (the analysis settings' "Written here") */
+.error {
+  color: var(--err);
+}
+.draft-pass {
+  color: var(--pass);
+}
+.draft-dim {
+  color: var(--dim);
+}
+.draft-warn {
+  color: var(--warn);
+}
+.draft-fail {
+  color: var(--err);
+}
+textarea.draft-text {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font-size: 12px;
+}

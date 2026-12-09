@@ -414,6 +414,7 @@ fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<u
         origin: Origin::Synth,
         error: None,
         relations: vec![],
+        tables: vec![],
     }
 }
 

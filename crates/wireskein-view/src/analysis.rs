@@ -174,6 +174,8 @@ pub struct Analysis {
     /// pairs of claims read together (a command line and its answers: SCPI, a protocol of one's own on a UART
     /// pair), as the document gives them (docs/analysis-format.md §4)
     pub relations: Vec<Value>,
+    /// the outcomes of the protocol tables written in the app, run on this part (`crate::drafts::run_on`)
+    pub tables: Vec<crate::drafts::TableRun>,
 }
 
 impl Analysis {
@@ -183,6 +185,7 @@ impl Analysis {
             origin,
             error: Some(e),
             relations: vec![],
+            tables: vec![],
         }
     }
     /// The layer of (claim, layer).
@@ -197,8 +200,17 @@ pub fn status_of(it: &Value) -> Status {
     let f = |k: &str| it.get(k);
     let falsy = |k: &str| f(k) == Some(&Value::Bool(false));
     let listed = |k: &str| f(k).is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()) || v == &Value::Bool(true));
-    if falsy("ok") || falsy("checksum_ok") || falsy("crc_ok") || f("error").is_some_and(|e| !e.is_null()) {
+    let level = f("level").and_then(|v| v.as_str());
+    if falsy("ok")
+        || falsy("checksum_ok")
+        || falsy("crc_ok")
+        || f("error").is_some_and(|e| !e.is_null())
+        || level == Some("error")
+    {
         return Status::Error;
+    }
+    if level == Some("warn") {
+        return Status::Warn;
     }
     if falsy("complete") || listed("restored") || listed("repaired") {
         return Status::Warn;
@@ -221,6 +233,10 @@ fn scalar(v: &Value) -> Option<String> {
 
 /// The full and short text of an item: a bus transaction as a viewer writes it, a byte, a bit, else its fields.
 pub fn item_text(it: &Value) -> (String, String) {
+    // a message's own text (a protocol table's, docs/extending.md §3)
+    if let Some(t) = it.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
+        return (t.to_string(), t.chars().take(8).collect());
+    }
     if let (Some(addr), Some(rw)) = (it.get("addr"), it.get("rw").and_then(|v| v.as_str())) {
         let rw = rw.chars().next().unwrap_or('?').to_ascii_uppercase();
         let a = addr.as_i64().map(|a| format!("0x{a:02x}")).unwrap_or("?".into());
@@ -429,6 +445,19 @@ fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, li
             for (k, v) in o {
                 if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
                     layers.push(layer_of(k, rows));
+                } else if let Some(rows) = v.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
+                    // a protocol of one's own's messages (a table's: `drafts`, `wireskein --definitions`)
+                    layers.push(layer_of(k, rows));
+                } else if k == "devices"
+                    && let Some(a) = v.as_array()
+                {
+                    // each device a pack identified on the bus, its messages
+                    for d in a {
+                        let name = d["device"].as_str().unwrap_or("device");
+                        if let Some(rows) = d.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
+                            layers.push(layer_of(name, rows));
+                        }
+                    }
                 }
             }
             if !layers.is_empty() {
@@ -480,6 +509,10 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         origin: Origin::Analyze,
         error: None,
         relations: p.and_then(|p| p["relations"].as_array()).cloned().unwrap_or_default(),
+        tables: p
+            .and_then(|p| p.get("tables"))
+            .and_then(|t| serde_json::from_value(t.clone()).ok())
+            .unwrap_or_default(),
     }
 }
 
@@ -500,6 +533,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         origin: Origin::Decode,
         error: None,
         relations: vec![],
+        tables: vec![],
     }
 }
 

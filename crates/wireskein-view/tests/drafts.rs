@@ -1,0 +1,314 @@
+//! Definitions written in the app (`drafts`, gui-study §18.140): kept by the session's commands, refused with why,
+//! put on the recording at once: a device pack by the analysis here, a protocol table by a provider (Python's
+//! `wireskein.tables` when a python3 with numpy is there; else only what needs none). The truth of the protocol is
+//! what an OEP probe sent with ESP-IDF's UART driver (examples/protocols/demo_link_p4.truth.json).
+
+use std::sync::Arc;
+use wireskein_view::command::Command;
+use wireskein_view::document::{Document, Source};
+use wireskein_view::drafts::{DraftKind, NOT_HERE, TEMPLATES, Tone};
+use wireskein_view::hints::DefinitionFile;
+use wireskein_view::job::{JobKind, JobState};
+use wireskein_view::{Session, Tick};
+
+fn run_jobs(s: &mut Session) {
+    while s.step_jobs(1 << 12) {}
+}
+
+fn pending_analysis(s: &Session) -> bool {
+    s.jobs()
+        .iter()
+        .any(|j| j.kind == JobKind::Analysis && j.state == JobState::Pending)
+}
+
+fn example(name: &str) -> String {
+    format!("{}/../../examples/protocols/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// An I2C bus at 100 ticks a bit: each (address, read, bytes) a transaction, acknowledged.
+fn i2c(txs: &[(u8, bool, &[u8])]) -> wireskein_io::Capture {
+    let b: Tick = 100;
+    let mut r = wireskein_view::synth::Recorder::new(&[1, 1]);
+    let byte = |r: &mut wireskein_view::synth::Recorder, t: &mut Tick, v: u8, ack: u8| {
+        for k in (0..8).rev() {
+            r.set(1, *t + b / 4, (v >> k) & 1);
+            r.set(0, *t + b / 2, 1);
+            r.set(0, *t + b, 0);
+            *t += b;
+        }
+        r.set(1, *t + b / 4, ack);
+        r.set(0, *t + b / 2, 1);
+        r.set(0, *t + b, 0);
+        *t += b;
+    };
+    let mut t: Tick = 2000;
+    for &(addr, read, bytes) in txs {
+        r.set(1, t, 0);
+        r.set(0, t + b / 2, 0);
+        t += b / 2;
+        byte(&mut r, &mut t, (addr << 1) | read as u8, 0);
+        for (k, &v) in bytes.iter().enumerate() {
+            byte(&mut r, &mut t, v, (read && k + 1 == bytes.len()) as u8);
+        }
+        r.set(1, t + b / 4, 0);
+        r.set(0, t + b / 2, 1);
+        r.set(1, t + 3 * b / 4, 1);
+        t += b + 20 * b;
+    }
+    let lines = ["scl", "sda"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| wireskein_io::Line {
+            name: (*n).into(),
+            initial: 1,
+            edges: std::mem::take(&mut r.edges[i]),
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        })
+        .collect();
+    wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (10_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![wireskein_io::Part {
+            part: 0,
+            parts: None,
+            ticks: t + 2000,
+            tick0: Some(0),
+            meta: Default::default(),
+            lines,
+            events: vec![],
+            analog: vec![],
+            skipped: vec![],
+        }],
+    }
+}
+
+fn open(cap: wireskein_io::Capture) -> Session {
+    let mut s = Session::new();
+    let doc = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    run_jobs(&mut s);
+    s
+}
+
+#[test]
+fn a_device_pack_written_here_is_read_at_once() {
+    let mut txs: Vec<(u8, bool, &[u8])> = vec![];
+    for _ in 0..12 {
+        txs.push((0x40, false, &[0x0F]));
+        txs.push((0x40, true, &[0x42]));
+        txs.push((0x40, false, &[0x10]));
+        txs.push((0x40, true, &[0x12, 0x34]));
+    }
+    let mut s = open(i2c(&txs));
+    assert!(s.analysis().unwrap().claims.iter().any(|c| c.protocol == "i2c"));
+    let (_, path, text) = TEMPLATES[2];
+    s.apply(Command::PutDraft {
+        path: path.into(),
+        text: text.into(),
+    })
+    .unwrap();
+    assert_eq!(s.drafts.len(), 1);
+    assert!(pending_analysis(&s), "the part read again");
+    assert_eq!(s.analysis_hints()["device_packs"][0][0]["rel"], "i2c/my/sensor.toml");
+    run_jobs(&mut s);
+    let rows = s.draft_rows();
+    assert!(matches!(&rows[0].kind, Ok(DraftKind::Device { name, .. }) if name == "MySensor"));
+    assert_eq!(rows[0].found_on.len(), 1, "{rows:?}");
+    // its device's messages are a layer of the bus, as the analysis here shows any device a pack identifies
+    let a = s.analysis().unwrap();
+    let c = a.claims.iter().find(|c| c.protocol == "i2c").unwrap();
+    let l = c.layers.iter().find(|l| l.name == "MySensor").unwrap();
+    assert!(l.len() >= 24, "{}", l.len());
+    let lines = rows[0].lines(wireskein_view::Lang::En);
+    assert_eq!(lines[1].0, Tone::Pass);
+    // the same again: nothing read again
+    s.apply(Command::PutDraft {
+        path: path.into(),
+        text: text.into(),
+    })
+    .unwrap();
+    assert!(!pending_analysis(&s));
+    // refused: the place, a pack of another bus in its folder; kept as it was
+    for (p, t, why) in [
+        ("devices/spi/my/sensor.toml", text, "its folder"),
+        ("sensor.toml", text, "holds devices/"),
+        ("devices/i2c/my/sensor.toml", "format = ", "sensor.toml"),
+    ] {
+        let e = s
+            .apply(Command::PutDraft {
+                path: p.into(),
+                text: t.into(),
+            })
+            .unwrap_err();
+        assert!(e.contains(why), "{e} / {why}");
+    }
+    assert_eq!(s.drafts.len(), 1);
+    // let go: read again without it
+    s.apply(Command::RemoveDraft(path.into())).unwrap();
+    assert!(s.drafts.is_empty() && pending_analysis(&s));
+    run_jobs(&mut s);
+    assert!(
+        !s.analysis()
+            .unwrap()
+            .claims
+            .iter()
+            .any(|c| c.layers.iter().any(|l| l.name == "MySensor"))
+    );
+    assert!(s.apply(Command::RemoveDraft(path.into())).is_err());
+    // all at once (another tab's, the settings'): one refused, none kept
+    let good = DefinitionFile {
+        path: path.into(),
+        text: text.into(),
+    };
+    let bad = DefinitionFile {
+        path: "x.toml".into(),
+        text: text.into(),
+    };
+    assert!(s.apply(Command::SetDrafts(vec![good.clone(), bad])).is_err());
+    assert!(s.drafts.is_empty());
+    s.apply(Command::SetDrafts(vec![good])).unwrap();
+    assert_eq!(s.drafts.len(), 1);
+}
+
+/// The protocol tables (one process-wide provider: in one test).
+#[test]
+fn a_protocol_table_written_here_runs_on_the_buses() {
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: example("demo_link_p4.wireskein"),
+        part: 0,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let table = std::fs::read_to_string(example("demo_link.toml"))
+        .unwrap()
+        .replace("examples.demo_link", "my.link");
+    // no provider here (the web app's case): kept, its row says where it runs
+    wireskein_view::drafts::set_provider(None);
+    s.apply(Command::PutDraft {
+        path: "protocols/link.toml".into(),
+        text: table.clone(),
+    })
+    .unwrap();
+    assert!(pending_analysis(&s));
+    assert!(s.job_hints().get("protocol_tables").is_some());
+    assert!(s.analysis_hints().get("protocol_tables").is_none());
+    run_jobs(&mut s);
+    let rows = s.draft_rows();
+    assert_eq!(rows[0].run.as_ref().unwrap().error.as_deref(), Some(NOT_HERE));
+    assert_eq!(
+        rows[0].lines(wireskein_view::Lang::Ja)[1].1,
+        "方式の表は Python の wireskein が動かします: デスクトップのアプリで"
+    );
+    // its name twice is refused
+    let e = s
+        .apply(Command::PutDraft {
+            path: "protocols/other.toml".into(),
+            text: table.clone(),
+        })
+        .unwrap_err();
+    assert!(e.contains("declared in protocols/link.toml"), "{e}");
+    // Python's
+    let py = std::env::var("WIRESKEIN_PYTHON").unwrap_or_else(|_| "python3".into());
+    if !std::process::Command::new(&py)
+        .args(["-c", "import numpy"])
+        .status()
+        .is_ok_and(|x| x.success())
+    {
+        eprintln!("{py} without numpy: the tables not run");
+        return;
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    let p = Arc::new(wireskein_view::drafts_process::ProcessTables::new(
+        vec![
+            py,
+            "-c".into(),
+            format!(
+                "import sys; sys.path.insert(0, {:?}); from wireskein.tables import main; sys.exit(main())",
+                src.to_string_lossy()
+            ),
+        ],
+        "--serve",
+    ));
+    wireskein_view::drafts::set_provider(Some(p.clone()));
+    s.apply(Command::Analyze { hints: s.job_hints() }).unwrap();
+    run_jobs(&mut s);
+    let truth: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(example("demo_link_p4.truth.json")).unwrap()).unwrap();
+    let sent = truth["uart"]["bytes"].as_str().unwrap().len() / 2;
+    let a = s.analysis().unwrap();
+    let c = a.claims.iter().find(|c| c.protocol == "uart").unwrap();
+    let l = c
+        .layers
+        .iter()
+        .find(|l| l.name == "my.link")
+        .expect("the table's layer");
+    assert!(
+        l.len() >= 3 && l.len() * 5 <= sent,
+        "{} frames of {sent} bytes",
+        l.len()
+    );
+    let rows = s.draft_rows();
+    let run = rows[0].run.as_ref().unwrap();
+    assert!(run.error.is_none(), "{:?}", run.error);
+    let on = run.on.iter().find(|o| o.bus.starts_with("uart")).unwrap();
+    assert!(on.shown && on.failed == 0 && on.passed as usize == l.len(), "{on:?}");
+    let worker = p.worker_pid().expect("kept running");
+    // a table in error: said in its row, the other still runs (the same worker)
+    let bad = table.replace("my.link", "my.bad").replace("\"crc8\"", "\"crc9\"");
+    s.apply(Command::PutDraft {
+        path: "protocols/bad.toml".into(),
+        text: bad,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let rows = s.draft_rows();
+    assert!(
+        rows[1]
+            .run
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("crc9"))
+    );
+    assert!(rows[0].run.as_ref().unwrap().on.iter().any(|o| o.shown));
+    assert_eq!(p.worker_pid(), Some(worker));
+    wireskein_view::drafts::set_provider(None);
+    assert_eq!(p.worker_pid(), None, "stopped when it goes");
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn the_drafts_written_into_a_directory() {
+    let dir = std::env::temp_dir().join(format!("wireskein-drafts-{}", std::process::id()));
+    let mut s = Session::new();
+    assert!(s.apply(Command::WriteDrafts(dir.to_string_lossy().into())).is_err());
+    for (_, p, t) in TEMPLATES {
+        s.apply(Command::PutDraft {
+            path: p.into(),
+            text: t.into(),
+        })
+        .unwrap();
+    }
+    s.apply(Command::WriteDrafts(dir.to_string_lossy().into())).unwrap();
+    for (_, p, t) in TEMPLATES {
+        assert_eq!(std::fs::read_to_string(dir.join(p)).unwrap(), t);
+    }
+    assert!(matches!(
+        s.take_delivery(),
+        Some(wireskein_view::session::Delivery::Notice("msg.drafts_written"))
+    ));
+    std::fs::remove_dir_all(&dir).ok();
+}

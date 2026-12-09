@@ -18,6 +18,7 @@ import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepEtag, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
+import { restoreDrafts } from './drafts';
 import { keepRules, restoreRules } from './auto';
 import { installScriptApi } from './script';
 import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './panels';
@@ -500,6 +501,7 @@ async function start() {
   const lang = params.get('lang') ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en');
   await cmd({ SetLang: lang === 'ja' ? 'Ja' : 'En' });
   await restoreDefinitions();
+  await restoreDrafts();
   await restoreRules();
   installScriptApi();
   watchOpening();
