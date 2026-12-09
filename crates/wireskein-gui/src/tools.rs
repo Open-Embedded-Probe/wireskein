@@ -2107,13 +2107,20 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                     && let Some((polygon, corner, [x, y])) = cx.t.tools.mask_move.take()
                 {
                     let to = [x as f64, v.hi - y as f64 * (v.hi - v.lo)];
-                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::MoveCorner { polygon, corner, to })));
+                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::MoveCorner {
+                        polygon,
+                        corner,
+                        to,
+                    })));
                 }
                 if resp.secondary_clicked()
                     && let Some(p) = resp.interact_pointer_pos()
                     && let Some((polygon, corner)) = nearest(p)
                 {
-                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemoveCorner { polygon, corner })));
+                    cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemoveCorner {
+                        polygon,
+                        corner,
+                    })));
                 }
             } else {
                 cx.t.tools.mask_move = None;
@@ -2207,17 +2214,16 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 let moving = cx.t.tools.mask_move;
                 for (i, p) in set.mask.polygons.iter().enumerate() {
                     // (the corner being dragged where the pointer is)
-                    let pts: Vec<egui::Pos2> = p
-                        .0
-                        .iter()
-                        .enumerate()
-                        .map(|(j, c)| match moving {
-                            Some((mi, mj, [x, y])) if mi == i && mj == j => {
-                                pos2(r.left() + x * r.width(), r.top() + y * r.height())
-                            }
-                            _ => at(c),
-                        })
-                        .collect();
+                    let pts: Vec<egui::Pos2> =
+                        p.0.iter()
+                            .enumerate()
+                            .map(|(j, c)| match moving {
+                                Some((mi, mj, [x, y])) if mi == i && mj == j => {
+                                    pos2(r.left() + x * r.width(), r.top() + y * r.height())
+                                }
+                                _ => at(c),
+                            })
+                            .collect();
                     painter.add(egui::Shape::closed_line(pts.clone(), egui::Stroke::new(1.5, pal.fail)));
                     if !drawing {
                         for q in pts {

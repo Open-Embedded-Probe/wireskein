@@ -160,9 +160,16 @@ pub enum MaskCmd {
     RemovePolygon(usize),
     ClearPolygons,
     /// a polygon's corner moved (across the sweep 0 to 1, a value as shown)
-    MoveCorner { polygon: usize, corner: usize, to: [f64; 2] },
+    MoveCorner {
+        polygon: usize,
+        corner: usize,
+        to: [f64; 2],
+    },
     /// a polygon's corner taken away (one of 3 corners is not: the polygon is taken away whole)
-    RemoveCorner { polygon: usize, corner: usize },
+    RemoveCorner {
+        polygon: usize,
+        corner: usize,
+    },
 }
 
 /// What of the mask is kept with the recording (`view/mask.json`'s `mask`, wireskein-format §5.11): the band's
@@ -576,8 +583,7 @@ impl Session {
                 if !(x.is_finite() && y.is_finite()) {
                     return Err(tr("mask.bad_polygon").to_string());
                 }
-                *p.0
-                    .get_mut(corner)
+                *p.0.get_mut(corner)
                     .ok_or_else(|| format!("{}: {corner}", tr("mask.no_corner")))? = [x.clamp(0.0, 1.0), y];
             }
             MaskCmd::RemoveCorner { polygon, corner } => {

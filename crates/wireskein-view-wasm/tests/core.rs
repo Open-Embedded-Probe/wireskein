@@ -165,21 +165,43 @@ fn two_fingers_zoom_and_move_the_view() {
     let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
     let ev = |v: Value| v.to_string();
     // zoomed in a little first (a whole view cannot move)
-    c.pointer(1, &ev(json!({"k": "wheel", "x": pl + 300.0, "y": lt + 10.0, "dy": -400.0})));
+    c.pointer(
+        1,
+        &ev(json!({"k": "wheel", "x": pl + 300.0, "y": lt + 10.0, "dy": -400.0})),
+    );
     let vp0 = c.s.view().vp;
     // one finger down (a press, as a mouse's), then a second: the pinch lets it go (no click, no pan of its own)
     c.pointer(1, &ev(json!({"k": "down", "x": pl + 300.0, "y": lt + 10.0, "b": 0})));
-    c.pointer(1, &ev(json!({"k": "pinch", "x": pl + 300.0, "y": lt + 10.0, "zoom": 1.0})));
+    c.pointer(
+        1,
+        &ev(json!({"k": "pinch", "x": pl + 300.0, "y": lt + 10.0, "zoom": 1.0})),
+    );
     let t_mid = vp0.t_of(300.0);
     // apart to twice as far: zoomed in twice about their middle (its tick stays under it)
-    c.pointer(1, &ev(json!({"k": "pinch", "x": pl + 300.0, "y": lt + 10.0, "zoom": 2.0})));
+    c.pointer(
+        1,
+        &ev(json!({"k": "pinch", "x": pl + 300.0, "y": lt + 10.0, "zoom": 2.0})),
+    );
     let vp1 = c.s.view().vp;
-    assert!((vp1.tpp * 2.0 - vp0.tpp).abs() < vp0.tpp * 1e-6, "{} {}", vp1.tpp, vp0.tpp);
+    assert!(
+        (vp1.tpp * 2.0 - vp0.tpp).abs() < vp0.tpp * 1e-6,
+        "{} {}",
+        vp1.tpp,
+        vp0.tpp
+    );
     assert!((vp1.t_of(300.0) - t_mid).abs() <= vp0.tpp, "the middle's tick stays");
     // their middle moved 100 px right: the view to earlier times by 100 px
-    c.pointer(1, &ev(json!({"k": "pinch", "x": pl + 400.0, "y": lt + 10.0, "zoom": 1.0, "dx": 100.0})));
+    c.pointer(
+        1,
+        &ev(json!({"k": "pinch", "x": pl + 400.0, "y": lt + 10.0, "zoom": 1.0, "dx": 100.0})),
+    );
     let vp2 = c.s.view().vp;
-    assert!((vp1.t0 - vp2.t0 - 100.0 * vp1.tpp).abs() < vp1.tpp, "{} {}", vp1.t0, vp2.t0);
+    assert!(
+        (vp1.t0 - vp2.t0 - 100.0 * vp1.tpp).abs() < vp1.tpp,
+        "{} {}",
+        vp1.t0,
+        vp2.t0
+    );
     // the fingers lifted: the first one's press was let go, so its up is no click and no inertia
     c.pointer(1, &ev(json!({"k": "up", "x": pl + 400.0, "y": lt + 10.0, "b": 0})));
     frame(&mut c);
