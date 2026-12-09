@@ -414,3 +414,80 @@ fn a_provider_put_beside_the_expressions() {
     assert!(c.error.is_none(), "{c:?}");
     assert!(near(c.value.mean, 20.0) && c.value.n > 400, "{:?}", c.value);
 }
+
+/// Python's provider (`custom_process`, src/wireskein/measures.py) run on the session's recording: a python3 with
+/// numpy (else the test says so and checks only what needs none).
+#[test]
+fn python_s_provider() {
+    use wireskein_view::custom_process::ProcessProvider;
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+    let dir = std::env::temp_dir().join(format!("wireskein-measures-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("m.py");
+    std::fs::write(
+        &file,
+        "from wireskein.measures import measure\n\
+         @measure\n\
+         def swing(w, a):\n    return a.values.max() - a.values.min()\n\
+         @measure('delay')\n\
+         def d(w, c, d):\n    r0, r1 = c.rises(), d.rises()\n    return (r1[0] - r0[0]) if len(r0) and len(r1) else None\n\
+         @measure\n\
+         def span_and_table(w):\n    return w.span * 0 + w.table['clk.edges']\n\
+         @measure\n\
+         def boom(w):\n    raise ValueError('no')\n",
+    )
+    .unwrap();
+    let py = std::env::var("WIRESKEIN_PYTHON").unwrap_or_else(|_| "python3".into());
+    let has_numpy = std::process::Command::new(&py)
+        .args(["-c", "import numpy"])
+        .status()
+        .is_ok_and(|s| s.success());
+    let p = ProcessProvider {
+        kind: "python".into(),
+        program: vec![
+            py.clone(),
+            "-c".into(),
+            format!(
+                "import sys; sys.path.insert(0, {:?}); from wireskein.measures import main; sys.exit(main())",
+                src.to_string_lossy()
+            ),
+            file.to_string_lossy().into_owned(),
+        ],
+    };
+    let mut s = session();
+    s.measures.providers.add(Arc::new(p));
+    let py_item = |name: &str, expr: &str, each: Option<&str>| Custom {
+        provider: "python".into(),
+        ..item(name, expr, each)
+    };
+    // refused before it runs: no line, a call that does not read
+    for (c, why) in [
+        (py_item("x", "swing(B9)", None), "no line B9"),
+        (py_item("x", "swing A0", None), "a function and its lines"),
+    ] {
+        let e = s.apply(Command::Measure(MeasureCmd::Custom(c))).unwrap_err();
+        assert!(e.contains(why), "{e} / {why}");
+    }
+    if !has_numpy {
+        eprintln!("{py} without numpy: Python's functions not run");
+        return;
+    }
+    add(&mut s, py_item("swing", "swing(A0)", None));
+    add(&mut s, py_item("delay", "delay(clk, d)", Some("clk")));
+    add(&mut s, py_item("t", "span_and_table()", None));
+    add(&mut s, py_item("boom", "boom()", None));
+    add(&mut s, py_item("nope", "nope()", None));
+    let sw = row(&s, "swing").1;
+    assert!(sw.error.is_none() && near(sw.value.mean, 1.0), "{sw:?}");
+    let d = row(&s, "delay").1;
+    assert!(d.error.is_none() && d.value.n > 400, "{d:?}");
+    assert!(near(d.value.min, 3e-6) && near(d.value.max, 3e-6), "{:?}", d.value);
+    assert!(near(row(&s, "t").1.value.mean, 999.0), "{:?}", row(&s, "t").1);
+    assert_eq!(row(&s, "boom").1.error.as_deref(), Some("boom: ValueError: no"));
+    let e = row(&s, "nope").1.error.clone().unwrap();
+    assert!(e.starts_with("no function nope"), "{e}");
+    // another item reads one of Python's
+    add(&mut s, item("swing2", "swing * 2", None));
+    assert!(near(row(&s, "swing2").1.value.mean, 2.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

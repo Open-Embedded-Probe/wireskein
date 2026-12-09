@@ -23,6 +23,8 @@ wireskein-gui [FILE | RUN_DIR] [options]
   --port N              the API's port (0: any free one, the default; the token file tells it)
   --listen-file PATH    where the token file goes (else WIRESKEIN_GUI_REMOTE, else beside the config file)
   --no-config           neither read nor write the config file
+  --measures FILE.py    Python's functions for the measurements' items of one's own (provider python; again for
+                        more; else WIRESKEIN_MEASURES, files separated as PATH; src/wireskein/measures.py)
   --version             the version
   -h, --help            this";
 
@@ -49,6 +51,8 @@ pub struct Args {
     pub listen: bool,
     pub port: u16,
     pub listen_file: Option<PathBuf>,
+    /// Python's files of functions for the items of one's own (`--measures`, else WIRESKEIN_MEASURES)
+    pub measures: Vec<String>,
 }
 
 /// What the command line wants done.
@@ -88,6 +92,7 @@ pub fn parse(args: &[String]) -> Parsed {
                 "--latency" => a.latency = next("--latency")?.parse().ok(),
                 "--backend" => a.backend = Some(next("--backend")?),
                 "--no-config" => a.no_config = true,
+                "--measures" => a.measures.push(next("--measures")?),
                 "--listen" => a.listen = true,
                 "--port" => a.port = next("--port")?.parse().map_err(|_| "--port N: a port number")?,
                 "--listen-file" => a.listen_file = Some(PathBuf::from(next("--listen-file")?)),

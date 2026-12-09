@@ -271,11 +271,11 @@ export function StatsPanel() {
             <Show when={l.custom}>
               {(c) => (
                 <div class="row wrap" data-custom-row={l.name}>
-                  <code class="dim small">{c().each ? `${c().expr}  (${t('custom.each')} ${c().each})` : c().expr}</code>
+                  <code class="dim small">{`${c().provider !== 'expr' ? `[${c().provider}] ` : ''}${c().expr}${c().each ? `  (${t('custom.each')} ${c().each})` : ''}`}</code>
                   <button
                     data-custom-edit
                     onClick={() => {
-                      setForm({ name: l.name, expr: c().expr, unit: c().unit, each: c().each ?? '' });
+                      setForm({ name: l.name, expr: c().expr, unit: c().unit, each: c().each ?? '', provider: c().provider });
                       setFormOpen(true);
                     }}
                   >
@@ -332,7 +332,8 @@ export function StatsPanel() {
 }
 
 /** An item of one's own as typed (kept in the panel while the tab lives), and whether its section is open. */
-const [form, setForm] = createSignal({ name: '', expr: '', unit: '', each: '' });
+/** (`provider`: the one of the item taken from its row, kept as it is: the web app has only the expressions') */
+const [form, setForm] = createSignal({ name: '', expr: '', unit: '', each: '', provider: 'expr' });
 const [formOpen, setFormOpen] = createSignal(false);
 
 /** An item of one's own to add, or to put in place of the one of its name (`MeasureCmd::Custom`): its name, unit,
@@ -342,8 +343,8 @@ function CustomForm() {
   const set = (k: 'name' | 'expr' | 'unit' | 'each', x: string) => setForm({ ...form(), [k]: x });
   const keep = async () => {
     const f = form();
-    const o = await cmd({ Measure: { Custom: { name: f.name.trim(), expr: f.expr.trim(), unit: f.unit.trim(), each: f.each || null, provider: 'expr' } } });
-    if (o.ok) setForm({ name: '', expr: '', unit: '', each: '' });
+    const o = await cmd({ Measure: { Custom: { name: f.name.trim(), expr: f.expr.trim(), unit: f.unit.trim(), each: f.each || null, provider: f.provider } } });
+    if (o.ok) setForm({ name: '', expr: '', unit: '', each: '', provider: 'expr' });
   };
   return (
     <details class="custom" data-custom-form open={formOpen()} onToggle={(e) => setFormOpen(e.currentTarget.open)}>

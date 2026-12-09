@@ -176,6 +176,10 @@ pub trait MeasureProvider: Send + Sync {
     fn lines(&self, _item: &Custom) -> Vec<String> {
         vec![]
     }
+    /// The item checked against a recording before it is kept (`MeasureCmd::Custom`): Err why it is refused.
+    fn check(&self, _item: &Custom, _doc: &Document) -> Result<(), String> {
+        Ok(())
+    }
     /// The other items it reads, by name: worked out before it (`Providers::order`), a loop through them refused
     /// (`Providers::loop_of`).
     fn items(&self, _item: &Custom) -> Vec<String> {
@@ -194,9 +198,24 @@ pub trait Prepared: Send {
 pub struct Providers(pub Vec<Arc<dyn MeasureProvider>>);
 
 impl Default for Providers {
+    /// The expressions', then the process's (`add_to_every_session`).
     fn default() -> Self {
-        Providers(vec![Arc::new(ExprProvider)])
+        let mut p = Providers(vec![Arc::new(ExprProvider)]);
+        for x in EVERY.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            p.add(x.clone());
+        }
+        p
     }
+}
+
+/// The providers every session made from now on has besides the expressions' (an app's, from its command line).
+static EVERY: std::sync::Mutex<Vec<Arc<dyn MeasureProvider>>> = std::sync::Mutex::new(Vec::new());
+
+/// A provider every session made from now on has (`Providers::default`): one of the same kind replaced.
+pub fn add_to_every_session(p: Arc<dyn MeasureProvider>) {
+    let mut g = EVERY.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|x| x.kind() != p.kind());
+    g.push(p);
 }
 
 impl std::fmt::Debug for Providers {

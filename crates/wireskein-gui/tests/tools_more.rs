@@ -309,6 +309,39 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     let s = &h.state().s;
     assert_eq!(s.measures.setup.custom.len(), 1, "{:?}", s.last_error);
     assert_eq!(s.measures.setup.custom[0].name, "hi");
+    // another provider than the expressions' (Python's, a program that is not there): chosen in the form, kept with
+    // it, its row saying why it was not worked out, edited back into the form with it
+    h.state_mut()
+        .s
+        .measures
+        .providers
+        .add(std::sync::Arc::new(wireskein_view::custom_process::ProcessProvider {
+            kind: "python".into(),
+            program: vec!["wireskein-no-such-program".into()],
+        }));
+    h.state_mut().t.tools.custom = wireskein_gui::tools::CustomForm {
+        name: "sw".into(),
+        expr: "swing(D0)".into(),
+        provider: "python".into(),
+        open: true,
+        ..Default::default()
+    };
+    h.run_steps(30);
+    assert!(h.query_all_by_label("Worked out by").count() > 0);
+    h.get_by_label("Keep").click();
+    settle(&mut h);
+    let s = &h.state().s;
+    let c = s.measures.setup.custom("sw").expect("kept");
+    assert_eq!(c.provider, "python");
+    let v = s.measure_view();
+    let r = v.lines.iter().find(|l| l.name == "sw").expect("its row");
+    let why = r.custom.as_ref().unwrap().error.clone().unwrap_or_default();
+    assert!(why.starts_with("wireskein-no-such-program"), "{why}");
+    h.get_by_label("Remove the item hi").click();
+    settle(&mut h);
+    h.get_by_label("Edit").click();
+    h.run_steps(2);
+    assert_eq!(h.state().t.tools.custom.provider, "python");
 }
 
 #[test]

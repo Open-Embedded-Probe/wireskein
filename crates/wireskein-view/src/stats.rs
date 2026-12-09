@@ -2487,6 +2487,11 @@ impl Session {
         {
             return Err(format!("{}: {n} is not a line", c.name));
         }
+        if e.is_none()
+            && let Some(p) = self.measures.providers.find(&c.provider)
+        {
+            p.check(c, d).map_err(|x| format!("{}: {x}", c.name))?;
+        }
         if let Some(e) = &e {
             crate::custom::check_lines(e, d).map_err(|x| format!("{}: {x}", c.name))?;
             for n in e.lines() {

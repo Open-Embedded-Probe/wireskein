@@ -42,6 +42,8 @@ pub mod capture;
 pub mod command;
 pub mod compare;
 pub mod custom;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod custom_process;
 pub mod delay;
 pub mod derived;
 pub mod digital;

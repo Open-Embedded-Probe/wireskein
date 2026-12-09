@@ -49,6 +49,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("custom.edit", "Edit", "直す"),
     ("custom.error", "Not worked out", "計算できない"),
     ("custom.cycles", "Cycles", "周期"),
+    ("custom.provider", "Worked out by", "求め方"),
+    (
+        "custom.process_hint",
+        "FUNCTION(LINE, ...): a function of the files the app was started with (--measures FILE.py), called on \
+         each window with the lines in it.",
+        "関数(線, ...): アプリを起こしたときのファイル（--measures FILE.py）の関数を、窓ごとにその中の線で呼ぶ。",
+    ),
     (
         "custom.hint",
         "A number from the range (or each cycle of a line): mean, min, max, rms, pp, sd, area of an analog \

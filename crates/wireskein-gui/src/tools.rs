@@ -65,6 +65,8 @@ pub struct CustomForm {
     pub expr: String,
     pub unit: String,
     pub each: Option<String>,
+    /// what works it out (empty: the expressions')
+    pub provider: String,
     pub open: bool,
 }
 
@@ -509,6 +511,7 @@ fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
                 d.lines.iter().map(|l| l.name.clone()).chain(analog).collect()
             })
             .unwrap_or_default();
+    let kinds = cx.s.measures.providers.kinds();
     let n = cx.s.measures.setup.custom.len();
     let title = if n > 0 {
         format!("{} ({n})", t("custom.title"))
@@ -548,6 +551,28 @@ fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                     });
                 crate::panels::read_as(ui, &r.response, t("custom.each"));
+                // another provider than the expressions' (Python's: `--measures`)
+                if kinds.len() > 1 || !(f.provider.is_empty() || f.provider == wireskein_view::custom::EXPR) {
+                    let shown = |k: &str| {
+                        if k.is_empty() || k == wireskein_view::custom::EXPR {
+                            t("custom.expr").to_string()
+                        } else {
+                            k.to_string()
+                        }
+                    };
+                    ui.label(t("custom.provider"));
+                    let r = egui::ComboBox::from_id_salt("custom-provider")
+                        .selected_text(shown(&f.provider))
+                        .show_ui(ui, |ui| {
+                            for k in &kinds {
+                                let on = shown(&f.provider) == shown(k);
+                                if ui.selectable_label(on, shown(k)).clicked() {
+                                    f.provider = k.clone();
+                                }
+                            }
+                        });
+                    crate::panels::read_as(ui, &r.response, t("custom.provider"));
+                }
             });
             ui.horizontal(|ui| {
                 ui.label(t("custom.expr"));
@@ -560,7 +585,11 @@ fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
                 keep |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 keep |= ui.button(t("custom.set")).clicked();
             });
-            ui.label(RichText::new(t("custom.hint")).small());
+            if f.provider.is_empty() || f.provider == wireskein_view::custom::EXPR {
+                ui.label(RichText::new(t("custom.hint")).small());
+            } else {
+                ui.label(RichText::new(t("custom.process_hint")).small());
+            }
         });
     if keep {
         let f = cx.t.tools.custom.clone();
@@ -569,7 +598,11 @@ fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
             expr: f.expr.trim().to_string(),
             unit: f.unit.trim().to_string(),
             each: f.each,
-            provider: wireskein_view::custom::EXPR.into(),
+            provider: if f.provider.is_empty() {
+                wireskein_view::custom::EXPR.into()
+            } else {
+                f.provider
+            },
         };
         if cx.run(Command::Measure(MeasureCmd::Custom(c))) {
             cx.t.tools.custom = CustomForm::default();
@@ -588,9 +621,14 @@ fn custom_row(
 ) {
     let pal = cx.u.pal;
     ui.horizontal_wrapped(|ui| {
+        let by = if c.provider == wireskein_view::custom::EXPR {
+            String::new()
+        } else {
+            format!("[{}] ", c.provider)
+        };
         let what = match &c.each {
-            Some(e) => format!("{}  ({} {e})", c.expr, tr(cx, "custom.each")),
-            None => c.expr.clone(),
+            Some(e) => format!("{by}{}  ({} {e})", c.expr, tr(cx, "custom.each")),
+            None => format!("{by}{}", c.expr),
         };
         ui.label(RichText::new(what).monospace().color(pal.dim));
         if ui.small_button(tr(cx, "custom.edit")).clicked() {
@@ -599,6 +637,7 @@ fn custom_row(
                 expr: c.expr.clone(),
                 unit: c.unit.clone(),
                 each: c.each.clone(),
+                provider: c.provider.clone(),
                 open: true,
             };
         }

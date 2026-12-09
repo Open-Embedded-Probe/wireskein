@@ -35,12 +35,35 @@ pub mod wave;
 pub use app::App;
 
 /// The app in a window of its own.
+/// Python's provider of the items of one's own put in every session, when files of functions are given
+/// (`--measures`, else WIRESKEIN_MEASURES).
+pub fn measures_from(args: &args::Args) {
+    let files: Vec<String> = if args.measures.is_empty() {
+        std::env::var_os("WIRESKEIN_MEASURES")
+            .map(|v| {
+                std::env::split_paths(&v)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        args.measures.clone()
+    };
+    if !files.is_empty() {
+        wireskein_view::custom::add_to_every_session(std::sync::Arc::new(
+            wireskein_view::custom_process::ProcessProvider::python(None, &files),
+        ));
+    }
+}
+
 pub fn run(args: args::Args) -> eframe::Result {
     if let Some(b) = &args.backend {
         // SAFETY: at the start, before any other thread runs
         unsafe { std::env::set_var("WGPU_BACKEND", b) };
     }
     meter::init();
+    measures_from(&args);
     let unthrottled = args.bench.is_some();
     if unthrottled {
         prof::install();
