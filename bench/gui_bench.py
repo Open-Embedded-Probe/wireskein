@@ -10,7 +10,7 @@ Standard library only.
     python bench/gui_bench.py web     --out DIR/LABEL --web web [--chrome /usr/bin/google-chrome] --scenario NAME=QUERY ...
     python bench/gui_bench.py summary DIR --out DIR/summary.json [--run-id ID] [--note TEXT]
 
-DIR/LABEL/machine.json (the CPU, the OS, the runner's image, the tools' versions), DIR/LABEL/LEG/SCENARIO/warmup.txt,
+DIR/LABEL/machine.json (the CPU, the OS, the runner's image, the tools' versions; the web leg's machine.web.json), DIR/LABEL/LEG/SCENARIO/warmup.txt,
 r1.txt ... (the reports), r1.log ... (what the program printed), status.json (each run's exit, seconds, error). A run
 that fails (no window, no adapter, a time out) is kept as failed in status.json and the summary; the command still
 exits 0 so the other legs run (the summary step fails the job at the end).
@@ -115,7 +115,7 @@ def _os_name() -> str:
     return platform.platform()
 
 
-def machine(out: Path, chrome: str | None = None) -> dict:
+def machine(out: Path, chrome: str | None = None, name: str = "machine.json") -> dict:
     m = {
         "cpu": _cpu_model(),
         "cores": os.cpu_count(),
@@ -138,7 +138,7 @@ def machine(out: Path, chrome: str | None = None) -> dict:
         except OSError:
             pass
     out.mkdir(parents=True, exist_ok=True)
-    p = out / "machine.json"
+    p = out / name
     old = json.loads(p.read_text()) if p.exists() else {}
     old.update({k: v for k, v in m.items() if k != "tools"})
     old.setdefault("tools", {}).update({k: v for k, v in m["tools"].items() if v})
@@ -274,7 +274,9 @@ def web(a) -> None:
             serve.wait(10)
         except subprocess.TimeoutExpired:
             serve.kill()
-    machine(out, chrome=a.chrome)
+    # a file of its own: the web job's and the desktop job's parts land in the same DIR/LABEL, and two artifacts holding
+    # one path merged into one directory gave a machine.json of both written over each other (not JSON)
+    machine(out, chrome=a.chrome, name="machine.web.json")
 
 
 # --- reading the reports -----------------------------------------------------------------------------------------
@@ -474,9 +476,22 @@ def summarize(root: Path, run_id: str | None, note: str) -> dict:
         "results": {},
         "failed": [],
     }
-    for mdir in sorted(p.parent for p in root.glob("*/machine.json")):
+    for mdir in sorted({p.parent for p in root.glob("*/machine*.json")}):
         label = mdir.name
-        s["machines"][label] = json.loads((mdir / "machine.json").read_text())
+        # machine.json (the desktop's legs) then machine.web.json (the web's), merged; one that cannot be read is
+        # said, not the end of the summary
+        m: dict = {}
+        for f in sorted(mdir.glob("machine*.json"), key=lambda f: (f.name != "machine.json", f.name)):
+            try:
+                one = json.loads(f.read_text())
+            except (OSError, ValueError) as e:
+                s["failed"].append({"machine": label, "scenario": f.name, "run": "-",
+                                    "error": f"{type(e).__name__}: {e}"})
+                continue
+            tools = {**m.get("tools", {}), **one.get("tools", {})}
+            m.update(one)
+            m["tools"] = tools
+        s["machines"][label] = m
         res = s["results"].setdefault(label, {})
         for st in sorted(mdir.glob("*/*/status.json")):
             leg, name = st.parent.parent.name, st.parent.name

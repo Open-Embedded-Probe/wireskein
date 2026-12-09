@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+- (EN) GUI bench: the web leg writes its machine's record to `machine.web.json` (the desktop job's and the web job's parts land in one directory, and one `machine.json` from both was written over itself: the summary stopped on JSON's "Extra data"); the summary merges them, and a record it cannot read is listed as failed in place of ending it
+- (JA) GUI ベンチ: web の組は機械の記録を `machine.web.json` に書く（デスクトップの組と web の組の成果物が一つのディレクトリに入り、両方の `machine.json` が重なって壊れ、要約が JSON の "Extra data" で止まっていた）。要約は両方を合わせ、読めない記録は止まらずに failed に挙げる
 - (EN) Bench: an algorithm's error is said as it comes (`error:` and, on GitHub Actions, an annotation on the run's page), not only in the shard's log; the Rust core's panic (pyo3's `PanicException`, a `BaseException`) is recorded as the case's error in place of ending the worker, whose case the run waited on for ever; no case back from the workers for max(4 timeouts, 600 s) stops the run and names the cases not back (`meta.stalled`); the Merge step's summary lists the run's errors, timeouts and stopped shards by kind (`bench/errors.py RUN_ID DIR`)
 - (JA) ベンチ: アルゴリズムの例外を出たときに言う（`error:`、GitHub Actions では実行のページの注記にも）。シャードのログの中だけにしない。Rust のコアの panic（pyo3 の `PanicException` は `BaseException`）もその場合の誤りとして残し、ワーカーを落とさない（落ちたワーカーの場合を実行がずっと待っていた）。ワーカーから max(タイムアウトの 4 倍, 600 秒) 何も返らなければ実行を止め、返らなかった場合を挙げる（`meta.stalled`）。Merge の要約に、実行の誤り・タイムアウト・止まったシャードを種類ごとに出す（`bench/errors.py RUN_ID DIR`）
 - (EN) Analysis, SENT (both engines): a pulse of 27.5 ticks or more is no nibble (it rounded to 28, a nibble of 16, and the CRC's table was read past its 16: the Rust core panicked, Python raised IndexError)
