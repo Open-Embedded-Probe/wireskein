@@ -220,6 +220,17 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
     })
     .unwrap();
     run_jobs(&mut s);
+    let uart = |s: &Session| {
+        let c = s
+            .analysis()
+            .unwrap()
+            .claims
+            .iter()
+            .find(|c| c.protocol == "uart")
+            .unwrap();
+        (c.score, c.verdict.clone())
+    };
+    let (before, _) = uart(&s);
     let table = std::fs::read_to_string(example("demo_link.toml"))
         .unwrap()
         .replace("examples.demo_link", "my.link");
@@ -258,6 +269,21 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
         assert_eq!(rows[0].lines(wireskein_view::Lang::En)[1].0, Tone::Pass);
     };
     check(&s);
+    // the bus raised as Python's analyze raises it: by the table's support (its checks' score), weighed by the bus's
+    let (after, verdict) = uart(&s);
+    let on = s.draft_rows()[0]
+        .run
+        .clone()
+        .unwrap()
+        .on
+        .into_iter()
+        .find(|o| o.bus.starts_with("uart"))
+        .unwrap();
+    let want = before + 0.5 * (1.0 - before) * on.score * before;
+    assert!((after - want).abs() < 1e-4, "{before} -> {after}, {want}");
+    assert_eq!(on.raised, Some([before, after]));
+    assert!(after > before && after >= 0.85, "{before} -> {after}");
+    assert_eq!(verdict, wireskein_view::analysis::Verdict::Confirmed, "{after}");
     // its name twice is refused
     let e = s
         .apply(Command::PutDraft {

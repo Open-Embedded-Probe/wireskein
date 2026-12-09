@@ -1071,6 +1071,7 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
         "below the score shown (0.3)",
         "出す点数（0.3）より下",
     ),
+    ("ui.draft_raised", "bus's score", "バスの点数"),
     (
         "msg.drafts_written",
         "The definitions written here are written into the directory",

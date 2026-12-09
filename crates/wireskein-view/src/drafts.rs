@@ -14,7 +14,8 @@
 //!   `wireskein --definitions DIR analyze` does (its upper stage): the buses whose protocol a table rides on are
 //!   given, their lowest layers only, and what each table found on each bus comes back: a table whose checks give it
 //!   a score of [`SHOWN`] or more becomes a layer of that bus (its messages as rows), and every table's outcome is
-//!   kept in the part (`"tables"`: `Analysis::tables`). A [`TablesProvider`] set stands in for the core (the desktop
+//!   kept in the part (`"tables"`: `Analysis::tables`). A bus a table holds on is raised as Python's analyze raises
+//!   it (its score by the table's support, its margin as much, its verdict made again: [`raise`]). A [`TablesProvider`] set stands in for the core (the desktop
 //!   app's `WIRESKEIN_TABLES=python`: Python's `python -m wireskein.tables --serve`, `drafts_process`, to compare).
 //! - **Marker dialects** read a test's log lines, not the analysis: kept and checked, not put on anything here.
 //!
@@ -297,8 +298,40 @@ pub struct TableOn {
     pub score: f64,
     /// a layer of the bus now (its score at SHOWN or more)
     pub shown: bool,
+    /// the bus's score before the tables and after (where they raised it)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A verdict's rank: ambiguous, likely, confirmed.
+fn rank(v: &str) -> u8 {
+    match v {
+        "confirmed" => 2,
+        "likely" => 1,
+        _ => 0,
+    }
+}
+
+/// A claim of an analysis document raised to the score its tables gave it, as Python's upper stage raises a reading
+/// (`_upper.finish`, the pairs' support; docs/protocols.md §1): its score, its margin by as much, its verdict made
+/// again by the engine's rule (`wireskein_core::verdict`; the document keeps no rival, so a verdict never falls).
+/// -> (before, after) where it rose.
+pub fn raise(claim: &mut Value, score: f64) -> Option<[f64; 2]> {
+    let before = claim["score"].as_f64()?;
+    let after = (score * 1e4).round() / 1e4;
+    if after <= before {
+        return None;
+    }
+    let margin = claim["margin"].as_f64().unwrap_or(before) + (score - before);
+    let margin = (margin * 1e4).round() / 1e4;
+    let was = claim["verdict"].as_str().unwrap_or("ambiguous").to_string();
+    let now = wireskein_core::verdict(score, margin, false);
+    claim["score"] = json!(after);
+    claim["margin"] = json!(margin);
+    claim["verdict"] = json!(if rank(now) > rank(&was) { now } else { was.as_str() });
+    Some([before, after])
 }
 
 /// The protocol tables a job carries taken out of analyze's hints (the engine never sees them).
@@ -426,6 +459,7 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
                         score,
                         shown: score >= SHOWN,
                         error: m.get("error").and_then(|e| e.as_str()).map(String::from),
+                        raised: None,
                     };
                     if on.shown {
                         layers_added.push((
@@ -445,6 +479,20 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
                         l.insert(name, layer);
                     }
                 }
+                // the buses raised by the tables that held on them (the answer's scores, a bus given each; a
+                // provider's answer without them raises none)
+                for (k, &i) in given.iter().enumerate() {
+                    let Some(s) = a["scores"].get(k).and_then(|v| v.as_f64()) else {
+                        continue;
+                    };
+                    if let Some(r) = cs.get_mut(i).and_then(|c| raise(c, s)) {
+                        for o in runs.iter_mut().flat_map(|r| r.on.iter_mut()) {
+                            if o.claim == Some(i) {
+                                o.raised = Some(r);
+                            }
+                        }
+                    }
+                }
             }
             let rels: Vec<Value> = a["relations"].as_array().cloned().unwrap_or_default();
             for r in &rels {
@@ -460,6 +508,7 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
                         score,
                         shown: score >= SHOWN,
                         error: None,
+                        raised: None,
                     });
                 }
             }
@@ -565,6 +614,9 @@ impl DraftRow {
                             );
                             if !o.shown {
                                 t += &format!(" ({})", tr("ui.draft_hidden"));
+                            }
+                            if let Some([a, b]) = o.raised {
+                                t += &format!("; {} {a:.2} → {b:.2}", tr("ui.draft_raised"));
                             }
                             if let Some(e) = &o.error {
                                 t += &format!(": {e}");
@@ -723,14 +775,15 @@ mod tests {
             Ok(json!({"tables": [{"path": "protocols/link.toml", "name": "my.link"}],
                       "claims": (0..n).map(|_| json!({"my.link": {"messages": [{"s": 5, "text": "hi"}],
                           "checks_passed": 3, "checks_failed": 0, "score": 0.8}})).collect::<Vec<_>>(),
-                      "relations": []}))
+                      "relations": [], "scores": (0..n).map(|_| 0.95).collect::<Vec<_>>()}))
         }
     }
 
     #[test]
     fn run_on_adds_a_layer_and_keeps_the_outcome() {
         let mut doc = json!({"parts": [{"part": 0, "claims": [
-            {"protocol": "uart", "roles": {"rx": "D0"}, "score": 0.9, "layers": {"bytes": {"hex": "a5", "s": [5]},
+            {"protocol": "uart", "roles": {"rx": "D0"}, "score": 0.6, "margin": 0.15, "verdict": "likely",
+             "layers": {"bytes": {"hex": "a5", "s": [5]},
              "bits": [{"s": 1, "bit": 1}]}},
             {"protocol": "i2c", "roles": {"scl": "D1", "sda": "D2"}, "score": 0.9, "layers": {}}]}]});
         let t = put(&[], TEMPLATES[0].1, TEMPLATES[0].2).unwrap();
@@ -749,6 +802,32 @@ mod tests {
         assert_eq!(runs[0].on.len(), 1);
         assert_eq!(runs[0].on[0].bus, "uart rx=D0");
         assert!(runs[0].on[0].shown);
+        // the bus raised, its margin as much, its verdict made again; the other left
+        assert_eq!(runs[0].on[0].raised, Some([0.6, 0.95]));
+        let c = &p["claims"][0];
+        assert_eq!(
+            (c["score"].as_f64(), c["margin"].as_f64(), c["verdict"].as_str()),
+            (Some(0.95), Some(0.5), Some("confirmed"))
+        );
+        assert_eq!(p["claims"][1]["score"], 0.9);
+        assert!(
+            DraftRow {
+                path: "protocols/link.toml".into(),
+                kind: check(TEMPLATES[0].1, TEMPLATES[0].2),
+                run: Some(runs[0].clone()),
+                found_on: vec![]
+            }
+            .lines(crate::text::Lang::En)[1]
+                .1
+                .ends_with("bus's score 0.60 → 0.95")
+        );
+        let mut lower = json!({"score": 0.7, "margin": 0.1, "verdict": "likely"});
+        assert_eq!(raise(&mut lower, 0.6), None);
+        assert_eq!(raise(&mut lower, 0.75), Some([0.7, 0.75]));
+        assert_eq!(
+            (lower["margin"].as_f64(), lower["verdict"].as_str()),
+            (Some(0.15), Some("likely"))
+        );
         let a = crate::analysis::from_document(&doc, 0, &["D0".into(), "D1".into(), "D2".into()]);
         assert_eq!(a.tables.len(), 1);
         let l = a.claims[0].layers.iter().find(|l| l.name == "my.link").unwrap();
