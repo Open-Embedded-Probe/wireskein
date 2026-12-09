@@ -1137,18 +1137,27 @@ impl App {
             if bound {
                 self.config_dirty = true;
             }
-            // brought to the front for the while only for what acts beyond its parts: a file opened or saved, the
-            // question answered (what waited goes on), the frontend's actions (they may change the tabs)
-            if go.is_some() || answer.is_some() || !self.u.actions.is_empty() {
+            // what was chosen there done from its parts too: a file opened (in a tab of its own after the frame) or
+            // saved, the question answered (what waited goes on in it), the frontend's actions; brought to the front
+            // for the while only for a picture of its view (`view_image` draws the session in front)
+            if let Some(p) = go {
+                self.prompt_go_at(i, p);
+            }
+            if let Some(a) = answer {
+                self.answer_unsaved_at(i, a);
+            }
+            let mut front_only = vec![];
+            for a in std::mem::take(&mut self.u.actions) {
+                if let Some(a) = self.action_at(i, Some(key), a, &wctx) {
+                    front_only.push(a);
+                }
+            }
+            if !front_only.is_empty() {
                 self.with_tab(i, |app| {
                     app.in_window = Some(key);
-                    if let Some(p) = go {
-                        app.prompt_go(p);
+                    for a in front_only {
+                        app.action_in_front(a);
                     }
-                    if let Some(a) = answer {
-                        app.answer_unsaved(a);
-                    }
-                    app.actions(&wctx);
                     app.in_window = None;
                 });
             }

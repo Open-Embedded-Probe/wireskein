@@ -137,7 +137,7 @@
 | --- | --- |
 | `GET /api/info` | `{"app", "wireskein", "api", "tabs", "front", "lang"}` |
 | `GET /api/tabs` | タブごとに `index`、`key`、`title`、`name`、`recording`、`file`、`front`、`busy`、`unsaved`、`window`（タブのウィンドウで開いている）、`window_id`（そのウィンドウのキー。1 つのウィンドウに複数のタブが入る） |
-| `POST /api/tab` | `{"new": true}`、`{"switch": I}`（別のウィンドウのタブはメインのウィンドウに戻る）、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`、`{"detach": I}`（別のウィンドウに。前のタブなら別のタブが前に、残っていなければ新しい空のタブ。前のタブの後ろのまま、状態の行・パネル・キー・問いはそのタブのもの。そこで、またはこの API でそのタブに変えた言語・キー・スナップ・定義（アプリの中で書いたものも）・OS の通知はどのタブにも）、`{"detach": I, "window": W}`（`window_id` が `W` のウィンドウに入れて、そこで見せる）、`{"attach": I}`（メインのウィンドウに戻す）。タブの一覧を返す |
+| `POST /api/tab` | `{"new": true}`、`{"switch": I}`（別のウィンドウのタブはメインのウィンドウに戻る）、`{"close": I}`（保存していないものがあれば、アプリの問いがそのタブで待つ）、`{"rename": I, "name": S}`、`{"move": I, "to": J}`、`{"detach": I}`（別のウィンドウに。前のタブなら別のタブが前に、残っていなければ新しい空のタブ。前のタブの後ろのまま、状態の行・パネル・キー・問いはそのタブのもの、そこで選んだこととメニュー・キー・パレットから頼んだことはそのタブに。そこで、またはこの API でそのタブに変えた言語・キー・スナップ・定義（アプリの中で書いたものも）・OS の通知はどのタブにも）、`{"detach": I, "window": W}`（`window_id` が `W` のウィンドウに入れて、そこで見せる）、`{"attach": I}`（メインのウィンドウに戻す）。タブの一覧を返す |
 | `POST /api/open` | `{"path": FILE, "wait": true}`: 記録か run をアプリと同じに開く（前のタブが空でなければ新しいタブ）。`wait` なら読み終えて解析し終えてから答える |
 | `GET /api/state` | 記録（`title`、`file`、`part`、`parts`、`ticks`、`tick_hz`、`seconds`、`lines`、`analog`）、時刻の基準、表示（`focused` と各ビューの `from` / `to`、範囲の欄の書き方の `text`）、カーソル（`a`、`b`、`delta_s`）、選んだ範囲、マーカー、選んだ項目、検索とパターンの当たり、測定の設定と外れ、解析、ヒント、一覧、仕事、`busy`、`unsaved`、待っている問い（`confirm`）、最後の誤り |
 | `GET /api/claims` | 解析の主張: `index`、`title`、`protocol`、`verdict`、`score`、`roles`、`bus`、`params`、`hidden`、`confidence`、`layers`（`index`、`name`、`rows`、`columns`）。`relations` |

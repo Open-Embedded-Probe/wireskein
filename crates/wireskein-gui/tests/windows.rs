@@ -351,6 +351,43 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     h.run_steps(2);
     assert_eq!(h.state().tabs[0].parked.as_ref().unwrap().s.snap, snap);
     assert_eq!(h.state().swaps, swaps);
+    // what is chosen in its window done from its own parts too, never brought to the front (§18.141): a file
+    // saved from its prompt, the frontend's actions (a panel into its dock, its open prompt, a range to save
+    // without one said in the status line); only a picture of its view is given back for the front
+    use wireskein_gui::app::{Prompt, SaveWhat, Tab};
+    use wireskein_view::command::UiAction;
+    let saved = std::env::temp_dir().join(format!("wsk-window-save-{}.txt", std::process::id()));
+    h.state_mut().prompt_go_at(
+        0,
+        Prompt::Save {
+            what: SaveWhat::Text {
+                text: "from its window".into(),
+            },
+            path: saved.to_string_lossy().into(),
+        },
+    );
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "from its window");
+    let _ = std::fs::remove_file(&saved);
+    let wkey = h.state().tabs[0].key;
+    let main_settings = h.state().dock.find_tab(&Tab::AnalysisSettings).is_some();
+    let ctx = egui::Context::default();
+    for a in [UiAction::AnalysisSettings, UiAction::OpenFile, UiAction::ExportRange] {
+        assert!(h.state_mut().action_at(0, Some(wkey), a, &ctx).is_none());
+    }
+    assert_eq!(
+        h.state_mut().action_at(0, Some(wkey), UiAction::ExportPng, &ctx),
+        Some(UiAction::ExportPng)
+    );
+    let app = h.state();
+    let p = app.tabs[0].parked.as_ref().unwrap();
+    assert!(p.dock.find_tab(&Tab::AnalysisSettings).is_some());
+    assert!(matches!(p.ui.prompt, Some(Prompt::Open { .. })));
+    assert!(app.t.prompt.is_none());
+    assert_eq!(app.dock.find_tab(&Tab::AnalysisSettings).is_some(), main_settings);
+    assert_eq!(app.swaps, swaps);
+    h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = None;
+    h.run_steps(2);
+    assert_eq!(h.state().swaps, swaps);
     // its parts reached without bringing it to the front (its panels drawn from them)
     let (cx, _) = h.state_mut().tab_parts(0).unwrap();
     assert_eq!(cx.s.doc.as_ref().unwrap().lines.len(), 4);

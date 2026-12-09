@@ -871,35 +871,46 @@ impl App {
     /// A recording just opened (since `t`): drawn afresh, the path kept in the recent ones, its channels as last
     /// time.
     fn opened(&mut self, t: Instant, path: Option<String>) {
-        self.opening = Opening {
+        self.opened_at(self.active_tab(), t, path)
+    }
+
+    /// A recording opened in tab i (the one in front, or one in a window of its own, from its own parts): drawn
+    /// afresh, its file among the recent ones, its layout and its tab's name as kept for it.
+    pub(crate) fn opened_at(&mut self, i: usize, t: Instant, path: Option<String>) {
+        if let Some(p) = &path {
+            self.config.opened(p);
+            self.u.recent = self.config.recent.clone();
+            self.config_dirty = true;
+        }
+        self.u.perf.drawn = 0;
+        let Some(slot) = self.tabs.get_mut(i) else { return };
+        let (s, tu, opening) = match slot.parked.as_mut() {
+            None => (&mut self.s, &mut self.t, &mut self.opening),
+            Some(p) => {
+                let p = &mut **p;
+                (&mut p.s, &mut p.ui, &mut p.opening)
+            }
+        };
+        *opening = Opening {
             at: Some(t),
             read_ms: t.elapsed().as_secs_f64() * 1e3,
             ..Default::default()
         };
-        self.u.perf.drawn = 0;
-        self.t.waves.clear();
-        if let Some(p) = path {
-            self.config.opened(&p);
-            self.u.recent = self.config.recent.clone();
+        tu.waves.clear();
+        if path.is_some() {
+            let file = recording_path_of(s);
             // the layout kept in the file first (the core opened it so); the one in the settings when it has none
-            if !self.s.layout_from_file()
-                && let Some(file) = self.recording_path()
-                && let Some(l) = self.config.channels_of(&file)
+            if !s.layout_from_file()
+                && let Some(file) = &file
+                && let Some(l) = self.config.channels_of(file)
                 && let Ok(l) = serde_json::from_value(l.clone())
             {
-                let _ = self.s.apply(Command::SetLayout(l));
+                let _ = s.apply(Command::SetLayout(l));
             }
             // the name its tab was given last time
-            let named = self
-                .recording_path()
-                .and_then(|f| self.config.tab_name_of(&f).map(str::to_string));
-            let i = self.active_tab();
-            if let Some(t) = self.tabs.get_mut(i) {
-                t.name = named;
-            }
-            self.config_dirty = true;
+            slot.name = file.and_then(|f| self.config.tab_name_of(&f).map(str::to_string));
         }
-        let _ = self.s.apply(Command::Fit);
+        let _ = s.apply(Command::Fit);
     }
 
     /// A capture's recording opened by the session: drawn afresh, as a recording opened by hand.
@@ -941,10 +952,7 @@ impl App {
 
     /// The recording's path on a disk, if it has one.
     fn recording_path(&self) -> Option<String> {
-        match &self.s.doc.as_ref()?.source {
-            wireskein_view::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
-            _ => None,
-        }
+        recording_path_of(&self.s)
     }
 
     /// The channel layout of the recording open kept for the next time it is opened.
@@ -987,91 +995,141 @@ impl App {
         }
     }
 
-    /// What the session handed back for the frontend.
+    /// What the session handed back for the frontend, for the tab in front.
     pub(crate) fn actions(&mut self, ctx: &egui::Context) {
+        let i = self.active_tab();
         for a in std::mem::take(&mut self.u.actions) {
-            // in a tab's own window: what changes the tabs or the main window's lists is the main window's
-            if let Some(key) = self.in_window {
-                match a {
-                    UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => continue,
-                    UiAction::CloseTab => {
-                        self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
-                        continue;
-                    }
-                    UiAction::DetachTab => {
-                        self.tab_window_asks.push((key, crate::tabs::WindowAsk::Back));
-                        continue;
-                    }
-                    _ => {}
+            if let Some(a) = self.action_at(i, self.in_window, a, ctx) {
+                self.action_in_front(a);
+            }
+        }
+    }
+
+    /// A frontend's action for tab i (`window`: the window of its own it is drawn in, None: the main window's tab
+    /// in front) done from its own parts; given back when it needs the tab in front (a picture of its view).
+    pub fn action_at(&mut self, i: usize, window: Option<u64>, a: UiAction, ctx: &egui::Context) -> Option<UiAction> {
+        // in a tab's own window: what changes the tabs or the main window's lists is the main window's
+        if let Some(key) = window {
+            match a {
+                UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => return None,
+                UiAction::CloseTab => {
+                    self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
+                    return None;
+                }
+                UiAction::DetachTab => {
+                    self.tab_window_asks.push((key, crate::tabs::WindowAsk::Back));
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        match a {
+            UiAction::ToggleTheme => {
+                let dark = !self.u.pal.dark;
+                self.u.pal = theme::pal(dark);
+                ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+                self.config_dirty = true;
+                return None;
+            }
+            UiAction::RenameTab => {
+                self.begin_rename(i);
+                return None;
+            }
+            UiAction::NewTab => {
+                self.new_tab();
+                return None;
+            }
+            UiAction::CloseTab => {
+                self.close_tab(i);
+                return None;
+            }
+            UiAction::DetachTab => {
+                self.detach_tab(i);
+                return None;
+            }
+            UiAction::NextTab => {
+                self.step_tab(true);
+                return None;
+            }
+            UiAction::PrevTab => {
+                self.step_tab(false);
+                return None;
+            }
+            UiAction::ExportPng => return Some(a),
+            _ => {}
+        }
+        let (mut cx, dock) = self.tab_parts(i)?;
+        match a {
+            UiAction::OpenPalette => cx.t.palette = Some((String::new(), 0)),
+            UiAction::ShowKeys => {
+                cx.u.keys_open = true;
+                show_in(dock, Tab::Keys);
+            }
+            UiAction::OpenFile | UiAction::OpenRun => {
+                let path = cx.u.recent.first().cloned().unwrap_or_default();
+                cx.t.prompt = Some(Prompt::Open { path });
+            }
+            UiAction::FocusSearch => {
+                cx.t.focus_search = true;
+                show_in(dock, Tab::Search);
+            }
+            UiAction::DetachList => {
+                if let Some(l) = cx.s.lists.first().map(|l| l.id.0) {
+                    cx.t.detach.push(l);
                 }
             }
-            match a {
-                UiAction::OpenPalette => self.t.palette = Some((String::new(), 0)),
-                UiAction::ShowKeys => {
-                    self.u.keys_open = true;
-                    self.show_tab(Tab::Keys);
-                }
-                UiAction::OpenFile | UiAction::OpenRun => {
-                    let path = self.u.recent.first().cloned().unwrap_or_default();
-                    self.t.prompt = Some(Prompt::Open { path });
-                }
-                UiAction::ToggleTheme => {
-                    let dark = !self.u.pal.dark;
-                    self.u.pal = theme::pal(dark);
-                    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
-                    self.config_dirty = true;
-                }
-                UiAction::FocusSearch => {
-                    self.t.focus_search = true;
-                    self.show_tab(Tab::Search);
-                }
-                UiAction::DetachList => {
-                    if let Some(l) = self.s.lists.first().map(|l| l.id.0) {
-                        self.t.detach.push(l);
-                    }
-                }
-                UiAction::AddAnalysis => self.show_tab(Tab::Decode),
-                UiAction::AddTerminal => crate::steer::add_terminal(&mut self.ctx(), None),
-                UiAction::AnalysisSettings => self.show_tab(Tab::AnalysisSettings),
-                UiAction::Capture => self.show_tab(Tab::Capture),
-                UiAction::OpenReference => self.show_tab(Tab::Compare),
-                UiAction::ExportRange => match self.s.selection {
-                    Some(_) => {
-                        let name = self
-                            .s
-                            .doc
+            UiAction::AddAnalysis => show_in(dock, Tab::Decode),
+            UiAction::AddTerminal => crate::steer::add_terminal(&mut cx, None),
+            UiAction::AnalysisSettings => show_in(dock, Tab::AnalysisSettings),
+            UiAction::Capture => show_in(dock, Tab::Capture),
+            UiAction::OpenReference => show_in(dock, Tab::Compare),
+            UiAction::ExportRange => match cx.s.selection {
+                Some(_) => {
+                    let name =
+                        cx.s.doc
                             .as_ref()
                             .map(|d| d.title.trim_end_matches(".wireskein").to_string())
                             .unwrap_or_default();
-                        self.t.prompt = Some(Prompt::Save {
-                            what: SaveWhat::Range,
-                            path: default_dir()
-                                .join(format!("{name}-range.wireskein"))
-                                .to_string_lossy()
-                                .into(),
-                        });
-                    }
-                    None => {
-                        let m = tr("msg.no_range", self.s.lang).to_string();
-                        self.u.message(m, true);
-                    }
-                },
-                UiAction::FocusViewTime => self.t.tools.focus_span = true,
-                UiAction::ShowStats => self.show_tab(Tab::Stats),
-                UiAction::ShowPeriods => self.show_tab(Tab::Periods),
-                UiAction::ShowPattern => self.show_tab(Tab::Pattern),
-                UiAction::ShowDelays => self.show_tab(Tab::Delays),
-                UiAction::ShowSpectrum => self.show_tab(Tab::Spectrum),
-                UiAction::ShowXy => self.show_tab(Tab::Xy),
-                UiAction::ShowPersist => self.show_tab(Tab::Persist),
-                UiAction::ShowAuto => self.show_tab(Tab::Auto),
-                UiAction::RenameTab => self.begin_rename(self.active_tab()),
-                UiAction::NewTab => self.new_tab(),
-                UiAction::CloseTab => self.close_tab(self.active_tab()),
-                UiAction::DetachTab => self.detach_tab(self.active_tab()),
-                UiAction::NextTab => self.step_tab(true),
-                UiAction::PrevTab => self.step_tab(false),
-                UiAction::ExportPng => {
+                    cx.t.prompt = Some(Prompt::Save {
+                        what: SaveWhat::Range,
+                        path: default_dir()
+                            .join(format!("{name}-range.wireskein"))
+                            .to_string_lossy()
+                            .into(),
+                    });
+                }
+                None => {
+                    let m = tr("msg.no_range", cx.s.lang).to_string();
+                    cx.u.message(m, true);
+                }
+            },
+            UiAction::FocusViewTime => cx.t.tools.focus_span = true,
+            UiAction::ShowStats => show_in(dock, Tab::Stats),
+            UiAction::ShowPeriods => show_in(dock, Tab::Periods),
+            UiAction::ShowPattern => show_in(dock, Tab::Pattern),
+            UiAction::ShowDelays => show_in(dock, Tab::Delays),
+            UiAction::ShowSpectrum => show_in(dock, Tab::Spectrum),
+            UiAction::ShowXy => show_in(dock, Tab::Xy),
+            UiAction::ShowPersist => show_in(dock, Tab::Persist),
+            UiAction::ShowAuto => show_in(dock, Tab::Auto),
+            // (done above)
+            UiAction::ToggleTheme
+            | UiAction::RenameTab
+            | UiAction::NewTab
+            | UiAction::CloseTab
+            | UiAction::DetachTab
+            | UiAction::NextTab
+            | UiAction::PrevTab
+            | UiAction::ExportPng => {}
+        }
+        None
+    }
+
+    /// An action that needs the tab in front (a picture of its view: `view_image` draws the session in front).
+    pub(crate) fn action_in_front(&mut self, a: UiAction) {
+        {
+            {
+                if matches!(a, UiAction::ExportPng) {
                     // the view drawn on its own as the screen shows it (a tab's own window, hidden or not)
                     let v = self.t.png_view.take().unwrap_or(self.s.focus.0);
                     let ask = crate::shot::ViewShot {
@@ -1794,10 +1852,20 @@ impl App {
     /// A prompt's choice done for the tab in front (a file asked for in a tab's own window: opened in a tab of its
     /// own after the frame).
     pub(crate) fn prompt_go(&mut self, p: Prompt) {
+        self.prompt_go_at(self.active_tab(), p)
+    }
+
+    /// A prompt's choice done for tab i from its own parts: a file saved from its session; one opened in the tab in
+    /// front, or, chosen in a tab's own window, in a tab of its own after the frame (`open_later`).
+    pub fn prompt_go_at(&mut self, i: usize, p: Prompt) {
         match p {
-            Prompt::Open { path } if self.in_window.is_some() => self.open_later.push(path),
+            Prompt::Open { path } if i != self.active_tab() || self.in_window.is_some() => self.open_later.push(path),
             Prompt::Open { path } => self.open_path(&path),
-            Prompt::Save { what, path } => self.save(what, &path),
+            Prompt::Save { what, path } => {
+                if let Some((mut cx, _)) = self.tab_parts(i) {
+                    save_in(&mut cx, what, &path);
+                }
+            }
         }
     }
 
@@ -1813,46 +1881,26 @@ impl App {
 
     /// The question answered; a recording asked to be opened, opened.
     pub fn answer_unsaved(&mut self, a: Answer) {
+        self.answer_unsaved_at(self.active_tab(), a)
+    }
+
+    /// Tab i's question answered from its own parts (one in a window of its own too); what waited goes on in it.
+    pub fn answer_unsaved_at(&mut self, i: usize, a: Answer) {
         let cancel = a == Answer::Cancel;
-        let before = self.s.doc.as_ref().map(|d| d.generation);
         let t = Instant::now();
-        let ok = self.ctx().run(Command::Unsaved(a));
-        if !ok {
+        let Some((mut cx, _)) = self.tab_parts(i) else { return };
+        let before = cx.s.doc.as_ref().map(|d| d.generation);
+        if !cx.run(Command::Unsaved(a)) {
             return;
         }
-        self.t.unsaved_path = None;
-        let after = self.after_confirm_doc(before);
+        cx.t.unsaved_path = None;
+        // another recording open than before
+        let after = cx.s.doc.as_ref().map(|d| d.generation) != before && cx.s.doc.is_some();
         if cancel {
-            self.t.after_confirm = None;
+            cx.t.after_confirm = None;
         } else if after {
-            let p = self.t.after_confirm.take();
-            self.opened(t, p);
-        }
-    }
-
-    /// Whether another recording is open than the one of generation `before`.
-    fn after_confirm_doc(&self, before: Option<u64>) -> bool {
-        self.s.doc.as_ref().map(|d| d.generation) != before && self.s.doc.is_some()
-    }
-
-    fn save(&mut self, what: SaveWhat, path: &str) {
-        let r = match what {
-            SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
-            SaveWhat::Bytes { bytes } => std::fs::write(path, &bytes[..]).map_err(|e| e.to_string()),
-            SaveWhat::Range => self.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
-            SaveWhat::Recording => self
-                .s
-                .apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
-                .map(|_| ()),
-            SaveWhat::Png { rgba, w, h } => {
-                std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
-            }
-        };
-        match r {
-            Ok(()) => self
-                .u
-                .message(format!("{}: {path}", tr("msg.saved", self.s.lang)), false),
-            Err(e) => self.u.message(format!("{path}: {e}"), true),
+            let p = cx.t.after_confirm.take();
+            self.opened_at(i, t, p);
         }
     }
 
@@ -1865,6 +1913,35 @@ impl App {
             t: &mut self.t,
         };
         detached(ctx, &mut cx, &mut self.dock, key)
+    }
+}
+
+/// A prompt's file written from a tab's parts (its session's range or capture, a text, bytes, a picture), said in
+/// the status line.
+pub(crate) fn save_in(cx: &mut Ctx, what: SaveWhat, path: &str) {
+    let r = match what {
+        SaveWhat::Text { text } => std::fs::write(path, text).map_err(|e| e.to_string()),
+        SaveWhat::Bytes { bytes } => std::fs::write(path, &bytes[..]).map_err(|e| e.to_string()),
+        SaveWhat::Range => cx.s.apply(Command::ExportRange { path: path.into() }).map(|_| ()),
+        SaveWhat::Recording => {
+            cx.s.apply(Command::Capture(CaptureCmd::Save { path: path.into() }))
+                .map(|_| ())
+        }
+        SaveWhat::Png { rgba, w, h } => {
+            std::fs::write(path, crate::png::encode(w, h, &rgba)).map_err(|e| e.to_string())
+        }
+    };
+    match r {
+        Ok(()) => cx.u.message(format!("{}: {path}", tr("msg.saved", cx.s.lang)), false),
+        Err(e) => cx.u.message(format!("{path}: {e}"), true),
+    }
+}
+
+/// The path of a session's recording on a disk.
+pub(crate) fn recording_path_of(s: &Session) -> Option<String> {
+    match &s.doc.as_ref()?.source {
+        wireskein_view::document::Source::Path(p) => Some(p.to_string_lossy().to_string()),
+        _ => None,
     }
 }
 
