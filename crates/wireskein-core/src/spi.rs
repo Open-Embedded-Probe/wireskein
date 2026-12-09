@@ -355,10 +355,14 @@ fn roles<'a>(
             if e.len() < 2 || e.len() * ROLE_CS_FEWER > bits {
                 continue;
             }
+            // (the share of the time the view keeps the line's level: a select's crosstalk pulses take little of it,
+            // a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
+            let kept = same_time(x, &Channel::new(x.name, x.initial, &e), n);
             for a in 0..2u8 {
-                let Some(got) = select_holds(&e, x.initial, a, &first, &last, period) else {
+                let Some(mut got) = select_holds(&e, x.initial, a, &first, &last, period) else {
                     continue;
                 };
+                got.kept = kept;
                 let count = got.held.iter().filter(|&&h| h).count();
                 let at = held_by.iter().position(|h| h.0 == x.name && h.1 == a);
                 if at.is_none_or(|i| count > held_by[i].2.held.iter().filter(|&&h| h).count()) {
@@ -371,8 +375,9 @@ fn roles<'a>(
                 if (count as f64) < ROLE_FRAMED * first.len() as f64 || got.windows < 2 {
                     continue;
                 }
-                // (as sure as its windows frame and are snug; of the scales, the surest, then the finest)
-                let sure = count as f64 / first.len() as f64 * got.snug;
+                // (as sure as its windows frame, are snug and keep the line; of the scales, the surest, then the
+                // finest)
+                let sure = count as f64 / first.len() as f64 * got.snug * kept;
                 if surest.as_ref().is_none_or(|s| sure > s.2) {
                     surest = Some((x.name, e.clone(), sure));
                 }
@@ -426,6 +431,8 @@ struct Holds {
     held: Vec<bool>,
     windows: usize,
     snug: f64,
+    /// the share of the time the view keeps the line's level (set by `roles`)
+    kept: f64,
 }
 
 /// A line's windows at level `a` (Python's `staged._select_holds`): the frames they hold whole, and the share of the
@@ -460,6 +467,7 @@ fn select_holds(e: &[i64], initial: u8, a: u8, first: &[i64], last: &[i64], peri
         held,
         windows: windows.len(),
         snug,
+        kept: 1.0,
     })
 }
 
@@ -541,7 +549,7 @@ fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleVi
         .iter()
         .map(|&j| {
             let h = &held_by[cands[j]];
-            (h.0, h.3.clone(), share * h.2.snug)
+            (h.0, h.3.clone(), share * h.2.snug * h.2.kept)
         })
         .collect();
     got.sort_by_key(|x| order.iter().position(|&o| o == x.0));

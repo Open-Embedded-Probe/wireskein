@@ -1247,15 +1247,19 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
             e = K.shortest_first(raw, k)
             if len(e) < 2 or len(e) * ROLE_CS_FEWER > bits:
                 continue
+            # (the share of the time the view keeps the line's level: a select's crosstalk pulses take little of it,
+            # a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
+            kept = same_time(x, replace(x, edges=e), int(cap.n_samples))
             for a in (0, 1):
                 got = _select_holds(e, int(x.initial), a, first, last, period)
                 if got is not None and ((x.name, a) not in held_by
                                         or got[0].sum() > held_by[(x.name, a)][0].sum()):
-                    held_by[(x.name, a)] = (*got, e)
+                    held_by[(x.name, a)] = (*got, e, kept)
                 if got is None or got[0].mean() < ROLE_FRAMED or got[1] < 2:
                     continue
-                # (as sure as its windows frame and are snug; of the scales, the surest, then the finest)
-                sure = float(got[0].mean()) * got[2]
+                # (as sure as its windows frame, are snug and keep the line; of the scales, the surest, then the
+                # finest)
+                sure = float(got[0].mean()) * got[2] * kept
                 if x.name not in sel or sure > sel[x.name][1]:
                     sel[x.name] = (e, sure)
     unfit = ()
@@ -1311,8 +1315,9 @@ def _role_select_set(held_by: dict) -> dict:
     windows hold the frames, the lines whose windows hold them between them - each frame in one line's only, the
     lines two at least, together ROLE_FRAMED of the frames; of such sets the one holding the most, then of the fewest
     lines, then the surest (spimulti + xtalk, spivar-1037: a select under crosstalk read by no reading, the frames of
-    its target read without one). held_by: {(line, level): (frames held, windows, snug, view)}, in the lines' order.
-    {name: (its view, the share they hold times its windows' snug share)}, in the lines' order."""
+    its target read without one). held_by: {(line, level): (frames held, windows, snug, view, the time the view keeps
+    the line)}, in the lines' order. {name: (its view, the share they hold times its windows' snug share and the time
+    its view keeps it)}, in the lines' order."""
     order = list(dict.fromkeys(name for name, _ in held_by))
     cands = sorted(held_by.items(), key=lambda kv: (-int(kv[1][0].sum()), order.index(kv[0][0]), kv[0][1]))
     cands = cands[:ROLE_SET_MAX]
@@ -1336,7 +1341,7 @@ def _role_select_set(held_by: dict) -> dict:
     if best[0][0] < ROLE_FRAMED * n:
         return {}
     share = best[0][0] / n
-    got = {cands[j][0][0]: (cands[j][1][3], share * cands[j][1][2]) for j in best[1]}
+    got = {cands[j][0][0]: (cands[j][1][3], share * cands[j][1][2] * cands[j][1][4]) for j in best[1]}
     return {name: got[name] for name in order if name in got}
 
 
