@@ -442,3 +442,89 @@ fn a_protocol_table_written_here_in_the_exports() {
         .unwrap();
     assert!(!w.document().unwrap().contains("my.link"));
 }
+
+/// A definitions directory's protocol tables run as those written here are (§18.146): examples/ (a definitions
+/// directory) on the recording its table was sent with by an OEP probe's ESP-IDF UART driver; each table's outcome
+/// under its directory; a table changed on the disk read again when the analysis is run again; the same chosen as
+/// files (the web app); a draft of the same name said to be declared twice. (A provider may be set by another test:
+/// what it gives is the same but the score raised, so the raise is not looked at here.)
+#[cfg(feature = "native")]
+#[test]
+fn a_definitions_directorys_protocol_tables_run() {
+    use wireskein_view::hints::DefinitionFiles;
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: example("demo_link_p4.wireskein"),
+        part: 0,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let layer = |s: &Session, name: &str| {
+        s.analysis()
+            .unwrap()
+            .claims
+            .iter()
+            .find(|c| c.protocol == "uart")
+            .and_then(|c| c.layers.iter().find(|l| l.name == name))
+            .map(|l| l.len())
+            .unwrap_or(0)
+    };
+    assert_eq!(layer(&s, "examples.demo_link"), 0);
+    let examples = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
+    s.apply(Command::SetDefinitions(vec![examples.clone()])).unwrap();
+    assert!(pending_analysis(&s));
+    let d = &s.definitions[0];
+    assert!(d.error.is_none() && d.python_only.is_empty(), "{d:?}");
+    assert_eq!(d.tables.len(), 3);
+    assert_eq!(s.job_hints()["protocol_tables"].as_array().unwrap().len(), 3);
+    run_jobs(&mut s);
+    let n = layer(&s, "examples.demo_link");
+    assert!(n >= 3, "{n}");
+    let rows = s.definition_rows();
+    assert_eq!(rows[0].len(), 3);
+    let link = rows[0].iter().find(|r| r.path == "protocols/demo_link.toml").unwrap();
+    let on = link.run.as_ref().unwrap().on.iter().find(|o| o.bus.starts_with("uart")).unwrap();
+    assert!(on.shown && on.failed == 0 && on.passed as usize == n, "{on:?}");
+    assert!(link.lines(wireskein_view::Lang::En).iter().any(|(t, _)| *t == Tone::Pass));
+    // the telemetry table rides on CAN and LIN: on no bus here
+    let tel = rows[0].iter().find(|r| r.path == "protocols/demo_telemetry.toml").unwrap();
+    assert!(tel.run.as_ref().unwrap().on.is_empty());
+    // a draft of the same name: declared twice, said in its row
+    let text = std::fs::read_to_string(example("demo_link.toml")).unwrap();
+    s.apply(Command::PutDraft {
+        path: "protocols/link.toml".into(),
+        text: text.clone(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let e = s.draft_rows()[0].run.clone().unwrap().error.unwrap_or_default();
+    assert!(e.contains("declared twice"), "{e}");
+    s.apply(Command::RemoveDraft("protocols/link.toml".into())).unwrap();
+    // a directory of its own: its table changed on the disk, read again when analysed again
+    let dir = std::env::temp_dir().join(format!("wireskein-defs-tables-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("protocols")).unwrap();
+    std::fs::write(dir.join("protocols/link.toml"), text.replace("examples.demo_link", "my.link")).unwrap();
+    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()])).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(layer(&s, "examples.demo_link"), 0);
+    assert_eq!(layer(&s, "my.link"), n);
+    std::fs::write(dir.join("protocols/link.toml"), text.replace("examples.demo_link", "my.other")).unwrap();
+    s.apply(Command::Analyze { hints: s.analysis_hints() }).unwrap();
+    run_jobs(&mut s);
+    assert_eq!(layer(&s, "my.link"), 0);
+    assert_eq!(layer(&s, "my.other"), n);
+    std::fs::remove_dir_all(&dir).ok();
+    // chosen as files without a disk (the web app): the same
+    s.apply(Command::SetDefinitions(vec![])).unwrap();
+    s.apply(Command::SetDefinitionFiles(vec![DefinitionFiles {
+        name: "examples".into(),
+        files: vec![DefinitionFile {
+            path: "protocols/demo_link.toml".into(),
+            text,
+        }],
+    }]))
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(layer(&s, "examples.demo_link"), n);
+    assert_eq!(s.definition_rows()[0][0].run.as_ref().unwrap().path, "examples/protocols/demo_link.toml");
+}

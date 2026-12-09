@@ -212,6 +212,32 @@ pub fn definitions(drafts: &[DefinitionFile]) -> Option<crate::hints::Definition
     (!packs.is_empty()).then(|| crate::hints::definitions_from_files(NAME, &packs))
 }
 
+/// A table's place in its definitions directory (`protocols/x.toml`) from its path among the tables run (a
+/// directory's `defs/protocols/x.toml`, `hints::protocol_tables`; a draft's is its place).
+pub fn place(path: &str) -> &str {
+    let mut it = path.rmatch_indices('/');
+    match (it.next(), it.next()) {
+        (Some(_), Some((i, _))) if path[i + 1..].starts_with("protocols/") => &path[i + 1..],
+        _ => path,
+    }
+}
+
+/// The protocol tables of a definitions directory as the settings list them under it: each its place, what it is
+/// (or why it is not read) and what it did on this analysis (its outcome found by its path among the tables run).
+pub fn table_rows(d: &crate::hints::Definitions, analysis: Option<&crate::analysis::Analysis>) -> Vec<DraftRow> {
+    let run = crate::hints::protocol_tables(std::slice::from_ref(d));
+    d.tables
+        .iter()
+        .zip(run)
+        .map(|(t, r)| DraftRow {
+            path: t.path.clone(),
+            kind: check(&t.path, &t.text),
+            run: analysis.and_then(|a| a.tables.iter().find(|x| x.path == r.path).cloned()),
+            found_on: vec![],
+        })
+        .collect()
+}
+
 /// The protocol tables among the drafts (those checked).
 pub fn tables(drafts: &[DefinitionFile]) -> Vec<DefinitionFile> {
     drafts
@@ -376,7 +402,7 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
         .iter()
         .map(|t| TableRun {
             path: t.path.clone(),
-            name: match check(&t.path, &t.text) {
+            name: match check(place(&t.path), &t.text) {
                 Ok(DraftKind::Protocol { name, .. }) => Some(name),
                 _ => None,
             },
@@ -385,7 +411,7 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
         .collect();
     let overs: Vec<String> = tables
         .iter()
-        .filter_map(|t| match check(&t.path, &t.text) {
+        .filter_map(|t| match check(place(&t.path), &t.text) {
             Ok(DraftKind::Protocol { over, .. }) => Some(over),
             _ => None,
         })

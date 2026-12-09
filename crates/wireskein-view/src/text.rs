@@ -1021,10 +1021,12 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ("ui.definitions", "Definitions directories", "定義のディレクトリ"),
     (
         "ui.definitions_hint",
-        "The analysis here reads each directory's device packs (devices/). Its protocols (protocols/*.toml) and marker \
+        "The analysis here reads each directory's device packs (devices/) and runs its protocol tables \
+         (protocols/*.toml), each with what it did under it; analyzing again reads the directory again. Its marker \
          dialects (markers/*.toml) are read by Python's wireskein only (wireskein --definitions DIR analyze FILE).",
-        "ここでの解析は各ディレクトリのデバイスの定義（devices/）を読みます。方式（protocols/*.toml）と\
-         マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます（wireskein --definitions DIR analyze FILE）。",
+        "ここでの解析は各ディレクトリのデバイスの定義（devices/）を読み、方式の表（protocols/*.toml）を回します（表ごとに\
+         結果を下に）。解析し直すとディレクトリを読み直します。マーカーの方言（markers/*.toml）は Python の wireskein だけが\
+         読みます（wireskein --definitions DIR analyze FILE）。",
     ),
     ("ui.definitions_add", "Add a directory", "ディレクトリを足す"),
     ("ui.drafts", "Written here", "ここで書く"),
@@ -1087,10 +1089,10 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     (
         "web.definitions",
         "Choose a definitions directory, or device packs alone, from this computer: their device packs (devices/) are \
-         read here, as the desktop app reads a directory, and kept in this browser for the next time. Protocols \
-         (protocols/*.toml) and marker dialects (markers/*.toml) are read by Python's wireskein only.",
-        "このコンピュータの定義のディレクトリか、デバイスの定義だけを選びます: デバイスの定義（devices/）をここで読み\
-         （デスクトップのアプリがディレクトリを読むのと同じ）、次のためにこのブラウザに残します。方式（protocols/*.toml）と\
+         read and their protocol tables (protocols/*.toml) run here, as the desktop app reads a directory, and kept in \
+         this browser for the next time. Marker dialects (markers/*.toml) are read by Python's wireskein only.",
+        "このコンピュータの定義のディレクトリか、デバイスの定義だけを選びます: デバイスの定義（devices/）を読み、方式の表\
+         （protocols/*.toml）を回し（デスクトップのアプリがディレクトリを読むのと同じ）、次のためにこのブラウザに残します。\
          マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます。",
     ),
     (

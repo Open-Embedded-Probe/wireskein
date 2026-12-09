@@ -36,7 +36,7 @@ my_definitions/
   markers/acme.toml               マーカーの方言（wireskein-marker-dialect/1）
 ```
 
-- **足し方:** コマンドでは `wireskein --definitions DIR <コマンド> ...`（繰り返せる）、スクリプトや試験では `wireskein.plugins.add_definitions(DIR)`（外すのは `remove_definitions(DIR)`）、環境では `WIRESKEIN_DEFINITIONS`（パスの区切りで並べる。コマンドがこれを設定するので、分割して読む子のプロセスにも渡る）。
+- **足し方:** コマンドでは `wireskein --definitions DIR <コマンド> ...`（繰り返せる）、スクリプトや試験では `wireskein.plugins.add_definitions(DIR)`（外すのは `remove_definitions(DIR)`）、環境では `WIRESKEIN_DEFINITIONS`（パスの区切りで並べる。コマンドがこれを設定するので、分割して読む子のプロセスにも渡る）。どちらのアプリでも解析の設定で選べ（web はブラウザで選ぶ）、デバイスの定義を読み、方式の表をコマンドと同じに回し、表ごとの結果をその下に出します。マーカーの方言は Python の wireskein だけが読みます。
 - **アプリの中で書く:** 解析の設定の「ここで書く」で、ディレクトリの中の場所（`protocols/x.toml`、`devices/<バス>/.../x.toml`、`markers/x.toml`）と中身を書いて「当てる」と、そのファイルを置いたのと同じにすぐ今の記録に効き、結果（デバイスの定義はどのバスで見つかったか、方式の表はバスごとに通ったチェックと失敗したチェック、誤り）がその下に出ます。ひな形から始められます。チェックの通った表は、コマンドと同じにバスの点数と判定を上げ、アプリの書き出す解析と注釈にも入ります。デバイスの定義も方式の表も、両方のアプリの解析が WireSkein のコアで読みます（`wireskein_core::declared`: Python の `wireskein._declared` を Rust にしたもので、メッセージとチェックは同じ。パターンは Rust の `regex` で、先読み・後読み・後方参照は使えず、時間がかかることはない）。書いたものはアプリの設定に残り（記録には入らない）、「ディレクトリに書き出す…」で定義のディレクトリにして、コマンドや試験に渡せます（docs/interface.ja.md §7）。
 - **足すときに確かめる:** 誤りのある表（形式、名前、バス、チェックの種類、指すフィールド）は、記録を読むときでなく、足すときに断ります。直下に表がある（`protocols/` と並んで `*.toml` がある）ディレクトリも断ります: 線そのものの上のプロトコルは、WireSkein の分析のエンジンの一部です（[プロトコル](protocols.ja.md) §5）。
 - **名前:** プロトコルの名前は、持ち主の名前空間と自分の名前の `持ち主.名前`（`acme.link`: 英小文字、数字、`_`）。WireSkein 自身の名前は名前空間を持たない（1 つの台帳 `src/wireskein/registry.toml`）ので、自分の名前は、今もこの先も WireSkein の名前とぶつかりません。1 つの名前は、足したディレクトリ全体で 1 回だけ宣言できます。

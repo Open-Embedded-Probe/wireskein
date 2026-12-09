@@ -2263,11 +2263,12 @@ impl Session {
         h
     }
 
-    /// The hints the analysis job is given: `analysis_hints` and the protocol tables written in the app, run after
-    /// the engine (`drafts::HINTS_KEY`).
+    /// The hints the analysis job is given: `analysis_hints` and the protocol tables run after the engine
+    /// (`drafts::HINTS_KEY`): the definitions directories' (`hints::protocol_tables`), then those written in the app.
     pub fn job_hints(&self) -> serde_json::Value {
         let mut h = self.analysis_hints();
-        let t = crate::drafts::tables(&self.drafts);
+        let mut t = crate::hints::protocol_tables(&self.definitions);
+        t.extend(crate::drafts::tables(&self.drafts));
         if !t.is_empty()
             && let Some(m) = h.as_object_mut()
         {
@@ -2291,11 +2292,30 @@ impl Session {
         crate::drafts::rows(&self.drafts, self.doc.as_ref().and_then(|d| d.analysis.as_ref()))
     }
 
-    /// The definitions in use changed: the part read again when the packs they give did.
+    /// The protocol tables of each definitions directory in use as the settings list them under it, with what they
+    /// did on the analysis in view (`definitions`' order).
+    pub fn definition_rows(&self) -> Vec<Vec<crate::drafts::DraftRow>> {
+        let a = self.doc.as_ref().and_then(|d| d.analysis.as_ref());
+        self.definitions
+            .iter()
+            .map(|d| crate::drafts::table_rows(d, a))
+            .collect()
+    }
+
+    /// The definitions directories on a disk read again (their protocol tables as they are now; their device packs
+    /// are read by the engine each time).
+    fn reread_definitions(&mut self) {
+        for d in self.definitions.iter_mut().filter(|d| !d.from_files) {
+            *d = crate::hints::definitions(&d.dir);
+        }
+    }
+
+    /// The definitions in use changed: the part read again when the packs or the tables they give did.
     fn definitions_changed(&mut self, defs: Vec<crate::hints::Definitions>) -> Result<(), String> {
-        use crate::hints::{device_dirs, device_packs};
+        use crate::hints::{device_dirs, device_packs, protocol_tables};
         let again = device_dirs(&defs) != device_dirs(&self.definitions)
-            || device_packs(&defs) != device_packs(&self.definitions);
+            || device_packs(&defs) != device_packs(&self.definitions)
+            || protocol_tables(&defs) != protocol_tables(&self.definitions);
         self.definitions = defs;
         if again && self.doc.is_some() && self.manual.is_empty() {
             self.decode_manual()?;
@@ -3118,7 +3138,15 @@ impl Session {
                 Some(Compared::Verdict(i)) => self.show_verdict(i)?,
                 None => return Err(format!("no section {path}")),
             },
-            C::Analyze { hints } => {
+            C::Analyze { mut hints } => {
+                // the definitions directories read again (a table changed in an editor), and their tables and those
+                // written here run after the engine unless the hints carry tables of their own
+                self.reread_definitions();
+                if hints.get(crate::drafts::HINTS_KEY).is_none()
+                    && let (Some(t), Some(m)) = (self.job_hints().get(crate::drafts::HINTS_KEY), hints.as_object_mut())
+                {
+                    m.insert(crate::drafts::HINTS_KEY.into(), t.clone());
+                }
                 let j = self.doc()?.analysis_job(hints);
                 self.manual.clear();
                 self.queue(j);

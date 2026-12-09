@@ -479,7 +479,7 @@ fn annotations_written_into_the_file_and_definitions_read() {
     assert_eq!(doc["rows"][0]["items"].as_array().unwrap().len(), 10);
     // the file is as the session knows it: a save after it does not ask
     assert!(!s.file_changed_on_disk());
-    // a definitions directory: its device packs read, its protocols said to be Python's
+    // a definitions directory: its device packs read, its protocol tables kept to run
     let defs = dir.join("defs");
     std::fs::create_dir_all(defs.join("devices/i2c")).unwrap();
     std::fs::create_dir_all(defs.join("protocols")).unwrap();
@@ -491,7 +491,8 @@ fn annotations_written_into_the_file_and_definitions_read() {
     .unwrap();
     let d = &s.definitions[0];
     assert!(d.error.is_none() && d.devices.as_deref().is_some_and(|x| x.ends_with("devices")));
-    assert_eq!(d.python_only, ["protocols/acme_link.toml"]);
+    assert!(d.python_only.is_empty());
+    assert_eq!(d.tables[0].path, "protocols/acme_link.toml");
     assert!(s.definitions[1].error.is_some());
     assert_eq!(s.analysis_hints()["device_dirs"].as_array().unwrap().len(), 1);
     // the part read again with them
@@ -531,7 +532,7 @@ fn definitions_read_from_files_without_a_disk() {
     let sht = include_str!("../../../src/wireskein/decl/devices/i2c/sensirion/sht30.toml");
     let acme = sht.replacen("\"SHT30\"", "\"ACME30\"", 1);
     let mut s = open(wireskein_view::synth::i2c_capture(30, 5));
-    // a directory chosen in the browser: its packs kept with their texts, its protocols said to be Python's
+    // a directory chosen in the browser: its packs and protocol tables kept with their texts
     let defs = set(
         "defs",
         vec![
@@ -544,7 +545,8 @@ fn definitions_read_from_files_without_a_disk() {
     let d = &s.definitions[0];
     assert!(d.error.is_none() && d.from_files, "{:?}", d.error);
     assert_eq!(d.devices.as_deref(), Some("defs/devices"));
-    assert_eq!(d.python_only, ["protocols/acme_link.toml"]);
+    assert!(d.python_only.is_empty());
+    assert_eq!(d.tables[0].path, "protocols/acme_link.toml");
     assert_eq!(d.packs.len(), 1);
     let h = s.analysis_hints();
     assert!(h.get("device_dirs").is_none());

@@ -341,7 +341,7 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
 /// (else why it is not read), Edit and ×; a place and a text from a template, Apply (refused: the fields kept, why
 /// under them), and the lot written into a directory.
 pub fn drafts(ui: &mut egui::Ui, cx: &mut Ctx) {
-    use wireskein_view::drafts::{TEMPLATES, Tone};
+    use wireskein_view::drafts::TEMPLATES;
     let pal = cx.u.pal;
     ui.label(RichText::new(tr(cx, "ui.drafts")).strong());
     ui.label(RichText::new(tr(cx, "ui.drafts_hint")).color(pal.dim).small());
@@ -358,15 +358,7 @@ pub fn drafts(ui: &mut egui::Ui, cx: &mut Ctx) {
                 edit = Some(i);
             }
         });
-        for (tone, t) in r.lines(cx.s.lang) {
-            let c = match tone {
-                Tone::Pass => pal.pass,
-                Tone::Dim => pal.dim,
-                Tone::Warn => pal.warn,
-                Tone::Fail => pal.fail,
-            };
-            ui.label(RichText::new(t).color(c).small());
-        }
+        row_lines(ui, cx, r);
     }
     if let Some(p) = remove {
         cx.run(Command::RemoveDraft(p));
@@ -438,8 +430,24 @@ pub struct SettingsUi {
     pub draft_error: Option<String>,
 }
 
-/// The analysis settings: the definitions directories (their device packs read; what only Python's wireskein reads
-/// said so), and the analysis carried out (the document, the annotation rows in the file).
+/// A draft's or a directory's table's lines (what it is, what it did on each bus, or why not), coloured.
+fn row_lines(ui: &mut egui::Ui, cx: &Ctx, r: &wireskein_view::drafts::DraftRow) {
+    use wireskein_view::drafts::Tone;
+    let pal = cx.u.pal;
+    for (tone, t) in r.lines(cx.s.lang) {
+        let c = match tone {
+            Tone::Pass => pal.pass,
+            Tone::Dim => pal.dim,
+            Tone::Warn => pal.warn,
+            Tone::Fail => pal.fail,
+        };
+        ui.label(RichText::new(t).color(c).small());
+    }
+}
+
+/// The analysis settings: the definitions directories (their device packs and protocol tables read, each table with
+/// what it did; what only Python's wireskein reads said so), and the analysis carried out (the document, the
+/// annotation rows in the file).
 pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let mut dirs: Vec<String> = cx.s.definitions.iter().map(|d| d.dir.clone()).collect();
@@ -447,6 +455,7 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.label(RichText::new(tr(cx, "ui.definitions")).strong());
     ui.label(RichText::new(tr(cx, "ui.definitions_hint")).color(pal.dim).small());
     let mut remove = None;
+    let tables = cx.s.definition_rows();
     for (i, d) in cx.s.definitions.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("×").on_hover_text(tr(cx, "ui.cancel")).clicked() {
@@ -465,6 +474,10 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             }
         });
+        for r in tables.get(i).into_iter().flatten() {
+            ui.label(RichText::new(&r.path).monospace().small());
+            row_lines(ui, cx, r);
+        }
         if !d.python_only.is_empty() {
             ui.label(
                 RichText::new(format!("{}: {}", tr(cx, "ui.python_only"), d.python_only.join(", ")))

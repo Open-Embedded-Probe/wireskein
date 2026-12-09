@@ -1350,6 +1350,13 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     let defs = dir.join("defs");
     std::fs::create_dir_all(defs.join("markers")).unwrap();
     std::fs::write(defs.join("markers/acme.toml"), "").unwrap();
+    // and a protocol table, listed under it with what it did
+    std::fs::create_dir_all(defs.join("protocols")).unwrap();
+    std::fs::write(
+        defs.join("protocols/link.toml"),
+        include_str!("../../../examples/protocols/demo_link.toml"),
+    )
+    .unwrap();
     h.state_mut()
         .s
         .apply(Command::SetDefinitions(vec![defs.to_string_lossy().into()]))
@@ -1360,6 +1367,8 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     }
     h.run_steps(2);
     h.get_by_label("read by Python's wireskein only: markers/acme.toml");
+    h.get_by_label("protocols/link.toml");
+    h.get_by_label("examples.demo_link (uart, spi)");
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     show_each(&mut h);
     let _ = std::fs::remove_dir_all(&dir);

@@ -250,7 +250,9 @@ pub enum Command {
     },
 
     // background work
-    /// analyze the part (hints as analyze takes them; `{}` for none)
+    /// analyze the part (hints as analyze takes them; `{}` for none), the definitions directories on a disk read
+    /// again and the protocol tables in use (theirs and those written here) run after it unless the hints carry
+    /// their own (`drafts::HINTS_KEY`)
     Analyze {
         hints: Value,
     },

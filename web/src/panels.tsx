@@ -572,7 +572,15 @@ function OwnClaims() {
 /** The analysis carried out (the document as analyze writes it, the annotation rows into the file) and its settings
  * (the definitions: directories or device packs chosen in the browser, as the desktop app's settings take them). */
 export function AnalysisPanel() {
-  type Def = { dir: string; devices: string | null; python_only: string[]; error: string | null; packs: string[] };
+  type Line = { tone: 'pass' | 'dim' | 'warn' | 'fail'; text: string };
+  type Def = {
+    dir: string;
+    devices: string | null;
+    python_only: string[];
+    error: string | null;
+    packs: string[];
+    tables: { path: string; lines: Line[] }[];
+  };
   const defs = (): Def[] => st()?.definitions ?? [];
   return (
     <>
@@ -607,6 +615,15 @@ export function AnalysisPanel() {
               <p class="dim small">
                 {d.packs.length ? `${t('ui.devices_read')}: ${d.packs.join(', ')}` : t('ui.no_devices')}
               </p>
+              {/* its protocol tables, each with what it did on the recording (as the drafts' rows) */}
+              <For each={d.tables}>
+                {(r) => (
+                  <div data-definition-table={r.path}>
+                    <p class="small mono">{r.path}</p>
+                    <For each={r.lines}>{(l) => <p class={`small draft-${l.tone}`}>{l.text}</p>}</For>
+                  </div>
+                )}
+              </For>
               <Show when={d.python_only.length}>
                 <p class="dim small">{`${t('ui.python_only')}: ${d.python_only.join(', ')}`}</p>
               </Show>
