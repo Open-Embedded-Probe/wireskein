@@ -1156,6 +1156,49 @@ def _spi_data_kept(nodes, cap, view_cap, data) -> None:
             n.metrics["data_kept"] = kept
 
 
+def _spi_select_kept(nodes, cap, view_cap, select) -> None:
+    """And as sure as its select is kept the same way: a free clock rubbed out at the clock's pace holds every transfer
+    in one window as a select of a session does (spixtalk/multi-277: a 2 MHz clock's burst over most of the capture
+    beside a bus at 100 kHz; the Rust core's evidence.select_kept, rust plan notes §75)."""
+    if not nodes or select is None:
+        return
+    kept = same_time(cap.channel(select), view_cap.channel(select), int(cap.n_samples))
+    if kept < 1.0:
+        for n in nodes:
+            n.layer_score *= kept
+            n.total *= kept
+            n.metrics["select_kept"] = kept
+
+
+def spi_flat_data(cap, t, bounds, data) -> bool:
+    """Whether a reading has a data line its frames read as no line: busy through the frames as captured (ROLE_MIN
+    changes or more between a frame's first and last sampling edges) and flat there in a data line's view at the
+    reading's pace (its runs under ROLE_DATA of the period out, shortest first: fewer than ROLE_MIN changes left) - a
+    free clock rubbed out, its crosstalk taken out with it, read as a line holding one level through every word
+    (spixtalk/multi-94, 147: a 2 MHz clock beside a bus at 100 kHz, rust plan notes §75). t: the reading's sampling
+    edges, bounds: its frames ([a, b) of t). The Rust core's spi::flat_data."""
+    t = np.asarray(t, np.int64)
+    b = np.asarray(bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] - b[:, 0] >= 2]
+    if not len(b):
+        return False
+    diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
+    if len(diffs) < ROLE_MIN:
+        return False
+    k = max(2, _half_up(ROLE_DATA * float(np.median(diffs))))
+    lo, hi = t[b[:, 0]], t[b[:, 1] - 1]
+
+    def inside(e) -> int:
+        j = np.searchsorted(lo, e, side="right") - 1
+        return int(np.count_nonzero((j >= 0) & (e <= hi[np.maximum(j, 0)])))
+
+    for d in data:
+        raw = np.asarray(cap.channel(d).edges, np.int64)
+        if inside(raw) >= ROLE_MIN and inside(K.shortest_first(raw, k)) < ROLE_MIN:
+            return True
+    return False
+
+
 def _spi_without_unheld(nodes, g, groups: list) -> None:
     """An SPI reading of three data lines or more of which one does not hold its level up to the sampling edges (its
     bits read from the clock's crosstalk: declarative.data_held) is read again without that line, a group of its own
@@ -2195,8 +2238,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             continue
                         runs += 1
                         got = p.run(c, fr if getattr(p, "open_tail", False) else fr.closed(), g)
+                        # (no reading with a data line its frames read as none: spi_flat_data)
+                        if p.name == "spi" and role_view is None \
+                                and spi_flat_data(cap, fr.source.t, fr.bounds, g.data):
+                            got = []
                         if p.name == "spi" and view_cap is not cap:
                             _spi_data_kept(got, cap, view_cap, g.data)
+                            _spi_select_kept(got, cap, view_cap, g.select)
                         if p.name == "spi" and len(g.data) >= 3:
                             _spi_without_unheld(got, g, groups)
                         if p.name == "spi":

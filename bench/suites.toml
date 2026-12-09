@@ -448,7 +448,7 @@ cycle = [["spike:0.02", "bounce:0.1"]]   # Q3: each case clean and with one kind
 [suite.audio]
 role = "tune"
 about = "I2S, justified and TDM alone (eval/synth.py's audio: protocols' I2S in every case, not one in 18), with decoys, clean and with noise: the word's place in its slot (its padding) and the slot told through bounces and spikes at a few samples a bit, the shape of protocols-1293 + bounce:0.1's wrong confirmation, which protocols' 20 I2S cases did not show (rust plan notes §70)"
-sources = ["gen:audio[0:120]"]
+sources = ["gen:audio[0:420]"]   # (300 seeds more: a TDM frame sync lost to a bounce, audio-346 + bounce:0.1, rust plan notes §75)
 transforms = ["", "spike:0.02", "bounce:0.1"]
 
 [suite.audio-holdout]

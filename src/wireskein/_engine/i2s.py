@@ -115,13 +115,16 @@ def _own_clock(sv, clock: str, lines) -> float:
     return f
 
 
-def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float, float]:
+def _regular(t: np.ndarray, at: np.ndarray, edges=None, whole: bool = False) -> tuple[int, float, float]:
     """The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
     them that length in time: within a bit of it in the clock's edges, and within half a bit of its time. A bit clock
     rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges where 32 were sent: rust plan
     notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change at the line's first change
-    (`edges`, the line's own) after the sampling edge before it, where it has one. (slot, that share, the share of
-    exactly the slot's edges: how cleanly the clock reads the slots, the reading's score)"""
+    (`edges`, the line's own) after the sampling edge before it, where it has one. `whole`: a run of whole lengths in
+    time and edges (each within a bit of it and half a bit of its time) is as regular - a TDM frame sync's pulse of a
+    bit, merged into its line by a bounce's view, leaves two frames between its neighbours (rust plan notes §75:
+    audio-346 + bounce:0.1). (slot, that share, the share of exactly the slot's edges: how cleanly the clock reads the
+    slots, the reading's score)"""
     lens = np.diff(at)
     vals, cnt = np.unique(lens, return_counts=True)
     slot = int(vals[np.argmax(cnt)])
@@ -134,7 +137,8 @@ def _regular(t: np.ndarray, at: np.ndarray, edges=None) -> tuple[int, float, flo
         when = np.where((j < len(e)) & (got <= when), got, when)
     dur = np.diff(when).astype(float)
     span = float(np.median(dur[lens == slot]))
-    ok = (np.abs(lens - slot) <= 1) & (np.abs(dur - span) <= span / slot / 2)
+    m = np.maximum(np.round(dur / span), 1) if whole else np.ones(len(dur))
+    ok = (np.abs(lens - m * slot) <= m) & (np.abs(dur - m * span) <= m * span / slot / 2)
     return slot, float(ok.mean()), float(cnt.max() / len(lens))
 
 
@@ -213,7 +217,7 @@ def _frame_starts(t: np.ndarray, fs: np.ndarray, fs_edges=None):
     starts = ch[fs[ch] == active]
     if len(starts) < 3:
         return None
-    frame, timed, regular = _regular(t, starts, fs_edges)
+    frame, timed, regular = _regular(t, starts, fs_edges, whole=True)
     return starts, frame, timed, regular, active
 
 

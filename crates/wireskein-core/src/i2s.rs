@@ -146,9 +146,12 @@ struct Read {
 /// them that length in time: within a bit of it in the clock's edges, and within half a bit of its time (Python's
 /// `i2s._regular`). A bit clock rebuilt through bounces gains or loses an edge now and then (WS's runs 31 to 34 edges
 /// where 32 were sent: rust plan notes §74, audio-31 + bounce:0.1), the sync's own changes keep their time: each change
-/// at the line's first change (`edges`, the line's own) after the sampling edge before it, where it has one. (slot,
-/// that share, the share of exactly the slot's edges: how cleanly the clock reads the slots, the reading's score)
-fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64, f64) {
+/// at the line's first change (`edges`, the line's own) after the sampling edge before it, where it has one. `whole`:
+/// a run of whole lengths in time and edges (each within a bit of it and half a bit of its time) is as regular - a
+/// TDM frame sync's pulse of a bit, merged into its line by a bounce's view, leaves two frames between its neighbours
+/// (rust plan notes §75: audio-346 + bounce:0.1). (slot, that share, the share of exactly the slot's edges: how
+/// cleanly the clock reads the slots, the reading's score)
+fn regular(t: &[i64], at: &[usize], edges: &[i64], whole: bool) -> (usize, f64, f64) {
     let lens: Vec<usize> = at.windows(2).map(|w| w[1] - w[0]).collect();
     let (slot, exact) = mode(&lens);
     let when: Vec<i64> = at
@@ -173,7 +176,10 @@ fn regular(t: &[i64], at: &[usize], edges: &[i64]) -> (usize, f64, f64) {
     let ok = lens
         .iter()
         .zip(&dur)
-        .filter(|&(&l, &d)| l.abs_diff(slot) <= 1 && (d - span).abs() <= span / slot.max(1) as f64 / 2.0)
+        .filter(|&(&l, &d)| {
+            let m = if whole && span > 0.0 { (d / span).round().max(1.0) as usize } else { 1 };
+            l.abs_diff(m * slot) <= m && (d - m as f64 * span).abs() <= m as f64 * span / slot.max(1) as f64 / 2.0
+        })
         .count();
     (slot, ok as f64 / lens.len().max(1) as f64, exact)
 }
@@ -183,7 +189,7 @@ fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
     if r.len() < 4 {
         return None;
     }
-    let (slot, timed, regular) = regular(t, &ch, ws_edges);
+    let (slot, timed, regular) = regular(t, &ch, ws_edges, false);
     if !(SLOT_MIN..=SLOT_MAX).contains(&slot) || timed < REGULAR {
         return None;
     }
@@ -276,7 +282,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
     if starts.len() < 3 {
         return None;
     }
-    let (frame, timed, regular) = regular(t, &starts, fs_edges);
+    let (frame, timed, regular) = regular(t, &starts, fs_edges, true);
     let two_equal = mh == ml && mh <= SLOT_MAX as f64;
     if two_equal || timed < REGULAR || !(3 * SLOT_MIN..=TDM_FRAME_MAX).contains(&frame) {
         return None;
@@ -581,5 +587,20 @@ mod tests {
         assert_eq!(r.params["slots_per_frame"], json!(4));
         assert_eq!(r.params["word_bits"], json!(24));
         assert_eq!(r.frames[2]["slots"][1], json!(rows[3][1])); // (the first frame has no FS before it)
+    }
+
+    #[test]
+    fn a_frame_sync_lost_leaves_whole_frames() {
+        // a frame sync every 64 sampling edges (10 ticks apart), one of its pulses lost to a bounce: two frames between
+        // its neighbours, as regular as a frame for TDM's sync, not for I2S's WS
+        let t: Vec<i64> = (0..2000).map(|k| 10 * k).collect();
+        let mut at: Vec<usize> = (0..20).map(|k| 64 * k).collect();
+        at.remove(7);
+        let (frame, timed, exact) = regular(&t, &at, &[], true);
+        assert_eq!(frame, 64);
+        assert_eq!(timed, 1.0);
+        assert!(exact < 1.0);
+        let (_, timed, _) = regular(&t, &at, &[], false);
+        assert!(timed < 1.0);
     }
 }

@@ -426,6 +426,38 @@ fn roles<'a>(
     (data, sel, unfit)
 }
 
+/// The data lines of a reading that its frames read as no line (Python's `staged.spi_flat_data`): busy through the
+/// frames as captured (ROLE_MIN changes or more between a frame's first and last sampling edges) and flat there in a
+/// data line's view at the reading's pace (its runs under ROLE_DATA of the period out, shortest first: fewer than
+/// ROLE_MIN changes left) - a free clock rubbed out, its crosstalk taken out with it, read as a line holding one
+/// level through every word (spixtalk/multi-94, 147: a 2 MHz clock beside a bus at 100 kHz). `t`: the reading's
+/// sampling edges, `frames`: [a, b) of them.
+fn flat_data(t: &[i64], frames: &[(usize, usize)], lines: &[&Channel]) -> bool {
+    let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
+    let diffs: Vec<f64> = b
+        .iter()
+        .flat_map(|&(x, y)| t[x..y].windows(2).map(|w| (w[1] - w[0]) as f64))
+        .collect();
+    if diffs.len() < ROLE_MIN {
+        return false;
+    }
+    let period = median(&diffs);
+    let k = ((ROLE_DATA * period + 0.5).floor() as i64).max(2);
+    let lo: Vec<i64> = b.iter().map(|&(x, _)| t[x]).collect();
+    let hi: Vec<i64> = b.iter().map(|&(_, y)| t[y - 1]).collect();
+    let inside = |e: &[i64]| {
+        e.iter()
+            .filter(|&&v| {
+                let j = lo.partition_point(|&a| a <= v);
+                j > 0 && v <= hi[j - 1]
+            })
+            .count()
+    };
+    lines
+        .iter()
+        .any(|x| inside(x.edges) >= ROLE_MIN && inside(&shortest(x.edges, k)) < ROLE_MIN)
+}
+
 pub const ROLE_SCALES: usize = 3; // a select's views: at the clock's period, and twice and four times it (up to a frame)
 pub const ROLE_SET_MAX: usize = 8; // select-like lines tried in sets at most (a target on each: `role_select_set`)
 
@@ -1338,6 +1370,14 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 }
                 for set in sets {
                     if let Some((mut c, mut p)) = read(view, clk, ck, cs, &set, g) {
+                        // (no reading with a data line its frames read as none: `flat_data`)
+                        let raw: Vec<&Channel> = set
+                            .iter()
+                            .filter_map(|d| act.iter().find(|a| a.name == d.name).copied())
+                            .collect();
+                        if flat_data(if p.rise { &ck.rises } else { &ck.falls }, &p.frames, &raw) {
+                            continue;
+                        }
                         c.params.insert("clean".into(), json!(CLEAN_NAMES[how]));
                         // each data line as the view settled it against the line as captured: settling at the
                         // clock's pace takes out what is noise to it, pulses of little time; a line made of runs that
@@ -1356,6 +1396,18 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         if kept < 1.0 {
                             c.score *= kept;
                             c.evidence.insert("data_kept".into(), json!(kept));
+                        }
+                        // and its select the same: a free clock rubbed out at the clock's pace holds every transfer
+                        // in one window as a select of a session does (spixtalk/multi-277: a 2 MHz clock's burst
+                        // over most of the capture beside a bus at 100 kHz)
+                        if let Some(s) = cs
+                            && let Some(a) = act.iter().find(|a| a.name == s.name)
+                        {
+                            let k = same_time(a, s, view.n_samples);
+                            if k < 1.0 {
+                                c.score *= k;
+                                c.evidence.insert("select_kept".into(), json!(k));
+                            }
                         }
                         // the lines its frames say are its bus's, read in their roles' views (`roles`): as sure as
                         // this reading, times the share of the time each data line added is as captured and the
@@ -2102,6 +2154,13 @@ mod tests {
         assert_eq!(data.iter().map(|d| d.0).collect::<Vec<_>>(), ["MISO"]);
         assert!(sel.is_empty());
     }
+        // a free clock of 4 ticks a period beside it, rubbed out at the bus's pace: flat through the frames in a data
+        // line's view though busy as captured, a line of no word; MISO under its pulses is no such line
+        let free: Vec<i64> = (1..n / 2).map(|k| 2 * k).collect();
+        let fc = Channel::new("F", 0, &free);
+        let mc = Channel::new("MISO", 0, &noisy);
+        assert!(flat_data(&rises, &frames, &[&fc]));
+        assert!(!flat_data(&rises, &frames, &[&mc]));
 
     #[test]
     fn roles_finds_selects_that_share_the_frames_and_one_split_by_pulses() {
