@@ -797,6 +797,7 @@ fn pattern_search_levels_edges_and_widths() {
         ],
         width: None,
         bus: None,
+        analog: None,
     })))
     .unwrap();
     s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
@@ -873,6 +874,7 @@ fn pattern_search_levels_edges_and_widths() {
             b: 0.0,
         }),
         bus: None,
+        analog: None,
     })))
     .unwrap();
     s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
@@ -891,6 +893,7 @@ fn pattern_search_levels_edges_and_widths() {
             }],
             width: Some(WidthCond { of, cmp, a, b }),
             bus: None,
+            analog: None,
         })))
         .unwrap();
         s.apply(Command::Pattern(PatternCmd::Run))?;

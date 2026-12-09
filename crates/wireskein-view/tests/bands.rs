@@ -426,6 +426,7 @@ fn a_parallel_bus_in_the_pattern_and_the_limits() {
         }],
         width: None,
         bus: Some(cnt(ValueCmp::Eq(5))),
+        analog: None,
     })))
     .unwrap();
     s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
