@@ -314,26 +314,26 @@ cycle = [["xtalk:0.3", "xtalk:0.3:01"]]   # each case clean and with crosstalk (
 [suite.spi-xtalk]
 role = "tune"
 about = "an SPI bus beside a free-running clock that takes the SPI clock's edges as crosstalk (eval/synth.py's spixtalk: one-sample pulses on 10-50 % of the clock's edges, in the edge's sample or the next; one selection around everything every other seed, the other shapes in turn): a decoy that keeps to the SPI clock as data, the shape of spivar-1036 + xtalk:0.3's wrong confirmation (rust plan notes §64, §68)"
-sources = ["gen:spixtalk[0:100]"]
+sources = ["gen:spixtalk[0:100]", "gen:spixtalk/multi[0:100]"]   # (stress multi: a target on each of 2-3 selects every seed, spixtalk-1095's shape, rust plan notes §73)
 transforms = [""]
 
 [suite.spi-xtalk-holdout]
 role = "holdout"
 about = "the same, other seeds"
-sources = ["gen:spixtalk[1000:1100]"]
+sources = ["gen:spixtalk[1000:1100]", "gen:spixtalk/multi[1000:1100]"]
 transforms = [""]
 
 [suite.spi-multi-xtalk]
 role = "tune"
 about = "spi-multi's buses (a target on each of 2-3 CS, transfers interleaved) with crosstalk on every line from its neighbour: a select under crosstalk read by no reading, its target's transfers read without a select and confirmed so - the shape of spivar-1037 + xtalk:0.3:01's wrong confirmation, which spi-shapes' ten cases of the shape did not show (rust plan notes §71, §72)"
-sources = ["gen:spimulti[0:80]"]
+sources = ["gen:spimulti[0:160]"]   # (80 more seeds: a free clock's burst away from the frames read as every target's data, spimulti-1053's shape, rust plan notes §73)
 transforms = ["xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
 
 [suite.spi-multi-xtalk-holdout]
 role = "holdout"
 about = "the same, other seeds"
-sources = ["gen:spimulti[1000:1080]"]
+sources = ["gen:spimulti[1000:1160]"]
 transforms = ["xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
 

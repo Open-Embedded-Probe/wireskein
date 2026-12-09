@@ -997,6 +997,7 @@ STRESS = {
     "freqhop": {},                     # SPI / I2C clock changes per frame (x0.25..x4)
     "baudhop": {},                     # UART baud rate switches mid-stream (x2/x4/x8)
     "nack": {},                        # I2C: 7 in 10 transactions an address no one answers (a bus scan)
+    "multi": {},                       # spixtalk: a target on each of 2-3 selects every seed (spixtalk-1095's shape)
 }
 
 
@@ -1046,7 +1047,10 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
         # an SPI bus beside a free-running clock routed next to its clock: the clock takes the SPI clock's edges as
         # crosstalk (rust plan notes §64, §68: such a line kept to the SPI clock as data and joined the bus). One
         # selection around everything every other seed (spivar-1036's shape), the other shapes in turn between
-        b.add_spi_variant(1, "session1" if seed % 2 == 0 else SPI_VARIANTS[(seed // 2) % len(SPI_VARIANTS)])
+        # (stress "multi": a target on each of 2-3 selects every seed, one in 20 seeds otherwise - spixtalk-1095's shape,
+        # where the free clock and a select made START and STOP for an I2C read on them, rust plan notes §73)
+        b.add_spi_variant(1, "multi" if stress == "multi" else "session1" if seed % 2 == 0
+                          else SPI_VARIANTS[(seed // 2) % len(SPI_VARIANTS)])
         f = float(rng.choice([100e3, 250e3, 1e6, 2e6]))
         w = b.wave("xclk", 0)
         b.decoys.append({"kind": "clock", "channel": "xclk", "freq": f, "crosstalk_from": "spi1_clk"})
