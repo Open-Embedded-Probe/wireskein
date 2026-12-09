@@ -547,6 +547,11 @@ impl Session {
                 })?;
                 to.push(before.clone());
                 f.apply(&mut self.persist.mask);
+                if undo {
+                    self.edits.mask_undone();
+                } else {
+                    self.edits.mask_redone();
+                }
             }
             c => {
                 self.apply_mask_setting(c)?;
@@ -557,6 +562,7 @@ impl Session {
                         h.undo.remove(0);
                     }
                     h.redo.clear();
+                    self.edits.made(crate::undo::Edit::Mask, None);
                 }
             }
         }
@@ -578,6 +584,7 @@ impl Session {
         if !again {
             // another recording's: its edits are not undone here
             self.mask_history = History::default();
+            self.edits.clear();
         }
         if !again && let Some(f) = doc.view_mask.as_ref().and_then(MaskFile::from_value) {
             f.apply(&mut self.persist.mask);

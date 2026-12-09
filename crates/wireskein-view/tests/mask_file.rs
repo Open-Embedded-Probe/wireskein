@@ -434,3 +434,88 @@ fn the_mask_edits_undone_and_done_again() {
     assert!(s.mask_history.redo.is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn the_edits_of_every_tool_undone_in_order() {
+    let dir = std::env::temp_dir().join(format!("wireskein-view-edits-undo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    let mut s = open_path(&path);
+    s.apply(Command::Persist(PersistCmd::Line(Some("Q".into())))).unwrap();
+    s.apply(Command::Persist(PersistCmd::Scope(Scope::Whole))).unwrap();
+    s.apply(mask(MaskCmd::On(true))).unwrap();
+    let markers = |s: &Session| -> Vec<Tick> { s.doc.as_ref().unwrap().markers.iter().map(|m| m.t).collect() };
+    let callouts = |s: &Session| s.doc.as_ref().unwrap().callouts.iter().count();
+
+    // a marker, the mask, the marker dragged (many moves: one edit), a callout
+    s.apply(Command::AddMarker {
+        t: Some(1000),
+        name: None,
+    })
+    .unwrap();
+    let id = s.doc.as_ref().unwrap().markers.iter().next().unwrap().id;
+    s.apply(mask(MaskCmd::Band(false))).unwrap();
+    for t in [1500, 2000, 3000] {
+        s.apply(Command::MoveMarker { id, t }).unwrap();
+    }
+    s.apply(Command::AddCallout {
+        t: Some(500),
+        line: None,
+        text: "a".into(),
+        range: None,
+    })
+    .unwrap();
+    assert_eq!(s.edits.undo.len(), 4);
+    // a refused edit is not one
+    assert!(
+        s.apply(Command::RemoveMarker(wireskein_view::markers::MarkerId(99)))
+            .is_err()
+    );
+    assert_eq!(s.edits.undo.len(), 4);
+
+    // undone the last first, whichever tool made it
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(callouts(&s), 0);
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(markers(&s), vec![1000]);
+    s.apply(Command::Undo).unwrap();
+    assert!(s.persist.mask.band);
+    s.apply(Command::Undo).unwrap();
+    assert!(markers(&s).is_empty());
+    assert!(s.apply(Command::Undo).is_err());
+    // done again in order; unsaved as the markers are
+    s.apply(Command::Redo).unwrap();
+    s.apply(Command::Redo).unwrap();
+    assert_eq!(markers(&s), vec![1000]);
+    assert!(!s.persist.mask.band);
+    assert!(s.unsaved().unwrap().markers);
+    // the mask's own Undo is in the same order: the edits' Redo does it again
+    s.apply(mask(MaskCmd::Undo)).unwrap();
+    assert!(s.persist.mask.band);
+    s.apply(Command::Redo).unwrap();
+    assert!(!s.persist.mask.band);
+    s.apply(Command::Redo).unwrap();
+    assert_eq!(markers(&s), vec![3000]);
+    // a new edit lets what was undone go
+    s.apply(Command::RemoveMarker(id)).unwrap();
+    assert!(s.edits.redo.is_empty());
+    assert!(s.apply(Command::Redo).is_err());
+    // by the command's name, as the keys and the palette run it (Ctrl+Z)
+    assert_eq!(s.command_for("edit.undo"), Some(Command::Undo));
+    s.apply(s.command_for("edit.undo").unwrap()).unwrap();
+    assert_eq!(markers(&s), vec![3000]);
+
+    // another recording opened: its edits are not undone here
+    let other = dir.join("b.wireskein");
+    wireskein_io::write::write(&other, &capture(), &[]).unwrap();
+    s.apply(Command::SaveMarkers).unwrap();
+    s.apply(Command::OpenPath {
+        path: other.to_string_lossy().into(),
+        part: 0,
+    })
+    .unwrap();
+    assert!(s.edits.undo.is_empty());
+    assert!(s.apply(Command::Undo).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}

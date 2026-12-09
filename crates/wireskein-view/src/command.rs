@@ -132,6 +132,10 @@ pub enum Command {
     /// the app is to close: at once, or once the question about an unsaved recording is answered
     /// (`Session::take_quit`, `Session::confirm`)
     Quit,
+    /// the last edit undone, whichever tool made it: the mask's, the markers' or the callouts' (`undo::Edits`)
+    Undo,
+    /// the edit undone last done again
+    Redo,
     /// the answer to the question about an unsaved recording (`Session::confirm`)
     Unsaved(crate::session::Answer),
     /// the file given back to keep (`Outcome::File`) could not be written where it came from, `origin`: it changed
@@ -1037,6 +1041,18 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "XY: one analog line against another",
         "XY: アナログの線どうし",
         None,
+    ),
+    c(
+        "edit.undo",
+        "Undo the last edit",
+        "最後の編集を取り消す",
+        Some("Ctrl+Z"),
+    ),
+    c(
+        "edit.redo",
+        "Redo the edit undone",
+        "取り消した編集をやり直す",
+        Some("Ctrl+Shift+Z"),
     ),
     c("mask.undo", "Undo the mask's last edit", "マスクの編集を取り消す", None),
     c(

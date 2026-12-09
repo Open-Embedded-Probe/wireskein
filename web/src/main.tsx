@@ -154,7 +154,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   const tgt = e.target as HTMLElement;
-  if (tgt.closest('input, textarea, select, [contenteditable]') && k !== 'Escape' && !c.ctrl) return;
+  const field = tgt.closest('input, textarea, select, [contenteditable]');
+  if (field && k !== 'Escape' && !c.ctrl) return;
+  // a field's own undo (Ctrl+Z / Ctrl+Y) is the field's, not the edits' (edit.undo)
+  if (field && c.ctrl && !c.alt && /^[zy]$/i.test(k)) return;
   // a symbol typed with Shift ("?") is bound without it
   let use = c;
   if (!bound.has(chordText(c)) && c.shift && k.length === 1 && !/[A-Z0-9]/.test(k)) use = { ...c, shift: false };

@@ -164,6 +164,13 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("persist.sweeps", "Sweeps", "重ねた数"),
     // the mask test (on the persistence panel)
     ("mask.on", "Mask test", "マスクの試験"),
+    ("edit.no_undo", "Nothing to undo", "取り消す編集はありません"),
+    ("edit.no_redo", "Nothing to redo", "やり直す編集はありません"),
+    (
+        "edit.other_recording",
+        "That edit was of another recording",
+        "その編集は別の記録のものです",
+    ),
     ("mask.undo", "Undo", "取り消す"),
     ("mask.redo", "Redo", "やり直す"),
     (

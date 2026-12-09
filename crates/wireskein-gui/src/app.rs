@@ -949,6 +949,10 @@ impl App {
                 if typing && !(c.ctrl || c.alt || k == egui::Key::Escape) {
                     break;
                 }
+                // a field's own undo (Ctrl+Z / Ctrl+Y) is the field's, not the edits' (edit.undo)
+                if typing && c.ctrl && !c.alt && matches!(k, egui::Key::Z | egui::Key::Y) {
+                    break;
+                }
                 if let Some(cmd) = self.s.command_for_key(&c) {
                     self.ctx().run(cmd);
                     break;

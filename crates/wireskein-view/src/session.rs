@@ -273,6 +273,8 @@ pub struct Session {
     pub auto: crate::automation::Automation,
     /// the mask's edits to undo and do again (`MaskCmd::Undo` / `Redo`)
     pub mask_history: crate::mask::History,
+    /// the edits of every tool to undo and do again, in order (`Command::Undo` / `Redo`; `undo`)
+    pub edits: crate::undo::Edits,
     pub(crate) confirm: Option<Confirm>,
     /// a capture's recording waiting for the answer about the one open (`Then::OpenCaptured`)
     pub(crate) captured: Option<Document>,
@@ -361,6 +363,7 @@ impl Session {
             analysis_gen: 0,
             auto: Default::default(),
             mask_history: Default::default(),
+            edits: Default::default(),
             confirm: None,
             captured: None,
             discard_ok: None,
@@ -1007,6 +1010,8 @@ impl Session {
             "xy.show" => Command::Ui(UiAction::ShowXy),
             "persist.show" => Command::Ui(UiAction::ShowPersist),
             "auto.show" => Command::Ui(UiAction::ShowAuto),
+            "edit.undo" => Command::Undo,
+            "edit.redo" => Command::Redo,
             "mask.undo" => Command::Persist(crate::persist::PersistCmd::Mask(crate::mask::MaskCmd::Undo)),
             "mask.redo" => Command::Persist(crate::persist::PersistCmd::Mask(crate::mask::MaskCmd::Redo)),
             "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
@@ -2700,13 +2705,13 @@ impl Session {
         if self.recording {
             self.log.push(cmd.clone());
         }
-        let r = self.apply_inner(cmd);
+        let r = self.apply_journaled(cmd);
         self.last_error = r.as_ref().err().cloned();
         self.refresh_stats();
         r
     }
 
-    fn apply_inner(&mut self, cmd: Command) -> Result<Outcome, String> {
+    pub(crate) fn apply_inner(&mut self, cmd: Command) -> Result<Outcome, String> {
         use Command as C;
         if self.captured.is_some() && self.lets_go(&cmd) {
             // a capture's recording waits for the answer about the one open
@@ -2729,6 +2734,8 @@ impl Session {
         }
         match cmd {
             C::Quit => self.quit = true,
+            // the journal's (`undo`), here only when one waited for the answer about an unsaved recording
+            c @ (C::Undo | C::Redo) => return self.apply_journaled(c),
             C::Unsaved(a) => return self.answer(a),
             C::OpenPath { path, part } => {
                 #[cfg(feature = "native")]
