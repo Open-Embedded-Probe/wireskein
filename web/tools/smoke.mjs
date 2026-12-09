@@ -41,11 +41,42 @@ if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
   console.error('no dist/: build the app first (./build.sh)');
   process.exit(2);
 }
+// what the test leaves running or on the disk, ended and removed however it ends (an exception on the way, a time
+// out, Ctrl+C): the static server, `wireskein gui`, the browser, the temporary directories
+const children = new Set();
+const temps = new Set();
+let browserProc = null;
+function cleanUp() {
+  for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill();
+  children.clear();
+  browserProc?.kill('SIGKILL');
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+  temps.clear();
+}
+process.on('exit', cleanUp);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130));
+/** A temporary directory, removed at the end. */
+function tempDir(prefix) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.add(d);
+  return d;
+}
+/** A program started, ended at the end. */
+function start(cmd, argv, opts) {
+  const c = spawn(cmd, argv, opts);
+  children.add(c);
+  c.on('exit', () => children.delete(c));
+  return c;
+}
+
 const port = 18000 + Math.floor(Math.random() * 1000);
-const server = spawn(process.execPath, [path.join(here, 'serve.mjs'), '--port', String(port), '--files', path.join(here, '..', '..', 'tests', 'data')], {
+const server = start(process.execPath, [path.join(here, 'serve.mjs'), '--port', String(port), '--files', path.join(here, '..', '..', 'tests', 'data')], {
   stdio: ['ignore', 'pipe', 'inherit'],
 });
-await new Promise((r) => server.stdout.once('data', r));
+await new Promise((r, j) => {
+  server.stdout.once('data', r);
+  server.once('exit', (c) => j(new Error(`serve.mjs ended before it served (${c})`)));
+});
 const base = `http://127.0.0.1:${port}/`;
 
 const problems = [];
@@ -60,14 +91,13 @@ const browser = await puppeteer.launch({
   defaultViewport: { width: 1400, height: 860 },
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-popup-blocking'],
 });
+browserProc = browser.process();
 const kill = () => {
   server.kill();
   return browser.close();
 };
 setTimeout(() => {
   console.log(`timed out after ${timeoutS} s; so far:\n${problems.join('\n')}`);
-  server.kill();
-  browser.process()?.kill('SIGKILL');
   process.exit(1);
 }, timeoutS * 1000).unref();
 
@@ -609,7 +639,7 @@ function check(ok, what) {
   const views = await until(() => page.evaluate(() => document.querySelectorAll('.canvas-box').length === 2 && 2));
   check(views === 2, 'mixed-1: two waveform views (layout=two)');
   const client = await page.createCDPSession();
-  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  const dl = tempDir('wsk-smoke-');
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   await page.evaluate(() => [...document.querySelectorAll('.list .bar button')].find((b) => b.textContent === 'CSV')?.click());
   const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
@@ -628,7 +658,7 @@ function check(ok, what) {
   const nClaims = () => page.evaluate(() => window.__wsk.state()?.claims?.claims?.length ?? -1);
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
   const client = await page.createCDPSession();
-  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  const dl = tempDir('wsk-smoke-');
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   const clickText = (sel, text) =>
     page.evaluate((sel, text) => {
@@ -680,7 +710,7 @@ function check(ok, what) {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'unsaved');
   check(await until(async () => (await colours(page)) > 4), 'unsaved: the waveform is drawn');
   const client = await page.createCDPSession();
-  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  const dl = tempDir('wsk-smoke-');
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   const box = await (await page.$('.canvas-box')).boundingBox();
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
@@ -945,7 +975,7 @@ function check(ok, what) {
   check(await until(async () => (await colours(page)) > 4), 'tables: the waveform is drawn');
   const S = (f, ...a) => page.evaluate(f, ...a);
   const client = await page.createCDPSession();
-  const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+  const dl = tempDir('wsk-smoke-');
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
   const downloaded = (end) => until(() => fs.readdirSync(dl).find((f) => f.endsWith(end) && !f.endsWith('.crdownload')));
   // autoset on a recording of digital lines only: by the first one shown's rising edges (D0's period is longer than
@@ -1104,7 +1134,7 @@ function check(ok, what) {
   check(await until(() => S(() => window.__wsk.state()?.analysis_range === null)), 'range: all of the part again');
   check(!!(await until(() => S((n) => (window.__wsk.state()?.claims?.claims?.length ?? 0) === n, nClaims))), 'range: the claims as before');
   // device packs chosen in the browser: read by the analysis, kept for the next time
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-defs-'));
+  const dir = tempDir('wsk-defs-');
   const sht = fs.readFileSync(path.join(here, '..', '..', 'src', 'wireskein', 'decl', 'devices', 'i2c', 'sensirion', 'sht30.toml'), 'utf8');
   fs.writeFileSync(path.join(dir, 'acme30.toml'), sht.replace('"SHT30"', '"ACME30"'));
   await S(() => window.__wsk.showPanel('analysis'));
@@ -1151,12 +1181,12 @@ function check(ok, what) {
 // and a note and saved back in place (read back with Python), a run opened with its verification, its verdicts
 // marked into its capture and listed with the capture alone, two recordings compared from the list's choice
 if (python) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-gui-'));
+  const tmp = tempDir('wsk-smoke-gui-');
   const data = path.join(here, '..', '..', 'tests', 'data');
   fs.copyFileSync(path.join(data, 'examples', 'mixed-1.wireskein'), path.join(tmp, 'kept.wireskein'));
   fs.copyFileSync(path.join(data, 'examples', 'mixed-0.wireskein'), path.join(tmp, 'other.wireskein'));
   fs.cpSync(path.join(data, 'i2c_bench', 'x035_100k'), path.join(tmp, 'run1'), { recursive: true });
-  const gui = spawn(python, ['-m', 'wireskein', 'gui', tmp, '--no-browser'], {
+  const gui = start(python, ['-m', 'wireskein', 'gui', tmp, '--no-browser'], {
     stdio: ['ignore', 'pipe', 'inherit'],
     env: { ...process.env, WIRESKEIN_WEB_DIR: path.join(here, '..', 'dist') },
   });
@@ -1229,7 +1259,7 @@ if (python) {
     // asks; cancel keeps it unsaved, "download" leaves the file as the other tool wrote it, overwrite writes
     const other = path.join(tmp, 'other.wireskein');
     const client = await page.createCDPSession();
-    const dl = fs.mkdtempSync(path.join(os.tmpdir(), 'wsk-smoke-'));
+    const dl = tempDir('wsk-smoke-');
     await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
     await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
