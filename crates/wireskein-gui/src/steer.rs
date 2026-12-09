@@ -445,9 +445,9 @@ fn row_lines(ui: &mut egui::Ui, cx: &Ctx, r: &wireskein_view::drafts::DraftRow) 
     }
 }
 
-/// The analysis settings: the definitions directories (their device packs and protocol tables read, each table with
-/// what it did; what only Python's wireskein reads said so), and the analysis carried out (the document, the
-/// annotation rows in the file).
+/// The analysis settings: the definitions directories (their device packs, protocol tables and marker dialects read,
+/// each table and dialect with what it did), and the analysis carried out (the document, the annotation rows in the
+/// file).
 pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let mut dirs: Vec<String> = cx.s.definitions.iter().map(|d| d.dir.clone()).collect();
@@ -477,13 +477,6 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
         for r in tables.get(i).into_iter().flatten() {
             ui.label(RichText::new(&r.path).monospace().small());
             row_lines(ui, cx, r);
-        }
-        if !d.python_only.is_empty() {
-            ui.label(
-                RichText::new(format!("{}: {}", tr(cx, "ui.python_only"), d.python_only.join(", ")))
-                    .color(pal.warn)
-                    .small(),
-            );
         }
     }
     if let Some(i) = remove {

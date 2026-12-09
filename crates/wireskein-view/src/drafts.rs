@@ -17,7 +17,12 @@
 //!   kept in the part (`"tables"`: `Analysis::tables`). A bus a table holds on is raised as Python's analyze raises
 //!   it (its score by the table's support, its margin as much, its verdict made again: [`raise`]). A [`TablesProvider`] set stands in for the core (the desktop
 //!   app's `WIRESKEIN_TABLES=python`: Python's `python -m wireskein.tables --serve`, `drafts_process`, to compare).
-//! - **Marker dialects** read a test's log lines, not the analysis: kept and checked, not put on anything here.
+//! - **Marker dialects** read the marker lines a DUT or a tool sends on a UART (docs/markers.md §3.2): after the
+//!   tables, the analysis job finds the marker stream among the UART buses of the part with WireSkein's `heading` and
+//!   the dialects in use, as `wireskein --definitions DIR segments` does (`wireskein_analysis::segments::find`), and
+//!   puts its segments on that bus as layers, a level each ([`markers_on`]); what each dialect did is kept in the part
+//!   (`"segments"`: `Analysis::segments`). Not in what is written out (the analysis document has no segments: they
+//!   are `wireskein segments`'s). Nothing is done without a dialect of the user's.
 //!
 //! The request and its answer (`wireskein-tables/1`, `wireskein_core::declared`, src/wireskein/tables.py):
 //!
@@ -46,6 +51,10 @@ pub const SHOWN: f64 = 0.3;
 pub const FORMAT: &str = "wireskein-tables/1";
 /// The key of analyze's hints the protocol tables ride in, to the analysis job (taken out before the engine).
 pub const HINTS_KEY: &str = "protocol_tables";
+/// The key of analyze's hints the marker dialects ride in, as the tables do.
+pub const DIALECTS_KEY: &str = "marker_dialects";
+/// The actions of a marker dialect's lines (docs/markers.md §4).
+pub const ACTIONS: [&str; 5] = ["heading", "begin", "end", "point", "attr"];
 /// The buses a protocol table rides on (Python's `_declared`: byte streams, frames, a UART pair).
 pub const OVER: [&str; 7] = ["uart", "spi", "i2c", "can", "lin", "dmx512", "uart_pair"];
 /// The lowest layers of a bus a table reads (the analysis format's).
@@ -166,6 +175,24 @@ pub fn check(path: &str, text: &str) -> Result<DraftKind, String> {
                 .and_then(|v| v.get("name"))
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| format!("{path}: [dialect] has no name"))?;
+            if !owner_name(name) {
+                return Err(format!(
+                    "{path}: a marker dialect's name is its owner's namespace and its own, owner.name (lowercase \
+                     letters, digits and _): {name:?}"
+                ));
+            }
+            let markers = doc.get("marker").and_then(|v| v.as_array());
+            if markers.is_none_or(|m| m.is_empty()) {
+                return Err(format!("{path}: no [[marker]]"));
+            }
+            for m in markers.into_iter().flatten() {
+                let a = m.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                if !ACTIONS.contains(&a) {
+                    return Err(format!("{path}: a marker's action is one of {}: {a:?}", ACTIONS.join(", ")));
+                }
+            }
+            // its patterns as the segments read them (Rust's regex)
+            dialect_json(&doc).map_err(|e| format!("{path}: {e}"))?;
             Ok(DraftKind::Markers { name: name.into() })
         }
         _ => Err(format!(
@@ -217,25 +244,252 @@ pub fn definitions(drafts: &[DefinitionFile]) -> Option<crate::hints::Definition
 pub fn place(path: &str) -> &str {
     let mut it = path.rmatch_indices('/');
     match (it.next(), it.next()) {
-        (Some(_), Some((i, _))) if path[i + 1..].starts_with("protocols/") => &path[i + 1..],
+        (Some(_), Some((i, _))) if path[i + 1..].starts_with("protocols/") || path[i + 1..].starts_with("markers/") => {
+            &path[i + 1..]
+        }
         _ => path,
     }
+}
+
+/// A marker dialect's table as the segments take it (`wireskein_analysis::segments::dialects`): its name and the
+/// dialect ready to match, or why not (a pattern Rust's regex does not read).
+fn dialect_json(doc: &toml::Table) -> Result<wireskein_analysis::segments::Dialect, String> {
+    let name = doc
+        .get("dialect")
+        .and_then(|v| v.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("?")
+        .to_string();
+    let v = serde_json::to_value(doc).map_err(|e| e.to_string())?;
+    let mut m = Map::new();
+    m.insert(name, v);
+    wireskein_analysis::segments::dialects(&Value::Object(m))?
+        .pop()
+        .ok_or_else(|| "no dialect".to_string())
+}
+
+/// The marker dialects among the drafts (those checked).
+pub fn dialects(drafts: &[DefinitionFile]) -> Vec<DefinitionFile> {
+    drafts
+        .iter()
+        .filter(|d| matches!(check(&d.path, &d.text), Ok(DraftKind::Markers { .. })))
+        .cloned()
+        .collect()
+}
+
+/// The marker dialects a job carries taken out of analyze's hints.
+pub fn take_dialects(hints: &mut Value) -> Vec<DefinitionFile> {
+    hints
+        .as_object_mut()
+        .and_then(|m| m.remove(DIALECTS_KEY))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// What the marker dialects did on a part: each one read or not, and the marker stream found.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MarkersRun {
+    pub dialects: Vec<DialectRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<MarkersFound>,
+}
+
+/// A dialect given: its name, or why it was not used.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DialectRead {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The marker stream found (`segments::find`): on which bus, read with which dialect, how much.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MarkersFound {
+    /// the claim the stream is on, and it as said ("uart data=D0")
+    pub claim: usize,
+    pub bus: String,
+    pub dialect: String,
+    /// its lines of text, those that are markers
+    pub lines: usize,
+    pub markers: usize,
+    pub segments: usize,
+    /// the problems the segments have (not closed, an end of another's; docs/markers.md §1)
+    pub problems: usize,
+}
+
+/// The marker dialects run on an analysis document's first part (in place): WireSkein's `heading` and these (in
+/// their order; one whose name came before refused) given to `segments::find` over the part's UART buses (their
+/// `bytes` and `baud`, as `wireskein segments` reads them); the segments of the stream found put on its bus as layers,
+/// one a level (`"<dialect> <level>"`, each segment a message from the end of its marker line to the start of the one
+/// that closes it, its path as its text, `warn` with its problems); what was done kept as the part's `"segments"`.
+pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_ticks: i64) {
+    use wireskein_analysis::segments;
+    if dialects.is_empty() {
+        return;
+    }
+    let Some(part) = doc
+        .get_mut("parts")
+        .and_then(|p| p.as_array_mut())
+        .and_then(|a| a.first_mut())
+    else {
+        return;
+    };
+    let mut ds = segments::dialects(&segments::heading()).unwrap_or_default();
+    let mut run = MarkersRun::default();
+    for f in dialects {
+        let got = check(place(&f.path), &f.text).and_then(|_| {
+            let doc: toml::Table = toml::from_str(&f.text).map_err(|e| e.message().to_string())?;
+            let d = dialect_json(&doc)?;
+            match ds.iter().any(|x| x.name == d.name) {
+                true => Err(format!("{}: {} is declared twice", f.path, d.name)),
+                false => Ok(d),
+            }
+        });
+        run.dialects.push(match got {
+            Ok(d) => {
+                let r = DialectRead {
+                    path: f.path.clone(),
+                    name: Some(d.name.clone()),
+                    error: None,
+                };
+                ds.push(d);
+                r
+            }
+            Err(e) => DialectRead {
+                path: f.path.clone(),
+                name: None,
+                error: Some(e),
+            },
+        });
+    }
+    let claims = part["claims"].as_array().cloned().unwrap_or_default();
+    let empty = Map::new();
+    let at: Vec<usize> = (0..claims.len())
+        .filter(|&i| {
+            let c = &claims[i];
+            c["protocol"] == "uart"
+                && c.get("bus").is_none_or(|b| b.is_null())
+                && c["roles"]["data"].is_string()
+                && c["layers"].is_object()
+        })
+        .collect();
+    let us: Vec<segments::Uart> = at
+        .iter()
+        .map(|&i| segments::Uart {
+            pin: claims[i]["roles"]["data"].as_str().unwrap_or(""),
+            layers: claims[i]["layers"].clone(),
+            params: claims[i]["params"].as_object().unwrap_or(&empty),
+        })
+        .collect();
+    if let Some(f) = segments::find(&us, &ds, tick_hz, n_ticks, None)
+        && let Some(k) = us.iter().position(|u| u.pin == f.pin).map(|j| at[j])
+    {
+        let d = &ds[f.dialect];
+        let t = &f.tree;
+        let mut levels: Vec<(String, Vec<Value>)> = vec![];
+        for i in t.walk().into_iter().filter(|&i| t.segs[i].kind != "root") {
+            let g = &t.segs[i];
+            let level = match &g.level {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            };
+            let name = format!("{} {level}", d.name);
+            let path = t.path(i);
+            let mut text = path.clone();
+            if !g.attrs.is_empty() {
+                text += &format!(" {}", Value::Object(g.attrs.clone()));
+            }
+            let end = g.end.unwrap_or(n_ticks);
+            let mut m = json!({"s": g.begin, "e": (end - 1).max(g.begin), "path": path, "text": text});
+            if !g.issues.is_empty() {
+                let kinds: Vec<&str> = g.issues.iter().filter_map(|x| x["kind"].as_str()).collect();
+                m["text"] = json!(format!("{text} ({})", kinds.join(", ")));
+                m["level"] = json!("warn");
+                m["issues"] = json!(g.issues);
+            }
+            match levels.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, v)) => v.push(m),
+                None => levels.push((name, vec![m])),
+            }
+        }
+        if let Some(l) = part["claims"]
+            .get_mut(k)
+            .and_then(|c| c["layers"].as_object_mut())
+        {
+            for (name, msgs) in levels {
+                l.insert(name, json!({ "messages": msgs }));
+            }
+        }
+        run.found = Some(MarkersFound {
+            claim: k,
+            bus: bus_text(&claims[k]),
+            dialect: d.name.clone(),
+            lines: f.lines,
+            markers: f.markers,
+            segments: t.segs.len() - 1,
+            problems: t.segs.iter().map(|s| s.issues.len()).sum(),
+        });
+    }
+    part["segments"] = serde_json::to_value(&run).unwrap_or(Value::Null);
+}
+
+/// What a dialect did on a part, as its row says it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum DialectOutcome {
+    /// not used: why
+    Error { error: String },
+    /// the marker stream here is read with it
+    Chosen { found: MarkersFound },
+    /// the marker stream here is read with another dialect
+    Other { dialect: String },
+    /// no marker stream here
+    Nothing,
+}
+
+fn dialect_outcome(run: &MarkersRun, path: &str) -> Option<DialectOutcome> {
+    let r = run.dialects.iter().find(|d| d.path == path)?;
+    Some(match (&r.error, &r.name, &run.found) {
+        (Some(e), _, _) => DialectOutcome::Error { error: e.clone() },
+        (None, Some(n), Some(f)) if f.dialect == *n => DialectOutcome::Chosen { found: f.clone() },
+        (None, _, Some(f)) => DialectOutcome::Other {
+            dialect: f.dialect.clone(),
+        },
+        _ => DialectOutcome::Nothing,
+    })
 }
 
 /// The protocol tables of a definitions directory as the settings list them under it: each its place, what it is
 /// (or why it is not read) and what it did on this analysis (its outcome found by its path among the tables run).
 pub fn table_rows(d: &crate::hints::Definitions, analysis: Option<&crate::analysis::Analysis>) -> Vec<DraftRow> {
-    let run = crate::hints::protocol_tables(std::slice::from_ref(d));
-    d.tables
+    let one = std::slice::from_ref(d);
+    let tables = d
+        .tables
         .iter()
-        .zip(run)
+        .zip(crate::hints::protocol_tables(one))
         .map(|(t, r)| DraftRow {
             path: t.path.clone(),
             kind: check(&t.path, &t.text),
             run: analysis.and_then(|a| a.tables.iter().find(|x| x.path == r.path).cloned()),
             found_on: vec![],
-        })
-        .collect()
+            dialect: None,
+        });
+    let dialects = d
+        .dialects
+        .iter()
+        .zip(crate::hints::marker_dialects(one))
+        .map(|(t, r)| DraftRow {
+            path: t.path.clone(),
+            kind: check(&t.path, &t.text),
+            run: None,
+            found_on: vec![],
+            dialect: analysis
+                .and_then(|a| a.segments.as_ref())
+                .and_then(|s| dialect_outcome(s, &r.path)),
+        });
+    tables.chain(dialects).collect()
 }
 
 /// The protocol tables among the drafts (those checked).
@@ -566,6 +820,9 @@ pub struct DraftRow {
     /// a device pack's device found on these buses (the claims' titles)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub found_on: Vec<String>,
+    /// a marker dialect's outcome on the part analysed (None: not analysed with it yet)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<DialectOutcome>,
 }
 
 /// The drafts as the settings list them, with what they did on this analysis.
@@ -584,11 +841,16 @@ pub fn rows(drafts: &[DefinitionFile], analysis: Option<&crate::analysis::Analys
                     .collect(),
                 _ => vec![],
             };
+            let dialect = match (&kind, analysis.and_then(|a| a.segments.as_ref())) {
+                (Ok(DraftKind::Markers { .. }), Some(s)) => dialect_outcome(s, &d.path),
+                _ => None,
+            };
             DraftRow {
                 path: d.path.clone(),
                 kind,
                 run,
                 found_on,
+                dialect,
             }
         })
         .collect()
@@ -611,7 +873,35 @@ impl DraftRow {
         let mut out = vec![];
         match &self.kind {
             Err(e) => out.push((Tone::Fail, e.clone())),
-            Ok(DraftKind::Markers { name }) => out.push((Tone::Dim, format!("{name}: {}", tr("ui.draft_markers")))),
+            Ok(DraftKind::Markers { name }) => {
+                out.push((Tone::Dim, format!("{} {name}", tr("ui.draft_dialect"))));
+                match &self.dialect {
+                    None => out.push((Tone::Dim, tr("ui.draft_waiting"))),
+                    Some(DialectOutcome::Error { error }) => out.push((Tone::Fail, error.clone())),
+                    Some(DialectOutcome::Nothing) => out.push((Tone::Dim, tr("ui.segments_none"))),
+                    Some(DialectOutcome::Other { dialect }) => {
+                        out.push((Tone::Dim, format!("{} ({dialect})", tr("ui.segments_other"))))
+                    }
+                    Some(DialectOutcome::Chosen { found: f }) => {
+                        out.push((
+                            Tone::Pass,
+                            format!(
+                                "{}: {}: {} {}, {} / {} {}",
+                                tr("ui.draft_found"),
+                                f.bus,
+                                f.segments,
+                                tr("ui.segments"),
+                                f.markers,
+                                f.lines,
+                                tr("ui.marker_lines")
+                            ),
+                        ));
+                        if f.problems > 0 {
+                            out.push((Tone::Warn, format!("{}: {}", tr("ui.segment_problems"), f.problems)));
+                        }
+                    }
+                }
+            }
             Ok(DraftKind::Device { bus, name }) => {
                 out.push((Tone::Dim, format!("{} {name} ({bus})", tr("ui.draft_device"))));
                 if self.found_on.is_empty() {
@@ -635,7 +925,7 @@ impl DraftRow {
                         }
                         for o in &r.on {
                             let mut t = format!(
-                                "{}: {} ✓ {} ✗, {} msg, {:.2}",
+                                "{}: {} ✓ {} ×, {} msg, {:.2}",
                                 o.bus, o.passed, o.failed, o.messages, o.score
                             );
                             if !o.shown {
@@ -665,7 +955,7 @@ impl DraftRow {
 }
 
 /// A starting point for a draft: its key (`ui.draft_*`), its path and text.
-pub const TEMPLATES: [(&str, &str, &str); 3] = [
+pub const TEMPLATES: [(&str, &str, &str); 4] = [
     (
         "ui.draft_frame",
         "protocols/link.toml",
@@ -726,6 +1016,37 @@ name = "WHO_AM_I"
 [[register]]
 address = 0x10
 name = "DATA"
+"#,
+    ),
+    (
+        "ui.draft_dialect",
+        "markers/cases.toml",
+        r#"# Marker lines sent on a UART read as segments (docs/markers.md §4)
+format = "wireskein-marker-dialect/1"
+
+[dialect]
+name = "my.cases"
+levels = ["case", "phase"]
+
+[[marker]]
+pattern = '^CASE_BEGIN (?P<name>.+)$'
+action = "begin"
+level = "case"
+
+[[marker]]
+pattern = '^CASE_END (?P<name>.+)$'
+action = "end"
+level = "case"
+
+[[marker]]
+pattern = '^PHASE (?P<name>\S+)'
+action = "point"
+level = "phase"
+
+[[marker]]
+pattern = '^RESULT (?P<value>.+)$'
+action = "attr"
+key = "result"
 "#,
     ),
 ];
@@ -841,7 +1162,8 @@ mod tests {
                 path: "protocols/link.toml".into(),
                 kind: check(TEMPLATES[0].1, TEMPLATES[0].2),
                 run: Some(runs[0].clone()),
-                found_on: vec![]
+                found_on: vec![],
+                dialect: None,
             }
             .lines(crate::text::Lang::En)[1]
                 .1

@@ -1,5 +1,5 @@
 // The definitions the analysis reads, chosen in the browser as the desktop app's settings take a directory: a
-// definitions directory (its `devices/` packs read and `protocols/` tables run here; `markers/` are Python's) or packs
+// definitions directory (its `devices/` packs read, `protocols/` tables and `markers/` dialects run here) or packs
 // chosen alone. Their texts go to the core (`SetDefinitionFiles`: crates/wireskein-view hints.rs reads them as it
 // reads a directory on a disk), to every tab, and are kept in this browser's storage so the page reads them again
 // when it opens.

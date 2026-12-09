@@ -393,6 +393,8 @@ pub struct AnalysisWork {
     hints: Value,
     /// the protocol tables written in the app, run after the engine (`crate::drafts`; taken out of the hints)
     tables: Vec<crate::hints::DefinitionFile>,
+    /// the marker dialects in use, run after the tables (`crate::drafts::markers_on`; taken out of the hints)
+    dialects: Vec<crate::hints::DefinitionFile>,
     out: Option<Analysis>,
 }
 
@@ -400,10 +402,12 @@ impl AnalysisWork {
     /// hints: analyze's, and the protocol tables to run after it (`drafts::HINTS_KEY`, not given to the engine).
     pub fn new(input: PartInput, mut hints: Value) -> Self {
         let tables = crate::drafts::take_tables(&mut hints);
+        let dialects = crate::drafts::take_dialects(&mut hints);
         AnalysisWork {
             input,
             hints,
             tables,
+            dialects,
             out: None,
         }
     }
@@ -456,6 +460,8 @@ impl AnalysisWork {
             let pr = crate::drafts::provider();
             crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
         }
+        // the marker dialects: the marker stream's segments on its UART bus (not in what is written out)
+        crate::drafts::markers_on(&mut doc, &self.dialects, p.tick_hz, p.n_ticks);
         Ok(doc)
     }
 }
@@ -477,6 +483,11 @@ impl Work for AnalysisWork {
             && let Some(m) = hints.as_object_mut()
         {
             m.insert(crate::drafts::HINTS_KEY.into(), json!(self.tables));
+        }
+        if !self.dialects.is_empty()
+            && let Some(m) = hints.as_object_mut()
+        {
+            m.insert(crate::drafts::DIALECTS_KEY.into(), json!(self.dialects));
         }
         Some(self.input.with(json!({"analyze": hints})))
     }

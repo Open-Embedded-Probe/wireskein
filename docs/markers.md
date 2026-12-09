@@ -99,3 +99,7 @@ pattern = '^RESULT (?P<value>.+)$'
 action = "attr"
 key = "result"
 ```
+
+## 5. In the apps
+
+Both apps read the marker lines of a recording's UART buses with the marker dialects in use: a definitions directory's `markers/` chosen in the analysis settings, and those written in the app (*Written here*, a template from §4's example). As `wireskein --definitions DIR segments FILE` does, the stream is the UART bus and the dialect (WireSkein's `heading` among them) whose lines match the most, and its segments become layers of that bus, one a level (`my.cases case`, `heading 2`): each segment from the end of its marker line to the start of the one that closes it, its path as its text, its attributes after it, a problem in warn. Each dialect's row says which bus its segments are on, or the dialect the marker lines here are read with. Nothing is done while no dialect of yours is in use, and the segments are not in the analysis or the annotations the app writes out (the segments document is `wireskein segments`'s). A dialect's name is its owner's and its own (`owner.name`), its patterns are Rust's `regex` (no look-around or back-references).

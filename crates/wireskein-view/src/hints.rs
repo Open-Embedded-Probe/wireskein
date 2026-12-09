@@ -198,20 +198,21 @@ pub fn from_analyze(v: &Value) -> Vec<Hint> {
     out
 }
 
-/// A definitions directory as the analysis here reads it: its device packs (`devices/`) and its protocol tables
-/// (`protocols/*.toml`, run by the core's `wireskein_core::declared` after the engine: `crate::drafts`) are read; its
-/// marker dialects (`markers/*.toml`) are read by Python's wireskein only (docs/interface.md §6), and said so.
+/// A definitions directory as the analysis here reads it: its device packs (`devices/`), its protocol tables
+/// (`protocols/*.toml`, run by the core's `wireskein_core::declared` after the engine) and its marker dialects
+/// (`markers/*.toml`, the marker lines of the UART buses read as segments): `crate::drafts`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Definitions {
     pub dir: String,
     /// its `devices/`, when it has one
     pub devices: Option<String>,
-    /// what it holds that only Python's wireskein reads ("markers/acme.toml")
-    pub python_only: Vec<String>,
     /// its protocol tables, each its path in the directory (`protocols/acme.toml`) and its text, as read when it was
     /// added (a directory on a disk read again when the analysis is run again: `Command::Analyze`)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<DefinitionFile>,
+    /// its marker dialects (`markers/acme.toml`), as its tables are
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialects: Vec<DefinitionFile>,
     /// why it cannot be used (not a directory, tables at its top); None: it is used
     pub error: Option<String>,
     /// its device packs as read without a disk ([`definitions_from_files`]: the web app), each its path under
@@ -240,14 +241,13 @@ pub struct DefinitionFile {
 }
 
 /// A definitions directory made of files read somewhere without a disk, as [`definitions`] reads one on a disk: its
-/// `devices/` packs and `protocols/` tables kept (with their texts), its `markers/` said to be Python's, tables at
-/// its top refused. A device pack at its top (a pack chosen alone) is read as one under its bus's folder.
+/// `devices/` packs, `protocols/` tables and `markers/` dialects kept (with their texts), tables at its top refused. A device pack at its top (a pack chosen alone) is read as one under its bus's folder.
 pub fn definitions_from_files(name: &str, files: &[DefinitionFile]) -> Definitions {
     let mut d = Definitions {
         dir: name.to_string(),
         devices: None,
-        python_only: vec![],
         tables: vec![],
+        dialects: vec![],
         error: None,
         packs: vec![],
         from_files: true,
@@ -270,13 +270,14 @@ pub fn definitions_from_files(name: &str, files: &[DefinitionFile]) -> Definitio
             && (sub == "protocols" || sub == "markers")
             && !file.contains('/')
         {
+            let file = DefinitionFile {
+                path: path.to_string(),
+                text: f.text.clone(),
+            };
             if sub == "protocols" {
-                d.tables.push(DefinitionFile {
-                    path: path.to_string(),
-                    text: f.text.clone(),
-                });
+                d.tables.push(file);
             } else {
-                d.python_only.push(path.to_string());
+                d.dialects.push(file);
             }
         }
     }
@@ -289,11 +290,12 @@ pub fn definitions_from_files(name: &str, files: &[DefinitionFile]) -> Definitio
         ));
         d.packs.clear();
         d.tables.clear();
+        d.dialects.clear();
         return d;
     }
-    d.python_only.sort();
     d.packs.sort();
     d.tables.sort_by(|a, b| a.path.cmp(&b.path));
+    d.dialects.sort_by(|a, b| a.path.cmp(&b.path));
     if !d.packs.is_empty() {
         d.devices = Some(format!("{name}/devices"));
     }
@@ -323,8 +325,8 @@ pub fn definitions(dir: &str) -> Definitions {
     let mut d = Definitions {
         dir: dir.to_string(),
         devices: None,
-        python_only: vec![],
         tables: vec![],
+        dialects: vec![],
         error: None,
         packs: vec![],
         from_files: false,
@@ -357,15 +359,20 @@ pub fn definitions(dir: &str) -> Definitions {
             ));
             return d;
         }
-        d.python_only
-            .extend(tomls(&p.join("markers")).into_iter().map(|f| format!("markers/{f}")));
-        for f in tomls(&p.join("protocols")) {
-            // a file that cannot be read is said so where it runs (the core: not a table)
-            let text = std::fs::read_to_string(p.join("protocols").join(&f)).unwrap_or_default();
-            d.tables.push(DefinitionFile {
-                path: format!("protocols/{f}"),
-                text,
-            });
+        for sub in ["protocols", "markers"] {
+            for f in tomls(&p.join(sub)) {
+                // a file that cannot be read is said so where it is used (not a table)
+                let text = std::fs::read_to_string(p.join(sub).join(&f)).unwrap_or_default();
+                let file = DefinitionFile {
+                    path: format!("{sub}/{f}"),
+                    text,
+                };
+                if sub == "protocols" {
+                    d.tables.push(file);
+                } else {
+                    d.dialects.push(file);
+                }
+            }
         }
         let dev = p.join("devices");
         if dev.is_dir() {
@@ -383,10 +390,19 @@ pub fn definitions(dir: &str) -> Definitions {
 /// directory's and its own (`defs/protocols/acme.toml`: told apart from the tables written in the app, whose paths
 /// are their places alone).
 pub fn protocol_tables(defs: &[Definitions]) -> Vec<DefinitionFile> {
+    qualified(defs, |d| &d.tables)
+}
+
+/// The marker dialects of the definitions in use, as `protocol_tables` gives their tables.
+pub fn marker_dialects(defs: &[Definitions]) -> Vec<DefinitionFile> {
+    qualified(defs, |d| &d.dialects)
+}
+
+fn qualified(defs: &[Definitions], of: fn(&Definitions) -> &Vec<DefinitionFile>) -> Vec<DefinitionFile> {
     defs.iter()
         .filter(|d| d.error.is_none())
         .flat_map(|d| {
-            d.tables.iter().map(|t| DefinitionFile {
+            of(d).iter().map(|t| DefinitionFile {
                 path: format!("{}/{}", d.dir.trim_end_matches(['/', '\\']), t.path),
                 text: t.text.clone(),
             })

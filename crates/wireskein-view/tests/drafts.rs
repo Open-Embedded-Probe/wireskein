@@ -474,7 +474,7 @@ fn a_definitions_directorys_protocol_tables_run() {
     s.apply(Command::SetDefinitions(vec![examples.clone()])).unwrap();
     assert!(pending_analysis(&s));
     let d = &s.definitions[0];
-    assert!(d.error.is_none() && d.python_only.is_empty(), "{d:?}");
+    assert!(d.error.is_none() && d.dialects.is_empty(), "{d:?}");
     assert_eq!(d.tables.len(), 3);
     assert_eq!(s.job_hints()["protocol_tables"].as_array().unwrap().len(), 3);
     run_jobs(&mut s);
@@ -527,4 +527,149 @@ fn a_definitions_directorys_protocol_tables_run() {
     run_jobs(&mut s);
     assert_eq!(layer(&s, "examples.demo_link"), n);
     assert_eq!(s.definition_rows()[0][0].run.as_ref().unwrap().path, "examples/protocols/demo_link.toml");
+}
+
+/// A UART line at 100 ticks a bit (10 MHz: 100 kbaud) sending these lines of text one after another, encoded here
+/// (8N1, least significant bit first): the truth is what was sent. -> the capture, each line's first and last tick.
+fn uart_text(lines: &[&str]) -> (wireskein_io::Capture, Vec<(Tick, Tick)>) {
+    let mut r = wireskein_view::synth::Recorder::new(&[1]);
+    let mut t: Tick = 5000;
+    let mut at = vec![];
+    for l in lines {
+        let t0 = t;
+        t = wireskein_view::synth::uart_bytes(&mut r, 0, t, 100.0, format!("{l}\n").as_bytes());
+        at.push((t0, t));
+        t += 20_000;
+    }
+    let line = wireskein_io::Line {
+        name: "tx".into(),
+        initial: 1,
+        edges: std::mem::take(&mut r.edges[0]),
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    };
+    let mut cap = i2c(&[]);
+    cap.parts[0].lines = vec![line];
+    cap.parts[0].ticks = t + 5000;
+    (cap, at)
+}
+
+/// The UART claim's layer `name`: each item's start, end and text.
+fn segment_layer(s: &Session, name: &str) -> Vec<(Tick, Tick, String)> {
+    let a = s.analysis().unwrap();
+    let Some(c) = a.claims.iter().find(|c| c.protocol == "uart") else {
+        return vec![];
+    };
+    c.layers
+        .iter()
+        .find(|l| l.name == name)
+        .map(|l| {
+            l.track
+                .items()
+                .iter()
+                .enumerate()
+                .map(|(i, it)| (it.s, it.e, l.track.text(i).to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A marker dialect put on the recording (§18.147): its segments a layer of the UART bus the marker lines are on, a
+/// level each, from the end of each marker line to the start of the one that closes it, their paths as their texts,
+/// a problem in warn; the dialect's row; WireSkein's heading chosen where its lines are the more; nothing without a
+/// dialect of the user's; dialects refused (a pattern Rust's regex does not read, a name not owner.name, an action).
+#[test]
+fn a_marker_dialect_put_on_the_recording() {
+    let sent = [
+        "CASE_BEGIN alpha",
+        "PHASE p1",
+        "hello",
+        "PHASE p2",
+        "RESULT 42",
+        "CASE_END alpha",
+        "CASE_BEGIN beta",
+        "PHASE q",
+        "world",
+        "CASE_END gamma",
+    ];
+    let (cap, at) = uart_text(&sent);
+    let mut s = open(cap);
+    assert!(
+        s.analysis().unwrap().claims.iter().any(|c| c.protocol == "uart"),
+        "the UART read"
+    );
+    // no dialect of the user's: nothing done
+    assert!(s.job_hints().get("marker_dialects").is_none());
+    assert!(s.analysis().unwrap().segments.is_none());
+    let (_, path, text) = TEMPLATES[3];
+    assert_eq!(path, "markers/cases.toml");
+    s.apply(Command::PutDraft {
+        path: path.into(),
+        text: text.into(),
+    })
+    .unwrap();
+    assert!(pending_analysis(&s));
+    run_jobs(&mut s);
+    let cases = segment_layer(&s, "my.cases case");
+    let phases = segment_layer(&s, "my.cases phase");
+    let texts = |v: &[(Tick, Tick, String)]| v.iter().map(|x| x.2.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&cases)[0], "alpha", "{cases:?}");
+    assert!(
+        texts(&cases)[1].starts_with("beta") && texts(&cases)[1].contains("end_mismatch"),
+        "{cases:?}"
+    );
+    // an attribute on the innermost segment open (a list: one may come again, as Python's markers keep it)
+    assert_eq!(texts(&phases), ["alpha/p1", "alpha/p2 {\"result\":[42]}", "beta/q"]);
+    // from the end of the marker line to the start of the one that closes it
+    assert!((cases[0].0 - at[0].1).abs() <= 100, "{:?} {:?}", cases[0], at[0]);
+    assert!((cases[0].1 - at[5].0).abs() <= 100, "{:?} {:?}", cases[0], at[5]);
+    assert!((phases[0].1 - at[3].0).abs() <= 100, "{:?} {:?}", phases[0], at[3]);
+    let l = s.draft_rows()[0].lines(wireskein_view::Lang::En);
+    assert_eq!(l[1].0, Tone::Pass, "{l:?}");
+    assert!(l[1].1.contains("5 segments, 8 / 10 marker lines"), "{l:?}");
+    assert_eq!(l[2].0, Tone::Warn, "{l:?}");
+    let f = s.analysis().unwrap().segments.clone().unwrap().found.unwrap();
+    assert_eq!(f.dialect, "my.cases");
+    assert!(f.bus.starts_with("uart"), "{}", f.bus);
+    // headings in a recording: WireSkein's own chosen, the dialect's row says so
+    let (cap, _) = uart_text(&["# t1", "## s1", "x", "## s2", "#", "# t2"]);
+    let mut h = open(cap);
+    h.apply(Command::SetDrafts(s.drafts.clone())).unwrap();
+    run_jobs(&mut h);
+    let l = h.draft_rows()[0].lines(wireskein_view::Lang::En);
+    assert!(l[1].1.contains("another dialect's (heading)"), "{l:?}");
+    assert_eq!(texts(&segment_layer(&h, "heading 2")), ["t1/s1", "t1/s2"]);
+    // refused: a look-ahead, a name without its owner, an action of none
+    for (bad, why) in [
+        (text.replace("'^PHASE (?P<name>\\S+)'", "'^PHASE (?=x)'"), "look"),
+        (text.replace("my.cases", "cases"), "owner.name"),
+        (text.replace("\"point\"", "\"pointy\""), "action"),
+    ] {
+        let e = s
+            .apply(Command::PutDraft {
+                path: "markers/bad.toml".into(),
+                text: bad,
+            })
+            .unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+    // the same name in a definitions directory and here: the later refused, said in its row
+    let dir = std::env::temp_dir().join(format!("wireskein-defs-markers-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("markers")).unwrap();
+    std::fs::write(dir.join("markers/cases.toml"), text).unwrap();
+    s.apply(Command::SetDefinitions(vec![dir.to_string_lossy().into()])).unwrap();
+    run_jobs(&mut s);
+    let d = s.definition_rows();
+    assert_eq!(d[0][0].lines(wireskein_view::Lang::En)[1].0, Tone::Pass, "{:?}", d[0][0]);
+    let l = s.draft_rows()[0].lines(wireskein_view::Lang::En);
+    assert!(l[1].0 == Tone::Fail && l[1].1.contains("declared twice"), "{l:?}");
+    std::fs::remove_dir_all(&dir).ok();
+    s.apply(Command::SetDefinitions(vec![])).unwrap();
+    // let go: no segments
+    s.apply(Command::RemoveDraft(path.into())).unwrap();
+    run_jobs(&mut s);
+    assert!(segment_layer(&s, "my.cases case").is_empty());
+    assert!(s.analysis().unwrap().segments.is_none());
 }

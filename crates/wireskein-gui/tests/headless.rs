@@ -1346,7 +1346,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
             .iter()
             .any(|(n, _)| n == "decode/annotations.json")
     );
-    // the analysis settings: a definitions directory, what only Python's wireskein reads said so
+    // the analysis settings: a definitions directory, its marker dialect (refused: said why) and protocol table listed
     let defs = dir.join("defs");
     std::fs::create_dir_all(defs.join("markers")).unwrap();
     std::fs::write(defs.join("markers/acme.toml"), "").unwrap();
@@ -1366,7 +1366,8 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
         let _ = app.dock.set_active_tab(i);
     }
     h.run_steps(2);
-    h.get_by_label("read by Python's wireskein only: markers/acme.toml");
+    h.get_by_label("markers/acme.toml");
+    h.get_by_label("markers/acme.toml: format must be \"wireskein-marker-dialect/1\"");
     h.get_by_label("protocols/link.toml");
     h.get_by_label("examples.demo_link (uart, spi)");
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();

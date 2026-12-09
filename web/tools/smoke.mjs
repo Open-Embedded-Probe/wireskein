@@ -1600,6 +1600,41 @@ function check(ok, what) {
   await S(() => document.querySelector('[data-definition="acme30.toml"] button').click());
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0 && !localStorage.getItem('wireskein.definitions'))), 'defs: removed');
   fs.rmSync(dir, { recursive: true, force: true });
+  // a directory's protocol table and marker dialect (as chosen in the browser): run here, each with its outcome
+  const ex = (f) => fs.readFileSync(path.join(here, '..', '..', 'examples', f), 'utf8');
+  const dialect = [
+    'format = "wireskein-marker-dialect/1"',
+    '[dialect]',
+    'name = "my.cases"',
+    'levels = ["case"]',
+    '[[marker]]',
+    "pattern = '^CASE (?P<name>.+)$'",
+    'action = "point"',
+    'level = "case"',
+  ].join('\n');
+  await S(
+    (link, dialect) =>
+      window.__wsk.cmd({
+        SetDefinitionFiles: [{ name: 'examples', files: [{ path: 'protocols/demo_link.toml', text: link }, { path: 'markers/cases.toml', text: dialect }] }],
+      }),
+    ex('protocols/demo_link.toml'),
+    dialect,
+  );
+  check(
+    await until(() =>
+      S(() => {
+        const t = window.__wsk.state()?.definitions?.[0]?.tables ?? [];
+        return (
+          t.length === 2 &&
+          t.every((r) => r.lines.length >= 2 && !r.lines.some((x) => x.tone === 'fail') && r.lines[1].text !== 'not analysed with it yet') &&
+          !!document.querySelector('[data-definition-table="markers/cases.toml"]')
+        );
+      }),
+    ),
+    "defs: a directory's protocol table and marker dialect run here, each with its outcome",
+  );
+  await S(() => window.__wsk.cmd({ SetDefinitionFiles: [] }));
+  check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0)), 'defs: let go');
   // definitions written here (the analysis panel's "Written here"): a template applied, kept in the browser and
   // listed with what it is; one refused keeps the fields and says why; a protocol table run here
   const typed = (sel, v) =>

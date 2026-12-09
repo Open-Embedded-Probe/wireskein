@@ -90,7 +90,8 @@ impl ExportWork {
             Value::Object(m) => {
                 let m: Map<String, Value> = m
                     .iter()
-                    .filter(|(k, _)| !matches!(k.as_str(), "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY))
+                    .filter(|(k, _)| !matches!(k.as_str(), "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY | crate::drafts::DIALECTS_KEY
+                    ))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if m.is_empty() { Value::Null } else { Value::Object(m) }
@@ -103,6 +104,8 @@ impl ExportWork {
     fn engine_hints(&self) -> (Value, Vec<crate::hints::DefinitionFile>) {
         let mut h = self.hints.clone();
         let t = crate::drafts::take_tables(&mut h);
+        // the marker dialects' segments are not in what is written out (`wireskein segments`'s)
+        crate::drafts::take_dialects(&mut h);
         (h, t)
     }
 

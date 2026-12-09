@@ -1021,23 +1021,23 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ("ui.definitions", "Definitions directories", "定義のディレクトリ"),
     (
         "ui.definitions_hint",
-        "The analysis here reads each directory's device packs (devices/) and runs its protocol tables \
-         (protocols/*.toml), each with what it did under it; analyzing again reads the directory again. Its marker \
-         dialects (markers/*.toml) are read by Python's wireskein only (wireskein --definitions DIR analyze FILE).",
-        "ここでの解析は各ディレクトリのデバイスの定義（devices/）を読み、方式の表（protocols/*.toml）を回します（表ごとに\
-         結果を下に）。解析し直すとディレクトリを読み直します。マーカーの方言（markers/*.toml）は Python の wireskein だけが\
-         読みます（wireskein --definitions DIR analyze FILE）。",
+        "The analysis here reads each directory's device packs (devices/), runs its protocol tables \
+         (protocols/*.toml) and reads the marker lines on the UART buses with its marker dialects (markers/*.toml), \
+         each table and dialect with what it did under it; analyzing again reads the directory again.",
+        "ここでの解析は各ディレクトリのデバイスの定義（devices/）を読み、方式の表（protocols/*.toml）を回し、マーカーの\
+         方言（markers/*.toml）で UART のバスのマーカーの行を読みます（表と方言ごとに結果を下に）。解析し直すとディレクトリを\
+         読み直します。",
     ),
     ("ui.definitions_add", "Add a directory", "ディレクトリを足す"),
     ("ui.drafts", "Written here", "ここで書く"),
     (
         "ui.drafts_hint",
         "Write a definition here and apply it: it is put on the recording at once, as a definitions directory's file \
-         at its place is (docs/extending.md). Device packs and protocol tables are read by the analysis here; marker \
-         dialects are kept only. Tables, not code. Kept with the app's settings, for every recording.",
+         at its place is (docs/extending.md): a device pack, a protocol table, or a marker dialect (its segments a layer \
+         of the UART bus the marker lines are on). Tables, not code. Kept with the app's settings, for every recording.",
         "ここで定義を書いて当てると、すぐ今の記録に効きます（定義のディレクトリのその場所にファイルを置いたのと同じ、\
-         docs/extending.ja.md）。デバイスの定義と方式の表はここの解析が読みます。マーカーの方言は残すだけ。書けるのは表で、コードではありません。アプリの設定に残り、どの記録にも\
-         効きます。",
+         docs/extending.ja.md）: デバイスの定義、方式の表、マーカーの方言（区間はマーカーの行のある UART のバスの層に）。\
+         書けるのは表で、コードではありません。アプリの設定に残り、どの記録にも効きます。",
     ),
     ("ui.draft_path", "Place", "場所"),
     ("ui.draft_text", "Definition", "定義"),
@@ -1052,10 +1052,23 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ("ui.draft_apply", "Apply", "当てる"),
     ("ui.draft_edit", "Edit", "直す"),
     ("ui.draft_write", "Write into a directory…", "ディレクトリに書き出す…"),
+    ("ui.draft_dialect", "Marker dialect", "マーカーの方言"),
+    ("ui.segments", "segments", "区間"),
+    ("ui.marker_lines", "marker lines", "マーカーの行"),
     (
-        "ui.draft_markers",
-        "a marker dialect: read by Python's wireskein from a test's log lines, not put on the analysis",
-        "マーカーの方言: Python の wireskein が試験の記録の行から読む。解析には当てない",
+        "ui.segments_other",
+        "the marker lines here are another dialect's",
+        "この記録のマーカーの行はほかの方言のもの",
+    ),
+    (
+        "ui.segments_none",
+        "no marker lines of it on this recording",
+        "この記録にこの方言のマーカーの行は無い",
+    ),
+    (
+        "ui.segment_problems",
+        "problems in the segments (not closed, an end of another's)",
+        "区間の問題（閉じていない、ほかの区間の終わり）",
     ),
     (
         "ui.draft_waiting",
@@ -1082,18 +1095,13 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     ("ui.devices_read", "devices/ read", "devices/ を読む"),
     ("ui.no_devices", "no devices/", "devices/ なし"),
     (
-        "ui.python_only",
-        "read by Python's wireskein only",
-        "Python の wireskein だけが読む",
-    ),
-    (
         "web.definitions",
         "Choose a definitions directory, or device packs alone, from this computer: their device packs (devices/) are \
-         read and their protocol tables (protocols/*.toml) run here, as the desktop app reads a directory, and kept in \
-         this browser for the next time. Marker dialects (markers/*.toml) are read by Python's wireskein only.",
+         read, their protocol tables (protocols/*.toml) and marker dialects (markers/*.toml) run here, as the desktop \
+         app reads a directory, and kept in this browser for the next time.",
         "このコンピュータの定義のディレクトリか、デバイスの定義だけを選びます: デバイスの定義（devices/）を読み、方式の表\
-         （protocols/*.toml）を回し（デスクトップのアプリがディレクトリを読むのと同じ）、次のためにこのブラウザに残します。\
-         マーカーの方言（markers/*.toml）は Python の wireskein だけが読みます。",
+         （protocols/*.toml）とマーカーの方言（markers/*.toml）を回し（デスクトップのアプリがディレクトリを読むのと同じ）、\
+         次のためにこのブラウザに残します。",
     ),
     (
         "web.definitions_files",

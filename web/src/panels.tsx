@@ -576,7 +576,6 @@ export function AnalysisPanel() {
   type Def = {
     dir: string;
     devices: string | null;
-    python_only: string[];
     error: string | null;
     packs: string[];
     tables: { path: string; lines: Line[] }[];
@@ -615,7 +614,7 @@ export function AnalysisPanel() {
               <p class="dim small">
                 {d.packs.length ? `${t('ui.devices_read')}: ${d.packs.join(', ')}` : t('ui.no_devices')}
               </p>
-              {/* its protocol tables, each with what it did on the recording (as the drafts' rows) */}
+              {/* its protocol tables and marker dialects, each with what it did on the recording (as the drafts' rows) */}
               <For each={d.tables}>
                 {(r) => (
                   <div data-definition-table={r.path}>
@@ -624,9 +623,6 @@ export function AnalysisPanel() {
                   </div>
                 )}
               </For>
-              <Show when={d.python_only.length}>
-                <p class="dim small">{`${t('ui.python_only')}: ${d.python_only.join(', ')}`}</p>
-              </Show>
             </Show>
           </div>
         )}

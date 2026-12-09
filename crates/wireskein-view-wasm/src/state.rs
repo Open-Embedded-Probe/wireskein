@@ -449,9 +449,9 @@ pub fn state(s: &Session) -> Value {
             "shown": s.analysis().and_then(|a| t.source_in(a)),
         })).collect::<Vec<_>>(),
         // the definitions the analysis reads (in the browser: files chosen, `AddDefinitionFiles`), each protocol
-        // table with what it did (or why not), as the drafts' rows
+        // table and marker dialect with what it did (or why not), as the drafts' rows
         "definitions": s.definitions.iter().zip(s.definition_rows()).map(|(d, rows)| json!({
-            "dir": d.dir, "devices": d.devices, "python_only": d.python_only, "error": d.error,
+            "dir": d.dir, "devices": d.devices, "error": d.error,
             "packs": d.packs.iter().map(|(rel, _)| rel).collect::<Vec<_>>(),
             "tables": rows.iter().map(|r| json!({
                 "path": r.path,

@@ -176,6 +176,8 @@ pub struct Analysis {
     pub relations: Vec<Value>,
     /// the outcomes of the protocol tables written in the app, run on this part (`crate::drafts::run_on`)
     pub tables: Vec<crate::drafts::TableRun>,
+    /// what the marker dialects in use did on this part (`crate::drafts::markers_on`; None: none given)
+    pub segments: Option<crate::drafts::MarkersRun>,
 }
 
 impl Analysis {
@@ -186,6 +188,7 @@ impl Analysis {
             error: Some(e),
             relations: vec![],
             tables: vec![],
+            segments: None,
         }
     }
     /// The layer of (claim, layer).
@@ -513,6 +516,9 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
             .and_then(|p| p.get("tables"))
             .and_then(|t| serde_json::from_value(t.clone()).ok())
             .unwrap_or_default(),
+        segments: p
+            .and_then(|p| p.get("segments"))
+            .and_then(|t| serde_json::from_value(t.clone()).ok()),
     }
 }
 
@@ -534,6 +540,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         error: None,
         relations: vec![],
         tables: vec![],
+        segments: None,
     }
 }
 
