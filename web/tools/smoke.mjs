@@ -1601,7 +1601,7 @@ function check(ok, what) {
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0 && !localStorage.getItem('wireskein.definitions'))), 'defs: removed');
   fs.rmSync(dir, { recursive: true, force: true });
   // a directory's protocol table and marker dialect (as chosen in the browser): run here, each with its outcome
-  const ex = (f) => fs.readFileSync(path.join(here, '..', '..', 'examples', f), 'utf8');
+  const exampleText = (f) => fs.readFileSync(path.join(here, '..', '..', 'examples', f), 'utf8');
   const dialect = [
     'format = "wireskein-marker-dialect/1"',
     '[dialect]',
@@ -1617,7 +1617,7 @@ function check(ok, what) {
       window.__wsk.cmd({
         SetDefinitionFiles: [{ name: 'examples', files: [{ path: 'protocols/demo_link.toml', text: link }, { path: 'markers/cases.toml', text: dialect }] }],
       }),
-    ex('protocols/demo_link.toml'),
+    exampleText('protocols/demo_link.toml'),
     dialect,
   );
   check(
