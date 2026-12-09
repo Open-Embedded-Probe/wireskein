@@ -353,7 +353,7 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     assert_eq!(h.state().swaps, swaps);
     // what is chosen in its window done from its own parts too, never brought to the front (§18.141): a file
     // saved from its prompt, the frontend's actions (a panel into its dock, its open prompt, a range to save
-    // without one said in the status line); only a picture of its view is given back for the front
+    // without one said in the status line), a picture of its view too (§18.145)
     use wireskein_gui::app::{Prompt, SaveWhat, Tab};
     use wireskein_view::command::UiAction;
     let saved = std::env::temp_dir().join(format!("wsk-window-save-{}.txt", std::process::id()));
@@ -372,12 +372,8 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     let main_settings = h.state().dock.find_tab(&Tab::AnalysisSettings).is_some();
     let ctx = egui::Context::default();
     for a in [UiAction::AnalysisSettings, UiAction::OpenFile, UiAction::ExportRange] {
-        assert!(h.state_mut().action_at(0, Some(wkey), a, &ctx).is_none());
+        h.state_mut().action_at(0, Some(wkey), a, &ctx);
     }
-    assert_eq!(
-        h.state_mut().action_at(0, Some(wkey), UiAction::ExportPng, &ctx),
-        Some(UiAction::ExportPng)
-    );
     let app = h.state();
     let p = app.tabs[0].parked.as_ref().unwrap();
     assert!(p.dock.find_tab(&Tab::AnalysisSettings).is_some());
@@ -414,14 +410,40 @@ fn a_tab_drawn_in_a_window_of_its_own() {
         }
     }
     assert!(h.state().tabs[tab0].parked.as_ref().unwrap().s.analysis().is_some());
-    // a picture of the tab in its window
-    let shot = h.state_mut().with_tab(tab0, |a| {
-        a.view_image(&wireskein_gui::shot::ViewShot {
+    // a picture of the tab in its window, from its parts: not brought to the front, its views as they were
+    let swaps = h.state().swaps;
+    let views = h.state().tabs[tab0].parked.as_ref().unwrap().s.views.len();
+    let front_views = h.state().s.views.len();
+    let shot = h.state_mut().view_image_at(
+        tab0,
+        &wireskein_gui::shot::ViewShot {
             size: Some((500.0, 200.0)),
             ..Default::default()
+        },
+    );
+    let (px, w, _) = shot.unwrap();
+    assert_eq!(w, 500);
+    assert!(px.chunks(4).any(|p| p != &px[..4]), "something drawn");
+    // its Save the view as PNG: the picture in the tab's own save prompt, the one in front's left alone
+    h.state_mut().action_at(tab0, Some(wkey), UiAction::ExportPng, &ctx);
+    let p = h.state().tabs[tab0].parked.as_ref().unwrap();
+    assert!(matches!(
+        &p.ui.prompt,
+        Some(Prompt::Save {
+            what: SaveWhat::Png { .. },
+            ..
         })
-    });
-    assert_eq!(shot.unwrap().1, 500);
+    ));
+    assert_eq!(p.s.views.len(), views);
+    assert!(h.state().t.prompt.is_none());
+    assert_eq!(h.state().s.views.len(), front_views);
+    assert_eq!(h.state().swaps, swaps);
+    h.state_mut().tabs[tab0].parked.as_mut().unwrap().ui.prompt = None;
+    // a panel of it too
+    let (_, pw, _) = h
+        .state_mut()
+        .panel_image_at(tab0, &Tab::AnalysisSettings, (300.0, 200.0), 1.0);
+    assert_eq!((pw, h.state().swaps), (300, swaps));
     // the window's button puts it back
     h.get_by_label("Back into the main window").click();
     h.run_steps(3);

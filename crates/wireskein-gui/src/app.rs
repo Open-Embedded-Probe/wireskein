@@ -999,26 +999,24 @@ impl App {
     pub(crate) fn actions(&mut self, ctx: &egui::Context) {
         let i = self.active_tab();
         for a in std::mem::take(&mut self.u.actions) {
-            if let Some(a) = self.action_at(i, self.in_window, a, ctx) {
-                self.action_in_front(a);
-            }
+            self.action_at(i, self.in_window, a, ctx);
         }
     }
 
     /// A frontend's action for tab i (`window`: the window of its own it is drawn in, None: the main window's tab
-    /// in front) done from its own parts; given back when it needs the tab in front (a picture of its view).
-    pub fn action_at(&mut self, i: usize, window: Option<u64>, a: UiAction, ctx: &egui::Context) -> Option<UiAction> {
+    /// in front) done from its own parts, a picture of its view too (`export_png_at`): never brought to the front.
+    pub fn action_at(&mut self, i: usize, window: Option<u64>, a: UiAction, ctx: &egui::Context) {
         // in a tab's own window: what changes the tabs or the main window's lists is the main window's
         if let Some(key) = window {
             match a {
-                UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => return None,
+                UiAction::NewTab | UiAction::NextTab | UiAction::PrevTab | UiAction::DetachList => return,
                 UiAction::CloseTab => {
                     self.tab_window_asks.push((key, crate::tabs::WindowAsk::Close));
-                    return None;
+                    return;
                 }
                 UiAction::DetachTab => {
                     self.tab_window_asks.push((key, crate::tabs::WindowAsk::Back));
-                    return None;
+                    return;
                 }
                 _ => {}
             }
@@ -1029,36 +1027,41 @@ impl App {
                 self.u.pal = theme::pal(dark);
                 ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
                 self.config_dirty = true;
-                return None;
+                return;
             }
             UiAction::RenameTab => {
                 self.begin_rename(i);
-                return None;
+                return;
             }
             UiAction::NewTab => {
                 self.new_tab();
-                return None;
+                return;
             }
             UiAction::CloseTab => {
                 self.close_tab(i);
-                return None;
+                return;
             }
             UiAction::DetachTab => {
                 self.detach_tab(i);
-                return None;
+                return;
             }
             UiAction::NextTab => {
                 self.step_tab(true);
-                return None;
+                return;
             }
             UiAction::PrevTab => {
                 self.step_tab(false);
-                return None;
+                return;
             }
-            UiAction::ExportPng => return Some(a),
+            UiAction::ExportPng => {
+                self.export_png_at(i);
+                return;
+            }
             _ => {}
         }
-        let (mut cx, dock) = self.tab_parts(i)?;
+        let Some((mut cx, dock)) = self.tab_parts(i) else {
+            return;
+        };
         match a {
             UiAction::OpenPalette => cx.t.palette = Some((String::new(), 0)),
             UiAction::ShowKeys => {
@@ -1122,36 +1125,32 @@ impl App {
             | UiAction::PrevTab
             | UiAction::ExportPng => {}
         }
-        None
     }
 
-    /// An action that needs the tab in front (a picture of its view: `view_image` draws the session in front).
-    pub(crate) fn action_in_front(&mut self, a: UiAction) {
-        {
-            {
-                if matches!(a, UiAction::ExportPng) {
-                    // the view drawn on its own as the screen shows it (a tab's own window, hidden or not)
-                    let v = self.t.png_view.take().unwrap_or(self.s.focus.0);
-                    let ask = crate::shot::ViewShot {
-                        view: Some(v),
-                        ..Default::default()
-                    };
-                    match self.view_image(&ask) {
-                        Ok((px, w, h)) => {
-                            let name = self.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
-                            self.t.prompt = Some(Prompt::Save {
-                                what: SaveWhat::Png {
-                                    rgba: Arc::new(px),
-                                    w,
-                                    h,
-                                },
-                                path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
-                            });
-                        }
-                        Err(e) => self.u.message(e, true),
-                    }
-                }
+    /// Save the view as PNG for tab i, from its parts (in front or not): its view drawn on its own as the screen
+    /// shows it (`view_image_at`), then the tab's own save prompt.
+    fn export_png_at(&mut self, i: usize) {
+        let Some((cx, _)) = self.tab_parts(i) else { return };
+        let v = cx.t.png_view.take().unwrap_or(cx.s.focus.0);
+        let name = cx.s.doc.as_ref().map(|d| d.title.clone()).unwrap_or("view".into());
+        let ask = crate::shot::ViewShot {
+            view: Some(v),
+            ..Default::default()
+        };
+        let got = self.view_image_at(i, &ask);
+        let Some((cx, _)) = self.tab_parts(i) else { return };
+        match got {
+            Ok((px, w, h)) => {
+                cx.t.prompt = Some(Prompt::Save {
+                    what: SaveWhat::Png {
+                        rgba: Arc::new(px),
+                        w,
+                        h,
+                    },
+                    path: default_dir().join(format!("{name}.png")).to_string_lossy().into(),
+                });
             }
+            Err(e) => cx.u.message(e, true),
         }
     }
 

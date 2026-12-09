@@ -720,7 +720,8 @@ impl App {
             },
         };
         if (inc.method.as_str(), inc.path.as_str()) == ("GET", "/api/screenshot") {
-            return match self.with_tab(i, |app| app.screenshot(&inc.query)) {
+            // drawn from the tab's own parts, in front or not (none brought to the front)
+            return match self.screenshot(i, &inc.query) {
                 Ok(png) => {
                     let _ = tx.send((200, png, "image/png"));
                 }
@@ -763,10 +764,10 @@ impl App {
 }
 
 impl App {
-    /// `GET /api/screenshot` of the tab in front: `view=ID` (the focused one), `t0` / `t1` ticks or `from` / `to`
+    /// `GET /api/screenshot` of tab i, from its parts (`view_image_at`, `panel_image_at`): `view=ID` (the focused one), `t0` / `t1` ticks or `from` / `to`
     /// times (as the view shows now), `width` / `height` in points (as drawn now), `scale` pixels a point (the
     /// window's): the PNG. `panel=NAME` (`Tab::api_name`): that panel instead (`App::panel_image`).
-    fn screenshot(&mut self, q: &str) -> Result<Vec<u8>, (u16, String)> {
+    fn screenshot(&mut self, i: usize, q: &str) -> Result<Vec<u8>, (u16, String)> {
         use wireskein_view::remote::{query_range, query_value};
         let num = |k: &str| -> Result<Option<f64>, (u16, String)> {
             match query_value(q, k) {
@@ -791,26 +792,26 @@ impl App {
             })?;
             let (w, h) = (num("width")?.unwrap_or(800.0), num("height")?.unwrap_or(600.0));
             let ppp = num("scale")?.map_or(self.ppp, |x| x as f32);
-            let (px, w, h) = self.panel_image(&tab, (w as f32, h as f32), ppp);
+            let (px, w, h) = self.panel_image_at(i, &tab, (w as f32, h as f32), ppp);
             return Ok(crate::png::encode(w, h, &px));
         }
-        if self.s.doc.is_none() {
+        let (cx, _) = self.tab_parts(i).ok_or((404, format!("no tab {i}")))?;
+        if cx.s.doc.is_none() {
             return Err((409, "no recording open in this tab".into()));
         }
-        let range = query_range(&self.s, q).map_err(|e| (400, e))?;
+        let range = query_range(cx.s, q).map_err(|e| (400, e))?;
         let size = match (num("width")?, num("height")?) {
             (None, None) => None,
             (w, h) => {
-                let shown = self
-                    .t
-                    .wave_rects
-                    .get(
-                        &query_value(q, "view")
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(self.s.focus.0),
-                    )
-                    .map(|r| (r.width(), r.height()))
-                    .unwrap_or((1200.0, 600.0));
+                let shown =
+                    cx.t.wave_rects
+                        .get(
+                            &query_value(q, "view")
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(cx.s.focus.0),
+                        )
+                        .map(|r| (r.width(), r.height()))
+                        .unwrap_or((1200.0, 600.0));
                 Some((
                     w.map(|x| x as f32).unwrap_or(shown.0),
                     h.map(|x| x as f32).unwrap_or(shown.1),
@@ -827,7 +828,7 @@ impl App {
             size,
             scale: num("scale")?.map(|x| x as f32),
         };
-        let (px, w, h) = self.view_image(&ask).map_err(|e| (400, e))?;
+        let (px, w, h) = self.view_image_at(i, &ask).map_err(|e| (400, e))?;
         Ok(crate::png::encode(w, h, &px))
     }
 

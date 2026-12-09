@@ -270,98 +270,145 @@ pub struct ViewShot {
 /// The largest side of a picture, in pixels.
 pub const MAX_SIDE: f32 = 8192.0;
 
+/// A waveform view of a tab drawn on its own from the tab's parts (its session and `TabUi`, the app's `Ui`), as RGBA
+/// pixels (straight alpha) with its width and height; `ppp`: the window's pixels a point. A view of its own is made
+/// for it in that session (the user's views stay as they are) and let go after.
+pub fn view_image_in(
+    cx: &mut crate::app::Ctx,
+    off: &mut Offscreen,
+    window_ppp: f32,
+    ask: &ViewShot,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    use wireskein_view::command::{Command, ViewId};
+    if cx.s.doc.is_none() {
+        return Err("no recording open".into());
+    }
+    let view = ViewId(ask.view.unwrap_or(cx.s.focus.0));
+    let vp = cx.s.view_by(view).ok_or(format!("no view {}", view.0))?.vp;
+    let shown = cx.t.wave_rects.get(&view.0).map(|r| (r.width(), r.height()));
+    let (w, h) = ask.size.or(shown).unwrap_or((1200.0, 600.0));
+    let ppp = ask.scale.unwrap_or(window_ppp).clamp(0.5, 4.0);
+    let w = w.clamp(crate::wave::LABEL_W + 40.0, MAX_SIDE / ppp);
+    let h = h.clamp(80.0, MAX_SIDE / ppp);
+    let (t0, t1) = match ask.range {
+        Some((a, b)) => (a as f64, b as f64),
+        None => (vp.t0, vp.t1()),
+    };
+    // a view of its own, unlinked, showing the range across the plot's width
+    let focus = cx.s.focus;
+    cx.s.apply(Command::FocusView(view))?;
+    cx.s.apply(Command::AddView)?;
+    let tmp = cx.s.focus;
+    let plot_w = (w - crate::wave::LABEL_W).max(10.0);
+    let _ = cx.s.apply(Command::ResizeView {
+        view: tmp,
+        width: plot_w,
+    });
+    let _ =
+        cx.s.apply(Command::SetViewport(wireskein_view::Viewport::showing(t0, t1, plot_w)));
+    let _ = cx.s.apply(Command::FocusView(focus));
+    let dark = cx.u.pal.dark;
+    let mut draw = |cx: &mut crate::app::Ctx, hh: f32, passes: usize| {
+        off.run(egui::vec2(w, hh), ppp, dark, passes, |ui, _| {
+            let mut c = crate::app::Ctx {
+                s: &mut *cx.s,
+                u: &mut *cx.u,
+                t: &mut *cx.t,
+            };
+            crate::wave::show(ui, &mut c, tmp);
+        })
+    };
+    // the view's bar above it: measured first, then the surface made that much taller
+    let _ = draw(cx, h + 60.0, 1);
+    let top = cx.t.wave_rects.get(&tmp.0).map(|r| r.top()).unwrap_or(0.0);
+    let out = draw(cx, h + top, 2);
+    let rect = cx.t.wave_rects.get(&tmp.0).copied();
+    let (sw, sh) = ((w * ppp).round() as usize, ((h + top) * ppp).round() as usize);
+    let bg = cx.u.pal.bg;
+    let px = off.paint(out, sw, sh, bg);
+    cx.t.waves.remove(&tmp.0);
+    cx.t.wave_rects.remove(&tmp.0);
+    let _ = cx.s.apply(Command::CloseView(tmp));
+    let _ = cx.s.apply(Command::FocusView(focus));
+    let r = rect.ok_or("the view was not drawn")?;
+    let x0 = ((r.left() * ppp).max(0.0) as usize).min(sw);
+    let y0 = ((r.top() * ppp).max(0.0) as usize).min(sh);
+    let cw = ((r.width() * ppp).round() as usize).min(sw - x0);
+    let ch = ((r.height() * ppp).round() as usize).min(sh - y0);
+    if cw == 0 || ch == 0 {
+        return Err("the view was not drawn".into());
+    }
+    Ok((crate::png::crop(&px, sw, x0, y0, cw, ch), cw as u32, ch as u32))
+}
+
+/// A panel of a tab (a tool's: the persistence, XY, ...) drawn on its own from the tab's parts at `w` × `h` points
+/// and `ppp` pixels a point, as RGBA pixels (straight alpha) with its width and height: what the panel draws, without
+/// a window. Three passes: the first lays it out, the textures it makes (the persistence's grid) are there for the
+/// last. The commands its controls send on the way are run, as in the window.
+pub fn panel_image_in(
+    cx: &mut crate::app::Ctx,
+    off: &mut Offscreen,
+    tab: &crate::app::Tab,
+    (w, h): (f32, f32),
+    ppp: f32,
+) -> (Vec<u8>, u32, u32) {
+    let ppp = ppp.clamp(0.5, 4.0);
+    let (w, h) = (w.clamp(40.0, MAX_SIDE / ppp), h.clamp(40.0, MAX_SIDE / ppp));
+    let (dark, bg) = (cx.u.pal.dark, cx.u.pal.bg);
+    let out = off.run(egui::vec2(w, h), ppp, dark, 3, |ui, _| {
+        let mut c = crate::app::Ctx {
+            s: &mut *cx.s,
+            u: &mut *cx.u,
+            t: &mut *cx.t,
+        };
+        egui::Frame::new()
+            .inner_margin(8.0)
+            .show(ui, |ui| crate::panels::panel(ui, &mut c, tab));
+    });
+    let (sw, sh) = ((w * ppp).round() as usize, (h * ppp).round() as usize);
+    let px = off.paint(out, sw, sh, bg);
+    (px, sw as u32, sh as u32)
+}
+
 impl crate::App {
-    /// A waveform view of the tab in front drawn on its own, as RGBA pixels (straight alpha) with its width and
-    /// height. A view of its own is made for it (the user's views stay as they are) and let go after.
+    /// A waveform view of the tab in front drawn on its own (`view_image_at`).
     pub fn view_image(&mut self, ask: &ViewShot) -> Result<(Vec<u8>, u32, u32), String> {
-        use wireskein_view::command::{Command, ViewId};
-        if self.s.doc.is_none() {
-            return Err("no recording open".into());
-        }
-        let view = ViewId(ask.view.unwrap_or(self.s.focus.0));
-        let vp = self.s.view_by(view).ok_or(format!("no view {}", view.0))?.vp;
-        let shown = self.t.wave_rects.get(&view.0).map(|r| (r.width(), r.height()));
-        let (w, h) = ask.size.or(shown).unwrap_or((1200.0, 600.0));
-        let ppp = ask.scale.unwrap_or(self.ppp).clamp(0.5, 4.0);
-        let w = w.clamp(crate::wave::LABEL_W + 40.0, MAX_SIDE / ppp);
-        let h = h.clamp(80.0, MAX_SIDE / ppp);
-        let (t0, t1) = match ask.range {
-            Some((a, b)) => (a as f64, b as f64),
-            None => (vp.t0, vp.t1()),
-        };
-        // a view of its own, unlinked, showing the range across the plot's width
-        let focus = self.s.focus;
-        self.s.apply(Command::FocusView(view))?;
-        self.s.apply(Command::AddView)?;
-        let tmp = self.s.focus;
-        let plot_w = (w - crate::wave::LABEL_W).max(10.0);
-        let _ = self.s.apply(Command::ResizeView {
-            view: tmp,
-            width: plot_w,
-        });
-        let _ = self
-            .s
-            .apply(Command::SetViewport(wireskein_view::Viewport::showing(t0, t1, plot_w)));
-        let _ = self.s.apply(Command::FocusView(focus));
-        let mut off = self.offscreen.take().unwrap_or_default();
-        let dark = self.u.pal.dark;
-        let draw = |app: &mut crate::App, off: &mut Offscreen, hh: f32, passes: usize| {
-            off.run(egui::vec2(w, hh), ppp, dark, passes, |ui, _| {
-                let mut cx = crate::app::Ctx {
-                    s: &mut app.s,
-                    u: &mut app.u,
-                    t: &mut app.t,
-                };
-                crate::wave::show(ui, &mut cx, tmp);
-            })
-        };
-        // the view's bar above it: measured first, then the surface made that much taller
-        let _ = draw(self, &mut off, h + 60.0, 1);
-        let top = self.t.wave_rects.get(&tmp.0).map(|r| r.top()).unwrap_or(0.0);
-        let out = draw(self, &mut off, h + top, 2);
-        let rect = self.t.wave_rects.get(&tmp.0).copied();
-        let (sw, sh) = ((w * ppp).round() as usize, ((h + top) * ppp).round() as usize);
-        let bg = self.u.pal.bg;
-        let px = off.paint(out, sw, sh, bg);
-        self.offscreen = Some(off);
-        self.t.waves.remove(&tmp.0);
-        self.t.wave_rects.remove(&tmp.0);
-        let _ = self.s.apply(Command::CloseView(tmp));
-        let _ = self.s.apply(Command::FocusView(focus));
-        let r = rect.ok_or("the view was not drawn")?;
-        let x0 = ((r.left() * ppp).max(0.0) as usize).min(sw);
-        let y0 = ((r.top() * ppp).max(0.0) as usize).min(sh);
-        let cw = ((r.width() * ppp).round() as usize).min(sw - x0);
-        let ch = ((r.height() * ppp).round() as usize).min(sh - y0);
-        if cw == 0 || ch == 0 {
-            return Err("the view was not drawn".into());
-        }
-        Ok((crate::png::crop(&px, sw, x0, y0, cw, ch), cw as u32, ch as u32))
+        self.view_image_at(self.active_tab(), ask)
     }
 
-    /// A panel of the tab in front (a tool's: the persistence, XY, ...) drawn on its own at `w` × `h` points and
-    /// `ppp` pixels a point, as RGBA pixels (straight alpha) with its width and height: what the panel draws, without
-    /// a window (the tests' pictures). Three passes: the first lays it out, the textures it makes (the persistence's
-    /// grid) are there for the last. The commands its controls send on the way are run, as in the window.
-    pub fn panel_image(&mut self, tab: &crate::app::Tab, (w, h): (f32, f32), ppp: f32) -> (Vec<u8>, u32, u32) {
-        let ppp = ppp.clamp(0.5, 4.0);
-        let (w, h) = (w.clamp(40.0, MAX_SIDE / ppp), h.clamp(40.0, MAX_SIDE / ppp));
+    /// A waveform view of tab i drawn on its own from its parts, whether in front or not (`view_image_in`): no
+    /// tab brought to the front.
+    pub fn view_image_at(&mut self, i: usize, ask: &ViewShot) -> Result<(Vec<u8>, u32, u32), String> {
         let mut off = self.offscreen.take().unwrap_or_default();
-        let (dark, bg) = (self.u.pal.dark, self.u.pal.bg);
-        let out = off.run(egui::vec2(w, h), ppp, dark, 3, |ui, _| {
-            let mut cx = crate::app::Ctx {
-                s: &mut self.s,
-                u: &mut self.u,
-                t: &mut self.t,
-            };
-            egui::Frame::new()
-                .inner_margin(8.0)
-                .show(ui, |ui| crate::panels::panel(ui, &mut cx, tab));
-        });
-        let (sw, sh) = ((w * ppp).round() as usize, (h * ppp).round() as usize);
-        let px = off.paint(out, sw, sh, bg);
+        let ppp = self.ppp;
+        let r = match self.tab_parts(i) {
+            Some((mut cx, _)) => view_image_in(&mut cx, &mut off, ppp, ask),
+            None => Err(format!("no tab {i}")),
+        };
         self.offscreen = Some(off);
-        (px, sw as u32, sh as u32)
+        r
+    }
+
+    /// A panel of the tab in front drawn on its own (`panel_image_at`; the tests' pictures).
+    pub fn panel_image(&mut self, tab: &crate::app::Tab, size: (f32, f32), ppp: f32) -> (Vec<u8>, u32, u32) {
+        self.panel_image_at(self.active_tab(), tab, size, ppp)
+    }
+
+    /// A panel of tab i drawn on its own from its parts (`panel_image_in`), no tab brought to the front.
+    pub fn panel_image_at(
+        &mut self,
+        i: usize,
+        tab: &crate::app::Tab,
+        size: (f32, f32),
+        ppp: f32,
+    ) -> (Vec<u8>, u32, u32) {
+        let mut off = self.offscreen.take().unwrap_or_default();
+        let r = match self.tab_parts(i) {
+            Some((mut cx, _)) => panel_image_in(&mut cx, &mut off, tab, size, ppp),
+            None => (vec![], 0, 0),
+        };
+        self.offscreen = Some(off);
+        r
     }
 }
 
