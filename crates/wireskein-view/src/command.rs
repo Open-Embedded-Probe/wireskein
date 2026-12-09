@@ -71,6 +71,8 @@ pub enum UiAction {
     ShowXy,
     /// the persistence panel brought forward
     ShowPersist,
+    /// the automation panel (its rules: `automation`) brought forward
+    ShowAuto,
     /// the pattern search's panel brought forward
     ShowPattern,
     /// the delay between two lines' panel brought forward
@@ -1034,6 +1036,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "xy.show",
         "XY: one analog line against another",
         "XY: アナログの線どうし",
+        None,
+    ),
+    c(
+        "auto.show",
+        "Automation: rules of actions done by themselves",
+        "動作の自動化: 自分で動く規則",
         None,
     ),
     c(

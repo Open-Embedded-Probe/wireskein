@@ -531,3 +531,128 @@ fn the_mcp_server_drives_the_app() {
     assert!(s.measures.setup.limit("D0", Quantity::High).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A widget brought into the panel's view (the panel scrolls), then clicked.
+fn press(h: &mut Harness<'static, App>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    // (the scroll is animated)
+    h.run_steps(30);
+    h.get_by_label(label).click();
+}
+
+#[test]
+fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
+    use wireskein_gui::auto::AutoForm;
+    use wireskein_view::automation::{Action, Event};
+    use wireskein_view::capture::{CaptureCmd as K, Length};
+    let dir = std::env::temp_dir().join(format!("wsk-gui-auto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut h = harness(App::headless(args()));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut()
+        .u
+        .actions
+        .push(wireskein_view::command::UiAction::ShowAuto);
+    h.run_steps(3);
+    assert!(h.state().dock.find_tab(&Tab::Auto).is_some());
+    // typed: a save, its action added with its button; a count that is not one from 1 refused, the form kept
+    let pattern = dir.join("run-{n}.wireskein").to_string_lossy().to_string();
+    h.state_mut().t.tools.auto = AutoForm {
+        name: "save".into(),
+        kind: 1,
+        save: pattern.clone(),
+        times: "0".into(),
+        ..Default::default()
+    };
+    h.run_steps(2);
+    press(&mut h, "Add the action");
+    h.run_steps(2);
+    assert_eq!(h.state().t.tools.auto.then, vec![Action::Save(pattern.clone())]);
+    press(&mut h, "Add the rule");
+    h.run_steps(2);
+    assert!(h.state().s.auto.rules.is_empty());
+    assert_eq!(h.state().t.tools.auto.name, "save");
+    h.state_mut().t.tools.auto.times.clear();
+    h.run_steps(1);
+    press(&mut h, "Add the rule");
+    h.run_steps(2);
+    assert_eq!(h.state().s.auto.rules.len(), 1);
+    assert!(h.state().t.tools.auto.then.is_empty(), "the form emptied once added");
+    // the next capture started once: the command (the form's first kind), at most once
+    h.state_mut().t.tools.auto.name = "again".into();
+    h.state_mut().t.tools.auto.times = "1".into();
+    h.run_steps(2);
+    press(&mut h, "Add the action");
+    h.run_steps(2);
+    assert_eq!(h.state().t.tools.auto.then.len(), 1, "{:?}", h.state().t.tools.auto);
+    press(&mut h, "Add the rule");
+    h.run_steps(2);
+    let rules = h.state().s.auto.rules.clone();
+    assert_eq!(
+        rules.len(),
+        2,
+        "{:?} {:?}",
+        h.state().s.last_error,
+        h.state().t.tools.auto
+    );
+    assert_eq!(
+        (rules[1].on, &rules[1].then, rules[1].times),
+        (
+            Event::CaptureEnd,
+            &vec![Action::Command("capture.repeat".into())],
+            Some(1)
+        )
+    );
+    // kept for the user
+    assert_eq!(h.state().config.auto_rules, rules);
+
+    // a capture: it and the one started again saved, then that rule off (in the config too)
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    cap(&mut h, K::OpenDevice("demo:?lines=8&pace=fast".into()));
+    h.run_steps(3);
+    cap(&mut h, K::SetLength(Length::Samples(5000)));
+    cap(&mut h, K::Start);
+    for _ in 0..400 {
+        h.step();
+        let s = &h.state().s;
+        if s.auto.states[0].fired >= 2 && !s.capture.capturing() {
+            break;
+        }
+    }
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.s.auto.states[0].fired, 2, "{:?}", app.s.auto.states);
+    assert!(dir.join("run-1.wireskein").exists() && dir.join("run-2.wireskein").exists());
+    assert!(!app.s.auto.rules[1].enabled);
+    assert!(!app.config.auto_rules[1].enabled);
+    assert_eq!(app.s.doc.as_ref().unwrap().title, "run-2.wireskein");
+    // the table: how many times each did and the last log entry
+    assert!(h.query_all_by_label_contains("Done 2").next().is_some());
+    assert!(h.query_all_by_label_contains("Done 1/1").next().is_some());
+    assert!(h.query_all_by_label_contains("run-2.wireskein").next().is_some());
+    // in Japanese
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(3);
+    assert!(h.query_all_by_label_contains("動いた 2").next().is_some());
+    assert!(h.query_all_by_label("取り込みが終わった").next().is_some());
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.run_steps(3);
+    // turned on again from its box; edited from its row (the form takes it), put back in its place
+    press(&mut h, "again");
+    h.run_steps(2);
+    assert!(h.state().s.auto.rules[1].enabled);
+    h.get_all_by_label("Edit").nth(1).unwrap().scroll_to_me();
+    h.run_steps(30);
+    h.get_all_by_label("Edit").nth(1).unwrap().click();
+    h.run_steps(2);
+    assert_eq!(h.state().t.tools.auto.editing, Some(1));
+    assert_eq!(h.state().t.tools.auto.times, "1");
+    h.state_mut().t.tools.auto.times = "3".into();
+    h.run_steps(1);
+    press(&mut h, "Replace the rule");
+    h.run_steps(2);
+    assert_eq!(h.state().s.auto.rules[1].times, Some(3));
+    assert_eq!(h.state().s.auto.rules.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}

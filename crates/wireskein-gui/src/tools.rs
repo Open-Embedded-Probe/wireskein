@@ -59,6 +59,8 @@ pub struct ToolsUi {
     pub persist_grid: Option<egui::Rect>,
     /// an item of one's own of the measurements as typed, until kept (`MeasureCmd::Custom`)
     pub custom: CustomForm,
+    /// the automation panel's rule as typed
+    pub auto: crate::auto::AutoForm,
 }
 
 /// An item of one's own as typed: its name, expression, unit and the line of its cycles (None: once over the

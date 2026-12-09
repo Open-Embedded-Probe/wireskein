@@ -45,6 +45,7 @@ pub fn state(s: &Session) -> Value {
         "spectrum": spectrum(s),
         "xy": xy(s),
         "persist": persist(s),
+        "auto": auto(s),
         // the buses whose value a pattern or a limit can read (`busval`), with what the screen calls them
         "buses": s.bus_sources().into_iter().map(|(src, label)| json!({"source": src, "label": label})).collect::<Vec<_>>(),
         // the tools' findings drawn as bands on the waveform (`bands`)
@@ -68,6 +69,20 @@ pub fn state(s: &Session) -> Value {
             "view": v.id.0,
             "text": format!("{}..{}", ax.label(v.vp.t0), ax.label(v.vp.t1())),
         })).collect::<Vec<_>>(),
+    })
+}
+
+/// The rules of automated actions: each with its texts and what it did, the events and the commands a rule can
+/// take (`automation`).
+fn auto(s: &Session) -> Value {
+    json!({
+        "rules": s.auto.rules.iter().zip(&s.auto.states).map(|(r, st)| json!({
+            "rule": r, "texts": s.rule_texts(r), "state": st,
+        })).collect::<Vec<_>>(),
+        "events": wireskein_view::automation::Event::ALL.iter().map(|e| json!({
+            "key": e.key(), "label": wireskein_view::text::tr(e.text_key(), s.lang), "places": e.has_places(),
+        })).collect::<Vec<_>>(),
+        "commands": s.auto_commands().into_iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
     })
 }
 

@@ -240,6 +240,12 @@ function wantEvents(ms = 100) {
 }
 function pollEvents() {
   evTimer = null;
+  // the rules of automated actions on what happened: what they changed drawn at once (the screen asks for no frame
+  // while nothing moves, so it is told)
+  if (core.automate(Date.now() / 1e3) > 0) {
+    stateDirty = true;
+    post({ t: 'changed' });
+  }
   const r = JSON.parse(core.events(performance.now() / 1e3)) as { events: unknown[]; pending: boolean };
   if (r.events.length) post({ t: 'events', v: r.events });
   if (r.pending) wantEvents(260);

@@ -15,6 +15,7 @@
 
 pub mod app;
 pub mod args;
+pub mod auto;
 pub mod bench;
 pub mod capture;
 pub mod config;

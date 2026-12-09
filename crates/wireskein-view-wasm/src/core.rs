@@ -498,6 +498,11 @@ impl Core {
         let _ = self.s.apply(Command::SetViewport(vp.clamped(n)));
     }
 
+    /// The rules of automated actions on what happened (`Session::automate`; `now`: Unix seconds): how many acted.
+    pub fn automate(&mut self, now: f64) -> u32 {
+        self.s.automate(now) as u32
+    }
+
     /// What changed since the last call, as events (`wireskein_view::events`; `now`: seconds of the frontend's
     /// clock): `{"events": [...], "pending": bool}` (`pending`: some held back by the throttle; ask again in a while).
     pub fn events(&mut self, now: f64) -> Value {

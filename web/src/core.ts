@@ -338,6 +338,11 @@ function took(o: Outcome) {
   return o;
 }
 
+/** A command a tab made from now on is given (the rules of automated actions as last kept: `auto.tsx`). */
+export function shareWithNewTabs(kind: string, c: Cmd) {
+  shared.set(kind, c);
+}
+
 export const cmd = (c: Cmd) => {
   // the language and the keys are every tab's
   const kind = sharedKind(c);
@@ -616,6 +621,11 @@ function onMessage(tab: Tab, e: MessageEvent) {
   if (m.t === 'events') {
     const index = tabList.indexOf(tab);
     for (const ev of m.v as Record<string, unknown>[]) tell({ ...(ev as { kind: string }), tab: index, key: tab.key });
+    return;
+  }
+  // its session changed by itself (the rules of automated actions): the tab in front drawn again
+  if (m.t === 'changed') {
+    if (tab.worker === worker) requestDraw();
     return;
   }
   // a frame of a tab no longer in front is not drawn

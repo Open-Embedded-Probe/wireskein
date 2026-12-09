@@ -9,6 +9,7 @@ import { createEffect, type Component } from 'solid-js';
 import { WavePanel, viewForPanel } from './wave';
 import { ListPanel, listForPanel } from './list';
 import { TerminalPanel, termForPanel } from './terminal';
+import * as A from './auto';
 import * as P from './panels';
 import * as T from './tools';
 import { cmd, dark, st, stateNow, t } from './core';
@@ -18,13 +19,13 @@ import { watchTouch } from './touch';
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
 
-export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist'] as const;
+export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto'] as const;
 export type Kind = (typeof KINDS)[number];
 const TITLE: Record<Kind, string> = {
   wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
   claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
-  stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist',
+  stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist', auto: 'panel.auto',
   terminal: 'panel.terminal', analysis: 'panel.analysis_settings',
 };
 
@@ -34,7 +35,7 @@ export const PANELS: Record<Single, Component> = {
   measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
   search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
   capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
-  stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, delays: T.DelaysPanel, spectrum: T.SpectrumPanel, xy: T.XyPanel, persist: T.PersistPanel, analysis: P.AnalysisPanel,
+  stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, delays: T.DelaysPanel, spectrum: T.SpectrumPanel, xy: T.XyPanel, persist: T.PersistPanel, auto: A.AutoPanel, analysis: P.AnalysisPanel,
 };
 
 const kindOf = (id: string) => id.split('-')[0] as Kind;

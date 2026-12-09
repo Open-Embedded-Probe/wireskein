@@ -121,6 +121,10 @@ impl WebCore {
     pub fn events(&mut self, now: f64) -> String {
         self.core.events(now).to_string()
     }
+    /// The rules of automated actions on what happened (`now`: Unix seconds): how many acted.
+    pub fn automate(&mut self, now: f64) -> u32 {
+        self.core.automate(now)
+    }
     pub fn api(&mut self, method: &str, path: &str, query: &str, body: &[u8]) -> String {
         self.core.api(method, path, query, body).to_string()
     }

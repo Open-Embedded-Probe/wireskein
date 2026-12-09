@@ -1001,6 +1001,7 @@ impl Session {
             "spectrum.show" => Command::Ui(UiAction::ShowSpectrum),
             "xy.show" => Command::Ui(UiAction::ShowXy),
             "persist.show" => Command::Ui(UiAction::ShowPersist),
+            "auto.show" => Command::Ui(UiAction::ShowAuto),
             "periods.next_outlier" => Command::Periods(crate::stats::PeriodCmd::NextOutlier),
             "stats.next_fail" => Command::Measure(crate::stats::MeasureCmd::NextFail),
             "stats.prev_fail" => Command::Measure(crate::stats::MeasureCmd::PrevFail),

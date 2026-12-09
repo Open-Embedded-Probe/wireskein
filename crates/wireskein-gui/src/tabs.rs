@@ -330,6 +330,9 @@ impl App {
         if let Some(f) = &self.config.capture_form {
             let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
         }
+        let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SetRules(
+            self.config.auto_rules.clone(),
+        )));
         s.set_capture_registry(if self.demo_devices {
             // a test never lists or opens a real probe
             wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo::Demo))

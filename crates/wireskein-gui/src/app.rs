@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use wireskein_view::automation::AutoCmd;
 use wireskein_view::bands::BandKind;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
@@ -111,11 +112,13 @@ pub enum Tab {
     Xy,
     /// an analog line's periods over each other (`tools`)
     Persist,
+    /// the rules of automated actions (`auto`)
+    Auto,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 21] = [
+    pub const SINGLE: [Tab; 22] = [
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -137,6 +140,7 @@ impl Tab {
         Tab::Spectrum,
         Tab::Xy,
         Tab::Persist,
+        Tab::Auto,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -164,6 +168,7 @@ impl Tab {
             Tab::Spectrum => "panel.spectrum",
             Tab::Xy => "panel.xy",
             Tab::Persist => "panel.persist",
+            Tab::Auto => "panel.auto",
         }
     }
 
@@ -651,6 +656,7 @@ impl App {
         }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
+        let _ = s.apply(Command::Auto(AutoCmd::SetRules(config.auto_rules.clone())));
         if let Some(f) = &config.capture_form {
             let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
         }
@@ -839,6 +845,15 @@ impl App {
         let _ = self.s.apply(Command::Fit);
     }
 
+    /// The rules of automated actions kept for the user (when they changed in the tab in front: added, turned on or
+    /// off, off by their times).
+    fn keep_rules(&mut self) {
+        if self.config.auto_rules != self.s.auto.rules {
+            self.config.auto_rules = self.s.auto.rules.clone();
+            self.config_dirty = true;
+        }
+    }
+
     /// The capture panel's presets and form kept for the user (when they changed).
     fn keep_capture(&mut self) {
         let m = &self.s.capture;
@@ -1016,6 +1031,7 @@ impl App {
                 UiAction::ShowSpectrum => self.show_tab(Tab::Spectrum),
                 UiAction::ShowXy => self.show_tab(Tab::Xy),
                 UiAction::ShowPersist => self.show_tab(Tab::Persist),
+                UiAction::ShowAuto => self.show_tab(Tab::Auto),
                 UiAction::RenameTab => self.begin_rename(self.active_tab()),
                 UiAction::NewTab => self.new_tab(),
                 UiAction::CloseTab => self.close_tab(self.active_tab()),
@@ -1488,6 +1504,14 @@ impl App {
                 }
                 // the capture running drawn as it comes
                 s.pump_live();
+                // the rules of automated actions, on what happened
+                // (what they did drawn at once; while there are rules, looked at again within 200 ms even when nothing
+                // else asks for a frame: a command's change, made after this pass, is then taken)
+                if s.automate(crate::auto::unix_now()) > 0 {
+                    ctx.request_repaint();
+                } else if s.auto.rules.iter().any(|r| r.enabled) {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
             }
         }
         self.workers = workers;
@@ -1565,6 +1589,7 @@ impl App {
         self.quit_step(&ctx);
         self.closing_step();
         self.keep_capture();
+        self.keep_rules();
         self.track_opening();
 
         // files dropped on the window

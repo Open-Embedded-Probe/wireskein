@@ -1371,6 +1371,66 @@ function check(ok, what) {
   await page.close();
 }
 
+// 3d'. automated actions (crates/wireskein-view automation.rs): a rule made in the automation panel's form (a limit's
+// failures, a marker at each, once), acting on the failures of a limit set after it; turned off by its times; kept in
+// this browser's storage and given to the page opened again
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'auto');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  const field = (sel, value, ev = 'input') =>
+    S(
+      ([sel, value, ev]) => {
+        const s = document.querySelector(sel);
+        if (!s) return false;
+        s.value = value;
+        s.dispatchEvent(new Event(ev, { bubbles: true }));
+        return true;
+      },
+      [sel, value, ev],
+    );
+  await S(() => localStorage.removeItem('wireskein.auto_rules'));
+  await S(() => window.__wsk.showPanel('auto'));
+  await until(() => S(() => window.__wsk.state()?.tools?.auto?.events?.length === 3));
+  await until(() => field('input[data-auto-name]', 'limits'));
+  await until(() => field('select[data-auto-event]', 'limit_fail', 'change'));
+  await until(() => field('input[data-auto-times]', '1'));
+  // a count that is not one from 1: refused in the form
+  await until(() => field('input[data-auto-every]', '0'));
+  await S(() => document.querySelector('button[data-auto-add-action]').click());
+  check(await until(() => S(() => !!document.querySelector('[data-auto-action="0"]'))), 'auto: the mark added to the form');
+  await S(() => document.querySelector('button[data-auto-submit]').click());
+  check(await until(() => S(() => !!document.querySelector('[data-auto-said]'))), 'auto: a count of 0 refused');
+  await until(() => field('input[data-auto-every]', ''));
+  await S(() => document.querySelector('button[data-auto-submit]').click());
+  const rule = await until(() => S(() => window.__wsk.state()?.tools?.auto?.rules?.[0]?.rule));
+  check(rule?.on === 'limit_fail' && rule?.times === 1 && rule?.then?.[0] === 'mark', `auto: the rule added (${JSON.stringify(rule)})`);
+  // a limit every period fails (at most 1 ns), over the whole part: a marker at each failure (at most 100)
+  const markers0 = await S(() => window.__wsk.state().markers?.length ?? 0);
+  const line0 = await S(() => window.__wsk.state().doc.lines[0]);
+  await S(() => window.__wsk.cmd({ Measure: { On: true } }));
+  await S(() => window.__wsk.cmd({ Measure: { Scope: 'Whole' } }));
+  await S((n) => window.__wsk.cmd({ Measure: { LimitText: { line: n, quantity: 'period', min: '', max: '1ns' } } }), line0);
+  const fired = await until(() => S(() => window.__wsk.state()?.tools?.auto?.rules?.[0]?.state?.fired));
+  check(fired === 1, `auto: the rule acted on the failures (${fired})`);
+  const fails = await S(() => window.__wsk.state()?.tools?.measures?.view?.fails_total);
+  const markers = await until(() => S((m0) => (window.__wsk.state().markers?.length ?? 0) > m0 && window.__wsk.state().markers.length, markers0));
+  check(markers - markers0 === Math.min(fails, 100), `auto: a marker at each failure (${markers - markers0} of ${fails})`);
+  check(await until(() => S(() => window.__wsk.state()?.tools?.auto?.rules?.[0]?.rule?.enabled === false)), 'auto: off after its times');
+  check(await until(() => S(() => /Done 1\/1/.test(document.querySelector('[data-rule-fired="0"]')?.textContent ?? ''))), 'auto: its count in the table');
+  const kept = await until(() => S(() => JSON.parse(localStorage.getItem('wireskein.auto_rules') ?? '[]')[0]));
+  check(kept?.name === 'limits' && kept?.enabled === false, `auto: kept in this browser (${JSON.stringify(kept)})`);
+  // the page opened again (a new one: the markers the rule added are unsaved, and this one would ask before it
+  // goes): the rule given back from the storage
+  await page.close();
+  const again = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'auto-again');
+  const A = (f, ...a) => again.evaluate(f, ...a);
+  const back = await until(() => A(() => window.__wsk.state()?.tools?.auto?.rules?.[0]?.rule?.name));
+  check(back === 'limits', `auto: given back when the page opens again (${back})`);
+  await A(() => window.__wsk.cmd({ Auto: { Remove: 0 } }));
+  check(await until(() => A(() => localStorage.getItem('wireskein.auto_rules') === null)), 'auto: taken away, not kept');
+  await again.close();
+}
+
 // 3e. scripts in the page (`window.wireskein`, the desktop's automation API without a network): the core's answers,
 // a command waiting for its jobs, the events, a picture of the view as PNG; device packs chosen in the browser
 {

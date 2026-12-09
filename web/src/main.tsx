@@ -18,6 +18,7 @@ import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepEtag, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
 import { restoreDefinitions } from './defs';
+import { keepRules, restoreRules } from './auto';
 import { installScriptApi } from './script';
 import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
@@ -83,6 +84,8 @@ function outcome(o: Outcome) {
       return showPanel('xy');
     case 'ShowPersist':
       return showPanel('persist');
+    case 'ShowAuto':
+      return showPanel('auto');
     case 'ShowDelays':
       return showPanel('delays');
     case 'RenameTab':
@@ -343,6 +346,8 @@ function App() {
   const [over, setOver] = createSignal(false);
   const [layouts, setLayouts] = createSignal(Object.keys(savedLayouts()));
   acceptDrops(setOver);
+  // the rules of automated actions kept in this browser when they change
+  keepRules();
   // the keys bound, again when the language changes
   createEffect(
     () => [st()?.lang, ready()] as const,
@@ -484,6 +489,7 @@ async function start() {
   const lang = params.get('lang') ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en');
   await cmd({ SetLang: lang === 'ja' ? 'Ja' : 'En' });
   await restoreDefinitions();
+  await restoreRules();
   installScriptApi();
   watchOpening();
   // the recording's file on the server looked at, read again by itself when that was left on

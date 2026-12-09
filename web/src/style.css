@@ -985,3 +985,8 @@ table.pattern button {
   margin: -11px 0 0 -11px;
   border-radius: 4px;
 }
+
+/* the automation panel (auto.tsx): a rule's failed log entry, the form's refusal */
+.auto .fail {
+  color: var(--err);
+}

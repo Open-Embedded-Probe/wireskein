@@ -2,7 +2,7 @@
 //! (`$XDG_CONFIG_HOME/wireskein/gui.json` or `~/.config/...` on Linux, `%APPDATA%\wireskein\gui.json` on Windows,
 //! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
-//! the capture form and its presets, the definitions directories of the analysis, the names given to the tabs of
+//! the capture form and its presets, the rules of automated actions, the definitions directories of the analysis, the names given to the tabs of
 //! the recordings opened, where the main window and the last window of tabs were and how large.
 //! A file that cannot be read is left alone and the defaults are used.
 
@@ -41,6 +41,8 @@ pub struct Config {
     pub capture_form: Option<wireskein_view::capture::Settings>,
     /// the definitions directories the analysis reads (their device packs)
     pub definitions: Vec<String>,
+    /// the rules of automated actions (`wireskein_view::automation`)
+    pub auto_rules: Vec<wireskein_view::automation::Rule>,
     /// the automation API served at the start (turned on or off in the File menu)
     pub listen: bool,
     /// the name given to a recording's tab by the recording's path, the latest last (its tab is named so again
