@@ -1,12 +1,12 @@
 //! Definitions written in the app (`drafts`, gui-study §18.140): kept by the session's commands, refused with why,
-//! put on the recording at once: a device pack by the analysis here, a protocol table by a provider (Python's
-//! `wireskein.tables` when a python3 with numpy is there; else only what needs none). The truth of the protocol is
+//! put on the recording at once: a device pack and a protocol table by the analysis here (a table by the core's
+//! `declared`, compared with Python's `wireskein.tables` in its place when a python3 with numpy is there). The truth of the protocol is
 //! what an OEP probe sent with ESP-IDF's UART driver (examples/protocols/demo_link_p4.truth.json).
 
 use std::sync::Arc;
 use wireskein_view::command::Command;
 use wireskein_view::document::{Document, Source};
-use wireskein_view::drafts::{DraftKind, NOT_HERE, TEMPLATES, Tone};
+use wireskein_view::drafts::{DraftKind, TEMPLATES, Tone};
 use wireskein_view::hints::DefinitionFile;
 use wireskein_view::job::{JobKind, JobState};
 use wireskein_view::{Session, Tick};
@@ -181,7 +181,36 @@ fn a_device_pack_written_here_is_read_at_once() {
     assert_eq!(s.drafts.len(), 1);
 }
 
-/// The protocol tables (one process-wide provider: in one test).
+/// What the tables did on the recording open, from the rows: (path, error, each bus's (bus, messages, passed,
+/// failed, score, shown)).
+type Outcome = Vec<(String, Option<String>, Vec<(String, usize, u64, u64, f64, bool)>)>;
+
+fn outcome(s: &Session) -> Outcome {
+    s.draft_rows()
+        .iter()
+        .map(|r| {
+            let run = r.run.clone().unwrap_or_default();
+            let on = run
+                .on
+                .iter()
+                .map(|o| {
+                    (
+                        o.bus.clone(),
+                        o.messages,
+                        o.passed,
+                        o.failed,
+                        (o.score * 1e9).round() / 1e9,
+                        o.shown,
+                    )
+                })
+                .collect();
+            (r.path.clone(), run.error.map(|e| e.contains("crc9").to_string()), on)
+        })
+        .collect()
+}
+
+/// The protocol tables: run by the core (both apps), and by Python's in its place, the same (one process-wide
+/// provider: in one test).
 #[test]
 fn a_protocol_table_written_here_runs_on_the_buses() {
     let mut s = Session::new();
@@ -194,7 +223,7 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
     let table = std::fs::read_to_string(example("demo_link.toml"))
         .unwrap()
         .replace("examples.demo_link", "my.link");
-    // no provider here (the web app's case): kept, its row says where it runs
+    // the core's (no provider: both apps)
     wireskein_view::drafts::set_provider(None);
     s.apply(Command::PutDraft {
         path: "protocols/link.toml".into(),
@@ -205,12 +234,30 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
     assert!(s.job_hints().get("protocol_tables").is_some());
     assert!(s.analysis_hints().get("protocol_tables").is_none());
     run_jobs(&mut s);
-    let rows = s.draft_rows();
-    assert_eq!(rows[0].run.as_ref().unwrap().error.as_deref(), Some(NOT_HERE));
-    assert_eq!(
-        rows[0].lines(wireskein_view::Lang::Ja)[1].1,
-        "方式の表は Python の wireskein が動かします: デスクトップのアプリで"
-    );
+    let truth: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(example("demo_link_p4.truth.json")).unwrap()).unwrap();
+    let sent = truth["uart"]["bytes"].as_str().unwrap().len() / 2;
+    let check = |s: &Session| {
+        let a = s.analysis().unwrap();
+        let c = a.claims.iter().find(|c| c.protocol == "uart").unwrap();
+        let l = c
+            .layers
+            .iter()
+            .find(|l| l.name == "my.link")
+            .expect("the table's layer");
+        assert!(
+            l.len() >= 3 && l.len() * 5 <= sent,
+            "{} frames of {sent} bytes",
+            l.len()
+        );
+        let rows = s.draft_rows();
+        let run = rows[0].run.as_ref().unwrap();
+        assert!(run.error.is_none(), "{:?}", run.error);
+        let on = run.on.iter().find(|o| o.bus.starts_with("uart")).unwrap();
+        assert!(on.shown && on.failed == 0 && on.passed as usize == l.len(), "{on:?}");
+        assert_eq!(rows[0].lines(wireskein_view::Lang::En)[1].0, Tone::Pass);
+    };
+    check(&s);
     // its name twice is refused
     let e = s
         .apply(Command::PutDraft {
@@ -219,14 +266,25 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
         })
         .unwrap_err();
     assert!(e.contains("declared in protocols/link.toml"), "{e}");
-    // Python's
+    // a table in error: said in its row, the other still runs
+    let bad = table.replace("my.link", "my.bad").replace("\"crc8\"", "\"crc9\"");
+    s.apply(Command::PutDraft {
+        path: "protocols/bad.toml".into(),
+        text: bad,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let core = outcome(&s);
+    assert_eq!(core[1].1.as_deref(), Some("true"), "{core:?}");
+    check(&s);
+    // Python's in its place (its reference): the same outcome
     let py = std::env::var("WIRESKEIN_PYTHON").unwrap_or_else(|_| "python3".into());
     if !std::process::Command::new(&py)
         .args(["-c", "import numpy"])
         .status()
         .is_ok_and(|x| x.success())
     {
-        eprintln!("{py} without numpy: the tables not run");
+        eprintln!("{py} without numpy: Python's tables not run");
         return;
     }
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
@@ -244,46 +302,11 @@ fn a_protocol_table_written_here_runs_on_the_buses() {
     wireskein_view::drafts::set_provider(Some(p.clone()));
     s.apply(Command::Analyze { hints: s.job_hints() }).unwrap();
     run_jobs(&mut s);
-    let truth: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(example("demo_link_p4.truth.json")).unwrap()).unwrap();
-    let sent = truth["uart"]["bytes"].as_str().unwrap().len() / 2;
-    let a = s.analysis().unwrap();
-    let c = a.claims.iter().find(|c| c.protocol == "uart").unwrap();
-    let l = c
-        .layers
-        .iter()
-        .find(|l| l.name == "my.link")
-        .expect("the table's layer");
-    assert!(
-        l.len() >= 3 && l.len() * 5 <= sent,
-        "{} frames of {sent} bytes",
-        l.len()
-    );
-    let rows = s.draft_rows();
-    let run = rows[0].run.as_ref().unwrap();
-    assert!(run.error.is_none(), "{:?}", run.error);
-    let on = run.on.iter().find(|o| o.bus.starts_with("uart")).unwrap();
-    assert!(on.shown && on.failed == 0 && on.passed as usize == l.len(), "{on:?}");
+    check(&s);
+    assert_eq!(outcome(&s), core);
     let worker = p.worker_pid().expect("kept running");
-    // a table in error: said in its row, the other still runs (the same worker)
-    let bad = table.replace("my.link", "my.bad").replace("\"crc8\"", "\"crc9\"");
-    s.apply(Command::PutDraft {
-        path: "protocols/bad.toml".into(),
-        text: bad,
-    })
-    .unwrap();
+    s.apply(Command::Analyze { hints: s.job_hints() }).unwrap();
     run_jobs(&mut s);
-    let rows = s.draft_rows();
-    assert!(
-        rows[1]
-            .run
-            .as_ref()
-            .unwrap()
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("crc9"))
-    );
-    assert!(rows[0].run.as_ref().unwrap().on.iter().any(|o| o.shown));
     assert_eq!(p.worker_pid(), Some(worker));
     wireskein_view::drafts::set_provider(None);
     assert_eq!(p.worker_pid(), None, "stopped when it goes");

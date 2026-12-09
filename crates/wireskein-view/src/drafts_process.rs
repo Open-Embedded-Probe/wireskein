@@ -1,7 +1,9 @@
 //! The desktop app's provider of protocol tables (`drafts::TablesProvider`): Python's `python -m wireskein.tables
 //! --serve` (src/wireskein/tables.py), started when a table is first run and kept, as the measurements' Python
 //! worker is (`custom_process`: a request a line, an answer a line; started again when it has ended, stopped when it
-//! does not answer in time). Not in the web app (no processes there).
+//! does not answer in time). Not in the web app (no processes there). The apps run the tables with the core
+//! (`wireskein_core::declared`); this stands in for it where asked (the desktop app's `WIRESKEIN_TABLES=python`), to
+//! compare the two.
 
 use crate::custom_process::{Worker, ask_served, served_pid};
 use crate::drafts::TablesProvider;

@@ -2,7 +2,7 @@
 // device pack, a protocol table or a marker dialect as its place in a definitions directory and its text. The core
 // checks one (`PutDraft` in the tab in front: refused with why, nothing kept), then the whole lot goes to every tab
 // (`SetDrafts`, shared as the definitions are) and is kept in this browser's storage for the next time. Device packs
-// are read by the analysis here; protocol tables are kept and said to run in the desktop app (Python's).
+// and protocol tables are read by the analysis here (the core's, as in the desktop app).
 
 import { cmd } from './core';
 import type { DefinitionFile } from './defs';

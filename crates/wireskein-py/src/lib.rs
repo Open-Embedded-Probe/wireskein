@@ -8,7 +8,7 @@
 //! analysis document (`analyze_file`; a part's lines held in memory: `analyze_part`), a line's states
 //! (`states_of_line`), a capture's overview (`survey_file`), a capture written (`write_file`), a file's annotations
 //! (`annotations_file`), a decode spec's document (`decode_file`), a part's lines a block at a time (`file_blocks`,
-//! `sr_blocks`), verify's markers written (`mark`),
+//! `sr_blocks`), verify's markers written (`mark`), protocol tables run on an analysis' buses (`tables_run`),
 //! a note or an attachment stored (`note`, `attach`), a capture from an OEP probe (`oep_capture`, wireskein-oep).
 
 mod oep;
@@ -746,6 +746,15 @@ fn sr_blocks(path: std::path::PathBuf, pins: Option<Vec<String>>) -> PyResult<Op
     }))
 }
 
+/// tables_run(request_json) -> the answer as JSON: protocol tables (wireskein-protocol/1) run on an analysis' buses
+/// (`wireskein-tables/1`, Python's `wireskein.tables.run`, which is its reference: wireskein-core's `declared`).
+#[pyfunction]
+fn tables_run(py: Python<'_>, request_json: &str) -> PyResult<String> {
+    let req: serde_json::Value =
+        serde_json::from_str(request_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(py.detach(|| ws_core::declared::run(&req)).to_string())
+}
+
 /// mark(run_dir, report_json) -> None: what a verify report found written into each capture file's markers (by
 /// "verify", its earlier ones replaced; `wireskein verify --mark`).
 #[pyfunction]
@@ -983,6 +992,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(align_between, m)?)?;
     m.add_function(wrap_pyfunction!(decode_file, m)?)?;
     m.add_function(wrap_pyfunction!(mark, m)?)?;
+    m.add_function(wrap_pyfunction!(tables_run, m)?)?;
     m.add_class::<Blocks>()?;
     m.add_function(wrap_pyfunction!(file_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(sr_blocks, m)?)?;

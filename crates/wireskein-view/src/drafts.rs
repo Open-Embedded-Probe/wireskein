@@ -9,16 +9,16 @@
 //!
 //! - **Device packs** are read by the analysis here, as the packs of a directory chosen in the browser are
 //!   (`hints::definitions_from_files`, `device_packs` in analyze's hints): in both apps.
-//! - **Protocol tables** are read by Python's wireskein only (`wireskein._declared`). The analysis job runs them
-//!   after the engine, as `wireskein --definitions DIR analyze` does (its upper stage): the buses whose protocol a
-//!   table rides on are given, their lowest layers only, to a [`TablesProvider`] (the desktop app's: Python's
-//!   `python -m wireskein.tables --serve`, kept running, `drafts_process`), and what each table found on each bus
-//!   comes back: a table whose checks give it a score of [`SHOWN`] or more becomes a layer of that bus (its
-//!   messages as rows), and every table's outcome is kept in the part (`"tables"`: `Analysis::tables`). Where there
-//!   is no provider (the web app) a table's outcome says so.
+//! - **Protocol tables** are read by the core's `wireskein_core::declared` (Python's `wireskein._declared` in Rust,
+//!   compared with it by tests/test_tables.py): in both apps. The analysis job runs them after the engine, as
+//!   `wireskein --definitions DIR analyze` does (its upper stage): the buses whose protocol a table rides on are
+//!   given, their lowest layers only, and what each table found on each bus comes back: a table whose checks give it
+//!   a score of [`SHOWN`] or more becomes a layer of that bus (its messages as rows), and every table's outcome is
+//!   kept in the part (`"tables"`: `Analysis::tables`). A [`TablesProvider`] set stands in for the core (the desktop
+//!   app's `WIRESKEIN_TABLES=python`: Python's `python -m wireskein.tables --serve`, `drafts_process`, to compare).
 //! - **Marker dialects** read a test's log lines, not the analysis: kept and checked, not put on anything here.
 //!
-//! The request and its answer (`wireskein-tables/1`, src/wireskein/tables.py):
+//! The request and its answer (`wireskein-tables/1`, `wireskein_core::declared`, src/wireskein/tables.py):
 //!
 //! ```text
 //! {"format": "wireskein-tables/1", "tables": [{"path", "text"}], "tick_hz": HZ,
@@ -49,9 +49,6 @@ pub const HINTS_KEY: &str = "protocol_tables";
 pub const OVER: [&str; 7] = ["uart", "spi", "i2c", "can", "lin", "dmx512", "uart_pair"];
 /// The lowest layers of a bus a table reads (the analysis format's).
 const LOW: [&str; 5] = ["bytes", "transfers", "transactions", "frames", "packets"];
-/// What a table's outcome says where no provider runs it.
-pub const NOT_HERE: &str =
-    "protocol tables are run by Python's wireskein: the desktop app (python -m wireskein.tables)";
 
 /// What a draft is, as its path and text say.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,7 +249,7 @@ pub trait TablesProvider: Send + Sync {
 
 static PROVIDER: Mutex<Option<Arc<dyn TablesProvider>>> = Mutex::new(None);
 
-/// The provider the analysis jobs run protocol tables with from now on (None: none, the tables' outcomes say so).
+/// The provider the analysis jobs run protocol tables with from now on in place of the core (None: the core's).
 pub fn set_provider(p: Option<Arc<dyn TablesProvider>>) {
     let mut g = PROVIDER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(old) = g.take() {
@@ -329,8 +326,8 @@ fn bus_text(c: &Value) -> String {
 }
 
 /// The protocol tables run on an analysis document's first part (in place): the buses they ride on given to the
-/// provider (None: none here), each table's layer added where it shows, every table's outcome kept as the part's
-/// `"tables"`.
+/// core's `declared` (or to a provider in its place), each table's layer added where it shows, every table's outcome
+/// kept as the part's `"tables"`.
 pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider: Option<&dyn TablesProvider>) {
     if tables.is_empty() {
         return;
@@ -373,31 +370,29 @@ pub fn run_on(doc: &mut Value, tables: &[DefinitionFile], tick_hz: f64, provider
                 && (overs.iter().any(|b| b == p) || (pair && p == "uart"))
         })
         .collect();
+    let sent: Vec<Value> = given
+        .iter()
+        .map(|&i| {
+            let c = &claims[i];
+            let mut low = Map::new();
+            for k in LOW {
+                if let Some(v) = c["layers"].get(k) {
+                    low.insert(k.into(), v.clone());
+                }
+            }
+            json!({"protocol": c["protocol"], "roles": c["roles"], "params": c["params"],
+                   "score": c["score"], "layers": low})
+        })
+        .collect();
+    let req = json!({"format": FORMAT, "tables": tables, "tick_hz": tick_hz, "claims": sent});
     let answer = match provider {
-        None => Err(NOT_HERE.to_string()),
-        Some(pr) => {
-            let sent: Vec<Value> = given
-                .iter()
-                .map(|&i| {
-                    let c = &claims[i];
-                    let mut low = Map::new();
-                    for k in LOW {
-                        if let Some(v) = c["layers"].get(k) {
-                            low.insert(k.into(), v.clone());
-                        }
-                    }
-                    json!({"protocol": c["protocol"], "roles": c["roles"], "params": c["params"],
-                           "score": c["score"], "layers": low})
-                })
-                .collect();
-            let req = json!({"format": FORMAT, "tables": tables, "tick_hz": tick_hz, "claims": sent});
-            pr.run(&req)
-                .and_then(|a| match a.get("error").and_then(|e| e.as_str()) {
-                    Some(e) => Err(e.to_string()),
-                    None => Ok(a),
-                })
-        }
-    };
+        Some(pr) => pr.run(&req),
+        None => Ok(wireskein_core::declared::run(&req)),
+    }
+    .and_then(|a| match a.get("error").and_then(|e| e.as_str()) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(a),
+    });
     match answer {
         Err(e) => {
             for r in runs.iter_mut() {
@@ -559,12 +554,7 @@ impl DraftRow {
                     None => out.push((Tone::Dim, tr("ui.draft_waiting"))),
                     Some(r) => {
                         if let Some(e) = &r.error {
-                            let e = if e == NOT_HERE {
-                                tr("ui.draft_not_here")
-                            } else {
-                                e.clone()
-                            };
-                            out.push((Tone::Fail, e));
+                            out.push((Tone::Fail, e.clone()));
                         } else if r.on.is_empty() {
                             out.push((Tone::Dim, tr("ui.draft_nothing")));
                         }
@@ -744,9 +734,13 @@ mod tests {
              "bits": [{"s": 1, "bit": 1}]}},
             {"protocol": "i2c", "roles": {"scl": "D1", "sda": "D2"}, "score": 0.9, "layers": {}}]}]});
         let t = put(&[], TEMPLATES[0].1, TEMPLATES[0].2).unwrap();
-        let mut none = doc.clone();
-        run_on(&mut none, &t, 1e6, None);
-        assert_eq!(none["parts"][0]["tables"][0]["error"], NOT_HERE);
+        let mut core = doc.clone();
+        run_on(&mut core, &t, 1e6, None);
+        let runs: Vec<TableRun> = serde_json::from_value(core["parts"][0]["tables"].clone()).unwrap();
+        assert!(
+            runs[0].error.is_none() && runs[0].on.len() == 1 && !runs[0].on[0].shown,
+            "{runs:?}"
+        );
         run_on(&mut doc, &t, 1e6, Some(&Fake));
         let p = &doc["parts"][0];
         assert_eq!(p["claims"][0]["layers"]["my.link"]["messages"][0]["text"], "hi");

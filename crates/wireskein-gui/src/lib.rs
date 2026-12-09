@@ -59,10 +59,13 @@ pub fn measures_from(args: &args::Args) {
             wireskein_view::custom_process::ProcessProvider::python(None, &files),
         ));
     }
-    // the protocol tables written in the app run by Python's wireskein (started when one is first run)
-    wireskein_view::drafts::set_provider(Some(std::sync::Arc::new(
-        wireskein_view::drafts_process::ProcessTables::python(None),
-    )));
+    // the protocol tables written in the app are run by the core (wireskein_core::declared); WIRESKEIN_TABLES=python
+    // runs them with Python's wireskein in its place (its reference: started when one is first run), to compare
+    if std::env::var("WIRESKEIN_TABLES").is_ok_and(|v| v == "python") {
+        wireskein_view::drafts::set_provider(Some(std::sync::Arc::new(
+            wireskein_view::drafts_process::ProcessTables::python(None),
+        )));
+    }
 }
 
 pub fn run(args: args::Args) -> eframe::Result {

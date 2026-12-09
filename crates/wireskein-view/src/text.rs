@@ -1031,12 +1031,10 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
     (
         "ui.drafts_hint",
         "Write a definition here and apply it: it is put on the recording at once, as a definitions directory's file \
-         at its place is (docs/extending.md). Device packs are read by the analysis here; protocol tables by Python's \
-         wireskein (the desktop app runs it); marker dialects are kept only. Tables, not code. Kept with the app's \
-         settings, for every recording.",
+         at its place is (docs/extending.md). Device packs and protocol tables are read by the analysis here; marker \
+         dialects are kept only. Tables, not code. Kept with the app's settings, for every recording.",
         "ここで定義を書いて当てると、すぐ今の記録に効きます（定義のディレクトリのその場所にファイルを置いたのと同じ、\
-         docs/extending.ja.md）。デバイスの定義はここの解析が、方式の表は Python の wireskein が読みます（デスクトップの\
-         アプリが動かす）。マーカーの方言は残すだけ。書けるのは表で、コードではありません。アプリの設定に残り、どの記録にも\
+         docs/extending.ja.md）。デバイスの定義と方式の表はここの解析が読みます。マーカーの方言は残すだけ。書けるのは表で、コードではありません。アプリの設定に残り、どの記録にも\
          効きます。",
     ),
     ("ui.draft_path", "Place", "場所"),
@@ -1072,11 +1070,6 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
         "ui.draft_hidden",
         "below the score shown (0.3)",
         "出す点数（0.3）より下",
-    ),
-    (
-        "ui.draft_not_here",
-        "protocol tables are run by Python's wireskein: in the desktop app",
-        "方式の表は Python の wireskein が動かします: デスクトップのアプリで",
     ),
     (
         "msg.drafts_written",

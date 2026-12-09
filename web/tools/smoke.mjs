@@ -1601,7 +1601,7 @@ function check(ok, what) {
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0 && !localStorage.getItem('wireskein.definitions'))), 'defs: removed');
   fs.rmSync(dir, { recursive: true, force: true });
   // definitions written here (the analysis panel's "Written here"): a template applied, kept in the browser and
-  // listed with what it is; one refused keeps the fields and says why; a protocol table said to run in the desktop app
+  // listed with what it is; one refused keeps the fields and says why; a protocol table run here
   const typed = (sel, v) =>
     S((sel, v) => {
       const el = document.querySelector(sel);
@@ -1626,9 +1626,12 @@ function check(ok, what) {
   await S(() => document.querySelector('button[data-draft-apply]').click());
   check(
     await until(() =>
-      S(() => (window.__wsk.state()?.drafts?.[1]?.lines ?? []).some((l) => l.tone === 'fail' && l.text.includes('desktop app'))),
+      S(() => {
+        const l = window.__wsk.state()?.drafts?.[1]?.lines ?? [];
+        return l.length >= 2 && !l.some((x) => x.tone === 'fail') && l[1].text !== 'not analysed with it yet';
+      }),
     ),
-    'drafts: a protocol table said to run in the desktop app',
+    'drafts: a protocol table run here (the core's tables, as the desktop app runs them)',
   );
   check(!(await S(() => document.querySelector('[data-draft-error]'))), 'drafts: the refusal gone once one is kept');
   await S(() => document.querySelector('[data-draft="protocols/link.toml"] button[title]').click());

@@ -3,6 +3,7 @@ the table in a definitions directory gives `wireskein --definitions DIR analyze`
 The truth is what an OEP probe sent with ESP-IDF's drivers (examples/protocols/*_p4.truth.json), as in
 test_protocols.py and test_demo_cmd.py."""
 
+import importlib.util
 import io
 import json
 import subprocess
@@ -106,3 +107,150 @@ def test_the_module_serves_until_its_input_ends():
     lines = p.stdout.splitlines()
     assert p.returncode == 0 and len(lines) == 2
     assert all(json.loads(x)["tables"][0]["name"] == "examples.demo_link" for x in lines)
+
+
+# ---------------- the Rust core's tables (wireskein-core's declared: both apps run them) against Python's ----------------
+
+HAS_CORE = importlib.util.find_spec("wireskein._core") is not None
+rust_only = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
+
+
+def _close(a, b, where="") -> None:
+    """Python's answer and Rust's the same: numbers to 1e-9, keys and lists alike."""
+    if isinstance(a, float) or isinstance(b, float):
+        assert a == pytest.approx(b, abs=1e-9), where
+    elif isinstance(a, dict) and isinstance(b, dict):
+        assert set(a) == set(b), f"{where}: {sorted(a)} / {sorted(b)}"
+        for k in a:
+            _close(a[k], b[k], f"{where}.{k}")
+    elif isinstance(a, list) and isinstance(b, list):
+        assert len(a) == len(b), f"{where}: {len(a)} / {len(b)}"
+        for i, (x, y) in enumerate(zip(a, b)):
+            _close(x, y, f"{where}[{i}]")
+    else:
+        assert a == b, f"{where}: {a!r} / {b!r}"
+
+
+def _both(req: dict) -> tuple[dict, dict]:
+    from wireskein import _core
+    req = json.loads(json.dumps(req))      # as the app sends it
+    py = json.loads(json.dumps(tables.run(req)))
+    rs = json.loads(_core.tables_run(json.dumps(req)))
+    return py, rs
+
+
+def _same(req: dict) -> dict:
+    """Python's and Rust's answers to a request alike (a table in error said by both, each in its own words)."""
+    py, rs = _both(req)
+    if "error" in py:
+        assert "error" in rs, rs
+        return rs
+    assert [("error" in t, t.get("name")) for t in py["tables"]] == [("error" in t, t.get("name")) for t in rs["tables"]]
+    assert len(py["claims"]) == len(rs["claims"])
+    for i, (p, r) in enumerate(zip(py["claims"], rs["claims"])):
+        assert set(p) == set(r), i
+        for name in p:
+            assert ("error" in p[name]) == ("error" in r[name]), (i, name, p[name].get("error"), r[name].get("error"))
+            if "error" not in p[name]:
+                _close(p[name], r[name], f"claims[{i}].{name}")
+    _close(py["relations"], rs["relations"], "relations")
+    assert len(rs["scores"]) == len(req.get("claims") or [])
+    return rs
+
+
+@rust_only
+@pytest.mark.parametrize("capture,table", [("demo_link_p4.wireskein", "demo_link.toml"),
+                                           ("demo_cmd_p4.wireskein", "demo_cmd.toml"),
+                                           ("demo_telemetry_p4_can.wireskein", "demo_telemetry.toml"),
+                                           ("demo_telemetry_p4_lin.wireskein", "demo_telemetry.toml")])
+def test_rusts_tables_give_what_pythons_give(capture, table):
+    req = request(EX / "protocols" / capture, [("protocols/t.toml", text(table))])
+    rs = _same(req)
+    found = [m for u in rs["claims"] for m in u.values()] + rs["relations"]
+    assert found and all(f["checks_passed"] > f["checks_failed"] for f in found if f.get("score", 0) >= 0.3)
+    # the buses the tables held on raised (a UART pair's both lines, each bus its own)
+    assert any(s > c["score"] for s, c in zip(rs["scores"], req["claims"]))
+
+
+@rust_only
+def test_rusts_tables_in_error_as_pythons():
+    link = text("demo_link.toml")
+    _same(request(EX / "protocols/demo_link_p4.wireskein", [
+        ("protocols/a.toml", link),
+        ("protocols/b.toml", link),
+        ("protocols/c.toml", link.replace('"crc8"', '"crc9"').replace("demo_link", "other")),
+        ("protocols/d.toml", "format = "),
+        ("protocols/e.toml", link.replace("demo_link", "e1").replace('"spi"', '"usb"')),
+        ("protocols/f.toml", link.replace("demo_link", "f1").replace('of = "cmd"', 'of = "nope"')),
+        ("protocols/g.toml", link.replace("demo_link", "g1").replace('size = "len"', 'size = "later"')),
+    ]))
+    _, rs = _both({"format": "x"})
+    assert rs == {"error": "not a wireskein-tables/1 request"}
+
+
+@rust_only
+def test_rusts_tables_on_made_buses_as_pythons():
+    """Frames on SPI, I2C and a UART with each kind of check, whole frames with a sequence, text formats, lines with
+    and without a pair: made here (not a device's output), each run by both."""
+    from wireskein import _declared
+
+    def frame(seq, payload, kind):
+        body = bytes([len(payload), seq, 1]) + bytes(payload)
+        if kind in _declared.CRC:
+            width = _declared.CRC[kind][0]
+            return b"\xa5" + body + _declared.crc(body, *_declared.CRC[kind]).to_bytes(width // 8, "big")
+        return b"\xa5" + body + bytes([_declared._check_value({"kind": kind}, body, {})])
+
+    for kind in [*_declared.CRC, "sum8", "xor8"]:
+        width = _declared.CRC[kind][0] // 8 if kind in _declared.CRC else 1
+        t = f"""format = "wireskein-protocol/1"
+name = "my.k{kind}"
+over = ["spi", "i2c", "uart"]
+[frame]
+fields = [{{ name = "sof", equals = 0xA5 }}, {{ name = "len", max = 8 }}, {{ name = "seq" }}, {{ name = "cmd" }},
+          {{ name = "p", size = "len", as = "hex" }},
+          {{ name = "c", size = {width}, check = {{ kind = "{kind}", over = ["len", "seq", "cmd", "p"] }} }}]
+text = "{{seq:02x}}/{{cmd:#06b}} {{p|none}} {{@addr}} {{line}}"
+"""
+        bad = frame(3, [9], kind)
+        data = frame(1, [1, 2], kind) + b"\x00" + frame(2, [], kind) + bad[:-1] + bytes([bad[-1] ^ 1]) + frame(4, [7], kind)
+        req = {"format": tables.FORMAT, "tick_hz": 1e6, "tables": [{"path": "protocols/k.toml", "text": t}], "claims": [
+            {"protocol": "spi", "roles": {"clk": "C"}, "score": 0.6, "layers": {"transfers": [
+                {"s": 10, "e": 90, "MISO": frame(5, [5], kind).hex(), "MOSI": data.hex()}, {"s": 100, "e": 120, "MOSI": ""}]}},
+            {"protocol": "i2c", "roles": {"scl": "A", "sda": "B"}, "score": 0.7, "layers": {"transactions": [
+                {"s": 5, "addr": 0x40, "bytes": data.hex()}, {"s": 9, "addr": 0x41, "bytes": ""}]}},
+            {"protocol": "uart", "roles": {"data": "D"}, "params": {"baud": 9600}, "score": 0.2,
+             "layers": {"bytes": {"hex": data.hex(), "s": list(range(0, 10 * len(data), 10))}}}]}
+        rs = _same(req)
+        assert rs["claims"][0][f"my.k{kind}"]["checks_passed"] == 4, kind
+
+    tele = text("demo_telemetry.toml")
+    frames = []
+    for i, seq in enumerate([1, 2, 4, 5, 255, 0]):
+        for node in (0x10, 0x20):
+            data = bytes([seq, i, node])
+            chk = ((node + sum(data)) & 0xFF) ^ 0x5A
+            frames.append({"s": 100 * len(frames), "e": 100 * len(frames) + 50, "id": node, "ext": False,
+                           "data": (data + bytes([chk if i != 3 else chk ^ 1])).hex()})
+    frames.append({"s": 9999, "id": 1, "data": "", "ok": False})
+    rs = _same({"format": tables.FORMAT, "tick_hz": 1e6, "tables": [{"path": "protocols/t.toml", "text": tele}],
+                "claims": [{"protocol": "can", "roles": {"data": "C"}, "score": 0.5, "layers": {"frames": frames}},
+                           {"protocol": "lin", "roles": {"data": "L"}, "score": 0.5,
+                            "layers": {"frames": [], "packets": frames[:4]}}]})
+    assert any(m.get("level") == "warn" for m in rs["claims"][0]["examples.demo_telemetry"]["messages"])
+
+    cmd = text("demo_cmd.toml")
+    sent = [("TX", 0, "#01 PING\r\n"), ("RX", 300, "#01 OK\r\n"), ("TX", 600, "#02 READ A B\r\n"),
+            ("RX", 900, "!BUTTON 1\r\n"), ("RX", 1200, "#02 ERR 3\r\n"), ("TX", 1500, "#03 LED 1\r\n"),
+            ("TX", 1800, "#04 LED 0\r\n"), ("RX", 2100, "#09 OK\r\n"), ("TX", 2400, "#05 X\r\n"),
+            ("RX", 2700, "#05 OK 1 2\r\n")]
+    chars = [(pin, s + 10 * k, x) for pin, s, t in sent for k, x in enumerate(t.encode())]
+
+    def uart(pin):
+        mine = [(s, x) for p, s, x in chars if p == pin]
+        return {"protocol": "uart", "roles": {"data": pin}, "params": {"baud": 1e6, "L": 10}, "score": 0.9,
+                "layers": {"bytes": {"hex": bytes(x for _, x in mine).hex(), "s": [s for s, _ in mine]}}}
+    for variant in (cmd, cmd.replace('pair = "seq"', ""), cmd.replace('answered = "{command} -> {status}{values}"', "")):
+        rs = _same({"format": tables.FORMAT, "tick_hz": 1e6, "tables": [{"path": "protocols/c.toml", "text": variant}],
+                    "claims": [uart("TX"), uart("RX")]})
+        assert rs["relations"] and rs["relations"][0]["checks_passed"] >= 2
