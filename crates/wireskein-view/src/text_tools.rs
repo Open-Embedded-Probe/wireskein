@@ -379,6 +379,12 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("auto.act_notify", "Notify:", "知らせる:"),
     ("auto.act_sound", "Play a sound", "音を鳴らす"),
     ("auto.no_sound", "No sound could be played", "音を鳴らせません"),
+    ("auto.system_notices", "Notify by the system too", "OS の通知にも出す"),
+    (
+        "auto.no_system_notice",
+        "No system notification could be shown",
+        "OS の通知を出せません",
+    ),
     (
         "auto.browser_notices",
         "Notify by the browser too",

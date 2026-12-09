@@ -864,6 +864,73 @@ fn a_rules_sound_taken_from_the_session() {
     assert_eq!(h.state().s.auto.states[0].fired, 1);
 }
 
+#[test]
+fn a_rules_notice_by_the_system_too_when_chosen() {
+    use wireskein_view::automation::{Action, AutoCmd, Event, Rule};
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut()
+        .u
+        .actions
+        .push(wireskein_view::command::UiAction::ShowAuto);
+    h.run_steps(3);
+    // a rule that tells when a pattern search ends with hits
+    h.state_mut()
+        .s
+        .apply(Command::Auto(AutoCmd::Add(Rule {
+            name: "tell".into(),
+            on: Event::PatternHit,
+            at_least: None,
+            every: None,
+            times: None,
+            when: None,
+            then: vec![Action::Notify("hits: {count}".into())],
+            enabled: true,
+        })))
+        .unwrap();
+    let line = h.state().s.doc.as_ref().unwrap().lines[0].name.clone();
+    let search = |h: &mut Harness<'static, App>| {
+        h.state_mut()
+            .s
+            .apply(Command::Pattern(PatternCmd::Term {
+                line: line.clone(),
+                level: Level::X,
+                edge: Edge::Rising,
+            }))
+            .unwrap();
+        h.state_mut().s.apply(Command::Pattern(PatternCmd::Run)).unwrap();
+        let fired = h.state().s.auto.states[0].fired;
+        for _ in 0..200 {
+            h.step();
+            if h.state().s.auto.states[0].fired > fired {
+                break;
+            }
+        }
+        h.run_steps(2);
+    };
+    // off (as it starts): the notice in the status line only
+    search(&mut h);
+    assert_eq!(h.state().s.auto.states[0].fired, 1);
+    assert_eq!(h.state().u.system_notices, 0);
+    assert!(h.state().u.status.as_ref().is_some_and(|s| s.0.starts_with("hits: ")));
+    // the panel's box turned on: kept in the session, the next notice by the system too (counted; not shown
+    // without a window)
+    press(&mut h, "Notify by the system too");
+    h.run_steps(2);
+    assert!(h.state().s.auto.system_notices);
+    search(&mut h);
+    assert_eq!(h.state().s.auto.states[0].fired, 2);
+    assert_eq!(h.state().u.system_notices, 1);
+    assert!(!h.state().u.status.as_ref().is_some_and(|s| s.1));
+    // a new tab takes it too
+    h.state_mut().new_tab();
+    h.run_steps(2);
+    assert!(h.state().s.auto.system_notices);
+}
+
 /// Two fingers in one frame as egui-winit gives them: each its touch; the first one's also as the pointer.
 fn fingers(h: &mut Harness<'static, App>, at: [egui::Pos2; 2], phase: egui::TouchPhase) {
     let ev = &mut h.input_mut().events;

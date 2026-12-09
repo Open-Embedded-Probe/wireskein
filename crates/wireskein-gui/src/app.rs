@@ -241,6 +241,8 @@ pub struct Ui {
     pub bench_running: bool,
     /// the rules' sounds asked for (played by the system's player while there are OS dialogs: not in tests)
     pub sounds: u64,
+    /// the rules' notices shown by the system's notifications (`Automation::system_notices`; the same: not in tests)
+    pub system_notices: u64,
     /// what the analysis settings keep while typed
     pub settings: crate::steer::SettingsUi,
 }
@@ -276,7 +278,20 @@ impl Ctx<'_> {
                 let m = tr(k, self.s.lang).to_string();
                 self.u.message(m, false);
             }
-            Delivery::Note(t) => self.u.message(t, false),
+            Delivery::Note(t) => {
+                if self.s.auto.system_notices {
+                    self.u.system_notices += 1;
+                    if self.u.dialogs
+                        && let Err(e) = crate::notify::show("WireSkein", &t)
+                    {
+                        // the notice still shown, with why the system's was not
+                        let m = format!("{t} ({}: {e})", tr("auto.no_system_notice", self.s.lang));
+                        self.u.message(m, true);
+                        return;
+                    }
+                }
+                self.u.message(t, false)
+            }
             Delivery::Sound => {
                 self.u.sounds += 1;
                 if self.u.dialogs
@@ -671,6 +686,7 @@ impl App {
         // a rule may run a program here (the desktop app's own: written in its panel, or kept in its settings)
         s.auto.programs = true;
         let _ = s.apply(Command::Auto(AutoCmd::SetRules(config.auto_rules.clone())));
+        let _ = s.apply(Command::Auto(AutoCmd::SystemNotices(config.system_notices)));
         if let Some(f) = &config.capture_form {
             let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
         }
@@ -705,6 +721,7 @@ impl App {
             settings: Default::default(),
             bench_running: bench.is_some(),
             sounds: 0,
+            system_notices: 0,
         };
         let mut app = App {
             s,
@@ -865,6 +882,10 @@ impl App {
     fn keep_rules(&mut self) {
         if self.config.auto_rules != self.s.auto.rules {
             self.config.auto_rules = self.s.auto.rules.clone();
+            self.config_dirty = true;
+        }
+        if self.config.system_notices != self.s.auto.system_notices {
+            self.config.system_notices = self.s.auto.system_notices;
             self.config_dirty = true;
         }
     }

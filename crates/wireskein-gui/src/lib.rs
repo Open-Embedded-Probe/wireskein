@@ -22,6 +22,7 @@ pub mod config;
 pub mod keys;
 pub mod list;
 pub mod meter;
+pub mod notify;
 pub mod panels;
 pub mod png;
 pub mod prof;

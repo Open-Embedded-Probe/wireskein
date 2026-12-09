@@ -249,6 +249,7 @@ impl App {
             keymap: self.s.keymap.clone(),
             snap: self.s.snap,
             defs: self.s.definitions.iter().map(|d| d.dir.clone()).collect(),
+            system_notices: self.s.auto.system_notices,
         }
     }
 
@@ -290,7 +291,15 @@ impl App {
             keymap,
             snap,
             defs,
+            system_notices,
         } = sh;
+        if self.s.auto.system_notices != system_notices {
+            let _ = self
+                .s
+                .apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(
+                    system_notices,
+                )));
+        }
         if self.s.lang != lang {
             let _ = self.s.apply(Command::SetLang(lang));
         }
@@ -333,6 +342,9 @@ impl App {
         s.auto.programs = true;
         let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SetRules(
             self.config.auto_rules.clone(),
+        )));
+        let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SystemNotices(
+            self.s.auto.system_notices,
         )));
         s.set_capture_registry(if self.demo_devices {
             // a test never lists or opens a real probe
@@ -698,6 +710,8 @@ struct Shared {
     keymap: wireskein_view::Keymap,
     snap: bool,
     defs: Vec<String>,
+    /// the rules' notices by the system's notifications too
+    system_notices: bool,
 }
 
 /// The viewport of the window of tabs with this key.

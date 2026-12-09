@@ -350,6 +350,9 @@ pub enum AutoCmd {
     Import(String),
     /// every rule's log emptied
     ClearLog,
+    /// the rules' notices shown by the system's notifications too (the desktop app's choice, kept in its settings;
+    /// the frontend shows them, `Automation::system_notices`)
+    SystemNotices(bool),
 }
 
 /// The rules and what was seen of the session.
@@ -364,6 +367,8 @@ pub struct Automation {
     pub(crate) runs_done: u64,
     /// a rule may run a program (the desktop app sets it; never in a browser)
     pub programs: bool,
+    /// a rule's notice (`Delivery::Note`) shown by the system's notifications too (`AutoCmd::SystemNotices`)
+    pub system_notices: bool,
     /// the file an action of the rule acting saved (`{file}`)
     saved: Option<String>,
     /// the programs running
@@ -781,6 +786,7 @@ impl Session {
                     st.log.clear();
                 }
             }
+            AutoCmd::SystemNotices(on) => self.auto.system_notices = on,
         }
         Ok(Outcome::None)
     }

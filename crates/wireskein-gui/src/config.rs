@@ -43,6 +43,8 @@ pub struct Config {
     pub definitions: Vec<String>,
     /// the rules of automated actions (`wireskein_view::automation`)
     pub auto_rules: Vec<wireskein_view::automation::Rule>,
+    /// the rules' notices shown by the system's notifications too
+    pub system_notices: bool,
     /// the automation API served at the start (turned on or off in the File menu)
     pub listen: bool,
     /// the name given to a recording's tab by the recording's path, the latest last (its tab is named so again

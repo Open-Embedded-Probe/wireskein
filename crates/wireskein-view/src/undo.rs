@@ -221,7 +221,7 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
                 A::Add(_) | A::Replace { .. } | A::Remove(_) | A::Enable { .. } | A::Import(_) => {
                     plain(T::Rules, "edit.what.rules")
                 }
-                A::SetRules(_) | A::Export | A::ClearLog => None,
+                A::SetRules(_) | A::Export | A::ClearLog | A::SystemNotices(_) => None,
             }
         }
         C::AddManualBus(_) => plain(T::Decode, "edit.what.add_manual_bus"),

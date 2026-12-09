@@ -205,6 +205,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(AutoCmd::ClearLog);
         }
     });
+    // the rules' notices by the system's notifications too (kept in the settings, every tab's)
+    let mut sys = cx.s.auto.system_notices;
+    if ui.checkbox(&mut sys, tr(cx, "auto.system_notices")).changed() {
+        cmds.push(AutoCmd::SystemNotices(sys));
+    }
     for c in cmds {
         cx.run(Command::Auto(c));
     }
