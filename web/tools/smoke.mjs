@@ -1631,7 +1631,7 @@ function check(ok, what) {
         return l.length >= 2 && !l.some((x) => x.tone === 'fail') && l[1].text !== 'not analysed with it yet';
       }),
     ),
-    'drafts: a protocol table run here (the core's tables, as the desktop app runs them)',
+    'drafts: a protocol table run here (by the core, as in the desktop app)',
   );
   check(!(await S(() => document.querySelector('[data-draft-error]'))), 'drafts: the refusal gone once one is kept');
   await S(() => document.querySelector('[data-draft="protocols/link.toml"] button[title]').click());
