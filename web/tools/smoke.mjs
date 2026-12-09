@@ -1490,9 +1490,11 @@ function check(ok, what) {
     ),
   );
   await S(() => window.wireskein.command({ Analyze: { hints: {} } }, { tab: 0 }));
+  // its name: the recording's title, or the name kept for the recording (a section before named it)
+  const name0 = (await S(() => window.wireskein.tabs()))[0].title;
   const behind = await until(() => S(() => window.__notes.find((n) => n.includes('behind ')) ?? null));
-  check(/^WireSkein: mixed-1\.wireskein: behind \d+/.test(behind ?? ''), `auto: a tab behind's notice with its name (${behind})`);
-  const said = await until(() => S(() => (window.__wsk.notice() ?? '').startsWith('mixed-1.wireskein: behind ') && window.__wsk.notice()));
+  check((behind ?? '').startsWith(`WireSkein: ${name0}: behind `), `auto: a tab behind's notice with its name (${behind})`);
+  const said = await until(() => S((n) => (window.__wsk.notice() ?? '').startsWith(`${n}: behind `) && window.__wsk.notice(), name0));
   check(!!said, `auto: in the status line too (${said})`);
   check(await S(() => window.__wsk.tabs()[0] !== window.__wsk.activeTab()), 'auto: the tab left behind');
   // the page opened again (a new one: the markers the rule added are unsaved, and this one would ask before it
