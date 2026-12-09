@@ -53,6 +53,8 @@ pub struct ToolsUi {
     pub mask_move: Option<(usize, usize, [f32; 2])>,
     /// a polygon being dragged whole: the polygon, where on the grid it was taken and where the pointer is now
     pub mask_shift: Option<(usize, [f32; 2], [f32; 2])>,
+    /// where the persistence's grid was drawn last (the screen's points; for the tests to point at it)
+    pub persist_grid: Option<egui::Rect>,
     /// an item of one's own of the measurements as typed, until kept (`MeasureCmd::Custom`)
     pub custom: CustomForm,
 }
@@ -2184,7 +2186,8 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                         cmds.push(Command::Persist(PersistCmd::Mask(MaskCmd::RemovePolygon(i))));
                     }
                     let r = ui
-                        .small_button(format!("⧉ {}", tr(cx, "mask.copy")))
+                        // (no "⧉" before it: neither the UI fonts nor the subset have it, egui drew none)
+                        .small_button(tr(cx, "mask.copy"))
                         .on_hover_text(tr(cx, "mask.copy_hint"));
                     crate::panels::read_as(
                         ui,
@@ -2262,6 +2265,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
             };
             let (resp, painter) = ui.allocate_painter(vec2(w, h), sense);
             let r = resp.rect;
+            cx.t.tools.persist_grid = Some(r);
             // a polygon's corner on the grid, and the one nearest a point within 7 points (to move or take away)
             let corner_at = |&[x, y]: &[f64; 2]| {
                 pos2(
@@ -2297,8 +2301,10 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 r.height() as f64 / (v.hi - v.lo).abs().max(f64::MIN_POSITIVE),
             ];
             if corners {
+                // where the press was, not where the drag is seen to start (a few points on: a quick drag would
+                // miss the corner)
                 if resp.drag_started()
-                    && let Some(p) = resp.interact_pointer_pos()
+                    && let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
                 {
                     if let Some((i, j)) = nearest(p) {
                         cx.t.tools.mask_move = Some((i, j, on_grid(p)));

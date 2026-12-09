@@ -2,7 +2,8 @@
 //! surface of its own, filled on the CPU): on a made-up recording of a sine with one glitch and a cosine whose phase
 //! drifts, the pixels of each thing the panels draw looked for in their colours (the sweeps, the mask's band and the
 //! samples outside it, the trigger's level; the points coloured by time, the two cursors). With WIRESKEIN_PICTURES
-//! set to a directory, the pictures are written there as PNG to look at.
+//! set to a directory, the pictures are written there as PNG to look at. The mask's polygons edited by the pointer on
+//! the grid as a user would.
 
 use eframe::egui::{self, Color32};
 use egui_kittest::Harness;
@@ -234,5 +235,167 @@ fn the_persistence_and_xy_panels_drawn() {
     for (i, c) in pal.cursor.iter().enumerate() {
         assert!(count(px, *c, 40) > 20, "cursor {i}: {}", count(px, *c, 40));
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pointer pressed at `from`, moved to `to` in steps and let go there (with `mods` held: Ctrl for a copy).
+fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2, mods: egui::Modifiers) {
+    h.input_mut().events.push(egui::Event::ModifiersChanged(mods));
+    let press = |h: &mut Harness<'static, App>, p: egui::Pos2, pressed: bool| {
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: mods,
+        });
+        h.step();
+    };
+    press(h, from, true);
+    for k in 1..=8 {
+        let p = from + (to - from) * (k as f32 / 8.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.step();
+    }
+    press(h, to, false);
+    h.input_mut()
+        .events
+        .push(egui::Event::ModifiersChanged(Default::default()));
+    h.run_steps(3);
+}
+
+/// A click of `button` at `p`.
+fn click_at(h: &mut Harness<'static, App>, p: egui::Pos2, button: egui::PointerButton) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: p,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+/// The persistence panel's grid as the desktop app senses it, its mask's polygons edited by the pointer as a user
+/// would (gui study §18.107's remaining test): a corner dragged moves it, a drag inside a polygon moves it whole,
+/// with Ctrl (⌘) a copy, a click on an edge adds a corner there, a right click on a corner takes it away. Each
+/// checked against where the pointer went on the grid (`ToolsUi::persist_grid`, the rect it was drawn in).
+#[test]
+fn the_mask_s_polygons_edited_by_the_pointer_on_the_grid() {
+    let dir = std::env::temp_dir().join(format!("wireskein-gui-mask-drag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sine.wireskein");
+    recording(&path);
+    let mut a = args();
+    a.size = (1400.0, 1400.0);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1400.0, 1400.0))
+        .with_max_steps(10_000)
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), App::headless(a));
+    settle(&mut h);
+    h.state_mut().open_path(&path.to_string_lossy());
+    settle(&mut h);
+    {
+        let app = h.state_mut();
+        if app.dock.find_tab(&Tab::Persist).is_none() {
+            app.dock.push_to_focused_leaf(Tab::Persist);
+        }
+        let i = app.dock.find_tab(&Tab::Persist).unwrap();
+        let _ = app.dock.set_active_tab(i);
+        for c in [
+            PersistCmd::Scope(Scope::Whole),
+            PersistCmd::Y(YScale::Lane),
+            PersistCmd::Periods(2),
+            PersistCmd::Mask(MaskCmd::On(true)),
+            PersistCmd::Mask(MaskCmd::Band(false)),
+        ] {
+            app.s.apply(Command::Persist(c)).unwrap();
+        }
+        let v = app.s.persist_view().unwrap();
+        let (lo, hi) = (v.lo, v.hi);
+        let at = |k: f64| lo + k * (hi - lo);
+        // a box across 0.2 to 0.3 of the sweep, from 0.6 to 0.8 of the grid's height up
+        let b = Polygon(vec![[0.2, at(0.6)], [0.3, at(0.6)], [0.3, at(0.8)], [0.2, at(0.8)]]);
+        app.s
+            .apply(Command::Persist(PersistCmd::Mask(MaskCmd::AddPolygon(b))))
+            .unwrap();
+    }
+    settle(&mut h);
+    let r = h.state().t.tools.persist_grid.expect("the grid drawn");
+    assert!(r.width() > 200.0 && r.bottom() < 1400.0, "{r:?}");
+    let v = h.state().s.persist_view().unwrap();
+    let (lo, hi) = (v.lo, v.hi);
+    // a point on the grid as the polygons hold theirs, and back
+    let px = |[x, y]: [f64; 2]| egui::pos2(r.left() + x as f32 * r.width(), r.top() + v.y_of(y) as f32 * r.height());
+    let value = |p: egui::Pos2| {
+        let y = ((p.y - r.top()) / r.height()) as f64;
+        [((p.x - r.left()) / r.width()) as f64, hi - y * (hi - lo)]
+    };
+    let polys = |h: &Harness<'static, App>| h.state().s.persist.mask.polygons.clone();
+    // the pointer's resolution: a point across and down, as values
+    let (dx, dy) = (1.5 / r.width() as f64, 1.5 * (hi - lo) / r.height() as f64);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= dx && (a[1] - b[1]).abs() <= dy;
+
+    // a corner dragged: left 30 points and down 20, where the pointer was let go
+    let c0 = polys(&h)[0].0[0];
+    let to = px(c0) + egui::vec2(-30.0, 20.0);
+    drag(&mut h, px(c0), to, Default::default());
+    let p = polys(&h);
+    assert_eq!(p.len(), 1);
+    assert!(near(p[0].0[0], value(to)), "{:?} / {:?}", p[0].0[0], value(to));
+    assert_eq!(
+        &p[0].0[1..],
+        &[
+            [0.3, lo + 0.6 * (hi - lo)],
+            [0.3, lo + 0.8 * (hi - lo)],
+            [0.2, lo + 0.8 * (hi - lo)]
+        ]
+    );
+
+    // a drag inside it: moved whole, 0.2 of the sweep right and 15 points up, its shape kept
+    let before = polys(&h)[0].clone();
+    let inside = px([0.27, lo + 0.7 * (hi - lo)]);
+    let by = egui::vec2(0.2 * r.width(), -15.0);
+    drag(&mut h, inside, inside + by, Default::default());
+    let p = polys(&h);
+    assert_eq!(p.len(), 1);
+    let shift = [
+        by.x as f64 / r.width() as f64,
+        -(by.y as f64) * (hi - lo) / r.height() as f64,
+    ];
+    for (a, b) in p[0].0.iter().zip(&before.0) {
+        assert!(near([a[0] - b[0], a[1] - b[1]], shift), "{a:?} from {b:?} by {shift:?}");
+    }
+
+    // with Ctrl: a copy 0.1 of the sweep left, the first where it was
+    let first = polys(&h)[0].clone();
+    let inside = px([0.47, lo + 0.7 * (hi - lo) + shift[1]]);
+    let by = egui::vec2(-0.1 * r.width(), 0.0);
+    drag(&mut h, inside, inside + by, egui::Modifiers::COMMAND);
+    let p = polys(&h);
+    assert_eq!(p.len(), 2, "copied");
+    assert_eq!(p[0], first);
+    for (a, b) in p[1].0.iter().zip(&first.0) {
+        assert!(near([a[0] - b[0], a[1] - b[1]], [-0.1, 0.0]), "{a:?} from {b:?}");
+    }
+
+    // a click in the middle of the copy's second edge (from its corner 1 to 2): a corner added there
+    let c = &p[1].0;
+    let mid = [(c[1][0] + c[2][0]) / 2.0, (c[1][1] + c[2][1]) / 2.0];
+    click_at(&mut h, px(mid), egui::PointerButton::Primary);
+    let p = polys(&h);
+    assert_eq!(p[1].0.len(), 5, "{:?}", p[1]);
+    assert!(near(p[1].0[2], mid), "{:?} / {mid:?}", p[1].0[2]);
+    assert_eq!(p[0], first);
+
+    // a right click on that corner: taken away again
+    click_at(&mut h, px(p[1].0[2]), egui::PointerButton::Secondary);
+    let p = polys(&h);
+    assert_eq!(p[1].0.len(), 4, "{:?}", p[1]);
+    assert!(!p[1].0.iter().any(|x| near(*x, mid)));
     let _ = std::fs::remove_dir_all(&dir);
 }
