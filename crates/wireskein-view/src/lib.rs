@@ -41,6 +41,7 @@ pub mod callouts;
 pub mod capture;
 pub mod command;
 pub mod compare;
+pub mod custom;
 pub mod delay;
 pub mod derived;
 pub mod digital;

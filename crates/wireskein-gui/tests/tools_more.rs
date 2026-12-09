@@ -5,6 +5,7 @@
 
 use eframe::egui;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use wireskein_gui::App;
@@ -234,6 +235,80 @@ fn small_recording(path: &std::path::Path) {
         parts: vec![part],
     };
     wireskein_io::write::write(path, &cap, &[]).unwrap();
+}
+
+#[test]
+fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
+    let mut a = args();
+    a.synth = Some(100_000);
+    let mut h = harness(App::headless(a));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    front(&mut h, Tab::Stats);
+    h.state_mut()
+        .s
+        .apply(Command::Measure(MeasureCmd::Scope(Scope::Whole)))
+        .unwrap();
+    // no line of the recording: the items' rows in sight (they are measured whatever lines are chosen)
+    h.state_mut()
+        .s
+        .apply(Command::Measure(MeasureCmd::Lines(Some(vec![]))))
+        .unwrap();
+    // typed into the form (its section opened), kept with its button
+    h.state_mut().t.tools.custom = wireskein_gui::tools::CustomForm {
+        name: "ratio".into(),
+        expr: "edges(D0) / edges(D0)".into(),
+        open: true,
+        ..Default::default()
+    };
+    h.run_steps(30);
+    h.get_by_label("Keep").click();
+    settle(&mut h);
+    let app = h.state();
+    assert_eq!(app.s.measures.setup.custom.len(), 1, "{:?}", app.s.last_error);
+    assert!(app.t.tools.custom.name.is_empty(), "the form emptied once kept");
+    let v = app.s.measure_view();
+    let r = v.lines.iter().find(|l| l.name == "ratio").expect("its row");
+    assert_eq!(r.values[0].1, "1.0000");
+    // one that does not read: refused, the form kept as typed
+    h.state_mut().t.tools.custom = wireskein_gui::tools::CustomForm {
+        name: "bad".into(),
+        expr: "mean(nope)".into(),
+        ..Default::default()
+    };
+    h.run_steps(30);
+    h.get_by_label("Keep").click();
+    settle(&mut h);
+    assert_eq!(h.state().s.measures.setup.custom.len(), 1);
+    assert_eq!(h.state().t.tools.custom.name, "bad");
+    // edited from its row: the form takes its definition
+    h.get_by_label("Edit").click();
+    h.run_steps(2);
+    assert_eq!(h.state().t.tools.custom.expr, "edges(D0) / edges(D0)");
+    // on each cycle of D0, drawn in both languages
+    h.state_mut()
+        .s
+        .apply(Command::Measure(MeasureCmd::Custom(wireskein_view::custom::Custom {
+            name: "hi".into(),
+            expr: "high(D0)".into(),
+            unit: String::new(),
+            each: Some("D0".into()),
+            provider: "expr".into(),
+        })))
+        .unwrap();
+    for lang in [Lang::Ja, Lang::En] {
+        h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
+        settle(&mut h);
+    }
+    let v = h.state().s.measure_view();
+    let r = v.lines.iter().find(|l| l.name == "hi").expect("its row");
+    assert!(r.stats[0].n > 0, "{r:?}");
+    // taken away from its row
+    h.get_by_label("Remove the item ratio").click();
+    settle(&mut h);
+    let s = &h.state().s;
+    assert_eq!(s.measures.setup.custom.len(), 1, "{:?}", s.last_error);
+    assert_eq!(s.measures.setup.custom[0].name, "hi");
 }
 
 #[test]

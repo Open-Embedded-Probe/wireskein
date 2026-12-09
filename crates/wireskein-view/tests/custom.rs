@@ -1,0 +1,315 @@
+//! The measurements table's items of one's own (`custom`): expressions over the range and on each cycle, checked
+//! against limits, refused when they do not read, kept with the recording, and a provider put beside the
+//! expressions'. Each checked against values worked out by hand.
+
+use std::sync::Arc;
+use wireskein_view::analog::AnalogLine;
+use wireskein_view::command::Command;
+use wireskein_view::custom::{Custom, CustomStats, MeasureProvider, Prepared, TableLookup};
+use wireskein_view::document::{Document, Source};
+use wireskein_view::limits::{Limit, Quantity};
+use wireskein_view::stats::{LineStats, MeasureCmd, Scope};
+use wireskein_view::{Session, Tick};
+
+fn line(name: &str, initial: u8, edges: Vec<Tick>) -> wireskein_io::Line {
+    wireskein_io::Line {
+        name: name.into(),
+        initial,
+        edges,
+        step: 1,
+        phase: 0,
+        reduction: None,
+        acquisition: Default::default(),
+    }
+}
+
+/// A recording at 1 MHz (a tick a µs) of 10,000 ticks: clk a period of 20 ticks (rising at 10, 30, ...), d the
+/// same 3 ticks later; A0 a trapezoid between 0 and 1 V (a period of 100 samples), I0 0.5 A, a sample a tick.
+fn session() -> Session {
+    let clk: Vec<Tick> = (1..1000).map(|k| k * 10).collect();
+    let d: Vec<Tick> = clk.iter().map(|t| t + 3).filter(|&t| t < 10_000).collect();
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: 10_000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![line("clk", 0, clk), line("d", 0, d)],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (1_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    let mut doc = Document::from_capture(cap.clone(), "test", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    let mut tz = vec![];
+    for _ in 0..100 {
+        tz.extend(std::iter::repeat_n(0.0, 40));
+        tz.extend((0..10).map(|k| k as f32 / 10.0));
+        tz.extend(std::iter::repeat_n(1.0, 40));
+        tz.extend((0..10).map(|k| 1.0 - k as f32 / 10.0));
+    }
+    doc.analog.push(AnalogLine::new("A0", "V", 0.0, 1.0, tz));
+    doc.analog.push(AnalogLine::new("I0", "A", 0.0, 1.0, vec![0.5; 10_000]));
+    let mut s = Session::new();
+    s.open(doc);
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::Fit).unwrap();
+    s.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    while s.step_jobs(1 << 12) {}
+    s
+}
+
+fn item(name: &str, expr: &str, each: Option<&str>) -> Custom {
+    Custom {
+        name: name.into(),
+        expr: expr.into(),
+        unit: String::new(),
+        each: each.map(Into::into),
+        provider: "expr".into(),
+    }
+}
+
+fn add(s: &mut Session, c: Custom) {
+    s.apply(Command::Measure(MeasureCmd::Custom(c))).unwrap();
+    while s.step_jobs(1 << 12) {}
+}
+
+fn row<'a>(s: &'a Session, name: &str) -> (&'a str, &'a CustomStats) {
+    let t = s.measures.table.as_ref().expect("a table");
+    match t.lines.iter().find(|l| l.0 == name) {
+        Some((_, unit, LineStats::Custom(c))) => (unit, c),
+        _ => panic!("no item {name}"),
+    }
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * b.abs().max(1.0)
+}
+
+#[test]
+fn items_over_the_range() {
+    let mut s = session();
+    add(&mut s, item("P", "mean(A0 * I0)", None));
+    add(&mut s, item("Q", "area(I0)", None));
+    add(&mut s, item("duty", "high(clk) / span", None));
+    add(&mut s, item("f2", "clk.frequency * 2", None));
+    add(&mut s, item("pp", "max(A0) - min(A0)", None));
+    let (unit, p) = row(&s, "P");
+    // the trapezoid's mean is 0.5 V, times 0.5 A; the unit from the lines'
+    assert_eq!(unit, "V·A");
+    assert!(!p.each && p.error.is_none() && p.value.n == 1, "{p:?}");
+    assert!(near(p.value.mean, 0.25), "{}", p.value.mean);
+    // 0.5 A over 10,000 µs
+    let (unit, q) = row(&s, "Q");
+    assert_eq!(unit, "A·s");
+    assert!(near(q.value.mean, 0.005), "{}", q.value.mean);
+    // high 10 of every 20 ticks from 10 to the end, so 5000 of 10,000
+    let (unit, d) = row(&s, "duty");
+    assert_eq!(unit, "");
+    assert!(near(d.value.mean, 0.5), "{}", d.value.mean);
+    let (unit, f) = row(&s, "f2");
+    assert_eq!(unit, "Hz");
+    assert!(near(f.value.mean, 100_000.0), "{}", f.value.mean);
+    assert!(near(row(&s, "pp").1.value.mean, 1.0));
+    // the table's view: a row each, in the order kept, after the lines
+    let v = s.measure_view();
+    let names: Vec<&str> = v.lines.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["clk", "d", "A0", "I0", "P", "Q", "duty", "f2", "pp"]);
+    let l = v.lines.iter().find(|l| l.name == "P").unwrap();
+    assert_eq!(l.custom.as_ref().unwrap().expr, "mean(A0 * I0)");
+    assert_eq!(l.values[0].1, "250.0000 mV·A");
+    assert_eq!(l.quantities.len(), 1);
+    // the same once from the API's measure
+    let t = s.measure_once((0, 5000), None).unwrap();
+    let Some((_, _, LineStats::Custom(q))) = t.lines.iter().find(|l| l.0 == "Q") else {
+        panic!()
+    };
+    assert!(near(q.value.mean, 0.0025), "{}", q.value.mean);
+}
+
+#[test]
+fn items_on_each_cycle_and_their_limits() {
+    let mut s = session();
+    add(&mut s, item("delay", "first_rise(d)", Some("clk")));
+    add(&mut s, item("duty", "high(clk) / span", Some("clk")));
+    let periods = match &s.measures.table.as_ref().unwrap().lines[0].2 {
+        LineStats::Digital(d) => d.period.n,
+        _ => panic!(),
+    };
+    let (unit, c) = row(&s, "delay");
+    assert_eq!(unit, "s");
+    assert!(c.each && c.error.is_none());
+    // a value each cycle (rising to rising, as every period's table), each 3 µs
+    assert_eq!(c.windows, periods);
+    assert_eq!(c.value.n, periods);
+    assert!(near(c.value.mean, 3e-6) && c.value.sd < 1e-12, "{:?}", c.value);
+    let duty = row(&s, "duty").1;
+    assert!(
+        near(duty.value.min, 0.5) && near(duty.value.max, 0.5),
+        "{:?}",
+        duty.value
+    );
+    // a limit: each cycle checked, each failure in time
+    s.apply(Command::Measure(MeasureCmd::LimitText {
+        line: "delay".into(),
+        quantity: Quantity::Custom,
+        min: String::new(),
+        max: "2us".into(),
+    }))
+    .unwrap();
+    while s.step_jobs(1 << 12) {}
+    let t = s.measures.table.as_ref().unwrap();
+    let c = t.check("delay", Quantity::Custom).unwrap();
+    assert_eq!((c.checked, c.failed), (periods, periods));
+    assert_eq!(t.fails.len() as u64, periods);
+    let f = &t.fails[0];
+    assert_eq!((f.t0, f.t1), (10, 30));
+    assert!(near(f.value, 3e-6));
+    // over the range: one value, one check
+    add(&mut s, item("P", "mean(A0 * I0)", None));
+    s.apply(Command::Measure(MeasureCmd::Limit {
+        line: "P".into(),
+        quantity: Quantity::Custom,
+        limit: Some(Limit {
+            min: None,
+            max: Some(0.2),
+        }),
+    }))
+    .unwrap();
+    while s.step_jobs(1 << 12) {}
+    let t = s.measures.table.as_ref().unwrap();
+    let c = t.check("P", Quantity::Custom).unwrap();
+    assert_eq!((c.checked, c.failed), (1, 1));
+    let v = s.measure_view();
+    let l = v.lines.iter().find(|l| l.name == "delay").unwrap();
+    assert_eq!(l.stats.len(), 1);
+    assert_eq!(l.stats[0].check.fail, Some(true));
+    // taken away with its limit
+    s.apply(Command::Measure(MeasureCmd::RemoveCustom("delay".into())))
+        .unwrap();
+    assert!(s.measures.setup.custom("delay").is_none());
+    assert!(s.measures.setup.limit("delay", Quantity::Custom).is_none());
+    assert!(
+        s.apply(Command::Measure(MeasureCmd::RemoveCustom("delay".into())))
+            .is_err()
+    );
+}
+
+#[test]
+fn items_that_do_not_read_are_refused_or_say_why() {
+    let mut s = session();
+    for (c, why) in [
+        (item("clk", "edges(clk)", None), "the name of a line"),
+        (item("x", "mean(nope)", None), "nope is not an analog line"),
+        (item("x", "mean(A0", None), ") missing"),
+        (item("x", "edges(A0)", None), "A0 is not a digital line"),
+        (item("x", "edges(clk)", Some("A0")), "A0 is not a digital line"),
+        (item("x", "nope.top", None), "no line nope"),
+        (item("x", "clk.nope", None), "no quantity nope"),
+        (item("a.b", "edges(clk)", None), "a dot"),
+    ] {
+        let e = s.apply(Command::Measure(MeasureCmd::Custom(c))).unwrap_err();
+        assert!(e.contains(why), "{e} / {why}");
+    }
+    assert!(s.measures.setup.custom.is_empty());
+    // one kept with the recording that names a line not here, one of a provider not here: their rows say why
+    let mut setup = s.measures.setup.clone();
+    setup.custom.push(item("gone", "mean(B9)", None));
+    setup.custom.push(Custom {
+        provider: "python".into(),
+        ..item("py", "mymodule.ripple", None)
+    });
+    s.apply(Command::Measure(MeasureCmd::Setup(setup))).unwrap();
+    while s.step_jobs(1 << 12) {}
+    assert_eq!(row(&s, "gone").1.error.as_deref(), Some("B9 is not an analog line"));
+    assert_eq!(row(&s, "py").1.error.as_deref(), Some("no provider python here"));
+    let v = s.measure_view();
+    let l = v.lines.iter().find(|l| l.name == "py").unwrap();
+    assert_eq!(
+        l.custom.as_ref().unwrap().error.as_deref(),
+        Some("no provider python here")
+    );
+    // a line's value the table does not have (the line not measured)
+    add(&mut s, item("f", "clk.frequency", None));
+    s.apply(Command::Measure(MeasureCmd::Line {
+        name: "clk".into(),
+        on: false,
+    }))
+    .unwrap();
+    while s.step_jobs(1 << 12) {}
+    assert_eq!(row(&s, "f").1.error.as_deref(), Some("clk.frequency: not in the table"));
+}
+
+#[test]
+fn items_are_kept_with_the_recording() {
+    let mut s = session();
+    assert_eq!(s.doc.as_ref().unwrap().view_measures, None);
+    add(&mut s, item("delay", "first_rise(d)", Some("clk")));
+    let kept = s.doc.as_ref().unwrap().view_measures.clone().unwrap();
+    assert_eq!(
+        kept["custom"],
+        serde_json::json!([{"name": "delay", "expr": "first_rise(d)", "each": "clk"}])
+    );
+    // opened again: the item is there and worked out
+    let mut s2 = session();
+    let mut d = s2.doc.take().unwrap();
+    d.view_measures = Some(kept);
+    s2.open(d);
+    s2.apply(Command::Measure(MeasureCmd::On(true))).unwrap();
+    s2.apply(Command::Measure(MeasureCmd::Scope(Scope::Whole))).unwrap();
+    while s2.step_jobs(1 << 12) {}
+    assert_eq!(s2.measures.setup.custom.len(), 1);
+    assert!(near(row(&s2, "delay").1.value.mean, 3e-6));
+    // an item put in place of the one of its name
+    add(&mut s, item("delay", "first_fall(d)", Some("clk")));
+    assert_eq!(s.measures.setup.custom.len(), 1);
+    assert!(near(row(&s, "delay").1.value.mean, 13e-6));
+}
+
+/// A provider of its own: the number of ticks in each window.
+struct Ticks;
+struct TicksRun;
+
+impl MeasureProvider for Ticks {
+    fn kind(&self) -> &str {
+        "ticks"
+    }
+    fn prepare(&self, _: &Custom, _: &Document, _: (Tick, Tick)) -> Result<Box<dyn Prepared>, String> {
+        Ok(Box::new(TicksRun))
+    }
+}
+
+impl Prepared for TicksRun {
+    fn values(&mut self, windows: &[(Tick, Tick)], _: f64, table: TableLookup) -> Result<Vec<f64>, String> {
+        let edges = table("clk", Quantity::Edges).ok_or("no clk")?;
+        Ok(windows.iter().map(|(a, b)| (b - a) as f64 + edges * 0.0).collect())
+    }
+}
+
+#[test]
+fn a_provider_put_beside_the_expressions() {
+    let mut s = session();
+    s.measures.providers.add(Arc::new(Ticks));
+    assert_eq!(s.measures.providers.kinds(), ["expr", "ticks"]);
+    add(
+        &mut s,
+        Custom {
+            provider: "ticks".into(),
+            ..item("n", "whatever it reads", Some("clk"))
+        },
+    );
+    let c = row(&s, "n").1;
+    assert!(c.error.is_none(), "{c:?}");
+    assert!(near(c.value.mean, 20.0) && c.value.n > 400, "{:?}", c.value);
+}

@@ -947,6 +947,59 @@ function check(ok, what) {
   check(await until(() => S(() => !!document.querySelector('td[data-verdict="fail"]'))), 'checks: the row marked as failed');
   await S(() => document.querySelector('button[data-limit-next]').click());
   check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.measures?.view?.cur_fail))), 'checks: the next failure shown');
+  // items of one's own: one over the range (the first line's edges over the table's count of them: 1), one on each
+  // of its cycles with a limit none meets, edited from its row, then taken away
+  {
+    const q = /^[A-Za-z_][A-Za-z0-9_]*$/.test(line0) ? line0 : `"${line0}"`;
+    const type = (k, x) =>
+      S(
+        ([k, x]) => {
+          const i = document.querySelector(`[data-custom-form] [data-custom="${k}"]`);
+          i.value = x;
+          i.dispatchEvent(new Event(i.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        },
+        [k, x],
+      );
+    const item = (n) => S((n) => (window.__wsk.state()?.tools?.measures?.view?.lines ?? []).find((l) => l.name === n), n);
+    await S(() => (document.querySelector('[data-custom-form]').open = true));
+    await type('name', 'ratio');
+    await type('expr', `edges(${q}) / ${q}.edges`);
+    await S(() => document.querySelector('[data-custom-keep]').click());
+    const r = await until(() => item('ratio'));
+    check(r?.values?.[0]?.[1] === '1.0000' && !r.custom.error, `custom: an item over the range worked out (${JSON.stringify(r?.values)})`);
+    check((await S(() => document.querySelector('[data-custom="name"]').value)) === '', 'custom: the form emptied once kept');
+    await type('name', 'hi');
+    await type('unit', 's');
+    await type('each', line0);
+    await type('expr', `high(${q})`);
+    await S(() => document.querySelector('[data-custom-keep]').click());
+    const h = await until(async () => {
+      const x = await item('hi');
+      return x?.stats?.[0] ? x : null;
+    });
+    check(h?.stats?.[0]?.n > 0 && h.custom.each === line0, `custom: an item on each cycle (${h?.stats?.[0]?.n} cycles, mean ${h?.stats?.[0]?.mean})`);
+    await until(() => S(() => !!document.querySelector('[data-stat-line="hi"] tr[data-quantity="custom"] input[data-limit-hi]')));
+    await S(() => {
+      const row = document.querySelector('[data-stat-line="hi"] tr[data-quantity="custom"]');
+      row.querySelector('input[data-limit-hi]').value = '1ps';
+      row.querySelector('button[data-limit-set]').click();
+    });
+    const c = await until(async () => {
+      const x = await item('hi');
+      return x?.stats?.[0]?.check?.fail === true ? x.stats[0].check : null;
+    });
+    check(c && c.failed === c.checked && c.checked > 0, `custom: its limit checked on each cycle (${c?.failed} / ${c?.checked})`);
+    await S(() => document.querySelector('[data-custom-row="ratio"] [data-custom-edit]').click());
+    check((await S(() => document.querySelector('[data-custom="expr"]').value)) === `edges(${q}) / ${q}.edges`, 'custom: edited from its row into the form');
+    await type('expr', `edges(${q}) / ${q}.edges * 2`);
+    await S(() => document.querySelector('[data-custom-keep]').click());
+    check(await until(async () => (await item('ratio'))?.values?.[0]?.[1] === '2.0000'), 'custom: put in place of the one of its name');
+    const e = await S(() => window.__wsk.cmd({ Measure: { Custom: { name: 'bad', expr: 'mean(nope)', provider: 'expr' } } }));
+    check(!e.ok && /nope is not an analog line/.test(e.error), `custom: one naming no line refused (${e.error})`);
+    await S(() => document.querySelector('[data-custom-row="hi"] [data-custom-remove]').click());
+    await S(() => document.querySelector('[data-custom-row="ratio"] [data-custom-remove]').click());
+    check(await until(async () => !(await item('hi')) && !(await item('ratio'))), 'custom: taken away');
+  }
   // the delay of the first line's rising edges to the second's next change
   await S(() => window.__wsk.showPanel('delays'));
   await until(() => S(() => !!document.querySelector('select[data-delay-line="From"]')));

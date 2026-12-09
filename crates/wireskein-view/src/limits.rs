@@ -53,6 +53,8 @@ pub enum Quantity {
     /// each high's most above the top, each low's most below the base, as shares of the amplitude
     Overshoot,
     Undershoot,
+    /// an item of one's own (`custom`): its value over the range or on each cycle, in its unit
+    Custom,
 }
 
 /// The unit of a quantity's values and limits.
@@ -104,6 +106,37 @@ impl Quantity {
     ];
     /// A bus's quantities.
     pub const BUS: [Quantity; 1] = [Quantity::Value];
+    /// An item of one's own's quantity.
+    pub const CUSTOM: [Quantity; 1] = [Quantity::Custom];
+    /// Every quantity.
+    pub const ALL: [Quantity; 22] = [
+        Quantity::Edges,
+        Quantity::Frequency,
+        Quantity::HighShare,
+        Quantity::Period,
+        Quantity::High,
+        Quantity::Low,
+        Quantity::Duty,
+        Quantity::Min,
+        Quantity::Max,
+        Quantity::Mean,
+        Quantity::Rms,
+        Quantity::Pp,
+        Quantity::Rise,
+        Quantity::Fall,
+        Quantity::Value,
+        Quantity::AcRms,
+        Quantity::Top,
+        Quantity::Base,
+        Quantity::Amplitude,
+        Quantity::Overshoot,
+        Quantity::Undershoot,
+        Quantity::Custom,
+    ];
+    /// The quantity JSON writes as `key` (`Quantity::key`).
+    pub fn of_key(key: &str) -> Option<Quantity> {
+        Self::ALL.into_iter().find(|q| q.key() == key)
+    }
     /// The quantities of a line (digital or analog).
     pub fn of(analog: bool) -> &'static [Quantity] {
         if analog { &Self::ANALOG } else { &Self::DIGITAL }
@@ -122,7 +155,8 @@ impl Quantity {
             | Quantity::AcRms
             | Quantity::Top
             | Quantity::Base
-            | Quantity::Amplitude => Unit::Value,
+            | Quantity::Amplitude
+            | Quantity::Custom => Unit::Value,
             Quantity::Value => Unit::Number,
         }
     }
@@ -175,6 +209,7 @@ impl Quantity {
             Quantity::Amplitude => "stats.amplitude",
             Quantity::Overshoot => "stats.overshoot",
             Quantity::Undershoot => "stats.undershoot",
+            Quantity::Custom => "stats.custom",
         }
     }
     /// Its name as JSON writes it ("high_share").
@@ -201,6 +236,7 @@ impl Quantity {
             Quantity::Amplitude => "amplitude",
             Quantity::Overshoot => "overshoot",
             Quantity::Undershoot => "undershoot",
+            Quantity::Custom => "custom",
         }
     }
 }
@@ -276,6 +312,9 @@ pub struct MeasureSetup {
     /// the analog levels of every line without its own (None: the defaults, 10 % and 90 % of the range)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub levels: Option<crate::stats::Levels>,
+    /// the items of one's own (`custom`), in the table's order after the lines; their limits in `lines` by name
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<crate::custom::Custom>,
 }
 
 impl MeasureSetup {
@@ -296,7 +335,10 @@ impl MeasureSetup {
         self.lines.retain(|_, l| !l.is_empty());
     }
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.buses.is_empty() && self.levels.is_none()
+        self.lines.is_empty() && self.buses.is_empty() && self.levels.is_none() && self.custom.is_empty()
+    }
+    pub fn custom(&self, name: &str) -> Option<&crate::custom::Custom> {
+        self.custom.iter().find(|c| c.name == name)
     }
     /// The levels a line is measured with: its own, else those of every line.
     pub fn levels_of(&self, name: &str) -> crate::stats::Levels {

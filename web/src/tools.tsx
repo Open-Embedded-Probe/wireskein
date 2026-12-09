@@ -236,6 +236,7 @@ export function StatsPanel() {
           </Show>
         </div>
       </Show>
+      <CustomForm />
       <Show when={v()?.range} fallback={<Dim>{t('stats.no_range')}</Dim>}>
         <Dim>{`${v().range[0]} – ${v().range[1]} (${v().range[2]})`}</Dim>
       </Show>
@@ -267,6 +268,23 @@ export function StatsPanel() {
         {(l: MeasureLine) => (
           <div class="stat-line" data-stat-line={l.name}>
             <h4 class={{ err: failed(l) }}>{l.analog ? `${l.name} ~` : l.name}{failed(l) ? '  ×' : ''}</h4>
+            <Show when={l.custom}>
+              {(c) => (
+                <div class="row wrap" data-custom-row={l.name}>
+                  <code class="dim small">{c().each ? `${c().expr}  (${t('custom.each')} ${c().each})` : c().expr}</code>
+                  <button
+                    data-custom-edit
+                    onClick={() => {
+                      setForm({ name: l.name, expr: c().expr, unit: c().unit, each: c().each ?? '' });
+                      setFormOpen(true);
+                    }}
+                  >
+                    {t('custom.edit')}
+                  </button>
+                  <button data-custom-remove title={t('custom.remove')} onClick={() => cmd({ Measure: { RemoveCustom: l.name } })}>×</button>
+                </div>
+              )}
+            </Show>
             <LimitsEditor l={l} />
             <table class="kv">
               <tbody>
@@ -313,6 +331,41 @@ export function StatsPanel() {
   );
 }
 
+/** An item of one's own as typed (kept in the panel while the tab lives), and whether its section is open. */
+const [form, setForm] = createSignal({ name: '', expr: '', unit: '', each: '' });
+const [formOpen, setFormOpen] = createSignal(false);
+
+/** An item of one's own to add, or to put in place of the one of its name (`MeasureCmd::Custom`): its name, unit,
+ * expression and whether it is worked out once or on each cycle of a digital line. */
+function CustomForm() {
+  const n = () => (st()?.tools?.measures?.setup?.custom ?? []).length;
+  const set = (k: 'name' | 'expr' | 'unit' | 'each', x: string) => setForm({ ...form(), [k]: x });
+  const keep = async () => {
+    const f = form();
+    const o = await cmd({ Measure: { Custom: { name: f.name.trim(), expr: f.expr.trim(), unit: f.unit.trim(), each: f.each || null, provider: 'expr' } } });
+    if (o.ok) setForm({ name: '', expr: '', unit: '', each: '' });
+  };
+  return (
+    <details class="custom" data-custom-form open={formOpen()} onToggle={(e) => setFormOpen(e.currentTarget.open)}>
+      <summary>{n() ? `${t('custom.title')} (${n()})` : t('custom.title')}</summary>
+      <div class="row wrap">
+        {t('custom.name')} <input data-custom="name" style={{ width: '7em' }} value={form().name} onInput={(e) => set('name', e.currentTarget.value)} />
+        {t('custom.unit')} <input data-custom="unit" style={{ width: '4em' }} value={form().unit} onInput={(e) => set('unit', e.currentTarget.value)} />
+        <select data-custom="each" value={form().each} onChange={(e) => set('each', e.currentTarget.value)}>
+          <option value="">{t('custom.once')}</option>
+          <For each={(st()?.doc?.lines ?? []) as string[]}>{(n) => <option value={n}>{`${t('custom.each')} ${n}`}</option>}</For>
+        </select>
+      </div>
+      <div class="row wrap">
+        {t('custom.expr')}{' '}
+        <input data-custom="expr" class="mono" style={{ width: '22em' }} value={form().expr} onInput={(e) => set('expr', e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && keep()} />
+        <button data-custom-keep onClick={keep}>{t('custom.set')}</button>
+      </div>
+      <Dim>{t('custom.hint')}</Dim>
+    </details>
+  );
+}
+
 interface RowCheck {
   quantity: string | null;
   limit: string;
@@ -329,6 +382,8 @@ interface MeasureLine {
   quantities: { quantity: string; what: string; shown: boolean; min: string; max: string }[];
   /** an analog line's levels: the row of `values` showing them, as typed, its own or every line's */
   levels: { row: number; text: string; own: boolean } | null;
+  /** an item of one's own: its definition and why it was not worked out */
+  custom: { expr: string; unit: string; unit_shown: string; each: string | null; provider: string; error: string | null } | null;
 }
 const failed = (l: MeasureLine) => [...l.value_checks, ...l.stats.map((r) => r.check)].some((c) => c?.fail === true);
 

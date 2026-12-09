@@ -35,6 +35,30 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "To step through every failure of a recording, measure the whole part.",
         "記録のすべての外れを順に見るには、区画全体を測ってください。",
     ),
+    // the measurements' items of one's own (`custom`)
+    ("stats.custom", "Value", "値"),
+    ("custom.title", "Items of your own", "自分の項目"),
+    ("custom.add", "Item of your own…", "自分の項目…"),
+    ("custom.name", "Name", "名前"),
+    ("custom.expr", "Expression", "式"),
+    ("custom.unit", "Unit", "単位"),
+    ("custom.once", "Once over the range", "範囲で 1 つ"),
+    ("custom.each", "On each cycle of", "周期ごと:"),
+    ("custom.set", "Keep", "入れる"),
+    ("custom.remove", "Remove the item", "項目を消す"),
+    ("custom.edit", "Edit", "直す"),
+    ("custom.error", "Not worked out", "計算できない"),
+    ("custom.cycles", "Cycles", "周期"),
+    (
+        "custom.hint",
+        "A number from the range (or each cycle of a digital line): mean, min, max, rms, pp, sd, area of an analog \
+         line or an expression of them (mean(A0 * A1)); edges, rises, falls, high, low, first_rise, first_fall, \
+         last_rise, last_fall of a digital line (counts, seconds); LINE.QUANTITY from the table (D0.frequency); \
+         span; + - * / abs sqrt log10.",
+        "範囲（かデジタルの線の周期ごと）の数: アナログの線かその式の mean、min、max、rms、pp、sd、area（mean(A0 * A1)）、\
+         デジタルの線の edges、rises、falls、high、low、first_rise、first_fall、last_rise、last_fall（数と秒）、表の\
+         値の 線.項目（D0.frequency）、span、+ - * / abs sqrt log10。",
+    ),
     // the delay between two lines
     ("panel.delays", "Delay between lines", "線の間の遅れ"),
     ("job.delays", "Delay between lines", "線の間の遅れ"),

@@ -996,6 +996,8 @@ pub enum LineStats {
     Analog(AnalogStats),
     /// a bus's value (`busval`): over each stretch of a parallel bus, or each word of a layer
     Bus(BusStats),
+    /// an item of one's own (`custom`)
+    Custom(crate::custom::CustomStats),
 }
 
 /// A bus's values over a range: one a stretch of a parallel bus (between its changes), or one a word.
@@ -1056,6 +1058,9 @@ pub(crate) struct MeasureKey {
     /// the buses measured: their names on the screen and where their values come from
     buses: Vec<(String, KeyBus)>,
     analysis_gen: u64,
+    /// the items of one's own and the providers there are to work them out
+    custom: Vec<crate::custom::Custom>,
+    providers: Vec<String>,
 }
 
 /// The measurements table's settings and what it found (`Session::measures`).
@@ -1075,6 +1080,8 @@ pub struct Measures {
     pub setup: MeasureSetup,
     /// the failure gone to last (an index of the table's `fails`)
     pub cur_fail: Option<usize>,
+    /// what works the items of one's own out (`custom`: the expressions', then those put beside it)
+    pub providers: crate::custom::Providers,
 }
 
 /// A change of the measurements table (`Command::Measure`).
@@ -1139,6 +1146,10 @@ pub enum MeasureCmd {
     PrevFail,
     /// a failure (an index of the table's `fails`) shown
     ShowFail(usize),
+    /// an item of one's own added, or put in place of the one of its name (kept in the setup; `custom`)
+    Custom(crate::custom::Custom),
+    /// an item of one's own taken away, with its limit
+    RemoveCustom(String),
 }
 
 /// The measurements of some lines over a range, a line at a time (a job's work, or read at once).
@@ -1149,12 +1160,174 @@ pub struct MeasureWork {
     out: Option<MeasureTable>,
     limits: Vec<(String, Quantity, Limit)>,
     tick_hz: f64,
+    /// the table's values the items of one's own read (once the lines are done)
+    known: Option<Vec<(String, Quantity, f64)>>,
 }
 
 enum Item {
     Digital(Box<PulseScan>),
     Analog(Box<AnalogScan>),
     Bus(Box<BusScan>),
+    Custom(Box<CustomScan>),
+}
+
+/// An item of one's own over a range: the cycles of its line read first when it is on each, then its values.
+struct CustomScan {
+    range: (Tick, Tick),
+    basis: Option<Box<PulseScan>>,
+    prepared: Option<Box<dyn crate::custom::Prepared>>,
+    limit: Option<Limit>,
+    st: crate::custom::CustomStats,
+    checked: u64,
+    failed: u64,
+    fails: Vec<(Tick, Tick, f64)>,
+    done: bool,
+}
+
+impl CustomScan {
+    fn new(
+        doc: &Document,
+        item: &crate::custom::Custom,
+        providers: &crate::custom::Providers,
+        range: (Tick, Tick),
+        limit: Option<Limit>,
+    ) -> CustomScan {
+        let mut sc = CustomScan {
+            range,
+            basis: None,
+            prepared: None,
+            limit,
+            st: crate::custom::CustomStats {
+                each: item.each.is_some(),
+                ..Default::default()
+            },
+            checked: 0,
+            failed: 0,
+            fails: vec![],
+            done: false,
+        };
+        let made = (|| {
+            let p = providers
+                .find(&item.provider)
+                .ok_or_else(|| format!("no provider {} here", item.provider))?;
+            if let Some(n) = &item.each {
+                let l = doc
+                    .line_index(n)
+                    .map(|i| &doc.lines[i])
+                    .ok_or_else(|| format!("{n}: each cycle of a digital line"))?;
+                sc.basis = Some(Box::new(PulseScan::new(l, range.0, range.1, true)));
+            }
+            p.prepare(item, doc, range)
+        })();
+        match made {
+            Ok(p) => sc.prepared = Some(p),
+            Err(e) => {
+                sc.st.error = Some(e);
+                sc.basis = None;
+                sc.done = true;
+            }
+        }
+        sc
+    }
+    fn is_done(&self) -> bool {
+        self.done
+    }
+    fn fraction(&self) -> f64 {
+        match &self.basis {
+            _ if self.done => 1.0,
+            Some(b) => b.fraction() * 0.5,
+            None => 0.0,
+        }
+    }
+    fn step(&mut self, budget: usize, tick_hz: f64, known: &[(String, Quantity, f64)]) -> usize {
+        if self.done {
+            return 0;
+        }
+        if let Some(b) = &mut self.basis
+            && !b.is_done()
+        {
+            return b.step(budget);
+        }
+        let windows: Vec<(Tick, Tick)> = match &mut self.basis {
+            Some(b) => b.take_rows().iter().map(|c| (c.start, c.start + c.period)).collect(),
+            None => vec![self.range],
+        };
+        let table = |l: &str, q: Quantity| known.iter().find(|(a, b, _)| a == l && *b == q).map(|x| x.2);
+        let got = self.prepared.as_mut().map(|p| p.values(&windows, tick_hz, &table));
+        self.done = true;
+        self.basis = None;
+        self.prepared = None;
+        match got {
+            Some(Ok(vs)) => {
+                let mut acc = Acc::default();
+                self.st.windows = windows.len() as u64;
+                for (&(a, b), &x) in windows.iter().zip(&vs) {
+                    if x.is_finite() {
+                        acc.push(x);
+                    } else {
+                        self.st.nan += 1;
+                    }
+                    if let Some(l) = self.limit {
+                        self.checked += 1;
+                        if !(x.is_finite() && l.holds(x)) {
+                            self.failed += 1;
+                            if self.fails.len() < crate::limits::MAX_FAILS {
+                                self.fails.push((a, b, x));
+                            }
+                        }
+                    }
+                }
+                self.st.value = acc.stat();
+            }
+            Some(Err(e)) => self.st.error = Some(e),
+            None => {}
+        }
+        windows.len().max(1)
+    }
+}
+
+/// A line's quantity over the range as the table found it (a quantity of each cycle: its mean), for an item of
+/// one's own's `LINE.QUANTITY`.
+fn quantity_value(st: &LineStats, q: Quantity, hz: f64) -> Option<f64> {
+    let mean = |s: &Stat, k: f64| (s.n > 0).then(|| s.mean / k);
+    match st {
+        LineStats::Digital(d) => match q {
+            Quantity::Edges => Some(d.edges as f64),
+            Quantity::Frequency => d.frequency(hz),
+            Quantity::HighShare => (d.span > 0).then(|| d.high_share()),
+            Quantity::Period => mean(&d.period, hz),
+            Quantity::High => mean(&d.high, hz),
+            Quantity::Low => mean(&d.low, hz),
+            Quantity::Duty => mean(&d.duty, 1.0),
+            _ => None,
+        },
+        LineStats::Analog(a) => {
+            let has = a.n > 0;
+            match q {
+                Quantity::Min => has.then_some(a.min),
+                Quantity::Max => has.then_some(a.max),
+                Quantity::Mean => has.then_some(a.mean),
+                Quantity::Rms => has.then_some(a.rms),
+                Quantity::Pp => has.then_some(a.pp()),
+                Quantity::AcRms => has.then_some(a.ac_rms),
+                Quantity::Top => has.then_some(a.top),
+                Quantity::Base => has.then_some(a.base),
+                Quantity::Amplitude => has.then_some(a.amplitude()),
+                Quantity::Frequency => a.frequency(hz),
+                Quantity::Period => mean(&a.period, hz),
+                Quantity::High => mean(&a.high, hz),
+                Quantity::Low => mean(&a.low, hz),
+                Quantity::Duty => mean(&a.duty, 1.0),
+                Quantity::Rise => mean(&a.rise, hz),
+                Quantity::Fall => mean(&a.fall, hz),
+                Quantity::Overshoot => mean(&a.overshoot, 1.0),
+                Quantity::Undershoot => mean(&a.undershoot, 1.0),
+                _ => None,
+            }
+        }
+        LineStats::Bus(b) => (q == Quantity::Value).then(|| mean(&b.value, 1.0)).flatten(),
+        LineStats::Custom(c) => (q == Quantity::Custom && c.value.n > 0).then_some(c.value.mean),
+    }
 }
 
 /// A bus's values over a range, each checked against its limit.
@@ -1235,7 +1408,7 @@ impl BusScan {
 }
 
 impl MeasureWork {
-    fn new(doc: &Document, key: &MeasureKey) -> MeasureWork {
+    fn new(doc: &Document, key: &MeasureKey, providers: &crate::custom::Providers) -> MeasureWork {
         let (a, b) = key.range;
         let hz = key.tick_hz;
         let lim = |name: &str, q: Quantity, k: f64| {
@@ -1289,6 +1462,20 @@ impl MeasureWork {
                 Item::Bus(Box::new(BusScan::new(doc, bus, a, b, limit))),
             ));
         }
+        // the items of one's own last: they may read the lines' values
+        for c in &key.custom {
+            let unit = if c.unit.is_empty() {
+                providers.find(&c.provider).map(|p| p.unit(c, doc)).unwrap_or_default()
+            } else {
+                c.unit.clone()
+            };
+            let limit = lim(&c.name, Quantity::Custom, 1.0);
+            items.push((
+                c.name.clone(),
+                unit,
+                Item::Custom(Box::new(CustomScan::new(doc, c, providers, key.range, limit))),
+            ));
+        }
         MeasureWork {
             range: key.range,
             items,
@@ -1296,6 +1483,7 @@ impl MeasureWork {
             out: None,
             limits: key.limits.clone(),
             tick_hz: hz,
+            known: None,
         }
     }
 
@@ -1382,6 +1570,32 @@ impl MeasureWork {
                             value: v as f64,
                         }));
                     }
+                    Item::Custom(s) => {
+                        if q != Quantity::Custom {
+                            continue;
+                        }
+                        if !s.st.each {
+                            let x = (s.st.value.n > 0).then_some(s.st.value.mean);
+                            total += whole(x, ra);
+                            continue;
+                        }
+                        total += s.failed;
+                        checks.push(Check {
+                            line: name.clone(),
+                            quantity: q,
+                            limit,
+                            checked: s.checked,
+                            failed: s.failed,
+                        });
+                        fails.extend(s.fails.iter().map(|&(t0, t1, x)| Fail {
+                            line: name.clone(),
+                            quantity: q,
+                            t0,
+                            t1,
+                            at: t0,
+                            value: x,
+                        }));
+                    }
                     Item::Analog(s) => {
                         let a = s.stats();
                         let has = a.n > 0;
@@ -1437,10 +1651,32 @@ impl MeasureWork {
     fn advance(&mut self, budget: usize) -> bool {
         let mut left = budget;
         while self.k < self.items.len() && left > 0 {
+            if matches!(self.items[self.k].2, Item::Custom(_)) && self.known.is_none() {
+                // the lines done: their values, for the items that read them
+                let hz = self.tick_hz;
+                let mut known = vec![];
+                for (n, _, it) in &self.items[..self.k] {
+                    let st = match it {
+                        Item::Digital(s) => LineStats::Digital(s.stats()),
+                        Item::Analog(s) => LineStats::Analog(s.stats()),
+                        Item::Bus(s) => LineStats::Bus(s.stats()),
+                        Item::Custom(_) => continue,
+                    };
+                    for q in Quantity::ALL {
+                        if let Some(x) = quantity_value(&st, q, hz) {
+                            known.push((n.clone(), q, x));
+                        }
+                    }
+                }
+                self.known = Some(known);
+            }
+            let hz = self.tick_hz;
+            let known = self.known.as_deref().unwrap_or(&[]);
             let (read, done) = match &mut self.items[self.k].2 {
                 Item::Digital(s) => (s.step(left), s.is_done()),
                 Item::Analog(s) => (s.step(left), s.is_done()),
                 Item::Bus(s) => (s.step(left), s.is_done()),
+                Item::Custom(s) => (s.step(left, hz, known), s.is_done()),
             };
             left = left.saturating_sub(read.max(1));
             if done {
@@ -1465,6 +1701,7 @@ impl MeasureWork {
                             Item::Digital(s) => LineStats::Digital(s.stats()),
                             Item::Analog(s) => LineStats::Analog(s.stats()),
                             Item::Bus(s) => LineStats::Bus(s.stats()),
+                            Item::Custom(s) => LineStats::Custom(s.st.clone()),
                         };
                         (n.clone(), u.clone(), st)
                     })
@@ -1479,6 +1716,7 @@ impl MeasureWork {
             Some(Item::Digital(s)) => s.fraction(),
             Some(Item::Analog(s)) => s.fraction(),
             Some(Item::Bus(s)) => s.fraction(),
+            Some(Item::Custom(s)) => s.fraction(),
             None => 0.0,
         };
         (self.k as f64 + cur) / n
@@ -1678,11 +1916,12 @@ impl Session {
         let d = self.doc.as_ref()?;
         let range = scope_range(self, m.scope)?;
         let pick = |name: &str| m.lines.as_ref().is_none_or(|ls| ls.iter().any(|n| n == name));
+        // the items of one's own are always measured (the lines chosen are the recording's)
         let limits = m
             .setup
             .lines
             .iter()
-            .filter(|(n, _)| pick(n))
+            .filter(|(n, _)| pick(n) || m.setup.custom(n).is_some())
             .flat_map(|(n, l)| l.limits.iter().map(|(q, x)| (n.clone(), *q, *x)))
             .collect();
         let analog: Vec<usize> = (0..d.analog.len()).filter(|&i| pick(&d.analog[i].name)).collect();
@@ -1696,6 +1935,8 @@ impl Session {
             tick_hz: d.tick_hz,
             buses: self.key_buses(&|_| true),
             analysis_gen: self.analysis_gen,
+            custom: m.setup.custom.clone(),
+            providers: m.providers.kinds(),
         })
     }
 
@@ -1784,7 +2025,7 @@ impl Session {
             self.measures.key = key.clone();
             match (&key, self.doc.as_ref()) {
                 (Some(k), Some(d)) => {
-                    let mut w = MeasureWork::new(d, k);
+                    let mut w = MeasureWork::new(d, k, &self.measures.providers);
                     let budget = INLINE_EDGES.max(INLINE_SAMPLES);
                     if w.advance(budget) {
                         let job = Job::new(JobKind::Measure, "", d.generation, Box::new(MeasureJob(w)));
@@ -1828,9 +2069,12 @@ impl Session {
         let d = self.doc.as_ref().ok_or("no recording open")?;
         let buses = self.measured_buses();
         if let Some(ls) = &lines
-            && let Some(n) = ls
-                .iter()
-                .find(|n| d.line_index(n).is_none() && !d.analog.iter().any(|a| &a.name == *n) && !buses.contains(n))
+            && let Some(n) = ls.iter().find(|n| {
+                d.line_index(n).is_none()
+                    && !d.analog.iter().any(|a| &a.name == *n)
+                    && !buses.contains(n)
+                    && self.measures.setup.custom(n).is_none()
+            })
         {
             return Err(format!("no line {n}"));
         }
@@ -1853,8 +2097,17 @@ impl Session {
             tick_hz: d.tick_hz,
             buses: self.key_buses(&pick),
             analysis_gen: self.analysis_gen,
+            custom: self
+                .measures
+                .setup
+                .custom
+                .iter()
+                .filter(|c| pick(&c.name))
+                .cloned()
+                .collect(),
+            providers: self.measures.providers.kinds(),
         };
-        let mut w = MeasureWork::new(d, &key);
+        let mut w = MeasureWork::new(d, &key, &self.measures.providers);
         if w.advance(ONCE_MAX) {
             return Err(format!(
                 "more than {ONCE_MAX} changes to measure: narrow the range, or turn the measurements on"
@@ -1921,6 +2174,8 @@ impl Session {
             Ok(&Quantity::ANALOG)
         } else if self.measured_buses().iter().any(|b| b == name) {
             Ok(&Quantity::BUS)
+        } else if self.measures.setup.custom(name).is_some() {
+            Ok(&Quantity::CUSTOM)
         } else {
             Err(format!("no line {name}"))
         }
@@ -2110,6 +2365,58 @@ impl Session {
                 self.show_fail(k)?;
             }
             MeasureCmd::ShowFail(k) => self.show_fail(k)?,
+            MeasureCmd::Custom(c) => {
+                self.check_custom(&c)?;
+                let cs = &mut self.measures.setup.custom;
+                match cs.iter().position(|x| x.name == c.name) {
+                    Some(i) => cs[i] = c,
+                    None if cs.len() >= crate::custom::MAX_ITEMS => {
+                        return Err(format!("at most {} items of one's own", crate::custom::MAX_ITEMS));
+                    }
+                    None => cs.push(c),
+                }
+                self.measure_setup_changed();
+            }
+            MeasureCmd::RemoveCustom(name) => {
+                let cs = &mut self.measures.setup.custom;
+                let i = cs
+                    .iter()
+                    .position(|x| x.name == name)
+                    .ok_or_else(|| format!("no item {name}"))?;
+                cs.remove(i);
+                self.measures.setup.lines.remove(&name);
+                self.measure_setup_changed();
+            }
+        }
+        Ok(())
+    }
+
+    /// An item of one's own checked before it is kept: its name not a line's or a bus's; an expression that
+    /// reads, naming the lines of the recording open as the kinds they are; its cycles' line a digital one.
+    fn check_custom(&self, c: &crate::custom::Custom) -> Result<(), String> {
+        c.check()?;
+        let e = if c.provider == crate::custom::EXPR {
+            Some(crate::custom::parse(&c.expr).map_err(|e| format!("{}: {e}", c.name))?)
+        } else {
+            None
+        };
+        let Some(d) = self.doc.as_ref() else { return Ok(()) };
+        let is_line = |n: &str| d.line_index(n).is_some() || d.analog.iter().any(|a| a.name == n);
+        if is_line(&c.name) || self.measured_buses().iter().any(|b| *b == c.name) {
+            return Err(format!("{}: the name of a line", c.name));
+        }
+        if let Some(n) = &c.each
+            && d.line_index(n).is_none()
+        {
+            return Err(format!("{}: {n} is not a digital line", c.name));
+        }
+        if let Some(e) = e {
+            crate::custom::check_lines(&e, d).map_err(|x| format!("{}: {x}", c.name))?;
+            for n in e.lines() {
+                if !is_line(&n) && !self.measured_buses().contains(&n) {
+                    return Err(format!("{}: no line {n}", c.name));
+                }
+            }
         }
         Ok(())
     }
@@ -2229,6 +2536,7 @@ impl Session {
                 LineStats::Digital(_) => &Quantity::DIGITAL,
                 LineStats::Analog(_) => &Quantity::ANALOG,
                 LineStats::Bus(_) => &Quantity::BUS,
+                LineStats::Custom(_) => &Quantity::CUSTOM,
             };
             let shows = |q: Quantity| setup.shows(name, q);
             let mut l = MeasureLineView {
@@ -2239,6 +2547,17 @@ impl Session {
                 stats: vec![],
                 value_checks: vec![],
                 levels: None,
+                custom: setup.custom(name).map(|c| CustomRow {
+                    expr: c.expr.clone(),
+                    unit: c.unit.clone(),
+                    unit_shown: unit.clone(),
+                    each: c.each.clone(),
+                    provider: c.provider.clone(),
+                    error: match st {
+                        LineStats::Custom(x) => x.error.clone(),
+                        _ => None,
+                    },
+                }),
                 quantities: all
                     .iter()
                     .map(|&q| {
@@ -2264,6 +2583,24 @@ impl Session {
                 }
             };
             match st {
+                LineStats::Custom(c) => {
+                    let f = |x: f64| fmt_quantity(Quantity::Custom, x, unit);
+                    if let Some(e) = &c.error {
+                        value(None, e.clone(), &mut l);
+                        if let Some(x) = l.values.last_mut() {
+                            x.0 = tr("custom.error");
+                        }
+                    } else if c.each {
+                        value(None, c.windows.to_string(), &mut l);
+                        if let Some(x) = l.values.last_mut() {
+                            x.0 = tr("custom.cycles");
+                        }
+                        l.stats.push(row(name, Quantity::Custom, &c.value, &f));
+                    } else {
+                        let x = if c.value.n > 0 { c.value.mean } else { f64::NAN };
+                        value(Some(Quantity::Custom), f(x), &mut l);
+                    }
+                }
                 LineStats::Digital(d) => {
                     value(
                         Some(Quantity::Edges),
@@ -2482,6 +2819,9 @@ pub fn fmt_quantity(q: Quantity, x: f64, unit: &str) -> String {
     if !x.is_finite() {
         return "–".into();
     }
+    if q == Quantity::Custom {
+        return fmt_custom(x, unit);
+    }
     match q.unit() {
         Unit::Count => format!("{x}"),
         Unit::Hertz => fmt_freq(x),
@@ -2489,6 +2829,31 @@ pub fn fmt_quantity(q: Quantity, x: f64, unit: &str) -> String {
         Unit::Seconds => crate::time::fmt_time(x),
         Unit::Value => fmt_value(x, unit),
         Unit::Number => fmt_number(x),
+    }
+}
+
+/// An item of one's own's value as text in its unit: a time or a frequency as those are, else with an SI prefix
+/// ("12.5000 mW", "3.2000 k").
+pub fn fmt_custom(x: f64, unit: &str) -> String {
+    if !x.is_finite() {
+        return "–".into();
+    }
+    match unit {
+        "s" => crate::time::fmt_time(x),
+        "Hz" => fmt_freq(x),
+        _ => {
+            let a = x.abs();
+            let t = if a >= 1e9 {
+                format!("{:.4} G{unit}", x / 1e9)
+            } else if a >= 1e6 {
+                format!("{:.4} M{unit}", x / 1e6)
+            } else if a >= 1e3 {
+                format!("{:.4} k{unit}", x / 1e3)
+            } else {
+                fmt_value(x, unit)
+            };
+            t.trim_end().to_string()
+        }
     }
 }
 
@@ -2536,6 +2901,20 @@ pub struct MeasureLineView {
     pub quantities: Vec<QuantityView>,
     /// an analog line's levels: the row of `values` that shows them, as typed (`Levels::text`), its own or not
     pub levels: Option<LevelsRow>,
+    /// an item of one's own: its definition (to edit) and why it was not worked out
+    pub custom: Option<CustomRow>,
+}
+
+/// An item of one's own as its row of the table shows it (`MeasureCmd::Custom` to change it).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CustomRow {
+    pub expr: String,
+    /// its unit as given (empty: the expression's), and as shown
+    pub unit: String,
+    pub unit_shown: String,
+    pub each: Option<String>,
+    pub provider: String,
+    pub error: Option<String>,
 }
 
 /// The row of an analog line's levels in the table, edited there (`MeasureCmd::LineLevelsText`).

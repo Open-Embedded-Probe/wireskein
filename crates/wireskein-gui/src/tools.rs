@@ -51,6 +51,19 @@ pub struct ToolsUi {
     /// a polygon's corner being dragged: the polygon, the corner and where on the grid it is now (0 to 1 across and
     /// down); sent as a value when it is let go
     pub mask_move: Option<(usize, usize, [f32; 2])>,
+    /// an item of one's own of the measurements as typed, until kept (`MeasureCmd::Custom`)
+    pub custom: CustomForm,
+}
+
+/// An item of one's own as typed: its name, expression, unit and the line of its cycles (None: once over the
+/// range); `open` puts its section open once (an item taken from its row to edit).
+#[derive(Default, Clone)]
+pub struct CustomForm {
+    pub name: String,
+    pub expr: String,
+    pub unit: String,
+    pub each: Option<String>,
+    pub open: bool,
 }
 
 /// A menu that writes a tool's table out (CSV or JSON: saved as the app saves an export).
@@ -345,6 +358,7 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     if has_analog {
         levels_row(ui, cx, &mut cmds);
     }
+    custom_form(ui, cx);
     let v = cx.s.measure_view();
     let pal = cx.u.pal;
     ui.horizontal(|ui| match &v.range {
@@ -418,6 +432,9 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
                 .id_salt(("stats-line", k, &l.name))
                 .default_open(true)
                 .show(ui, |ui| {
+                    if let Some(c) = &l.custom {
+                        custom_row(ui, cx, l, c, &mut cmds);
+                    }
                     ui.menu_button(tr(cx, "limits.edit"), |ui| limits_menu(ui, cx, l, &mut cmds));
                     egui::Grid::new(("stats-values", k)).num_columns(3).show(ui, |ui| {
                         for (i, (what, val)) in l.values.iter().enumerate() {
@@ -474,6 +491,117 @@ pub fn stats(ui: &mut egui::Ui, cx: &mut Ctx) {
     for c in cmds {
         cx.run(c);
     }
+}
+
+/// An item of one's own to add (or to put in place of the one of its name): its name, unit, expression and whether
+/// it is worked out once or on each cycle of a digital line; kept with the button or Enter in the expression.
+fn custom_form(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let lang = cx.s.lang;
+    let t = |k| wireskein_view::text::tr(k, lang);
+    let digital: Vec<String> =
+        cx.s.doc
+            .as_ref()
+            .map(|d| d.lines.iter().map(|l| l.name.clone()).collect())
+            .unwrap_or_default();
+    let n = cx.s.measures.setup.custom.len();
+    let title = if n > 0 {
+        format!("{} ({n})", t("custom.title"))
+    } else {
+        t("custom.title").to_string()
+    };
+    let f = &mut cx.t.tools.custom;
+    let open = std::mem::take(&mut f.open).then_some(true);
+    let mut keep = false;
+    egui::CollapsingHeader::new(title)
+        .id_salt("stats-custom")
+        .open(open)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("custom.name"));
+                let r = ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(90.0));
+                crate::panels::read_as(ui, &r, t("custom.name"));
+                ui.label(t("custom.unit"));
+                let r = ui.add(egui::TextEdit::singleline(&mut f.unit).desired_width(48.0));
+                crate::panels::read_as(ui, &r, t("custom.unit"));
+                let once = t("custom.once").to_string();
+                let shown = match &f.each {
+                    Some(l) => format!("{} {l}", t("custom.each")),
+                    None => once.clone(),
+                };
+                let r = egui::ComboBox::from_id_salt("custom-each")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(f.each.is_none(), once).clicked() {
+                            f.each = None;
+                        }
+                        for l in &digital {
+                            let on = f.each.as_ref() == Some(l);
+                            if ui.selectable_label(on, format!("{} {l}", t("custom.each"))).clicked() {
+                                f.each = Some(l.clone());
+                            }
+                        }
+                    });
+                crate::panels::read_as(ui, &r.response, t("custom.each"));
+            });
+            ui.horizontal(|ui| {
+                ui.label(t("custom.expr"));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut f.expr)
+                        .desired_width(280.0)
+                        .font(egui::TextStyle::Monospace),
+                );
+                crate::panels::read_as(ui, &r, t("custom.expr"));
+                keep |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                keep |= ui.button(t("custom.set")).clicked();
+            });
+            ui.label(RichText::new(t("custom.hint")).small());
+        });
+    if keep {
+        let f = cx.t.tools.custom.clone();
+        let c = wireskein_view::custom::Custom {
+            name: f.name.trim().to_string(),
+            expr: f.expr.trim().to_string(),
+            unit: f.unit.trim().to_string(),
+            each: f.each,
+            provider: wireskein_view::custom::EXPR.into(),
+        };
+        if cx.run(Command::Measure(MeasureCmd::Custom(c))) {
+            cx.t.tools.custom = CustomForm::default();
+        }
+    }
+}
+
+/// An item of one's own in its row: its expression, why it was not worked out, to edit it (in the form) or take it
+/// away.
+fn custom_row(
+    ui: &mut egui::Ui,
+    cx: &mut Ctx,
+    l: &MeasureLineView,
+    c: &wireskein_view::stats::CustomRow,
+    cmds: &mut Vec<Command>,
+) {
+    let pal = cx.u.pal;
+    ui.horizontal_wrapped(|ui| {
+        let what = match &c.each {
+            Some(e) => format!("{}  ({} {e})", c.expr, tr(cx, "custom.each")),
+            None => c.expr.clone(),
+        };
+        ui.label(RichText::new(what).monospace().color(pal.dim));
+        if ui.small_button(tr(cx, "custom.edit")).clicked() {
+            cx.t.tools.custom = CustomForm {
+                name: l.name.clone(),
+                expr: c.expr.clone(),
+                unit: c.unit.clone(),
+                each: c.each.clone(),
+                open: true,
+            };
+        }
+        let r = ui.small_button("×").on_hover_text(tr(cx, "custom.remove"));
+        crate::panels::read_as(ui, &r, format!("{} {}", tr(cx, "custom.remove"), l.name));
+        if r.clicked() {
+            cmds.push(Command::Measure(MeasureCmd::RemoveCustom(l.name.clone())));
+        }
+    });
 }
 
 /// The analog levels: shares of the range (in %) or values, applied with Enter or the button; of every line, or

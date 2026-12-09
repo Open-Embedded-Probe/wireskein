@@ -126,6 +126,7 @@ impl Session {
                         LineStats::Digital(_) => ("digital", &Quantity::DIGITAL),
                         LineStats::Analog(_) => ("analog", &Quantity::ANALOG),
                         LineStats::Bus(_) => ("bus", &Quantity::BUS),
+                        LineStats::Custom(_) => ("custom", &Quantity::CUSTOM),
                     };
                     let values = crate::remote::quantities(st, hz);
                     for &q in qs {
@@ -154,11 +155,13 @@ impl Session {
                             json!(name),
                             json!(kind),
                             json!(q.key()),
-                            json!(if kind == "analog" && q.unit() == crate::limits::Unit::Value {
-                                unit.as_str()
-                            } else {
-                                q.unit_symbol()
-                            }),
+                            json!(
+                                if matches!(kind, "analog" | "custom") && q.unit() == crate::limits::Unit::Value {
+                                    unit.as_str()
+                                } else {
+                                    q.unit_symbol()
+                                }
+                            ),
                             value,
                             n,
                             min,

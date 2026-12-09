@@ -490,6 +490,18 @@ pub fn quantities(st: &LineStats, tick_hz: f64) -> Value {
             put(&mut m, Quantity::Overshoot, stat_json(&a.overshoot, 1.0));
             put(&mut m, Quantity::Undershoot, stat_json(&a.undershoot, 1.0));
         }
+        LineStats::Custom(c) => {
+            // once over the range: its value; on each cycle: min / mean / max / σ of them
+            if c.each {
+                put(&mut m, Quantity::Custom, stat_json(&c.value, 1.0));
+                m.insert("cycles".into(), json!(c.windows));
+            } else {
+                put(&mut m, Quantity::Custom, json!((c.value.n > 0).then_some(c.value.mean)));
+            }
+            if let Some(e) = &c.error {
+                m.insert("error".into(), json!(e));
+            }
+        }
     }
     Value::Object(m)
 }
@@ -503,7 +515,7 @@ pub fn table_json(s: &Session, t: &crate::stats::MeasureTable) -> Value {
         "tick_hz": hz,
         "lines": t.lines.iter().map(|(name, unit, st)| json!({
             "name": name,
-            "kind": match st { LineStats::Analog(_) => "analog", LineStats::Bus(_) => "bus", LineStats::Digital(_) => "digital" },
+            "kind": match st { LineStats::Analog(_) => "analog", LineStats::Bus(_) => "bus", LineStats::Digital(_) => "digital", LineStats::Custom(_) => "custom" },
             "unit": unit,
             "values": quantities(st, hz),
         })).collect::<Vec<_>>(),
