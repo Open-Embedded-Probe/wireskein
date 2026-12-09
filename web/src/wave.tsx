@@ -200,13 +200,55 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     const r = box.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  // the fingers on a touch screen: one acts as a mouse's button; a second makes a pinch (the core lets the first one's
+  // press go), zooming about their middle as they move apart or together and moving with it; once two were down,
+  // none is the mouse's again until all are lifted
+  const fingers = new Map<number, { x: number; y: number }>();
+  let pinch: { d: number; x: number } | null = null;
+  let pinched = false;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  /** Whether a touch event was taken by the fingers' handling (not the mouse's). */
+  const touch = (e: PointerEvent, k: 'down' | 'move' | 'up'): boolean => {
+    if (e.pointerType !== 'touch') return false;
+    if (k === 'down') fingers.set(e.pointerId, pos(e));
+    else if (k === 'move' && fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e));
+    else if (k === 'up') fingers.delete(e.pointerId);
+    if (k === 'down' && fingers.size === 2) {
+      const s = spread();
+      pinch = { d: s.d, x: s.x };
+      pinched = true;
+      pointer(id, { k: 'pinch', x: s.x, y: s.y, zoom: 1 });
+      return true;
+    }
+    if (k === 'move' && pinch && fingers.size >= 2) {
+      const s = spread();
+      const zoom = pinch.d > 0 && s.d > 0 ? s.d / pinch.d : 1;
+      pointer(id, { k: 'pinch', x: s.x, y: s.y, zoom, dx: s.x - pinch.x });
+      pinch = { d: s.d, x: s.x };
+      return true;
+    }
+    if (fingers.size < 2) pinch = null;
+    if (pinched) {
+      if (fingers.size === 0) pinched = false;
+      return true;
+    }
+    return false;
+  };
   const onDown = (e: PointerEvent) => {
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (touch(e, 'down')) return;
+    if (e.pointerType !== 'touch') (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     box.focus();
     pointer(id, { k: 'down', ...pos(e), b: e.button, shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
   };
-  const onMove = (e: PointerEvent) => pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
+  const onMove = (e: PointerEvent) => {
+    if (touch(e, 'move')) return;
+    pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
+  };
   const onUp = async (e: PointerEvent) => {
+    if (touch(e, 'up')) return;
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, t: e.timeStamp });
     if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null);
@@ -304,6 +346,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onPointerCancel={onUp}
         onPointerLeave={(e) => pointer(id, { k: 'leave', ...pos(e) })}
         onDblClick={onDbl}
         onWheel={onWheel}

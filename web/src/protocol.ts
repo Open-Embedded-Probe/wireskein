@@ -4,7 +4,7 @@
 export type Cmd = string | Record<string, unknown>;
 
 export interface PointerEv {
-  k: 'move' | 'down' | 'up' | 'wheel' | 'leave' | 'dbl';
+  k: 'move' | 'down' | 'up' | 'wheel' | 'leave' | 'dbl' | 'pinch';
   x: number;
   y: number;
   b?: number;
@@ -15,6 +15,8 @@ export interface PointerEv {
   dx?: number;
   dy?: number;
   t?: number;
+  /** a pinch's zoom: how much farther apart the two fingers are than at the last one */
+  zoom?: number;
 }
 
 export interface FrameRequest {

@@ -172,6 +172,41 @@ function check(ok, what) {
   await page.mouse.down();
   await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.6, { steps: 6 });
   await page.mouse.up();
+  // two fingers on a touch screen: apart to twice as far, the view half as long; their middle moved right, the view
+  // to earlier times; no selection made by the first finger
+  const span = () =>
+    page.evaluate(async () => {
+      const v = (await window.wireskein.state()).view.focused;
+      return [v.from.t, v.to.t];
+    });
+  const touch = (type, pointerId, x, y) =>
+    page.evaluate(
+      ([type, pointerId, x, y]) => {
+        const b = document.querySelector('.canvas-box');
+        const r = b.getBoundingClientRect();
+        b.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId, pointerType: 'touch', isPrimary: pointerId === 11, clientX: r.left + x * r.width, clientY: r.top + y * r.height }));
+      },
+      [type, pointerId, x, y],
+    );
+  const s0 = await span();
+  await touch('pointerdown', 11, 0.45, 0.6);
+  await touch('pointerdown', 12, 0.55, 0.6);
+  await touch('pointermove', 11, 0.4, 0.6);
+  await touch('pointermove', 12, 0.6, 0.6);
+  await pause(200);
+  const s1 = await span();
+  const ratio = (s1[1] - s1[0]) / (s0[1] - s0[0]);
+  check(ratio > 0.4 && ratio < 0.6, `touch: two fingers apart zoomed in (${s0} -> ${s1}, ${ratio.toFixed(3)})`);
+  await touch('pointermove', 11, 0.5, 0.6);
+  await touch('pointermove', 12, 0.7, 0.6);
+  await pause(200);
+  const s2 = await span();
+  check(s2[0] < s1[0] && Math.abs(s2[1] - s2[0] - (s1[1] - s1[0])) <= 2, `touch: their middle moved right, the view to earlier times (${s1} -> ${s2})`);
+  await touch('pointerup', 12, 0.7, 0.6);
+  await touch('pointermove', 11, 0.2, 0.6);
+  await touch('pointerup', 11, 0.2, 0.6);
+  await pause(200);
+  check((await span()).join() === s2.join() && !(await page.evaluate(() => window.__wsk.state().measure.selection)), 'touch: the finger left after a pinch moves nothing');
   await page.keyboard.press('Digit1');
   await page.keyboard.press('KeyM');
   await pause(300);

@@ -23,7 +23,8 @@ const DRAG_PX: f32 = 3.0;
 /// A pointer event of a wave panel, in CSS pixels from its top left.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct PointerEvent {
-    /// "move", "down", "up", "wheel", "leave", "dbl"
+    /// "move", "down", "up", "wheel", "leave", "dbl", "pinch" (two fingers on a touch screen: x and y their middle,
+    /// `zoom` how much farther apart they are than at the last one, `dx` how far their middle moved)
     pub k: String,
     #[serde(default)]
     pub x: f32,
@@ -48,6 +49,9 @@ pub struct PointerEvent {
     /// the event's time, ms
     #[serde(default)]
     pub t: f64,
+    /// a pinch's zoom (above 1: the fingers apart, zoomed in; 0 or absent: none)
+    #[serde(default)]
+    pub zoom: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -353,6 +357,22 @@ impl WaveInput {
                         }
                     }
                     _ => self.click(s, view, &a, x, y, true, false, &mut cmds),
+                }
+            }
+            "pinch" => {
+                // two fingers: whatever one finger started is let go (no click, no selection, no inertia); the view
+                // zoomed about their middle as they move apart or together, and moved with it
+                self.press = None;
+                self.drag = None;
+                self.ptr.select_from = None;
+                self.hist.clear();
+                self.vel = 0.0;
+                if ev.zoom.is_finite() && ev.zoom > 0.0 && ev.zoom != 1.0 {
+                    let zx = if y < a.ruler_t { vp.width / 2.0 } else { x - a.plot_l };
+                    cmds.push(Command::ZoomAt { x: zx, factor: ev.zoom });
+                }
+                if ev.dx != 0.0 {
+                    cmds.push(Command::Pan { px: -ev.dx });
                 }
             }
             "wheel" => {
