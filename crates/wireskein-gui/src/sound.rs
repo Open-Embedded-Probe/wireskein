@@ -35,11 +35,25 @@ fn players() -> &'static [(&'static str, &'static [&'static str])] {
     }
 }
 
+/// A program of the system's started from the app: on Windows without a console window of its own (the app is
+/// a GUI one, without a console, in release: PowerShell would open one for the while it runs).
+pub(crate) fn quiet(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 /// The sound played by the first player that starts. Err: none did (what was tried).
 pub fn play() -> Result<(), String> {
     let mut tried = vec![];
     for (program, args) in players() {
-        match Command::new(program)
+        match quiet(program)
             .args(*args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

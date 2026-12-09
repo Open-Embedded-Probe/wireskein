@@ -3,7 +3,7 @@
 //! played (`sound.rs`). No notification crate: the text goes to the program as its arguments or its environment,
 //! never through a shell, so nothing in it is read as a command.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The program tried, with its arguments and environment, for a title and a text.
 struct Way {
@@ -78,7 +78,7 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShe
 pub fn show(title: &str, text: &str) -> Result<(), String> {
     let mut tried = vec![];
     for w in ways(title, text) {
-        match Command::new(w.program)
+        match crate::sound::quiet(w.program)
             .args(&w.args)
             .envs(w.env.iter().map(|(k, v)| (*k, v.as_str())))
             .stdin(Stdio::null())
