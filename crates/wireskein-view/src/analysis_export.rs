@@ -4,6 +4,11 @@
 //! (`annotate --save`). A job ([`ExportWork`]): the analysis is made again from the part's lines with the hints in use,
 //! where the session's analysis keeps only what the screen needs. On the web it runs in the engine's worker
 //! (`Document::job_document` of `{"export": ...}`), its text coming back as a JSON string.
+//!
+//! The protocol tables written in the app (`crate::drafts`, in the hints as `drafts::HINTS_KEY`, taken out before
+//! the engine) are run on both as on the analysis shown (`drafts::run_on`): their layers on the buses they hold on,
+//! the buses raised, their relations on a UART pair; as `wireskein --definitions DIR analyze` / `annotate` give a
+//! directory's (the document's `hints` without them, its parts without the app's `tables`).
 
 use crate::job::{JobControl, JobOutput, PartInput, Work};
 use serde::{Deserialize, Serialize};
@@ -36,7 +41,7 @@ pub enum FileOf {
 pub struct ExportWork {
     pub what: ExportWhat,
     pub input: PartInput,
-    /// the hints analyze is told (`device_dirs` among them)
+    /// the hints analyze is told (`device_dirs` among them, and the protocol tables written in the app)
     pub hints: Value,
     /// a decode's spec: the buses asked for by hand (the analysis shown is theirs)
     pub spec: Option<Value>,
@@ -85,13 +90,20 @@ impl ExportWork {
             Value::Object(m) => {
                 let m: Map<String, Value> = m
                     .iter()
-                    .filter(|(k, _)| *k != "device_dirs" && *k != "device_packs")
+                    .filter(|(k, _)| !matches!(k.as_str(), "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if m.is_empty() { Value::Null } else { Value::Object(m) }
             }
             _ => Value::Null,
         }
+    }
+
+    /// The hints the engine is told, and the protocol tables run after it.
+    fn engine_hints(&self) -> (Value, Vec<crate::hints::DefinitionFile>) {
+        let mut h = self.hints.clone();
+        let t = crate::drafts::take_tables(&mut h);
+        (h, t)
     }
 
     /// The document's text.
@@ -107,6 +119,7 @@ impl ExportWork {
         #[cfg(not(target_family = "wasm"))]
         let t0 = std::time::Instant::now();
         let p = &self.input;
+        let (hints_in, tables) = self.engine_hints();
         let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
         let mut part = self.head.clone();
         let mut whole: Option<Vec<wireskein_io::Line>> = None;
@@ -117,7 +130,7 @@ impl ExportWork {
             match wireskein_analysis::split::analyze(
                 &mut src,
                 p.tick_hz,
-                &self.hints,
+                &hints_in,
                 &wireskein_analysis::split::Options::default(),
                 None,
                 &p.head(),
@@ -138,7 +151,7 @@ impl ExportWork {
                 lines,
                 p.tick_hz,
                 p.n_ticks,
-                &self.hints,
+                &hints_in,
                 &wireskein_analysis::Shape::of("all"),
             )?;
             part.insert("claims".into(), Value::Array(claims));
@@ -147,8 +160,22 @@ impl ExportWork {
             }
         }
         let hints = self.hints_doc();
-        let doc = json!({"format": wireskein_analysis::FORMAT, "wireskein": env!("CARGO_PKG_VERSION"),
-                         "hints": hints, "capture": self.capture_doc(), "parts": [part]});
+        let mut doc = json!({"format": wireskein_analysis::FORMAT, "wireskein": env!("CARGO_PKG_VERSION"),
+                             "hints": hints, "capture": self.capture_doc(), "parts": [part]});
+        if !tables.is_empty() {
+            let pr = crate::drafts::provider();
+            crate::drafts::run_on(&mut doc, &tables, p.tick_hz, pr.as_deref());
+            let part = &mut doc["parts"][0];
+            if let Some(m) = part.as_object_mut() {
+                m.remove("tables");
+            }
+            // a relation as the command line writes it (Python's export: no "user")
+            for r in part["relations"].as_array_mut().into_iter().flatten() {
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("user");
+                }
+            }
+        }
         #[allow(unused_mut)]
         let mut out = wireskein_analysis::order::analysis(&doc, Some(&j_of(&hints)));
         #[cfg(not(target_family = "wasm"))]
@@ -195,22 +222,48 @@ impl ExportWork {
             .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
             .collect();
         let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
-        let (claims, relations) = wireskein_core::analyze_full(&view, &self.hints);
+        let (hints_in, tables) = self.engine_hints();
+        let (claims, relations) = wireskein_core::analyze_full(&view, &hints_in);
         // the claims as `analyze --mode all` gives them, their layers in the order the core wrote them (the highest
         // layer with times is the last), as `annotate` reads them
-        let claims: Vec<J> = claims
+        let docs: Vec<Value> = claims
             .iter()
-            .map(|c| {
-                let mut d = j_of(&wireskein_analysis::claim_doc(
-                    c, "all", lines, p.tick_hz, p.n_ticks, None, false,
-                ));
+            .map(|c| wireskein_analysis::claim_doc(c, "all", lines, p.tick_hz, p.n_ticks, None, false))
+            .collect();
+        let mut claims: Vec<J> = claims
+            .iter()
+            .zip(&docs)
+            .map(|(c, doc)| {
+                let mut d = j_of(doc);
                 if let Ok(lay) = J::parse(c.layers.get()) {
                     d.set("layers", lay);
                 }
                 d
             })
             .collect();
-        let relations: Vec<J> = relations.iter().map(j_of).collect();
+        let mut relations: Vec<J> = relations.iter().map(j_of).collect();
+        if !tables.is_empty() {
+            // the tables run on the claims as the analysis shown has them; their layers after the core's (the
+            // highest), their relations after the pairs'
+            let mut doc = json!({"parts": [{"claims": docs, "relations": []}]});
+            let pr = crate::drafts::provider();
+            crate::drafts::run_on(&mut doc, &tables, p.tick_hz, pr.as_deref());
+            let part = &doc["parts"][0];
+            for (d, c) in claims.iter_mut().zip(part["claims"].as_array().into_iter().flatten()) {
+                // the bus raised by them (its score, margin and verdict), the row's
+                for k in ["score", "margin", "verdict"] {
+                    if let Some(v) = c.get(k) {
+                        d.set(k, j_of(v));
+                    }
+                }
+                for k in tables_layers(&tables) {
+                    if let (Some(v), Some(lay)) = (c["layers"].get(&k), d.get_mut("layers")) {
+                        lay.set(&k, j_of(v));
+                    }
+                }
+            }
+            relations.extend(part["relations"].as_array().into_iter().flatten().map(j_of));
+        }
         let got = wireskein_analysis::annotate::rows_of(&claims, &relations);
         let rows = if !self.several {
             got
@@ -244,6 +297,17 @@ impl ExportWork {
         ]);
         Ok(doc.dumps())
     }
+}
+
+/// The names of the protocol tables among the drafts (the layers they add).
+fn tables_layers(tables: &[crate::hints::DefinitionFile]) -> Vec<String> {
+    tables
+        .iter()
+        .filter_map(|t| match crate::drafts::check(&t.path, &t.text) {
+            Ok(crate::drafts::DraftKind::Protocol { name, .. }) => Some(name),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Work for ExportWork {

@@ -3221,19 +3221,16 @@ impl Session {
             }
             C::ExportAnalysis => {
                 let spec = (!self.manual.is_empty()).then(|| crate::protocols::spec(&self.manual));
-                let j = self.doc()?.export_job(
-                    crate::analysis_export::ExportWhat::Analysis,
-                    self.analysis_hints(),
-                    spec,
-                )?;
+                // the protocol tables written in the app run on it too (as on the analysis shown)
+                let j = self
+                    .doc()?
+                    .export_job(crate::analysis_export::ExportWhat::Analysis, self.job_hints(), spec)?;
                 self.queue(j);
             }
             C::SaveAnnotations => {
-                let j = self.doc()?.export_job(
-                    crate::analysis_export::ExportWhat::Annotations,
-                    self.analysis_hints(),
-                    None,
-                )?;
+                let j =
+                    self.doc()?
+                        .export_job(crate::analysis_export::ExportWhat::Annotations, self.job_hints(), None)?;
                 self.queue(j);
             }
             C::AddTerminal { source } => {

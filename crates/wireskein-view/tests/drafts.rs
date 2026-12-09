@@ -361,3 +361,84 @@ fn the_drafts_written_into_a_directory() {
     ));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The protocol tables written in the app run on what is written out too: the analysis document (its bus's layer,
+/// its score raised as on the screen; the document's hints and parts without the app's) and the annotation rows.
+#[test]
+fn a_protocol_table_written_here_in_the_exports() {
+    use wireskein_view::analysis_export::ExportWhat;
+    use wireskein_view::session::{Delivery, Outcome};
+    let mut s = Session::new();
+    s.apply(Command::OpenPath {
+        path: example("demo_link_p4.wireskein"),
+        part: 0,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let table = std::fs::read_to_string(example("demo_link.toml"))
+        .unwrap()
+        .replace("examples.demo_link", "my.link");
+    s.apply(Command::PutDraft {
+        path: "protocols/link.toml".into(),
+        text: table,
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let shown = s
+        .analysis()
+        .unwrap()
+        .claims
+        .iter()
+        .find(|c| c.protocol == "uart")
+        .unwrap()
+        .score;
+    while s.take_delivery().is_some() {}
+    s.apply(Command::ExportAnalysis).unwrap();
+    run_jobs(&mut s);
+    let Some(Delivery::Outcome(Outcome::Text { text, .. })) = s.take_delivery() else {
+        panic!("no export")
+    };
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(doc["hints"].get("protocol_tables").is_none(), "{}", doc["hints"]);
+    let part = &doc["parts"][0];
+    assert!(part.get("tables").is_none());
+    let c = part["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["protocol"] == "uart")
+        .unwrap();
+    let l = &c["layers"]["my.link"];
+    assert!(l["messages"].as_array().is_some_and(|m| m.len() >= 3), "{l}");
+    assert_eq!(l["checks_failed"], 0);
+    assert_eq!(c["score"].as_f64(), Some(shown));
+    assert_eq!(c["verdict"], "confirmed");
+    // the annotation rows (the file is not written: the work's text)
+    let w = s
+        .doc
+        .as_ref()
+        .unwrap()
+        .export_work(ExportWhat::Annotations, s.job_hints(), None)
+        .unwrap();
+    let rows: serde_json::Value = serde_json::from_str(&w.document().unwrap()).unwrap();
+    let row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "uart my.link")
+        .expect("the table's row");
+    assert_eq!(
+        row["items"].as_array().unwrap().len(),
+        l["messages"].as_array().unwrap().len()
+    );
+    assert_eq!(row["verdict"], "confirmed");
+    assert_eq!(row["score"].as_f64(), Some(shown));
+    // without the tables: none of it
+    let w = s
+        .doc
+        .as_ref()
+        .unwrap()
+        .export_work(ExportWhat::Annotations, s.analysis_hints(), None)
+        .unwrap();
+    assert!(!w.document().unwrap().contains("my.link"));
+}
