@@ -1588,6 +1588,26 @@ pub fn on_claims(claims: &mut [crate::Claim], relations: &mut Vec<Value>, tables
             relations.push(r);
         }
     }
+    // the relations pair by pair, as Python's `_upper.pairs` makes them (every two UART claims in the claims' order,
+    // a pair's SCPI before its tables): the engine's SCPI ones were made before the tables'
+    let at = |pin: &str| {
+        claims
+            .iter()
+            .position(|c| c.protocol == "uart" && c.roles.get("data").is_some_and(|p| p == pin))
+            .unwrap_or(usize::MAX)
+    };
+    let pair = |r: &Value| -> (usize, usize) {
+        let mut k: Vec<usize> = r["roles"]
+            .as_object()
+            .map(|m| m.values().filter_map(|p| p.as_str()).map(at).collect())
+            .unwrap_or_default();
+        k.sort();
+        match k[..] {
+            [i, j] => (i, j),
+            _ => (usize::MAX, usize::MAX),
+        }
+    };
+    relations.sort_by_key(pair);
     json!({"tables": a["tables"]})
 }
 

@@ -431,7 +431,14 @@ enum K {
     Layers,
     /// a claim's evidence: the core's keys, `_support` after them
     Evidence,
+    /// a relation of a part: SCPI's as Python's upper stage writes it (`_upper.pairs`), the others as the core
+    /// wrote them (a table's in Python's order: learned from `declared::found_text`)
+    Relation,
 }
+
+/// SCPI's relation and its roles, as Python's upper stage makes them (`_upper.pairs`, `duplex.scpi_node`).
+const SCPI: &[&str] = &["protocol", "roles", "score", "exchanges"];
+const SCPI_ROLES: &[&str] = &["tx", "rx"];
 
 struct Cx<'a> {
     joined: bool,
@@ -459,6 +466,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "lines") if parent == PART => K::Own(LINE),
         (_, "undeclared") if parent == PART => K::Own(UNDECLARED),
         (_, "split") if parent == PART => K::Own(SPLIT),
+        (_, "relations") if parent == PART => K::Relation,
         (_, "segment") if parent == PART => K::Own(SEGMENT),
         (_, "events") if parent == PART => K::Own(EVENT),
         (_, "options") if parent == SPLIT => K::Own(OPTIONS),
@@ -543,6 +551,19 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
             ))
         }
         (_, K::Evidence) => core_j(v, &["_support"]),
+        (Value::Object(o), K::Relation) if o.get("protocol").and_then(|p| p.as_str()) == Some("scpi") => {
+            let kv: Vec<(String, J)> = o
+                .iter()
+                .map(|(key, x)| {
+                    let j = match (key.as_str(), core_j(x, &[])) {
+                        ("roles", J::Dict(r)) => J::Dict(ordered(r, SCPI_ROLES)),
+                        (_, j) => j,
+                    };
+                    (key.clone(), j)
+                })
+                .collect();
+            J::Dict(ordered(kv, SCPI))
+        }
         _ => core_j(v, &[]),
     }
 }

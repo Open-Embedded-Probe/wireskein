@@ -1290,3 +1290,44 @@ def test_verify_protocols_without_definitions(env, tmp_path):
     run = _protocol_run(tmp_path)
     p, r = py("verify", run, "--json", "-"), rs("verify", run, "--json", "-")
     assert p == r and p[2] == 1
+
+
+def _scpi_capture(tmp_path) -> Path:
+    """Two UART pairs made here: a demo_cmd exchange (H, D: examples/'s table on a pair) and an SCPI one (S, R: the
+    built-in reading of a pair), each line idle high at 115200 baud."""
+    from wireskein import capture
+
+    def build(w):
+        return max(_talk(w, CMD_TALK, 100e-6), _talk(w, SCPI_TALK, 180e-6, gap=400e-6))
+    cap = _lines(["H", "D", "S", "R"], build)
+    chans = [capture.logic(c.name, int(c.initial), [int(x) for x in c.edges], cap.n_samples) for c in cap.channels]
+    return capture.write(tmp_path / "scpi.wireskein",
+                         capture.Capture(Fraction(RATE_V), [capture.Part(cap.n_samples, chans)]))
+
+
+@engine
+@pytest.mark.parametrize("args", [["analyze"], ["analyze", "--mode", "all"], ["analyze", "--select", "*.final"],
+                                  ["analyze", "--mode", "select"], ["annotate"]], ids=" ".join)
+def test_definitions_tables_beside_scpi(env, tmp_path, args):
+    """A document with tables and an SCPI pair as Python's: the SCPI relation (its roles tx then rx) and the
+    table's relation on the other pair, in Python's keys' order."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _scpi_capture(tmp_path)
+    if args[0] == "annotate":
+        p, r = _defs_both(env, ROOT / "examples", "annotate", f)
+        assert p == r
+        return
+    p, r = _defs_both(env, ROOT / "examples", args[0], f, *args[1:])
+    assert (p[1], p[2]) == (r[1], r[2])
+    a, doc = _json(p[0]), _json(r[0])
+    # (a margin raised by SCPI's support: rounded after the Rust core's upper stage raises it, and in Python's from
+    # the core's rounded one, 1e-4 apart at most; the analysis is not changed here, gui-study §18.153)
+    for x, y in zip(a["parts"][0]["claims"], doc["parts"][0]["claims"]):
+        if abs(x.get("margin", 0) - y.get("margin", 0)) <= 1.01e-4:
+            x["margin"] = y.get("margin")
+    assert _keys(a) == _keys(doc), (p[0][:2000], r[0][:2000])
+    if len(args) == 1:
+        rel = {r["protocol"]: r for r in doc["parts"][0].get("relations", [])}
+        assert set(rel) == {"scpi", "examples.demo_cmd"}, rel
+        assert list(rel["scpi"]["roles"]) == ["tx", "rx"] and rel["scpi"]["roles"]["tx"] == "S"
+        same("analyze", f, stdout_json=True)        # (without the directory: the Rust core's stage on both sides)

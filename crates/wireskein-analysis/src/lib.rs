@@ -353,13 +353,15 @@ pub fn analyze_full(view: &View, hints: &Value) -> (Vec<wireskein_core::Claim>, 
     let mut h = hints.clone();
     let tables = wireskein_core::declared::take_tables(&mut h);
     let (mut claims, mut relations) = wireskein_core::analyze_full(view, &h);
-    let before = relations.len();
     wireskein_core::declared::on_claims(&mut claims, &mut relations, &tables, view.rate);
-    // (the tables' relations written in Python's order: their keys' order learned for the document)
+    // (the tables' relations written in Python's order: their keys' order learned for the document; the relations
+    // pair by pair, a table's among the engine's)
     let read = wireskein_core::declared::tables_read(&tables);
-    for r in &relations[before..] {
+    for r in &relations {
         let name = r.get("protocol").and_then(|p| p.as_str()).unwrap_or("");
-        order::learn_text(&wireskein_core::declared::found_text(&read, name, r));
+        if read.iter().any(|t| t.name == name) {
+            order::learn_text(&wireskein_core::declared::found_text(&read, name, r));
+        }
     }
     (claims, relations)
 }
