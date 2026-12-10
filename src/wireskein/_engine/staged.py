@@ -1829,11 +1829,7 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
 
         def adjusted(n):
-            # (a reading of the lines its frames found is as sure as the reading it came from, the select's boundary
-            # in no part of it (_spi_role_scores): nothing to take back - taken back, a reading with a free clock
-            # as its data at 0.465 and one without at 0.904 were 0.99 both, and the one of more lines won
-            # (spixtalk/multi-187, rust plan notes §77))
-            sb = None if "roles_found" in n.metrics else n.metrics.get("select_boundary")
+            sb = n.metrics.get("select_boundary")
             return float(min(0.99, n.total / sb)) if sb else float(n.total)
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
         cands = [x for x in cands if len(x[1])][:SHARED_MAX]
