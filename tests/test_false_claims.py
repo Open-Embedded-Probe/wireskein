@@ -337,3 +337,43 @@ def test_a_select_found_reads_the_frames_it_holds(env):
     bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
     held = _held(_claims(env, cap))
     assert [r for p, r in held if p == "spi" and set(r.values()) == set(bus["roles"].values())], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_windows_the_capture_cuts_every_one_are_no_select_seen(env):
+    """mixed-189 + xtalk:0.3:01: an SPI beside an I2C. The I2C's SCL, busy in the middle of the capture only, frames
+    all of the SPI's transfers in its two windows, one from the capture's start and one to its end: read as the SPI's
+    select with no frame whole, 0.9 on four lines over the reading without it at 0.996 on three (the Rust core's claim,
+    confirmed). A select whose windows the capture cuts, every one, weighs as a single window does (rust plan notes
+    §77)."""
+    cap, truth = _case("gen:mixed::189:0.0", "gen:mixed", "xtalk:0.3:01")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
+    held = _held(_claims(env, cap))
+    spi = [r for p, r in held if p == "spi"]
+    assert spi and all(set(r.values()) == set(bus["roles"].values()) for r in spi), held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+@pytest.mark.parametrize("chain", ["", "bounce:0.1"])
+def test_a_pwm_near_whole_frames_is_no_frame_sync(env, chain):
+    """audio-302: TDM of 8 slots of 32 bits, its frame sync a slot wide, beside a PWM whose period is by chance
+    280.006 bits, active 18 of them: read as TDM frames of 35 slots of 8 bits, as sure as the real frame sync's
+    (Python's ambiguous, the Rust core's claim confirmed). A frame sync active for a bit, a slot or half the frame is a
+    usual one; another weighs as an odd I2S slot does (rust plan notes §77)."""
+    cap, truth = _case("gen:audio::302:0.0", "gen:audio", chain)
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert [r for p, r in held if p == "i2s" and r == bus["roles"]], held
+    assert not [r for p, r in held if p == "i2s" and r != bus["roles"]], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_line_framing_one_transfer_of_three_windows_is_no_select(env):
+    """audio-98 + bounce:0.1: TDM beside a line changing six times at random. One of its windows holds all of the bit
+    clock's run, the other two none: Python read it as an SPI's select of one frame of 801 bytes and confirmed it
+    (its select_used asked four windows or more, inside the capture). A select's windows are counted as the Rust core
+    counts them, those the capture cuts too, however few (rust plan notes §77)."""
+    cap, truth = _case("gen:audio::98:0.0", "gen:audio", "bounce:0.1")
+    (bus,) = truth["buses"]
+    held = _held(_claims(env, cap))
+    assert not [r for p, r in held if p == "spi" and set(r.values()) & set(bus["roles"].values())], held

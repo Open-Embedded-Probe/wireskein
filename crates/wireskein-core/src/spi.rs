@@ -2688,4 +2688,70 @@ mod tests {
             with.evidence
         );
     }
+
+    #[test]
+    fn windows_the_capture_cuts_every_one_are_no_select_seen() {
+        // 8 transfers of 2 bytes in two runs, a line low from the capture's start to between the runs and from there
+        // again to its end: its two windows frame all the transfers with no selection seen whole (another I2C's SCL,
+        // busy in the middle of the capture: mixed-189 + xtalk:0.3:01, rust plan notes §77)
+        let (mut clk, mut mosi) = (vec![], vec![]);
+        let (mut ld, mut t) = (0u8, 100i64);
+        let mut other = vec![];
+        for k in 0..8u8 {
+            if k == 4 {
+                other.push(t);
+                t += 400;
+                other.push(t);
+                t += 100;
+            }
+            for b in [0x9fu8 ^ k, 0x30 | k] {
+                for j in 0..8 {
+                    let x = (b >> (7 - j)) & 1;
+                    if x != ld {
+                        mosi.push(t);
+                        ld = x;
+                    }
+                    t += 5;
+                    clk.push(t);
+                    t += 5;
+                    clk.push(t);
+                }
+            }
+            t += 100;
+        }
+        let v = View::new(
+            1e6,
+            t + 100,
+            vec![
+                Channel::new("SCK", 0, &clk),
+                Channel::new("MOSI", 0, &mosi),
+                Channel::new("SCL", 0, &other),
+            ],
+        )
+        .unwrap();
+        let cands = candidates(&v);
+        let with = cands
+            .iter()
+            .find(|c| c.roles.get("cs").is_some_and(|s| s == "SCL"))
+            .expect("read with the line as its select");
+        assert_eq!(with.evidence["frames_whole"], json!(0), "{:?}", with.evidence);
+        assert_eq!(
+            with.evidence["single_window"],
+            json!(SINGLE_WINDOW),
+            "{:?}",
+            with.evidence
+        );
+        let without = cands
+            .iter()
+            .find(|c| !c.roles.contains_key("cs"))
+            .expect("read without a select");
+        assert!(without.score > with.score, "{} {}", without.score, with.score);
+        let claims = crate::choose(cands);
+        assert!(
+            claims
+                .iter()
+                .all(|c| c.protocol != "spi" || !c.roles.contains_key("cs")),
+            "{claims:?}"
+        );
+    }
 }

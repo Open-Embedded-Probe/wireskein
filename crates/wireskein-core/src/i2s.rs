@@ -595,6 +595,25 @@ mod tests {
         assert_eq!(r.params["slots_per_frame"], json!(4));
         assert_eq!(r.params["word_bits"], json!(24));
         assert_eq!(r.frames[2]["slots"][1], json!(rows[3][1])); // (the first frame has no FS before it)
+        assert!(r.usual);
+    }
+
+    #[test]
+    fn a_frame_sync_of_another_duty_is_no_usual_one() {
+        // a pulse train 136 sampling edges a period, 20 of them active: a PWM read as TDM frames of 17 slots of 8
+        // bits, active neither a bit, a slot nor half a frame (audio-302, rust plan notes §77); a slot wide, it is
+        let t: Vec<i64> = (0..136 * 12).collect();
+        let sd: Vec<u8> = (0..t.len()).map(|k| ((k * 7 + k / 5) % 3 == 0) as u8).collect();
+        for (width, usual) in [(20usize, false), (8, true), (1, true), (68, true)] {
+            let fs: Vec<u8> = (0..t.len()).map(|k| (k % 136 < width) as u8).collect();
+            let edges: Vec<i64> = (1..fs.len())
+                .filter(|&k| fs[k] != fs[k - 1])
+                .map(|k| k as i64)
+                .collect();
+            let r = read_tdm(&t, &fs, &sd, &edges).expect("a TDM reading");
+            assert_eq!(r.params["slot_bits"], json!(8), "{width}");
+            assert_eq!(r.usual, usual, "{width}");
+        }
     }
 
     #[test]
