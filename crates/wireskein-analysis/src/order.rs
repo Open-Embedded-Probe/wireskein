@@ -546,7 +546,9 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
             // the layers (their names in the core's order), each a list of items or columns
             let added = frame_added(&cx.protocol);
             J::Dict(core_order(
-                o.iter().map(|(key, x)| (key.clone(), layer(key, x, added, cx.joined))).collect(),
+                o.iter()
+                    .map(|(key, x)| (key.clone(), layer(key, x, added, cx.joined)))
+                    .collect(),
                 &[],
             ))
         }
@@ -574,9 +576,7 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
 fn layer(name: &str, v: &Value, added: &[&str], joined: bool) -> J {
     match v {
         Value::Object(o)
-            if joined
-                && (o.contains_key("t") || o.contains_key("s"))
-                && o.values().any(|x| x.is_array()) =>
+            if joined && (o.contains_key("t") || o.contains_key("s")) && o.values().any(|x| x.is_array()) =>
         {
             let J::Dict(kv) = core_j(v, added) else { unreachable!() };
             let (mut first, cols): (Vec<_>, Vec<_>) = kv.into_iter().partition(|(_, x)| !matches!(x, J::List(_)));

@@ -428,9 +428,7 @@ fn help() {
         "--definitions DIR (repeatable, before the subcommand; WIRESKEIN_DEFINITIONS too): a definitions directory's \
          device packs (devices/), protocol tables (protocols/) and marker dialects (markers/)."
     );
-    println!(
-        "Python's only (use `wireskein`): gui; capture of analog or sigrok."
-    );
+    println!("Python's only (use `wireskein`): gui; capture of analog or sigrok.");
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.

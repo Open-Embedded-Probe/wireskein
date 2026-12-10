@@ -44,7 +44,9 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
             return out(
                 V::Unchecked,
                 J::dict(),
-                format!("protocol {name}: WireSkein's declared protocols are not read on the wire by the Rust verify yet"),
+                format!(
+                    "protocol {name}: WireSkein's declared protocols are not read on the wire by the Rust verify yet"
+                ),
             );
         }
         return out(
@@ -81,7 +83,11 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
         );
     };
     if !proto.over.iter().any(|b| b == bus) {
-        return out(V::Ng, J::dict(), format!("{n} rides on {}, not {bus}", proto.over.join(", ")));
+        return out(
+            V::Ng,
+            J::dict(),
+            format!("{n} rides on {}, not {bus}", proto.over.join(", ")),
+        );
     }
     let roles: Vec<(String, String)> = x
         .get("roles")
@@ -95,7 +101,11 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
         have.sort();
         if have != ["a", "b"] {
             let want = J::List(have.iter().map(|&r| J::from(r)).collect());
-            return out(V::Ng, J::dict(), format!("uart_pair takes roles a and b, not {}", want.repr()));
+            return out(
+                V::Ng,
+                J::dict(),
+                format!("uart_pair takes roles a and b, not {}", want.repr()),
+            );
         }
     }
     // the pins decoded as the bus (a pair's as UART), each one's best reading (Python's `_decode` and `_best`)
@@ -116,9 +126,7 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
     let read = readings_of(&view, &hints);
     let best = |need: &[(&str, &str)]| -> Option<&serde_json::Value> {
         read.iter()
-            .filter(|(p, roles, _, _)| {
-                p == on && need.iter().all(|(r, q)| roles.get(*r).is_some_and(|x| x == q))
-            })
+            .filter(|(p, roles, _, _)| p == on && need.iter().all(|(r, q)| roles.get(*r).is_some_and(|x| x == q)))
             .fold(None, |a: Option<(&serde_json::Value, f64)>, (_, _, s, b)| match a {
                 Some((_, t)) if t >= *s => a,
                 _ => Some((b, *s)),
@@ -126,7 +134,13 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
             .map(|(b, _)| b)
     };
     let buses: Vec<serde_json::Value> = if pair {
-        let pin = |k: &str| roles.iter().find(|(r, _)| r == k).map_or("", |(_, p)| p.as_str()).to_string();
+        let pin = |k: &str| {
+            roles
+                .iter()
+                .find(|(r, _)| r == k)
+                .map_or("", |(_, p)| p.as_str())
+                .to_string()
+        };
         let (a, b) = (pin("a"), pin("b"));
         let (na, nb) = (best(&[("data", &a)]), best(&[("data", &b)]));
         if na.is_none() || nb.is_none() {
@@ -135,7 +149,11 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
                 .filter(|(_, n)| n.is_none())
                 .map(|(p, _)| p.as_str())
                 .collect();
-            return out(V::Ng, J::dict(), format!("nothing decoded as uart on {}", miss.join(", ")));
+            return out(
+                V::Ng,
+                J::dict(),
+                format!("nothing decoded as uart on {}", miss.join(", ")),
+            );
         }
         vec![na.unwrap().clone(), nb.unwrap().clone()]
     } else {
@@ -168,7 +186,12 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
 fn readings_of(
     view: &wireskein_core::View,
     hints: &serde_json::Value,
-) -> Vec<(String, std::collections::BTreeMap<String, String>, f64, serde_json::Value)> {
+) -> Vec<(
+    String,
+    std::collections::BTreeMap<String, String>,
+    f64,
+    serde_json::Value,
+)> {
     use wireskein_core::declared::reading_bus;
     let mut out = vec![];
     for c in wireskein_core::analyze_engine(view, hints) {
@@ -178,7 +201,12 @@ fn readings_of(
     }
     let held: Vec<(String, std::collections::BTreeMap<String, String>)> =
         out.iter().map(|(p, r, _, _)| (p.clone(), r.clone())).collect();
-    let mut best: Vec<(String, std::collections::BTreeMap<String, String>, f64, serde_json::Value)> = vec![];
+    let mut best: Vec<(
+        String,
+        std::collections::BTreeMap<String, String>,
+        f64,
+        serde_json::Value,
+    )> = vec![];
     for c in wireskein_core::readings(view, hints) {
         let key = (c.protocol.clone(), c.roles.clone());
         if held.contains(&key) {
@@ -202,7 +230,11 @@ fn compare_messages(x: &J, got: J) -> Out {
     let msgs = got.get("messages").list();
     let (mut ok, mut why) = (true, vec![]);
     let failed = got.get("checks_failed").i().unwrap_or(0);
-    let most = if x.has("checks_failed_max") { x.get("checks_failed_max").clone() } else { J::from(0i64) };
+    let most = if x.has("checks_failed_max") {
+        x.get("checks_failed_max").clone()
+    } else {
+        J::from(0i64)
+    };
     if failed > most.i().unwrap_or(0) {
         ok = false;
         why.push(format!("{failed} of its checks failed (at most {})", most.repr()));
