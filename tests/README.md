@@ -19,3 +19,23 @@ The pytest suite. Run it with `uv run pytest`.
 | `demo_run.py` | Synthesizes a recorded test run with injected bugs. Used by `test_verify.py`; also runs on its own (`uv run python tests/demo_run.py OUT && uv run wireskein verify OUT`) |
 
 How correct the inference is (accuracy on the corpus with ground truth) is measured in [eval/](../eval/README.md), not here.
+
+## The same count in another checkout (a git worktree)
+
+A worktree has its own `.venv` and `target/`. Until both are built there, the tests that need them are skipped, not
+failed: those marked "the Rust core (wireskein._core) not built" (the Python package's Rust part, built by `uv sync`)
+and "wireskein-rs not built" (`tests/test_rust_cli.py`, which looks in `target/release` before `target/debug`). A
+worktree run without them counted about 1300 passed and 290 skipped where the main checkout counted about 1570 and 23.
+To count as the main checkout does:
+
+1. `uv.lock` is not in git: copy it from the main checkout.
+2. `uv sync` in the worktree (it builds `wireskein._core` into the worktree's `.venv`; a `VIRTUAL_ENV` of another
+   checkout is ignored, with a warning).
+3. `cargo build -p wireskein-cli` (and `--release` again if a release build is there: an old one is used first).
+4. `uv run --no-sync pytest -m 'not slow' -rs`, and as CI's Python 3.13 job also does,
+   `WIRESKEIN_RUST=none uv run --no-sync pytest -m 'not slow' -rs` (Python's parts only).
+
+`-rs` lists why each test was skipped: neither reason above should be among them. On 2026-12-10 both runs counted
+1622 passed, 23 skipped, 18 deselected; the 23 need a bench probe (`WIRESKEIN_BENCH_OEP`), a clone of
+EmbedBenchDeviceData (`WIRESKEIN_DEVICEDATA`) or wireskein-captures' monitor (`WIRESKEIN_LINKE_MONITOR`), or are
+skipped by design (the Python engine's reading, RVSWD / SWIO's layers in all mode, a truth with no buses).

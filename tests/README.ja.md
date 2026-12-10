@@ -19,3 +19,22 @@ pytest の試験です。`uv run pytest` で実行します。
 | `demo_run.py` | 不具合を入れた試験の記録を合成する例。`test_verify.py` が使い、単体でも動く（`uv run python tests/demo_run.py OUT && uv run wireskein verify OUT`） |
 
 推定の正しさの評価（正解付きのコーパスでの正答率など）は、ここではなく [eval/](../eval/README.ja.md) で行います。
+
+## 別のチェックアウト（git の worktree）で同じ数にする
+
+worktree には自分の `.venv` と `target/` があります。両方をそこで作るまで、それを使う試験は失敗ではなく skip に
+なります: 「the Rust core (wireskein._core) not built」（Python のパッケージの Rust の部分。`uv sync` で作る）と
+「wireskein-rs not built」（`tests/test_rust_cli.py`。`target/release` を `target/debug` より先に見る）。これらが無い
+worktree では passed 約 1300・skipped 約 290 で、元のチェックアウトの約 1570・23 と違っていました。同じ数にするには:
+
+1. `uv.lock` は git に無いので、元のチェックアウトから写す。
+2. worktree で `uv sync`（`wireskein._core` を worktree の `.venv` に作る。別のチェックアウトの `VIRTUAL_ENV` は警告を
+   出して使われない）。
+3. `cargo build -p wireskein-cli`（release の物があるなら `--release` も作り直す: 古い物が先に使われる）。
+4. `uv run --no-sync pytest -m 'not slow' -rs`、CI の Python 3.13 の組と同じに
+   `WIRESKEIN_RUST=none uv run --no-sync pytest -m 'not slow' -rs`（Python の部品だけ）も。
+
+`-rs` が skip の理由を並べます。上の 2 つが無ければよい。2026-12-10 には両方とも passed 1622・skipped 23・
+deselected 18。23 はベンチのプローブ（`WIRESKEIN_BENCH_OEP`）、EmbedBenchDeviceData の複製（`WIRESKEIN_DEVICEDATA`）、
+wireskein-captures のモニタ（`WIRESKEIN_LINKE_MONITOR`）が要るもの、または決めて skip しているもの（Python の
+エンジンの読み、all の RVSWD / SWIO の層、バスの無い正解）。
