@@ -351,6 +351,10 @@ fn roles<'a>(
         // beside a fast line takes its crosstalk in pulses so many that some run on past a period, splitting its
         // windows (spivar-1035 + xtalk:0.3, spicsx); its windows hold whole frames at every scale)
         let mut surest: Option<RoleView<'a>> = None;
+        // (the frames each level leaves between two sampling edges in the finest view, the clock idle meanwhile: a
+        // deselection, which no coarser view's window holds across)
+        let fine = shortest(x.edges, k_sel);
+        let cut = [0u8, 1].map(|a| idle_away(&fine, x.initial, a, t, &b));
         for k in select_scales(k_sel, &first, &last) {
             let e = shortest(x.edges, k);
             if e.len() < 2 {
@@ -360,7 +364,7 @@ fn roles<'a>(
             // a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
             let kept = same_time(x, &Channel::new(x.name, x.initial, &e), n);
             for a in 0..2u8 {
-                let Some(mut got) = select_holds(&e, x.initial, a, &first, &last, period) else {
+                let Some(mut got) = select_holds(&e, x.initial, a, &first, &last, period, &cut[a as usize]) else {
                     continue;
                 };
                 // (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
@@ -455,17 +459,45 @@ fn level_windows(changes: usize, initial: u8, a: u8) -> usize {
     if initial == a { n.div_ceil(2) } else { n / 2 }
 }
 
+/// The frames (`b`: [a, b) of the sampling edges `t`) a line's view `e` leaves level `a` in between two of their
+/// sampling edges, a run at the other level with no sampling edge in it: the clock idle while the select let go, a
+/// deselection (Python's `staged._idle_away`). A coarser view rubs such a run out with crosstalk's pulses and holds the
+/// selections on either side as one window, a frame of the transfers in them (tests/test_spi_select_toggling: 16
+/// selections of a bit each read as a 16-bit transfer); a select's run let go under crosstalk while the clock runs on
+/// holds a sampling edge (its view's runs are a period long at least, rust plan notes §75).
+fn idle_away(e: &[i64], initial: u8, a: u8, t: &[i64], b: &[(usize, usize)]) -> Vec<bool> {
+    b.iter()
+        .map(|&(x, y)| {
+            (x..y.saturating_sub(1)).any(|j| {
+                let lo = e.partition_point(|&v| v <= t[j]);
+                let hi = e.partition_point(|&v| v < t[j + 1]);
+                // (a run between changes lo..hi, all strictly between the two edges, at the other level)
+                (lo..hi.saturating_sub(1)).any(|m| (initial ^ ((m + 1) & 1) as u8) != a)
+            })
+        })
+        .collect()
+}
+
 /// A line's windows at level `a` (Python's `staged._select_holds`): the frames they hold whole, and the share of the
 /// windows snug at their start (made active just before the first frame it holds - a margin no longer than that frame
 /// and two periods; another target's select holds the frames in its idle level, as a slow line does in its levels,
 /// its windows starting anywhere before them). None where they hold none or are not snug.
-fn select_holds(e: &[i64], initial: u8, a: u8, first: &[i64], last: &[i64], period: f64) -> Option<Holds> {
+fn select_holds(
+    e: &[i64],
+    initial: u8,
+    a: u8,
+    first: &[i64],
+    last: &[i64],
+    period: f64,
+    cut: &[bool],
+) -> Option<Holds> {
     // (the window each frame starts in, and whether it ends there too)
     let w: Vec<usize> = first.iter().map(|&f| e.partition_point(|&y| y <= f)).collect();
     let held: Vec<bool> = last
         .iter()
         .zip(&w)
-        .map(|(&l, &wi)| e.partition_point(|&y| y < l) == wi && (initial ^ (wi & 1) as u8) == a)
+        .zip(cut)
+        .map(|((&l, &wi), &c)| !c && e.partition_point(|&y| y < l) == wi && (initial ^ (wi & 1) as u8) == a)
         .collect();
     if !held.iter().any(|&h| h) {
         return None;

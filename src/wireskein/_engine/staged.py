@@ -1242,6 +1242,10 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
         # (a select's view at the clock's period, and at twice and four times that up to a frame's length: a select
         # beside a fast line takes its crosstalk in pulses so many that some run on past a period, splitting its
         # windows (spivar-1035 + xtalk:0.3, spicsx); its windows hold whole frames at every scale)
+        # (the frames each level leaves between two sampling edges in the finest view, the clock idle meanwhile: a
+        # deselection, which no coarser view's window holds across)
+        fine = K.shortest_first(raw, k_sel)
+        cut = [_idle_away(fine, int(x.initial), a, t, b) for a in (0, 1)]
         for k in _select_scales(k_sel, last - first):
             e = K.shortest_first(raw, k)
             if len(e) < 2:
@@ -1250,7 +1254,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
             # a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
             kept = same_time(x, replace(x, edges=e), int(cap.n_samples))
             for a in (0, 1):
-                got = _select_holds(e, int(x.initial), a, first, last, period)
+                got = _select_holds(e, int(x.initial), a, first, last, period, cut[a])
                 # (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
                 # a selection with no clock in it is a select's too, a line toggling on its own frames few of its
                 # windows. Once the select's changes against the frames' bits, a line changing more than an eighth
@@ -1307,13 +1311,38 @@ def _select_scales(k: int, spans: np.ndarray) -> list[int]:
     return out
 
 
-def _select_holds(e, initial: int, a: int, first, last, period: float):
+def _idle_away(e, initial: int, a: int, t, b) -> np.ndarray:
+    """The frames (b: [a, b) of the sampling edges t) a line's view e leaves level `a` in between two of their sampling
+    edges, a run at the other level with no sampling edge in it: the clock idle while the select let go, a deselection.
+    A coarser view rubs such a run out with crosstalk's pulses and holds the selections on either side as one window, a
+    frame of the transfers in them (tests/test_spi_select_toggling: 16 selections of a bit each read as a 16-bit
+    transfer); a select's run let go under crosstalk while the clock runs on holds a sampling edge (its view's runs are
+    a period long at least, rust plan notes §75). The Rust core's spi::idle_away."""
+    e = np.asarray(e, np.int64)
+    out = np.zeros(len(b), bool)
+    for i, (x, y) in enumerate(b):
+        if y - x < 2:
+            continue
+        lo = np.searchsorted(e, t[x:y - 1], side="right")
+        hi = np.searchsorted(e, t[x + 1:y], side="left")
+        for p, q in zip(lo, hi):
+            # (a run between changes p..q, all strictly between the two edges, at the other level)
+            if any((initial ^ ((m + 1) & 1)) != a for m in range(p, q - 1)):
+                out[i] = True
+                break
+    return out
+
+
+def _select_holds(e, initial: int, a: int, first, last, period: float, cut=None):
     """The frames a line's windows at level `a` hold, each whole inside one (a mask), how many windows hold them, and
     the share of those windows snug at their start (made active just before the first frame it holds - a margin no
     longer than that frame and two periods; another target's select holds the frames in its idle level, as a slow
-    line does in its levels, its windows starting anywhere before them). None where they hold none or are not snug."""
+    line does in its levels, its windows starting anywhere before them). None where they hold none or are not snug.
+    `cut`: the frames a deselection splits (_idle_away), held by none."""
     w = np.searchsorted(e, first, side="right")
     held = (w == np.searchsorted(e, last, side="left")) & ((initial ^ (w & 1)) == a)
+    if cut is not None:
+        held &= ~np.asarray(cut, bool)
     if not held.any():
         return None
     ws, at = np.unique(w[held & (w > 0)], return_index=True)
