@@ -92,7 +92,14 @@
     揃わない）、spivar-1021（Rust）、spixtalk-1090。調整用の lowrate-31（窓がフレームの 92 %）、spivar-160（Rust）・208、
     mixed-363、spixtalk/multi-187・280（Python）、spixtalk/multi-94・147・277・284・spimulti-46・spixtalk-189（Rust、
     バスと同じ速さの自走のクロックを相手ごとのデータに。§74 で cap の外の data_kept を試し spimulti-132 が戻ったので
-    外した）。
+    外した）。§75: データの見方で平らなデータ線の読みを出さない・選択の kept を点数に・役目の段のデータ線はビットに
+    1 回だけ・TDM の FS の Run を整数倍で、で Rust の spixtalk/multi-94・147・277・284・spimulti-46・spixtalk-189 と
+    audio-1054 + bounce の形（audio-346）を直した（調整用の誤確定 Python 9 → 9・Rust 16 → 2、確かめの組 Python 14 → 14・
+    Rust 16 → 12）。CI 12-08 からの segments の悪化（mixed-freqhop-0・15・16・18、§71 の役目の段から）も直した。残り:
+    mixed-baudhop-10（同じ速さの二つの SPI で、片方のデータ線を役目の段がもう片方に足す。フレームの外の変化の数は
+    クロストークを受けた本物のデータ線と分けられず、戻した）、Python の nack-67 + odslow（odslow の I2C の読みが弱い）、
+    Rust の nack-50 + spike（3 フレームの別の CS の読みが 0.999 で拮抗）、Python の lowrate-31・spixtalk/multi-187・
+    280・spivar-208・mixed-189・363、Rust の audio-302。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
