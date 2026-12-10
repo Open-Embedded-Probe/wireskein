@@ -345,7 +345,11 @@ fn roles<'a>(
     // of 12 held, its select's change a sample after the 6th frame's first sampling edge, rust plan notes §76)
     let near = (period / 2.0).floor() as i64;
     let hold_first: Vec<i64> = first.iter().map(|&f| f + near).collect();
-    let hold_last: Vec<i64> = first.iter().zip(&last).map(|(&f, &l)| (l - near).max(f + near)).collect();
+    let hold_last: Vec<i64> = first
+        .iter()
+        .zip(&last)
+        .map(|(&f, &l)| (l - near).max(f + near))
+        .collect();
     for x in &view.channels {
         if taken.contains(&x.name) || x.edges.len() < 2 {
             continue;
@@ -1243,8 +1247,10 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     let mut unfit_on: Vec<(String, String, bool)> = vec![];
     // (each reading kept past a claim's cost: its sampling edges, its frames and the lines its frames found (`roles`))
     #[allow(clippy::type_complexity)]
-    let mut lifts: std::collections::BTreeMap<Vec<(String, String)>, (Vec<i64>, Vec<(usize, usize)>, Vec<String>)> =
-        Default::default();
+    let mut role_frames: std::collections::BTreeMap<
+        Vec<(String, String)>,
+        (Vec<i64>, Vec<(usize, usize)>, Vec<String>),
+    > = Default::default();
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
         .channels
@@ -1580,9 +1586,13 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 let key2: Vec<(String, String)> = c2.roles.clone().into_iter().collect();
                                 if best.get(&key2).is_none_or(|b| c2.score > b.0.score) {
                                     let t2 = if p2.rise { &ck.rises } else { &ck.falls };
-                                    lifts.insert(
+                                    role_frames.insert(
                                         key2.clone(),
-                                        (t2.to_vec(), p2.frames.clone(), added.iter().map(|d| d.to_string()).collect()),
+                                        (
+                                            t2.to_vec(),
+                                            p2.frames.clone(),
+                                            added.iter().map(|d| d.to_string()).collect(),
+                                        ),
                                     );
                                     let m = sch
                                         .as_ref()
@@ -1598,9 +1608,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
                             if c.score > crate::CLAIM_COST {
                                 let t = if p.rise { &ck.rises } else { &ck.falls };
-                                lifts.insert(key.clone(), (t.to_vec(), p.frames.clone(), vec![]));
+                                role_frames.insert(key.clone(), (t.to_vec(), p.frames.clone(), vec![]));
                             } else {
-                                lifts.remove(&key);
+                                role_frames.remove(&key);
                             }
                             // (the modes where a select frames the transfers, as Python's)
                             let m = cs.map(|cs| modes(ck, cs, &set, &p, view.n_samples)).unwrap_or_default();
@@ -1633,22 +1643,31 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
         .iter()
         .filter(|(_, b)| b.0.score > crate::CLAIM_COST)
         .filter_map(|(k, b)| {
-            lifts
-                .get(k)
-                .map(|l| (b.0.roles.get("clk").map_or("", String::as_str), data_of(&b.0), &l.0[..], &l.1[..]))
+            role_frames.get(k).map(|l| {
+                (
+                    b.0.roles.get("clk").map_or("", String::as_str),
+                    data_of(&b.0),
+                    &l.0[..],
+                    &l.1[..],
+                )
+            })
         })
         .collect();
     let mut memo: std::collections::BTreeMap<(usize, String), bool> = Default::default();
     let mut lost: Vec<Vec<(String, String)>> = vec![];
     for (k, b) in &best {
         let clk = b.0.roles.get("clk").map_or("", String::as_str);
-        let Some((t, frames, added)) = lifts.get(k) else { continue };
+        let Some((t, frames, added)) = role_frames.get(k) else {
+            continue;
+        };
         if b.0.score <= crate::CLAIM_COST || added.is_empty() {
             continue;
         }
         let mut gone = false;
         'lines: for d in added {
-            let Some(a) = view.channels.iter().find(|a| a.name == d.as_str()) else { continue };
+            let Some(a) = view.channels.iter().find(|a| a.name == d.as_str()) else {
+                continue;
+            };
             let e = role_view(t, frames, a.edges);
             let mine = role_past(view.n_samples, t, frames, &e);
             for (i, (q, dq, tq, fq)) in spi.iter().enumerate() {
@@ -1656,8 +1675,16 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                     continue;
                 }
                 let is_data = *memo.entry((i, d.clone())).or_insert_with(|| {
-                    let rest: Vec<&str> = view.channels.iter().map(|c| c.name).filter(|n| *n != d.as_str()).collect();
-                    roles(view, tq, fq, &rest, true, &[]).0.iter().any(|x| x.0 == d.as_str())
+                    let rest: Vec<&str> = view
+                        .channels
+                        .iter()
+                        .map(|c| c.name)
+                        .filter(|n| *n != d.as_str())
+                        .collect();
+                    roles(view, tq, fq, &rest, true, &[])
+                        .0
+                        .iter()
+                        .any(|x| x.0 == d.as_str())
                 });
                 if is_data {
                     gone = true;

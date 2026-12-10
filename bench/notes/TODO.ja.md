@@ -99,7 +99,13 @@
     mixed-baudhop-10（同じ速さの二つの SPI で、片方のデータ線を役目の段がもう片方に足す。フレームの外の変化の数は
     クロストークを受けた本物のデータ線と分けられず、戻した）、Python の nack-67 + odslow（odslow の I2C の読みが弱い）、
     Rust の nack-50 + spike（3 フレームの別の CS の読みが 0.999 で拮抗）、Python の lowrate-31・spixtalk/multi-187・
-    280・spivar-208・mixed-189・363、Rust の audio-302。
+    280・spivar-208・mixed-189・363、Rust の audio-302。§76: 役目の段が見つけたデータ線を偶然からの離れ方で一つの読みに配る
+    （mixed-baudhop-10）・単独の選択は一番確かなものだけ（nack-50 + spike）・選択の窓はフレームの端から半周期内側
+    （spicsx-lowrate-31）・Python の I2C の clearance を読みの見方のクロックで（nack-67 + odslow、odslow の I2C）・Rust の
+    上の段を丸めた点数から（SCPI の margin の 1e-4）。調整用の誤確定 Python 11 → 9・Rust 2 → 3（mixed-189 + xtalk
+    0.3:01 が誤有力 → 誤確定）。残り: Python の spixtalk/multi-187・280、spivar-208 + x0.3:01、mixed-363 + xtalk 0.3・
+    0.3:01、audio-98 + bounce、Rust の audio-302、mixed-189・174 + xtalk 0.3:01（I2C が読めず SPI に CS を足す形）。
+    確かめの組は誤確定 Python 14 → 13・Rust 12 → 11、Rust の spimulti-1122 + xtalk 0.3 が確定 → 誤有力。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
