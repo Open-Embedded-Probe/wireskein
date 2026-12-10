@@ -1275,6 +1275,11 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
 
     data, sel = {}, {}
     held_by: dict = {}        # (line, level): the frames its windows hold at the scale holding most (_role_select_set)
+    # (a select's windows hold a frame from half a period inside its first and last sampling edges: the select's own
+    # change moved past the frame's first edge by crosstalk's pulses its view takes out - spicsx/lowrate-31, 11 frames
+    # of 12 held, its select's change a sample after the 6th frame's first sampling edge, rust plan notes §76)
+    near = int(period // 2)
+    hold_first, hold_last = first + near, np.maximum(last - near, first + near)
     for x in cap.channels:
         if x.name in taken or len(x.edges) < 2:
             continue
@@ -1300,7 +1305,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
             # a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
             kept = same_time(x, replace(x, edges=e), int(cap.n_samples))
             for a in (0, 1):
-                got = _select_holds(e, int(x.initial), a, first, last, period, cut[a])
+                got = _select_holds(e, int(x.initial), a, hold_first, hold_last, period, cut[a])
                 # (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
                 # a selection with no clock in it is a select's too, a line toggling on its own frames few of its
                 # windows. Once the select's changes against the frames' bits, a line changing more than an eighth
@@ -1511,54 +1516,79 @@ def _spi_role_scores(nodes, g, cap) -> None:
 ROLE_FLOOR = 0.3          # readings scoring over this (a claim's cost) have their lines' roles looked for
 
 
-def role_lift(cap, t, bounds, line: str) -> float:
-    """How much a line's changes keep to a reading's frames past chance: in a data line's view at the reading's pace
-    (its runs under ROLE_DATA of the period out, shortest first), the share of them between a frame's first and last
-    sampling edges, lifted over the frames' share of the capture's time ((share - chance) / (1 - chance), 0 at
-    chance or under). t: the reading's sampling edges, bounds: its frames ([a, b) of t). The Rust core's
-    spi::role_lift."""
+def role_view(cap, t, bounds, line: str) -> np.ndarray:
+    """A line in a data line's view at a reading's pace: its runs under ROLE_DATA of the period out, shortest first
+    (t: the reading's sampling edges, bounds: its frames, [a, b) of t). The Rust core's spi::role_view."""
+    t = np.asarray(t, np.int64)
+    b = np.asarray(bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] - b[:, 0] >= 2]
+    diffs = np.concatenate([np.diff(t[x:y]) for x, y in b]) if len(b) else np.zeros(0, np.int64)
+    raw = np.asarray(cap.channel(line).edges, np.int64)
+    if not len(diffs):
+        return raw
+    return K.shortest_first(raw, max(2, _half_up(ROLE_DATA * float(np.median(diffs)))))
+
+
+def role_past(cap, t, bounds, e) -> float:
+    """How far a line's changes `e` keep to a reading's frames past chance: the share of them between a frame's first
+    and last sampling edges over the frames' share of the capture's time (chance), in a change's standard deviations
+    at chance ((share - chance) / sqrt(chance (1 - chance)), 0 at chance or under): frames over most of the capture
+    hold a line's changes by chance, few frames over a little of it do not. t: the reading's sampling edges, bounds:
+    its frames ([a, b) of t). The Rust core's spi::role_past."""
     t = np.asarray(t, np.int64)
     b = np.asarray(bounds, np.int64).reshape(-1, 2)
     b = b[b[:, 1] - b[:, 0] >= 2]
     if not len(b):
         return 0.0
-    diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
-    if not len(diffs):
-        return 0.0
-    k = max(2, _half_up(ROLE_DATA * float(np.median(diffs))))
     lo, hi = t[b[:, 0]], t[b[:, 1] - 1]
     span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
     chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
-    e = K.shortest_first(np.asarray(cap.channel(line).edges, np.int64), k)
-    if not len(e) or chance >= 1.0:
+    e = np.asarray(e, np.int64)
+    if not len(e) or chance <= 0.0 or chance >= 1.0:
         return 0.0
     j = np.searchsorted(lo, e, side="right") - 1
     share = int(np.count_nonzero((j >= 0) & (e <= hi[np.maximum(j, 0)]))) / len(e)
-    return max(0.0, (share - chance) / (1.0 - chance))
+    return max(0.0, (share - chance) / math.sqrt(chance * (1.0 - chance)))
 
 
 def _role_owned(roots: list, cap) -> list:
-    """No SPI reading with a data line its frames found (_spi_role_scores) that another clock's reading (scoring past
-    a claim's cost) has as its data and keeps to its frames better (role_lift): two buses at one pace whose transfers
-    overlap in part, the role step found each one's data lines changing between the other's sampling edges, as data
-    changes, and read them as its too (mixed-baudhop-10, rust plan notes §76). The Rust core's spi `owned`."""
+    """No SPI reading (scoring past a claim's cost) with a data line its frames found (_spi_role_scores) that another
+    clock's reading (scoring past a claim's cost) has as its data, is data of by the same test (spi_roles: in its
+    frames past chance, between its sampling edges) and keeps to its frames further past chance (role_past, the
+    line's changes in the view the role step read it in, for both): two buses at one pace whose transfers overlap in
+    part, the role step found each one's data lines changing between the other's sampling edges, as data changes,
+    and read them as its too (mixed-baudhop-10, rust plan notes §76). (A line under a fast free clock's crosstalk is
+    that clock's "data" in one frame over most of the capture: spimulti-132 + xtalk:0.3:01's MOSI under a 12 MHz
+    clock.) The Rust core's spi `owned`."""
+    def frames(n):
+        fr = n.layers.get("frames") if isinstance(getattr(n, "layers", None), dict) else None
+        return (fr.source.t, fr.bounds) if fr is not None else None
+
+    spi = [n for n in roots if n.analyzer == "spi" and n.total > ROLE_FLOOR and frames(n) is not None]
     memo: dict = {}
 
-    def lift(n, d):
-        k = (id(n), d)
-        if k not in memo:
-            fr = n.layers.get("frames") if isinstance(getattr(n, "layers", None), dict) else None
-            memo[k] = role_lift(cap, fr.source.t, fr.bounds, d) if fr is not None else 0.0
-        return memo[k]
+    def data_of(q, d) -> bool:
+        if (id(q), d) not in memo:
+            rest = tuple(x.name for x in cap.channels if x.name != d)
+            memo[(id(q), d)] = d in spi_roles(cap, *frames(q), rest, True)[0]
+        return memo[(id(q), d)]
 
-    spi = [n for n in roots if n.analyzer == "spi" and n.total > ROLE_FLOOR]
     out = []
     for n in roots:
         added = getattr(n, "role_added", ()) if n.analyzer == "spi" else ()
-        clk = n.roles.get("clk")
-        if any(any(q.roles.get("clk") != clk and d in _data_of(q) and lift(q, d) > lift(n, d) for q in spi)
-               for d in added):
-            continue
+        clk, own = n.roles.get("clk"), frames(n)
+        if own is not None and added and n.total > ROLE_FLOOR:
+            lost = False
+            for d in added:
+                e = role_view(cap, *own, d)
+                mine = role_past(cap, *own, e)
+                if any(q.roles.get("clk") != clk and d in _data_of(q)
+                       and role_past(cap, *frames(q), e) > mine
+                       and data_of(q, d) for q in spi):
+                    lost = True
+                    break
+            if lost:
+                continue
         out.append(n)
     return out
 

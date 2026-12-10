@@ -340,6 +340,12 @@ fn roles<'a>(
     let (mut data, mut sel) = (vec![], vec![]);
     // (line, level): the frames its windows hold at the scale holding most (`role_select_set`)
     let mut held_by: Vec<(&'a str, u8, Holds, Vec<i64>)> = vec![];
+    // (a select's windows hold a frame from half a period inside its first and last sampling edges: the select's own
+    // change moved past the frame's first edge by crosstalk's pulses its view takes out - spicsx/lowrate-31, 11 frames
+    // of 12 held, its select's change a sample after the 6th frame's first sampling edge, rust plan notes §76)
+    let near = (period / 2.0).floor() as i64;
+    let hold_first: Vec<i64> = first.iter().map(|&f| f + near).collect();
+    let hold_last: Vec<i64> = first.iter().zip(&last).map(|(&f, &l)| (l - near).max(f + near)).collect();
     for x in &view.channels {
         if taken.contains(&x.name) || x.edges.len() < 2 {
             continue;
@@ -369,7 +375,8 @@ fn roles<'a>(
             // a free clock or a burst clock rubbed out at a coarse scale much - framing the frames as a slow line does)
             let kept = same_time(x, &Channel::new(x.name, x.initial, &e), n);
             for a in 0..2u8 {
-                let Some(mut got) = select_holds(&e, x.initial, a, &first, &last, period, &cut[a as usize]) else {
+                let Some(mut got) = select_holds(&e, x.initial, a, &hold_first, &hold_last, period, &cut[a as usize])
+                else {
                     continue;
                 };
                 // (a select moves for its transfers: SELECT_USED of its windows at the level, at least, hold frames -
@@ -474,26 +481,35 @@ fn flat_data(t: &[i64], frames: &[(usize, usize)], lines: &[&Channel]) -> bool {
         .any(|x| inside(x.edges) >= ROLE_MIN && inside(&shortest(x.edges, k)) < ROLE_MIN)
 }
 
-/// How much a line's changes keep to a reading's frames past chance (Python's `staged.role_lift`): in a data line's
-/// view at the reading's pace (its runs under ROLE_DATA of the period out, shortest first), the share of them between
-/// a frame's first and last sampling edges, lifted over the frames' share of the capture's time ((share - chance) /
-/// (1 - chance), 0 at chance or under). `t`: the reading's sampling edges, `frames`: [a, b) of them.
-fn role_lift(n: i64, t: &[i64], frames: &[(usize, usize)], edges: &[i64]) -> f64 {
-    let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
-    let diffs: Vec<f64> = b
+/// A line in a data line's view at a reading's pace: its runs under ROLE_DATA of the period out, shortest first
+/// (Python's `staged.role_view`). `t`: the reading's sampling edges, `frames`: [a, b) of them.
+fn role_view(t: &[i64], frames: &[(usize, usize)], edges: &[i64]) -> Vec<i64> {
+    let diffs: Vec<f64> = frames
         .iter()
+        .filter(|&&(a, b)| b >= a + 2)
         .flat_map(|&(x, y)| t[x..y].windows(2).map(|w| (w[1] - w[0]) as f64))
         .collect();
     if diffs.is_empty() {
+        return edges.to_vec();
+    }
+    shortest(edges, ((ROLE_DATA * median(&diffs) + 0.5).floor() as i64).max(2))
+}
+
+/// How far a line's changes `e` keep to a reading's frames past chance (Python's `staged.role_past`): the share of
+/// them between a frame's first and last sampling edges over the frames' share of the capture's time (chance), in a
+/// change's standard deviations at chance ((share - chance) / sqrt(chance (1 - chance)), 0 at chance or under):
+/// frames over most of the capture hold a line's changes by chance, few frames over a little of it do not. `t`: the
+/// reading's sampling edges, `frames`: [a, b) of them.
+fn role_past(n: i64, t: &[i64], frames: &[(usize, usize)], e: &[i64]) -> f64 {
+    let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
+    if b.is_empty() {
         return 0.0;
     }
-    let k = ((ROLE_DATA * median(&diffs) + 0.5).floor() as i64).max(2);
     let lo: Vec<i64> = b.iter().map(|&(x, _)| t[x]).collect();
     let hi: Vec<i64> = b.iter().map(|&(_, y)| t[y - 1]).collect();
     let span: i64 = lo.iter().zip(&hi).map(|(&a, &z)| (z.min(n) - a.max(0)).max(0)).sum();
     let chance = (span as f64 / n.max(1) as f64).min(1.0);
-    let e = shortest(edges, k);
-    if e.is_empty() || chance >= 1.0 {
+    if e.is_empty() || chance <= 0.0 || chance >= 1.0 {
         return 0.0;
     }
     let inside = e
@@ -503,7 +519,7 @@ fn role_lift(n: i64, t: &[i64], frames: &[(usize, usize)], edges: &[i64]) -> f64
             j > 0 && v <= hi[j - 1]
         })
         .count();
-    ((inside as f64 / e.len() as f64 - chance) / (1.0 - chance)).max(0.0)
+    ((inside as f64 / e.len() as f64 - chance) / (chance * (1.0 - chance)).sqrt()).max(0.0)
 }
 
 pub const ROLE_SCALES: usize = 3; // a select's views: at the clock's period, and twice and four times it (up to a frame)
@@ -1225,10 +1241,9 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     // (clock, line, none of its data): a reading's own data line its frames say is none, where selects share them
     // (`roles`' unfit)
     let mut unfit_on: Vec<(String, String, bool)> = vec![];
-    // (each reading kept: its data lines' lift over its frames (`role_lift`, for a reading past a claim's cost) and the
-    // lines its frames found (`roles`))
+    // (each reading kept past a claim's cost: its sampling edges, its frames and the lines its frames found (`roles`))
     #[allow(clippy::type_complexity)]
-    let mut lifts: std::collections::BTreeMap<Vec<(String, String)>, (Vec<(String, f64)>, Vec<String>)> =
+    let mut lifts: std::collections::BTreeMap<Vec<(String, String)>, (Vec<i64>, Vec<(usize, usize)>, Vec<String>)> =
         Default::default();
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
@@ -1565,12 +1580,10 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 let key2: Vec<(String, String)> = c2.roles.clone().into_iter().collect();
                                 if best.get(&key2).is_none_or(|b| c2.score > b.0.score) {
                                     let t2 = if p2.rise { &ck.rises } else { &ck.falls };
-                                    let lift: Vec<(String, f64)> = dn
-                                        .iter()
-                                        .filter_map(|d| act.iter().find(|a| a.name == *d))
-                                        .map(|a| (a.name.to_string(), role_lift(view.n_samples, t2, &p2.frames, a.edges)))
-                                        .collect();
-                                    lifts.insert(key2.clone(), (lift, added.iter().map(|d| d.to_string()).collect()));
+                                    lifts.insert(
+                                        key2.clone(),
+                                        (t2.to_vec(), p2.frames.clone(), added.iter().map(|d| d.to_string()).collect()),
+                                    );
                                     let m = sch
                                         .as_ref()
                                         .map(|s| modes(ck, s, &refs, &p2, view.n_samples))
@@ -1583,15 +1596,12 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         }
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
-                            let lift: Vec<(String, f64)> = if c.score > crate::CLAIM_COST {
+                            if c.score > crate::CLAIM_COST {
                                 let t = if p.rise { &ck.rises } else { &ck.falls };
-                                raw.iter()
-                                    .map(|a| (a.name.to_string(), role_lift(view.n_samples, t, &p.frames, a.edges)))
-                                    .collect()
+                                lifts.insert(key.clone(), (t.to_vec(), p.frames.clone(), vec![]));
                             } else {
-                                vec![]
-                            };
-                            lifts.insert(key.clone(), (lift, vec![]));
+                                lifts.remove(&key);
+                            }
                             // (the modes where a select frames the transfers, as Python's)
                             let m = cs.map(|cs| modes(ck, cs, &set, &p, view.n_samples)).unwrap_or_default();
                             let ws = (std::mem::take(&mut p.windows), std::mem::take(&mut p.shape));
@@ -1603,29 +1613,62 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
             }
         }
     }
-    // (no reading with a data line its frames found that another clock's reading past a claim's cost has as its data
-    // and keeps to its frames better: two buses at one pace whose transfers overlap in part, the role step found
-    // each one's data lines changing between the other's sampling edges, as data changes, and read them as its too,
-    // mixed-baudhop-10, rust plan notes §76; Python's staged._role_owned)
-    let owned: Vec<(&str, &str, f64)> = best
+    // (no reading past a claim's cost with a data line its frames found that another clock's reading past a claim's
+    // cost has as its data, is data of by the same test (`roles`) and keeps to its frames further past chance
+    // (`role_past`, the line's changes in the view the role step read it in, for both): two buses at one pace whose
+    // transfers overlap in part, the role step found each one's data lines changing between the other's sampling
+    // edges, as data changes, and read them as its too, mixed-baudhop-10; a line under a fast free clock's crosstalk
+    // is that clock's "data" in one frame over most of the capture, spimulti-132 + xtalk:0.3:01; rust plan notes
+    // §76; Python's staged._role_owned)
+    let data_of = |c: &Candidate| -> Vec<String> {
+        c.roles
+            .iter()
+            .filter(|(k, _)| k.starts_with("data") || k.as_str() == "mosi" || k.as_str() == "miso")
+            .map(|(_, v)| v.clone())
+            .collect()
+    };
+    // (the readings past a claim's cost: clock, data lines, sampling edges, frames)
+    #[allow(clippy::type_complexity)]
+    let spi: Vec<(&str, Vec<String>, &[i64], &[(usize, usize)])> = best
         .iter()
         .filter(|(_, b)| b.0.score > crate::CLAIM_COST)
-        .filter_map(|(k, b)| lifts.get(k).map(|l| (b.0.roles.get("clk").map_or("", String::as_str), &l.0)))
-        .flat_map(|(clk, l)| l.iter().map(move |(d, x)| (clk, d.as_str(), *x)))
-        .collect();
-    let lost: Vec<Vec<(String, String)>> = best
-        .iter()
-        .filter(|(k, b)| {
-            let clk = b.0.roles.get("clk").map_or("", String::as_str);
-            lifts.get(*k).is_some_and(|(l, added)| {
-                added.iter().any(|d| {
-                    let mine = l.iter().find(|x| &x.0 == d).map_or(0.0, |x| x.1);
-                    owned.iter().any(|&(q, od, x)| q != clk && od == d && x > mine)
-                })
-            })
+        .filter_map(|(k, b)| {
+            lifts
+                .get(k)
+                .map(|l| (b.0.roles.get("clk").map_or("", String::as_str), data_of(&b.0), &l.0[..], &l.1[..]))
         })
-        .map(|(k, _)| k.clone())
         .collect();
+    let mut memo: std::collections::BTreeMap<(usize, String), bool> = Default::default();
+    let mut lost: Vec<Vec<(String, String)>> = vec![];
+    for (k, b) in &best {
+        let clk = b.0.roles.get("clk").map_or("", String::as_str);
+        let Some((t, frames, added)) = lifts.get(k) else { continue };
+        if b.0.score <= crate::CLAIM_COST || added.is_empty() {
+            continue;
+        }
+        let mut gone = false;
+        'lines: for d in added {
+            let Some(a) = view.channels.iter().find(|a| a.name == d.as_str()) else { continue };
+            let e = role_view(t, frames, a.edges);
+            let mine = role_past(view.n_samples, t, frames, &e);
+            for (i, (q, dq, tq, fq)) in spi.iter().enumerate() {
+                if *q == clk || !dq.contains(d) || role_past(view.n_samples, tq, fq, &e) <= mine {
+                    continue;
+                }
+                let is_data = *memo.entry((i, d.clone())).or_insert_with(|| {
+                    let rest: Vec<&str> = view.channels.iter().map(|c| c.name).filter(|n| *n != d.as_str()).collect();
+                    roles(view, tq, fq, &rest, true, &[]).0.iter().any(|x| x.0 == d.as_str())
+                });
+                if is_data {
+                    gone = true;
+                    break 'lines;
+                }
+            }
+        }
+        if gone {
+            lost.push(k.clone());
+        }
+    }
     for k in lost {
         best.remove(&k);
     }
