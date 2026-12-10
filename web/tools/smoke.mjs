@@ -1642,16 +1642,17 @@ function check(ok, what) {
     await until(() => S(() => !!document.querySelector('[data-marker-segments] select[data-marker-line]') && window.__wsk.state()?.marker_segments?.dialects?.[0] === 'heading')),
     'segments: the marker stream offered (heading among the dialects)',
   );
+  // (this recording has no UART: no line to offer; the dialect chosen from its list)
   const segLines = await S(() => window.__wsk.state().marker_segments.lines);
-  check(segLines.length >= 1, `segments: the UART lines a stream may be on (${JSON.stringify(segLines)})`);
-  await S((l) => {
-    const el = document.querySelector('select[data-marker-line]');
-    el.value = l;
+  check(Array.isArray(segLines), `segments: the UART lines a stream may be on (${JSON.stringify(segLines)})`);
+  await S(() => {
+    const el = document.querySelector('select[data-marker-dialect]');
+    el.value = 'heading';
     el.dispatchEvent(new Event('change', { bubbles: true }));
-  }, segLines[0]);
+  });
   check(
-    await until(() => S((l) => window.__wsk.state()?.marker_segments?.stream?.pin === l && !window.__wsk.state().busy && !!document.querySelector('[data-marker-none]'), segLines[0])),
-    'segments: a line chosen, no marker stream on it here',
+    await until(() => S(() => window.__wsk.state()?.marker_segments?.stream?.dialect === 'heading' && !window.__wsk.state().busy && !!document.querySelector('[data-marker-none]'))),
+    'segments: a dialect chosen, no marker stream read with it here',
   );
   check(await S(() => document.querySelector('button[data-segments-export]').disabled), 'segments: nothing to write out');
   await S(() => window.__wsk.cmd({ AnalyzeSegment: 'nope' }));

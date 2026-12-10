@@ -885,9 +885,8 @@ function DraftEditor(p: { path: string; text: string; setText: (s: string) => vo
           <For each={items()}>
             {(c, k) => (
               <button
-                class="mono small"
-                classList={{ on: pick().open && Math.min(pick().at, items().length - 1) === k() }}
-                aria-current={pick().open && Math.min(pick().at, items().length - 1) === k()}
+                class={`mono small${pick().open && Math.min(pick().at, items().length - 1) === k() ? ' on' : ''}`}
+                aria-current={pick().open && Math.min(pick().at, items().length - 1) === k() ? 'true' : undefined}
                 title={c.detail}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => complete(k())}
