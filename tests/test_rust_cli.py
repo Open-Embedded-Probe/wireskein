@@ -1320,11 +1320,8 @@ def test_definitions_tables_beside_scpi(env, tmp_path, args):
     p, r = _defs_both(env, ROOT / "examples", args[0], f, *args[1:])
     assert (p[1], p[2]) == (r[1], r[2])
     a, doc = _json(p[0]), _json(r[0])
-    # (a margin raised by SCPI's support: rounded after the Rust core's upper stage raises it, and in Python's from
-    # the core's rounded one, 1e-4 apart at most; the analysis is not changed here, gui-study §18.153)
-    for x, y in zip(a["parts"][0]["claims"], doc["parts"][0]["claims"]):
-        if abs(x.get("margin", 0) - y.get("margin", 0)) <= 1.01e-4:
-            x["margin"] = y.get("margin")
+    # (a margin raised by SCPI's support the same in both: the Rust core's upper stage starts from the score as
+    # written, rounded, as Python's does from the core's, rust plan notes §76)
     assert _keys(a) == _keys(doc), (p[0][:2000], r[0][:2000])
     if len(args) == 1:
         rel = {r["protocol"]: r for r in doc["parts"][0].get("relations", [])}
