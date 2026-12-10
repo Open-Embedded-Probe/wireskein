@@ -1318,6 +1318,13 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
                 sure = float(got[0].mean()) * got[2] * kept
                 if x.name not in sel or sure > sel[x.name][1]:
                     sel[x.name] = (e, sure)
+    # (of the lines whose windows hold the frames, the surest only: the bus has one select, and a slow line idle
+    # through bursts of transfers holds them as a session's select does - the other I2C's SDA, high between its
+    # transactions, as sure as the bus's own select but for the time its view keeps (nack-50 + spike:0.1, a rival
+    # read with each, rust plan notes §76))
+    if len(sel) > 1:
+        top = max(sel, key=lambda name: sel[name][1])
+        sel = {top: sel[top]}
     unfit = ()
     if not has_select and not sel:
         sel = _role_select_set(held_by)
@@ -1498,9 +1505,66 @@ def _spi_role_scores(nodes, g, cap) -> None:
         n.total = n.layer_score = base * kept * fit
         n.metrics["data_kept"] = kept
         n.metrics["roles_found"] = sorted([*added, *([select] if select else [])])
+        n.role_added = tuple(added)
 
 
 ROLE_FLOOR = 0.3          # readings scoring over this (a claim's cost) have their lines' roles looked for
+
+
+def role_lift(cap, t, bounds, line: str) -> float:
+    """How much a line's changes keep to a reading's frames past chance: in a data line's view at the reading's pace
+    (its runs under ROLE_DATA of the period out, shortest first), the share of them between a frame's first and last
+    sampling edges, lifted over the frames' share of the capture's time ((share - chance) / (1 - chance), 0 at
+    chance or under). t: the reading's sampling edges, bounds: its frames ([a, b) of t). The Rust core's
+    spi::role_lift."""
+    t = np.asarray(t, np.int64)
+    b = np.asarray(bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] - b[:, 0] >= 2]
+    if not len(b):
+        return 0.0
+    diffs = np.concatenate([np.diff(t[x:y]) for x, y in b])
+    if not len(diffs):
+        return 0.0
+    k = max(2, _half_up(ROLE_DATA * float(np.median(diffs))))
+    lo, hi = t[b[:, 0]], t[b[:, 1] - 1]
+    span = np.maximum(np.minimum(hi, cap.n_samples) - np.maximum(lo, 0), 0)
+    chance = min(1.0, float(span.sum()) / max(1, int(cap.n_samples)))
+    e = K.shortest_first(np.asarray(cap.channel(line).edges, np.int64), k)
+    if not len(e) or chance >= 1.0:
+        return 0.0
+    j = np.searchsorted(lo, e, side="right") - 1
+    share = int(np.count_nonzero((j >= 0) & (e <= hi[np.maximum(j, 0)]))) / len(e)
+    return max(0.0, (share - chance) / (1.0 - chance))
+
+
+def _role_owned(roots: list, cap) -> list:
+    """No SPI reading with a data line its frames found (_spi_role_scores) that another clock's reading (scoring past
+    a claim's cost) has as its data and keeps to its frames better (role_lift): two buses at one pace whose transfers
+    overlap in part, the role step found each one's data lines changing between the other's sampling edges, as data
+    changes, and read them as its too (mixed-baudhop-10, rust plan notes §76). The Rust core's spi `owned`."""
+    memo: dict = {}
+
+    def lift(n, d):
+        k = (id(n), d)
+        if k not in memo:
+            fr = n.layers.get("frames") if isinstance(getattr(n, "layers", None), dict) else None
+            memo[k] = role_lift(cap, fr.source.t, fr.bounds, d) if fr is not None else 0.0
+        return memo[k]
+
+    spi = [n for n in roots if n.analyzer == "spi" and n.total > ROLE_FLOOR]
+    out = []
+    for n in roots:
+        added = getattr(n, "role_added", ()) if n.analyzer == "spi" else ()
+        clk = n.roles.get("clk")
+        if any(any(q.roles.get("clk") != clk and d in _data_of(q) and lift(q, d) > lift(n, d) for q in spi)
+               for d in added):
+            continue
+        out.append(n)
+    return out
+
+
+def _data_of(n) -> tuple:
+    return tuple(v for k, v in n.roles.items() if k.startswith("data") or k in ("mosi", "miso"))
 
 
 def _role_best(roots: list) -> list:
@@ -2262,7 +2326,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                             # consumers that want intermediate layers (GUI)
                             n.layers = {"bits": fr.source, "frames": fr}
                             roots.append(n)
-    roots = _role_best(roots)
+    roots = _role_best(_role_owned(roots, cap))
     t["sync"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     run_async = not allowed or bool(allowed & ASYNC)

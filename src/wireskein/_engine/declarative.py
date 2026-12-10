@@ -205,7 +205,10 @@ def startstop_clearance(e: dict, share: float = 0.15) -> float | None:
     events = [t for kind, t in (fr.events or []) if kind in ("S", "Sr", "P")]
     if cap is None or not events:
         return None
-    ce = _gated_clock(e, cap, sb)
+    # (the clock as the reading's view has it, as the Rust core's i2c frames measure it: gated at a quarter of its
+    # period, an open-drain clock's short highs under a slow rise went as pulses and its conditions' local half was
+    # many bits long - nack-67 + odslow:1000 read 2 conditions in 17 clear, rust plan notes §76)
+    ce = np.asarray(cap.channel(sb.clock).edges, np.int64)
     if len(ce) < 3:
         return None
     t = np.asarray(events, np.int64)

@@ -404,6 +404,17 @@ fn roles<'a>(
         sel.extend(surest);
     }
     // (each with whether its data view is flat: fewer than ROLE_MIN changes left)
+    // (of the lines whose windows hold the frames, the surest only: the bus has one select, and a slow line idle
+    // through bursts of transfers holds them as a session's select does - the other I2C's SDA, high between its
+    // transactions, as sure as the bus's own select but for the time its view keeps (nack-50 + spike:0.1, a rival
+    // read with each, rust plan notes §76); the first of the surest)
+    if sel.len() > 1 {
+        let top = sel
+            .iter()
+            .enumerate()
+            .fold(0, |b, (i, x)| if x.2 > sel[b].2 { i } else { b });
+        sel = vec![sel.swap_remove(top)];
+    }
     let mut unfit: Vec<(&'a str, bool)> = vec![];
     if !has_select && sel.is_empty() {
         sel = role_select_set(&held_by);
@@ -461,6 +472,38 @@ fn flat_data(t: &[i64], frames: &[(usize, usize)], lines: &[&Channel]) -> bool {
     lines
         .iter()
         .any(|x| inside(x.edges) >= ROLE_MIN && inside(&shortest(x.edges, k)) < ROLE_MIN)
+}
+
+/// How much a line's changes keep to a reading's frames past chance (Python's `staged.role_lift`): in a data line's
+/// view at the reading's pace (its runs under ROLE_DATA of the period out, shortest first), the share of them between
+/// a frame's first and last sampling edges, lifted over the frames' share of the capture's time ((share - chance) /
+/// (1 - chance), 0 at chance or under). `t`: the reading's sampling edges, `frames`: [a, b) of them.
+fn role_lift(n: i64, t: &[i64], frames: &[(usize, usize)], edges: &[i64]) -> f64 {
+    let b: Vec<(usize, usize)> = frames.iter().copied().filter(|&(a, b)| b >= a + 2).collect();
+    let diffs: Vec<f64> = b
+        .iter()
+        .flat_map(|&(x, y)| t[x..y].windows(2).map(|w| (w[1] - w[0]) as f64))
+        .collect();
+    if diffs.is_empty() {
+        return 0.0;
+    }
+    let k = ((ROLE_DATA * median(&diffs) + 0.5).floor() as i64).max(2);
+    let lo: Vec<i64> = b.iter().map(|&(x, _)| t[x]).collect();
+    let hi: Vec<i64> = b.iter().map(|&(_, y)| t[y - 1]).collect();
+    let span: i64 = lo.iter().zip(&hi).map(|(&a, &z)| (z.min(n) - a.max(0)).max(0)).sum();
+    let chance = (span as f64 / n.max(1) as f64).min(1.0);
+    let e = shortest(edges, k);
+    if e.is_empty() || chance >= 1.0 {
+        return 0.0;
+    }
+    let inside = e
+        .iter()
+        .filter(|&&v| {
+            let j = lo.partition_point(|&a| a <= v);
+            j > 0 && v <= hi[j - 1]
+        })
+        .count();
+    ((inside as f64 / e.len() as f64 - chance) / (1.0 - chance)).max(0.0)
 }
 
 pub const ROLE_SCALES: usize = 3; // a select's views: at the clock's period, and twice and four times it (up to a frame)
@@ -1182,6 +1225,11 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     // (clock, line, none of its data): a reading's own data line its frames say is none, where selects share them
     // (`roles`' unfit)
     let mut unfit_on: Vec<(String, String, bool)> = vec![];
+    // (each reading kept: its data lines' lift over its frames (`role_lift`, for a reading past a claim's cost) and the
+    // lines its frames found (`roles`))
+    #[allow(clippy::type_complexity)]
+    let mut lifts: std::collections::BTreeMap<Vec<(String, String)>, (Vec<(String, f64)>, Vec<String>)> =
+        Default::default();
     let act: Vec<&Channel> = view.channels.iter().filter(|c| c.edges.len() >= 4).collect();
     let once: Vec<Channel> = view
         .channels
@@ -1516,6 +1564,13 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                 c2.evidence.insert("roles_found".into(), json!(found));
                                 let key2: Vec<(String, String)> = c2.roles.clone().into_iter().collect();
                                 if best.get(&key2).is_none_or(|b| c2.score > b.0.score) {
+                                    let t2 = if p2.rise { &ck.rises } else { &ck.falls };
+                                    let lift: Vec<(String, f64)> = dn
+                                        .iter()
+                                        .filter_map(|d| act.iter().find(|a| a.name == *d))
+                                        .map(|a| (a.name.to_string(), role_lift(view.n_samples, t2, &p2.frames, a.edges)))
+                                        .collect();
+                                    lifts.insert(key2.clone(), (lift, added.iter().map(|d| d.to_string()).collect()));
                                     let m = sch
                                         .as_ref()
                                         .map(|s| modes(ck, s, &refs, &p2, view.n_samples))
@@ -1528,6 +1583,15 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                         }
                         let key: Vec<(String, String)> = c.roles.clone().into_iter().collect();
                         if best.get(&key).is_none_or(|b| c.score > b.0.score) {
+                            let lift: Vec<(String, f64)> = if c.score > crate::CLAIM_COST {
+                                let t = if p.rise { &ck.rises } else { &ck.falls };
+                                raw.iter()
+                                    .map(|a| (a.name.to_string(), role_lift(view.n_samples, t, &p.frames, a.edges)))
+                                    .collect()
+                            } else {
+                                vec![]
+                            };
+                            lifts.insert(key.clone(), (lift, vec![]));
                             // (the modes where a select frames the transfers, as Python's)
                             let m = cs.map(|cs| modes(ck, cs, &set, &p, view.n_samples)).unwrap_or_default();
                             let ws = (std::mem::take(&mut p.windows), std::mem::take(&mut p.shape));
@@ -1538,6 +1602,32 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                 }
             }
         }
+    }
+    // (no reading with a data line its frames found that another clock's reading past a claim's cost has as its data
+    // and keeps to its frames better: two buses at one pace whose transfers overlap in part, the role step found
+    // each one's data lines changing between the other's sampling edges, as data changes, and read them as its too,
+    // mixed-baudhop-10, rust plan notes §76; Python's staged._role_owned)
+    let owned: Vec<(&str, &str, f64)> = best
+        .iter()
+        .filter(|(_, b)| b.0.score > crate::CLAIM_COST)
+        .filter_map(|(k, b)| lifts.get(k).map(|l| (b.0.roles.get("clk").map_or("", String::as_str), &l.0)))
+        .flat_map(|(clk, l)| l.iter().map(move |(d, x)| (clk, d.as_str(), *x)))
+        .collect();
+    let lost: Vec<Vec<(String, String)>> = best
+        .iter()
+        .filter(|(k, b)| {
+            let clk = b.0.roles.get("clk").map_or("", String::as_str);
+            lifts.get(*k).is_some_and(|(l, added)| {
+                added.iter().any(|d| {
+                    let mine = l.iter().find(|x| &x.0 == d).map_or(0.0, |x| x.1);
+                    owned.iter().any(|&(q, od, x)| q != clk && od == d && x > mine)
+                })
+            })
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in lost {
+        best.remove(&k);
     }
     let (mut out, windows): (Vec<Candidate>, Vec<Win>) = best
         .into_values()
@@ -2155,7 +2245,7 @@ mod tests {
         )
         .unwrap();
         let rises: Vec<i64> = clk.iter().copied().step_by(2).collect();
-        let (data, sel, _) = roles(&v, &rises, &frames, &["SCK"], true, &[]);
+        let (data, sel, ..) = roles(&v, &rises, &frames, &["SCK"], true, &[]);
         assert_eq!(data.iter().map(|d| d.0).collect::<Vec<_>>(), ["MISO"]);
         assert!(sel.is_empty());
         // a free clock of 4 ticks a period beside it, rubbed out at the bus's pace: flat through the frames in a data
@@ -2205,7 +2295,7 @@ mod tests {
         )
         .unwrap();
         let rises: Vec<i64> = clk.iter().copied().step_by(2).collect();
-        let (_, sel, _) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
+        let (_, sel, ..) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
         assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), ["CS0", "CS1"]);
         assert!(sel.iter().all(|s| (s.2 - 1.0).abs() < 1e-9));
         let v = View::new(
@@ -2214,7 +2304,7 @@ mod tests {
             vec![Channel::new("SCK", 0, &clk), Channel::new("CS2", 1, &cs2)],
         )
         .unwrap();
-        let (_, sel, _) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
+        let (_, sel, ..) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
         assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), ["CS2"]);
         assert_eq!(sel[0].1.len(), 12);
     }

@@ -297,3 +297,43 @@ def test_another_buss_line_at_a_slower_frames_pace_is_no_data(env):
     bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
     spi = _spi_on(env, cap, bus["roles"]["clk"])
     assert spi and all(set(r.values()) <= set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_two_buses_at_one_pace_keep_their_own_data(env):
+    """mixed-baudhop-10: two SPI buses at about 500 kHz whose transfers overlap in part. Each one's data lines change
+    between the other's sampling edges, as data does, inside its frames past chance: the role step added the first
+    bus's MOSI and MISO to the second's reading, as sure as its own (both ambiguous in Python, the second in the Rust
+    core). A line the role step finds is no reading's where another clock's reading has it as its data and keeps it
+    to its frames better (rust plan notes §76)."""
+    ref = str(ROOT / "eval" / "corpus" / "synth" / "baudhop" / "synth-mixed-baudhop-10.wireskein")
+    cap, truth = _case(ref, "set:baudhop", "")
+    held = _held(_claims(env, cap))
+    for bus in (b for b in truth["buses"] if b["protocol"] == "spi"):
+        assert [r for p, r in held if p == "spi" and set(r.values()) == set(bus["roles"].values())], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_an_open_drain_bus_rising_slowly_keeps_its_conditions(env):
+    """nack-67 + odslow:1000: an I2C at 400 kHz taken at 4 MS/s whose lines rise over a microsecond. Its clock's highs
+    are a sample or two: gated at a quarter of its period (a spike's measure) they went as pulses, and its START and
+    STOP conditions were near no clock edge but the far ones of a run many bits long - 2 of 17 clear, Python's I2C
+    0.117 and a reading of another line as its SDA claimed (the Rust core's 0.869). The conditions are measured
+    against the clock as the reading's view has it, as the Rust core's (rust plan notes §76)."""
+    cap, truth = _case("gen:mixed:nack:67:0.0", "gen:mixed/nack", "odslow:1000")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "i2c")
+    held = _held(_claims(env, cap))
+    assert [r for p, r in held if p == "i2c" and r == bus["roles"]], held
+    assert not [r for p, r in held if p == "i2c" and r["scl"] == bus["roles"]["scl"] and r != bus["roles"]], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_found_reads_the_frames_it_holds(env):
+    """nack-50 + spike:0.1: an SPI beside two I2C buses. The role step found the second I2C's SDA a select holding
+    the SPI's frames, and its reading with it read 3 frames of 14, as sure as the reading it came from (the Rust
+    core's 0.999, the SPI ambiguous). A reading of the lines found is as sure as the share of the bits it reads of
+    those (rust plan notes §76)."""
+    cap, truth = _case("gen:mixed:nack:50:0.0", "gen:mixed/nack", "spike:0.1")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
+    held = _held(_claims(env, cap))
+    assert [r for p, r in held if p == "spi" and set(r.values()) == set(bus["roles"].values())], held
