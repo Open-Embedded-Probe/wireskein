@@ -1071,6 +1071,29 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
         "problems in the segments (not closed, an end of another's)",
         "区間の問題（閉じていない、ほかの区間の終わり）",
     ),
+    ("ui.marker_segments", "Marker segments", "マーカーの区間"),
+    (
+        "ui.marker_segments_hint",
+        "The segments the marker lines of a UART mark (docs/markers.md): choose the line and the dialect of the marker \
+         stream, or leave them to be found; analyse one segment (the buses found over all of the part, their items \
+         those within it), or write the segments out as `wireskein segments --results --events` does. Not kept in \
+         the recording.",
+        "UART のマーカーの行で区切った区間（docs/markers.ja.md）: マーカーの流れの線と方言を選ぶか、自動で見つけます。\
+         一つの区間を解析する（バスは区画の全体で見つけ、項目は区間の中のものだけ）か、区間を書き出します（\
+         `wireskein segments --results --events` と同じ形）。記録には残しません。",
+    ),
+    ("ui.marker_line", "Line", "線"),
+    ("ui.marker_dialect", "Dialect", "方言"),
+    ("ui.marker_found", "Found", "自動"),
+    (
+        "ui.marker_none",
+        "no marker stream on this recording",
+        "この記録にマーカーの流れは無い",
+    ),
+    ("ui.segment_analyze", "Analyze", "解析"),
+    ("ui.segment_whole", "Back to all of the part", "区間を外して全体を解析"),
+    ("ui.segment_in_view", "Analysing the segment", "解析している区間"),
+    ("ui.segments_export", "Write the segments out…", "区間を書き出す…"),
     (
         "ui.draft_waiting",
         "not analysed with it yet",

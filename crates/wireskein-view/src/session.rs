@@ -66,6 +66,23 @@ pub enum Outcome {
     },
 }
 
+/// What the screen offers for the marker segments (`Session::marker_choices`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct MarkerChoices {
+    /// the UART data lines a marker stream may be on (the analysis in view's)
+    pub lines: Vec<String>,
+    /// the dialects it may be read with: WireSkein's `heading`, then those in use
+    pub dialects: Vec<String>,
+    /// the stream found (its bus, dialect and segments, `MarkersFound::list`), None: none (or none looked for)
+    pub found: Option<crate::drafts::MarkersFound>,
+    /// the segment the analysis in view is of (None: the whole part)
+    pub segment: Option<crate::drafts::SegmentRow>,
+    /// the segment asked for (`Command::AnalyzeSegment`; the analysis may not have come yet)
+    pub asked: Option<String>,
+    /// the stream as chosen (`Command::SetMarkerStream`; each None: found)
+    pub stream: crate::drafts::MarkerStream,
+}
+
 /// What a job made for the frontend, handed over by `Session::take_delivery` (a frontend takes them each frame).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Delivery {
@@ -204,6 +221,10 @@ pub struct Session {
     /// the definitions written in the app (`drafts`: device packs, protocol tables, marker dialects; the app's, as
     /// the directories are: `Command::PutDraft`, `RemoveDraft`, `SetDrafts`)
     pub drafts: Vec<crate::hints::DefinitionFile>,
+    /// the marker stream chosen (`Command::SetMarkerStream`; None: found), the recording's while it is open
+    pub marker_stream: Option<crate::drafts::MarkerStream>,
+    /// the segment of it analysed (`Command::AnalyzeSegment`; None: the whole part), the recording's while it is open
+    pub segment: Option<String>,
     /// the terminals open (`terminal`)
     pub terminals: Vec<crate::terminal::TerminalModel>,
     /// what jobs made for the frontend (`take_delivery`)
@@ -340,6 +361,8 @@ impl Session {
             hints: vec![],
             definitions: vec![],
             drafts: vec![],
+            marker_stream: None,
+            segment: None,
             terminals: vec![],
             deliveries: VecDeque::new(),
             run: None,
@@ -2188,6 +2211,11 @@ impl Session {
             None => {}
         }
         self.hints.retain(|h| h.check(&names).is_none());
+        // the marker stream chosen and the segment analysed are the recording's (another starts with neither)
+        if !again {
+            self.marker_stream = None;
+            self.segment = None;
+        }
         if !self.hints.is_empty() || doc.view_hints.is_some() {
             doc.view_hints = Some(self.hints_entry());
         }
@@ -2279,22 +2307,68 @@ impl Session {
                 m.insert(key.into(), serde_json::json!(v));
             }
         }
+        // the marker stream chosen and the segment analysed (`drafts::STREAM_KEY`, `SEGMENT_KEY`)
+        if let Some(m) = h.as_object_mut() {
+            if let Some(s) = &self.marker_stream {
+                m.insert(crate::drafts::STREAM_KEY.into(), serde_json::json!(s));
+            }
+            if let Some(s) = &self.segment {
+                m.insert(crate::drafts::SEGMENT_KEY.into(), serde_json::json!(s));
+            }
+        }
         h
     }
 
-    /// The drafts changed: the part read again when what the analysis is given did.
-    fn drafts_changed(&mut self, drafts: Vec<crate::hints::DefinitionFile>) -> Result<(), String> {
-        let before = self.job_hints();
-        self.drafts = drafts;
+    /// The part read again when what the analysis is given changed (not while buses asked for by hand are decoded).
+    fn job_hints_changed(&mut self, before: serde_json::Value) -> Result<(), String> {
         if self.job_hints() != before && self.doc.is_some() && self.manual.is_empty() {
             self.decode_manual()?;
         }
         Ok(())
     }
 
+    /// The drafts changed: the part read again when what the analysis is given did.
+    fn drafts_changed(&mut self, drafts: Vec<crate::hints::DefinitionFile>) -> Result<(), String> {
+        let before = self.job_hints();
+        self.drafts = drafts;
+        self.job_hints_changed(before)
+    }
+
     /// The drafts as the analysis settings list them, with what they did on the analysis in view.
     pub fn draft_rows(&self) -> Vec<crate::drafts::DraftRow> {
         crate::drafts::rows(&self.drafts, self.doc.as_ref().and_then(|d| d.analysis.as_ref()))
+    }
+
+    /// What the screen offers for the marker segments (§18.151): the UART data lines of the analysis in view and the
+    /// dialects in use (WireSkein's `heading` first) to choose the marker stream from, the stream found and its
+    /// segments, the segment analysed.
+    pub fn marker_choices(&self) -> MarkerChoices {
+        let mut lines: Vec<String> = vec![];
+        for c in self.analysis().map(|a| a.claims.as_slice()).unwrap_or_default() {
+            if c.protocol == "uart"
+                && c.bus.is_none()
+                && let Some((_, n)) = c.roles.iter().find(|(r, _)| r == "data")
+                && !lines.contains(n)
+            {
+                lines.push(n.clone());
+            }
+        }
+        let mut files = crate::hints::marker_dialects(&self.definitions);
+        files.extend(crate::drafts::dialects(&self.drafts));
+        let dialects = crate::drafts::dialects_read(&files)
+            .0
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        let a = self.analysis();
+        MarkerChoices {
+            lines,
+            dialects,
+            found: a.and_then(|a| a.segments.as_ref()).and_then(|r| r.found.clone()),
+            segment: a.and_then(|a| a.segment.clone()),
+            asked: self.segment.clone(),
+            stream: self.marker_stream.clone().unwrap_or_default(),
+        }
     }
 
     /// The protocol tables and marker dialects of each definitions directory in use as the settings list them under
@@ -2370,6 +2444,14 @@ impl Session {
                 let stem = d.title.rsplit_once('.').map(|x| x.0).unwrap_or(&d.title).to_string();
                 Ok(Delivery::Outcome(Outcome::Text {
                     name: format!("{stem}.analysis.json"),
+                    mime: "application/json",
+                    text,
+                }))
+            }
+            ExportWhat::Segments => {
+                let stem = d.title.rsplit_once('.').map(|x| x.0).unwrap_or(&d.title).to_string();
+                Ok(Delivery::Outcome(Outcome::Text {
+                    name: format!("{stem}.segments.json"),
                     mime: "application/json",
                     text,
                 }))
@@ -3255,6 +3337,25 @@ impl Session {
                         .map(|x| crate::hints::definitions_from_files(&x.name, &x.files)),
                 );
                 self.definitions_changed(defs)?;
+            }
+            C::SetMarkerStream(s) => {
+                let before = self.job_hints();
+                self.marker_stream = s.filter(|s| *s != Default::default());
+                self.job_hints_changed(before)?;
+            }
+            C::AnalyzeSegment(path) => {
+                if path.is_some() && !self.manual.is_empty() {
+                    return Err("a segment is analysed by the automatic analysis (buses are asked for by hand)".into());
+                }
+                let before = self.job_hints();
+                self.segment = path.filter(|p| !p.is_empty());
+                self.job_hints_changed(before)?;
+            }
+            C::ExportSegments => {
+                let j = self
+                    .doc()?
+                    .export_job(crate::analysis_export::ExportWhat::Segments, self.job_hints(), None)?;
+                self.queue(j);
             }
             C::ExportAnalysis => {
                 let spec = (!self.manual.is_empty()).then(|| crate::protocols::spec(&self.manual));

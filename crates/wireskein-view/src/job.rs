@@ -395,6 +395,10 @@ pub struct AnalysisWork {
     tables: Vec<crate::hints::DefinitionFile>,
     /// the marker dialects in use, run after the tables (`crate::drafts::markers_on`; taken out of the hints)
     dialects: Vec<crate::hints::DefinitionFile>,
+    /// the marker stream chosen (`crate::drafts::STREAM_KEY`; taken out of the hints)
+    stream: Option<crate::drafts::MarkerStream>,
+    /// the one segment analysed (`crate::drafts::SEGMENT_KEY`; taken out of the hints)
+    segment: Option<String>,
     out: Option<Analysis>,
 }
 
@@ -403,11 +407,15 @@ impl AnalysisWork {
     pub fn new(input: PartInput, mut hints: Value) -> Self {
         let tables = crate::drafts::take_tables(&mut hints);
         let dialects = crate::drafts::take_dialects(&mut hints);
+        let stream = crate::drafts::take_stream(&mut hints);
+        let segment = crate::drafts::take_segment(&mut hints);
         AnalysisWork {
             input,
             hints,
             tables,
             dialects,
+            stream,
+            segment,
             out: None,
         }
     }
@@ -417,6 +425,13 @@ impl AnalysisWork {
         let total: u64 = p.lines.iter().map(|l| l.edges.len() as u64).sum();
         let mut claims: Option<Vec<Value>> = None;
         let mut lines_owned = None;
+        if self.segment.is_some() {
+            if total > SPLIT_ABOVE {
+                // (as `analyze --segment`, which reads the part whole)
+                return Err("a segment of a part read in pieces: choose its range and analyse that".into());
+            }
+            return self.segment_document();
+        }
         if total > SPLIT_ABOVE {
             let mut src = wireskein_io::stream::MemSource::new(&p.lines, p.n_ticks);
             let o = wireskein_analysis::split::Options::default();
@@ -461,7 +476,49 @@ impl AnalysisWork {
             crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
         }
         // the marker dialects: the marker stream's segments on its UART bus (not in what is written out)
-        crate::drafts::markers_on(&mut doc, &self.dialects, p.tick_hz, p.n_ticks);
+        crate::drafts::markers_with(&mut doc, &self.dialects, self.stream.as_ref(), p.tick_hz, p.n_ticks);
+        Ok(doc)
+    }
+
+    /// The document of one segment (`analyze --segment PATH`): the part analysed whole (the buses found on all of
+    /// it, the tables and dialects run on it), then its claims made again over the segment's ticks
+    /// (`drafts::segment_on`).
+    fn segment_document(&self) -> Result<Value, String> {
+        let p = &self.input;
+        let chans: Vec<wireskein_core::Channel> = p
+            .lines
+            .iter()
+            .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
+            .collect();
+        let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
+        let (claims, relations) = wireskein_core::analyze_full(&view, &self.hints);
+        let shape = wireskein_analysis::Shape::of("all");
+        let docs = wireskein_analysis::claims_shaped(&claims, &shape, &p.lines, p.tick_hz, p.n_ticks, None);
+        let mut part = json!({"part": p.part, "claims": docs});
+        if !relations.is_empty() {
+            part["relations"] = Value::Array(relations);
+        }
+        let mut doc = json!({ "parts": [part] });
+        if !self.tables.is_empty() {
+            let pr = crate::drafts::provider();
+            crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
+        }
+        let found = crate::drafts::markers_with(
+            &mut doc,
+            &self.dialects,
+            Some(&self.stream.clone().unwrap_or_default()),
+            p.tick_hz,
+            p.n_ticks,
+        );
+        let windowed =
+            |w: (i64, i64)| wireskein_analysis::claims_shaped(&claims, &shape, &p.lines, p.tick_hz, p.n_ticks, Some(w));
+        crate::drafts::segment_on(
+            &mut doc,
+            found.as_ref(),
+            self.segment.as_deref().unwrap_or(""),
+            &windowed,
+            p.n_ticks,
+        )?;
         Ok(doc)
     }
 }
@@ -488,6 +545,12 @@ impl Work for AnalysisWork {
             && let Some(m) = hints.as_object_mut()
         {
             m.insert(crate::drafts::DIALECTS_KEY.into(), json!(self.dialects));
+        }
+        if let (Some(st), Some(m)) = (&self.stream, hints.as_object_mut()) {
+            m.insert(crate::drafts::STREAM_KEY.into(), json!(st));
+        }
+        if let (Some(sg), Some(m)) = (&self.segment, hints.as_object_mut()) {
+            m.insert(crate::drafts::SEGMENT_KEY.into(), json!(sg));
         }
         Some(self.input.with(json!({"analyze": hints})))
     }

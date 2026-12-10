@@ -1425,6 +1425,254 @@ pub fn run(request: &Value) -> Value {
     run_checked(request).unwrap_or_else(|e| json!({ "error": e }))
 }
 
+/// The hints' key of the protocol tables a caller runs after the engine (`[{"path", "text"}]`: a definitions
+/// directory's `protocols/*.toml`, those written in the apps); taken out before the engine reads the hints.
+pub const HINTS_KEY: &str = "protocol_tables";
+
+/// The protocol tables a caller put in the hints, taken out of them (none: the hints as they were).
+pub fn take_tables(hints: &mut Value) -> Vec<Value> {
+    match hints.as_object_mut().and_then(|m| m.remove(HINTS_KEY)) {
+        Some(Value::Array(a)) => a,
+        _ => vec![],
+    }
+}
+
+/// The layers a table reads of a bus (the lowest ones the analysis exports).
+pub const LOW: [&str; 5] = ["bytes", "transfers", "transactions", "frames", "packets"];
+
+/// The bus a claim is as a request gives it (its protocol, roles, params, score and its lowest layers), None for a
+/// target of a bus of several (it shares another's lines) or one no table rides on (`pair`: a UART for a pair).
+fn claim_bus(c: &crate::Claim, overs: &[String], pair: bool) -> Option<Value> {
+    if c.bus.is_some() || !(overs.contains(&c.protocol) || (pair && c.protocol == "uart")) {
+        return None;
+    }
+    type Raw = std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>;
+    let all: Map<String, Value> = serde_json::from_str::<Raw>(c.layers.get())
+        .ok()?
+        .into_iter()
+        .filter(|(k, _)| LOW.contains(&k.as_str()))
+        .filter_map(|(k, v)| Some((k, serde_json::from_str(v.get()).ok()?)))
+        .collect();
+    Some(json!({"protocol": c.protocol, "roles": c.roles, "params": c.params, "score": c.score, "layers": all}))
+}
+
+/// The protocol tables run on the engine's claims after its upper stage (as Python's upper stage runs a definitions
+/// directory's on the readings: `wireskein --definitions DIR analyze`): each table that holds on a bus a layer of
+/// it by its name (`{"messages", "checks_passed", "checks_failed"}`, after the bus's own), the bus's score raised by
+/// them (`run`'s scores), its margin as much and its verdict made again (never lowered: Python's rule over the core's
+/// readings), and a table on a UART pair a relation beside the others. -> the answer (each table's name or why it
+/// was not read), or why none was run.
+pub fn on_claims(claims: &mut [crate::Claim], relations: &mut Vec<Value>, tables: &[Value], rate: f64) -> Value {
+    if tables.is_empty() {
+        return json!({"tables": []});
+    }
+    let overs: Vec<String> = tables
+        .iter()
+        .filter_map(|t| {
+            let text = t.get("text").and_then(|x| x.as_str())?;
+            Declared::parse(text, "").ok().map(|d| d.over)
+        })
+        .flatten()
+        .collect();
+    let pair = overs.iter().any(|b| b == PAIR);
+    let given: Vec<(usize, Value)> = claims
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| claim_bus(c, &overs, pair).map(|b| (i, b)))
+        .collect();
+    let req = json!({"format": REQUEST, "tables": tables, "tick_hz": rate,
+                     "claims": given.iter().map(|(_, b)| b).collect::<Vec<_>>()});
+    let a = run(&req);
+    if a.get("error").is_some() {
+        return a;
+    }
+    let read = tables_read(tables);
+    let names: Vec<String> = a["tables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(String::from))
+        .collect();
+    for (k, (i, _)) in given.iter().enumerate() {
+        let c = &mut claims[*i];
+        // the layers of the tables that show, in the tables' order
+        let users = &a["claims"][k];
+        let mut extra = vec![];
+        for n in &names {
+            if let Some(m) = users.get(n)
+                && m["score"].as_f64().unwrap_or(0.0) >= SHOWN
+            {
+                let found = json!({"messages": m["messages"], "checks_passed": m["checks_passed"],
+                                   "checks_failed": m["checks_failed"]});
+                extra.push((n.clone(), found_text(&read, n, &found)));
+            }
+        }
+        if !extra.is_empty() {
+            c.layers = crate::upper::with_layer_texts(&c.layers, extra);
+        }
+        // (Python's stage starts from the score as the core wrote it, rounded: so do these)
+        if c.protocol == "uart"
+            && let Some(b) = crate::upper::bytes_support(c, rate)
+        {
+            // the figure Python's stage tells beside a UART's reading (`_upper._bytes_upper`)
+            c.evidence.insert("_support".into(), json!(b));
+        }
+        if let Some(s) = a["scores"].get(k).and_then(|v| v.as_f64()) {
+            let d = s - c.score;
+            if d > 0.0 {
+                c.total = s;
+                let margin = c.margin + d;
+                c.score = (s * 1e4).round() / 1e4;
+                c.margin = (margin * 1e4).round() / 1e4;
+                let rank = |v: &str| ["ambiguous", "likely", "confirmed"].iter().position(|x| *x == v);
+                let now = crate::verdict(s, margin, false);
+                if rank(now) > rank(&c.verdict) {
+                    c.verdict = now.into();
+                }
+            }
+        }
+    }
+    // the tables on a UART pair that show, as the analysis format has them (Python's export: no "user")
+    for r in a["relations"].as_array().into_iter().flatten() {
+        if r["score"].as_f64().unwrap_or(0.0) >= SHOWN {
+            let mut r = r.clone();
+            if let Some(m) = r.as_object_mut() {
+                m.remove("user");
+            }
+            relations.push(r);
+        }
+    }
+    json!({"tables": a["tables"]})
+}
+
+impl Declared {
+    /// A message's keys in the order Python's `_declared` makes them (serde_json's maps sort them): frames `s`, the
+    /// fields shown, what is added (`line`), `level`, `text`; lines `s`, `e`, then a command's groups, `status`,
+    /// `text`, its answer's groups, `level` (an event's or a stray answer's groups, `text`, `level`). Any other after.
+    fn key_order(&self, m: &Map<String, Value>) -> Vec<String> {
+        let names = |r: &Regex| -> Vec<String> { r.capture_names().flatten().map(String::from).collect() };
+        let mut order: Vec<String> = vec!["s".into()];
+        if let Some(f) = &self.frames {
+            order.extend(f.show.iter().map(|k| k.trim_start_matches('@').to_string()));
+            order.extend(["line", "level", "text"].map(String::from));
+        } else if let Some(l) = &self.lines {
+            order.push("e".into());
+            if m.contains_key("status") {
+                order.extend(names(&l.command));
+                order.extend(["status", "text"].map(String::from));
+                order.extend(names(&l.answer));
+            } else if m.get("level").and_then(|v| v.as_str()) == Some("error") {
+                order.extend(names(&l.answer));
+                order.push("text".into());
+            } else {
+                order.extend(l.event.as_ref().map(names).unwrap_or_default());
+                order.push("text".into());
+            }
+            order.push("level".into());
+        }
+        let mut out: Vec<String> = vec![];
+        for k in order {
+            if m.contains_key(&k) && !out.contains(&k) {
+                out.push(k);
+            }
+        }
+        let rest: Vec<String> = m.keys().filter(|k| !out.contains(k)).cloned().collect();
+        out.extend(rest);
+        out
+    }
+
+    /// What it found (`{"messages", "checks_passed", "checks_failed"}`, a relation's `protocol`, `roles` and `score`
+    /// before them) written as JSON in Python's order (`key_order`).
+    pub fn found_text(&self, found: &Value) -> String {
+        let s = |v: &Value| serde_json::to_string(v).unwrap();
+        let msg = |m: &Value| match m.as_object() {
+            Some(o) => {
+                let kv: Vec<String> = self
+                    .key_order(o)
+                    .iter()
+                    .map(|k| format!("{}:{}", s(&json!(k)), s(&o[k])))
+                    .collect();
+                format!("{{{}}}", kv.join(","))
+            }
+            None => s(m),
+        };
+        let mut kv: Vec<String> = vec![];
+        for k in ["protocol", "roles", "score"] {
+            if let Some(v) = found.get(k) {
+                kv.push(format!("{}:{}", s(&json!(k)), s(v)));
+            }
+        }
+        let msgs: Vec<String> = found["messages"].as_array().into_iter().flatten().map(msg).collect();
+        kv.push(format!("\"messages\":[{}]", msgs.join(",")));
+        for k in ["checks_passed", "checks_failed"] {
+            kv.push(format!("{}:{}", s(&json!(k)), s(&found[k])));
+        }
+        if let Some(o) = found.as_object() {
+            for (k, v) in o {
+                if ![
+                    "protocol",
+                    "roles",
+                    "score",
+                    "messages",
+                    "checks_passed",
+                    "checks_failed",
+                ]
+                .contains(&k.as_str())
+                {
+                    kv.push(format!("{}:{}", s(&json!(k)), s(v)));
+                }
+            }
+        }
+        format!("{{{}}}", kv.join(","))
+    }
+}
+
+/// The tables given (`{"path", "text"}`) read, those that read (`on_claims`' and decode's: `found_text`).
+pub fn tables_read(tables: &[Value]) -> Vec<Declared> {
+    tables
+        .iter()
+        .filter_map(|t| {
+            let text = t.get("text").and_then(|x| x.as_str())?;
+            let at = t.get("path").and_then(|x| x.as_str()).unwrap_or("");
+            Declared::parse(text, at).ok()
+        })
+        .collect()
+}
+
+/// What the table of that name found written as Python writes it (`Declared::found_text`); serde_json's when none
+/// of the tables has the name.
+pub fn found_text(tables: &[Declared], name: &str, found: &Value) -> String {
+    match tables.iter().find(|d| d.name == name) {
+        Some(d) => d.found_text(found),
+        None => serde_json::to_string(found).unwrap(),
+    }
+}
+
+/// A layer of a protocol of one's own (`on_claims`: its name `owner.name`, its messages and the checks they passed
+/// and failed).
+pub fn is_user_layer(name: &str, v: &Value) -> bool {
+    owner_name(name) && v.get("messages").is_some_and(|m| m.is_array()) && v.get("checks_passed").is_some()
+}
+
+/// The layer of a bus's final reading among its layers when a protocol of one's own holds on it: the one whose
+/// checks held best (Python's `_upper.final_user`; the first of equals).
+pub fn final_user<'a>(layers: impl IntoIterator<Item = (&'a String, &'a Value)>) -> Option<&'a String> {
+    let mut best: Option<(&String, f64)> = None;
+    for (k, v) in layers {
+        if !is_user_layer(k, v) {
+            continue;
+        }
+        let s = score(
+            v["checks_passed"].as_u64().unwrap_or(0),
+            v["checks_failed"].as_u64().unwrap_or(0),
+        );
+        if s >= SHOWN && best.is_none_or(|(_, b)| s > b) {
+            best = Some((k, s));
+        }
+    }
+    best.map(|(k, _)| k)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

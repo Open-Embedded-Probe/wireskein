@@ -631,8 +631,77 @@ export function AnalysisPanel() {
         <button data-def-dir onClick={() => pickDefinitions(true)}>{t('ui.definitions_add')}</button>
         <button data-def-files onClick={() => pickDefinitions(false)}>{t('web.definitions_files')}</button>
       </div>
+      <MarkerSegments />
       <Drafts />
     </>
+  );
+}
+
+/** The marker segments (§18.151, the core's `Session::marker_choices`): the marker stream's line and dialect (found,
+ * or chosen: `SetMarkerStream`), the stream found, its segments each with Analyze (`AnalyzeSegment`, then the segment
+ * shown), all of the part again, the segments written out (`ExportSegments`); as the desktop app offers them. */
+function MarkerSegments() {
+  type Row = { path: string; depth: number; s: number; e: number; problems: number; from: string; to: string };
+  type Stream = { pin?: string | null; dialect?: string | null };
+  const m = () => st()?.marker_segments;
+  const stream = (): Stream => m()?.stream ?? {};
+  const choose = (k: 'pin' | 'dialect', v: string) => {
+    const s: Stream = { ...stream(), [k]: v || null };
+    void cmd({ SetMarkerStream: s });
+  };
+  const analyze = (r: Row) => {
+    void cmd({ AnalyzeSegment: r.path });
+    const w = Math.max(1, r.e - r.s);
+    void cmd({ ShowRange: { t0: r.s - w * 0.05, t1: r.e + w * 0.05 } });
+  };
+  return (
+    <Show when={st()?.doc}>
+      <div data-marker-segments>
+        <h4>{t('ui.marker_segments')}</h4>
+        <Dim>{t('ui.marker_segments_hint')}</Dim>
+        <div class="row wrap">
+          <label>
+            {t('ui.marker_line')}:{' '}
+            <select data-marker-line value={stream().pin ?? ''} onChange={(e) => choose('pin', e.currentTarget.value)}>
+              <option value="">{t('ui.marker_found')}</option>
+              <For each={m()?.lines ?? []}>{(l: string) => <option value={l}>{l}</option>}</For>
+            </select>
+          </label>
+          <label>
+            {t('ui.marker_dialect')}:{' '}
+            <select data-marker-dialect value={stream().dialect ?? ''} onChange={(e) => choose('dialect', e.currentTarget.value)}>
+              <option value="">{t('ui.marker_found')}</option>
+              <For each={m()?.dialects ?? []}>{(d: string) => <option value={d}>{d}</option>}</For>
+            </select>
+          </label>
+        </div>
+        <Show when={m()?.found} fallback={<p class="dim small" data-marker-none>{t('ui.marker_none')}</p>}>
+          {(f) => <p class="small" data-marker-found>{`${f().bus} · ${f().dialect} · ${f().segments} ${t('ui.segments')}`}</p>}
+        </Show>
+        <Show when={m()?.segment}>
+          {(g) => (
+            <p class="small" data-segment-in-view>
+              {t('ui.segment_in_view')}: <b>{`${g().path} (${g().from} – ${g().to})`}</b>
+            </p>
+          )}
+        </Show>
+        <div class="segments">
+          <For each={m()?.found?.list ?? []}>
+            {(r: Row) => (
+              <div class="row" data-segment={r.path} style={{ 'padding-left': `${12 * Math.max(0, r.depth - 1)}px` }}>
+                <span class={`mono small${r.problems ? ' draft-warn' : ''}`} style={{ 'font-weight': m()?.asked === r.path ? 'bold' : undefined }}>{r.path}</span>
+                <span class="dim small grow">{`${r.from} – ${r.to}`}</span>
+                <button aria-label={`${t('ui.segment_analyze')} ${r.path}`} onClick={() => analyze(r)}>{t('ui.segment_analyze')}</button>
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="row wrap">
+          <button data-segment-whole disabled={!m()?.asked} onClick={() => cmd({ AnalyzeSegment: null })}>{t('ui.segment_whole')}</button>
+          <button data-segments-export disabled={!m()?.found} onClick={() => cmd('ExportSegments')}>{t('ui.segments_export')}</button>
+        </div>
+      </div>
+    </Show>
   );
 }
 
@@ -694,12 +763,16 @@ function Drafts() {
 }
 
 /** A definition's text: a text field over its text coloured as TOML (the core's `draft_text` pieces, `.tk-*`), and
- * what may be written at the cursor under it (keys, values, sections by its place), one chosen by a click or the
- * first by Ctrl+Space (the word before the cursor replaced, the cursor after it), as the desktop app's. */
+ * what may be written at the cursor under it (keys, values, sections by its place), one chosen by a click or with the
+ * keys (the core's `draft_text::Pick`: Ctrl+Space opens the list with the first picked or puts the only one in, up
+ * and down pick, Enter puts it in, Esc closes) (the word before the cursor replaced, the cursor after it), as the
+ * desktop app's. */
 function DraftEditor(p: { path: string; text: string; setText: (s: string) => void }) {
   let ta!: HTMLTextAreaElement;
   let pre!: HTMLPreElement;
   const [info, setInfo] = createSignal<(DraftInfo & { text: string; path: string }) | null>(null);
+  // the list picked from with the keys: closed, or open with one picked (draft_text::Pick's rule)
+  const [pick, setPick] = createSignal<{ open: boolean; at: number }>({ open: false, at: 0 });
   let asked = 0;
   const ask = () => {
     const n = ++asked;
@@ -734,6 +807,7 @@ function DraftEditor(p: { path: string; text: string; setText: (s: string) => vo
     return x && x.text === p.text && x.path === p.path && document.activeElement === ta ? x.items.slice(0, 16) : [];
   };
   const complete = (k: number) => {
+    setPick({ open: false, at: 0 });
     const x = info();
     const c = x?.items[k];
     if (!x || !c || x.text !== p.text) return;
@@ -768,11 +842,39 @@ function DraftEditor(p: { path: string; text: string; setText: (s: string) => vo
           onKeyUp={(e) => !e.ctrlKey && !e.metaKey && ask()}
           onClick={ask}
           onFocus={ask}
-          onBlur={() => setInfo((x) => (x ? { ...x } : x))}
+          onBlur={() => {
+            setPick({ open: false, at: 0 });
+            setInfo((x) => (x ? { ...x } : x));
+          }}
           onKeyDown={(e) => {
-            if (e.key === ' ' && (e.ctrlKey || e.metaKey)) {
+            const n = items().length;
+            const pk = pick();
+            const at = Math.min(pk.at, Math.max(n - 1, 0));
+            const open = pk.open && n > 0;
+            const take = () => {
               e.preventDefault();
-              complete(0);
+              e.stopPropagation();
+            };
+            if (e.key === ' ' && (e.ctrlKey || e.metaKey)) {
+              take();
+              if (n === 0) return;
+              if (open) complete(at);
+              else if (n === 1) complete(0);
+              else setPick({ open: true, at: 0 });
+            } else if (!open || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+              return;
+            } else if (e.key === 'ArrowDown') {
+              take();
+              setPick({ open: true, at: (at + 1) % n });
+            } else if (e.key === 'ArrowUp') {
+              take();
+              setPick({ open: true, at: (at + n - 1) % n });
+            } else if (e.key === 'Enter') {
+              take();
+              complete(at);
+            } else if (e.key === 'Escape') {
+              take();
+              setPick({ open: false, at: 0 });
             }
           }}
         />
@@ -782,7 +884,14 @@ function DraftEditor(p: { path: string; text: string; setText: (s: string) => vo
           <span class="dim small">{t('ui.draft_complete')}:</span>
           <For each={items()}>
             {(c, k) => (
-              <button class="mono small" title={c.detail} onMouseDown={(e) => e.preventDefault()} onClick={() => complete(k())}>
+              <button
+                class="mono small"
+                classList={{ on: pick().open && Math.min(pick().at, items().length - 1) === k() }}
+                aria-current={pick().open && Math.min(pick().at, items().length - 1) === k()}
+                title={c.detail}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => complete(k())}
+              >
                 {c.label}
               </button>
             )}

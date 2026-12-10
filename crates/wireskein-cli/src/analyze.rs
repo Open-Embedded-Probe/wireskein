@@ -297,13 +297,19 @@ pub fn analyze(args: &[String]) -> ExitCode {
     let pins = names(a.get("--pins"));
     let select: Vec<String> = a.list("--select").map(|s| s.to_vec()).unwrap_or_default();
     let items = a.get("--items");
+    // the marker dialects of the definitions directories, read for a segment (as Python reads them)
+    let dialects = match a.get("--segment").map(|_| crate::dialects()) {
+        None => None,
+        Some(Ok(d)) => d,
+        Some(Err(e)) => return fail("analyze", &e),
+    };
     let asked = wireskein_analysis::Asked {
         pins: pins.as_deref(),
         thresholds: &ths,
         items: items.map(|f| (Path::new(f), f)),
         segment: a.get("--segment"),
         markers: markers.as_ref(),
-        dialects: None,
+        dialects,
         events: a.has("--events"),
         select: &select,
         depth: Some(depth),
@@ -368,6 +374,7 @@ pub fn decode(args: &[String]) -> ExitCode {
         Err(e) => return fail("decode", &e),
     };
     spec.device_dirs = crate::device_dirs().to_vec();
+    spec.tables = crate::defs().tables.clone();
     let split_opts = match split_of("decode", a.get("--split")) {
         Ok(o) => o,
         Err(c) => return c,

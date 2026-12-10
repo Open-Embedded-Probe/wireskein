@@ -679,12 +679,16 @@ pub fn segments(args: &[String]) -> ExitCode {
         Some(Ok(v)) => Some(v),
         Some(Err(e)) => return fail("segments", &format!("--markers: {e}")),
     };
+    let dialects = match crate::dialects() {
+        Ok(d) => d,
+        Err(e) => return fail("segments", &e),
+    };
     let got = wireskein_analysis::segments::segments_file(
         Path::new(file),
         &hints,
         &ths,
         markers.as_ref(),
-        None,
+        dialects,
         a.has("--results"),
         a.has("--events"),
     );

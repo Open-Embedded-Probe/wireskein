@@ -737,6 +737,17 @@ pub enum Command {
     /// the definitions written in the app written into a directory as a definitions directory (feature `native`:
     /// for `wireskein --definitions DIR`)
     WriteDrafts(String),
+    /// the marker stream the segments are read from (`drafts::MarkerStream`: its UART line, its dialect, each None to
+    /// be found; as `wireskein segments --markers`), None: found as the lines match most; with one chosen WireSkein's
+    /// `heading` is read even with no dialect of the user's. Not kept in the recording; the part read again with it
+    SetMarkerStream(Option<crate::drafts::MarkerStream>),
+    /// one segment of the marker stream analysed (its path, as `wireskein analyze --segment PATH`: the buses found
+    /// over the whole part, their items only those within the segment), None: the whole part again; the part read
+    /// again with it (an error when no segment matches). Not kept in the recording
+    AnalyzeSegment(Option<String>),
+    /// the segment tree of the marker stream (as `wireskein segments --results --events` writes it) made as a job and
+    /// handed to the frontend to save (`Outcome::Text`, `{stem}.segments.json`)
+    ExportSegments,
     /// the analysis of the part (as `wireskein analyze --mode all` writes it; a decode's when buses were asked for
     /// by hand) made as a job and handed to the frontend to save (`Session::take_delivery`: `Outcome::Text`)
     ExportAnalysis,

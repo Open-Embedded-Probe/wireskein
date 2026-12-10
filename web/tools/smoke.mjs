@@ -1635,6 +1635,36 @@ function check(ok, what) {
   );
   await S(() => window.__wsk.cmd({ SetDefinitionFiles: [] }));
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0)), 'defs: let go');
+  // the marker segments (§18.151): the block with the stream's choices (the recording's UART data lines, WireSkein's
+  // heading); a line chosen from the list goes to the core (the part read again with it), none found here; the
+  // stream let go; a segment that is not there: the analysis says so, then all of the part again
+  check(
+    await until(() => S(() => !!document.querySelector('[data-marker-segments] select[data-marker-line]') && window.__wsk.state()?.marker_segments?.dialects?.[0] === 'heading')),
+    'segments: the marker stream offered (heading among the dialects)',
+  );
+  const segLines = await S(() => window.__wsk.state().marker_segments.lines);
+  check(segLines.length >= 1, `segments: the UART lines a stream may be on (${JSON.stringify(segLines)})`);
+  await S((l) => {
+    const el = document.querySelector('select[data-marker-line]');
+    el.value = l;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, segLines[0]);
+  check(
+    await until(() => S((l) => window.__wsk.state()?.marker_segments?.stream?.pin === l && !window.__wsk.state().busy && !!document.querySelector('[data-marker-none]'), segLines[0])),
+    'segments: a line chosen, no marker stream on it here',
+  );
+  check(await S(() => document.querySelector('button[data-segments-export]').disabled), 'segments: nothing to write out');
+  await S(() => window.__wsk.cmd({ AnalyzeSegment: 'nope' }));
+  check(
+    await until(() => S(() => /no segment matches|no marker stream/.test(window.__wsk.state()?.claims?.error ?? '') && window.__wsk.state()?.marker_segments?.asked === 'nope')),
+    `segments: one not there said (${await S(() => window.__wsk.state()?.claims?.error)})`,
+  );
+  await S(() => document.querySelector('button[data-segment-whole]').click());
+  await S(() => window.__wsk.cmd({ SetMarkerStream: null }));
+  check(
+    await until(() => S((n) => !window.__wsk.state()?.marker_segments?.asked && !window.__wsk.state()?.claims?.error && (window.__wsk.state()?.claims?.claims?.length ?? 0) === n, nClaims)),
+    'segments: all of the part again, the stream let go',
+  );
   // definitions written here (the analysis panel's "Written here"): a template applied, kept in the browser and
   // listed with what it is; one refused keeps the fields and says why; a protocol table run here
   const typed = (sel, v) =>
@@ -1688,6 +1718,39 @@ function check(ok, what) {
   check(await until(() => S(() => document.querySelector('textarea[data-draft-text]').value === 'format = ')), 'drafts: one chosen put in');
   check(await until(() => keyNamed('"wireskein-protocol/1"')), "drafts: then the values of its key");
   check(await until(() => S(() => document.querySelector('.draft-hl .tk-key')?.textContent === 'format')), 'drafts: the text coloured');
+  // with the keys alone (draft_text::Pick): Ctrl+Space opens the list with the first picked, down twice and Enter put
+  // the third in; Esc closes it
+  await S(() => {
+    const ta = document.querySelector('textarea[data-draft-text]');
+    ta.focus();
+    ta.value = '';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.setSelectionRange(0, 0);
+    ta.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', bubbles: true }));
+  });
+  const listed = () => S(() => [...document.querySelectorAll('[data-draft-complete] button')].map((b) => b.textContent));
+  check(await until(async () => (await listed()).length > 3), 'drafts: the keys at the top listed');
+  const names = await listed();
+  const key = (k, o = {}) =>
+    S(
+      ([k, o]) =>
+        document
+          .querySelector('textarea[data-draft-text]')
+          .dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o })),
+      [k, o],
+    );
+  const picked = () => S(() => document.querySelector('[data-draft-complete] button.on')?.textContent ?? null);
+  await key(' ', { ctrlKey: true });
+  check(await until(async () => (await picked()) === names[0]), 'drafts: Ctrl+Space opens the list, the first picked');
+  await key('ArrowDown');
+  await key('ArrowDown');
+  check(await until(async () => (await picked()) === names[2]), 'drafts: the arrows pick');
+  await key('Enter');
+  check(
+    await until(() => S((n) => document.querySelector('textarea[data-draft-text]').value === `${n} = `, names[2])),
+    'drafts: Enter puts the one picked in',
+  );
+  check((await picked()) === null, 'drafts: the list closed after it');
   await page.close();
 }
 

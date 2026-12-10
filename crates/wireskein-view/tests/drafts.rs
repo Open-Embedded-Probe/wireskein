@@ -708,3 +708,179 @@ fn a_marker_dialect_put_on_the_recording() {
     assert!(segment_layer(&s, "my.cases case").is_empty());
     assert!(s.analysis().unwrap().segments.is_none());
 }
+
+/// The marker segments from the screen (§18.151): the stream's choices (the UART data lines, `heading` and the
+/// dialects in use), the stream chosen (a dialect whose lines are not here: none found; WireSkein's headings found
+/// with no dialect of the user's once a stream is asked for), one segment analysed (the buses found over the whole
+/// part, the items within the segment, the segment layers kept; one not there: the analysis says so) and the whole
+/// again, the segments written out as `wireskein segments --results --events` writes them (the same text as
+/// wireskein-analysis's `segments_file` on the same recording written to a file).
+#[test]
+fn marker_segments_from_the_screen() {
+    use wireskein_view::drafts::MarkerStream;
+    use wireskein_view::session::{Delivery, Outcome};
+    let sent = [
+        "CASE_BEGIN alpha",
+        "PHASE p1",
+        "hello",
+        "PHASE p2",
+        "RESULT 42",
+        "CASE_END alpha",
+        "CASE_BEGIN beta",
+        "PHASE q",
+        "world",
+        "CASE_END beta",
+    ];
+    let (cap, at) = uart_text(&sent);
+    let mut s = open(cap.clone());
+    let m = s.marker_choices();
+    assert_eq!(m.lines, ["tx"]);
+    assert_eq!(m.dialects, ["heading"]);
+    assert!(m.found.is_none());
+    let (_, path, text) = TEMPLATES[3];
+    s.apply(Command::PutDraft {
+        path: path.into(),
+        text: text.into(),
+    })
+    .unwrap();
+    run_jobs(&mut s);
+    let m = s.marker_choices();
+    assert_eq!(m.dialects, ["heading", "my.cases"]);
+    let f = m.found.clone().unwrap();
+    let rows: Vec<(String, usize, usize)> = f.list.iter().map(|r| (r.path.clone(), r.depth, r.problems)).collect();
+    assert_eq!(
+        rows,
+        [
+            ("alpha".to_string(), 1, 0),
+            ("alpha/p1".to_string(), 2, 0),
+            ("alpha/p2".to_string(), 2, 0),
+            ("beta".to_string(), 1, 0),
+            ("beta/q".to_string(), 2, 0),
+        ]
+    );
+    // the stream chosen: read with WireSkein's headings, of which there are none here
+    s.apply(Command::SetMarkerStream(Some(MarkerStream {
+        pin: None,
+        dialect: Some("heading".into()),
+    })))
+    .unwrap();
+    assert!(pending_analysis(&s));
+    run_jobs(&mut s);
+    assert!(s.marker_choices().found.is_none());
+    assert_eq!(s.marker_choices().stream.dialect.as_deref(), Some("heading"));
+    s.apply(Command::SetMarkerStream(Some(MarkerStream {
+        pin: Some("tx".into()),
+        dialect: None,
+    })))
+    .unwrap();
+    run_jobs(&mut s);
+    assert_eq!(s.marker_choices().found.unwrap().dialect, "my.cases");
+    // one segment analysed: the UART found over the whole part, its bytes those within alpha/p2
+    let whole = segment_layer(&s, "my.cases case");
+    // the UART's finest layer (its bytes)
+    let fine = {
+        let c = s
+            .analysis()
+            .unwrap()
+            .claims
+            .iter()
+            .find(|c| c.protocol == "uart")
+            .unwrap();
+        c.layers.iter().max_by_key(|l| l.track.len()).unwrap().name.clone()
+    };
+    let fine = fine.as_str();
+    let bytes_whole = s
+        .analysis()
+        .unwrap()
+        .claims
+        .iter()
+        .find(|c| c.protocol == "uart")
+        .unwrap()
+        .layers
+        .iter()
+        .find(|l| l.name == fine)
+        .unwrap()
+        .track
+        .len();
+    s.apply(Command::AnalyzeSegment(Some("alpha/p2".into()))).unwrap();
+    assert!(pending_analysis(&s));
+    run_jobs(&mut s);
+    let a = s.analysis().unwrap();
+    assert!(a.error.is_none(), "{:?}", a.error);
+    let g = a.segment.clone().unwrap();
+    assert_eq!(g.path, "alpha/p2");
+    assert!(
+        (g.s - at[3].1).abs() <= 100 && (g.e - at[5].0).abs() <= 100,
+        "{g:?} {at:?}"
+    );
+    let c = a.claims.iter().find(|c| c.protocol == "uart").unwrap();
+    let items = c.layers.iter().find(|l| l.name == fine).unwrap().track.items();
+    assert!(
+        !items.is_empty() && items.len() < bytes_whole,
+        "{} of {bytes_whole}",
+        items.len()
+    );
+    for it in items {
+        assert!(it.s >= g.s - 1000 && it.e <= g.e + 1000, "{it:?} {g:?}");
+    }
+    // the segment layers as on the whole part
+    assert_eq!(segment_layer(&s, "my.cases case"), whole);
+    assert_eq!(s.marker_choices().asked.as_deref(), Some("alpha/p2"));
+    // a segment not there
+    s.apply(Command::AnalyzeSegment(Some("gamma".into()))).unwrap();
+    run_jobs(&mut s);
+    let e = s.analysis().unwrap().error.clone().unwrap_or_default();
+    assert!(e.contains("no segment matches 'gamma'"), "{e}");
+    // the whole part again
+    s.apply(Command::AnalyzeSegment(None)).unwrap();
+    run_jobs(&mut s);
+    let a = s.analysis().unwrap();
+    assert!(a.segment.is_none() && a.error.is_none());
+    assert_eq!(
+        a.claims
+            .iter()
+            .find(|c| c.protocol == "uart")
+            .unwrap()
+            .layers
+            .iter()
+            .find(|l| l.name == fine)
+            .unwrap()
+            .track
+            .len(),
+        bytes_whole
+    );
+    // the segments written out, as `wireskein segments --results --events` writes them
+    while s.take_delivery().is_some() {}
+    s.apply(Command::ExportSegments).unwrap();
+    run_jobs(&mut s);
+    let Some(Delivery::Outcome(Outcome::Text { name, text, .. })) = s.take_delivery() else {
+        panic!("no export")
+    };
+    assert_eq!(name, "test.segments.json");
+    let file = std::env::temp_dir().join(format!("wireskein-segments-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&file, &cap, &[]).unwrap();
+    let dialects = wireskein_view::drafts::dialects_value(&s.drafts);
+    let want = wireskein_analysis::segments::segments_file(
+        &file,
+        &serde_json::json!({}),
+        &[],
+        Some(&serde_json::json!({"pin": "tx", "dialect": null})),
+        Some(&dialects),
+        true,
+        true,
+    )
+    .unwrap()
+    .unwrap()
+    .dumps();
+    std::fs::remove_file(&file).ok();
+    assert_eq!(text, want);
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(doc.is_object(), "{doc}");
+    // another recording: neither the stream nor the segment kept
+    s.apply(Command::AnalyzeSegment(Some("beta".into()))).unwrap();
+    run_jobs(&mut s);
+    let (cap, _) = uart_text(&["x"]);
+    let doc = Document::from_capture(cap.clone(), "other", Source::Memory(Arc::new(cap)), 0, &[], &[]).unwrap();
+    s.open(doc);
+    assert!(s.marker_stream.is_none() && s.segment.is_none());
+}

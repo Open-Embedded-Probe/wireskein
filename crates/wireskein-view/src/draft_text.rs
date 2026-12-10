@@ -627,9 +627,122 @@ pub fn byte_of_utf16(text: &str, units: usize) -> usize {
     text.len()
 }
 
+/// The completions chosen with the keys alone, the same in both apps: closed (the field's own keys move its cursor
+/// and break lines), or open with one of them picked. Ctrl+Space (⌘+Space) opens it with the first picked, or puts
+/// the only one in; open, up and down move the pick round the list, Enter (or Ctrl+Space again) puts the picked one
+/// in and closes it, Esc closes it. A click puts one in whether it is open or not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pick {
+    pub open: bool,
+    /// the one picked (of the completions listed)
+    pub at: usize,
+}
+
+/// A key the pick may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickKey {
+    /// Ctrl+Space (⌘+Space)
+    Open,
+    Up,
+    Down,
+    Enter,
+    Escape,
+}
+
+/// What a key did to the pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// not the pick's: the field's own (a cursor moved, a line broken, the focus left)
+    Field,
+    /// taken by the pick (opened, moved, closed)
+    Taken,
+    /// put this one in (the pick closed)
+    Insert(usize),
+}
+
+impl Pick {
+    /// The list as it is now (n completions listed): closed when there are none, the pick kept inside it.
+    pub fn fit(&mut self, n: usize) {
+        if n == 0 {
+            *self = Pick::default();
+        } else {
+            self.at = self.at.min(n - 1);
+        }
+    }
+
+    /// A key with n completions listed.
+    pub fn key(&mut self, key: PickKey, n: usize) -> Picked {
+        self.fit(n);
+        match (key, self.open) {
+            (PickKey::Open, _) if n == 0 => Picked::Taken,
+            (PickKey::Open, false) if n == 1 => Picked::Insert(0),
+            (PickKey::Open, false) => {
+                *self = Pick { open: true, at: 0 };
+                Picked::Taken
+            }
+            (PickKey::Open | PickKey::Enter, true) => {
+                let at = self.at;
+                *self = Pick::default();
+                Picked::Insert(at)
+            }
+            (PickKey::Down, true) => {
+                self.at = (self.at + 1) % n;
+                Picked::Taken
+            }
+            (PickKey::Up, true) => {
+                self.at = (self.at + n - 1) % n;
+                Picked::Taken
+            }
+            (PickKey::Escape, true) => {
+                *self = Pick::default();
+                Picked::Taken
+            }
+            _ => Picked::Field,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completions_picked_with_keys() {
+        let mut p = Pick::default();
+        // closed: the field's keys
+        for k in [PickKey::Up, PickKey::Down, PickKey::Enter, PickKey::Escape] {
+            assert_eq!(p.key(k, 3), Picked::Field);
+        }
+        // the only one put in at once
+        assert_eq!(p.key(PickKey::Open, 1), Picked::Insert(0));
+        assert!(!p.open);
+        assert_eq!(p.key(PickKey::Open, 0), Picked::Taken);
+        // opened with the first, round the list both ways
+        assert_eq!(p.key(PickKey::Open, 3), Picked::Taken);
+        assert_eq!(p, Pick { open: true, at: 0 });
+        assert_eq!(p.key(PickKey::Up, 3), Picked::Taken);
+        assert_eq!(p.at, 2);
+        assert_eq!(p.key(PickKey::Down, 3), Picked::Taken);
+        assert_eq!(p.at, 0);
+        p.key(PickKey::Down, 3);
+        assert_eq!(p.key(PickKey::Enter, 3), Picked::Insert(1));
+        assert!(!p.open);
+        // Ctrl+Space again puts it in; Esc closes
+        p.key(PickKey::Open, 3);
+        p.key(PickKey::Down, 3);
+        assert_eq!(p.key(PickKey::Open, 3), Picked::Insert(1));
+        p.key(PickKey::Open, 3);
+        assert_eq!(p.key(PickKey::Escape, 3), Picked::Taken);
+        assert_eq!(p.key(PickKey::Enter, 3), Picked::Field);
+        // the list grew shorter: the pick inside it; none left: closed
+        p.key(PickKey::Open, 4);
+        p.key(PickKey::Up, 4);
+        p.fit(2);
+        assert_eq!(p, Pick { open: true, at: 1 });
+        p.fit(0);
+        assert_eq!(p, Pick::default());
+        assert_eq!(p.key(PickKey::Down, 0), Picked::Field);
+    }
 
     fn kinds(text: &str) -> Vec<(&str, TokenKind)> {
         tokens(text).iter().map(|t| (&text[t.start..t.end], t.kind)).collect()

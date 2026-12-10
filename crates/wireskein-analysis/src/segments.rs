@@ -701,7 +701,7 @@ pub fn segments_file(
         .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
         .collect();
     let view = wireskein_core::View::new(rate, p.ticks, chans).map_err(|e| format!("part {}: {e}", p.part))?;
-    let (claims, _) = wireskein_core::analyze_full(&view, hints);
+    let (claims, _) = crate::analyze_full(&view, hints);
     let own = heading();
     let ds = dialects(dialects_json.unwrap_or(&own))?;
     let us = uarts(&claims);

@@ -46,6 +46,28 @@ fn doc(s: &Session) -> Value {
     })
 }
 
+/// The marker segments as the screen offers them (`Session::marker_choices`), each segment's and the one analysed's
+/// times as text (`from`, `to`).
+fn marker_segments(s: &Session) -> Value {
+    let m = s.marker_choices();
+    let axis = s.axis();
+    let row = |r: &wireskein_view::drafts::SegmentRow| {
+        json!({"path": r.path, "depth": r.depth, "s": r.s, "e": r.e, "problems": r.problems,
+               "from": axis.label(r.s as f64), "to": axis.label(r.e as f64)})
+    };
+    json!({
+        "lines": m.lines,
+        "dialects": m.dialects,
+        "stream": m.stream,
+        "asked": m.asked,
+        "segment": m.segment.as_ref().map(row),
+        "found": m.found.as_ref().map(|f| json!({
+            "bus": f.bus, "dialect": f.dialect, "segments": f.segments, "problems": f.problems,
+            "list": f.list.iter().map(row).collect::<Vec<_>>(),
+        })),
+    })
+}
+
 /// The callouts of the part in view: id, where (as text), the tick, a range's end (its tick and as text), the line's
 /// shown name (null: the time axis), the text, the colour ("#rrggbb", null: the theme's).
 fn callouts(s: &Session) -> Value {
@@ -463,6 +485,9 @@ pub fn state(s: &Session) -> Value {
             "path": r.path,
             "lines": r.lines(s.lang).into_iter().map(|(tone, text)| json!({"tone": tone, "text": text})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        // the marker segments (§18.151): the stream's choices, the stream found and its segments (their times as the
+        // axis says them), the segment analysed
+        "marker_segments": marker_segments(s),
         "term_sources": s.terminal_sources().into_iter().map(|(src, title)| json!({"source": src, "title": title})).collect::<Vec<_>>(),
         "jobs": jobs(s),
         "busy": s.busy(),

@@ -114,6 +114,11 @@ input[type='color'] {
 .grow {
   flex: 1;
 }
+/* the marker stream's segments (the analysis settings' "Marker segments") */
+.segments {
+  max-height: 160px;
+  overflow: auto;
+}
 .top {
   padding: 5px 8px;
   border-bottom: 1px solid var(--line);

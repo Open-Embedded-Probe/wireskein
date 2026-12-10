@@ -109,6 +109,21 @@ struct UartBytes {
     hex: String,
 }
 
+/// The best score of the upper readings on a UART's bytes (lines, NMEA, Modbus RTU), as `bytes_upper` raises the
+/// claim by it (Python's `_upper._bytes_upper`'s `_support`); None where the claim has no bytes or baud.
+pub fn bytes_support(c: &Claim, rate: f64) -> Option<f64> {
+    let Ok(UartLayers { bytes: Some(b) }) = serde_json::from_str::<UartLayers>(c.layers.get()) else {
+        return None;
+    };
+    let baud = c.params.get("baud").and_then(|v| v.as_f64())?;
+    let v: Vec<i64> = (0..b.hex.len() / 2)
+        .map(|i| i64::from_str_radix(&b.hex[2 * i..2 * i + 2], 16).unwrap_or(0))
+        .collect();
+    let l = c.params.get("L").and_then(|v| v.as_f64()).unwrap_or(10.0);
+    let ch = crate::textup::children(&v, &b.s, rate / baud * l);
+    Some(ch.iter().map(|x| x.total).fold(0.0, f64::max))
+}
+
 /// Upper layers on a UART's bytes: lines, NMEA, Modbus RTU (markers on the lines); the score raised by the best.
 fn bytes_upper(c: &Claim, rate: f64, up: &mut Upper) -> Option<crate::duplex::Line> {
     let Ok(UartLayers { bytes: Some(b) }) = serde_json::from_str::<UartLayers>(c.layers.get()) else {
@@ -259,6 +274,29 @@ pub fn read(protocol: &str, score: f64, lay: &Map<String, Value>) -> Upper {
 
 /// Layers written as JSON with more added (spliced: a UART's characters are millions, no tree of them).
 fn with_layers(lay: &serde_json::value::RawValue, extra: Map<String, Value>) -> Box<serde_json::value::RawValue> {
+    with_layer_list(lay, extra.into_iter().collect())
+}
+
+/// Layers written as JSON with more added after them in the order given (spliced, as `with_layers`).
+pub fn with_layer_list(
+    lay: &serde_json::value::RawValue,
+    extra: Vec<(String, Value)>,
+) -> Box<serde_json::value::RawValue> {
+    with_layer_texts(
+        lay,
+        extra
+            .into_iter()
+            .map(|(k, v)| (k, serde_json::to_string(&v).unwrap()))
+            .collect(),
+    )
+}
+
+/// Layers written as JSON with more added after them in the order given, each written already (its keys in an
+/// order of their own: a protocol table's messages as Python makes them).
+pub fn with_layer_texts(
+    lay: &serde_json::value::RawValue,
+    extra: Vec<(String, String)>,
+) -> Box<serde_json::value::RawValue> {
     let s = lay.get().trim_end();
     let body = s.strip_suffix('}').unwrap_or(s);
     let mut out = String::with_capacity(s.len() + 64);
@@ -271,7 +309,7 @@ fn with_layers(lay: &serde_json::value::RawValue, extra: Map<String, Value>) -> 
         first = false;
         out.push_str(&serde_json::to_string(&k).unwrap());
         out.push(':');
-        out.push_str(&serde_json::to_string(&v).unwrap());
+        out.push_str(&v);
     }
     out.push('}');
     raw(out)

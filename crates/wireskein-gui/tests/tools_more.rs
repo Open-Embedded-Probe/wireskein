@@ -1193,10 +1193,124 @@ fn definitions_written_in_the_settings() {
     press(&mut h, "\"wireskein-protocol/1\"");
     h.run_steps(3);
     assert_eq!(h.state().u.settings.draft_text, "format = \"wireskein-protocol/1\"");
+    // with the keys alone (§18.149, `draft_text::Pick`): Ctrl+Space opens the list with the first picked, down twice
+    // and Enter put the third in; Esc closes it, and then the arrows and Enter are the field's again
+    h.state_mut().u.settings.draft_text = String::new();
+    h.state_mut().u.settings.draft_cursor = Some(0);
+    h.run_steps(2);
+    h.get_by_label("Definition").focus();
+    h.run_steps(2);
+    let items = wireskein_view::draft_text::completions("protocols/x.toml", "", 0).items;
+    assert!(items.len() > 3);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Space);
+    h.run_steps(2);
+    assert!(h.state().u.settings.draft_pick.open);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(1);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(h.state().u.settings.draft_pick.at, 2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().u.settings.draft_text, items[2].insert);
+    assert!(!h.state().u.settings.draft_pick.open);
+    let n = h.state().u.settings.draft_text.chars().count();
+    assert_eq!(h.state().u.settings.draft_cursor, Some(n));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Space);
+    h.run_steps(2);
+    let open = h.state().u.settings.draft_pick.open;
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().u.settings.draft_pick.open);
+    if open {
+        // the field's Enter: a line broken, nothing put in
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.state().u.settings.draft_text, format!("{}\n", items[2].insert));
+    }
     // in Japanese too
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     front(&mut h, Tab::AnalysisSettings);
     h.run_steps(3);
     h.get_by_label("ここで書く");
     h.get_by_label("デバイスの定義 MySensor (i2c)");
+}
+
+/// The marker segments in the analysis settings (§18.151): headings sent on a UART (encoded here), nothing found
+/// until a stream is asked for (no dialect of the user's), then the segments listed, one analysed (the segment said,
+/// its range shown) and the whole part again; the segments written out.
+#[test]
+fn marker_segments_in_the_settings() {
+    use wireskein_view::drafts::MarkerStream;
+    let mut r = wireskein_view::synth::Recorder::new(&[1]);
+    let mut t = 5000;
+    for l in ["# t1", "## s1", "x", "## s2", "#", "# t2"] {
+        t = wireskein_view::synth::uart_bytes(&mut r, 0, t, 100.0, format!("{l}\n").as_bytes());
+        t += 20_000;
+    }
+    let part = wireskein_io::Part {
+        part: 0,
+        parts: None,
+        ticks: t + 5000,
+        tick0: Some(0),
+        meta: Default::default(),
+        lines: vec![wireskein_io::Line {
+            name: "tx".into(),
+            initial: 1,
+            edges: std::mem::take(&mut r.edges[0]),
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        }],
+        events: vec![],
+        analog: vec![],
+        skipped: vec![],
+    };
+    let cap = wireskein_io::Capture {
+        kind: wireskein_io::Kind::WireSkein,
+        tick_hz: (10_000_000, 1),
+        id: None,
+        complete: true,
+        lost: vec![],
+        layout: "timeline".into(),
+        n_parts: 1,
+        meta: Default::default(),
+        parts: vec![part],
+    };
+    let path = std::env::temp_dir().join(format!("wsk-gui-segments-{}.wireskein", std::process::id()));
+    wireskein_io::write::write(&path, &cap, &[]).unwrap();
+    let mut h = harness(App::headless(args()));
+    settle(&mut h);
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut().open_path(&path.to_string_lossy());
+    settle(&mut h);
+    front(&mut h, Tab::AnalysisSettings);
+    h.get_by_label("Marker segments");
+    h.get_by_label("no marker stream on this recording");
+    // the stream asked for on its line: WireSkein's headings read
+    h.state_mut()
+        .s
+        .apply(Command::SetMarkerStream(Some(MarkerStream {
+            pin: Some("tx".into()),
+            dialect: None,
+        })))
+        .unwrap();
+    settle(&mut h);
+    let f = h.state().s.marker_choices().found.expect("found");
+    assert_eq!(f.dialect, "heading");
+    h.get_by_label("t1/s1");
+    press(&mut h, "Analyze t1/s2");
+    settle(&mut h);
+    let g = h.state().s.analysis().unwrap().segment.clone().expect("a segment");
+    assert_eq!(g.path, "t1/s2");
+    h.get_by_label("Analysing the segment:");
+    press(&mut h, "Back to all of the part");
+    settle(&mut h);
+    assert!(h.state().s.analysis().unwrap().segment.is_none());
+    assert!(h.state().s.segment.is_none());
+    press(&mut h, "Write the segments out…");
+    settle(&mut h);
+    assert!(h.state().s.last_error.is_none(), "{:?}", h.state().s.last_error);
+    std::fs::remove_file(&path).ok();
 }

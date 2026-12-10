@@ -55,6 +55,9 @@ pub struct Spec {
     /// The directories of device packs read beside WireSkein's (each definitions directory's `devices/`: Python's
     /// `plugins.definitions()`, given by its caller as "device_dirs"); not in the document.
     pub device_dirs: Vec<String>,
+    /// The protocol tables run on each bus read (a definitions directory's `protocols/*.toml`, given by its caller
+    /// as "protocol_tables": `wireskein_core::declared::HINTS_KEY`); not in the document.
+    pub tables: Vec<Value>,
 }
 
 impl Spec {
@@ -118,6 +121,10 @@ impl Spec {
                 .flatten()
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect(),
+            tables: match v.get(wireskein_core::declared::HINTS_KEY) {
+                Some(Value::Array(a)) => a.clone(),
+                _ => vec![],
+            },
         })
     }
 
@@ -288,10 +295,15 @@ struct Reads {
     others: Vec<Candidate>,
 }
 
-fn read(view: &wireskein_core::View, hints: &Value, packs: &PackSet) -> Reads {
+fn read(view: &wireskein_core::View, hints: &Value, packs: &PackSet, tables: &[Value]) -> Reads {
     let cands = wireskein_core::readings(view, hints);
     let pre = wireskein_core::choose(cands.clone());
-    let (up, _) = wireskein_core::upper::stage_with_packs(pre.clone(), view.rate, packs);
+    let (mut up, _) = wireskein_core::upper::stage_with_packs(pre.clone(), view.rate, packs);
+    // the protocol tables on the claims as analyze runs them (a UART pair's too: Python's decode takes a claimed
+    // bus's upper stage from the analysis, `_engines.upper_of`)
+    if !tables.is_empty() {
+        wireskein_core::declared::on_claims(&mut up, &mut vec![], tables, view.rate);
+    }
     let key = |p: &str, r: &BTreeMap<String, String>| (p.to_string(), r.clone());
     let held: BTreeSet<(String, BTreeMap<String, String>)> = pre.iter().map(|c| key(&c.protocol, &c.roles)).collect();
     let mut best: Vec<Candidate> = vec![];
@@ -347,6 +359,8 @@ struct Node {
     lay: Map<String, Value>,
     score: f64,
     claimed: Option<String>,
+    /// read through the analysis's upper stage (a claim not a target of a bus of several): the tables run on it there
+    staged: bool,
 }
 
 /// A reading through the upper stage on its own (no pairs).
@@ -441,6 +455,7 @@ fn node(r: &Reads, b: &SpecBus, edge: Option<&str>, rate: f64, packs: &PackSet) 
             lay,
             score,
             claimed: Some(c.verdict.clone()),
+            staged: c.bus.is_none(),
         })
     } else {
         let c = &r.others[i];
@@ -452,6 +467,7 @@ fn node(r: &Reads, b: &SpecBus, edge: Option<&str>, rate: f64, packs: &PackSet) 
             lay,
             score,
             claimed: None,
+            staged: false,
         })
     }
 }
@@ -463,6 +479,44 @@ fn sync_roles(protocol: &str) -> Option<&'static [&'static str]> {
         "spi" => Some(&["clk", "cs", "miso", "mosi"]),
         "rvswd" => Some(&["clk", "dio"]),
         _ => None,
+    }
+}
+
+/// The protocol tables run on a bus read on its own (Python's `_upper.read` of a spec's bus: no pairs): each that
+/// holds a layer of it by its name, its score raised by them.
+fn tables_on(n: &mut Node, tables: &[Value], rate: f64) {
+    use wireskein_core::declared;
+    if tables.is_empty() {
+        return;
+    }
+    let low: Map<String, Value> = n
+        .lay
+        .iter()
+        .filter(|(k, _)| declared::LOW.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let req = json!({"format": declared::REQUEST, "tables": tables, "tick_hz": rate,
+                     "claims": [{"protocol": n.protocol, "roles": n.roles, "params": n.params, "score": n.score,
+                                 "layers": low}]});
+    let a = declared::run(&req);
+    for t in a["tables"].as_array().into_iter().flatten() {
+        let Some(name) = t.get("name").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        if let Some(m) = a["claims"][0].get(name)
+            && m["score"].as_f64().unwrap_or(0.0) >= declared::SHOWN
+        {
+            let found = json!({"messages": m["messages"], "checks_passed": m["checks_passed"],
+                               "checks_failed": m["checks_failed"]});
+            // (its keys in Python's order: learned for the document)
+            crate::order::learn_text(&declared::found_text(&declared::tables_read(tables), name, &found));
+            n.lay.insert(name.into(), found);
+        }
+    }
+    if let Some(s) = a["scores"][0].as_f64()
+        && s > n.score
+    {
+        n.score = s;
     }
 }
 
@@ -479,7 +533,10 @@ fn result_of(n: &Node, b: &SpecBus, depth: &str, devices: &[Value]) -> (Map<Stri
             }
         }
         _ => {
-            if let Some(k) = crate::final_layers(&n.protocol)
+            // a protocol of one's own whose checks held is the bus's final reading (Python's `export.final_of`)
+            if let Some(k) = wireskein_core::declared::final_user(&n.lay) {
+                res.insert(k.clone(), n.lay[k].clone());
+            } else if let Some(k) = crate::final_layers(&n.protocol)
                 .iter()
                 .find(|k| n.lay.get(**k).is_some_and(crate::nonempty))
             {
@@ -588,9 +645,13 @@ fn bus(
     depth: &str,
     gf: Option<&Value>,
     packs: &PackSet,
+    tables: &[Value],
 ) -> Map<String, Value> {
     let edge = sample_edge(lines, n_ticks, b);
     let mut nd = node(r, b, edge.as_deref(), rate, packs);
+    if let Some(n) = nd.as_mut().filter(|n| !n.staged) {
+        tables_on(n, tables, rate);
+    }
     let mut out = Map::new();
     out.insert("protocol".into(), json!(b.protocol));
     out.insert("pins".into(), b.pins_doc());
@@ -621,6 +682,26 @@ fn bus(
                 fit["verdict"] = json!(v);
             }
             let (mut res, devs) = result_of(n, b, depth, &devices);
+            // (with protocol tables Python's decode writes the result as it makes it, the final reading before the
+            // lower one: that order learned for the document)
+            if !tables.is_empty() && res.len() > 1 {
+                let low = report::lower(&n.protocol);
+                let fin = wireskein_core::declared::final_user(&n.lay).cloned().or_else(|| {
+                    crate::final_layers(&n.protocol)
+                        .iter()
+                        .find(|k| n.lay.get(**k).is_some_and(crate::nonempty))
+                        .map(|k| k.to_string())
+                });
+                let mut ord: Vec<&str> = fin.iter().map(|s| s.as_str()).chain([low]).collect();
+                ord.extend(
+                    res.keys()
+                        .map(|k| k.as_str())
+                        .filter(|k| !ord.contains(k))
+                        .collect::<Vec<_>>(),
+                );
+                ord.retain(|k| res.contains_key(*k));
+                crate::order::set_order(&ord);
+            }
             // (a reading the engine read so already, the spec's bit order a hint to it, is as it is)
             if b.protocol == "spi"
                 && b.params.get("bit_order").and_then(|v| v.as_str()) == Some("lsb")
@@ -929,7 +1010,7 @@ pub fn part(
             ex.sort();
             hints = json!({"protocols": protos, "exclude_pins": ex});
         }
-        reads.push(read(&view, &hints, &packs));
+        reads.push(read(&view, &hints, &packs, &spec.tables));
         for &i in g {
             of[i] = gi;
         }
@@ -940,7 +1021,7 @@ pub fn part(
         .buses
         .iter()
         .enumerate()
-        .map(|(i, b)| bus(&reads[of[i]], lines, rate, n, b, &spec.depth, gf, &packs))
+        .map(|(i, b)| bus(&reads[of[i]], lines, rate, n, b, &spec.depth, gf, &packs, &spec.tables))
         .collect();
     shared(&mut buses, lines);
     for b in buses.iter_mut() {

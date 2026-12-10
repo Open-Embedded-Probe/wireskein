@@ -242,7 +242,10 @@ pub fn claim_doc_shaped(
     }
     let final_of = |lay: &Map<String, Value>| {
         let mut res = Map::new();
-        if let Some(k) = final_layers(&c.protocol)
+        // a protocol of one's own whose checks held is the bus's final reading (Python's `export.final_of`)
+        if let Some(k) = wireskein_core::declared::final_user(lay) {
+            res.insert(k.clone(), lay[k].clone());
+        } else if let Some(k) = final_layers(&c.protocol)
             .iter()
             .find(|k| lay.get(**k).is_some_and(nonempty))
         {
@@ -339,6 +342,28 @@ pub fn claims_shaped(
         .collect()
 }
 
+/// The core's claims and relations on a view (`wireskein_core::analyze_full`), with the protocol tables the hints
+/// carry (`wireskein_core::declared::HINTS_KEY`: a definitions directory's `protocols/*.toml`, taken out before the
+/// engine reads the hints) run on them after its upper stage (`declared::on_claims`), as Python's upper stage runs
+/// them (`wireskein --definitions DIR analyze`).
+pub fn analyze_full(view: &View, hints: &Value) -> (Vec<wireskein_core::Claim>, Vec<Value>) {
+    if hints.get(wireskein_core::declared::HINTS_KEY).is_none() {
+        return wireskein_core::analyze_full(view, hints);
+    }
+    let mut h = hints.clone();
+    let tables = wireskein_core::declared::take_tables(&mut h);
+    let (mut claims, mut relations) = wireskein_core::analyze_full(view, &h);
+    let before = relations.len();
+    wireskein_core::declared::on_claims(&mut claims, &mut relations, &tables, view.rate);
+    // (the tables' relations written in Python's order: their keys' order learned for the document)
+    let read = wireskein_core::declared::tables_read(&tables);
+    for r in &relations[before..] {
+        let name = r.get("protocol").and_then(|p| p.as_str()).unwrap_or("");
+        order::learn_text(&wireskein_core::declared::found_text(&read, name, r));
+    }
+    (claims, relations)
+}
+
 /// What analyze finds in one part's lines held in memory, as `analyze_file_asked` gives a part read whole (not in
 /// pieces, no window, no segment): the core's claims after the upper stage, shaped (`claims_shaped`), and the
 /// relations the shape keeps. For a caller holding the lines and not the file (the bench's engine.rust: what the
@@ -355,7 +380,7 @@ pub fn analyze_lines(
         .map(|l| Channel::new(&l.name, l.initial, &l.edges))
         .collect();
     let view = View::new(rate, n, chans)?;
-    let (claims, relations) = wireskein_core::analyze_full(&view, hints);
+    let (claims, relations) = crate::analyze_full(&view, hints);
     Ok((
         claims_shaped(&claims, shape, lines, rate, n, None),
         relations_shaped(relations, shape),
@@ -857,7 +882,7 @@ pub fn analyze_file_asked(
             .map(|l| Channel::new(&l.name, l.initial, &l.edges))
             .collect();
         let view = View::new(rate, p.ticks, chans).map_err(|e| format!("part {}: {e}", p.part))?;
-        let (claims, relations) = wireskein_core::analyze_full(&view, hints);
+        let (claims, relations) = crate::analyze_full(&view, hints);
         // a marker segment: its window, the text lines in it
         let (mut window, mut seg, mut events) = (window, None, None);
         if let Some(pat) = asked.segment {

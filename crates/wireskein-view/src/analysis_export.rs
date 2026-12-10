@@ -25,6 +25,8 @@ pub enum ExportWhat {
     Analysis,
     /// the annotation rows, into the recording (`decode/annotations.json`)
     Annotations,
+    /// the marker segment tree (`wireskein segments --results --events`), to save as a file
+    Segments,
 }
 
 /// The file a recording came from, for its SHA-256 and the annotations it holds already.
@@ -93,7 +95,12 @@ impl ExportWork {
                     .filter(|(k, _)| {
                         !matches!(
                             k.as_str(),
-                            "device_dirs" | "device_packs" | crate::drafts::HINTS_KEY | crate::drafts::DIALECTS_KEY
+                            "device_dirs"
+                                | "device_packs"
+                                | crate::drafts::HINTS_KEY
+                                | crate::drafts::DIALECTS_KEY
+                                | crate::drafts::STREAM_KEY
+                                | crate::drafts::SEGMENT_KEY
                         )
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
@@ -108,8 +115,11 @@ impl ExportWork {
     fn engine_hints(&self) -> (Value, Vec<crate::hints::DefinitionFile>) {
         let mut h = self.hints.clone();
         let t = crate::drafts::take_tables(&mut h);
-        // the marker dialects' segments are not in what is written out (`wireskein segments`'s)
+        // the marker dialects' segments are not in what is written out (`wireskein segments`'s), nor is the analysis
+        // of one segment (the part's whole analysis is written)
         crate::drafts::take_dialects(&mut h);
+        crate::drafts::take_stream(&mut h);
+        crate::drafts::take_segment(&mut h);
         (h, t)
     }
 
@@ -119,7 +129,35 @@ impl ExportWork {
             (ExportWhat::Analysis, Some(spec)) => self.decode_doc(spec),
             (ExportWhat::Analysis, None) => self.analysis_doc(),
             (ExportWhat::Annotations, _) => self.annotations_doc(),
+            (ExportWhat::Segments, _) => self.segments_doc(),
         }
+    }
+
+    /// The marker segment tree as `wireskein --definitions DIR segments --results --events [--markers ...]` gives it:
+    /// the part analysed again from its lines (the protocol tables run on it: `wireskein_analysis::analyze_full`),
+    /// its marker stream found with WireSkein's `heading` and the dialects in use (the one chosen, `MarkerStream`),
+    /// described (`segments::describe`: each segment's times, marker line, problems, events and what was read in it).
+    fn segments_doc(&self) -> Result<String, String> {
+        use wireskein_analysis::segments;
+        let p = &self.input;
+        let mut h = self.hints.clone();
+        let dialects = crate::drafts::take_dialects(&mut h);
+        let stream = crate::drafts::take_stream(&mut h);
+        crate::drafts::take_segment(&mut h);
+        let chans: Vec<wireskein_core::Channel> = p
+            .lines
+            .iter()
+            .map(|l| wireskein_core::Channel::new(&l.name, l.initial, &l.edges))
+            .collect();
+        let view = wireskein_core::View::new(p.tick_hz, p.n_ticks, chans)?;
+        // (the tables in the hints by the core's key, the same as the app's: run after the engine)
+        let (claims, _) = wireskein_analysis::analyze_full(&view, &h);
+        let ds = segments::dialects(&crate::drafts::dialects_value(&dialects))?;
+        let us = segments::uarts(&claims);
+        let hint = stream.map(|s| s.hint());
+        let f = segments::find(&us, &ds, p.tick_hz, p.n_ticks, hint.as_ref())
+            .ok_or("no marker stream found (give --markers)")?;
+        Ok(segments::describe(&claims, &p.lines, p.tick_hz, p.n_ticks, &f, &ds, true, true).dumps())
     }
 
     fn analysis_doc(&self) -> Result<String, String> {

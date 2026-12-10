@@ -178,6 +178,9 @@ pub struct Analysis {
     pub tables: Vec<crate::drafts::TableRun>,
     /// what the marker dialects in use did on this part (`crate::drafts::markers_on`; None: none given)
     pub segments: Option<crate::drafts::MarkersRun>,
+    /// the segment of the marker stream this analysis is of (`Command::AnalyzeSegment`, `drafts::segment_on`: its
+    /// path, its ticks, its problems; depth 0), None: of the whole part
+    pub segment: Option<crate::drafts::SegmentRow>,
 }
 
 impl Analysis {
@@ -189,6 +192,7 @@ impl Analysis {
             relations: vec![],
             tables: vec![],
             segments: None,
+            segment: None,
         }
     }
     /// The layer of (claim, layer).
@@ -519,6 +523,17 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         segments: p
             .and_then(|p| p.get("segments"))
             .and_then(|t| serde_json::from_value(t.clone()).ok()),
+        segment: p.and_then(|p| {
+            let s = p.get("segment")?;
+            let w = p["window"].as_array()?;
+            Some(crate::drafts::SegmentRow {
+                path: s["path"].as_str()?.to_string(),
+                depth: 0,
+                s: w.first()?.as_i64()?,
+                e: w.get(1)?.as_i64()?,
+                problems: s["issues"].as_array().map_or(0, |a| a.len()),
+            })
+        }),
     }
 }
 
@@ -541,6 +556,7 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         relations: vec![],
         tables: vec![],
         segments: None,
+        segment: None,
     }
 }
 

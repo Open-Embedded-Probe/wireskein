@@ -341,7 +341,7 @@ pub fn annotations_file_asked(
             .map(|l| Channel::new(&l.name, l.initial, &l.edges))
             .collect();
         let view = View::new(rate, p.ticks, chans).map_err(|e| at(format!("part {}: {e}", p.part)))?;
-        let (claims, relations) = wireskein_core::analyze_full(&view, hints);
+        let (claims, relations) = crate::analyze_full(&view, hints);
         // the claims as `analyze --mode all` gives them, their layers in the order the core wrote them (the highest
         // layer with times is the last)
         let claims: Vec<J> = claims

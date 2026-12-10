@@ -17,7 +17,14 @@ static CORE_ORDERS: Mutex<Option<HashMap<Vec<String>, Vec<String>>>> = Mutex::ne
 
 /// A claim's layers as the core wrote them, read into serde_json's map; the order of each dict's keys learned.
 pub fn layers(raw: &serde_json::value::RawValue) -> Map<String, Value> {
-    if let Ok(j) = J::parse(raw.get()) {
+    learn_text(raw.get());
+    serde_json::from_str(raw.get()).unwrap_or_default()
+}
+
+/// The order of each dict's keys in a JSON text the core wrote learned (what a protocol table found on a UART
+/// pair, written in Python's order: `declared::found_text`), for the dicts of those keys after.
+pub fn learn_text(text: &str) {
+    if let Ok(j) = J::parse(text) {
         let mut seen: Vec<(Vec<String>, Vec<String>)> = vec![];
         learn(&j, &mut seen);
         if let Ok(mut t) = CORE_ORDERS.lock() {
@@ -27,7 +34,17 @@ pub fn layers(raw: &serde_json::value::RawValue) -> Map<String, Value> {
             }
         }
     }
-    serde_json::from_str(raw.get()).unwrap_or_default()
+}
+
+/// The order of a dict's keys set for the document (in place of one learned: a decode's result with protocol tables,
+/// as Python makes it).
+pub fn set_order(keys: &[&str]) {
+    let order: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+    let mut key = order.clone();
+    key.sort();
+    if let Ok(mut t) = CORE_ORDERS.lock() {
+        t.get_or_insert_with(HashMap::new).insert(key, order);
+    }
 }
 
 /// The sampled layers of a clocked reading (`wireskein_core::sampled`): its bits, frames, conditions, words and modes,
@@ -281,6 +298,14 @@ const READING: &[&str] = &[
     "same_sample",
     "shared",
     "shared_edges",
+    // `read_fit`'s, after the others as Python's `decode.read_fit` adds them
+    "framed",
+    "fit",
+    "bit_coverage",
+    "dm_checked",
+    "dm_broken",
+    "upper_checked",
+    "upper_broken",
 ];
 /// a joined bus's reading (`decode._join_bus`)
 const READING_JOINED: &[&str] = &[
@@ -309,6 +334,14 @@ const READING_JOINED: &[&str] = &[
     "glitch_filter_ns",
     "shared",
     "shared_edges",
+    // `read_fit`'s, after the others as Python's `decode.read_fit` adds them
+    "framed",
+    "fit",
+    "bit_coverage",
+    "dm_checked",
+    "dm_broken",
+    "upper_checked",
+    "upper_broken",
 ];
 const SPEED: &[&str] = &[
     "period_ns",
@@ -395,6 +428,8 @@ enum K {
     Core,
     /// a layer's items (dict of lists or a list): the core's keys first, the frame's clock after
     Layers,
+    /// a claim's evidence: the core's keys, `_support` after them
+    Evidence,
 }
 
 struct Cx<'a> {
@@ -447,6 +482,8 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         }
         (_, "line_changes") => K::Lines(CHANGES),
         (_, "result" | "layers") => K::Layers,
+        // (the figure Python's upper stage tells beside a UART's reading, after the engine's: `declared::on_claims`)
+        (_, "evidence") if parent == CLAIM => K::Evidence,
         _ => K::Core,
     }
 }
@@ -503,6 +540,7 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
                 &[],
             ))
         }
+        (_, K::Evidence) => core_j(v, &["_support"]),
         _ => core_j(v, &[]),
     }
 }

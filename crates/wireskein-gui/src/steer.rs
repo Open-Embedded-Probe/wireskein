@@ -337,6 +337,132 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
     }
 }
 
+/// The marker segments (§18.151, `Session::marker_choices`): the marker stream's line and dialect (each found, or
+/// chosen: `SetMarkerStream`), the stream found, its segments each with Analyze (`AnalyzeSegment`, then the segment
+/// shown), all of the part again, and the segments written out (`ExportSegments`).
+fn marker_segments(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::drafts::MarkerStream;
+    let pal = cx.u.pal;
+    let m = cx.s.marker_choices();
+    ui.label(RichText::new(tr(cx, "ui.marker_segments")).strong());
+    ui.label(RichText::new(tr(cx, "ui.marker_segments_hint")).color(pal.dim).small());
+    let mut cmds: Vec<Command> = vec![];
+    let found_t = tr(cx, "ui.marker_found").to_string();
+    ui.horizontal_wrapped(|ui| {
+        for (key, salt, cur, opts) in [
+            ("ui.marker_line", "marker-line", &m.stream.pin, &m.lines),
+            ("ui.marker_dialect", "marker-dialect", &m.stream.dialect, &m.dialects),
+        ] {
+            ui.label(format!("{}:", tr(cx, key)));
+            let mut pick: Option<Option<String>> = None;
+            let cb = egui::ComboBox::from_id_salt(salt)
+                .selected_text(cur.clone().unwrap_or_else(|| found_t.clone()))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(cur.is_none(), &found_t).clicked() {
+                        pick = Some(None);
+                    }
+                    for o in opts {
+                        if ui.selectable_label(cur.as_ref() == Some(o), o).clicked() {
+                            pick = Some(Some(o.clone()));
+                        }
+                    }
+                });
+            crate::panels::read_as(ui, &cb.response, tr(cx, key));
+            if let Some(v) = pick {
+                let mut st: MarkerStream = m.stream.clone();
+                if salt == "marker-line" {
+                    st.pin = v;
+                } else {
+                    st.dialect = v;
+                }
+                cmds.push(Command::SetMarkerStream(Some(st)));
+            }
+        }
+    });
+    let ax = cx.s.axis();
+    let has = cx.s.doc.is_some();
+    match &m.found {
+        Some(f) => {
+            ui.label(format!(
+                "{} · {} · {} {}",
+                f.bus,
+                f.dialect,
+                f.segments,
+                tr(cx, "ui.segments")
+            ));
+        }
+        None if has => {
+            ui.label(RichText::new(tr(cx, "ui.marker_none")).color(pal.dim));
+        }
+        None => {}
+    }
+    if let Some(g) = &m.segment {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{}:", tr(cx, "ui.segment_in_view")));
+            ui.strong(format!(
+                "{} ({} – {})",
+                g.path,
+                ax.label(g.s as f64),
+                ax.label(g.e as f64)
+            ));
+        });
+    }
+    if let Some(f) = &m.found
+        && !f.list.is_empty()
+    {
+        egui::ScrollArea::vertical()
+            .id_salt("marker-segments")
+            .max_height(160.0)
+            .show(ui, |ui| {
+                for r in &f.list {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0 * r.depth.saturating_sub(1) as f32);
+                        let mut t = RichText::new(&r.path).monospace();
+                        if r.problems > 0 {
+                            t = t.color(pal.warn);
+                        }
+                        if m.asked.as_deref() == Some(r.path.as_str()) {
+                            t = t.strong();
+                        }
+                        ui.label(t);
+                        ui.label(
+                            RichText::new(format!("{} – {}", ax.label(r.s as f64), ax.label(r.e as f64)))
+                                .color(pal.dim)
+                                .small(),
+                        );
+                        let b = ui.small_button(tr(cx, "ui.segment_analyze"));
+                        crate::panels::read_as(ui, &b, format!("{} {}", tr(cx, "ui.segment_analyze"), r.path));
+                        if b.clicked() {
+                            cmds.push(Command::AnalyzeSegment(Some(r.path.clone())));
+                            let w = ((r.e - r.s).max(1)) as f64;
+                            cmds.push(Command::ShowRange {
+                                t0: r.s as f64 - w * 0.05,
+                                t1: r.e as f64 + w * 0.05,
+                            });
+                        }
+                    });
+                }
+            });
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(m.asked.is_some(), egui::Button::new(tr(cx, "ui.segment_whole")))
+            .clicked()
+        {
+            cmds.push(Command::AnalyzeSegment(None));
+        }
+        if ui
+            .add_enabled(m.found.is_some(), egui::Button::new(tr(cx, "ui.segments_export")))
+            .clicked()
+        {
+            cmds.push(Command::ExportSegments);
+        }
+    });
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
 /// The definitions written here (`wireskein_view::drafts`): each one's place and what it did on the recording
 /// (else why it is not read), Edit and ×; a place and a text from a template, Apply (refused: the fields kept, why
 /// under them), and the lot written into a directory.
@@ -453,39 +579,76 @@ fn draft_job(text: &str, pal: &crate::theme::Pal, font: egui::FontId, wrap: f32)
 }
 
 /// The definition's text: coloured as TOML, and what may be written at the cursor under it (`draft_text::completions`:
-/// keys, values, sections by its place), one chosen by a click or the first by Ctrl+Space (the text from where the
-/// word starts to the cursor replaced, the cursor after it).
+/// keys, values, sections by its place), one chosen by a click, or with the keys (`draft_text::Pick`: Ctrl+Space
+/// opens the list with the first picked or puts the only one in, up and down pick, Enter puts it in, Esc closes) (the
+/// text from where the word starts to the cursor replaced, the cursor after it).
 fn draft_editor(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use wireskein_view::draft_text::{PickKey, Picked};
     let pal = cx.u.pal;
     let id = ui.make_persistent_id("draft_text");
+    // the completions at the cursor as listed last, the keys the pick takes from them before the field sees them
+    let comp_at = |cx: &Ctx| {
+        let cur = cx.u.settings.draft_cursor?;
+        let text = &cx.u.settings.draft_text;
+        let byte = text.char_indices().nth(cur).map_or(text.len(), |(i, _)| i);
+        Some((
+            byte,
+            wireskein_view::draft_text::completions(&cx.u.settings.draft_path, text, byte),
+        ))
+    };
+    let mut chosen = None;
+    if ui.memory(|m| m.has_focus(id))
+        && let Some((byte, comp)) = comp_at(cx)
+    {
+        let n = comp.items.len().min(SHOWN_COMPLETIONS);
+        let keys = [
+            (egui::Modifiers::COMMAND, egui::Key::Space, PickKey::Open),
+            (egui::Modifiers::NONE, egui::Key::ArrowUp, PickKey::Up),
+            (egui::Modifiers::NONE, egui::Key::ArrowDown, PickKey::Down),
+            (egui::Modifiers::NONE, egui::Key::Enter, PickKey::Enter),
+            (egui::Modifiers::NONE, egui::Key::Escape, PickKey::Escape),
+        ];
+        cx.u.settings.draft_pick.fit(n);
+        for (m, key, k) in keys {
+            // a key only the pick takes now (Ctrl+Space always; the others while it is open)
+            let ours = k == PickKey::Open || cx.u.settings.draft_pick.open;
+            if ours && ui.input_mut(|i| i.consume_key(m, key)) {
+                if let Picked::Insert(at) = cx.u.settings.draft_pick.key(k, n) {
+                    chosen = Some((byte, comp.clone(), at));
+                }
+                break;
+            }
+        }
+    }
+    if let Some((byte, comp, k)) = chosen.take() {
+        insert_completion(ui, cx, id, byte, &comp, k);
+    }
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         ui.fonts_mut(|f| f.layout_job(draft_job(buf.as_str(), &pal, font, wrap)))
     };
-    let out = egui::TextEdit::multiline(&mut cx.u.settings.draft_text)
+    let edit = egui::TextEdit::multiline(&mut cx.u.settings.draft_text)
         .id(id)
         .code_editor()
         .desired_rows(10)
-        .desired_width(f32::INFINITY)
-        .layouter(&mut layouter)
-        .show(ui);
+        .desired_width(f32::INFINITY);
+    // while the list is open Esc is the list's (closes it): the field keeps the focus egui would otherwise drop
+    let mut filter = edit.get_event_filter();
+    filter.escape = cx.u.settings.draft_pick.open;
+    let out = edit.event_filter(filter).layouter(&mut layouter).show(ui);
     crate::panels::read_as(ui, &out.response.response, tr(cx, "ui.draft_text"));
     if let Some(r) = out.cursor_range {
         cx.u.settings.draft_cursor = Some(r.primary.index.0);
     }
-    let Some(cur) = cx.u.settings.draft_cursor else {
+    let Some((byte, comp)) = comp_at(cx) else {
         return;
     };
-    let text = &cx.u.settings.draft_text;
-    let byte = text.char_indices().nth(cur).map_or(text.len(), |(i, _)| i);
-    let comp = wireskein_view::draft_text::completions(&cx.u.settings.draft_path, text, byte);
-    let mut chosen = None;
-    if out.response.response.has_focus()
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space))
-        && !comp.items.is_empty()
-    {
-        chosen = Some(0);
+    let pick = &mut cx.u.settings.draft_pick;
+    pick.fit(comp.items.len().min(SHOWN_COMPLETIONS));
+    if !out.response.response.has_focus() {
+        *pick = Default::default();
     }
+    let pick = *pick;
     if !comp.items.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -493,29 +656,49 @@ fn draft_editor(ui: &mut egui::Ui, cx: &mut Ctx) {
                     .color(pal.dim)
                     .small(),
             );
-            for (k, c) in comp.items.iter().take(16).enumerate() {
-                if ui
-                    .small_button(RichText::new(&c.label).monospace())
-                    .on_hover_text(&c.detail)
-                    .clicked()
-                {
-                    chosen = Some(k);
+            for (k, c) in comp.items.iter().take(SHOWN_COMPLETIONS).enumerate() {
+                let picked = pick.open && pick.at == k;
+                let b = egui::Button::new(RichText::new(&c.label).monospace().small()).selected(picked);
+                let r = ui.add(b).on_hover_text(&c.detail);
+                if r.clicked() {
+                    chosen = Some((byte, comp.clone(), k));
                 }
             }
         });
     }
-    if let Some(k) = chosen {
-        let c = &comp.items[k];
-        let text = &mut cx.u.settings.draft_text;
-        text.replace_range(comp.from..byte, &c.insert);
-        let at = text[..comp.from + c.insert.len()].chars().count();
-        cx.u.settings.draft_cursor = Some(at);
-        let mut st = out.state;
-        st.cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
-        st.store(ui.ctx(), id);
-        ui.ctx().memory_mut(|m| m.request_focus(id));
+    if let Some((byte, comp, k)) = chosen {
+        cx.u.settings.draft_pick = Default::default();
+        insert_completion(ui, cx, id, byte, &comp, k);
     }
+}
+
+/// The completions listed under the field (and picked from with the keys).
+const SHOWN_COMPLETIONS: usize = 16;
+
+/// Completion k put in the definition's text in place of what is written from where its word starts to the cursor
+/// (byte), the cursor after it, the field's focus kept.
+fn insert_completion(
+    ui: &mut egui::Ui,
+    cx: &mut Ctx,
+    id: egui::Id,
+    byte: usize,
+    comp: &wireskein_view::draft_text::Completions,
+    k: usize,
+) {
+    let Some(c) = comp.items.get(k) else {
+        return;
+    };
+    let text = &mut cx.u.settings.draft_text;
+    let byte = byte.min(text.len());
+    let from = comp.from.min(byte);
+    text.replace_range(from..byte, &c.insert);
+    let at = text[..from + c.insert.len()].chars().count();
+    cx.u.settings.draft_cursor = Some(at);
+    let mut st = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+    st.cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
+    st.store(ui.ctx(), id);
+    ui.ctx().memory_mut(|m| m.request_focus(id));
 }
 
 /// What the analysis settings keep while typed: a directory to add.
@@ -529,6 +712,8 @@ pub struct SettingsUi {
     pub draft_cursor: Option<usize>,
     /// why the last one applied was refused (shown under it; the fields kept)
     pub draft_error: Option<String>,
+    /// the completions picked from with the keys (`draft_text::Pick`)
+    pub draft_pick: wireskein_view::draft_text::Pick,
 }
 
 /// A draft's or a directory's table's lines (what it is, what it did on each bus, or why not), coloured.
@@ -606,6 +791,8 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     if changed {
         cx.run(Command::SetDefinitions(dirs));
     }
+    ui.separator();
+    marker_segments(ui, cx);
     ui.separator();
     drafts(ui, cx);
     ui.separator();

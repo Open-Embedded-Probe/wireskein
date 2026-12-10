@@ -26,11 +26,12 @@
 //!     wireskein-rs capture --source KIND:ADDRESS --channels ... --rate R --soft-trigger SPEC [--pretrigger N|T]
 //!                  (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
 //!     wireskein-rs --version
-//!     wireskein-rs --definitions DIR ... SUBCOMMAND ...   (a definitions directory's device packs, devices/)
+//!     wireskein-rs --definitions DIR ... SUBCOMMAND ...   (a definitions directory: devices/, protocols/, markers/)
 //!
-//! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify.
-//! Not here (Python's only, `wireskein`): gui, a definitions directory with declared protocols (protocols/*.toml)
-//! or marker dialects (markers/*.toml); capture from sigrok, of analog channels, or from a probe the Rust OEP
+//! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify;
+//! a definitions directory's protocol tables run by the core's `declared` after the engine, its marker dialects read
+//! as the apps read them (`wireskein_view::drafts::dialect_value`). Not here (Python's only, `wireskein`): gui;
+//! verify's checks of a protocol of one's own; capture from sigrok, of analog channels, or from a probe the Rust OEP
 //! client does not open (HID outside Linux, a line label).
 
 mod analyze;
@@ -45,34 +46,78 @@ use std::process::ExitCode;
 const PROG: &str = "wireskein-rs";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The `devices/` of each definitions directory given (WIRESKEIN_DEFINITIONS, then --definitions), set once by main.
-static DEVICE_DIRS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+/// What the definitions directories given hold (WIRESKEIN_DEFINITIONS, then --definitions), read once by main.
+pub struct Definitions {
+    /// each one's `devices/`
+    pub device_dirs: Vec<String>,
+    /// their protocol tables (`protocols/*.toml`, each directory's in its order: `{"path", "text"}`), read and
+    /// checked as they were added (Python's `plugins.add_definitions`)
+    pub tables: Vec<serde_json::Value>,
+    /// their marker dialects (`markers/*.toml`) after WireSkein's own, as `wireskein_analysis::segments::dialects`
+    /// takes them (Python's `markers.load_dialects`: one of the same name later in place of the one before); why
+    /// not, when one is not read (said by the subcommand that reads them, as Python's)
+    pub dialects: Result<serde_json::Value, String>,
+}
+
+impl Default for Definitions {
+    fn default() -> Self {
+        Definitions {
+            device_dirs: vec![],
+            tables: vec![],
+            dialects: Ok(wireskein_analysis::segments::heading()),
+        }
+    }
+}
+
+static DEFINITIONS: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
+
+/// The definitions directories' contents (none given: WireSkein's own alone).
+pub fn defs() -> &'static Definitions {
+    DEFINITIONS.get_or_init(Definitions::default)
+}
 
 /// The device pack directories of the definitions directories given (none: WireSkein's packs only).
 pub fn device_dirs() -> &'static [String] {
-    DEVICE_DIRS.get().map(|v| v.as_slice()).unwrap_or(&[])
+    &defs().device_dirs
 }
 
-/// The hints with the definitions directories' device packs (`device_dirs`, read by the Rust core beside
-/// `devices`); the hints as given when there are none (or the hints are not an object).
+/// The hints with what the definitions directories give the core: their device packs (`device_dirs`, read beside
+/// `devices`) and their protocol tables (`wireskein_core::declared::HINTS_KEY`, run after the engine); the hints as
+/// given when there are none (or the hints are not an object).
 pub fn with_device_dirs(hints: &serde_json::Value) -> serde_json::Value {
-    let dirs = device_dirs();
+    let d = defs();
+    let mut add = serde_json::Map::new();
+    if !d.device_dirs.is_empty() {
+        add.insert("device_dirs".into(), serde_json::json!(d.device_dirs));
+    }
+    if !d.tables.is_empty() {
+        add.insert(wireskein_core::declared::HINTS_KEY.into(), serde_json::json!(d.tables));
+    }
     match hints {
-        _ if dirs.is_empty() => hints.clone(),
-        serde_json::Value::Null => serde_json::json!({ "device_dirs": dirs }),
+        _ if add.is_empty() => hints.clone(),
+        serde_json::Value::Null => serde_json::Value::Object(add),
         serde_json::Value::Object(m) => {
             let mut m = m.clone();
-            m.insert("device_dirs".into(), serde_json::json!(dirs));
+            m.extend(add);
             serde_json::Value::Object(m)
         }
         _ => hints.clone(),
     }
 }
 
-/// What a definitions directory may hold here: device packs (devices/). Python's `plugins.add_definitions` refuses
-/// tables at its top; the declared protocols (protocols/*.toml) and marker dialects (markers/*.toml) are read by
-/// Python's wireskein only (Err((exit code, message))).
-fn definitions(dirs: &[String]) -> Result<Vec<String>, (u8, String)> {
+/// The marker dialects for a subcommand that reads marker lines (None: WireSkein's own alone); why not as its error.
+pub fn dialects() -> Result<Option<&'static serde_json::Value>, String> {
+    match &defs().dialects {
+        Ok(v) if v.as_object().is_some_and(|m| m.len() > 1) => Ok(Some(v)),
+        Ok(_) => Ok(None),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+/// What the definitions directories hold, read (Python's `plugins.add_definitions` and what reads them): tables at
+/// a directory's top are refused, the protocol tables read and checked at once (one in error, or a name declared
+/// twice, refuses them all: exit 1), the marker dialects read when a subcommand reads marker lines.
+fn definitions(dirs: &[String]) -> Result<Definitions, String> {
     let tomls = |d: &std::path::Path| -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(d)
             .into_iter()
@@ -85,7 +130,11 @@ fn definitions(dirs: &[String]) -> Result<Vec<String>, (u8, String)> {
         v.sort();
         v
     };
-    let mut out: Vec<String> = vec![];
+    let mut out = Definitions::default();
+    let mut seen: Vec<std::path::PathBuf> = vec![];
+    let mut names: Vec<(String, String)> = vec![];
+    let mut dialects = wireskein_analysis::segments::heading();
+    let mut dialect_err = None;
     for d in dirs {
         let p = std::path::Path::new(d);
         let Ok(p) = p
@@ -93,35 +142,61 @@ fn definitions(dirs: &[String]) -> Result<Vec<String>, (u8, String)> {
             .map_err(|_| ())
             .and_then(|p| if p.is_dir() { Ok(p) } else { Err(()) })
         else {
-            return Err((1, format!("{d}: not a directory")));
+            return Err(format!("{d}: not a directory"));
         };
         let top = tomls(&p);
         if !top.is_empty() {
-            return Err((
-                1,
-                format!(
-                    "{d}: protocol tables at its top ({}): a protocol on the wire itself is part of WireSkein's \
-                     analysis engine, not an extension point (docs/protocols.md §5)",
-                    top.join(", ")
-                ),
+            return Err(format!(
+                "{d}: protocol tables at its top ({}): a protocol on the wire itself is part of WireSkein's \
+                 analysis engine, not an extension point (docs/protocols.md §5)",
+                top.join(", ")
             ));
         }
-        for (sub, what) in [("protocols", "declared protocols"), ("markers", "marker dialects")] {
-            if !tomls(&p.join(sub)).is_empty() {
-                return Err((
-                    2,
-                    format!("--definitions {d}: {what} ({sub}/*.toml) are read by Python's wireskein only"),
-                ));
+        // (a directory given twice is read once, as Python's)
+        if seen.contains(&p) {
+            continue;
+        }
+        seen.push(p.clone());
+        for f in tomls(&p.join("protocols")) {
+            let path = p.join("protocols").join(&f);
+            let at = path.to_string_lossy().to_string();
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{at}: {e}"))?;
+            let t = wireskein_core::declared::Declared::parse(&text, &at)?;
+            if let Some((_, before)) = names.iter().find(|(n, _)| *n == t.name) {
+                return Err(format!("{at}: {} is declared twice ({before})", t.name));
+            }
+            names.push((t.name.clone(), at.clone()));
+            out.tables.push(serde_json::json!({"path": at, "text": text}));
+        }
+        for f in tomls(&p.join("markers")) {
+            let path = p.join("markers").join(&f);
+            let at = path.to_string_lossy().to_string();
+            let got = std::fs::read_to_string(&path)
+                .map_err(|e| format!("{at}: {e}"))
+                .and_then(|text| wireskein_view::drafts::dialect_value(&f, &text).map_err(|e| format!("{at}: {e}")));
+            match got {
+                Ok((name, v)) => {
+                    if let Some(m) = dialects.as_object_mut() {
+                        m.insert(name, v);
+                    }
+                }
+                Err(e) => {
+                    dialect_err.get_or_insert(e);
+                }
             }
         }
         let dev = p.join("devices");
         if dev.is_dir() {
             let dev = dev.to_string_lossy().to_string();
-            if !out.contains(&dev) {
-                out.push(dev);
+            if !out.device_dirs.contains(&dev) {
+                out.device_dirs.push(dev);
             }
         }
     }
+    out.dialects = match dialect_err {
+        Some(e) => Err(e),
+        None => Ok(dialects),
+    };
     Ok(out)
 }
 
@@ -351,11 +426,11 @@ fn help() {
     println!("WireSkein's command line in Rust: the subcommands of `wireskein` with the same arguments and output.");
     println!(
         "--definitions DIR (repeatable, before the subcommand; WIRESKEIN_DEFINITIONS too): a definitions directory's \
-         device packs (devices/)."
+         device packs (devices/), protocol tables (protocols/) and marker dialects (markers/)."
     );
     println!(
-        "Python's only (use `wireskein`): gui, declared protocols and marker dialects of --definitions; capture of \
-         analog or sigrok."
+        "Python's only (use `wireskein`): gui, verify's checks of a protocol of one's own; capture of analog or \
+         sigrok."
     );
 }
 
@@ -439,12 +514,17 @@ fn main() -> ExitCode {
             break;
         }
     }
+    if !defs.is_empty() {
+        // (through the environment too, as Python's: what reads it after, the verify's protocols of one's own)
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        // SAFETY: before any thread is started
+        unsafe { std::env::set_var("WIRESKEIN_DEFINITIONS", defs.join(sep)) };
+    }
     match definitions(&defs) {
         Ok(d) => {
-            DEVICE_DIRS.set(d).ok();
+            DEFINITIONS.set(d).ok();
         }
-        Err((2, e)) => return usage_error("", &e),
-        Err((_, e)) => {
+        Err(e) => {
             eprintln!("{PROG}: {e}");
             return ExitCode::FAILURE;
         }

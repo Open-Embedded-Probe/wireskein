@@ -640,7 +640,7 @@ pub fn analyze(
     loop {
         let (p, w) = tried.last().unwrap();
         let view = view_of(w, rate, p.b - p.a)?;
-        let (claims, _) = wireskein_core::analyze_full(&view, hints);
+        let (claims, _) = crate::analyze_full(&view, hints);
         let docs: Vec<Value> = claims
             .iter()
             .filter_map(|c| {

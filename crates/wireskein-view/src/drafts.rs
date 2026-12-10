@@ -53,6 +53,43 @@ pub const FORMAT: &str = "wireskein-tables/1";
 pub const HINTS_KEY: &str = "protocol_tables";
 /// The key of analyze's hints the marker dialects ride in, as the tables do.
 pub const DIALECTS_KEY: &str = "marker_dialects";
+/// The key of analyze's hints the marker stream chosen rides in (`MarkerStream`), as the dialects do.
+pub const STREAM_KEY: &str = "marker_stream";
+/// The key of analyze's hints the one segment analysed rides in (its path, a glob as `analyze --segment` takes).
+pub const SEGMENT_KEY: &str = "segment";
+
+/// The marker stream chosen on the screen (`wireskein segments --markers '{"pin", "dialect"}'`): the UART line its
+/// marker lines are on and the dialect they are read with, each None to be found (the one whose lines match most).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkerStream {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<String>,
+}
+
+impl MarkerStream {
+    /// As `segments::find` takes it.
+    pub fn hint(&self) -> Value {
+        json!({"pin": self.pin, "dialect": self.dialect})
+    }
+}
+
+/// The marker stream chosen, taken out of analyze's hints.
+pub fn take_stream(hints: &mut Value) -> Option<MarkerStream> {
+    hints
+        .as_object_mut()
+        .and_then(|m| m.remove(STREAM_KEY))
+        .and_then(|v| serde_json::from_value(v).ok())
+}
+
+/// The segment analysed, taken out of analyze's hints.
+pub fn take_segment(hints: &mut Value) -> Option<String> {
+    hints
+        .as_object_mut()
+        .and_then(|m| m.remove(SEGMENT_KEY))
+        .and_then(|v| v.as_str().map(String::from))
+}
 /// The actions of a marker dialect's lines (docs/markers.md §4).
 pub const ACTIONS: [&str; 5] = ["heading", "begin", "end", "point", "attr"];
 /// The buses a protocol table rides on (Python's `_declared`: byte streams, frames, a UART pair).
@@ -271,6 +308,21 @@ fn dialect_json(doc: &toml::Table) -> Result<wireskein_analysis::segments::Diale
         .ok_or_else(|| "no dialect".to_string())
 }
 
+/// A marker dialect's text, a file `name` of a definitions directory's `markers/`, checked as one written here is
+/// (`check`: its format, `owner.name`, its markers' actions, its patterns Rust's regex reads) -> its name and its
+/// table as `wireskein_analysis::segments::dialects` takes it (the command line's `--definitions DIR`); else why not
+/// (without the place).
+pub fn dialect_value(name: &str, text: &str) -> Result<(String, Value), String> {
+    let place = format!("markers/{name}");
+    let strip = |e: String| e.strip_prefix(&format!("{place}: ")).map(String::from).unwrap_or(e);
+    let n = match check(&place, text).map_err(strip)? {
+        DraftKind::Markers { name } => name,
+        _ => return Err("not a marker dialect".into()),
+    };
+    let doc: toml::Table = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    Ok((n, serde_json::to_value(&doc).map_err(|e| e.to_string())?))
+}
+
 /// The marker dialects among the drafts (those checked).
 pub fn dialects(drafts: &[DefinitionFile]) -> Vec<DefinitionFile> {
     drafts
@@ -320,27 +372,34 @@ pub struct MarkersFound {
     pub segments: usize,
     /// the problems the segments have (not closed, an end of another's; docs/markers.md §1)
     pub problems: usize,
+    /// the segments in order, each before its children (the list the screen offers to analyse one of)
+    #[serde(default)]
+    pub list: Vec<SegmentRow>,
+    /// the stream as asked for (`MarkerStream`; None: found as the lines match most)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<MarkerStream>,
 }
 
-/// The marker dialects run on an analysis document's first part (in place): WireSkein's `heading` and these (in
-/// their order; one whose name came before refused) given to `segments::find` over the part's UART buses (their
-/// `bytes` and `baud`, as `wireskein segments` reads them); the segments of the stream found put on its bus as layers,
-/// one a level (`"<dialect> <level>"`, each segment a message from the end of its marker line to the start of the one
-/// that closes it, its path as its text, `warn` with its problems); what was done kept as the part's `"segments"`.
-pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_ticks: i64) {
+/// A segment of the stream found, as listed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SegmentRow {
+    /// its path (`analyze --segment PATH`)
+    pub path: String,
+    /// how deep (1: at the top)
+    pub depth: usize,
+    /// ticks from the end of its marker line to the start of the one closing it
+    pub s: i64,
+    pub e: i64,
+    /// its problems (not closed, an end of another's)
+    pub problems: usize,
+}
+
+/// The marker dialects given read as the segments take them: WireSkein's `heading` first, then these in their order
+/// (one whose name came before refused), with what became of each.
+pub fn dialects_read(dialects: &[DefinitionFile]) -> (Vec<wireskein_analysis::segments::Dialect>, Vec<DialectRead>) {
     use wireskein_analysis::segments;
-    if dialects.is_empty() {
-        return;
-    }
-    let Some(part) = doc
-        .get_mut("parts")
-        .and_then(|p| p.as_array_mut())
-        .and_then(|a| a.first_mut())
-    else {
-        return;
-    };
     let mut ds = segments::dialects(&segments::heading()).unwrap_or_default();
-    let mut run = MarkersRun::default();
+    let mut said = vec![];
     for f in dialects {
         let got = check(place(&f.path), &f.text).and_then(|_| {
             let doc: toml::Table = toml::from_str(&f.text).map_err(|e| e.message().to_string())?;
@@ -350,7 +409,7 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
                 false => Ok(d),
             }
         });
-        run.dialects.push(match got {
+        said.push(match got {
             Ok(d) => {
                 let r = DialectRead {
                     path: f.path.clone(),
@@ -367,6 +426,41 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
             },
         });
     }
+    (ds, said)
+}
+
+/// The marker dialects run on an analysis document's first part (in place): WireSkein's `heading` and these (in
+/// their order; one whose name came before refused) given to `segments::find` over the part's UART buses (their
+/// `bytes` and `baud`, as `wireskein segments` reads them); the segments of the stream found put on its bus as layers,
+/// one a level (`"<dialect> <level>"`, each segment a message from the end of its marker line to the start of the one
+/// that closes it, its path as its text, `warn` with its problems); what was done kept as the part's `"segments"`.
+/// Nothing is done without a dialect given (`markers_with` for a stream chosen).
+pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_ticks: i64) {
+    markers_with(doc, dialects, None, tick_hz, n_ticks);
+}
+
+/// `markers_on` with the marker stream chosen on the screen (`MarkerStream`: its line, its dialect; WireSkein's
+/// `heading` read then even with no dialect given) -> the stream found (its tree), for a segment of it.
+pub fn markers_with(
+    doc: &mut Value,
+    dialects: &[DefinitionFile],
+    stream: Option<&MarkerStream>,
+    tick_hz: f64,
+    n_ticks: i64,
+) -> Option<wireskein_analysis::segments::Found> {
+    use wireskein_analysis::segments;
+    if dialects.is_empty() && stream.is_none() {
+        return None;
+    }
+    let part = doc
+        .get_mut("parts")
+        .and_then(|p| p.as_array_mut())
+        .and_then(|a| a.first_mut())?;
+    let (ds, said) = dialects_read(dialects);
+    let mut run = MarkersRun {
+        dialects: said,
+        found: None,
+    };
     let claims = part["claims"].as_array().cloned().unwrap_or_default();
     let empty = Map::new();
     let at: Vec<usize> = (0..claims.len())
@@ -386,12 +480,15 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
             params: claims[i]["params"].as_object().unwrap_or(&empty),
         })
         .collect();
-    if let Some(f) = segments::find(&us, &ds, tick_hz, n_ticks, None)
+    let hint = stream.map(|s| s.hint());
+    let found = segments::find(&us, &ds, tick_hz, n_ticks, hint.as_ref());
+    if let Some(f) = &found
         && let Some(k) = us.iter().position(|u| u.pin == f.pin).map(|j| at[j])
     {
         let d = &ds[f.dialect];
         let t = &f.tree;
         let mut levels: Vec<(String, Vec<Value>)> = vec![];
+        let mut list = vec![];
         for i in t.walk().into_iter().filter(|&i| t.segs[i].kind != "root") {
             let g = &t.segs[i];
             let level = match &g.level {
@@ -412,6 +509,19 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
                 m["level"] = json!("warn");
                 m["issues"] = json!(g.issues);
             }
+            let mut depth = 0;
+            let mut up = g.parent;
+            while let Some(u) = up {
+                depth += 1;
+                up = t.segs[u].parent;
+            }
+            list.push(SegmentRow {
+                path: path.clone(),
+                depth,
+                s: g.begin,
+                e: end,
+                problems: g.issues.len(),
+            });
             match levels.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, v)) => v.push(m),
                 None => levels.push((name, vec![m])),
@@ -430,9 +540,75 @@ pub fn markers_on(doc: &mut Value, dialects: &[DefinitionFile], tick_hz: f64, n_
             markers: f.markers,
             segments: t.segs.len() - 1,
             problems: t.segs.iter().map(|s| s.issues.len()).sum(),
+            list,
+            asked: stream.cloned(),
         });
     }
     part["segments"] = serde_json::to_value(&run).unwrap_or(Value::Null);
+    found
+}
+
+/// The analysis of one segment of the stream found (`analyze --segment PATH`, its first match): the part's claims
+/// made again over its ticks only (`claims`: the core's, shaped in "all" mode with that window), each keeping what
+/// was put on the whole one (its score, margin and verdict as the tables raised them, the tables' and the segments'
+/// layers); the part's `window` and `segment` as the command line gives them. -> why not, when no segment matches.
+pub fn segment_on(
+    doc: &mut Value,
+    found: Option<&wireskein_analysis::segments::Found>,
+    path: &str,
+    windowed: &dyn Fn((i64, i64)) -> Vec<Value>,
+    n_ticks: i64,
+) -> Result<(), String> {
+    let f = found.ok_or("no marker stream found (give --markers)")?;
+    let Some(&h) = f.tree.select(path).first() else {
+        return Err(format!(
+            "no segment matches {}; see: wireskein segments CAPTURE",
+            wireskein_io::j::py_str_repr(path)
+        ));
+    };
+    let s = &f.tree.segs[h];
+    let w = (s.begin, s.end.unwrap_or(n_ticks));
+    let mut cs = windowed(w);
+    let Some(part) = doc
+        .get_mut("parts")
+        .and_then(|p| p.as_array_mut())
+        .and_then(|a| a.first_mut())
+    else {
+        return Ok(());
+    };
+    for (c, whole) in cs.iter_mut().zip(part["claims"].as_array().into_iter().flatten()) {
+        for k in ["score", "margin", "verdict"] {
+            if let Some(v) = whole.get(k) {
+                c[k] = v.clone();
+            }
+        }
+        if let (Some(lay), Some(all)) = (c["layers"].as_object_mut(), whole["layers"].as_object()) {
+            for (k, v) in all {
+                if !lay.contains_key(k) {
+                    lay.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    part["claims"] = Value::Array(cs);
+    part["window"] = json!([w.0, w.1]);
+    part["segment"] = json!({"path": f.tree.path(h), "raw": s.raw, "issues": s.issues});
+    Ok(())
+}
+
+/// The dialects given as `wireskein_analysis::segments::dialects` takes them (WireSkein's `heading` first; one whose
+/// name came before left out, as `markers_on` refuses it).
+pub fn dialects_value(dialects: &[DefinitionFile]) -> Value {
+    let mut m = wireskein_analysis::segments::heading();
+    for f in dialects {
+        let name = f.path.rsplit('/').next().unwrap_or(&f.path);
+        if let (Ok((n, v)), Some(o)) = (dialect_value(name, &f.text), m.as_object_mut())
+            && !o.contains_key(&n)
+        {
+            o.insert(n, v);
+        }
+    }
+    m
 }
 
 /// What a dialect did on a part, as its row says it.

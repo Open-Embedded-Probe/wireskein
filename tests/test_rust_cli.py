@@ -979,7 +979,165 @@ def test_definitions_device_packs(env, tmp_path):
     assert (p[1], p[2]) == (r[1], r[2]) and "ACME30" in r[0]
     assert _keys(packs_in_any_order(_json(p[0]))) == _keys(packs_in_any_order(_json(r[0])))
     env.setenv("WIRESKEIN_DEFINITIONS", "")
-    # declared protocols: Python's only
+    # declared protocols beside the packs: read by both (gui-study §18.150)
     p = definitions_dir(tmp_path / "p", protocols=True)
-    got = rs("--definitions", p, "analyze", f)
-    assert got[2] == 2 and "protocols/*.toml" in got[1] and got[0] == ""
+    _defs_same(env, p, "analyze", f, "--depth", "device")
+
+
+# ---------------- protocol tables and marker dialects of --definitions DIR (gui-study §18.150) ----------------
+
+PROTOCOL_EXAMPLES = sorted((ROOT / "examples" / "protocols").glob("*.wireskein"))
+TABLES_ANALYZE = [[], ["--mode", "all"], ["--select", "*.final"], ["--select", "uart.examples.*", "spi.*"],
+                  ["--mode", "select"], ["--depth", "frames"], ["--depth", "transport"], ["--depth", "device"],
+                  ["--window", "0.05", "0.2"], ["--hint", "uart"]]
+
+
+@engine
+@pytest.mark.parametrize("args", TABLES_ANALYZE, ids=" ".join)
+@pytest.mark.parametrize("f", PROTOCOL_EXAMPLES, ids=lambda f: f.name)
+def test_definitions_protocol_tables_analyze(env, f, args):
+    """`--definitions examples analyze` (its protocol tables: frames on UART and SPI, lines on a UART pair, frames in
+    CAN and LIN frames, each sent by an OEP probe's ESP-IDF drivers) as Python's: the tables' layers, the final
+    reading a table that holds, the buses raised, a pair's relation (Python's upper stage over the Rust engine's
+    claims, wireskein-rs's the core's `declared`)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    doc = _defs_same(env, ROOT / "examples", "analyze", f.relative_to(ROOT), *args)
+    if not args:
+        names = {k for p in doc["parts"] for c in p["claims"] for k in c.get("result", {})}
+        names |= {r["protocol"] for p in doc["parts"] for r in p.get("relations", [])}
+        assert any(n.startswith("examples.") for n in names), names
+
+
+@engine
+@pytest.mark.parametrize("f", PROTOCOL_EXAMPLES, ids=lambda f: f.name)
+def test_definitions_protocol_tables_annotate_decode(env, tmp_path, f):
+    """annotate (its rows, and --save) and decode (a spec's bus read with the tables) with a definitions directory's
+    protocol tables as Python's."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    ex = ROOT / "examples"
+    _defs_same(env, ex, "annotate", f.relative_to(ROOT))
+    a, b = tmp_path / "a.wireskein", tmp_path / "b.wireskein"
+    shutil.copy(f, a)
+    shutil.copy(f, b)
+    from wireskein import plugins
+    env.setenv("WIRESKEIN_DEFINITIONS", "")
+    try:
+        p = py("--definitions", ex, "annotate", a, "--save")
+    finally:
+        plugins.remove_definitions(ex)
+        os.environ["WIRESKEIN_DEFINITIONS"] = ""
+    assert p == rs("--definitions", ex, "annotate", b, "--save")
+    assert json.loads(fileformat.get(a, "decode/annotations.json")) == json.loads(
+        fileformat.get(b, "decode/annotations.json"))
+    claims = _json(rs("analyze", f.relative_to(ROOT))[0])["parts"][0]["claims"]
+    for c in claims:
+        if c.get("bus"):
+            continue
+        spec = json.dumps({"buses": [{"protocol": c["protocol"], "pins": c["roles"]}]})
+        _defs_same(env, ex, "decode", f.relative_to(ROOT), "--spec", spec)
+
+
+def _cases(tmp_path) -> Path:
+    """A UART of marker lines in a dialect of one's own (docs/markers.md §4's: CASE_BEGIN / PHASE / RESULT /
+    CASE_END, a case not closed by its own end), encoded here, beside a UART of plain text lines."""
+    from fractions import Fraction
+    from test_rust_parts import _uart_edges
+    from wireskein import capture
+    e, t = _uart_edges(b"boot\nCASE_BEGIN alpha\nPHASE p1\nPING\nPHASE p2\nRESULT 42\nCASE_END alpha\n"
+                       b"CASE_BEGIN beta\nPHASE q\nCASE_END gamma\nbye\n")
+    other, t2 = _uart_edges(b"x=1\ny=2\nz=3\n" * 3, baud=9600, t=500.0)
+    n = int(max(t, t2)) + 400
+    cap = capture.Capture(Fraction(2_000_000), [capture.Part(n, [capture.logic("TX", 1, e, n),
+                                                                 capture.logic("LOG", 1, other, n)])])
+    return capture.write(tmp_path / "cases.wireskein", cap)
+
+
+def _dialect_dir(root: Path, name: str = "my.cases") -> Path:
+    """A definitions directory of one marker dialect (docs/markers.md §4's, named `name`)."""
+    d = root / "markers_defs"
+    (d / "markers").mkdir(parents=True)
+    (d / "markers" / "cases.toml").write_text(f"""format = "wireskein-marker-dialect/1"
+
+[dialect]
+name = "{name}"
+levels = ["case", "phase"]
+
+[[marker]]
+pattern = '^CASE_BEGIN (?P<name>.+)$'
+action = "begin"
+level = "case"
+
+[[marker]]
+pattern = '^CASE_END (?P<name>.+)$'
+action = "end"
+level = "case"
+
+[[marker]]
+pattern = '^PHASE (?P<name>\\S+)'
+action = "point"
+level = "phase"
+
+[[marker]]
+pattern = '^RESULT (?P<value>.+)$'
+action = "attr"
+key = "result"
+""")
+    return d
+
+
+@engine
+@pytest.mark.parametrize("args", [["segments"], ["segments", "--results"], ["segments", "--events"],
+                                  ["segments", "--markers", '{"pin": "TX", "dialect": "my.cases"}'],
+                                  ["analyze", "--segment", "alpha"], ["analyze", "--segment", "beta/q", "--events"],
+                                  ["analyze", "--segment", "*p2", "--mode", "all"], ["analyze"]], ids=" ".join)
+def test_definitions_marker_dialects(env, tmp_path, args):
+    """A definitions directory's marker dialect read by segments and analyze --segment as Python's (the dialects
+    after WireSkein's heading, the stream the one whose lines match most)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _cases(tmp_path)
+    d = _dialect_dir(tmp_path)
+    doc = _defs_same(env, d, args[0], f, *args[1:])
+    if args == ["segments"]:
+        assert doc["marker"]["dialect"] == "my.cases" and doc["marker"]["pin"] == "TX"
+        assert [s["path"] for s in doc["segments"]] == ["alpha", "beta"]
+
+
+@engine
+def test_definitions_in_error_as_python(env, tmp_path):
+    """A table in error refuses the directory (exit 1, said as Python's: its path and why); a name declared twice;
+    a dialect in error is said by what reads the marker lines (exit 1), not by what does not."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = (ROOT / "examples" / "protocols" / "demo_link_p4.wireskein").relative_to(ROOT)
+    bad = tmp_path / "bad"
+    (bad / "protocols").mkdir(parents=True)
+    (bad / "protocols" / "x.toml").write_text('format = "wireskein-protocol/1"\nname = "x"\nover = ["uart"]\n')
+    twice = tmp_path / "twice"
+    (twice / "protocols").mkdir(parents=True)
+    link = (ROOT / "examples" / "protocols" / "demo_link.toml").read_text()
+    for k in ("a", "b"):
+        (twice / "protocols" / f"{k}.toml").write_text(link)
+    from wireskein import plugins
+    for d in (bad, twice):
+        env.setenv("WIRESKEIN_DEFINITIONS", "")
+        try:
+            p = py("--definitions", d, "analyze", f)
+        finally:
+            plugins.remove_definitions(d)
+            os.environ["WIRESKEIN_DEFINITIONS"] = ""
+        r = rs("--definitions", d, "analyze", f)
+        assert p[2] == r[2] == 1 and p[0] == r[0] == "", (p, r)
+        assert p[1].split(": ", 1)[1] == r[1].split(": ", 1)[1], (p[1], r[1])
+    # a dialect whose name has no owner: segments refuses it, analyze without a segment does not read it
+    d = _dialect_dir(tmp_path / "n", name="cases")
+    c = _cases(tmp_path)
+    for args in (["segments", c], ["analyze", c]):
+        env.setenv("WIRESKEIN_DEFINITIONS", "")
+        try:
+            p = py("--definitions", d, *args)
+        finally:
+            plugins.remove_definitions(d)
+            os.environ["WIRESKEIN_DEFINITIONS"] = ""
+        r = rs("--definitions", d, *args)
+        assert p[2] == r[2], (args, p[1:], r[1:])
+        if p[2]:
+            assert "owner.name" in p[1] and "owner.name" in r[1], (p[1], r[1])
