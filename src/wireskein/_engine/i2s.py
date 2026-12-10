@@ -279,7 +279,14 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     words = (cells.astype(np.int64) << np.arange(bits - 1, -1, -1)).sum(2)
     words = np.where(words >= 1 << (bits - 1), words - (1 << bits), words)
     frames = [{"s": int(t[st]), "slots": [int(w) for w in row]} for st, row in zip(s.tolist(), words.tolist())]
-    m = {"slot": slot, "regular": regular, "slots": int(len(s) * n_slots), "bits": bits, "frame": frame}
+    # FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
+    # the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,
+    # frames nothing (audio-302: a PWM at 280.006 bits a period, active 18 bits, read as 35 slots of 8 bits beside the
+    # real FS of 8 slots of 32; rust plan notes §77)
+    width = min(hi, lo)
+    usual_fs = width <= 2 or abs(width - slot) <= 1 or abs(width - frame / 2) <= 1
+    m = {"slot": slot, "regular": regular, "slots": int(len(s) * n_slots), "bits": bits, "frame": frame,
+         "usual_fs": usual_fs}
     params = {"format": "tdm", "slot_bits": slot, "word_bits": bits, "slots_per_frame": n_slots, "offset": off,
               "fs_active": int(active), **({"justify": "right"} if right else {}),
               **({"format_assumed": True} if assumed else {})}
@@ -323,8 +330,9 @@ class I2sPlugin:
                 runs_on = 1.0 if nb <= max(I2S_BURSTS, len(frames)) else len(frames) / nb
                 # and an I2S slot is a usual length (16, 18, 20, 24 or 32 bits): another is a bit clock that lost or
                 # gained periods (bounces rebuilt into a grid: 28-bit slots of 15-bit words where 32 / 16 were sent,
-                # 2026-11-22, synth-protocols-177 with bounces)
-                usual = 1.0 if params.get("format") == "tdm" or params.get("slot_bits") in I2S_SLOTS_USUAL \
+                # 2026-11-22, synth-protocols-177 with bounces); a TDM frame sync a usual shape (read_tdm's usual_fs)
+                tdm = params.get("format") == "tdm"
+                usual = 1.0 if (m.pop("usual_fs") if tdm else params.get("slot_bits") in I2S_SLOTS_USUAL) \
                     else I2S_ODD_SLOT
                 score = m["regular"] * q * (0.5 + 0.5 * clk) * (0.5 + 0.5 * pair) * tv * own * runs_on * usual
                 m.update(clk=clk, pair=pair, square_words=tv, own_clock=own, runs_on=runs_on, usual_slot=usual)

@@ -140,6 +140,8 @@ struct Read {
     slots: usize,
     bits: usize,
     params: Map<String, Value>,
+    // (its slot (I2S) or its frame sync (TDM) a usual shape: `read`'s `usual`)
+    usual: bool,
 }
 
 /// The commonest length between a sync's changes (`at`: their places among the sampling edges `t`) and the share of
@@ -262,6 +264,7 @@ fn read_i2s(t: &[i64], ws: &[u8], sd: &[u8], ws_edges: &[i64]) -> Option<Read> {
         slots: s_.len(),
         bits,
         params,
+        usual: SLOTS_USUAL.contains(&slot),
     })
 }
 
@@ -370,6 +373,12 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
         vals.extend(&words);
         frames.push(json!({ "s": t[x], "slots": words }));
     }
+    // FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
+    // the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,
+    // frames nothing (audio-302: a PWM at 280.006 bits a period, active 18 bits, read as 35 slots of 8 bits beside the
+    // real FS of 8 slots of 32; Python's read_tdm usual_fs, rust plan notes §77)
+    let width = mh.min(ml);
+    let usual = width <= 2.0 || (width - slot as f64).abs() <= 1.0 || (width - frame as f64 / 2.0).abs() <= 1.0;
     let mut params = Map::new();
     params.insert("format".into(), json!("tdm"));
     params.insert("slot_bits".into(), json!(slot));
@@ -390,6 +399,7 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
         slots: s.len() * n_slots,
         bits,
         params,
+        usual,
     })
 }
 
@@ -465,13 +475,7 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             } else {
                 r.frames.len() as f64 / nb as f64
             };
-            let tdm = r.params["format"] == "tdm";
-            let slot = r.params["slot_bits"].as_u64().unwrap() as usize;
-            let usual = if tdm || SLOTS_USUAL.contains(&slot) {
-                1.0
-            } else {
-                ODD_SLOT
-            };
+            let usual = if r.usual { 1.0 } else { ODD_SLOT };
             let own = own_clock(view, g.clock, &[lines[wi].name, lines[si].name]);
             let score = r.regular * q * (0.5 + 0.5 * pair) * tv * runs_on * usual * own;
             if best.as_ref().is_some_and(|b| b.score >= score) {

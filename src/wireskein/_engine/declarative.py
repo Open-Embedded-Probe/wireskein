@@ -343,8 +343,7 @@ def data_held(e: dict) -> dict[str, float] | None:
 
 STATIC_SHARE = 0.95        # ... one value this share of every data pin's words at least
 STATIC_DATA = 0.1          # a reading whose words are all one value keeps this share of its score
-SELECT_WINDOWS_MIN = 4     # a select's windows at least for the share holding transfers to count
-SELECT_USED = 0.5          # ... and the share of them holding one, at least, for a whole score
+SELECT_USED = 0.5          # a select's windows, the share of them holding a transfer at least, for a whole score
 
 
 def clock_hz(e: dict) -> float | None:
@@ -882,10 +881,11 @@ class DeclarativePlugin:
             evidence["select_boundary"] = b
             # a select moves for its transfers: a line with many selections holding none (a random line, one of
             # whose windows held all of a JTAG's scans by chance: 2026-11-21, synth-protocols-534) is no select
-            # (its windows at either level, inside the capture, that hold any change of the clock)
+            # (its windows at either level that hold any change of the clock, those the capture cuts too, however few:
+            # the Rust core's select_used - a random line's three windows, one holding all of a TDM bus's clock, read
+            # as its select with 801 bytes in one frame, audio-98 + bounce:0.1, rust plan notes §77)
             sch = c.cap.channel(sb.select)
             st, ln, lv = sch.runs(c.cap.n_samples)
-            st, ln, lv = st[1:-1], ln[1:-1], lv[1:-1]
             ce = np.asarray(c.cap.channel(sb.clock).edges)
             held = (np.searchsorted(ce, st + ln) - np.searchsorted(ce, st)) > 0
             # (windows shorter than a clock period holding none are the line's bounces or spikes, not selections)
@@ -896,7 +896,7 @@ class DeclarativePlugin:
             best = max(((int(held[lv == L].sum()), int(((lv == L) & real).sum())) for L in (0, 1)),
                        key=lambda x: (x[0] / max(1, x[1]), x[0]))
             used, windows = best
-            if windows >= SELECT_WINDOWS_MIN and used < SELECT_USED * windows:
+            if used < SELECT_USED * windows:
                 score *= used / (SELECT_USED * windows)
                 evidence["select_used"] = used / windows
         if "degenerate" in terms:

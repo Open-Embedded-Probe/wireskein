@@ -1118,7 +1118,10 @@ fn read(
     // traffic leaves margins of their own; an end the capture cuts tells nothing)
     // (a window the capture cut, holding a bit or so of its transfer, a selection of the select's as well: its
     // windows two, no lone window)
-    let single = if cs.is_some() && counts.len() + cut_windows < 2 {
+    // (nor do windows the capture cuts, every one: a line busy for a while in the middle of the capture and idle
+    // before and after frames all the traffic in its two windows, one from the capture's start and one to its end,
+    // with no selection of its own seen whole - another I2C's SCL, mixed-189 + xtalk:0.3:01, rust plan notes §77)
+    let single = if cs.is_some() && (counts.len() + cut_windows < 2 || cut.iter().all(|&c| c)) {
         let held: Vec<&(i64, i64)> = w
             .iter()
             .filter(|&&(a, b)| ck.edges.partition_point(|&x| x < b) > ck.edges.partition_point(|&x| x < a))
