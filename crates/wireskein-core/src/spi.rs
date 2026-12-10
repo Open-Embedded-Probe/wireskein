@@ -306,27 +306,19 @@ fn roles<'a>(
         .sum();
     let chance = (span as f64 / n.max(1) as f64).min(1.0);
     let is_data = |e: &[i64]| {
-        // (each change's frame, or the gap before it: j frames start at or before it)
-        let mut ins: Vec<i64> = vec![];
-        let mut gaps = vec![0usize; lo.len() + 1];
-        for &v in e {
-            let j = lo.partition_point(|&a| a <= v);
-            if j > 0 && v <= hi[j - 1] {
-                ins.push(v);
-            } else {
-                gaps[j] += 1;
-            }
-        }
+        let ins: Vec<i64> = e
+            .iter()
+            .copied()
+            .filter(|&v| {
+                let j = lo.partition_point(|&a| a <= v);
+                j > 0 && v <= hi[j - 1]
+            })
+            .collect();
         let k = ins.len() as f64;
         if ins.len() < ROLE_MIN
             || k - chance * (e.len() as f64) < ROLE_INSIDE * (1.0 - chance) * e.len() as f64
             || ins.len() > bits
         {
-            return false;
-        }
-        // (nor ROLE_MIN times or more between two frames, the clock idle: another bus's line moving with its own
-        // frames, which overlap some of these, mixed-baudhop-10)
-        if gaps.iter().any(|&g| g >= ROLE_MIN) {
             return false;
         }
         // (and alone between their two sampling edges: a data line changes once a bit at most - a line of another

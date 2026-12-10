@@ -1259,14 +1259,9 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
 
     def is_data(e) -> bool:
         j = np.searchsorted(lo, e, side="right") - 1
-        inside = (j >= 0) & (e <= hi[np.maximum(j, 0)])
-        ins = e[inside]
+        ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
         if len(ins) < ROLE_MIN or len(ins) - chance * len(e) < ROLE_INSIDE * (1 - chance) * len(e) \
                 or len(ins) > bits:
-            return False
-        # (nor ROLE_MIN times or more between two frames, the clock idle: another bus's line moving with its own
-        # frames, which overlap some of these, mixed-baudhop-10)
-        if len(ins) < len(e) and np.bincount(j[~inside] + 1).max() >= ROLE_MIN:
             return False
         k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
         d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))

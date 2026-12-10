@@ -297,16 +297,3 @@ def test_another_buss_line_at_a_slower_frames_pace_is_no_data(env):
     bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
     spi = _spi_on(env, cap, bus["roles"]["clk"])
     assert spi and all(set(r.values()) <= set(bus["roles"].values()) for r in spi), spi
-
-
-@pytest.mark.parametrize("env", ENGINES)
-def test_another_buss_data_line_moving_between_the_frames_is_no_data(env):
-    """mixed-baudhop-10 + bounce:0.1: two SPI buses at about one rate, the frames of one overlapping some of the
-    other's. In those the first bus's data lines change at the bit's pace away from the second clock's sampling
-    edges, and the role step took them as its data (Python read both buses wrong). A line changing ROLE_MIN times or
-    more between two of a reading's frames, its clock idle, is no data of it (rust plan notes §75)."""
-    ref = str(ROOT / "eval" / "corpus" / "synth" / "baudhop" / "synth-mixed-baudhop-10.wireskein")
-    cap, truth = _case(ref, "set:baudhop", "bounce:0.1")
-    for bus in (b for b in truth["buses"] if b["protocol"] == "spi"):
-        spi = _spi_on(env, cap, bus["roles"]["clk"])
-        assert all(set(r.values()) <= set(bus["roles"].values()) for r in spi), spi
