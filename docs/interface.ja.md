@@ -105,7 +105,7 @@
 | どこ | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
 | `gui` | ビューア | 終了コード 2: 「gui is not in the Rust command line yet: use `wireskein gui`」 |
-| `--definitions DIR` の方式の表（`protocols/*.toml`）とマーカーの方言（`markers/*.toml`） | Python の `_declared` と上の段（Rust のエンジンの主張の上で） | コアの `declared` をエンジンの後に、方言はアプリと同じに読む（`wireskein_view::drafts::dialect_value`）: 同じ文書（tests/test_rust_cli.py で比べる）。方言のパターンは Rust の `regex`（先読み・後読み・後方参照なし）。誤りの表はコアの言葉で言う（TOML の誤りの文は違う）。分けて読む部分（`--split`）も同じ。`verify` の自分の方式の確かめは確かめない（「not read by the Rust verify yet」） |
+| `--definitions DIR` の方式の表（`protocols/*.toml`）とマーカーの方言（`markers/*.toml`） | Python の `_declared` と上の段（Rust のエンジンの主張の上で） | コアの `declared` をエンジンの後に、方言はアプリと同じに読む（`wireskein_view::drafts::dialect_value`）: 同じ文書（tests/test_rust_cli.py で比べる）。方言のパターンは Rust の `regex`（先読み・後読み・後方参照なし）。誤りの表はコアの言葉で言う（TOML の誤りの文は違う）。分けて読む部分（`--split`）も同じ。`verify` は自分の方式を表で Python の verify と同じに確かめる（同じ報告） |
 | `capture` の取り込み元 | `oep:`（できれば Rust のクライアント、ほかは oep-client-python: ブローカー、ポートなしの `tcp://HOST` など）、`sigrok:`、`demo:` | `oep:`（USB bulk、HID、CDC、TCP、DNS-SD、シリアルポート）と `demo:`。ほかは `wireskein capture` を指して断る |
 | 使い方の誤りの 1 行目 | argparse の全部の使い方 | `usage: wireskein-rs CMD ... (see wireskein-rs --help)`（誤りの行は同じ形） |
 | `CMD -h` | 各オプションとその意味 | 受け取るオプションと、`wireskein CMD -h` とこの文書への案内 |

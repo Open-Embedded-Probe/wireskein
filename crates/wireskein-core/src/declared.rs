@@ -1385,20 +1385,7 @@ fn run_checked(request: &Value) -> R<Value> {
             if m < 0.4 || pair_tables.is_empty() {
                 continue;
             }
-            let mut bus = Map::new();
-            bus.insert("roles".into(), json!({"a": a.pin, "b": b.pin}));
-            bus.insert("tick_hz".into(), Value::Null);
-            bus.insert(
-                "messages".into(),
-                Value::Array(
-                    msgs.iter()
-                        .map(|x| {
-                            json!({"pin": x.pin, "s": x.t0, "e": x.t1, "hex": hex(&x.data),
-                                   "text": x.data.iter().map(|&b| b as char).collect::<String>()})
-                        })
-                        .collect(),
-                ),
-            );
+            let bus = pair_bus(&a.pin, &b.pin, &msgs);
             for p in &pair_tables {
                 let f = finding(p, &bus);
                 let sc = f["score"].as_f64().unwrap_or(0.0);
@@ -1418,6 +1405,54 @@ fn run_checked(request: &Value) -> R<Value> {
         }
     }
     Ok(json!({"tables": said, "claims": users, "relations": relations, "scores": scores}))
+}
+
+/// A UART pair's bus as a table reads it (Python's `duplex.pair_bus`): its lines a and b, their messages in time.
+fn pair_bus(a: &str, b: &str, msgs: &[crate::duplex::Message]) -> Map<String, Value> {
+    let mut bus = Map::new();
+    bus.insert("roles".into(), json!({"a": a, "b": b}));
+    bus.insert("tick_hz".into(), Value::Null);
+    bus.insert(
+        "messages".into(),
+        Value::Array(
+            msgs.iter()
+                .map(|x| {
+                    json!({"pin": x.pin, "s": x.t0, "e": x.t1, "hex": hex(&x.data),
+                           "text": x.data.iter().map(|&b| b as char).collect::<String>()})
+                })
+                .collect(),
+        ),
+    );
+    bus
+}
+
+/// One table's finding on the bus a test names (Python's `verify.check_protocol`): the table `name`'s messages,
+/// checks passed and failed, score (and error) on one reading (`reading_bus`: `run` over it, the tables before it
+/// read as they are), or on two UART readings as a pair (`PAIR`, a and b: each line's messages, the two in time,
+/// whatever the pairing's own score, the table alone: Python's `_pair_protocol`). An empty finding where the table
+/// does not ride on the bus; Err: no table of that name, or why the request was not answered.
+pub fn finding_of(tables: &[Value], name: &str, buses: &[Value], rate: f64) -> R<Value> {
+    if let [a, b] = buses {
+        let (protos, _) = read_tables(tables);
+        let p = protos
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| format!("no protocol named {name}"))?;
+        let mut msgs = vec![];
+        for c in [a, b] {
+            if let Some(l) = uart_line(c, Some(rate))? {
+                msgs.extend(crate::duplex::messages(&l));
+            }
+        }
+        msgs.sort_by_key(|m| m.t0);
+        let pin = |c: &Value| c.pointer("/roles/data").map_or(String::new(), py_str);
+        return Ok(finding(p, &pair_bus(&pin(a), &pin(b), &msgs)));
+    }
+    let a = run(&json!({"format": REQUEST, "tables": tables, "tick_hz": rate, "claims": buses}));
+    if let Some(e) = a.get("error") {
+        return Err(py_str(e));
+    }
+    Ok(a["claims"][0].get(name).cloned().unwrap_or(json!({})))
 }
 
 /// A request answered (the module's doc): every table read, each run on the buses it rides on.
@@ -1446,14 +1481,25 @@ fn claim_bus(c: &crate::Claim, overs: &[String], pair: bool) -> Option<Value> {
     if c.bus.is_some() || !(overs.contains(&c.protocol) || (pair && c.protocol == "uart")) {
         return None;
     }
+    reading_bus(&c.protocol, &c.roles, &c.params, c.score, &c.layers)
+}
+
+/// A reading as a request's bus takes it: its protocol, roles, params, score and its lowest layers (`LOW`).
+pub fn reading_bus(
+    protocol: &str,
+    roles: &std::collections::BTreeMap<String, String>,
+    params: &Map<String, Value>,
+    score: f64,
+    layers: &serde_json::value::RawValue,
+) -> Option<Value> {
     type Raw = std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>;
-    let all: Map<String, Value> = serde_json::from_str::<Raw>(c.layers.get())
+    let all: Map<String, Value> = serde_json::from_str::<Raw>(layers.get())
         .ok()?
         .into_iter()
         .filter(|(k, _)| LOW.contains(&k.as_str()))
         .filter_map(|(k, v)| Some((k, serde_json::from_str(v.get()).ok()?)))
         .collect();
-    Some(json!({"protocol": c.protocol, "roles": c.roles, "params": c.params, "score": c.score, "layers": all}))
+    Some(json!({"protocol": protocol, "roles": roles, "params": params, "score": score, "layers": all}))
 }
 
 /// The protocol tables run on the engine's claims after its upper stage (as Python's upper stage runs a definitions

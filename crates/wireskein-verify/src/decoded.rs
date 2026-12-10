@@ -16,26 +16,62 @@ pub fn run(kind: &str, cap: &Cap, x: &J) -> Out {
     match kind {
         "i2c" => check_i2c(cap, x),
         "spi" => check_spi(cap, x),
-        "protocol" => check_protocol(x),
+        "protocol" => check_protocol(cap, x),
         _ => out(V::Ng, J::dict(), format!("no check named {}", x.get("kind").repr())),
     }
 }
 
-/// A protocol of one's own (`verify.check_protocol`): declared in a definitions directory, which this version does
-/// not read. With none named (WIRESKEIN_DEFINITIONS unset) it answers as Python's does without them; a protocol
-/// declared in WireSkein itself, read on the wire, is left unchecked.
-fn check_protocol(x: &J) -> Out {
+/// The protocol tables of the definitions directories (`{"path", "text"}`: each one's `protocols/*.toml`), given
+/// by the caller that read them (`wireskein-rs --definitions DIR`, WIRESKEIN_DEFINITIONS); None: not given, and
+/// verify does not read the directories WIRESKEIN_DEFINITIONS names (it leaves their protocols unchecked).
+static TABLES: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+
+/// The protocol tables a protocol of one's own is checked with (the definitions directories' as their reader read
+/// them: once a process; a later call is ignored).
+pub fn set_protocol_tables(tables: Vec<serde_json::Value>) {
+    TABLES.set(tables).ok();
+}
+
+/// A protocol of one's own (`verify.check_protocol`): declared in a definitions directory (its tables given by
+/// `set_protocol_tables`), on a bus with the given pins, its messages in order, each compared on the keys the
+/// expectation gives, and its checks. A protocol declared in WireSkein itself, read on the wire (no bus), is left
+/// unchecked; with WIRESKEIN_DEFINITIONS set and no tables given, so is one of one's own.
+fn check_protocol(cap: &Cap, x: &J) -> Out {
     let name = x.get("name").repr();
-    if std::env::var("WIRESKEIN_DEFINITIONS").is_ok_and(|v| !v.is_empty()) {
+    if x.get("bus").is_null() {
+        let n = x.get("name").s().unwrap_or("");
+        if ["can", "i2c", "mdio", "ps2", "rvswd", "spi", "swd"].contains(&n) {
+            return out(
+                V::Unchecked,
+                J::dict(),
+                format!("protocol {name}: WireSkein's declared protocols are not read on the wire by the Rust verify yet"),
+            );
+        }
         return out(
-            V::Unchecked,
+            V::Ng,
             J::dict(),
-            format!(
-                "protocol {name}: definitions directories (WIRESKEIN_DEFINITIONS) are not read by the Rust verify yet"
-            ),
+            format!("nothing decoded as {n} on these pins (is its definition added?)"),
         );
     }
-    if !x.get("bus").is_null() {
+    let tables: &[serde_json::Value] = match TABLES.get() {
+        Some(t) => t,
+        None if std::env::var("WIRESKEIN_DEFINITIONS").is_ok_and(|v| !v.is_empty()) => {
+            return out(
+                V::Unchecked,
+                J::dict(),
+                format!(
+                    "protocol {name}: definitions directories (WIRESKEIN_DEFINITIONS) are not read by the Rust verify yet"
+                ),
+            );
+        }
+        None => &[],
+    };
+    let n = x.get("name").s().unwrap_or("");
+    let bus = x.get("bus").s().unwrap_or("");
+    let Some(proto) = wireskein_core::declared::tables_read(tables)
+        .into_iter()
+        .find(|p| p.name == n)
+    else {
         return out(
             V::Ng,
             J::dict(),
@@ -43,20 +79,158 @@ fn check_protocol(x: &J) -> Out {
                 "no protocol named {name} (declare it in a definitions directory: wireskein.plugins.add_definitions)"
             ),
         );
+    };
+    if !proto.over.iter().any(|b| b == bus) {
+        return out(V::Ng, J::dict(), format!("{n} rides on {}, not {bus}", proto.over.join(", ")));
     }
-    let n = x.get("name").s().unwrap_or("");
-    if ["can", "i2c", "mdio", "ps2", "rvswd", "spi", "swd"].contains(&n) {
-        return out(
-            V::Unchecked,
-            J::dict(),
-            format!("protocol {name}: WireSkein's declared protocols are not read on the wire by the Rust verify yet"),
-        );
+    let roles: Vec<(String, String)> = x
+        .get("roles")
+        .items()
+        .iter()
+        .map(|(r, p)| (r.clone(), p.s().unwrap_or("").to_string()))
+        .collect();
+    let pair = bus == wireskein_core::declared::PAIR;
+    if pair {
+        let mut have: Vec<&str> = roles.iter().map(|(r, _)| r.as_str()).collect();
+        have.sort();
+        if have != ["a", "b"] {
+            let want = J::List(have.iter().map(|&r| J::from(r)).collect());
+            return out(V::Ng, J::dict(), format!("uart_pair takes roles a and b, not {}", want.repr()));
+        }
     }
-    out(
-        V::Ng,
-        J::dict(),
-        format!("nothing decoded as {n} on these pins (is its definition added?)"),
-    )
+    // the pins decoded as the bus (a pair's as UART), each one's best reading (Python's `_decode` and `_best`)
+    let on = if pair { "uart" } else { bus };
+    let mut pins = serde_json::Map::new();
+    for (r, p) in &roles {
+        let mut h = serde_json::json!({"protocol": on, "role": if pair { "data" } else { r.as_str() }});
+        if x.get("baud").truthy() {
+            h["baud"] = serde_json::json!(x.get("baud").f());
+        }
+        pins.insert(p.clone(), h);
+    }
+    let hints = serde_json::json!({"protocols": [on], "pins": pins});
+    let chans: Vec<wireskein_core::Channel> = cap.channels.iter().map(|c| c.core()).collect();
+    let Ok(view) = wireskein_core::View::new(cap.rate, cap.n, chans) else {
+        return out(V::Ng, J::dict(), format!("nothing decoded as {on} on these pins"));
+    };
+    let read = readings_of(&view, &hints);
+    let best = |need: &[(&str, &str)]| -> Option<&serde_json::Value> {
+        read.iter()
+            .filter(|(p, roles, _, _)| {
+                p == on && need.iter().all(|(r, q)| roles.get(*r).is_some_and(|x| x == q))
+            })
+            .fold(None, |a: Option<(&serde_json::Value, f64)>, (_, _, s, b)| match a {
+                Some((_, t)) if t >= *s => a,
+                _ => Some((b, *s)),
+            })
+            .map(|(b, _)| b)
+    };
+    let buses: Vec<serde_json::Value> = if pair {
+        let pin = |k: &str| roles.iter().find(|(r, _)| r == k).map_or("", |(_, p)| p.as_str()).to_string();
+        let (a, b) = (pin("a"), pin("b"));
+        let (na, nb) = (best(&[("data", &a)]), best(&[("data", &b)]));
+        if na.is_none() || nb.is_none() {
+            let miss: Vec<&str> = [(&a, na), (&b, nb)]
+                .iter()
+                .filter(|(_, n)| n.is_none())
+                .map(|(p, _)| p.as_str())
+                .collect();
+            return out(V::Ng, J::dict(), format!("nothing decoded as uart on {}", miss.join(", ")));
+        }
+        vec![na.unwrap().clone(), nb.unwrap().clone()]
+    } else {
+        let need: Vec<(&str, &str)> = roles.iter().map(|(r, p)| (r.as_str(), p.as_str())).collect();
+        match best(&need) {
+            Some(b) => vec![b.clone()],
+            None => return out(V::Ng, J::dict(), format!("nothing decoded as {bus} on these pins")),
+        }
+    };
+    let m = match wireskein_core::declared::finding_of(tables, n, &buses, cap.rate) {
+        Ok(m) => m,
+        Err(e) => return out(V::Ng, J::dict(), format!("{n} failed: {e}")),
+    };
+    // what it found as Python keeps it (its messages' keys in the order the table makes them)
+    let found = serde_json::json!({"messages": m.get("messages").cloned().unwrap_or(serde_json::json!([])),
+                                   "checks_passed": m.get("checks_passed").cloned().unwrap_or(serde_json::json!(0)),
+                                   "checks_failed": m.get("checks_failed").cloned().unwrap_or(serde_json::json!(0))});
+    let got = J::parse(&proto.found_text(&found)).unwrap_or_else(|_| J::dict());
+    if let Some(e) = m.get("error") {
+        let e = e.as_str().map_or_else(|| e.to_string(), String::from);
+        return out(V::Ng, got, format!("{n} failed: {e}"));
+    }
+    compare_messages(x, got)
+}
+
+/// Every reading of the hints' bus (Python's `_engines.rust` with readings: the engine's claims before the upper
+/// stage, then the best reading of each protocol and roles no claim is): (protocol, roles, score, the reading as a
+/// request's bus takes it), in that order.
+#[allow(clippy::type_complexity)]
+fn readings_of(
+    view: &wireskein_core::View,
+    hints: &serde_json::Value,
+) -> Vec<(String, std::collections::BTreeMap<String, String>, f64, serde_json::Value)> {
+    use wireskein_core::declared::reading_bus;
+    let mut out = vec![];
+    for c in wireskein_core::analyze_engine(view, hints) {
+        if let Some(b) = reading_bus(&c.protocol, &c.roles, &c.params, c.score, &c.layers) {
+            out.push((c.protocol.clone(), c.roles.clone(), c.score, b));
+        }
+    }
+    let held: Vec<(String, std::collections::BTreeMap<String, String>)> =
+        out.iter().map(|(p, r, _, _)| (p.clone(), r.clone())).collect();
+    let mut best: Vec<(String, std::collections::BTreeMap<String, String>, f64, serde_json::Value)> = vec![];
+    for c in wireskein_core::readings(view, hints) {
+        let key = (c.protocol.clone(), c.roles.clone());
+        if held.contains(&key) {
+            continue;
+        }
+        let Some(b) = reading_bus(&c.protocol, &c.roles, &c.params, c.score, &c.layers) else {
+            continue;
+        };
+        match best.iter_mut().find(|(p, r, _, _)| *p == key.0 && *r == key.1) {
+            Some(x) if c.score > x.2 => *x = (key.0, key.1, c.score, b),
+            Some(_) => {}
+            None => best.push((key.0, key.1, c.score, b)),
+        }
+    }
+    out.extend(best);
+    out
+}
+
+/// check_protocol's verdict on the messages and checks a protocol gave (`verify._compare_messages`).
+fn compare_messages(x: &J, got: J) -> Out {
+    let msgs = got.get("messages").list();
+    let (mut ok, mut why) = (true, vec![]);
+    let failed = got.get("checks_failed").i().unwrap_or(0);
+    let most = if x.has("checks_failed_max") { x.get("checks_failed_max").clone() } else { J::from(0i64) };
+    if failed > most.i().unwrap_or(0) {
+        ok = false;
+        why.push(format!("{failed} of its checks failed (at most {})", most.repr()));
+    }
+    let want = x.get("messages");
+    if !want.is_null() {
+        for (i, w) in want.list().iter().enumerate() {
+            let g = msgs.get(i);
+            let same = g.is_some_and(|g| w.items().iter().all(|(k, v)| crate::j::py_eq(g.get(k), v)));
+            if !same {
+                ok = false;
+                let gave = match g {
+                    Some(g) => J::Dict(w.items().iter().map(|(k, _)| (k.clone(), g.get(k).clone())).collect()).repr(),
+                    None => "none".into(),
+                };
+                why.push(format!("message #{i}: want {}, got {gave}", w.repr()));
+                break;
+            }
+        }
+        if ok && msgs.len() != want.list().len() {
+            ok = false;
+            why.push(format!("{} messages, want {}", msgs.len(), want.list().len()));
+        }
+    } else if msgs.is_empty() {
+        ok = false;
+        why.push(format!("no {} message", x.get("name").s().unwrap_or("")));
+    }
+    out(if ok { V::Ok } else { V::Ng }, got, why.join("; "))
 }
 
 fn s<'a>(x: &'a J, k: &str) -> &'a str {

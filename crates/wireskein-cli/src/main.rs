@@ -30,8 +30,8 @@
 //!
 //! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify;
 //! a definitions directory's protocol tables run by the core's `declared` after the engine, its marker dialects read
-//! as the apps read them (`wireskein_view::drafts::dialect_value`). Not here (Python's only, `wireskein`): gui;
-//! verify's checks of a protocol of one's own; capture from sigrok, of analog channels, or from a probe the Rust OEP
+//! as the apps read them (`wireskein_view::drafts::dialect_value`), and by verify's checks of a protocol of one's own.
+//! Not here (Python's only, `wireskein`): gui; capture from sigrok, of analog channels, or from a probe the Rust OEP
 //! client does not open (HID outside Linux, a line label).
 
 mod analyze;
@@ -429,8 +429,7 @@ fn help() {
          device packs (devices/), protocol tables (protocols/) and marker dialects (markers/)."
     );
     println!(
-        "Python's only (use `wireskein`): gui, verify's checks of a protocol of one's own; capture of analog or \
-         sigrok."
+        "Python's only (use `wireskein`): gui; capture of analog or sigrok."
     );
 }
 
@@ -449,6 +448,8 @@ fn verify_cmd(args: &[String]) -> ExitCode {
         return usage_error("verify", "give RUN_DIR (one)");
     };
     let run = std::path::Path::new(run);
+    // (a protocol of one's own checked with the definitions directories' tables, as Python's verify reads them)
+    wireskein_verify::decoded::set_protocol_tables(defs().tables.clone());
     let mut rep = match wireskein_verify::verify(run) {
         Ok(r) => r,
         Err(e) => return fail("verify", &e.to_string()),

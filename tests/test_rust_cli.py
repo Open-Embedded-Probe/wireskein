@@ -1178,3 +1178,115 @@ def test_definitions_protocol_tables_split(env, f, args):
                 spec = json.dumps({"buses": [{"protocol": c["protocol"], "pins": c["roles"]}]})
                 _defs_same(env, ROOT / "examples", "decode", f.relative_to(ROOT), "--spec", spec, "--split",
                            "max_edges=100")
+
+
+RATE_V, BAUD_V = 2_000_000, 115200
+
+
+def _crc8(data: bytes) -> int:
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def _link_frame(seq: int, cmd: int, payload: bytes = b"") -> bytes:
+    """examples/protocols/demo_link.toml's frame as its sender makes it (0xA5 | len | seq | cmd | payload | crc8)."""
+    body = bytes([len(payload), seq, cmd]) + payload
+    return bytes([0xA5]) + body + bytes([_crc8(body)])
+
+
+CMD_TALK = [("H", "#1e PING\n"), ("D", "#1e OK\n"), ("H", "#1f LED 1\n"), ("D", "#1f OK\n"), ("D", "!BUTTON 1\n"),
+            ("H", "#20 READ TEMP\n"), ("D", "#20 OK 23.5\n")]
+SCPI_TALK = [("S", "*IDN?\n"), ("R", "ACME,DMM-1,0042,1.0\n"), ("S", ":MEAS:VOLT:DC?\n"), ("R", "+1.234E+00\n"),
+             ("S", "VOLT 5.0\n"), ("S", ":MEAS:CURR?\n"), ("R", "+2.5E-03\n")]
+
+
+def _talk(waves: dict, talk, t: float, gap: float = 300e-6) -> float:
+    from wireskein._engine import gen
+    for pin, text in talk:
+        t = gen.uart(waves[pin], t, text.encode(), BAUD_V) + gap
+    return t
+
+
+def _lines(names, build):
+    """Lines made here (the truth: encoded by gen, no device), each idle high, quantized at RATE_V."""
+    from wireskein._engine import gen
+    waves = {n: gen.Wave(1) for n in names}
+    end = build(waves) + 200e-6
+    return gen.quantize(waves, RATE_V, end, np.random.default_rng(0))
+
+
+def _levels(cap) -> bytes:
+    lv = np.zeros(cap.n_samples, np.uint8)
+    for k, ch in enumerate(cap.channels):
+        lv |= ch.level_at(np.arange(cap.n_samples)).astype(np.uint8) << k
+    return lv.tobytes()
+
+
+def _protocol_run(tmp_path) -> Path:
+    """A recorded run whose expectations are protocols of examples/'s tables: demo_link frames on a UART (TX, the
+    last one's CRC broken), a demo_cmd exchange on a pair (H, D), a quiet line (Q); right, wrong and refused
+    expectations."""
+    from wireskein._engine import gen
+    from wireskein.runlog import Recorder, protocol
+    frames = [_link_frame(1, 0x10, b"\x01\x02"), _link_frame(2, 0x11), _link_frame(3, 0x12, bytes(range(5)))]
+    bad = bytearray(_link_frame(4, 0x10, b"\xff"))
+    bad[-1] ^= 0x55
+
+    def build(w):
+        gen.uart(w["TX"], 50e-6, b"\x00" + b"".join(frames) + bytes(bad), BAUD_V)
+        return _talk(w, CMD_TALK, 100e-6)
+    cap = _lines(["TX", "H", "D", "Q"], build)
+    link, pair = {"data": "TX"}, {"a": "H", "b": "D"}
+    expect = [
+        protocol("examples.demo_link", "uart", link, baud=BAUD_V, checks_failed_max=1,
+                 messages=[{"seq": 1, "cmd": 16, "payload": "0102"}, {"seq": 2, "cmd": 17}, {"seq": 3}]),
+        protocol("examples.demo_link", "uart", link, baud=BAUD_V),
+        protocol("examples.demo_link", "uart", link, checks_failed_max=1, messages=[{"seq": 1}, {"seq": 3}]),
+        protocol("examples.demo_link", "uart", link, checks_failed_max=1, messages=[{"seq": 1}]),
+        protocol("examples.demo_cmd", "uart_pair", pair, baud=BAUD_V,
+                 messages=[{"verb": "PING", "status": "OK"}, {"verb": "LED", "args": ["1"], "status": "OK"},
+                           {"event": "BUTTON"}, {"verb": "READ", "values": ["23.5"]}]),
+        protocol("examples.demo_cmd", "uart_pair", {"a": "D", "b": "H"}),
+        protocol("examples.demo_cmd", "uart_pair", pair, messages=[{"verb": "PING", "status": "ERR"}]),
+        protocol("examples.demo_cmd", "uart_pair", {"a": "H", "c": "D"}),
+        protocol("examples.demo_cmd", "uart_pair", {"a": "H", "b": "Q"}),
+        protocol("examples.demo_link", "uart", {"data": "Q"}),
+        protocol("examples.demo_link", "i2c", {"scl": "TX", "sda": "Q"}),
+        protocol("examples.nope", "uart", link),
+    ]
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "protocols", expect=expect):
+        rec.capture(rec.armed(), RATE_V, interleaved=_levels(cap), names=[c.name for c in cap.channels])
+    rec.close()
+    return tmp_path / "run"
+
+
+@engine
+@pytest.mark.parametrize("args", [[], ["-v"], ["--json", "-"], ["--allow-unchecked", "--json", "-"]],
+                         ids=lambda a: " ".join(a) or "lines")
+def test_definitions_verify_protocols(env, tmp_path, args):
+    """verify's checks of a protocol of one's own with a definitions directory's tables as Python's (wireskein-rs
+    reads them as its analyze does): the messages compared on the keys given, the checks that failed, a pair's
+    exchange, and why a check is refused (no such protocol, another bus, a pair's roles, nothing decoded)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    run = _protocol_run(tmp_path)
+    p, r = _defs_both(env, ROOT / "examples", "verify", run, *args)
+    assert p == r, (p, r)
+    if "--json" in args:
+        res = json.loads(r[0].splitlines()[-1])["results"]
+        assert [x["status"] for x in res] == ["ok", "ng", "ng", "ng", "ok", "ok", "ng", "ng", "ng", "ng", "ng",
+                                              "ng"], [(x["status"], x["reason"]) for x in res]
+
+
+@engine
+def test_verify_protocols_without_definitions(env, tmp_path):
+    """The same run without a definitions directory: no protocol of those names, as Python's (exit 1)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    env.setenv("WIRESKEIN_DEFINITIONS", "")
+    run = _protocol_run(tmp_path)
+    p, r = py("verify", run, "--json", "-"), rs("verify", run, "--json", "-")
+    assert p == r and p[2] == 1
