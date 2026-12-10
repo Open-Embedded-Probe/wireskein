@@ -306,14 +306,17 @@ fn roles<'a>(
         .sum();
     let chance = (span as f64 / n.max(1) as f64).min(1.0);
     let is_data = |e: &[i64]| {
-        let ins: Vec<i64> = e
-            .iter()
-            .copied()
-            .filter(|&v| {
-                let j = lo.partition_point(|&a| a <= v);
-                j > 0 && v <= hi[j - 1]
-            })
-            .collect();
+        // (each change's frame, or the gap before it: j frames start at or before it)
+        let mut ins: Vec<i64> = vec![];
+        let mut gaps = vec![0usize; lo.len() + 1];
+        for &v in e {
+            let j = lo.partition_point(|&a| a <= v);
+            if j > 0 && v <= hi[j - 1] {
+                ins.push(v);
+            } else {
+                gaps[j] += 1;
+            }
+        }
         let k = ins.len() as f64;
         if ins.len() < ROLE_MIN
             || k - chance * (e.len() as f64) < ROLE_INSIDE * (1.0 - chance) * e.len() as f64
@@ -321,11 +324,21 @@ fn roles<'a>(
         {
             return false;
         }
+        // (nor ROLE_MIN times or more between two frames, the clock idle: another bus's line moving with its own
+        // frames, which overlap some of these, mixed-baudhop-10)
+        if gaps.iter().any(|&g| g >= ROLE_MIN) {
+            return false;
+        }
+        // (and alone between their two sampling edges: a data line changes once a bit at most - a line of another
+        // bus at about the pace of a slower part of the frames changes twice in many, mixed-freqhop-16)
+        let bit: Vec<usize> = ins.iter().map(|&v| t.partition_point(|&y| y < v)).collect();
+        let alone = |i: usize| (i == 0 || bit[i - 1] != bit[i]) && (i + 1 == bit.len() || bit[i + 1] != bit[i]);
         let away = ins
             .iter()
-            .filter(|&&v| {
-                let j = t.partition_point(|&y| y < v).clamp(1, t.len() - 1);
-                (v - t[j]).abs().min((v - t[j - 1]).abs()) as f64 >= period / 4.0
+            .enumerate()
+            .filter(|&(i, &v)| {
+                let j = bit[i].clamp(1, t.len() - 1);
+                alone(i) && (v - t[j]).abs().min((v - t[j - 1]).abs()) as f64 >= period / 4.0
             })
             .count() as f64;
         // (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left

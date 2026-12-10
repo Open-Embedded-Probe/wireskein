@@ -1259,13 +1259,21 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
 
     def is_data(e) -> bool:
         j = np.searchsorted(lo, e, side="right") - 1
-        ins = e[(j >= 0) & (e <= hi[np.maximum(j, 0)])]
+        inside = (j >= 0) & (e <= hi[np.maximum(j, 0)])
+        ins = e[inside]
         if len(ins) < ROLE_MIN or len(ins) - chance * len(e) < ROLE_INSIDE * (1 - chance) * len(e) \
                 or len(ins) > bits:
             return False
+        # (nor ROLE_MIN times or more between two frames, the clock idle: another bus's line moving with its own
+        # frames, which overlap some of these, mixed-baudhop-10)
+        if len(ins) < len(e) and np.bincount(j[~inside] + 1).max() >= ROLE_MIN:
+            return False
         k = np.clip(np.searchsorted(t, ins), 1, len(t) - 1)
         d = np.minimum(np.abs(ins - t[k]), np.abs(ins - t[k - 1]))
-        away = int(np.count_nonzero(d >= period / 4))
+        # (and alone between their two sampling edges: a data line changes once a bit at most - a line of another bus
+        # at about the pace of a slower part of the frames changes twice in many, mixed-freqhop-16)
+        _, at, n = np.unique(np.searchsorted(t, ins), return_inverse=True, return_counts=True)
+        away = int(np.count_nonzero((d >= period / 4) & (n[at] == 1)))
         # (half of them by chance: above it by ROLE_Z standard deviations - a few changes of another bus's line left in
         # its view fall there by chance)
         return away >= ROLE_PHASE * len(ins) and away - 0.5 * len(ins) >= ROLE_Z * 0.5 * math.sqrt(len(ins))

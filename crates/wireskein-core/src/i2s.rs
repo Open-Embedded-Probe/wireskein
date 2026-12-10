@@ -177,7 +177,11 @@ fn regular(t: &[i64], at: &[usize], edges: &[i64], whole: bool) -> (usize, f64, 
         .iter()
         .zip(&dur)
         .filter(|&(&l, &d)| {
-            let m = if whole && span > 0.0 { (d / span).round().max(1.0) as usize } else { 1 };
+            let m = if whole && span > 0.0 {
+                (d / span).round().max(1.0) as usize
+            } else {
+                1
+            };
             l.abs_diff(m * slot) <= m && (d - m as f64 * span).abs() <= m as f64 * span / slot.max(1) as f64 / 2.0
         })
         .count();

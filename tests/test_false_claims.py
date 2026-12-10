@@ -284,3 +284,29 @@ def test_i2s_through_bounces_whose_clock_gains_edges(env):
     assert [c for c in claims if c["protocol"] == "i2s" and c["roles"] == bus["roles"]], claims
     held = _held(claims)
     assert not [h for h in held if h[0] == "spi" and set(h[1].values()) & set(bus["roles"].values())], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_another_buss_line_at_a_slower_frames_pace_is_no_data(env):
+    """mixed-freqhop-16: an SPI whose clock's rate changes frame by frame, an I2C beside it. In the slowest frame the
+    I2C's SCL changes about twice a sampled bit, past chance in the frames and away from the sampling edges at the
+    frames' pace (the median's): the role step took it as the SPI's data, and Python confirmed the bus so (the I2C's
+    clock with it). A data line changes once between two sampling edges at most (rust plan notes §75)."""
+    ref = str(ROOT / "eval" / "corpus" / "synth" / "freqhop" / "synth-mixed-freqhop-16.wireskein")
+    cap, truth = _case(ref, "set:freqhop", "")
+    bus = next(b for b in truth["buses"] if b["protocol"] == "spi")
+    spi = _spi_on(env, cap, bus["roles"]["clk"])
+    assert spi and all(set(r.values()) <= set(bus["roles"].values()) for r in spi), spi
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_another_buss_data_line_moving_between_the_frames_is_no_data(env):
+    """mixed-baudhop-10 + bounce:0.1: two SPI buses at about one rate, the frames of one overlapping some of the
+    other's. In those the first bus's data lines change at the bit's pace away from the second clock's sampling
+    edges, and the role step took them as its data (Python read both buses wrong). A line changing ROLE_MIN times or
+    more between two of a reading's frames, its clock idle, is no data of it (rust plan notes §75)."""
+    ref = str(ROOT / "eval" / "corpus" / "synth" / "baudhop" / "synth-mixed-baudhop-10.wireskein")
+    cap, truth = _case(ref, "set:baudhop", "bounce:0.1")
+    for bus in (b for b in truth["buses"] if b["protocol"] == "spi"):
+        spi = _spi_on(env, cap, bus["roles"]["clk"])
+        assert all(set(r.values()) <= set(bus["roles"].values()) for r in spi), spi
