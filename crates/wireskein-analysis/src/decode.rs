@@ -135,13 +135,16 @@ impl Spec {
     }
 
     /// The hints a piece is analysed again with (Python's `_engines.analyze(wcap, None)`: every pack, the
-    /// definitions directories' too).
+    /// definitions directories' too, and their protocol tables run on the claims).
     fn reanalysis_hints(&self) -> Value {
-        if self.device_dirs.is_empty() {
-            Value::Null
-        } else {
-            json!({"device_dirs": self.device_dirs})
+        let mut h = Map::new();
+        if !self.device_dirs.is_empty() {
+            h.insert("device_dirs".into(), json!(self.device_dirs));
         }
+        if !self.tables.is_empty() {
+            h.insert(wireskein_core::declared::HINTS_KEY.into(), json!(self.tables));
+        }
+        if h.is_empty() { Value::Null } else { Value::Object(h) }
     }
 
     /// As the document gives it.
@@ -1243,7 +1246,7 @@ pub(crate) fn piece(
         });
     if reanalyze && !whole && p.edges > 0 && sampled && !doubt_why(p, &o).is_empty() {
         let view = split::view_of(w, rate, n)?;
-        let (claims, _) = wireskein_core::analyze_full(&view, &spec.reanalysis_hints());
+        let (claims, _) = crate::analyze_full(&view, &spec.reanalysis_hints());
         let holds: Vec<Value> = claims
             .iter()
             .filter(|c| c.verdict == "confirmed" || c.verdict == "likely")

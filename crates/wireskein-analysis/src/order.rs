@@ -409,6 +409,7 @@ const NOT_CARRIED: &[&str] = &["protocol", "roles", "verdict"];
 const HOLDS: &[&str] = &["protocol", "roles", "verdict", "score", "params"];
 const UNDECLARED: &[&str] = &["pin", "edges", "s", "e", "bursts"];
 const SUMMARY: &[&str] = &["count", "edges", "sizes", "largest"];
+const LARGEST: &[&str] = &["s", "e", "edges"];
 const ROLES_UNKNOWN: &[&str] = &["given", "roles"];
 const SEGMENT: &[&str] = &["path", "raw", "issues"];
 const EVENT: &[&str] = &["s", "pin", "kind", "text"];
@@ -474,6 +475,7 @@ fn child(parent: &'static [&'static str], key: &str, cx: &Cx) -> K {
         (_, "undersampled") => K::Own(UNDERSAMPLED),
         (_, "uninterpreted" | "shared" | "empty_selections" | "stopped" | "oscillating") => K::Own(SPAN),
         (_, "uninterpreted_summary") => K::Own(SUMMARY),
+        (_, "largest") if parent == SUMMARY => K::Own(LARGEST),
         (_, "roles_unknown") => K::Own(ROLES_UNKNOWN),
         (_, "ringing" | "data_edges" | "ringing_edges" | "ringing_share")
             if parent == READING || parent == READING_JOINED =>
@@ -536,7 +538,7 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
             // the layers (their names in the core's order), each a list of items or columns
             let added = frame_added(&cx.protocol);
             J::Dict(core_order(
-                o.iter().map(|(key, x)| (key.clone(), layer(key, x, added))).collect(),
+                o.iter().map(|(key, x)| (key.clone(), layer(key, x, added, cx.joined))).collect(),
                 &[],
             ))
         }
@@ -545,9 +547,21 @@ fn walk(v: &Value, k: K, cx: &Cx) -> J {
     }
 }
 
-/// A layer: its items as the core wrote them (the frame's clock analyze adds after), or a file's items.
-fn layer(name: &str, v: &Value, added: &[&str]) -> J {
+/// A layer: its items as the core wrote them (the frame's clock analyze adds after), or a file's items. joined: a
+/// part read in pieces, whose layers of columns (keyed by "t" or "s": UART's bytes) are the pieces' joined as
+/// Python's `split.join_columns` joins them, what is no column first (`hex`), then the columns.
+fn layer(name: &str, v: &Value, added: &[&str], joined: bool) -> J {
     match v {
+        Value::Object(o)
+            if joined
+                && (o.contains_key("t") || o.contains_key("s"))
+                && o.values().any(|x| x.is_array()) =>
+        {
+            let J::Dict(kv) = core_j(v, added) else { unreachable!() };
+            let (mut first, cols): (Vec<_>, Vec<_>) = kv.into_iter().partition(|(_, x)| !matches!(x, J::List(_)));
+            first.extend(cols);
+            J::Dict(first)
+        }
         Value::Object(o) if o.contains_key("file") && o.contains_key("counts") => J::Dict(ordered(
             o.iter().map(|(k, x)| (k.clone(), core_j(x, &[]))).collect(),
             ITEMS,

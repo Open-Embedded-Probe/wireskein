@@ -677,7 +677,15 @@ pub fn analyze(
             json!({"protocol": c["protocol"], "pins": c["roles"], "params": params})
         })
         .collect();
-    let spec = decode::Spec::of(&json!({"buses": buses, "depth": depth}))?;
+    // (each piece read as a spec's buses with the hints' protocol tables and device packs' directories: Python's
+    // pieces read with the definitions directories added, as its decode reads any spec)
+    let mut sv = json!({"buses": buses, "depth": depth});
+    for k in [wireskein_core::declared::HINTS_KEY, "device_dirs"] {
+        if let Some(v) = hints.get(k) {
+            sv[k] = v.clone();
+        }
+    }
+    let spec = decode::Spec::of(&sv)?;
     // every piece on the edge the roles' piece read each bus on
     let edges: std::collections::BTreeMap<usize, String> = keep
         .iter()

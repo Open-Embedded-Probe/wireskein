@@ -1141,3 +1141,40 @@ def test_definitions_in_error_as_python(env, tmp_path):
         assert p[2] == r[2], (args, p[1:], r[1:])
         if p[2]:
             assert "owner.name" in p[1] and "owner.name" in r[1], (p[1], r[1])
+
+
+# ---------------- --definitions DIR: a part read in pieces, verify, SCPI beside the tables (gui-study §18.153-§18.155)
+
+def _defs_both(env, defs, *args):
+    """`wireskein --definitions DEFS ARGS` and `wireskein-rs --definitions DEFS ARGS`, as they are."""
+    from wireskein import plugins
+    env.setenv("WIRESKEIN_DEFINITIONS", "")
+    try:
+        p = py("--definitions", defs, *args)
+    finally:
+        plugins.remove_definitions(defs)
+        os.environ["WIRESKEIN_DEFINITIONS"] = ""
+    return p, rs("--definitions", defs, *args)
+
+
+@engine
+@pytest.mark.parametrize("args", [["--split", "max_edges=100"], ["--split", "max_edges=100", "--depth", "frames"]],
+                         ids=" ".join)
+@pytest.mark.parametrize("f", PROTOCOL_EXAMPLES, ids=lambda f: f.name)
+def test_definitions_protocol_tables_split(env, f, args):
+    """A part read in pieces with a definitions directory's protocol tables as Python's: the roles from the first
+    piece with the tables run on its claims (the score raised), every piece's buses read with the tables (their
+    layers in the joined result, the final reading a table's); decode's spec in pieces the same."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    doc = _defs_same(env, ROOT / "examples", "analyze", f.relative_to(ROOT), *args)
+    assert any("split" in p for p in doc["parts"])
+    if len(args) == 2:
+        names = {k for p in doc["parts"] for c in p["claims"] for k in c.get("result", {})}
+        # (demo_cmd's table rides on a UART pair: a relation, which a part read in pieces does not tell)
+        assert any(n.startswith("examples.") for n in names) or "demo_cmd" in f.name, names
+        claims = _json(rs("analyze", f.relative_to(ROOT))[0])["parts"][0]["claims"]
+        for c in claims:
+            if not c.get("bus"):
+                spec = json.dumps({"buses": [{"protocol": c["protocol"], "pins": c["roles"]}]})
+                _defs_same(env, ROOT / "examples", "decode", f.relative_to(ROOT), "--spec", spec, "--split",
+                           "max_edges=100")
