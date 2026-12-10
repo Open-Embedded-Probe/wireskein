@@ -267,8 +267,12 @@ def select_level(start: np.ndarray, length: np.ndarray, level: np.ndarray, t: np
             np.maximum.at(hi, ki, ti)
         hw = held & whole
         share = float(hw.sum() / whole.sum()) if whole.any() else float(held.any())
-        span = (hi - lo)[hw].sum() / max(1, (win[hw, 1] - win[hw, 0]).sum()) if hw.any() else 0.0
-        score = (share * float(span), int(inside.sum()))
+        # (how much of each window the clocked span fills, summed over the windows: each selection framing its
+        # transfer snugly is evidence of its own, as the Rust core counts its snug windows - one wide window of the
+        # idle level round the other targets' six transfers filled as much of itself as two of a target's one-byte
+        # selections did of theirs, and was taken for the active level: spixtalk/multi-280, rust plan notes §77)
+        fill = ((hi - lo)[hw] / np.maximum(1, win[hw, 1] - win[hw, 0])).sum() if hw.any() else 0.0
+        score = (share * float(fill), int(inside.sum()))
         if best is None or score > best[0]:
             best = (score, active, inside, k, win)
     return best[1:]
