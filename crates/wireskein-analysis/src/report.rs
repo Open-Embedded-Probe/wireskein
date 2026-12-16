@@ -314,7 +314,22 @@ fn line_faults(lines: &[&Line], n_samples: i64) -> Map<String, Value> {
             .filter(|o| o.name != l.name)
             .map(|o| o.edges.len() - o.edges.partition_point(|&x| x <= last))
             .sum();
-        if after >= STOPPED_AFTER && (l.edges.is_empty() || last < n_samples - 1) {
+        // its longest silence before, from the capture's start on, against the others' going on after it (a
+        // half-duplex transfer's quiet line, MOSI after a read's command, has its silences between transfers)
+        let quiet = std::iter::once(0)
+            .chain(l.edges.iter().copied())
+            .zip(l.edges.iter())
+            .map(|(a, &b)| b - a)
+            .max()
+            .unwrap_or(0);
+        let on = edges
+            .iter()
+            .filter(|o| o.name != l.name)
+            .filter_map(|o| o.edges.last().copied())
+            .max()
+            .unwrap_or(0)
+            - last;
+        if after >= STOPPED_AFTER && on > quiet && (l.edges.is_empty() || last < n_samples - 1) {
             stopped.push(json!({"line": l.name, "tick": last, "others_after": after}));
         }
         if l.edges.len() > OSCILLATING {
@@ -545,4 +560,58 @@ pub fn reading(
     }
     r.extend(line_faults(lines, n));
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(name: &str, edges: Vec<i64>) -> Line {
+        Line {
+            name: name.into(),
+            initial: 0,
+            edges,
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Map::new(),
+        }
+    }
+
+    /// Transfers of 32 clocks every 5000 ticks; `mosi` changes in the first byte of each only.
+    fn transfers(n: i64, mosi_stops_at: Option<i64>) -> (Line, Line) {
+        let (mut clk, mut mosi) = (vec![], vec![]);
+        for t in 0..n {
+            let s = 3000 + t * 5000;
+            for k in 0..32 {
+                clk.push(s + k * 8 + 4);
+                clk.push(s + k * 8 + 8);
+            }
+            if mosi_stops_at.is_none_or(|x| s < x) {
+                mosi.extend([s, s + 8, s + 24, s + 32]);
+            }
+        }
+        (line("CLK", clk), line("MOSI", mosi))
+    }
+
+    #[test]
+    fn a_half_duplex_line_quiet_to_its_transfer_s_end_has_not_stopped() {
+        let (clk, mosi) = transfers(40, None);
+        let r = line_faults(&[&clk, &mosi], 200_000);
+        assert!(!r.contains_key("stopped"), "{r:?}");
+    }
+
+    #[test]
+    fn a_line_quiet_past_its_own_silences_has_stopped() {
+        let (clk, mosi) = transfers(40, Some(100_000));
+        let r = line_faults(&[&clk, &mosi], 200_000);
+        let st = r["stopped"].as_array().unwrap();
+        assert_eq!(st.len(), 1);
+        assert_eq!(st[0]["line"], "MOSI");
+        assert_eq!(st[0]["tick"], 98_032);
+        // never changed: stopped from the start
+        let none = line("MOSI", vec![]);
+        let r = line_faults(&[&clk, &none], 200_000);
+        assert_eq!(r["stopped"][0]["line"], "MOSI");
+    }
 }

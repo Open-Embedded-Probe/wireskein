@@ -384,6 +384,8 @@ impl Core {
             }
             let _ = self.s.apply(c);
         }
+        // the lanes as tall as the view leaves room for, while their height is not set by hand
+        self.s.fit_lanes(h - a.lanes_top);
         let Some(scene) = self.s.scene(id, char_px) else {
             self.frame_json = json!({"areas": a, "texts": [], "open": false}).to_string();
             self.stats = FrameStats::default();

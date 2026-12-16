@@ -40,12 +40,6 @@
 
 ## 分析の題材（今のデータで進められる、順番待ち）
 
-- **止まった線の知らせが半二重の SPI で出る**（2026-12-17、`demo:buses` で見つけた）: 最後の転送が JEDEC ID の
-  読み出し（MOSI は最初の 1 バイトだけ動き、残りは 0）だと、「D4 stopped changing ... the bus's other lines changed
-  56 times more (an input stuck or a line come loose)」と両エンジンで出る。同じ転送の中で残りのクロックと MISO が
-  動くのを数えている（wireskein-analysis の decode.rs の STOPPED_AFTER、Python の decode.py）。実機の読み出しでも
-  出るはず。止まった後の変化を、止まった所を含む枠の外だけで数える形などを試す。
-
 - （済み、2026-12-02、rust-plan §58〜§61）**読みの質を判定の上限に（L7）**: 読み手が切った枠のうち読めた割合
   （`reading.fit` / `framed`）か、枠の中のビットの覆い（`bit_coverage`）が 0.95 未満なら確定を有力に（両エンジン、
   docs/design.md §3.3）。§59 で RVSWD / SWIO に DM の帳尻（加算付きの Access Memory のひと続きの番地: `dm_checked` /
