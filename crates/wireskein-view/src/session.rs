@@ -451,6 +451,30 @@ impl Session {
         (total - room + 20.0).max(0.0)
     }
 
+    /// The lanes fitted to a view `room` pixels high, while their scale is not set by hand (`Layout::lane_scale`
+    /// None): taller, up to `layout::FIT_MAX` times their own heights, while they leave room below; never lower
+    /// than their own (more lanes than fit scroll). A frontend calls it as it draws the view, with the lanes' room;
+    /// nothing is undone or kept for it. True when the scale changed (draw again).
+    pub fn fit_lanes(&mut self, room: f32) -> bool {
+        if self.layout.lane_scale.is_some() || room <= 0.0 {
+            return false;
+        }
+        let Some(d) = self.doc.as_ref() else { return false };
+        let total: f32 = self.layout.lanes_at_one(d).iter().map(|l| l.height).sum();
+        if total <= 0.0 {
+            return false;
+        }
+        // a little room left below the last lane, so the view does not scroll by a pixel
+        let k = ((room - 8.0) / total).clamp(1.0, crate::layout::FIT_MAX);
+        let k = (k * 20.0).floor() / 20.0;
+        if (k - self.layout.fit_scale).abs() < 1e-3 {
+            return false;
+        }
+        self.layout.fit_scale = k;
+        self.tiles.clear();
+        true
+    }
+
     /// How far view `id`'s lanes are scrolled down as drawn `room` high: kept within them (lanes hidden or made
     /// lower since, a taller panel).
     pub fn lanes_scroll(&self, id: ViewId, room: f32) -> f32 {
@@ -964,6 +988,13 @@ impl Session {
             "view.zoom_in" => Command::ZoomIn,
             "view.zoom_out" => Command::ZoomOut,
             "view.fit" => Command::Fit,
+            "view.lanes_taller" => Command::SetLaneScale {
+                scale: Some(self.layout.scale() * crate::layout::LANE_STEP),
+            },
+            "view.lanes_shorter" => Command::SetLaneScale {
+                scale: Some(self.layout.scale() / crate::layout::LANE_STEP),
+            },
+            "view.lanes_fit" => Command::SetLaneScale { scale: None },
             "view.autoset" => Command::Autoset,
             "view.back" => Command::ViewBack,
             "view.pan_left" => Command::Pan {
@@ -3874,6 +3905,10 @@ impl Session {
             }
             C::SetChannelHeight { key, height } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.height = height.clamp(8.0, 600.0)
+            }
+            C::SetLaneScale { scale } => {
+                use crate::layout::{LANE_MAX, LANE_MIN};
+                self.layout.lane_scale = scale.filter(|k| k.is_finite()).map(|k| k.clamp(LANE_MIN, LANE_MAX))
             }
             C::HideChannel { key, hidden } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.hidden = hidden

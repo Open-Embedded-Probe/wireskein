@@ -171,6 +171,7 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
         C::RenameChannel { .. }
         | C::SetChannelColor { .. }
         | C::SetChannelHeight { .. }
+        | C::SetLaneScale { .. }
         | C::HideChannel { .. }
         | C::SetGlitchFilter { .. }
         | C::SetAnalogRange { .. }

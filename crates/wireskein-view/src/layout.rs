@@ -52,12 +52,18 @@ pub const PALETTE: [Rgba; 10] = [
 ];
 
 /// Heights in logical pixels.
-pub const DIGITAL_H: f32 = 22.0;
-pub const ANALOG_H: f32 = 64.0;
-pub const ANN_H: f32 = 19.0;
+pub const DIGITAL_H: f32 = 28.0;
+pub const ANALOG_H: f32 = 80.0;
+pub const ANN_H: f32 = 24.0;
 pub const UNREAD_H: f32 = 6.0;
-pub const GROUP_H: f32 = 18.0;
-pub const BUS_H: f32 = 22.0;
+pub const GROUP_H: f32 = 22.0;
+pub const BUS_H: f32 = 28.0;
+/// The lanes' scale as fitted to a view's height (`Layout::lane_scale` None): never below 1, at most this.
+pub const FIT_MAX: f32 = 2.5;
+/// The lanes' scale set by hand: from `LANE_MIN` to `LANE_MAX`, a step `LANE_STEP`.
+pub const LANE_MIN: f32 = 0.5;
+pub const LANE_MAX: f32 = 5.0;
+pub const LANE_STEP: f32 = 1.25;
 
 /// How values are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -226,6 +232,12 @@ pub struct Layout {
     /// those before it)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub math: Vec<crate::math::Math>,
+    /// every lane's height times this (None: fitted to the view's height, `fit_scale`): taller or lower by hand
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_scale: Option<f32>,
+    /// the scale that fits the lanes to the view's height as last drawn (`Session::fit_lanes`; 0: none yet, 1)
+    #[serde(skip)]
+    pub fit_scale: f32,
     next_id: u32,
 }
 
@@ -411,8 +423,26 @@ impl Layout {
         self.buses.iter_mut().find(|b| b.id == id)
     }
 
-    /// The lanes of a wave view, top to bottom.
+    /// The scale every lane's height is drawn at: the one set by hand, else the fitted one.
+    pub fn scale(&self) -> f32 {
+        self.lane_scale
+            .unwrap_or(if self.fit_scale > 0.0 { self.fit_scale } else { 1.0 })
+    }
+
+    /// The lanes of a wave view, top to bottom, at the scale they are drawn at (`scale`).
     pub fn lanes(&self, doc: &Document) -> Vec<Lane> {
+        let k = self.scale();
+        let mut v = self.lanes_at_one(doc);
+        if (k - 1.0).abs() > 1e-6 {
+            for l in &mut v {
+                l.height = (l.height * k).round();
+            }
+        }
+        v
+    }
+
+    /// The lanes at their own heights (scale 1).
+    pub fn lanes_at_one(&self, doc: &Document) -> Vec<Lane> {
         let mut out = vec![];
         let claims = doc.analysis.as_ref().map(|a| &a.claims[..]).unwrap_or(&[]);
         let shown = |ci: usize| !self.hidden_claims.contains(&ci);

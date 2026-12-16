@@ -192,7 +192,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             0 => t("col.index").to_string(),
             1 => t("col.time").to_string(),
             2 => t("col.duration").to_string(),
-            _ => c.clone(),
+            _ => wireskein_view::text::field_title(c, cx.s.lang)
+                .map(String::from)
+                .unwrap_or_else(|| c.clone()),
         })
         .collect();
     // what is said of the list's claim from a row's menu ("not this", "it is…", "one bus", its terminal)

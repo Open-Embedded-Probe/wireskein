@@ -24,11 +24,11 @@ use wireskein_view::shapes::Seg;
 use wireskein_view::time::TimeBase;
 use wireskein_view::{Session, Tick};
 
-pub const LABEL_W: f32 = 150.0;
-const MINIMAP_H: f32 = 30.0;
+pub const LABEL_W: f32 = 170.0;
+pub const MINIMAP_H: f32 = 34.0;
 const STRIP_H: f32 = 6.0;
-const RULER_H: f32 = 22.0;
-const SECT_H: f32 = 16.0;
+pub const RULER_H: f32 = 26.0;
+const SECT_H: f32 = 19.0;
 /// a row of the tools' bands (`bands`): limits' failures, pattern hits, delays out of line
 const BAND_ROW_H: f32 = 5.0;
 const BANDS_H: f32 = BAND_ROW_H * 3.0 + 2.0;
@@ -354,12 +354,13 @@ impl Tr for Session {
     }
 }
 
-/// The view's bar: fit, zoom, back, the time base, linked and following, the scale.
+/// The view's bar: fit, zoom, back, the lanes' height, the time base, linked and following, the scale (wrapped onto
+/// a second row in a narrow panel, the waves keeping the panel's width).
 fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let s = &*cx.s;
     let Some(v) = s.view_by(view).cloned() else { return };
     let mut cmds = vec![];
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let tr = |k: &'static str| wireskein_view::text::tr(k, s.lang);
         let key = |id: &str| {
             s.keymap
@@ -402,6 +403,27 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             .clicked()
         {
             cmds.push(Command::ViewBack);
+        }
+        ui.separator();
+        // the lanes' height: lower, taller, fitted to the view (its scale shown while set by hand)
+        let fitted = s.layout.lane_scale.is_none();
+        ui.label(egui::RichText::new(tr("ui.lanes")).color(cx.u.pal.dim));
+        for (glyph, id) in [("−", "view.lanes_shorter"), ("+", "view.lanes_taller")] {
+            if ui.small_button(glyph).on_hover_text(key(id)).clicked()
+                && let Some(c) = s.command_for(id)
+            {
+                cmds.push(c);
+            }
+        }
+        if ui
+            .add(egui::Button::selectable(fitted, tr("ui.lanes_fit")).small())
+            .on_hover_text(key("view.lanes_fit"))
+            .clicked()
+        {
+            cmds.push(Command::SetLaneScale { scale: None });
+        }
+        if let Some(k) = s.layout.lane_scale {
+            ui.label(egui::RichText::new(format!("×{k:.2}")).color(cx.u.pal.dim).small());
         }
         ui.separator();
         let tb = s.time_base;
@@ -524,6 +546,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let lanes_rect = Rect::from_min_max(pos2(rect.left(), lanes_top), rect.max);
     let plot = Rect::from_min_max(pos2(plot_l, lanes_top), rect.max);
     let mut st = cx.t.waves.remove(&view.0).unwrap_or_default();
+    // the lanes as tall as the view leaves room for, while their height is not set by hand
+    if cx.s.fit_lanes(plot.height()) {
+        ui.ctx().request_repaint();
+    }
 
     input(
         ui,
@@ -543,7 +569,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     );
 
     // ---------------------------------------------------------------- the scene
-    let char_px = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(11.0), '0'));
+    let char_px = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(crate::theme::px(11.0)), '0'));
     let Some(scene) = cx.s.scene(view, char_px) else {
         cx.t.waves.insert(view.0, st);
         return;
@@ -568,7 +594,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 pos2(p.x + 6.0, strip.bottom() + 2.0),
                 Align2::LEFT_TOP,
                 t,
-                FontId::proportional(11.0),
+                FontId::proportional(crate::theme::px(11.0)),
                 pal.text,
             );
         }
@@ -597,12 +623,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pos2(rect.left() + 6.0, top + MINIMAP_H / 2.0),
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(12.0),
+            FontId::proportional(crate::theme::px(12.0)),
             pal.text,
         );
 
     // ---------------------------------------------------------------- ruler and grid
-    let rfont = FontId::monospace(10.5);
+    let rfont = FontId::monospace(crate::theme::px(10.5));
     for t in &scene.ruler {
         let x = plot_l + t.x;
         let h = if t.major { 7.0 } else { 3.0 };
@@ -634,7 +660,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             let c = pal.run(sh.status);
             sp.rect_filled(r, 2.0, c.gamma_multiply(0.35));
             sp.rect_stroke(r, 2.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
-            let g = sp.layout_no_wrap(sh.path.clone(), FontId::proportional(10.5), pal.text);
+            let g = sp.layout_no_wrap(sh.path.clone(), FontId::proportional(crate::theme::px(10.5)), pal.text);
             if g.size().x < r.width() - 4.0 {
                 sp.galley(pos2(r.left() + 3.0, r.center().y - g.size().y / 2.0), g, pal.text);
             }
@@ -647,7 +673,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             } else {
                 "panel.run"
             }),
-            FontId::proportional(10.5),
+            FontId::proportional(crate::theme::px(10.5)),
             pal.dim,
         );
         // a section under the pointer: its path, status and checks
@@ -657,7 +683,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 x >= sh.x0 - 1.0 && x <= sh.x1.max(sh.x0 + 2.0) + 1.0
             })
         {
-            let g = painter.layout_no_wrap(sh.tip(cx.s.lang), FontId::proportional(11.0), pal.text);
+            let g = painter.layout_no_wrap(
+                sh.tip(cx.s.lang),
+                FontId::proportional(crate::theme::px(11.0)),
+                pal.text,
+            );
             let x = (p.x + 8.0).min(rect.right() - g.size().x - 6.0).max(rect.left() + 2.0);
             let at = pos2(x, sect.bottom() + 2.0);
             painter.rect_filled(
@@ -697,7 +727,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pos2(rect.left() + 6.0, bands.center().y),
             Align2::LEFT_CENTER,
             cx.s.tr("bands.title"),
-            FontId::proportional(10.0),
+            FontId::proportional(crate::theme::px(10.0)),
             pal.dim,
         );
         // the label's menu: each kind on or off
@@ -725,7 +755,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 pos2(p.x + 8.0, bands.bottom() + 2.0),
                 Align2::LEFT_TOP,
                 what,
-                FontId::proportional(11.0),
+                FontId::proportional(crate::theme::px(11.0)),
                 pal.text,
             );
         }
@@ -783,7 +813,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         } else {
             m.name.clone()
         };
-        let g = fp.layout_no_wrap(name, FontId::proportional(11.0), Color32::BLACK);
+        let g = fp.layout_no_wrap(name, FontId::proportional(crate::theme::px(11.0)), Color32::BLACK);
         let r = Rect::from_min_size(pos2(a + 1.0, ruler.top()), g.size()).expand2(egui::vec2(2.0, 0.0));
         fp.rect_filled(r, 2.0, c);
         fp.galley(pos2(a + 1.0, ruler.top()), g, Color32::BLACK);
@@ -808,7 +838,11 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             [pos2(a, lanes_top), pos2(a, rect.bottom())],
             Stroke::new(1.0, c.gamma_multiply(0.8)),
         );
-        let g = fp.layout_no_wrap(m.name.clone(), FontId::proportional(10.5), Color32::WHITE);
+        let g = fp.layout_no_wrap(
+            m.name.clone(),
+            FontId::proportional(crate::theme::px(10.5)),
+            Color32::WHITE,
+        );
         let r = Rect::from_min_size(pos2(a + 1.0, lanes_top + 1.0), g.size()).expand2(egui::vec2(2.0, 0.0));
         fp.rect_filled(r, 2.0, c);
         fp.galley(pos2(a + 1.0, lanes_top + 1.0), g, Color32::WHITE);
@@ -832,7 +866,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 pos2(x + 3.0, lanes_top + 1.0),
                 Align2::LEFT_TOP,
                 cx.s.tr("live.ring_kept"),
-                FontId::proportional(10.5),
+                FontId::proportional(crate::theme::px(10.5)),
                 pal.accent,
             );
         }
@@ -894,7 +928,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 b.min + egui::vec2(5.0, 3.0 + i as f32 * wireskein_view::callouts::LINE_PX),
                 Align2::LEFT_TOP,
                 l,
-                FontId::monospace(11.0),
+                FontId::monospace(crate::theme::px(11.0)),
                 pal.text,
             );
         }
@@ -913,7 +947,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             .show(ui.ctx(), |ui| {
                 let r = ui.add(
                     egui::TextEdit::multiline(&mut text)
-                        .font(FontId::monospace(11.0))
+                        .font(FontId::monospace(crate::theme::px(11.0)))
                         .desired_width((b.width() + 20.0).max(140.0))
                         .desired_rows(rows),
                 );
@@ -959,7 +993,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pos2(x + 2.0, ruler.bottom()),
             Align2::LEFT_BOTTOM,
             "T",
-            FontId::proportional(11.0),
+            FontId::proportional(crate::theme::px(11.0)),
             pal.fail,
         );
     }
@@ -974,7 +1008,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pos2(x + 3.0, ruler.bottom() - 1.0),
             Align2::LEFT_BOTTOM,
             if k == 0 { "A" } else { "B" },
-            FontId::proportional(11.0),
+            FontId::proportional(crate::theme::px(11.0)),
             pal.cursor[k],
         );
     }
@@ -992,7 +1026,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 axis.duration(m.dt.abs() as f64),
                 wireskein_view::time::fmt_freq(m.freq(hz))
             ),
-            FontId::proportional(11.0),
+            FontId::proportional(crate::theme::px(11.0)),
             pal.accent,
         );
     }
@@ -1007,7 +1041,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 pos2(x + 4.0, lanes_top + 1.0),
                 Align2::LEFT_TOP,
                 cx.s.axis().label(t),
-                FontId::monospace(10.5),
+                FontId::monospace(crate::theme::px(10.5)),
                 pal.text,
             );
         }
@@ -1026,7 +1060,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pos2(rect.right() - 6.0, rect.bottom() - 4.0),
             Align2::RIGHT_BOTTOM,
             format!("{} {:.0}%", cx.s.tr("job.summary"), scene.summary_progress * 100.0),
-            FontId::proportional(11.0),
+            FontId::proportional(crate::theme::px(11.0)),
             pal.dim,
         );
     }
@@ -1074,7 +1108,7 @@ fn draw_lanes(
     let alt_at = lane_painter.add(Shape::Noop);
     let mut texts: Vec<(Rect, String, Color32)> = vec![];
     let mut strokes: Vec<(Rect, Stroke)> = vec![];
-    let font = FontId::monospace(11.0);
+    let font = FontId::monospace(crate::theme::px(11.0));
     let base_y = plot.top() - st.scroll_y;
     let mut n_shapes = 0;
     let s = &*cx.s;
@@ -1108,7 +1142,7 @@ fn draw_lanes(
                     pos2(rect.left() + 14.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     name,
-                    FontId::proportional(11.0),
+                    FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
                 if *layer == 0
@@ -1132,7 +1166,7 @@ fn draw_lanes(
                     pos2(rect.left() + 14.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     name,
-                    FontId::proportional(11.0),
+                    FontId::proportional(crate::theme::px(11.0)),
                     pal.dim,
                 );
                 if *layer == 0
@@ -1160,7 +1194,7 @@ fn draw_lanes(
                     pos2(plot_l + 4.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     &l.lane.label,
-                    FontId::proportional(12.0),
+                    FontId::proportional(crate::theme::px(12.0)),
                     pal.accent,
                 );
             }
@@ -1170,7 +1204,7 @@ fn draw_lanes(
                     pos2(rect.left() + 4.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     format!("{arrow} {}", l.lane.label),
-                    FontId::proportional(12.0),
+                    FontId::proportional(crate::theme::px(12.0)),
                     pal.text,
                 );
                 rect_x(
@@ -1199,7 +1233,7 @@ fn draw_lanes(
                     pos2(rect.left() + 10.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     &l.lane.label,
-                    FontId::proportional(12.5),
+                    FontId::proportional(crate::theme::px(12.5)),
                     if dragging || picked(s, &l.lane.kind) {
                         pal.accent
                     } else {
@@ -1261,7 +1295,7 @@ fn draw_lanes(
                         pos2(plot_l + 4.0, pr.top() + 1.0),
                         Align2::LEFT_TOP,
                         wireskein_view::analog::per_div(step, unit),
-                        FontId::proportional(9.5),
+                        FontId::proportional(crate::theme::px(9.5)),
                         pal.dim,
                     );
                 }
@@ -1295,7 +1329,7 @@ fn draw_lanes(
                     pos2(plot_l - 4.0, lr.bottom() - 2.0),
                     Align2::RIGHT_BOTTOM,
                     format!("{lo:.2}…{hi:.2} {unit}"),
-                    FontId::proportional(9.5),
+                    FontId::proportional(crate::theme::px(9.5)),
                     pal.dim,
                 );
             }
@@ -1372,7 +1406,7 @@ fn draw_lanes(
                     pos2(rect.left() + 14.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     s.tr("flag.unread"),
-                    FontId::proportional(8.5),
+                    FontId::proportional(crate::theme::px(8.5)),
                     pal.dim,
                 );
             }
@@ -1480,7 +1514,7 @@ fn pointer_tip(
         }
     }
     let Some(t) = text else { return };
-    let g = painter.layout_no_wrap(t, FontId::proportional(11.5), pal.text);
+    let g = painter.layout_no_wrap(t, FontId::proportional(crate::theme::px(11.5)), pal.text);
     let at = pos2(
         (p.x + 12.0).min(rect.right() - g.size().x - 6.0),
         below.min(rect.bottom() - g.size().y - 4.0),

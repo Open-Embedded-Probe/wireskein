@@ -383,6 +383,9 @@ fn the_mask_s_polygons_edited_by_the_pointer_on_the_grid() {
         assert!(near([a[0] - b[0], a[1] - b[1]], [-0.1, 0.0]), "{a:?} from {b:?}");
     }
 
+    // the grid as drawn now (the panel's rows above it may have grown with the copy)
+    let r = h.state().t.tools.persist_grid.expect("the grid drawn");
+    let px = |[x, y]: [f64; 2]| egui::pos2(r.left() + x as f32 * r.width(), r.top() + v.y_of(y) as f32 * r.height());
     // a click in the middle of the copy's second edge (from its corner 1 to 2): a corner added there
     let c = &p[1].0;
     let mid = [(c[1][0] + c[2][0]) / 2.0, (c[1][1] + c[2][1]) / 2.0];

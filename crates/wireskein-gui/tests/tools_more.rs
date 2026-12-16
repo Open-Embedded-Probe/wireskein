@@ -24,7 +24,7 @@ use wireskein_view::tables::ToolTable;
 fn args() -> Args {
     Args {
         lines: 4,
-        size: (1400.0, 900.0),
+        size: (1600.0, 1100.0),
         no_config: true,
         ..Default::default()
     }
@@ -32,7 +32,7 @@ fn args() -> Args {
 
 fn harness(app: App) -> Harness<'static, App> {
     Harness::builder()
-        .with_size(egui::vec2(1400.0, 900.0))
+        .with_size(egui::vec2(1600.0, 1100.0))
         .with_max_steps(10_000)
         .with_accessibility_check(false)
         .build_ui_state(|ui, app: &mut App| app.frame(ui), app)
@@ -122,10 +122,10 @@ fn bands_drawn_and_clicked_tables_written_out_bus_values_in_both_languages() {
         .find(|b| b.kind == BandKind::Limits)
         .expect("a limit's band in view");
     assert_eq!(band.index, 0);
-    // the strip: under the overview (30) and the ruler (22), a row of 5 a kind
+    // the strip: under the overview and the ruler, a row of 5 a kind
     let (x, y) = (
         rect.left() + wireskein_gui::wave::LABEL_W + (band.x0 + band.x1) / 2.0,
-        rect.top() + 30.0 + 22.0 + 1.0 + 2.5,
+        rect.top() + wireskein_gui::wave::MINIMAP_H + wireskein_gui::wave::RULER_H + 1.0 + 2.5,
     );
     h.state_mut().s.cursors = [None, None];
     click(&mut h, egui::pos2(x, y));
@@ -328,7 +328,7 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     assert_eq!(h.state().s.measures.setup.custom.len(), 1);
     assert_eq!(h.state().t.tools.custom.name, "bad");
     // edited from its row: the form takes its definition (the first "Edit" is the menu bar's)
-    h.get_all_by_label("Edit").nth(1).unwrap().click();
+    h.get_all_by_label("Edit").nth(1).unwrap().click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().t.tools.custom.expr, "edges(D0) / edges(D0)");
     // on each cycle of D0, drawn in both languages
@@ -384,7 +384,7 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     assert!(why.starts_with("wireskein-no-such-program"), "{why}");
     h.get_by_label("Remove the item hi").click();
     settle(&mut h);
-    h.get_all_by_label("Edit").nth(1).unwrap().click();
+    h.get_all_by_label("Edit").nth(1).unwrap().click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().t.tools.custom.provider, "python");
 }

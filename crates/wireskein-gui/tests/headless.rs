@@ -889,7 +889,7 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
     assert_eq!(s.diff_pairs()[0].reference, None);
     let d = s.differences.as_ref().expect("found again");
     assert!(d.pairs.iter().all(|(m, _)| *m != name), "{:?}", d.pairs);
-    h.get_by_label("All by name").click();
+    h.get_by_label("All by name").click_accesskit();
     settle(&mut h);
     assert!(h.state().s.diff_pairs().iter().all(|p| p.by_name));
     // drawn in Japanese too
@@ -1287,7 +1287,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     h.run_steps(2);
     let app = h.state_mut();
     assert_eq!(app.t.decode.protocol, app.s.analysis().unwrap().claims[0].protocol);
-    h.get_by_label("Read again with this as a hint").click();
+    h.get_by_label("Read again with this as a hint").click_accesskit();
     h.run_steps(1);
     settle(&mut h);
     assert!(matches!(h.state().s.hints[0], wireskein_view::hints::Hint::Is(_)));

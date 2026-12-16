@@ -144,9 +144,21 @@ pub enum JpFont {
     Carried,
 }
 
+/// The text's sizes (egui's own are small for a screen read for long: its small text 9 px, its body 12.5): body and
+/// buttons 14, monospace 13.5, small text 12.5 (the least anything is written at), headings 19.
+pub const TEXT_BODY: f32 = 14.0;
+pub const TEXT_MONO: f32 = 13.5;
+pub const TEXT_SMALL: f32 = 12.5;
+pub const TEXT_HEADING: f32 = 19.0;
+/// What a size written for egui's own text becomes (the waveform's labels and the tools' drawn text were sized
+/// against egui's 12.5 body): times this, never below `TEXT_SMALL`.
+pub fn px(size: f32) -> f32 {
+    (size * TEXT_BODY / 12.5).max(TEXT_SMALL)
+}
+
 /// egui's fonts with a Japanese one after them (the system's when found, else the one carried here). `system`:
-/// look for the system's (false in tests, for the same glyphs everywhere). The spacing between items as egui had it
-/// up to 0.37 (3 px down, 0.38 made it 4): the panels as dense as they were.
+/// look for the system's (false in tests, for the same glyphs everywhere). The text at its sizes (`TEXT_*`), with
+/// room between the rows (5 px) and widgets a little taller (22 px).
 pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
     let mut fonts = egui::FontDefinitions::default();
     let mut found = JpFont::Carried;
@@ -165,6 +177,18 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
         fonts.families.entry(fam).or_default().push("jp".into());
     }
     ctx.set_fonts(fonts);
-    ctx.all_styles_mut(|s| s.spacing.item_spacing.y = 3.0);
+    ctx.all_styles_mut(|s| {
+        use egui::{FontFamily, FontId, TextStyle};
+        s.text_styles = [
+            (TextStyle::Small, FontId::new(TEXT_SMALL, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(TEXT_BODY, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(TEXT_BODY, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(TEXT_MONO, FontFamily::Monospace)),
+            (TextStyle::Heading, FontId::new(TEXT_HEADING, FontFamily::Proportional)),
+        ]
+        .into();
+        s.spacing.item_spacing.y = 5.0;
+        s.spacing.interact_size.y = 22.0;
+    });
     found
 }

@@ -1103,7 +1103,7 @@ fn histogram(ui: &mut egui::Ui, cx: &Ctx, v: &Hist) {
     if v.above > 0 {
         bar(k, v.above, true);
     }
-    let font = egui::FontId::proportional(10.0);
+    let font = egui::FontId::proportional(crate::theme::px(10.0));
     painter.text(
         pos2(r.left() + 2.0, r.bottom() - 2.0),
         egui::Align2::LEFT_BOTTOM,
@@ -1972,7 +1972,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
             r.top() + 2.0 + (1.0 - f) * (plot_h - 4.0)
         };
         // a grid line every 20 dB (as it is: quarters)
-        let font = egui::FontId::proportional(10.0);
+        let font = egui::FontId::proportional(crate::theme::px(10.0));
         let steps: Vec<f64> = if phase {
             (0..=4).map(|k| -180.0 + 90.0 * k as f64).collect()
         } else if db {
@@ -2629,11 +2629,11 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                     pos2(r.left() + 2.0, y - 1.0),
                     egui::Align2::LEFT_BOTTOM,
                     format!("{arrow} {}", v.level_text()),
-                    egui::FontId::proportional(10.0),
+                    egui::FontId::proportional(crate::theme::px(10.0)),
                     pal.dim,
                 );
             }
-            let font = egui::FontId::proportional(10.0);
+            let font = egui::FontId::proportional(crate::theme::px(10.0));
             let [a, m, b] = v.ends_texts(tick_hz);
             for (x, align, s) in [
                 (r.left() + 2.0, egui::Align2::LEFT_BOTTOM, a),
@@ -2829,7 +2829,7 @@ pub fn xy(ui: &mut egui::Ui, cx: &mut Ctx) {
                 p + vec2(if right { -4.0 } else { 4.0 }, if top { 4.0 } else { -4.0 }),
                 align,
                 if k == 0 { "A" } else { "B" },
-                egui::FontId::proportional(11.0),
+                egui::FontId::proportional(crate::theme::px(11.0)),
                 color,
             );
         }

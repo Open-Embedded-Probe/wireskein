@@ -558,6 +558,10 @@ pub enum Command {
         key: String,
         height: f32,
     },
+    /// every lane's height times `scale` (None: fitted to the view's height again, `Session::fit_lanes`)
+    SetLaneScale {
+        scale: Option<f32>,
+    },
     HideChannel {
         key: String,
         hidden: bool,
@@ -1037,6 +1041,14 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("view.zoom_in", "Zoom in", "拡大", Some("=")),
     c("view.zoom_out", "Zoom out", "縮小", Some("-")),
     c("view.fit", "Show all", "全体を表示", Some("F")),
+    c("view.lanes_taller", "Taller lanes", "行を高く", Some("Alt+ArrowUp")),
+    c("view.lanes_shorter", "Lower lanes", "行を低く", Some("Alt+ArrowDown")),
+    c(
+        "view.lanes_fit",
+        "Lanes fitted to the view's height",
+        "行の高さを表示に合わせる",
+        Some("Alt+0"),
+    ),
     c(
         "view.autoset",
         "Autoset (five periods, analog lines fitted)",

@@ -48,6 +48,10 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("panel.capture", "Capture", "取り込み"),
     // list columns
     ("col.index", "#", "#"),
+    ("field.a", "Register (A[3:2])", "レジスタ（A[3:2]）"),
+    ("field.rnw", "R/W", "読み/書き"),
+    ("field.apndp", "AP/DP", "AP/DP"),
+    ("field.ack", "ACK", "ACK"),
     ("col.time", "Time", "時刻"),
     ("col.duration", "Duration", "長さ"),
     ("col.status", "Status", "状態"),
@@ -622,6 +626,9 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ui.default_keys", "Default keys", "既定のキーに戻す"),
     // capture
     ("cap.devices", "Devices", "機材"),
+    ("ui.lanes", "Lanes", "行の高さ"),
+    ("ui.lanes_fit", "Fit", "合わせる"),
+    ("ui.capture_button", "● Capture", "● 取り込み"),
     ("cap.refresh", "List again", "一覧し直す"),
     ("cap.listing", "Looking for devices…", "機材を探しています…"),
     ("cap.none_found", "No device found", "機材が見つかりません"),
@@ -1183,6 +1190,16 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
 }
 
 /// The string of `key` in `lang` (the key itself when no table holds it).
+/// A result field's title in a list's head where its key is terse (`a`, `rnw`, `apndp`): None for the others,
+/// shown by their keys.
+pub fn field_title(key: &str, lang: Lang) -> Option<&'static str> {
+    let k = format!("field.{key}");
+    all().find(|(x, _, _)| *x == k).map(|&(_, en, ja)| match lang {
+        Lang::En => en,
+        Lang::Ja => ja,
+    })
+}
+
 pub fn tr(key: &str, lang: Lang) -> &str {
     match all().find(|(k, _, _)| *k == key) {
         Some((_, en, ja)) => match lang {

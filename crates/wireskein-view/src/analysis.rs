@@ -278,6 +278,24 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let Some(b) = it.get("bit") {
         return (b.to_string(), b.to_string());
     }
+    // an SWD packet: its port, read or write, the register's address (A[3:2] as a byte address), the target's
+    // answer and the word ("DP W 0x0C FAULT", "AP R 0x04 OK 0x12345678")
+    if let (Some(port), Some(rnw), Some(a)) = (
+        it.get("apndp").and_then(|v| v.as_str()),
+        it.get("rnw").and_then(|v| v.as_str()),
+        it.get("a").and_then(|v| v.as_i64()),
+    ) {
+        let mut s = format!("{port} {rnw} 0x{:02X}", a * 4);
+        if let Some(ack) = it.get("ack").and_then(|v| v.as_str()) {
+            s += " ";
+            s += ack;
+        }
+        if let Some(d) = it.get("data").and_then(|v| v.as_i64()) {
+            s += &format!(" 0x{d:08X}");
+        }
+        let short = format!("{}{} {:X}", &port[..1.min(port.len())], rnw, a * 4);
+        return (s, short);
+    }
     let mut parts = vec![];
     let mut short = String::new();
     if let Some(o) = it.as_object() {
@@ -563,6 +581,14 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_swd_packet_is_written_as_a_debugger_writes_it() {
+        let it = serde_json::json!({"a": 3, "ack": "FAULT", "apndp": "DP", "data": null, "rnw": "W", "s": 1, "e": 2});
+        assert_eq!(item_text(&it).0, "DP W 0x0C FAULT");
+        let it = serde_json::json!({"a": 1, "ack": "OK", "apndp": "AP", "data": 305419896, "rnw": "R"});
+        assert_eq!(item_text(&it), ("AP R 0x04 OK 0x12345678".into(), "AR 4".into()));
+    }
     use serde_json::json;
 
     #[test]

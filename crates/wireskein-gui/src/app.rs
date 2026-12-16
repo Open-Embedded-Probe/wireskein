@@ -539,23 +539,16 @@ pub struct App {
 pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
     let v1 = s.views[0].id.0;
     let l1 = s.lists[0].id.0;
-    let side = vec![
-        Tab::Measure,
-        Tab::Markers,
-        Tab::Buses,
-        Tab::Channels,
-        Tab::Recording,
-        Tab::Run,
-        Tab::Compare,
-        Tab::Decode,
-        Tab::Jobs,
-        Tab::Capture,
-    ];
+    // the few panels used most beside the waveform; capturing beside the list, in front of the rest; the others
+    // (channels, the recording, a run, compare, decode, jobs, keys, ...) from the Panels menu or the palette, opened
+    // where the focus is
+    let side = vec![Tab::Measure, Tab::Markers, Tab::Buses];
+    let top = vec![Tab::List(l1), Tab::Capture, Tab::Search];
     match kind {
         "list" => {
             let mut d = DockState::new(vec![Tab::Wave(v1)]);
             let t = d.main_surface_mut();
-            let [_, b] = t.split_below(NodeIndex::root(), 0.5, vec![Tab::List(l1), Tab::Search]);
+            let [_, b] = t.split_below(NodeIndex::root(), 0.5, top);
             t.split_right(b, 0.62, side);
             d
         }
@@ -572,14 +565,14 @@ pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
             let mut d = DockState::new(vec![Tab::Wave(v1)]);
             let t = d.main_surface_mut();
             let [a, _] = t.split_below(NodeIndex::root(), 0.5, vec![Tab::Wave(v2)]);
-            let [_, r] = t.split_right(a, 0.7, vec![Tab::List(l1), Tab::Search]);
+            let [_, r] = t.split_right(a, 0.7, top);
             t.split_below(r, 0.5, side);
             d
         }
         _ => {
             let mut d = DockState::new(vec![Tab::Wave(v1)]);
             let t = d.main_surface_mut();
-            let [_, r] = t.split_right(NodeIndex::root(), 0.68, vec![Tab::List(l1), Tab::Search]);
+            let [_, r] = t.split_right(NodeIndex::root(), 0.68, top);
             t.split_below(r, 0.55, side);
             d
         }
@@ -1442,6 +1435,15 @@ impl App {
                 }
             }
             ui.separator();
+            // capturing in front: the capture panel brought forward (it sits beside the list in the standard
+            // layout, and a layout kept from before may have put it far behind)
+            if ui
+                .button(t("ui.capture_button"))
+                .on_hover_text(label("app.capture"))
+                .clicked()
+            {
+                cmds.push("app.capture".into());
+            }
             if ui
                 .button(format!("▶ {}", t("ui.commands")))
                 .on_hover_text(label("app.palette"))
