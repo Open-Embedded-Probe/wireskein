@@ -1237,8 +1237,9 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
     changes (in that view) fall in the frames and a quarter period or more from the sampling edges, a select (where
     the reading has none) where its windows at one level hold the frames, each inside one, in two windows at least.
     (data lines, selects): {name: its changes in that view}, in the lines' order, a select's with how surely it is
-    one (the share of the frames its windows hold, times the share of them snug); and, where the selects found share
-    the frames, of `own` (the reading's data lines) those no data in that view. The Rust core's spi::roles."""
+    one (the share of the frames its windows hold, times the share of them snug) and its active level (the level of
+    the windows holding them); and, where the selects found share the frames, of `own` (the reading's data lines)
+    those no data in that view. The Rust core's spi::roles."""
     t = np.asarray(t, np.int64)
     b = np.asarray(bounds, np.int64).reshape(-1, 2)
     b = b[b[:, 1] - b[:, 0] >= 2]
@@ -1322,7 +1323,7 @@ def spi_roles(cap, t, bounds, taken, has_select: bool, own: tuple = ()) -> tuple
                 # finest)
                 sure = float(got[0].mean()) * got[2] * kept
                 if x.name not in sel or sure > sel[x.name][1]:
-                    sel[x.name] = (e, sure)
+                    sel[x.name] = (e, sure, a)
     # (of the lines whose windows hold the frames, the surest only: the bus has one select, and a slow line idle
     # through bursts of transfers holds them as a session's select does - the other I2C's SDA, high between its
     # transactions, as sure as the bus's own select but for the time its view keeps (nack-50 + spike:0.1, a rival
@@ -1420,7 +1421,7 @@ def _role_select_set(held_by: dict) -> dict:
     lines, then the surest (spimulti + xtalk, spivar-1037: a select under crosstalk read by no reading, the frames of
     its target read without one). held_by: {(line, level): (frames held, windows, snug, view, the time the view keeps
     the line)}, in the lines' order. {name: (its view, the share they hold times its windows' snug share and the time
-    its view keeps it)}, in the lines' order."""
+    its view keeps it, its active level)}, in the lines' order."""
     order = list(dict.fromkeys(name for name, _ in held_by))
     cands = sorted(held_by.items(), key=lambda kv: (-int(kv[1][0].sum()), order.index(kv[0][0]), kv[0][1]))
     cands = cands[:ROLE_SET_MAX]
@@ -1444,7 +1445,8 @@ def _role_select_set(held_by: dict) -> dict:
     if best[0][0] < ROLE_FRAMED * n:
         return {}
     share = best[0][0] / n
-    got = {cands[j][0][0]: (cands[j][1][3], share * cands[j][1][2] * cands[j][1][4]) for j in best[1]}
+    got = {cands[j][0][0]: (cands[j][1][3], share * cands[j][1][2] * cands[j][1][4], cands[j][0][1])
+           for j in best[1]}
     return {name: got[name] for name in order if name in got}
 
 
@@ -1480,6 +1482,11 @@ def _spi_role_groups(nodes, g, view_cap, cap, groups: list) -> None:
             ng = Group("sync", clock=g.clock, data=d, select=s, score=g.score)
             ng.role_view = replace(view_cap, channels=chans)
             ng.role_edge = n.params.get("sample_edge")       # (read on the reading's own edge only)
+            # (a select found read at the level of its windows holding the frames: read again, its level decided anew
+            # by how much of each window the clock fills, one window idle round the other targets' six transfers
+            # filled as much of itself as two one-byte selections did of theirs - spixtalk/multi-280, rust plan
+            # notes §78)
+            ng.role_cs_active = sel[s][2] if s in sel else None
             ng.role_base = (float(n.total) * (sel[s][1] if s in sel else 1.0), _fit(n.metrics),
                             tuple(x for x in d if x not in g.data), s if s != g.select else None)
             groups.append(ng)
@@ -1829,7 +1836,12 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
 
         def adjusted(n):
+            # (a reading of the role step with a select it found has its base's score, which held no select: no
+            # boundary in it to take out - divided, a reading with a free clock as its data at 0.465 and one without
+            # at 0.904 were both 0.99, and the one of more lines won: spixtalk/multi-187, rust plan notes §78)
             sb = n.metrics.get("select_boundary")
+            if n.roles.get("cs") in (n.metrics.get("roles_found") or ()):
+                sb = None
             return float(min(0.99, n.total / sb)) if sb else float(n.total)
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
         cands = [x for x in cands if len(x[1])][:SHARED_MAX]
@@ -2262,6 +2274,8 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
         # and the SPI's words read under them, typed.frames_select and the declared reading)
         cs_active = spi_given(_given(settings, "spi", [g.select])).get("cs_active", sg.get("cs_active")) \
             if g.select else None
+        if cs_active is None and role_view is not None:
+            cs_active = getattr(g, "role_cs_active", None)
         if want in ("rise", "fall") and want not in edges:
             edges.append(want)
         # a clock given as a protocol (a check's or a spec's pins) is read on that protocol's own edge too, whatever

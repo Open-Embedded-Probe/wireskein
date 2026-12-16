@@ -258,7 +258,9 @@ pub const ROLE_FRAMED: f64 = 0.95; // a select's windows at one level holding th
 pub const ROLE_SNUG: f64 = 0.5; // ... and this share of those windows snug at their start
 
 /// A line's view in a role: (name, its changes there, how surely it is in that role).
-type RoleView<'a> = (&'a str, Vec<i64>, f64);
+/// A line the role step found: its name, its changes in its role's view, how surely it is in that role, and a
+/// select's active level (the level of its windows holding the frames).
+type RoleView<'a> = (&'a str, Vec<i64>, f64, Option<u8>);
 
 /// The lines a reading leaves out that its frames say are its bus's (Python's `staged.spi_roles`): each line read in
 /// the view of the role it is tried for, at the clock's scale - a data line holds a bit a period, a select a window
@@ -356,7 +358,7 @@ fn roles<'a>(
         }
         let e = shortest(x.edges, k_data);
         if is_data(&e) {
-            data.push((x.name, e, 1.0));
+            data.push((x.name, e, 1.0, None));
             continue;
         }
         if has_select {
@@ -408,7 +410,7 @@ fn roles<'a>(
                 // finest)
                 let sure = count as f64 / first.len() as f64 * got.snug * kept;
                 if surest.as_ref().is_none_or(|s| sure > s.2) {
-                    surest = Some((x.name, e.clone(), sure));
+                    surest = Some((x.name, e.clone(), sure, Some(a)));
                 }
             }
         }
@@ -701,7 +703,7 @@ fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleVi
         .iter()
         .map(|&j| {
             let h = &held_by[cands[j]];
-            (h.0, h.3.clone(), share * h.2.snug * h.2.kept)
+            (h.0, h.3.clone(), share * h.2.snug * h.2.kept, Some(h.1))
         })
         .collect();
     got.sort_by_key(|x| order.iter().position(|&o| o == x.0));
@@ -712,7 +714,7 @@ fn role_select_set<'a>(held_by: &[(&'a str, u8, Holds, Vec<i64>)]) -> Vec<RoleVi
 fn role_line<'b>(lines: &[Channel<'b>], found: &'b [RoleView<'b>], name: &str) -> Option<Channel<'b>> {
     let line = lines.iter().find(|l| l.name == name)?;
     Some(match found.iter().find(|x| x.0 == name) {
-        Some((_, e, _)) => Channel::new(line.name, line.initial, e),
+        Some((_, e, _, _)) => Channel::new(line.name, line.initial, e),
         None => *line,
     })
 }
@@ -1556,7 +1558,17 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
                                     continue;
                                 }
                                 let refs: Vec<&Channel> = dchs.iter().collect();
-                                let Some((mut c2, mut p2)) = read(view, clk, ck, sch.as_ref(), &refs, g) else {
+                                // (a select found read at the level of its windows holding the frames, Python's
+                                // role_cs_active: spixtalk/multi-280 in Python, rust plan notes §78)
+                                let g2 = Given {
+                                    cs_active: g.cs_active.or_else(|| {
+                                        sn.filter(|&s| cs.is_none_or(|c| c.name != s))
+                                            .and_then(|s| rs.iter().find(|x| x.0 == s))
+                                            .and_then(|x| x.3)
+                                    }),
+                                    ..g
+                                };
+                                let Some((mut c2, mut p2)) = read(view, clk, ck, sch.as_ref(), &refs, g2) else {
                                     continue;
                                 };
                                 let added: Vec<&str> = dn.iter().copied().filter(|d| !base.contains(d)).collect();
@@ -1996,6 +2008,16 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         // windows (select_frames), the sampling edges outside them (covered) and the data's changes outside them
         // (inside) are the other targets' (the set below is held to hold the clock's bursts between them)
         let adjusted = |c: &Candidate| {
+            // (a reading of the role step with a select it found has its base's score, which held no select: none of
+            // its select's terms in it to take out - Python's spixtalk/multi-187, rust plan notes §78)
+            let found = c
+                .evidence
+                .get("roles_found")
+                .and_then(|v| v.as_array())
+                .is_some_and(|v| v.iter().any(|x| x.as_str() == c.roles.get("cs").map(|s| s.as_str())));
+            if found {
+                return c.score.min(0.99);
+            }
             let e = |k: &str| c.evidence.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0);
             let f = e("select_frames");
             let out = (f * f * (e("covered") / 0.9).min(1.0) * e("inside") * e("single_window")).max(1e-12);
