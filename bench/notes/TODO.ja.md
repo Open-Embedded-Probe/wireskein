@@ -106,6 +106,16 @@
     0.3:01 が誤有力 → 誤確定）。残り: Python の spixtalk/multi-187・280、spivar-208 + x0.3:01、mixed-363 + xtalk 0.3・
     0.3:01、audio-98 + bounce、Rust の audio-302、mixed-189・174 + xtalk 0.3:01（I2C が読めず SPI に CS を足す形）。
     確かめの組は誤確定 Python 14 → 13・Rust 12 → 11、Rust の spimulti-1122 + xtalk 0.3 が確定 → 誤有力。
+    §77: Rust の記録の端で切れた窓だけの選択を窓 1 つと同じ重みに（mixed-189）・TDM の FS の形（1 ビット・1 スロット・半分、
+    audio-302）・Python の選択の窓の使われ方を Rust と同じ数え方に（audio-98 + bounce）。調整用の誤確定 Python 9 → 8・
+    Rust 3 → 0。残り: Python の spixtalk/multi-187（共有のバスの select_boundary の割り戻しが自走のクロックを足した読みも
+    0.99 に揃える。役目の段の読みに掛けない版は spimulti-20 + xtalk の本物の MISO を落として戻した: 相手の点数の尺度を
+    そろえる段が要る）・280（Python の選択の能動の水準の選び方。窓ごとの和はクロストークの切れ端を数えて戻した）、
+    spivar-208 + x0.3:01（JTAG の in_shift を偶然と比べていない、両エンジン）、mixed-363 + xtalk（1 周期 2 サンプルの
+    クロストーク）、Rust の mixed-174 + x0.3:01（1 周期 4 サンプルのクロックの足し落とし、拮抗の誤り）、freqhop-46 +
+    decimate:2（読めない I2C の SCL を CS にした対抗、有力）。
+    確かめの組は誤確定 Python 13 → 13・Rust 11 → 12（spimultimix-1022 の CS なしの読みが拮抗の誤り → 確定の誤り。対抗だった
+    選択の読みが切れた窓だけで下がった。共有のバスの相手の選択で読めていないのは前から）。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
