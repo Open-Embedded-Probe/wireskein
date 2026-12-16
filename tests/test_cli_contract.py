@@ -2,6 +2,7 @@
 stdout, a usage error exit 2 on stderr, a failure of the command exit 1 in one line, `-` for stdout."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,8 +13,9 @@ import pytest
 import demo_run
 
 ROOT = Path(__file__).resolve().parent.parent
-RS = next((p for p in (ROOT / "target/release/wireskein-rs", ROOT / "target/debug/wireskein-rs") if p.exists()),
-          shutil.which("wireskein-rs"))
+RS = os.environ.get("WIRESKEIN_RS") or next(
+    (p for p in (ROOT / "target/release/wireskein-rs", ROOT / "target/debug/wireskein-rs") if p.exists()),
+    shutil.which("wireskein-rs"))
 
 CLIS = [pytest.param([sys.executable, "-m", "wireskein"], id="wireskein"),
         pytest.param([str(RS)] if RS else None, id="wireskein-rs",
@@ -60,7 +62,8 @@ def test_verify_writes_dash_to_stdout(cli, tmp_path):
 @pytest.mark.parametrize("cli", CLIS)
 def test_capture_list_and_threshold(cli, tmp_path):
     code, out, _ = run(cli, "capture", "--list", "--source", "demo")
-    assert code == 0 and out.splitlines() == ["demo:counter\tthe demo device (a counter, no hardware)"]
+    assert code == 0 and out.splitlines() == ["demo:counter\tthe demo device (a counter, no hardware)",
+                                         "demo:buses\tthe demo device (UART, I2C and SPI, no hardware)"]
     o = tmp_path / "t.wireskein"
     code, _, err = run(cli, "capture", "--source", "demo:?lines=8", "--channels", "A=D0", "--rate", "1M",
                        "--samples", "10k", "--threshold", "1.4V", "-o", o)
