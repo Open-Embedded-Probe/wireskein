@@ -1,5 +1,5 @@
 //! WireSkein's built-in kinds of capture device (bench/notes/2026-11-24-rust-plan.ja.md §45): each kind is a driver of
-//! wireskein-capture's interface, chosen by a source's `<kind>:` (`oep:oep://30eda0ea068b`, `demo:counter`). The
+//! wireskein-capture's interface, chosen by a source's `<kind>:` (`oep:oep://30eda0ea068b`, `demo:counter`, `sigrok:fx2lafw`). The
 //! kinds are WireSkein's own: a new one is a driver added here (docs/devices.md).
 //!
 //! ```no_run
@@ -9,13 +9,17 @@
 //! # Ok::<(), wireskein_capture::Error>(())
 //! ```
 
+pub mod sigrok;
+
 pub use wireskein_capture::{Acquired, Ctl, Error, Open, Registry, Request, Result};
 
-/// Every built-in kind: `demo` (no hardware), `oep` (an OEP probe).
+/// Every built-in kind: `demo` (no hardware), `oep` (an OEP probe), `sigrok` (a device sigrok supports, through
+/// the sigrok-cli programs known now: [`sigrok::tools`]).
 pub fn builtin() -> Registry {
     Registry::new()
         .with(Box::new(wireskein_capture::demo::Demo))
         .with(Box::new(wireskein_oep::driver::Oep))
+        .with(Box::new(sigrok::Sigrok::from_config()))
 }
 
 /// One capture from `source` (`<kind>:<address>`), held as `owner`.

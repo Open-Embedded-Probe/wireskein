@@ -30,6 +30,9 @@ pub struct CaptureUi {
     pub soft_a: String,
     pub soft_b: String,
     pub soft_within: std::collections::HashMap<usize, String>,
+    /// a sigrok-cli program's path and name as typed, to be added
+    pub sigrok_path: String,
+    pub sigrok_name: String,
 }
 
 /// Capture tasks on threads of their own (one each: a capture lasts as long as asked, and a device's listing or
@@ -190,6 +193,9 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 .small(),
         );
     }
+    if cx.s.capture.kinds().contains(&"sigrok") {
+        sigrok_tools(ui, cx, cmds);
+    }
     ui.horizontal(|ui| {
         ui.label(t(cx, "cap.source"));
         let mut src =
@@ -205,6 +211,26 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         crate::panels::read_as(ui, &r, t(cx, "cap.source_hint"));
         if r.changed() {
             cx.t.capture.source = Some(src.clone());
+        }
+        if let Some(addr) = src.trim().strip_prefix("sigrok:") {
+            // the sigrok-cli program it goes through: the first with its driver, or one by its name
+            let (_, cli) = wireskein_sources::sigrok::parse_address(addr).unwrap_or_default();
+            let tools = wireskein_sources::sigrok::tools_in(cx.u.sigrok_file.as_deref());
+            let auto = t(cx, "cap.sigrok_auto").to_string();
+            let mut pick = cli.clone();
+            egui::ComboBox::from_id_salt("cap-sigrok-cli")
+                .selected_text(pick.clone().unwrap_or_else(|| auto.clone()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut pick, None, auto.as_str());
+                    for (tool, _) in &tools {
+                        ui.selectable_value(&mut pick, Some(tool.name.clone()), tool.name.as_str())
+                            .on_hover_text(tool.path.to_string_lossy());
+                    }
+                });
+            if pick != cli {
+                src = format!("sigrok:{}", wireskein_sources::sigrok::with_cli(addr, pick.as_deref()));
+                cx.t.capture.source = Some(src.clone());
+            }
         }
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if (ui.button(t(cx, "cap.open")).clicked() || enter) && !src.trim().is_empty() {
@@ -250,6 +276,103 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                     });
             });
     }
+}
+
+/// The sigrok-cli programs known (the one on PATH, those added here, those of WIRESKEIN_SIGROK_CLI), one added by
+/// its full path (a fork built for one kind of device) or taken out; the devices listed again after.
+fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
+    use wireskein_sources::sigrok::{self, Origin};
+    let pal = cx.u.pal;
+    let file = cx.u.sigrok_file.clone();
+    let tools = sigrok::tools_in(file.as_deref());
+    egui::CollapsingHeader::new(format!("{} ({})", t(cx, "cap.sigrok_tools"), tools.len()))
+        .id_salt("cap-sigrok-tools")
+        .default_open(false)
+        .show(ui, |ui| {
+            if tools.is_empty() {
+                ui.label(RichText::new(t(cx, "cap.sigrok_none")).color(pal.dim));
+            }
+            let mut remove = None;
+            egui::Grid::new("cap-sigrok-grid")
+                .num_columns(4)
+                .striped(true)
+                .show(ui, |ui| {
+                    for (tool, origin) in &tools {
+                        ui.label(RichText::new(&tool.name).strong());
+                        ui.label(tool.path.to_string_lossy());
+                        ui.label(
+                            RichText::new(t(
+                                cx,
+                                match origin {
+                                    Origin::Path => "cap.sigrok_on_path",
+                                    Origin::File => "cap.sigrok_added",
+                                    Origin::Env => "cap.sigrok_env",
+                                },
+                            ))
+                            .color(pal.dim)
+                            .small(),
+                        );
+                        if *origin == Origin::File && file.is_some() {
+                            if ui.small_button(t(cx, "cap.sigrok_remove")).clicked() {
+                                remove = Some(tool.name.clone());
+                            }
+                        } else {
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+            let Some(file) = file else {
+                ui.label(RichText::new(t(cx, "cap.sigrok_no_config")).color(pal.dim).small());
+                return;
+            };
+            if let Some(name) = remove {
+                match sigrok::remove_tool(&file, &name) {
+                    Ok(()) => cmds.push(K::Refresh),
+                    Err(e) => cx.u.message(e.to_string(), true),
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.label(t(cx, "cap.sigrok_path"));
+                let hint = t(cx, "cap.sigrok_path_hint").to_string();
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut cx.t.capture.sigrok_path)
+                        .hint_text(hint.as_str())
+                        .desired_width(260.0),
+                );
+                crate::panels::read_as(ui, &r, t(cx, "cap.sigrok_path_hint"));
+                if cx.u.dialogs
+                    && ui.button(t(cx, "ui.browse")).clicked()
+                    && let Some(f) = rfd::FileDialog::new().pick_file()
+                {
+                    cx.t.capture.sigrok_path = f.to_string_lossy().into();
+                }
+                ui.label(t(cx, "cap.sigrok_name"));
+                let hint = t(cx, "cap.sigrok_name_hint").to_string();
+                ui.add(
+                    egui::TextEdit::singleline(&mut cx.t.capture.sigrok_name)
+                        .hint_text(hint.as_str())
+                        .desired_width(120.0),
+                );
+                let path = cx.t.capture.sigrok_path.trim().to_string();
+                if ui
+                    .add_enabled(!path.is_empty(), egui::Button::new(t(cx, "cap.sigrok_add")))
+                    .clicked()
+                {
+                    let name = cx.t.capture.sigrok_name.trim().to_string();
+                    match sigrok::add_tool(&file, std::path::Path::new(&path), Some(&name)) {
+                        Ok(tool) => {
+                            cx.u.message(format!("{}: {}", t(cx, "cap.sigrok_added_msg"), tool.name), false);
+                            cx.t.capture.sigrok_path.clear();
+                            cx.t.capture.sigrok_name.clear();
+                            cmds.push(K::Refresh);
+                        }
+                        Err(e) => cx.u.message(e.to_string(), true),
+                    }
+                }
+            });
+            ui.label(RichText::new(t(cx, "cap.sigrok_help")).color(pal.dim).small());
+        });
 }
 
 fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {

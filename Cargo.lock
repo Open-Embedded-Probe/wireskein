@@ -4428,7 +4428,11 @@ dependencies = [
 name = "wireskein-sources"
 version = "0.1.1"
 dependencies = [
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "wireskein-capture",
+ "wireskein-io",
  "wireskein-oep",
 ]
 

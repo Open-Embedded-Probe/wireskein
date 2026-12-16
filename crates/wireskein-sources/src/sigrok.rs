@@ -1,0 +1,1154 @@
+//! `sigrok:` - a device sigrok supports, through a sigrok-cli program run as its own process (nothing of sigrok is
+//! linked in: its command line and the .sr it writes are the whole contract). Several programs may be known: the
+//! `sigrok-cli` on PATH, and forks built for one kind of device (a vendor's libsigrok with its own driver, its
+//! command line under another name) given by their full paths ([`tools`]).
+//!
+//! The address is `DRIVER[:KEY=VALUE...][?cli=NAME|PATH]`: what `sigrok-cli -d` takes (`fx2lafw`,
+//! `fx2lafw:conn=3.40`, `wch-ch32h417-libusb:conn=usb/4-1.4.3`), and the program by its name among the tools
+//! (`?cli=u3logicanalyzer-cli`) or its path. Without `cli`, the first tool whose drivers include DRIVER.
+//!
+//! What a device can do is read from `-d DRIVER --show` (its channels, sample rates, triggers, a capture ratio,
+//! voltage thresholds); a capture is `--samples N` into a .sr read back (logic lines as bits, analog lines as
+//! volts kept in microvolts). Fewer samples than asked is a loss, what came kept.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use wireskein_capture::driver::{
+    self, Caps, Ctl, Device, Driver, Found, Hold, LineCap, MemoryCaps, Open, Progress, RateLimit, Stage, Thresholds,
+};
+use wireskein_capture::ratio::Ratio;
+use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Loss, Mode, Request, Result};
+
+/// The name a sigrok-cli on PATH is known by.
+pub const PATH_TOOL: &str = "sigrok-cli";
+/// The environment variable of more tools: entries split as PATH is (`:` / `;`), each `NAME=PATH` or `PATH`.
+pub const ENV: &str = "WIRESKEIN_SIGROK_CLI";
+/// The tools file in WireSkein's config directory (shared by the command lines, the app and Python).
+pub const FILE: &str = "sigrok-cli.json";
+
+const SCAN_S: u64 = 30;
+const SHOW_S: u64 = 30;
+/// what opening a device may take beyond its samples (a firmware sent, its USB device found again), seconds
+const OPEN_S: f64 = 10.0;
+const TRIGGER: [(&str, &str); 5] = [("rise", "r"), ("fall", "f"), ("both", "e"), ("high", "1"), ("low", "0")];
+
+/// A sigrok-cli program: the name a source chooses it by, and where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl Tool {
+    /// A tool by its path, named by its file's stem (`u3logicanalyzer-cli`) unless `name` is given.
+    pub fn new(path: impl Into<PathBuf>, name: Option<&str>) -> Tool {
+        let path = path.into();
+        let name = match name {
+            Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+            _ => path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "sigrok-cli".into()),
+        };
+        Tool { name, path }
+    }
+}
+
+/// The tools file's content.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolsFile {
+    pub tools: Vec<Tool>,
+}
+
+/// Where the tools file is (`<config>/wireskein/sigrok-cli.json`).
+pub fn tools_file() -> Option<PathBuf> {
+    driver::config_dir().map(|c| c.join("wireskein").join(FILE))
+}
+
+/// The tools the file lists (none when there is no file); an unreadable file is an error.
+pub fn load_tools_file(path: &Path) -> Result<Vec<Tool>> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => serde_json::from_str::<ToolsFile>(&t)
+            .map(|f| f.tools)
+            .map_err(|e| Error::Value(format!("{}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(Error::Io(format!("{}: {e}", path.display()))),
+    }
+}
+
+/// The tools written to the file (its directory made).
+pub fn save_tools_file(path: &Path, tools: &[Tool]) -> Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| Error::Io(format!("{}: {e}", d.display())))?;
+    }
+    let text = serde_json::to_string_pretty(&ToolsFile { tools: tools.to_vec() }).expect("tools as JSON");
+    std::fs::write(path, text + "\n").map_err(|e| Error::Io(format!("{}: {e}", path.display())))
+}
+
+/// `WIRESKEIN_SIGROK_CLI`'s tools.
+pub fn env_tools() -> Vec<Tool> {
+    let Some(v) = std::env::var_os(ENV) else { return vec![] };
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    v.to_string_lossy()
+        .split(sep)
+        .filter(|e| !e.trim().is_empty())
+        .map(|e| match e.split_once('=') {
+            Some((n, p)) if !n.contains(['/', '\\']) => Tool::new(p, Some(n)),
+            _ => Tool::new(e, None),
+        })
+        .collect()
+}
+
+/// `name` found on PATH.
+pub fn on_path(name: &str) -> Option<PathBuf> {
+    let exts: Vec<String> = if cfg!(windows) {
+        vec![".exe".into(), String::new()]
+    } else {
+        vec![String::new()]
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .find_map(|d| exts.iter().map(|x| d.join(format!("{name}{x}"))).find(|p| p.is_file()))
+}
+
+/// Where a tool comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// `sigrok-cli` on PATH
+    Path,
+    /// the tools file (added in the app's settings)
+    File,
+    /// `WIRESKEIN_SIGROK_CLI`
+    Env,
+}
+
+/// Every tool known with where it comes from, each name once (the first kept): `sigrok-cli` on PATH, then the
+/// tools file's, then `WIRESKEIN_SIGROK_CLI`'s.
+pub fn tools_with_origin() -> Vec<(Tool, Origin)> {
+    tools_in(tools_file().as_deref())
+}
+
+/// The same with the tools file at `file` (None: none).
+pub fn tools_in(file: Option<&Path>) -> Vec<(Tool, Origin)> {
+    let mut all = vec![];
+    if let Some(p) = on_path(PATH_TOOL) {
+        all.push((Tool::new(p, Some(PATH_TOOL)), Origin::Path));
+    }
+    if let Some(f) = file {
+        all.extend(
+            load_tools_file(f)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t, Origin::File)),
+        );
+    }
+    all.extend(env_tools().into_iter().map(|t| (t, Origin::Env)));
+    let mut out: Vec<(Tool, Origin)> = vec![];
+    for t in all {
+        if !out.iter().any(|o| o.0.name == t.0.name) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Every tool known ([`tools_with_origin`]).
+pub fn tools() -> Vec<Tool> {
+    tools_with_origin().into_iter().map(|t| t.0).collect()
+}
+
+/// `path` added to the tools file at `file` as `name` (its file's stem when empty): refused when it is no file,
+/// or when a tool of that name is there already (the one on PATH included).
+pub fn add_tool(file: &Path, path: &Path, name: Option<&str>) -> Result<Tool> {
+    if !path.is_file() {
+        return Err(Error::NotFound(format!("{}: no such program", path.display())));
+    }
+    let t = Tool::new(path, name);
+    if !t.name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err(Error::Value(format!("{}: a name of letters, digits, . _ -", t.name)));
+    }
+    let mut have = load_tools_file(file)?;
+    if have.iter().any(|o| o.name == t.name) || (t.name == PATH_TOOL && on_path(PATH_TOOL).is_some()) {
+        return Err(Error::Value(format!(
+            "{}: a sigrok-cli of that name is known already",
+            t.name
+        )));
+    }
+    have.push(t.clone());
+    save_tools_file(file, &have)?;
+    Ok(t)
+}
+
+/// The tool `name` taken out of the tools file at `file`.
+pub fn remove_tool(file: &Path, name: &str) -> Result<()> {
+    let mut have = load_tools_file(file)?;
+    have.retain(|t| t.name != name);
+    save_tools_file(file, &have)
+}
+
+/// An address with its tool set to `cli` (None: taken out, the first tool with its driver chosen).
+pub fn with_cli(address: &str, cli: Option<&str>) -> String {
+    let spec = address.split_once('?').map(|x| x.0).unwrap_or(address);
+    match cli {
+        Some(c) => format!("{spec}?cli={c}"),
+        None => spec.to_string(),
+    }
+}
+
+/// A tool's process, its output taken in full, ended after `limit` (killed: Error::Timeout).
+fn run(tool: &Tool, args: &[String], limit: Duration) -> Result<(bool, String, String)> {
+    let mut child = spawn(tool, args)?;
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let read = |r: Option<std::process::ChildStdout>| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        })
+    };
+    let o = read(out);
+    let e = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut r) = err {
+            let _ = r.read_to_string(&mut s);
+        }
+        s
+    });
+    let t0 = Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| Error::Io(e.to_string()))? {
+            break s;
+        }
+        if t0.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Timeout(format!(
+                "{} {}: no answer in {} s",
+                tool.path.display(),
+                args.join(" "),
+                limit.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok((
+        status.success(),
+        o.join().unwrap_or_default(),
+        e.join().unwrap_or_default(),
+    ))
+}
+
+fn spawn(tool: &Tool, args: &[String]) -> Result<Child> {
+    Command::new(&tool.path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::NotFound(format!("{} ({}): {e}", tool.path.display(), tool.name)))
+}
+
+/// One device of a scan (`sigrok-cli --scan`'s line): its `-d` spec, label, serial, channels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scanned {
+    pub spec: String,
+    pub label: String,
+    pub serial: Option<String>,
+    pub channels: Vec<String>,
+}
+
+/// A `SPEC - LABEL [S/N: X] with N channels: A B C` line (None: another line).
+pub fn parse_device_line(line: &str) -> Option<Scanned> {
+    let line = line.trim_end();
+    if line.starts_with(char::is_whitespace) || line.is_empty() {
+        return None;
+    }
+    let (spec, rest) = line.split_once(" - ")?;
+    if spec.contains(' ') {
+        return None;
+    }
+    let (label, chans) = match rest.rsplit_once(" with ") {
+        Some((l, c)) if c.contains("channel") => (l, c.split_once(':').map(|x| x.1).unwrap_or("")),
+        _ => (rest, ""),
+    };
+    let (label, serial) = match label.split_once(" [S/N: ") {
+        Some((l, s)) => (l.trim(), Some(s.trim_end_matches(']').trim().to_string())),
+        None => (label.trim(), None),
+    };
+    Some(Scanned {
+        spec: spec.into(),
+        label: label.into(),
+        serial,
+        channels: chans.split_whitespace().map(String::from).collect(),
+    })
+}
+
+/// The devices a scan's output names.
+pub fn parse_scan(text: &str) -> Vec<Scanned> {
+    text.lines().filter_map(parse_device_line).collect()
+}
+
+/// The drivers a tool's `-L` lists.
+pub fn parse_drivers(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut inside = false;
+    for l in text.lines() {
+        if l.starts_with("Supported hardware drivers") {
+            inside = true;
+            continue;
+        }
+        if inside {
+            if !l.starts_with(char::is_whitespace) || l.trim().is_empty() {
+                break;
+            }
+            if let Some(d) = l.split_whitespace().next() {
+                out.push(d.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// What `-d DRIVER --show` says, as far as a capture needs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shown {
+    pub device: Option<Scanned>,
+    pub logic: Vec<String>,
+    pub analog: Vec<String>,
+    /// the listed rates (Hz), or a range's (min, max) when it gives one
+    pub rates: Vec<u64>,
+    pub range: Option<(u64, u64)>,
+    pub triggers: Vec<String>,
+    pub captureratio: bool,
+    /// voltage_threshold's values as written (`1.00-1.00`) and the volts each is, where its low and high agree
+    pub thresholds: Vec<(String, f64)>,
+    pub continuous: bool,
+}
+
+/// `20 kHz`, `1 GHz`, `156.25 MHz` -> Hz.
+pub fn parse_rate(text: &str) -> Option<u64> {
+    let t = text.split('(').next()?.trim();
+    let (num, unit) = t.split_once(' ').unwrap_or((t, "Hz"));
+    let mult = match unit.trim().to_ascii_lowercase().as_str() {
+        "hz" => 1.0,
+        "khz" => 1e3,
+        "mhz" => 1e6,
+        "ghz" => 1e9,
+        _ => return None,
+    };
+    Some((num.parse::<f64>().ok()? * mult).round() as u64)
+}
+
+pub fn parse_show(text: &str) -> Shown {
+    let mut s = Shown::default();
+    let mut lines = text.lines().peekable();
+    let mut in_groups = false;
+    while let Some(l) = lines.next() {
+        let t = l.trim();
+        if s.device.is_none()
+            && let Some(d) = parse_device_line(l)
+        {
+            s.device = Some(d);
+            continue;
+        }
+        if l.starts_with("Channel groups") {
+            in_groups = true;
+            continue;
+        }
+        if !l.starts_with(char::is_whitespace) {
+            in_groups = false;
+        }
+        if in_groups {
+            if let Some((g, rest)) = t.split_once(": channels ") {
+                let v: Vec<String> = rest.split_whitespace().map(String::from).collect();
+                if g.eq_ignore_ascii_case("logic") {
+                    s.logic = v;
+                } else if g.eq_ignore_ascii_case("analog") {
+                    s.analog = v;
+                }
+            }
+            continue;
+        }
+        if let Some(r) = t.strip_prefix("samplerate (") {
+            // samplerate (1 Hz - 1 GHz in steps of 1 Hz)
+            let r = r.trim_end_matches(')');
+            let (lo, hi) = r.split_once(" - ").unwrap_or((r, r));
+            let hi = hi.split(" in steps").next().unwrap_or(hi);
+            if let (Some(a), Some(b)) = (parse_rate(lo), parse_rate(hi)) {
+                s.range = Some((a, b));
+            }
+        } else if t.starts_with("samplerate - supported samplerates") {
+            while let Some(n) = lines.peek() {
+                match parse_rate(n.trim()) {
+                    Some(r) if n.starts_with("      ") => {
+                        s.rates.push(r);
+                        lines.next();
+                    }
+                    _ => break,
+                }
+            }
+        } else if let Some(r) = t.strip_prefix("Supported triggers:") {
+            let names: HashMap<&str, &str> = TRIGGER.iter().map(|(n, c)| (*c, *n)).collect();
+            s.triggers = r
+                .split_whitespace()
+                .filter_map(|c| names.get(c).map(|n| n.to_string()))
+                .collect();
+        } else if t.starts_with("captureratio") {
+            s.captureratio = true;
+        } else if t.starts_with("continuous:") {
+            s.continuous = true;
+        } else if let Some(r) = t.strip_prefix("voltage_threshold:") {
+            for v in r.split(',') {
+                let v = v.trim().trim_end_matches(" (current)").trim();
+                if let Some((a, b)) = v.split_once('-')
+                    && let (Ok(x), Ok(y)) = (a.parse::<f64>(), b.parse::<f64>())
+                    && (x - y).abs() < 1e-9
+                {
+                    s.thresholds.push((v.to_string(), x));
+                }
+            }
+        }
+    }
+    if s.logic.is_empty()
+        && s.analog.is_empty()
+        && let Some(d) = &s.device
+    {
+        for c in &d.channels {
+            if c.starts_with('A') && c[1..].chars().all(|x| x.is_ascii_digit()) {
+                s.analog.push(c.clone());
+            } else {
+                s.logic.push(c.clone());
+            }
+        }
+    }
+    s.rates.sort_unstable();
+    s.rates.dedup();
+    s
+}
+
+/// An address: (the `-d` spec, the tool asked for).
+pub fn parse_address(address: &str) -> Result<(String, Option<String>)> {
+    let (spec, query) = address.split_once('?').unwrap_or((address, ""));
+    let mut cli = None;
+    for kv in query.split('&').filter(|s| !s.is_empty()) {
+        match kv.split_once('=') {
+            Some(("cli", v)) if !v.is_empty() => cli = Some(v.to_string()),
+            _ => {
+                return Err(Error::Value(format!(
+                    "sigrok:{address}: {kv}: the only option after ? is cli=NAME|PATH"
+                )));
+            }
+        }
+    }
+    if spec.is_empty() {
+        return Err(Error::Value(
+            "sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH], e.g. sigrok:fx2lafw".into(),
+        ));
+    }
+    Ok((spec.to_string(), cli))
+}
+
+/// The `sigrok` kind: sigrok-cli programs, each device found by one of them.
+pub struct Sigrok {
+    /// these tools, or (None) every tool known at each listing and opening ([`tools`]: a tool added in the app's
+    /// settings or the tools file is seen at once)
+    fixed: Option<Vec<Tool>>,
+    drivers: Mutex<HashMap<PathBuf, Vec<String>>>,
+}
+
+impl Sigrok {
+    pub fn new(tools: Vec<Tool>) -> Sigrok {
+        Sigrok {
+            fixed: Some(tools),
+            drivers: Mutex::new(HashMap::new()),
+        }
+    }
+    /// With every tool known, read again each time ([`tools`]).
+    pub fn from_config() -> Sigrok {
+        Sigrok {
+            fixed: None,
+            drivers: Mutex::new(HashMap::new()),
+        }
+    }
+    pub fn tools(&self) -> Vec<Tool> {
+        self.fixed.clone().unwrap_or_else(tools)
+    }
+    /// The drivers `tool` has (`-L`), asked once.
+    pub fn drivers_of(&self, tool: &Tool) -> Result<Vec<String>> {
+        if let Some(d) = self.drivers.lock().unwrap().get(&tool.path) {
+            return Ok(d.clone());
+        }
+        let (_, out, _) = run(tool, &["-L".into()], Duration::from_secs(SHOW_S))?;
+        let d = parse_drivers(&out);
+        self.drivers.lock().unwrap().insert(tool.path.clone(), d.clone());
+        Ok(d)
+    }
+    /// The tool an address asks for: by its name or path, or the first that has its driver.
+    pub fn tool_for(&self, spec: &str, cli: Option<&str>) -> Result<Tool> {
+        let tools = self.tools();
+        let names = || {
+            tools
+                .iter()
+                .map(|t| format!("{} ({})", t.name, t.path.display()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if let Some(c) = cli {
+            if let Some(t) = tools.iter().find(|t| t.name == c) {
+                return Ok(t.clone());
+            }
+            let p = PathBuf::from(c);
+            if c.contains(['/', '\\']) {
+                return if p.is_file() {
+                    Ok(Tool::new(p, None))
+                } else {
+                    Err(Error::NotFound(format!("cli={c}: no such program")))
+                };
+            }
+            return Err(Error::NotFound(format!(
+                "cli={c}: no sigrok-cli of that name (known: {}; add one with its full path in the app's settings, \
+                 the tools file or {ENV})",
+                if tools.is_empty() { "none".into() } else { names() }
+            )));
+        }
+        if tools.is_empty() {
+            return Err(Error::NotFound(format!(
+                "no sigrok-cli: none on PATH, none in the tools file ({}) or {ENV}",
+                tools_file().map(|p| p.display().to_string()).unwrap_or_default()
+            )));
+        }
+        let driver = spec.split(':').next().unwrap_or(spec);
+        for t in &tools {
+            if self
+                .drivers_of(t)
+                .map(|d| d.iter().any(|x| x == driver))
+                .unwrap_or(false)
+            {
+                return Ok(t.clone());
+            }
+        }
+        Err(Error::NotFound(format!(
+            "driver {driver}: none of the sigrok-cli programs has it (known: {})",
+            names()
+        )))
+    }
+}
+
+impl Driver for Sigrok {
+    fn kind(&self) -> &'static str {
+        "sigrok"
+    }
+    fn about(&self) -> &'static str {
+        "a device sigrok supports, through a sigrok-cli program (the one on PATH or a fork by its path): \
+         sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]"
+    }
+    fn list(&self) -> Result<Vec<Found>> {
+        let tools = self.tools();
+        if tools.is_empty() {
+            return Err(Error::NotFound(format!(
+                "no sigrok-cli on PATH, in the tools file or {ENV}"
+            )));
+        }
+        let scans: Vec<_> = tools
+            .iter()
+            .map(|t| {
+                let t = t.clone();
+                std::thread::spawn(move || (run(&t, &["--scan".into()], Duration::from_secs(SCAN_S)), t))
+            })
+            .collect();
+        let mut found = vec![];
+        let mut failed = vec![];
+        for h in scans {
+            let Ok((got, t)) = h.join() else { continue };
+            match got {
+                Ok((_, out, err)) => {
+                    for d in parse_scan(&out) {
+                        let mut facts = Map::new();
+                        facts.insert("model".into(), json!(d.label));
+                        if let Some(s) = &d.serial {
+                            facts.insert("serial".into(), json!(s));
+                        }
+                        facts.insert("channels".into(), json!(d.channels));
+                        facts.insert("sigrok_cli".into(), json!(t.name));
+                        facts.insert("sigrok_cli_path".into(), json!(t.path.to_string_lossy()));
+                        found.push(Found {
+                            source: format!("sigrok:{}?cli={}", d.spec, t.name),
+                            label: format!(
+                                "{}{} ({} lines, {})",
+                                d.label,
+                                d.serial.as_ref().map(|s| format!(" [{s}]")).unwrap_or_default(),
+                                d.channels.len(),
+                                t.name
+                            ),
+                            facts,
+                        });
+                    }
+                    if !err.trim().is_empty() && out.trim().is_empty() {
+                        failed.push(format!("{}: {}", t.name, err.trim()));
+                    }
+                }
+                Err(e) => failed.push(format!("{}: {e}", t.name)),
+            }
+        }
+        if found.is_empty() && !failed.is_empty() {
+            return Err(Error::Runtime(failed.join("; ")));
+        }
+        Ok(found)
+    }
+    fn open(&self, address: &str, _how: &Open) -> Result<Box<dyn Device>> {
+        let (spec, cli) = parse_address(address)?;
+        let tool = self.tool_for(&spec, cli.as_deref())?;
+        Ok(Box::new(SigrokDevice {
+            tool,
+            spec,
+            shown: None,
+        }))
+    }
+}
+
+pub struct SigrokDevice {
+    tool: Tool,
+    spec: String,
+    shown: Option<Shown>,
+}
+
+impl SigrokDevice {
+    fn show(&mut self) -> Result<&Shown> {
+        if self.shown.is_none() {
+            let args = vec!["-d".into(), self.spec.clone(), "--show".into()];
+            let (ok, out, err) = run(&self.tool, &args, Duration::from_secs(SHOW_S))?;
+            let s = parse_show(&out);
+            if !ok || (s.logic.is_empty() && s.analog.is_empty()) {
+                return Err(Error::NotFound(format!(
+                    "sigrok:{} ({}): no device found{}",
+                    self.spec,
+                    self.tool.name,
+                    if err.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", err.trim())
+                    }
+                )));
+            }
+            self.shown = Some(s);
+        }
+        Ok(self.shown.as_ref().unwrap())
+    }
+}
+
+/// What a device's `--show` says, as caps: one-shot into the host (sigrok-cli keeps what it takes), the rates
+/// listed (or any up to the range's top), its triggers, a pretrigger when it has a capture ratio.
+pub fn caps_of(s: &Shown) -> Caps {
+    let max_hz = s.rates.last().copied().or(s.range.map(|r| r.1)).unwrap_or(u64::MAX);
+    let mut lines: Vec<LineCap> = s
+        .logic
+        .iter()
+        .map(|id| LineCap {
+            id: id.clone(),
+            analog: false,
+        })
+        .collect();
+    lines.extend(s.analog.iter().map(|id| LineCap {
+        id: id.clone(),
+        analog: true,
+    }));
+    let mut extra = Map::new();
+    if let Some((lo, hi)) = s.range {
+        extra.insert("rate_range".into(), json!([lo, hi]));
+    }
+    Caps {
+        lines,
+        rates: s.rates.clone(),
+        stream: None,
+        memory: Some(MemoryCaps {
+            limits: vec![RateLimit {
+                lines: s.logic.len().max(1),
+                max_hz,
+            }],
+            bytes: 1 << 56,
+            sample_bits: None,
+            pretrigger: s.captureratio,
+        }),
+        modes: vec![Mode::OneShot],
+        triggers: s.triggers.clone(),
+        thresholds: if s.thresholds.is_empty() {
+            Thresholds::Fixed
+        } else {
+            Thresholds::Steps(s.thresholds.iter().map(|t| t.1).collect())
+        },
+        extra,
+        ..Caps::default()
+    }
+}
+
+/// The command line of one capture into `out`.
+pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<Vec<String>> {
+    let mut a: Vec<String> = vec![
+        "-d".into(),
+        spec.into(),
+        "--config".into(),
+        format!("samplerate={}", req.rate_hz),
+    ];
+    if let Some(v) = req.threshold_v {
+        let (text, _) = s
+            .thresholds
+            .iter()
+            .find(|t| (t.1 - v).abs() < 1e-9)
+            .ok_or_else(|| Error::Value(format!("threshold {v} V: not one this device takes")))?;
+        a.extend(["--config".into(), format!("voltage_threshold={text}")]);
+    }
+    if req.trigger.is_some()
+        && let Some(p) = req.pretrigger
+        && s.captureratio
+    {
+        let pct = (100.0 * p as f64 / req.samples.max(1) as f64).round().clamp(0.0, 100.0) as u64;
+        a.extend(["--config".into(), format!("captureratio={pct}")]);
+    }
+    let ids: Vec<&str> = req
+        .channels
+        .iter()
+        .map(|(_, id)| id.as_str())
+        .chain(req.analog.iter().map(|(_, id, _)| id.as_str()))
+        .collect();
+    a.extend(["--samples".into(), req.samples.to_string(), "-C".into(), ids.join(",")]);
+    if let Some((name, kind)) = &req.trigger {
+        let id = req
+            .channels
+            .iter()
+            .find(|(n, id)| n == name || id == name)
+            .map(|(_, id)| id.clone())
+            .ok_or_else(|| Error::Value(format!("trigger {name}: not one of the lines asked for")))?;
+        let code = TRIGGER
+            .iter()
+            .find(|(n, _)| n == kind)
+            .map(|(_, c)| *c)
+            .ok_or_else(|| Error::Value(format!("trigger {kind}: rise, fall, both, high or low")))?;
+        a.extend(["-t".into(), format!("{id}={code}"), "-w".into()]);
+    }
+    a.extend([
+        "-O".into(),
+        "srzip".into(),
+        "-o".into(),
+        out.to_string_lossy().into_owned(),
+    ]);
+    Ok(a)
+}
+
+/// A line's changes as bits (bit j of byte j / 8, little endian), `n` samples.
+pub fn bits_of(initial: u8, edges: &[i64], n: u64) -> Vec<u8> {
+    let mut out = vec![0u8; n.div_ceil(8) as usize];
+    let mut level = initial & 1;
+    let mut at = 0u64;
+    let fill = |from: u64, to: u64, out: &mut [u8]| {
+        for j in from..to.min(n) {
+            out[(j / 8) as usize] |= 1 << (j % 8);
+        }
+    };
+    for &e in edges {
+        let e = e.max(0) as u64;
+        if level == 1 {
+            fill(at, e, &mut out);
+        }
+        level ^= 1;
+        at = e;
+    }
+    if level == 1 {
+        fill(at, n, &mut out);
+    }
+    out
+}
+
+/// Sends the process a stop it ends cleanly on (sigrok-cli writes what it took on SIGINT); elsewhere, kills it.
+fn interrupt(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = rustix::process::kill_process(rustix::process::Pid::from_child(child), rustix::process::Signal::INT);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+    }
+}
+
+impl Device for SigrokDevice {
+    fn facts(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("driver".into(), json!(format!("sigrok:{}", self.spec)));
+        // the tool by its name only: a capture's meta carries no path of the host it was taken on
+        m.insert("sigrok_cli".into(), json!(self.tool.name));
+        if let Some(d) = self.shown.as_ref().and_then(|s| s.device.as_ref()) {
+            m.insert("model".into(), json!(d.label));
+            if let Some(s) = &d.serial {
+                m.insert("serial".into(), json!(s));
+            }
+        }
+        m
+    }
+    fn hold(&self) -> Hold {
+        Hold::Lock {
+            what: "the USB interface sigrok-cli claims while it runs".into(),
+        }
+    }
+    fn caps(&mut self) -> Result<Caps> {
+        Ok(caps_of(self.show()?))
+    }
+    fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
+        let caps = self.caps()?;
+        caps.check(req)?;
+        if !req.resolution.is_empty() || req.glitch_filter_ns.is_some() {
+            return Err(Error::Value(
+                "sigrok keeps every line as samples: no reduced lines or glitch filter".into(),
+            ));
+        }
+        let shown = self.shown.clone().unwrap();
+        let dir = tempdir()?;
+        let out = dir.join("c.sr");
+        let args = capture_args(&self.spec, &shown, req, &out)?;
+        let mut child = spawn(&self.tool, &args)?;
+        let so = child.stdout.take();
+        let out_text = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut r) = so {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        });
+        let err = child.stderr.take();
+        let err = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut r) = err {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        });
+        let t0 = Instant::now();
+        // the longest it may take: the samples at the rate, the time it waits for its trigger, and a margin
+        // (firmware sent on opening, its USB device found again); with a trigger, its wait is the request's timeout
+        let limit = req.samples as f64 / req.rate_hz.max(1) as f64 + req.timeout_s.max(1.0) + OPEN_S;
+        let mut stopped = false;
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(s) = child.try_wait().map_err(|e| Error::Io(e.to_string()))? {
+                break s;
+            }
+            let el = t0.elapsed().as_secs_f64();
+            if ctl.stopped() && !stopped {
+                stopped = true;
+                interrupt(&mut child);
+            }
+            if el > limit + if stopped { 10.0 } else { 0.0 } {
+                if !stopped {
+                    stopped = true;
+                    timed_out = true;
+                    interrupt(&mut child);
+                } else {
+                    let _ = child.kill();
+                }
+            }
+            ctl.tell(&Progress {
+                stage: Stage::Taking,
+                elapsed_s: el,
+                bytes: 0,
+                of_bytes: None,
+                backlog: 0,
+                losses: 0,
+            });
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let err = err.join().unwrap_or_default();
+        let _ = out_text.join();
+        let read = if out.is_file() {
+            std::fs::File::open(&out)
+                .map_err(|e| e.to_string())
+                .and_then(wireskein_io::sr::read_from)
+        } else {
+            Err("no file written".into())
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        let cap = match read {
+            Ok(c) => c,
+            // a trigger that never came: killed at the timeout, or sigrok-cli's own wait ended with nothing written
+            Err(_) if req.trigger.is_some() && (timed_out || (!stopped && status.success())) => {
+                return Err(Error::Timeout(format!(
+                    "{}: no trigger came{}",
+                    self.tool.name,
+                    if timed_out {
+                        format!(" in {} s (--timeout)", req.timeout_s)
+                    } else {
+                        " (sigrok-cli stopped waiting)".into()
+                    }
+                )));
+            }
+            Err(_) if stopped && !timed_out => {
+                return Err(Error::Runtime(format!(
+                    "{}: stopped before it wrote anything",
+                    self.tool.name
+                )));
+            }
+            Err(e) => {
+                return Err(Error::Runtime(format!(
+                    "{} failed ({}): {}",
+                    self.tool.name,
+                    status.code().map(|c| c.to_string()).unwrap_or_else(|| "killed".into()),
+                    if err.trim().is_empty() {
+                        e
+                    } else {
+                        err.trim().to_string()
+                    }
+                )));
+            }
+        };
+        let part = cap
+            .parts
+            .first()
+            .ok_or_else(|| Error::Runtime(format!("{}: an empty .sr", self.tool.name)))?;
+        let n = part.ticks.max(0) as u64;
+        let mut chans = vec![];
+        for (name, id) in &req.channels {
+            let l = part
+                .lines
+                .iter()
+                .find(|l| &l.name == id)
+                .ok_or_else(|| Error::Runtime(format!("{}: line {id} not in its capture", self.tool.name)))?;
+            chans.push(Chan::Bits {
+                name: name.clone(),
+                data: Data::Mem(bits_of(l.initial, &l.edges, n)),
+                n,
+                step: 1,
+                pin: 0,
+            });
+        }
+        for (name, id, _) in &req.analog {
+            let a =
+                part.analog.iter().find(|a| &a.name == id).ok_or_else(|| {
+                    Error::Runtime(format!("{}: analog line {id} not in its capture", self.tool.name))
+                })?;
+            let volts = a.volts().unwrap_or_default();
+            let data: Vec<u8> = volts
+                .iter()
+                .flat_map(|v| ((v * 1e6).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes())
+                .collect();
+            chans.push(Chan::Analog(Box::new(AnalogChan {
+                name: name.clone(),
+                data,
+                n: volts.len() as u64,
+                rate: Ratio::new(a.rate_hz.0 as i128, a.rate_hz.1.max(1) as i128),
+                t0: Ratio::new(a.t0_ticks.0 as i128, a.t0_ticks.1.max(1) as i128),
+                width: 32,
+                value_bits: None,
+                zero: Some(0),
+                scale_nv: Some(1000),
+                acquisition: Map::new(),
+            })));
+        }
+        let mut lost = vec![];
+        if n < req.samples {
+            lost.push(Loss::new(
+                0,
+                format!(
+                    "{} gave {n} of the {} samples asked for{}",
+                    self.tool.name,
+                    req.samples,
+                    if stopped {
+                        " (stopped)".to_string()
+                    } else if err.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", err.trim())
+                    }
+                ),
+                true,
+            ));
+        }
+        let mut meta = Map::new();
+        let pc: Map<String, Value> = req.channels.iter().map(|(n, id)| (n.clone(), json!(id))).collect();
+        meta.insert("probe_channels".into(), Value::Object(pc));
+        let mut probe = self.facts();
+        let shown_args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if Path::new(a) == out {
+                    "OUT.sr".to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        probe.insert("command".into(), json!(shown_args));
+        if !err.trim().is_empty() {
+            probe.insert("stderr".into(), json!(err.trim()));
+        }
+        if let Some(v) = req.threshold_v {
+            probe.insert("threshold_v".into(), json!(v));
+        }
+        meta.insert("probe".into(), Value::Object(probe));
+        let rate = cap.tick_hz;
+        Ok(Acquired {
+            tick_hz: (rate.0.max(1) as u64, rate.1.max(1) as u64),
+            channels: chans,
+            meta,
+            parts: None,
+            lost,
+            layout: "timeline".into(),
+            temp_dir: None,
+            samples: Some(n),
+        })
+    }
+    fn close(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn tempdir() -> Result<PathBuf> {
+    let base = std::env::temp_dir();
+    for k in 0..1000u32 {
+        let d = base.join(format!("wireskein-sigrok-{}-{k}", std::process::id()));
+        if std::fs::create_dir(&d).is_ok() {
+            return Ok(d);
+        }
+    }
+    Err(Error::Io(format!("no temporary directory in {}", base.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHOW_WCH: &str = "Driver functions:\n    Logic analyzer\nScan options:\n    conn\n\
+wch-ch32h417-libusb:conn=usb/4-1.4.3 - CH32H417 WeAct Studio Logic Analyzer V2 [S/N: b5e3] with 16 channels: D0 D1 D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13 D14 D15\n\
+Channel groups:\n    Logic: channels D0 D1 D2 D3 D4 D5 D6 D7 D8 D9 D10 D11 D12 D13 D14 D15\n\
+Supported configuration options across all channel groups:\n    continuous: on, off\n    limit_samples: 0 (current)\n\
+    samplerate - supported samplerates:\n      200 MHz (current)\n      156.25 MHz\n      4 MHz\n\
+    Supported triggers: 0 1 r f e \n    captureratio: 0 (current)\n\
+    voltage_threshold: 0.60-0.60, 1.00-1.00 (current), 1.50-1.50\n    usb_version:  - supported values:\n      2\n      3 (current)\n";
+
+    const SHOW_DEMO: &str = "demo - Demo device with 13 channels: D0 D1 D2 D3 D4 D5 D6 D7 A0 A1 A2 A3 A4\n\
+Channel groups:\n    Logic: channels D0 D1 D2 D3 D4 D5 D6 D7\n    Analog: channels A0 A1 A2 A3 A4\n    A0: channel A0\n\
+Supported configuration options across all channel groups:\n    continuous: on, off\n\
+    samplerate (1 Hz - 1 GHz in steps of 1 Hz)\n    Supported triggers: 0 1 r f e \n    captureratio: 20 (current)\n";
+
+    #[test]
+    fn a_scan_names_each_device_with_its_spec_serial_and_lines() {
+        let s = parse_scan(
+            "The following devices were found:\ndemo - Demo device with 8 channels: D0 D1 D2 D3 D4 D5 D6 D7\n\
+             fx2lafw:conn=3.40 - Saleae Logic [S/N: Saleae Logic] with 8 channels: D0 D1 D2 D3 D4 D5 D6 D7\n",
+        );
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[1].spec, "fx2lafw:conn=3.40");
+        assert_eq!(s[1].label, "Saleae Logic");
+        assert_eq!(s[1].serial.as_deref(), Some("Saleae Logic"));
+        assert_eq!(s[1].channels.len(), 8);
+    }
+
+    #[test]
+    fn a_shown_device_gives_its_lines_rates_triggers_and_thresholds() {
+        let s = parse_show(SHOW_WCH);
+        assert_eq!(s.logic.len(), 16);
+        assert_eq!(s.rates, vec![4_000_000, 156_250_000, 200_000_000]);
+        assert_eq!(s.triggers, vec!["low", "high", "rise", "fall", "both"]);
+        assert!(s.captureratio);
+        assert_eq!(
+            s.thresholds.iter().map(|t| t.1).collect::<Vec<_>>(),
+            vec![0.6, 1.0, 1.5]
+        );
+        let c = caps_of(&s);
+        assert_eq!(c.max_rate(16, false), Some(200_000_000));
+        let d = parse_show(SHOW_DEMO);
+        assert_eq!((d.logic.len(), d.analog.len()), (8, 5));
+        assert_eq!(d.range, Some((1, 1_000_000_000)));
+    }
+
+    #[test]
+    fn a_capture_command_names_its_rate_lines_trigger_ratio_and_threshold() {
+        let s = parse_show(SHOW_WCH);
+        let mut req = Request::new(
+            vec![("CLK".into(), "D0".into()), ("DAT".into(), "D3".into())],
+            4_000_000,
+            1000,
+        );
+        req.trigger = Some(("CLK".into(), "fall".into()));
+        req.pretrigger = Some(250);
+        req.threshold_v = Some(1.0);
+        caps_of(&s).check(&req).unwrap();
+        let a = capture_args("wch-ch32h417-libusb", &s, &req, Path::new("o.sr")).unwrap();
+        let j = a.join(" ");
+        assert!(j.contains("samplerate=4000000"), "{j}");
+        assert!(j.contains("voltage_threshold=1.00-1.00"), "{j}");
+        assert!(j.contains("captureratio=25"), "{j}");
+        assert!(j.contains("-C D0,D3"), "{j}");
+        assert!(j.contains("-t D0=f -w"), "{j}");
+        req.rate_hz = 5_000_000;
+        assert!(caps_of(&s).check(&req).is_err());
+    }
+
+    #[test]
+    fn an_address_takes_its_tool_after_a_question_mark() {
+        assert_eq!(
+            parse_address("fx2lafw:conn=3.40?cli=u3").unwrap(),
+            ("fx2lafw:conn=3.40".into(), Some("u3".into()))
+        );
+        assert_eq!(parse_address("demo").unwrap(), ("demo".into(), None));
+        assert!(parse_address("demo?x=1").is_err());
+        assert!(parse_address("").is_err());
+    }
+
+    #[test]
+    fn tools_are_added_to_and_taken_out_of_their_file() {
+        let d = std::env::temp_dir().join(format!("wireskein-sigrok-tools-{}", std::process::id()));
+        let f = d.join("sigrok-cli.json");
+        let exe = std::env::current_exe().unwrap();
+        let t = add_tool(&f, &exe, Some("mine")).unwrap();
+        assert_eq!(load_tools_file(&f).unwrap(), vec![t]);
+        assert!(add_tool(&f, &exe, Some("mine")).is_err());
+        assert!(add_tool(&f, &d.join("none"), None).is_err());
+        assert!(add_tool(&f, &exe, Some("a b")).is_err());
+        remove_tool(&f, "mine").unwrap();
+        assert!(load_tools_file(&f).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(with_cli("fx2lafw:conn=3.4?cli=a", Some("b")), "fx2lafw:conn=3.4?cli=b");
+        assert_eq!(with_cli("fx2lafw?cli=a", None), "fx2lafw");
+    }
+
+    #[test]
+    fn changes_become_bits() {
+        assert_eq!(bits_of(0, &[2, 5], 10), vec![0b0001_1100, 0]);
+        assert_eq!(bits_of(1, &[3], 9), vec![0b0000_0111, 0]);
+    }
+
+    #[test]
+    fn a_tool_is_named_by_its_file_unless_named() {
+        assert_eq!(
+            Tool::new("/opt/x/u3logicanalyzer-cli", None).name,
+            "u3logicanalyzer-cli"
+        );
+        assert_eq!(Tool::new("/opt/x/u3logicanalyzer-cli", Some("u3")).name, "u3");
+    }
+
+    /// Through the sigrok-cli on PATH's demo driver, when there is one (no hardware).
+    #[test]
+    fn the_demo_through_sigrok_cli() {
+        let Some(p) = on_path(PATH_TOOL) else { return };
+        let reg = wireskein_capture::Registry::new().with(Box::new(Sigrok::new(vec![Tool::new(p, Some(PATH_TOOL))])));
+        let req = Request::new(
+            vec![("A".into(), "D0".into()), ("B".into(), "D1".into())],
+            1_000_000,
+            4000,
+        );
+        let got = reg
+            .capture("sigrok:demo", &req, &Open::new("test"), &Ctl::new())
+            .unwrap();
+        assert_eq!(got.samples, Some(4000));
+        assert!(got.lost.is_empty());
+        assert_eq!(got.channels.len(), 2);
+        assert_eq!(got.meta["probe"]["sigrok_cli"], json!("sigrok-cli"));
+    }
+}

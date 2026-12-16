@@ -1,6 +1,6 @@
 [package]
 name = "wireskein-sources"
-description = "WireSkein's built-in kinds of capture device (oep, demo), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
+description = "WireSkein's built-in kinds of capture device (oep, demo, sigrok through sigrok-cli), each by its driver (wireskein-capture's interface): a source `<kind>:<address>` opened and captured from"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -11,3 +11,9 @@ repository.workspace = true
 [dependencies]
 wireskein-capture = { path = "../wireskein-capture" }
 wireskein-oep = { path = "../wireskein-oep" }
+wireskein-io = { path = "../wireskein-io" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "process"] }

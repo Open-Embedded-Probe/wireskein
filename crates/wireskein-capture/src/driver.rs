@@ -634,7 +634,9 @@ pub fn firmware_places(kind: &str, need: &FirmwareNeed) -> Vec<PathBuf> {
     out
 }
 
-fn config_dir() -> Option<PathBuf> {
+/// The OS's config directory (Linux: $XDG_CONFIG_HOME or ~/.config; macOS: ~/Library/Application Support; Windows:
+/// %APPDATA%).
+pub fn config_dir() -> Option<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
         env("APPDATA")

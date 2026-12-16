@@ -20,7 +20,7 @@ WireSkein は、機材の種類ごとの **ドライバ** を通して取り込�
 | `OptionCap` | 共通の欄の外に機材が `Caps::options` で出す設定: キー、名前、種類（`Bool`、範囲付きの `Int` / `Float`、`Choice`、`IntList`）、既定、単位、説明。欄はこれだけから作る（機材ごとの画面は作らない）。`Caps::check_field` は範囲の外の値と、出していない機材自身の設定を断る |
 | `Ctl` | 呼び手が取り込みを握る口: `stop()`（別のスレッドから）、`Progress` を聞くこと（取り中か読み出し中か、受けたバイトとその総数、未処理、損失）、取れたものを見ること（`watching`: 200 ms ほどごとの `live::Live`。下を見てください） |
 | `Acquired` | 組み立てた取り込み: 区画（中に隙間のない ticks の塊）、各区画の線、落ちたもの、meta |
-| `Registry` | プログラムが知る種類。`crates/wireskein-sources::builtin()` が WireSkein のもの（`demo`、`oep`） |
+| `Registry` | プログラムが知る種類。`crates/wireskein-sources::builtin()` が WireSkein のもの（`demo`、`oep`、`sigrok`） |
 
 共通の流れ（`flow`、`stream`、`spool`、`packed` モジュール）:
 
@@ -81,3 +81,14 @@ Python からは、どの Rust のドライバも `wireskein_core.capture_source
    - **誤り**: host が遅いとき（ディスクを外す、CPU に負荷をかける）に、機材は止まるか、隙間に印を付けるか、黙って落とすか
 3. **記録を書く**: `docs/instruments/<機材>-protocol.md` に、メッセージごとの欄、見たこととその確かさ、元にした記録（名前、日付、アプリの版）。生の記録はリポジトリに入れない（送り込むときのベンダーのファームウェアやシリアル番号を含む）: 日付とアプリの版を付けてベンチのデータの置き場に残し、記録に要るバイトだけを引く。
 4. **ドライバ** は、ベンダーのコードも GPL のドライバのコードも読んでいない者が、この記録だけから書く。代わりの受信の側の試験（§2 の 7）は記録に書いたバイトを与える。記録で決まらないことは、そうしたコードで調べず、取り直す。
+
+## 5. sigrok-cli とそのフォーク
+
+`sigrok:`（`crates/wireskein-sources/src/sigrok.rs`、Python は `src/wireskein/sources/sigrok.py`）は、sigrok-cli のプログラムを別のプロセスとして動かして、sigrok が対応する機器から取る。sigrok のものは何もリンクしない。取り決めはコマンドラインと、書き出す `.sr` だけ。PATH の `sigrok-cli` のほかに、機種ごとに作られたフォーク（独自のドライバを持つ libsigrok と、別の名前のコマンドライン。例: `wch-ch32h417-libusb` を持つ `u3logicanalyzer-cli`）をフルパスで足せる:
+
+- デスクトップアプリ: キャプチャのパネルの「機材」の「sigrok-cli のプログラム」で、パスと名前（既定はファイル名）を入れて「追加」。
+- ツールのファイル `<config>/wireskein/sigrok-cli.json`（アプリが書くもの: `{"tools": [{"name": "u3", "path": "/opt/U3LogicAnalyzer/u3logicanalyzer-cli"}]}`）か、`WIRESKEIN_SIGROK_CLI`（PATH と同じ区切りで、それぞれ `NAME=PATH` か `PATH`）。
+
+コマンドライン、Python、アプリは同じものを読む。`--list`（とアプリの機材の一覧）はそれぞれでスキャンし、見つかった機材は `sigrok:SPEC?cli=NAME` になる。取り込み元は `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]`。`cli` がなければ、ドライバ（`-L`）に DRIVER を持つ最初のものを使う。機材ができることは `-d DRIVER --show` から読む（線、レート、トリガ、プリトリガのための capture ratio、`--threshold` のための `voltage_threshold` の段）。キャプチャは 1 回取り（`--samples N`）。頼んだより少ないサンプルは落ち（キャプチャは失敗、取れた分は残す）、来ないトリガは時間切れ。キャプチャの `meta.probe` には、プログラムの名前（`sigrok_cli`）とコマンドラインを残す。ホストのパスは残さない。
+
+機材の注意: fx2lafw は開くたびにファームを送り、板は別の USB アドレスで戻る（`conn=` が変わる）。1 枚だけつないでいるなら、取り込み元に `conn` を付けずに残す。Kingst LA2016 には 0.5.2 より新しい libsigrok（`kingst-la2016` ドライバ）と、メーカーのアプリから取り出したファームが要る。古い sigrok-cli には見えない。

@@ -51,6 +51,47 @@ def test_sigrok_to_sr(tmp_path):
     assert out.suffix == ".sr" and load(out).channel("D0") and not list(tmp_path.glob("*.wireskein"))
 
 
+def test_sigrok_targets_and_tools(tmp_path, monkeypatch):
+    from wireskein.sources import sigrok
+    assert sigrok.parse_target("fx2lafw:conn=3.40?cli=u3") == ("fx2lafw:conn=3.40", "u3")
+    assert sigrok.parse_target("demo") == ("demo", None)
+    for bad in ("demo?x=1", ""):
+        with pytest.raises(ValueError):
+            sigrok.parse_target(bad)
+    # the tools file the app writes, and WIRESKEIN_SIGROK_CLI's entries; a name once
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "linux")
+    (tmp_path / "wireskein").mkdir()
+    (tmp_path / "wireskein" / "sigrok-cli.json").write_text('{"tools": [{"name": "fork", "path": "/opt/f/cli"}]}')
+    monkeypatch.setenv("WIRESKEIN_SIGROK_CLI", "other=/opt/o/cli" + __import__("os").pathsep + "/opt/x/my-cli")
+    names = [n for n, _ in sigrok.tools()]
+    assert names[-3:] == ["fork", "other", "my-cli"]
+    assert sigrok.tool_for("fx2lafw", "fork") == ("fork", "/opt/f/cli")
+    with pytest.raises(RuntimeError, match="no sigrok-cli of that name"):
+        sigrok.tool_for("fx2lafw", "none")
+    with pytest.raises(RuntimeError, match="no such program"):
+        sigrok.tool_for("fx2lafw", "/opt/none/cli")
+
+
+@pytest.mark.skipif(shutil.which("sigrok-cli") is None, reason="sigrok-cli not installed")
+def test_sigrok_demo_by_its_tool_and_short_of_samples(tmp_path, monkeypatch):
+    exe = shutil.which("sigrok-cli")
+    res = sources.run(f"sigrok:demo?cli={exe}", sources.Request([("A", "D0")], 100_000, 1000))
+    assert res.complete and res.meta["sigrok_cli"] == "sigrok-cli" and res.meta["driver"] == "demo"
+    # a device that gives fewer samples than asked: a loss, what came kept
+    from wireskein._engine import srio
+    orig = srio.read_sr
+
+    def short(path):
+        cap = orig(path)
+        cap.n_samples = 400
+        return cap
+    monkeypatch.setattr(srio, "read_sr", short)
+    res = sources.run("sigrok:demo?cli=sigrok-cli", sources.Request([("A", "D0")], 100_000, 1000))
+    assert not res.complete and "400 of the 1000" in res.lost[0]["reason"]
+
+
 def _acquire_stand_in(calls, res):
     """oep_client.acquire as far as the oep source uses it: its types, and capture_at answering `res`."""
     from oep_client import acquire as real

@@ -1374,3 +1374,55 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     show_each(&mut h);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languages() {
+    use wireskein_sources::sigrok;
+    let dir = std::env::temp_dir().join(format!("wireskein-gui-sigrok-{}", std::process::id()));
+    let file = dir.join(sigrok::FILE);
+    let exe = std::env::current_exe().unwrap();
+    for lang in [Lang::En, Lang::Ja] {
+        let mut app = App::headless(args());
+        app.s.lang = lang;
+        app.u.sigrok_file = Some(file.clone());
+        // a sigrok kind with no tool of its own (nothing scanned in a test): the section drawn, the list's failure said
+        app.s.set_capture_registry(
+            wireskein_capture::Registry::new()
+                .with(Box::new(wireskein_capture::demo::Demo))
+                .with(Box::new(sigrok::Sigrok::new(vec![]))),
+        );
+        let mut h = harness(app);
+        h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+        h.run_steps(4);
+        let head = if lang == Lang::En {
+            "sigrok-cli programs"
+        } else {
+            "sigrok-cli のプログラム"
+        };
+        h.get_by_label_contains(head).click();
+        h.run_steps(2);
+        assert!(
+            h.query_by_label(if lang == Lang::En { "Program" } else { "プログラム" })
+                .is_some(),
+            "opened"
+        );
+        h.run_steps(2);
+        h.state_mut().t.capture.sigrok_path = exe.to_string_lossy().into();
+        h.state_mut().t.capture.sigrok_name = "fork1".into();
+        h.run_steps(2);
+        let add = if lang == Lang::En { "Add" } else { "追加" };
+        h.get_by_label(add).click_accesskit();
+        h.run_steps(3);
+        let have = sigrok::load_tools_file(&file).unwrap();
+        assert_eq!(have.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["fork1"]);
+        assert!(h.state().t.capture.sigrok_path.is_empty());
+        // a sigrok source typed: the program chosen beside it
+        h.state_mut().t.capture.source = Some("sigrok:demo?cli=fork1".into());
+        h.run_steps(2);
+        h.get_by_label(if lang == Lang::En { "Take it out" } else { "外す" })
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(sigrok::load_tools_file(&file).unwrap().is_empty());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

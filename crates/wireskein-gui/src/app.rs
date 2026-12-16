@@ -245,6 +245,8 @@ pub struct Ui {
     pub system_notices: u64,
     /// what the analysis settings keep while typed
     pub settings: crate::steer::SettingsUi,
+    /// the sigrok-cli tools file the capture panel edits (beside the config file; None: no config kept)
+    pub sigrok_file: Option<PathBuf>,
 }
 
 impl Ui {
@@ -756,6 +758,9 @@ impl App {
             bench_running: bench.is_some(),
             sounds: 0,
             system_notices: 0,
+            sigrok_file: config_path
+                .as_ref()
+                .and_then(|p| p.parent().map(|d| d.join(wireskein_sources::sigrok::FILE))),
         };
         let mut app = App {
             s,

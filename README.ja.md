@@ -149,7 +149,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | 取得元 | 機器 | チャンネルの指定 |
 | --- | --- | --- |
 | `oep:<アドレス>` | oep-client-python（その `acquire`）を使う OEP のプローブ。アドレスは OEP のアドレス `oep://<unit_id>`（経路を選ぶなら `?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH`）、または短い形（シリアルポート、`tcp://HOST:PORT`） | プローブのチャンネルの名前（`GPIO47`）か、口の線の label（`x035.scl`）。番号は 1 回の起動の間しか通らない |
-| `sigrok:<ドライバ>` | sigrok が対応する機器（`fx2lafw`、`dreamsourcelab-dslogic`、`demo` など）。`sigrok-cli` を使う | sigrok のチャンネル名（`D0` など） |
+| `sigrok:<ドライバ>[?cli=名前]` | sigrok が対応する機器（`fx2lafw`、`dreamsourcelab-dslogic`、`demo` など）。`sigrok-cli` か、フルパスで足したそのフォークを使う（アプリのキャプチャのパネル、`WIRESKEIN_SIGROK_CLI`: [取り込み機材](docs/devices.ja.md) §5） | sigrok のチャンネル名（`D0` など） |
 
 - `--channels` は、ロジックの各チャンネルに名前を付けます（`名前=番号`）。
 - キャプチャの形式 1 を持つ OEP のプローブでは、すべてのサンプルまでは要らない線を、D サンプルの区切りごとに縮めて取れます。番号の後ろに `モード:D` で書きます（[ファイル形式](docs/wireskein-format.ja.md) §4.5）。

@@ -20,7 +20,7 @@ This document says what the interface is (§1), how to add a driver, taking the 
 | `OptionCap` | A setting beyond the shared form a device declares in `Caps::options`: its key, label, kind (`Bool`, `Int` / `Float` with a range, `Choice`, `IntList`), default, unit and help. A form draws it from this alone (no screen per device); `Caps::check_field` refuses a value out of its range, and a setting of the device's own it does not declare |
 | `Ctl` | The caller's hold on a capture as it runs: `stop()` (from another thread), hearing its `Progress` (taking or reading out, bytes so far and of how many, the backlog, losses), and watching what it has taken (`watching`: a `live::Live` about every 200 ms, see below) |
 | `Acquired` | The capture put together: parts (blocks of ticks with no gap inside), each part's lines, what was lost, meta |
-| `Registry` | The kinds a program knows; `crates/wireskein-sources::builtin()` is WireSkein's (`demo`, `oep`) |
+| `Registry` | The kinds a program knows; `crates/wireskein-sources::builtin()` is WireSkein's (`demo`, `oep`, `sigrok`) |
 
 The shared flow (modules `flow`, `stream`, `spool`, `packed`):
 
@@ -81,3 +81,14 @@ Many vendors' host software, and the community drivers for their devices, are un
    - **errors**: what happens when the host is too slow (unplug a disk, load the CPU) - does the device stop, mark the gap, or drop silently?
 3. **Write the notes** in `docs/instruments/<device>-protocol.md`: each message with its fields, what was seen and how sure it is, the records it came from (by name, date, application version). Raw records stay out of the repository (they hold the vendor's firmware when it is uploaded, and serial numbers): keep them with the date and the application's version where your bench keeps its data, and quote only the bytes a note needs.
 4. **The driver** is written from the notes alone, by someone who has not read the vendor's or any GPL driver's code; its stand-in tests (§2.7) give the bytes the notes describe. What the notes do not settle is recorded again, not looked up in such code.
+
+## 5. sigrok-cli and its forks
+
+`sigrok:` (`crates/wireskein-sources/src/sigrok.rs`, Python's `src/wireskein/sources/sigrok.py`) captures from any device sigrok supports by running a sigrok-cli program as a process of its own: nothing of sigrok is linked in, and its command line and the `.sr` it writes are the whole contract. Besides the `sigrok-cli` on PATH, a fork built for one kind of device (a vendor's libsigrok with a driver of its own, its command line under another name, such as `u3logicanalyzer-cli` with `wch-ch32h417-libusb`) is added by its full path:
+
+- in the desktop app: the capture panel's *sigrok-cli programs* (Devices), *Add* with the path and a name (the file's name by default);
+- or in the tools file `<config>/wireskein/sigrok-cli.json` (the one the app writes: `{"tools": [{"name": "u3", "path": "/opt/U3LogicAnalyzer/u3logicanalyzer-cli"}]}`), or `WIRESKEIN_SIGROK_CLI` (entries split as PATH is, each `NAME=PATH` or `PATH`).
+
+The command lines, Python and the app read the same tools. `--list` (and the app's device list) scans with each of them; a device found is `sigrok:SPEC?cli=NAME`. A source is `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]`; without `cli`, the first tool whose drivers (`-L`) include DRIVER is used. What a device can do comes from `-d DRIVER --show` (its lines, rates, triggers, a capture ratio for the pretrigger, `voltage_threshold` steps for `--threshold`). A capture is one-shot (`--samples N`); fewer samples than asked is a loss (the capture fails, what came is kept), and a trigger that never comes is a timeout. The capture's `meta.probe` names the tool (`sigrok_cli`) and the command line, never a path of the host.
+
+Notes on devices: fx2lafw sends its firmware each time it opens a board, and the board comes back on another USB address (`conn=` changes), so keep the source without `conn` when one board is plugged in. Kingst LA2016 needs a libsigrok newer than 0.5.2 (its `kingst-la2016` driver) and the firmware extracted from the vendor's application; an older sigrok-cli does not see it.
