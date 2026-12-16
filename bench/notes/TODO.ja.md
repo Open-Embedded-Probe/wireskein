@@ -125,6 +125,15 @@
     xtalk（同じ kept の問題。1 サンプルの Run を除いた線と比べる版はナイキストの自走のクロックを足して戻した）、Rust の
     mixed-174 + x0.3:01（1 周期 4 サンプルのクロックの足し落とし）。
     確かめの組（jtag-holdout を足した 4444 バス）は誤確定 Python 13 → 11・Rust 13 → 13（Python の spicsx-lowrate-1036 が直った）。
+    §79: 一つのクロックを分周した線はプロトコルを運ばない（デモ機の demo:counter を Rust が SWD で確定していた）。Rust の
+    SWD の degenerate を Python の宣言と同じにパケットの全部で、水準ごとの Run がほぼ一つの長さの線はデータでない
+    （`divided`、両エンジンの I2S の SD と SPI のデータ線）、Rust の I2S は取ったままの線で忙しすぎる SD を読まない。分周の
+    組（調整用 divclk、確かめ用 divclk-holdout）を足した。divclk の誤確定 Python 17 → 1・Rust 55 → 2、誤有力 Python 29 → 16・
+    Rust 556 → 12。§78 の調整用・segments・nack・odslow は誤りが増えず、確かめの組（4444 バス）は誤確定 Python 11 → 11・
+    Rust 13 → 13、誤有力 Rust 19 → 14。残り: 分周の線を読む rgb_led・uart・sdmmc の CMD・I2C・JTAG（同じ項を持たない。
+    divclk-holdout で Rust の divclk-1000 + xtalk の rgb_led の誤確定、Python の divclk-1004 + xtalk の JTAG の役目の誤りが
+    出た。宣言の項を足すか、どの線も一つのクロックの分周の群を先に取る構造）、Rust の divclk-29 + xtalk の I2S、Python の
+    divclk-14 + xtalk の SPI（遅い分周の線を本物の SPI の CS に）。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
