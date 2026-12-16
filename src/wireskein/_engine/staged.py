@@ -1836,12 +1836,7 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
 
         def adjusted(n):
-            # (a reading of the role step with a select it found has its base's score, which held no select: no
-            # boundary in it to take out - divided, a reading with a free clock as its data at 0.465 and one without
-            # at 0.904 were both 0.99, and the one of more lines won: spixtalk/multi-187, rust plan notes §78)
             sb = n.metrics.get("select_boundary")
-            if n.roles.get("cs") in (n.metrics.get("roles_found") or ()):
-                sb = None
             return float(min(0.99, n.total / sb)) if sb else float(n.total)
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
         cands = [x for x in cands if len(x[1])][:SHARED_MAX]

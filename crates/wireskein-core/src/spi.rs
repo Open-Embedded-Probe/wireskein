@@ -2008,16 +2008,6 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         // windows (select_frames), the sampling edges outside them (covered) and the data's changes outside them
         // (inside) are the other targets' (the set below is held to hold the clock's bursts between them)
         let adjusted = |c: &Candidate| {
-            // (a reading of the role step with a select it found has its base's score, which held no select: none of
-            // its select's terms in it to take out - Python's spixtalk/multi-187, rust plan notes §78)
-            let found = c
-                .evidence
-                .get("roles_found")
-                .and_then(|v| v.as_array())
-                .is_some_and(|v| v.iter().any(|x| x.as_str() == c.roles.get("cs").map(|s| s.as_str())));
-            if found {
-                return c.score.min(0.99);
-            }
             let e = |k: &str| c.evidence.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0);
             let f = e("select_frames");
             let out = (f * f * (e("covered") / 0.9).min(1.0) * e("inside") * e("single_window")).max(1e-12);

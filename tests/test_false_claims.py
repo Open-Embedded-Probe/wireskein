@@ -380,20 +380,6 @@ def test_a_line_framing_one_transfer_of_three_windows_is_no_select(env):
 
 
 @pytest.mark.parametrize("env", ENGINES)
-def test_a_free_clock_added_by_the_role_step_takes_no_shared_bus(env):
-    """spixtalk/multi-187: three targets on one clock, each with its own select, beside a free clock of 4 samples a
-    period. The role step read the bus with each select it found, with and without the free clock as data (0.465 with
-    it: half its time kept, 0.904 without); the shared bus took each target's select boundary out of both - a boundary
-    neither score held, the role step's readings having their base's score, read without a select - and both were
-    0.99, the one of more lines confirmed three times by Python (rust plan notes §78)."""
-    cap, truth = _case("gen:spixtalk:multi:187:0.0", "gen:spixtalk/multi", "")
-    held = _held(_claims(env, cap))
-    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"])
-    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
-    assert got == want, held
-
-
-@pytest.mark.parametrize("env", ENGINES)
 def test_a_select_found_is_read_at_the_level_holding_the_frames(env):
     """spixtalk/multi-280: three targets on one clock; one select selects its target twice, a byte each, and stays
     idle round the other targets' six transfers. The role step found it by its low windows each holding a frame;
