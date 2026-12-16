@@ -1033,7 +1033,7 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
              "spixtalk": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
              # one protocol of "protocols" a case, every seed (its shapes eighteen times as often)
-             "audio": ["i2s"], "canfd": ["can_fd"], "spicsx": []}[profile]
+             "audio": ["i2s"], "canfd": ["can_fd"], "jtag": ["jtag"], "spicsx": []}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
              else int(rng.integers(2, 4)) if profile == "protomix"
              else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx")

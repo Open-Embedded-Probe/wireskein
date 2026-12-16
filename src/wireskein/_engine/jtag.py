@@ -4,6 +4,11 @@ the bits sampled on TCK's rise. Every TMS sequence is a legal walk, so the evide
 TDI's and TDO's changes falling in the shift states, IR scans of one length, and each IR scan's first two bits out
 on TDO being 1 then 0 (the IR's capture value, required by the standard: it also tells TDO from TDI). Where the walk
 starts is not known until TMS has narrowed the 16 states to one (five 1s lead any state to Test-Logic-Reset).
+
+Each count is weighed against chance too (rust plan notes §78): a line changing anywhere has its changes in the
+shift states as often as the walk is in them, and a line of any bits starts one IR scan in four with 1 0; a count
+past chance by JTAG_SIGMAS standard deviations has full weight (a free clock read as TCK and another bus's data line
+as TMS walk the TAP too: spivar-208 + xtalk:0.3:01, 2 of 10 IR scans out 1 0 on a random line).
 """
 from __future__ import annotations
 
@@ -23,6 +28,8 @@ JTAG_LINES_MAX = 6        # data lines a group has at most for JTAG to be tried 
 JTAG_SCANS = 4            # scans for half the evidence of their count (q)
 JTAG_CAPTURES = 2         # IR scans with TDO's 1 0 seen, at least, for a claim
 JTAG_IN_SHIFT = 0.9       # TDI's / TDO's changes in the shift states, this share for full weight
+JTAG_SIGMAS = 2.0         # a count past chance by this many standard deviations for full weight
+CAPTURE_CHANCE = 0.25     # IR scans a line of any bits starts with 1 0
 EVIDENCE_BITS = 8
 
 
@@ -77,6 +84,24 @@ def _value(bits: list[int]) -> str:
     return format(v, "x")
 
 
+def shift_share(st: np.ndarray) -> float:
+    """The share of the steps between bits (where the state is known) that touch a shift state: where a line's changes
+    fall by chance, changing as often anywhere."""
+    i = np.flatnonzero(st[1:] >= 0) + 1
+    if not len(i):
+        return 0.0
+    return float((np.isin(st[i], (SDR, SIR)) | np.isin(st[i - 1], (SDR, SIR))).mean())
+
+
+def past_chance(k: int, n: int, p: float) -> float:
+    """The weight of k of n past chance p: (k - np) in standard deviations at chance, over JTAG_SIGMAS, in [0, 1]."""
+    if n <= 0:
+        return 0.0
+    if not 0 < p < 1:
+        return 1.0 if p <= 0 < k else 0.0
+    return float(np.clip((k - n * p) / np.sqrt(n * p * (1 - p)) / JTAG_SIGMAS, 0, 1))
+
+
 def _changes_in_shift(row: np.ndarray, st: np.ndarray) -> tuple[int, int]:
     known = st >= 0
     ch = np.flatnonzero(np.diff(row.astype(np.int8)) != 0) + 1
@@ -102,10 +127,11 @@ class JtagPlugin:
                 continue
             others = [i for i in range(len(sb.data)) if i != mi]
             # which of the others is TDO: the IR scans' first two bits out are 1, 0
-            ir_tdo, conc = {}, {}
+            ir_tdo, conc, counts = {}, {}, {}
             for i in others:
                 inn, tot = _changes_in_shift(sb.bits[i], st)
                 conc[i] = inn / tot if tot else 0.0
+                counts[i] = (inn, tot)
                 sc = [s for s in scans(st, sb.t, None, sb.bits[i], sb.bits[mi]) if s["type"] == "IR" and len(s["tdo"]) >= 2]
                 ir_tdo[i] = (sum(s["tdo"][:2] == [1, 0] for s in sc), len(sc))
             tdo = max(others, key=lambda i: (ir_tdo[i][0], conc[i]))
@@ -127,6 +153,11 @@ class JtagPlugin:
             # the lengths it might have been, 3); the lines' changes kept to the shift states weigh it
             lines = [conc[i] for i in (tdi, tdo) if i is not None]
             kept = float(np.clip(min(lines) / JTAG_IN_SHIFT, 0, 1)) if lines else 0.0
+            # each count against chance: the lines' changes in the shift states against the steps touching them, the
+            # IR scans out 1 0 against one in four
+            chance = shift_share(st)
+            kept *= min((past_chance(*counts[i], chance) for i in (tdi, tdo) if i is not None), default=0.0)
+            kept *= past_chance(ok01, n_ir, CAPTURE_CHANCE)
             # and TDI's / TDO's changes kept to the shift states the walk gives (a line of another bus changes in the
             # others too): 1 a scan
             info = 2 * ok01 + 3 * max(0, same - 1) + len(sc) * kept
@@ -141,7 +172,7 @@ class JtagPlugin:
                       **({"tdi": _value(s["tdi"])} if s["tdi"] else {}), **({"tdo": _value(s["tdo"])} if s["tdo"] else {})}
                      for s in sc]
             mets = {"scans": len(sc), "ir_scans": len(ir), "ir_bits": ir_len, "ir_same": same, "ir_capture_ok": ok01,
-                    "in_shift": min(lines) if lines else 0.0, "known": known, "clk": clk,
+                    "in_shift": min(lines) if lines else 0.0, "shift_share": chance, "known": known, "clk": clk,
                     "bit_coverage": known, "evidence_bits": float(info)}
             node = Node("jtag", {"sample_edge": sb.sample_edge, **({"ir_bits": ir_len} if ir_len else {})}, roles,
                         Stream("jtag.scans", items), mets, layer_score=score, total=score)

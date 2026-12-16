@@ -469,6 +469,18 @@ about = "the same, other seeds"
 sources = ["gen:canfd[1000:1120]"]
 transforms = ["", "spike:0.02", "bounce:0.1"]
 
+[suite.jtag]
+role = "tune"
+about = "JTAG alone (eval/synth.py's jtag: protocols' JTAG in every case), with decoys, clean, with noise and with crosstalk: the TAP walk's evidence (TDI's / TDO's changes in the shift states) against chance, the time the walk spends in them, where a free clock as TCK and another bus's line as TMS made a JTAG of spivar-208 + xtalk:0.3:01 (rust plan notes §78)"
+sources = ["gen:jtag[0:150]"]
+transforms = ["", "spike:0.02", "bounce:0.1", "xtalk:0.3", "xtalk:0.3:01"]
+
+[suite.jtag-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:jtag[1000:1100]"]
+transforms = ["", "spike:0.02", "bounce:0.1", "xtalk:0.3", "xtalk:0.3:01"]
+
 [suite.protomix]
 trials_in_all = false
 role = "tune"
