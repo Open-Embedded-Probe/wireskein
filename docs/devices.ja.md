@@ -33,10 +33,11 @@ WireSkein は、機材の種類ごとの **ドライバ** を通して取り込�
 
 ## 2. ドライバの足し方
 
-手本は試しの機材（`crates/wireskein-capture/src/demo.rs`）: 実機なしで、カウンタ（線 Dk はサンプル番号のビット k）を詰めたサンプルで送る機材。選択肢で共通の流れの振る舞いを見せられる: `type=stream|memory`、`pace=real|fast`、`drop=K`（K 番目の塊を落とす: 損失）、`stall=MS`（spool が止まる: 上限の中で待つ。`stall=drop` は機材が塊を落とすまで、`stall=backlog:BYTES` は未処理がその量になるまで: 時間でなく出来事で終わる止まりなので、試験の結果が host の速さで変わらない）、`fail=K`（機材が誤りで止まる）、`budget=MIB`、`firmware=FILE`。
+手本は試しの機材（`crates/wireskein-capture/src/demo.rs`）: 実機なしで、カウンタ（線 Dk はサンプル番号のビット k）を詰めたサンプルで送る機材。`demo:buses` なら読める本物のバスを送る: D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0 の 50 kHz（フラッシュの JEDEC ID）、D7 に UART 57600（`OK`）。5 ms の場面の繰り返しを時間で置くので、どのレートでもバスの速さは同じ（1 MHz 以上: `crates/wireskein-capture/src/demo_buses.rs`）。選択肢で共通の流れの振る舞いを見せられる: `type=stream|memory`、`pace=real|fast`、`drop=K`（K 番目の塊を落とす: 損失）、`stall=MS`（spool が止まる: 上限の中で待つ。`stall=drop` は機材が塊を落とすまで、`stall=backlog:BYTES` は未処理がその量になるまで: 時間でなく出来事で終わる止まりなので、試験の結果が host の速さで変わらない）、`fail=K`（機材が誤りで止まる）、`budget=MIB`、`firmware=FILE`。
 
 ```
 wireskein-rs capture --source 'demo:counter?lines=16' --channels A=D0,B=D5 --rate 1M --samples 100k -o demo.wireskein
+wireskein-rs capture --source 'demo:buses?lines=8' --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 1M --samples 100k -o buses.wireskein
 wireskein-rs capture --source 'demo:?lines=8&drop=3' --channels A=D0 --rate 1M --samples 100k --on-loss continue -o lost.wireskein
 wireskein-rs capture --list
 ```

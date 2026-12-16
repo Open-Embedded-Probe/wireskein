@@ -2,8 +2,9 @@
 //! the driver's interface and the shared flow - the conversion of packed samples, the budget, the losses, the files
 //! - are tried without a device, and a new driver has an example to follow.
 //!
-//! Its lines D0..D{n-1} are the bits of a counter of samples: line k is bit k of the sample's index since the start,
-//! a square wave of period 2^(k+1) samples; all lines are sent, packed in the fewest whole bytes (1, 2 or 4), as
+//! Its waveform `counter` (the default): lines D0..D{n-1} are the bits of a counter of samples, line k bit k of the
+//! sample's index since the start, a square wave of period 2^(k+1) samples (divided clocks, no bus). Its waveform
+//! `buses`: UART, I2C and SPI on D0..D7, a scene of 5 ms repeated (`crate::demo_buses`). All lines are sent, packed in the fewest whole bytes (1, 2 or 4), as
 //! WeAct's logic analysers and most others send them. The address is `[NAME][?OPTION&...]`:
 //!
 //! - `lines=N` (16): 1 to 32 lines
@@ -27,6 +28,7 @@
 //!   `firmware=FILE` the device needs FILE sent at each open (found as a vendor's file would be: `find_firmware`),
 //!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s)
 
+use crate::demo_buses::Scene;
 use crate::driver::{
     self, Caps, Ctl, Device, Driver, FirmwareNeed, Found, Hold, LineCap, MemoryCaps, Open, OptionCap, OptionKind,
     Progress, RateLimit, Stage, StreamCaps, Thresholds,
@@ -142,9 +144,9 @@ impl Options {
         let mut o = Options::default();
         let (name, query) = address.split_once('?').unwrap_or((address, ""));
         if !name.is_empty() {
-            if name != "counter" {
+            if name != "counter" && name != "buses" {
                 return Err(Error::Value(format!(
-                    "demo:{name}: the demo device's waveform is `counter`"
+                    "demo:{name}: the demo device's waveform is `counter` or `buses`"
                 )));
             }
             o.name = name.into();
@@ -333,6 +335,30 @@ fn sample(i: u64) -> u32 {
     i as u32
 }
 
+/// What the device sends: the counter, or its buses' scene at the capture's rate.
+#[derive(Debug, Clone)]
+pub enum Wave {
+    Counter,
+    Buses(Arc<Scene>),
+}
+
+impl Wave {
+    pub fn new(o: &Options, rate_hz: u64) -> Wave {
+        match o.name.as_str() {
+            "buses" => Wave::Buses(Arc::new(Scene::at(rate_hz))),
+            _ => Wave::Counter,
+        }
+    }
+
+    /// Samples [first, first + n) packed in `b` bytes each.
+    pub fn bytes(&self, first: u64, n: usize, b: usize) -> Vec<u8> {
+        match self {
+            Wave::Counter => counter_bytes(first, n, b),
+            Wave::Buses(s) => s.bytes(first, n, b),
+        }
+    }
+}
+
 /// Samples [first, first + n) packed in `b` bytes each.
 pub fn counter_bytes(first: u64, n: usize, b: usize) -> Vec<u8> {
     let mut out = vec![0u8; n * b];
@@ -361,17 +387,26 @@ impl Driver for Demo {
         "demo"
     }
     fn about(&self) -> &'static str {
-        "a logic analyser with no hardware sending a counter as packed samples: demo:[counter][?lines=16&type=stream|\
+        "a logic analyser with no hardware sending a counter or real buses as packed samples: demo:[counter|buses][?lines=16&type=stream|\
          memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&firmware=FILE...]"
     }
     fn list(&self) -> Result<Vec<Found>> {
         let mut facts = Map::new();
         facts.insert("model".into(), json!("demo counter"));
-        Ok(vec![Found {
-            source: "demo:counter".into(),
-            label: "the demo device (a counter, no hardware)".into(),
-            facts,
-        }])
+        let mut buses = Map::new();
+        buses.insert("model".into(), json!("demo buses"));
+        Ok(vec![
+            Found {
+                source: "demo:counter".into(),
+                label: "the demo device (a counter, no hardware)".into(),
+                facts,
+            },
+            Found {
+                source: "demo:buses".into(),
+                label: "the demo device (UART, I2C and SPI, no hardware)".into(),
+                facts: buses,
+            },
+        ])
     }
     fn open(&self, address: &str, how: &Open) -> Result<Box<dyn Device>> {
         let o = Options::parse(address)?;
@@ -443,8 +478,10 @@ impl DemoDevice {
     /// The IN side of a device sending `total` bytes (None: until stopped) from sample `first`, as it takes them:
     /// at the rate asked (pace real) through its own buffer, dropping what does not fit; a memory read out waits for
     /// the host instead.
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &self,
+        wave: &Wave,
         inlet: Inlet,
         first: u64,
         total: Option<u64>,
@@ -477,7 +514,7 @@ impl DemoDevice {
             }
             let c = Chunk {
                 at,
-                data: counter_bytes(first + at / b as u64, n / b, b),
+                data: wave.bytes(first + at / b as u64, n / b, b),
             };
             at += n as u64;
             let fail = self.o.fail.is_some_and(|f| k >= f);
@@ -587,7 +624,8 @@ impl DemoDevice {
             owner: self.owner.clone(),
             firmware: self.firmware.clone(),
         };
-        let th = std::thread::spawn(move || me.send(inlet, first, Some(total), pace, waits, drops));
+        let wave = Wave::new(&self.o, req.rate_hz);
+        let th = std::thread::spawn(move || me.send(&wave, inlet, first, Some(total), pace, waits, drops));
         let until = Until {
             deadline: None,
             of_bytes: Some(total),
@@ -702,6 +740,16 @@ impl DemoDevice {
         }
         let id = &req.channels.iter().find(|(n, _)| n == name).expect("checked").1;
         let k: u32 = id[1..].parse().expect("checked");
+        if let Wave::Buses(s) = Wave::new(&self.o, req.rate_hz) {
+            if !["high", "low", "rise", "fall"].contains(&kind.as_str()) {
+                return Err(Error::Value(format!("trigger {name}:{kind}")));
+            }
+            return s.trigger(k, kind, from).ok_or_else(|| {
+                Error::Runtime(format!(
+                    "demo: the trigger never comes ({id} is not one of its buses' lines)"
+                ))
+            });
+        }
         let level = |i: u64| (sample(i) >> k) & 1;
         // line k is m & 1 from sample m x 2^k on: it rises at odd m, falls at even m
         let period = 1u64 << k;
@@ -893,7 +941,8 @@ impl DemoDevice {
         };
         let waits = !self.o.real_pace;
         let of_bytes = p.bytes((duration * req.rate_hz as f64) as u64);
-        let th = std::thread::spawn(move || me.send(inlet, 0, total, pace, waits, drops));
+        let wave = Wave::new(&self.o, req.rate_hz);
+        let th = std::thread::spawn(move || me.send(&wave, inlet, 0, total, pace, waits, drops));
         let until = Until {
             deadline: self
                 .o
@@ -1349,6 +1398,43 @@ mod tests {
             ("oep", "oep://ab?via=tcp:h:1")
         );
         assert_eq!(reg().list(None).unwrap().0[0].source, "demo:counter");
+    }
+
+    #[test]
+    fn its_buses_are_sent_as_their_scene_says_with_a_trigger_on_one() {
+        let lines = [0, 3, 6, 9];
+        let check = |a: &Acquired, rate: u64| {
+            let s = Scene::at(rate);
+            let start = a.meta["counter_start"].as_u64().unwrap();
+            for p in a.all_parts() {
+                for (c, &k) in p.channels.iter().zip(&lines) {
+                    let Chan::Bits {
+                        data: Data::Mem(b), n, ..
+                    } = c
+                    else {
+                        panic!("bits in memory")
+                    };
+                    for i in 0..*n {
+                        assert_eq!(bit(b, i as usize) as u32, s.value(start + i) >> k & 1, "D{k} at {i}");
+                    }
+                }
+            }
+        };
+        let r = req(&lines, 2_000_000, 25_000);
+        let a = cap("demo:buses?pace=fast&chunk=4096", &r).unwrap();
+        check(&a, 2_000_000);
+        // a memory device's trigger on CS (D6) falling: at 3 ms of a period
+        let mut r = req(&lines, 1_000_000, 4000);
+        r.trigger = Some(("L6".into(), "fall".into()));
+        r.pretrigger = Some(100);
+        let a = cap("demo:buses?type=memory&pace=fast", &r).unwrap();
+        assert_eq!(a.meta["trigger_sample"], 100);
+        assert_eq!(a.meta["counter_start"], 2900);
+        check(&a, 1_000_000);
+        r.trigger = Some(("L9".into(), "rise".into()));
+        let e = cap("demo:buses?type=memory&pace=fast", &r).unwrap_err();
+        assert!(e.to_string().contains("not one of its buses' lines"), "{e}");
+        assert!(cap("demo:busy", &r).is_err());
     }
 
     /// Every `Live` a watcher was given, in order (run, its spans), checked against the capture's parts: the spans of

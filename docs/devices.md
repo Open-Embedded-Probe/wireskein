@@ -33,10 +33,11 @@ The shared flow (modules `flow`, `stream`, `spool`, `packed`):
 
 ## 2. Adding a driver
 
-The demo device (`crates/wireskein-capture/src/demo.rs`) is the example to follow: a device with no hardware that sends a counter (line Dk is bit k of the sample's index) as packed samples. Its options make the shared flow show what it does: `type=stream|memory`, `pace=real|fast`, `drop=K` (drop chunk K: a loss), `stall=MS` (the spool stands still: the budget holds it; `stall=drop` until the device drops a chunk, `stall=backlog:BYTES` until the backlog comes to that - a stall that ends on an event, so a test does not change with the host's pace), `fail=K` (the device stops in error), `budget=MIB`, `firmware=FILE`.
+The demo device (`crates/wireskein-capture/src/demo.rs`) is the example to follow: a device with no hardware that sends a counter (line Dk is bit k of the sample's index) as packed samples, or with `demo:buses` real buses to read - UART 115200 on D0 (`Hello, wireskein!`), I2C 100 kHz on D1 SCL / D2 SDA (a write to 0x50, then a read of 2 bytes), SPI mode 0 50 kHz on D3 SCLK / D4 MOSI / D5 MISO / D6 CS (a flash's JEDEC id) and UART 57600 on D7 (`OK`), a scene of 5 ms repeated, laid in time, so the buses keep their speeds at any rate (1 MHz at least: `crates/wireskein-capture/src/demo_buses.rs`). Its options make the shared flow show what it does: `type=stream|memory`, `pace=real|fast`, `drop=K` (drop chunk K: a loss), `stall=MS` (the spool stands still: the budget holds it; `stall=drop` until the device drops a chunk, `stall=backlog:BYTES` until the backlog comes to that - a stall that ends on an event, so a test does not change with the host's pace), `fail=K` (the device stops in error), `budget=MIB`, `firmware=FILE`.
 
 ```
 wireskein-rs capture --source 'demo:counter?lines=16' --channels A=D0,B=D5 --rate 1M --samples 100k -o demo.wireskein
+wireskein-rs capture --source 'demo:buses?lines=8' --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 1M --samples 100k -o buses.wireskein
 wireskein-rs capture --source 'demo:?lines=8&drop=3' --channels A=D0 --rate 1M --samples 100k --on-loss continue -o lost.wireskein
 wireskein-rs capture --list
 ```

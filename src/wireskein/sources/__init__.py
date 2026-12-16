@@ -8,7 +8,7 @@ built-in sources:
                       opens it: oep://UNIT_ID[?via=ROUTE], a serial port, tcp://HOST:PORT
     sigrok:<driver>   a device sigrok supports, through sigrok-cli (e.g. sigrok:fx2lafw, sigrok:demo,
                       sigrok:dreamsourcelab-dslogic:conn=1.6)
-    demo:<options>    the demo device: a counter sent as packed samples, with no hardware (wireskein-capture's demo,
+    demo:<options>    the demo device: a counter (or demo:buses: UART, I2C and SPI) sent as packed samples, with no hardware (wireskein-capture's demo,
                       so it needs the Rust core, wireskein._core, built into the wheel), e.g. demo:counter?lines=16,
                       demo:?type=memory (docs/devices.md)
 

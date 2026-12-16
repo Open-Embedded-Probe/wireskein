@@ -19,6 +19,7 @@
 //! - `demo`: the demo device (`demo:`), a counter as packed samples, streaming or kept in memory
 
 pub mod demo;
+pub mod demo_buses;
 pub mod driver;
 pub mod error;
 pub mod flow;

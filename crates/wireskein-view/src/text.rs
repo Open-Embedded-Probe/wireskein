@@ -636,8 +636,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("cap.source", "Source", "取り込み元"),
     (
         "cap.source_hint",
-        "KIND:ADDRESS, e.g. demo:counter?lines=8&drop=3, sigrok:fx2lafw",
-        "種類:アドレス。例: demo:counter?lines=8&drop=3、sigrok:fx2lafw",
+        "KIND:ADDRESS, e.g. demo:buses, demo:counter?lines=8&drop=3, sigrok:fx2lafw",
+        "種類:アドレス。例: demo:buses、demo:counter?lines=8&drop=3、sigrok:fx2lafw",
     ),
     ("cap.open", "Open", "開く"),
     ("cap.sigrok_tools", "sigrok-cli programs", "sigrok-cli のプログラム"),
