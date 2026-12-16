@@ -36,6 +36,7 @@ import numpy as np
 
 from . import kernels as K
 from . import typed
+from .scoring import divided
 from .stack import Node, Stream
 
 HERE = Path(__file__).resolve().parents[1] / "decl"
@@ -910,6 +911,17 @@ class DeclarativePlugin:
                 else:
                     best = max(best, 1.0)
             score *= best
+        if "divided" in terms:
+            # a data pin whose runs are of one length for each level is the clock divided (a counter's bit, a pulse
+            # train in step with the clock: 0x33 in every byte), no data: the reading as sure as its least pin
+            # (scoring.divided, a bit the median between sampling edges; the Rust core's spi `divided`, rust plan
+            # notes §79)
+            view = getattr(sb, "view", c.cap)
+            unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
+            dv = min((divided(view.channel(d).edges, unit) for d in sb.data), default=1.0)
+            if dv < 1.0:
+                score *= dv
+                evidence["divided"] = dv
         if "static_data" in terms:
             # every word one value on every data pin (an I2C "general call writing 0x00", or reads of 0xff from 127
             # NACKed, over and over: a data line held low or high while a clock runs - sigrok-dumps' hp53131a, a GPIB
@@ -970,7 +982,8 @@ class DeclarativePlugin:
         for i, d in enumerate(sb.data):
             roles[names[i] if isinstance(names, list) and i < len(names) else f"{names}{i}"] = d
         m = {"length_fit": fit, "check_rate": check_rate, "words": n_words, "frames": int(keep.sum()), "clk": clk, "pair": pair,
-             **({"select_boundary": evidence["select_boundary"]} if "select_boundary" in evidence else {})}
+             **({"select_boundary": evidence["select_boundary"]} if "select_boundary" in evidence else {}),
+             **({"divided": evidence["divided"]} if "divided" in evidence else {})}
         if sp["frame"].get("tells_fit"):
             # the frames of the length rule, beside the frames: how much of what it framed the reading read
             # (decode.read_fit). Of the frames the capture holds whole (frames_whole): a select's window or a burst

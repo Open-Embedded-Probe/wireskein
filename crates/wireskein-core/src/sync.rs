@@ -122,14 +122,8 @@ pub fn keeping(line: &[i64], clock: &Channel) -> f64 {
         return 0.0;
     }
     let crowded = per.iter().filter(|&&p| p > DATA_PER_PERIOD).sum::<usize>() as f64 / line.len() as f64;
-    let active: Vec<usize> = per[..rise.len()].iter().copied().filter(|&p| p > 0).collect();
-    let periods = per_len.iter().filter(|&&p| p <= 2.0 * med).count();
-    if active.len() >= DATA_DENSE_PERIODS {
-        let mean = active.iter().sum::<usize>() as f64 / active.len() as f64;
-        let faster = active.iter().filter(|&&p| p >= 3).count() as f64 / active.len() as f64;
-        if (mean > DATA_DENSE && active.len() as f64 >= DATA_DENSE_SPREAD * periods as f64) || faster >= DATA_FASTER {
-            return 0.0;
-        }
+    if busier(&per[..rise.len()], &per_len, med) {
+        return 0.0;
     }
     // only the changes inside the clock's periods count, weighed by their share of the line's (a line changing
     // mostly where the clock rests is no data of it) and by how many they are (a few gather by chance)
@@ -146,6 +140,42 @@ pub fn keeping(line: &[i64], clock: &Channel) -> f64 {
     let pr = phase_concentration(&within, &rise);
     let pf = phase_concentration(&within, &fall);
     co * quantity * pr.max(pf) * (1.0 - crowded)
+}
+
+/// Of a line's changes in each of the clock's periods (`per`, those of the period's own length counted), whether it
+/// changes in most periods more than once or twice (a pulse train of its own) or three times or more in many (a
+/// faster line): no data of the clock (`keeping`'s, Python's survey `pair_relation`).
+fn busier(per: &[usize], per_len: &[f64], med: f64) -> bool {
+    let active: Vec<usize> = per.iter().copied().filter(|&p| p > 0).collect();
+    let periods = per_len.iter().filter(|&&p| p <= 2.0 * med).count();
+    if active.len() < DATA_DENSE_PERIODS {
+        return false;
+    }
+    let mean = active.iter().sum::<usize>() as f64 / active.len() as f64;
+    let faster = active.iter().filter(|&&p| p >= 3).count() as f64 / active.len() as f64;
+    (mean > DATA_DENSE && active.len() as f64 >= DATA_DENSE_SPREAD * periods as f64) || faster >= DATA_FASTER
+}
+
+/// Whether a line as captured (settled as `keeping` settles it) is busier than the clock's data: a pulse train of its
+/// own or a faster line (`busier`). A view settled for the clock's period takes a faster line's pulses out, and what
+/// is left of it there keeps to the clock as data by chance (rust plan notes §79: a counter's bit beside a slower
+/// one, read as I2S's SD); Python asks it of the line as captured (the survey's pairs).
+pub fn busier_line(line: &[i64], clock: &Channel) -> bool {
+    let rise = edges_to(clock, 1);
+    let settled = spikes_out_where_slow(&spikes_out_where_slow(line, RING, &rise), 2, &rise);
+    if rise.len() < 3 || settled.len() < 2 {
+        return false;
+    }
+    let per_len: Vec<f64> = rise.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let med = crate::kernels::median(&per_len);
+    let mut per = vec![0usize; rise.len()];
+    for &v in &settled {
+        let j = rise.partition_point(|&e| e < v);
+        if j > 0 && j < rise.len() && per_len[j - 1] <= 2.0 * med {
+            per[j] += 1;
+        }
+    }
+    busier(&per, &per_len, med)
 }
 
 /// A clock's bursts: its edges split where a gap is over 4 times the median one; (first edge, last edge).

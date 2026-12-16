@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 
+from .scoring import divided
 from .stack import Node, Stream
 
 I2S_SLOT_MIN = 8          # bits a slot at least ...
@@ -303,6 +304,7 @@ class I2sPlugin:
         if len(sb.data) < 2 or len(sb.data) > I2S_LINES_MAX:
             return []         # (an audio bus is a WS and an SD or a few: 22 lines of a Z80's bus tried in pairs took 22 s)
         clk = c.sv.clocks[sb.clock].clock_score
+        unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
         out = []
         for wi, w in enumerate(sb.data):
             for si, d in enumerate(sb.data):
@@ -321,6 +323,10 @@ class I2sPlugin:
                 # SD by a clock at twice its own: 2026-11-21, synth-protomix-145) carry nothing; a word held the same
                 # (a test pattern, 0x12121212 in every slot of sigrok's TDM capture) or silence (all 0s) does
                 tv = _square_words(frames, int(params.get("word_bits") or m.get("bits") or 0))
+                # and an SD whose runs are of one length for each level is the bit clock divided (a counter's bit:
+                # SD the clock / 2 reads 0x5555 in every slot), no audio; a word held the same of other bits is
+                # (scoring.divided, a bit the median between sampling edges; rust plan notes §79)
+                dv = divided(getattr(sb, "view", c.cap).channel(d).edges, unit)
                 # a line whose changes fall on another clock's edges, not on this one's, is that bus's (two audio
                 # buses whose bit clocks are 1 : 2 each read the other's WS as their own in step: protomix-145)
                 own = _own_clock(c.sv, sb.clock, (w, d))
@@ -334,8 +340,8 @@ class I2sPlugin:
                 tdm = params.get("format") == "tdm"
                 usual = 1.0 if (m.pop("usual_fs") if tdm else params.get("slot_bits") in I2S_SLOTS_USUAL) \
                     else I2S_ODD_SLOT
-                score = m["regular"] * q * (0.5 + 0.5 * clk) * (0.5 + 0.5 * pair) * tv * own * runs_on * usual
-                m.update(clk=clk, pair=pair, square_words=tv, own_clock=own, runs_on=runs_on, usual_slot=usual)
+                score = m["regular"] * q * (0.5 + 0.5 * clk) * (0.5 + 0.5 * pair) * tv * dv * own * runs_on * usual
+                m.update(clk=clk, pair=pair, square_words=tv, divided=dv, own_clock=own, runs_on=runs_on, usual_slot=usual)
                 out.append(Node("i2s", {"sample_edge": sb.sample_edge, **params}, {"sck": sb.clock, "ws": w, "sd": d},
                                 Stream("i2s.frames", frames), m, layer_score=score, total=score))
         return sorted(out, key=lambda n: -n.total)[:1]

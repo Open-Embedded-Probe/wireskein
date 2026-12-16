@@ -971,6 +971,41 @@ class Builder:
             self._deferred.append(lambda t1, w=w, rt=rt: gen.random_toggles(w, 0, t1, rt, r))
         self.decoys.append(info)
 
+    def add_divided_clocks(self, seed: int) -> None:
+        """Lines that are one clock divided (rust plan notes §79): a binary counter's bits (line k the clock / 2^k, as
+        the demo device's demo:counter) every other seed, whole dividers of 1-32 drawn the others; each a square wave
+        low for its first half period from the same instant, so that every line's changes fall on the clock's (running
+        over the bus's traffic where there is one, the clock slowed to keep its changes within DECOY_MAX). No bus:
+        a divided clock carries nothing (the truth lists them as decoys, kind clock, with their divider)."""
+        r = self.rng
+        if seed % 2 == 0:
+            k0 = int(r.integers(0, 3))
+            divs = [2 ** k for k in range(k0, k0 + int(r.integers(3, 9)))]
+        else:
+            divs = sorted({int(x) for x in r.integers(1, 33, int(r.integers(3, 7)))})
+        f = float(r.choice([10e3, 32768, 100e3, 250e3, 1e6, 4e6]))
+        if self.t_end > 0:     # beside a bus: over its traffic, the clock's changes no more than a decoy's (DECOY_MAX)
+            t_run = self.t_end
+            f = min(f, (DECOY_MAX // 2 - 1) / t_run * divs[0])
+        else:
+            t_run = float(r.integers(1000, DECOY_MAX // 2)) / f      # (its periods: at most 1 s at 10 kHz)
+            self.t_end = t_run
+        t0 = float(r.uniform(0, 4)) / f
+        self.fastest = max(self.fastest, f / divs[0])
+        for n in divs:
+            name = f"div{n}"
+            w = self.wave(name, 0)
+            half = n / f / 2
+            self.decoys.append({"kind": "clock", "channel": name, "freq": f / n, "divider": n, "base_freq": f})
+
+            def run(t1, w=w, half=half):
+                m = 0
+                while (2 * m + 2) * half <= t_run:
+                    w.set(t0 + (2 * m + 1) * half, 1)
+                    w.set(t0 + (2 * m + 2) * half, 0)
+                    m += 1
+            self._deferred.append(run)
+
     _deferred: list
 
 
@@ -1033,10 +1068,12 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
              "spimulti": ["spi_multi"], "spimultimix": ["spi_multi", "uart", "i2c"], "spivar": [],
              "spixtalk": [], "protocols": [], "protomix": list(PROTOCOLS) + ["uart", "i2c", "spi", "can", "swd", "onewire", "nec"],
              # one protocol of "protocols" a case, every seed (its shapes eighteen times as often)
-             "audio": ["i2s"], "canfd": ["can_fd"], "jtag": ["jtag"], "spicsx": []}[profile]
+             "audio": ["i2s"], "canfd": ["can_fd"], "jtag": ["jtag"], "spicsx": [],
+             "divclk": ["spi", "i2c", "uart", "swd", "jtag", "i2s"]}[profile]
     n_bus = (int(rng.integers(1, 4)) if profile in ("mixed", "swdcan", "spimultimix", "pulse")
              else int(rng.integers(2, 4)) if profile == "protomix"
              else 0 if profile in ("spivar", "spixtalk", "protocols", "spicsx")
+             else int(seed % 3 == 2) if profile == "divclk"
              else 1)
     for i in range(n_bus):
         getattr(b, "add_" + str(rng.choice(kinds)))(i)
@@ -1060,6 +1097,8 @@ def scenario(seed: int, profile: str = "mixed", stress: str | None = None,
         b.add_spi_variant(1, CSX_VARIANTS[seed % len(CSX_VARIANTS)])
     if profile == "protocols":                  # one bus, the protocols in turn (any run of seeds covers them all)
         getattr(b, "add_" + PROTOCOLS[seed % len(PROTOCOLS)])(0)
+    if profile == "divclk":
+        b.add_divided_clocks(seed)
     for i in range(int(rng.integers(0, 4))):
         b.add_decoy(i)
     t_end = b.t_end + rng.uniform(0.2e-3, 2e-3)

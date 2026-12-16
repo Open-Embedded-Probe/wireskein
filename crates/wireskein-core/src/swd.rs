@@ -14,9 +14,9 @@ fn lsb(b: &[u8]) -> u64 {
     b.iter().enumerate().fold(0u64, |a, (i, &x)| a | ((x as u64) << i))
 }
 
-/// The packets in one burst's bits: (packets, bits of evidence their checks hold, bits they cover).
-fn packets(bits: &[u8], t: &[i64]) -> (Vec<Value>, f64, usize) {
-    let (mut out, mut info, mut covered) = (vec![], 0.0, 0usize);
+/// The packets in one burst's bits: (packets, bits of evidence their checks hold, bits they cover, each packet's bits).
+fn packets(bits: &[u8], t: &[i64]) -> (Vec<Value>, f64, usize, Vec<Vec<u8>>) {
+    let (mut out, mut info, mut covered, mut keys) = (vec![], 0.0, 0usize, vec![]);
     let mut i = 0usize;
     while i + 12 <= bits.len() {
         let h = &bits[i..i + 8];
@@ -60,10 +60,11 @@ fn packets(bits: &[u8], t: &[i64]) -> (Vec<Value>, f64, usize) {
                         "rnw": if rnw == 1 { "R" } else { "W" }, "a": a,
                         "ack": match ack { 1 => "OK", 2 => "WAIT", _ => "FAULT" }, "data": data}),
         );
+        keys.push(bits[i..j.min(bits.len())].to_vec());
         covered += j - i;
         i = j;
     }
-    (out, info, covered)
+    (out, info, covered, keys)
 }
 
 /// The bits of a burst that carry something: those outside runs of 8 or more equal bits (the host's idle clocks, a
@@ -103,14 +104,16 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     // on the rise's own sample, a share of them), the level before (`clocked::sample`, Python's sync_bits)
     let sampled = crate::clocked::sample(dc.initial, &de, &rises, &edges_to(&cc, 0));
     let (mut all, mut info, mut clocked, mut covered, mut busy) = (vec![], 0.0, 0usize, 0usize, 0usize);
+    let mut keys: Vec<Vec<u8>> = vec![];
     for (a, b) in bursts(&ce) {
         let lo = rises.partition_point(|&x| x < a);
         let hi = rises.partition_point(|&x| x <= b);
         let t = &rises[lo..hi];
         clocked += t.len();
         let bits: Vec<u8> = sampled[lo..hi].to_vec();
-        let (p, i, c) = packets(&bits, t);
+        let (p, i, c, k) = packets(&bits, t);
         all.extend(p);
+        keys.extend(k);
         info += i;
         covered += c;
         busy += active(&bits);
@@ -118,14 +121,17 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     if all.len() < 2 {
         return None;
     }
-    let datas: Vec<u64> = all.iter().filter_map(|p| p["data"].as_u64()).collect();
+    // a periodic line read as packets repeats one packet; real traffic varies (Python's declarative `degenerate` term:
+    // the share of the commonest packet, every field of it - request, ACK, data and the bits between - down to 0.05 as
+    // it goes from a half to all; rust plan notes §79: the demo device's counter, D3 the clock D1 / 4, read as one
+    // DP write of FAULT again and again and confirmed, where the data words alone, none, said nothing)
     let degenerate = {
         let mut c = std::collections::HashMap::new();
-        for &v in &datas {
-            *c.entry(v).or_insert(0usize) += 1;
+        for k in &keys {
+            *c.entry(k).or_insert(0usize) += 1;
         }
-        let top = c.values().max().copied().unwrap_or(0) as f64 / datas.len().max(1) as f64;
-        if datas.len() < 4 || top <= 0.5 {
+        let top = c.values().max().copied().unwrap_or(0) as f64 / keys.len().max(1) as f64;
+        if top <= 0.5 {
             1.0
         } else {
             (1.0 - (top - 0.5) / 0.5).max(0.05)
@@ -134,7 +140,7 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     // a bus of SWD is its packets (and idle clocks, line resets): a long burst of other bits holds a few packets by
     // chance anywhere it is searched, and leaves most of its bits to no packet
     let coverage = (covered as f64 / busy.max(1) as f64).min(1.0);
-    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * (0.5 + 0.5 * degenerate) * coverage;
+    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage;
     let mut params = serde_json::Map::new();
     params.insert("clock_hz".into(), json!(view.rate / (2.0 * half)));
     let mut evidence = serde_json::Map::new();
@@ -197,6 +203,35 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_counter_is_no_bus() {
+        // the demo device's demo:counter: line k changes every 2^k samples (rust plan notes §79: D1 and D3 read as
+        // SWD, one DP write of FAULT again and again, confirmed; D3..D11 as I2S, SD the bit clock / 2)
+        let n = 200_000i64;
+        let edges: Vec<Vec<i64>> = (0..12).map(|k| (1i64 << k..n).step_by(1 << k).collect()).collect();
+        for lines in [
+            &[0usize, 1, 2, 3, 4, 5, 6, 7][..],
+            &[1, 2, 3, 4],
+            &[3, 5],
+            &[2, 4, 6],
+            &[3, 4, 5, 6, 7, 8, 9, 10, 11],
+        ] {
+            let names: Vec<String> = lines.iter().map(|k| format!("D{k}")).collect();
+            let chans = lines
+                .iter()
+                .zip(&names)
+                .map(|(&k, name)| Channel::new(name, 0, &edges[k]))
+                .collect();
+            let v = View::new(1e6, n, chans).unwrap();
+            let sure: Vec<_> = crate::analyze(&v, &Value::Null)
+                .into_iter()
+                .filter(|c| c.verdict != "ambiguous")
+                .map(|c| (c.protocol, c.roles))
+                .collect();
+            assert!(sure.is_empty(), "{lines:?}: {sure:?}");
+        }
+    }
 
     #[test]
     fn reads_a_read_and_a_write() {

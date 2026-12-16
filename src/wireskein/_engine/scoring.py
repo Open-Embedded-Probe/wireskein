@@ -19,6 +19,27 @@ def degenerate(values: np.ndarray) -> float:
     return 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5)
 
 
+def divided(edges, unit: float) -> float:
+    """1 unless a line's runs (between its changes, `edges` as the reading sees the line) are nearly all of one length
+    for each level, within half a bit (`unit`, the reading's bit time in ticks) of that level's median: then down to
+    0.05 as that share goes from 0.9 to 1 (the form of I2S's _square_words). Such a line is a square wave or a pulse
+    train, the clock divided (a counter's bit: rust plan notes §79, the demo device's demo:counter read as SWD, I2S
+    and SPI), the same bits again and again whatever it is read as; data runs in the lengths its values give. In
+    time, not in the bits read: a clock that gains or loses an edge (a spike) shifts the bits a divided line reads as
+    by half a period (0 1 1 again and again, then 1 0 0), its runs as they were. The two levels alternate; fewer than
+    8 runs, 1 (the Rust core's kernels::divided)."""
+    e = np.asarray(edges, np.int64)
+    if len(e) < 9 or not unit or not np.isfinite(unit) or unit <= 0:
+        return 1.0
+    runs = np.diff(e) / float(unit)
+    at_one = 0
+    for level in (0, 1):
+        r = runs[level::2]
+        at_one += int(np.count_nonzero(np.abs(r - np.median(r)) < 0.5))
+    share = at_one / len(runs)
+    return 1.0 if share <= 0.9 else max(0.05, 1 - (share - 0.9) / 0.1)
+
+
 TWO_VALUES = 0.6    # characters this share or less in their two commonest values: no penalty
 
 

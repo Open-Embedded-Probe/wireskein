@@ -5,7 +5,7 @@
 
 use crate::Candidate;
 use crate::clocked::{Group, keep_best};
-use crate::view::View;
+use crate::view::{Channel, View};
 use serde_json::{Map, Value, json};
 
 pub const SLOT_MIN: usize = 8;
@@ -452,6 +452,8 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
     }
     let bits: Vec<Vec<u8>> = lines.iter().map(|l| g.bits(l, true)).collect();
     let t = &g.rises;
+    let clock = Channel::new(g.clock, g.initial, &g.edges);
+    let unit = crate::kernels::median(&t.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
     let nb = crate::sync::bursts(t).len();
     let mut best: Option<Candidate> = None;
     for wi in 0..lines.len() {
@@ -467,9 +469,22 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             if r.bits < MIN_WORD {
                 continue;
             }
+            // (an SD busier than the clock's data as captured - a faster line, a counter's lower bit whose pulses the
+            // clock's view took out, what is left of it read as random bits - no data of it: sync::busier_line, rust
+            // plan notes §79)
+            if view
+                .channel(lines[si].name)
+                .is_some_and(|raw| crate::sync::busier_line(raw.edges, &clock))
+            {
+                continue;
+            }
             let pair = lines[si].keeps;
             let q = 1.0 - 0.5f64.powf(r.slots as f64 / SLOTS);
             let tv = square_words(&r.vals, r.bits);
+            // and an SD whose runs are of one length for each level is the bit clock divided (a counter's bit: SD the
+            // clock / 2 reads 0x5555 in every slot), no audio; a word held the same of other bits (a test pattern) is
+            // (kernels::divided, rust plan notes §79)
+            let dv = crate::kernels::divided(&lines[si].edges, unit);
             let runs_on = if nb <= BURSTS.max(r.frames.len()) {
                 1.0
             } else {
@@ -477,7 +492,7 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             };
             let usual = if r.usual { 1.0 } else { ODD_SLOT };
             let own = own_clock(view, g.clock, &[lines[wi].name, lines[si].name]);
-            let score = r.regular * q * (0.5 + 0.5 * pair) * tv * runs_on * usual * own;
+            let score = r.regular * q * (0.5 + 0.5 * pair) * tv * dv * runs_on * usual * own;
             if best.as_ref().is_some_and(|b| b.score >= score) {
                 continue;
             }
@@ -490,6 +505,7 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             evidence.insert("bits".into(), json!(r.bits));
             evidence.insert("pair".into(), json!(pair));
             evidence.insert("square_words".into(), json!(tv));
+            evidence.insert("divided".into(), json!(dv));
             evidence.insert("runs_on".into(), json!(runs_on));
             evidence.insert("usual_slot".into(), json!(usual));
             evidence.insert("own_clock".into(), json!(own));

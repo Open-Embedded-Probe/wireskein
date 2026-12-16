@@ -242,9 +242,57 @@ pub fn median(v: &[f64]) -> f64 {
     quantile(&s, 0.5)
 }
 
+/// 1 unless a line's runs (between its changes, `edges` as the reading sees the line) are nearly all of one length
+/// for each level, within half a bit (`unit`, the reading's bit time in ticks) of that level's median: then down to
+/// 0.05 as that share goes from 0.9 to 1 (the form of I2S's `square_words`). Such a line is a square wave or a pulse
+/// train, the clock divided (a counter's bit: rust plan notes §79, the demo device's demo:counter read as SWD, I2S
+/// and SPI), the same bits again and again whatever it is read as; data runs in the lengths its values give. In time,
+/// not in the bits read: a clock that gains or loses an edge (a spike) shifts the bits a divided line reads as by
+/// half a period (0 1 1 again and again, then 1 0 0), its runs as they were. The level's commonest is the median; the
+/// two levels alternate; fewer than 8 runs, 1 (Python's `scoring.divided`).
+pub fn divided(edges: &[i64], unit: f64) -> f64 {
+    if edges.len() < 9 || unit.is_nan() || unit <= 0.0 {
+        return 1.0;
+    }
+    let runs: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64 / unit).collect();
+    let mut at_one = 0usize;
+    for level in 0..2 {
+        let r: Vec<f64> = runs.iter().skip(level).step_by(2).copied().collect();
+        let m = median(&r);
+        at_one += r.iter().filter(|&&x| (x - m).abs() < 0.5).count();
+    }
+    let share = at_one as f64 / runs.len() as f64;
+    if share <= 0.9 {
+        1.0
+    } else {
+        (1.0 - (share - 0.9) / 0.1).max(0.05)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_divided_clock_runs_in_one_length() {
+        // the clock (a bit of 10 ticks) / 4, a sample either way; a pulse train of 1 high in 3; data of its own lengths
+        let quarter: Vec<i64> = (1..64).map(|i| i * 20 + (i % 3) - 1).collect();
+        let pulses: Vec<i64> = (0..64)
+            .map(|i| (i / 2) * 30 + if i % 2 == 0 { 0 } else { 10 })
+            .collect();
+        assert_eq!(divided(&quarter, 10.0), 0.05);
+        assert_eq!(divided(&pulses, 10.0), 0.05);
+        let bits: Vec<u8> = [0x2Bu8, 0xA0, 0x14, 0x77, 0x12, 0x34, 0x56, 0x78]
+            .iter()
+            .flat_map(|b| (0..8).map(move |k| (b >> k) & 1))
+            .collect();
+        let data: Vec<i64> = (1..bits.len())
+            .filter(|&i| bits[i] != bits[i - 1])
+            .map(|i| i as i64 * 10)
+            .collect();
+        assert_eq!(divided(&data, 10.0), 1.0);
+        assert_eq!(divided(&[0, 10, 20, 30], 10.0), 1.0);
+    }
 
     #[test]
     fn gated_and_pulses() {

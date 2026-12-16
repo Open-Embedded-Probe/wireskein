@@ -1053,6 +1053,12 @@ fn read(
             (1.0 - (top - 0.5) / 0.5).max(0.05)
         }
     };
+    // a data line whose runs are of one length for each level is the clock divided (a counter's bit, a pulse train
+    // in step with the clock: 0x33 in every byte), no data: the reading as sure as its least data line
+    // (kernels::divided, a bit the median between sampling edges; Python's declarative term `divided`, rust plan
+    // notes §79)
+    let unit = median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
+    let divided = des.iter().map(|e| crate::kernels::divided(e, unit)).fold(1.0, f64::min);
     // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
     // data pin: two lines read together are twice the evidence)
     let words: usize = counts
@@ -1157,6 +1163,7 @@ fn read(
         * inside
         * (0.75 + 0.25 * once)
         * (0.5 + 0.5 * degenerate)
+        * divided
         * quantity
         * single;
     let mut roles: std::collections::BTreeMap<String, String> = Default::default();
@@ -1184,6 +1191,7 @@ fn read(
         ("inside", inside),
         ("data_once_a_bit", once),
         ("degenerate", degenerate),
+        ("divided", divided),
         ("select_frames", framed),
         ("select_used", used),
         ("select_snug", snug),

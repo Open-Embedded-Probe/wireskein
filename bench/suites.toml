@@ -481,6 +481,18 @@ about = "the same, other seeds"
 sources = ["gen:jtag[1000:1100]"]
 transforms = ["", "spike:0.02", "bounce:0.1", "xtalk:0.3", "xtalk:0.3:01"]
 
+[suite.divclk]
+role = "tune"
+about = "lines that are one clock divided and nothing else (eval/synth.py's divclk: a binary counter's bits as the demo device's demo:counter, or whole dividers of 1-32, all changing on the clock's changes), one real bus beside them every third seed, clean, with noise and with crosstalk: a divided clock carries no protocol, where the demo's counter was read as SWD, confirmed (rust plan notes §79)"
+sources = ["gen:divclk[0:150]"]
+transforms = ["", "spike:0.02", "bounce:0.1", "xtalk:0.3", "xtalk:0.3:01"]
+
+[suite.divclk-holdout]
+role = "holdout"
+about = "the same, other seeds"
+sources = ["gen:divclk[1000:1100]"]
+transforms = ["", "spike:0.02", "bounce:0.1", "xtalk:0.3", "xtalk:0.3:01"]
+
 [suite.protomix]
 trials_in_all = false
 role = "tune"
