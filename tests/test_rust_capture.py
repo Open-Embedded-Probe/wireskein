@@ -633,7 +633,10 @@ def test_a_session_rust_left_is_ended_by_python(bench, monkeypatch, tmp_path):
 
 
 def _wireskein_rs():
+    import os
     import shutil
+    if os.environ.get("WIRESKEIN_RS"):
+        return os.environ["WIRESKEIN_RS"]
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "target"
     for kind in ("release", "debug"):
@@ -921,9 +924,9 @@ def test_wireskein_rs_chooses_by_the_kind(tmp_path):
                         "--rate", "1M", "--samples", "20k", "--on-loss", "continue", "-o", str(out)],
                        capture_output=True, text=True)
     assert r.returncode == 1 and "INCOMPLETE: 1 loss" in r.stderr and "kept what was taken" in r.stderr
-    r = subprocess.run([rs, "capture", "--source", "sigrok:fx2lafw", "--channels", "A=0", "--rate", "1M",
+    r = subprocess.run([rs, "capture", "--source", "nosuch:x", "--channels", "A=0", "--rate", "1M",
                         "--samples", "10", "-o", str(out)], capture_output=True, text=True)
-    assert r.returncode == 1 and "unknown source 'sigrok' (known: demo, oep)" in r.stderr
+    assert r.returncode == 1 and "unknown source 'nosuch' (known: demo, oep, sigrok)" in r.stderr
     r = subprocess.run([rs, "capture", "--list", "--source", "demo"], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.startswith("demo:counter\t")
 
