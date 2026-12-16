@@ -44,3 +44,30 @@ def test_a_counter_beside_a_bus_leaves_the_bus():
     assert ("swd", {"swclk": "SWCLK", "swdio": "SWDIO"}) in got
     assert ("i2s", {"sck": "BCLK", "ws": "WS", "sd": "SD"}) in got
     assert all(set(r.values()) <= {"SWCLK", "SWDIO", "BCLK", "WS", "SD"} for _, r in got), got
+
+
+def test_the_demo_s_buses_are_read_as_they_are_sent(tmp_path):
+    """demo:buses (wireskein-capture's demo_buses, through the Rust core's driver) read on the default engine and on
+    Python's: UART on D0 and D7, I2C on D1 / D2, SPI on D3..D6, nothing else, and no line told stopped."""
+    import importlib.util
+
+    import pytest
+
+    from wireskein import sources
+    if importlib.util.find_spec("wireskein._core") is None:
+        pytest.skip("the Rust core (wireskein._core) not built")
+    req = sources.Request([(f"D{k}", f"D{k}") for k in range(10)], 1_000_000, 100_000)
+    out = sources.capture("demo:buses?lines=16&pace=fast", req, tmp_path / "b.wireskein")
+    cap = decode._load(out)
+    ex = decode.export(decode.analyze(cap), cap, mode="final")
+    got = {(c["protocol"], tuple(sorted(c["roles"].values()))): c for c in ex["claims"]
+           if c["verdict"] in ("confirmed", "likely")}
+    assert set(got) == {("uart", ("D0",)), ("uart", ("D7",)), ("i2c", ("D1", "D2")),
+                        ("spi", ("D3", "D4", "D5", "D6"))}, sorted(got)
+    assert got[("uart", ("D0",))]["result"]["lines"][0] == "Hello, wireskein!"
+    assert got[("uart", ("D7",))]["result"]["lines"][0] == "OK"
+    t = got[("i2c", ("D1", "D2"))]["result"]["transactions"][:2]
+    assert [(x["addr"], x["rw"], x["bytes"]) for x in t] == [(0x50, "write", "00"), (0x50, "read", "1234")]
+    spi = got[("spi", ("D3", "D4", "D5", "D6"))]["result"]["transfers"][0]
+    assert {spi["D4"], spi["D5"]} == {"9f000000", "ffef4018"}
+    assert not any("stopped" in (c.get("reading") or {}) for c in ex["claims"])
