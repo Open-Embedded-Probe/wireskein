@@ -450,7 +450,12 @@ pub(crate) mod tests {
                     [0, 2, 3][k as usize % 3]
                 };
                 sc.push((true, 5, (k * 7) & 31, ((k & 7) << 2) | low));
-                sc.push((false, 32, k * 0x9e37_79b9 & 0xffff_ffff, k * 0x7f4a_7c15 & 0xffff_ffff));
+                sc.push((
+                    false,
+                    32,
+                    (k * 0x9e37_79b9) & 0xffff_ffff,
+                    (k * 0x7f4a_7c15) & 0xffff_ffff,
+                ));
             }
             let (tms, tdi, tdo) = session(&sc);
             let (clk, l, n) = lines_of(&[&tms, &tdi, &tdo]);
