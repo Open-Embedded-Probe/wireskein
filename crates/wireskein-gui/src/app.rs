@@ -532,6 +532,9 @@ pub struct App {
     pub(crate) shared_synced: HashMap<u64, crate::tabs::Shared>,
     /// a recording asked to be opened from a tab's own window (opened by the main window)
     pub(crate) open_later: Vec<String>,
+    /// files a later start of the app or the OS asked to open (`single`): each opened in a tab, the app brought to
+    /// the front
+    pub inbox: Option<crate::single::Inbox>,
     /// what a tab's own window asked of the main one (put back, closed)
     pub tab_window_asks: Vec<(u64, crate::tabs::WindowAsk)>,
     title: String,
@@ -814,6 +817,7 @@ impl App {
             swaps: 0,
             shared_synced: HashMap::new(),
             open_later: vec![],
+            inbox: None,
             tab_window_asks: vec![],
             title: String::new(),
             pending_init: false,
@@ -827,8 +831,33 @@ impl App {
             app.open_with(Command::OpenSynth { changes: n, lines }, None);
         } else if let Some(p) = app.args.file.clone() {
             app.open_path(&p.to_string_lossy());
+            // the others given, each in a tab of its own
+            for p in app.args.more_files.clone() {
+                app.open_path(&p.to_string_lossy());
+            }
         }
         app
+    }
+
+    /// The files a later start or the OS asked to open (`single::Inbox`): each in a tab of its own, the part asked;
+    /// the app brought to the front (asked even with none: a start with no file shows the app open).
+    pub fn take_inbox(&mut self, ctx: &egui::Context) {
+        let Some(asks) = self.inbox.as_ref().map(|i| i.take()) else {
+            return;
+        };
+        if asks.is_empty() {
+            return;
+        }
+        for a in asks {
+            let keep = self.args.part;
+            self.args.part = a.part;
+            for p in &a.paths {
+                self.open_path(p);
+            }
+            self.args.part = keep;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
     /// A path opened: a run (a directory, or its run.json) or a recording.
@@ -1642,6 +1671,8 @@ impl App {
         for p in std::mem::take(&mut self.open_later) {
             self.open_path(&p);
         }
+        // files another start of the app or the OS handed over
+        self.take_inbox(&ctx);
         // the window closing with a recording kept nowhere else (in any tab): each asked first
         if ui.input(|i| i.viewport().close_requested()) && !self.closing_app && self.any_unsaved() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1671,7 +1702,8 @@ impl App {
                 .filter(|p| !p.is_empty())
                 .collect()
         });
-        if let Some(p) = dropped.first() {
+        // (each in a tab of its own)
+        for p in &dropped {
             self.open_path(p);
         }
 

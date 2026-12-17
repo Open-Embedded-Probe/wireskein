@@ -3,9 +3,12 @@
 use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-wireskein-gui [FILE | RUN_DIR] [options]
+wireskein-gui [FILE | RUN_DIR ...] [options]
 
-  FILE                  a recording (.wireskein, .sr, .vcd); a directory or run.json opens a test run
+  FILE                  a recording (.wireskein, .sr, .vcd); a directory or run.json opens a test run; more than
+                        one: each in a tab of its own. With the app already open (for this user and settings
+                        directory), they are handed to it and open in its tabs; this start ends there
+  --new-instance        an app of its own even when one is open (also with --no-config, --synth, --bench, --shot)
   --part K              the part of the recording to open (0 first)
   --synth N             a made-up recording of N changes (1e8, 1e9) instead of a file
   --lines L             its lines (16)
@@ -33,7 +36,12 @@ wireskein-gui [FILE | RUN_DIR] [options]
 /// What the command line asks.
 #[derive(Clone, Debug, Default)]
 pub struct Args {
+    /// the first file given (opened at the start)
     pub file: Option<PathBuf>,
+    /// the files given after it, each opened in a tab of its own
+    pub more_files: Vec<PathBuf>,
+    /// an app of its own, even with one open (`--new-instance`)
+    pub new_instance: bool,
     pub part: usize,
     pub synth: Option<u64>,
     pub lines: usize,
@@ -94,6 +102,7 @@ pub fn parse(args: &[String]) -> Parsed {
                 "--latency" => a.latency = next("--latency")?.parse().ok(),
                 "--backend" => a.backend = Some(next("--backend")?),
                 "--no-config" => a.no_config = true,
+                "--new-instance" => a.new_instance = true,
                 "--measures" => a.measures.push(next("--measures")?),
                 "--listen" => a.listen = true,
                 "--port" => a.port = next("--port")?.parse().map_err(|_| "--port N: a port number")?,
@@ -108,7 +117,8 @@ pub fn parse(args: &[String]) -> Parsed {
                     );
                 }
                 f if f.starts_with('-') => return Err(format!("unknown option {f}")),
-                f => a.file = Some(PathBuf::from(f)),
+                f if a.file.is_none() => a.file = Some(PathBuf::from(f)),
+                f => a.more_files.push(PathBuf::from(f)),
             }
             Ok(())
         })();
@@ -157,6 +167,14 @@ mod tests {
             (2, Some(100_000_000), (800.0, 600.0), Some(false))
         );
         assert!(a.bench.is_some());
+        assert!(a.more_files.is_empty() && !a.new_instance);
+        // more files: the first opened first, the others each in a tab of its own
+        let Parsed::Run(a) = p("a.sr --new-instance b.vcd c.wireskein") else {
+            panic!()
+        };
+        assert_eq!(a.file.unwrap().to_string_lossy(), "a.sr");
+        assert_eq!(a.more_files, vec![PathBuf::from("b.vcd"), PathBuf::from("c.wireskein")]);
+        assert!(a.new_instance);
         let Parsed::Run(a) = p("--listen --port 8123 --listen-file r.json") else {
             panic!()
         };

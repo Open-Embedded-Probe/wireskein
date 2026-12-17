@@ -39,6 +39,14 @@ tracing-core = { version = "0.1", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+# macOS: the Finder's open events taken by an application delegate of the app's own (`macos`); the event loop made
+# here for it (winit as eframe's, objc2 as winit's)
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSArray", "NSString", "NSURL", "NSThread"] }
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder"] }
+
 [dev-dependencies]
 egui_kittest = "0.38"
 # recordings written for a test (a UART pair's text for the terminal)

@@ -1583,3 +1583,57 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
     assert!(rate > 250_000, "{rate}");
     assert!(in_front(&h, Tab::Capture));
 }
+
+/// The app open takes the files a later start hands over (`single`, as `wireskein-gui FILE` does with the app
+/// open): each in a tab of its own, the one open before kept.
+#[test]
+fn files_a_later_start_hands_over_open_in_tabs_of_the_app_open() {
+    use wireskein_gui::single::{self, Ask, Claim};
+    let dir = std::env::temp_dir().join(format!("wsk-gui-single-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Claim::Primary(first) = single::claim(&dir, &Ask::default(), single::WAIT) else {
+        panic!("the first start is the app")
+    };
+    let mut a = args();
+    a.file = Some(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/examples/mixed-0.wireskein"
+        )
+        .into(),
+    );
+    let mut app = App::headless(a);
+    app.inbox = Some(first.inbox.clone());
+    let mut h = harness(app);
+    h.run_steps(2);
+    assert_eq!(h.state().tabs.len(), 1);
+    // a later start, from another working directory: relative paths made whole
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data");
+    let ask = Ask {
+        paths: single::absolute(
+            &[
+                "examples/mixed-1.wireskein".into(),
+                "i2c_bench/x035_100k/c0001.wireskein".into(),
+            ],
+            &data,
+        ),
+        part: 0,
+    };
+    assert!(matches!(single::claim(&dir, &ask, single::WAIT), Claim::Handed));
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(app.tabs.len(), 3);
+    let titles: Vec<String> = (0..3)
+        .map(|i| {
+            app.tab_session(i)
+                .and_then(|s| s.doc.as_ref())
+                .map(|d| d.title.clone())
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(titles, ["mixed-0.wireskein", "mixed-1.wireskein", "c0001.wireskein"]);
+    assert_eq!(app.active_tab(), 2);
+    drop(h);
+    drop(first);
+    let _ = std::fs::remove_dir_all(&dir);
+}

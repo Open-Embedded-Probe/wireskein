@@ -157,14 +157,14 @@ pub fn default_file() -> Option<PathBuf> {
 }
 
 /// A new token: 32 random bytes as hex.
-fn token() -> Result<String, String> {
+pub(crate) fn token() -> Result<String, String> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).map_err(|e| format!("no random bytes for a token: {e}"))?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 /// A file only its owner can read and write, written whole.
-fn write_private(p: &std::path::Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_private(p: &std::path::Path, text: &str) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
@@ -301,7 +301,7 @@ pub fn host_ok(host: &str, port: u16) -> bool {
 }
 
 /// Whether two tokens are the same (in a time that does not tell how much of them is).
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

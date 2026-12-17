@@ -11,7 +11,8 @@
 //!   other panels and the
 //!   command palette;
 //! - [`keys`]: keys as the core names them; [`theme`]: colours and fonts (a Japanese one carried as a fallback);
-//! - [`config`]: what is kept for the user between runs; [`args`]: the command line;
+//! - [`config`]: what is kept for the user between runs; [`args`]: the command line; [`single`]: one app per user,
+//!   a later start's files handed to it (and macOS's open events, `macos`);
 //! - [`bench`], [`meter`], [`prof`]: `--bench`, the prototype's bench on this app.
 
 pub mod app;
@@ -22,6 +23,8 @@ pub mod capture;
 pub mod config;
 pub mod keys;
 pub mod list;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod meter;
 pub mod notify;
 pub mod panels;
@@ -29,6 +32,7 @@ pub mod png;
 pub mod prof;
 pub mod remote;
 pub mod shot;
+pub mod single;
 pub mod sound;
 pub mod steer;
 pub mod summary;
@@ -70,7 +74,43 @@ pub fn measures_from(args: &args::Args) {
     }
 }
 
+/// Whether a start tries to hand its files to the app open (`single`): not for an app asked to be one of its own
+/// (`--new-instance`), one without settings (`--no-config`), a made-up recording, the bench or a picture.
+pub fn shares_instance(args: &args::Args) -> bool {
+    !(args.new_instance || args.no_config || args.synth.is_some() || args.bench.is_some() || args.shot.is_some())
+}
+
+/// This start among the apps open (`single::claim` in the settings directory): None when it handed its files to
+/// the app open and ends; else the first one's place (None too when it runs on its own).
+fn claim_instance(args: &args::Args) -> Option<Option<single::Primary>> {
+    if !shares_instance(args) {
+        return Some(None);
+    }
+    let Some(dir) = config::path().and_then(|p| p.parent().map(|d| d.to_path_buf())) else {
+        return Some(None);
+    };
+    let files: Vec<std::path::PathBuf> = args.file.iter().chain(&args.more_files).cloned().collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let ask = single::Ask {
+        paths: single::absolute(&files, &cwd),
+        part: args.part,
+    };
+    match single::claim(&dir, &ask, single::WAIT) {
+        single::Claim::Primary(p) => Some(Some(p)),
+        single::Claim::Handed => None,
+        single::Claim::Alone(why) => {
+            eprintln!("wireskein-gui: on its own: {why}");
+            Some(None)
+        }
+    }
+}
+
 pub fn run(args: args::Args) -> eframe::Result {
+    // a later start hands its files to the app open, which opens them in its tabs
+    let Some(primary) = claim_instance(&args) else {
+        return Ok(());
+    };
+    let inbox = primary.as_ref().map(|p| p.inbox.clone()).unwrap_or_default();
     if let Some(b) = &args.backend {
         // SAFETY: at the start, before any other thread runs
         unsafe { std::env::set_var("WGPU_BACKEND", b) };
@@ -111,11 +151,21 @@ pub fn run(args: args::Args) -> eframe::Result {
         },
         ..Default::default()
     };
-    let r = eframe::run_native(
-        "wireskein-gui",
-        opts,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, args)))),
-    );
+    let ib = inbox.clone();
+    let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
+        let mut app = App::new(cc, args);
+        let ctx = cc.egui_ctx.clone();
+        ib.set_wake(std::sync::Arc::new(move || ctx.request_repaint()));
+        app.inbox = Some(ib);
+        Ok(Box::new(app))
+    });
+    #[cfg(not(target_os = "macos"))]
+    let r = eframe::run_native("wireskein-gui", opts, creator);
+    // macOS: the event loop made here, so the open events (a file opened from the Finder, at the start or later)
+    // come to the inbox from the application's delegate set before it runs
+    #[cfg(target_os = "macos")]
+    let r = macos::run("wireskein-gui", opts, creator, inbox);
+    drop(primary);
     // however it ended (on_exit stops them too)
     wireskein_view::custom::stop_every();
     wireskein_view::drafts::stop();
