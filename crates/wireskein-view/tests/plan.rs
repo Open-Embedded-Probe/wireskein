@@ -54,14 +54,14 @@ fn try_the_demo_gives_its_four_buses_named_and_the_rate_they_want() {
     assert_eq!(
         on,
         [
-            ("D0", "UART"),
+            ("D0", "TX"),
             ("D1", "SCL"),
             ("D2", "SDA"),
             ("D3", "SCLK"),
             ("D4", "MOSI"),
             ("D5", "MISO"),
             ("D6", "CS"),
-            ("D7", "UART2")
+            ("D7", "RX")
         ]
     );
     // I2C at 100 kHz wants 2 MS/s (10 / T, T a half clock); a 1-2-5 step of the demo's
@@ -151,10 +151,10 @@ fn the_buses_go_into_the_recording_as_hints_and_the_conditions_judge_it() {
     // the recording keeps the buses as hints and the conditions
     let d = s.doc.as_ref().unwrap();
     let names: Vec<&str> = d.lines.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]);
+    assert_eq!(names, ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]);
     let h = d.view_hints.as_ref().expect("the hints");
     assert_eq!(h["buses"].as_array().unwrap().len(), 4);
-    assert_eq!(h["pins"]["UART"]["baud"], 115200);
+    assert_eq!(h["pins"]["TX"]["baud"], 115200);
     assert_eq!(d.view_conditions, Some(s.capture.settings.conditions));
     assert_eq!(s.hints.len(), 4, "the analysis reads with them");
     run_jobs(&mut s);
@@ -189,13 +189,13 @@ fn the_buses_go_into_the_recording_as_hints_and_the_conditions_judge_it() {
     assert_eq!(v.ng, 1, "{v:?}");
     assert_eq!(v.failed[0].path, "conditions");
     assert_eq!(v.failed[0].check, "all_found");
-    assert!(v.failed[0].reason.contains("uart (UART3)"), "{:?}", v.failed[0]);
+    assert!(v.failed[0].reason.contains("uart (TX2)"), "{:?}", v.failed[0]);
     assert!(sum.failed(false));
     // its row in the summary (in Japanese, the reason too)
     s.apply(Command::SetLang(Lang::Ja)).unwrap();
     let rows = sum_rows(&s, Lang::Ja);
     assert!(
-        rows.iter().any(|r| r.contains("uart (UART3) が見つかりません")),
+        rows.iter().any(|r| r.contains("uart (TX2) が見つかりません")),
         "{rows:?}"
     );
 }
@@ -402,4 +402,127 @@ fn the_web_s_demo_is_taken_at_once_as_a_file_s_bytes() {
     assert!(wireskein_io::wsk::entry(&bytes[..], "view/conditions.json").is_ok());
     assert_eq!(d.n_ticks, 200_000);
     assert_eq!(s.hints.len(), 4);
+}
+
+/// The demo device of a desktop (streaming, `demo::Demo`) and of the web (`demo_now::DemoNow`) as the guides walk
+/// them (bench/notes/2026-12-17-gui-flow.ja.md §4.4 C4, C6, C7): the same trigger's row, the UARTs' lines TX and RX,
+/// the recording named `demo-buses-N.wireskein` in both.
+#[test]
+fn the_demo_has_a_trigger_tx_and_rx_and_the_same_names_in_both_apps() {
+    let desktop = session();
+    let mut web = Session::new();
+    web.ask_unsaved = false;
+    web.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+    web.capture.as_bytes = true;
+    let mut titles = vec![];
+    for mut s in [desktop, web] {
+        demo(&mut s);
+        // the trigger's row: none at first (at once), its kinds as the web's demo has them
+        let v = wireskein_view::start::setup_view(&s);
+        assert_eq!(v["triggers"], serde_json::json!(["rise", "fall", "high", "low"]));
+        assert_eq!(v["trigger"], serde_json::Value::Null);
+        // the UARTs' lines by their direction, a choice of TX / RX on each
+        assert_eq!(v["buses"][0]["pins"][0]["name"], "TX");
+        assert_eq!(v["buses"][3]["pins"][0]["name"], "RX");
+        assert_eq!(v["buses"][0]["pins"][0]["names"], serde_json::json!(["TX", "RX"]));
+        assert_eq!(v["buses"][1]["pins"][0]["names"], serde_json::json!([]));
+        // a capture with a trigger on CS falling: the recording begins there
+        cap(
+            &mut s,
+            K::SetTrigger(Some(wireskein_view::capture::Trigger {
+                line: "D6".into(),
+                kind: "fall".into(),
+            })),
+        );
+        let f = s.capture.form(Lang::En);
+        assert!(f.problem.is_none(), "{:?}", f.problem);
+        cap(&mut s, K::Start);
+        assert!(s.step_capture_tasks());
+        let d = s.doc.as_ref().unwrap();
+        assert!(d.lines.iter().any(|l| l.name == "CS"));
+        titles.push(d.title.clone());
+        assert_eq!(s.capture.run.as_ref().unwrap().name, d.title);
+    }
+    // both named alike: demo-buses-N.wireskein, N counted in the app (each capture its own)
+    for t in &titles {
+        let n = t
+            .strip_prefix("demo-buses-")
+            .and_then(|r| r.strip_suffix(".wireskein"))
+            .and_then(|n| n.parse::<u64>().ok());
+        assert!(n.is_some_and(|n| n >= 1), "{t}");
+    }
+    assert_ne!(titles[0], titles[1]);
+    use wireskein_view::capture::capture_name;
+    assert_eq!(capture_name("demo:buses", 1), "demo-buses-1.wireskein");
+    assert_eq!(
+        capture_name("demo:buses?lines=8&pace=fast", 3),
+        "demo-buses-3.wireskein"
+    );
+    assert_eq!(capture_name("oep:oep://3c8a1f", 2), "oep-3c8a1f-2.wireskein");
+    assert_eq!(
+        capture_name("sigrok:fx2lafw:conn=1.7?cli=sigrok-cli", 4),
+        "sigrok-fx2lafw-conn-1.7-4.wireskein"
+    );
+    assert_eq!(capture_name("", 5), "capture-5.wireskein");
+}
+
+/// A UART's line named by its direction (C6): added ones take TX then RX, a choice swaps them (each line named
+/// again, not RX2), one the user named stays, a name it does not offer is refused, and hints keep the choice.
+#[test]
+fn a_uart_s_line_is_tx_or_rx_as_chosen() {
+    let mut s = session();
+    cap(&mut s, K::OpenDevice("demo:counter".into()));
+    s.step_capture_tasks();
+    for _ in 0..2 {
+        cap(
+            &mut s,
+            K::AddBus {
+                protocol: "uart".into(),
+                speed: Some(9600.0),
+            },
+        );
+    }
+    let names = |s: &Session| {
+        s.capture.settings.lines[..2]
+            .iter()
+            .map(|l| l.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&s), ["TX", "RX"]);
+    // swapped: TX and RX again, on the other lines
+    let name = |bus: usize, n: Option<&str>| K::SetBusName {
+        bus,
+        role: "data".into(),
+        name: n.map(String::from),
+    };
+    cap(&mut s, name(0, Some("RX")));
+    cap(&mut s, name(1, Some("TX")));
+    assert_eq!(names(&s), ["RX", "TX"]);
+    let v = wireskein_view::start::setup_view(&s);
+    assert_eq!(v["buses"][0]["pins"][0]["name"], "RX");
+    // the hints by those names, and back with the choice kept
+    let st = s.capture.settings.clone();
+    let back = wireskein_view::plan::buses_of_hints(&wireskein_view::plan::hints(&st), &st.lines, &Default::default());
+    assert_eq!(back, st.buses);
+    // a name the user gave stays
+    cap(
+        &mut s,
+        K::NameLine {
+            id: "D1".into(),
+            name: "GPS".into(),
+        },
+    );
+    cap(&mut s, name(1, Some("RX")));
+    assert_eq!(names(&s), ["RX", "GPS"]);
+    // one it does not offer: refused, said why; none: back to its default
+    let e = s.apply(Command::Capture(name(0, Some("MOSI")))).unwrap_err();
+    assert!(e.contains("TX, RX"), "{e}");
+    cap(&mut s, name(0, None));
+    // a preset of before (no names kept): the UARTs TX and RX by their order
+    let mut old = s.capture.settings.clone();
+    for b in &mut old.buses {
+        b.names.clear();
+    }
+    assert_eq!(wireskein_view::plan::base_name(&old, 0, "data"), "TX");
+    assert_eq!(wireskein_view::plan::base_name(&old, 1, "data"), "RX");
 }

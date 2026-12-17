@@ -329,6 +329,9 @@ impl App {
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(
             self.config.capture_presets.clone(),
         )));
+        let _ = s.apply(Command::Capture(CaptureCmd::SetKnown(
+            self.config.capture_known.clone(),
+        )));
         if let Some(f) = &self.config.capture_form {
             let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
         }

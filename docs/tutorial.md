@@ -96,12 +96,12 @@ The example here is *Try the demo*. With a device, press *New capture* and choos
 
 The capture's settings come in four steps, top to bottom.
 
-1. **Device**: choose the device to use. The list gives each one's channels and highest rate. The device used last time, if connected, is chosen already.
+1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already.
 2. **What to measure**: add what you want to measure.
    - *+ Add* a protocol (UART, I2C, SPI, ...) and, if you know it, its speed (the baud rate or the clock's frequency).
-   - The app gives it free channels and names its lines (`SCL`, `SDA`, ...). Change the channels to match your wiring.
+   - The app gives it free channels and names its lines (`SCL`, `SDA`, ...). A UART's line is `TX` or `RX` by which way it goes (the target sending or receiving): the first UART's is `TX`, the second's `RX`, and you can choose. Change the channels to match your wiring.
    - Not knowing what is there, leave it at *Automatic (find them)*: choose the channels only, and the analysis finds the buses after the capture.
-   - With the demo, the four buses the demo device sends (a UART on D0, an I2C on D1 and D2, an SPI on D3-D6, a UART on D7) are there already.
+   - With the demo, the four buses the demo device sends (a UART on D0 (`TX`), an I2C on D1 and D2, an SPI on D3-D6, a UART on D7 (`RX`)) are there already.
 3. **Capture settings**:
    - **Rate**: set from *What to measure* by §2.3's rule (10 / T). Where the device cannot reach it, the highest it can; a bus left under 5 / T shows ▲ and why. You can change it by hand.
    - **Mode**: *One-shot* (one capture of the length set) is enough to start. *Stream* captures for a long time.
@@ -172,7 +172,7 @@ WireSkein does not fill in with a guess: the summary says what it could not read
 
 ### 6.4 Saving
 
-*Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory asks where on its first save. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
+*Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory is named after its device and its number in the app (`demo-buses-1.wireskein`), and asks where on its first save. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
 
 ## 7. Next steps
 

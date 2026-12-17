@@ -425,7 +425,7 @@ fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages(
             .filter(|l| l.on)
             .map(|l| l.name.as_str())
             .collect();
-        assert_eq!(names, ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]);
+        assert_eq!(names, ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]);
         for key in wireskein_view::plan::Conditions::KEYS {
             h.state_mut()
                 .s

@@ -22,6 +22,8 @@
 //! Its settings beyond the shared form (`Caps::options`): `analog_rate_hz` and `analog_samples` with analog lines;
 //! a memory device's `arm_now` (the trigger looked for from the first sample, not after the pretrigger) and
 //! `timeout_s` (the trigger must come within it, at the rate asked, else the capture fails).
+//! Its trigger (rise, fall, high or low on a line), of either type: a memory device's waited for in its memory, a
+//! stream's one-shot starting where it comes (as the web's `crate::demo_now` does).
 //! - on purpose: `drop=K[,K...]` the device drops those chunks (a loss), `stall=MS` the spool's first job held
 //!   that long (a disk that stood still), `stall=drop` held until the device dropped a chunk and `stall=backlog:BYTES`
 //!   until the stream's backlog came to that (a stall that ends on what happened, not on the host's pace: a test's), `fail=K` the device stops in error after chunk K,
@@ -297,11 +299,9 @@ impl Options {
             } else {
                 vec![Mode::OneShot, Mode::Stream, Mode::Repeat]
             },
-            triggers: if self.memory_type {
-                vec!["rise".into(), "fall".into(), "high".into(), "low".into()]
-            } else {
-                vec![]
-            },
+            // a memory device's in its memory; a stream's one-shot skips to it in what it sends (as DemoNow, the
+            // web's: the same kinds either way, so the demo's form has its trigger in both apps)
+            triggers: vec!["rise".into(), "fall".into(), "high".into(), "low".into()],
             thresholds: Thresholds::Range {
                 min: 0.0,
                 max: 5.0,
@@ -1434,6 +1434,18 @@ mod tests {
         let a = cap("demo:buses?type=memory&pace=fast", &r).unwrap();
         assert_eq!(a.meta["trigger_sample"], 100);
         assert_eq!(a.meta["counter_start"], 2900);
+        check(&a, 1_000_000);
+        // a streaming device's one-shot too (the desktop's demo:buses, as the web's DemoNow): it starts where its
+        // trigger comes (no pretrigger: none kept before it)
+        let mut rs = r.clone();
+        rs.pretrigger = None;
+        assert_eq!(
+            Demo.open("buses", &Open::new("t")).unwrap().caps().unwrap().triggers,
+            ["rise", "fall", "high", "low"]
+        );
+        let a = cap("demo:buses?pace=fast", &rs).unwrap();
+        assert_eq!(a.meta["trigger_sample"], 0);
+        assert_eq!(a.meta["counter_start"], 3000);
         check(&a, 1_000_000);
         r.trigger = Some(("L9".into(), "rise".into()));
         let e = cap("demo:buses?type=memory&pace=fast", &r).unwrap_err();

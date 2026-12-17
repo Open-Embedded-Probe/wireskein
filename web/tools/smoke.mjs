@@ -986,12 +986,19 @@ function check(ok, what) {
   check(await until(() => page.evaluate(() => document.querySelectorAll('[data-setup] [data-plan-bus]').length === 4)), 'start: the demo\'s four buses to measure');
   const rate = await page.evaluate(() => window.__wsk.state()?.setup?.rate_hz);
   check(rate === 2_000_000, `start: the rate from what to measure, 10 / T (${rate})`);
+  // the UARTs' lines by their direction (TX on D0, RX on D7, each a choice), the trigger's row at none (at once)
+  const dirs = await page.evaluate(() => [...document.querySelectorAll('[data-setup] select[data-plan-name]')].map((e) => e.value));
+  check(JSON.stringify(dirs) === '["TX","RX"]', `start: the UARTs' lines TX and RX (${JSON.stringify(dirs)})`);
+  const trig = await page.evaluate(() => document.querySelector('[data-setup] select[data-setup-trigger]')?.value);
+  check(trig === '', `start: the trigger's row, none at first (${trig})`);
   for (const key of ['all_found', 'no_errors', 'no_loss']) {
     await page.evaluate((k) => document.querySelector(`[data-condition="${k}"]`).click(), key);
   }
   check(await until(() => page.evaluate(() => Object.values(window.__wsk.state()?.setup?.conditions ?? {}).filter(Boolean).length === 3)), 'start: the pass conditions ticked');
   await page.evaluate(() => document.querySelector('button[data-setup-start]').click());
   check(await until(() => page.evaluate(() => !!window.__wsk.state()?.doc)), 'start: captured and opened');
+  const named = await page.evaluate(() => window.__wsk.state()?.doc?.title);
+  check(/^demo-buses-\d+\.wireskein$/.test(named ?? ''), `start: named as the desktop names it (${named})`);
   const verdict = await until(() => page.evaluate(() => {
     const v = window.__wsk.state()?.summary?.doc?.verdict;
     return v && !window.__wsk.state()?.busy ? v : null;

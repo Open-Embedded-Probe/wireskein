@@ -35,6 +35,10 @@ pub struct PlanBus {
     pub speed: Option<f64>,
     /// each role's line, by the device's line id (`D1`); a role left out has no line (yet)
     pub pins: Vec<(String, String)>,
+    /// the name chosen for a role's line among those it offers (`name_choices`: a UART's data TX or RX); a role left
+    /// out takes its default (`base_name`)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<(String, String)>,
 }
 
 /// The pass conditions (step 4): the result passes when every one ticked holds.
@@ -139,8 +143,18 @@ pub fn clocked(protocol_name: &str) -> bool {
         .any(|r| CLOCKS.contains(&r.name.as_str()))
 }
 
+/// The names a role's line may be given in its stead, the first the default (none: only `role_name`'s): a UART's
+/// data line TX or RX, as its direction is not the bus's to say (the line from the target, the one to it). A table,
+/// for any other role whose line's name tells what the bus cannot.
+pub fn name_choices(protocol_name: &str, role: &str) -> &'static [&'static str] {
+    match (protocol_name, role) {
+        ("uart", "data") => &["TX", "RX"],
+        _ => &[],
+    }
+}
+
 /// The name a role's line is given: SPI's clock SCLK, a protocol of one line by the protocol (UART, CAN), else the
-/// role's name (SCL, SDA, MOSI, CS).
+/// role's name (SCL, SDA, MOSI, CS). (A bus's own: `base_name`, with the choices of `name_choices`.)
 pub fn role_name(protocol_name: &str, role: &str) -> String {
     if protocol_name == "spi" && role == "clk" {
         return "SCLK".into();
@@ -149,6 +163,60 @@ pub fn role_name(protocol_name: &str, role: &str) -> String {
         return protocol_name.to_uppercase();
     }
     role.to_uppercase()
+}
+
+/// The name bus `bus`'s role's line is given (`SCL`, `TX`): the one chosen for it (`PlanBus::names`), else, for a
+/// role with names to choose from (`name_choices`), the next of them among the buses of its protocol in turn (the
+/// first UART's data TX, the second's RX, a third's TX again: TX2 once named), else `role_name`'s.
+pub fn base_name(s: &Settings, bus: usize, role: &str) -> String {
+    let Some(b) = s.buses.get(bus) else {
+        return role.to_uppercase();
+    };
+    if let Some((_, n)) = b.names.iter().find(|(r, _)| r == role) {
+        return n.clone();
+    }
+    let choices = name_choices(&b.protocol, role);
+    if choices.is_empty() {
+        return role_name(&b.protocol, role);
+    }
+    let k = s.buses[..bus].iter().filter(|o| o.protocol == b.protocol).count();
+    choices[k % choices.len()].to_string()
+}
+
+/// A name chosen for bus `bus`'s role's line among those it offers (None: back to its default), its line named so
+/// unless the user named it.
+pub fn set_name(s: &mut Settings, bus: usize, role: &str, name: Option<String>) -> Result<(), String> {
+    let b = s.buses.get_mut(bus).ok_or(format!("no bus {bus} to measure"))?;
+    let choices = name_choices(&b.protocol, role);
+    if let Some(n) = &name
+        && !choices.contains(&n.as_str())
+    {
+        return Err(format!(
+            "{} {role}: {n} is not one of its names ({})",
+            b.protocol,
+            if choices.is_empty() {
+                "none".to_string()
+            } else {
+                choices.join(", ")
+            }
+        ));
+    }
+    b.names.retain(|(r, _)| r != role);
+    if let Some(n) = name {
+        b.names.push((role.to_string(), n));
+    }
+    // the names the app gave the buses' lines given back, then given again in the buses' order (TX and RX swapped
+    // come out TX and RX, not RX2; a name the user gave stays)
+    for (id, _, _) in taken(s) {
+        if let Some(l) = s.lines.iter_mut().find(|l| l.id == id)
+            && l.name != l.id
+            && is_role_name(&l.name)
+        {
+            l.name = l.id.clone();
+        }
+    }
+    apply_pins(s);
+    Ok(())
 }
 
 impl PlanBus {
@@ -235,7 +303,7 @@ fn unique_name(s: &Settings, id: &str, base: &str) -> String {
 /// Each line a bus takes turned on and named by its role, unless the user named it (its name is not its id).
 pub fn apply_pins(s: &mut Settings) {
     for (id, bus, role) in taken(s) {
-        let base = role_name(&s.buses[bus].protocol, &role);
+        let base = base_name(s, bus, &role);
         let name = unique_name(s, &id, &base);
         if let Some(l) = s.lines.iter_mut().find(|l| l.id == id) {
             l.on = true;
@@ -258,10 +326,24 @@ pub fn add_bus(s: &mut Settings, protocol_name: &str, speed: Option<f64>) -> Res
         .into_iter()
         .filter_map(|r| free.next().map(|id| (r.name, id)))
         .collect();
+    // a role with names to choose from given the first another bus of its protocol has not (a UART's TX, then RX)
+    let names = roles_of(protocol_name)
+        .into_iter()
+        .filter_map(|r| {
+            let c = name_choices(protocol_name, &r.name);
+            let others: Vec<String> = (0..s.buses.len())
+                .filter(|&i| s.buses[i].protocol == protocol_name)
+                .map(|i| base_name(s, i, &r.name))
+                .collect();
+            let n = c.iter().find(|n| !others.iter().any(|o| o == *n)).or(c.first())?;
+            Some((r.name, n.to_string()))
+        })
+        .collect();
     s.buses.push(PlanBus {
         protocol: protocol_name.into(),
         speed: speed.filter(|f| *f > 0.0),
         pins,
+        names,
     });
     apply_pins(s);
     Ok(s.buses.len() - 1)
@@ -293,12 +375,14 @@ fn release(s: &mut Settings, ids: &[String]) {
     }
 }
 
-/// Whether a name is one the app gives a role (SCL, SDA2, UART...), to give back when its bus goes.
+/// Whether a name is one the app gives a role (SCL, SDA2, UART, TX...), to give back when its bus goes.
 fn is_role_name(n: &str) -> bool {
     let base = n.trim_end_matches(|c: char| c.is_ascii_digit());
-    crate::protocols::protocols()
-        .iter()
-        .any(|p| roles_of(&p.name).iter().any(|r| role_name(&p.name, &r.name) == base))
+    crate::protocols::protocols().iter().any(|p| {
+        roles_of(&p.name)
+            .iter()
+            .any(|r| role_name(&p.name, &r.name) == base || name_choices(&p.name, &r.name).contains(&base))
+    })
 }
 
 /// A role's line set (a device id) or let go.
@@ -532,40 +616,57 @@ pub fn buses_of_hints(hints: &[Hint], lines: &[LineChoice], recorded: &Map<Strin
             // in the roles' order (a hints object keeps them by name)
             let order: Vec<String> = roles_of(&b.protocol).into_iter().map(|r| r.name).collect();
             pins.sort_by_key(|(r, _)| order.iter().position(|o| o == r).unwrap_or(usize::MAX));
+            // a name chosen among a role's (a UART's RX) kept as chosen: its line named so again
+            let names = b
+                .pins
+                .iter()
+                .filter_map(|(r, name)| {
+                    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+                    name_choices(&b.protocol, r)
+                        .contains(&base)
+                        .then(|| (r.clone(), base.to_string()))
+                })
+                .collect();
             PlanBus {
                 protocol: b.protocol.clone(),
                 speed,
                 pins,
+                names,
             }
         })
         .collect()
 }
 
-/// The demo device's buses (`demo:buses`, wireskein_capture::demo_buses): a UART on D0, I2C on D1 and D2, SPI on
-/// D3 to D6, a UART on D7, each at its speed.
+/// The demo device's buses (`demo:buses`, wireskein_capture::demo_buses): a UART on D0 (TX), I2C on D1 and D2, SPI
+/// on D3 to D6, a UART on D7 (RX), each at its speed.
 pub fn demo_buses() -> Vec<PlanBus> {
     use wireskein_capture::demo_buses as d;
     let pins = |p: &[(&str, &str)]| p.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect();
+    let names = pins;
     vec![
         PlanBus {
             protocol: "uart".into(),
             speed: Some(d::UART_BAUD),
             pins: pins(&[("data", "D0")]),
+            names: names(&[("data", "TX")]),
         },
         PlanBus {
             protocol: "i2c".into(),
             speed: Some(d::I2C_HZ),
             pins: pins(&[("scl", "D1"), ("sda", "D2")]),
+            names: vec![],
         },
         PlanBus {
             protocol: "spi".into(),
             speed: Some(d::SPI_HZ),
             pins: pins(&[("clk", "D3"), ("mosi", "D4"), ("miso", "D5"), ("cs", "D6")]),
+            names: vec![],
         },
         PlanBus {
             protocol: "uart".into(),
             speed: Some(d::UART2_BAUD),
             pins: pins(&[("data", "D7")]),
+            names: names(&[("data", "RX")]),
         },
     ]
 }
@@ -609,7 +710,7 @@ mod tests {
         assert_eq!(names, ["SCL", "SDA", "SCL2", "SDA2"]);
         assert!(s.lines[..4].iter().all(|l| l.on) && !s.lines[4].on);
         add_bus(&mut s, "uart", Some(9600.0)).unwrap();
-        assert_eq!(s.lines[4].name, "UART");
+        assert_eq!(s.lines[4].name, "TX");
         // taken out: the names given back, the lines still taken
         remove_bus(&mut s, 1).unwrap();
         assert_eq!(s.lines[2].name, "D2");
@@ -642,7 +743,7 @@ mod tests {
         assert!(r[1].short.as_ref().unwrap().contains("1 MS/s"), "{:?}", r[1].short);
         assert!(r[1].short.as_ref().unwrap().contains("500 kS/s"), "{:?}", r[1].short);
         let names: Vec<&str> = s.lines.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]);
+        assert_eq!(names, ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]);
     }
 
     #[test]
@@ -656,7 +757,7 @@ mod tests {
         let h = hints(&s);
         assert_eq!(h.len(), 4);
         let v = crate::hints::analyze_hints(&h, &[]);
-        assert_eq!(v["pins"]["UART"]["baud"], 115200);
+        assert_eq!(v["pins"]["TX"]["baud"], 115200);
         assert_eq!(v["buses"][1]["params"]["freq_hz"], 100e3);
         // back, on another device's lines of the same names
         // (an SPI clock has no setting in a hint: its speed is not kept)

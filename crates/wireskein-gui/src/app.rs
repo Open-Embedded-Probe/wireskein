@@ -720,6 +720,7 @@ impl App {
         }
         s.capture.owner = format!("wireskein-gui {}", env!("CARGO_PKG_VERSION"));
         let _ = s.apply(Command::Capture(CaptureCmd::SetPresets(config.capture_presets.clone())));
+        let _ = s.apply(Command::Capture(CaptureCmd::SetKnown(config.capture_known.clone())));
         // a rule may run a program here (the desktop app's own: written in its panel, or kept in its settings)
         s.auto.programs = true;
         let _ = s.apply(Command::Auto(AutoCmd::SetRules(config.auto_rules.clone())));
@@ -976,6 +977,10 @@ impl App {
         let m = &self.s.capture;
         if self.config.capture_presets != m.presets {
             self.config.capture_presets = m.presets.clone();
+            self.config_dirty = true;
+        }
+        if self.config.capture_known != m.known {
+            self.config.capture_known = m.known.clone();
             self.config_dirty = true;
         }
         if !m.settings.source.is_empty() && self.config.capture_form.as_ref() != Some(&m.settings) {
@@ -2246,13 +2251,10 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
                 .to_string_lossy()
                 .into()
         }
-        _ => {
-            let name = c.unsaved.title.replace(|ch: char| !ch.is_ascii_alphanumeric(), "-");
-            default_dir()
-                .join(format!("{}.wireskein", name.trim_matches('-')))
-                .to_string_lossy()
-                .into()
-        }
+        _ => default_dir()
+            .join(wireskein_name(&c.unsaved.title))
+            .to_string_lossy()
+            .into(),
     });
     let mut answer = None;
     let dialogs = cx.u.dialogs;
@@ -2330,23 +2332,28 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
     answer
 }
 
-/// The prompt that asks where the recording held in memory (a capture's) is saved: named after its source.
-pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
-    let source = s
-        .capture
-        .run
-        .as_ref()
-        .map(|r| r.settings.source.clone())
-        .or_else(|| s.doc.as_ref().map(|d| d.title.clone()))
+/// A recording's title as the name of the .wireskein it is saved to: a capture's as it is (`demo-buses-1.wireskein`,
+/// `wireskein_view::capture::capture_name`), another's without its extension, in letters, digits, `-`, `_` and `.`.
+pub(crate) fn wireskein_name(title: &str) -> String {
+    if title.ends_with(".wireskein") && !title.contains(['/', '\\']) {
+        return title.to_string();
+    }
+    let stem = std::path::Path::new(title)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    let name = source.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let name = stem.replace(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'), "-");
     let name = name.trim_matches('-');
+    format!("{}.wireskein", if name.is_empty() { "capture" } else { name })
+}
+
+/// The prompt that asks where the recording held in memory (a capture's) is saved: named as its tab is
+/// (`demo-buses-1.wireskein`, the name the core gives a capture's recording: the same in the web).
+pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
+    let title = s.doc.as_ref().map(|d| d.title.clone()).unwrap_or_default();
     Prompt::Save {
         what: SaveWhat::Recording,
-        path: default_dir()
-            .join(format!("{}.wireskein", if name.is_empty() { "capture" } else { name }))
-            .to_string_lossy()
-            .into(),
+        path: default_dir().join(wireskein_name(&title)).to_string_lossy().into(),
     }
 }
 

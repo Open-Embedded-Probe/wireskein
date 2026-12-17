@@ -97,7 +97,8 @@ fn list_open_form_check_capture_and_a_loss_shown() {
     assert_eq!(f.rate_max, Some(200_000_000));
     assert!(f.rate_free && f.rates.contains(&1_000_000) && f.rates.last() == Some(&200_000_000));
     assert_eq!(f.modes, CaptureMode::ALL);
-    assert!(f.triggers.is_empty(), "a streaming demo has no trigger");
+    // a streaming demo's one-shot has its trigger too (as the web's DemoNow: the demo's form has the trigger's row)
+    assert_eq!(f.triggers, ["rise", "fall", "high", "low"]);
     assert!(f.max_samples.is_none());
 
     // each problem on its field, the device's reasons as it gives them
@@ -115,13 +116,13 @@ fn list_open_form_check_capture_and_a_loss_shown() {
         &mut s,
         K::SetTrigger(Some(Trigger {
             line: "D0".into(),
-            kind: "rise".into(),
+            kind: "both".into(),
         })),
     )
     .unwrap();
     let p = problem(&s);
     assert_eq!(p.field, Field::Trigger);
-    assert!(p.text.contains("has no trigger"), "{}", p.text);
+    assert!(p.text.contains("takes rise, fall, high, low"), "{}", p.text);
     cap(&mut s, K::SetTrigger(None)).unwrap();
     cap(
         &mut s,
@@ -863,4 +864,123 @@ fn analog_lines_a_voltage_trigger_and_the_device_s_settings() {
     assert!(s.capture.settings.analog.is_empty() && s.capture.settings.options.is_empty());
     assert_eq!(s.capture.settings.trigger, None);
     assert_eq!(s.capture.settings.trigger_volts, None);
+}
+
+/// A probe that, as an OEP probe does, lists itself without its channels or fastest rate: the demo's caps once
+/// opened (kind `demo`, so its sources are the demo's), its listing's facts left out.
+struct Quiet;
+
+impl wireskein_capture::Driver for Quiet {
+    fn kind(&self) -> &'static str {
+        "demo"
+    }
+    fn about(&self) -> &'static str {
+        "the demo, listed as an OEP probe is: no channels or rate until opened"
+    }
+    fn list(&self) -> wireskein_capture::Result<Vec<wireskein_capture::Found>> {
+        Ok(vec![wireskein_capture::Found {
+            source: "demo:buses".into(),
+            label: "a probe".into(),
+            facts: Default::default(),
+        }])
+    }
+    fn open(
+        &self,
+        address: &str,
+        how: &wireskein_capture::Open,
+    ) -> wireskein_capture::Result<Box<dyn wireskein_capture::Device>> {
+        wireskein_capture::demo::Demo.open(address, how)
+    }
+}
+
+/// A device whose listing says neither its channels nor its fastest rate (an OEP probe; a sigrok device's no rate)
+/// shows them once opened, and from then on before it is opened again: the app keeps what it was found to be
+/// (`CaptureCmd::SetKnown`, its settings) (bench/notes/2026-12-17-gui-flow.ja.md §4.4 C5).
+#[test]
+fn a_device_opened_once_shows_its_channels_and_rate_before_it_is_opened_again() {
+    let quiet = || wireskein_capture::Registry::new().with(Box::new(Quiet));
+    let mut s = Session::new();
+    s.set_capture_registry(quiet());
+    cap(&mut s, K::Refresh).unwrap();
+    s.step_capture_tasks();
+    let row = |s: &Session| wireskein_view::start::device_rows(s)[0].clone();
+    assert_eq!((row(&s).channels, row(&s).max_rate_hz), (None, None));
+    assert_eq!(row(&s).detail, "");
+    open(&mut s, "demo:buses");
+    assert_eq!((row(&s).channels, row(&s).max_rate_hz), (Some(16), Some(200_000_000)));
+    let kept = s.capture.known.clone();
+    assert_eq!(
+        kept["demo:buses"],
+        wireskein_view::capture::KnownDevice {
+            channels: 16,
+            max_rate_hz: Some(200_000_000)
+        }
+    );
+    // as the app's settings keep it (JSON), then given to the next run's session: shown before it is opened
+    let text = serde_json::to_string(&kept).unwrap();
+    let mut s2 = Session::new();
+    s2.set_capture_registry(quiet());
+    cap(&mut s2, K::SetKnown(serde_json::from_str(&text).unwrap())).unwrap();
+    cap(&mut s2, K::Refresh).unwrap();
+    s2.step_capture_tasks();
+    assert!(s2.capture.device.is_none(), "not opened");
+    let r = row(&s2);
+    assert_eq!((r.channels, r.max_rate_hz), (Some(16), Some(200_000_000)));
+    assert_eq!(r.detail, "16 channels, up to 200 MS/s");
+    s2.apply(Command::SetLang(Lang::Ja)).unwrap();
+    assert_eq!(row(&s2).detail, "16 チャンネル、最大 200 MS/s");
+}
+
+/// The devices' names in the session's language (C25): the drivers name theirs in English, the lists say them in
+/// Japanese from their facts (the demo's, an OEP probe's, a sigrok device's); one it does not know as its driver
+/// gives it.
+#[test]
+fn the_devices_names_in_the_session_s_language() {
+    use wireskein_capture::Driver;
+    use wireskein_view::start::device_label;
+    let found = wireskein_capture::demo::Demo.list().unwrap();
+    for f in &found {
+        assert_eq!(device_label(f, Lang::En), f.label, "the English as the driver says it");
+    }
+    let ja: Vec<String> = found.iter().map(|f| device_label(f, Lang::Ja)).collect();
+    assert_eq!(
+        ja,
+        [
+            "デモデバイス（カウンタ、実機なし）",
+            "デモデバイス（UART・I2C・SPI、実機なし）"
+        ]
+    );
+    let f = |source: &str, label: &str, facts: serde_json::Value| wireskein_capture::Found {
+        source: source.into(),
+        label: label.into(),
+        facts: facts.as_object().unwrap().clone(),
+    };
+    let oep = f(
+        "oep:oep://3c8a1f",
+        "OEP probe 3c8a1f (ESP32-P4)",
+        serde_json::json!({"unit_id": "3c8a1f", "product": "ESP32-P4"}),
+    );
+    assert_eq!(device_label(&oep, Lang::En), oep.label);
+    assert_eq!(device_label(&oep, Lang::Ja), "OEP プローブ 3c8a1f（ESP32-P4）");
+    let sr = f(
+        "sigrok:fx2lafw?cli=sigrok-cli",
+        "Saleae Logic [x1] (8 lines, sigrok-cli)",
+        serde_json::json!({"model": "Saleae Logic", "serial": "x1", "channels": ["D0","D1","D2","D3","D4","D5","D6","D7"],
+                           "sigrok_cli": "sigrok-cli"}),
+    );
+    assert_eq!(device_label(&sr, Lang::En), sr.label);
+    assert_eq!(device_label(&sr, Lang::Ja), "Saleae Logic [x1]（8 本、sigrok-cli）");
+    let other = f("weact:1", "a WeAct board", serde_json::json!({}));
+    assert_eq!(device_label(&other, Lang::Ja), "a WeAct board");
+    // the lists use them
+    let mut s = session();
+    s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    cap(&mut s, K::Refresh).unwrap();
+    s.step_capture_tasks();
+    let rows = wireskein_view::start::device_rows(&s);
+    assert!(
+        rows.iter()
+            .any(|r| r.label == "デモデバイス（UART・I2C・SPI、実機なし）"),
+        "{rows:?}"
+    );
 }

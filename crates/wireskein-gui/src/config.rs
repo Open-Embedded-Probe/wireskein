@@ -3,7 +3,7 @@
 //! `~/Library/Application Support/wireskein/gui.json` on macOS; a portable app's in `wireskein-config` beside it,
 //! nothing written to the PC; `WIRESKEIN_CONFIG_DIR` for another directory): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
-//! the capture form and its presets, the rules of automated actions, the definitions directories of the analysis, the names given to the tabs of
+//! the capture form and its presets, what the devices opened were found to be, the rules of automated actions, the definitions directories of the analysis, the names given to the tabs of
 //! the recordings opened, where the main window and the last window of tabs were and how large.
 //! A file that cannot be read is left alone and the defaults are used.
 
@@ -40,6 +40,9 @@ pub struct Config {
     pub capture_presets: Vec<wireskein_view::capture::Preset>,
     /// the capture form as it was left
     pub capture_form: Option<wireskein_view::capture::Settings>,
+    /// what each device opened was found to be, by its source (its channels and fastest rate: shown in the lists
+    /// before it is opened again; an OEP probe's listing says neither)
+    pub capture_known: BTreeMap<String, wireskein_view::capture::KnownDevice>,
     /// the definitions directories the analysis reads (their device packs)
     pub definitions: Vec<String>,
     /// the definitions written in the app (`wireskein_view::drafts`: their places and texts)

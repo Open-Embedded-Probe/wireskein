@@ -616,6 +616,9 @@ pub enum CaptureCmd {
     RemovePreset(String),
     /// the presets the app kept, put in place
     SetPresets(Vec<Preset>),
+    /// what the devices opened before were found to be (`CaptureModel::known`, as the app kept it): their numbers
+    /// shown before they are opened again
+    SetKnown(std::collections::BTreeMap<String, KnownDevice>),
     /// the presets as a file's text to save (`Outcome::Text`, JSON: `presets_text`), for another machine or a
     /// colleague
     ExportPresets,
@@ -640,6 +643,13 @@ pub enum CaptureCmd {
         bus: usize,
         role: String,
         line: Option<String>,
+    },
+    /// a bus's role's line named by one of the names it offers (`plan::name_choices`: a UART's data TX or RX), or
+    /// back to its default (None)
+    SetBusName {
+        bus: usize,
+        role: String,
+        name: Option<String>,
     },
     /// no bus listed: automatic (the analysis finds them)
     ClearBuses,
@@ -698,6 +708,8 @@ pub struct CaptureRun {
     pub saved: Option<String>,
     /// its losses, once done (reason, stopped there)
     pub losses: Vec<crate::document::Loss>,
+    /// the name its recording is given until saved (`capture_name`: `demo-buses-1.wireskein`)
+    pub name: String,
     heard: Arc<Mutex<Heard>>,
     ctl: Ctl,
 }
@@ -768,6 +780,8 @@ enum TaskWhat {
     },
     Capture {
         run: u64,
+        /// the recording's name until saved (`capture_name`)
+        name: String,
         source: String,
         req: Box<Request>,
         save_to: Option<String>,
@@ -815,7 +829,8 @@ impl CaptureTask {
             TaskWhat::List => TaskOut::Listed(reg.list(None).map_err(|e| e.to_string())),
             TaskWhat::Open { source, owner } => TaskOut::Opened(open_device(reg, source, owner)),
             TaskWhat::Capture {
-                run,
+                run: _,
+                name,
                 source,
                 req,
                 save_to,
@@ -827,7 +842,7 @@ impl CaptureTask {
             } => TaskOut::Captured(
                 take(
                     reg,
-                    *run,
+                    name,
                     source,
                     req,
                     save_to.as_deref(),
@@ -868,7 +883,7 @@ fn open_device(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, 
 #[allow(clippy::too_many_arguments)]
 fn take(
     reg: &Registry,
-    run: u64,
+    title: &str,
     source: &str,
     req: &Request,
     save_to: Option<&str>,
@@ -888,7 +903,7 @@ fn take(
         let _ = std::fs::remove_dir_all(d);
     }
     let cap = cap?;
-    let title = format!("{source} ({run})");
+    let title = title.to_string();
     match save_to {
         Some(path) => {
             #[cfg(feature = "native")]
@@ -911,8 +926,7 @@ fn take(
         None if as_bytes => {
             let mut out = std::io::Cursor::new(vec![]);
             wireskein_io::write::write_wireskein_to(&mut out, &cap, extras)?;
-            let name = format!("{}-{run}.wireskein", source.replace([':', '/', '?', '&', '='], "-"));
-            let mut doc = Document::from_bytes(&name, Arc::new(out.into_inner()), 0)?;
+            let mut doc = Document::from_bytes(&title, Arc::new(out.into_inner()), 0)?;
             // not saved yet: kept in memory until the user saves it (a download)
             doc.markers.dirty = true;
             Ok(Captured { doc, saved: None })
@@ -922,6 +936,30 @@ fn take(
             Ok(Captured { doc, saved: None })
         }
     }
+}
+
+/// Captures started in this app so far (the number in their recordings' names, `capture_name`): one count for
+/// every session and tab of the app, so that no two recordings of a run of the app share a name.
+static CAPTURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The name a capture's recording is given until it is saved, the same in every frontend (egui, the web): its
+/// source as a file's name and the capture's number in the app, from 1 - `demo:buses` → `demo-buses-1.wireskein`,
+/// `oep:oep://3c8a` → `oep-3c8a-2.wireskein` (the address's query and a `KIND://` of its own left out). A file's
+/// name, as a saved recording's tab shows its file's: what a save offers, and what the web downloads.
+pub fn capture_name(source: &str, n: u64) -> String {
+    let source = source.split('?').next().unwrap_or_default();
+    let (kind, address) = source.split_once(':').unwrap_or(("", source));
+    let address = address.strip_prefix(&format!("{kind}://")).unwrap_or(address);
+    let mut base = String::new();
+    for c in format!("{kind}-{address}").chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
+            base.push(c);
+        } else if !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let base = base.trim_matches(|c| c == '-' || c == '.');
+    format!("{}-{n}.wireskein", if base.is_empty() { "capture" } else { base })
 }
 
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
@@ -1128,9 +1166,11 @@ pub struct CaptureModel {
     next: u64,
     /// the capture's settings were shown (`CaptureCmd::Shown`): F5 starts; before, it shows them
     pub shown: bool,
-    /// each device opened so far: its logic lines and its fastest rate (the start screen's and the device list's
-    /// numbers, where its listing does not say them)
-    pub known: std::collections::BTreeMap<String, (usize, Option<u64>)>,
+    /// each device opened so far, by its source: its logic lines and its fastest rate (the start screen's and the
+    /// device list's numbers where its listing does not say them: an OEP probe says neither until opened, a sigrok
+    /// device no rate). The frontend keeps them between runs (`CaptureCmd::SetKnown`), so a device opened once shows
+    /// its numbers from then on, before it is opened again.
+    pub known: std::collections::BTreeMap<String, KnownDevice>,
     /// the device of the form kept from last time is opened once a listing finds it (a frontend restoring its
     /// settings sets this)
     pub open_last: bool,
@@ -1139,6 +1179,18 @@ pub struct CaptureModel {
     /// when the devices were last listed (the frontend's clock, seconds): `relist`
     last_list: Option<f64>,
 }
+
+/// What a device was found to be when it was last opened, kept by its source (`CaptureModel::known`): its logic
+/// lines and its fastest rate (with one line, streaming or into its memory, whichever is faster).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KnownDevice {
+    pub channels: usize,
+    pub max_rate_hz: Option<u64>,
+}
+
+/// The most devices kept in `CaptureModel::known` (the ones opened last kept).
+pub const KNOWN_MAX: usize = 64;
 
 /// The start screen lists the devices again this often (seconds), so that one plugged in shows at once.
 pub const RELIST_S: f64 = 3.0;
@@ -1399,11 +1451,13 @@ impl CaptureModel {
             .collect();
         let on_analog = |t: &Trigger| s.analog.iter().any(|l| l.id == t.line);
         let analog_kind = |t: &Trigger| wireskein_capture::request::ANALOG_TRIGGERS.contains(&t.kind.as_str());
+        // a trigger on a line the device has not (an analog one of another device) goes too
+        let on_logic = |t: &Trigger| c.lines.iter().any(|l| !l.analog && l.id == t.line);
         if s.trigger.as_ref().is_some_and(|t| {
             if on_analog(t) {
                 !analog_kind(t)
             } else {
-                !c.triggers.contains(&t.kind)
+                !on_logic(t) || !c.triggers.contains(&t.kind)
             }
         }) {
             s.trigger = None;
@@ -1421,13 +1475,18 @@ impl CaptureModel {
         if s.threshold_v.is_some() && c.thresholds == Thresholds::Fixed {
             s.threshold_v = None;
         }
-        self.known.insert(
-            d.source.clone(),
-            (
-                c.lines.iter().filter(|l| !l.analog).count(),
-                c.max_rate(1, false).max(c.max_rate(1, true)),
-            ),
-        );
+        let k = KnownDevice {
+            channels: c.lines.iter().filter(|l| !l.analog).count(),
+            max_rate_hz: c.max_rate(1, false).max(c.max_rate(1, true)),
+        };
+        self.known.insert(d.source.clone(), k);
+        // (more than a person plugs in: the others than this one let go, in their order)
+        while self.known.len() > KNOWN_MAX {
+            let Some(other) = self.known.keys().find(|s| **s != d.source).cloned() else {
+                break;
+            };
+            self.known.remove(&other);
+        }
         self.refit_rate_with(Some(d));
     }
 
@@ -1553,6 +1612,7 @@ impl CaptureModel {
                     .speed = speed.filter(|f| *f > 0.0 && f.is_finite());
             }
             C::SetBusPin { bus, role, line } => crate::plan::set_pin(&mut self.settings, bus, &role, line)?,
+            C::SetBusName { bus, role, name } => crate::plan::set_name(&mut self.settings, bus, &role, name)?,
             C::ClearBuses => {
                 while !self.settings.buses.is_empty() {
                     crate::plan::remove_bus(&mut self.settings, 0)?;
@@ -1686,6 +1746,7 @@ impl CaptureModel {
             }
             C::RemovePreset(name) => self.presets.retain(|p| p.name != name),
             C::SetPresets(p) => self.presets = p,
+            C::SetKnown(k) => self.known = k,
             C::ExportPresets => unreachable!("the session gives the text back"),
             C::ImportPresets(text) => {
                 let got = presets_from_text(&text).map_err(|e| format!("{}: {e}", tr("cap.presets_bad", lang)))?;
@@ -1769,7 +1830,11 @@ impl CaptureModel {
             CaptureMode::Repeat => req.samples.saturating_mul(s.segments.max(1)),
             CaptureMode::OneShot => req.samples,
         } as crate::Tick;
-        let title = format!("{} ({run}) …", s.source);
+        let name = capture_name(
+            &s.source,
+            CAPTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+        );
+        let title = format!("{name} …");
         let (build, doc) = crate::live::LiveBuild::new(&names, (s.rate_hz as i64, 1), expected, &title, &s.source);
         self.live = Some(LiveState {
             run,
@@ -1788,12 +1853,14 @@ impl CaptureModel {
             stopping: false,
             saved: None,
             losses: vec![],
+            name: name.clone(),
             heard,
             ctl: ctl.clone(),
         });
         let (hints, conds) = crate::plan::entries(&s);
         self.queue(TaskWhat::Capture {
             run,
+            name,
             source: s.source.clone(),
             req: Box::new(req),
             save_to,

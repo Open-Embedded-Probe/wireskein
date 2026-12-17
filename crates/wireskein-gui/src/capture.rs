@@ -88,20 +88,10 @@ fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
     tr(k, cx.s.lang)
 }
 
-/// A rate as a person reads it ("200 MHz", "2.5 kHz").
+/// A sampling rate as a person reads it, as the core says it everywhere (the summary, the lists, the web): "200
+/// MS/s", "2.5 kS/s".
 pub fn fmt_rate(hz: u64) -> String {
-    let (v, unit) = if hz >= 1_000_000_000 {
-        (hz as f64 / 1e9, "GHz")
-    } else if hz >= 1_000_000 {
-        (hz as f64 / 1e6, "MHz")
-    } else if hz >= 1_000 {
-        (hz as f64 / 1e3, "kHz")
-    } else {
-        (hz as f64, "Hz")
-    };
-    let s = format!("{v:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    format!("{s} {unit}")
+    wireskein_view::summary::fmt_rate(hz as f64)
 }
 
 /// Bytes as a person reads them.
@@ -202,7 +192,29 @@ fn buses(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                     cx.t.capture.speeds.remove(&key);
                 }
                 for role in wireskein_view::plan::roles_of(&b.protocol) {
-                    ui.label(wireskein_view::plan::role_name(&b.protocol, &role.name));
+                    // its name, or a choice of them (a UART's data: TX or RX, the line's direction)
+                    let name = wireskein_view::plan::base_name(&s, i, &role.name);
+                    let choices = wireskein_view::plan::name_choices(&b.protocol, &role.name);
+                    if choices.is_empty() {
+                        ui.label(&name);
+                    } else {
+                        egui::ComboBox::from_id_salt(("plan-name", i, &role.name))
+                            .selected_text(&name)
+                            .width(56.0)
+                            .show_ui(ui, |ui| {
+                                for c in choices {
+                                    if ui.selectable_label(name == *c, *c).clicked() && name != *c {
+                                        cmds.push(K::SetBusName {
+                                            bus: i,
+                                            role: role.name.clone(),
+                                            name: Some(c.to_string()),
+                                        });
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(t(cx, "plan.name_choice"));
+                    }
                     let cur = b.pin(&role.name).map(|x| x.to_string());
                     let shown = cur.as_deref().map(line_text).unwrap_or(t(cx, "plan.role_none").into());
                     egui::ComboBox::from_id_salt(("plan-pin", i, &role.name))
@@ -632,17 +644,23 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                     }
                 });
             if f.rate_free {
-                let mut hz = s.rate_hz;
+                // any rate, in MS/s as the rest of the app says it (to the sample a second)
+                let mut ms = s.rate_hz as f64 / 1e6;
                 if ui
                     .add(
-                        egui::DragValue::new(&mut hz)
+                        egui::DragValue::new(&mut ms)
                             .clamp_existing_to_range(false)
-                            .range(1..=f.rate_max.unwrap_or(u64::MAX))
-                            .suffix(" Hz"),
+                            .range(1e-6..=f.rate_max.map_or(f64::MAX, |m| m as f64 / 1e6))
+                            .max_decimals(6)
+                            .speed(0.01)
+                            .suffix(" MS/s"),
                     )
                     .changed()
                 {
-                    cmds.push(K::SetRate(hz));
+                    let hz = (ms * 1e6).round().max(1.0) as u64;
+                    if hz != s.rate_hz {
+                        cmds.push(K::SetRate(hz));
+                    }
                 }
             }
             if let Some(m) = f.rate_max {
@@ -1651,9 +1669,9 @@ mod tests {
 
     #[test]
     fn rates_and_bytes_as_read() {
-        assert_eq!(fmt_rate(200_000_000), "200 MHz");
-        assert_eq!(fmt_rate(2_500), "2.5 kHz");
-        assert_eq!(fmt_rate(12), "12 Hz");
+        assert_eq!(fmt_rate(200_000_000), "200 MS/s");
+        assert_eq!(fmt_rate(2_500), "2.5 kS/s");
+        assert_eq!(fmt_rate(12), "12 S/s");
         assert_eq!(fmt_bytes(1_500_000), "1.5 MB");
         assert_eq!(fmt_bytes(512), "512 B");
     }

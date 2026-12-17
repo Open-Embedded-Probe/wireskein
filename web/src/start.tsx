@@ -20,7 +20,7 @@ type Setup = {
     speed: number | null;
     clocked: boolean;
     label: string;
-    pins: { role: string; name: string; line: string | null; optional: boolean }[];
+    pins: { role: string; name: string; names: string[]; line: string | null; optional: boolean }[];
     want: string | null;
     short: string | null;
   }[];
@@ -192,7 +192,16 @@ export function SetupPanel() {
                   {(p) => (
                     <label>
                       {' '}
-                      {p.name}{' '}
+                      <Show when={p.names.length} fallback={p.name}>
+                        <select
+                          data-plan-name={p.role}
+                          title={t('plan.name_choice')}
+                          value={p.name}
+                          onChange={(e) => C({ SetBusName: { bus: i(), role: p.role, name: e.currentTarget.value } })}
+                        >
+                          <For each={p.names}>{(n) => <option value={n}>{n}</option>}</For>
+                        </select>
+                      </Show>{' '}
                       <select
                         value={p.line ?? ''}
                         onChange={(e) => C({ SetBusPin: { bus: i(), role: p.role, line: e.currentTarget.value || null } })}
@@ -286,6 +295,7 @@ export function SetupPanel() {
             <div class="row">
               {t('cap.trigger')}{' '}
               <select
+                data-setup-trigger
                 value={s()!.trigger?.line ?? ''}
                 onChange={(e) => {
                   const line = e.currentTarget.value;

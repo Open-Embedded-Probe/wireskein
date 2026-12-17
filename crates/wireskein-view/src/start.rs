@@ -1,8 +1,9 @@
 //! The start screen (docs/tutorial.md §4.1): what a frontend shows where the waveform goes while no recording is
 //! open - "New capture" (`Command::NewCapture`, F5), "Open a file" (`app.open`, Ctrl+O), "Try the demo"
 //! (`CaptureCmd::Demo`) - and below them the devices connected (each with its channels and fastest rate where
-//! known: its listing's facts `channels` and `max_rate_hz`, or the device's caps once opened), the files opened
-//! lately (the frontend's: it keeps them) and the presets kept. The devices are listed again every
+//! known: its listing's facts `channels` and `max_rate_hz`, or the device's caps when it was last opened, kept
+//! between runs by the frontend: `CaptureModel::known`; its name in the session's language, `device_label`), the
+//! files opened lately (the frontend's: it keeps them) and the presets kept. The devices are listed again every
 //! [`crate::capture::RELIST_S`] while it shows ([`crate::capture::CaptureModel::relist`]), so one plugged in shows
 //! at once.
 //!
@@ -39,6 +40,45 @@ pub struct StartView {
     pub unavailable: Option<String>,
 }
 
+/// A device's name in a list, in the session's language (the drivers name theirs in English: `Found::label`): the
+/// demo's, an OEP probe's and a sigrok device's made from their facts with the text tables' words (`dev.*`); any
+/// other's as its driver gives it.
+pub fn device_label(f: &wireskein_capture::Found, lang: crate::Lang) -> String {
+    let fact = |k: &str| f.facts.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let kind = f.source.split(':').next().unwrap_or_default();
+    let fill = crate::plan::fill;
+    let got = match kind {
+        "demo" => match fact("model").as_deref() {
+            Some("demo buses") => Some(tr("dev.demo_buses", lang).to_string()),
+            Some("demo counter") => Some(tr("dev.demo_counter", lang).to_string()),
+            _ => None,
+        },
+        "oep" => fact("unit_id").map(|unit| {
+            let product = fact("product")
+                .map(|p| fill(tr("dev.paren", lang), &[("what", p)]))
+                .unwrap_or_default();
+            fill(tr("dev.oep", lang), &[("unit", unit), ("product", product)])
+        }),
+        "sigrok" => match (fact("model"), f.facts.get("channels").and_then(|v| v.as_array())) {
+            (Some(model), Some(ch)) => {
+                let serial = fact("serial").map(|s| format!(" [{s}]")).unwrap_or_default();
+                Some(fill(
+                    tr("dev.sigrok", lang),
+                    &[
+                        ("model", model),
+                        ("serial", serial),
+                        ("n", ch.len().to_string()),
+                        ("cli", fact("sigrok_cli").unwrap_or_default()),
+                    ],
+                ))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    got.unwrap_or_else(|| f.label.clone())
+}
+
 /// The devices seen, as a list shows them.
 pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
     let m = &s.capture;
@@ -52,12 +92,12 @@ pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
                 .facts
                 .get("channels")
                 .and_then(|v| v.as_u64().map(|n| n as usize).or(v.as_array().map(|a| a.len())))
-                .or(known.map(|k| k.0));
+                .or(known.map(|k| k.channels));
             let max_rate_hz = f
                 .facts
                 .get("max_rate_hz")
                 .and_then(|v| v.as_u64())
-                .or(known.and_then(|k| k.1));
+                .or(known.and_then(|k| k.max_rate_hz));
             let mut parts = vec![];
             if let Some(n) = channels {
                 parts.push(crate::plan::fill(tr("start.channels", lang), &[("n", n.to_string())]));
@@ -70,7 +110,7 @@ pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
             }
             DeviceRow {
                 source: f.source.clone(),
-                label: f.label.clone(),
+                label: device_label(f, lang),
                 channels,
                 max_rate_hz,
                 detail: parts.join(if lang == crate::Lang::Ja { "、" } else { ", " }),
@@ -115,7 +155,9 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
             let pins: Vec<serde_json::Value> = crate::plan::roles_of(&b.protocol)
                 .iter()
                 .map(|role| {
-                    json!({"role": role.name, "name": crate::plan::role_name(&b.protocol, &role.name),
+                    // its name, and the names it may be given instead (a UART's TX / RX: SetBusName)
+                    json!({"role": role.name, "name": crate::plan::base_name(st, i, &role.name),
+                           "names": crate::plan::name_choices(&b.protocol, &role.name),
                            "line": b.pin(&role.name), "optional": role.optional})
                 })
                 .collect();

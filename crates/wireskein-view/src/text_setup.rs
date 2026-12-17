@@ -26,6 +26,24 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("start.no_presets", "None kept yet", "保存したプリセットはありません"),
     ("start.channels", "{n} channels", "{n} チャンネル"),
     ("start.up_to", "up to {rate}", "最大 {rate}"),
+    // the devices' names in a list (`start::device_label`; the English as the drivers give them)
+    (
+        "dev.demo_buses",
+        "the demo device (UART, I2C and SPI, no hardware)",
+        "デモデバイス（UART・I2C・SPI、実機なし）",
+    ),
+    (
+        "dev.demo_counter",
+        "the demo device (a counter, no hardware)",
+        "デモデバイス（カウンタ、実機なし）",
+    ),
+    ("dev.oep", "OEP probe {unit}{product}", "OEP プローブ {unit}{product}"),
+    ("dev.paren", " ({what})", "（{what}）"),
+    (
+        "dev.sigrok",
+        "{model}{serial} ({n} lines, {cli})",
+        "{model}{serial}（{n} 本、{cli}）",
+    ),
     (
         "start.web",
         "In the browser the demo device stands in for hardware: capturing from a real device needs the desktop app",
@@ -57,6 +75,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("plan.speed_bit", "bit/s (empty: not known)", "bit/s（空欄: 不明）"),
     ("plan.remove", "Remove", "削除"),
     ("plan.role_none", "—", "—"),
+    (
+        "plan.name_choice",
+        "The line's name, by which way it goes (a UART: TX, the target sending; RX, the target receiving)",
+        "線の名前（向き）: UART ならターゲットが送る線は TX、受ける線は RX",
+    ),
     ("plan.wants", "wants {want} (10 / T)", "目安 {want}（10 / T）"),
     ("plan.rate_auto", "Set from what to measure", "測るものから決める"),
     ("plan.rate_by_hand", "set by hand", "手で設定"),
