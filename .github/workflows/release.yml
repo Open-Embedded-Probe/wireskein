@@ -1,8 +1,9 @@
 name: Release
 
 # One release for everything (bench/notes/2026-11-24-rust-plan.ja.md §51): the version bumped and tagged (prepare),
-# then built from that tag (build.yml: the wheels with the Rust core built in and the sdist, the app's archives, the
-# web app), the GitHub release with the app's archives and the web app's zip, and PyPI with the wheels and the sdist.
+# then built from that tag (build.yml: the wheels with the Rust core built in and the sdist, the app's installers and
+# portable archives, the web app), the GitHub release with the app's files and the web app's zip, and PyPI with the
+# wheels and the sdist.
 # An app unchanged since the last release is released again under the new version.
 
 on:

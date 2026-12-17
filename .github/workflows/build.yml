@@ -1,6 +1,7 @@
 # Everything a release ships, built from source (bench/notes/2026-11-24-rust-plan.ja.md §51), nothing kept in git:
 #   - wireskein's wheels, its Rust core built in (abi3, CPython 3.11 and later), one per target, and the sdist
-#   - the apps (the Rust CLI wireskein-rs and the desktop app wireskein-gui), one archive per target with its sha256
+#   - the apps (the Rust CLI wireskein-rs and the desktop app wireskein-gui) per target, each file with its sha256:
+#     the portable archive and the installers (.deb and .AppImage, .dmg, .msi; packaging/package.py)
 #   - the web app (web/dist, built once for every browser; the release zips it)
 # The targets are ch32rv's, on GitHub's hosted runners; the x86_64 macOS ones are cross-built on Apple Silicon and
 # not run here. Called by the release workflow on its tag; run by hand to check the builds (the artifacts only).
@@ -153,25 +154,76 @@ jobs:
             case "$got" in *"$want"*) ;; *) echo "$b --version says '$got', want $want"; exit 1;; esac
           done
 
-      # an archive per target with explicit names (wireskein-rs-VERSION-TARGET: wireskein-rs and wireskein-gui), and its sha256
+      # the installers' tool (Apache-2.0 OR MIT), its version pinned; it fetches its own (linuxdeploy and AppRun,
+      # create-dmg, WiX 3)
+      - name: Cache cargo-packager
+        id: packager-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-packager*
+          key: cargo-packager-0.11.8-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install cargo-packager
+        if: steps.packager-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install --locked cargo-packager --version 0.11.8
+
+      # per target (packaging/package.py, docs/tutorial.md §3.1), each with its sha256:
+      #   the portable app, wireskein-VERSION-TARGET-portable (.zip on Windows, else .tar.gz): wireskein-gui,
+      #   wireskein-rs and the wireskein-config folder that keeps its settings beside it;
+      #   the installers, wireskein-VERSION-TARGET.deb and .AppImage (Linux), .dmg (macOS), .msi (Windows), each
+      #   opening .wireskein, .sr and .vcd
       - name: Package
         shell: bash
+        env:
+          CI: "true"   # create-dmg without Finder's window layout
         run: |
-          ver=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
-          name="wireskein-rs-$ver-${{ matrix.target }}"
-          mkdir -p "app/$name"
-          cp README.md LICENSE "app/$name/"
+          case "$RUNNER_OS" in
+            Linux) formats=portable,deb,appimage ;;
+            macOS) formats=portable,dmg ;;
+            Windows) formats=portable,wix ;;
+          esac
+          python3 packaging/package.py --target ${{ matrix.target }} --out app --formats "$formats"
+          ls -l app
+
+      # what the packages hold: the binaries, the desktop entry with its file types, the MIME types, the .app's
+      # document types; the portable app's folder
+      - name: Check the packages
+        shell: bash
+        run: |
+          set -e
           cd app
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp "../target/${{ matrix.target }}/release/wireskein-rs.exe" "../target/${{ matrix.target }}/release/wireskein-gui.exe" "$name/"
-            7z a -tzip -bd "$name.zip" "$name" > /dev/null
-            sha256sum "$name.zip" > "$name.zip.sha256"
-          else
-            cp "../target/${{ matrix.target }}/release/wireskein-rs" "../target/${{ matrix.target }}/release/wireskein-gui" "$name/"
-            tar czf "$name.tar.gz" "$name"
-            if command -v sha256sum > /dev/null; then sha256sum "$name.tar.gz"; else shasum -a 256 "$name.tar.gz"; fi > "$name.tar.gz.sha256"
+          portable=$(ls wireskein-*-portable.*z* | grep -v sha256)
+          case "$portable" in
+            *.zip) unzip -l "$portable" | tee /dev/stderr | grep -q "wireskein-config/README.txt" ;;
+            *) tar tzf "$portable" | tee /dev/stderr | grep -q "wireskein-config/README.txt" ;;
+          esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            deb=$(ls wireskein-*.deb)
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb" | tee files.txt
+            for f in usr/bin/wireskein-gui usr/bin/wireskein-rs usr/share/applications/wireskein-gui.desktop usr/share/mime/packages/wireskein.xml; do
+              grep -q "$f" files.txt || { echo "the .deb has no $f"; exit 1; }
+            done
+            mkdir x && dpkg-deb -x "$deb" x
+            grep -E "^MimeType=application/x-wireskein;application/x-sigrok-session;text/x-vcd;?$" x/usr/share/applications/wireskein-gui.desktop
+            desktop-file-validate x/usr/share/applications/wireskein-gui.desktop || true
+            img=$(ls wireskein-*.AppImage | grep -v sha256)
+            chmod +x "$img"
+            (mkdir ai && cd ai && "../$img" --appimage-extract > /dev/null)
+            grep -q "^MimeType=" ai/squashfs-root/wireskein-gui.desktop
+            test -f ai/squashfs-root/usr/share/mime/packages/wireskein.xml
+            test -x ai/squashfs-root/usr/bin/wireskein-rs
+            rm -rf x ai files.txt
+          elif [ "$RUNNER_OS" = macOS ]; then
+            dmg=$(ls wireskein-*.dmg | grep -v sha256)
+            hdiutil attach -nobrowse -mountpoint /tmp/wsk-dmg "$dmg"
+            plist=/tmp/wsk-dmg/WireSkein.app/Contents/Info.plist
+            plutil -p "$plist" | tee /dev/stderr | grep -q CFBundleDocumentTypes
+            plutil -p "$plist" | grep -q '"wireskein"'
+            test -x /tmp/wsk-dmg/WireSkein.app/Contents/MacOS/wireskein-gui
+            hdiutil detach /tmp/wsk-dmg
           fi
-          rm -r "$name"
           ls -l
 
       - uses: actions/upload-artifact@v7

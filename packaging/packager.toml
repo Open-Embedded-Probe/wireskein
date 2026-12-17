@@ -1,0 +1,80 @@
+# The installers of the desktop app (docs/tutorial.md §3.1), made by cargo-packager (Apache-2.0 OR MIT) from the
+# binaries built for a target: packaging/package.py adds the version, the target's binaries and output directories
+# and makes the paths here (from the repository's root) whole, then runs it for the formats asked:
+#   Linux: deb, appimage; macOS: dmg (its .app); Windows: wix (.msi).
+# Each opens .wireskein, .sr and .vcd: the .desktop's MimeType and the shared-mime-info types (packaging/linux),
+# the .app's CFBundleDocumentTypes, the .msi's ProgIds. A file opened while the app is open goes to it, in a tab
+# (wireskein-gui's single.rs; macOS's open events, macos.rs).
+
+# (a name given: cargo-packager 0.11.8 otherwise looks for the nearest Cargo package from the config file's path and
+# fails, "Not a directory")
+name = "wireskein-gui"
+productName = "WireSkein"
+identifier = "io.github.open-embedded-probe.wireskein"
+description = "Capture, read and check logic analyzer recordings"
+longDescription = """
+WireSkein's desktop app (wireskein-gui) and its command line (wireskein-rs): capture from a logic analyzer, find \
+and decode the buses on the lines, and check a test run's recordings. Opens WireSkein recordings (.wireskein), \
+sigrok's (.sr) and VCD (.vcd)."""
+homepage = "https://github.com/Open-Embedded-Probe/wireskein"
+authors = ["Open Embedded Probe"]
+publisher = "Open Embedded Probe"
+copyright = "Copyright (c) 2026 Open Embedded Probe (MIT License)"
+category = "DeveloperTool"
+icons = [
+  "packaging/icons/wireskein-32.png",
+  "packaging/icons/wireskein-64.png",
+  "packaging/icons/wireskein-128.png",
+  "packaging/icons/wireskein-256.png",
+  "packaging/icons/wireskein-512.png",
+  "packaging/icons/wireskein.ico",
+]
+
+[[binaries]]
+path = "wireskein-gui"
+main = true
+
+[[binaries]]
+path = "wireskein-rs"
+
+[[fileAssociations]]
+extensions = ["wireskein"]
+mimeType = "application/x-wireskein"
+description = "WireSkein recording"
+name = "WireSkein recording"
+role = "editor"
+
+[[fileAssociations]]
+extensions = ["sr"]
+mimeType = "application/x-sigrok-session"
+description = "sigrok session"
+name = "sigrok session"
+role = "viewer"
+
+[[fileAssociations]]
+extensions = ["vcd"]
+mimeType = "text/x-vcd"
+description = "Value Change Dump"
+name = "Value Change Dump"
+role = "viewer"
+
+[deb]
+packageName = "wireskein"
+section = "electronics"
+# what the binaries link (libc, libm, libgcc_s) and the keyboard library winit loads; the rest it and wgpu load as
+# found (X11 or Wayland, Vulkan or GL)
+depends = ["libc6", "libgcc-s1", "libxkbcommon0"]
+desktopTemplate = "packaging/linux/wireskein-gui.desktop"
+
+[deb.files]
+"packaging/linux/wireskein.xml" = "usr/share/mime/packages/wireskein.xml"
+"LICENSE" = "usr/share/doc/wireskein/copyright"
+
+[appimage.files]
+"packaging/linux/wireskein.xml" = "usr/share/mime/packages/wireskein.xml"
+
+[macos]
+minimumSystemVersion = "11.0"
+
+[wix]
+template = "packaging/windows/main.wxs"

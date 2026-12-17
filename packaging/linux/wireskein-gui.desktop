@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Logic analyzer
+GenericName[ja]=ロジックアナライザ
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Comment[ja]=ロジックアナライザの記録を取り込み、読み、確かめる
+Exec={{exec}} %F
+Icon={{icon}}
+Terminal=false
+Categories=Development;Electronics;
+Keywords=logic;analyzer;I2C;SPI;UART;CAN;sigrok;VCD;
+{{#if mime_type}}
+MimeType={{mime_type}};
+{{/if}}
+StartupWMClass=wireskein-gui

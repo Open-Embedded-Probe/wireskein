@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The file types the desktop app opens (shared-mime-info): installed to /usr/share/mime/packages/ by the .deb,
+     carried in the AppImage for a desktop integration tool. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-wireskein">
+    <comment>WireSkein recording</comment>
+    <comment xml:lang="ja">WireSkein の記録</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.wireskein"/>
+  </mime-type>
+  <mime-type type="application/x-sigrok-session">
+    <comment>sigrok session</comment>
+    <comment xml:lang="ja">sigrok の記録</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.sr"/>
+  </mime-type>
+  <mime-type type="text/x-vcd">
+    <comment>Value Change Dump</comment>
+    <comment xml:lang="ja">VCD（Value Change Dump）</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.vcd"/>
+  </mime-type>
+</mime-info>
