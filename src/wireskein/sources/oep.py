@@ -130,7 +130,7 @@ def _ticks(p, tick_hz, acquire) -> int | None:
 def _channel(c, acquire):
     """The client's channel as the file's (wireskein-format §4): the same data, one to one."""
     if isinstance(c, acquire.Bits):
-        bits = fileformat.OnDisk(c.bits.path) if isinstance(c.bits, acquire.OnDisk) else c.bits
+        bits = fileformat.OnDisk(c.bits.path, owner=c.bits) if isinstance(c.bits, acquire.OnDisk) else c.bits
         return fileformat.Channel(c.name, bits, c.n, c.step, c.phase, dict(c.acquisition))
     reduced = getattr(acquire, "Reduced", None)
     if reduced is not None and isinstance(c, reduced):

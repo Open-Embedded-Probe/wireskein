@@ -384,12 +384,14 @@ def analog_volts(name: str, values, rate_hz, t0_ticks=0, unit: str = "V", **acqu
 class OnDisk:
     """A channel's data kept in a file instead of memory (a long stream's bits): `Channel(name, OnDisk(path), n)`.
     write() copies it into the capture a chunk at a time, so a capture longer than memory can be written. len() is
-    its size; slicing reads that range."""
+    its size; slicing reads that range. `owner` is kept alive with it: a client's object whose release removes the
+    file (oep-client-python 0.0.68 removes a stream's spool once nothing holds its channels)."""
 
     CHUNK = 1 << 22
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, owner=None):
         self.path = Path(path)
+        self._owner = owner
 
     def __len__(self) -> int:
         return self.path.stat().st_size
