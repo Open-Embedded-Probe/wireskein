@@ -6,6 +6,7 @@ The repository's [README](../README.md) gives an overview of using WireSkein. Th
 
 | Document | Contents |
 | --- | --- |
+| [Your first logic analyzer](tutorial.md) | For a first logic analyzer: choosing a device (OEP probes, sigrok's, the demo), the rate and channels, wiring, capturing and reading the results in the desktop app |
 | [Purpose and scope](concept.md) | The problems to solve, the properties that matter, what is out of scope |
 | [Design decisions and reasons](design.md) | Versions and compatibility, implementation language, the decoding stages and verdicts, how checks work, evaluation |
 | [The WireSkein file format](wireskein-format.md) | The `.wireskein` specification: container, `capture.json`, channel `encoding`s, attachments, notes, markers, annotations, relation to `.sr` and VCD |
