@@ -417,6 +417,16 @@ pub fn saved_hints(path: &std::path::Path) -> Option<serde_json::Value> {
     (v["format"] == "wireskein-view-hints/1" && v["hints"].is_object()).then(|| v["hints"].clone())
 }
 
+/// The pass conditions a recording keeps (`view/conditions.json`, wireskein-format §5.12); None when it keeps none.
+pub fn saved_conditions(path: &std::path::Path) -> Option<wireskein_view::plan::Conditions> {
+    let name = wireskein_view::plan::CONDITIONS_ENTRY;
+    let (_, data) = wireskein_io::markers::entries(path, name)
+        .ok()?
+        .into_iter()
+        .find(|(n, _)| n == name)?;
+    wireskein_view::plan::Conditions::of_bytes(&data)
+}
+
 /// --hint as `hint` reads it, or `saved`: the hints the recording keeps (`saved_hints`), none when it keeps none
 /// (said on stderr: the analysis goes on unnarrowed).
 pub fn hint_or_saved(text: Option<&str>, path: &std::path::Path) -> Result<serde_json::Value, String> {

@@ -94,6 +94,69 @@ pub fn say_incomplete(path: &Path, doc: Option<&J>) -> bool {
     !lines.is_empty()
 }
 
+/// A recording analysed (final mode: part `part`, or the first) and summarised, with the hints `hint` (as --hint
+/// takes them, `saved` too); judged by the pass conditions it keeps (`view/conditions.json`, wireskein-format
+/// §5.12: the capture's form asked them), the buses to measure being those its saved hints name.
+pub fn of_file(
+    path: &Path,
+    part: Option<usize>,
+    hint: Option<&str>,
+    window: Option<(f64, f64)>,
+) -> Result<Summary, String> {
+    let target = path.display().to_string();
+    let rec = rec_of(path)?;
+    let n = rec.ticks.len();
+    let k = part.unwrap_or(0);
+    if k >= n.max(1) {
+        return Err(format!("{target}: no part {k} ({n} parts)"));
+    }
+    let hints = crate::hint_or_saved(hint, path)?;
+    let asked = wireskein_analysis::Asked {
+        depth: Some("protocol"),
+        ..Default::default()
+    };
+    // (a recording of one part read as analyze reads it, in pieces when long; of several, the part asked or the
+    // first, as the apps open it)
+    let doc = wireskein_analysis::analyze_file_asked(
+        path,
+        &crate::with_device_dirs(&hints),
+        (n > 1).then_some(k),
+        "final",
+        window,
+        Some(&wireskein_analysis::split::Options::default()),
+        &asked,
+    )?;
+    let file = path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| target.clone());
+    let r = recording(
+        &file,
+        rec.tick_hz,
+        rec.ticks.get(k).copied().unwrap_or(0),
+        n,
+        k,
+        rec.channels.get(k).cloned().unwrap_or_default(),
+        &rec.lost,
+    );
+    let complete = r.complete;
+    let mut s = Summary::of_document(r, &doc);
+    if let Some(c) = crate::saved_conditions(path).filter(|c| c.any()) {
+        let expected = wireskein_view::summary::expected_of_hints(&crate::saved_hints(path).unwrap_or(Value::Null));
+        let mut v = wireskein_view::summary::Verdict::default();
+        wireskein_view::summary::add_conditions(
+            &mut v,
+            c,
+            &expected,
+            s.buses.as_deref(),
+            complete,
+            wireskein_view::Lang::En,
+        );
+        s.verdict = Some(v);
+    }
+    Ok(s)
+}
+
 /// `wireskein summary TARGET`: a recording analysed (final mode) or a test run verified, summarised.
 pub fn summary(args: &[String]) -> ExitCode {
     let takes = Takes {
@@ -137,51 +200,10 @@ pub fn summary(args: &[String]) -> ExitCode {
         let v: Value = serde_json::from_str(&rep.dumps()).unwrap_or(Value::Null);
         Summary::of_report(&v)
     } else {
-        let rec = match rec_of(path) {
-            Ok(r) => r,
+        match of_file(path, part, a.get("--hint"), window) {
+            Ok(s) => s,
             Err(e) => return fail("summary", &e),
-        };
-        let n = rec.ticks.len();
-        let k = part.unwrap_or(0);
-        if k >= n.max(1) {
-            return fail("summary", &format!("{target}: no part {k} ({n} parts)"));
         }
-        let hints = match crate::hint_or_saved(a.get("--hint"), path) {
-            Ok(h) => h,
-            Err(e) => return fail("summary", &e),
-        };
-        let asked = wireskein_analysis::Asked {
-            depth: Some("protocol"),
-            ..Default::default()
-        };
-        // (a recording of one part read as analyze reads it, in pieces when long; of several, the part asked or
-        // the first, as the apps open it)
-        let doc = match wireskein_analysis::analyze_file_asked(
-            path,
-            &crate::with_device_dirs(&hints),
-            (n > 1).then_some(k),
-            "final",
-            window,
-            Some(&wireskein_analysis::split::Options::default()),
-            &asked,
-        ) {
-            Ok(d) => d,
-            Err(e) => return fail("summary", &e),
-        };
-        let file = path
-            .file_name()
-            .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_else(|| target.clone());
-        let r = recording(
-            &file,
-            rec.tick_hz,
-            rec.ticks.get(k).copied().unwrap_or(0),
-            n,
-            k,
-            rec.channels.get(k).cloned().unwrap_or_default(),
-            &rec.lost,
-        );
-        Summary::of_document(r, &doc)
     };
     if !s.recording.as_ref().is_none_or(|r| r.complete) {
         say_incomplete(path, None);

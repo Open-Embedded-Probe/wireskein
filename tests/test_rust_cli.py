@@ -46,7 +46,7 @@ RS = _binary()
 pytestmark = pytest.mark.skipif(RS is None, reason="wireskein-rs not built (cargo build -p wireskein-cli)")
 engine = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
 CMDS = ("analyze", "decode", "segments", "survey", "states", "convert", "info", "annotate", "align", "note", "attach",
-        "measure", "summary", "verify")
+        "measure", "summary", "verify", "capture")
 
 
 @pytest.fixture
@@ -1439,6 +1439,83 @@ def test_the_lines_on_stderr(env, tmp_path):
     assert "in the window; over the part:" in err
     lines = [c for c in json.loads(out)["parts"][0]["claims"] if c["roles"] == {"data": "TX"}][0]["result"]["lines"]
     assert lines == ["Hello, wireskein!"], lines
+
+
+def _preset(tmp_path, buses, name="demo") -> Path:
+    """A presets file as the app exports it (docs/tutorial.md §7): the demo's eight lines named, what to measure,
+    every pass condition."""
+    names = ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]
+    settings = {"source": "demo:buses?lines=8", "rate_hz": 2_000_000, "length": {"Seconds": 0.02},
+                "mode": "OneShot", "lines": [{"id": f"D{k}", "name": n, "on": True} for k, n in enumerate(names)],
+                "buses": buses, "rate_auto": True,
+                "conditions": {"all_found": True, "no_errors": True, "no_loss": True}}
+    f = tmp_path / f"presets-{len(list(tmp_path.glob('presets-*.json')))}.json"
+    f.write_text(json.dumps({"wireskein_presets": 1, "presets": [{"name": name, "settings": settings}]}))
+    return f
+
+
+DEMO_BUSES = [
+    {"protocol": "uart", "speed": 115200.0, "pins": [["data", "D0"]]},
+    {"protocol": "i2c", "speed": 100000.0, "pins": [["scl", "D1"], ["sda", "D2"]]},
+    {"protocol": "spi", "speed": 50000.0, "pins": [["clk", "D3"], ["mosi", "D4"], ["miso", "D5"], ["cs", "D6"]]},
+    {"protocol": "uart", "speed": 57600.0, "pins": [["data", "D7"]]},
+]
+
+
+def _verdict_lines(out: str) -> list[str]:
+    lines = out.splitlines()
+    k = next(i for i, x in enumerate(lines) if x.startswith("verdict: "))
+    return lines[k:]
+
+
+@engine
+def test_capture_with_a_preset(env, tmp_path):
+    """`capture --preset FILE` (docs/tutorial.md §7): the preset's form captured, what to measure and the pass
+    conditions kept in the recording (view/hints.json, view/conditions.json) and judged, exit 1 when they fail;
+    both command lines alike."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _preset(tmp_path, DEMO_BUSES)
+    outs = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.wireskein"
+        out, err, code = run("capture", "--preset", f, "-o", o)
+        assert code == 0, (name, out, err)
+        outs[name] = (out, o)
+    assert _verdict_lines(outs["py"][0]) == _verdict_lines(outs["rs"][0])
+    assert _verdict_lines(outs["py"][0])[0].startswith("verdict: 6 ok, 0 ng"), outs["py"][0]
+    entries = {}
+    for name, (_, o) in outs.items():
+        with zipfile.ZipFile(o) as z:
+            entries[name] = [json.loads(z.read(e)) for e in ("view/hints.json", "view/conditions.json")]
+        assert fileformat.read_header(o)["parts"][0]["channels"][0]["name"] == "UART"
+    assert entries["py"] == entries["rs"]
+    assert entries["py"][1] == {"format": "wireskein-view-conditions/1",
+                                "conditions": {"all_found": True, "no_errors": True, "no_loss": True}}
+    # summary judges it as the capture did
+    same("summary", outs["py"][1])
+    # a bus to measure that is not there: NG, exit 1, the same lines
+    g = _preset(tmp_path, [*DEMO_BUSES[:3], {"protocol": "can", "speed": 500000.0, "pins": [["data", "D7"]]}])
+    res = {name: run("capture", "--preset", g, "-o", tmp_path / f"ng-{name}.wireskein") for name, run in
+           (("py", py), ("rs", rs))}
+    assert res["py"][2] == res["rs"][2] == 1, res
+    assert _verdict_lines(res["py"][0]) == _verdict_lines(res["rs"][0])
+    assert "can (UART2) not found" in res["py"][0], res["py"][0]
+    # a line in two buses: refused before the capture, as the app refuses it
+    g = _preset(tmp_path, [*DEMO_BUSES, {"protocol": "can", "speed": 500000.0, "pins": [["data", "D0"]]}])
+    p, r = py("capture", "--preset", g, "-o", tmp_path / "x.wireskein"), rs("capture", "--preset", g, "-o",
+                                                                               tmp_path / "x.wireskein")
+    assert p[2] == r[2] == 1 and p[1].endswith(" capture: D0 is in two buses (uart, can)\n"), (p, r)
+    assert p[1].split(": ", 1)[1] == r[1].split(": ", 1)[1]
+    # the options the preset gives are refused beside it; a file of several presets wants a name
+    usage("capture", "--preset", f, "--rate", "1M", "-o", tmp_path / "x.wireskein")
+    h = tmp_path / "two.json"
+    doc = json.loads(f.read_text())
+    doc["presets"].append({**doc["presets"][0], "name": "other"})
+    h.write_text(json.dumps(doc))
+    p, r = py("capture", "--preset", h, "-o", tmp_path / "y.wireskein"), rs("capture", "--preset", h, "-o",
+                                                                               tmp_path / "y.wireskein")
+    assert p[2] == r[2] == 1 and "choose one with --preset-name" in p[1] and "choose one with --preset-name" in r[1]
+    assert rs("capture", "--preset", h, "--preset-name", "other", "-o", tmp_path / "z.wireskein")[2] == 0
 
 
 @engine

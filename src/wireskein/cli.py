@@ -558,8 +558,145 @@ def _soft_trigger(args) -> dict | None:
     return {"spec": args.soft_trigger, "pretrigger": pre, "post": post, "count": count or None}
 
 
+PRESET_NOT_WITH = ("channels", "analog", "analog_rate", "analog_samples", "rate", "samples", "trigger", "mode",
+                   "segments", "duration", "glitch_filter", "on_loss", "pretrigger", "soft_trigger", "post", "arm",
+                   "threshold")
+
+
+def preset_settings(file, name: str | None) -> dict:
+    """The form of a preset of the app's presets file ({"wireskein_presets": 1, "presets": [{"name", "settings"}]},
+    exported from the capture panel): the one named, or the only one."""
+    try:
+        doc = json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"--preset {file}: {e}") from None
+    n = doc.get("wireskein_presets") if isinstance(doc, dict) else None
+    if n != 1:
+        raise ValueError(f"--preset {file}: " + (f"wireskein_presets {n}" if n is not None else "no wireskein_presets"))
+    ps = [x for x in doc.get("presets") or [] if isinstance(x, dict)]
+    names = ", ".join(str(x.get("name")) for x in ps)
+    if name is not None:
+        got = next((x for x in ps if x.get("name") == name), None)
+        if got is None:
+            raise ValueError(f"--preset-name {name}: not in {file} (it has {names})")
+    elif len(ps) == 1:
+        got = ps[0]
+    else:
+        raise ValueError(f"--preset {file}: {len(ps)} presets ({names}): choose one with --preset-name")
+    return got.get("settings") or {}
+
+
+def _preset_args(args, st: dict) -> None:
+    """A preset's form as capture's options (as the app's core makes its request: crates/wireskein-view
+    capture::request_of); what this engine does not take from a form is refused."""
+    given = [f"--{k.replace('_', '-')}" for k in PRESET_NOT_WITH if getattr(args, k) is not None]
+    if given:
+        raise SystemExit(_usage_error("capture", f"argument {given[0]}: not with --preset (the preset's form is used; "
+                                      "give --source, -o, --note, --fast, --timeout)"))
+    for key, what in (("reductions", "lines reduced"), ("soft", "a software trigger")):
+        if st.get(key):
+            raise ValueError(f"--preset: {what} (the Rust engine's wireskein-rs capture --preset takes it)")
+    lines = [x for x in st.get("lines") or [] if x.get("on")]
+    analog = [x for x in st.get("analog") or [] if x.get("on")]
+    name = {x["id"]: str(x.get("name") or x["id"]).strip() for x in lines + analog}
+    # the buses' lines as the core checks them (plan::problem): on the device, taken, in one bus each
+    every = {x["id"] for x in st.get("lines") or []}
+    seen: dict[str, str] = {}
+    for b in st.get("buses") or []:
+        for role, i in b.get("pins") or []:
+            if i not in every:
+                raise ValueError(f"{i}: the device has no such channel")
+            if i not in name:
+                raise ValueError(f"{i} ({role.upper()}) is not taken")
+            if i in seen:
+                raise ValueError(f"{i} is in two buses ({seen[i]}, {b['protocol']})")
+            seen[i] = b["protocol"]
+    args.source = args.source or st.get("source") or None
+    if lines:
+        args.channels = ",".join(f"{name[x['id']]}={x['id']}" for x in lines)
+    if analog:
+        args.analog = ",".join(f"{name[x['id']]}={x['id']}" for x in analog)
+    rate = int(st.get("rate_hz") or 1_000_000)
+    mode = st.get("mode") or "OneShot"
+    modes = {"OneShot": "oneshot", "Repeat": "repeat", "Stream": "stream"}
+    if mode not in modes:
+        raise ValueError(f"--preset: mode {mode} (the Rust engine's wireskein-rs capture --preset takes it)")
+    args.mode = modes[mode]
+    length = st.get("length") or {"Samples": 100_000}
+    secs = length.get("Seconds")
+    samples = int(length["Samples"]) if "Samples" in length else round(max(float(secs), 0.0) * rate)
+    args.rate = str(rate)
+    if args.mode == "stream":
+        args.duration = f"{secs if secs is not None else samples / rate:g}s"
+    else:
+        args.samples = str(samples)
+    if args.mode == "repeat":
+        args.segments = int(st.get("segments") or 2)
+    t = st.get("trigger")
+    if t and args.mode != "stream":
+        if t["line"] not in name:
+            raise ValueError(f"--preset: the trigger's line {t['line']} is not taken")
+        volts = st.get("trigger_volts") if any(x["id"] == t["line"] for x in analog) else None
+        args.trigger = f"{name[t['line']]}:{t['kind']}" + (f":{volts}" if volts is not None else "")
+        if st.get("pretrigger"):
+            args.pretrigger = str(int(st["pretrigger"]))
+    if st.get("threshold_v") is not None:
+        args.threshold = float(st["threshold_v"])
+    args.on_loss = "stop" if st.get("on_loss_stop", True) else "continue"
+    for k, v in (st.get("options") or {}).items():
+        if k == "arm_now":
+            args.arm = "now" if v else "pretrigger"
+        elif k == "timeout_s" and not args.timeout_given:
+            args.timeout = float(v)
+        elif k == "glitch_filter_ns":
+            args.glitch_filter = int(v)
+        elif k != "timeout_s":
+            raise ValueError(f"--preset: the device's setting {k} (the Rust engine's wireskein-rs capture --preset "
+                             f"takes it)")
+
+
+def preset_entries(st: dict) -> dict:
+    """The recording's entries a preset's form gives a capture (crates/wireskein-view plan::entry_files): what to
+    measure as analysis hints (view/hints.json) and the pass conditions (view/conditions.json)."""
+    from . import summary
+    names = {x["id"]: str(x.get("name") or x["id"]).strip() for x in st.get("lines") or []}
+    pins, buses = {}, []
+    for b in st.get("buses") or []:
+        roles = [(r, names.get(i, i)) for r, i in b.get("pins") or []]
+        if not roles:
+            continue
+        bus = {"protocol": b["protocol"], "pins": dict(sorted(roles))}
+        f = b.get("speed")
+        key = {"uart": "baud", "i2c": "freq_hz", "can": "bitrate"}.get(b["protocol"])
+        if key and isinstance(f, (int, float)) and f > 0:
+            bus["params"] = {key: round(f) if key == "baud" else float(f)}
+        buses.append(bus)
+        for r, line in roles:
+            pins[line] = {"protocol": b["protocol"], "role": r, **({"baud": bus["params"]["baud"]}
+                                                                    if key == "baud" and "params" in bus else {})}
+    out = {}
+    if pins:
+        out["view/hints.json"] = {"format": "wireskein-view-hints/1",
+                                  "hints": {"buses": buses, "pins": dict(sorted(pins.items()))}}
+    c = {k: True for k in summary.CONDITIONS if (st.get("conditions") or {}).get(k)}
+    if c:
+        out["view/conditions.json"] = {"format": summary.CONDITIONS_FORMAT, "conditions": c}
+    return out
+
+
 def capture_cmd(args) -> None:
     from . import sources
+    preset = None
+    if args.preset and not args.list:
+        args.timeout_given = args.timeout is not None
+        preset = preset_settings(args.preset, args.preset_name)
+        _preset_args(args, preset)
+    elif args.preset_name:
+        raise SystemExit(_usage_error("capture", "argument --preset-name: with --preset"))
+    if args.timeout is None:
+        args.timeout = 10.0
+    args.on_loss = args.on_loss or "stop"
+    args.arm = args.arm or "pretrigger"
     if args.list:
         from . import _rust
         kind = args.source.split(":", 1)[0] if args.source else None
@@ -603,6 +740,10 @@ def capture_cmd(args) -> None:
         resolution=sources.parse_resolution(args.channels or ""), fast=sources.parse_fast(args.fast), glitch_filter_ns=args.glitch_filter,
         threshold_v=args.threshold)
     out = sources.capture(args.source, req, args.output)
+    from . import _fileformat as fileformat
+    wsk = fileformat.sniff(out) == "wireskein"
+    for entry, doc in (preset_entries(preset) if preset and wsk else {}).items():
+        fileformat.put(out, entry, json.dumps(doc, indent=1))
     if args.note:
         from . import _fileformat as fileformat
         if fileformat.sniff(out) == "wireskein":
@@ -674,6 +815,13 @@ def capture_cmd(args) -> None:
         print(f"note: {len(odd)} of the {len(raw['parts'])} acquisitions came without a trigger (parts "
               f"{', '.join(map(str, odd[:8]))}{', ...' if len(odd) > 8 else ''}): the probe took them straight after "
               f"the one before", file=sys.stderr)
+    judged_ng = False
+    if preset and wsk and any((preset.get("conditions") or {}).get(k) for k in ("all_found", "no_errors", "no_loss")):
+        # the pass conditions: the recording summarised (with what to measure as its hints) and judged
+        from . import summary
+        s = _summary_of_file(Path(out), None, "saved", None)
+        print("\n".join(summary.text(s)))
+        judged_ng = summary.failed(s)
     if raw and not raw.get("complete", True):    # a loss is a failure (wireskein-format §3.4): kept, but said and exit 1
         for line in _loss_lines(raw):
             print(line, file=sys.stderr)
@@ -681,6 +829,8 @@ def capture_cmd(args) -> None:
             print("  the USB link was read one transfer at a time: pip install 'oep-client-python[usb-async]' "
                   "(queued reads ride out the host's pauses)", file=sys.stderr)
         print(f"{out}: kept what was taken; the capture failed", file=sys.stderr)
+        raise SystemExit(1)
+    if judged_ng:
         raise SystemExit(1)
 
 
@@ -746,6 +896,28 @@ def hint_or_saved(text: str | None, path) -> dict | None:
     return h
 
 
+def _summary_of_file(target: Path, part: int | None, hint: str | None, window) -> dict:
+    """A recording analysed (final mode: part `part`, or the first) and summarised, with the hints `hint` (as --hint
+    takes them, `saved` too); judged by the pass conditions it keeps (view/conditions.json, wireskein-format §5.12:
+    the capture's form asked them), the buses to measure being those its saved hints name."""
+    from . import summary
+    rec = summary.rec_of(target)
+    n, k = len(rec["ticks"]), part or 0
+    if k >= max(n, 1):
+        raise ValueError(f"{target}: no part {k} ({n} parts)")
+    hints = hint_or_saved(hint, target)
+    from .decode import analyze_file
+    doc = analyze_file(target, hints, "final", [], False, "protocol", window, None, None, False, {},
+                       k if n > 1 else None, None, None, None)
+    r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
+                          rec["channels"][k] if rec["channels"] else [], rec["lost"])
+    s = summary.of_document(r, doc)
+    c = summary.saved_conditions(target)
+    if c and any(c.values()):          # the pass conditions the capture's form gave it
+        summary.add_conditions(s, c, summary.expected_of_hints(saved_hints(target)))
+    return s
+
+
 def summary_cmd(args) -> None:
     """A recording analysed (final mode) or a test run verified, summarised (wireskein-summary/1)."""
     from . import summary
@@ -755,17 +927,7 @@ def summary_cmd(args) -> None:
         from . import verify
         s = summary.of_report(verify.verify(run))
     else:
-        rec = summary.rec_of(target)
-        n, k = len(rec["ticks"]), args.part or 0
-        if k >= max(n, 1):
-            raise ValueError(f"{target}: no part {k} ({n} parts)")
-        hints = hint_or_saved(args.hint, target)
-        from .decode import analyze_file
-        doc = analyze_file(target, hints, "final", [], False, "protocol", args.window, None, None, False, {},
-                           k if n > 1 else None, None, None, None)
-        r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
-                              rec["channels"][k] if rec["channels"] else [], rec["lost"])
-        s = summary.of_document(r, doc)
+        s = _summary_of_file(target, args.part, args.hint, args.window)
     if s.get("recording") and not s["recording"]["complete"]:
         _incomplete(target)
     print(export.dumps(s) if args.json else "\n".join(summary.text(s)))
@@ -1115,15 +1277,21 @@ def main() -> None:
                          "under it are not seen, so not judged: the width used goes to meta.probe.glitch_filter_ns); "
                          "a probe takes only the widths it has (a P4 / P4X: 25), another is refused when the "
                          "acquisition is configured")
-    cp.add_argument("--on-loss", choices=("stop", "continue"), default="stop",
+    cp.add_argument("--on-loss", choices=("stop", "continue"), default=None,
                     help="stream: when the probe drops data, stop there (default) or go on to the end; either way "
                          "what was taken is kept and the capture fails (exit 1)")
     cp.add_argument("--pretrigger", default=None,
                     help="samples kept before the trigger (with --soft-trigger: or a time, 20us)")
-    cp.add_argument("--arm", choices=("pretrigger", "now"), default="pretrigger",
+    cp.add_argument("--arm", choices=("pretrigger", "now"), default=None,
                     help="look for the trigger once the pretrigger is there (default: always that many samples before "
                          "it) or at once (an early trigger leaves fewer; OEP trigger_opts arm 0)")
-    cp.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for the capture")
+    cp.add_argument("--timeout", type=float, default=None, help="seconds to wait for the capture (default 10)")
+    cp.add_argument("--preset", default=None, metavar="FILE",
+                    help="capture as a preset of the app's presets file says (its device unless --source, its lines, "
+                         "rate, length, mode and trigger; what to measure and the pass conditions kept in the "
+                         "recording and judged, exit 1 when they fail: docs/tutorial.md §7)")
+    cp.add_argument("--preset-name", default=None, metavar="NAME",
+                    help="--preset: the preset of that name (needed when the file has more than one)")
     cp.add_argument("--note", default=None, help="a note stored with the capture")
     cp.add_argument("--threshold", type=_volts, default=None, metavar="VOLTS",
                     help="the logic threshold, for a device that sets one (the Rust drivers; e.g. 1.4 or 1.4V)")

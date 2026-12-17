@@ -203,6 +203,70 @@ def of_report(rep: dict) -> dict:
     return {"format": FORMAT, "verdict": verdict_of_report(rep)}
 
 
+CONDITIONS_FORMAT = "wireskein-view-conditions/1"
+CONDITIONS = ("all_found", "no_errors", "no_loss")
+
+
+def saved_conditions(path) -> dict | None:
+    """The pass conditions a recording keeps (view/conditions.json, docs/wireskein-format.md §5.12), each key a
+    bool; None when it keeps none (or not of a format this version reads)."""
+    import json
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            v = json.loads(z.read("view/conditions.json"))
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+        return None
+    if not (isinstance(v, dict) and v.get("format") == CONDITIONS_FORMAT and isinstance(v.get("conditions"), dict)):
+        return None
+    return {k: v["conditions"].get(k) is True for k in CONDITIONS}
+
+
+def expected_of_hints(h) -> list[tuple[str, list[str]]]:
+    """The buses to measure in an analyze hints object (view/hints.json's `buses`): (protocol, its lines sorted)."""
+    out = []
+    for b in (h.get("buses") or []) if isinstance(h, dict) else []:
+        if isinstance(b, dict) and isinstance(b.get("protocol"), str) and isinstance(b.get("pins"), dict):
+            out.append((b["protocol"], sorted(x for x in b["pins"].values() if isinstance(x, str))))
+    return out
+
+
+def _verdict_add(v: dict, ok: bool, check: str, reason: str) -> None:
+    if ok:
+        v["ok"] += 1
+        return
+    v["ng"] += 1
+    if len(v["failed"]) < MAX_LISTED:
+        v["failed"].append({"path": "conditions", "check": check, "capture": None, "reason": reason})
+    else:
+        v["failed_more"] = v.get("failed_more", 0) + 1
+
+
+def add_conditions(s: dict, c: dict, expected: list) -> None:
+    """The pass conditions (docs/tutorial.md §4.2 step 4) judged into the summary's verdict, path "conditions"
+    (the view's add_conditions): all_found (each bus to measure found, confirmed or likely, on its lines: a check
+    each; with none listed, a bus found at all), no_errors (no bus with an item that failed its checks), no_loss
+    (the recording complete)."""
+    v = s.get("verdict") or {"ok": 0, "ng": 0, "unchecked": 0, "measured": 0, "notices": 0, "failed": []}
+    bs = s.get("buses")
+    found = [b for b in bs or [] if b["verdict"] in ("confirmed", "likely")]
+    if bs is not None:
+        if c.get("all_found"):
+            if not expected:
+                _verdict_add(v, bool(found), "all_found", "" if found else "no bus found")
+            for protocol, lines in expected:
+                ok = any(b["protocol"] == protocol and all(x in b["roles"].values() for x in lines) for b in found)
+                _verdict_add(v, ok, "all_found", "" if ok else f"{protocol} ({', '.join(lines)}) not found")
+        if c.get("no_errors"):
+            bad = [f"{b['protocol']} ({' '.join(f'{r}={x}' for r, x in b['roles'].items())}) {b['errors']}"
+                   for b in bs if b["errors"] > 0]
+            _verdict_add(v, not bad, "no_errors", f"decoding errors: {', '.join(bad)}" if bad else "")
+    if c.get("no_loss"):
+        complete = bool((s.get("recording") or {}).get("complete", True))
+        _verdict_add(v, complete, "no_loss", "" if complete else "data lost")
+    s["verdict"] = v
+
+
 def failed(s: dict, allow_unchecked: bool = False) -> bool:
     """Whether it fails: data lost, or a verdict with an NG (or a check not made, unless allowed)."""
     r, v = s.get("recording"), s.get("verdict")

@@ -153,6 +153,8 @@ pub fn capture(args: &[String]) -> ExitCode {
             "--note",
             "-o",
             "--output",
+            "--preset",
+            "--preset-name",
         ],
         flags: &["--list"],
         lists: &[],
@@ -167,9 +169,34 @@ pub fn capture(args: &[String]) -> ExitCode {
     if a.has("--list") {
         return list(a.get("--source"));
     }
-    let Some(source) = a.get("--source") else {
+    if a.get("--preset-name").is_some() && a.get("--preset").is_none() {
+        return usage_error("capture", "argument --preset-name: with --preset");
+    }
+    // --preset: the app's form (its device unless --source names another)
+    let preset = match a.get("--preset").map(|f| preset_settings(f, a.get("--preset-name"))) {
+        None => None,
+        Some(Ok(s)) => Some(s),
+        Some(Err(e)) => return fail(&e),
+    };
+    if preset.is_some()
+        && let Some(o) = PRESET_NOT_WITH.iter().find(|o| a.get(o).is_some())
+    {
+        return usage_error(
+            "capture",
+            &format!(
+                "argument {o}: not with --preset (the preset's form is used; give --source, -o, --note, --fast, --timeout)"
+            ),
+        );
+    }
+    let Some(source) = a
+        .get("--source")
+        .or(preset.as_ref().map(|s| s.source.as_str()))
+        .filter(|s| !s.is_empty())
+    else {
         return usage_error("capture", "the following arguments are required: --source, -o/--output");
     };
+    let source = source.to_string();
+    let source = source.as_str();
     let Some(output) = a.get("--output").or(a.get("-o")) else {
         return usage_error("capture", "the following arguments are required: -o/--output");
     };
@@ -204,16 +231,52 @@ pub fn capture(args: &[String]) -> ExitCode {
             ));
         }
     };
-    if kind != "oep" {
-        return match run(&a, source, &registry, Path::new(output)) {
-            Ok(code) => code,
-            Err(e) => fail(&e),
-        };
-    }
-    let _ = address;
-    match run(&a, source, &registry, Path::new(output)) {
+    let _ = (kind, address);
+    match run(&a, source, &registry, Path::new(output), preset.as_ref()) {
         Ok(code) => code,
         Err(e) => fail(&e),
+    }
+}
+
+/// The options a preset's form gives (refused beside --preset).
+const PRESET_NOT_WITH: &[&str] = &[
+    "--channels",
+    "--analog",
+    "--analog-rate",
+    "--analog-samples",
+    "--rate",
+    "--samples",
+    "--trigger",
+    "--mode",
+    "--segments",
+    "--duration",
+    "--glitch-filter",
+    "--on-loss",
+    "--pretrigger",
+    "--soft-trigger",
+    "--post",
+    "--arm",
+    "--threshold",
+];
+
+/// The form of a preset of the app's presets file (`{"wireskein_presets": 1, "presets": [{"name", "settings"}]}`,
+/// exported from the capture panel): the one named, or the only one.
+pub fn preset_settings(file: &str, name: Option<&str>) -> Result<wireskein_view::capture::Settings, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("--preset {file}: {e}"))?;
+    let ps = wireskein_view::capture::presets_from_text(&text).map_err(|e| format!("--preset {file}: {e}"))?;
+    let names = || ps.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ");
+    match name {
+        Some(n) => ps
+            .iter()
+            .find(|p| p.name == n)
+            .map(|p| p.settings.clone())
+            .ok_or_else(|| format!("--preset-name {n}: not in {file} (it has {})", names())),
+        None if ps.len() == 1 => Ok(ps[0].settings.clone()),
+        None => Err(format!(
+            "--preset {file}: {} presets ({}): choose one with --preset-name",
+            ps.len(),
+            names()
+        )),
     }
 }
 
@@ -235,7 +298,8 @@ fn list(kind: Option<&str>) -> ExitCode {
     }
 }
 
-fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Path) -> Result<ExitCode, String> {
+/// The request the options make (no preset).
+fn args_request(a: &Args) -> Result<Request, String> {
     let (chans, resolution) = parse_channels(a.get("--channels").unwrap_or(""))?;
     let logic = !chans.is_empty();
     let soft = a.get("--soft-trigger");
@@ -370,6 +434,31 @@ fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Pat
                 .map_err(|_| format!("argument --glitch-filter: invalid int value: '{s}'"))
         })
         .transpose()?;
+    Ok(req)
+}
+
+fn run(
+    a: &Args,
+    source: &str,
+    registry: &wireskein_capture::Registry,
+    out: &Path,
+    preset: Option<&wireskein_view::capture::Settings>,
+) -> Result<ExitCode, String> {
+    let mut req = match preset {
+        // the request the app makes of the form (the core's), the link's options from here
+        Some(s) => {
+            let mut r = wireskein_view::capture::request_of(s, None, wireskein_view::Lang::En).map_err(|p| p.text)?;
+            r.fast = parse_fast(a.get("--fast"))?;
+            if let Some(t) = a.get("--timeout") {
+                r.timeout_s = t
+                    .parse::<f64>()
+                    .map_err(|_| format!("argument --timeout: invalid float value: '{t}'"))?;
+            }
+            r
+        }
+        None => args_request(a)?,
+    };
+    let stream = req.mode == Mode::Stream;
     if stream {
         let full = std::path::absolute(out).map_err(|e| e.to_string())?;
         req.spool_dir = full.parent().map(PathBuf::from);
@@ -385,9 +474,12 @@ fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Pat
     let mut extra = Map::new();
     extra.insert("source".into(), json!(source));
     extra.insert("requested_rate".into(), json!(req.rate_hz));
+    // what to measure and the pass conditions, as the app keeps them in a capture (view/hints.json,
+    // view/conditions.json)
+    let extras = preset.map(wireskein_view::plan::entry_files).unwrap_or_default();
     let written = wireskein_capture::to_capture(&got, &extra)
         .map_err(|e| err_text(&e))
-        .and_then(|cap| wireskein_io::write::write(out, &cap, &[]));
+        .and_then(|cap| wireskein_io::write::write(out, &cap, &extras));
     if let Some(d) = &got.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -401,7 +493,19 @@ fn run(a: &Args, source: &str, registry: &wireskein_capture::Registry, out: &Pat
     {
         wireskein_io::attach::note(out, &J::from(n), &[]).map_err(|e| e.to_string())?;
     }
-    Ok(say(out, &req, &got, wsk))
+    let code = say(out, &req, &got, wsk);
+    // the pass conditions: the recording summarised (with what to measure as its hints) and judged
+    if let Some(s) = preset.filter(|s| s.conditions.any() && wsk) {
+        let sum = crate::summary::of_file(out, None, Some("saved"), None)?;
+        for line in sum.text() {
+            println!("{line}");
+        }
+        let _ = s;
+        if sum.failed(false) {
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    Ok(code)
 }
 
 fn num(v: &J) -> f64 {
