@@ -23,12 +23,12 @@ WireSkein finds which channels carry which protocol by itself (the buses found),
 
 | Device | How | Roughly |
 | --- | --- | --- |
-| The demo device (`demo:buses`) | No hardware: the app makes UART, I2C and SPI signals itself | To learn the app first |
+| The demo device | No hardware: the app makes UART, I2C and SPI signals itself | To learn the app first |
 | An OEP probe | A board with [Open Embedded Probe](https://github.com/Open-Embedded-Probe/oep-spec) firmware (an ESP32-P4 and others). Plugged in over USB, it shows in the device list | An ESP32-P4: 20 MS/s on 16 lines, 40 MS/s on 8, 160 MS/s on 2 |
 | A WeAct CH32H417 board | With OEP firmware, used as an OEP probe | Streaming on up to 16 lines (6.25-200 MS/s) |
 | A logic analyzer sigrok supports | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel boards with a Cypress FX2 (fx2lafw), Kingst LA2016, DreamSourceLab DSLogic and more) show in the device list | An fx2lafw board: about 24 MS/s on 8 lines |
 
-- For sigrok's devices, put `sigrok-cli` on PATH, or add a vendor's build of it by its full path in the Capture panel's *sigrok-cli programs* ([adding a capture device](devices.md) §5). A sigrok device captures one-shot only.
+- For sigrok's devices, put `sigrok-cli` on PATH, or add a vendor's build of it by its full path in the capture's *sigrok-cli programs* ([adding a capture device](devices.md) §5). A sigrok device captures one-shot only.
 - An OEP probe lets each test choose the pins it captures, with no change to wiring or firmware. A board with analog inputs records voltages alongside.
 
 ### 2.2 How many channels
@@ -56,14 +56,18 @@ Aim for **10 samples in the shortest time you look at (T)**, 5 at least (more in
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 
-When the rate falls short, WireSkein reads as far as it can and says it fell short, with the rate to use (§6.3). It does not misread in silence.
+There is no need to work it out: choose *What to measure* when you capture, and the app sets the rate by this rule (§4.2). A capture taken short of the rate is read as far as it goes, and the summary says it fell short and what rate to use (§6.1). It does not misread in silence.
 
 ## 3. Getting ready
 
 ### 3.1 Installing the app
 
-- **The desktop app**: unpack the `wireskein-rs-VERSION-TARGET` archive from a GitHub release (.zip on Windows, .tar.gz on Linux and macOS) and start `wireskein-gui` in it. Nothing to install. The same archive holds the command line, `wireskein-rs`.
-- **With Python**: `pip install wireskein` gives the `wireskein` command line and a web app in the browser (`wireskein gui`). The web app is for looking at recordings; capture from a device with the desktop app.
+From a GitHub release, choose what suits you.
+
+- **An installer**: a setup (`.msi`) on Windows, a disk image (`.dmg`) on macOS, a package (`.deb`) or an AppImage on Linux. Once installed, double-clicking a `.wireskein`, `.sr` or `.vcd` file opens it in WireSkein; with the app already open, it opens in a tab of that app rather than in a new window.
+- **The portable app**: unpack the `wireskein-VERSION-TARGET-portable` archive (.zip on Windows, .tar.gz on Linux and macOS) and start `wireskein-gui` in it. Its settings stay in the `wireskein-config` folder beside it, so it can live on a USB stick; it writes nothing to the PC.
+
+Both hold the command line, `wireskein-rs`. With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).
 
 ### 3.2 Wiring
 
@@ -76,43 +80,71 @@ Long wires can add pulses that are not there (reflections, crosstalk). Keep them
 
 ## 4. Capturing
 
-The example is `demo:buses`, which needs no hardware. With a device, pick yours in the device list instead.
+### 4.1 The start screen
 
-1. Start `wireskein-gui`. At first it says *No recording open*.
-2. Press *● Capture* on the top bar, or open the *Capture* tab at the top right. Opening the Capture panel looks for the devices connected.
-3. Choose a device in the *Devices* list. For the demo, type `demo:buses` in *Source* and press *Open*. A device plugged in later shows after *List again*.
-4. An opened device shows the form.
-   - **Lines**: tick the channels to use and name them as they are to be recorded (`SCL`, `SDA`, ...). Names make the results easier to read.
+`wireskein-gui` opens on its start screen.
+
+- **New capture** (F5): on to the capture's settings.
+- **Open a file** (Ctrl+O): open a recording (§5).
+- **Try the demo**: on to the capture's settings with the demo device, no hardware needed.
+
+Below them are the devices connected, the files opened lately and the presets kept. A device plugged in shows in the list at once.
+
+The example here is *Try the demo*. With a device, press *New capture* and choose yours in the device list.
+
+### 4.2 The capture's settings
+
+The capture's settings come in four steps, top to bottom.
+
+1. **Device**: choose the device to use. The list gives each one's channels and highest rate. The device used last time, if connected, is chosen already.
+2. **What to measure**: add what you want to measure.
+   - *+ Add* a protocol (UART, I2C, SPI, ...) and, if you know it, its speed (the baud rate or the clock's frequency).
+   - The app gives it free channels and names its lines (`SCL`, `SDA`, ...). Change the channels to match your wiring.
+   - Not knowing what is there, leave it at *Automatic (find them)*: choose the channels only, and the analysis finds the buses after the capture.
+   - With the demo, the four buses the demo device sends (a UART on D0, an I2C on D1 and D2, an SPI on D3-D6, a UART on D7) are there already.
+3. **Capture settings**:
+   - **Rate**: set from *What to measure* by §2.3's rule (10 / T). Where the device cannot reach it, the highest it can; a bus left under 5 / T shows ▲ and why. You can change it by hand.
    - **Mode**: *One-shot* (one capture of the length set) is enough to start. *Stream* captures for a long time.
-   - **Rate**: as §2.3 says; 1 MS/s or more for `demo:buses`.
    - **Length**: in samples or seconds. Try 0.1 to 1 s at first.
    - **Trigger**: to start at a given change. *none (at once)* will do at first.
    - **Threshold**: the voltage between 0 and 1, where the device lets you set it.
-   - **Write to**: left empty, the capture stays in memory, to be saved after.
-   - A field with a problem shows ▲ and why. *Start* stays off until it is put right.
-5. Press *Start* (F5). While it runs it shows the bytes received and the data waiting to be written. It stops at the length set; *Stop* (Shift+F5) stops it sooner.
-6. When it ends, the recording opens with its waveform, and the analysis starts by itself.
+4. **Pass conditions (optional)**: to have the result passed or failed.
+   - Tick *Everything to measure is found*, *No decoding errors*, *No data lost*.
+   - With conditions, the summary says *Passed* or *Failed*, and which condition failed.
 
-A form you use often can be kept as a named preset (*Presets*). Ctrl+F5 takes the same capture again.
+A field with a problem shows ▲ and why; *Start* stays off until it is put right. A form you use often can be kept as a named preset (*Presets*), what to measure and the pass conditions with it.
+
+### 4.3 Capturing
+
+Press *Start* (F5). While it runs, the waveform scrolls by and it shows the bytes received and the data waiting to be written. It stops at the length set; *Stop* (Shift+F5) stops it sooner. Ctrl+F5 takes the same capture again.
+
+When it ends, the recording opens, the analysis starts by itself, and the summary comes to the front (§6.1). The protocols, channels and speeds given in *What to measure* go into the recording as analysis hints.
 
 ## 5. Opening a recording
 
-To look at a recording you have, choose it with *Open* (Ctrl+O) or drop the file on the window: WireSkein recordings (`.wireskein`), sigrok's (`.sr`) and VCD (`.vcd`). A test run a test recorded (its folder or `run.json`) opens too. The recent files show while no recording is open.
+To look at a recording you have, choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the window, or double-click it: WireSkein recordings (`.wireskein`), sigrok's (`.sr`) and VCD (`.vcd`). A test run a test recorded (its folder or `run.json`) opens too.
 
-A recording opened is analyzed by itself, as a capture is.
+A recording opened is analyzed by itself and its summary comes to the front, as with a capture.
 
 ## 6. Reading the results
 
-### 6.1 Buses found
+### 6.1 The summary
 
-The *Buses found* panel shows each bus found. For `demo:buses`, these four:
+The *Summary*, at the front after a capture or an open, puts what was found on one page.
+
+- **Recording**: its length, rate and channels; data lost, where and how much, if any.
+- **Buses found**: each bus's protocol, channels, how sure it is, its frames, its errors and what could not be read.
+- **Reading**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
+- **Pass or fail**: with pass conditions, passed or failed, and which condition failed.
+
+For `demo:buses` it shows these four buses confirmed, with no errors and no data lost:
 
 - a UART on D0 (115200 bps, `Hello, wireskein!`)
 - an I2C on D1 and D2 (100 kHz, a write to address 0x50 and a read of 2 bytes)
 - an SPI on D3-D6 (mode 0, a flash's JEDEC id read)
 - a UART on D7 (57600 bps, `OK`)
 
-Each bus says how sure it is.
+How sure a bus is shows as one of three:
 
 | Shown | Meaning |
 | --- | --- |
@@ -120,29 +152,31 @@ Each bus says how sure it is.
 | likely | It looks like that protocol, but there is not enough to be sure (a short recording, few frames) |
 | ambiguous | Another reading fits as well |
 
-Each bus shows its errors and what could not be read, as counts.
+A click on a row of the summary takes the waveform and the results there.
 
 ### 6.2 Reading what it carries
 
 - **Results**: what was decoded (frames, bytes, characters) in time order. Choosing a row moves the waveform there.
 - **Waveform**: the decoded annotations over the lines. The wheel zooms, a drag moves it, the F key shows all.
+- **Buses found**: each bus in detail, with the buttons that change how it is read.
 - **Measure**: the time, period, pulse width and so on where the pointer is.
 
 ### 6.3 When it does not read well
 
-WireSkein tells what it could not read instead of filling it in with a guess.
+WireSkein does not fill in with a guess: the summary says what it could not read, and why.
 
-- **The rate falls short, or noise**: *Buses found* shows how many frames were not read or were restored. Why (a clock too fast, the rate needed, the share of glitches and ringing) is given for now by the command line, `wireskein-rs analyze RECORDING`, a line for each bus ([capturing](capturing.md) §1). Capture again faster if the rate fell short; shorten the wires and run GND close by for noise.
+- **The rate fell short**: it gives the rate needed. *Capture again at this rate* puts that rate in the capture's settings.
+- **Much noise**: it names the channels with many glitches or much ringing. Shorten the wires, run GND close by.
 - **Data lost**: a capture that lost data on the way is a failure; what came is kept. Take fewer channels or a lower rate, or lighten the PC's load, and capture again.
-- **Read as another protocol**: *Not this* on a bus analyzes again without that reading. *It is…* lets you give the protocol, channels and baud rate by hand. *One bus* makes the channels chosen one bus.
+- **Read as another protocol**: in *Buses found*, *Not this* on the bus analyzes again without that reading. *It is…* lets you give the protocol, channels and baud rate by hand. *One bus* makes the channels chosen one bus. What you give stays in the recording, and *Use for the next capture* puts it in the capture's *What to measure*.
 
 ### 6.4 Saving
 
-A capture kept in memory is saved as `.wireskein` with *Save as…* in the Capture panel once it ends. With *Write to* set before it starts, it is written to that file when it ends. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
+*Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory asks where on its first save. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
 
 ## 7. Next steps
 
-- **The command line and CI**: `wireskein-rs capture` and `wireskein analyze` run the same capture and analysis automatically. In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
+- **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is. In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
 - **Having an AI agent use it**: through the MCP server (`wireskein mcp`) or the desktop app's local API, an AI agent captures, analyzes and checks. → [Guide for AI agents](ai-guide.md)
 - **Pass or fail in tests**: write what the wire should show (a 1 kHz square wave, an I2C write to 0x42) and check the recording against it. → [Checking captures in tests](capture-test-guide.md)
 - **A protocol of your own**: add your own frames on UART and the like with a definition file. → [Protocols of your own](protocols.md)
