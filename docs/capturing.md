@@ -131,8 +131,8 @@ Nothing it does is a guess: each is told where it was done, and anything else is
 | A lone line's or a pair's pulses far shorter than its usual runs (spikes, bounces at its edges), for the pulse-width protocols (CEC, S/PDIF, DALI, DCC, SENT, J1850, SWIM, USB PD, DHT, Wiegand, USB, cJTAG) | Read as it is and with pulses under a quarter of its median run (2-64 samples) left out; the reading that holds wins | `params.deglitch` (the width left out, in samples) |
 | Activity no frame reads | — | `uninterpreted` |
 
-On 4 KiB flashed by a LinkE at 50 MS/s, 174 of 3026 frames a clock short read so, each one a 160 MS/s capture of the
-same reads gives too; restoring at the most likely place alone misread 15 % of them. Capture fast enough instead.
+On 4 KiB flashed by a LinkE at 50 MS/s, 3026 frames were a clock short and 174 of them were restored so, each one as a
+160 MS/s capture of the same writes reads it; restoring at the most likely place alone misread 15 % of them. Capture fast enough instead.
 
 ## 5. A trigger decided on the host
 
