@@ -11,6 +11,7 @@ WireSkein の使い方の概要は、リポジトリの [README](../README.ja.md
 | [設計上の決定と理由](design.ja.md) | バージョンと互換性、実装言語、デコードの段階と判定、チェックの仕組み、評価 |
 | [WireSkein のファイル形式](wireskein-format.ja.md) | `.wireskein` の仕様: コンテナ、`capture.json`、チャンネルの `encoding`、添付ファイル、メモ、マーカー、注釈、`.sr` や VCD との関係 |
 | [テスト実行の形式](run-format.ja.md) | 記録したテスト実行（`run.json`）とチェック結果 |
+| [上級者向けの手引き: 波形を見ずに取り込み・解析・合否判定を回す](guide-advanced.ja.md) | チュートリアルを終えた人向け: 2 つのコマンドライン、取り込み、解析、JSON と終了コードの読み方、合否判定、Python、CI（pytest、JUnit、GitHub Actions）、流れの例、AI エージェント（MCP、ローカル API）、GUI に戻る場面 |
 | [コマンドラインと Python API](interface.ja.md) | `wireskein` と `wireskein-rs`（サブコマンド、オプション、終了コード、標準出力と標準エラー出力、環境変数、両者の違い）と、公開している Python モジュール。それぞれに安定版か暫定版か（1.0 に向けた案）を示します |
 | [解析結果の形式](analysis-format.ja.md) | `wireskein-analysis/1`: `decode` と `analyze` が出力するもの |
 | [独自の解析を追加する](extending.ja.md) | WireSkein にないもの（プロトコル、定義、デバイス定義、マーカー書式、チェック、テスト独自の合否）をどの方法で追加するか、どの追加でも守ること、結果をビューアに表示する方法 |

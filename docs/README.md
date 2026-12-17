@@ -11,6 +11,7 @@ The repository's [README](../README.md) gives an overview of using WireSkein. Th
 | [Design decisions and reasons](design.md) | Versions and compatibility, implementation language, the decoding stages and verdicts, how checks work, evaluation |
 | [The WireSkein file format](wireskein-format.md) | The `.wireskein` specification: container, `capture.json`, channel `encoding`s, attachments, notes, markers, annotations, relation to `.sr` and VCD |
 | [The run format](run-format.md) | Recorded test runs (`run.json`) and check results |
+| [Advanced guide: capture, analyse and judge without the waveform](guide-advanced.md) | For those past the tutorial: the two command lines, capturing, analysing, reading the JSON and the exit codes, verdicts, Python, CI (pytest, JUnit, GitHub Actions), whole flows, AI agents (MCP, the local API), and when to go back to the GUI |
 | [The command line and the Python API](interface.md) | `wireskein` and `wireskein-rs` (subcommands, options, exit codes, stdout and stderr, environment variables, where the two differ) and the public Python modules, each marked stable or provisional (a proposal for 1.0) |
 | [The analysis format](analysis-format.md) | `wireskein-analysis/1`: what `decode` and `analyze` write |
 | [Analyses of your own](extending.md) | Which way to add what WireSkein does not have (protocols, definitions, device packs, marker dialects, checks, a test's own verdicts), what every addition follows, results in the viewer |
