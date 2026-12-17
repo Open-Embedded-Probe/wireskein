@@ -288,12 +288,14 @@ impl Spool {
     }
 
     /// Whether a part opened now is written as it comes and made into its lines' bits at the end (oep-client-python's
-    /// acquire._Spool since d58d117; `Shape::split_after`, `WIRESKEIN_CAPTURE_FLOW=split=after`): a stream on disk of
-    /// whole-byte samples, with no watcher and no software trigger (both take each line's bits as the stream comes).
-    /// Its work while the stream runs is a write only. Not the default: the lines' bits made as the stream comes
-    /// (`packed::columns`, about 620 MB/s on one core of a loaded host) wrote as much while it ran, and a busy host's
-    /// disk, not the making, held both back (demo, 16 lines streamed at 133-200 MS/s: as much lost or more, and the
-    /// split after the stream 17-46 s).
+    /// acquire._Spool since d58d117; `Shape::split_after`, the default, `WIRESKEIN_CAPTURE_FLOW=split=stream` the
+    /// other way): a stream on disk of whole-byte samples, with no watcher and no software trigger (both take each
+    /// line's bits as the stream comes). Its work while the stream runs is a write only; the split after it ends
+    /// costs time (`flow.split_ms`, 6-10 s for 6 s of 16 lines at 133-160 MS/s) and, while a part is split, room for
+    /// it twice (its samples and its lines' bits). The default since a WeAct LA V2 (16 lines, 6 s, load 4-8) kept as
+    /// much or more with it in every case: on tmpfs 160 MS/s 100 % against 92-99.9 %, 200 MS/s 93 % against
+    /// 62-83 %; on disk 133 MS/s 98.3 % against 86.6 %. The demo device on a host loaded 9-27 had not shown it
+    /// (its samples made on the same host, its disk's writeback the bound either way).
     fn raw_first(&self) -> bool {
         self.flow.as_ref().is_some_and(|f| f.shape.split_after)
             && self.dir.is_some()
@@ -770,7 +772,6 @@ impl Spool {
         let io = |p: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
         for (raw, n, outs) in std::mem::take(&mut self.to_split) {
             let t = Instant::now();
-            let mut src = std::fs::File::open(&raw).map_err(|e| io(&raw, e))?;
             let mut dst = outs
                 .iter()
                 .map(|p| {
@@ -779,20 +780,23 @@ impl Spool {
                         .map_err(|e| io(p, e))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let mut buf = vec![0u8; SPLIT_SAMPLES * b];
-            let mut left = n as usize;
-            while left > 0 {
-                let k = left.min(SPLIT_SAMPLES);
-                std::io::Read::read_exact(&mut src, &mut buf[..k * b]).map_err(|e| io(&raw, e))?;
-                for (d, col) in dst.iter_mut().zip(packed::columns(&buf[..k * b], width, &pos, k)) {
-                    d.write_all(&col)?;
+            {
+                // closed before it is removed (Windows does not remove an open file)
+                let mut src = std::fs::File::open(&raw).map_err(|e| io(&raw, e))?;
+                let mut buf = vec![0u8; SPLIT_SAMPLES * b];
+                let mut left = n as usize;
+                while left > 0 {
+                    let k = left.min(SPLIT_SAMPLES);
+                    std::io::Read::read_exact(&mut src, &mut buf[..k * b]).map_err(|e| io(&raw, e))?;
+                    for (d, col) in dst.iter_mut().zip(packed::columns(&buf[..k * b], width, &pos, k)) {
+                        d.write_all(&col)?;
+                    }
+                    left -= k;
                 }
-                left -= k;
             }
             for d in dst.iter_mut() {
                 d.flush()?;
             }
-            drop(src);
             let _ = std::fs::remove_file(&raw);
             if let Some(f) = &self.flow {
                 f.split_us
@@ -1330,7 +1334,10 @@ mod tests {
         };
         let mut disk = mk(Some(&dir));
         assert!(!disk.raw_first());
-        let after = Arc::new(Flow::new(crate::flow::Shape::parse("split=after")));
+        // the default; `split=stream` makes the lines' bits as the stream comes
+        disk.flow = Some(Arc::new(Flow::new(crate::flow::Shape::parse("split=stream"))));
+        assert!(!disk.raw_first());
+        let after = Arc::new(Flow::new(crate::flow::Shape::parse("")));
         disk.flow = Some(after.clone());
         assert!(disk.raw_first());
         feed(&mut disk);

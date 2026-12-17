@@ -26,8 +26,8 @@ pub const FILE_BUFFER: usize = 1 << 20;
 /// taken it by; words separated by commas): `budget=MIB` the backlog's
 /// bound (the host's room is its user's to give), and for a bench comparing shapes `counts` (the first shape of §37),
 /// `buffer=KIB` (a spool file's buffer), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written on a
-/// thread of their own), `split=after` (a stream on disk written as it came, made into its lines' bits after it
-/// ends: `Spool::raw_first`).
+/// thread of their own), `split=stream` (a stream's lines' bits made as it comes, as before the default became
+/// `split=after`: a stream on disk written as it came, made into its lines' bits after it ends, `Spool::raw_first`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
     /// the transport's queue bounded at this many chunks and the spool's at that many pieces, each on its own,
@@ -39,7 +39,8 @@ pub struct Shape {
     pub spool_nice: i32,
     /// the spool's files written on a thread of their own
     pub writer: bool,
-    /// a stream written as it came, made into its lines' bits after it ends (`Spool::raw_first`)
+    /// a stream written as it came, made into its lines' bits after it ends (`Spool::raw_first`; the default,
+    /// `split=stream` the other way)
     pub split_after: bool,
 }
 
@@ -51,7 +52,7 @@ impl Default for Shape {
             file_buffer: FILE_BUFFER,
             spool_nice: 0,
             writer: false,
-            split_after: false,
+            split_after: true,
         }
     }
 }
@@ -82,6 +83,7 @@ impl Shape {
                 ("nice", Some(n)) => s.spool_nice = n as i32,
                 ("writer", _) => s.writer = true,
                 ("split", _) if v == "after" => s.split_after = true,
+                ("split", _) if v == "stream" => s.split_after = false,
                 _ => {}
             }
         }

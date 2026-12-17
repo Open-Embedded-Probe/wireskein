@@ -72,7 +72,7 @@
 | `WIRESKEIN_DEFINITIONS` | 両方 | 定義のディレクトリ。パスの区切り文字で区切る。`--definitions` がここに足す（分けて読むときの作業プロセスにも渡る） | S |
 | `WIRESKEIN_ENGINE` | `wireskein` | `python` でエンジンとすべての部分を Python の実装で動かす（`WIRESKEIN_RUST=none` と同じ）。`rust`（Rust のコアが組み込まれていれば既定） | P（二つの実装が並ぶ間の逃げ道） |
 | `WIRESKEIN_RUST` | `wireskein` | どの部分を Rust のコアにするか: 無し（組み込まれていれば全部）、`none`、`all`、または `engine`、`io`、`write`、`verify`、`analyze`、`decode`、`split`、`mark`、`states`、`survey`、`annotate`、`align`、`segments`、`note`、`attach`、`capture` のコンマ区切り（src/wireskein/_rust.py）。知らない名前は誤り | P（二つの比較と開発のため） |
-| `WIRESKEIN_CAPTURE_FLOW`（古い名前 `WIRESKEIN_OEP_FLOW`） | Rust の取り込み | ストリームの流れの形。例 `budget=MIB`（[取り込み機材](devices.ja.md)） | P |
+| `WIRESKEIN_CAPTURE_FLOW`（古い名前 `WIRESKEIN_OEP_FLOW`） | Rust の取り込み | ストリームの流れの形。例 `budget=MIB`、`split=stream`（[取り込み機材](devices.ja.md)） | P |
 | `WIRESKEIN_FIRMWARE_<KIND>`、`WIRESKEIN_FIRMWARE_DIR` | Rust の取り込み | 機材のファームウェアのファイルを探す場所（[取り込み機材](devices.ja.md)） | P |
 | `WIRESKEIN_I2CDB` | `wireskein`（Python のエンジン） | アドレスだけのデバイスの候補に使う I2CDeviceDB の `chips/` | P |
 | `WIRESKEIN_WEB_DIR` | `wireskein gui` | ビューアの別のビルド | P |

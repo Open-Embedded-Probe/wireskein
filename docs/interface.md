@@ -72,7 +72,7 @@ Common forms of values (S): `--pins A,B` (channel names, comma-separated, blanks
 | `WIRESKEIN_DEFINITIONS` | both | Definitions directories, separated by the path separator; `--definitions` adds to it (so a split read's worker processes have them) | S |
 | `WIRESKEIN_ENGINE` | `wireskein` | `python` runs the Python implementation of the engine and of every part (the same as `WIRESKEIN_RUST=none`); `rust` (the default where the Rust core is built) | P (a way out while the two implementations live side by side) |
 | `WIRESKEIN_RUST` | `wireskein` | Which parts are the Rust core's: unset (all, where built), `none`, `all`, or a comma list of `engine`, `io`, `write`, `verify`, `analyze`, `decode`, `split`, `mark`, `states`, `survey`, `annotate`, `align`, `segments`, `note`, `attach`, `capture` (src/wireskein/_rust.py). An unknown name is an error | P (for comparing the two and for development) |
-| `WIRESKEIN_CAPTURE_FLOW` (`WIRESKEIN_OEP_FLOW` the older name) | Rust capture | The shape of a stream's flow, e.g. `budget=MIB` ([devices](devices.md)) | P |
+| `WIRESKEIN_CAPTURE_FLOW` (`WIRESKEIN_OEP_FLOW` the older name) | Rust capture | The shape of a stream's flow, e.g. `budget=MIB`, `split=stream` ([devices](devices.md)) | P |
 | `WIRESKEIN_FIRMWARE_<KIND>`, `WIRESKEIN_FIRMWARE_DIR` | Rust capture | Where a device's firmware file is looked for ([devices](devices.md)) | P |
 | `WIRESKEIN_I2CDB` | `wireskein` (Python engine) | An I2CDeviceDB `chips/` folder for address-only device candidates | P |
 | `WIRESKEIN_WEB_DIR` | `wireskein gui` | Another build of the web app (a `web/dist`); without it, the wheel's, else a checkout's `web/dist` | P |
