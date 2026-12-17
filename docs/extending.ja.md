@@ -1,75 +1,75 @@
-# 独自の分析
+# 独自の解析を追加する
 
 [English](extending.md)
 
-WireSkein は、記録を、読み手が要るもの（そこにあるバス、そのメッセージ、試験が通ったか）に変えるので、サンプルそのものを読まずに済みます。組み込まれていないものは、次の 2 つのどちらかで足します。どちらも、自分のコードを WireSkein の中で動かしません。
+WireSkein は、取り込みデータを読み手が必要とする情報（そこにあるバス、そのメッセージ、テストが通ったかどうか）に変換するので、サンプルそのものを読む必要はありません。組み込まれていない機能は、次の 2 つのどちらかの方法で追加します。どちらの方法でも、独自のコードを WireSkein の中で実行することはありません。
 
-- **定義のディレクトリの表**: WireSkein が読むバスの上に乗るもの（自分のプロトコル、機器パック、マーカーの方言）。表は分析が書き出すものを読むので、バスの見つけ方に依らず、分析の形式を読むどのプログラムでも同じに動きます。
-- **文書化した形式の出入り**: 表で言えないものは、記録のファイルを入れ、分析と試験の判定を JSON で出し、自分のコードがそれを読みます。
+- **定義ディレクトリの表**: WireSkein が解読するバスの上に乗るもの（独自のプロトコル、デバイス定義、マーカー書式）に使います。表は解析がエクスポートする内容を読むので、バスをどの方法で検出したかに関係なく、また解析結果の形式を読むどのプログラムでも同じように動きます。
+- **文書化された形式での入出力**: 表で表現できないものに使います。取り込みファイルを入力すると、解析結果とテスト実行の合否が JSON で出力され、それを独自のコードで読みます。
 
-どちらでもないもの（WireSkein が読まないバス、線の符号、検査の種類、ファイルの形式）は、WireSkein 本体への要望です。提案してください。
+どちらでも扱えないもの（WireSkein が解読しないバス、信号線の符号化方式、チェックの種類、ファイル形式）は、WireSkein 本体への要望になります。提案してください。
 
-## 1. どれを使うか
+## 1. どの方法を使うか
 
-| したいこと | 使うもの | 詳しく |
+| やりたいこと | 使うもの | 詳細 |
 | --- | --- | --- |
-| UART、SPI、I2C に乗るフレーム（先頭のバイト、長さ、CRC） | プロトコルの表の `[frame]` | [プロトコル](protocols.ja.md) §2 |
-| CAN、LIN、DMX512 のフレームの上の層（ノードの値、カウンタ、チェックのバイト） | `"can"` / `"lin"` / `"dmx512"` に乗る `[frame]` | [プロトコル](protocols.ja.md) §1、§2 |
-| 1 本の UART のテキストの命令と、もう 1 本の応答（AT コマンド、シェル） | `"uart_pair"` に乗る `[lines]` | [プロトコル](protocols.ja.md) §3 |
-| I2C や SPI の機器のレジスタと命令に名前を付ける | `devices/` の機器パック | [機器パック](../src/wireskein/decl/devices/README.md) |
-| 自分の試験の記録のマーカーの行を区間として読む | `markers/` のマーカーの方言 | [マーカー](markers.ja.md) §4 |
-| 表で言えないプロトコル（フレームをまたぐ状態、分割の組み立て、独自の計算） | 分析の出力を読む自分のコード: `wireskein analyze FILE`（または `wireskein.decode.analyze_file`）のバスの層 | [分析の形式](analysis-format.ja.md) §4 |
-| 1 つの試験だけの判断 | `wireskein.verify.sections(run)`、区間の分析、`rec.result(...)` | [ガイド](capture-test-guide.ja.md) §3.3 |
-| WireSkein が読まない形式の記録 | `wireskein.capture`（`logic`、`analog_volts`、`Part`、`Capture`、`write`）で WireSkein のファイルに変換する | [ファイルの形式](wireskein-format.ja.md) |
-| 判定でなく、見るためのもの | Python で記録を読み（`wireskein.capture`、`wireskein.decode`）、見つけたものをファイルに入れる（§3） | [ファイルの形式](wireskein-format.ja.md) §5 |
-| WireSkein に無い種類の取り込み機材 | WireSkein 本体に足すドライバ（Rust）。差し込みではない | [取り込み機材を足すには](devices.ja.md) |
-| WireSkein に無いバス、線の符号、検査の種類 | 拡張点ではない | 提案してください |
+| UART・SPI・I2C の上に乗るフレーム（開始バイト、長さ、CRC） | プロトコル表の `[frame]` | [プロトコル](protocols.ja.md) §2 |
+| CAN・LIN・DMX512 のフレームの上位層（ノードの測定値、カウンタ、チェックバイト） | `"can"` / `"lin"` / `"dmx512"` に乗せたプロトコル表の `[frame]` | [プロトコル](protocols.ja.md) §1、§2 |
+| 一方の UART 線のテキストコマンドと、もう一方の線の応答（AT コマンド、シェル） | `"uart_pair"` に乗せたプロトコル表の `[lines]` | [プロトコル](protocols.ja.md) §3 |
+| I2C や SPI のデバイスのレジスタとコマンドに名前を付ける | `devices/` に置くデバイス定義 | [デバイス定義](../src/wireskein/decl/devices/README.md) |
+| 独自のテストログのマーカー行を区間として解読する | `markers/` に置くマーカー書式 | [マーカー](markers.ja.md) §4 |
+| 表では表現できないプロトコル（フレームをまたぐ状態、分割されたデータの再構成、独自の計算） | 解析の出力を読む独自のコード: `wireskein analyze FILE`（または `wireskein.decode.analyze_file`）とバスのレイヤー | [解析結果の形式](analysis-format.ja.md) §4 |
+| 1 つのテストだけで行う判定 | `wireskein.verify.sections(run)`、区間の解析、`rec.result(...)` | [ガイド](capture-test-guide.ja.md) §3.3 |
+| WireSkein が読めないファイル形式の取り込みデータ | `wireskein.capture`（`logic`、`analog_volts`、`Part`、`Capture`、`write`）で WireSkein のファイルに変換する | [ファイル形式](wireskein-format.ja.md) |
+| 判定ではなく、見るためのもの | Python で取り込みデータを読み（`wireskein.capture`、`wireskein.decode`）、見つけたものをファイルに書き込む（§3） | [ファイル形式](wireskein-format.ja.md) §5 |
+| WireSkein が対応していない種類の取り込みデバイス | WireSkein 本体に追加するドライバ（Rust）。プラグインではない | [取り込みデバイスの追加](devices.ja.md) |
+| WireSkein が対応していないバス、信号線の符号化方式、チェックの種類 | 拡張点ではない | 提案してください |
 
-これらは重なります: 分析がバスを見つけ、プロトコルの表・機器パック・マーカーの方言がその上を読み、試験の `protocol(...)` がそれを判定し、メッセージは注釈とマーカーとしてファイルに入ります。
+これらの方法は組み合わせて使えます。解析がバスを検出し、プロトコル表・デバイス定義・マーカー書式がその上に乗る内容を解読し、テストの `protocol(...)` チェックがそれを判定し、そのメッセージは注釈やマーカーとしてファイルに残ります。
 
-## 2. 定義のディレクトリ
+## 2. 定義ディレクトリ
 
 ```
 my_definitions/
-  protocols/acme_link.toml        自分のプロトコル（wireskein-protocol/1）
-  devices/i2c/acme/sensor.toml    機器パック（wireskein-device/1）
-  markers/acme.toml               マーカーの方言（wireskein-marker-dialect/1）
+  protocols/acme_link.toml        独自のプロトコル（wireskein-protocol/1）
+  devices/i2c/acme/sensor.toml    デバイス定義（wireskein-device/1）
+  markers/acme.toml               マーカー書式（wireskein-marker-dialect/1）
 ```
 
-- **足し方:** コマンドでは `wireskein --definitions DIR <コマンド> ...`（繰り返せる。`wireskein-rs` も同じに読み、表はコアが回す: [interface](interface.ja.md) §6）、スクリプトや試験では `wireskein.plugins.add_definitions(DIR)`（外すのは `remove_definitions(DIR)`）、環境では `WIRESKEIN_DEFINITIONS`（パスの区切りで並べる。コマンドがこれを設定するので、分割して読む子のプロセスにも渡る）。どちらのアプリでも解析の設定で選べ（web はブラウザで選ぶ）、デバイスの定義を読み、方式の表をコマンドと同じに回し、マーカーの方言で UART のバスのマーカーの行を `wireskein segments` と同じに読み、表と方言ごとの結果をその下に出します。
-- **アプリの中で書く:** 解析の設定の「ここで書く」で、ディレクトリの中の場所（`protocols/x.toml`、`devices/<バス>/.../x.toml`、`markers/x.toml`）と中身を書いて「当てる」と、そのファイルを置いたのと同じにすぐ今の記録に効き、結果（デバイスの定義はどのバスで見つかったか、方式の表はバスごとに通ったチェックと失敗したチェック、マーカーの方言はどのバスの区間か、誤り）がその下に出ます。ひな形から始められます。欄は TOML を色付けし、カーソルの所に書けるキー・値・節を出します。チェックの通った表は、コマンドと同じにバスの点数と判定を上げ、アプリの書き出す解析と注釈にも入ります。マーカーの方言は、UART のバスのマーカーの行の区間を `wireskein --definitions DIR segments` と同じに読み、そのバスの層に深さごとに出します（[マーカー](markers.ja.md) §5。アプリの書き出しには入らない）。デバイスの定義も方式の表も、両方のアプリの解析が WireSkein のコアで読みます（`wireskein_core::declared`: Python の `wireskein._declared` を Rust にしたもので、メッセージとチェックは同じ。パターンは Rust の `regex` で、先読み・後読み・後方参照は使えず、時間がかかることはない）。書いたものはアプリの設定に残り（記録には入らない）、「ディレクトリに書き出す…」で定義のディレクトリにして、コマンドや試験に渡せます（docs/interface.ja.md §7）。
-- **足すときに確かめる:** 誤りのある表（形式、名前、バス、チェックの種類、指すフィールド）は、記録を読むときでなく、足すときに断ります。直下に表がある（`protocols/` と並んで `*.toml` がある）ディレクトリも断ります: 線そのものの上のプロトコルは、WireSkein の分析のエンジンの一部です（[プロトコル](protocols.ja.md) §5）。
-- **名前:** プロトコルの名前は、持ち主の名前空間と自分の名前の `持ち主.名前`（`acme.link`: 英小文字、数字、`_`）。WireSkein 自身の名前は名前空間を持たない（1 つの台帳 `src/wireskein/registry.toml`）ので、自分の名前は、今もこの先も WireSkein の名前とぶつかりません。1 つの名前は、足したディレクトリ全体で 1 回だけ宣言できます。
-- **文書化した形を読む。** 表は、[分析の形式](analysis-format.ja.md)が書き出すバスを読みます。形式の番号（`/1`）の中では変わらないので、表は動き続けます。
-- **証拠のあるものだけを出す。** プロトコルは、フレームが通ったチェックと失敗したチェック（CRC、和、命令に属する応答）を数えます。分析は偶然を超えるときだけそれを信じ、通ったチェックが無ければ何も出しません。
-- **正解は、試すもの以外から取る。** 表は、それと別に作った信号で試します: 試験の中の自分の符号化、または確かなライブラリで送るプローブ（OEP のプローブの ESP-IDF の UART ドライバなど）。試験対象の機器の出力は、正解にしません。
+- **追加のしかた:** コマンドラインでは `wireskein --definitions DIR <コマンド> ...`（複数指定可。`wireskein-rs` も同じものを読み、表はコアが実行します: [interface](interface.ja.md) §6）、スクリプトやテストでは `wireskein.plugins.add_definitions(DIR)`（外すときは `remove_definitions(DIR)`）、環境では `WIRESKEIN_DEFINITIONS`（ディレクトリをパス区切り文字で並べる。コマンドラインがこれを設定するので、分割して読むときのワーカープロセスにも渡ります）。どちらのアプリでも解析の設定で 1 つ指定でき（web 版はブラウザで選択）、そのデバイス定義を読み込み、プロトコル表をコマンドラインと同じように実行し、マーカー書式で UART バス上のマーカー行を `wireskein segments` と同じように解読し、表とマーカー書式ごとの結果をその下に表示します。
+- **アプリの中で書く:** 解析の設定の「ここで書く」に、ディレクトリ内の場所（`protocols/x.toml`、`devices/<bus>/.../x.toml`、`markers/x.toml`）と内容を書いて「適用」すると、ディレクトリにそのファイルを置いたのと同じように、すぐに現在の記録に反映され、結果がその下に表示されます（デバイス定義のデバイスがどのバスで見つかったか、プロトコル表のチェックがバスごとにいくつ通りいくつ失敗したか、マーカー書式の区間がどのバスにあるか、何が誤っているか）。テンプレートから書き始められます。入力欄は TOML を色分けし、カーソル位置に書けるキー・値・セクションを候補に出します。チェックが通った表は、コマンドラインと同じくそのバスのスコアと判定を上げ、アプリがエクスポートする解析結果と注釈にも含まれます。マーカー書式が解読した UART バス上のマーカー行の区間は、`wireskein --definitions DIR segments` と同じように、そのバスのレイヤーとしてレベルごとに表示されます（[マーカー](markers.ja.md) §5。アプリのエクスポートには含まれません）。どちらのアプリの解析も、WireSkein のコア（`wireskein_core::declared`: Python の `wireskein._declared` を Rust にしたもので、メッセージとチェックは同じ。パターンは Rust の `regex` で、先読み・後読みや後方参照はなく、時間がかかることもありません）でデバイス定義を読み込み、プロトコル表を実行します。書いたものは記録ではなくアプリの設定に保存されます。「ディレクトリに保存…」で定義ディレクトリにすれば、コマンドラインやテストで使えます（docs/interface.ja.md §7）。
+- **追加時のチェック:** 誤りのある表（形式、名前、バス、チェックの種類、参照するフィールド）は、取り込みデータを読むときではなく、追加した時点で拒否されます。最上位に表がある（`protocols/` と並んで `*.toml` がある）ディレクトリも拒否されます。信号線そのものの上のプロトコルは、WireSkein の解析エンジンの一部だからです（[プロトコル](protocols.ja.md) §5）。
+- **名前:** プロトコルの名前は、作成者の名前空間と自身の名前をつないだ `owner.name` です（`acme.link`: 英小文字、数字、`_`）。WireSkein 自身の名前には名前空間がない（`src/wireskein/registry.toml` が唯一の台帳）ので、独自の名前が WireSkein の名前と衝突することは、今も将来もありません。1 つの名前は、追加したすべてのディレクトリを通して 1 回だけ宣言できます。
+- **文書化された形を読む。** 表は、[解析結果の形式](analysis-format.ja.md)としてエクスポートされたバスを読みます。形式の番号（`/1`）が同じ間はこれが変わらないので、表は動き続けます。
+- **根拠のあるものだけを表示する。** プロトコルは、フレームが通ったチェックと失敗したチェック（CRC、チェックサム、コマンドに対応する応答）を数えます。解析がそれを信じるのは偶然の一致を上回るときだけで、通ったチェックがなければ何も表示しません。
+- **正解はテスト対象以外から取る。** 表のテストには、表とは別に作った信号を使います。テストの中の独自のエンコーダや、定評のあるライブラリで送信するプローブ（たとえば OEP のプローブの ESP-IDF の UART ドライバ）です。テスト対象のデバイスの出力は正解にしません。
 
-## 3. ビューアでの結果
+## 3. ビューアでの結果表示
 
-- **注釈:** `wireskein annotate FILE --save`（または `wireskein.decode.annotations_file` と `wireskein.capture.write_annotations`）は、分析を行として書きます。自分のプロトコルのメッセージもその中に入ります。メッセージの `text` はビューアが描く文字（無ければフィールド）、`level`（`ok`、`warn`、`error`）は色、`s` と `e` は範囲です。
-- **マーカー:** `wireskein.capture.add_markers(path, [{"t": tick, "label": ..., "end"?: tick, "part"?: k}], by="my_tool")` は、自分のマーカーをファイルに入れます（自分の道具が前に入れたものと入れ替え、ほかのものは残す）。`wireskein.capture.markers(path)` で全部を読めます。検証も、同じやり方で notice と変化を書きます（`by: "verify"`）。
-- **メモと添付:** `wireskein.capture.note(path, ...)` と `attach(path, name, data)` は、チャネルを書き直さずに、ほかのものを記録と一緒に置きます。
+- **注釈:** `wireskein annotate FILE --save`（または `wireskein.decode.annotations_file` と `wireskein.capture.write_annotations`）は、解析結果を行として書き込みます。独自のプロトコルのメッセージもその中に含まれます。メッセージの `text` はビューアが表示する文字列（なければフィールド）、`level`（`ok`、`warn`、`error`）は色、`s` と `e` は範囲です。
+- **マーカー:** `wireskein.capture.add_markers(path, [{"t": tick, "label": ..., "end"?: tick, "part"?: k}], by="my_tool")` は、独自のマーカーをファイルに書き込みます。そのツールが以前書き込んだマーカーは置き換え、ほかのツールのマーカーは残します。`wireskein.capture.markers(path)` ですべて読めます。検証も同じ方法で通知と変化を書き込みます（`by: "verify"`）。
+- **メモと添付ファイル:** `wireskein.capture.note(path, ...)` と `attach(path, name, data)` を使うと、チャンネルを書き換えずに、ほかの情報を取り込みデータと一緒に保存できます。
 
-## 4. 知らない記録から自分の分析まで
+## 4. 未知の取り込みデータから独自の解析まで
 
-1. `wireskein analyze FILE` が見つけたものを言います: たとえば UART が `likely` で、バイトはあるがその上は無い。
-2. `wireskein states FILE` とバイトから形が分かります: 先頭のバイト、長さ、チェックサム。
-3. 表を書きます（[プロトコル](protocols.ja.md) §2）: フィールドを順に、その一部の上のチェック。
-4. それと別に作った信号で試します: 試験の中の自分の符号化でフレームを線に乗せ（UART のフレームは、スタートビット、下位から並ぶデータのビット、ストップビット）、`wireskein.capture` で記録として書く。またはプローブの UART ドライバで送る。
-5. `wireskein --definitions DIR analyze FILE` が、UART を `confirmed` と読み、`result` の下にフレームを出します。3〜5 はどちらのアプリの「ここで書く」でも回せます: 書いて当てると、そのバスに表の名前の層ができ、通ったチェックの数が下に出ます。
-6. 試験では、`protocol(名前, "uart", {"data": ピン}, messages=[...])` が区間のフレームを確かめます。
+1. `wireskein analyze FILE` が見つけたものを示します。たとえば、UART が `likely` で、バイト列はあるもののその上位は何もない、という結果です。
+2. `wireskein states FILE` とバイト列から形が分かります。開始バイト、長さ、チェックサムなどです。
+3. 表を書きます（[プロトコル](protocols.ja.md) §2）。フィールドを順に並べ、その一部にかかるチェックを書きます。
+4. 表とは別に作った信号でテストします。テストの中の独自のエンコーダでフレームをエンコードして信号線に乗せ（UART のフレームは、スタートビット、下位ビットから順のデータビット、ストップビット）、`wireskein.capture` で取り込みデータとして書き出すか、プローブの UART ドライバで送信します。
+5. これで `wireskein --definitions DIR analyze FILE` が UART を `confirmed` と判定し、`result` の下にフレームを出力します。手順 3〜5 は、どちらのアプリの「ここで書く」でも繰り返せます。適用すると、表がその名前でバスのレイヤーになり、通ったチェックがその下に表示されます。
+6. テストでは、`protocol(NAME, "uart", {"data": PIN}, messages=[...])` が区間のフレームをチェックします。
 
-自分のチェックの無いプロトコル（1 本の線の素のテキストなど）は、分析に何も出ません: チェックを与えるか（合う応答、数えるフィールド、偶然には起きないほど厳しい決まった形）、試験で線を読んで（`wireskein.verify.sections`、分析の `lines`）そこで判定します。
+独自のチェックを持たないプロトコル（たとえば 1 本の信号線上のただのテキスト）は、解析に何も表示されません。チェックを追加する（対応する応答、カウントするフィールド、偶然には起きないほど厳密な固定の形）か、テストで行を読み（`wireskein.verify.sections`、解析結果の `lines`）、そこで判定してください。
 
-## 5. リポジトリの例
+## 5. リポジトリ内の例
 
-`examples/` は定義のディレクトリです: `wireskein --definitions examples analyze examples/protocols/demo_link_p4.wireskein`。
+`examples/` は定義ディレクトリです: `wireskein --definitions examples analyze examples/protocols/demo_link_p4.wireskein`。
 
-| 例 | 見せるもの |
+| 例 | 示している内容 |
 | --- | --- |
-| `examples/protocols/demo_link.toml` | UART と SPI の上のフレーム: 先頭のバイト、長さ、バイトの中のフラグ、証拠としての CRC-8 |
-| `examples/protocols/demo_cmd.toml` | UART の組の上のテキストの命令と応答: 証拠としての組、イベント、ビューアのための level |
-| `examples/protocols/demo_telemetry.toml` | CAN と LIN のフレームの中のフレーム: 識別子を初期値にするチェックのバイト、識別子ごとのカウンタ、ビューアのための text |
-| `examples/protocols/*_p4.wireskein` | それぞれ、OEP のプローブが ESP-IDF のドライバ（UART、TWAI）で送って記録したもの。送ったものは `*.truth.json` |
-| `tests/test_protocols.py`、`tests/test_demo_cmd.py`、`tests/test_demo_telemetry.py` | 例と別に作った信号での試験、試験の中のプロトコルの検査、注釈とマーカー |
-| `tests/test_plugins.py` | 断る名前、コマンドと環境からの定義のディレクトリ |
+| `examples/protocols/demo_link.toml` | UART と SPI の上のフレーム: 開始バイト、長さ、バイト内のフラグ、根拠としての CRC-8 |
+| `examples/protocols/demo_cmd.toml` | UART のペア上のテキストコマンドと応答: 根拠としての対応付け、イベント、ビューア用の level |
+| `examples/protocols/demo_telemetry.toml` | CAN と LIN のフレームの中のフレーム: 識別子を初期値にするチェックバイト、識別子ごとのカウンタ、ビューア用の text |
+| `examples/protocols/*_p4.wireskein` | それぞれ OEP のプローブが ESP-IDF のドライバ（UART、TWAI）で送信して取り込んだもの。送信した内容は `*.truth.json` |
+| `tests/test_protocols.py`、`tests/test_demo_cmd.py`、`tests/test_demo_telemetry.py` | 例とは別に作った信号での例のテスト、テストの中のプロトコルチェック、注釈とマーカー |
+| `tests/test_plugins.py` | 拒否される名前、コマンドラインと環境から指定する定義ディレクトリ |
