@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .scoring import divided
 from .stack import Node, Stream
 
 POLY = 0x09                 # x^7 + x^3 + 1 (the x^7 term implied)
@@ -149,6 +150,7 @@ class SdmmcPlugin:
         if sb.sample_edge != "rise":
             return []
         best = None
+        unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
         for k, d in enumerate(sb.data):
             bits = np.asarray(sb.bits[k], np.int64)
             f = frames(np.asarray(sb.t, np.int64), bits)
@@ -165,8 +167,13 @@ class SdmmcPlugin:
             n_rsp = sum(1 for x in f if x.get("dir") in ("RSP", "R2", "R3"))
             if n_rsp >= 2:
                 score *= min(1.0, ans / n_rsp / SD_RESPONSES_ANSWERING)
+            # and a CMD line whose runs are of one length for each level is the clock divided (a counter's bit), its
+            # CRCs a noise's chance on the same bits again and again (scoring.divided, rust plan notes §80)
+            dv = divided(getattr(sb, "view", c.cap).channel(d).edges, unit, c.cap.channel(d).edges)
+            score *= dv
+            mets = {"frames": len(f), "commands": ncmd, "answered": ans, **({"divided": dv} if dv < 1.0 else {})}
             node = Node("sdmmc", {"sample_edge": "rise"}, {"clk": sb.clock, "cmd": d}, Stream("sdmmc.frames", f),
-                        {"frames": len(f), "commands": ncmd, "answered": ans}, layer_score=score, total=score)
+                        mets, layer_score=score, total=score)
             if best is None or node.total > best.total:
                 best = node
         return [best] if best is not None else []

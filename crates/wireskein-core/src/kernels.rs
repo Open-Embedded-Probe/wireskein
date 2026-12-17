@@ -242,6 +242,22 @@ pub fn median(v: &[f64]) -> f64 {
     quantile(&s, 0.5)
 }
 
+/// Changes within this many ticks of each other merged, at most, where a line is looked at as a divided clock
+/// (`divided`).
+pub const DIVIDED_DEBOUNCE: i64 = 5;
+
+/// The share of a line's runs within half a `unit` of their level's median (the two levels alternate).
+fn one_length(edges: &[i64], unit: f64) -> f64 {
+    let runs: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64 / unit).collect();
+    let mut at_one = 0usize;
+    for level in 0..2 {
+        let r: Vec<f64> = runs.iter().skip(level).step_by(2).copied().collect();
+        let m = median(&r);
+        at_one += r.iter().filter(|&&x| (x - m).abs() < 0.5).count();
+    }
+    at_one as f64 / runs.len() as f64
+}
+
 /// 1 unless a line's runs (between its changes, `edges` as the reading sees the line) are nearly all of one length
 /// for each level, within half a bit (`unit`, the reading's bit time in ticks) of that level's median: then down to
 /// 0.05 as that share goes from 0.9 to 1 (the form of I2S's `square_words`). Such a line is a square wave or a pulse
@@ -250,18 +266,31 @@ pub fn median(v: &[f64]) -> f64 {
 /// not in the bits read: a clock that gains or loses an edge (a spike) shifts the bits a divided line reads as by
 /// half a period (0 1 1 again and again, then 1 0 0), its runs as they were. The level's commonest is the median; the
 /// two levels alternate; fewer than 8 runs, 1 (Python's `scoring.divided`).
-pub fn divided(edges: &[i64], unit: f64) -> f64 {
-    if edges.len() < 9 || unit.is_nan() || unit <= 0.0 {
+///
+/// The share is the best of the line as the reading sees it and of it and the line as captured (`raw`, where the
+/// reading's view is another) with their changes within w ticks of each other merged (`debounce`, w 2 to
+/// `DIVIDED_DEBOUNCE`, no wider than either level's median run in the reading's view, so that the line's own runs
+/// stay): a bounce at an edge or a crosstalk pulse of a tick splits a divided line's runs, a tenth of its edges
+/// bounced taking the share under 0.9, and a view's cleaning moves its edges by as much (rust plan notes §80: divclk
+/// with bounces read as an LED string, a UART, SD's CMD). Never the line as captured as it is: another line's
+/// crosstalk, pulses of a tick at its clock's edges, makes a pulse train of a real data line (mixed-396 with
+/// crosstalk, an I2C's SDA). None of these takes anything from data, whose runs are a bit or more.
+pub fn divided(edges: &[i64], unit: f64, raw: Option<&[i64]>) -> f64 {
+    if unit.is_nan() || unit <= 0.0 || edges.len() < 9 {
         return 1.0;
     }
-    let runs: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64 / unit).collect();
-    let mut at_one = 0usize;
-    for level in 0..2 {
-        let r: Vec<f64> = runs.iter().skip(level).step_by(2).copied().collect();
-        let m = median(&r);
-        at_one += r.iter().filter(|&&x| (x - m).abs() < 0.5).count();
+    let mut share = one_length(edges, unit);
+    let d: Vec<f64> = edges.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
+    let lv = |level: usize| median(&d.iter().skip(level).step_by(2).copied().collect::<Vec<_>>());
+    let widest = DIVIDED_DEBOUNCE.min(lv(0).min(lv(1)) as i64);
+    for e in std::iter::once(edges).chain(raw) {
+        for w in 2..=widest {
+            let m = debounce(e, w);
+            if m.len() >= 9 {
+                share = share.max(one_length(&m, unit));
+            }
+        }
     }
-    let share = at_one as f64 / runs.len() as f64;
     if share <= 0.9 {
         1.0
     } else {
@@ -270,7 +299,7 @@ pub fn divided(edges: &[i64], unit: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -280,8 +309,8 @@ mod tests {
         let pulses: Vec<i64> = (0..64)
             .map(|i| (i / 2) * 30 + if i % 2 == 0 { 0 } else { 10 })
             .collect();
-        assert_eq!(divided(&quarter, 10.0), 0.05);
-        assert_eq!(divided(&pulses, 10.0), 0.05);
+        assert_eq!(divided(&quarter, 10.0, None), 0.05);
+        assert_eq!(divided(&pulses, 10.0, None), 0.05);
         let bits: Vec<u8> = [0x2Bu8, 0xA0, 0x14, 0x77, 0x12, 0x34, 0x56, 0x78]
             .iter()
             .flat_map(|b| (0..8).map(move |k| (b >> k) & 1))
@@ -290,8 +319,51 @@ mod tests {
             .filter(|&i| bits[i] != bits[i - 1])
             .map(|i| i as i64 * 10)
             .collect();
-        assert_eq!(divided(&data, 10.0), 1.0);
-        assert_eq!(divided(&[0, 10, 20, 30], 10.0), 1.0);
+        assert_eq!(divided(&data, 10.0, None), 1.0);
+        assert_eq!(divided(&[0, 10, 20, 30], 10.0, None), 1.0);
+    }
+
+    /// A bounce after one edge in `every`: the line back for a tick, a tick after the edge.
+    pub(crate) fn bounced(e: &[i64], every: usize, at: usize) -> Vec<i64> {
+        let mut out: Vec<i64> = e.to_vec();
+        for &x in e.iter().skip(at).step_by(every) {
+            out.extend([x + 1, x + 2]);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn a_bounced_divided_clock_runs_in_one_length() {
+        // a bounce at a tenth of the edges takes the share of one length under 0.9; merged, the line is the clock
+        // divided as before, and data bounced the same stays data (rust plan notes §80; Python's the same test)
+        let quarter: Vec<i64> = (1..1000).map(|i| i * 20).collect();
+        let bq = bounced(&quarter, 10, 3);
+        assert!(one_length(&bq, 10.0) < 0.9);
+        assert!(divided(&bq, 10.0, None) < 0.2);
+        let mut x = 80u64;
+        let bits: Vec<u8> = (0..2000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x & 1) as u8
+            })
+            .collect();
+        let data: Vec<i64> = (1..bits.len())
+            .filter(|&i| bits[i] != bits[i - 1])
+            .map(|i| i as i64 * 10)
+            .collect();
+        assert_eq!(divided(&bounced(&data, 10, 3), 10.0, None), 1.0);
+        // as captured, where the reading's view moved the edges: the better of the two
+        let moved: Vec<i64> = quarter
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| e + (i % 3) as i64 * 3)
+            .collect();
+        assert_eq!(divided(&moved, 10.0, None), 1.0);
+        assert!(divided(&moved, 10.0, Some(&bq)) < 0.2);
     }
 
     #[test]

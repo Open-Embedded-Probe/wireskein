@@ -99,7 +99,7 @@ fn decode(ch: &Channel) -> Option<Read> {
     Some(r)
 }
 
-fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
+fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Candidate> {
     let r = decode(ch)?;
     let fr: Vec<&Frame> = r.frames.iter().filter(|f| f.bits >= 8).collect();
     if fr.is_empty() {
@@ -128,6 +128,12 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
         }
     }
     let mut mixed = 0.3 + 0.7 * (minor / MIXED).clamp(0.0, 1.0);
+    // but a line of one pulse, high and low each of one length (a clock divided), has its rarer bits from a noise
+    // alone (a bounce at a tenth of its edges gave 8 % of them: rust plan notes §80, divclk-27 + bounce): its runs
+    // within a sixth of a bit of their level's median (kernels::divided at a third of the bit, a 0's and a 1's high
+    // a third of it apart) count for that much less (Python's)
+    let dv = crate::kernels::divided(ch.edges, r.bit / 3.0, Some(raw));
+    mixed = 0.3 + (mixed - 0.3) * dv;
     // a string all dark: frames of one length, a whole number of LEDs, every time
     let lens: Vec<usize> = fr.iter().map(|f| f.bits).collect();
     let mut u = lens.clone();
@@ -143,7 +149,7 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
     // under 5 samples a bit, a spike's tick is as wide as T0H and T1H's difference
     let resolvable = (r.bit - 4.0).clamp(0.0, 1.0);
     let score = steady * whole * mixed * q(bits as f64 / 24.0, 2.0) * resolvable;
-    let ev = obj(vec![
+    let mut ev = obj(vec![
         ("frames", json!(fr.len())),
         ("bits", json!(bits)),
         ("steady", json!(steady)),
@@ -152,6 +158,9 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
         ("rarer_bits", json!((minor * 1e3).round() / 1e3)),
         ("samples_per_bit", json!((r.bit * 100.0).round() / 100.0)),
     ]);
+    if dv < 1.0 {
+        ev.insert("divided".into(), json!(dv));
+    }
     let rows: Vec<Map<String, Value>> = fr
         .iter()
         .map(|f| {
@@ -176,7 +185,7 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str) -> Option<Candidate> {
 
 /// The reading of one line (as it is given): idle low (a capture begun inside a bit's high read from its first
 /// fall), as it is, with pulses shorter than any of an LED line's out, with bounces merged; the best.
-fn read_line(ch: &Channel, rate: f64, outer: i64) -> Option<Candidate> {
+fn read_line(ch: &Channel, rate: f64, outer: i64, raw: &[i64]) -> Option<Candidate> {
     let (initial, e) = if ch.initial != 0 {
         if ch.edges.len() < 2 || ch.edges[0] as f64 > CUT_HIGH_S * rate {
             return None;
@@ -188,7 +197,7 @@ fn read_line(ch: &Channel, rate: f64, outer: i64) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for (v, dg) in views(e, ticks_k(SHORTEST, rate), true) {
         let c = Channel::new(ch.name, initial, &v);
-        if let Some(r) = read(&c, rate, if outer != 0 { outer } else { dg }, ch.name)
+        if let Some(r) = read(&c, rate, if outer != 0 { outer } else { dg }, ch.name, raw)
             && best.as_ref().is_none_or(|b| r.score > b.score)
         {
             best = Some(r);
@@ -202,7 +211,7 @@ pub fn candidates(view: &View) -> Vec<Candidate> {
     view.channels
         .iter()
         .filter(|ch| ch.edges.len() >= 16)
-        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.rate, k)))
+        .filter_map(|ch| best_of_line_views(ch, |c, k| read_line(c, view.rate, k, ch.edges)))
         .collect()
 }
 

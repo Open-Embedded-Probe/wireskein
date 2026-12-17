@@ -48,5 +48,6 @@ evidence_scale = 8
 # START / STOP well inside SCL's high, the bus free between a STOP and the next START, no SCL over UM10204's fastest
 # the clock resting high between transfers, or else clocking inside its frames (a free clock's chance frames: the
 # Rust core's i2c rests)
-terms = ["startstop_clearance", "bus_free", "clock_rests", "data_once_a_bit", "max_clock_hz", "static_data"]
+# and SDA no clock divided (its runs of one length for each level: rust plan notes §80)
+terms = ["startstop_clearance", "bus_free", "clock_rests", "data_once_a_bit", "max_clock_hz", "static_data", "divided"]
 max_clock_hz = 5e6

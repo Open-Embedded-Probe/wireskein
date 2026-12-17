@@ -918,7 +918,7 @@ class DeclarativePlugin:
             # notes §79)
             view = getattr(sb, "view", c.cap)
             unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
-            dv = min((divided(view.channel(d).edges, unit) for d in sb.data), default=1.0)
+            dv = min((divided(view.channel(d).edges, unit, c.cap.channel(d).edges) for d in sb.data), default=1.0)
             if dv < 1.0:
                 score *= dv
                 evidence["divided"] = dv
@@ -1273,6 +1273,16 @@ class DeclarativePlugin:
                 m["evidence_bits"] = round(info_u, 1)
             else:
                 score *= 1.0 if top <= 0.5 else max(0.05, 1 - (top - 0.5) / 0.5)
+        if "divided" in sp.get("score", {}).get("terms", []) and hasattr(src, "source"):
+            # the data line no clock divided (its runs of one length for each level, a bit the median between sampling
+            # edges: a counter's bit framed as the same packet again and again, crosstalk breaking the repeats
+            # degenerate counts - divclk-116 + xtalk:0.3 read as SWD; scoring.divided, rust plan notes §80)
+            view = getattr(sb, "view", c.cap)
+            unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
+            dv = min((divided(view.channel(d).edges, unit, c.cap.channel(d).edges) for d in sb.data), default=1.0)
+            if dv < 1.0:
+                score *= dv
+                m["divided"] = dv
         if hasattr(src, "source"):
             roles = {sp["roles"]["clock"]: sb.clock, sp["roles"]["data"]: sb.data[0]}
             params = {"sample_edge": sb.sample_edge, "declared": self.path, **self._ext}

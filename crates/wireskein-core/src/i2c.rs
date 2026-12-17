@@ -594,7 +594,14 @@ fn read_frames(
     };
     // (words of one value weigh nothing less unless that value is a line held - all 0s or all 1s, `stat`: an address
     // probed again and again, unanswered, or a register polled, is read, as Python's, whose I2C has no `degenerate`)
-    let mut score = fit * clear_term * soft(once) * stat * rests * free;
+    // and SDA no clock divided (its runs of one length for each level, a bit SCL's period inside the frames: Python's
+    // declarative term `divided`, kernels::divided, rust plan notes §80)
+    let divided = if per.is_empty() {
+        1.0
+    } else {
+        crate::kernels::divided(sda.edges, median(&per), view.channel(sda.name).map(|c| c.edges))
+    };
+    let mut score = fit * clear_term * soft(once) * stat * rests * free * divided;
     // few addresses, repeatedly, acknowledged at least sometimes: a real bus's (Python's staged.i2c_addresses), its
     // support raising the score. A bus the hints say addresses with 10 bits counts its targets so (`ten_bit`: a
     // target's two address bytes one address, not the 11110xx0 every 10-bit target shares; Python's the same)
@@ -628,6 +635,9 @@ fn read_frames(
         ("static_data", stat),
     ] {
         evidence.insert(k_.into(), json!(x));
+    }
+    if divided < 1.0 {
+        evidence.insert("divided".into(), json!(divided));
     }
     evidence.insert("frames".into(), json!(n));
     evidence.insert("frames_fit".into(), json!(k));

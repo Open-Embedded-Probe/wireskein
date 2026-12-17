@@ -153,6 +153,7 @@ fn answered(fr: &[Frame]) -> (usize, usize) {
 }
 
 fn read(g: &crate::clocked::Group, best: &mut std::collections::BTreeMap<Vec<(String, String)>, Candidate>) {
+    let unit = crate::kernels::median(&g.rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
     for l in &g.lines {
         let bits = g.bits(l, true);
         let f = frames(&g.rises, &bits);
@@ -169,6 +170,10 @@ fn read(g: &crate::clocked::Group, best: &mut std::collections::BTreeMap<Vec<(St
         if n_rsp >= 2 {
             score *= (ans as f64 / n_rsp as f64 / RESPONSES_ANSWERING).min(1.0);
         }
+        // and a CMD line whose runs are of one length for each level is the clock divided (a counter's bit), its CRCs
+        // a noise's chance on the same bits again and again (kernels::divided; Python's, rust plan notes §80)
+        let dv = crate::kernels::divided(&l.edges, unit, Some(l.raw));
+        score *= dv;
         let mut params = Map::new();
         params.insert("sample_edge".into(), json!("rise"));
         params.insert("clean".into(), json!(crate::clocked::CLEANS[g.how]));
@@ -176,6 +181,9 @@ fn read(g: &crate::clocked::Group, best: &mut std::collections::BTreeMap<Vec<(St
         evidence.insert("frames".into(), json!(f.len()));
         evidence.insert("commands".into(), json!(ncmd));
         evidence.insert("answered".into(), json!(ans));
+        if dv < 1.0 {
+            evidence.insert("divided".into(), json!(dv));
+        }
         let items: Vec<&Map<String, Value>> = f.iter().map(|x| &x.item).collect();
         let layers = crate::claim::raw(serde_json::to_string(&json!({ "frames": items })).unwrap());
         keep_best(

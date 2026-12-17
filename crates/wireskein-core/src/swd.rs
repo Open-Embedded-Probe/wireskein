@@ -140,7 +140,12 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     // a bus of SWD is its packets (and idle clocks, line resets): a long burst of other bits holds a few packets by
     // chance anywhere it is searched, and leaves most of its bits to no packet
     let coverage = (covered as f64 / busy.max(1) as f64).min(1.0);
-    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage;
+    // and SWDIO no clock divided (its runs of one length for each level, a bit the median between rises: crosstalk
+    // breaks a counter's repeated packet into others, which degenerate does not see; Python's declarative term
+    // `divided`, rust plan notes §80)
+    let unit = median(&rises.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
+    let divided = crate::kernels::divided(&de, unit, view.channel(dio.name).map(|c| c.edges));
+    let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * degenerate * coverage * divided;
     let mut params = serde_json::Map::new();
     params.insert("clock_hz".into(), json!(view.rate / (2.0 * half)));
     let mut evidence = serde_json::Map::new();
@@ -148,6 +153,9 @@ fn read(view: &View, clk: &Channel, dio: &Channel) -> Option<Candidate> {
     evidence.insert("clocks".into(), json!(clocked));
     evidence.insert("coverage".into(), json!(coverage));
     evidence.insert("degenerate".into(), json!(degenerate));
+    if divided < 1.0 {
+        evidence.insert("divided".into(), json!(divided));
+    }
     Some(Candidate {
         protocol: "swd".into(),
         roles: [
@@ -230,6 +238,54 @@ mod tests {
                 .map(|c| (c.protocol, c.roles))
                 .collect();
             assert!(sure.is_empty(), "{lines:?}: {sure:?}");
+        }
+    }
+
+    #[test]
+    fn bounced_divided_lines_are_no_bus() {
+        // lines dividing the sample clock by 7, 11 and 23, and a counter's, each with a bounce at a tenth of its
+        // edges, were read as an LED string, a UART, SD's CMD (rust plan notes §80: divclk-27, 58, 142 + bounce;
+        // Python's tests/test_divided_clock.py the same)
+        use crate::kernels::tests::bounced;
+        let n = 60_000i64;
+        let sets: Vec<(f64, Vec<Vec<i64>>)> = vec![
+            (
+                4e6,
+                [7i64, 11, 23]
+                    .iter()
+                    .map(|&k| {
+                        let mut e = vec![];
+                        let mut t = 0;
+                        while t + k < n {
+                            e.extend([t + k / 2, t + k]);
+                            t += k;
+                        }
+                        bounced(&e, 10, 3)
+                    })
+                    .collect(),
+            ),
+            (
+                2e6,
+                (0..4usize)
+                    .map(|k| bounced(&(8i64 << k..n).step_by(8 << k).collect::<Vec<_>>(), 10, k))
+                    .collect(),
+            ),
+        ];
+        for (rate, lines) in &sets {
+            let names: Vec<String> = (0..lines.len()).map(|i| format!("D{i}")).collect();
+            let chans = lines
+                .iter()
+                .zip(&names)
+                .map(|(e, name)| Channel::new(name, 0, e))
+                .collect();
+            let v = View::new(*rate, n, chans).unwrap();
+            let sure: Vec<_> = crate::analyze(&v, &Value::Null)
+                .into_iter()
+                // (sure: confirmed or likely, as Python's test reads them - an unknown framing is no protocol named)
+                .filter(|c| c.verdict == "confirmed" || c.verdict == "likely")
+                .map(|c| (c.protocol, c.roles))
+                .collect();
+            assert!(sure.is_empty(), "{rate}: {sure:?}");
         }
     }
 

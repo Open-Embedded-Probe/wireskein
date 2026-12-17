@@ -484,7 +484,7 @@ fn read(g: &Group, view: &View) -> Option<Candidate> {
             // and an SD whose runs are of one length for each level is the bit clock divided (a counter's bit: SD the
             // clock / 2 reads 0x5555 in every slot), no audio; a word held the same of other bits (a test pattern) is
             // (kernels::divided, rust plan notes §79)
-            let dv = crate::kernels::divided(&lines[si].edges, unit);
+            let dv = crate::kernels::divided(&lines[si].edges, unit, Some(lines[si].raw));
             let runs_on = if nb <= BURSTS.max(r.frames.len()) {
                 1.0
             } else {

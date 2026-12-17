@@ -951,6 +951,10 @@ fn read(
         .fold(0.0, f64::max);
     let sync_off = ((sync - UART_SYNC) / 0.3).clamp(0.0, 1.0);
     let tight_off = ((tight - 0.5) / 0.3).clamp(0.0, 1.0);
+    // a line whose runs are of one length for each level, in bits, is a clock divided (a counter's bit, a pulse
+    // train), framed as the same characters again and again whatever noise does to them: no UART (the line as the
+    // reading sees it, as Python's: kernels::divided, rust plan notes §80)
+    let divided = crate::kernels::divided(ch.edges, u, None);
     let score = framing
         * coverage
         * q(ok_n as f64)
@@ -962,7 +966,8 @@ fn read(
         * resolvable
         * gridded
         * (1.0 - framed)
-        * if paced { UART_PACED } else { 1.0 };
+        * if paced { UART_PACED } else { 1.0 }
+        * divided;
     let baud = view.rate / u;
     // an HDMI CEC line reads as characters too (each of its bits a 6-bit character of about 2000 baud): where CEC's
     // messages hold the line's low pulses, those are no UART's (Python's cec.covered)
@@ -998,6 +1003,9 @@ fn read(
         evidence.insert(k.into(), json!(x));
     }
     evidence.insert("chars".into(), json!(ok_n));
+    if divided < 1.0 {
+        evidence.insert("divided".into(), json!(divided));
+    }
     // (the characters cut at their start bits, and those whose stop bit held: the reading's framing as
     // `wireskein_analysis::read_fit` tells it, Python's `frames` and `frames_fit`)
     evidence.insert("frames".into(), json!(total));

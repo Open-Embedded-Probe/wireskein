@@ -20,6 +20,8 @@ pub struct Line<'a> {
     pub initial: u8,
     pub edges: Vec<i64>,
     pub keeps: f64,
+    /// the line as captured (`edges` settled as the clock was)
+    pub raw: &'a [i64],
 }
 
 /// A clock settled one way (`how`: an index of CLEANS) and its data lines, best keeping first.
@@ -118,6 +120,7 @@ pub fn groups<'a>(view: &View<'a>) -> Vec<Group<'a>> {
                         initial: d.initial,
                         edges: e,
                         keeps,
+                        raw: d.edges,
                     })
                 })
                 .collect();

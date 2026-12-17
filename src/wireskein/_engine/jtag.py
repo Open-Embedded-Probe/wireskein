@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .scoring import divided
 from .stack import Node, Stream
 
 TLR, RTI, SDS, CDR, SDR, E1DR, PDR, E2DR, UDR, SIS, CIR, SIR, E1IR, PIR, E2IR, UIR = range(16)
@@ -162,7 +163,15 @@ class JtagPlugin:
             # others too): 1 a scan
             info = 2 * ok01 + 3 * max(0, same - 1) + len(sc) * kept
             known = float((st >= 0).mean())
-            score = (1 - 0.5 ** (info / EVIDENCE_BITS)) * kept * (1 - 0.5 ** (len(sc) / JTAG_SCANS)) * (0.5 + 0.5 * clk)
+            # TMS, TDI and TDO each no clock divided (runs of one length for each level: a counter's bit walks the TAP
+            # through the same states again and again, its shifts holding another divided line's changes):
+            # the reading as sure as its least line (scoring.divided, rust plan notes §80)
+            view = getattr(sb, "view", c.cap)
+            unit = float(np.median(np.diff(np.asarray(sb.t, np.float64)))) if len(sb.t) >= 2 else 0.0
+            dv = min(divided(view.channel(sb.data[i]).edges, unit, c.cap.channel(sb.data[i]).edges)
+                     for i in (mi, tdi, tdo) if i is not None)
+            score = ((1 - 0.5 ** (info / EVIDENCE_BITS)) * kept * (1 - 0.5 ** (len(sc) / JTAG_SCANS)) * (0.5 + 0.5 * clk)
+                     * dv)
             roles = {"tck": sb.clock, "tms": sb.data[mi]}
             if tdi is not None:
                 roles["tdi"] = sb.data[tdi]
@@ -173,7 +182,7 @@ class JtagPlugin:
                      for s in sc]
             mets = {"scans": len(sc), "ir_scans": len(ir), "ir_bits": ir_len, "ir_same": same, "ir_capture_ok": ok01,
                     "in_shift": min(lines) if lines else 0.0, "shift_share": chance, "known": known, "clk": clk,
-                    "bit_coverage": known, "evidence_bits": float(info)}
+                    "bit_coverage": known, "evidence_bits": float(info), **({"divided": dv} if dv < 1.0 else {})}
             node = Node("jtag", {"sample_edge": sb.sample_edge, **({"ir_bits": ir_len} if ir_len else {})}, roles,
                         Stream("jtag.scans", items), mets, layer_score=score, total=score)
             if best is None or node.total > best.total:

@@ -46,7 +46,7 @@ from .jtag import JtagPlugin
 from .cjtag import CjtagPlugin
 from .model import Capture
 from . import survey as survey_mod
-from .scoring import DefaultScorer, degenerate, two_values
+from .scoring import DefaultScorer, degenerate, divided, two_values
 from .stack import Node, Stream, explanations
 from .taxonomy import Group, classify
 from .declarative import SELECT_USED, load_all
@@ -568,9 +568,15 @@ class UartPlugin:
         # the margin), not a share off every UART (they held right UARTs at 0.8, under confirmed)
         clock_off = 0.5 * float(np.clip((clock_like - UART_CLOCK_LIKE) / (0.7 - UART_CLOCK_LIKE), 0, 1))
         sync_off = float(np.clip((sync - UART_SYNC) / 0.3, 0, 1))
+        # a line whose runs are of one length for each level, in bits, is a clock divided (a counter's bit, a pulse
+        # train), framed as the same characters again and again whatever noise does to them: no UART (scoring.divided,
+        # rust plan notes §80)
+        dv = divided(pin.edges, u_main)
+        if dv < 1.0:
+            m["divided"] = dv
         score = (framing * coverage * q(ok_n) * degenerate(v & 0xFF) * m["two_values"] * (1 - clock_off) * (1 - sync_off)
                  * (1 - float(np.clip((tight - 0.5) / 0.3, 0, 1))) * (1 - framed) * resolvable * gridded
-                 * (UART_PACED if paced else 1.0))
+                 * (UART_PACED if paced else 1.0) * dv)
         # one line of a USB pair (D+ / D-, low or full speed: NRZI bits, stuffed, read as characters of 12-13 bits) is
         # no UART: the pair ends each packet with both lines low (SE0) for two bits, which a UART on a differential
         # pair (RS-485's A and B, always opposite) never does

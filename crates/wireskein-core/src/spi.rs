@@ -1058,7 +1058,11 @@ fn read(
     // (kernels::divided, a bit the median between sampling edges; Python's declarative term `divided`, rust plan
     // notes §79)
     let unit = median(&take.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
-    let divided = des.iter().map(|e| crate::kernels::divided(e, unit)).fold(1.0, f64::min);
+    let divided = des
+        .iter()
+        .zip(datas)
+        .map(|(e, d)| crate::kernels::divided(e, unit, Some(d.edges)))
+        .fold(1.0, f64::min);
     // as many words as the windows of whole bytes hold, on each data line (Python's q(words, 5), its words counted per
     // data pin: two lines read together are twice the evidence)
     let words: usize = counts

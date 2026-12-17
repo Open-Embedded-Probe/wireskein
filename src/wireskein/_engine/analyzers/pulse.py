@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import views as V
 from .. import pulsecode as pc
-from ..scoring import degenerate
+from ..scoring import degenerate, divided
 from ..stack import Node, Stream
 
 
@@ -47,6 +47,8 @@ class RgbLedPlugin:
     consumes = ("line",)
 
     def run(self, c, ch, g):
+        # the line as captured, for scoring.divided (as it is given where the context holds no capture)
+        given = c.cap.channel(ch.name).edges if hasattr(c.cap, "channel") else ch.edges
         if ch.initial != 0:
             # idle is low: a capture begun inside a high (a bit's) is read from its first fall, the cut pulse left out
             # (sigrok-dumps' ws281x_4ch_5mhz begins so on all four lines)
@@ -66,10 +68,10 @@ class RgbLedPlugin:
         b = _bounce_view(ch, c.cap.rate)
         if b is not None:
             views.append((b, -4))
-        nodes = [n for line, dg in views for n in self._read(c, line, dg, ch.name)]
+        nodes = [n for line, dg in views for n in self._read(c, line, dg, ch.name, given)]
         return [max(nodes, key=lambda n: n.total)] if nodes else []
 
-    def _read(self, c, ch, dg, name):
+    def _read(self, c, ch, dg, name, given):
         r = pc.rgb_led(ch, c.cap.n_samples, c.cap.rate)
         fr = [f for f in r["frames"] if f["bits"] >= 8]
         if not fr:
@@ -105,6 +107,12 @@ class RgbLedPlugin:
             if float(np.median([w for _, w in r["t1h"]])) > RGB_T1H_MAX * r["bit"]:
                 return []
         mixed = 0.3 + 0.7 * float(np.clip(minor / RGB_MIXED, 0, 1))
+        # but a line of one pulse, high and low each of one length (a clock divided), has its rarer bits from a noise
+        # alone: a bounce at a tenth of its edges gave 8 % of them (rust plan notes §80, divclk-27 + bounce). Its
+        # runs within a sixth of a bit of their level's median (a 0's and a 1's high are a third of the bit apart:
+        # scoring.divided at a third of the bit) count for that much less
+        dv = divided(ch.edges, r["bit"] / 3, given)
+        mixed = 0.3 + (mixed - 0.3) * dv
         # a string all dark (every bit 0) is one duty too: but its frames, between resets, are of one length, a whole
         # number of LEDs (24 or 32 bits each) every time, which a clock's bursts are not by chance
         lens = [f["bits"] for f in fr]
@@ -116,7 +124,8 @@ class RgbLedPlugin:
         resolvable = float(np.clip(r["bit"] - 4, 0, 1))
         score = steady * whole * mixed * q(bits / 24, 2) * resolvable
         m = {"frames": len(fr), "bits": bits, "steady": steady, "whole_bytes": whole, "bit_s": bit_s,
-             "rarer_bits": round(minor, 3), "samples_per_bit": round(float(r["bit"]), 2)}
+             "rarer_bits": round(minor, 3), "samples_per_bit": round(float(r["bit"]), 2),
+             **({"divided": dv} if dv < 1.0 else {})}
         return [Node("rgb_led", {"bit_s": bit_s, "deglitch": dg}, {"data": name},
                      Stream("led.frames", {"frames": fr, "split": r["split"], "bytes": data.hex()}), m,
                      layer_score=score, total=score)]

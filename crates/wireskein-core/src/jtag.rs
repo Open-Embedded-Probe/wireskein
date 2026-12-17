@@ -282,7 +282,17 @@ fn read(g: &Group) -> Option<Candidate> {
         kept *= past_chance(ok01, n_ir, CAPTURE_CHANCE);
         let info = 2.0 * ok01 as f64 + 3.0 * same.saturating_sub(1) as f64 + sc.len() as f64 * kept;
         let known = st.iter().filter(|&&s| s >= 0).count() as f64 / st.len() as f64;
-        let score = (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * kept * (1.0 - 0.5f64.powf(sc.len() as f64 / SCANS));
+        // TMS, TDI and TDO each no clock divided (runs of one length for each level: a counter's bit walks the TAP
+        // through the same states again and again, its shifts holding another divided line's changes): the reading
+        // as sure as its least line (kernels::divided, a bit the median between rises; Python's, rust plan notes §80)
+        let unit = crate::kernels::median(&t.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
+        let dv = [Some(mi), tdi, Some(tdo)]
+            .iter()
+            .flatten()
+            .map(|&i| crate::kernels::divided(&lines[i].edges, unit, Some(lines[i].raw)))
+            .fold(1.0f64, f64::min);
+        let score =
+            (1.0 - 0.5f64.powf(info / EVIDENCE_BITS)) * kept * (1.0 - 0.5f64.powf(sc.len() as f64 / SCANS)) * dv;
         if best.as_ref().is_some_and(|b| b.score >= score) {
             continue;
         }
@@ -309,6 +319,9 @@ fn read(g: &Group) -> Option<Candidate> {
         evidence.insert("shift_share".into(), json!(chance));
         evidence.insert("known".into(), json!(known));
         evidence.insert("evidence_bits".into(), json!(info));
+        if dv < 1.0 {
+            evidence.insert("divided".into(), json!(dv));
+        }
         let layers = crate::claim::raw(serde_json::to_string(&json!({ "scans": scan_items(&sc, false) })).unwrap());
         best = Some(Candidate {
             protocol: "jtag".into(),

@@ -71,3 +71,58 @@ def test_the_demo_s_buses_are_read_as_they_are_sent(tmp_path):
     spi = got[("spi", ("D3", "D4", "D5", "D6"))]["result"]["transfers"][0]
     assert {spi["D4"], spi["D5"]} == {"9f000000", "ffef4018"}
     assert not any("stopped" in (c.get("reading") or {}) for c in ex["claims"])
+
+
+def bounced(edges: np.ndarray, every: int = 10, at: int = 3) -> np.ndarray:
+    """A bounce after one edge in `every`: the line back for a tick, a tick after the edge (a slow edge crossing the
+    threshold again: the bench's bounce noise)."""
+    e = np.asarray(edges, np.int64)
+    b = e[at::every]
+    return np.unique(np.concatenate([e, b + 1, b + 2]))
+
+
+def test_a_bounced_divided_line_is_still_divided():
+    """A bounce at a tenth of the edges splits a divided line's runs past the share of one length (rust plan notes
+    §80): looked at with its changes a tick or two apart merged, it is the clock divided as before; data bounced the
+    same stays data."""
+    from wireskein._engine.scoring import divided
+    quarter = np.arange(20, 20_000, 20, dtype=np.int64)          # the clock (10 ticks a bit) / 4
+    assert divided(quarter, 10.0) == 0.05
+    assert divided(bounced(quarter), 10.0) < 0.2
+    rng = np.random.default_rng(80)
+    bits = rng.integers(0, 2, 2000)
+    data = np.flatnonzero(np.diff(bits)) * 10 + 10
+    assert divided(data, 10.0) == 1.0
+    assert divided(bounced(data), 10.0) == 1.0
+    # as captured, where the reading's view moved the edges: the better of the two
+    moved = quarter + np.arange(len(quarter)) % 3 * 3
+    assert divided(moved, 10.0) == 1.0
+    assert divided(moved, 10.0, bounced(quarter)) < 0.2
+
+
+def test_bounced_divided_lines_are_no_bus():
+    """Lines dividing the sample clock by 7, 11 and 23, and a counter's, each with a bounce at a tenth of its edges,
+    were read as an LED string, a UART, SD's CMD (divclk-27, 58, 142 + bounce:0.1): no reading of them is sure."""
+    n = 60_000
+    caps = [Capture(4e6, n, [Channel(f"D{i}", 0, bounced(np.cumsum(np.tile([k // 2, k - k // 2], n // k))[:-1]))
+                             for i, k in enumerate((7, 11, 23))]),
+            Capture(2e6, n, [Channel(f"D{k}", 0, bounced(np.arange(8 << k, n, 8 << k, dtype=np.int64), at=k))
+                             for k in range(4)])]
+    for cap in caps:
+        assert sure(cap) == [], [ch.name for ch in cap.channels]
+
+
+def test_bounced_divided_lines_beside_buses_leave_them():
+    """A UART and an I2C bus read as before beside bounced divided lines."""
+    rng = np.random.default_rng(80)
+    tx, scl, sda = gen.Wave(1), gen.Wave(1), gen.Wave(1)
+    end = gen.uart(tx, 20e-6, bytes(rng.integers(0, 256, 60).tolist()), 115200)
+    end = max(end, gen.i2c(scl, sda, 20e-6, [{"addr": 0x50, "rw": "write", "bytes": [1, 2, 3, 4]},
+                                             {"addr": 0x50, "rw": "read", "bytes": [9, 8, 7]}] * 6, 100e3))
+    cap = gen.quantize({"TX": tx, "SCL": scl, "SDA": sda}, 4e6, end + 20e-6, rng)
+    n = cap.n_samples
+    lines = [Channel(f"Q{i}", 0, bounced(np.arange(k, n, k, dtype=np.int64), at=i)) for i, k in enumerate((10, 20, 40))]
+    got = sure(Capture(cap.rate, n, list(cap.channels) + lines))
+    assert ("uart", {"data": "TX"}) in got
+    assert ("i2c", {"scl": "SCL", "sda": "SDA"}) in got
+    assert all(set(r.values()) <= {"TX", "SCL", "SDA"} for _, r in got), got

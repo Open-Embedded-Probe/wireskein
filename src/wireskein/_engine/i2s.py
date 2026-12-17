@@ -326,7 +326,7 @@ class I2sPlugin:
                 # and an SD whose runs are of one length for each level is the bit clock divided (a counter's bit:
                 # SD the clock / 2 reads 0x5555 in every slot), no audio; a word held the same of other bits is
                 # (scoring.divided, a bit the median between sampling edges; rust plan notes §79)
-                dv = divided(getattr(sb, "view", c.cap).channel(d).edges, unit)
+                dv = divided(getattr(sb, "view", c.cap).channel(d).edges, unit, c.cap.channel(d).edges)
                 # a line whose changes fall on another clock's edges, not on this one's, is that bus's (two audio
                 # buses whose bit clocks are 1 : 2 each read the other's WS as their own in step: protomix-145)
                 own = _own_clock(c.sv, sb.clock, (w, d))

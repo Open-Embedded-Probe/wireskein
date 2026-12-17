@@ -39,4 +39,5 @@ checks = [
 ]
 
 [score]
-terms = ["degenerate"]
+# divided: SWDIO's runs of one length for each level, the clock divided (a counter's bit), no data (rust plan notes §80)
+terms = ["degenerate", "divided"]
