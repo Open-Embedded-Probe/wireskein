@@ -53,7 +53,7 @@ A logic analyzer is essential in embedded work, but the usual tools are built ar
 pip install wireskein              # or: uv add wireskein
 ```
 
-Python 3.11 or newer. The only dependency is numpy. The wheel has WireSkein's engine in Rust built in (Linux x86_64 and arm64, macOS arm64 and x86_64, Windows x86_64); on other platforms pip builds it from the sdist, which needs Rust. `WIRESKEIN_ENGINE=python` runs the Python implementation instead.
+Python 3.11 or newer. The only dependency is numpy. The wheel has WireSkein's engine in Rust built in (Linux x86_64 and arm64, macOS arm64, Windows x86_64); on other platforms pip builds it from the sdist, which needs Rust. `WIRESKEIN_ENGINE=python` runs the Python implementation instead.
 
 The command-line tool in Rust alone, `wireskein-rs` (no Python), and the desktop app `wireskein-gui` are attached to each GitHub release for the same platforms: installers (`wireskein-VERSION-TARGET.msi`, `.dmg`, `.deb`, `.AppImage`, opening `.wireskein`, `.sr` and `.vcd`) and a portable archive (`wireskein-VERSION-TARGET-portable`, its settings in the `wireskein-config` folder beside it). docs/tutorial.md §3.1.
 

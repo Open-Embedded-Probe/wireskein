@@ -12,7 +12,7 @@
 ## 2. 実装言語と置き場所
 
 - **ファイル形式、テスト実行の形式、解析結果の形式は、言語に依存しない仕様とする。** 互換性があれば、ほかの実装が読み書きしてもかまいません。
-- **コアは Rust で書いてこのリポジトリ（`crates/`）に置き、Python パッケージの wheel に組み込む**（`wireskein._core`。CPython 3.11 以降向けの abi3 で、Linux の x86_64 と aarch64、macOS の arm64 と x86_64、Windows の x86_64 向けにビルドし、それ以外の環境では Rust ツールチェーンを使って sdist からビルドする）。解析は既定で Rust エンジンが行います。Python エンジンは、2 つを比較するためと、いざというときの代替として残します（`WIRESKEIN_ENGINE=python`、`wireskein/_engines.py`）。
+- **コアは Rust で書いてこのリポジトリ（`crates/`）に置き、Python パッケージの wheel に組み込む**（`wireskein._core`。CPython 3.11 以降向けの abi3 で、Linux の x86_64 と aarch64、macOS の arm64（Intel Mac はサポートしない）、Windows の x86_64 向けにビルドし、それ以外の環境では Rust ツールチェーンを使って sdist からビルドする）。解析は既定で Rust エンジンが行います。Python エンジンは、2 つを比較するためと、いざというときの代替として残します（`WIRESKEIN_ENGINE=python`、`wireskein/_engines.py`）。
   - 理由: 1 つのコアをアプリ、web（wasm）、Python（PyO3）で共有できます。リポジトリとバージョンを 1 つにすることで、実装どうしや仕様との食い違いを防げます。Rust エンジンに求めるのは、ベンチで Python エンジンと同等以上に解読できることであり、バイト単位で同じ結果を出すことではありません。
   - Python には公開 API（`capture`、`runlog`、`verify`、`decode`、`sources`）とその出力形式を残します。テスト実行の記録と保存（`wireskein.runlog`、`wireskein.capture`）は標準ライブラリだけで動くようにし、テストスクリプトからそのまま import できるようにします。
   - TOML の式は「Python の eval」としては定義しません（制限された構文です。§3.2）。どの実装も同じ定義を読めるようにするためです。

@@ -53,7 +53,7 @@ WireSkein は、ロジックアナライザの取り込みデータを**テス�
 pip install wireskein              # または uv add wireskein
 ```
 
-Python 3.11 以降が必要です。依存パッケージは numpy だけです。wheel には Rust で書いた WireSkein のエンジンが組み込まれています（Linux の x86_64 と arm64、macOS の arm64 と x86_64、Windows の x86_64）。それ以外のプラットフォームでは pip が sdist からビルドするので、Rust が必要です。`WIRESKEIN_ENGINE=python` を指定すると、代わりに Python の実装で動きます。
+Python 3.11 以降が必要です。依存パッケージは numpy だけです。wheel には Rust で書いた WireSkein のエンジンが組み込まれています（Linux の x86_64 と arm64、macOS の arm64、Windows の x86_64）。それ以外のプラットフォームでは pip が sdist からビルドするので、Rust が必要です。`WIRESKEIN_ENGINE=python` を指定すると、代わりに Python の実装で動きます。
 
 Rust だけで動くコマンドラインツール `wireskein-rs`（Python 不要）とデスクトップアプリ `wireskein-gui` も、同じプラットフォーム向けに GitHub の各リリースに添付しています。インストーラ（`wireskein-版-対象.msi`、`.dmg`、`.deb`、`.AppImage`。`.wireskein`・`.sr`・`.vcd` を開く）と、ポータブル版のアーカイブ（`wireskein-版-対象-portable`。設定は隣の `wireskein-config` フォルダ）です。docs/tutorial.ja.md §3.1。
 
