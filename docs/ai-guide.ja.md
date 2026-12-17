@@ -1,0 +1,256 @@
+# AI エージェント向けの WireSkein ガイド
+
+[English](ai-guide.md)
+
+このガイドは、WireSkein をツールとして使う AI エージェント（Claude Code などのコーディングエージェントや、MCP クライアント）と、それを設定する人のためのものです。最初に読んでください。どの入口を使うか、答えを小さく保つ方法、よくある作業の手順、返ってきた結果を推測で埋めずに読む方法をまとめています。人向けのコマンドラインと CI の手引きは [guide-advanced](guide-advanced.ja.md)、取り決めそのものは [インターフェース](interface.ja.md)、[解析結果の形式](analysis-format.ja.md)、[テスト実行の形式](run-format.ja.md) にあります。
+
+> **状態。** 暫定版です。使っているインターフェースと同じ扱いです（[インターフェース](interface.ja.md) で S か P かを示しています）。書いてある機能の一部は、このガイドに合わせて作っているところです: 要約（`wireskein summary`、`summarize_file`、`gui_summary`、`GET /api/summary`）、MCP のツール `verify_run`・`read_items`・`survey_file`、`verify --quiet`、stderr のバスごとの行に確定度を出すこと、データ欠落のある記録で `analyze`・`decode`・`survey` が `INCOMPLETE` と出して終了コード 1 になること。[インターフェース](interface.ja.md) にまだ載っていないものは、まだありません。
+
+以下の大きさは、デモデバイス（実機なしで 8 本のチャンネルに UART・I2C・SPI を出す）の記録で測りました。記録は次のように取りました。
+
+```sh
+wireskein capture --source 'demo:buses?lines=8' \
+  --channels TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7 --rate 10M --samples 1M -o buses.wireskein
+```
+
+`buses.wireskein` は 0.1 秒、`buses1s.wireskein` は同じ設定で `--samples 10M`（1 秒）です。この種のテキストと JSON では、トークン数はおおよそバイト数の 4 分の 1 です（数値の多い JSON ではもっと多くなります）。正確な尺度はバイト数で、トークン数は目安として見てください。
+
+## 1. 入口の選び方
+
+| 入口 | 使う場面 | コスト |
+| --- | --- | --- |
+| MCP サーバ `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`verify_run`、`read_items`、`survey_file`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
+| コマンドライン `wireskein` / `wireskein-rs` | シェルを使えるエージェント、CI、スクリプト | 出力を絞れば小さい（§2）。`--mode all` の文書を丸ごと読むと大きい。終了コードと stderr の 1 行の要約はほとんどコストがかかりません |
+| デスクトップアプリのローカル API（`wireskein-gui --listen`、[インターフェース](interface.ja.md) §7.1） | 人が同じ記録を見ているとき、またはアプリの機能（測定、パターン検索、人に見せるマーカー）が要るとき | 状態と行はページ単位で取れます。スクリーンショットがいちばん高くつきます |
+
+クライアントが MCP に対応していれば MCP サーバを、そうでなければコマンドラインを使います。デスクトップアプリは、それが必要なとき（人が見ている、測定テーブル、パターン検索、マーカーを見せる）だけ使います。
+
+### 1.1 MCP サーバの登録
+
+Claude Code では次のとおりです。
+
+```sh
+claude mcp add wireskein -- wireskein mcp
+```
+
+プロジェクトの `.mcp.json`（Claude Desktop の `claude_desktop_config.json` も同じ形）では次のとおりです。
+
+```json
+{"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
+```
+
+`wireskein` が仮想環境にあるときは、`command` にフルパスを書くか、`python` に `["-m", "wireskein", "mcp"]` を渡します。`gui_*` のツールは、デスクトップアプリが API を提供している間だけ現れます（`wireskein-gui --listen` で起動するか、「ファイル」→「ローカル API を開始」）。ファイルを扱うツールは常にあります。このほか、プロンプト `analyze_recording`（アプリが応答している間は `find_pattern` と `check_timing` も）と、リソース `wireskein://file/survey{?path}`、`wireskein://file/analysis{?path,mode}` があります（[インターフェース](interface.ja.md) §7.2）。
+
+## 2. トークンの節約
+
+### 2.1 まず要約を読む
+
+どの作業も要約から始めます。記録の中身、検出したバス、読みの質、合否がわかります。デスクトップアプリが表示する要約と同じもので、次の 4 か所から取れます。
+
+| 取り方 | 形 |
+| --- | --- |
+| `wireskein summary FILE\|RUN_DIR` | 数行のテキスト。`--json` で下の文書。`--part K`、`--window FROM TO`、`--hint`、テスト実行には `--allow-unchecked` も使えます |
+| MCP `summarize_file` | `path` と、`part`、`window`、`hints`。テスト実行のディレクトリも可。下の文書を返します |
+| MCP `gui_summary`、`GET /api/summary` | デスクトップアプリのタブ（`tab`）について同じもの |
+
+```
+buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
+spi   confirmed  clk=SCLK cs=CS data0=MISO data1=MOSI  20 transfers, 0 errors
+i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
+uart  confirmed  data=TX 115150 baud  20 lines
+uart  likely     data=RX 57554 baud  20 lines
+quality: the rate is enough for every clock, no noise, no line stopped
+```
+
+```json
+{"format": "wireskein-summary/1",
+ "recording": {"file": "buses.wireskein", "seconds": 0.1, "rate_hz": 10000000, "parts": 1,
+               "channels": ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"],
+               "complete": true, "lost": []},
+ "buses": [{"claim": 1, "protocol": "i2c", "roles": {"scl": "SCL", "sda": "SDA"},
+            "verdict": "confirmed", "score": 1.0, "params": {},
+            "items": {"transactions": 40}, "errors": 0, "unread": 0, "restored": 0}],
+ "quality": {"undersampled": [], "noisy": [], "stopped": []},
+ "verdict": null}
+```
+
+- `recording`: 長さ、サンプリングレート、区画の数、チャンネル、`complete` / `lost`（データ欠落。§4.3）。
+- `buses[]`: 検出したバスを解析の claim の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。確定度と点数、設定（`params`: UART のボーレート、SPI のモードなど）、レイヤーごとの件数、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームにもならなかった区間の数）、`restored`（失われたクロックを補って読んだフレームの数）。
+- `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
+- `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
+
+この記録で約 1.5 KB です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
+
+次の 2 つはほぼコストがかからないので、最初に見ます。
+
+- **終了コード。** 0 は完了、1 は失敗（不合格の結果があるテスト実行、リミットの不合格、データ欠落のある記録。どれも結果は書き出されます）、2 は使い方の誤りです（[インターフェース](interface.ja.md) §3）。何かを読む前に、これで分岐します。
+- **stderr のバスごとの 1 行。** `analyze` と `decode` は、バスごとの読みの状況を stderr に 1 行ずつ出します（ここでは 4 本で 212 バイト）。確定度、サンプリングレートが足りないときに必要なレート、ノイズがわかります（[上手に取り込むには](capturing.ja.md) §1）。データ欠落のある記録では、先頭に `INCOMPLETE` と出ます。`--out FILE` を付けると文書はファイルに行き、返ってくるのは `N bytes -> FILE` とこれらの行だけです。
+
+### 2.2 出力を絞る
+
+デモの記録で測った標準出力のバイト数です。
+
+| コマンド | 0.1 秒 | 1 秒 | トークンの目安（0.1 秒） |
+| --- | ---: | ---: | ---: |
+| `analyze --mode all` | 65,866 | 657,527 | 16,000 |
+| `analyze`（`--mode final`、既定） | 10,892 | 92,641 | 2,700 |
+| `analyze --depth frames` | 14,505 | | 3,600 |
+| `analyze --depth transport` | 1,849 | 1,878 | 460 |
+| `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
+| `analyze --select i2c.transactions` | 7,068 | | 1,800 |
+| `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
+| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,879 | | 720 |
+| `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
+| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
+| `analyze` の stderr | 212 | 221 | 50 |
+| `survey`（テキスト） | 843 | 844 | 210 |
+| `survey --json`（既定の 1000 区切り） | 22,625 | | 5,700 |
+| `survey --json --bins 10 --top 1` | 3,197 | | 800 |
+| `states`（全チャンネル） | 65,489 | 658,238 | 16,000 |
+| `states --pin SCL` | 2,298 | | 570 |
+| `info` | 1,778 | | 440 |
+| MCP `analyze_file`（要約、`max_items` 20） | 8,646 | 8,685 | 2,200 |
+| MCP `analyze_file`、`max_items: 3` | 3,170 | 3,208 | 800 |
+| MCP `analyze_file`、`max_items: 0` | 2,226 | 2,265 | 560 |
+| MCP `analyze_file`、`detail: "full"` | 12,572 | 104,949 | 3,100 |
+
+それぞれの選択肢の働きは次のとおりです。
+
+- **`--mode final`**（既定）は各バスの最終的な読み（テキストの行、トランザクション、転送）を出します。**`--mode all`** は下のレイヤー（文字、ビット、フレーム）とエンジンの根拠もすべて加え、6〜7 倍になります。`all` は読みがなぜそうなったかを見るときだけ、それも `--select` と `--window` で絞って使います。
+- **`--depth`** は読みをどのレイヤーで止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`、`device`（既定。合うデバイス定義を当てる）。デモでは合うデバイス定義がないので、`protocol` と `device` は同じ大きさです。
+- **`--select PROTOCOL.LAYER`**（ワイルドカード可: `i2c.*`、`*.final`）は、指定したレイヤーと、それを持つバスだけを出します。
+- **`--pins A,B`** はそのチャンネルだけを、**`--window FROM TO`**（区画の先頭からの秒）はその時間だけを、**`--part K`** は 1 つの区画を、**`--segment PATH`** はマーカーの 1 つの区間を読みます（[マーカー](markers.ja.md)）。時間窓の出力の大きさは、記録の長さではなく窓の中身で決まります。
+- **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,338 バイト）、検出するものを決めはしません。読みは根拠があるときだけ検出されます（[解析結果の形式](analysis-format.ja.md) §4.1）。
+- **`decode --spec`** は配線がわかっているときに使います。探索せず、指定したバスだけを読みます（ここでは I2C だけで 10,088 バイト。全項目と、どれだけ合うかを含みます）。
+- **`survey`** はどんな長さの記録も 1 回だけ読み、デコードせずに各チャンネルの動きを示します。テキストはどの長さでも 1 KB 未満です。`--json` は既定の 1000 区切りではなく、`--bins 10 --top 1` を付けて使います。
+- **`states --pin P`** を使い、長い記録で全チャンネルの `states` は取らないでください。区間を 1 つ残らず並べます。
+- MCP の `analyze_file` は、`detail: "full"` を付けない限り要約を返します。`max_items` はレイヤーごとに見せる件数の上限です（既定 20。0 なら件数だけ）。大きさは記録の長さで増えません。`detail: "full"` は `max_chars`（既定 200,000 文字）で切られるので、`out` で文書をファイルに書き、必要な所だけ読みます。
+
+### 2.3 項目をページ単位で読む
+
+要約で見る所がわかったら、その項目だけを読みます。
+
+- MCP `read_items`: `path`、`claim`（要約の番号）、`layer`（レイヤー名: `transactions`、`lines`）、`from` / `to`（区画の先頭からの時間、`"1.5ms"`）、`first`、`count`（既定 50）、`fields`（残すキー。例 `["s", "addr", "bytes", "acks"]`）。`{"total", "first", "items": [...]}` を返します。
+- デスクトップアプリでは `gui_rows`（`claim`、`layer`、`from` / `to`、`first`、`count`。既定は MCP 経由で 200、`/api/rows` で 1000、上限 100,000）。
+- コマンドラインでは、時間窓とレイヤーで絞って jq で取り出します。
+
+```sh
+wireskein analyze buses.wireskein --select i2c.transactions --window 0 0.005 \
+  | jq -c '.parts[0].claims[0].result.transactions[] | {s, addr, rw, bytes, acks}'
+```
+
+長いレイヤーは `first` と `count` でページをめくります。数件を読むために何千件ものレイヤーを丸ごと取らないでください。
+
+### 2.4 jq で必要なキーだけ
+
+長い文書は一度ファイルに書き（`--out a.json`）、そこに問い合わせます。
+
+```sh
+jq -c '.capture | {complete, lost}' a.json                                  # データ欠落はあるか
+jq -c '[.parts[].claims[] | {protocol, verdict, score, roles}]' a.json      # バスの一覧（ここでは 359 バイト）
+jq -c '[.parts[].claims[] | {protocol, reading}]' a.json                    # 各バスの読みの状況
+jq -c '[.parts[].claims[] | select(.undersampled) | {protocol, undersampled}]' a.json
+jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' report.json   # テスト実行の不合格
+```
+
+`verify --json -` は、標準出力のテキストの行のあとに JSON を書きます。jq で読むときはファイルに書いてください（`--json report.json`）。
+
+### 2.5 デスクトップアプリ
+
+- `gui_state` には `fields`（`["recording", "view", "cursors"]`）を付けます。全体にはマーカー、一覧、バックグラウンド処理、すべてのビューが入っています。
+- `gui_rows` の前に `gui_claims` を呼び、claim の番号とレイヤーごとの行数を知っておきます。
+- `gui_measure` は全チャンネルではなく、`lines` と `scope` を付けます。
+- 取り込みや解析の完了を待つときは、`gui_state` を繰り返し呼ばずに `gui_wait_event`（`kinds`）を使います。
+- `gui_screenshot` は最後の手段で、小さく取ります。画像のトークンは大きさで決まり（Claude ではおおよそ 幅 × 高さ / 750。1200 × 600 で約 960、600 × 300 で約 240）、しかも行より情報が少なくなります。バイトの値、ナノ秒単位の時刻、エラーの理由は行にあります。人に見せるとき、または行がすでに指している所のアナログ波形の形やグリッチを見るときに、その範囲（`from` / `to`）だけを取ります。人だけが見ればよいときは `save_to` を使います。
+
+## 3. よくある作業の手順
+
+### 3.1 知らない記録を渡されたとき
+
+1. `wireskein summary FILE`（MCP `summarize_file`）。まず `complete` を確かめます。データ欠落は失敗です（§4.3）。
+2. 期待したバスがすべてあり、確定しているなら 4 へ。足りないか `ambiguous` なら 3 へ。
+3. 絞り込みます。`--hint` でプロトコル、ボーレートやモードを伝えるか（`{"pins": {"TX": {"protocol": "uart", "baud": 115200}}}`）、配線がわかっていれば `decode --spec` で役割をそのまま指定します。`quality.undersampled` にそのバスがあれば、サンプリングレートが足りません。必要なレート（`least_rate_hz`、`best_rate_hz`）を伝えて取り込み直します（§3.3）。ヒントでは直りません。
+4. 中身を読みます。要約が指す所（`errors`、`unread`）を、`read_items`（または `analyze --select ... --window ...`）でページ単位に読みます。
+5. 報告します。バスとその設定、通信の内容、各所見とその時刻、読めなかったもの（§4.4）。デスクトップアプリがあれば所見ごとにマーカーを付け（`gui_marker`、名前付き）、人がそこへ飛べるようにします。コマンドラインでは `wireskein note FILE TEXT` で記録に残せます。
+
+バスを運ばないチャンネル（イネーブル、割り込み、PWM）は、`states FILE --pin P`（レベルと波形を 1 行ずつ）か `survey` で見ます。
+
+### 3.2 テストの NG を調べるとき
+
+1. `wireskein verify RUN_DIR`（MCP `verify_run`）。終了コード 0 ならすべてのチェックが合格なので、そこで終わりです。`--quiet`（`verify_run` では既定）を付けると、OK 以外の結果と要約の行だけが返ります。デモのテスト実行（結果 17 件、うち NG 4 件）では 1,650 バイトが 606 バイトになります。
+2. NG ごとに `reason` と `measured` を見ます（`--json report.json` のあと §2.4 の jq）。理由だけでわかることも多いです（`duty 0.6999 vs 0.7529`、`bus not released at the end (SCL=1, SDA=0)`）。
+3. その区間だけを見ます。`wireskein states RUN_DIR --section 'PATH*'`（デモの I2C の区間で 337 バイト）と、結果が示す取り込みファイルに `summary` か `decode --spec` を、理由が示す時刻の前後に `--window` を付けてかけます。
+4. デバイスのせいにする前に注意を確かめます。`under_rate`（チェックが見た長さが 5 サンプル未満で答えが確かでない。取り込むべきレートが付きます）や、`capture` の結果（データ欠落のある取り込み、区間に取り込みがない）は、デバイスではなくテストの側に原因があるかもしれないことを示します。
+5. NG ごとに、チェック、期待値と測定値、場所、取り込みがそう言えるだけの質だったかを報告します。`wireskein verify RUN_DIR --mark` で合否と注意を取り込みファイルに書き込めば、人がビューアで確かめられます。
+
+### 3.3 取り込みからやるとき
+
+1. デバイス: `wireskein capture --list` で、ドライバが見つけたものの一覧が出ます（`SOURCE<TAB>LABEL`）。実機がなければ `demo:buses` を使います。
+2. サンプリングレート: いちばん速いクロックの短いほうの High / Low に 5 サンプル以上、確実には 1 周期に 10 サンプル（[上手に取り込むには](capturing.ja.md) §2）。チャンネルには名前を付けます（`--channels NAME=ID,...`）。以後のすべての答えがその名前を使います。
+3. `wireskein capture ... -o FILE`。終了コード 1 で stderr に `INCOMPLETE` と出たら、データが欠落しています。ファイルには取れた分が残りますが、取り込みは失敗です（§4.3）。そのことを伝え、完全な記録として解析しないでください。終了コード 0 なら、標準出力に要約の行があります。
+4. そのファイルで §3.1 を行います。`quality.undersampled` が出たら、デバイスの上限までの範囲で、少なくとも `least_rate_hz` で取り込み直します。
+
+## 4. 結果の読み方
+
+### 4.1 バスの確かさ
+
+| `verdict` | 意味 | 伝え方 |
+| --- | --- | --- |
+| `confirmed`（確定） | 根拠が十分。フレームが合い、そのチェックも通っている | 読んだとおりに |
+| `likely`（有力） | おそらくそうだが根拠が薄い（フレームが少ない、チェックが 95 % 未満、近い対抗がある） | 「おそらく」と、確かめるのに何が要るかを添えて |
+| `ambiguous`（あいまい） | 複数の読みが同じくらい合う | 1 つに決めず、候補を挙げて |
+| `unknown-sync` | クロック同期のバスだが、プロトコルがわからない | クロック同期のバスがあることだけ |
+| （`decode`）`fit.claimed: false` | 指定した役割ではデコードできるが、analyze なら検出しなかった | デコード結果と、信号だけからはそう言えなかったこと |
+
+`score` は根拠の量であって、正しさではありません。短い記録は、正しくても点数が低くなります。`margin` は次点の読みとの差です。
+
+### 4.2 読みの質
+
+- **`unread`**、`unread_edges`: どのフレームにもならなかった区間です。データではありません。決して埋めないでください。
+- **`undersampled`**: サンプリングレートに対してクロックが速すぎます（High か Low が 3 サンプル未満）。クロックが 1 つ欠けたフレームは、読みが 1 通りに決まる所だけ読み、残りは未解読です。`least_rate_hz` と `best_rate_hz` が付くので、それを伝えます。
+- **`restored`**、`repaired`: 失われたクロックを補って読んだフレーム、グリッチのクロックを除いて読んだフレームです。条件付きの読みなので、別に数えます。
+- **`under_rate`**（チェックの注意）: チェックが判定した長さが 5 サンプル未満か、プローブのグリッチフィルタの幅以内でした。そこでの OK / NG は確かではありません。取り込むべきレートが付きます。
+- **`noisy`**、`glitch_share`、`ringing_share`: チャンネルの変化の 1 % 超がグリッチかリンギングです。配線、反射、遠いグラウンドを疑います（[上手に取り込むには](capturing.ja.md) §3）。
+- **`stopped`**、`oscillating`: バスが動いているのに止まったチャンネル、または速く振れ続けるチャンネルです。通信ではなく、外れた線や張り付いた入力です。
+- **未解読**（アプリの状態 `Unread`）: まったくデコードされなかったものです。
+
+### 4.3 データ欠落
+
+データ欠落のある記録（ファイルと要約の `complete: false` と `lost`。`capture`、`analyze`、`decode`、`survey`、`summary` は stderr に `INCOMPLETE` と出して終了コード 1、`info` もテキストにそう出します）は、取り込みの失敗です。取れた分は残り、参考として解析もされます。報告では、まずデータ欠落とその場所（`after_part`）を伝え、以降の内容は取れた分だけのものだと断ってください。テスト実行の取り込みにデータ欠落があれば、それだけで NG です（`check: "capture"`）。
+
+### 4.4 読めなかったもの
+
+はっきり伝えます。例:「SPI は 20 転送を読みました。MISO の 3 区間は読めていません（ティック ...）。10 MHz のクロックにはサンプリングレートが足りません（50 MS/s 以上で取り込んでください）」。波形からバイトを推測したり、見た目からプロトコルを決めたり、根拠のない原因を挙げたりしないでください。読めた以上のことを求められたら、何があれば読めるか（高いレート、ヒント、配線の情報）を伝えます。
+
+## 5. やってはいけないこと
+
+- `--mode all` の文書や全チャンネルの `states` を丸ごとコンテキストに読み込む。デモの 0.1 秒で 66 KB、1 秒で 660 KB になります。要約が先で、そのあと時間窓とレイヤーで絞ります。
+- サンプルや全エッジを読んで、自分でバスをデコードする。WireSkein の読みにはチェックが付いていますが、自前の読みにはありません。
+- 何かを探すために、波形を画像で何枚も見る。行と要約のほうが少ないトークンで正確に伝えます。画像は人に見せる 1 枚を小さく。
+- `gui_state` をループで呼び続ける。`gui_wait_event` で待ちます。
+- `likely` を `confirmed` として扱う、`score` を正しさとみなす、検出したバスにないものを存在しないとみなす（短い、レート不足、ノイズのどれかかもしれません。要約の `quality` でわかります）。
+- データ欠落を無視して完全な記録として進める、終了コード 1 の理由を読まずに進める。
+- 記録と一緒に残すメモ・マーカー・報告に、手元のマシンのパスを書く。
+
+## 6. エージェントの設定に貼るチートシート
+
+`CLAUDE.md`、`AGENTS.md`、システムプロンプトに貼るためのものです（エージェントが読むので英語のままにしています）。
+
+```markdown
+## WireSkein (logic captures)
+- Start with the summary: `wireskein summary FILE|RUN_DIR` (MCP: summarize_file). Check `complete` first: a loss
+  (INCOMPLETE, exit 1) is a failed capture; report it before anything read from it.
+- Exit codes: 0 ok, 1 failed (NG / unchecked, limit failed, data lost; results still written), 2 usage. Branch on them.
+- analyze/decode print one line per bus on stderr: read those before any JSON. `--out FILE` keeps stdout small.
+- Narrow, never dump: `--select proto.layer`, `--window FROM TO` (s), `--pins A,B`, `--part K`, `--depth transport`.
+  `--mode all` (6x larger) only to see why, and narrowed. Known wiring: `decode --spec`.
+- Items a page at a time: MCP read_items (claim, layer, from/to, first, count, fields) / gui_rows; CLI + jq -c.
+- MCP analyze_file: summary by default; max_items 0..3 for counts; detail full only with `out` to a file.
+- Tests: `wireskein verify RUN --quiet`; NG -> reason/measured (`--json r.json` + jq), then
+  `states RUN --section 'PATH*'` and the section's capture with --window.
+- Verdicts: confirmed = as read; likely = say "probably"; ambiguous = give the candidates. score is not correctness.
+- unread = not data, never fill in. undersampled / under_rate = rate too low: give least_rate_hz/best_rate_hz.
+  restored = read with a lost clock restored (count apart). noisy / stopped = wiring.
+- Desktop app: gui_state with fields, gui_wait_event (no polling), gui_screenshot last, small, one range.
+- Never: whole documents into context, decoding samples yourself, many screenshots, guessing what was not read.
+```
