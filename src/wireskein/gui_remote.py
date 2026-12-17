@@ -42,10 +42,14 @@ class RemoteError(RuntimeError):
 
 
 def token_file() -> Path:
-    """Where the app writes its URL and token: WIRESKEIN_GUI_REMOTE, else gui-remote.json beside its gui.json."""
+    """Where the app writes its URL and token: WIRESKEIN_GUI_REMOTE, else gui-remote.json beside its gui.json (in
+    WIRESKEIN_CONFIG_DIR when set: a portable app's wireskein-config given so)."""
     env = os.environ.get("WIRESKEIN_GUI_REMOTE")
     if env:
         return Path(env)
+    conf = os.environ.get("WIRESKEIN_CONFIG_DIR")
+    if conf:
+        return Path(conf) / "gui-remote.json"
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", "~"))
     elif sys.platform == "darwin":

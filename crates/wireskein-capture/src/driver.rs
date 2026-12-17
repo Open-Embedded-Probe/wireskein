@@ -615,9 +615,8 @@ impl Ctl {
 }
 
 /// Where a file a device needs is looked for, in this order: `WIRESKEIN_FIRMWARE_<KIND>` (the file, or a directory
-/// with it), `WIRESKEIN_FIRMWARE_DIR`, WireSkein's firmware directory for the kind (`<config>/wireskein/firmware/
-/// <kind>`: on Linux $XDG_CONFIG_HOME or ~/.config, on macOS ~/Library/Application Support, on Windows %APPDATA%),
-/// then the vendor's own places.
+/// with it), `WIRESKEIN_FIRMWARE_DIR`, WireSkein's firmware directory for the kind (`firmware/<kind>` in
+/// [`wireskein_dir`]), then the vendor's own places.
 pub fn firmware_places(kind: &str, need: &FirmwareNeed) -> Vec<PathBuf> {
     let mut out = vec![];
     let var = format!("WIRESKEIN_FIRMWARE_{}", kind.to_ascii_uppercase().replace('-', "_"));
@@ -627,11 +626,53 @@ pub fn firmware_places(kind: &str, need: &FirmwareNeed) -> Vec<PathBuf> {
     if let Some(v) = std::env::var_os("WIRESKEIN_FIRMWARE_DIR") {
         out.push(PathBuf::from(v));
     }
-    if let Some(c) = config_dir() {
-        out.push(c.join("wireskein").join("firmware").join(kind));
+    if let Some(c) = wireskein_dir() {
+        out.push(c.join("firmware").join(kind));
     }
     out.extend(need.vendor_dirs.iter().cloned());
     out
+}
+
+/// The folder beside the program that makes it a portable app: what WireSkein keeps goes there, nothing to the PC.
+pub const PORTABLE_DIR: &str = "wireskein-config";
+
+/// WireSkein's own directory for what it keeps (the desktop app's settings, the firmware of devices, the sigrok-cli
+/// tools file), the first of:
+///
+/// - `WIRESKEIN_CONFIG_DIR`, when set;
+/// - a portable app's: `wireskein-config` beside the program, when it is there ([`portable_dir`]);
+/// - `<config>/wireskein` ([`config_dir`]: on Linux $XDG_CONFIG_HOME or ~/.config, on macOS ~/Library/Application
+///   Support, on Windows %APPDATA%).
+pub fn wireskein_dir() -> Option<PathBuf> {
+    wireskein_dir_with(
+        std::env::var_os("WIRESKEIN_CONFIG_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        portable_dir(),
+        config_dir(),
+    )
+}
+
+/// [`wireskein_dir`] from its three places (the variable's, the portable one, the OS's config directory).
+pub fn wireskein_dir_with(var: Option<PathBuf>, portable: Option<PathBuf>, config: Option<PathBuf>) -> Option<PathBuf> {
+    var.or(portable).or_else(|| config.map(|c| c.join("wireskein")))
+}
+
+/// A portable app's directory: `wireskein-config` beside this program, when there is one ([`portable_dir_of`]).
+pub fn portable_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|e| portable_dir_of(&e))
+}
+
+/// `wireskein-config` beside the program `exe`, when it is a directory and the program is one of WireSkein's (its
+/// name starts with `wireskein`: a Python, say, that loads WireSkein's library is not made portable by a folder of
+/// that name beside it).
+pub fn portable_dir_of(exe: &Path) -> Option<PathBuf> {
+    let name = exe.file_name()?.to_str()?;
+    if !name.starts_with("wireskein") {
+        return None;
+    }
+    let d = exe.parent()?.join(PORTABLE_DIR);
+    d.is_dir().then_some(d)
 }
 
 /// The OS's config directory (Linux: $XDG_CONFIG_HOME or ~/.config; macOS: ~/Library/Application Support; Windows:
@@ -699,4 +740,49 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
     let got = got?;
     closed?;
     Ok(got)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_dir_beside_the_program() {
+        let d = std::env::temp_dir().join(format!("wsk-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let gui = d.join("wireskein-gui");
+        std::fs::write(&gui, b"").unwrap();
+        // no folder: not portable
+        assert_eq!(portable_dir_of(&gui), None);
+        std::fs::create_dir(d.join(PORTABLE_DIR)).unwrap();
+        assert_eq!(portable_dir_of(&gui), Some(d.join(PORTABLE_DIR)));
+        assert_eq!(portable_dir_of(&d.join("wireskein-rs.exe")), Some(d.join(PORTABLE_DIR)));
+        // another program beside it (a Python loading the library): not made portable
+        assert_eq!(portable_dir_of(&d.join("python3")), None);
+        // a file of that name is not the folder
+        let e = d.join("other");
+        std::fs::create_dir_all(&e).unwrap();
+        std::fs::write(e.join(PORTABLE_DIR), b"").unwrap();
+        assert_eq!(portable_dir_of(&e.join("wireskein-gui")), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn wireskein_dir_in_order() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(
+            wireskein_dir_with(p("/v"), p("/app/wireskein-config"), p("/c")),
+            p("/v")
+        );
+        assert_eq!(
+            wireskein_dir_with(None, p("/app/wireskein-config"), p("/c")),
+            p("/app/wireskein-config")
+        );
+        assert_eq!(
+            wireskein_dir_with(None, None, p("/c")),
+            Some(PathBuf::from("/c").join("wireskein"))
+        );
+        assert_eq!(wireskein_dir_with(None, None, None), None);
+    }
 }

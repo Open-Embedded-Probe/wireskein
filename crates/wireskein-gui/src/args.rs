@@ -23,6 +23,8 @@ wireskein-gui [FILE | RUN_DIR] [options]
   --port N              the API's port (0: any free one, the default; the token file tells it)
   --listen-file PATH    where the token file goes (else WIRESKEIN_GUI_REMOTE, else beside the config file)
   --no-config           neither read nor write the config file
+  --where               where the settings are kept (WIRESKEIN_CONFIG_DIR when set; else a portable app's
+                        wireskein-config beside it; else the OS's config directory), then exit
   --measures FILE.py    Python's functions for the measurements' items of one's own (provider python; again for
                         more; else WIRESKEIN_MEASURES, files separated as PATH; src/wireskein/measures.py)
   --version             the version
@@ -126,6 +128,12 @@ pub fn from_env() -> Parsed {
     }
     if args.iter().any(|a| a == "-h" || a == "--help") {
         return Parsed::Print(USAGE.into());
+    }
+    if args.iter().any(|a| a == "--where") {
+        return Parsed::Print(match crate::config::place() {
+            Some((d, why)) => format!("{} ({why})", d.display()),
+            None => "nowhere: the OS gives no config directory (settings not kept)".into(),
+        });
     }
     parse(&args)
 }

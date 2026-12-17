@@ -36,7 +36,11 @@ FILE = "sigrok-cli.json"
 
 def tools_file() -> Path | None:
     """<config>/wireskein/sigrok-cli.json (Linux: $XDG_CONFIG_HOME or ~/.config; macOS: ~/Library/Application
-    Support; Windows: %APPDATA%), as the Rust drivers and the app find it."""
+    Support; Windows: %APPDATA%), or in WIRESKEIN_CONFIG_DIR when set, as the Rust drivers and the app find it (a
+    portable app's wireskein-config beside it is the app's own: give it as WIRESKEIN_CONFIG_DIR here)."""
+    env = os.environ.get("WIRESKEIN_CONFIG_DIR")
+    if env:
+        return Path(env) / FILE
     if sys.platform == "win32":
         base = os.environ.get("APPDATA")
     elif sys.platform == "darwin":

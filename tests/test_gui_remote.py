@@ -83,6 +83,15 @@ def test_connect_reads_the_token_file(app, tmp_path):
     assert "no token file" in str(e.value)
 
 
+def test_token_file_in_the_config_dir_given(tmp_path, monkeypatch):
+    # a portable app's wireskein-config, given as WIRESKEIN_CONFIG_DIR; WIRESKEIN_GUI_REMOTE still first
+    monkeypatch.delenv("WIRESKEIN_GUI_REMOTE", raising=False)
+    monkeypatch.setenv("WIRESKEIN_CONFIG_DIR", str(tmp_path / "wireskein-config"))
+    assert gui_remote.token_file() == tmp_path / "wireskein-config" / "gui-remote.json"
+    monkeypatch.setenv("WIRESKEIN_GUI_REMOTE", str(tmp_path / "r.json"))
+    assert gui_remote.token_file() == tmp_path / "r.json"
+
+
 def test_requests_as_the_api_takes_them(app):
     app.state(tab=1)
     app.rows(2, 1, start="1ms", end="2ms", count=5)

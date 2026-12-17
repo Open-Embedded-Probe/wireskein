@@ -1,6 +1,7 @@
 //! What the app keeps for its user between runs, in a small JSON file in the OS's config directory
 //! (`$XDG_CONFIG_HOME/wireskein/gui.json` or `~/.config/...` on Linux, `%APPDATA%\wireskein\gui.json` on Windows,
-//! `~/Library/Application Support/wireskein/gui.json` on macOS): the language, the theme, the recent files, the
+//! `~/Library/Application Support/wireskein/gui.json` on macOS; a portable app's in `wireskein-config` beside it,
+//! nothing written to the PC; `WIRESKEIN_CONFIG_DIR` for another directory): the language, the theme, the recent files, the
 //! panels' layout and the named ones, the keys, the snapping of markers, the channel layouts of the recordings seen,
 //! the capture form and its presets, the rules of automated actions, the definitions directories of the analysis, the names given to the tabs of
 //! the recordings opened, where the main window and the last window of tabs were and how large.
@@ -84,17 +85,26 @@ impl WindowPlace {
     }
 }
 
-/// The config file's path (None where the OS gives no place for it).
+/// The config file's path (None where the OS gives no place for it): `gui.json` in WireSkein's directory
+/// (`wireskein_capture::driver::wireskein_dir`: `WIRESKEIN_CONFIG_DIR`, else a portable app's `wireskein-config`
+/// beside it, else the OS's config directory's `wireskein`).
 pub fn path() -> Option<PathBuf> {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = if cfg!(windows) {
-        env("APPDATA")
-    } else if cfg!(target_os = "macos") {
-        env("HOME").map(|h| h.join("Library/Application Support"))
+    Some(wireskein_capture::driver::wireskein_dir()?.join("gui.json"))
+}
+
+/// Where the settings are kept and why there, for `--where`: (the directory, "WIRESKEIN_CONFIG_DIR" | "portable" |
+/// "user").
+pub fn place() -> Option<(PathBuf, &'static str)> {
+    use wireskein_capture::driver;
+    let d = driver::wireskein_dir()?;
+    let why = if std::env::var_os("WIRESKEIN_CONFIG_DIR").is_some_and(|v| !v.is_empty()) {
+        "WIRESKEIN_CONFIG_DIR"
+    } else if driver::portable_dir().is_some_and(|p| p == d) {
+        "portable"
     } else {
-        env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config")))
-    }?;
-    Some(base.join("wireskein").join("gui.json"))
+        "user"
+    };
+    Some((d, why))
 }
 
 impl Config {

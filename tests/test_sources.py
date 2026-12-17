@@ -61,6 +61,7 @@ def test_sigrok_targets_and_tools(tmp_path, monkeypatch):
     # the tools file the app writes, and WIRESKEIN_SIGROK_CLI's entries; a name once
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("WIRESKEIN_CONFIG_DIR", raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
     (tmp_path / "wireskein").mkdir()
     (tmp_path / "wireskein" / "sigrok-cli.json").write_text('{"tools": [{"name": "fork", "path": "/opt/f/cli"}]}')
@@ -72,6 +73,9 @@ def test_sigrok_targets_and_tools(tmp_path, monkeypatch):
         sigrok.tool_for("fx2lafw", "none")
     with pytest.raises(RuntimeError, match="no such program"):
         sigrok.tool_for("fx2lafw", "/opt/none/cli")
+    # WIRESKEIN_CONFIG_DIR (a portable app's wireskein-config) in place of <config>/wireskein
+    monkeypatch.setenv("WIRESKEIN_CONFIG_DIR", str(tmp_path / "wireskein-config"))
+    assert sigrok.tools_file() == tmp_path / "wireskein-config" / "sigrok-cli.json"
 
 
 @pytest.mark.skipif(shutil.which("sigrok-cli") is None, reason="sigrok-cli not installed")

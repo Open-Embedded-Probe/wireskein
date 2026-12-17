@@ -67,9 +67,10 @@ pub struct ToolsFile {
     pub tools: Vec<Tool>,
 }
 
-/// Where the tools file is (`<config>/wireskein/sigrok-cli.json`).
+/// Where the tools file is (`sigrok-cli.json` in WireSkein's directory, `driver::wireskein_dir`: a portable app's
+/// beside it).
 pub fn tools_file() -> Option<PathBuf> {
-    driver::config_dir().map(|c| c.join("wireskein").join(FILE))
+    driver::wireskein_dir().map(|c| c.join(FILE))
 }
 
 /// The tools the file lists (none when there is no file); an unreadable file is an error.
