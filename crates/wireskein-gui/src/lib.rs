@@ -105,16 +105,40 @@ fn claim_instance(args: &args::Args) -> Option<Option<single::Primary>> {
     }
 }
 
+/// The variables that tell Linux's GPU drivers where to keep their shader caches (Mesa's, NVIDIA's), with the
+/// directory under a portable app's `wireskein-config` for each: they write to `~/.cache` otherwise.
+pub fn portable_caches(portable: &std::path::Path) -> [(&'static str, std::path::PathBuf); 2] {
+    let c = portable.join("cache");
+    [
+        ("MESA_SHADER_CACHE_DIR", c.join("mesa")),
+        ("__GL_SHADER_DISK_CACHE_PATH", c.join("nvidia")),
+    ]
+}
+
 pub fn run(args: args::Args) -> eframe::Result {
+    if let Some(b) = &args.backend {
+        // SAFETY: at the start, before any other thread runs
+        unsafe { std::env::set_var("WGPU_BACKEND", b) };
+    }
+    // a portable app writes nothing to the PC: the GPU driver's shader cache beside it too (Linux; one given is kept)
+    if cfg!(target_os = "linux")
+        && std::env::var_os("WIRESKEIN_CONFIG_DIR").is_none_or(|v| v.is_empty())
+        && let Some(p) = wireskein_capture::driver::portable_dir()
+    {
+        for (k, d) in portable_caches(&p) {
+            if std::env::var_os(k).is_none() {
+                // (made here: a driver may not make its parents)
+                let _ = std::fs::create_dir_all(&d);
+                // SAFETY: at the start, before any other thread runs
+                unsafe { std::env::set_var(k, d) };
+            }
+        }
+    }
     // a later start hands its files to the app open, which opens them in its tabs
     let Some(primary) = claim_instance(&args) else {
         return Ok(());
     };
     let inbox = primary.as_ref().map(|p| p.inbox.clone()).unwrap_or_default();
-    if let Some(b) = &args.backend {
-        // SAFETY: at the start, before any other thread runs
-        unsafe { std::env::set_var("WGPU_BACKEND", b) };
-    }
     meter::init();
     measures_from(&args);
     let unthrottled = args.bench.is_some();
