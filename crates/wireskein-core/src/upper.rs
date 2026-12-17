@@ -351,7 +351,8 @@ fn pairs(lines: &[(usize, crate::duplex::Line)], ups: &mut [Option<Upper>]) -> V
 }
 
 /// The stage over the engine's claims: each one's upper layers added to its layers, its score raised, its margin
-/// raised as much, its verdict made again; the UART pairs' relations beside them. Every built-in device pack is
+/// raised as much, its verdict made again, an SPI bus's data lines named by direction (`spi::name_directions`); the
+/// UART pairs' relations beside them. Every built-in device pack is
 /// tried (`stage_with_packs` for the packs a caller picks).
 pub fn stage_with(claims: Vec<Claim>, rate: f64) -> (Vec<Claim>, Vec<Value>) {
     stage_with_packs(claims, rate, &crate::devices::PackSet::builtin(&["**".into()]))
@@ -410,6 +411,10 @@ pub fn stage_with_packs(
         if !up.layers.is_empty() {
             c.layers = with_layers(&c.layers, up.layers);
         }
+    }
+    // an SPI bus's data lines named by direction where it can be told (the device packs read: their command line)
+    for c in claims.iter_mut() {
+        crate::spi::name_directions(c);
     }
     (claims, rel)
 }

@@ -344,7 +344,19 @@ fn sample_edge(lines: &[Line], n: i64, b: &SpecBus) -> Option<String> {
     use wireskein_verify::cap::Ch;
     let ch = |name: &str| line(lines, name).map(|l| Ch::new(&l.name, l.initial, l.edges.clone()));
     let clk = ch(b.pin("clk")?)?;
-    let data: Vec<Ch> = ["mosi", "miso"].iter().filter_map(|r| b.pin(r).and_then(ch)).collect();
+    // (its data lines by direction, else by number: a claim's whose direction was not told)
+    let mut roles: Vec<&str> = b
+        .pins
+        .iter()
+        .map(|(r, _)| r.as_str())
+        .filter(|r| wireskein_core::spi::is_numbered_data(r))
+        .collect();
+    roles.sort();
+    let data: Vec<Ch> = ["mosi", "miso"]
+        .into_iter()
+        .chain(roles)
+        .filter_map(|r| b.pin(r).and_then(ch))
+        .collect();
     let cs = b.pin("cs").and_then(ch);
     let active = b.params.get("cs_active").and_then(|v| v.as_i64()).unwrap_or(0) as u8;
     let m = wireskein_verify::timing::spi_mode(&clk, &data.iter().collect::<Vec<_>>(), n, cs.as_ref(), active);
@@ -1295,7 +1307,24 @@ impl Items {
         })
     }
 
-    fn write(&mut self, j: usize, layer: &str, rows: &[Value]) -> Result<(), String> {
+    /// Items of buses of these protocols, written as they are (no Debug Module read across: a part read whole).
+    pub(crate) fn plain(path: &Path, protocols: Vec<String>, part: usize) -> Result<Items, String> {
+        let f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Items {
+            f: std::io::BufWriter::new(f),
+            part,
+            counts: vec![Map::new(); protocols.len()],
+            unread: vec![vec![]; protocols.len()],
+            protocols,
+            dmi: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn write(&mut self, j: usize, layer: &str, rows: &[Value]) -> Result<(), String> {
         for r in rows {
             // {"part", "bus", "layer", **item} as Python writes it (the item's keys in its own order after)
             let mut d = J::Dict(vec![

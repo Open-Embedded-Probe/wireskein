@@ -20,9 +20,15 @@ fn pct(x: f64, prec: usize) -> String {
 fn survey_text(doc: &J) -> Vec<String> {
     let rate = doc.get("rate_hz").f().unwrap_or(f64::NAN);
     let ticks = doc.get("ticks").f().unwrap_or(0.0);
+    let part = doc.get("capture").get("part");
     let mut out = vec![format!(
-        "{}: {} ticks at {} Hz ({} s)",
+        "{}{}: {} ticks at {} Hz ({} s)",
         py_str(doc.get("capture").get("file")),
+        if part.is_null() {
+            String::new()
+        } else {
+            format!(" part {}", py_str(part))
+        },
         py_str(doc.get("ticks")),
         g(rate, 6),
         g(ticks / rate, 6)
@@ -90,7 +96,7 @@ fn survey_text(doc: &J) -> Vec<String> {
 /// `wireskein survey`.
 pub fn survey(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--pins", "--bins", "--top", "--split", "--out"],
+        values: &["--pins", "--bins", "--top", "--split", "--out", "--part"],
         flags: &["--plan", "--json"],
         lists: &[],
     };
@@ -111,6 +117,11 @@ pub fn survey(args: &[String]) -> ExitCode {
         (Ok(b), Ok(t)) => (b, t),
         (Err(c), _) | (_, Err(c)) => return c,
     };
+    let part = match a.get("--part").map(|_| int("--part", 0)) {
+        None => None,
+        Some(Ok(k)) => Some(k),
+        Some(Err(c)) => return c,
+    };
     // --plan: the pieces of the split (its defaults, or --split's)
     let plan = if a.has("--plan") {
         match a.get("--split").map(split::Options::parse) {
@@ -122,8 +133,11 @@ pub fn survey(args: &[String]) -> ExitCode {
         None
     };
     let pins = names(a.get("--pins"));
+    // a recording that lost data said first (INCOMPLETE on stderr), whatever the survey makes of it
+    let lost = crate::summary::say_incomplete(Path::new(file), None);
     let mut doc =
-        match wireskein_analysis::survey::survey_file(Path::new(file), pins.as_deref(), bins, top, plan.as_ref()) {
+        match wireskein_analysis::survey::survey_file(Path::new(file), pins.as_deref(), bins, top, plan.as_ref(), part)
+        {
             Ok(d) => d,
             Err(e) => return fail("survey", &e),
         };
@@ -131,7 +145,6 @@ pub fn survey(args: &[String]) -> ExitCode {
     doc.set("wireskein", crate::VERSION);
     doc.set("capture", cap);
     let text = doc.dumps();
-    let lost = crate::summary::say_incomplete(Path::new(file), None);
     if let Some(f) = a.get("--out")
         && let Err(e) = emit(&text, Some(f))
     {

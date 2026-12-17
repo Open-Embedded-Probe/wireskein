@@ -835,6 +835,8 @@ class Server:
                 "--top", str(int(a.get("top", 5)))]
         if a.get("pins"):
             args += ["--pins", ",".join(a["pins"])]
+        if a.get("part") is not None:
+            args += ["--part", str(int(a["part"]))]
         doc, _, notes = self._cli_json(args, float(a.get("timeout", 600)))
         return {**doc, **({"notes": notes} if notes else {})}
 
@@ -1363,10 +1365,11 @@ TOOLS: dict[str, dict] = {
         "How each line moves (no app)",
         "A recording of any length read once, no decoding (`wireskein survey --json`): each line's changes, its "
         "activity over `bins` stretches of time (20 by default), its longest stills (`top`, 5), free-running lines "
-        "and trembling ones.",
+        "and trembling ones. A recording of several parts: one `part` at a time.",
         _obj({"path": {"type": "string"}, "bins": {"type": "integer", "minimum": 1, "default": 20},
               "top": {"type": "integer", "minimum": 0, "default": 5},
               "pins": {"type": "array", "items": {"type": "string"}},
+              "part": {"type": "integer", "minimum": 0},
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
         Server.t_survey_file, RO),
     "measure_file": _tool(

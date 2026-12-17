@@ -401,7 +401,7 @@ def _spi_lines(n) -> dict:
     if getattr(n, "own_layers", None) is None:
         return n.output.items["lines"]
     tr = n.own_layers.get("transfers", [])
-    pins = [v for k, v in sorted(n.roles.items()) if k.startswith("data")]
+    pins = [v for k, v in sorted(n.roles.items()) if k.startswith("data") or k in ("mosi", "miso")]
     return {p: [list(bytes.fromhex(x.get(p, ""))) for x in tr] for p in pins}
 
 

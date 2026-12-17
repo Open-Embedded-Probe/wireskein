@@ -55,7 +55,7 @@ claude mcp add wireskein -- wireskein mcp
 
 ```
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
-spi   confirmed  clk=SCLK cs=CS data0=MISO data1=MOSI  20 transfers, 0 errors
+spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
 uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
 uart  likely     data=RX 57554 baud  20 lines, 0 errors
@@ -75,16 +75,16 @@ quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
 - `recording`: 長さ、サンプリングレート、区画の数、チャンネル、`complete` / `lost`（データ欠落。§4.3）。
-- `buses[]`: 検出したバスを解析の claim の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。確定度と点数、設定（`params`: UART のボーレート、SPI のモードなど）、レイヤーごとの件数、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームにもならなかった区間の数）、`restored`（失われたクロックを補って読んだフレームの数）。
+- `buses[]`: 検出したバスを解析の claim の順に並べたもの（`claim` はその番号で、`read_items` と `gui_rows` に渡します）。確定度と点数、設定（`params`: UART のボーレート、SPI のモードなど）、最後のレイヤーの件数（`items`: 読み取りが行き着いたレイヤー。UART なら `lines`。アプリでも同じ）、`errors`（読めたがチェックが通らなかった件数: 想定外の NACK、フレーミングエラー、CRC など）、`unread`（どのフレームにもならなかった区間の数）、`restored`（失われたクロックを補って読んだフレームの数）。
 - `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
 - `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
 
-この記録で約 1.2 KB（1,171 バイト）です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
+この記録で約 1.2 KB（1,169 バイト）です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
 
 次の 2 つはほぼコストがかからないので、最初に見ます。
 
 - **終了コード。** 0 は完了、1 は失敗（不合格の結果があるテスト実行、リミットの不合格、データ欠落のある記録。どれも結果は書き出されます）、2 は使い方の誤りです（[インターフェース](interface.ja.md) §3）。何かを読む前に、これで分岐します。
-- **stderr のバスごとの 1 行。** `analyze` と `decode` は、バスごとの読みの状況を stderr に 1 行ずつ出します（ここでは 4 本で 249 バイト）。確定度、サンプリングレートが足りないときに必要なレート、ノイズがわかります（[上手に取り込むには](capturing.ja.md) §1）。データ欠落のある記録では、先頭に `INCOMPLETE` と出ます。`--out FILE` を付けると文書はファイルに行き、返ってくるのは `N bytes -> FILE` とこれらの行だけです。
+- **stderr のバスごとの 1 行。** `analyze` と `decode` は、バスごとの読みの状況を stderr に 1 行ずつ出します（ここでは 4 本で 247 バイト）。確定度、サンプリングレートが足りないときに必要なレート、ノイズがわかります（[上手に取り込むには](capturing.ja.md) §1）。データ欠落のある記録では、先頭に `INCOMPLETE` と出ます。`--out FILE` を付けると文書はファイルに行き、返ってくるのは `N bytes -> FILE` とこれらの行だけです。
 
 ### 2.2 出力を絞る
 
@@ -92,17 +92,17 @@ quality: the rate is enough for every clock, no noise, no line stopped
 
 | コマンド | 0.1 秒 | 1 秒 | トークンの目安（0.1 秒） |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 65,866 | 657,527 | 16,000 |
-| `analyze`（`--mode final`、既定） | 10,892 | 92,641 | 2,700 |
-| `analyze --depth frames` | 14,505 | | 3,600 |
-| `analyze --depth transport` | 1,849 | 1,878 | 460 |
+| `analyze --mode all` | 65,864 | 657,527 | 16,000 |
+| `analyze`（`--mode final`、既定） | 10,890 | 92,641 | 2,700 |
+| `analyze --depth frames` | 14,503 | | 3,600 |
+| `analyze --depth transport` | 1,847 | 1,878 | 460 |
 | `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | | 1,800 |
 | `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,405 | | 600 |
+| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,403 | | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
-| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
-| `analyze` の stderr | 249 | 258 | 60 |
+| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | | 90 |
+| `analyze` の stderr | 247 | 258 | 60 |
 | `survey`（テキスト） | 843 | 844 | 210 |
 | `survey --json`（既定の 1000 区切り） | 22,625 | | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,197 | | 800 |
@@ -117,7 +117,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 それぞれの選択肢の働きは次のとおりです。
 
 - **`--mode final`**（既定）は各バスの最終的な読み（テキストの行、トランザクション、転送）を出します。**`--mode all`** は下のレイヤー（文字、ビット、フレーム）とエンジンの根拠もすべて加え、6〜7 倍になります。`all` は読みがなぜそうなったかを見るときだけ、それも `--select` と `--window` で絞って使います。
-- **`--depth`** は読みをどのレイヤーで止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`（既定）、`device`（各バスに合うデバイス定義も当てる。デモでは SPI フラッシュの JEDEC ID が当たり、12,423 バイト）。
+- **`--depth`** は読みをどのレイヤーで止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`（既定）、`device`（各バスに合うデバイス定義も当てる。デモでは SPI フラッシュの JEDEC ID が当たり、12,421 バイト）。
 - **`--select PROTOCOL.LAYER`**（ワイルドカード可: `i2c.*`、`*.final`）は、指定したレイヤーと、それを持つバスだけを出します。
 - **`--pins A,B`** はそのチャンネルだけを、**`--window FROM TO`**（区画の先頭からの秒）はその時間だけを、**`--part K`** は 1 つの区画を、**`--segment PATH`** はマーカーの 1 つの区間を読みます（[マーカー](markers.ja.md)）。時間窓の出力の大きさは、記録の長さではなく窓の中身で決まります。
 - **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,338 バイト）、検出するものを決めはしません。読みは根拠があるときだけ検出されます（[解析結果の形式](analysis-format.ja.md) §4.1）。
@@ -177,9 +177,9 @@ jq -c '[.results[] | select(.status != "ok") | {path, check, capture, reason}]' 
 
 ### 3.2 テストの NG を調べるとき
 
-1. `wireskein verify RUN_DIR`（MCP `verify_run`）。終了コード 0 ならすべてのチェックが合格なので、そこで終わりです。`--quiet`（`verify_run` では既定）を付けると、OK 以外の結果と要約の行だけが返ります。デモのテスト実行（結果 17 件、うち NG 4 件）では 1,650 バイトが 606 バイトになります。
+1. `wireskein verify RUN_DIR`（MCP `verify_run`）。終了コード 0 ならすべてのチェックが合格なので、そこで終わりです。`--quiet`（`verify_run` では既定）を付けると、OK 以外の結果と要約の行だけが返ります。デモのテスト実行（結果 17 件、うち NG 4 件。実機なしで `python examples/demo_run.py` が作ります）では 1,411 バイトが 641 バイトになります。
 2. NG ごとに `reason` と `measured` を見ます（`--json report.json` のあと §2.4 の jq）。理由だけでわかることも多いです（`duty 0.6999 vs 0.7529`、`bus not released at the end (SCL=1, SDA=0)`）。
-3. その区間だけを見ます。`wireskein states RUN_DIR --section 'PATH*'`（デモの I2C の区間で 337 バイト）と、結果が示す取り込みファイルに `summary` か `decode --spec` を、理由が示す時刻の前後に `--window` を付けてかけます。
+3. その区間だけを見ます。`wireskein states RUN_DIR --section 'PATH*' --pin P`（デモのテスト実行の `*eeprom*` の区間に `--pin SCL --pin SDA` で 457 バイト、8 本すべてでは 3,590 バイト）と、結果が示す取り込みファイルに `summary` か `decode --spec` を、理由が示す時刻の前後に `--window` を付けてかけます。
 4. デバイスのせいにする前に注意を確かめます。`under_rate`（チェックが見た長さが 5 サンプル未満で答えが確かでない。取り込むべきレートが付きます）や、`capture` の結果（データ欠落のある取り込み、区間に取り込みがない）は、デバイスではなくテストの側に原因があるかもしれないことを示します。
 5. NG ごとに、チェック、期待値と測定値、場所、取り込みがそう言えるだけの質だったかを報告します。`wireskein verify RUN_DIR --mark` で合否と注意を取り込みファイルに書き込めば、人がビューアで確かめられます。
 

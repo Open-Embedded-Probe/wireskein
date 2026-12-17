@@ -180,6 +180,22 @@ pub fn undersampled(rate: f64, speeds: &[Value], clock: &str) -> Option<Value> {
                 "best_rate_hz": (BEST_HALF / shortest / 1e6).ceil() * 1e6}))
 }
 
+/// A clock the hints give (`freq_hz`, taken as even: high and low half its period each) too fast for the rate, as
+/// `undersampled` tells a speed measured too fast (`rate_ok` false: its high or low under LEAST_HALF samples), with
+/// `given_hz`; None when the rate reads it. frames: those read on the clock.
+pub fn undersampled_given(rate: f64, freq_hz: f64, clock: &str, frames: i64) -> Option<Value> {
+    let half_ns = 0.5e9 / freq_hz;
+    if half_ns >= LEAST_HALF * 1e9 / rate {
+        return None;
+    }
+    let shortest = (1e9 / rate).max(half_ns) / 1e9;
+    Some(json!({"clock": clock, "rate_hz": rate, "frames": frames,
+                "period_ns": r1(2.0 * half_ns), "high_ns": r1(half_ns), "low_ns": r1(half_ns),
+                "least_rate_hz": (LEAST_HALF / shortest / 1e6).ceil() * 1e6,
+                "best_rate_hz": (BEST_HALF / shortest / 1e6).ceil() * 1e6,
+                "given_hz": freq_hz}))
+}
+
 /// The clock's period around each tick (`kernels.local_period`): the shorter of the q-th percentiles of the 8
 /// intervals before the one it falls in and the 8 after.
 fn local_period(ticks: &[i64], at: &[i64], q: f64) -> Vec<f64> {

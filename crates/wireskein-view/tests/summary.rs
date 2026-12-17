@@ -99,15 +99,16 @@ fn the_demo_s_four_buses_confirmed_nothing_lost_and_each_row_leads_to_its_bus() 
         assert_eq!((b.errors, b.unread, b.restored), (0, 0, 0), "{b:?}");
         assert!(b.items.values().any(|n| *n > 0), "{b:?}");
     }
-    // 0.1 s holds 20 scenes of 5 ms: 20 times each UART's text
-    let uart0 = buses.iter().find(|b| b.roles.values().any(|l| l == "D0")).unwrap();
-    assert_eq!(
-        uart0.items.get("bytes"),
-        Some(&(20 * "Hello, wireskein!\r\n".len())),
-        "{uart0:?}"
-    );
-    let uart7 = buses.iter().find(|b| b.roles.values().any(|l| l == "D7")).unwrap();
-    assert_eq!(uart7.items.get("bytes"), Some(&(20 * "OK\r\n".len())), "{uart7:?}");
+    // 0.1 s holds 20 scenes of 5 ms: 20 times each UART's line, counted in its final layer only (as the command
+    // lines count it: ai-guide §2.1)
+    for line in ["D0", "D7"] {
+        let u = buses.iter().find(|b| b.roles.values().any(|l| l == line)).unwrap();
+        assert_eq!(
+            u.items,
+            std::collections::BTreeMap::from([("lines".to_string(), 20)]),
+            "{u:?}"
+        );
+    }
     // the rate is enough, no noise, no line stopped; nothing judges it
     let q = sum.quality.as_ref().unwrap();
     assert!(
@@ -154,7 +155,11 @@ fn the_demo_s_four_buses_confirmed_nothing_lost_and_each_row_leads_to_its_bus() 
     assert!(sum.rows(Lang::Ja)[1].text.contains("データ欠落なし"));
 
     // a bus's row: its first item chosen, the first list on it, the waveform there
-    let claim = uart0.claim;
+    let claim = buses
+        .iter()
+        .find(|b| b.roles.values().any(|l| l == "D0"))
+        .unwrap()
+        .claim;
     s.apply(Command::ShowSummaryTarget(Target::Bus { claim })).unwrap();
     let it = s.item.unwrap();
     assert_eq!((it.claim, it.layer, it.row), (claim, 0, 0));

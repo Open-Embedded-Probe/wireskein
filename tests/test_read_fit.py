@@ -311,7 +311,8 @@ def test_a_target_whose_select_is_not_captured_claims_its_own_transfers_only(sha
     for has_cs, k in ((True, 0), (False, 1)):
         c = claims[has_cs]
         tr = c["layers"]["transfers"]
-        mosi, miso = c["roles"]["data0"], c["roles"]["data1"]
+        # (its data lines by direction where it was told, else by number: compared either way round)
+        mosi, miso = [v for r, v in sorted(c["roles"].items()) if r in ("mosi", "miso") or r.startswith("data")]
         got = sorted(([x[mosi] for x in tr], [x[miso] for x in tr]))
         want = sorted(([f[0].hex() for f in sent[k]], [f[1].hex() for f in sent[k]]))
         assert got == want

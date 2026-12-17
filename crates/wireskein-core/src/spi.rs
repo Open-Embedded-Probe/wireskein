@@ -2276,9 +2276,157 @@ fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[boo
     );
 }
 
+/// The least share of an SPI bus's transfers (those its two data lines tell apart) whose first change comes first on
+/// one line for that line to be its MOSI (`name_directions`).
+pub const LEAD_SHARE: f64 = 0.75;
+
+/// A role an SPI claim numbers its data lines by (`data0`, `data1`, ...), not yet named by direction.
+pub fn is_numbered_data(role: &str) -> bool {
+    role.len() > 4 && role.starts_with("data") && role[4..].bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Any of an SPI bus's data roles: its direction's (`mosi`, `miso`) or its number's (`data0`, ...): hints, specs and
+/// readers take either.
+pub fn is_data_role(role: &str) -> bool {
+    role == "mosi" || role == "miso" || is_numbered_data(role)
+}
+
+/// Where a transfer's bits sent on one line first change (bits in the order sent: `lsb`, each byte's lowest first),
+/// None when they never do.
+fn first_change(hex: &str, lsb: bool) -> Option<usize> {
+    let mut first = None;
+    let mut k = 0;
+    for i in 0..hex.len() / 2 {
+        let b = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+        for j in 0..8 {
+            let bit = if lsb { (b >> j) & 1 } else { (b >> (7 - j)) & 1 };
+            match first {
+                None => first = Some(bit),
+                Some(f) if f != bit => return Some(k),
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+    None
+}
+
+/// Of two data lines, the one whose first change in a transfer comes first in LEAD_SHARE of the transfers that tell
+/// them apart or more (a controller sends its command before the answer comes; a line that does not change in a
+/// transfer comes after one that does); None when none does.
+pub fn first_mover<'a>(transfers: &[Map<String, Value>], lines: &[&'a str; 2], lsb: bool) -> Option<&'a str> {
+    let mut votes = [0usize; 2];
+    for t in transfers {
+        let f = lines.map(|l| t.get(l).and_then(|v| v.as_str()).and_then(|h| first_change(h, lsb)));
+        match f {
+            [Some(a), Some(b)] if a < b => votes[0] += 1,
+            [Some(a), Some(b)] if b < a => votes[1] += 1,
+            [Some(_), None] => votes[0] += 1,
+            [None, Some(_)] => votes[1] += 1,
+            _ => {}
+        }
+    }
+    let total = (votes[0] + votes[1]) as f64;
+    (0..2)
+        .find(|&i| total > 0.0 && votes[i] as f64 >= LEAD_SHARE * total)
+        .map(|i| lines[i])
+}
+
+/// The line a device pack the bus fits (identified or consistent) read its commands on (`command_pin`).
+fn command_line<'a>(devices: &[Value], lines: &[&'a str]) -> Option<&'a str> {
+    devices
+        .iter()
+        .filter(|d| matches!(d["level"].as_str(), Some("identified" | "consistent")))
+        .find_map(|d| {
+            let p = d["evidence"]["command_pin"].as_str()?;
+            lines.iter().find(|l| **l == p).copied()
+        })
+}
+
+/// An SPI claim's data lines named by direction where it can be told (docs/analysis-format.md §3.1: `mosi`,
+/// `miso`): the line a device pack the bus fits read its commands on is MOSI; else of two lines the first to move in
+/// its transfers (`first_mover`). Where it cannot be told, its lines keep their numbers (`data0`, `data1`) and
+/// `params.direction` is "unknown". A bus of more data lines (quad SPI: IO0..IO3) keeps its numbers.
+pub fn name_directions(c: &mut crate::Claim) {
+    if c.protocol != "spi" || c.roles.contains_key("mosi") || c.roles.contains_key("miso") {
+        return;
+    }
+    let data: Vec<(String, String)> = c
+        .roles
+        .iter()
+        .filter(|(r, _)| is_numbered_data(r))
+        .map(|(r, l)| (r.clone(), l.clone()))
+        .collect();
+    if data.is_empty() || data.len() > 2 {
+        return;
+    }
+    #[derive(serde::Deserialize, Default)]
+    struct Lay {
+        #[serde(default)]
+        transfers: Vec<Map<String, Value>>,
+        #[serde(default)]
+        devices: Vec<Value>,
+    }
+    let lay: Lay = serde_json::from_str(c.layers.get()).unwrap_or_default();
+    let lines: Vec<&str> = data.iter().map(|(_, l)| l.as_str()).collect();
+    let lsb = c.params.get("bit_order").and_then(|v| v.as_str()) == Some("lsb");
+    let mosi = command_line(&lay.devices, &lines).or_else(|| match lines.as_slice() {
+        [a, b] => first_mover(&lay.transfers, &[a, b], lsb),
+        _ => None,
+    });
+    let Some(mosi) = mosi.map(String::from) else {
+        c.params.insert("direction".into(), json!("unknown"));
+        return;
+    };
+    let miso = lines.iter().find(|l| **l != mosi).map(|l| l.to_string());
+    for (r, _) in &data {
+        c.roles.remove(r);
+    }
+    c.roles.insert("mosi".into(), mosi);
+    if let Some(m) = miso {
+        c.roles.insert("miso".into(), m);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_data_lines_named_by_who_moves_first_or_the_command_a_pack_read() {
+        let claim = |layers: Value| crate::Claim {
+            protocol: "spi".into(),
+            roles: [("clk", "SCLK"), ("cs", "CS"), ("data0", "MISO"), ("data1", "MOSI")]
+                .iter()
+                .map(|(r, l)| (r.to_string(), l.to_string()))
+                .collect(),
+            verdict: "confirmed".into(),
+            score: 1.0,
+            margin: 1.0,
+            params: Map::new(),
+            evidence: Map::new(),
+            layers: crate::claim::raw(layers.to_string()),
+            total: 1.0,
+            rival: false,
+            bus: None,
+        };
+        // a flash's JEDEC id: 0x9F out, the id back after it
+        let mut c = claim(json!({"transfers": [{"s": 0, "e": 31, "MISO": "ffef4018", "MOSI": "9f000000"}]}));
+        name_directions(&mut c);
+        assert_eq!(c.roles.get("mosi").map(|s| s.as_str()), Some("MOSI"));
+        assert_eq!(c.roles.get("miso").map(|s| s.as_str()), Some("MISO"));
+        assert!(!c.roles.contains_key("data0") && !c.params.contains_key("direction"));
+        // both lines moving at once: not told, the numbers kept
+        let mut c = claim(json!({"transfers": [{"s": 0, "e": 7, "MISO": "55", "MOSI": "aa"}]}));
+        name_directions(&mut c);
+        assert_eq!(c.roles.get("data0").map(|s| s.as_str()), Some("MISO"));
+        assert_eq!(c.params["direction"], "unknown");
+        // a pack read its commands on one of them: that one is MOSI, whoever moved first
+        let mut c = claim(json!({"transfers": [{"s": 0, "e": 7, "MISO": "55", "MOSI": "aa"}],
+            "devices": [{"device": "flash", "level": "identified", "evidence": {"command_pin": "MISO"}}]}));
+        name_directions(&mut c);
+        assert_eq!(c.roles.get("mosi").map(|s| s.as_str()), Some("MISO"));
+    }
 
     #[test]
     fn a_line_settled_against_it_as_captured() {

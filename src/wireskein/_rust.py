@@ -517,11 +517,11 @@ def surveys(plan) -> bool:
     return on("survey") and _plan_spec(plan) is not False
 
 
-def survey_file(path, pins, bins: int, top: int, plan) -> dict:
+def survey_file(path, pins, bins: int, top: int, plan, part: int | None = None) -> dict:
     """survey.survey_file from wireskein-analysis (its "wireskein" put by Python)."""
     from . import __version__
     doc = json.loads(core().survey_file(str(path), list(pins) if pins else None, int(bins), int(top),
-                                        _plan_spec(plan)))
+                                        _plan_spec(plan), part))
     cap = doc.pop("capture")
     return {**doc, "wireskein": __version__, "capture": cap}
 
@@ -733,6 +733,26 @@ def source_capture(source: str, req) -> tuple[dict, list]:
     demo): (the document, the channels' data)."""
     text, datas = core().capture_source(source, json.dumps(_request_doc(req)), "wireskein capture")
     return json.loads(text), datas
+
+
+def captures_file(source: str) -> bool:
+    """Whether `wireskein capture` from `source` is the Rust core's from end to end (capture_file: taken, written
+    and said as `wireskein-rs capture` does, so both give the same file and lines): the demo device (it has no Python
+    implementation). An OEP probe and sigrok-cli's devices still go through the Python sources (sources.capture: the
+    OEP driver the Rust client where it opens the route; sigrok's analog lines among --channels, A0, which
+    wireskein-rs takes by --analog) and are written by Python: their lines and file are not yet wireskein-rs's (the
+    coarser step)."""
+    return source.partition(":")[0] == "demo" and built()
+
+
+def capture_file(source: str, request: dict, out, note: str | None = None,
+                 preset: dict | None = None) -> tuple[list, bool]:
+    """One capture from `source` written to `out` by the Rust core as `wireskein-rs capture` does (request: as
+    _request_doc gives it; preset: a preset's form, its request made by the core with request's fast and timeout_s,
+    its entries kept): (its lines as capture says them, [(on stderr, text)], whether data was lost)."""
+    text, failed = core().capture_file(source, json.dumps(request), str(out), "wireskein capture", note,
+                                       json.dumps(preset) if preset is not None else None)
+    return [(bool(e), t) for e, t in json.loads(text)], bool(failed)
 
 
 def oep_capture(target: str, req) -> tuple[dict, list]:

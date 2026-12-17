@@ -1798,7 +1798,10 @@ OWN_TIMING = {"cec", "dali", "dcc", "j1850", "sent", "spdif", "swim", "usb_pd", 
 GENERIC_READERS = {"uart", "i2c", "spi"}
 OWN_TIMING_SURE = 0.6
 PULSE_PROTOCOLS = {"swio", "rgb_led", "onewire", "ir_nec", "dht", "swim", "cec", "usb_pd", "spdif", "dali", "dcc", "sent", "j1850"}
-SYNC_ROLES = {"i2c": {"scl": "clock", "sda": "data"}, "spi": {"clk": "clock", "mosi": "data", "miso": "data", "cs": "select"},
+# (an SPI's data lines by direction, or by number as a claim whose direction was not told names them)
+SYNC_ROLES = {"i2c": {"scl": "clock", "sda": "data"},
+              "spi": {"clk": "clock", "mosi": "data", "miso": "data", "cs": "select",
+                      **{f"data{k}": "data" for k in range(8)}},
               "rvswd": {"clk": "clock", "dio": "data"}}
 
 

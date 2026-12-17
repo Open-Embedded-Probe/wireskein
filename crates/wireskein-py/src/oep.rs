@@ -149,6 +149,70 @@ pub fn capture_source<'py>(
     Ok(out(py, &got))
 }
 
+/// capture_file(source, request_json, out, owner, note=None, preset_json=None) -> (lines_json, failed): one capture
+/// from `source` written to `out` as `wireskein-rs capture` writes it (`wireskein_capture::to_capture` with its
+/// source and asked rate, `wireskein_io::write`: a WireSkein file, else by its suffix), `note` kept in a WireSkein
+/// file; with `preset_json` (a preset's form, `wireskein_view::capture::Settings`) the request the app makes of it
+/// (`request_of`: the link's `fast` and `timeout_s` from `request_json`) and the entries it keeps (what to measure, the
+/// pass conditions: `plan::entry_files`). Its lines as `capture` says them (`said`: [[on stderr, text], ...]) and
+/// whether data was lost.
+#[pyfunction]
+#[pyo3(signature = (source, request_json, out, owner, note=None, preset_json=None))]
+pub fn capture_file(
+    py: Python<'_>,
+    source: &str,
+    request_json: &str,
+    out: std::path::PathBuf,
+    owner: &str,
+    note: Option<&str>,
+    preset_json: Option<&str>,
+) -> PyResult<(String, bool)> {
+    let v: Value = serde_json::from_str(request_json).map_err(|e| bad(&e.to_string()))?;
+    let given = request(&v)?;
+    let (mut req, entries) = match preset_json {
+        Some(p) => {
+            let s: wireskein_view::capture::Settings =
+                serde_json::from_str(p).map_err(|e| PyValueError::new_err(format!("--preset: {e}")))?;
+            let mut r = wireskein_view::capture::request_of(&s, None, wireskein_view::Lang::En)
+                .map_err(|p| PyValueError::new_err(p.text))?;
+            r.fast = given.fast.clone();
+            r.timeout_s = given.timeout_s;
+            (r, wireskein_view::plan::entry_files(&s))
+        }
+        None => (given, vec![]),
+    };
+    if req.mode == Mode::Stream {
+        let full = std::path::absolute(&out).map_err(|e| PyOSError::new_err(e.to_string()))?;
+        req.spool_dir = full.parent().map(std::path::PathBuf::from);
+    }
+    let got = py
+        .detach(|| wireskein_sources::capture(source, &req, owner, &wireskein_capture::Ctl::new()))
+        .map_err(py_err)?;
+    let mut extra = serde_json::Map::new();
+    extra.insert("source".into(), serde_json::json!(source));
+    extra.insert("requested_rate".into(), serde_json::json!(req.rate_hz));
+    let written = py.detach(|| {
+        let w = wireskein_capture::to_capture(&got, &extra)
+            .map_err(|e| e.to_string())
+            .and_then(|cap| wireskein_io::write::write(&out, &cap, &entries));
+        if let Some(d) = &got.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        w
+    });
+    written.map_err(PyOSError::new_err)?;
+    let wsk = std::fs::read(&out)
+        .ok()
+        .and_then(|b| wireskein_io::sniff(&b))
+        .is_some_and(|k| k == wireskein_io::Kind::WireSkein);
+    if let Some(n) = note.filter(|_| wsk) {
+        wireskein_io::attach::note(&out, &wireskein_io::j::J::from(n), &[])
+            .map_err(|e| PyOSError::new_err(e.to_string()))?;
+    }
+    let s = wireskein_capture::said::said(&out, &req, &got, wsk);
+    Ok((serde_json::json!(s.lines).to_string(), s.failed))
+}
+
 /// source_kinds() -> [kind]: the kinds of device known (each a driver).
 #[pyfunction]
 pub fn source_kinds() -> Vec<String> {

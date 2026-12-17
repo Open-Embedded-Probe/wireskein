@@ -132,7 +132,7 @@ wireskein convert long.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,S
 wireskein analyze long.wireskein --split workers=2 --items items.ndjson --out analysis.json
 ```
 
-`--items` writes each decoded item as a line of JSON as it is read (`{"part", "bus", "layer", ...}`), so a script follows a long read without waiting for the whole document.
+`--items` writes each decoded item as a line of JSON as it is read (`{"part", "bus", "layer", ...}`), so a script follows a long read without waiting for the whole document. A part short enough to be read whole writes its items too, once it is read (each bus's final layer, then what was left uninterpreted), and the document's `result` then says where they went (`{"items": {"file", "counts"}}`).
 
 ## 4. Analysing
 
@@ -143,11 +143,11 @@ wireskein analyze buses.wireskein --out analysis.json
 ```
 
 ```text
-spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
+spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
 uart(data=RX) likely: 80 of 80 frames fit
-10725 bytes -> analysis.json
+10723 bytes -> analysis.json
 ```
 
 Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3).
@@ -209,7 +209,7 @@ A part of more than `max_edges` changes (1 000 000) is cut where the lines are q
 ```sh
 # the buses found: protocol, verdict, lines
 $ jq -r '.parts[].claims[] | "\(.protocol)\t\(.verdict)\t\(.roles|tostring)"' analysis.json
-spi	confirmed	{"clk":"SCLK","cs":"CS","data0":"MISO","data1":"MOSI"}
+spi	confirmed	{"clk":"SCLK","cs":"CS","miso":"MISO","mosi":"MOSI"}
 i2c	confirmed	{"scl":"SCL","sda":"SDA"}
 uart	confirmed	{"data":"TX"}
 uart	likely	{"data":"RX"}

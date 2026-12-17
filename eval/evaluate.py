@@ -59,7 +59,7 @@ def decoded(claim: dict) -> object:
     if claim["protocol"] == "i2c":
         return [(t["addr"], t["rw"], tuple(bytes.fromhex(t["bytes"]))) for t in lay["transactions"]]
     if claim["protocol"] == "spi":
-        pins = [v for k, v in claim["roles"].items() if k.startswith("data")]
+        pins = [v for k, v in claim["roles"].items() if k.startswith("data") or k in ("mosi", "miso")]
         return {ch: [t.get(ch, "") for t in lay["transfers"]] for ch in pins}
     return None
 
@@ -230,7 +230,7 @@ def match(bus: dict, claim: dict) -> dict:
         r["decode"] = _ratio(want, got)
     elif bus["protocol"] == "spi":
         lines_true = {tr["mosi"], *([tr["miso"]] if "miso" in tr else [])}
-        lines_got = {v for k, v in nr.items() if k.startswith("data")}
+        lines_got = {v for k, v in nr.items() if k.startswith("data") or k in ("mosi", "miso")}
         # a CS the evidence cannot show (one selection around everything: cs_optional) may be left out
         loose = bool(bus.get("cs_optional")) and "cs" not in nr
         r["roles"] = nr["clk"] == tr["clk"] and (nr.get("cs") == tr.get("cs") or loose) and lines_got == lines_true

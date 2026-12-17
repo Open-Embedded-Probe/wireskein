@@ -7,8 +7,9 @@
 //! one entry, the failures and losses listed up to a cap with the rest counted.
 //!
 //! - `recording`: its length, rate, parts and channels, `complete` and `lost` (the losses, where and how long);
-//! - `buses[]`: each claim (`claim`: its index), its protocol, roles, verdict, score, settings, items a layer,
-//!   `errors` (items whose checks did not hold), `unread` (stretches no item read), `restored`;
+//! - `buses[]`: each claim (`claim`: its index), its protocol, roles, verdict, score, settings, its result's items a
+//!   layer (as final mode gives it: the app, the CLI and MCP alike), `errors` (items whose checks did not hold),
+//!   `unread` (stretches no item read), `restored`;
 //! - `quality`: from each claim's `reading` and `undersampled` (docs/analysis-format.md §3.1): `undersampled`
 //!   (the rate a clock needs), `noisy` (a line's share of glitches or ringing over 1 %), `stopped` (a line silent
 //!   while the bus went on, or oscillating);
@@ -102,7 +103,7 @@ pub struct Bus {
     pub verdict: String,
     pub score: f64,
     pub params: Value,
-    /// layer → its items
+    /// layer of its result (final mode's: `analysis::Claim::items`) → its items
     pub items: BTreeMap<String, usize>,
     /// items whose checks did not hold
     pub errors: usize,
@@ -357,7 +358,7 @@ pub fn bus_of(i: usize, c: &Claim) -> Bus {
         verdict: c.verdict.name().to_string(),
         score: (c.score * 1e4).round() / 1e4,
         params: c.params.clone(),
-        items: c.layers.iter().map(|l| (l.name.clone(), l.len())).collect(),
+        items: c.items.clone(),
         errors: k.errors,
         unread: k.unread,
         restored: k.restored,

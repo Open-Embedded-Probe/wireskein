@@ -1254,7 +1254,11 @@ fn check_spi(cap0: &Cap, x: &J) -> Out {
     } else if let Some(c) = n {
         let v: serde_json::Value = serde_json::from_str(c.layers.get()).unwrap_or_default();
         let tr = v["transfers"].as_array().cloned().unwrap_or_default();
-        let mut data_roles: Vec<(&String, &String)> = c.roles.iter().filter(|(k, _)| k.starts_with("data")).collect();
+        let mut data_roles: Vec<(&String, &String)> = c
+            .roles
+            .iter()
+            .filter(|(k, _)| wireskein_core::spi::is_data_role(k))
+            .collect();
         data_roles.sort();
         let mut h = J::dict();
         for (_, pin) in data_roles {

@@ -38,8 +38,12 @@ def test_sigrok_demo_through_the_cli(tmp_path):
     assert r.returncode == 0, r.stderr
     head, chans = fileformat.read(out)
     assert [c.name for c in chans] == ["A", "B"] and all(c.n == 20_000 for c in chans)
-    assert head["tick_hz"] == [1_000_000, 1] and head["meta"]["driver"] == "demo"
-    assert head["meta"]["device_channels"] == {"A": "D0", "B": "D1"}
+    assert head["tick_hz"] == [1_000_000, 1]
+    meta = head["meta"]
+    if "probe" in meta:                  # the Rust core's capture (wireskein-rs capture's file): meta.probe
+        assert meta["probe"]["driver"] == "sigrok:demo" and meta["probe_channels"] == {"A": "D0", "B": "D1"}
+    else:                                # the Python sources' (WIRESKEIN_RUST=none)
+        assert meta["driver"] == "demo" and meta["device_channels"] == {"A": "D0", "B": "D1"}
     assert fileformat.notes(out)[0]["content"] == "demo"
     assert any(fileformat.unpack(c).count(1) not in (0, c.n) for c in chans)          # the demo pattern moves
 

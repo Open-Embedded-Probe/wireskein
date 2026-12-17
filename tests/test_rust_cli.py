@@ -1394,6 +1394,70 @@ def test_lost_data_is_said_and_fails(env, tmp_path):
     assert doc["recording"]["complete"] is False and len(doc["recording"]["lost"]) == 2
     assert "part 1 of 3" in same("summary", f, "--part", "1")[0]
     assert same("summary", f, "--part", "5")[2] == 1
+    # survey of several parts: INCOMPLETE first, then one part asked for (--part K)
+    out, err, code = same("survey", f)
+    assert code == 1 and "INCOMPLETE: 2 loss" in err and "3 parts: survey one (--part K)" in err, err
+    out, err, code = same("survey", f, "--part", "1")
+    assert code == 1 and "INCOMPLETE" in err and out.splitlines()[0].startswith(f"{f.name} part 1: "), out
+    doc = json.loads(same("survey", f, "--part", "2", "--json", stdout_json=True)[0])
+    assert doc["capture"]["part"] == 2 and doc["capture"]["parts"] == 3
+    assert "part 5 of 3" in same("survey", f, "--part", "5")[1]
+
+
+@engine
+def test_items_of_a_part_read_whole(env, tmp_path):
+    """`--items` on a part read whole (no chunks): its items written all the same, each bus's final layer then what
+    was left uninterpreted, and the document's result says where (both command lines alike)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    files = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"items-{name}.ndjson"
+        out, err, code = run("analyze", f, "--items", o)
+        assert code == 0, err
+        rows = [json.loads(x) for x in o.read_text().splitlines()]
+        assert rows and all(r["part"] == 0 for r in rows), rows[:3]
+        claims = json.loads(out)["parts"][0]["claims"]
+        for k, c in enumerate(claims):
+            assert c["result"]["items"]["file"] == str(o), c["result"]
+            for layer, n in c["result"]["items"]["counts"].items():
+                assert n == sum(1 for r in rows if r["bus"] == k and r["layer"] == layer), (c["protocol"], layer)
+            # (a layer not of items - an ambiguous UART's bytes, as columns - stays in the result)
+            assert all(isinstance(v, dict) for v in c["result"].values()), c["result"]
+        assert {r["layer"] for r in rows} >= {"transactions", "transfers", "lines"}, rows
+        files[name] = sorted((r["bus"], r["layer"], r.get("s")) for r in rows)
+    assert files["py"] == files["rs"]
+
+
+@engine
+def test_spi_named_by_direction_and_its_hinted_clock(env, tmp_path):
+    """SPI's data lines named mosi / miso (the demo's controller moves MOSI first after CS), the old data0 / data1
+    taken in a hint; an SPI clock the hint expects too fast for the rate said as undersampled with given_hz (both
+    command lines alike). A scene of 5 ms holds one transfer, MOSI read in none (its one line: data0, direction
+    unknown); 0.1 s holds twenty."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    doc = json.loads(same("analyze", _buses(tmp_path), stdout_json=True)[0])
+    (c,) = [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
+    assert c["roles"] == {"clk": "SCLK", "cs": "CS", "data0": "MISO"} and c["params"]["direction"] == "unknown", c
+    from wireskein import sources
+    names = ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]
+    req = sources.Request([(n, f"D{k}") for k, n in enumerate(names)], 1_000_000, 100_000)
+    f = Path(sources.capture("demo:buses?lines=8", req, tmp_path / "long.wireskein"))
+    doc = json.loads(same("analyze", f, stdout_json=True)[0])
+    (c,) = [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
+    assert c["roles"] == {"clk": "SCLK", "cs": "CS", "miso": "MISO", "mosi": "MOSI"}, c["roles"]
+    assert "direction" not in c["params"]
+    old = json.dumps({"buses": [{"protocol": "spi", "pins": {"clk": "SCLK", "cs": "CS", "data0": "MOSI",
+                                                              "data1": "MISO"}}]})
+    doc = json.loads(same("analyze", f, "--hint", old, stdout_json=True)[0])
+    (c,) = [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
+    assert c["roles"]["mosi"] == "MOSI" and c["verdict"] in ("confirmed", "likely"), c
+    fast = json.dumps({"buses": [{"protocol": "spi", "pins": {"clk": "SCLK", "cs": "CS", "mosi": "MOSI",
+                                                               "miso": "MISO"}, "params": {"freq_hz": 2e6}}]})
+    doc = json.loads(same("analyze", f, "--hint", fast, stdout_json=True)[0])
+    (c,) = [c for c in doc["parts"][0]["claims"] if c["protocol"] == "spi"]
+    u = c["undersampled"]
+    assert u["given_hz"] == 2e6 and u["clock"] == "SCLK" and u["rate_hz"] == 1e6 and u["high_ns"] == 250, u
 
 
 @engine
@@ -1516,6 +1580,66 @@ def test_capture_with_a_preset(env, tmp_path):
                                                                                tmp_path / "y.wireskein")
     assert p[2] == r[2] == 1 and "choose one with --preset-name" in p[1] and "choose one with --preset-name" in r[1]
     assert rs("capture", "--preset", h, "--preset-name", "other", "-o", tmp_path / "z.wireskein")[2] == 0
+
+
+def _timeless(text: str, out) -> str:
+    """A capture's lines with the file's name and the link's times taken out (they differ run to run)."""
+    text = text.replace(str(out), "OUT")
+    text = re.sub(r"opened in [0-9.]+ s", "opened", text)
+    return re.sub(r" in [0-9.]+ s \([0-9.]+ [KMG]?B/s\)|over [0-9.]+ s \([0-9.]+ [KMG]?B/s\)", " (time)", text)
+
+
+def _captured(o) -> dict:
+    """A recording's header and its channels' data, without its id and the link's times."""
+    with zipfile.ZipFile(o) as z:
+        doc = json.loads(z.read("capture.json"))
+        data = {n: z.read(n) for n in z.namelist() if n.startswith("part/")}
+    doc.pop("id")
+    for link in (doc["meta"]["probe"].get("link", {}), doc["meta"].get("stream", {})):
+        for k in ("read_s", "open_s", "flow"):
+            link.pop(k, None)
+    return {"doc": doc, "data": data}
+
+
+@engine
+@pytest.mark.parametrize("args, code", [
+    (["--source", "demo:buses?lines=8", "--channels", "TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7",
+      "--rate", "1M", "--samples", "100k"], 0),
+    (["--source", "demo:?lines=8&drop=3", "--channels", "A=D0", "--rate", "1M", "--mode", "stream",
+      "--duration", "1s", "--on-loss", "continue"], 1),
+])
+def test_capture_the_same(env, tmp_path, args, code):
+    """`wireskein capture` is the Rust core's as `wireskein-rs capture` is (_rust.capture_file): the same lines on
+    stdout and stderr (the coarser step said: `8 logic (8 as changes at a coarser step)`), the same exit code, the
+    same recording but for its id and the link's times (guide-advanced §3.2, §3.3)."""
+    got = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.wireskein"
+        out, err, c = run("capture", *args, "-o", o)
+        assert c == code, (name, out, err)
+        got[name] = (_timeless(out, o), _timeless(err.replace("wireskein-rs capture:", "wireskein capture:"), o),
+                     _captured(o))
+    assert got["py"] == got["rs"]
+    if code == 0:
+        assert got["py"][0].startswith("OUT: 8 logic (8 as changes at a coarser step) channels, 100000 ticks"), got
+
+
+@engine
+def test_capture_a_soft_trigger_the_same(env, tmp_path):
+    """A software trigger through either command line: the same windows kept (how many samples the evaluator
+    looked at is the evaluator thread's pace, a debug build's slower: not compared)."""
+    args = ["--source", "demo:buses?lines=8", "--channels", "TX=D0,SCL=D1,SDA=D2,SCLK=D3,MOSI=D4,MISO=D5,CS=D6,RX=D7",
+            "--rate", "1M", "--soft-trigger", "i2c(SCL,SDA)=0x50/r", "--pretrigger", "200us", "--post", "1ms",
+            "--segments", "3", "--duration", "5s"]
+    firsts = []
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.wireskein"
+        out, err, c = run("capture", *args, "-o", o)
+        assert c == 0, (name, out, err)
+        firsts.append(_timeless(out, o).splitlines()[0])
+        assert "soft trigger: i2c(SCL,SDA)=0x50/r: 3 windows kept, " in out, out
+    assert firsts[0] == firsts[1] == ("OUT: 8 logic (7 as changes at a coarser step) channels, 3 parts, 3600 ticks "
+                                      "taken at 1e+06 Hz (0.0036 s)"), firsts
 
 
 @engine

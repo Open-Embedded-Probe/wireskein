@@ -136,22 +136,42 @@ def survey(source, bins: int = 1000, top: int = 10, plan=None) -> dict:
     return out
 
 
-def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int = 10, plan=None) -> dict:
-    """The overview of a capture file: a WireSkein file of one part or a logic .sr read a block at a time; anything
-    else read whole first."""
+def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int = 10, plan=None,
+                part: int | None = None) -> dict:
+    """The overview of a capture file: a part of it (`part`, its number; a file of several parts needs it), read a
+    block at a time when it is a WireSkein part or a logic .sr that can be; anything else read whole first. Its
+    "capture" with the part surveyed (`part`) when one was asked for."""
     from . import _rust
     if _rust.surveys(plan):                             # WIRESKEIN_RUST=survey (wireskein._rust)
-        return _rust.survey_file(path, pins, bins, top, plan)
+        return _rust.survey_file(path, pins, bins, top, plan, part)
     from . import split
     from ._fileformat import sniff
-    from .decode import _capture_of, _file_source, _load as load, only
+    from .decode import _capture_of, _file_source, _file_sources, _load as load, only
     path = Path(path)
-    src = _file_source(path, pins)
-    if src is None:
-        if sniff(path) == "wireskein":
-            from ._fileformat import read_header
-            if len(read_header(path)["parts"]) > 1:
-                raise ValueError(f"{path}: several parts: survey one (convert --part K)")
+    index = 0
+    if sniff(path) == "wireskein":
+        from ._fileformat import read_header
+        heads = read_header(path)["parts"]
+        if part is None and len(heads) > 1:
+            raise ValueError(f"{path}: {len(heads)} parts: survey one (--part K)")
+        if part is not None:
+            index = next((k for k, h in enumerate(heads) if h.get("part", k) == part), None)
+            if index is None:
+                raise ValueError(f"{path}: part {part} of {len(heads)}")
+        srcs = _file_sources(path, pins) if len(heads) > 1 else None
+        src = srcs[index] if srcs else (_file_source(path, pins) if len(heads) == 1 else None)
+    else:
+        if part not in (None, 0):
+            raise ValueError(f"{path}: part {part} of 1")
+        src = _file_source(path, pins)
+    if src is None and part is not None and sniff(path) == "wireskein":
+        # (parts that follow on are read joined: the run holding it)
+        from ._fileformat import read_header
+        from .decode import _runs
+        raw = read_header(path)
+        hit = [c for first, span, c in _runs(path, raw) if (span and span[0] <= part <= span[1]) or first == part]
+        src = split.CaptureSource(only(hit[0], pins))
+    elif src is None:
         cap = only(load(path), pins)
         src = split.CaptureSource(cap)
         tick = cap.meta.get("tick_hz") or cap.rate
@@ -163,13 +183,17 @@ def survey_file(path, pins: list[str] | None = None, bins: int = 1000, top: int 
     else:
         raw = src.raw
     from . import __version__
-    return {**survey(src, bins, top, plan), "wireskein": __version__, "capture": _capture_of(path, raw)}
+    capture = _capture_of(path, raw)
+    if part is not None:
+        capture["part"] = part
+    return {**survey(src, bins, top, plan), "wireskein": __version__, "capture": capture}
 
 
 def text(doc: dict) -> list[str]:
     """The overview as lines to read."""
     rate = doc["rate_hz"]
-    out = [f"{doc['capture']['file']}: {doc['ticks']} ticks at {rate:g} Hz ({doc['ticks'] / rate:.6g} s)"]
+    part = f" part {doc['capture']['part']}" if doc["capture"].get("part") is not None else ""
+    out = [f"{doc['capture']['file']}{part}: {doc['ticks']} ticks at {rate:g} Hz ({doc['ticks'] / rate:.6g} s)"]
     for ln in doc["lines"]:
         act = np.asarray(ln["activity"])
         busy = float(np.mean(act > 0)) if len(act) else 0.0

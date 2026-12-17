@@ -147,6 +147,12 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                 en: "Bits a word (empty: 8)",
                 ja: "ワードのビット数（空欄: 8）",
             },
+            Setting {
+                key: "freq_hz",
+                kind: SettingKind::Float { min: 1.0, max: 1e10 },
+                en: "Clock rate, Hz (empty: measured; too fast for the rate: said undersampled)",
+                ja: "クロック周波数 Hz（空欄: 測定。レートに対して速すぎれば undersampled として言う）",
+            },
         ],
         "i2c" => vec![
             Setting {
@@ -174,7 +180,8 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
 }
 
 /// A clocked bus's roles as a decode spec names them where they differ from a claim's (the decode reads SPI's
-/// data lines by `mosi` / `miso` to choose the sampling edge; a claim numbers them data0, data1, ...).
+/// data lines by `mosi` / `miso` to choose the sampling edge; a claim names them so where their direction is told,
+/// else numbers them data0, data1, ...).
 fn decode_roles(protocol: &str) -> Option<Vec<Vec<Role>>> {
     let r = |s: &[&str]| s.iter().map(|x| role(x)).collect::<Vec<_>>();
     match protocol {

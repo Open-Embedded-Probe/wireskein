@@ -132,7 +132,7 @@ wireskein convert long.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,S
 wireskein analyze long.wireskein --split workers=2 --items items.ndjson --out analysis.json
 ```
 
-`--items` は、デコードした項目を読んだそばから 1 行 1 つの JSON（`{"part", "bus", "layer", ...}`）で書き出すので、スクリプトは文書全体を待たずに長い読み込みを追えます。
+`--items` は、デコードした項目を読んだそばから 1 行 1 つの JSON（`{"part", "bus", "layer", ...}`）で書き出すので、スクリプトは文書全体を待たずに長い読み込みを追えます。分けずに読める短い区画も、読み終えた所で項目を書きます（各バスの最後の層、続いて解釈できなかったもの）。そのとき文書の `result` は書いた先を示します（`{"items": {"file", "counts"}}`）。
 
 ## 4. 解析
 
@@ -143,11 +143,11 @@ wireskein analyze buses.wireskein --out analysis.json
 ```
 
 ```text
-spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
+spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
 uart(data=RX) likely: 80 of 80 frames fit
-10725 bytes -> analysis.json
+10723 bytes -> analysis.json
 ```
 
 見つけたバスはそれぞれ**検出したバス**（claim）として、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠のあるものだけを検出とするので、短い転送が 1 回だけの取り込みでは何も検出しないことがあります（そのときは `decode`、§4.3）。
@@ -209,7 +209,7 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```sh
 # 検出したバス: プロトコル、判定、チャンネル
 $ jq -r '.parts[].claims[] | "\(.protocol)\t\(.verdict)\t\(.roles|tostring)"' analysis.json
-spi	confirmed	{"clk":"SCLK","cs":"CS","data0":"MISO","data1":"MOSI"}
+spi	confirmed	{"clk":"SCLK","cs":"CS","miso":"MISO","mosi":"MOSI"}
 i2c	confirmed	{"scl":"SCL","sda":"SDA"}
 uart	confirmed	{"data":"TX"}
 uart	likely	{"data":"RX"}

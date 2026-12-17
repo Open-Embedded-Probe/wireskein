@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 
@@ -61,7 +62,76 @@ def main(view, hints: dict | None = None):
         if d:
             c.total, c.margin = up.score, c.margin + d
             c.verdict = staged.regrade(c, c.total, c.margin)
+    for c in res.claims:
+        name_directions(c)
     return res
+
+
+LEAD_SHARE = 0.75   # the least share of an SPI bus's transfers (those its two data lines tell apart) whose first change
+                    # comes first on one line for that line to be its MOSI (name_directions; crates/wireskein-core spi.rs)
+_NUMBERED = re.compile(r"data\d+")
+
+
+def _first_change(hexs: str, lsb: bool) -> int | None:
+    """Where a transfer's bits sent on one line first change (bits in the order sent: lsb, each byte's lowest first),
+    None when they never do."""
+    first, k = None, 0
+    for i in range(len(hexs) // 2):
+        try:
+            b = int(hexs[2 * i:2 * i + 2], 16)
+        except ValueError:
+            return None
+        for j in range(8):
+            bit = (b >> j) & 1 if lsb else (b >> (7 - j)) & 1
+            if first is None:
+                first = bit
+            elif bit != first:
+                return k
+            k += 1
+    return None
+
+
+def first_mover(transfers: list, lines: list, lsb: bool) -> str | None:
+    """Of two data lines, the one whose first change in a transfer comes first in LEAD_SHARE of the transfers that
+    tell them apart or more (a controller sends its command before the answer comes; a line that does not change in
+    a transfer comes after one that does); None when none does."""
+    votes = [0, 0]
+    for t in transfers:
+        f = [_first_change(t.get(ln) or "", lsb) if isinstance(t.get(ln), str) else None for ln in lines]
+        if f[0] is not None and (f[1] is None or f[0] < f[1]):
+            votes[0] += 1
+        elif f[1] is not None and (f[0] is None or f[1] < f[0]):
+            votes[1] += 1
+    total = votes[0] + votes[1]
+    return next((lines[i] for i in (0, 1) if total and votes[i] >= LEAD_SHARE * total), None)
+
+
+def name_directions(c) -> None:
+    """An SPI claim's data lines named by direction where it can be told (docs/analysis-format.md §3.1: mosi, miso):
+    the line a device pack the bus fits (identified or consistent) read its commands on is MOSI; else of two lines
+    the first to move in its transfers (first_mover). Where it cannot be told, its lines keep their numbers (data0,
+    data1) and params' direction is "unknown". A bus of more data lines (quad SPI) keeps its numbers. As the Rust
+    core's stage names them (spi::name_directions)."""
+    if c.protocol != "spi" or "mosi" in c.roles or "miso" in c.roles:
+        return
+    data = [(r, ln) for r, ln in c.roles.items() if _NUMBERED.fullmatch(r)]
+    if not data or len(data) > 2:
+        return
+    lines = [ln for _, ln in sorted(data)]
+    up = getattr(c, "upper", None)
+    mosi = next((m.evidence.get("command_pin") for m in getattr(up, "devices", None) or []
+                 if m.level in ("identified", "consistent") and m.evidence.get("command_pin") in lines), None)
+    if mosi is None and len(lines) == 2:
+        from ._engine import export
+        transfers = [t for t in export.layers_of(c.node, up).get("transfers") or [] if isinstance(t, dict)]
+        mosi = first_mover(transfers, lines, c.params.get("bit_order") == "lsb")
+    if mosi is None:
+        c.params = dict(sorted({**c.params, "direction": "unknown"}.items()))   # (in key order, as the core's map)
+        return
+    roles = {r: ln for r, ln in c.roles.items() if not _NUMBERED.fullmatch(r)}
+    roles["mosi"] = mosi
+    roles.update({"miso": ln for ln in lines if ln != mosi})
+    c.roles = dict(sorted(roles.items()))
 
 
 _told: set = set()
@@ -153,6 +223,8 @@ def rust(view, hints: dict | None = None, readings: bool = False) -> ForeignResu
             v = staged.regrade(c, c.total, c.margin)
             if _RANK.get(v, -1) > _RANK.get(c.verdict, -1):
                 c.verdict = v
+    for c in claims:
+        name_directions(c)
     return res
 
 

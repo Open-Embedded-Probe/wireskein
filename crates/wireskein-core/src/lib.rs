@@ -833,7 +833,7 @@ impl Hints {
     }
 
     /// Whether a reading keeps to the hints: a protocol asked for, and each of its pins in the protocol and role
-    /// named for it (an SPI's data roles: data0, data1 ... answer mosi and miso).
+    /// named for it (an SPI's data roles: data0, data1 ... answer mosi and miso, and the other way round).
     pub fn allows(&self, c: &Candidate) -> bool {
         if !self.protocols.is_empty() && !self.protocols.contains(&c.protocol) {
             return false;
@@ -859,10 +859,7 @@ impl Hints {
             Some(h) => {
                 h.protocol.as_ref().is_none_or(|p| *p == c.protocol)
                     && h.role.as_ref().is_none_or(|r| {
-                        r == role
-                            || (c.protocol == "spi"
-                                && role.starts_with("data")
-                                && matches!(r.as_str(), "mosi" | "miso"))
+                        r == role || (c.protocol == "spi" && spi::is_data_role(role) && spi::is_data_role(r))
                     })
             }
         })

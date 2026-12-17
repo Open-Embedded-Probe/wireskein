@@ -44,7 +44,7 @@ def read(proto, cap, roles, n):
     elif proto == "i2c":
         r = R.read_i2c(ch["scl"], ch["sda"], n)
     elif proto == "spi":
-        datas = [ch[k] for k in sorted(ch) if k.startswith("data")]
+        datas = [ch[k] for k in sorted(ch) if k.startswith("data") or k in ("mosi", "miso")]
         r = R.read_spi(ch["clk"], datas, ch.get("cs"), n)
     else:
         return 0.0

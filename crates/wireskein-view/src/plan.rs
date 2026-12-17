@@ -235,12 +235,13 @@ impl PlanBus {
     pub fn pin(&self, role: &str) -> Option<&str> {
         self.pins.iter().find(|(r, _)| r == role).map(|(_, l)| l.as_str())
     }
-    /// Its speed as the analysis's hint takes it (`baud` for a UART, `freq_hz` for I2C, `bitrate` for CAN).
+    /// Its speed as the analysis's hint takes it (`baud` for a UART, `freq_hz` for I2C's SCL and an SPI's clock,
+    /// `bitrate` for CAN).
     fn param(&self) -> Option<(&'static str, Value)> {
         let f = self.speed.filter(|f| *f > 0.0 && f.is_finite())?;
         match self.protocol.as_str() {
             "uart" => Some(("baud", json!(f.round() as u64))),
-            "i2c" => Some(("freq_hz", json!(f))),
+            "i2c" | "spi" => Some(("freq_hz", json!(f))),
             "can" => Some(("bitrate", json!(f))),
             _ => None,
         }
@@ -759,12 +760,11 @@ mod tests {
         let v = crate::hints::analyze_hints(&h, &[]);
         assert_eq!(v["pins"]["TX"]["baud"], 115200);
         assert_eq!(v["buses"][1]["params"]["freq_hz"], 100e3);
+        // an SPI's clock too (the analysis's expected clock)
+        assert_eq!(v["buses"][2]["params"]["freq_hz"], 50e3);
         // back, on another device's lines of the same names
-        // (an SPI clock has no setting in a hint: its speed is not kept)
         let back = buses_of_hints(&crate::hints::from_analyze(&v), &s.lines, &Map::new());
-        let mut want = s.buses.clone();
-        want[2].speed = None;
-        assert_eq!(back, want);
+        assert_eq!(back, s.buses);
         // the conditions as the recording keeps them
         let c = Conditions {
             all_found: true,

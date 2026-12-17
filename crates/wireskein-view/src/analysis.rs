@@ -134,6 +134,9 @@ pub struct Claim {
     pub anchor: Option<usize>,
     /// its layers, coarse first
     pub layers: Vec<Layer>,
+    /// its result's layers counted as the analysis's final mode gives them (the summary's `items`,
+    /// docs/ai-guide.md §2.1: a document's result as it is, of its layers in all mode the final one)
+    pub items: std::collections::BTreeMap<String, usize>,
     pub unread: Option<Track>,
     /// a target's claim: the bus it shares
     pub bus: Option<String>,
@@ -313,6 +316,10 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let (Some(h), true) = (it.get("hex").and_then(|h| h.as_str()), only(&["hex"])) {
         return (h.to_string(), h.to_string());
     }
+    // a UART's text line (`text_lines`): as it reads
+    if let (Some(t), true) = (it.get("text").and_then(|h| h.as_str()), only(&["text"])) {
+        return (t.to_string(), t.chars().take(8).collect());
+    }
     // an SWD packet: its port, read or write, the register's address (A[3:2] as a byte address), the target's
     // answer and the word ("DP W 0x0C FAULT", "AP R 0x04 OK 0x12345678")
     if let (Some(port), Some(rnw), Some(a)) = (
@@ -484,7 +491,59 @@ fn uninterpreted(v: Option<&Value>) -> Option<Track> {
     ))
 }
 
-fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, line_names: &[String]) -> Claim {
+/// A claim's result's layers counted as the analysis's final mode gives them: a document's result as it is (final
+/// mode, a decode's), or of its layers (all mode) the one its result would give (`wireskein_analysis::final_name`).
+fn final_items(c: &Value) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Some(o) = c["result"].as_object() {
+        for (k, v) in o {
+            if let Some(n) = crate::summary::items_of(v) {
+                out.insert(k.clone(), n);
+            }
+        }
+    } else if let Some(lay) = c["layers"].as_object()
+        && let Some(k) = wireskein_analysis::final_name(c["protocol"].as_str().unwrap_or(""), lay)
+        && let Some(n) = crate::summary::items_of(&lay[&k])
+    {
+        out.insert(k, n);
+    }
+    out
+}
+
+/// A UART's text lines (its `lines`, strings) as rows with their times, from its bytes
+/// (`wireskein_analysis::segments::lines_with_times`: {"s": its first byte's start, "e": its last character's end,
+/// "text"}); None when the layers have no such lines or no bytes to time them. rate: the document's tick rate (None:
+/// each line ends at its newline's start).
+fn text_lines(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option<f64>) -> Option<Vec<Value>> {
+    let lines = lay.get("lines")?.as_array()?;
+    if !lines.first().is_some_and(|x| x.is_string()) || !lay.get("bytes")?.is_object() {
+        return None;
+    }
+    let mut p = params.as_object().cloned().unwrap_or_default();
+    let rate = match rate {
+        Some(r) => r,
+        // (no rate: a character's length taken as nothing)
+        None => {
+            p.insert("baud".into(), serde_json::json!(1.0));
+            0.0
+        }
+    };
+    let rows: Vec<Value> =
+        wireskein_analysis::segments::lines_with_times(&serde_json::json!({"bytes": lay["bytes"]}), &p, rate)
+            .into_iter()
+            .map(|(text, s, e)| serde_json::json!({"s": s, "e": (e - 1).max(s), "text": text}))
+            .collect();
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn claim_of(
+    c: &Value,
+    roles_key: &str,
+    layers_of: &[&str],
+    verdict: Verdict,
+    line_names: &[String],
+    rate: Option<f64>,
+) -> Claim {
     let roles: Vec<(String, String)> = c[roles_key]
         .as_object()
         .map(|o| {
@@ -504,6 +563,9 @@ fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, li
         if let Some(o) = c[*key].as_object() {
             for (k, v) in o {
                 if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
+                    layers.push(layer_of(k, rows));
+                } else if let Some(rows) = text_lines(o, &c["params"], rate).filter(|_| k == "lines") {
+                    // a UART's text lines, timed by its bytes
                     layers.push(layer_of(k, rows));
                 } else if let Some(rows) = v.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
                     // a protocol of one's own's messages (a table's: `drafts`, `wireskein --definitions`)
@@ -534,11 +596,21 @@ fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, li
         roles,
         anchor,
         layers,
+        items: final_items(c),
         unread: uninterpreted(c.get("uninterpreted")),
         bus: c.get("bus").and_then(scalar),
         params: c.get("params").cloned().unwrap_or(Value::Null),
         reading: c.get("reading").cloned().unwrap_or(Value::Null),
         undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// A document's tick rate: its capture's `tick_hz` ([n, d]), else its `rate`.
+fn rate_of(doc: &Value) -> Option<f64> {
+    let t = &doc["capture"]["tick_hz"];
+    match (t[0].as_f64(), t[1].as_f64()) {
+        (Some(n), Some(d)) if d > 0.0 => Some(n / d),
+        _ => doc["rate"].as_f64(),
     }
 }
 
@@ -550,6 +622,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
         .iter()
         .find(|p| p["part"].as_u64() == Some(part as u64))
         .or(parts.first());
+    let rate = rate_of(doc);
     let claims = p
         .and_then(|p| p["claims"].as_array())
         .map(|cs| {
@@ -561,6 +634,7 @@ pub fn from_document(doc: &Value, part: usize, line_names: &[String]) -> Analysi
                         &["layers", "result"],
                         Verdict::of(c["verdict"].as_str().unwrap_or("")),
                         line_names,
+                        rate,
                     )
                 })
                 .collect()
@@ -600,7 +674,16 @@ pub fn from_decode(part_doc: &Value, line_names: &[String]) -> Analysis {
         .map(|bs| {
             bs.iter()
                 .filter(|b| b["decoded"].as_bool() != Some(false))
-                .map(|b| claim_of(b, "pins", &["layers", "result"], Verdict::Declared, line_names))
+                .map(|b| {
+                    claim_of(
+                        b,
+                        "pins",
+                        &["layers", "result"],
+                        Verdict::Declared,
+                        line_names,
+                        rate_of(part_doc),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -671,5 +754,32 @@ mod tests {
         let conf = c.confidence();
         assert_eq!((conf.unread, conf.restored), (1, 1));
         assert_eq!(c.layers[0].track.item(0).status, Status::Warn);
+        // the summary's items: the result final mode gives (an I2C's transactions), not every layer
+        assert_eq!(c.items, [("transactions".to_string(), 2)].into_iter().collect());
+    }
+
+    #[test]
+    fn a_uart_s_lines_as_rows_timed_by_its_bytes_and_its_items_the_lines() {
+        // "OK\r\n" twice at 1000 baud, 10 ticks a bit at 10 kHz: a character 100 ticks
+        let doc = json!({"capture": {"tick_hz": [10000, 1]}, "parts": [{"part": 0, "claims": [{
+            "protocol": "uart", "verdict": "confirmed", "score": 1.0, "roles": {"data": "RX"},
+            "params": {"baud": 1000.0},
+            "layers": {
+                "bytes": {"s": [0, 100, 200, 300, 1000, 1100, 1200, 1300], "hex": "4f4b0d0a4f4b0d0a"},
+                "lines": ["OK", "OK"],
+                "chars": [{"s": 0, "e": 99, "value": 79, "ok": true}]
+            }
+        }]}]});
+        let a = from_document(&doc, 0, &["RX".into()]);
+        let c = &a.claims[0];
+        assert_eq!(c.items, [("lines".to_string(), 2)].into_iter().collect());
+        let l = c
+            .layers
+            .iter()
+            .find(|l| l.name == "lines")
+            .expect("the lines as a layer");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l.track.text(1), "OK");
+        assert_eq!((l.track.item(1).s, l.track.item(1).e), (1000, 1400));
     }
 }

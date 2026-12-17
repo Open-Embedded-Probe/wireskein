@@ -470,11 +470,12 @@ fn states_of_line(
     py.detach(|| wireskein_analysis::states::of_line(&e, initial, n, rate, step, &o).dumps())
 }
 
-/// survey_file(path, pins=None, bins=1000, top=10, plan=None) -> the overview of a capture file as JSON (Python's
-/// `wireskein.survey.survey_file` without its "wireskein"), read a block at a time where the file allows; plan: the
-/// split options ("key=value,...", "" for the defaults) to also give the pieces it would be cut into.
+/// survey_file(path, pins=None, bins=1000, top=10, plan=None, part=None) -> the overview of a capture file as JSON
+/// (Python's `wireskein.survey.survey_file` without its "wireskein"), read a block at a time where the file allows;
+/// plan: the split options ("key=value,...", "" for the defaults) to also give the pieces it would be cut into; part:
+/// the part surveyed (its number: a file of several parts needs it).
 #[pyfunction]
-#[pyo3(signature = (path, pins=None, bins=1000, top=10, plan=None))]
+#[pyo3(signature = (path, pins=None, bins=1000, top=10, plan=None, part=None))]
 fn survey_file(
     py: Python<'_>,
     path: std::path::PathBuf,
@@ -482,6 +483,7 @@ fn survey_file(
     bins: usize,
     top: usize,
     plan: Option<&str>,
+    part: Option<usize>,
 ) -> PyResult<String> {
     let opts = match plan {
         None => None,
@@ -491,7 +493,7 @@ fn survey_file(
                 .ok_or_else(|| PyValueError::new_err("plan: split options, not off"))?,
         ),
     };
-    py.detach(|| wireskein_analysis::survey::survey_file(&path, pins.as_deref(), bins, top, opts.as_ref()))
+    py.detach(|| wireskein_analysis::survey::survey_file(&path, pins.as_deref(), bins, top, opts.as_ref(), part))
         .map(|j| j.dumps())
         .map_err(PyValueError::new_err)
 }
@@ -982,6 +984,7 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(oep::oep_hid_write, m)?)?;
     m.add_function(wrap_pyfunction!(oep::oep_take_raw, m)?)?;
     m.add_function(wrap_pyfunction!(oep::capture_source, m)?)?;
+    m.add_function(wrap_pyfunction!(oep::capture_file, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_kinds, m)?)?;
     m.add_function(wrap_pyfunction!(oep::source_list, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

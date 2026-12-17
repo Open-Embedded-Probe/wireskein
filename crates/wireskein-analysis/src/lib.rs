@@ -47,6 +47,99 @@ pub fn final_layers(protocol: &str) -> &'static [&'static str] {
     }
 }
 
+/// The clock the hints give an SPI bus (`params.freq_hz` of a bus of theirs whose `clk` is this line): its
+/// expected clock (docs/analysis-format.md §4.1).
+pub fn given_clock_hz(hints: &Value, protocol: &str, clk: &str) -> Option<f64> {
+    hints["buses"].as_array()?.iter().find_map(|b| {
+        (b["protocol"].as_str() == Some(protocol) && b["pins"]["clk"].as_str() == Some(clk))
+            .then(|| b["params"]["freq_hz"].as_f64())
+            .flatten()
+            .filter(|f| *f > 0.0 && f.is_finite())
+    })
+}
+
+/// An SPI claim's clock as the hints give it (`given_clock_hz`) too fast for the rate: the claim told `undersampled`
+/// by it (`report::undersampled_given`) where its own frames did not tell it (a clock too fast for the rate reads
+/// slower than it is, or as another bus).
+fn note_given_clock(claims: &mut [Value], hints: &Value, rate: f64) {
+    for c in claims.iter_mut() {
+        if c["protocol"] != "spi" || c.get("undersampled").is_some() {
+            continue;
+        }
+        let Some(clk) = c["roles"]["clk"].as_str().map(String::from) else {
+            continue;
+        };
+        let Some(f) = given_clock_hz(hints, "spi", &clk) else {
+            continue;
+        };
+        let frames: i64 = c["clock_speeds"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|g| g["frames"].as_i64()).sum())
+            .unwrap_or(0);
+        if let Some(u) = report::undersampled_given(rate, f, &clk, frames) {
+            c["undersampled"] = u;
+        }
+    }
+}
+
+/// `--items` on a part read whole, as a part read in pieces writes them (`split::analyze`): each claim's result (in
+/// all mode its final layer) as items `{"part", "bus": the claim's index, "layer", ...}`, then its stretches not read
+/// (`uninterpreted`); its result then the file and their counts, its stretches not read summed up (all mode keeps its
+/// layers as they are).
+fn items_of_whole(claims: &mut [Value], f: &Path, name: &str, part: usize) -> Result<(), String> {
+    let protocols = claims
+        .iter()
+        .map(|c| c["protocol"].as_str().unwrap_or("").to_string())
+        .collect();
+    let mut sink = decode::Items::plain(f, protocols, part)?;
+    for (j, c) in claims.iter_mut().enumerate() {
+        let Some(o) = c.as_object_mut() else { continue };
+        let res: Map<String, Value> = match o.get("result").and_then(|r| r.as_object()) {
+            Some(r) => r.clone(),
+            None => {
+                let lay = o.get("layers").and_then(|l| l.as_object()).cloned().unwrap_or_default();
+                let protocol = o.get("protocol").and_then(|p| p.as_str()).unwrap_or("");
+                final_name(protocol, &lay)
+                    .map(|k| [(k.clone(), lay[&k].clone())].into_iter().collect())
+                    .unwrap_or_default()
+            }
+        };
+        for (k, v) in &res {
+            if let Value::Array(rows) = v {
+                sink.write(j, k, rows)?;
+            }
+        }
+        let un = o
+            .get("uninterpreted")
+            .and_then(|u| u.as_array())
+            .cloned()
+            .unwrap_or_default();
+        sink.write(j, "uninterpreted", &un)?;
+        if o.contains_key("result") {
+            // (a layer not of items, an ambiguous UART's bytes as columns: kept in the result as it is)
+            let mut kept = Map::new();
+            kept.insert("items".into(), json!({"file": name, "counts": sink.counts[j]}));
+            kept.extend(res.into_iter().filter(|(_, v)| !v.is_array()));
+            o.insert("result".into(), Value::Object(kept));
+            o.remove("uninterpreted");
+            o.insert("uninterpreted_summary".into(), split::unread_summary(&un));
+        }
+    }
+    sink.close()
+}
+
+/// The layer a claim's result gives in final mode among its layers (Python's `export.final_of`): a protocol of one's
+/// own whose checks held, else the first of `final_layers` that has items; None when none has.
+pub fn final_name(protocol: &str, lay: &Map<String, Value>) -> Option<String> {
+    if let Some(k) = wireskein_core::declared::final_user(lay) {
+        return Some(k.clone());
+    }
+    final_layers(protocol)
+        .iter()
+        .find(|k| lay.get(**k).is_some_and(nonempty))
+        .map(|k| k.to_string())
+}
+
 pub fn nonempty(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -294,14 +387,8 @@ pub fn claim_doc_shaped(
     }
     let final_of = |lay: &Map<String, Value>| {
         let mut res = Map::new();
-        // a protocol of one's own whose checks held is the bus's final reading (Python's `export.final_of`)
-        if let Some(k) = wireskein_core::declared::final_user(lay) {
-            res.insert(k.clone(), lay[k].clone());
-        } else if let Some(k) = final_layers(&c.protocol)
-            .iter()
-            .find(|k| lay.get(**k).is_some_and(nonempty))
-        {
-            res.insert(k.to_string(), lay[*k].clone());
+        if let Some(k) = final_name(&c.protocol, lay) {
+            res.insert(k.clone(), lay[&k].clone());
         }
         res
     };
@@ -960,10 +1047,12 @@ pub fn analyze_file_asked(
             }
         }
         let mut d = head;
-        d.insert(
-            "claims".into(),
-            Value::Array(claims_shaped(&claims, &shape, lines, rate, p.ticks, window)),
-        );
+        let mut shaped = claims_shaped(&claims, &shape, lines, rate, p.ticks, window);
+        note_given_clock(&mut shaped, hints, rate);
+        if let Some((f, name)) = asked.items {
+            items_of_whole(&mut shaped, f, name, p.part)?;
+        }
+        d.insert("claims".into(), Value::Array(shaped));
         if let Some((a, b)) = window {
             d.insert("window".into(), json!([a, b]));
         }

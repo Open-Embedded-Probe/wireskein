@@ -55,7 +55,7 @@ Every task starts with the summary: what the recording is, the buses found, how 
 
 ```
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
-spi   confirmed  clk=SCLK cs=CS data0=MISO data1=MOSI  20 transfers, 0 errors
+spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
 uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
 uart  likely     data=RX 57554 baud  20 lines, 0 errors
@@ -75,16 +75,16 @@ quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
 - `recording`: its length, rate, parts and channels, and `complete` / `lost` (a loss, §4.3).
-- `buses[]`: each bus found, in the order of the analysis's claims (`claim` is its index, for `read_items` and `gui_rows`): its verdict and score, its settings (`params`: a UART's baud, an SPI mode), how many items each layer holds, `errors` (items read whose checks did not hold: a NACK where none was asked for, a framing error, a CRC), `unread` (stretches no frame read) and `restored` (frames read with a lost clock restored).
+- `buses[]`: each bus found, in the order of the analysis's claims (`claim` is its index, for `read_items` and `gui_rows`): its verdict and score, its settings (`params`: a UART's baud, an SPI mode), how many items its final layer holds (`items`: the layer the reading ends on, a UART's `lines`; the same in the app), `errors` (items read whose checks did not hold: a NACK where none was asked for, a framing error, a CRC), `unread` (stretches no frame read) and `restored` (frames read with a lost clock restored).
 - `quality`: `undersampled` (`bus`, `clock`, `rate_hz`, `least_rate_hz`, `best_rate_hz`), `noisy` (`bus`, `line`, `share` of glitches or ringing), `stopped` (`bus`, `line`, `tick`: a line silent while the bus went on, or one oscillating).
 - `verdict`: for a run's directory, the counts (`ok`, `ng`, `unchecked`, `measured`, `notices`) and `failed`, each result that fails as `path`, `check`, `capture`, `reason`; null for a recording.
 
-About 1.2 KB (1,171 bytes) for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
+About 1.2 KB (1,169 bytes) for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
 
 Two more things cost nothing and come first:
 
 - **The exit code.** 0 done; 1 failed (a run with a result that fails, a limit that fails, a recording that lost data: its results written all the same); 2 a usage error ([interface](interface.md) §3). Branch on it before reading anything.
-- **stderr's line per bus.** `analyze` and `decode` say how each bus read on stderr, a line each (249 bytes for the four buses here), with its verdict, the rate it needs when the rate was short, and the noise ([capturing](capturing.md) §1). A recording that lost data says `INCOMPLETE` there first. With `--out FILE` the document goes to the file and only `N bytes -> FILE` and these lines come back.
+- **stderr's line per bus.** `analyze` and `decode` say how each bus read on stderr, a line each (247 bytes for the four buses here), with its verdict, the rate it needs when the rate was short, and the noise ([capturing](capturing.md) §1). A recording that lost data says `INCOMPLETE` there first. With `--out FILE` the document goes to the file and only `N bytes -> FILE` and these lines come back.
 
 ### 2.2 Narrowing the output
 
@@ -92,17 +92,17 @@ Measured on the demo's recordings (bytes on stdout):
 
 | Command | 0.1 s | 1 s | ≈ tokens (0.1 s) |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 65,866 | 657,527 | 16,000 |
-| `analyze` (`--mode final`, the default) | 10,892 | 92,641 | 2,700 |
-| `analyze --depth frames` | 14,505 | | 3,600 |
-| `analyze --depth transport` | 1,849 | 1,878 | 460 |
+| `analyze --mode all` | 65,864 | 657,527 | 16,000 |
+| `analyze` (`--mode final`, the default) | 10,890 | 92,641 | 2,700 |
+| `analyze --depth frames` | 14,503 | | 3,600 |
+| `analyze --depth transport` | 1,847 | 1,878 | 460 |
 | `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | | 1,800 |
 | `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005` (one 5 ms scene) | 2,405 | | 600 |
+| `analyze --window 0 0.005` (one 5 ms scene) | 2,403 | | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
-| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
-| `analyze` stderr | 249 | 258 | 60 |
+| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | | 90 |
+| `analyze` stderr | 247 | 258 | 60 |
 | `survey` (text) | 843 | 844 | 210 |
 | `survey --json` (1000 bins, the default) | 22,625 | | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,197 | | 800 |
@@ -117,7 +117,7 @@ Measured on the demo's recordings (bytes on stdout):
 What each choice does:
 
 - **`--mode final`** (the default) gives each bus's final reading (text lines, transactions, transfers); **`--mode all`** adds every lower layer (characters, bits, frames) and the engine's evidence: six to seven times larger. Ask for `all` only to see why a reading came out as it did, and then with `--select` and `--window`.
-- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol` (the default), `device` (device packs matched on each bus besides: on the demo the SPI flash's JEDEC id, 12,423 bytes).
+- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol` (the default), `device` (device packs matched on each bus besides: on the demo the SPI flash's JEDEC id, 12,421 bytes).
 - **`--select PROTOCOL.LAYER`** (wildcards: `i2c.*`, `*.final`) gives only those layers, and only the buses they name.
 - **`--pins A,B`** reads only those lines; **`--window FROM TO`** (seconds from the part's start) only that time; **`--part K`** one part; **`--segment PATH`** one marker segment ([markers](markers.md)). A window's output is as large as what the window holds, whatever the recording's length.
 - **`--hint`** narrows what is tried (`--hint uart`: 1,338 bytes here), never what is claimed: a reading still stands on its evidence ([analysis format](analysis-format.md) §4.1).
@@ -177,9 +177,9 @@ A line that carries no bus (an enable, an interrupt, a PWM): `states FILE --pin 
 
 ### 3.2 A test that failed
 
-1. `wireskein verify RUN_DIR` (MCP `verify_run`): exit 0 means every check passed; stop there. With `--quiet` (`verify_run`'s default) only the results that are not OK come back, with the summary line: 606 bytes of 1,650 on the demo run of 17 results, 4 of them NG.
+1. `wireskein verify RUN_DIR` (MCP `verify_run`): exit 0 means every check passed; stop there. With `--quiet` (`verify_run`'s default) only the results that are not OK come back, with the summary line: 641 bytes of 1,411 on the demo run of 17 results, 4 of them NG (`python examples/demo_run.py` makes it, no hardware).
 2. For each NG: its `reason` and `measured` (`--json report.json`, then the jq of §2.4). The reason often says it all (`duty 0.6999 vs 0.7529`, `bus not released at the end (SCL=1, SDA=0)`).
-3. Look at that section only: `wireskein states RUN_DIR --section 'PATH*'` (337 bytes for an I2C section of the demo run), and the capture it names: `summary` or `decode --spec` over the section's capture, `--window` around the time the reason gives.
+3. Look at that section only: `wireskein states RUN_DIR --section 'PATH*' --pin P` (457 bytes for the demo run's `*eeprom*` section with `--pin SCL --pin SDA`, 3,590 over its eight lines), and the capture it names: `summary` or `decode --spec` over the section's capture, `--window` around the time the reason gives.
 4. Check the notices before blaming the device: `under_rate` (the check saw a length under 5 samples: its answer is not sure, and the rate to capture at is given) and `capture` results (a capture that lost data, no capture for the section) say the test, not the device, may be at fault.
 5. Report each NG: the check, what was expected and measured, where, and whether the capture was good enough to say so. `wireskein verify RUN_DIR --mark` writes the verdicts and notices into the captures, so a person sees them in the viewer.
 

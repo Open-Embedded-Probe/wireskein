@@ -17,7 +17,8 @@ engines = ["main"]
 
 [protocols.spi]
 kind = "bus"
-roles = ["clk", "data+", "cs?"]
+# (its data lines by direction where that is told, else by number: data0, data1 ... with params.direction "unknown")
+roles = [["clk", "mosi", "miso?", "cs?"], ["clk", "miso", "cs?"], ["clk", "data+", "cs?"]]
 layers = ["transfers", "words", "bits", "frames", "modes", "modes_ok"]
 result = ["transfers"]
 engines = ["main"]

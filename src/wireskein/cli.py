@@ -419,13 +419,14 @@ def _load_for_decoding(path, args):
 
 def survey_cmd(args) -> None:
     from . import survey
+    # a recording that lost data said first (INCOMPLETE on stderr), whatever the survey makes of it
+    lost = _incomplete(args.capture) if args.capture.is_file() else False
     try:
         doc = survey.survey_file(args.capture, _pins(args.pins), args.bins, args.top,
-                                 (args.split or True) if args.plan else None)
+                                 (args.split or True) if args.plan else None, args.part)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
         sys.exit(f"wireskein survey: {e}")
     text = export.dumps(doc)
-    lost = _incomplete(args.capture)
     if args.out:
         args.out.write_text(text)
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
@@ -667,7 +668,7 @@ def preset_entries(st: dict) -> dict:
             continue
         bus = {"protocol": b["protocol"], "pins": dict(sorted(roles))}
         f = b.get("speed")
-        key = {"uart": "baud", "i2c": "freq_hz", "can": "bitrate"}.get(b["protocol"])
+        key = {"uart": "baud", "i2c": "freq_hz", "spi": "freq_hz", "can": "bitrate"}.get(b["protocol"])
         if key and isinstance(f, (int, float)) and f > 0:
             bus["params"] = {key: round(f) if key == "baud" else float(f)}
         buses.append(bus)
@@ -684,13 +685,41 @@ def preset_entries(st: dict) -> dict:
     return out
 
 
+def _capture_by_rust(args, request: dict, preset: dict | None) -> None:
+    """The capture taken, written and said by the Rust core as `wireskein-rs capture` does (_rust.capture_file): its
+    lines as it gives them; then a preset's pass conditions judged on the recording; exit 1 on lost data or a verdict
+    that fails."""
+    from . import _rust, _fileformat as fileformat
+    lines, failed = _rust.capture_file(args.source, request, args.output, args.note, preset)
+    for err, text in lines:
+        print(text, file=sys.stderr if err else sys.stdout, flush=True)
+    judged_ng = False
+    wsk = fileformat.sniff(args.output) == "wireskein"
+    if preset and wsk and any((preset.get("conditions") or {}).get(k) for k in ("all_found", "no_errors", "no_loss")):
+        from . import summary
+        s = _summary_of_file(Path(args.output), None, "saved", None)
+        print("\n".join(summary.text(s)))
+        judged_ng = summary.failed(s)
+    if failed or judged_ng:
+        raise SystemExit(1)
+
+
 def capture_cmd(args) -> None:
-    from . import sources
+    from . import _rust, sources
     preset = None
+    by_rust = False                  # a preset's form made into its request by the Rust core
     if args.preset and not args.list:
         args.timeout_given = args.timeout is not None
         preset = preset_settings(args.preset, args.preset_name)
-        _preset_args(args, preset)
+        source = args.source or preset.get("source") or None
+        if source and _rust.captures_file(source):
+            given = [f"--{k.replace('_', '-')}" for k in PRESET_NOT_WITH if getattr(args, k) is not None]
+            if given:
+                raise SystemExit(_usage_error("capture", f"argument {given[0]}: not with --preset (the preset's form "
+                                              "is used; give --source, -o, --note, --fast, --timeout)"))
+            args.source, by_rust = source, True
+        else:
+            _preset_args(args, preset)
     elif args.preset_name:
         raise SystemExit(_usage_error("capture", "argument --preset-name: with --preset"))
     if args.timeout is None:
@@ -712,6 +741,10 @@ def capture_cmd(args) -> None:
         raise SystemExit(_usage_error("capture", "the following arguments are required: "
                                       + ", ".join(n for n, v in (("--source", args.source), ("-o/--output", args.output))
                                                   if not v)))
+    if by_rust:
+        fast = sources.parse_fast(args.fast)
+        return _capture_by_rust(args, {"channels": [], "rate_hz": 0, "timeout_s": float(args.timeout),
+                                       "fast": None if fast is None else list(fast)}, preset)
     logic = sources.parse_channels(args.channels or "")
     rate = args.rate or (args.analog_rate if not logic else None)        # analog only: its own rate / samples do
     samples = args.samples or (args.analog_samples if not logic else None)
@@ -739,6 +772,8 @@ def capture_cmd(args) -> None:
         analog_samples=sources.parse_count(args.analog_samples) if args.analog_samples else None,
         resolution=sources.parse_resolution(args.channels or ""), fast=sources.parse_fast(args.fast), glitch_filter_ns=args.glitch_filter,
         threshold_v=args.threshold)
+    if _rust.captures_file(args.source):         # (a stream spooled beside the output, as wireskein-rs does)
+        return _capture_by_rust(args, _rust._request_doc(req), preset)
     out = sources.capture(args.source, req, args.output)
     from . import _fileformat as fileformat
     wsk = fileformat.sniff(out) == "wireskein"
@@ -1217,6 +1252,7 @@ def main() -> None:
     sv = sub.add_parser("survey", help="an overview of a capture read once (any length): how each line moves, "
                                        "its stills, free-running lines, trembling ones (wireskein-survey/1)")
     sv.add_argument("capture", type=Path)
+    sv.add_argument("--part", type=int, default=None, help="the part surveyed (a capture of several parts needs it)")
     sv.add_argument("--pins", default=None, help=PINS_HELP)
     sv.add_argument("--bins", type=int, default=1000, help="activity bins over the time")
     sv.add_argument("--top", type=int, default=10, help="longest stills kept")

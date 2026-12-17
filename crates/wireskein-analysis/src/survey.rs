@@ -321,53 +321,79 @@ fn pick<'a>(src: Box<dyn Source + 'a>, pins: Option<&[String]>) -> Result<Box<dy
     }))
 }
 
-/// The overview of a capture file (Python's `survey.survey_file`, without its "wireskein"): a WireSkein file of one
-/// part whose lines are `bits` / `events` at one tick a sample read a block at a time from the file; anything else
-/// read whole first. "capture" as the analysis document gives it.
+/// The overview of a capture file (Python's `survey.survey_file`, without its "wireskein"): a part of it (`part`,
+/// its number; a file of several parts needs it), read a block at a time from the file when it is a WireSkein part
+/// whose lines are `bits` / `events` at one tick a sample; anything else read whole first. "capture" as the analysis
+/// document gives it, with the part surveyed (`part`) when one was asked for.
 pub fn survey_file(
     path: &Path,
     pins: Option<&[String]>,
     bins: usize,
     top: usize,
     plan: Option<&split::Options>,
+    part: Option<usize>,
 ) -> Result<J, String> {
     let at = |e: String| format!("{}: {e}", path.display());
     let kind = wireskein_io::sniff_path(path);
+    // the part's index among the header's parts (read a block at a time)
+    let mut index = 0usize;
     let head = if kind == Some(wireskein_io::Kind::WireSkein) {
         let f = std::fs::File::open(path).map_err(|e| at(e.to_string()))?;
         let (c, _) = wireskein_io::wsk::head_from(f).map_err(at)?;
-        if c.n_parts > 1 {
-            return Err(at("several parts: survey one (convert --part K)".into()));
+        match part {
+            None if c.n_parts > 1 => {
+                return Err(at(format!("{} parts: survey one (--part K)", c.n_parts)));
+            }
+            None => {}
+            Some(k) => {
+                index = c
+                    .parts
+                    .iter()
+                    .position(|p| p.part == k)
+                    .ok_or_else(|| at(format!("part {k} of {}", c.n_parts)))?;
+            }
         }
         Some(c)
     } else {
         None
     };
     let streamed = match &head {
-        Some(_) => wireskein_io::stream::file_source(path, 0).map_err(at)?.is_some(),
+        Some(_) => wireskein_io::stream::file_source(path, index).map_err(at)?.is_some(),
         None => false,
     };
-    let whole = if streamed {
-        None
+    let (whole, at_part) = if streamed {
+        (None, 0)
     } else {
         let c = wireskein_io::read(path)?;
-        if c.parts.len() != 1 {
-            return Err(at(format!("{} parts: survey one", c.parts.len())));
-        }
-        Some(c)
+        let i = match part {
+            // (parts that follow on are read joined: the run holding it)
+            Some(k) => c
+                .parts
+                .iter()
+                .position(|p| {
+                    let (a, b) = p.parts.unwrap_or((p.part, p.part));
+                    a <= k && k <= b
+                })
+                .ok_or_else(|| at(format!("part {k} of {}", c.n_parts)))?,
+            None if c.parts.len() != 1 => {
+                return Err(at(format!("{} parts: survey one (--part K)", c.parts.len())));
+            }
+            None => 0,
+        };
+        (Some(c), i)
     };
     let cap = whole.as_ref().or(head.as_ref()).unwrap();
     let rate = cap.rate();
     let open = || -> Result<Box<dyn Source + '_>, String> {
         let s: Box<dyn Source> = match &whole {
             None => Box::new(
-                wireskein_io::stream::file_source(path, 0)
+                wireskein_io::stream::file_source(path, index)
                     .map_err(at)?
                     .ok_or_else(|| at("not a part to read a block at a time".into()))?,
             ),
             Some(c) => Box::new(wireskein_io::stream::MemSource::new(
-                &c.parts[0].lines,
-                c.parts[0].ticks,
+                &c.parts[at_part].lines,
+                c.parts[at_part].ticks,
             )),
         };
         pick(s, pins).map_err(at)
@@ -391,6 +417,9 @@ pub fn survey_file(
     }
     capture.set("layout", cap.layout.as_str());
     capture.set("parts", cap.n_parts);
+    if let Some(k) = part {
+        capture.set("part", k);
+    }
     doc.set("capture", capture);
     Ok(doc)
 }

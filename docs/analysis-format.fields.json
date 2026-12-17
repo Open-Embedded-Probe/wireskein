@@ -67,7 +67,7 @@
     "undersampled": {
       "required": {"clock": "str", "rate_hz": "num", "frames": "int", "period_ns": "num", "high_ns": "num", "low_ns": "num",
                    "least_rate_hz": "num", "best_rate_hz": "num"},
-      "optional": {"restored": "int"}
+      "optional": {"restored": "int", "given_hz": "num"}
     },
     "reading": {
       "required": {"frames": "int", "ok": "int", "unanswered": "int", "restored": "int", "repaired": "int",

@@ -216,7 +216,8 @@ def _sample_edge(cap: Capture, b: dict) -> str | None:
     if "mode" in b["params"]:
         m = int(b["params"]["mode"])
         return "rise" if m >> 1 == m & 1 else "fall"
-    data = [cap.channel(p[r]) for r in ("mosi", "miso") if r in p]
+    # (its data lines by direction, else by number: a claim's whose direction was not told)
+    data = [cap.channel(p[r]) for r in ("mosi", "miso", *sorted(r for r in p if re.fullmatch(r"data\d+", r))) if r in p]
     cs = cap.channel(p["cs"]) if "cs" in p else None
     m = timing.spi_mode(cap.channel(p["clk"]), data, cap.n_samples, cs, b["params"].get("cs_active", 0))
     line = next((v for v in m.get("lines", {}).values() if v.get("cpha") is not None), None)
@@ -360,6 +361,47 @@ def undersampled(cap: Capture, speeds: list[dict], clock: str) -> dict | None:
             "period_ns": worst["period_ns"], "high_ns": worst["high_ns"], "low_ns": worst["low_ns"],
             "least_rate_hz": float(np.ceil(LEAST_HALF / shortest / 1e6) * 1e6),
             "best_rate_hz": float(np.ceil(BEST_HALF / shortest / 1e6) * 1e6)}
+
+
+def given_clock_hz(hints: dict | None, protocol: str, clk: str) -> float | None:
+    """The clock the hints give a bus (`params.freq_hz` of a bus of theirs whose `clk` is this line): its expected
+    clock (docs/analysis-format.md §4.1)."""
+    for b in (hints or {}).get("buses") or []:
+        if b.get("protocol") == protocol and (b.get("pins") or {}).get("clk") == clk:
+            f = (b.get("params") or {}).get("freq_hz")
+            if isinstance(f, (int, float)) and not isinstance(f, bool) and 0 < f < float("inf"):
+                return float(f)
+    return None
+
+
+def undersampled_given(rate: float, freq_hz: float, clock: str, frames: int) -> dict | None:
+    """A clock the hints give (`freq_hz`, taken as even: high and low half its period each) too fast for the rate, as
+    `undersampled` tells a speed measured too fast (its high or low under LEAST_HALF samples), with `given_hz`; None
+    when the rate reads it. frames: those read on the clock."""
+    half_ns = 0.5e9 / freq_hz
+    if half_ns >= LEAST_HALF * 1e9 / rate:
+        return None
+    shortest = max(1e9 / rate, half_ns) / 1e9
+    return {"clock": clock, "rate_hz": float(rate), "frames": int(frames),
+            "period_ns": round(2 * half_ns, 1), "high_ns": round(half_ns, 1), "low_ns": round(half_ns, 1),
+            "least_rate_hz": float(np.ceil(LEAST_HALF / shortest / 1e6) * 1e6),
+            "best_rate_hz": float(np.ceil(BEST_HALF / shortest / 1e6) * 1e6), "given_hz": float(freq_hz)}
+
+
+def _note_given_clock(claims: list, hints: dict | None, rate: float) -> None:
+    """An SPI claim's clock as the hints give it (given_clock_hz) too fast for the rate: the claim told `undersampled`
+    by it where its own frames did not tell it (a clock too fast for the rate reads slower than it is, or as another
+    bus)."""
+    for c in claims:
+        clk = (c.get("roles") or {}).get("clk")
+        if c.get("protocol") != "spi" or "undersampled" in c or not clk:
+            continue
+        f = given_clock_hz(hints, "spi", clk)
+        if f is None:
+            continue
+        us = undersampled_given(rate, f, clk, sum(int(g.get("frames", 0)) for g in c.get("clock_speeds") or []))
+        if us:
+            c["undersampled"] = us
 
 
 def noise(cap: Capture, clock: str, data: list[str], lo: int = 0, hi: int | None = None) -> dict:
@@ -720,7 +762,7 @@ def _bus(res, cap: Capture, b: dict, depth: str, claimed: list) -> dict:
     if odd:
         # a clocked bus is grouped by its roles: a role it does not have names no clock or data (read only where the
         # lines alone show the bus)
-        out["roles_unknown"] = {"given": odd, "roles": sorted(known)}
+        out["roles_unknown"] = {"given": odd, "roles": sorted(r for r in known if not re.fullmatch(r"data\d+", r))}
     idle = _idle(cap, b, n)
     sel = {"spi": "cs"}.get(b["protocol"])
     empty: list = []
@@ -1154,6 +1196,35 @@ def _edges_from_first(pieces, spec: dict, head: dict, most: int = 3):
     return edges, first
 
 
+def _items_of_whole(claims: list, items, part: int, res=None) -> None:
+    """--items on a part read whole, as a part read in pieces writes them (_analyze_split): each claim's result (in all
+    mode its final layer) as items {"part", "bus": the claim's index, "layer", ...}, then its stretches not read
+    (uninterpreted); its result then the file and their counts, its stretches not read summed up (all mode keeps its
+    layers as they are). res: the engine's result the claims are the export of (all mode: its final layer by it)."""
+    sink = _Items(items, {"buses": claims}, part)
+    sink.dm = {}                                     # (a part read whole: its Debug Module is in its result)
+    try:
+        for j, c in enumerate(claims):
+            got = c.get("result")
+            if got is None:
+                cl = res.claims[j] if res is not None and j < len(res.claims) else None
+                got = _exp.final_of(cl.node, c.get("layers") or {}, getattr(cl, "upper", None)) if cl else {}
+            for k, v in got.items():
+                if isinstance(v, list):
+                    sink._write(j, k, v)
+            un = c.get("uninterpreted") or []
+            sink.unread[j].add(un)
+            sink._write(j, "uninterpreted", un)
+            if "result" in c:
+                # (a layer not of items, an ambiguous UART's bytes as columns: kept in the result as it is)
+                c["result"] = {"items": {"file": str(items), "counts": sink.counts[j]},
+                               **{k: v for k, v in got.items() if not isinstance(v, list)}}
+                c.pop("uninterpreted", None)
+                c["uninterpreted_summary"] = sink.unread[j].doc()
+    finally:
+        sink.f.close()
+
+
 class _Items:
     """Items written out as the pieces are read: each piece's list layers, in the capture's ticks, kept by the piece
     they start in; the Debug Module read across the pieces as one."""
@@ -1513,6 +1584,9 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
                     res = _engines.analyze(cap, hints)
                     ex = export(res, cap, mode if not select else "select", select, alternatives, None, depth)
                     _note_undersampled(ex.get("claims", []), cap, res)
+                    _note_given_clock(ex["claims"], hints, float(cap.rate))
+                    if items is not None:
+                        _items_of_whole(ex["claims"], items, src.head.get("part", k), res)
                     got = {"claims": ex["claims"], **{x: ex[x] for x in ("relations",) if x in ex}}
                 parts.append({**_part_head(src.head, k, src.n, None), **got})
             doc = {"format": FORMAT, "wireskein": __version__, "hints": hints,
@@ -1561,6 +1635,9 @@ def analyze_file(path: str | Path, hints: dict | None = None, mode: str = "final
             seg_events = markers.events_in(res, cap, found, window)
         ex = export(res, cap, "select" if select else mode, select, alternatives, window, depth)
         _note_undersampled(ex.get("claims", []), cap, res)
+        _note_given_clock(ex["claims"], hints, float(cap.rate))
+        if items is not None:
+            _items_of_whole(ex["claims"], items, heads[k].get("part", firsts[k]), res)
         out = {**_part_head(heads[k], firsts[k], cap.n_samples, spans[k]), "claims": ex["claims"],
                **{x: ex[x] for x in ("window", "relations") if x in ex}}
         if hit:
