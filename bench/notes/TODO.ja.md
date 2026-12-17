@@ -134,6 +134,15 @@
     divclk-holdout で Rust の divclk-1000 + xtalk の rgb_led の誤確定、Python の divclk-1004 + xtalk の JTAG の役目の誤りが
     出た。宣言の項を足すか、どの線も一つのクロックの分周の群を先に取る構造）、Rust の divclk-29 + xtalk の I2S、Python の
     divclk-14 + xtalk の SPI（遅い分周の線を本物の SPI の CS に）。
+    §80: `divided` を跳ね・クロストークに強く（2〜5 ティック以内の変化をまとめた見方でも、読みの見方の線と取ったままの
+    線で数える。取ったままの線をそのままは数えない）、同じ項を rgb_led・uart・sdmmc の CMD・JTAG・I2C の SDA・SWD の
+    SWDIO に、それぞれの読みの単位で入れた（両エンジン。「どの線も分周」の群を先に取る構造は rgb_led のパルスの幅と
+    全部暗い列を分けられず戻した）。divclk の誤有力 Python 16 → 5・Rust 12 → 4、divclk-holdout の誤確定 Python 6 → 1・
+    Rust 3 → 0、誤有力 Python 9 → 5・Rust 3 → 2。§78 の組・segments・nack・odslow は誤りが増えない（確かめの組の Python の
+    spixtalk/multi-1022 が確定 → 有力）。残り: 跳ねを受けた分周の線の rgb_led（Rust の divclk-87・1048 + bounce）、
+    クロストークの密な線の I2S・UART（Python の 82 + xtalk、Rust の 103・1007 + xtalk。取ったままの線をそのまま数えると
+    直るが本物を壊す）、分周の線を選択・WS に取る読み（Python の divclk-14 の SPI、Rust の divclk-29 + xtalk の I2S）、
+    Python の divclk-1004 + xtalk の JTAG の役目の誤り。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。
