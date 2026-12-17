@@ -167,6 +167,8 @@ pub struct Host {
     pub lease_ms: Option<u32>,
     describes: HashMap<u16, Vec<(u8, Vec<u8>)>>,
     fns: HashMap<String, (u16, u8)>,
+    /// every interface the probe lists: (name, fn, revision), in its order (None: not listed yet)
+    listed: Option<Vec<(String, u16, u8)>>,
     /// the longest a request may take on the probe beyond the usual (a blocking capture op)
     pub expect_ms: u64,
     /// the session id kept per probe for the next run (`kept`; None: not kept)
@@ -197,6 +199,7 @@ impl Host {
             lease_ms: None,
             describes: HashMap::new(),
             fns: HashMap::new(),
+            listed: None,
             expect_ms: 0,
             kept: None,
             failed_transport: String::new(),
@@ -221,6 +224,7 @@ impl Host {
         if self.boot_id.is_some_and(|x| x != b) {
             self.rebooted = true;
             self.fns.clear();
+            self.listed = None;
             self.describes.clear();
         }
         self.boot_id = Some(b);
@@ -722,6 +726,47 @@ impl Host {
         Ok(out)
     }
 
+    /// The probe's interfaces listed (core §7.2), once a boot: each name's first fn kept for `find`, and all of them.
+    fn list_fns(&mut self) -> Result<()> {
+        if self.listed.is_some() {
+            return Ok(());
+        }
+        let mut all = vec![];
+        let mut seen = 0u16;
+        loop {
+            let r = self.call(CORE_FN, OP_LIST, &seen.to_le_bytes(), false)?;
+            let mut rd = Reader::new(&r.payload);
+            let (total, count) = (rd.u16()?, rd.u8()?);
+            for _ in 0..count {
+                let (fn_, _instance, rev, n) = (rd.u16()?, rd.u16()?, rd.u8()?, rd.u8()?);
+                let nm = msg::shown(rd.bytes(n as usize)?);
+                if fn_ != CORE_FN {
+                    self.fns.entry(nm.clone()).or_insert((fn_, rev));
+                    all.push((nm, fn_, rev));
+                }
+            }
+            seen += count as u16;
+            if count == 0 || seen >= total {
+                break;
+            }
+        }
+        self.listed = Some(all);
+        Ok(())
+    }
+
+    /// Every fn offering `name` at `revision`, in the probe's order (instances of one kind: a CH32H417's GPIO logic
+    /// capture and its UHSIF one).
+    pub fn find_all(&mut self, name: &str, revision: u8) -> Result<Vec<u16>> {
+        self.list_fns()?;
+        Ok(self
+            .listed
+            .iter()
+            .flatten()
+            .filter(|(n, _, r)| n == name && *r == revision)
+            .map(|x| x.1)
+            .collect())
+    }
+
     /// The fn of the interface `name` in `revision` (list, paged by first).
     pub fn find(&mut self, name: &str, revision: u8) -> Result<u16> {
         if let Some(&(fn_, rev)) = self.fns.get(name) {
@@ -733,23 +778,7 @@ impl Host {
                 )))
             };
         }
-        let mut seen = 0u16;
-        loop {
-            let r = self.call(CORE_FN, OP_LIST, &seen.to_le_bytes(), false)?;
-            let mut rd = Reader::new(&r.payload);
-            let (total, count) = (rd.u16()?, rd.u8()?);
-            for _ in 0..count {
-                let (fn_, _instance, rev, n) = (rd.u16()?, rd.u16()?, rd.u8()?, rd.u8()?);
-                let nm = msg::shown(rd.bytes(n as usize)?);
-                if fn_ != CORE_FN {
-                    self.fns.entry(nm).or_insert((fn_, rev));
-                }
-            }
-            seen += count as u16;
-            if count == 0 || seen >= total {
-                break;
-            }
-        }
+        self.list_fns()?;
         match self.fns.get(name) {
             Some(_) => self.find(name, revision),
             None => Err(Error::Runtime(format!("probe does not offer {name}"))),

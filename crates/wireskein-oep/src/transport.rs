@@ -28,6 +28,21 @@ pub const URB_SIZE: usize = 32 * 1024;
 /// IN transfers kept queued: 480 x 32 KiB is 15 MiB of usbfs_memory_mb's default 16 (a submit refused leaves the depth
 /// at what it took).
 pub const DEPTH: usize = 480;
+/// A SuperSpeed device's IN transfers: 256 KiB x 60, the same 15 MiB. Its probe (a CH32H417's, oep-probe-arduino
+/// 26a16d0 on) fills each transfer, sending whole 1024-byte packets: at 32 KiB, 200 MB/s were about 6700 completions
+/// a second and the kernel held none for 171-232 ms of each second. A High Speed probe (P4, P4X) ends each frame
+/// with a short packet, so a transfer holds one frame: 32 KiB stays (oep-client-python's UsbAsyncStream.open).
+pub const URB_SIZE_SS: usize = 256 * 1024;
+pub const DEPTH_SS: usize = 60;
+
+/// The IN transfers' size and depth for a device by its speed.
+pub fn urbs_for(speed: Option<nusb::Speed>) -> (usize, usize) {
+    match speed {
+        Some(nusb::Speed::Super | nusb::Speed::SuperPlus) => (URB_SIZE_SS, DEPTH_SS),
+        _ => (URB_SIZE, DEPTH),
+    }
+}
+
 /// The first shape's bound on the queue to the caller, in chunks (§37; a bench compares it, `Flow::counts`).
 pub const BACKLOG: usize = 4096;
 
@@ -99,8 +114,9 @@ pub struct Transport {
     pub stats: Arc<Stats>,
     /// the stream's backlog, shared with what the reader hands on (the spool)
     pub flow: Arc<Flow>,
-    /// the IN transfers queued (USB)
+    /// the IN transfers queued (USB), and each one's size
     pub depth: usize,
+    pub urb_size: usize,
     /// a serial port: its path, and how its line speed is set (the host side of port_speed)
     pub port_path: Option<String>,
     set_baud: Option<Box<dyn FnMut(u32) -> Result<()> + Send>>,
@@ -136,6 +152,7 @@ impl Transport {
             keeps_boundaries: false,
             stats,
             depth: 0,
+            urb_size: 0,
             port_path: None,
             set_baud: None,
             whole_frames: false,
@@ -229,6 +246,7 @@ pub fn open_tcp(host: &str, port: u16) -> Result<Transport> {
         keeps_boundaries: true,
         stats,
         depth: 0,
+        urb_size: 0,
         port_path: None,
         set_baud: None,
         whole_frames: false,
@@ -345,6 +363,7 @@ pub fn open_usb(info: &nusb::DeviceInfo, urb: usize, depth: usize) -> Result<Tra
         keeps_boundaries: false,
         stats,
         depth,
+        urb_size: urb,
         port_path: None,
         set_baud: None,
         whole_frames: false,
@@ -443,6 +462,7 @@ impl Transport {
             keeps_boundaries: false,
             stats: Arc::new(Stats::default()),
             depth: 0,
+            urb_size: 0,
             port_path: None,
             set_baud: None,
             whole_frames: false,
@@ -497,6 +517,7 @@ impl Transport {
             keeps_boundaries: false,
             stats,
             depth: 0,
+            urb_size: 0,
             port_path: None,
             set_baud: None,
             whole_frames: false,
@@ -524,6 +545,7 @@ impl Transport {
             keeps_boundaries,
             stats: Arc::new(Stats::default()),
             depth: 0,
+            urb_size: 0,
             port_path: None,
             set_baud: None,
             whole_frames: false,
@@ -926,6 +948,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
         keeps_boundaries: false,
         stats,
         depth: 0,
+        urb_size: 0,
         port_path: Some(path.to_string()),
         set_baud: Some(Box::new(move |b| termios_at(&setter, b))),
         whole_frames: false,
@@ -1140,6 +1163,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
         keeps_boundaries: false,
         stats,
         depth: 0,
+        urb_size: 0,
         port_path: Some(path.to_string()),
         set_baud: Some(Box::new(move |b| com::comm_at(&setter, b))),
         whole_frames: false,
@@ -1152,6 +1176,20 @@ pub fn open_serial(path: &str, _baud: u32) -> Result<Transport> {
     Err(Error::Value(format!(
         "{path}: serial ports are not opened on this system"
     )))
+}
+
+#[cfg(test)]
+mod urbs {
+    use super::*;
+
+    #[test]
+    fn a_superspeed_device_takes_fewer_larger_transfers_of_the_same_bytes() {
+        assert_eq!(urbs_for(Some(nusb::Speed::Super)), (256 * 1024, 60));
+        assert_eq!(urbs_for(Some(nusb::Speed::SuperPlus)), (256 * 1024, 60));
+        assert_eq!(urbs_for(Some(nusb::Speed::High)), (32 * 1024, 480));
+        assert_eq!(urbs_for(None), (URB_SIZE, DEPTH));
+        assert_eq!(URB_SIZE_SS * DEPTH_SS, URB_SIZE * DEPTH);
+    }
 }
 
 #[cfg(test)]

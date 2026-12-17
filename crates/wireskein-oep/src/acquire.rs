@@ -250,7 +250,10 @@ fn open_usb_ways(unit: &str, via: Via) -> Result<Host> {
     let (mut errors, mut probed) = (vec![], false);
     for &k in kinds {
         let t = match k {
-            "vendor" => transport::open_usb(&info, transport::URB_SIZE, transport::DEPTH),
+            "vendor" => {
+                let (urb, depth) = transport::urbs_for(info.speed());
+                transport::open_usb(&info, urb, depth)
+            }
             _ => crate::hid::open_hid(&info),
         };
         let t = match t {
@@ -433,7 +436,10 @@ fn open_bare_usb() -> Result<Host> {
             let mut probed = false;
             for kind in ["vendor", "hid"] {
                 let t = match kind {
-                    "vendor" => transport::open_usb(info, transport::URB_SIZE, transport::DEPTH),
+                    "vendor" => {
+                        let (urb, depth) = transport::urbs_for(info.speed());
+                        transport::open_usb(info, urb, depth)
+                    }
                     _ => crate::hid::open_hid(info),
                 };
                 let t = match t {
@@ -682,7 +688,7 @@ fn link_info(hst: &Host, open_s: f64, read_bytes: u64, read_s: f64, oneshot: boo
         let s = &t.stats;
         out.insert(
             "usb".into(),
-            json!({"urb_size": transport::URB_SIZE, "depth": t.depth, "transfers": s.transfers.load(Relaxed),
+            json!({"urb_size": t.urb_size, "depth": t.depth, "transfers": s.transfers.load(Relaxed),
                    "inflight_min": s.inflight_min.load(Relaxed),
                    "gap_max_ms": round3(s.gap_max_us.load(Relaxed) as f64 / 1000.0),
                    "held": s.held.load(Relaxed)}),
@@ -2797,7 +2803,12 @@ fn session(
             generation: None,
         }
     } else {
-        tri!(Logic::new(&mut hst))
+        let mode = match req.mode {
+            Mode::OneShot => capture::ONE_SHOT,
+            Mode::Repeat => capture::REPEAT,
+            Mode::Stream => capture::STREAMING,
+        };
+        tri!(Logic::for_request(&mut hst, mode, req.rate_hz, &ids))
     };
     let an = if aids.is_empty() {
         None

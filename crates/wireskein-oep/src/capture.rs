@@ -403,6 +403,54 @@ pub struct Setting {
     pub block_max: Option<u32>,
 }
 
+/// The describe's mode (0x40), rate_range (0x41: lo, hi u32), channels (0x42: the most) and role_channels (0x01:
+/// role u8, base u16, bitmap).
+const D_MODE: u8 = 0x40;
+const D_RATE_RANGE: u8 = 0x41;
+const D_CHANNELS: u8 = 0x42;
+const D_ROLE_CHANNELS: u8 = 0x01;
+
+/// Whether a logic track's describe `d` declares a capture of `mode` at `rate_hz` on `ids` (each among its role's
+/// candidates; a role it does not name takes any channel).
+pub fn fits(d: &[(u8, Vec<u8>)], mode: u8, rate_hz: u64, ids: &[u16]) -> bool {
+    let modes: Vec<u8> = d
+        .iter()
+        .filter(|(t, v)| *t == D_MODE && !v.is_empty())
+        .map(|(_, v)| v[0])
+        .collect();
+    let rate = d
+        .iter()
+        .filter(|(t, v)| *t == D_RATE_RANGE && v.len() >= 8)
+        .any(|(_, v)| {
+            let lo = u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as u64;
+            let hi = u32::from_le_bytes([v[4], v[5], v[6], v[7]]) as u64;
+            (lo..=hi).contains(&rate_hz)
+        });
+    let most = d
+        .iter()
+        .filter(|(t, v)| *t == D_CHANNELS && !v.is_empty())
+        .all(|(_, v)| ids.len() <= v[0] as usize);
+    let mut roles: std::collections::HashMap<u8, Vec<u16>> = std::collections::HashMap::new();
+    for (t, v) in d {
+        if *t == D_ROLE_CHANNELS && v.len() >= 3 {
+            let base = u16::from_le_bytes([v[1], v[2]]);
+            let e = roles.entry(v[0]).or_default();
+            for (i, b) in v[3..].iter().enumerate() {
+                for k in 0..8 {
+                    if b >> k & 1 == 1 {
+                        e.push(base + (i * 8 + k) as u16);
+                    }
+                }
+            }
+        }
+    }
+    let lines = ids
+        .iter()
+        .enumerate()
+        .all(|(k, ch)| roles.get(&(k as u8)).is_none_or(|c| c.contains(ch)));
+    modes.contains(&mode) && rate && most && lines
+}
+
 /// A capture track (logic or analog): its fn and what it answered.
 pub struct Logic {
     pub fn_: u16,
@@ -420,6 +468,29 @@ impl Logic {
             config: Config::default(),
             generation: None,
         })
+    }
+
+    /// The logic track for a capture of `mode` (ONE_SHOT, REPEAT, STREAMING) at `rate_hz` on channels `ids` (role k
+    /// the k-th): of several (a CH32H417's GPIO one and its UHSIF), the first whose describe declares the mode, the
+    /// rate (rate_range), as many channels and each line among its role's candidates (role_channels); none that does:
+    /// the first, whose configure says what it refuses (§3.5: the declarations a guide, the answer the truth).
+    /// oep-client-python's acquire._logic.
+    pub fn for_request(host: &mut Host, mode: u8, rate_hz: u64, ids: &[u16]) -> Result<Logic> {
+        let fns = host.find_all(NAME, 1)?;
+        if fns.len() > 1 {
+            for &f in &fns {
+                let d = host.describe(f).unwrap_or_default();
+                if fits(&d, mode, rate_hz, ids) {
+                    return Ok(Logic {
+                        fn_: f,
+                        analog: false,
+                        config: Config::default(),
+                        generation: None,
+                    });
+                }
+            }
+        }
+        Logic::new(host)
     }
 
     /// The analog track (oep.fixture.analog): the same operations; values raw (§1.2).
@@ -1062,6 +1133,49 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A CH32H417's two logic tracks' describes: its GPIO one (one-shot and streaming, up to 250 kHz, any channel)
+    /// and its UHSIF (streaming, 6.25-200 MHz, 16 channels, each role k on D(k) = channel 100 + k only).
+    type Describe = Vec<(u8, Vec<u8>)>;
+
+    fn h417() -> (Describe, Describe) {
+        let range = |lo: u32, hi: u32| [lo.to_le_bytes(), hi.to_le_bytes()].concat();
+        let gpio = vec![
+            (D_MODE, vec![ONE_SHOT]),
+            (D_MODE, vec![STREAMING]),
+            (D_RATE_RANGE, range(1, 250_000)),
+            (D_CHANNELS, vec![16]),
+        ];
+        let mut uhsif = vec![
+            (D_MODE, vec![STREAMING]),
+            (D_RATE_RANGE, range(6_250_000, 200_000_000)),
+            (D_CHANNELS, vec![16]),
+        ];
+        for k in 0..16u16 {
+            let ch = 100 + k;
+            let base = ch / 8 * 8;
+            uhsif.push((
+                D_ROLE_CHANNELS,
+                [vec![k as u8], base.to_le_bytes().to_vec(), vec![1 << (ch - base)]].concat(),
+            ));
+        }
+        (gpio, uhsif)
+    }
+
+    #[test]
+    fn a_logic_track_fits_by_its_mode_rate_channels_and_role_candidates() {
+        let (gpio, uhsif) = h417();
+        assert!(fits(&gpio, STREAMING, 100_000, &[3, 7]));
+        assert!(!fits(&gpio, STREAMING, 200_000_000, &[3, 7]));
+        assert!(fits(&uhsif, STREAMING, 200_000_000, &[100, 101]));
+        // a one-shot, a rate below its range, a line not its role's, more lines than it has
+        assert!(!fits(&uhsif, ONE_SHOT, 200_000_000, &[100]));
+        assert!(!fits(&uhsif, STREAMING, 1_000_000, &[100]));
+        assert!(!fits(&uhsif, STREAMING, 200_000_000, &[101, 100]));
+        assert!(!fits(&uhsif, STREAMING, 200_000_000, &(100..117).collect::<Vec<_>>()));
+        // no rate range declared: nothing fits
+        assert!(!fits(&[(D_MODE, vec![STREAMING])], STREAMING, 1000, &[1]));
+    }
 
     #[test]
     fn an_ops_tag_offers_force_only_with_its_bit() {
