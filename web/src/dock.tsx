@@ -19,10 +19,10 @@ import { watchTouch } from './touch';
 export let dockApi: DockviewApi | null = null;
 let nextId = 0;
 
-export const KINDS = ['wave', 'list', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto'] as const;
+export const KINDS = ['wave', 'list', 'summary', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto'] as const;
 export type Kind = (typeof KINDS)[number];
 const TITLE: Record<Kind, string> = {
-  wave: 'panel.wave', list: 'panel.list', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
+  wave: 'panel.wave', list: 'panel.list', summary: 'panel.summary', measure: 'panel.measure', markers: 'panel.markers', channels: 'panel.channels',
   claims: 'panel.claims', search: 'panel.search', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'panel.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist', auto: 'panel.auto',
@@ -32,7 +32,7 @@ const TITLE: Record<Kind, string> = {
 /** The panels one of which is enough, each one's content (a wave view, a list and a terminal are many). */
 export type Single = Exclude<Kind, 'wave' | 'list' | 'terminal'>;
 export const PANELS: Record<Single, Component> = {
-  measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
+  summary: P.SummaryPanel, measure: P.MeasurePanel, markers: P.MarkersPanel, channels: P.ChannelsPanel, claims: P.ClaimsPanel,
   search: P.SearchPanel, jobs: P.JobsPanel, info: P.RecordingPanel, decode: P.DecodePanel, keys: P.KeysPanel,
   capture: P.CapturePanel, run: P.RunPanel, compare: P.ComparePanel, perf: P.PerfPanel,
   stats: T.StatsPanel, periods: T.PeriodsPanel, pattern: T.PatternPanel, delays: T.DelaysPanel, spectrum: T.SpectrumPanel, xy: T.XyPanel, persist: T.PersistPanel, auto: A.AutoPanel, analysis: P.AnalysisPanel,
@@ -146,7 +146,7 @@ export function presetLayout(kind: string) {
     const wave = addPanel('wave')!;
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'below' })!;
     const rest = addPanel('measure', {}, { referencePanel: list.id, direction: 'right' })!;
-    side(rest, ['markers', 'search', 'claims', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
+    side(rest, ['summary', 'markers', 'search', 'claims', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     rest.group.api.setSize({ width: w * 0.36 });
     wave.group.api.setSize({ height: h * 0.5 });
     rest.api.setActive();
@@ -155,6 +155,8 @@ export function presetLayout(kind: string) {
     const w2 = addPanel('wave', {}, { referencePanel: w1.id, direction: 'below' })!;
     const list = addPanel('list', {}, { referencePanel: w1.id, direction: 'right' })!;
     side(list, ['search', 'measure', 'markers']);
+    // the summary under the list: both seen once a recording is opened
+    addPanel('summary', {}, { referencePanel: list.id, direction: 'below' });
     list.group.api.setSize({ width: w * 0.3 });
     w1.group.api.setSize({ height: h * 0.45 });
     list.api.setActive();
@@ -164,7 +166,7 @@ export function presetLayout(kind: string) {
     const list = addPanel('list', {}, { referencePanel: wave.id, direction: 'right' })!;
     side(list, ['search', 'claims']);
     const m = addPanel('measure', {}, { referencePanel: list.id, direction: 'below' })!;
-    side(m, ['markers', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
+    side(m, ['summary', 'markers', 'channels', 'info', 'decode', 'analysis', 'jobs', 'keys', 'run', 'compare', 'capture', 'perf']);
     list.group.api.setSize({ width: w * 0.34 });
     m.group.api.setSize({ height: h * 0.42 });
     list.api.setActive();

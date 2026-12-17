@@ -14,7 +14,7 @@ import { TerminalPanel } from './terminal';
 
 /** The panels' names, in the desktop app's order (`Tab::SINGLE`'s `api_name`), and `terminal-ID`. */
 export const PANEL_NAMES: Single[] = [
-  'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'run', 'decode', 'keys', 'capture', 'perf',
+  'summary', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'run', 'decode', 'keys', 'capture', 'perf',
   'compare', 'stats', 'periods', 'pattern', 'analysis', 'delays', 'spectrum', 'xy', 'persist',
 ];
 

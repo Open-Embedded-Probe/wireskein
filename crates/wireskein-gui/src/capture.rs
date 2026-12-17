@@ -7,7 +7,7 @@
 //! Capture tasks (a listing, a device opened, a capture) run on a thread of their own each ([`CaptureThreads`]); the
 //! app's tests run them in the frame.
 
-use crate::app::{Ctx, Prompt, SaveWhat};
+use crate::app::Ctx;
 use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wireskein_view::Session;
@@ -1429,14 +1429,7 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                         .as_ref()
                         .is_some_and(|d| matches!(d.source, wireskein_view::document::Source::Memory(_)));
                 if memory && ui.button(t(cx, "cap.save_as")).clicked() {
-                    let name = r.settings.source.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
-                    cx.t.prompt = Some(Prompt::Save {
-                        what: SaveWhat::Recording,
-                        path: crate::app::default_dir()
-                            .join(format!("{}.wireskein", name.trim_matches('-')))
-                            .to_string_lossy()
-                            .into(),
-                    });
+                    cx.t.prompt = Some(crate::app::save_recording_prompt(cx.s));
                 }
             }
         });

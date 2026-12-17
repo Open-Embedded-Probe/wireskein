@@ -298,6 +298,18 @@ table.channels input.name {
 .v-doubt {
   background: var(--doubt);
 }
+.v-fail {
+  background: var(--err);
+}
+.v-dim {
+  background: var(--dim);
+}
+.summary-row {
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
 .job {
   min-width: 10em;
 }

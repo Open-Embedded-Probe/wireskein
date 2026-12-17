@@ -366,6 +366,8 @@ function check(ok, what) {
   await page.click('button[data-spectrum-at-peak="0"]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.marker_at?.[0] != null)), 'spectrum: marker 1 at the peak');
   const svg = await page.$('.spectrum svg');
+  // in view first: the side group holds the summary too, the plot may start low
+  await svg.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   const sbox = await svg.boundingBox();
   await page.mouse.click(sbox.x + sbox.width * 0.6, sbox.y + sbox.height / 2, { button: 'right' });
   check(
@@ -728,7 +730,7 @@ function check(ok, what) {
   }
   check(!!grid0 && !!(await until(async () => (await gridOf()) === grid0)), `panel picture: the panel shown kept on, its grid as before (${grid0}, ${await gridOf()})`);
   const badp = await page.evaluate(() => window.wireskein.request('GET', '/api/screenshot?panel=nope'));
-  check(badp.status === 400 && /^panel: one of measure, markers, .*, persist, terminal-ID \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
+  check(badp.status === 400 && /^panel: one of summary, measure, markers, .*, persist, terminal-ID \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
   // the analog trigger searched in the recording: A0 rising through its middle over the whole part, a holdoff of an
   // eighth of it (a few hits), gone to, a marker at each
   await page.evaluate(() => window.__wsk.showPanel('pattern'));
@@ -916,6 +918,17 @@ function check(ok, what) {
   const page = await open('?file=files/uart_truth/uart_C_baud_offset.wireskein&gpu=webgl2&lang=en', 'steer');
   const nClaims = () => page.evaluate(() => window.__wsk.state()?.claims?.claims?.length ?? -1);
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
+  // the summary of the results brought forward on opening: its document, the bus a row; clicked, its first item
+  // chosen
+  const busRows = await until(() => page.evaluate(() => document.querySelectorAll('.summary-row[data-section="buses"] a').length));
+  check(busRows > 0, `summary: in front, the bus a row (${busRows})`);
+  check(await page.evaluate(() => window.__wsk.state()?.summary?.doc?.format === 'wireskein-summary/1'), 'summary: its document');
+  check(
+    await page.evaluate(() => [...document.querySelectorAll('.summary h4')].map((h) => h.textContent).join('|') === 'Recording|Buses found|Reading quality|Verdict'),
+    'summary: its four sections',
+  );
+  await page.evaluate(() => document.querySelector('.summary-row[data-section="buses"] a')?.click());
+  check(await until(() => page.evaluate(() => window.__wsk.state()?.item?.row === 0)), 'summary: a bus row chooses its first item');
   const client = await page.createCDPSession();
   const dl = tempDir('wsk-smoke-');
   await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });

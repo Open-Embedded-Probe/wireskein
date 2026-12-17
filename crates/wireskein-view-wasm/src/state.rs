@@ -442,9 +442,21 @@ fn verdicts(s: &Session) -> Value {
     })
 }
 
+/// The summary of the results (`summary`): its document, its rows as the panel shows them in the session's language,
+/// and what tells a recording opened anew (`summary::opened_key`: the screen brings the panel forward).
+fn summary(s: &Session) -> Value {
+    let sum = wireskein_view::summary::Summary::of_session(s);
+    json!({
+        "doc": sum.to_json(),
+        "rows": sum.rows(s.lang),
+        "key": wireskein_view::summary::opened_key(s),
+    })
+}
+
 /// The state the panels show.
 pub fn state(s: &Session) -> Value {
     json!({
+        "summary": summary(s),
         "lang": s.lang,
         "doc": doc(s),
         "layout": s.layout,

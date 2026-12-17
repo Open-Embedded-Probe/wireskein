@@ -621,6 +621,8 @@ fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
         }
     }
     h.run_steps(3);
+    // the summary came forward after the capture (it may share the leaf): back to the rules
+    front(&mut h, Tab::Auto);
     let app = h.state();
     assert_eq!(app.s.auto.states[0].fired, 2, "{:?}", app.s.auto.states);
     assert!(dir.join("run-1.wireskein").exists() && dir.join("run-2.wireskein").exists());

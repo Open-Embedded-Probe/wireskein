@@ -676,6 +676,69 @@ impl Session {
         ))
     }
 
+    /// Where a row of the summary leads (`Command::ShowSummaryTarget`): a bus's first item in the waveform and the
+    /// first results list; a loss's place (the start of the part after it, or the end of the part it ended); a tick
+    /// with cursor A on it.
+    fn show_summary_target(&mut self, t: crate::summary::Target) -> Result<(), String> {
+        use crate::summary::Target;
+        match t {
+            Target::Bus { claim } => {
+                let a = self.analysis().ok_or("no analysis")?;
+                let c = a.claims.get(claim).ok_or("no such bus")?;
+                if c.layers.is_empty() {
+                    return Err("the bus has no items".into());
+                }
+                if let Some(l) = self.lists.first().map(|l| l.id) {
+                    self.apply(Command::ListShow {
+                        list: l,
+                        claim,
+                        layer: 0,
+                    })?;
+                }
+                let item = crate::search::ItemRef {
+                    claim,
+                    layer: 0,
+                    row: 0,
+                };
+                self.select_item(item, None)?;
+            }
+            Target::Loss { index } => {
+                let d = self.doc()?;
+                let loss = d.losses.get(index).ok_or("no such loss")?;
+                // the part after it, else the last part, at its end
+                let after = d.parts.iter().position(|p| p.number as i64 > loss.after_part);
+                let (part, at_end) = match after {
+                    Some(i) => (i, false),
+                    None => (d.parts.len().saturating_sub(1), true),
+                };
+                if part != d.part {
+                    self.apply(Command::OpenPart(part))?;
+                }
+                let n = self.doc()?.n_ticks;
+                let t = if at_end { n.saturating_sub(1) } else { 0 };
+                self.cursors[0] = Some(t);
+                self.apply(Command::CenterOn { t: t as f64 })?;
+            }
+            Target::Tick { tick } => {
+                self.cursors[0] = Some(tick);
+                self.apply(Command::CenterOn { t: tick as f64 })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the analysis of the recording open is queued or running (analyze or decode).
+    pub fn analysing(&self) -> bool {
+        let Some(g) = self.doc.as_ref().map(|d| d.generation) else {
+            return false;
+        };
+        self.entries.iter().any(|e| {
+            e.generation == g
+                && matches!(e.info.kind, JobKind::Analysis | JobKind::Decode)
+                && matches!(e.info.state, JobState::Pending | JobState::Running)
+        })
+    }
+
     /// Whether the reference's analysis is queued or running.
     pub fn reference_analysing(&self) -> bool {
         let Some(g) = self.reference.as_ref().map(|r| r.doc.generation) else {
@@ -947,6 +1010,13 @@ impl Session {
             "app.palette" => Command::Ui(UiAction::OpenPalette),
             "app.keys" => Command::Ui(UiAction::ShowKeys),
             "app.open" => Command::Ui(UiAction::OpenFile),
+            // a capture in memory: asked where at its first save; else its markers, notes, hints and layout written
+            // into its file (or, opened from bytes, the file given back)
+            "app.save" => match &self.doc.as_ref()?.source {
+                crate::document::Source::Memory(_) => Command::Ui(UiAction::SaveRecording),
+                _ => Command::SaveMarkers,
+            },
+            "app.summary" => Command::Ui(UiAction::ShowSummary),
             "app.theme" => Command::Ui(UiAction::ToggleTheme),
             "app.lang_en" => Command::SetLang(Lang::En),
             "app.lang_ja" => Command::SetLang(Lang::Ja),
@@ -4249,6 +4319,14 @@ impl Session {
             }
 
             C::SetLang(l) => self.lang = l,
+            C::ShowSummaryTarget(t) => self.show_summary_target(t)?,
+            C::CaptureAtRate { rate_hz } => {
+                if rate_hz == 0 {
+                    return Err("a rate of 0 Hz".into());
+                }
+                self.capture.apply(CaptureCmd::SetRate(rate_hz), self.lang)?;
+                return Ok(Outcome::Ui(UiAction::Capture));
+            }
             C::SetLayout(l) => {
                 self.layout = l;
                 // its math and derived lines made (before it is fitted: their channels kept)

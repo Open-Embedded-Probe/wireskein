@@ -1426,3 +1426,99 @@ fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languag
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Whether a panel is the one shown in its leaf of the main window's dock.
+fn in_front(h: &Harness<'static, App>, t: Tab) -> bool {
+    h.state()
+        .dock
+        .iter_leaves()
+        .any(|(_, l)| l.tabs.get(l.active.0) == Some(&t))
+}
+
+#[test]
+fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_where() {
+    use wireskein_gui::app::{Prompt, SaveWhat};
+    use wireskein_view::capture::{CaptureCmd as K, Length};
+    let mut h = harness(App::headless(args()));
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.run_steps(2);
+    assert!(
+        h.state().dock.find_tab(&Tab::Summary).is_some(),
+        "in the default layout"
+    );
+    let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
+    // the demo's buses (D0..D7), at 10 MHz, then at 250 kHz (too slow for the SPI's clock)
+    let capture = |h: &mut Harness<'static, App>, rate: u64| {
+        h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+        h.run_steps(3);
+        cap(h, K::OpenDevice("demo:buses?type=memory&pace=fast".into()));
+        h.run_steps(3);
+        cap(h, K::AllLines(false));
+        for i in 0..8 {
+            cap(
+                h,
+                K::SetLine {
+                    id: format!("D{i}"),
+                    on: true,
+                },
+            );
+        }
+        cap(h, K::SetRate(rate));
+        cap(h, K::SetLength(Length::Seconds(0.02)));
+        h.run_steps(2);
+        assert!(in_front(h, Tab::Capture));
+        h.key_press(Key::F5);
+        h.run_steps(4);
+        settle(h);
+    };
+    capture(&mut h, 10_000_000);
+    // in front once the capture opened, filled once analysed
+    assert!(in_front(&h, Tab::Summary), "the summary brought forward");
+    assert!(h.state().s.analysis().is_some_and(|a| a.claims.len() == 4));
+    // a link a bus (the plain rows are the model's: tests/summary.rs of the core)
+    assert_eq!(h.query_all_by_label_contains(" · 0 errors").count(), 4);
+    assert!(h.query_all_by_label_contains(" · confirmed · ").count() >= 3);
+    // a bus's row clicked: its first item chosen, the results list in front
+    h.get_by_label_contains("uart (data=D0)").click();
+    h.run_steps(3);
+    let it = h.state().s.item.expect("an item chosen");
+    assert_eq!(h.state().s.analysis().unwrap().claims[it.claim].roles[0].1, "D0");
+    let l = h.state().s.lists[0].id.0;
+    assert!(in_front(&h, Tab::List(l)));
+    // Ctrl+S: a capture in memory asks where at its first save
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    h.run_steps(2);
+    assert!(
+        matches!(
+            h.state().t.prompt,
+            Some(Prompt::Save {
+                what: SaveWhat::Recording,
+                ..
+            })
+        ),
+        "{:?}",
+        h.state().t.prompt
+    );
+    h.state_mut().t.prompt = None;
+    // in Japanese, drawn again
+    h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    front(&mut h, Tab::Summary);
+    assert!(h.query_all_by_label_contains(" · 確定 · ").count() >= 3);
+    assert_eq!(h.query_all_by_label_contains(" · エラー 0 件").count(), 4);
+
+    // too slow a rate: its row, and "Capture again at this rate" sets it and brings the capture panel forward
+    h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
+    h.state_mut().s.ask_unsaved = false;
+    capture(&mut h, 250_000);
+    assert!(in_front(&h, Tab::Summary));
+    let _ = h.get_by_label_contains("is too low for D3");
+    let l = h.state().s.lists[0].id.0;
+    front(&mut h, Tab::List(l));
+    assert!(!in_front(&h, Tab::Capture));
+    // (below the panel's fold here: clicked through accesskit)
+    h.get_by_label("Capture again at this rate").click_accesskit();
+    h.run_steps(3);
+    let rate = h.state().s.capture.settings.rate_hz;
+    assert!(rate > 250_000, "{rate}");
+    assert!(in_front(&h, Tab::Capture));
+}

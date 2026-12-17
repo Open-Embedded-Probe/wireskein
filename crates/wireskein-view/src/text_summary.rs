@@ -1,0 +1,109 @@
+//! The strings of the summary of the results (`summary`) and of saving, in English and Japanese (`text::tr` looks
+//! in every table). `{name}` is filled in.
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    ("panel.summary", "Summary", "結果の要約"),
+    ("summary.recording", "Recording", "記録"),
+    ("summary.quality", "Reading quality", "読みの質"),
+    ("summary.verdict", "Verdict", "合否"),
+    ("summary.no_recording", "No recording open", "記録が開かれていません"),
+    (
+        "summary.length",
+        "{len} at {rate}, {n} channels",
+        "{len}、{rate}、{n} チャンネル",
+    ),
+    ("summary.parts", ", {n} parts", "、{n} 区画"),
+    ("summary.complete", "Complete: no data lost", "データ欠落なし"),
+    (
+        "summary.incomplete",
+        "Incomplete: the recording is a failure",
+        "不完全な記録です（失敗として扱います）",
+    ),
+    (
+        "summary.lost",
+        "Data lost after part {part}: {len} ({reason})",
+        "区画 {part} の後でデータ欠落: {len}（{reason}）",
+    ),
+    (
+        "summary.lost_stopped",
+        "; the capture stopped there",
+        "。取り込みはそこで止まりました",
+    ),
+    ("summary.lost_more", "{n} more losses", "ほかに {n} か所のデータ欠落"),
+    ("summary.analysing", "Analyzing…", "解析中…"),
+    ("summary.not_analysed", "Not analyzed", "解析していません"),
+    (
+        "summary.analysis_error",
+        "The analysis failed: {e}",
+        "解析に失敗しました: {e}",
+    ),
+    ("summary.no_buses", "No bus found", "バスは見つかりませんでした"),
+    ("summary.errors", "{n} errors", "エラー {n} 件"),
+    ("summary.unread", "{n} unread", "未解読 {n} 件"),
+    ("summary.restored", "{n} restored", "復元 {n} 件"),
+    (
+        "summary.undersampled",
+        "{bus}: the rate {rate} is too low for {clock}; {least} at least, {best} recommended",
+        "{bus}: {clock} にはサンプリングレート {rate} では足りません。{least} 以上、推奨は {best} です",
+    ),
+    (
+        "summary.noisy",
+        "{bus}: {line} is noisy ({share} of its changes are glitches or ringing)",
+        "{bus}: {line} のノイズが多いです（変化の {share} がグリッチかリンギング）",
+    ),
+    (
+        "summary.stopped",
+        "{bus}: {line} stopped at {time} while the bus went on",
+        "{bus}: {line} が {time} で止まり、バスのほかのチャンネルは動き続けました",
+    ),
+    (
+        "summary.oscillating",
+        "{bus}: {line} oscillates from {time}",
+        "{bus}: {line} が {time} から発振しています",
+    ),
+    (
+        "summary.quality_ok",
+        "The rate is enough for every clock, no noise, no channel stopped",
+        "サンプリングレートはどのクロックにも足りています。ノイズや止まったチャンネルはありません",
+    ),
+    (
+        "summary.quality_none",
+        "No analysis to judge",
+        "判断する解析結果がありません",
+    ),
+    (
+        "summary.capture_at",
+        "Capture again at this rate",
+        "このレートで取り直す",
+    ),
+    ("summary.no_verdict", "No pass conditions", "合否の条件はありません"),
+    ("summary.pass", "Pass ({ok} checks)", "合格（チェック {ok} 件）"),
+    (
+        "summary.fail",
+        "Fail: {ng} of {n} checks",
+        "不合格（チェック {n} 件中 {ng} 件）",
+    ),
+    ("summary.unchecked", "{n} unchecked", "未チェック {n} 件"),
+    ("summary.failed_more", "{n} more failed", "ほかに不合格 {n} 件"),
+    (
+        "summary.limit_reason",
+        "{failed} of {checked} values out of the limit",
+        "{checked} 個中 {failed} 個がリミットの外",
+    ),
+    (
+        "summary.table_reason",
+        "{failed} of {n} checks failed",
+        "チェック {n} 件中 {failed} 件が不合格",
+    ),
+    (
+        "summary.hint",
+        "Click a row to show it on the waveform and in the results",
+        "行をクリックすると、波形と結果一覧でその場所を表示します",
+    ),
+    (
+        "summary.rate_set",
+        "Rate set: {rate}",
+        "サンプリングレートを設定しました: {rate}",
+    ),
+];

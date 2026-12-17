@@ -958,6 +958,59 @@ export function JobsPanel() {
   );
 }
 
+/** A row of the summary of the results (the core's `summary::Row`). */
+interface SummaryRow {
+  section: 'recording' | 'buses' | 'quality' | 'verdict';
+  level: 'ok' | 'note' | 'warn' | 'fail' | 'dim';
+  text: string;
+  go: unknown | null;
+  rate_hz: number | null;
+}
+const SUMMARY_SECTIONS: [SummaryRow['section'], string][] = [
+  ['recording', 'summary.recording'],
+  ['buses', 'panel.claims'],
+  ['quality', 'summary.quality'],
+  ['verdict', 'summary.verdict'],
+];
+const LEVEL_DOT: Record<SummaryRow['level'], string> = { ok: 'v-pass', note: 'v-likely', warn: 'v-doubt', fail: 'v-fail', dim: 'v-dim' };
+const LEVEL_TEXT: Record<SummaryRow['level'], string> = { ok: '', note: '', warn: 'warn', fail: 'err', dim: 'dim' };
+
+/** The summary of the results: the recording, the buses found, the reading's quality, the verdict (the core's
+ * `summary`). A row leads to its place (a bus: the waveform and the results list on it); a rate too low offers to
+ * capture again at the rate it needs. */
+export function SummaryPanel() {
+  const rows = (): SummaryRow[] => st()?.summary?.rows ?? [];
+  const go = async (r: SummaryRow) => {
+    await cmd({ ShowSummaryTarget: r.go });
+    if (r.go && typeof r.go === 'object' && 'Bus' in r.go) hooks.showPanel('list');
+  };
+  return (
+    <div class="summary">
+      <Show when={st()?.doc}><Dim>{t('summary.hint')}</Dim></Show>
+      <For each={SUMMARY_SECTIONS}>
+        {([sec, title]) => (
+          <Show when={rows().some((r) => r.section === sec)}>
+            <h4>{t(title)}</h4>
+            <For each={rows().filter((r) => r.section === sec)}>
+              {(r) => (
+                <div class="row summary-row" data-section={sec} data-level={r.level}>
+                  <span class={`dot ${LEVEL_DOT[r.level]}`} />
+                  <Show when={r.go} fallback={<span class={LEVEL_TEXT[r.level]}>{r.text}</span>}>
+                    <a href="#" class={LEVEL_TEXT[r.level]} onClick={(e) => { e.preventDefault(); void go(r); }}>{r.text}</a>
+                  </Show>
+                  <Show when={r.rate_hz}>
+                    <button data-capture-at onClick={() => cmd({ CaptureAtRate: { rate_hz: r.rate_hz } })}>{t('summary.capture_at')}</button>
+                  </Show>
+                </div>
+              )}
+            </For>
+          </Show>
+        )}
+      </For>
+    </div>
+  );
+}
+
 export function RecordingPanel() {
   const d = () => st()?.doc;
   return (

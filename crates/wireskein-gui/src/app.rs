@@ -114,11 +114,14 @@ pub enum Tab {
     Persist,
     /// the rules of automated actions (`auto`)
     Auto,
+    /// the summary of the results (`summary`: the recording, the buses found, the reading's quality, the verdict)
+    Summary,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 22] = [
+    pub const SINGLE: [Tab; 23] = [
+        Tab::Summary,
         Tab::Measure,
         Tab::Markers,
         Tab::Channels,
@@ -169,6 +172,7 @@ impl Tab {
             Tab::Xy => "panel.xy",
             Tab::Persist => "panel.persist",
             Tab::Auto => "panel.auto",
+            Tab::Summary => "panel.summary",
         }
     }
 
@@ -539,10 +543,11 @@ pub struct App {
 pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
     let v1 = s.views[0].id.0;
     let l1 = s.lists[0].id.0;
-    // the few panels used most beside the waveform; capturing beside the list, in front of the rest; the others
+    // the few panels used most beside the waveform (the summary of the results first: brought forward when a
+    // recording is opened, the list beside it); capturing beside the list, in front of the rest; the others
     // (channels, the recording, a run, compare, decode, jobs, keys, ...) from the Panels menu or the palette, opened
     // where the focus is
-    let side = vec![Tab::Measure, Tab::Markers, Tab::Buses];
+    let side = vec![Tab::Summary, Tab::Measure, Tab::Markers, Tab::Buses];
     let top = vec![Tab::List(l1), Tab::Capture, Tab::Search];
     match kind {
         "list" => {
@@ -1083,6 +1088,8 @@ impl App {
             UiAction::AddTerminal => crate::steer::add_terminal(&mut cx, None),
             UiAction::AnalysisSettings => show_in(dock, Tab::AnalysisSettings),
             UiAction::Capture => show_in(dock, Tab::Capture),
+            UiAction::ShowSummary => show_in(dock, Tab::Summary),
+            UiAction::SaveRecording => cx.t.prompt = Some(save_recording_prompt(cx.s)),
             UiAction::OpenReference => show_in(dock, Tab::Compare),
             UiAction::ExportRange => match cx.s.selection {
                 Some(_) => {
@@ -1223,6 +1230,7 @@ impl App {
             ui.menu_button(t("menu.file"), |ui| {
                 for id in [
                     "app.open",
+                    "app.save",
                     "app.open_run",
                     "file.close",
                     "file.reload",
@@ -1720,6 +1728,14 @@ impl App {
         self.unsaved(&ctx);
         self.detached(&ctx);
         self.actions(&ctx);
+        crate::summary::bring_forward(
+            &mut Ctx {
+                s: &mut self.s,
+                u: &mut self.u,
+                t: &mut self.t,
+            },
+            &mut self.dock,
+        );
         for t in std::mem::take(&mut self.t.tabs_wanted) {
             self.show_tab(t);
         }
@@ -2277,6 +2293,26 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
     });
     cx.t.unsaved_path = Some(path);
     answer
+}
+
+/// The prompt that asks where the recording held in memory (a capture's) is saved: named after its source.
+pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
+    let source = s
+        .capture
+        .run
+        .as_ref()
+        .map(|r| r.settings.source.clone())
+        .or_else(|| s.doc.as_ref().map(|d| d.title.clone()))
+        .unwrap_or_default();
+    let name = source.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let name = name.trim_matches('-');
+    Prompt::Save {
+        what: SaveWhat::Recording,
+        path: default_dir()
+            .join(format!("{}.wireskein", if name.is_empty() { "capture" } else { name }))
+            .to_string_lossy()
+            .into(),
+    }
 }
 
 /// A panel brought forward in a dock (added beside the first waveform if it is not in it).

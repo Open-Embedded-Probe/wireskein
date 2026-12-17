@@ -433,7 +433,7 @@ fn markers_not_saved_are_asked_about_and_saved_as_a_download() {
     // saved by hand (Ctrl+S): a file, nothing unsaved after, the engine told of the new bytes
     d.apply_json(&json!({"AddMarker": {"t": 5, "name": "two"}}).to_string());
     assert!(d.engine_change() == EngineChange::Same, "told when it was opened");
-    let r = d.run_id("marker.save");
+    let r = d.key(true, false, false, "S");
     assert_eq!(r["file"]["name"], json!(name), "{r}");
     assert!(d.take_file().is_some());
     assert!(state(&d)["unsaved"].is_null());
@@ -847,4 +847,47 @@ fn the_automation_in_the_page_events_requests_and_a_picture() {
     assert_eq!(c.state()["views"], before);
     assert!(c.shot(Some(99), None, 800.0, 300.0, 6.6).is_err());
     assert!(Core::new().shot(None, None, 800.0, 300.0, 6.6).is_err());
+}
+
+#[test]
+fn the_summary_in_the_state_its_rows_lead_to_their_places() {
+    let name = "uart_C_baud_offset.wireskein";
+    let bytes = data("uart_truth/uart_C_baud_offset.wireskein");
+    let mut c = Core::new();
+    c.open_bytes(name, bytes.clone(), 0);
+    // before the analysis: the recording, and its key (the screen brings the panel forward on a new one)
+    let s = state(&c);
+    assert_eq!(s["summary"]["doc"]["format"], json!("wireskein-summary/1"));
+    assert_eq!(s["summary"]["doc"]["recording"]["file"], json!(name));
+    assert_eq!(s["summary"]["key"][1], json!(name));
+    settle(&mut c, Some((name, &bytes)));
+    let s = state(&c);
+    let doc = &s["summary"]["doc"];
+    assert_eq!(doc["recording"]["complete"], json!(true));
+    let buses = doc["buses"].as_array().unwrap();
+    assert!(buses.iter().any(|b| b["protocol"] == json!("uart")), "{doc}");
+    assert!(doc["verdict"].is_null());
+    let rows = s["summary"]["rows"].as_array().unwrap();
+    let bus = rows.iter().find(|r| r["section"] == json!("buses")).unwrap();
+    assert_eq!(bus["go"]["Bus"]["claim"], buses[0]["claim"], "{bus}");
+    // a row clicked: its first item chosen
+    let go = json!({"ShowSummaryTarget": bus["go"]}).to_string();
+    assert_eq!(c.apply_json(&go), json!({"ok": true}));
+    assert_eq!(state(&c)["item"]["row"], json!(0));
+    // in Japanese, its rows in Japanese
+    c.apply_json(&json!({"SetLang": "Ja"}).to_string());
+    let rows = state(&c)["summary"]["rows"].clone();
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["text"] == json!("データ欠落なし")),
+        "{rows}"
+    );
+    // "Capture again at this rate": the capture's rate, its panel to the front
+    let r = c.apply_json(&json!({"CaptureAtRate": {"rate_hz": 4000000}}).to_string());
+    assert_eq!(r, json!({"ok": true, "ui": "Capture"}));
+    assert_eq!(c.s.capture.settings.rate_hz, 4_000_000);
+    // the palette's Summary brings it forward
+    assert_eq!(c.run_id("app.summary"), json!({"ok": true, "ui": "ShowSummary"}));
 }

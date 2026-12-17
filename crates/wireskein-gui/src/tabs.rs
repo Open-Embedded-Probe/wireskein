@@ -61,6 +61,8 @@ pub struct TabUi {
     pub os_lists: Vec<u32>,
     /// panels to bring forward (added when not in the dock)
     pub tabs_wanted: Vec<crate::app::Tab>,
+    /// the recording last seen open (`summary::opened_key`): the summary comes forward when another is opened
+    pub summary_seen: Option<(u64, String)>,
 }
 
 /// What a tab's own window asks of the main one.
@@ -1149,7 +1151,8 @@ impl App {
             for a in std::mem::take(&mut self.u.actions) {
                 self.action_at(i, Some(key), a, &wctx);
             }
-            if let Some((cx, dock)) = self.tab_parts(i) {
+            if let Some((mut cx, dock)) = self.tab_parts(i) {
+                crate::summary::bring_forward(&mut cx, dock);
                 for t in std::mem::take(&mut cx.t.tabs_wanted) {
                     crate::app::show_in(dock, t);
                 }

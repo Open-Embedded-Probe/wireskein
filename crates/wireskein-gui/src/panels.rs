@@ -223,6 +223,7 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Xy => crate::tools::xy(ui, cx),
         Tab::Persist => crate::tools::persist(ui, cx),
         Tab::Auto => crate::auto::show(ui, cx),
+        Tab::Summary => crate::summary::show(ui, cx),
         Tab::Terminal(x) => crate::steer::terminal(ui, cx, *x),
         Tab::AnalysisSettings => crate::steer::settings(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}

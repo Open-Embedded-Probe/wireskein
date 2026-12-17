@@ -14,7 +14,7 @@ pub const SAME_SPEED: f64 = 1.25;
 const RING: i64 = 3; // samples: a data line's pulses this short, where the clock is slow, a reflection's
 pub const STOPPED_AFTER: usize = 16;
 const OSCILLATING: usize = 1000;
-const NOISY: f64 = 0.01;
+pub const NOISY: f64 = 0.01;
 
 /// The protocols a clock samples (their bits and frames are where they were cut, not what was read).
 pub const SYNC: [&str; 10] = [

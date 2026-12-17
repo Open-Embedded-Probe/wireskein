@@ -68,6 +68,11 @@ function outcome(o: Outcome) {
       return showPanel('run');
     case 'Capture':
       return showPanel('capture');
+    case 'ShowSummary':
+      return showPanel('summary');
+    case 'SaveRecording':
+      // (a capture held in memory: the desktop app's; the web's recordings come from files)
+      return;
     case 'OpenReference':
       showPanel('compare');
       return pickReference();
@@ -379,6 +384,20 @@ function App() {
     () => (doc() ? `${doc().title} – WireSkein` : 'WireSkein'),
     (title) => void (document.title = title),
   );
+  // the summary of the results brought forward when a recording is opened or captured: not another part of it, nor
+  // it read again or saved (the core's `summary::opened_key` / `opened_anew`), each tab's last one seen
+  const summarySeen = new Map<number, [number, string] | null>();
+  createEffect(
+    () => [activeKey(), (st()?.summary?.key ?? null) as [number, string] | null, ready() && !!st()] as const,
+    ([tab, now, go]) => {
+      if (!go || !dockApi) return;
+      const before = summarySeen.get(tab) ?? null;
+      summarySeen.set(tab, now);
+      // (where the layout has it: one without it is left as it is)
+      const there = dockApi.panels.some((p) => p.id.startsWith('summary-'));
+      if (there && now && (!before || (before[0] !== now[0] && before[1] !== now[1]))) showPanel('summary');
+    },
+  );
   return (
     <div class="app">
       <header class="top">
@@ -397,7 +416,7 @@ function App() {
         </select>
         <button
           data-save
-          onClick={() => runId('marker.save')}
+          onClick={() => runId('app.save')}
           disabled={!(st()?.unsaved?.markers || st()?.unsaved?.notes)}
           title={t(inPlace() ? 'web.save_in_place' : 'web.save_download')}
         >
@@ -435,7 +454,7 @@ function App() {
         </select>
         <select onChange={(e) => showPanel(e.currentTarget.value as never)} value="">
           <option value="">{t('menu.panels')}…</option>
-          <For each={['wave', 'list', 'measure', 'stats', 'periods', 'delays', 'spectrum', 'xy', 'persist', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
+          <For each={['summary', 'wave', 'list', 'measure', 'stats', 'periods', 'delays', 'spectrum', 'xy', 'persist', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
             {(k) => <option value={k}>{t(`panel.${k}`)}</option>}
           </For>
         </select>

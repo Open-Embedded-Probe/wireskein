@@ -6,6 +6,8 @@
 //! - `GET /api/state`: the recording (file, part, lines, rate), the view (its window in ticks and seconds, the time
 //!   base), the cursors, the selection, the markers, the item chosen, the search's and the pattern's hits, the jobs,
 //!   a question waiting (`confirm`), the last error;
+//! - `GET /api/summary`: the summary of the results (`summary`: `wireskein-summary/1`, the recording, the buses
+//!   found, the reading's quality, the verdict), as the Summary panel shows it;
 //! - `GET /api/claims`: the analysis's claims (protocol, verdict, roles, layers with their rows and columns);
 //! - `GET /api/rows?claim=C&layer=L&t0=&t1=&first=&count=` a layer's rows over ticks [t0, t1) (or `from` / `to` as
 //!   times typed on the time base: `1ms`), each with its ticks, seconds, status, text and fields; `?list=ID` a
@@ -116,6 +118,7 @@ pub fn handle(s: &mut Session, req: &Request) -> Reply {
     match (req.method, req.path) {
         ("GET", "/api/state") => Reply::ok(state(s)),
         ("GET", "/api/claims") => Reply::ok(claims(s)),
+        ("GET", "/api/summary") => Reply::ok(crate::summary::Summary::of_session(s).to_json()),
         ("GET", "/api/rows") => match rows(s, q) {
             Ok(v) => Reply::ok(v),
             Err(e) => Reply::error(400, e),

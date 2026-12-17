@@ -24,6 +24,16 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// Its name as the analysis document writes it ("confirmed", ...).
+    pub fn name(&self) -> &str {
+        match self {
+            Verdict::Confirmed => "confirmed",
+            Verdict::Likely => "likely",
+            Verdict::Ambiguous => "ambiguous",
+            Verdict::Declared => "declared",
+            Verdict::Other(x) => x,
+        }
+    }
     pub fn of(s: &str) -> Verdict {
         match s {
             "confirmed" => Verdict::Confirmed,
@@ -128,6 +138,11 @@ pub struct Claim {
     /// a target's claim: the bus it shares
     pub bus: Option<String>,
     pub params: Value,
+    /// how well it read, as the document gives it (docs/analysis-format.md §3.1 `reading`: its frames, the noise on
+    /// its lines, a line stopped or oscillating; Null: not given)
+    pub reading: Value,
+    /// a clock speed too fast for the rate and the rates that would read it (§3.1 `undersampled`; Null: none)
+    pub undersampled: Value,
 }
 
 impl Claim {
@@ -502,6 +517,8 @@ fn claim_of(c: &Value, roles_key: &str, layers_of: &[&str], verdict: Verdict, li
         unread: uninterpreted(c.get("uninterpreted")),
         bus: c.get("bus").and_then(scalar),
         params: c.get("params").cloned().unwrap_or(Value::Null),
+        reading: c.get("reading").cloned().unwrap_or(Value::Null),
+        undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
     }
 }
 

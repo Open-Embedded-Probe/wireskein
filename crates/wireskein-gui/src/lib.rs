@@ -7,7 +7,8 @@
 //!   the open / save prompts, PNG of a view, lists in windows of their own;
 //! - [`wave`]: a waveform view (overview, ruler, run sections, lanes, markers, cursors, input);
 //! - [`list`]: a results list; [`steer`]: the hints, the terminals, the analysis settings and its export;
-//!   [`capture`]: the capture panel and its threads; [`panels`]: the other panels and the
+//!   [`capture`]: the capture panel and its threads; [`summary`]: the summary of the results; [`panels`]: the
+//!   other panels and the
 //!   command palette;
 //! - [`keys`]: keys as the core names them; [`theme`]: colours and fonts (a Japanese one carried as a fallback);
 //! - [`config`]: what is kept for the user between runs; [`args`]: the command line;
@@ -30,6 +31,7 @@ pub mod remote;
 pub mod shot;
 pub mod sound;
 pub mod steer;
+pub mod summary;
 pub mod tabs;
 pub mod theme;
 pub mod tools;

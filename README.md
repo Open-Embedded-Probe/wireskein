@@ -276,6 +276,16 @@ Files can be dropped on its window. The channel layout is kept in the recording 
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
 own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.38).
 
+The Summary panel puts what was found on one page, and comes to the front when a recording is opened or captured
+(filled in once the analysis ends): the recording (its length, rate, channels, and any data lost, where and how
+much), the buses found (protocol, channels, confirmed / likely / ambiguous, items, errors, unread), the reading's
+quality (a bus whose clock is too fast for the rate and the rate it needs, a noisy channel, a channel stopped or
+oscillating) and the verdict (a test run's results, the measurements' limits, the protocol tables' checks). A row
+shows its place (a bus: the waveform and the results list on its first item); a rate too low offers "Capture again
+at this rate", which sets it in the capture's settings. The same summary is `GET /api/summary` (`wireskein-summary/1`,
+[ai-guide](docs/ai-guide.md) §2.1). Save (`Ctrl+S`, File → Save) writes the markers, notes, hints and channel
+layout into the recording's file; a capture held in memory asks where at its first save.
+
 Capturing (the Capture panel, `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
 the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it
 is and what it can do, and a form built from that (never a screen per device): the lines with their ids and the

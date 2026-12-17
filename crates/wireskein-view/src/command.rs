@@ -90,6 +90,11 @@ pub enum UiAction {
     AddTerminal,
     /// the settings of the analysis (the definitions directories: `Command::SetDefinitions`)
     AnalysisSettings,
+    /// the summary of the results brought forward (`summary`)
+    ShowSummary,
+    /// the recording held in memory (a capture's) saved: the frontend asks where (`CaptureCmd::Save`), at its first
+    /// save (`app.save`)
+    SaveRecording,
 }
 
 /// A change of a session's state.
@@ -823,6 +828,13 @@ pub enum Command {
 
     // the app
     SetLang(Lang),
+    /// where a row of the summary leads shown (a bus, a loss, a tick: `summary::Target`)
+    ShowSummaryTarget(crate::summary::Target),
+    /// the capture's rate set to this (a rate the summary found a bus needs: "Capture again at this rate"), and the
+    /// capture panel brought forward (`Outcome::Ui(UiAction::Capture)`)
+    CaptureAtRate {
+        rate_hz: u64,
+    },
     /// a channel layout put in place (one kept for this recording): kept to the recording's channels, the ones it
     /// does not name added
     SetLayout(crate::layout::Layout),
@@ -879,6 +891,8 @@ pub const CATALOGUE: &[CommandInfo] = &[
     ),
     c("app.keys", "Show keys", "キー割り当てを表示", Some("?")),
     c("app.open", "Open a recording…", "記録を開く…", Some("Ctrl+O")),
+    c("app.save", "Save", "保存", Some("Ctrl+S")),
+    c("app.summary", "Summary of the results", "結果の要約", None),
     c("app.theme", "Dark / light theme", "ダーク / ライトテーマ", None),
     c("app.lang_en", "Show in English", "英語で表示", None),
     c("app.lang_ja", "Show in Japanese", "日本語で表示", None),
@@ -1268,7 +1282,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "marker.save",
         "Keep the markers in the file",
         "マーカーをファイルに保存",
-        Some("Ctrl+S"),
+        None,
     ),
     c("error.next", "Next error", "次のエラー", Some("N")),
     c("error.prev", "Previous error", "前のエラー", Some("Shift+N")),
