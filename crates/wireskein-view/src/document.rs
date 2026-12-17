@@ -148,6 +148,9 @@ pub struct Document {
     /// the hints kept in the file (`view/hints.json`'s: an analyze hints object, wireskein-format §5.6), and the
     /// ones written with the markers at the next save (the session keeps them here as they change)
     pub view_hints: Option<Value>,
+    /// the pass conditions kept in the file (`view/conditions.json`, wireskein-format §5.12: what the capture's form
+    /// asked the result to meet), judged in the summary's verdict; written with the markers
+    pub view_conditions: Option<crate::plan::Conditions>,
     /// the measurements' quantities shown and limits kept in the file (`view/measures.json`'s, wireskein-format §5.7:
     /// `limits::MeasureSetup` as JSON), and the ones written with the markers at the next save
     pub view_measures: Option<Value>,
@@ -283,6 +286,7 @@ impl Document {
         Ok(Document {
             view_layout: None,
             view_hints: None,
+            view_conditions: None,
             view_measures: None,
             view_mask: None,
             view_analysis: None,
@@ -346,6 +350,7 @@ impl Document {
         let (mut view_measures, mut view_analysis, mut view_mask) = (None, None, None);
         let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
+        let mut view_conditions = None;
         if cap.kind == wireskein_io::Kind::WireSkein {
             verdicts = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VERDICTS)
                 .map(|d| crate::run::verdicts_of(&d))
@@ -356,6 +361,9 @@ impl Document {
             view_hints = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_HINTS)
                 .ok()
                 .and_then(|d| hints_value(&d));
+            view_conditions = wireskein_io::wsk::entry(&bytes, crate::plan::CONDITIONS_ENTRY)
+                .ok()
+                .and_then(|d| crate::plan::Conditions::of_bytes(&d));
             view_measures = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_MEASURES)
                 .ok()
                 .and_then(|d| measures_value(&d));
@@ -379,6 +387,7 @@ impl Document {
         let mut d = Document::from_capture(cap, name, source, part, &markers, &notes)?;
         d.view_layout = view_layout;
         d.view_hints = view_hints;
+        d.view_conditions = view_conditions;
         d.view_measures = view_measures;
         d.view_mask = view_mask;
         d.keep_analysis(view_analysis);
@@ -419,6 +428,7 @@ impl Document {
         let (mut view_measures, mut view_analysis, mut view_mask) = (None, None, None);
         let mut callouts: Option<Vec<J>> = None;
         let mut verdicts = vec![];
+        let mut view_conditions = None;
         if cap.kind == wireskein_io::Kind::WireSkein {
             markers = wireskein_io::markers::markers(path)?;
             notes = wireskein_io::attach::notes(path)?;
@@ -427,6 +437,8 @@ impl Document {
                     view_layout = layout_value(&data);
                 } else if name == wireskein_io::markers::VIEW_HINTS {
                     view_hints = hints_value(&data);
+                } else if name == crate::plan::CONDITIONS_ENTRY {
+                    view_conditions = crate::plan::Conditions::of_bytes(&data);
                 } else if name == wireskein_io::markers::VIEW_MEASURES {
                     view_measures = measures_value(&data);
                 } else if name == wireskein_io::markers::VIEW_ANALYSIS {
@@ -449,6 +461,7 @@ impl Document {
         let mut d = Document::from_capture(cap, &title, Source::Path(path.to_path_buf()), part, &markers, &notes)?;
         d.view_layout = view_layout;
         d.view_hints = view_hints;
+        d.view_conditions = view_conditions;
         d.view_measures = view_measures;
         d.view_mask = view_mask;
         d.keep_analysis(view_analysis);
@@ -515,6 +528,7 @@ impl Document {
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             view_layout: None,
             view_hints: None,
+            view_conditions: None,
             view_measures: None,
             view_mask: None,
             view_analysis: None,
@@ -552,6 +566,7 @@ impl Document {
                     Document::from_capture((**cap).clone(), &self.title, self.source.clone(), part, &file, &notes)?;
                 d.carried = self.carried.clone();
                 d.view_hints = self.view_hints.clone();
+                d.view_conditions = self.view_conditions;
                 d.view_measures = self.view_measures.clone();
                 d.view_mask = self.view_mask.clone();
                 d.keep_analysis(self.view_analysis.clone());
@@ -1115,6 +1130,13 @@ impl Document {
             out.push((
                 wireskein_io::markers::VIEW_HINTS,
                 wireskein_io::markers::view_hints_entry(&j),
+            ));
+        }
+        // the pass conditions (§5.12), when there are some
+        if let Some(c) = self.view_conditions.filter(|c| c.any()) {
+            out.push((
+                crate::plan::CONDITIONS_ENTRY,
+                serde_json::to_string_pretty(&c.entry()).unwrap_or_default(),
             ));
         }
         // the ranges analyzed alone (§5.9), when there are or were some

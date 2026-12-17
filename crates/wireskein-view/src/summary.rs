@@ -439,6 +439,95 @@ fn notices_of(summary: &str) -> usize {
         .unwrap_or(0)
 }
 
+/// A bus the pass condition "everything to measure is found" looks for: its protocol and its lines (by name).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expected {
+    pub protocol: String,
+    pub lines: Vec<String>,
+}
+
+/// The buses to measure in an analyze hints object (`view/hints.json`'s: its `buses`, each a protocol on lines).
+pub fn expected_of_hints(h: &Value) -> Vec<Expected> {
+    h["buses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let protocol = b["protocol"].as_str()?.to_string();
+            let mut lines: Vec<String> = b["pins"]
+                .as_object()?
+                .values()
+                .filter_map(|l| l.as_str().map(String::from))
+                .collect();
+            lines.sort();
+            Some(Expected { protocol, lines })
+        })
+        .collect()
+}
+
+fn found_as(b: &Bus, e: &Expected) -> bool {
+    b.protocol == e.protocol
+        && matches!(b.verdict.as_str(), "confirmed" | "likely")
+        && e.lines.iter().all(|l| b.roles.values().any(|x| x == l))
+}
+
+/// The pass conditions (docs/tutorial.md §4.2 step 4; the recording's `view/conditions.json`) judged into `v`,
+/// path "conditions", each check its key: `all_found` (each bus to measure found, confirmed or likely, on its
+/// lines: a check each; with none listed, a bus found at all), `no_errors` (no bus with an item that failed its
+/// checks), `no_loss` (the recording complete). `buses` None: not analysed yet (the conditions on the buses wait).
+pub fn add_conditions(
+    v: &mut Verdict,
+    c: crate::plan::Conditions,
+    expected: &[Expected],
+    buses: Option<&[Bus]>,
+    complete: bool,
+    lang: Lang,
+) {
+    let t = |k: &'static str| tr(k, lang);
+    const PATH: &str = "conditions";
+    if let Some(bs) = buses {
+        if c.all_found {
+            if expected.is_empty() {
+                let any = bs.iter().any(|b| matches!(b.verdict.as_str(), "confirmed" | "likely"));
+                let st = if any { RunStatus::Ok } else { RunStatus::Ng };
+                v.add(st, PATH, "all_found", None, if any { "" } else { t("plan.none_found") });
+            }
+            for e in expected {
+                let ok = bs.iter().any(|b| found_as(b, e));
+                let what = format!("{} ({})", e.protocol, e.lines.join(", "));
+                let reason = if ok {
+                    String::new()
+                } else {
+                    fill(t("plan.not_found"), &[("bus", what)])
+                };
+                let st = if ok { RunStatus::Ok } else { RunStatus::Ng };
+                v.add(st, PATH, "all_found", None, &reason);
+            }
+        }
+        if c.no_errors {
+            let bad: Vec<String> = bs
+                .iter()
+                .filter(|b| b.errors > 0)
+                .map(|b| {
+                    let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
+                    format!("{} ({}) {}", b.protocol, roles.join(" "), b.errors)
+                })
+                .collect();
+            let st = if bad.is_empty() { RunStatus::Ok } else { RunStatus::Ng };
+            let reason = if bad.is_empty() {
+                String::new()
+            } else {
+                fill(t("plan.errors"), &[("buses", bad.join(", "))])
+            };
+            v.add(st, PATH, "no_errors", None, &reason);
+        }
+    }
+    if c.no_loss {
+        let st = if complete { RunStatus::Ok } else { RunStatus::Ng };
+        v.add(st, PATH, "no_loss", None, if complete { "" } else { t("plan.lost") });
+    }
+}
+
 /// A test run's results as a verdict (None while it is being verified, or when it failed to be).
 pub fn run_verdict(r: &RunView) -> Option<Verdict> {
     if !r.verified || r.error.is_some() {
@@ -471,6 +560,17 @@ pub fn verdict_of(s: &Session, lang: Lang) -> Option<Verdict> {
             let st = if c.pass() { RunStatus::Ok } else { RunStatus::Ng };
             v2.add(st, "limits", &check, None, &reason);
         }
+    }
+    // the pass conditions the capture's form gave the recording
+    if let Some(c) = s.doc.as_ref().and_then(|d| d.view_conditions).filter(|c| c.any()) {
+        judged = true;
+        let expected = expected_of_hints(&crate::hints::analyze_hints(&s.hints, &[]));
+        let buses: Option<Vec<Bus>> = s
+            .analysis()
+            .filter(|a| a.error.is_none() && !s.analysing())
+            .map(|a| a.claims.iter().enumerate().map(|(i, c)| bus_of(i, c)).collect());
+        let complete = s.doc.as_ref().map(recording_of).is_none_or(|r| r.complete);
+        add_conditions(&mut v2, c, &expected, buses.as_deref(), complete, lang);
     }
     if let Some(a) = s.analysis() {
         for t in &a.tables {

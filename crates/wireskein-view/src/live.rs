@@ -343,6 +343,7 @@ impl LiveBuild {
             generation: crate::document::next_generation(),
             view_layout: None,
             view_hints: None,
+            view_conditions: None,
             view_measures: None,
             view_mask: None,
             view_analysis: None,

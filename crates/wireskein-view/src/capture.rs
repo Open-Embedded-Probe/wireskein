@@ -372,6 +372,13 @@ pub struct Settings {
     /// a stream's software trigger (`wireskein_capture::soft`): only the windows around it kept, each a segment;
     /// the length then the longest it runs (0: until its count or a stop)
     pub soft: Option<Box<SoftForm>>,
+    /// what to measure (`crate::plan`): the buses, each a protocol, its speed and its lines (none: automatic, the
+    /// analysis finds them); kept in the recording as analysis hints
+    pub buses: Vec<crate::plan::PlanBus>,
+    /// the rate follows what to measure (10 / T of its fastest bus); a rate set by hand turns it off
+    pub rate_auto: bool,
+    /// the pass conditions the result is judged by (kept in the recording)
+    pub conditions: crate::plan::Conditions,
 }
 
 impl Default for Settings {
@@ -393,6 +400,9 @@ impl Default for Settings {
             trigger_volts: None,
             options: Default::default(),
             soft: None,
+            buses: vec![],
+            rate_auto: true,
+            conditions: Default::default(),
         }
     }
 }
@@ -402,6 +412,8 @@ impl Default for Settings {
 pub enum Field {
     Device,
     Lines,
+    /// what to measure (`Settings::buses`)
+    Buses,
     Rate,
     Length,
     Mode,
@@ -612,6 +624,37 @@ pub enum CaptureCmd {
     /// the waveform of the capture running follows its end (true), or stays where it was put (false; moving or
     /// zooming a view while it captures does that too)
     FollowLive(bool),
+    /// a bus to measure added: its protocol and speed (a clock's Hz, else bit/s; None: not known), given free lines
+    /// named by their roles (`plan::add_bus`)
+    AddBus {
+        protocol: String,
+        speed: Option<f64>,
+    },
+    RemoveBus(usize),
+    SetBusSpeed {
+        bus: usize,
+        speed: Option<f64>,
+    },
+    /// a bus's role put on a line (a device id), or let go
+    SetBusPin {
+        bus: usize,
+        role: String,
+        line: Option<String>,
+    },
+    /// no bus listed: automatic (the analysis finds them)
+    ClearBuses,
+    /// the rate set from what to measure again (true), or left as set (false)
+    SetRateAuto(bool),
+    /// a pass condition ticked or not (`plan::Conditions::KEYS`)
+    SetCondition {
+        key: String,
+        on: bool,
+    },
+    /// the capture's settings were shown to the user (F5 starts from then on: before, it shows them)
+    Shown,
+    /// "Try the demo": the demo device with its buses (`demo:buses`, `plan::demo_buses`), 0.1 s, one-shot, the rate
+    /// from them
+    Demo,
 }
 
 /// What a capture task does.
@@ -730,6 +773,11 @@ enum TaskWhat {
         save_to: Option<String>,
         owner: String,
         ctl: Ctl,
+        /// the recording's entries the form gives (`plan::entry_files`), and the same as values for the document
+        extras: Vec<(String, Vec<u8>)>,
+        view: (Option<Value>, Option<crate::plan::Conditions>),
+        /// put together as a file's bytes (the web: its engine reads bytes)
+        as_bytes: bool,
     },
 }
 
@@ -773,7 +821,28 @@ impl CaptureTask {
                 save_to,
                 owner,
                 ctl,
-            } => TaskOut::Captured(take(reg, *run, source, req, save_to.as_deref(), owner, ctl)),
+                extras,
+                view,
+                as_bytes,
+            } => TaskOut::Captured(
+                take(
+                    reg,
+                    *run,
+                    source,
+                    req,
+                    save_to.as_deref(),
+                    owner,
+                    ctl,
+                    extras,
+                    *as_bytes,
+                )
+                .map(|mut c| {
+                    // what the form asked: the analysis's hints and the pass conditions, as the file keeps them
+                    c.doc.view_hints = view.0.clone();
+                    c.doc.view_conditions = view.1;
+                    c
+                }),
+            ),
         });
     }
 }
@@ -794,8 +863,9 @@ fn open_device(reg: &Registry, source: &str, owner: &str) -> Result<DeviceInfo, 
     })
 }
 
-/// One capture: taken, put together as a recording (in memory, or written to `save_to`), the device's files on disk
-/// removed.
+/// One capture: taken, put together as a recording (in memory, or written to `save_to` with the form's entries
+/// `extras`; `as_bytes`: in memory as a WireSkein file's bytes), the device's files on disk removed.
+#[allow(clippy::too_many_arguments)]
 fn take(
     reg: &Registry,
     run: u64,
@@ -804,6 +874,8 @@ fn take(
     save_to: Option<&str>,
     owner: &str,
     ctl: &Ctl,
+    extras: &[(String, Vec<u8>)],
+    as_bytes: bool,
 ) -> Result<Captured, String> {
     let got = reg
         .capture(source, req, &Open::new(owner), ctl)
@@ -822,7 +894,7 @@ fn take(
             #[cfg(feature = "native")]
             {
                 let p = std::path::PathBuf::from(path);
-                wireskein_io::write::write(&p, &cap, &[]).map_err(|e| format!("{path}: {e}"))?;
+                wireskein_io::write::write(&p, &cap, extras).map_err(|e| format!("{path}: {e}"))?;
                 let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(title);
                 let doc = Document::from_capture(cap, &name, Source::Path(p), 0, &[], &[])?;
                 Ok(Captured {
@@ -835,6 +907,15 @@ fn take(
                 let _ = path;
                 Err("a capture is written to a file by the native app".into())
             }
+        }
+        None if as_bytes => {
+            let mut out = std::io::Cursor::new(vec![]);
+            wireskein_io::write::write_wireskein_to(&mut out, &cap, extras)?;
+            let name = format!("{}-{run}.wireskein", source.replace([':', '/', '?', '&', '='], "-"));
+            let mut doc = Document::from_bytes(&name, Arc::new(out.into_inner()), 0)?;
+            // not saved yet: kept in memory until the user saves it (a download)
+            doc.markers.dirty = true;
+            Ok(Captured { doc, saved: None })
         }
         None => {
             let doc = Document::from_capture(cap.clone(), &title, Source::Memory(Arc::new(cap)), 0, &[], &[])?;
@@ -864,6 +945,152 @@ pub fn rate_steps(max: u64) -> Vec<u64> {
         out.push(max);
     }
     out
+}
+
+/// The request a form makes for a device of these caps (None: not opened: the request's own checks only), or the
+/// first problem with it: the form's own checks (a line chosen, names given and different, the buses to measure,
+/// a rate and a length, the trigger on a line taken), then the device's (`Caps::check_field`, the reason on its
+/// field). The capture panel's check, and `wireskein-rs capture --preset`'s request.
+pub fn request_of(s: &Settings, caps: Option<&Caps>, lang: Lang) -> Result<Request, Problem> {
+    let p = |field: Field, key: &str| Problem {
+        field,
+        text: tr(key, lang).into(),
+    };
+    if s.source.trim().is_empty() {
+        return Err(p(Field::Device, "cap.open_first"));
+    }
+    let on: Vec<&LineChoice> = s.lines.iter().filter(|l| l.on).collect();
+    let aon: Vec<&LineChoice> = s.analog.iter().filter(|l| l.on).collect();
+    if on.is_empty() && aon.is_empty() {
+        return Err(p(Field::Lines, "cap.no_lines"));
+    }
+    let mut names: Vec<&str> = on.iter().chain(aon.iter()).map(|l| l.name.trim()).collect();
+    if names.iter().any(|n| n.is_empty()) {
+        return Err(p(Field::Lines, "cap.empty_name"));
+    }
+    names.sort();
+    if names.windows(2).any(|w| w[0] == w[1]) {
+        return Err(p(Field::Lines, "cap.same_name"));
+    }
+    if let Some(text) = crate::plan::problem(s, lang) {
+        return Err(Problem {
+            field: Field::Buses,
+            text,
+        });
+    }
+    if s.rate_hz == 0 {
+        return Err(p(Field::Rate, "cap.no_rate"));
+    }
+    let samples = s.length.samples(s.rate_hz);
+    let soft = s.soft.as_ref().filter(|_| s.mode == CaptureMode::Stream);
+    // a software trigger's stream may run until its count or a stop
+    if samples == 0 && soft.is_none() {
+        return Err(p(Field::Length, "cap.no_length"));
+    }
+    let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
+    let analog_name = |id: &str| aon.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
+    let mut req = Request::new(
+        on.iter().map(|l| (l.name.trim().to_string(), l.id.clone())).collect(),
+        s.rate_hz,
+        samples,
+    );
+    req.mode = s.mode.mode();
+    req.on_loss_stop = s.on_loss_stop;
+    match s.mode {
+        CaptureMode::Stream => {
+            req.samples = 0;
+            req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0 || soft.is_none());
+        }
+        CaptureMode::Ring => {
+            // until stopped, the last `length` kept: one window at the stream's end
+            use wireskein_capture::soft::{Condition, Len, RING_BYTES, SoftTrigger};
+            req.samples = 0;
+            req.duration_s = None;
+            let mut t = SoftTrigger::new(Condition::End);
+            t.pre = Len::Samples(samples);
+            t.post = Len::Samples(1);
+            t.count = Some(1);
+            // the ring holds the length asked (twice over: the gate keeps half its bound for the pretrigger),
+            // and a margin for the pieces in flight
+            let bytes = samples.saturating_mul(on.len().max(1) as u64).div_ceil(8);
+            t.ring_bytes = Some(bytes.saturating_mul(2).saturating_add(4 << 20).max(RING_BYTES));
+            req.soft_trigger = Some(t);
+        }
+        CaptureMode::Repeat => req.segments = Some(s.segments),
+        CaptureMode::OneShot => {}
+    }
+    req.analog = aon
+        .iter()
+        .map(|l| (l.name.trim().to_string(), l.id.clone(), None))
+        .collect();
+    if let Some(t) = &s.trigger
+        && !s.mode.streams()
+    {
+        // on a logic line, or on an analog line at a voltage
+        let name = match analog_name(&t.line) {
+            Some(n) => {
+                req.trigger_volts = Some(s.trigger_volts.ok_or_else(|| p(Field::Trigger, "cap.trigger_volts"))?);
+                n
+            }
+            None => name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?,
+        };
+        req.trigger = Some((name, t.kind.clone()));
+        if s.pretrigger > 0 {
+            req.pretrigger = Some(s.pretrigger);
+        }
+    } else if s.pretrigger > 0 && !s.mode.streams() {
+        return Err(p(Field::Pretrigger, "cap.pretrigger_alone"));
+    }
+    if let Some(f) = soft {
+        use wireskein_capture::soft::{Len, SoftTrigger};
+        let len = |l: Length| match l {
+            Length::Samples(n) => Len::Samples(n),
+            Length::Seconds(x) => Len::Seconds(x),
+        };
+        let mut t = SoftTrigger::parse(&f.what.spec()).map_err(|text| Problem {
+            field: Field::Trigger,
+            text,
+        })?;
+        t.pre = len(f.pre);
+        t.post = len(f.post);
+        t.count = (f.count > 0).then_some(f.count);
+        req.soft_trigger = Some(t);
+    }
+    for r in &s.reductions {
+        let name = name_of(&r.line).ok_or_else(|| p(Field::Reductions, "cap.reduction_off"))?;
+        req.resolution.push((name, (r.kind.clone(), r.every)));
+    }
+    req.threshold_v = s.threshold_v;
+    for (key, v) in &s.options {
+        req.set_option(key, v).map_err(|r| Problem {
+            field: Field::Options,
+            text: r.reason,
+        })?;
+    }
+    if s.mode.streams() && !s.save_to.trim().is_empty() {
+        // a stream's lines are put together beside where it is written (as `wireskein capture` does)
+        let full = std::path::Path::new(s.save_to.trim());
+        req.spool_dir = full
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.to_path_buf());
+    }
+    let checked = match caps {
+        Some(c) => c.check_field(&req),
+        None => req.check_field(),
+    };
+    checked.map_err(|r| {
+        // a setting's reason goes on the settings when it names one the form set
+        let field = match Field::of(r.field) {
+            f if s.options.keys().any(|k| r.reason.starts_with(k.as_str())) => {
+                let _ = f;
+                Field::Options
+            }
+            f => f,
+        };
+        Problem { field, text: r.reason }
+    })?;
+    Ok(req)
 }
 
 /// The capture panel's model.
@@ -899,7 +1126,22 @@ pub struct CaptureModel {
     /// tasks taken by the frontend and not yet given back
     out: Vec<(u64, TaskKind)>,
     next: u64,
+    /// the capture's settings were shown (`CaptureCmd::Shown`): F5 starts; before, it shows them
+    pub shown: bool,
+    /// each device opened so far: its logic lines and its fastest rate (the start screen's and the device list's
+    /// numbers, where its listing does not say them)
+    pub known: std::collections::BTreeMap<String, (usize, Option<u64>)>,
+    /// the device of the form kept from last time is opened once a listing finds it (a frontend restoring its
+    /// settings sets this)
+    pub open_last: bool,
+    /// a capture's recording put together as a file's bytes (the web: its engine reads bytes)
+    pub as_bytes: bool,
+    /// when the devices were last listed (the frontend's clock, seconds): `relist`
+    last_list: Option<f64>,
 }
+
+/// The start screen lists the devices again this often (seconds), so that one plugged in shows at once.
+pub const RELIST_S: f64 = 3.0;
 
 impl Default for CaptureModel {
     fn default() -> Self {
@@ -922,6 +1164,11 @@ impl Default for CaptureModel {
             pending: VecDeque::new(),
             out: vec![],
             next: 0,
+            shown: false,
+            known: Default::default(),
+            open_last: false,
+            as_bytes: false,
+            last_list: None,
         }
     }
 }
@@ -1079,140 +1326,11 @@ impl CaptureModel {
 
     /// The request the form makes, or the first problem with it (the form's own checks, then the device's).
     pub fn check(&self, lang: Lang) -> Result<Request, Problem> {
-        let s = &self.settings;
-        let p = |field: Field, key: &str| Problem {
-            field,
-            text: tr(key, lang).into(),
-        };
-        if s.source.trim().is_empty() {
-            return Err(p(Field::Device, "cap.open_first"));
-        }
-        let on: Vec<&LineChoice> = s.lines.iter().filter(|l| l.on).collect();
-        let aon: Vec<&LineChoice> = s.analog.iter().filter(|l| l.on).collect();
-        if on.is_empty() && aon.is_empty() {
-            return Err(p(Field::Lines, "cap.no_lines"));
-        }
-        let mut names: Vec<&str> = on.iter().chain(aon.iter()).map(|l| l.name.trim()).collect();
-        if names.iter().any(|n| n.is_empty()) {
-            return Err(p(Field::Lines, "cap.empty_name"));
-        }
-        names.sort();
-        if names.windows(2).any(|w| w[0] == w[1]) {
-            return Err(p(Field::Lines, "cap.same_name"));
-        }
-        if s.rate_hz == 0 {
-            return Err(p(Field::Rate, "cap.no_rate"));
-        }
-        let samples = s.length.samples(s.rate_hz);
-        let soft = s.soft.as_ref().filter(|_| s.mode == CaptureMode::Stream);
-        // a software trigger's stream may run until its count or a stop
-        if samples == 0 && soft.is_none() {
-            return Err(p(Field::Length, "cap.no_length"));
-        }
-        let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
-        let analog_name = |id: &str| aon.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
-        let mut req = Request::new(
-            on.iter().map(|l| (l.name.trim().to_string(), l.id.clone())).collect(),
-            s.rate_hz,
-            samples,
-        );
-        req.mode = s.mode.mode();
-        req.on_loss_stop = s.on_loss_stop;
-        match s.mode {
-            CaptureMode::Stream => {
-                req.samples = 0;
-                req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0 || soft.is_none());
-            }
-            CaptureMode::Ring => {
-                // until stopped, the last `length` kept: one window at the stream's end
-                use wireskein_capture::soft::{Condition, Len, RING_BYTES, SoftTrigger};
-                req.samples = 0;
-                req.duration_s = None;
-                let mut t = SoftTrigger::new(Condition::End);
-                t.pre = Len::Samples(samples);
-                t.post = Len::Samples(1);
-                t.count = Some(1);
-                // the ring holds the length asked (twice over: the gate keeps half its bound for the pretrigger),
-                // and a margin for the pieces in flight
-                let bytes = samples.saturating_mul(on.len().max(1) as u64).div_ceil(8);
-                t.ring_bytes = Some(bytes.saturating_mul(2).saturating_add(4 << 20).max(RING_BYTES));
-                req.soft_trigger = Some(t);
-            }
-            CaptureMode::Repeat => req.segments = Some(s.segments),
-            CaptureMode::OneShot => {}
-        }
-        req.analog = aon
-            .iter()
-            .map(|l| (l.name.trim().to_string(), l.id.clone(), None))
-            .collect();
-        if let Some(t) = &s.trigger
-            && !s.mode.streams()
-        {
-            // on a logic line, or on an analog line at a voltage
-            let name = match analog_name(&t.line) {
-                Some(n) => {
-                    req.trigger_volts = Some(s.trigger_volts.ok_or_else(|| p(Field::Trigger, "cap.trigger_volts"))?);
-                    n
-                }
-                None => name_of(&t.line).ok_or_else(|| p(Field::Trigger, "cap.trigger_off"))?,
-            };
-            req.trigger = Some((name, t.kind.clone()));
-            if s.pretrigger > 0 {
-                req.pretrigger = Some(s.pretrigger);
-            }
-        } else if s.pretrigger > 0 && !s.mode.streams() {
-            return Err(p(Field::Pretrigger, "cap.pretrigger_alone"));
-        }
-        if let Some(f) = soft {
-            use wireskein_capture::soft::{Len, SoftTrigger};
-            let len = |l: Length| match l {
-                Length::Samples(n) => Len::Samples(n),
-                Length::Seconds(x) => Len::Seconds(x),
-            };
-            let mut t = SoftTrigger::parse(&f.what.spec()).map_err(|text| Problem {
-                field: Field::Trigger,
-                text,
-            })?;
-            t.pre = len(f.pre);
-            t.post = len(f.post);
-            t.count = (f.count > 0).then_some(f.count);
-            req.soft_trigger = Some(t);
-        }
-        for r in &s.reductions {
-            let name = name_of(&r.line).ok_or_else(|| p(Field::Reductions, "cap.reduction_off"))?;
-            req.resolution.push((name, (r.kind.clone(), r.every)));
-        }
-        req.threshold_v = s.threshold_v;
-        for (key, v) in &s.options {
-            req.set_option(key, v).map_err(|r| Problem {
-                field: Field::Options,
-                text: r.reason,
-            })?;
-        }
-        if s.mode.streams() && !s.save_to.trim().is_empty() {
-            // a stream's lines are put together beside where it is written (as `wireskein capture` does)
-            let full = std::path::Path::new(s.save_to.trim());
-            req.spool_dir = full
-                .parent()
-                .filter(|d| !d.as_os_str().is_empty())
-                .map(|d| d.to_path_buf());
-        }
-        let checked = match self.device_for(&s.source) {
-            Some(d) => d.caps.check_field(&req),
-            None => req.check_field(),
-        };
-        checked.map_err(|r| {
-            // a setting's reason goes on the settings when it names one the form set
-            let field = match Field::of(r.field) {
-                f if s.options.keys().any(|k| r.reason.starts_with(k.as_str())) => {
-                    let _ = f;
-                    Field::Options
-                }
-                f => f,
-            };
-            Problem { field, text: r.reason }
-        })?;
-        Ok(req)
+        request_of(
+            &self.settings,
+            self.device_for(&self.settings.source).map(|d| &d.caps),
+            lang,
+        )
     }
 
     /// The form fitted to a device's caps: lines by its ids (names and choices kept for the ids it shares with the
@@ -1223,6 +1341,8 @@ impl CaptureModel {
         s.source = d.source.clone();
         let before = std::mem::take(&mut s.lines);
         let shared = before.iter().any(|b| c.lines.iter().any(|l| l.id == b.id));
+        // with buses to measure, the lines they take (turned on below); else the first four
+        let planned = !s.buses.is_empty();
         s.lines = c
             .lines
             .iter()
@@ -1233,10 +1353,12 @@ impl CaptureModel {
                 None => LineChoice {
                     id: l.id.clone(),
                     name: l.id.clone(),
-                    on: !shared && k < 4,
+                    on: !shared && !planned && k < 4,
                 },
             })
             .collect();
+        crate::plan::fit_pins(s);
+        crate::plan::apply_pins(s);
         if !c.modes.is_empty() && !c.modes.contains(&s.mode.mode()) || s.mode == CaptureMode::Ring && c.stream.is_none()
         {
             s.mode = CaptureMode::of(c.modes.first().copied().unwrap_or(Mode::OneShot));
@@ -1299,12 +1421,92 @@ impl CaptureModel {
         if s.threshold_v.is_some() && c.thresholds == Thresholds::Fixed {
             s.threshold_v = None;
         }
+        self.known.insert(
+            d.source.clone(),
+            (
+                c.lines.iter().filter(|l| !l.analog).count(),
+                c.max_rate(1, false).max(c.max_rate(1, true)),
+            ),
+        );
+        self.refit_rate_with(Some(d));
+    }
+
+    /// The rates the form offers for the device (or, none opened, 1-2-5 steps up to 200 MHz), low to high.
+    fn offered(&self, d: Option<&DeviceInfo>) -> Vec<u64> {
+        let s = &self.settings;
+        let Some(d) = d else {
+            return rate_steps(200_000_000);
+        };
+        let n = s.lines.iter().filter(|l| l.on).count().max(1);
+        let max = d.caps.max_rate(n, s.mode.streams());
+        if d.caps.rates.is_empty() {
+            rate_steps(max.unwrap_or(200_000_000))
+        } else {
+            d.caps
+                .rates
+                .iter()
+                .copied()
+                .filter(|r| max.is_none_or(|m| *r <= m))
+                .collect()
+        }
+    }
+
+    /// The rate set from what to measure again, when it follows it (`rate_auto`) and a bus has a speed.
+    fn refit_rate_with(&mut self, d: Option<&DeviceInfo>) {
+        if !self.settings.rate_auto {
+            return;
+        }
+        let offered = self.offered(d);
+        if let Some(r) = crate::plan::rate_for(&self.settings, &offered) {
+            self.settings.rate_hz = r;
+        }
+    }
+
+    fn refit_rate(&mut self) {
+        let d = self.device_for(&self.settings.source).cloned();
+        self.refit_rate_with(d.as_ref());
+    }
+
+    /// Each bus against the rate set: what it wants, the least it reads at, why it is short (▲).
+    pub fn bus_rates(&self, lang: Lang) -> Vec<crate::plan::BusRate> {
+        let d = self.device_for(&self.settings.source);
+        let n = self.settings.lines.iter().filter(|l| l.on).count().max(1);
+        let max = d.and_then(|d| d.caps.max_rate(n, self.settings.mode.streams()));
+        crate::plan::bus_rates(&self.settings, max, lang)
+    }
+
+    /// The devices listed again when the last listing is `RELIST_S` old (`now`: the frontend's clock, seconds),
+    /// none running and no capture going: the start screen calls it each frame, so a device plugged in shows.
+    /// True when a listing was queued.
+    pub fn relist(&mut self, now: f64) -> bool {
+        if self.unavailable(Lang::En).is_some() || self.busy() || self.capturing() {
+            return false;
+        }
+        if self.last_list.is_some_and(|t| now - t < RELIST_S && now >= t) {
+            return false;
+        }
+        self.last_list = Some(now);
+        self.queue(TaskWhat::List);
+        true
     }
 
     /// A change of the model. A device's work is queued as a task; the rest changes the form.
     pub fn apply(&mut self, cmd: CaptureCmd, lang: Lang) -> Result<(), String> {
         use CaptureCmd as C;
-        let needs_device = matches!(cmd, C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast);
+        let needs_device = matches!(cmd, C::Refresh | C::OpenDevice(_) | C::Start | C::RepeatLast | C::Demo);
+        // what the rate follows: the buses, the lines and the mode (the device's highest with them)
+        let refit = matches!(
+            cmd,
+            C::AddBus { .. }
+                | C::RemoveBus(_)
+                | C::SetBusSpeed { .. }
+                | C::SetBusPin { .. }
+                | C::ClearBuses
+                | C::SetRateAuto(true)
+                | C::SetLine { .. }
+                | C::AllLines(_)
+                | C::SetMode(_)
+        );
         let before = self.settings.clone();
         if needs_device && let Some(why) = self.unavailable(lang) {
             return Err(why.into());
@@ -1335,7 +1537,61 @@ impl CaptureModel {
             C::SetLine { id, on } => self.line(&id)?.on = on,
             C::NameLine { id, name } => self.line(&id)?.name = name,
             C::AllLines(on) => self.settings.lines.iter_mut().for_each(|l| l.on = on),
-            C::SetRate(r) => self.settings.rate_hz = r,
+            C::SetRate(r) => {
+                self.settings.rate_hz = r;
+                self.settings.rate_auto = false;
+            }
+            C::AddBus { protocol, speed } => {
+                crate::plan::add_bus(&mut self.settings, &protocol, speed)?;
+            }
+            C::RemoveBus(i) => crate::plan::remove_bus(&mut self.settings, i)?,
+            C::SetBusSpeed { bus, speed } => {
+                self.settings
+                    .buses
+                    .get_mut(bus)
+                    .ok_or(format!("no bus {bus} to measure"))?
+                    .speed = speed.filter(|f| *f > 0.0 && f.is_finite());
+            }
+            C::SetBusPin { bus, role, line } => crate::plan::set_pin(&mut self.settings, bus, &role, line)?,
+            C::ClearBuses => {
+                while !self.settings.buses.is_empty() {
+                    crate::plan::remove_bus(&mut self.settings, 0)?;
+                }
+            }
+            C::SetRateAuto(on) => self.settings.rate_auto = on,
+            C::SetCondition { key, on } => self.settings.conditions.set(&key, on)?,
+            C::Shown => {
+                self.shown = true;
+                if !self.listed && !self.busy_with(TaskKind::List) && self.unavailable(lang).is_none() {
+                    self.queue(TaskWhat::List);
+                }
+            }
+            C::Demo => {
+                self.shown = true;
+                let source = "demo:buses".to_string();
+                let s = &mut self.settings;
+                if s.source != source {
+                    s.lines.clear();
+                    s.analog.clear();
+                }
+                s.source = source.clone();
+                s.buses = crate::plan::demo_buses();
+                s.mode = CaptureMode::OneShot;
+                s.length = Length::Seconds(0.1);
+                s.trigger = None;
+                s.soft = None;
+                s.rate_auto = true;
+                crate::plan::apply_pins(s);
+                if let Some(d) = self.device_for(&source).cloned() {
+                    self.fit(&d);
+                } else {
+                    self.open_error = None;
+                    self.queue(TaskWhat::Open {
+                        source,
+                        owner: self.owner.clone(),
+                    });
+                }
+            }
             C::SetLength(l) => self.settings.length = l,
             C::SetMode(m) => {
                 self.settings.mode = m;
@@ -1447,6 +1703,9 @@ impl CaptureModel {
                 }
             }
         }
+        if refit {
+            self.refit_rate();
+        }
         // the problem a start was refused for stands until the form changes or a start is taken
         if self.settings != before || self.capturing() {
             self.refused = None;
@@ -1532,6 +1791,7 @@ impl CaptureModel {
             heard,
             ctl: ctl.clone(),
         });
+        let (hints, conds) = crate::plan::entries(&s);
         self.queue(TaskWhat::Capture {
             run,
             source: s.source.clone(),
@@ -1539,6 +1799,9 @@ impl CaptureModel {
             save_to,
             owner: self.owner.clone(),
             ctl,
+            extras: crate::plan::entry_files(&s),
+            view: (hints, conds.and(Some(s.conditions))),
+            as_bytes: self.as_bytes,
         });
         self.last = Some(s);
         Ok(())
@@ -1573,6 +1836,19 @@ impl CaptureModel {
                     Ok((found, failed)) => {
                         self.devices = found;
                         self.failures = failed.into_iter().map(|(k, e)| (k, e.to_string())).collect();
+                        // the device of last time, connected: opened for the form
+                        let src = self.settings.source.clone();
+                        if self.open_last
+                            && self.device.is_none()
+                            && !self.busy_with(TaskKind::Open)
+                            && self.devices.iter().any(|f| f.source == src)
+                        {
+                            self.open_last = false;
+                            self.queue(TaskWhat::Open {
+                                source: src,
+                                owner: self.owner.clone(),
+                            });
+                        }
                     }
                     Err(e) => {
                         self.devices.clear();

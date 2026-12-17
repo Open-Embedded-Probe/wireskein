@@ -638,6 +638,15 @@ fn presets_saving_repeating_and_the_commands() {
 
     // repeat last: nothing yet, then the last one's settings again
     assert!(cap(&mut s, K::RepeatLast).is_err());
+    // F5 before the capture's settings were shown shows them ("New capture"); then it starts
+    assert_eq!(
+        s.command_for("capture.start"),
+        Some(Command::NewCapture {
+            source: None,
+            preset: None
+        })
+    );
+    cap(&mut s, K::Shown).unwrap();
     assert_eq!(s.command_for("capture.start"), Some(Command::Capture(K::Start)));
     let f5 = wireskein_view::KeyChord::parse("F5").unwrap();
     s.apply(s.command_for_key(&f5).unwrap()).unwrap();

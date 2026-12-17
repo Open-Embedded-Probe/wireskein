@@ -1029,7 +1029,18 @@ impl Session {
             "file.reload" => Command::Reload,
             "reference.next_diff" => Command::NextDifference,
             "reference.prev_diff" => Command::PrevDifference,
+            // before the capture's settings were shown, F5 shows them ("New capture", the start screen's)
+            "capture.start" if !self.capture.shown => Command::NewCapture {
+                source: None,
+                preset: None,
+            },
             "capture.start" => Command::Capture(CaptureCmd::Start),
+            "capture.new" => Command::NewCapture {
+                source: None,
+                preset: None,
+            },
+            "capture.demo" => Command::Capture(CaptureCmd::Demo),
+            "analysis.use_for_capture" => Command::UseForCapture,
             "capture.stop" => Command::Capture(CaptureCmd::Stop),
             "capture.force" => Command::Capture(CaptureCmd::ForceTrigger),
             "capture.repeat" => Command::Capture(CaptureCmd::RepeatLast),
@@ -1983,6 +1994,7 @@ impl Session {
             .map(|(_, x)| parse(x))
             .collect::<Result<Vec<J>, String>>()?;
         let (hints, measures, mask) = (d.view_hints.clone(), d.view_measures.clone(), d.view_mask.clone());
+        let conditions = d.view_conditions;
         // the range analyzed alone: the cut's own (the carried entry cut to it), as its markers are
         let analysis = carried
             .iter()
@@ -2022,6 +2034,7 @@ impl Session {
             })
             .collect();
         doc.view_hints = hints;
+        doc.view_conditions = conditions;
         doc.view_measures = measures;
         doc.view_mask = mask;
         doc.keep_analysis(analysis);
@@ -2029,6 +2042,69 @@ impl Session {
         doc.markers.dirty = false;
         self.drop_run();
         self.open(doc);
+        Ok(())
+    }
+
+    /// "Use for the next capture": the hints given ("It is…"), else the buses found (confirmed or likely), as the
+    /// capture's buses to measure, on the form's lines of the same names (a line not found left for the user to
+    /// choose: the form says so); the recording's pass conditions with them; the rate from them again.
+    fn use_for_capture(&mut self) -> Result<(), String> {
+        let mut given: Vec<crate::hints::Hint> = self
+            .hints
+            .iter()
+            .filter(|h| matches!(h, crate::hints::Hint::Is(_)))
+            .cloned()
+            .collect();
+        if given.is_empty()
+            && let Some(a) = self.analysis()
+        {
+            use crate::analysis::Verdict;
+            for c in a
+                .claims
+                .iter()
+                .filter(|c| matches!(c.verdict, Verdict::Confirmed | Verdict::Likely))
+            {
+                let mut b = crate::hints::Hint::is_claim(c);
+                // a claim numbers SPI's data lines; the form names them as the decode does
+                if b.protocol == "spi" {
+                    for (r, _) in &mut b.pins {
+                        match r.as_str() {
+                            "data0" => *r = "mosi".into(),
+                            "data1" => *r = "miso".into(),
+                            _ => {}
+                        }
+                    }
+                }
+                for k in ["baud", "freq_hz", "bitrate"] {
+                    if let Some(v) = c.params.get(k).filter(|v| v.is_number()) {
+                        b.params.insert(k.into(), v.clone());
+                    }
+                }
+                given.push(crate::hints::Hint::Is(b));
+            }
+        }
+        if given.is_empty() {
+            return Err(crate::text::tr("plan.nothing_to_use", self.lang).into());
+        }
+        let lang = self.lang;
+        let conditions = self.doc.as_ref().and_then(|d| d.view_conditions);
+        // the device line each was captured from (a capture's `probe_channels`: name → id)
+        let recorded = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.meta.get("probe_channels"))
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let m = &mut self.capture;
+        m.apply(CaptureCmd::ClearBuses, lang)?;
+        m.settings.buses = crate::plan::buses_of_hints(&given, &m.settings.lines, &recorded);
+        if let Some(c) = conditions {
+            m.settings.conditions = c;
+        }
+        crate::plan::apply_pins(&mut m.settings);
+        m.apply(CaptureCmd::SetRateAuto(true), lang)?;
+        m.apply(CaptureCmd::Shown, lang)?;
         Ok(())
     }
 
@@ -3106,6 +3182,10 @@ impl Session {
                 self.open(d);
             }
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
+            C::Capture(CaptureCmd::Demo) => {
+                self.capture.apply(CaptureCmd::Demo, self.lang)?;
+                return Ok(Outcome::Ui(UiAction::Capture));
+            }
             C::Capture(CaptureCmd::ExportPresets) => {
                 return Ok(Outcome::Text {
                     name: "wireskein-presets.json".into(),
@@ -4325,6 +4405,22 @@ impl Session {
                     return Err("a rate of 0 Hz".into());
                 }
                 self.capture.apply(CaptureCmd::SetRate(rate_hz), self.lang)?;
+                self.capture.shown = true;
+                return Ok(Outcome::Ui(UiAction::Capture));
+            }
+            C::NewCapture { source, preset } => {
+                let lang = self.lang;
+                self.capture.apply(CaptureCmd::Shown, lang)?;
+                if let Some(p) = preset {
+                    self.capture.apply(CaptureCmd::LoadPreset(p), lang)?;
+                }
+                if let Some(src) = source.filter(|s| !s.trim().is_empty()) {
+                    self.capture.apply(CaptureCmd::OpenDevice(src), lang)?;
+                }
+                return Ok(Outcome::Ui(UiAction::Capture));
+            }
+            C::UseForCapture => {
+                self.use_for_capture()?;
                 return Ok(Outcome::Ui(UiAction::Capture));
             }
             C::SetLayout(l) => {
@@ -4345,7 +4441,12 @@ impl Session {
                     return Err(format!("{k} is not bound"));
                 }
             }
-            C::Ui(a) => return Ok(Outcome::Ui(a)),
+            C::Ui(a) => {
+                if a == UiAction::Capture {
+                    self.capture.shown = true;
+                }
+                return Ok(Outcome::Ui(a));
+            }
         }
         Ok(Outcome::None)
     }

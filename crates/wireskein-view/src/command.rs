@@ -835,6 +835,17 @@ pub enum Command {
     CaptureAtRate {
         rate_hz: u64,
     },
+    /// "New capture" (the start screen, F5 before the settings were shown): the capture's settings shown
+    /// (`Outcome::Ui(UiAction::Capture)`), the devices listed; with a device (`source`) opened for the form, or a
+    /// preset loaded
+    NewCapture {
+        source: Option<String>,
+        preset: Option<String>,
+    },
+    /// "Use for the next capture": the recording's hints ("It is…": a protocol on its lines), or else the buses it
+    /// found, put in the capture's "What to measure" (on the device's lines of the same names), its pass conditions
+    /// with them; the capture's settings shown
+    UseForCapture,
     /// a channel layout put in place (one kept for this recording): kept to the recording's channels, the ones it
     /// does not name added
     SetLayout(crate::layout::Layout),
@@ -913,6 +924,8 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("file.prev_part", "Previous part", "前の区画", Some("Ctrl+PageUp")),
     c("app.open_run", "Open a test run…", "テスト実行を開く…", None),
     c("app.capture", "Capture…", "取り込み…", None),
+    c("capture.new", "New capture", "新しく取り込む", None),
+    c("capture.demo", "Try the demo", "デモで試す", None),
     c(
         "reference.open",
         "Open a recording to compare…",
@@ -987,6 +1000,12 @@ pub const CATALOGUE: &[CommandInfo] = &[
         "analysis.save_annotations",
         "Keep the analysis in the file as annotations",
         "解析結果を注釈としてファイルに保存",
+        None,
+    ),
+    c(
+        "analysis.use_for_capture",
+        "Use for the next capture",
+        "次の取り込みに使う",
         None,
     ),
     c(
