@@ -42,8 +42,10 @@ with pass / fail limits (gui_measure, gui_set_limit), every period, the delay be
 markers and notes, exports, and any core command (gui_command; the catalogue in gui_commands). gui_screenshot gives
 a picture of the waveform (PNG) and gui_wait_event waits for what changes (an analysis done, a capture's end, a
 marker, the view moved). Times: ticks of the part (integers) or times typed like "1ms" from the part's start. Each
-gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). analyze_file and decode_file work without
-the app, on a file. Resources: the app's tabs, each tab's state, claims and picture, and a file's overview or
+gui_ tool takes `tab` (an index of gui_tabs; the tab in front by default). Without the app, on a file: start with
+summarize_file (the recording, the buses, how well they read, the verdict; a run's directory too), then read_items
+(a bus's items a page at a time), analyze_file / decode_file (narrowed: select, window), survey_file, verify_run,
+measure_file. Capturing is not a tool here: it drives hardware (the command line's `wireskein capture`). Resources: the app's tabs, each tab's state, claims and picture, and a file's overview or
 analysis without the app (wireskein://file/survey?path=..., wireskein://file/analysis?path=...); subscribe to one
 to be told when it changes, and the templates' arguments (tab, path, mode) complete. Prompts: analyze_recording,
 find_pattern, check_timing.
@@ -174,6 +176,27 @@ def _layers(result: Any, n: int) -> list:
     return out
 
 
+def _rows(v: Any) -> list:
+    """A layer's items as rows: a list as it is, a layer in columns ({"s": [...], "hex": ...}) a row an item."""
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):
+        key = "s" if isinstance(v.get("s"), list) else "t" if isinstance(v.get("t"), list) else None
+        if key is None:
+            return [v]
+        n = len(v[key])
+        rows = [{} for _ in range(n)]
+        for k, col in v.items():
+            if isinstance(col, list) and len(col) == n:
+                for i in range(n):
+                    rows[i][k] = col[i]
+            elif k == "hex" and isinstance(col, str) and len(col) >= 2 * n:
+                for i in range(n):
+                    rows[i]["hex"] = col[2 * i:2 * i + 2]
+        return rows
+    return []
+
+
 def summarize(doc: dict, max_items: int = 20) -> dict:
     """An analysis document (wireskein-analysis/1) made short for an agent: each part's buses and claims."""
     out: dict = {k: doc.get(k) for k in ("format", "wireskein", "analysis_seconds") if k in doc}
@@ -192,7 +215,7 @@ def summarize(doc: dict, max_items: int = 20) -> dict:
                     continue
                 e = {k: c[k] for k in ("protocol", "verdict", "score", "roles", "pins", "decoded", "params", "fit",
                                        "reading", "device", "bus") if k in c}
-                e["layers"] = _layers(c.get("result"), max_items)
+                e["layers"] = _layers(c.get("result") if "result" in c else c.get("layers"), max_items)
                 if c.get("uninterpreted"):
                     e["uninterpreted"] = len(c["uninterpreted"])
                 items.append(e)
@@ -668,21 +691,29 @@ class Server:
         env = os.environ.get("WIRESKEIN_MCP_CLI")
         return shlex.split(env) if env else [sys.executable, "-m", "wireskein"]
 
-    def _cli_json(self, args: list, timeout: float) -> tuple[Any, str, list]:
-        """The command line run with `args`: its JSON document, its output as written and its notes (stderr)."""
+    def _cli(self, args: list, timeout: float) -> subprocess.CompletedProcess:
         try:
-            p = subprocess.run(self.cli() + args, capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL)
+            return subprocess.run(self.cli() + args, capture_output=True, text=True, timeout=timeout,
+                                  stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise ToolError(f"not done in {timeout:g} s (timeout)") from None
         except OSError as e:
             raise ToolError(f"the command line could not run: {e}") from None
-        if p.returncode != 0:
+
+    def _cli_json(self, args: list, timeout: float) -> tuple[Any, str, list]:
+        """The command line run with `args`: its JSON document, its output as written and its notes (stderr). Exit
+        1 with a document on stdout is an answer (a recording that lost data: its INCOMPLETE lines in the notes; a
+        summary whose verdict fails); without one, an error."""
+        p = self._cli(args, timeout)
+        doc = None
+        if p.returncode in (0, 1):
+            try:
+                doc = json.loads(p.stdout)
+            except ValueError:
+                if p.returncode == 0:
+                    raise ToolError("the command line's output is not JSON: " + p.stdout[:400]) from None
+        if doc is None:
             raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
-        try:
-            doc = json.loads(p.stdout)
-        except ValueError:
-            raise ToolError("the command line's output is not JSON: " + p.stdout[:400]) from None
         return doc, p.stdout, [ln for ln in p.stderr.splitlines() if ln.strip()]
 
     def _run_cli(self, args: list, a: dict) -> Any:
@@ -697,10 +728,13 @@ class Server:
                     "(`out` writes it all)", "notes": notes, "saved": _abs(a.get("out"))}
         return {"summary": summarize(doc, int(a.get("max_items", 20))), "notes": notes, "saved": _abs(a.get("out"))}
 
-    def t_analyze_file(self, a: dict) -> Any:
-        args = ["analyze", _abs(a["path"]), "--mode", a.get("mode", "final")]
+    @staticmethod
+    def _narrow(a: dict) -> list:
+        """The command line's arguments for what narrows a reading: hints, part, window, pins, thresholds, segment."""
+        args = []
         if a.get("hints"):
-            args += ["--hint", json.dumps(a["hints"])]
+            h = a["hints"]
+            args += ["--hint", h if h == "saved" else json.dumps(h)]
         if a.get("part") is not None:
             args += ["--part", str(int(a["part"]))]
         if a.get("window"):
@@ -710,9 +744,116 @@ class Server:
             args += ["--window", repr(float(w[0])), repr(float(w[1]))]
         if a.get("pins"):
             args += ["--pins", ",".join(a["pins"])]
+        th = a.get("threshold") or {}
+        for name, v in (th.items() if isinstance(th, dict) else ()):
+            v = ",".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+            args += ["--threshold", f"{name}={v}"]
+        if a.get("segment"):
+            args += ["--segment", str(a["segment"])]
+        return args
+
+    def t_analyze_file(self, a: dict) -> Any:
+        mode = "select" if a.get("select") else a.get("mode", "final")
+        args = ["analyze", _abs(a["path"]), "--mode", mode, *self._narrow(a)]
+        if a.get("select"):
+            args += ["--select", *a["select"]]
         if a.get("depth"):
             args += ["--depth", a["depth"]]
         return self._run_cli(args, a)
+
+    def t_summarize_file(self, a: dict) -> Any:
+        """`wireskein summary --json`: the recording's (or a run's) wireskein-summary/1."""
+        args = ["summary", _abs(a["path"]), "--json"]
+        if a.get("allow_unchecked"):
+            args.append("--allow-unchecked")
+        doc, _, notes = self._cli_json(args + self._narrow({k: a.get(k) for k in ("hints", "part", "window")}),
+                                       float(a.get("timeout", 600)))
+        notes = [n for n in notes if not n.startswith(("INCOMPLETE", "  after part", "  ..."))]
+        return {**doc, **({"notes": notes} if notes else {})}
+
+    def t_gui_summary(self, a: dict) -> Any:
+        return self.req("GET", "/api/summary", {"tab": a.get("tab")})
+
+    def t_verify_run(self, a: dict) -> Any:
+        """`wireskein verify --json`: the report, only what is not OK by default."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "report.json"
+            args = ["verify", _abs(a["path"]), "--json", str(out)]
+            if a.get("checks") is not None:          # one capture against a list of checks
+                args += ["--checks", json.dumps(a["checks"])]
+            p = self._cli(args, float(a.get("timeout", 600)))
+            if not out.exists():
+                raise ToolError((p.stderr or p.stdout).strip()[-4000:] or f"exit {p.returncode}")
+            rep = json.loads(out.read_text(encoding="utf-8"))
+        s = rep.get("summary") or {}
+        allow = bool(a.get("allow_unchecked"))
+        results = rep.get("results") or []
+        if a.get("detail", "summary") != "full":
+            results = [r for r in results if r.get("status") != "ok"]
+        fields = a.get("fields")
+        if fields:
+            results = [{k: r[k] for k in fields if k in r} for r in results]
+        return {"run": rep.get("run"), "summary": s,
+                "passed": not (s.get("ng") or (s.get("unchecked") and not allow)), "results": results}
+
+    def t_read_items(self, a: dict) -> Any:
+        """A claim's layer's items, a page at a time: {"total", "first", "items"}."""
+        args = ["analyze", _abs(a["path"]), "--mode", "all"]
+        lo, hi = a.get("from"), a.get("to")
+        w = None
+        if lo is not None or hi is not None:
+            w = [parse_seconds(lo) if lo is not None else 0.0, parse_seconds(hi) if hi is not None else 1e9]
+        args += self._narrow({"hints": a.get("hints"), "part": a.get("part"), "window": w})
+        doc, _, _ = self._cli_json(args, float(a.get("timeout", 600)))
+        parts = doc.get("parts") or []
+        want = a.get("part")
+        p = next((x for x in parts if want is None or x.get("part") == want), None)
+        claims = (p or {}).get("claims") or []
+        k = int(a.get("claim", 0))
+        if not 0 <= k < len(claims):
+            raise ToolError(f"claim {k}: the part has {len(claims)} claims (summarize_file lists them)")
+        c = claims[k]
+        lay = {**(c.get("layers") or {}), **(c.get("result") or {})}
+        name = a.get("layer")
+        if name not in lay:
+            names = [n for n, v in lay.items() if isinstance(v, (list, dict))]
+            if name is None and names:
+                name = names[0]
+            else:
+                raise ToolError(f"layer {name!r}: the claim's layers are {', '.join(names)}")
+        items = _rows(lay[name])
+        first, count = int(a.get("first", 0)), int(a.get("count", 50))
+        page = items[first:first + count]
+        fields = a.get("fields")
+        if fields:
+            page = [{f: x[f] for f in fields if f in x} if isinstance(x, dict) else x for x in page]
+        return {"claim": k, "protocol": c.get("protocol"), "layer": name, "total": len(items), "first": first,
+                "items": page}
+
+    def t_survey_file(self, a: dict) -> Any:
+        args = ["survey", _abs(a["path"]), "--json", "--bins", str(int(a.get("bins", 20))),
+                "--top", str(int(a.get("top", 5)))]
+        if a.get("pins"):
+            args += ["--pins", ",".join(a["pins"])]
+        doc, _, notes = self._cli_json(args, float(a.get("timeout", 600)))
+        return {**doc, **({"notes": notes} if notes else {})}
+
+    def t_measure_file(self, a: dict) -> Any:
+        """`wireskein measure --json`: the measurements a recording keeps, worked out, with their limits."""
+        args = ["measure", _abs(a["path"]), "--json"]
+        if a.get("part") is not None:
+            args += ["--part", str(int(a["part"]))]
+        for k in ("from", "to"):
+            if a.get(k) is not None:
+                args += [f"--{k}", repr(parse_seconds(a[k]))]
+        if a.get("sections"):
+            args.append("--sections")
+        if a.get("section"):
+            args += ["--section", a["section"]]
+        if a.get("setup"):
+            args += ["--setup", _abs(a["setup"])]
+        doc, _, notes = self._cli_json(args, float(a.get("timeout", 600)))
+        return {**doc, **({"notes": notes} if notes else {})}
 
     def t_decode_file(self, a: dict) -> Any:
         spec = a["spec"]
@@ -1011,6 +1152,11 @@ TOOLS: dict[str, dict] = {
         "failures, the analysis, hints, lists, jobs, busy, unsaved, a question waiting (confirm), the last error. "
         "`fields` picks top-level keys (e.g. [\"view\", \"cursors\", \"selection\"]).",
         _obj({"fields": {"type": "array", "items": {"type": "string"}}}), Server.t_state, RO),
+    "gui_summary": _tool(
+        "Summary of the tab's results",
+        "The summary the app's Summary panel shows (wireskein-summary/1, as summarize_file's): the recording, the "
+        "buses found, how well they read, the verdict (a run open, the measurements' limits, the protocol tables).",
+        _obj({}), Server.t_gui_summary, RO),
     "gui_claims": _tool(
         "Claims of the analysis",
         "What the analysis found: each claim's index, title, protocol, verdict (confirmed / likely / ambiguous / "
@@ -1147,8 +1293,8 @@ TOOLS: dict[str, dict] = {
         "Analyze a file (no app)",
         "Finds the buses in a recording and decodes them, without the app (`wireskein analyze`). Returns a summary "
         "(each part's claims: protocol, verdict, roles, params, layers with their item counts and first max_items "
-        "items), or detail full: the whole wireskein-analysis/1 document (max_chars); out: the document written "
-        "there.",
+        "items; mode all: every layer), or detail full: the whole wireskein-analysis/1 document (max_chars); out: "
+        "the document written there. Narrow with select, window, pins, part, segment.",
         _obj({"path": {"type": "string"}, "hints": {"type": "object"},
               "mode": {"type": "string", "enum": ["final", "all"], "default": "final"},
               "part": {"type": "integer", "minimum": 0},
@@ -1156,11 +1302,85 @@ TOOLS: dict[str, dict] = {
                          "description": "[from, to] seconds from the part's start."},
               "pins": {"type": "array", "items": {"type": "string"}},
               "depth": {"type": "string", "enum": ["transport", "frames", "protocol", "device"]},
+              "select": {"type": "array", "items": {"type": "string"},
+                         "description": "Only these layers, PROTOCOL.LAYER with wildcards (i2c.transactions, "
+                                        "uart.lines, *.final): only the buses they name."},
+              "threshold": {"type": "object", "description": "Analog channels also read as logic: {name: volts} or "
+                            "{name: [low, high]}."},
+              "segment": {"type": "string", "description": "Only a marker segment (its path, a glob)."},
               "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
               "max_items": {"type": "integer", "minimum": 0, "default": 20},
               "max_chars": {"type": "integer", "default": MAX_CHARS}, "out": {"type": "string"},
               "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
         Server.t_analyze_file, {"readOnlyHint": True, "openWorldHint": False}),
+    "summarize_file": _tool(
+        "Summarize a recording or a run (no app)",
+        "Start here. The summary of a recording (wireskein-summary/1, `wireskein summary --json`): the recording "
+        "(length, rate, parts, channels, complete / lost), each bus found (claim: its index for read_items; "
+        "protocol, roles, verdict, score, params, items a layer, errors, unread, restored), the reading's quality "
+        "(undersampled with the rates to capture at, noisy, stopped lines) and, for a test run's directory, the "
+        "verdict (counts and the results that failed). About 1 KB whatever the recording's length. A recording that "
+        "lost data is a failed capture (recording.complete false).",
+        _obj({"path": {"type": "string", "description": "A recording, or a test run's directory."},
+              "part": {"type": "integer", "minimum": 0},
+              "window": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                         "description": "[from, to] seconds from the part's start."},
+              "hints": {"description": "As analyze_file's, or \"saved\" (the hints the recording keeps)."},
+              "allow_unchecked": {"type": "boolean", "default": False},
+              "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
+        Server.t_summarize_file, RO),
+    "verify_run": _tool(
+        "Verify a test run (no app)",
+        "Checks a recorded run's captures against what each step should look like (`wireskein verify`): the counts "
+        "(ok, ng, unchecked, measured, notices), passed, and the results (path, check, capture, status, reason, "
+        "measured, notices): detail summary (default) only those that are not OK, full every one; fields keeps "
+        "those keys of each (e.g. [\"path\", \"check\", \"reason\"]). With checks, path is one capture file "
+        "judged against them (`verify CAPTURE --checks`).",
+        _obj({"path": {"type": "string", "description": "The run's directory (with run.json), or a capture file "
+                                                         "with checks."},
+              "checks": {"type": "array", "items": {"type": "object"},
+                         "description": "Checks as the run format's (kind, pins, ...; a key left out: its default)."},
+              "allow_unchecked": {"type": "boolean", "default": False},
+              "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
+              "fields": {"type": "array", "items": {"type": "string"}},
+              "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
+        Server.t_verify_run, RO),
+    "read_items": _tool(
+        "Read a bus's items, a page at a time (no app)",
+        "The items of a claim's layer (claim: summarize_file's bus index; layer: its name, transactions, lines, "
+        "frames, bits, ...; the first one by default) in a range (from / to: times from the part's start), a page "
+        "at a time (first, count: 50 by default); fields keeps those keys of each item. Answers {total, first, "
+        "items}. hints as given to summarize_file, so the claims are the same.",
+        _obj({"path": {"type": "string"}, "claim": {"type": "integer", "minimum": 0, "default": 0},
+              "layer": {"type": "string"}, "from": TIME, "to": TIME, "part": {"type": "integer", "minimum": 0},
+              "first": {"type": "integer", "minimum": 0, "default": 0},
+              "count": {"type": "integer", "minimum": 1, "default": 50},
+              "fields": {"type": "array", "items": {"type": "string"}},
+              "hints": {"description": "As summarize_file's."},
+              "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
+        Server.t_read_items, RO),
+    "survey_file": _tool(
+        "How each line moves (no app)",
+        "A recording of any length read once, no decoding (`wireskein survey --json`): each line's changes, its "
+        "activity over `bins` stretches of time (20 by default), its longest stills (`top`, 5), free-running lines "
+        "and trembling ones.",
+        _obj({"path": {"type": "string"}, "bins": {"type": "integer", "minimum": 1, "default": 20},
+              "top": {"type": "integer", "minimum": 0, "default": 5},
+              "pins": {"type": "array", "items": {"type": "string"}},
+              "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
+        Server.t_survey_file, RO),
+    "measure_file": _tool(
+        "Measurements and their limits (no app)",
+        "The measurements a recording keeps (its view/measures.json, or setup: a file of the same "
+        "wireskein-view-measures/1) worked out as the apps do, with their limits (`wireskein measure --json`: "
+        "wireskein-measures/1): over the part or from / to; by section (sections: the recording's sections, "
+        "section: those matching a glob; a run's directory too).",
+        _obj({"path": {"type": "string"}, "part": {"type": "integer", "minimum": 0}, "from": TIME, "to": TIME,
+              "sections": {"type": "boolean", "default": False}, "section": {"type": "string"},
+              "setup": {"type": "string", "description": "A wireskein-view-measures/1 file used instead of the "
+                        "recording's own."},
+              "timeout": {"type": "number", "default": 600}}, ["path"], tab=False),
+        Server.t_measure_file, RO),
     "decode_file": _tool(
         "Decode a file with a spec (no app)",
         "Decodes the buses a spec names with exactly those roles (`wireskein decode`): spec {\"buses\": "

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,8 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 DATA = Path(__file__).resolve().parent / "data"
 TOKEN = "k" * 64
 PNG = b"\x89PNG\r\n\x1a\n"
+FILE_TOOLS = {"summarize_file", "analyze_file", "decode_file", "read_items", "survey_file", "verify_run",
+              "measure_file"}
 
 
 class _App(BaseHTTPRequestHandler):
@@ -470,7 +473,7 @@ def test_tools_and_prompts_follow_the_app(tmp_path):
         prompts = lambda: {p["name"] for p in m.ask("prompts/list")["result"]["prompts"]}  # noqa: E731
         caps = m.ask("initialize", {"protocolVersion": "2025-06-18"})["result"]["capabilities"]
         assert caps["tools"] == {"listChanged": True} and caps["prompts"] == {"listChanged": True}
-        assert tools() == {"analyze_file", "decode_file"}
+        assert tools() == FILE_TOOLS
         assert prompts() == {"analyze_recording"}
         assert m.call("gui_state")["isError"]           # (called all the same: it says to start the app)
         m.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -493,7 +496,7 @@ def test_tools_and_prompts_follow_the_app(tmp_path):
         got = _notes(m, 2)
         assert [x["method"] for x in got] == ["notifications/tools/list_changed",
                                               "notifications/prompts/list_changed"]
-        assert tools() == {"analyze_file", "decode_file"}
+        assert tools() == FILE_TOOLS
     finally:
         if srv is not None:
             srv.shutdown()
@@ -546,3 +549,75 @@ def test_completion(mcp, tmp_path):
     assert mcp.ask("completion/complete", {"ref": {"type": "ref/resource", "uri": "wireskein://x/{y}"},
                                            "argument": {"name": "y", "value": ""}})["error"]["code"] == -32602
     assert mcp.ask("completion/complete", {"ref": tab})["error"]["code"] == -32602
+
+
+def test_the_tools_for_files():
+    """summarize_file, read_items, survey_file, analyze_file's select, measure_file, on a repository's example (its
+    truth: the buses it holds), through the command line as an agent's client calls them."""
+    f = DATA / "examples" / "mixed-0.wireskein"
+    truth = json.loads((DATA / "examples" / "mixed-0.truth.json").read_text())["buses"]
+    m = Mcp()
+    try:
+        s = m.call("summarize_file", path=str(f), timeout=300)
+        assert not s["isError"], s["content"][0]["text"]
+        doc = s["structuredContent"]
+        assert doc["format"] == "wireskein-summary/1" and doc["recording"]["complete"] is True
+        assert sorted(b["protocol"] for b in doc["buses"]) == sorted(b["protocol"] for b in truth)
+        k = next(b["claim"] for b in doc["buses"] if b["protocol"] == "i2c")
+        r = m.call("read_items", path=str(f), claim=k, layer="transactions", count=2, fields=["addr", "rw"],
+                   timeout=300)["structuredContent"]
+        want = truth[0]["expect"]["transactions"]
+        assert r["protocol"] == "i2c" and r["total"] == len(want) and r["first"] == 0
+        assert [(x["addr"], x["rw"]) for x in r["items"]] == [(t["addr"], t["rw"]) for t in want[:2]]
+        r = m.call("read_items", path=str(f), claim=k, layer="nope", timeout=300)
+        assert r["isError"] and "transactions" in r["content"][0]["text"]
+        sv = m.call("survey_file", path=str(f), bins=5, top=2, timeout=300)
+        assert not sv["isError"], sv["content"][0]["text"]
+        assert sv["structuredContent"]["format"].startswith("wireskein-survey/")
+        a = m.call("analyze_file", path=str(f), select=["i2c.transactions"], timeout=300)["structuredContent"]
+        claims = a["summary"]["parts"][0]["claims"]
+        assert [c["protocol"] for c in claims] == ["i2c"], claims
+        # a setup of measurements from a file, worked out on a recording that keeps none
+        with tempfile.TemporaryDirectory() as d:
+            setup = Path(d) / "measures.json"
+            setup.write_text(json.dumps({"format": "wireskein-view-measures/1",
+                                         "measures": {"custom": [{"name": "rises", "expr": "rises(D6)"}]}}))
+            ms = m.call("measure_file", path=str(f), setup=str(setup), timeout=300)
+            assert not ms["isError"], ms["content"][0]["text"]
+            assert [i["name"] for i in ms["structuredContent"]["items"]] == ["rises"]
+            assert ms["structuredContent"]["items"][0]["value"] > 0
+    finally:
+        m.close()
+
+
+def test_verify_run_and_one_capture(tmp_path):
+    """verify_run on the demo run (4 NG of 17 results): only what is not OK by default, every one with detail full,
+    the keys asked for; and one capture judged against checks that leave keys out (their builders' defaults)."""
+    import demo_run
+    run = tmp_path / "run1"
+    run.mkdir()
+    demo_run.main(run)
+    m = Mcp()
+    try:
+        r = m.call("verify_run", path=str(run), timeout=300)["structuredContent"]
+        assert r["passed"] is False and r["summary"]["ng"] == 4
+        assert len(r["results"]) == 4 and all(x["status"] != "ok" for x in r["results"])
+        full = m.call("verify_run", path=str(run), detail="full", fields=["path", "status"],
+                      timeout=300)["structuredContent"]
+        assert len(full["results"]) == 17 and all(set(x) == {"path", "status"} for x in full["results"])
+        cap = run / "c0003.wireskein"        # duty=192 with a duty of 0.7 injected (demo_run)
+        one = m.call("verify_run", path=str(cap), detail="full", timeout=300,
+                     checks=[{"kind": "square", "pin": "PA1", "freq_hz": 1003.5, "duty": 0.7}])
+        assert not one["isError"], one["content"][0]["text"]
+        res = one["structuredContent"]["results"]
+        assert [(x["path"], x["status"]) for x in res] == [("c0003", "ok")]
+        assert one["structuredContent"]["passed"] is True
+    finally:
+        m.close()
+
+
+def test_gui_summary_asks_the_app(mcp):
+    _App.seen.clear()
+    r = mcp.call("gui_summary", tab=0)
+    assert r["isError"] and "not found" in r["content"][0]["text"]       # (the stand-in has none: it is asked)
+    assert _App.seen[-1][1] == "/api/summary" and _App.seen[-1][2] == {"tab": "0"}
