@@ -4,7 +4,7 @@
 
 This guide is for an AI agent that uses WireSkein as a tool (a coding agent such as Claude Code, or any MCP client), and for the person who sets it up. Read it first: it says which way in to take, how to keep each answer small, which steps to follow for the usual tasks, and how to read what comes back without guessing. The people's guide to the command line and CI is [guide-advanced](guide-advanced.md); the contracts are [interface](interface.md), [analysis format](analysis-format.md) and [run format](run-format.md).
 
-> **Status.** Provisional, as the interfaces it uses ([interface](interface.md) marks each S or P). Part of what it describes is being built to this guide: the summary (`wireskein summary`, `summarize_file`, `gui_summary`, `GET /api/summary`), the MCP tools `verify_run`, `read_items` and `survey_file`, `verify --quiet`, the verdict in stderr's line per bus, and `analyze`, `decode` and `survey` saying `INCOMPLETE` and exiting 1 on a recording that lost data. Where [interface](interface.md) does not list one yet, it is not there yet.
+> **Status.** Provisional, as the interfaces it uses ([interface](interface.md) marks each S or P).
 
 The sizes below were measured with the demo device (no hardware: UART, I2C and SPI on eight lines), recorded so:
 
@@ -57,8 +57,8 @@ Every task starts with the summary: what the recording is, the buses found, how 
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
 spi   confirmed  clk=SCLK cs=CS data0=MISO data1=MOSI  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
-uart  confirmed  data=TX 115150 baud  20 lines
-uart  likely     data=RX 57554 baud  20 lines
+uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
+uart  likely     data=RX 57554 baud  20 lines, 0 errors
 quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
@@ -79,12 +79,12 @@ quality: the rate is enough for every clock, no noise, no line stopped
 - `quality`: `undersampled` (`bus`, `clock`, `rate_hz`, `least_rate_hz`, `best_rate_hz`), `noisy` (`bus`, `line`, `share` of glitches or ringing), `stopped` (`bus`, `line`, `tick`: a line silent while the bus went on, or one oscillating).
 - `verdict`: for a run's directory, the counts (`ok`, `ng`, `unchecked`, `measured`, `notices`) and `failed`, each result that fails as `path`, `check`, `capture`, `reason`; null for a recording.
 
-About 1.5 KB for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
+About 1.2 KB (1,171 bytes) for this recording, and it does not grow with the recording's length: a bus is a line, whatever it carried. Read it, decide what to look at, then ask for only that (§2.2).
 
 Two more things cost nothing and come first:
 
 - **The exit code.** 0 done; 1 failed (a run with a result that fails, a limit that fails, a recording that lost data: its results written all the same); 2 a usage error ([interface](interface.md) §3). Branch on it before reading anything.
-- **stderr's line per bus.** `analyze` and `decode` say how each bus read on stderr, a line each (212 bytes for the four buses here), with its verdict, the rate it needs when the rate was short, and the noise ([capturing](capturing.md) §1). A recording that lost data says `INCOMPLETE` there first. With `--out FILE` the document goes to the file and only `N bytes -> FILE` and these lines come back.
+- **stderr's line per bus.** `analyze` and `decode` say how each bus read on stderr, a line each (249 bytes for the four buses here), with its verdict, the rate it needs when the rate was short, and the noise ([capturing](capturing.md) §1). A recording that lost data says `INCOMPLETE` there first. With `--out FILE` the document goes to the file and only `N bytes -> FILE` and these lines come back.
 
 ### 2.2 Narrowing the output
 
@@ -102,7 +102,7 @@ Measured on the demo's recordings (bytes on stdout):
 | `analyze --window 0 0.005` (one 5 ms scene) | 2,879 | | 720 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
-| `analyze` stderr | 212 | 221 | 50 |
+| `analyze` stderr | 249 | 258 | 60 |
 | `survey` (text) | 843 | 844 | 210 |
 | `survey --json` (1000 bins, the default) | 22,625 | | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,197 | | 800 |

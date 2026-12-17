@@ -143,11 +143,11 @@ wireskein analyze buses.wireskein --out analysis.json
 ```
 
 ```text
-spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI): 20 frames read, 20 ok, 0 of 20 upper checks failed
-i2c(scl=SCL, sda=SDA): 40 of 40 frames fit
-uart(data=TX): 380 of 380 frames fit
-uart(data=RX): 80 of 80 frames fit
-10725 bytes -> analysis.json
+spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
+i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
+uart(data=TX) confirmed: 380 of 380 frames fit
+uart(data=RX) likely: 80 of 80 frames fit
+10891 bytes -> analysis.json
 ```
 
 Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3).
@@ -190,8 +190,8 @@ wireskein decode buses.wireskein --spec @spec.json --out decoded.json
 ```
 
 ```text
-i2c(scl=SCL, sda=SDA): 40 frames read, 40 ok; nothing unread
-uart(data=TX): 380 frames read, 380 ok; nothing unread
+i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
+uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```
 
 Each bus in the document has `decoded`, `fit` (`score`, `claimed`, `verdict`: would analyze have claimed it), `result` and `uninterpreted` (the stretches with activity that did not decode). Lines the spec does not name but that moved are listed in the part's `undeclared`, so nothing on the wire goes unmentioned.
@@ -230,17 +230,17 @@ true
 # a decode: did each named bus decode, and how well
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":0.953,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 The keys each layer has are in [analysis format](analysis-format.md) §3 and in [analysis-format.fields.json](analysis-format.fields.json). Read keys, never the text lines: the documents are versioned (`format`), the lines for people are not.
 
 ### 5.2 The summary lines on stderr
 
-After each bus, `analyze` and `decode` say how it read, one line a bus (with `part K: ` before it when the capture has several parts, and also when it is read in pieces):
+After each bus, `analyze` and `decode` say how it read, one line a bus with its verdict (with `part K: ` before it when the capture has several parts, and also when it is read in pieces; with `--window`, the counts in the window first, then `over the part:` the part's):
 
 ```text
-rvswd(clk=SWCLK, dio=SWDIO): 1736 frames read, 1323 ok, 404 unanswered, 33 with a lost clock restored
+rvswd(clk=SWCLK, dio=SWDIO) confirmed: 1736 frames read, 1323 ok, 404 unanswered, 33 with a lost clock restored
   speed: 1110 frames at a clock too fast for 50 MS/s (period 100 ns, high 20 ns, low 80 ns): ...
          capture at 250 MS/s at least, 500 MS/s best
   noise: 1.8% of the clock's changes are glitches, 3.6% of SWDIO's are ringing (...)
@@ -282,7 +282,7 @@ A result is `ok`, `ng`, `unchecked` (could not be checked: a pin not captured, .
 NG  test_buses/boot  i2c  c0001.wireskein  transactions differ: 1 expected, 8 decoded; #1 extra Sr 0x50 read [12 34:NACK] P  ...
 ```
 
-`-v` lists the notices under each result; `--mark` writes them, and each section's verdict, into the capture files, so the GUI shows OK / NG on the time axis from the file alone; `--suite NAME` names the JUnit test suite (default: `wireskein verify RUN_DIR`).
+`-v` lists the notices under each result; `--mark` writes them, and each section's verdict, into the capture files, so the GUI shows OK / NG on the time axis from the file alone; `--suite NAME` names the JUnit test suite (default: `wireskein verify` and the run's own name, `wireskein verify run1`, not the path it was given by); `--quiet` (`-q`) prints only the results that are not OK, and the summary line.
 
 The checks (`uart`, `i2c`, `spi`, `square`, `level`, `voltage`, `pulses`, `can`, ...), and how to choose capture windows and tolerances, are in [checking captures in tests](capture-test-guide.md) §3-§5.
 
@@ -320,7 +320,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-The checks are the run format's (§2.3): the objects Python's builders make, a key left out taking the builder's default. The capture is one section named after its file (`boot`); a capture in parts (a soft trigger's windows) is a section a part, `boot/part=0`, `boot/part=1`, ..., each checked against the list. The output, `--json`, `--junit`, `-v`, `--allow-unchecked` and the exit codes are those of `verify RUN_DIR`.
+The checks are the run format's (§2.3): the objects Python's builders make, a key left out taking the builder's default. The capture is one section named after its file (`boot`); a capture in parts (a soft trigger's windows) is checked part by part against the list, each result naming its part (`boot.wireskein#part0`, `boot.wireskein#part1`, ...). The output, `--json`, `--junit`, `-v`, `--allow-unchecked` and the exit codes are those of `verify RUN_DIR`.
 
 The checks of a step are easier to write in Python and print as JSON once:
 

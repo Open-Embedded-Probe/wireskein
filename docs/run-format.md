@@ -45,6 +45,8 @@ The run is a directory, with each capture in a separate file, so that if the tes
 
 Each element of `checks` is an object `{"kind": ..., ...}`. `kind` is one of `becomes`, `square`, `level`, `starts`, `ends`, `only_moving`, `pulses`, `i2c`, `spi`, `qspi`, `uart`, `rs485`, `can`, `voltage`, `phase`, `skew`, `dead_time`, `i2c_timing`, `rgb_led`, `onewire`, `ir`, `lin`, `i2s`, `spdif`, `quadrature`, `sd_spi`, `protocol`. The keys and meaning of each check are in [Testing with captures](capture-test-guide.md) §4 (the functions of the same names in Python's `wireskein.runlog` build these objects).
 
+A key left out of a check takes the default of its builder (the function of the same name in `wireskein.runlog`): `{"kind": "square", "pin": "PA1", "freq_hz": 1000}` is judged as `square("PA1", 1000)` is, `freq_rel` 0.02 and so on. A key the builder cannot go without (`pin`, `freq_hz` here) must be given. So a run written by another tool, and `wireskein verify CAPTURE --checks`, need name only what they mean.
+
 Names of the values a check compares (one rule for every check):
 
 | Form | Meaning | Example |

@@ -143,11 +143,11 @@ wireskein analyze buses.wireskein --out analysis.json
 ```
 
 ```text
-spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI): 20 frames read, 20 ok, 0 of 20 upper checks failed
-i2c(scl=SCL, sda=SDA): 40 of 40 frames fit
-uart(data=TX): 380 of 380 frames fit
-uart(data=RX): 80 of 80 frames fit
-10725 bytes -> analysis.json
+spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
+i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
+uart(data=TX) confirmed: 380 of 380 frames fit
+uart(data=RX) likely: 80 of 80 frames fit
+10891 bytes -> analysis.json
 ```
 
 見つけたバスはそれぞれ**検出したバス**（claim）として、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠のあるものだけを検出とするので、短い転送が 1 回だけの取り込みでは何も検出しないことがあります（そのときは `decode`、§4.3）。
@@ -190,8 +190,8 @@ wireskein decode buses.wireskein --spec @spec.json --out decoded.json
 ```
 
 ```text
-i2c(scl=SCL, sda=SDA): 40 frames read, 40 ok; nothing unread
-uart(data=TX): 380 frames read, 380 ok; nothing unread
+i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
+uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```
 
 文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら検出したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いた線は区画の `undeclared` に並ぶので、信号線上の何かが黙って抜け落ちることはありません。
@@ -230,17 +230,17 @@ true
 # decode: 指定した各バスがデコードできたか、どれだけ合っているか
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":0.953,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 各層のキーは [解析結果の形式](analysis-format.ja.md) §3 と [analysis-format.fields.json](analysis-format.fields.json) にあります。人向けの行ではなく、キーを読んでください。文書には版（`format`）がありますが、人向けの行にはありません。
 
 ### 5.2 標準エラー出力の要約行
 
-`analyze` と `decode` は、バスごとにどう読めたかを 1 行で書きます（記録に区画が複数あるときと、分割して読んだときは、先頭に `part K: ` が付きます）。
+`analyze` と `decode` は、バスごとにどう読めたかを確定度と一緒に 1 行で書きます（記録に区画が複数あるときと、分割して読んだときは、先頭に `part K: ` が付きます。`--window` では窓の中の数を先に、続けて `over the part:` で区画全体の数を書きます）。
 
 ```text
-rvswd(clk=SWCLK, dio=SWDIO): 1736 frames read, 1323 ok, 404 unanswered, 33 with a lost clock restored
+rvswd(clk=SWCLK, dio=SWDIO) confirmed: 1736 frames read, 1323 ok, 404 unanswered, 33 with a lost clock restored
   speed: 1110 frames at a clock too fast for 50 MS/s (period 100 ns, high 20 ns, low 80 ns): ...
          capture at 250 MS/s at least, 500 MS/s best
   noise: 1.8% of the clock's changes are glitches, 3.6% of SWDIO's are ringing (...)
@@ -282,7 +282,7 @@ OK  test_buses/boot  only_moving  c0001.wireskein
 NG  test_buses/boot  i2c  c0001.wireskein  transactions differ: 1 expected, 8 decoded; #1 extra Sr 0x50 read [12 34:NACK] P  ...
 ```
 
-`-v` は各結果の下に注意を並べます。`--mark` は注意と各区間の合否を取り込みファイルに書き込むので、GUI はファイルだけで時間軸に OK / NG を表示できます。`--suite NAME` で JUnit のテストスイート名を付けます（既定は `wireskein verify RUN_DIR`）。
+`-v` は各結果の下に注意を並べます。`--mark` は注意と各区間の合否を取り込みファイルに書き込むので、GUI はファイルだけで時間軸に OK / NG を表示できます。`--suite NAME` で JUnit のテストスイート名を付けます（既定は `wireskein verify` と実行の名前で `wireskein verify run1`。渡したパスではありません）。`--quiet`（`-q`）は OK 以外の結果と要約の行だけを出します。
 
 チェック（`uart`、`i2c`、`spi`、`square`、`level`、`voltage`、`pulses`、`can` など）と、取り込みの時間窓・許容幅の決め方は [テストで取り込みをチェックする](capture-test-guide.ja.md) §3〜§5 にあります。
 
@@ -320,7 +320,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。記録はファイル名の区間（`boot`）1 つとして扱い、区画が複数ある記録（ソフトウェアトリガの窓など）では区画ごとに `boot/part=0`、`boot/part=1`、… の区間とし、それぞれを一覧と照らし合わせます。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
+チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。記録はファイル名の区間（`boot`）1 つとして扱います。区画が複数ある記録（ソフトウェアトリガの窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
 
 ステップのチェックは Python で書いて、一度 JSON に出すと楽です。
 

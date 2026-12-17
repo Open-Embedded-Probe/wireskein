@@ -4,7 +4,7 @@
 
 このガイドは、WireSkein をツールとして使う AI エージェント（Claude Code などのコーディングエージェントや、MCP クライアント）と、それを設定する人のためのものです。最初に読んでください。どの入口を使うか、答えを小さく保つ方法、よくある作業の手順、返ってきた結果を推測で埋めずに読む方法をまとめています。人向けのコマンドラインと CI の手引きは [guide-advanced](guide-advanced.ja.md)、取り決めそのものは [インターフェース](interface.ja.md)、[解析結果の形式](analysis-format.ja.md)、[テスト実行の形式](run-format.ja.md) にあります。
 
-> **状態。** 暫定版です。使っているインターフェースと同じ扱いです（[インターフェース](interface.ja.md) で S か P かを示しています）。書いてある機能の一部は、このガイドに合わせて作っているところです: 要約（`wireskein summary`、`summarize_file`、`gui_summary`、`GET /api/summary`）、MCP のツール `verify_run`・`read_items`・`survey_file`、`verify --quiet`、stderr のバスごとの行に確定度を出すこと、データ欠落のある記録で `analyze`・`decode`・`survey` が `INCOMPLETE` と出して終了コード 1 になること。[インターフェース](interface.ja.md) にまだ載っていないものは、まだありません。
+> **状態。** 暫定版です。使っているインターフェースと同じ扱いです（[インターフェース](interface.ja.md) で S か P かを示しています）。
 
 以下の大きさは、デモデバイス（実機なしで 8 本のチャンネルに UART・I2C・SPI を出す）の記録で測りました。記録は次のように取りました。
 
@@ -57,8 +57,8 @@ claude mcp add wireskein -- wireskein mcp
 buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
 spi   confirmed  clk=SCLK cs=CS data0=MISO data1=MOSI  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
-uart  confirmed  data=TX 115150 baud  20 lines
-uart  likely     data=RX 57554 baud  20 lines
+uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
+uart  likely     data=RX 57554 baud  20 lines, 0 errors
 quality: the rate is enough for every clock, no noise, no line stopped
 ```
 
@@ -79,12 +79,12 @@ quality: the rate is enough for every clock, no noise, no line stopped
 - `quality`: `undersampled`（`bus`、`clock`、`rate_hz`、`least_rate_hz`、`best_rate_hz`）、`noisy`（`bus`、`line`、グリッチやリンギングの割合 `share`）、`stopped`（`bus`、`line`、`tick`: バスが動いているのに止まったチャンネル、または発振しているチャンネル）。
 - `verdict`: テスト実行のディレクトリでは件数（`ok`、`ng`、`unchecked`、`measured`、`notices`）と、不合格の結果の一覧 `failed`（`path`、`check`、`capture`、`reason`）。記録では null です。
 
-この記録で約 1.5 KB です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
+この記録で約 1.2 KB（1,171 バイト）です。記録が長くなっても大きくなりません。バスが何を運んでいても 1 行だからです。要約を読んで見るべき所を決め、そこだけを取りに行きます（§2.2）。
 
 次の 2 つはほぼコストがかからないので、最初に見ます。
 
 - **終了コード。** 0 は完了、1 は失敗（不合格の結果があるテスト実行、リミットの不合格、データ欠落のある記録。どれも結果は書き出されます）、2 は使い方の誤りです（[インターフェース](interface.ja.md) §3）。何かを読む前に、これで分岐します。
-- **stderr のバスごとの 1 行。** `analyze` と `decode` は、バスごとの読みの状況を stderr に 1 行ずつ出します（ここでは 4 本で 212 バイト）。確定度、サンプリングレートが足りないときに必要なレート、ノイズがわかります（[上手に取り込むには](capturing.ja.md) §1）。データ欠落のある記録では、先頭に `INCOMPLETE` と出ます。`--out FILE` を付けると文書はファイルに行き、返ってくるのは `N bytes -> FILE` とこれらの行だけです。
+- **stderr のバスごとの 1 行。** `analyze` と `decode` は、バスごとの読みの状況を stderr に 1 行ずつ出します（ここでは 4 本で 249 バイト）。確定度、サンプリングレートが足りないときに必要なレート、ノイズがわかります（[上手に取り込むには](capturing.ja.md) §1）。データ欠落のある記録では、先頭に `INCOMPLETE` と出ます。`--out FILE` を付けると文書はファイルに行き、返ってくるのは `N bytes -> FILE` とこれらの行だけです。
 
 ### 2.2 出力を絞る
 
@@ -102,7 +102,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 | `analyze --window 0 0.005`（5 ms の 1 場面） | 2,879 | | 720 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
-| `analyze` の stderr | 212 | 221 | 50 |
+| `analyze` の stderr | 249 | 258 | 60 |
 | `survey`（テキスト） | 843 | 844 | 210 |
 | `survey --json`（既定の 1000 区切り） | 22,625 | | 5,700 |
 | `survey --json --bins 10 --top 1` | 3,197 | | 800 |
