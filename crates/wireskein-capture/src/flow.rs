@@ -26,7 +26,8 @@ pub const FILE_BUFFER: usize = 1 << 20;
 /// taken it by; words separated by commas): `budget=MIB` the backlog's
 /// bound (the host's room is its user's to give), and for a bench comparing shapes `counts` (the first shape of §37),
 /// `buffer=KIB` (a spool file's buffer), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written on a
-/// thread of their own).
+/// thread of their own), `split=after` (a stream on disk written as it came, made into its lines' bits after it
+/// ends: `Spool::raw_first`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
     /// the transport's queue bounded at this many chunks and the spool's at that many pieces, each on its own,
@@ -38,6 +39,8 @@ pub struct Shape {
     pub spool_nice: i32,
     /// the spool's files written on a thread of their own
     pub writer: bool,
+    /// a stream written as it came, made into its lines' bits after it ends (`Spool::raw_first`)
+    pub split_after: bool,
 }
 
 impl Default for Shape {
@@ -48,6 +51,7 @@ impl Default for Shape {
             file_buffer: FILE_BUFFER,
             spool_nice: 0,
             writer: false,
+            split_after: false,
         }
     }
 }
@@ -77,6 +81,7 @@ impl Shape {
                 ("buffer", Some(n)) => s.file_buffer = (n as usize) << 10,
                 ("nice", Some(n)) => s.spool_nice = n as i32,
                 ("writer", _) => s.writer = true,
+                ("split", _) if v == "after" => s.split_after = true,
                 _ => {}
             }
         }
@@ -105,6 +110,8 @@ pub struct Flow {
     pub work_max_us: AtomicU64,
     /// the longest one write to a file took, in microseconds
     pub write_max_us: AtomicU64,
+    /// how long a stream written as it came took to make into its lines' bits after it ended, in microseconds
+    pub split_us: AtomicU64,
     /// the longest the reader waited to hand bytes to the spool, in microseconds
     pub hand_max_us: AtomicU64,
     /// chunks in the transport's queue, and pieces handed to the spool
@@ -175,6 +182,7 @@ impl Flow {
             backlog_max: AtomicU64::new(0),
             held_max_us: AtomicU64::new(0),
             work_max_us: AtomicU64::new(0),
+            split_us: AtomicU64::new(0),
             write_max_us: AtomicU64::new(0),
             hand_max_us: AtomicU64::new(0),
             queued_n: AtomicU64::new(0),
@@ -246,6 +254,10 @@ impl Flow {
             "write_max_ms": ms(&self.write_max_us),
             "hand_max_ms": ms(&self.hand_max_us),
         });
+        let split = self.split_us.load(Ordering::Relaxed);
+        if split > 0 {
+            out["split_ms"] = serde_json::json!(split as f64 / 1000.0);
+        }
         if self.shape != Shape::default() {
             out["shape"] = serde_json::json!(format!("{:?}", self.shape));
         }
