@@ -900,6 +900,11 @@ class DeclarativePlugin:
             if used < SELECT_USED * windows:
                 score *= used / (SELECT_USED * windows)
                 evidence["select_used"] = used / windows
+        if "single_window" in terms and sb.select and getattr(fr, "lone", None) is not None:
+            # a select framing the traffic in one window alone, not snug round it at both ends: a line changing once
+            # before the traffic and once after (typed.frames_select's `lone`; the Rust core's spi single_window)
+            score *= fr.lone
+            evidence["single_window"] = fr.lone
         if "degenerate" in terms:
             # a bus is suspicious only if every data pin is dominated by one value
             # (a flash MISO idles at 0xFF most of the time; that is normal)
@@ -983,6 +988,7 @@ class DeclarativePlugin:
             roles[names[i] if isinstance(names, list) and i < len(names) else f"{names}{i}"] = d
         m = {"length_fit": fit, "check_rate": check_rate, "words": n_words, "frames": int(keep.sum()), "clk": clk, "pair": pair,
              **({"select_boundary": evidence["select_boundary"]} if "select_boundary" in evidence else {}),
+             **({"single_window": evidence["single_window"]} if "single_window" in evidence else {}),
              **({"divided": evidence["divided"]} if "divided" in evidence else {})}
         if sp["frame"].get("tells_fit"):
             # the frames of the length rule, beside the frames: how much of what it framed the reading read

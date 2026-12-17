@@ -199,6 +199,7 @@ def read_i2s(t: np.ndarray, ws: np.ndarray, sd: np.ndarray, ws_edges=None):
 
 TDM_SLOTS = (32, 24, 16, 8)   # slot widths tried in a TDM frame (one dividing it); 32 taken where no padding tells
 TDM_FRAME_MAX = 1024         # bits a TDM frame at most (16 slots of 64)
+TDM_SLOTS_MAX = 32           # slots a TDM frame holds at most (TDM32 of 8-bit slots)
 TDM_DISTINCT = 4             # distinct slots, at least, for their padding to tell the slot and the word's place
 TDM_WORD_BITS = (8, 12, 16, 20, 24, 32)   # word lengths a TDM slot carries
 
@@ -283,9 +284,10 @@ def read_tdm(t: np.ndarray, fs: np.ndarray, sd: np.ndarray, fs_edges=None):
     # FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
     # the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,
     # frames nothing (audio-302: a PWM at 280.006 bits a period, active 18 bits, read as 35 slots of 8 bits beside the
-    # real FS of 8 slots of 32; rust plan notes §77)
+    # real FS of 8 slots of 32; rust plan notes §77); and a frame of TDM_SLOTS_MAX slots at most (a clock divided,
+    # 1000 bits a period, read as 125 slots of 8 bits: divclk-29 + xtalk:0.3, rust plan notes §81)
     width = min(hi, lo)
-    usual_fs = width <= 2 or abs(width - slot) <= 1 or abs(width - frame / 2) <= 1
+    usual_fs = (width <= 2 or abs(width - slot) <= 1 or abs(width - frame / 2) <= 1) and n_slots <= TDM_SLOTS_MAX
     m = {"slot": slot, "regular": regular, "slots": int(len(s) * n_slots), "bits": bits, "frame": frame,
          "usual_fs": usual_fs}
     params = {"format": "tdm", "slot_bits": slot, "word_bits": bits, "slots_per_frame": n_slots, "offset": off,

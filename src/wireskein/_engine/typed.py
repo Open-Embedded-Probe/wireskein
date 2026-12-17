@@ -95,6 +95,8 @@ class Frames:
     # burst of the clock nearer either than CUT_HALVES half periods): it holds a part of its transfer only. None: none
     cut: np.ndarray | None = None
     active: int | None = None   # select: the select's active level its windows are of
+    # select: where its windows frame the traffic in one alone, how much that tells (frames_select; None: two or more)
+    lone: float | None = None
 
     def closed(self) -> "Frames":
         """Without the open last frame (for consumers that only take whole frames)."""
@@ -287,24 +289,52 @@ def frames_select(cap, sv: Survey, sb: SyncBits) -> Frames:
     # (the select's active level the hints give the bus, where they do: staged.spi_given)
     active, inside, k, win = select_level(start, length, level, sb.t, cap.n_samples,
                                           active=getattr(sb, "cs_active", None))
-    bounds, cuts = [], []
+    bounds, cuts, spans = [], [], []
+    cut_single = 0          # windows around a single sampling edge that the capture starts or ends in
+    held = 0                # windows holding a sampling edge
+    n = cap.n_samples
+    near = 2.0 * ci.period if ci is not None and ci.period else 0.0
     if inside.any():
         ks = k[inside]
         idx = np.flatnonzero(inside)
         cut = np.flatnonzero(np.diff(ks)) + 1
+        held = len(cut) + 1
         for seg in np.split(idx, cut):
+            a, b = (int(x) for x in win[k[seg[0]]])
             # a window around a single sampling edge is no transfer: a select toggling with the clock (sigrok-dumps'
             # AT25SF041 at its end: 16 such "frames" took its length fit to 0.4)
             if seg[-1] + 1 - seg[0] >= SELECT_MIN_BITS:
                 bounds.append((seg[0], seg[-1] + 1))
+                spans.append((a, b))
                 # (a window from the capture's start or to its end: its transfer cut)
-                a, b = win[k[seg[0]]]
-                cuts.append(bool(a <= 0 or b >= cap.n_samples))
+                cuts.append(bool(a <= 0 or b >= n))
+            elif (a <= 0 and sb.t[seg[0]] <= near) or (b >= n and n - sb.t[seg[-1]] <= near):
+                # (but one the capture starts or ends in, its clock running on to that end, is a transfer it cut: one
+                # more selection)
+                cut_single += 1
+    # a select of one window alone tells little (any line changing once before the traffic and once after frames it
+    # all: a clock divided, its one high holding all of another bus's bursts - divclk-14 + xtalk:0.3), unless it is
+    # snug round the clock at both its ends (a lone transfer selected); nor do windows the capture cuts, every one
+    # (the Rust core's spi `single_window`, SINGLE_WINDOW and SNUG_FREE; rust plan notes §81)
+    lone = None
+    if (len(bounds) + cut_single < 2 or all(cuts)) and len(bounds):
+        both = 0.0
+        if len(spans) == 1 and not cuts[0] and held == 1:
+            (a, b), (i, j) = spans[0], bounds[0]
+            f, last = int(sb.t[i]), int(sb.t[j - 1])
+            span = max(1, last - f) + near
+
+            def end(m):
+                return float(np.clip((1 - m / span) / (1 - SNUG_FREE), 0, 1))
+            both = end(f - a) * end(b - last)
+        lone = SINGLE_WINDOW + (1 - SINGLE_WINDOW) * both
     return Frames(sb, "select", np.asarray(bounds, dtype=np.int64).reshape(-1, 2), cut=np.asarray(cuts, bool),
-                  active=int(active))
+                  active=int(active), lone=lone)
 
 
 SELECT_MIN_BITS = 2     # bits a select's window holds at least for a frame
+SINGLE_WINDOW = 0.5     # a select of a single window, standing alone, weighs this much ...
+SNUG_FREE = 0.25        # ... up to whole where its margins before and after the clock are this share of it at most
 CUT_HALVES = 4          # half periods of its clock: a burst nearer the capture's start or end than this is cut by it
 
 

@@ -953,8 +953,14 @@ fn read(
     let tight_off = ((tight - 0.5) / 0.3).clamp(0.0, 1.0);
     // a line whose runs are of one length for each level, in bits, is a clock divided (a counter's bit, a pulse
     // train), framed as the same characters again and again whatever noise does to them: no UART (the line as the
-    // reading sees it, as Python's: kernels::divided, rust plan notes §80)
-    let divided = crate::kernels::divided(ch.edges, u, None);
+    // reading sees it, as Python's: kernels::divided, rust plan notes §80); with the line as captured (merged only, as
+    // kernels::divided takes it) where the reading's view took pulses out: a view of pulses out to the bit moves a
+    // crosstalked divided line's edges as well (rust plan notes §81, divclk-103 + xtalk:0.3:01)
+    let raw = view
+        .channel(ch.name)
+        .map(|c| c.edges)
+        .filter(|e| e.len() != ch.edges.len());
+    let divided = crate::kernels::divided(ch.edges, u, raw);
     let score = framing
         * coverage
         * q(ok_n as f64)

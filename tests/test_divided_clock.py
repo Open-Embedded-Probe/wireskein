@@ -126,3 +126,60 @@ def test_bounced_divided_lines_beside_buses_leave_them():
     assert ("uart", {"data": "TX"}) in got
     assert ("i2c", {"scl": "SCL", "sda": "SDA"}) in got
     assert all(set(r.values()) <= {"TX", "SCL", "SDA"} for _, r in got), got
+
+
+def rung(edges: np.ndarray, rng, share: float = 0.1) -> np.ndarray:
+    """At a share of the edges, a pulse back to the old level 1-3 ticks wide within 4 ticks after the edge (and a
+    second one at half of those): a slow or ringing edge (the bench's bounce noise, bench/wsbench/data.py)."""
+    e = np.asarray(edges, np.int64)
+    sel = e[rng.random(len(e)) < share]
+    extra = []
+    for keep in (1.0, 0.5):
+        s = sel[rng.random(len(sel)) < keep]
+        a = s + rng.integers(1, 5, len(s))
+        extra += [a, a + rng.integers(1, 4, len(s))]
+    u, c = np.unique(np.concatenate([e] + extra), return_counts=True)
+    return u[c % 2 == 1]
+
+
+def test_a_rung_square_wave_is_no_led_string():
+    """A clock of 1 us at 8 MS/s (4 ticks high, 4 low) with bounces at a tenth of its edges read as an LED string of
+    1s with a tenth of 0s, likely (divclk-87 + bounce:0.1, rust plan notes §81): the 0s are pieces of highs the
+    bounces split, their periods a part of the bit; of the bits that keep the pace, nearly none is a 0."""
+    n = 50_000
+    for seed in range(3):
+        cap = Capture(8e6, n, [Channel("D0", 0, rung(np.arange(4, n, 4, dtype=np.int64), np.random.default_rng(seed)))])
+        assert sure(cap) == [], seed
+
+
+def test_a_select_of_one_window_alone_tells_little():
+    """A slow clock divided, one of its highs holding all of an SPI bus's transfers, was read as the bus's CS, confirmed
+    (divclk-14 + xtalk:0.3, Python's engine; rust plan notes §81): a select's windows framing the traffic in one alone
+    weigh SINGLE_WINDOW, up to whole where it is snug round the clock at both ends (typed.frames_select's `lone`, the
+    term `single_window` of spi.toml; the Rust core's spi single_window)."""
+    from types import SimpleNamespace
+
+    from wireskein._engine import typed
+    t = np.concatenate([np.arange(10_000, 11_000, 10), np.arange(13_000, 14_000, 10)]).astype(np.int64)
+    sv = SimpleNamespace(clocks={"CLK": SimpleNamespace(period=10.0)})
+
+    def lone(select_edges):
+        cap = Capture(1e6, 40_000, [Channel("CS", 0, np.asarray(select_edges, np.int64))])
+        sb = SimpleNamespace(select="CS", clock="CLK", t=t)
+        return typed.frames_select(cap, sv, sb).lone
+    assert lone([1_000, 30_000, 35_000, 38_000]) == typed.SINGLE_WINDOW        # a clock divided round it all
+    assert lone([9_990, 14_000, 35_000, 38_000]) == 1.0                         # a lone selection, snug
+    assert lone([9_990, 11_000, 12_990, 14_000]) is None                         # a selection a transfer
+
+
+def test_a_frame_of_more_slots_than_tdm_has_is_no_usual_one():
+    """A clock divided, 1000 sampling edges a period, half of it active, read as a TDM frame sync of 125 slots of 8
+    bits beside the real one, confirmed (divclk-29 + xtalk:0.3, the Rust core; rust plan notes §81): a frame holds
+    TDM_SLOTS_MAX slots at most for a usual frame sync (i2s.read_tdm's usual_fs; the Rust core's read_tdm)."""
+    from wireskein._engine import i2s
+    for period, usual in ((1000, False), (256, True)):
+        k = np.arange(period * 6)
+        sd = ((k * 7 + k // 5) % 3 == 0).astype(np.uint8)
+        fs = (k % period < period // 2).astype(np.uint8)
+        frames, m, params = i2s.read_tdm(k.astype(np.int64), fs, sd, np.flatnonzero(np.diff(fs)) + 1)
+        assert m["usual_fs"] is usual, (period, params)

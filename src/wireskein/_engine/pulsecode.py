@@ -44,12 +44,15 @@ def _bytes(bits: list[int], lsb_first: bool) -> tuple[bytes, int]:
 RGB_WIDTH_SHARE = 0.02    # a high width taken for the split when this share of the pulses has it
 
 
+RGB_PACE = 0.25         # a bit's period within this share of the bit: it keeps the string's pace
+
+
 def rgb_led(ch: Channel, n: int, rate: float) -> dict:
     """A WS2812-like line (idle low, a bit = a high of T0H or T1H then a low, MSB first): frames between lows of
     more than 5 bit periods. The split between 0 and 1 is the widest gap between the highs' widths; when every high
     is alike, every bit is one kind: a 1 when the highs are over half the bit period."""
     st, w = pulses(ch, n, 1)
-    out = {"frames": [], "t0h": [], "t1h": [], "period": [], "resets": [], "pauses": []}
+    out = {"frames": [], "t0h": [], "t1h": [], "period": [], "resets": [], "pauses": [], "paced": []}
     if len(st) < 2:
         return out
     per = np.diff(st)
@@ -75,10 +78,14 @@ def rgb_led(ch: Channel, n: int, rate: float) -> dict:
     per_l = per.tolist()
     out["period"] = [(st_l[k], per_l[k]) for k in np.flatnonzero(inner).tolist()]
     out["pauses"] = [(st_l[k], per_l[k]) for k in np.flatnonzero(inner & (per > 2 * bit)).tolist()]
+    # each bit whose period to the next keeps the pace (within RGB_PACE of the bit): its high one of the string's
+    # two widths, not a piece of a high or a low a noise split (the rarer kind of bit counted of these: RgbLedPlugin)
+    paced = np.concatenate((inner & (np.abs(per / bit - 1) < RGB_PACE), [False]))
     for a, b in zip(bounds[:-1], bounds[1:]):
         bits = one[a:b].astype(int).tolist()
         data, left = _bytes(bits, lsb_first=False)
         out["frames"].append({"t": int(st[a]), "bits": int(b - a), "data": data.hex(), "leftover_bits": left})
+        out["paced"].append((int(paced[a:b].sum()), int((paced & one)[a:b].sum())))
         end = int(st[b - 1] + w[b - 1])
         nxt = int(st[b]) if b < len(st) else None
         if nxt is not None:

@@ -143,6 +143,13 @@
     クロストークの密な線の I2S・UART（Python の 82 + xtalk、Rust の 103・1007 + xtalk。取ったままの線をそのまま数えると
     直るが本物を壊す）、分周の線を選択・WS に取る読み（Python の divclk-14 の SPI、Rust の divclk-29 + xtalk の I2S）、
     Python の divclk-1004 + xtalk の JTAG の役目の誤り。
+    §81: rgb_led の少ない方のビットを列の速さを保つビットだけで数える、Python の宣言の SPI に Rust と同じ `single_window`、
+    UART の `divided` に取ったままの線も、TDM のフレームはスロット 32 まで（両エンジン。TDM の q をフレームの数からにする
+    版は audio を下げ、`divided` に掃除の見方を足す版は狙いを直さず戻した）。divclk の誤確定 Python 1 → 0・Rust 2 → 0、
+    誤有力 Python 5 → 2・Rust 4 → 2。§78 の調整用の組・segments・nack・odslow は誤りが増えない。確かめの組は誤有力
+    Python 21 → 20・Rust 14 → 13、divclk-holdout の誤有力 Python 5 → 4・Rust 2 → 0。残り: 58 + bounce の UART（バーストの
+    クロックの decoy）、Rust の 69 + xtalk の I2C、Python の 82 + xtalk 0.3:01 の I2S、Python の divclk-1009 の I2S の誤確定・
+    1004 + xtalk の JTAG・1046 + xtalk 0.3:01 の SPI と I2S。
   - Rust の mixed-128 + decimate 4（1 ビット数サンプルの I2C の 1 フレーム、clearance の掛け方の違い。今は Rust の
     役目の入れ替わった I2C の誤有力だけ、Python は主張なし）、Python の I2S の値（xtalk、跳ねが対でないときの作り直しの
     見方）、spixtalk-91 の MDIO 有力。

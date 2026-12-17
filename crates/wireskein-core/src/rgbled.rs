@@ -19,12 +19,15 @@ const T0H_MIN: f64 = 0.1; // a 0's high, this share of the bit at least
 const CUT_HIGH_S: f64 = 2e-6; // a capture begun inside a bit: its first fall within this
 const SAME_FRAMES: usize = 4; // frames of one length (a whole number of LEDs) for a dark string's evidence
 const WIDTH_SHARE: f64 = 0.02; // a high width taken for the split when this share of the pulses has it
+const PACE: f64 = 0.25; // a bit's period within this share of the bit: it keeps the string's pace
 
 struct Frame {
     t: i64,
     bits: usize,
     data: Vec<u8>,
     leftover: usize,
+    /// Its bits that keep the string's pace (the period to the next within PACE of the bit), and the 1s of them.
+    paced: (usize, usize),
 }
 
 struct Read {
@@ -89,11 +92,17 @@ fn decode(ch: &Channel) -> Option<Read> {
         r.period.extend(per[a..b - 1].iter().map(|&x| x as f64));
         let bits: Vec<u8> = one[a..b].iter().map(|&x| x as u8).collect();
         let (data, leftover) = to_bytes(&bits, false);
+        // (each bit whose period to the next, inside the frame, keeps the pace: its high one of the string's two
+        // widths, not a piece of a high or a low a noise split - the rarer kind of bit counted of these, in `read`)
+        let paced: Vec<usize> = (a..b - 1)
+            .filter(|&k| (per[k] as f64 / bit - 1.0).abs() < PACE)
+            .collect();
         r.frames.push(Frame {
             t: st[a],
             bits: b - a,
             data,
             leftover,
+            paced: (paced.len(), paced.iter().filter(|&&k| one[k]).count()),
         });
     }
     Some(r)
@@ -116,9 +125,11 @@ fn read(ch: &Channel, rate: f64, dg: i64, name: &str, raw: &[i64]) -> Option<Can
     };
     let whole = fr.iter().filter(|f| f.leftover == 0).count() as f64 / fr.len() as f64;
     let bits: usize = fr.iter().map(|f| f.bits).sum();
-    let data: Vec<u8> = fr.iter().flat_map(|f| f.data.iter().copied()).collect();
-    let ones: u32 = data.iter().map(|b| b.count_ones()).sum();
-    let nb = 8 * data.len() as u32;
+    // the rarer kind of bit's share (of the bits that keep the string's pace: a noise that splits a high or a low makes pieces of the other kind
+    // whose periods are a part of the bit - a clock divided with bounces at a tenth of its edges had 10 % of rarer
+    // bits, 0.6 % of them paced; rust plan notes §81, divclk-87 + bounce; Python's)
+    let nb: usize = fr.iter().map(|f| f.paced.0).sum();
+    let ones: usize = fr.iter().map(|f| f.paced.1).sum();
     let minor = ones.min(nb - ones) as f64 / nb.max(1) as f64;
     // a 1's high about twice a 0's, a 0's high a good part of the bit, a 1's inside its bit
     if !r.t0h.is_empty() && !r.t1h.is_empty() {
@@ -251,5 +262,31 @@ mod tests {
             .map(|f| f["data"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn split_highs_are_no_rarer_bits() {
+        // a clock of 1 us at 8 MS/s (4 ticks high, 4 low), one high in ten split by a bounce (high 1, low 1, high 2):
+        // read as 1s with a tenth of 0s, but those 0s' periods are a part of the bit; of the bits keeping the pace,
+        // nearly none is a 0 (divclk-87 + bounce, rust plan notes §81; Python's tests/test_divided_clock.py)
+        let mut e = vec![];
+        for k in 0..6000i64 {
+            let t = 4 + 8 * k;
+            if k % 10 == 3 {
+                e.extend([t, t + 1, t + 2, t + 4]);
+            } else {
+                e.extend([t, t + 4]);
+            }
+        }
+        let r = decode(&Channel::new("L", 0, &e)).expect("a reading");
+        let all: usize = r.frames.iter().map(|f| f.bits).sum();
+        let zeros: usize = r
+            .frames
+            .iter()
+            .map(|f| f.data.iter().map(|b| b.count_zeros() as usize).sum::<usize>())
+            .sum();
+        assert!(zeros * 20 > all, "{zeros} of {all}");
+        let (n, ones) = r.frames.iter().fold((0, 0), |a, f| (a.0 + f.paced.0, a.1 + f.paced.1));
+        assert!((n - ones) * 100 < n, "{} of {n}", n - ones);
     }
 }

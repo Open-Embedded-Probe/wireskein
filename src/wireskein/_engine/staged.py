@@ -156,6 +156,9 @@ class Ctx:
     cap: Capture
     tx: object          # Taxonomy
     sv: object          # Survey
+    # the capture as given, where `cap` is a view of it (a line with its pulses out: _async_at): scoring.divided
+    # looks at the line as captured as well
+    raw: Capture | None = None
 
 
 # ---------------- sync plugins ----------------
@@ -570,8 +573,11 @@ class UartPlugin:
         sync_off = float(np.clip((sync - UART_SYNC) / 0.3, 0, 1))
         # a line whose runs are of one length for each level, in bits, is a clock divided (a counter's bit, a pulse
         # train), framed as the same characters again and again whatever noise does to them: no UART (scoring.divided,
-        # rust plan notes §80)
-        dv = divided(pin.edges, u_main)
+        # rust plan notes §80); with the line as captured (merged only, as scoring.divided takes it) where the reading's
+        # view took pulses out: a view of pulses out to the bit moves a crosstalked divided line's edges as well (rust
+        # plan notes §81, divclk-103 + xtalk:0.3:01)
+        raw = c.raw.channel(rb.pin).edges if c.raw is not None and c.raw is not c.cap else None
+        dv = divided(pin.edges, u_main, raw)
         if dv < 1.0:
             m["divided"] = dv
         score = (framing * coverage * q(ok_n) * degenerate(v & 0xFF) * m["two_values"] * (1 - clock_off) * (1 - sync_off)
@@ -689,7 +695,7 @@ def _async_at(c, view_cap, g, k: int, rb, by_type, roots) -> int:
     blocks = typed.block_chars(view_cap, c.sv, rb)
     for p in by_type.get("chars", []):
         runs += 1
-        got = p.run(Ctx(view_cap, c.tx, c.sv), rb, blocks)
+        got = p.run(Ctx(view_cap, c.tx, c.sv, raw=c.cap), rb, blocks)
         for n in got:
             n.params["deglitch"] = k
             n.layers = {"blocks": rb, "chars": blocks}

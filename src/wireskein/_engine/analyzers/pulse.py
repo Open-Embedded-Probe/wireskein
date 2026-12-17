@@ -90,8 +90,13 @@ class RgbLedPlugin:
         # it; a string's colours have a tenth of the rarer kind or more
         # (counted in the frames read: a clock's spikes make pieces of a few bits whose highs are of the other kind,
         # 14 % of all the highs beside 3 % of the frames' bits; 2026-11-21, synth-mixed-nack-99 with spikes)
-        ones = int(np.unpackbits(np.frombuffer(data, np.uint8)).sum()) if data else 0
-        minor = min(ones, 8 * len(data) - ones) / max(1, 8 * len(data))
+        # (of the bits that keep the string's pace, the period to the next a bit's: a noise that splits a high or a
+        # low makes pieces of the other kind whose periods are a part of the bit - a clock divided with bounces at a
+        # tenth of its edges had 10 % of rarer bits, 0.6 % of them paced; rust plan notes §81, divclk-87 + bounce)
+        paced = [p for f, p in zip(r["frames"], r["paced"]) if f["bits"] >= 8]
+        n_paced = sum(n for n, _ in paced)
+        ones = sum(o for _, o in paced)
+        minor = min(ones, n_paced - ones) / max(1, n_paced)
         # a 1's high is about twice a 0's (WS2812 0.8 / 0.4 us, SK6812 0.6 / 0.3): a clock's highs of 3 and 4 samples
         # (7 a period, cut by the samples) are two kinds of width as well, a third apart (an MDIO's MDC at 1.7 MHz)
         if r["t0h"] and r["t1h"]:

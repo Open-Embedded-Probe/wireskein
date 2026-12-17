@@ -34,4 +34,5 @@ count_frames = true
 # data_held: each data line's bits sampled at a level it held a quarter period before the edge (crosstalk pulses at
 # the clock's edges on an aliased free clock hold none; a line changing no more often than the clock is let be:
 # rust plan notes §69)
-terms = ["select_boundary", "degenerate", "divided", "single_frame_penalty", "data_once_a_bit", "data_held"]   # provided by the core
+terms = ["select_boundary", "single_window", "degenerate", "divided", "single_frame_penalty", "data_once_a_bit",
+         "data_held"]   # provided by the core

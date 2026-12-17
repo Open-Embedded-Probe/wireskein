@@ -20,6 +20,7 @@ pub const ODD_SLOT: f64 = 0.6;
 pub const MIN_WORD: usize = 8;
 pub const TDM_SLOTS: [usize; 4] = [32, 24, 16, 8];
 pub const TDM_FRAME_MAX: usize = 1024;
+pub const TDM_SLOTS_MAX: usize = 32; // slots a TDM frame holds at most (TDM32 of 8-bit slots; Python's)
 pub const TDM_DISTINCT: usize = 4;
 pub const TDM_WORD_BITS: [usize; 6] = [8, 12, 16, 20, 24, 32];
 
@@ -376,9 +377,12 @@ fn read_tdm(t: &[i64], fs: &[u8], sd: &[u8], fs_edges: &[i64]) -> Option<Read> {
     // FS active for a bit (DSP mode A / B), a slot or half the frame (the usual shapes; a bit either way of a slot's or
     // the half's length): a pulse train of another duty, a PWM whose period by chance is near a whole number of bits,
     // frames nothing (audio-302: a PWM at 280.006 bits a period, active 18 bits, read as 35 slots of 8 bits beside the
-    // real FS of 8 slots of 32; Python's read_tdm usual_fs, rust plan notes §77)
+    // real FS of 8 slots of 32; Python's read_tdm usual_fs, rust plan notes §77); and a frame of TDM_SLOTS_MAX slots
+    // at most (a clock divided, 1000 bits a period, read as 125 slots of 8 bits beside the real FS: divclk-29 +
+    // xtalk:0.3, rust plan notes §81)
     let width = mh.min(ml);
-    let usual = width <= 2.0 || (width - slot as f64).abs() <= 1.0 || (width - frame as f64 / 2.0).abs() <= 1.0;
+    let usual = (width <= 2.0 || (width - slot as f64).abs() <= 1.0 || (width - frame as f64 / 2.0).abs() <= 1.0)
+        && n_slots <= TDM_SLOTS_MAX;
     let mut params = Map::new();
     params.insert("format".into(), json!("tdm"));
     params.insert("slot_bits".into(), json!(slot));
@@ -629,6 +633,28 @@ mod tests {
             let r = read_tdm(&t, &fs, &sd, &edges).expect("a TDM reading");
             assert_eq!(r.params["slot_bits"], json!(8), "{width}");
             assert_eq!(r.usual, usual, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_frame_of_more_slots_than_tdm_has_is_no_usual_one() {
+        // a clock divided, 1000 sampling edges a period, half of it active: TDM frames of 125 slots of 8 bits beside
+        // the real frame sync (divclk-29 + xtalk, rust plan notes §81; Python's TDM_SLOTS_MAX); 256 edges, 32 slots
+        // of 8 at most
+        for (period, usual) in [(1000usize, false), (256, true)] {
+            let t: Vec<i64> = (0..period * 6).map(|k| k as i64).collect();
+            let sd: Vec<u8> = (0..t.len()).map(|k| ((k * 7 + k / 5) % 3 == 0) as u8).collect();
+            let fs: Vec<u8> = (0..t.len()).map(|k| (k % period < period / 2) as u8).collect();
+            let edges: Vec<i64> = (1..fs.len())
+                .filter(|&k| fs[k] != fs[k - 1])
+                .map(|k| k as i64)
+                .collect();
+            let r = read_tdm(&t, &fs, &sd, &edges).expect("a TDM reading");
+            assert!(
+                r.params["slots_per_frame"].as_u64().unwrap() <= 32 || period == 1000,
+                "{period}"
+            );
+            assert_eq!(r.usual, usual, "{period} {:?}", r.params);
         }
     }
 
