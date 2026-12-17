@@ -74,13 +74,21 @@ pub fn lower(protocol: &str) -> &'static str {
     }
 }
 
-/// The frames a clocked bus read (RVSWD's and SWIO's DMI accesses, else its lower layer).
-pub fn frame_items<'a>(lay: &'a mut Map<String, Value>, protocol: &str) -> Option<&'a mut Vec<Value>> {
-    let k = if lay.get("dmi").is_some_and(|v| v.is_array()) {
+/// The layer of the frames a bus read frame by frame: RVSWD's and SWIO's DMI accesses, a UART's characters (each with
+/// its framing's `ok`: its bytes are those that framed), else its lower layer.
+pub fn frame_key(lay: &Map<String, Value>, protocol: &str) -> &'static str {
+    if lay.get("dmi").is_some_and(|v| v.is_array()) {
         "dmi"
+    } else if protocol == "uart" && lay.get("chars").is_some_and(|v| v.is_array()) {
+        "chars"
     } else {
         lower(protocol)
-    };
+    }
+}
+
+/// The frames a clocked bus read (`frame_key`).
+pub fn frame_items<'a>(lay: &'a mut Map<String, Value>, protocol: &str) -> Option<&'a mut Vec<Value>> {
+    let k = frame_key(lay, protocol);
     lay.get_mut(k).and_then(|v| v.as_array_mut())
 }
 

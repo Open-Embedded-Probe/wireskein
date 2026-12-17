@@ -76,6 +76,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         all: false,
         sections: false,
         section: None,
+        setup: None,
     })
     .unwrap();
     assert!(r.items.is_empty() && r.text().contains("no items"));
@@ -110,6 +111,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         all: true,
         sections: false,
         section: None,
+        setup: None,
     })
     .unwrap();
     assert_eq!(r.range, (0.0, 0.04096));
@@ -157,6 +159,7 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
         all: false,
         sections: false,
         section: None,
+        setup: None,
     })
     .unwrap();
     assert_eq!(w.range, (0.005, 0.015));
@@ -174,8 +177,39 @@ fn items_kept_in_the_file_worked_out_as_the_apps_do() {
             all: false,
             sections: false,
             section: None,
+            setup: None,
         })
         .is_err()
+    );
+    // the setup taken out to a file (`unzip -p`) and worked out on a recording that keeps none, then saved into it
+    let setup_file = dir.join("measures.json");
+    let bytes = std::fs::read(&path).unwrap();
+    let entry = wireskein_io::wsk::entry(&bytes, wireskein_io::markers::VIEW_MEASURES).unwrap();
+    std::fs::write(&setup_file, entry).unwrap();
+    let fresh = dir.join("b.wireskein");
+    wireskein_io::write::write(&fresh, &capture(), &[]).unwrap();
+    let setup = wireskein_view::measure_report::read_setup(&setup_file).unwrap();
+    let ask = |setup: Option<serde_json::Value>| Request {
+        path: &fresh,
+        part: 0,
+        from: None,
+        to: None,
+        providers: vec![],
+        all: false,
+        sections: false,
+        section: None,
+        setup,
+    };
+    let given = measure(&ask(Some(setup.clone()))).unwrap();
+    assert_eq!(given.items, r.items);
+    assert!(measure(&ask(None)).unwrap().items.is_empty());
+    wireskein_view::measure_report::save_setup(&fresh, &setup).unwrap();
+    assert_eq!(measure(&ask(None)).unwrap().items, r.items);
+    // not such a file: refused with its name
+    assert!(
+        wireskein_view::measure_report::read_setup(&path)
+            .unwrap_err()
+            .contains("not a wireskein-view-measures/1 file")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -221,6 +255,7 @@ fn each_section_the_recording_keeps_worked_out_over_its_window() {
         all: false,
         sections,
         section: None,
+        setup: None,
     };
     let r = measure(&req(true)).unwrap();
     assert!(r.is_by_section());

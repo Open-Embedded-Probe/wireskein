@@ -39,6 +39,7 @@ mod capture;
 mod files;
 mod measure;
 mod notes;
+mod summary;
 mod views;
 
 use std::process::ExitCode;
@@ -405,6 +406,29 @@ pub fn hint(text: Option<&str>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "protocols": names }))
 }
 
+/// The hints a recording keeps (`view/hints.json`, docs/wireskein-format.md §5.6: its `hints`); None when it keeps
+/// none (or not of a format this version reads).
+pub fn saved_hints(path: &std::path::Path) -> Option<serde_json::Value> {
+    let (_, data) = wireskein_io::markers::entries(path, "view/hints.json")
+        .ok()?
+        .into_iter()
+        .find(|(n, _)| n == "view/hints.json")?;
+    let v: serde_json::Value = serde_json::from_slice(&data).ok()?;
+    (v["format"] == "wireskein-view-hints/1" && v["hints"].is_object()).then(|| v["hints"].clone())
+}
+
+/// --hint as `hint` reads it, or `saved`: the hints the recording keeps (`saved_hints`), none when it keeps none
+/// (said on stderr: the analysis goes on unnarrowed).
+pub fn hint_or_saved(text: Option<&str>, path: &std::path::Path) -> Result<serde_json::Value, String> {
+    if text != Some("saved") {
+        return hint(text);
+    }
+    Ok(saved_hints(path).unwrap_or_else(|| {
+        eprintln!("note: no saved hints in {}", path.display());
+        serde_json::Value::Null
+    }))
+}
+
 /// The hints `hint` read, as the document gives them: JSON in its own keys' order.
 pub fn hint_j(text: Option<&str>, hints: &serde_json::Value) -> wireskein_io::j::J {
     let body = match text.and_then(|t| t.strip_prefix('@')) {
@@ -420,7 +444,7 @@ pub fn hint_j(text: Option<&str>, hints: &serde_json::Value) -> wireskein_io::j:
 
 fn help() {
     println!(
-        "usage: {PROG} [--version] {{analyze,decode,segments,verify,survey,convert,info,states,annotate,align,note,attach,capture,measure}} ..."
+        "usage: {PROG} [--version] {{analyze,decode,segments,verify,survey,convert,info,states,annotate,align,note,attach,capture,measure,summary}} ..."
     );
     println!();
     println!("WireSkein's command line in Rust: the subcommands of `wireskein` with the same arguments and output.");
@@ -432,10 +456,53 @@ fn help() {
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.
+/// A directory removed when let go (`verify --checks`' run of its own).
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `verify --checks`: JSON or @FILE, an array of checks or {"checks": [...]} (run format §2.3; Python's `_checks`).
+fn checks_of(text: &str) -> Result<wireskein_verify::J, String> {
+    use wireskein_verify::J;
+    let text = match text.strip_prefix('@') {
+        Some(f) => {
+            std::fs::read_to_string(f).map_err(|e| wireskein_io::attach::os_error(&e, std::path::Path::new(f)))?
+        }
+        None => text.to_string(),
+    };
+    let doc = J::parse(&text).map_err(|_| "argument --checks: not JSON".to_string())?;
+    let doc = match doc.get("checks") {
+        J::List(_) if matches!(doc, J::Dict(_)) => doc.get("checks").clone(),
+        _ => doc,
+    };
+    match &doc {
+        J::List(cs)
+            if cs
+                .iter()
+                .all(|c| matches!(c, J::Dict(_)) && c.get("kind").s().is_some()) =>
+        {
+            Ok(doc)
+        }
+        _ => Err(r#"argument --checks: not a list of checks ([{"kind": ...}, ...] or {"checks": [...]})"#.into()),
+    }
+}
+
 fn verify_cmd(args: &[String]) -> ExitCode {
     let takes = Takes {
-        values: &["--json", "--junit"],
-        flags: &["--log", "--allow-unchecked", "--mark", "-v", "--verbose"],
+        values: &["--json", "--junit", "--checks", "--suite"],
+        flags: &[
+            "--log",
+            "--allow-unchecked",
+            "--mark",
+            "-v",
+            "--verbose",
+            "-q",
+            "--quiet",
+        ],
         lists: &[],
     };
     let a = match Args::parse(args, &takes) {
@@ -448,19 +515,49 @@ fn verify_cmd(args: &[String]) -> ExitCode {
     let run = std::path::Path::new(run);
     // (a protocol of one's own checked with the definitions directories' tables, as Python's verify reads them)
     wireskein_verify::decoded::set_protocol_tables(defs().tables.clone());
-    let mut rep = match wireskein_verify::verify(run) {
+    // one capture against a list of checks: a run of its own in a directory let go after
+    let mut tmp = None;
+    let at = match a.get("--checks") {
+        None => run.to_path_buf(),
+        Some(text) => {
+            if run.is_dir() || run.file_name().is_some_and(|n| n == "run.json") {
+                return usage_error("verify", "argument --checks: give a capture file, not a run");
+            }
+            if !run.is_file() {
+                return fail("verify", &format!("{}: no such file", run.display()));
+            }
+            let checks = match checks_of(text) {
+                Ok(c) => c,
+                Err(e) => return fail("verify", &e),
+            };
+            let dir = std::env::temp_dir().join(format!("wireskein-verify-{}", std::process::id()));
+            if let Err(e) = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|_| wireskein_verify::checks_run(run, &checks, &dir))
+            {
+                return fail("verify", &e);
+            }
+            tmp = Some(TempDir(dir.clone()));
+            dir
+        }
+    };
+    let mut rep = match wireskein_verify::verify(&at) {
         Ok(r) => r,
         Err(e) => return fail("verify", &e.to_string()),
     };
     if a.has("--mark")
-        && let Err(e) = wireskein_verify::mark(run, &rep)
+        && let Err(e) = wireskein_verify::mark(&at, &rep)
     {
         return fail("verify", &e.to_string());
+    }
+    if tmp.take().is_some() {
+        wireskein_verify::as_capture(&mut rep, run);
     }
     if !a.has("--log") {
         rep.remove("log");
     }
-    for line in wireskein_verify::lines(&rep, true, a.has("-v") || a.has("--verbose")) {
+    let quiet = a.has("-q") || a.has("--quiet");
+    for line in wireskein_verify::lines(&rep, !quiet, a.has("-v") || a.has("--verbose")) {
         println!("{line}");
     }
     println!("{}", wireskein_verify::summary_line(&rep));
@@ -479,7 +576,7 @@ fn verify_cmd(args: &[String]) -> ExitCode {
         return fail("verify", &e);
     }
     if let Some(f) = a.get("--junit")
-        && let Err(e) = write(f, wireskein_verify::junit(&rep, allow))
+        && let Err(e) = write(f, wireskein_verify::junit(&rep, allow, a.get("--suite")))
     {
         return fail("verify", &e);
     }
@@ -552,6 +649,7 @@ fn main() -> ExitCode {
         "convert" => files::convert(rest),
         "info" => files::info(rest),
         "measure" => measure::measure(rest),
+        "summary" => summary::summary(rest),
         "note" => notes::note(rest),
         "attach" => notes::attach(rest),
         "capture" => capture::capture(rest),
@@ -563,7 +661,7 @@ fn main() -> ExitCode {
             "",
             &format!(
                 "argument cmd: invalid choice: {} (choose from analyze, decode, segments, verify, survey, convert, \
-                 info, states, annotate, align, note, attach, capture, measure)",
+                 info, states, annotate, align, note, attach, capture, measure, summary)",
                 wireskein_io::j::py_str_repr(cmd)
             ),
         ),

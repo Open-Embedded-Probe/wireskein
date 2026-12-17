@@ -1081,7 +1081,59 @@ fn quoteattr(s: &str) -> String {
 }
 
 /// JUnit XML: ng a failure, unchecked a failure (skipped when allowed), measured passed with its values.
-pub fn junit(rep: &J, allow_unchecked: bool) -> String {
+/// The JUnit test suite's default name: `wireskein verify NAME`, NAME the run's directory's (or the capture's) own
+/// name, not the path it was given by (Python's `suite_name`).
+pub fn suite_name(rep: &J) -> String {
+    let run = rep.get("run").s().unwrap_or("");
+    let name = Path::new(run)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| run.to_string());
+    format!("wireskein verify {name}")
+}
+
+/// A run (in the directory `into`) that checks one capture file against a list of checks (run format §2.3): one
+/// section named after the file's stem, the capture in it by its absolute path (Python's `checks_run`). `verify` on
+/// it, then `as_capture`, gives `verify CAPTURE --checks`.
+pub fn checks_run(capture: &Path, checks: &J, into: &Path) -> Result<(), String> {
+    let stem = capture
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let full = std::path::absolute(capture).map_err(|e| format!("{}: {e}", capture.display()))?;
+    let line = |ns: i64, text: String| jd! {"host_ns" => ns, "src" => "marker", "text" => text};
+    let doc = jd! {
+        "format" => "wireskein-run/1",
+        "meta" => J::Dict(vec![]),
+        "log" => J::List(vec![line(0, format!("# {stem}")), line(2, "#".into())]),
+        "captures" => J::List(vec![jd! {"file" => full.display().to_string(), "host_ns" => 1i64,
+                                        "channels" => J::List(vec![]), "path" => stem.clone()}]),
+        "expect" => J::Dict(vec![(stem, jd! {"checks" => checks.clone()})])
+    };
+    std::fs::write(into.join("run.json"), doc.dumps()).map_err(|e| format!("{}: {e}", into.display()))
+}
+
+/// A report of `checks_run`'s run told of the capture as it was given: `run` and each result's capture.
+pub fn as_capture(rep: &mut J, capture: &Path) {
+    let full = std::path::absolute(capture)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let given = py_path(capture);
+    rep.set("run", J::from(given.as_str()));
+    if let Some(J::List(rs)) = rep.get_mut("results") {
+        for r in rs {
+            if let Some(c) = r.get("capture").s()
+                && let Some(rest) = c.strip_prefix(full.as_str())
+            {
+                let c = format!("{given}{rest}");
+                r.set("capture", J::from(c.as_str()));
+            }
+        }
+    }
+}
+
+/// JUnit XML (`suite`: the test suite's name; None: `suite_name`).
+pub fn junit(rep: &J, allow_unchecked: bool, suite: Option<&str>) -> String {
     let rs = rep.get("results").list();
     let is_fail = |r: &J| {
         let s = r.get("status").s().unwrap_or("");
@@ -1090,7 +1142,7 @@ pub fn junit(rep: &J, allow_unchecked: bool) -> String {
     let is_skip = |r: &J| r.get("status").s() == Some("unchecked") && allow_unchecked;
     let mut out = vec![format!(
         "<testsuite name={} tests=\"{}\" failures=\"{}\" skipped=\"{}\">",
-        quoteattr(&format!("wireskein verify {}", rep.get("run").s().unwrap_or(""))),
+        quoteattr(&suite.map_or_else(|| suite_name(rep), String::from)),
         rs.len(),
         rs.iter().filter(|r| is_fail(r)).count(),
         rs.iter().filter(|r| is_skip(r)).count()

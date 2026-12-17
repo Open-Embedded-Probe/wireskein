@@ -3,7 +3,9 @@
     wireskein analyze CAPTURE [--mode final|all|select] [--select PATH ...]
                               [--hint JSON|@file.json] [--alternatives] [--out FILE]
     wireskein segments CAPTURE [--results] [--markers JSON]
-    wireskein verify RUN_DIR [--junit FILE] [--json FILE]
+    wireskein verify RUN_DIR [--junit FILE] [--json FILE] [--quiet] [--suite NAME]
+    wireskein verify CAPTURE --checks JSON|@FILE [...]   one capture against a list of checks
+    wireskein summary FILE|RUN_DIR [--json] [--part K] [--hint JSON|@FILE|saved]
     wireskein convert IN OUT            (WireSkein / .sr / VCD -> WireSkein, or .sr / VCD by the name)
     wireskein capture --source oep:PORT|sigrok:DRIVER --channels NAME=ID,... --rate 20M --samples 1M
                       [--trigger NAME:rise|fall|both|high|low | NAME:rise|fall|high|low:VOLTS] [--pretrigger N]
@@ -12,7 +14,7 @@
                       (--post N|T | --samples N) [--segments K (0: until --duration)] [--duration T] -o OUT
     wireskein info FILE.wireskein       channels, rates, metadata, attachments, notes
     wireskein measure FILE|RUN_DIR [--part K] [--from S] [--to S] [--sections] [--section GLOB]
-                      [--measures FILE.py] [--json] [--all]
+                      [--measures FILE.py] [--setup FILE [--save]] [--json] [--all]
                                         the items of one's own of view/measures.json worked out (as the apps);
                                         by section the window from each one's start; exit 1 when a limit fails
     wireskein gui [FILE | DIR] [--port N] [--no-browser]   the web app in the browser (localhost only)
@@ -55,7 +57,7 @@ from ._engine import export, markers
 
 
 HINT_HELP = ('protocols to try: names ("rvswd", "uart,spi"), or JSON ({"protocols": [...], "pins": {pin: {"protocol", '
-             '"role", "baud"}}, ...}), or @file.json')
+             '"role", "baud"}}, ...}), or @file.json, or saved (the hints the recording keeps, view/hints.json)')
 
 
 def parse_hint(text: str | None) -> dict | None:
@@ -95,8 +97,11 @@ def measure_cmd(args) -> None:
     `wireskein-rs measure` gives them (the same code: wireskein._core.measure_file)."""
     from . import _rust
     files = args.measures or [p for p in os.environ.get("WIRESKEIN_MEASURES", "").split(os.pathsep) if p]
+    if args.save and args.setup is None:
+        args.parser.error("argument --save: give --setup FILE")
     js, text, failed = _rust.core().measure_file(str(args.file), args.part, args.start, args.end, files,
-                                                 sys.executable, args.all, args.sections, args.section)
+                                                 sys.executable, args.all, args.sections, args.section,
+                                                 None if args.setup is None else str(args.setup), args.save)
     out = js if args.json or args.all else text
     if args.out and args.out != "-":
         Path(args.out).write_text(out, encoding="utf-8")
@@ -247,13 +252,16 @@ def decode_cmd(args) -> None:
         doc = decode_file(args.capture, spec, args.split, _pins(args.pins), args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
         sys.exit(f"wireskein decode: {e}")
-    _warn_undersampled(doc, [b for p in doc.get("parts", []) for b in p.get("buses", [])])
+    lost = _incomplete(args.capture, doc)
+    _warn(doc, "buses")
     text = export.dumps(doc)
     if args.out:
         args.out.write_text(text)
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     else:
         print(text)
+    if lost:                     # a capture that lost data: its document written all the same, the exit 1
+        sys.exit(1)
 
 
 def _upper_checks(r: dict) -> str:
@@ -261,65 +269,142 @@ def _upper_checks(r: dict) -> str:
     return f", {r.get('upper_broken', 0)} of {r['upper_checked']} upper checks failed" if r.get("upper_checked") else ""
 
 
-def _warn_undersampled(doc: dict, items: list) -> None:
-    """How each bus (decode) or claim (analyze) read, a line each on stderr, and what to do when it did not read
-    well: a clock too fast for the rate (capture faster), or noise (docs/capturing.md)."""
-    for x in items:
-        r = x.get("reading")
-        name = f"{x['protocol']}({', '.join(f'{k}={v}' for k, v in (x.get('pins') or x.get('roles') or {}).items())})"
-        ru = x.get("roles_unknown")
-        if ru:
-            print(f"{name}: {', '.join(ru['given'])} not a role of {x['protocol']} (its roles: "
-                  f"{', '.join(ru['roles'])})", file=sys.stderr)
-        if not r:
-            if x.get("decoded") is False:
-                print(f"{name}: not read", file=sys.stderr)        # a bus the spec names: said, never left out
+def _require(text: str) -> tuple[str, list]:
+    """--require "i2c(scl=SCL,sda=SDA)" or "uart": a bus required, (protocol, [(role, line), ...])."""
+    import re
+    bad = argparse.ArgumentTypeError(f"not PROTOCOL or PROTOCOL(ROLE=LINE,...): {text!r}")
+    m = re.fullmatch(r"\s*(\w+)\s*(?:\((.*)\))?\s*", text)
+    if not m:
+        raise bad
+    roles = []
+    for kv in (x.strip() for x in (m.group(2) or "").split(",")):
+        if not kv:
             continue
-        if "frames" not in r:                   # a reading of its framing only (I2C, UART: decode.read_fit)
-            line = f"{name}: {r['fit']} of {r['framed']} frames fit" if "framed" in r else f"{name}:"
-            print(line + _upper_checks(r), file=sys.stderr)
-            continue
-        line = f"{name}: {r['frames']} frames read, {r['ok']} ok"
-        line += "".join(f", {r[k]} {w}" for k, w in (("unanswered", "unanswered"),
-                                                       ("restored", "with a lost clock restored"),
-                                                       ("repaired", "with glitch clocks dropped")) if r.get(k))
-        line += _upper_checks(r)
-        if "unread" in r:
-            line += f"; {r['unread']} stretches unread ({r['unread_edges']} changes)" if r["unread"] else \
-                "; nothing unread"
-        print(line, file=sys.stderr)
-        us = x.get("undersampled")
+        k, sep, v = kv.partition("=")
+        if not sep or not re.fullmatch(r"\w+", k.strip()) or not v.strip():
+            raise bad
+        roles.append((k.strip(), v.strip()))
+    return m.group(1), roles
+
+
+def _missing(doc: dict, required: list) -> list[str]:
+    """The buses required that a part read does not have (a claim of the protocol, confirmed or likely, on the lines
+    given), as stderr says them."""
+    out = []
+    for p in doc.get("parts", []):
+        for proto, roles in required:
+            if not any(c.get("protocol") == proto and c.get("verdict") in ("confirmed", "likely")
+                       and all((c.get("roles") or {}).get(r) == line for r, line in roles)
+                       for c in p.get("claims", [])):
+                name = f"{proto}({', '.join(f'{r}={line}' for r, line in roles)})" if roles else proto
+                out.append(f"wireskein analyze: required bus not found: {name} in part {p.get('part')}")
+    return out
+
+
+def _counts(x: dict) -> str:
+    """The items of a claim's or bus's result, a layer each: "2 transactions", "20 lines" ("nothing": none)."""
+    out = []
+    for k, v in (x.get("result") or {}).items():
+        if isinstance(v, list):
+            out.append(f"{len(v)} {k}")
+        elif isinstance(v, dict):
+            s = v["s"] if "s" in v else v.get("t")
+            if isinstance(s, list):
+                out.append(f"{len(s)} {k}")
+    return ", ".join(out) or "nothing"
+
+
+def _body(x: dict, split: bool) -> str:
+    """How a claim or bus read, after its name: its frames that fit, or read and ok, with what it did not read; a part
+    read in pieces without a reading, its items and the pieces (empty: nothing to tell but its upper checks)."""
+    r = x.get("reading")
+    if not r:
+        if not split:
+            return ""
+        us, s = x.get("uninterpreted_summary"), _counts(x)
+        if x.get("fit_pieces"):
+            s += f" read in {len(x['fit_pieces'])} pieces"
         if us:
-            print(f"  speed: {us['frames']} frames at a clock too fast for {us['rate_hz'] / 1e6:g} MS/s (period "
-                  f"{us['period_ns']:g} ns, high {us['high_ns']:g} ns, low {us['low_ns']:g} ns): a clock may fall "
-                  f"between samples; capture at {us['least_rate_hz'] / 1e6:g} MS/s at least, "
-                  f"{us['best_rate_hz'] / 1e6:g} MS/s best (docs/capturing.md §2)", file=sys.stderr)
-            for g in x.get("clock_speeds", []):
-                print(f"    {g['freq_hz'] / 1e6:.3g} MHz (high {g['high_ns']:g} ns, low {g['low_ns']:g} ns): "
-                      f"{g['frames']} frames, ticks {g['s']}..{g['e']}" + ("" if g["rate_ok"] else ", too fast"),
-                      file=sys.stderr)
-        if r.get("same_sample"):
-            print(f"  waveform: SDA changed in the same sample as an SCL edge {r['same_sample']} times (setup or hold "
-                  f"under a sample): it may read as a START or STOP that is not there; the controller's waveform, or "
-                  f"a rate too low for it", file=sys.stderr)
-        filt = (f"; the probe's glitch filter of {r['glitch_filter_ns']} ns can lock up or oscillate on slow, noisy "
-                f"edges" if r.get("glitch_filter_ns") else "")
-        for s in r.get("stopped", []):
-            print(f"  line: {s['line']} stopped changing at tick {s['tick']}, while the bus's other lines changed "
-                  f"{s['others_after']} times more (an input stuck or a line come loose{filt})", file=sys.stderr)
-        osc: dict = {}
-        for s in r.get("oscillating", []):
-            osc.setdefault(s["line"], []).append(s)
-        for line, ss in osc.items():
-            span = (f"from tick {ss[0]['s']} to {ss[0]['e']}" if len(ss) == 1 else
-                    f"{len(ss)} times, first from tick {ss[0]['s']}")
-            print(f"  line: {line} oscillates, {sum(s['changes'] for s in ss)} changes a sample or two apart, {span}"
-                  f"{filt}", file=sys.stderr)
-        if r.get("noisy"):
-            what = [f"{r['glitch_share']:.1%} of the clock's changes are glitches"] if r.get("glitch_share") else []
-            what += [f"{v:.1%} of {k}'s are ringing" for k, v in (r.get("ringing_share") or {}).items() if v]
-            print(f"  noise: {', '.join(what)} (read past where it could be; a reflection, a neighbouring line "
-                  f"picked up, or a ground far away: docs/capturing.md §3)", file=sys.stderr)
+            s += f"; {us['count']} stretches unread ({us['edges']} changes)" if us.get("count") else "; nothing unread"
+        return s
+    if "frames" not in r:                   # a reading of its framing only (I2C, UART: decode.read_fit)
+        return (f"{r['fit']} of {r['framed']} frames fit" if "framed" in r else "") + _upper_checks(r)
+    line = f"{r['frames']} frames read, {r['ok']} ok"
+    line += "".join(f", {r[k]} {w}" for k, w in (("unanswered", "unanswered"),
+                                                   ("restored", "with a lost clock restored"),
+                                                   ("repaired", "with glitch clocks dropped")) if r.get(k))
+    line += _upper_checks(r)
+    if "unread" in r:
+        line += f"; {r['unread']} stretches unread ({r['unread_edges']} changes)" if r["unread"] else "; nothing unread"
+    return line
+
+
+def _warn(doc: dict, key: str) -> None:
+    """How each bus (decode, key "buses") or claim (analyze, "claims") of each part read, a line each on stderr (with
+    its verdict; `part K: ` before it when the capture has several parts or the part was read in pieces; within a
+    window, the items in it and then how the part read), and what to do when it did not read well: a clock too fast
+    for the rate (capture faster), or noise (docs/capturing.md)."""
+    many = ((doc.get("capture") or {}).get("parts") or 1) > 1
+    for p in doc.get("parts", []):
+        split = "split" in p
+        prefix = f"part {p.get('part')}: " if many or split else ""
+        for x in p.get(key, []):
+            _warn_one(x, prefix, "window" in p, split)
+
+
+def _warn_one(x: dict, prefix: str, window: bool, split: bool) -> None:
+    r = x.get("reading")
+    name = (f"{prefix}{x['protocol']}("
+            f"{', '.join(f'{k}={v}' for k, v in (x.get('pins') or x.get('roles') or {}).items())})")
+    ru = x.get("roles_unknown")
+    if ru:
+        print(f"{name}: {', '.join(ru['given'])} not a role of {x['protocol']} (its roles: "
+              f"{', '.join(ru['roles'])})", file=sys.stderr)
+    if not r and x.get("decoded") is False:
+        print(f"{name}: not read", file=sys.stderr)        # a bus the spec names: said, never left out
+        return
+    if not r and not split:
+        return
+    verdict = x.get("verdict") if "verdict" in x else (x.get("fit") or {}).get("verdict")
+    head = f"{name} {verdict}" if isinstance(verdict, str) else name
+    b = _body(x, split)
+    if window:
+        b = f"{_counts(x)} in the window" + (f"; over the part: {b}" if b else "")
+    print(f"{head}:{b}" if not b or b.startswith(",") else f"{head}: {b}", file=sys.stderr)
+    if not r or "frames" not in r:          # (a reading of its framing only tells no more)
+        return
+    us = x.get("undersampled")
+    if us:
+        print(f"  speed: {us['frames']} frames at a clock too fast for {us['rate_hz'] / 1e6:g} MS/s (period "
+              f"{us['period_ns']:g} ns, high {us['high_ns']:g} ns, low {us['low_ns']:g} ns): a clock may fall "
+              f"between samples; capture at {us['least_rate_hz'] / 1e6:g} MS/s at least, "
+              f"{us['best_rate_hz'] / 1e6:g} MS/s best (docs/capturing.md §2)", file=sys.stderr)
+        for g in x.get("clock_speeds", []):
+            print(f"    {g['freq_hz'] / 1e6:.3g} MHz (high {g['high_ns']:g} ns, low {g['low_ns']:g} ns): "
+                  f"{g['frames']} frames, ticks {g['s']}..{g['e']}" + ("" if g["rate_ok"] else ", too fast"),
+                  file=sys.stderr)
+    if r.get("same_sample"):
+        print(f"  waveform: SDA changed in the same sample as an SCL edge {r['same_sample']} times (setup or hold "
+              f"under a sample): it may read as a START or STOP that is not there; the controller's waveform, or "
+              f"a rate too low for it", file=sys.stderr)
+    filt = (f"; the probe's glitch filter of {r['glitch_filter_ns']} ns can lock up or oscillate on slow, noisy "
+            f"edges" if r.get("glitch_filter_ns") else "")
+    for s in r.get("stopped", []):
+        print(f"  line: {s['line']} stopped changing at tick {s['tick']}, while the bus's other lines changed "
+              f"{s['others_after']} times more (an input stuck or a line come loose{filt})", file=sys.stderr)
+    osc: dict = {}
+    for s in r.get("oscillating", []):
+        osc.setdefault(s["line"], []).append(s)
+    for line, ss in osc.items():
+        span = (f"from tick {ss[0]['s']} to {ss[0]['e']}" if len(ss) == 1 else
+                f"{len(ss)} times, first from tick {ss[0]['s']}")
+        print(f"  line: {line} oscillates, {sum(s['changes'] for s in ss)} changes a sample or two apart, {span}"
+              f"{filt}", file=sys.stderr)
+    if r.get("noisy"):
+        what = [f"{r['glitch_share']:.1%} of the clock's changes are glitches"] if r.get("glitch_share") else []
+        what += [f"{v:.1%} of {k}'s are ringing" for k, v in (r.get("ringing_share") or {}).items() if v]
+        print(f"  noise: {', '.join(what)} (read past where it could be; a reflection, a neighbouring line "
+              f"picked up, or a ground far away: docs/capturing.md §3)", file=sys.stderr)
 
 
 def _load_for_decoding(path, args):
@@ -340,10 +425,13 @@ def survey_cmd(args) -> None:
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
         sys.exit(f"wireskein survey: {e}")
     text = export.dumps(doc)
+    lost = _incomplete(args.capture)
     if args.out:
         args.out.write_text(text)
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     print(text if args.json else "\n".join(survey.text(doc)))
+    if lost:
+        sys.exit(1)
 
 
 def _pins(text) -> list[str] | None:
@@ -367,7 +455,7 @@ def _seconds(text: str) -> float:
 
 def annotate_cmd(args) -> None:
     from . import annotate
-    hints = parse_hint(args.hint)
+    hints = hint_or_saved(args.hint, args.file)
     th = _thresholds(getattr(args, "threshold", None))
     from . import _rust
     if th and _rust.annotates(args.file, hints, None):        # WIRESKEIN_RUST=annotate (wireskein._rust)
@@ -619,6 +707,72 @@ def _loss_lines(raw: dict) -> list[str]:
     return out
 
 
+def _incomplete(path, doc: dict | None = None) -> bool:
+    """A recording that lost data said on stderr as `capture` says it (its INCOMPLETE lines: from its header, else
+    from what its document says); whether it did."""
+    from . import _fileformat as fileformat
+    lines = []
+    if fileformat.sniff(path) == "wireskein":
+        raw = fileformat.read_header(path)
+        if raw.get("complete") is False:
+            lines = _loss_lines(raw)
+    elif doc and (doc.get("capture") or {}).get("complete") is False:
+        lines = _loss_lines({"lost": doc["capture"].get("lost") or [], "parts": doc.get("parts") or []})
+    for line in lines:
+        print(line, file=sys.stderr)
+    return bool(lines)
+
+
+def saved_hints(path) -> dict | None:
+    """The hints a recording keeps (view/hints.json, docs/wireskein-format.md §5.6: its `hints`); None when it keeps
+    none (or not of a format this version reads)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            v = json.loads(z.read("view/hints.json"))
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+        return None
+    ok = isinstance(v, dict) and v.get("format") == "wireskein-view-hints/1" and isinstance(v.get("hints"), dict)
+    return v["hints"] if ok else None
+
+
+def hint_or_saved(text: str | None, path) -> dict | None:
+    """--hint as parse_hint reads it, or `saved`: the hints the recording keeps, none when it keeps none (said on
+    stderr: the analysis goes on unnarrowed)."""
+    if text != "saved":
+        return parse_hint(text)
+    h = saved_hints(path)
+    if h is None:
+        print(f"note: no saved hints in {path}", file=sys.stderr)
+    return h
+
+
+def summary_cmd(args) -> None:
+    """A recording analysed (final mode) or a test run verified, summarised (wireskein-summary/1)."""
+    from . import summary
+    target = args.target
+    run = target if target.is_dir() else target.parent if target.name == "run.json" else None
+    if run is not None:
+        from . import verify
+        s = summary.of_report(verify.verify(run))
+    else:
+        rec = summary.rec_of(target)
+        n, k = len(rec["ticks"]), args.part or 0
+        if k >= max(n, 1):
+            raise ValueError(f"{target}: no part {k} ({n} parts)")
+        hints = hint_or_saved(args.hint, target)
+        from .decode import analyze_file
+        doc = analyze_file(target, hints, "final", [], False, "protocol", args.window, None, None, False, {},
+                           k if n > 1 else None, None, None, None)
+        r = summary.recording(target.name, rec["tick_hz"], rec["ticks"][k] if rec["ticks"] else 0, n, k,
+                              rec["channels"][k] if rec["channels"] else [], rec["lost"])
+        s = summary.of_document(r, doc)
+    if s.get("recording") and not s["recording"]["complete"]:
+        _incomplete(target)
+    print(export.dumps(s) if args.json else "\n".join(summary.text(s)))
+    if summary.failed(s, args.allow_unchecked):
+        sys.exit(1)
+
+
 def _link_line(link: dict) -> str:
     """How the probe's link went: the rate in force and the trials, the open and the read (meta.probe.link)."""
     parts = []
@@ -746,7 +900,7 @@ def convert(args) -> None:
 
 
 def segments(args) -> None:
-    hints = parse_hint(args.hint)
+    hints = hint_or_saved(args.hint, args.capture)
     from . import _rust
     if _rust.segments_runs(args.capture, hints):              # WIRESKEIN_RUST=segments (wireskein._rust)
         doc = _rust.segments_file(args.capture, hints, _thresholds(getattr(args, "threshold", None)),
@@ -775,15 +929,47 @@ def segments(args) -> None:
         print(text)
 
 
+def _checks(text: str) -> list:
+    """`verify --checks`: JSON or @FILE, an array of checks or {"checks": [...]} (run format §2.3)."""
+    if text.startswith("@"):
+        try:
+            text = Path(text[1:]).read_text(encoding="utf-8")
+        except OSError as e:
+            raise ValueError(str(e)) from None
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError:
+        raise ValueError("argument --checks: not JSON") from None
+    if isinstance(doc, dict) and isinstance(doc.get("checks"), list):
+        doc = doc["checks"]
+    if not isinstance(doc, list) or not all(isinstance(c, dict) and isinstance(c.get("kind"), str) for c in doc):
+        raise ValueError('argument --checks: not a list of checks ([{"kind": ...}, ...] or {"checks": [...]})')
+    return doc
+
+
 def verify_cmd(args) -> None:
     from . import verify
-    rep = verify.verify(args.run, mark=args.mark)
+    if args.checks is not None:                  # one capture against a list of checks: a run of its own
+        if args.run.is_dir() or args.run.name == "run.json":
+            args.parser.error("argument --checks: give a capture file, not a run")
+        if not args.run.is_file():
+            sys.exit(f"wireskein verify: {args.run}: no such file")
+        try:
+            checks = _checks(args.checks)
+        except ValueError as e:
+            sys.exit(f"wireskein verify: {e}")
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="wireskein-verify-") as d:
+            rep = verify.as_capture(verify.verify(verify.checks_run(args.run, checks, d), mark=args.mark), args.run)
+    else:
+        rep = verify.verify(args.run, mark=args.mark)
     if not args.log:
         rep.pop("log")
-    for line in verify.lines(rep, ok=True, notices=args.verbose):
+    for line in verify.lines(rep, ok=not args.quiet, notices=args.verbose):
         print(line)
     print(verify.summary_line(rep))
-    for f, text in ((args.json, lambda: verify.dumps(rep)), (args.junit, lambda: verify.junit(rep, args.allow_unchecked))):
+    for f, text in ((args.json, lambda: verify.dumps(rep)),
+                    (args.junit, lambda: verify.junit(rep, args.allow_unchecked, args.suite))):
         if f is None:
             continue
         if str(f) == "-":                                   # stdout, after the lines (as wireskein-rs)
@@ -826,6 +1012,10 @@ def main() -> None:
                    "--window / --segment when there are several")
     a.add_argument("--events", action="store_true",
                    help="with --segment: include text lines as events (always included in --mode all)")
+    a.add_argument("--require", action="append", type=_require, default=None, metavar="PROTOCOL[(ROLE=LINE,...)]",
+                   help="a bus that must be found in every part read (a claim confirmed or likely, on those lines when "
+                        "given); one not found is said on stderr and the exit is 1, the document written all the same "
+                        "(repeatable)")
     dc = sub.add_parser("decode", help="decode the buses a spec names with exactly those roles (wireskein-analysis/1)")
     dc.add_argument("capture", type=Path)
     dc.add_argument("--spec", required=True, metavar="JSON",
@@ -846,7 +1036,13 @@ def main() -> None:
     sg.add_argument("--events", action="store_true", help="include text lines (commands, responses, child markers) as events")
     sg.add_argument("--out", type=Path, default=None)
     vf = sub.add_parser("verify", help="check a recorded run (wireskein.runlog) against its expectations")
-    vf.add_argument("run", type=Path, help="run directory with run.json")
+    vf.add_argument("run", type=Path, help="run directory with run.json, or a capture file with --checks")
+    vf.add_argument("--checks", default=None, metavar="JSON|@FILE",
+                    help='check this capture file against these checks (an array, or {"checks": [...]}; run '
+                         'format 2.3): one section named after the file')
+    vf.add_argument("-q", "--quiet", action="store_true", help="only the results that are not OK, and the summary line")
+    vf.add_argument("--suite", default=None, metavar="NAME",
+                    help="the JUnit test suite's name (default: wireskein verify and the run's own name)")
     vf.add_argument("--junit", type=Path, default=None, help="also write JUnit XML; - for stdout")
     vf.add_argument("--json", type=Path, default=None, help="write the full report (with measured values); - for stdout")
     vf.add_argument("--log", action="store_true", help="include the host log (markers, commands, replies) in --json")
@@ -855,6 +1051,7 @@ def main() -> None:
     vf.add_argument("-v", "--verbose", action="store_true", help="list each notice under its result")
     vf.add_argument("--mark", action="store_true",
                     help="write the notices and the changes found into the capture files' markers (for the viewer)")
+    vf.set_defaults(parser=vf)
     sv = sub.add_parser("survey", help="an overview of a capture read once (any length): how each line moves, "
                                        "its stills, free-running lines, trembling ones (wireskein-survey/1)")
     sv.add_argument("capture", type=Path)
@@ -968,7 +1165,22 @@ def main() -> None:
                          "else WIRESKEIN_MEASURES)")
     ms.add_argument("--json", action="store_true", help="as JSON (wireskein-measures/1)")
     ms.add_argument("--all", action="store_true", help="the whole table too (JSON)")
+    ms.add_argument("--setup", type=Path, default=None, metavar="FILE",
+                    help="the items, quantities and limits of this wireskein-view-measures/1 file in place of the "
+                         "recording's view/measures.json (as unzip -p FILE view/measures.json gives it)")
+    ms.add_argument("--save", action="store_true", help="write the --setup into the recording (view/measures.json)")
+    ms.set_defaults(parser=ms)
     ms.add_argument("--out", default=None, help="write it to this file")
+    sm = sub.add_parser("summary", help="a recording's or a test run's summary (wireskein-summary/1): the recording, "
+                                        "the buses found, how well they read, the verdict; exit 1 on lost data or a "
+                                        "verdict that fails")
+    sm.add_argument("target", type=Path, help="a recording, or a run's directory (its verdict)")
+    sm.add_argument("--json", action="store_true", help="the document (default: lines to read)")
+    sm.add_argument("--part", type=int, default=None, help="the part (from 0) of a recording in parts (default: 0)")
+    sm.add_argument("--window", nargs=2, type=_seconds, metavar=("FROM", "TO"), default=None,
+                    help="only the items inside this time range of the part")
+    sm.add_argument("--hint", default=None, help=HINT_HELP)
+    sm.add_argument("--allow-unchecked", action="store_true", help="a run's checks not made do not fail it")
     inf = sub.add_parser("info", help="what a WireSkein file holds: channels, rates, metadata, attachments, notes")
     inf.add_argument("file", type=Path)
     nt = sub.add_parser("note", help="append a note to a WireSkein file (its log is append-only)")
@@ -1015,7 +1227,7 @@ def main() -> None:
         return mcp.main(args=args)
     files = {"survey": survey_cmd, "info": info, "note": note_cmd, "attach": attach_cmd, "convert": convert, "capture": capture_cmd,
              "gui": gui_cmd, "align": align_cmd, "annotate": annotate_cmd, "states": states_cmd,
-             "measure": measure_cmd}
+             "measure": measure_cmd, "summary": summary_cmd}
     if args.cmd in files:
         try:
             return files[args.cmd](args)
@@ -1039,7 +1251,7 @@ def main() -> None:
 
     hints = None
     if args.hint:
-        hints = parse_hint(args.hint)
+        hints = hint_or_saved(args.hint, args.capture)
     if args.devices is not None:
         hints = (hints or {}) | {"devices": args.devices}
     from .decode import analyze_file
@@ -1050,13 +1262,19 @@ def main() -> None:
                            args.items)
     except (ValueError, FileNotFoundError, zipfile.BadZipFile) as e:
         sys.exit(f"wireskein analyze: {e}")
-    _warn_undersampled(doc, [c for p in doc.get("parts", []) for c in p.get("claims", [])])
+    lost = _incomplete(args.capture, doc)
+    _warn(doc, "claims")
+    missing = _missing(doc, args.require or [])
+    for m in missing:
+        print(m, file=sys.stderr)
     text = export.dumps(doc)
     if args.out:
         args.out.write_text(text)
         print(f"{len(text)} bytes -> {args.out}", file=sys.stderr)
     else:
         print(text)
+    if lost or missing:          # data lost, a bus required not found: the document written all the same, exit 1
+        sys.exit(1)
 
 
 if __name__ == "__main__":

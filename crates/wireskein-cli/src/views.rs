@@ -1,7 +1,7 @@
 //! `survey`, `states`, `annotate`, `align` and `segments` (Python's `wireskein survey` / `states` / `annotate` /
 //! `align` / `segments`): views of a capture made without a spec.
 
-use crate::{Args, Takes, emit, fail, hint, names, thresholds, usage_error};
+use crate::{Args, Takes, emit, fail, names, thresholds, usage_error};
 use serde_json::Value;
 use std::path::Path;
 use std::process::ExitCode;
@@ -131,6 +131,7 @@ pub fn survey(args: &[String]) -> ExitCode {
     doc.set("wireskein", crate::VERSION);
     doc.set("capture", cap);
     let text = doc.dumps();
+    let lost = crate::summary::say_incomplete(Path::new(file), None);
     if let Some(f) = a.get("--out")
         && let Err(e) = emit(&text, Some(f))
     {
@@ -141,7 +142,7 @@ pub fn survey(args: &[String]) -> ExitCode {
     } else {
         println!("{}", survey_text(&doc).join("\n"));
     }
-    ExitCode::SUCCESS
+    if lost { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 /// One line per stretch and odd pulse, times in ms (Python's `states.text`).
@@ -345,7 +346,7 @@ pub fn annotate(args: &[String]) -> ExitCode {
     let [file] = a.pos.as_slice() else {
         return usage_error("annotate", "give FILE (one)");
     };
-    let hints = match hint(a.get("--hint")) {
+    let hints = match crate::hint_or_saved(a.get("--hint"), Path::new(file)) {
         Ok(h) => crate::with_device_dirs(&h),
         Err(e) => return fail("annotate", &e),
     };
@@ -666,7 +667,7 @@ pub fn segments(args: &[String]) -> ExitCode {
     let [file] = a.pos.as_slice() else {
         return usage_error("segments", "give CAPTURE (one)");
     };
-    let hints = match hint(a.get("--hint")) {
+    let hints = match crate::hint_or_saved(a.get("--hint"), Path::new(file)) {
         Ok(h) => crate::with_device_dirs(&h),
         Err(e) => return fail("segments", &e),
     };

@@ -27,6 +27,7 @@ use crate::text::{Lang, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use wireskein_io::pyfmt::g;
 
 /// The document's format.
 pub const FORMAT: &str = "wireskein-summary/1";
@@ -363,65 +364,68 @@ pub fn bus_of(i: usize, c: &Claim) -> Bus {
     }
 }
 
-fn line_of_role(c: &Claim, role: &str) -> Option<String> {
-    c.roles.iter().find(|(r, _)| r == role).map(|(_, l)| l.clone())
+fn line_of_role(roles: &[(String, String)], role: &str) -> Option<String> {
+    roles.iter().find(|(r, _)| r == role).map(|(_, l)| l.clone())
 }
 
 /// How well the claims read: each one's `undersampled` and `reading`.
 pub fn quality_of(a: &Analysis) -> Quality {
     let mut q = Quality::default();
     for (i, c) in a.claims.iter().enumerate() {
-        let u = &c.undersampled;
-        if u.is_object() {
-            let hz = |k: &str| u[k].as_f64().unwrap_or(0.0).round() as u64;
-            q.undersampled.push(Undersampled {
-                bus: i,
-                clock: u["clock"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| line_of_role(c, "clk"))
-                    .unwrap_or_default(),
-                rate_hz: hz("rate_hz"),
-                least_rate_hz: hz("least_rate_hz"),
-                best_rate_hz: hz("best_rate_hz"),
-            });
-        }
-        let r = &c.reading;
-        let mut noisy: Vec<(String, f64)> = vec![];
-        if let Some(g) = r["glitch_share"].as_f64().filter(|g| *g > NOISY)
-            && let Some(clk) = line_of_role(c, "clk")
-        {
-            noisy.push((clk, g));
-        }
-        if let Some(m) = r["ringing_share"].as_object() {
-            for (line, v) in m {
-                if let Some(x) = v.as_f64().filter(|x| *x > NOISY) {
-                    noisy.push((line.clone(), x));
-                }
-            }
-        }
-        for (line, share) in noisy {
-            q.noisy.push(Noisy { bus: i, line, share });
-        }
-        // a line once: its stop, or the first stretch it oscillated in
-        let mut seen: Vec<String> = vec![];
-        for (key, tick_key, osc) in [("stopped", "tick", false), ("oscillating", "s", true)] {
-            for x in r[key].as_array().map(|a| &a[..]).unwrap_or(&[]) {
-                let Some(line) = x["line"].as_str() else { continue };
-                if seen.iter().any(|l| l == line) {
-                    continue;
-                }
-                seen.push(line.into());
-                q.stopped.push(Stopped {
-                    bus: i,
-                    line: line.into(),
-                    tick: x[tick_key].as_i64().unwrap_or(0),
-                    oscillating: osc,
-                });
+        quality_add(&mut q, i, &c.roles, &c.reading, &c.undersampled);
+    }
+    q
+}
+
+/// A claim's `undersampled` and `reading` (docs/analysis-format.md §3.1) added to the quality.
+fn quality_add(q: &mut Quality, i: usize, roles: &[(String, String)], r: &Value, u: &Value) {
+    if u.is_object() {
+        let hz = |k: &str| u[k].as_f64().unwrap_or(0.0).round() as u64;
+        q.undersampled.push(Undersampled {
+            bus: i,
+            clock: u["clock"]
+                .as_str()
+                .map(String::from)
+                .or_else(|| line_of_role(roles, "clk"))
+                .unwrap_or_default(),
+            rate_hz: hz("rate_hz"),
+            least_rate_hz: hz("least_rate_hz"),
+            best_rate_hz: hz("best_rate_hz"),
+        });
+    }
+    let mut noisy: Vec<(String, f64)> = vec![];
+    if let Some(g) = r["glitch_share"].as_f64().filter(|g| *g > NOISY)
+        && let Some(clk) = line_of_role(roles, "clk")
+    {
+        noisy.push((clk, g));
+    }
+    if let Some(m) = r["ringing_share"].as_object() {
+        for (line, v) in m {
+            if let Some(x) = v.as_f64().filter(|x| *x > NOISY) {
+                noisy.push((line.clone(), x));
             }
         }
     }
-    q
+    for (line, share) in noisy {
+        q.noisy.push(Noisy { bus: i, line, share });
+    }
+    // a line once: its stop, or the first stretch it oscillated in
+    let mut seen: Vec<String> = vec![];
+    for (key, tick_key, osc) in [("stopped", "tick", false), ("oscillating", "s", true)] {
+        for x in r[key].as_array().map(|a| &a[..]).unwrap_or(&[]) {
+            let Some(line) = x["line"].as_str() else { continue };
+            if seen.iter().any(|l| l == line) {
+                continue;
+            }
+            seen.push(line.into());
+            q.stopped.push(Stopped {
+                bus: i,
+                line: line.into(),
+                tick: x[tick_key].as_i64().unwrap_or(0),
+                oscillating: osc,
+            });
+        }
+    }
 }
 
 /// The count of notices in verify's summary line ("..., 2 notices (...)").
@@ -757,6 +761,336 @@ impl Summary {
                 fill(t("summary.failed_more"), &[("n", v.failed_more.to_string())]),
             ));
         }
+    }
+}
+
+// ---- the command line's and MCP's summary: from an analysis document and a test run's report, and as text
+
+/// A recording as the command line sees it (its file's header, or the capture read): the part summarised, its
+/// length, the parts in all, its channels and what was lost.
+pub fn recording(
+    file: &str,
+    tick_hz: f64,
+    part_ticks: i64,
+    parts: usize,
+    part: usize,
+    channels: Vec<String>,
+    lost: &[Value],
+) -> Recording {
+    let all: Vec<Lost> = lost
+        .iter()
+        .map(|l| {
+            let ticks = l["ticks"].as_i64();
+            Lost {
+                after_part: l["after_part"].as_i64().unwrap_or(-1),
+                ticks,
+                seconds: ticks.map(|t| t as f64 / tick_hz),
+                reason: l["reason"].as_str().unwrap_or("").to_string(),
+                stopped: l["stopped"].as_bool().unwrap_or(false),
+            }
+        })
+        .collect();
+    let lost_more = all.len().saturating_sub(MAX_LISTED);
+    Recording {
+        file: file.to_string(),
+        seconds: part_ticks as f64 / tick_hz,
+        rate_hz: tick_hz.round() as u64,
+        parts,
+        part: (parts > 1).then_some(part),
+        channels,
+        complete: lost.is_empty(),
+        lost: all.into_iter().take(MAX_LISTED).collect(),
+        lost_more,
+    }
+}
+
+/// How many items a layer of a document's result holds: a list's length, a layer in columns its starts (`s`) or
+/// its sampling edges (`t`); None for what is not a layer.
+pub fn items_of(v: &Value) -> Option<usize> {
+    match v {
+        Value::Array(a) => Some(a.len()),
+        Value::Object(o) => o
+            .get("s")
+            .or_else(|| o.get("t"))
+            .and_then(|x| x.as_array())
+            .map(|a| a.len()),
+        _ => None,
+    }
+}
+
+fn roles_of(c: &Value, key: &str) -> Vec<(String, String)> {
+    c[key]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn count(v: &Value) -> usize {
+    v.as_u64().unwrap_or(0) as usize
+}
+
+/// A claim of an analysis document (or a bus of a decode's) as a bus of the summary: its result's layers counted,
+/// `errors` the most of its items whose checks did not hold (`analysis::status_of`), its frames read that were not
+/// ok, and those framed that did not fit (`reading`); `unread` its stretches not read (`uninterpreted`, else
+/// `reading.unread`); `restored` its frames read with a lost clock restored.
+pub fn bus_of_document(i: usize, c: &Value) -> Bus {
+    let roles_key = if c["pins"].is_object() { "pins" } else { "roles" };
+    let r = &c["reading"];
+    let mut items = BTreeMap::new();
+    let (mut bad, mut restored) = (0usize, 0usize);
+    if let Some(o) = c["result"].as_object() {
+        for (k, v) in o {
+            if let Some(n) = items_of(v) {
+                items.insert(k.clone(), n);
+            }
+            for it in v.as_array().map(|a| &a[..]).unwrap_or(&[]) {
+                if it.is_object() && crate::analysis::status_of(it) == crate::ann::Status::Error {
+                    bad += 1;
+                }
+                if it
+                    .get("restored")
+                    .is_some_and(|x| x.as_array().is_some_and(|a| !a.is_empty()) || x == true)
+                {
+                    restored += 1;
+                }
+            }
+        }
+    }
+    let not_ok = count(&r["frames"]).saturating_sub(count(&r["ok"]));
+    let not_fit = count(&r["framed"]).saturating_sub(count(&r["fit"]));
+    let verdict = match c["verdict"].as_str() {
+        Some(v) => v.to_string(),
+        None => c["fit"]["verdict"].as_str().unwrap_or("declared").to_string(),
+    };
+    let score = c["score"]
+        .as_f64()
+        .or_else(|| c["fit"]["score"].as_f64())
+        .unwrap_or(0.0);
+    Bus {
+        claim: i,
+        protocol: c["protocol"].as_str().unwrap_or("?").to_string(),
+        roles: roles_of(c, roles_key).into_iter().collect(),
+        verdict,
+        score: (score * 1e4).round() / 1e4,
+        params: c.get("params").cloned().unwrap_or(Value::Null),
+        items,
+        errors: bad.max(not_ok).max(not_fit),
+        unread: c["uninterpreted"]
+            .as_array()
+            .map(|a| a.len())
+            .or_else(|| c["uninterpreted_summary"]["count"].as_u64().map(|n| n as usize))
+            .unwrap_or_else(|| count(&r["unread"])),
+        restored: restored.max(count(&r["restored"])),
+    }
+}
+
+/// A test run's report (`wireskein-report/1`) as a verdict: each result counted by its status, the NG listed.
+pub fn verdict_of_report(rep: &Value) -> Verdict {
+    let mut v = Verdict {
+        notices: count(&rep["summary"]["notices"]),
+        ..Default::default()
+    };
+    for x in rep["results"].as_array().map(|a| &a[..]).unwrap_or(&[]) {
+        let s = |k: &str| x[k].as_str().unwrap_or("");
+        v.add(
+            RunStatus::of(s("status")),
+            s("path"),
+            s("check"),
+            x["capture"].as_str().filter(|c| !c.is_empty()),
+            s("reason"),
+        );
+    }
+    v
+}
+
+/// "proto(role=LINE, ...)", as the command line's lines on stderr name a bus.
+fn bus_label(b: &Bus) -> String {
+    let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
+    format!("{}({})", b.protocol, roles.join(", "))
+}
+
+impl Summary {
+    /// A recording's summary from its analysis document (`wireskein analyze`, final mode): the part summarised's
+    /// claims as its buses and their reading as its quality; nothing judges it (verdict null).
+    pub fn of_document(recording: Recording, doc: &Value) -> Summary {
+        let want = recording.part.unwrap_or(0) as u64;
+        let parts = doc["parts"].as_array().map(|a| &a[..]).unwrap_or(&[]);
+        let p = parts
+            .iter()
+            .find(|p| p["part"].as_u64() == Some(want))
+            .or(parts.first());
+        let claims: &[Value] = p.and_then(|p| p["claims"].as_array()).map(|a| &a[..]).unwrap_or(&[]);
+        let mut q = Quality::default();
+        for (i, c) in claims.iter().enumerate() {
+            quality_add(&mut q, i, &roles_of(c, "roles"), &c["reading"], &c["undersampled"]);
+        }
+        Summary {
+            format: FORMAT.into(),
+            recording: Some(recording),
+            buses: Some(claims.iter().enumerate().map(|(i, c)| bus_of_document(i, c)).collect()),
+            quality: Some(q),
+            verdict: None,
+            analysing: false,
+            analysis_error: None,
+        }
+    }
+
+    /// A test run's summary from its report (`wireskein verify`): its verdict alone.
+    pub fn of_report(rep: &Value) -> Summary {
+        Summary {
+            format: FORMAT.into(),
+            recording: None,
+            buses: None,
+            quality: None,
+            verdict: Some(verdict_of_report(rep)),
+            analysing: false,
+            analysis_error: None,
+        }
+    }
+
+    /// Whether it fails: data lost, or a verdict with an NG (or a check not made, unless allowed).
+    pub fn failed(&self, allow_unchecked: bool) -> bool {
+        self.recording.as_ref().is_some_and(|r| !r.complete)
+            || self
+                .verdict
+                .as_ref()
+                .is_some_and(|v| v.ng > 0 || (v.unchecked > 0 && !allow_unchecked))
+    }
+
+    /// The summary as the command line prints it (docs/ai-guide.md §2.1): the recording on a line, a bus a line,
+    /// how well they read, the verdict; for people (its form is not promised: programs read `--json`).
+    pub fn text(&self) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(r) = &self.recording {
+            let mut head = format!(
+                "{}: {} s at {}, {} channels",
+                r.file,
+                g(r.seconds, 6),
+                fmt_rate(r.rate_hz as f64),
+                r.channels.len()
+            );
+            if let Some(k) = r.part {
+                head += &format!(", part {k} of {}", r.parts);
+            }
+            head += if r.complete { ", complete" } else { ", INCOMPLETE" };
+            out.push(head);
+            for l in &r.lost {
+                let mut s = format!("  lost after part {}", l.after_part);
+                if let (Some(t), Some(sec)) = (l.ticks, l.seconds) {
+                    s += &format!(": {t} ticks ({} s)", g(sec, 6));
+                }
+                if l.stopped {
+                    s += ", stopped there";
+                }
+                s += &format!(": {}", l.reason);
+                out.push(s);
+            }
+            if r.lost_more > 0 {
+                out.push(format!("  ... {} more losses", r.lost_more));
+            }
+        }
+        if let Some(bs) = &self.buses {
+            if bs.is_empty() {
+                out.push("no bus found".into());
+            }
+            let pw = bs.iter().map(|b| b.protocol.chars().count()).max().unwrap_or(0);
+            let vw = bs.iter().map(|b| b.verdict.chars().count()).max().unwrap_or(0);
+            for b in bs {
+                let roles: Vec<String> = b.roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
+                let mut what = roles.join(" ");
+                if let Some(baud) = b.params.get("baud").and_then(|v| v.as_f64()) {
+                    what += &format!(" {} baud", baud.round() as i64);
+                }
+                if let Some(m) = b.params.get("mode").and_then(|v| v.as_i64()) {
+                    what += &format!(" mode {m}");
+                }
+                let mut items: Vec<String> = b.items.iter().map(|(l, n)| format!("{n} {l}")).collect();
+                if items.is_empty() {
+                    items.push("no items".into());
+                }
+                let mut tail = format!("{}, {} errors", items.join(", "), b.errors);
+                if b.unread > 0 {
+                    tail += &format!(", {} unread", b.unread);
+                }
+                if b.restored > 0 {
+                    tail += &format!(", {} restored", b.restored);
+                }
+                out.push(format!("{:pw$}  {:vw$}  {what}  {tail}", b.protocol, b.verdict));
+            }
+        }
+        if let Some(q) = &self.quality {
+            let name = |i: usize| {
+                self.buses
+                    .as_ref()
+                    .and_then(|bs| bs.iter().find(|b| b.claim == i))
+                    .map(bus_label)
+                    .unwrap_or_else(|| format!("#{i}"))
+            };
+            let rate = self.recording.as_ref().map_or(1, |r| r.rate_hz.max(1)) as f64;
+            for u in &q.undersampled {
+                out.push(format!(
+                    "quality: {}: {} too fast for {}: capture at {} at least, {} best",
+                    name(u.bus),
+                    u.clock,
+                    fmt_rate(u.rate_hz as f64),
+                    fmt_rate(u.least_rate_hz as f64),
+                    fmt_rate(u.best_rate_hz as f64)
+                ));
+            }
+            for n in &q.noisy {
+                out.push(format!(
+                    "quality: {}: {} % of {}'s changes are glitches or ringing",
+                    name(n.bus),
+                    trim(n.share * 100.0, 1),
+                    n.line
+                ));
+            }
+            for x in &q.stopped {
+                let what = if x.oscillating {
+                    "oscillates from"
+                } else {
+                    "stopped changing at"
+                };
+                out.push(format!(
+                    "quality: {}: {} {what} {} s",
+                    name(x.bus),
+                    x.line,
+                    g(x.tick as f64 / rate, 6)
+                ));
+            }
+            if q.undersampled.is_empty() && q.noisy.is_empty() && q.stopped.is_empty() {
+                out.push("quality: the rate is enough for every clock, no noise, no line stopped".into());
+            }
+        }
+        if let Some(v) = &self.verdict {
+            out.push(format!(
+                "verdict: {} ok, {} ng, {} unchecked, {} measured, {} notice{}",
+                v.ok,
+                v.ng,
+                v.unchecked,
+                v.measured,
+                v.notices,
+                if v.notices == 1 { "" } else { "s" }
+            ));
+            for f in &v.failed {
+                let line = format!(
+                    "  NG  {}  {}  {}  {}",
+                    f.path,
+                    f.check,
+                    f.capture.as_deref().unwrap_or(""),
+                    f.reason
+                );
+                out.push(line.trim_end().to_string());
+            }
+            if v.failed_more > 0 {
+                out.push(format!("  ... {} more", v.failed_more));
+            }
+        }
+        out
     }
 }
 

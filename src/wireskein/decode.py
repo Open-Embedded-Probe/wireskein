@@ -484,10 +484,12 @@ def _shares(r: dict) -> None:
 
 
 def _frame_items(lay: dict, n) -> list:
-    """The items a clocked bus read frame by frame: RVSWD's and SWIO's DMI accesses (not the Debug Module's, which
-    span several), else its frames layer (export.LOWER)."""
+    """The items a bus read frame by frame: RVSWD's and SWIO's DMI accesses (not the Debug Module's, which span
+    several), a UART's characters, else its frames layer (export.LOWER)."""
     if isinstance(lay.get("dmi"), list):
         return lay["dmi"]
+    if n is not None and n.analyzer == "uart" and isinstance(lay.get("chars"), list):
+        return lay["chars"]                       # (each with its framing's ok: its bytes are those that framed)
     k = _exp.LOWER.get(n.analyzer) if n is not None else None
     v = lay.get(k) if k else None
     return v if isinstance(v, list) else []
@@ -1410,6 +1412,11 @@ def _join_bus(per: list, rate: float, sunk: bool = False) -> dict:
             res[k] = _split.join_columns(vals)
         else:
             res[k] = v0
+    lines = _exp.lines_of_bytes(res.get("bytes"))
+    if lines is not None and isinstance(res.get("lines"), list) and all(isinstance(x, str) for x in res["lines"]):
+        # a UART's text lines split again from the bytes joined (each piece's lines are its own text, a line across
+        # two pieces cut in both)
+        res["lines"] = [t for _, t in lines]
     if out.get("protocol") in ("rvswd", "swio") and "dmi" in res:
         # the Debug Module keeps state across frames: read again over the pieces' accesses joined
         from ._engine.riscv_dm import accesses

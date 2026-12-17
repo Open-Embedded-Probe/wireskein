@@ -24,7 +24,7 @@ fn ratio(v: &J) -> f64 {
 }
 
 /// INCOMPLETE lines for a capture's losses (Python's `cli._loss_lines`).
-fn loss_lines(raw: &J) -> Vec<String> {
+pub(crate) fn loss_lines(raw: &J) -> Vec<String> {
     const SHOWN: usize = 3;
     let lost = raw.get("lost").list();
     let ticks: i64 = lost.iter().map(|x| x.get("ticks").i().unwrap_or(0)).sum();
@@ -96,7 +96,7 @@ fn meta_notes(meta: &J, tick: f64) -> Vec<String> {
     out
 }
 
-const ENCODINGS: [&str; 7] = [
+pub(crate) const ENCODINGS: [&str; 7] = [
     "bits",
     "events",
     "analog",

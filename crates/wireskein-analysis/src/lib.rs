@@ -57,8 +57,60 @@ pub fn nonempty(v: &Value) -> bool {
     }
 }
 
-/// Only the items inside ticks [s0, s1) (Python's `export._window`: what a GUI needs for the visible range).
+/// A UART's text lines whose first byte is inside ticks [s0, s1): its `lines` are its `bytes` split at "\n" (a "\r"
+/// before it dropped, the text after the last left out: the core's `textup`), so each line's start is its first
+/// byte's. None when the lines are not those of its bytes (left as they are).
+fn lines_inside(lay: &Map<String, Value>, s0: i64, s1: i64) -> Option<Vec<Value>> {
+    let lines = lay.get("lines")?.as_array()?;
+    let all = lines_of_bytes(lay.get("bytes")?)?;
+    let same = all.len() == lines.len() && all.iter().zip(lines).all(|((_, t), l)| l.as_str() == Some(t.as_str()));
+    same.then(|| {
+        all.into_iter()
+            .filter(|(t, _)| s0 <= *t && *t < s1)
+            .map(|(_, l)| Value::String(l))
+            .collect()
+    })
+}
+
+/// A UART's bytes (`{"s": [...], "hex": ...}`) as its text lines with their first byte's tick (`lines_inside`).
+pub(crate) fn lines_of_bytes(bytes: &Value) -> Option<Vec<(i64, String)>> {
+    let b = bytes.as_object()?;
+    let starts = b.get("s")?.as_array()?;
+    let hex = b.get("hex")?.as_str()?;
+    if hex.len() != 2 * starts.len() || !hex.is_ascii() {
+        return None;
+    }
+    let mut all: Vec<(i64, String)> = vec![];
+    let (mut cur, mut first): (Vec<u8>, Option<i64>) = (vec![], None);
+    for (i, s) in starts.iter().enumerate() {
+        let x = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+        let t = s.as_i64()?;
+        first.get_or_insert(t);
+        if x == b'\n' {
+            if cur.last() == Some(&b'\r') {
+                cur.pop();
+            }
+            all.push((first.take()?, cur.iter().map(|&c| c as char).collect()));
+            cur.clear();
+        } else {
+            cur.push(x);
+        }
+    }
+    Some(all)
+}
+
+/// Only the items inside ticks [s0, s1) (Python's `export._window`: what a GUI needs for the visible range); a UART's
+/// text lines those that start inside (`lines_inside`).
 fn windowed(lay: Map<String, Value>, s0: i64, s1: i64) -> Map<String, Value> {
+    let lines = lines_inside(&lay, s0, s1);
+    let mut out = windowed_items(lay, s0, s1);
+    if let Some(l) = lines {
+        out.insert("lines".into(), Value::Array(l));
+    }
+    out
+}
+
+fn windowed_items(lay: Map<String, Value>, s0: i64, s1: i64) -> Map<String, Value> {
     let inside = |v: &Value| v.as_i64().is_some_and(|s| s0 <= s && s < s1);
     lay.into_iter()
         .map(|(k, v)| {

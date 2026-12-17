@@ -1,0 +1,296 @@
+"""The summary of a recording's results (`wireskein-summary/1`, docs/ai-guide.md §2.1): what the recording is, the
+buses found, how well they read, and the verdict, on one page; the same document the apps give (crates/wireskein-view
+src/summary.rs, `Summary::of_document` / `of_report`), made here from an analysis document or a test run's report, so
+`wireskein summary` and `wireskein-rs summary` answer alike (compared in tests/test_rust_cli.py).
+
+Its size does not grow with the recording's length: a bus is a line whatever it carried, the losses and the failed
+results listed up to MAX_LISTED with the rest counted."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+FORMAT = "wireskein-summary/1"
+MAX_LISTED = 20         # the losses and the failed results listed at most (the rest counted)
+NOISY = 0.01            # a line's share of glitches or ringing over this is noisy (the analysis's own threshold)
+ENCODINGS = ("bits", "events", "analog", "analog-f32", "any_high", "any_low", "change_latch")
+
+
+def _round(x: float) -> int:
+    """Rust's f64::round (half away from zero)."""
+    return int(math.copysign(math.floor(abs(x) + 0.5), x))
+
+
+def _count(v) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def rec_of(path: str | Path) -> dict:
+    """A recording's parts, channels and losses: from its header, or read whole when it is not a WireSkein file:
+    {"tick_hz", "ticks": [each part's], "channels": [each part's names], "lost": [...]}."""
+    from . import _fileformat as fileformat
+    if fileformat.sniff(path) == "wireskein":
+        raw = fileformat.read_header(path)
+        n, d = raw["tick_hz"]
+        return {"tick_hz": n / d, "ticks": [p.get("ticks", 0) for p in raw["parts"]],
+                "channels": [[c["name"] for c in p["channels"] if c.get("encoding", "bits") in ENCODINGS]
+                             for p in raw["parts"]],
+                "lost": list(raw.get("lost") or [])}
+    from .decode import _load
+    cap = _load(path)
+    kept = {t.name for t in cap.events}
+    names = ([c.name for c in cap.channels if c.name not in kept] + [t.name for t in cap.events]
+             + [a.name for a in cap.analog])
+    return {"tick_hz": float(cap.rate), "ticks": [int(cap.n_samples)], "channels": [names],
+            "lost": [] if cap.meta.get("complete", True) else list(cap.meta.get("lost") or [])}
+
+
+def recording(file: str, tick_hz: float, part_ticks: int, parts: int, part: int, channels: list, lost: list) -> dict:
+    """The summary's recording: the part summarised's length, the parts in all, its channels and what was lost."""
+    every = []
+    for x in lost:
+        e = {"after_part": x.get("after_part", -1)}
+        t = x.get("ticks")
+        if isinstance(t, int):
+            e["ticks"] = t
+            e["seconds"] = t / tick_hz
+        e["reason"] = x.get("reason", "")
+        e["stopped"] = bool(x.get("stopped", False))
+        every.append(e)
+    r = {"file": file, "seconds": part_ticks / tick_hz, "rate_hz": _round(tick_hz), "parts": parts}
+    if parts > 1:
+        r["part"] = part
+    r.update(channels=list(channels), complete=not lost, lost=every[:MAX_LISTED])
+    if len(every) > MAX_LISTED:
+        r["lost_more"] = len(every) - MAX_LISTED
+    return r
+
+
+def items_of(v) -> int | None:
+    """How many items a layer of a result holds: a list's length, a layer in columns its starts (s) or its sampling
+    edges (t); None for what is not a layer."""
+    if isinstance(v, list):
+        return len(v)
+    if isinstance(v, dict):
+        s = v.get("s") if "s" in v else v.get("t")
+        return len(s) if isinstance(s, list) else None
+    return None
+
+
+def _error(it: dict) -> bool:
+    """An item whose check did not hold (the view's analysis::status_of, its Error)."""
+    return (it.get("ok") is False or it.get("checksum_ok") is False or it.get("crc_ok") is False
+            or ("error" in it and it["error"] is not None) or it.get("level") == "error")
+
+
+def _sorted(v):
+    """A JSON value with each object's keys in order (as the Rust core's values give them)."""
+    if isinstance(v, dict):
+        return {k: _sorted(v[k]) for k in sorted(v)}
+    if isinstance(v, list):
+        return [_sorted(x) for x in v]
+    return v
+
+
+def _listed(v) -> bool:
+    return (isinstance(v, list) and bool(v)) or v is True
+
+
+def _roles(c: dict, key: str) -> list[tuple[str, str]]:
+    return [(k, v if isinstance(v, str) else str(v)) for k, v in (c.get(key) or {}).items()]
+
+
+def bus_of_document(i: int, c: dict) -> dict:
+    """A claim of an analysis document (or a decode's bus) as a bus of the summary (Bus, bus_of_document)."""
+    roles_key = "pins" if isinstance(c.get("pins"), dict) else "roles"
+    r = c.get("reading") or {}
+    items, bad, restored = {}, 0, 0
+    for k, v in (c.get("result") or {}).items() if isinstance(c.get("result"), dict) else ():
+        n = items_of(v)
+        if n is not None:
+            items[k] = n
+        for it in v if isinstance(v, list) else ():
+            if isinstance(it, dict) and _error(it):
+                bad += 1
+            if isinstance(it, dict) and _listed(it.get("restored")):
+                restored += 1
+    not_ok = max(0, _count(r.get("frames")) - _count(r.get("ok")))
+    not_fit = max(0, _count(r.get("framed")) - _count(r.get("fit")))
+    fit = c.get("fit") or {}
+    verdict = c["verdict"] if isinstance(c.get("verdict"), str) else fit.get("verdict") or "declared"
+    score = c.get("score") if isinstance(c.get("score"), (int, float)) else fit.get("score", 0.0)
+    un = c.get("uninterpreted")
+    us = c.get("uninterpreted_summary")
+    if isinstance(un, list):
+        unread = len(un)
+    elif isinstance(us, dict) and isinstance(us.get("count"), int):
+        unread = us["count"]
+    else:
+        unread = _count(r.get("unread"))
+    return {"claim": i, "protocol": c.get("protocol", "?"), "roles": dict(sorted(_roles(c, roles_key))),
+            "verdict": verdict, "score": _round(float(score) * 1e4) / 1e4,
+            "params": _sorted(c.get("params")),
+            "items": dict(sorted(items.items())), "errors": max(bad, not_ok, not_fit), "unread": unread,
+            "restored": max(restored, _count(r.get("restored")))}
+
+
+def _quality_add(q: dict, i: int, roles: list, r: dict, u) -> None:
+    clk = next((line for role, line in roles if role == "clk"), None)
+    if isinstance(u, dict):
+        hz = lambda k: _round(float(u.get(k) or 0.0))      # noqa: E731
+        q["undersampled"].append({"bus": i, "clock": u["clock"] if isinstance(u.get("clock"), str) else clk or "",
+                                  "rate_hz": hz("rate_hz"), "least_rate_hz": hz("least_rate_hz"),
+                                  "best_rate_hz": hz("best_rate_hz")})
+    r = r if isinstance(r, dict) else {}
+    noisy = []
+    g = r.get("glitch_share")
+    if isinstance(g, (int, float)) and g > NOISY and clk is not None:
+        noisy.append((clk, g))
+    for line, v in sorted((r.get("ringing_share") or {}).items()):
+        if isinstance(v, (int, float)) and v > NOISY:
+            noisy.append((line, v))
+    q["noisy"] += [{"bus": i, "line": line, "share": float(share)} for line, share in noisy]
+    seen = []
+    for key, tick_key, osc in (("stopped", "tick", False), ("oscillating", "s", True)):
+        for x in r.get(key) or []:
+            line = x.get("line") if isinstance(x, dict) else None
+            if not isinstance(line, str) or line in seen:
+                continue
+            seen.append(line)
+            e = {"bus": i, "line": line, "tick": int(x.get(tick_key) or 0)}
+            if osc:
+                e["oscillating"] = True
+            q["stopped"].append(e)
+
+
+def of_document(rec: dict, doc: dict) -> dict:
+    """A recording's summary from its analysis document (final mode): the part summarised's claims as its buses,
+    their reading as its quality; nothing judges it (verdict null)."""
+    want = rec.get("part", 0)
+    parts = doc.get("parts") or []
+    p = next((x for x in parts if x.get("part") == want), parts[0] if parts else {})
+    claims = p.get("claims") or []
+    q = {"undersampled": [], "noisy": [], "stopped": []}
+    for i, c in enumerate(claims):
+        _quality_add(q, i, _roles(c, "roles"), c.get("reading"), c.get("undersampled"))
+    return {"format": FORMAT, "recording": rec, "buses": [bus_of_document(i, c) for i, c in enumerate(claims)],
+            "quality": q, "verdict": None}
+
+
+def verdict_of_report(rep: dict) -> dict:
+    """A test run's report (wireskein-report/1) as a verdict: each result counted by its status, the NG listed."""
+    v = {"ok": 0, "ng": 0, "unchecked": 0, "measured": 0,
+         "notices": _count((rep.get("summary") or {}).get("notices")), "failed": []}
+    more = 0
+    for x in rep.get("results") or []:
+        st = x.get("status")
+        if st in ("ok", "unchecked", "measured"):
+            v[st] += 1
+        elif st == "ng":
+            v["ng"] += 1
+            if len(v["failed"]) < MAX_LISTED:
+                v["failed"].append({"path": x.get("path") or "", "check": x.get("check") or "",
+                                    "capture": x.get("capture") or None, "reason": x.get("reason") or ""})
+            else:
+                more += 1
+    if more:
+        v["failed_more"] = more
+    return v
+
+
+def of_report(rep: dict) -> dict:
+    """A test run's summary from its report: its verdict alone."""
+    return {"format": FORMAT, "verdict": verdict_of_report(rep)}
+
+
+def failed(s: dict, allow_unchecked: bool = False) -> bool:
+    """Whether it fails: data lost, or a verdict with an NG (or a check not made, unless allowed)."""
+    r, v = s.get("recording"), s.get("verdict")
+    return bool((r and not r["complete"]) or (v and (v["ng"] or (v["unchecked"] and not allow_unchecked))))
+
+
+def _g(x: float) -> str:
+    return f"{x:g}"
+
+
+def _trim(v: float, digits: int) -> str:
+    s = f"{v:.{digits}f}"
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def fmt_rate(hz: float) -> str:
+    """A rate as text: "10 MS/s", "115.2 kS/s" (the view's fmt_rate)."""
+    for d, u in ((1e9, "GS/s"), (1e6, "MS/s"), (1e3, "kS/s")):
+        if hz >= d:
+            return f"{_trim(hz / d, 3)} {u}"
+    return f"{_trim(hz, 3)} S/s"
+
+
+def _label(b: dict) -> str:
+    return f"{b['protocol']}({', '.join(f'{r}={line}' for r, line in b['roles'].items())})"
+
+
+def text(s: dict) -> list[str]:
+    """The summary as the command line prints it (docs/ai-guide.md §2.1); for people (programs read --json)."""
+    out = []
+    r = s.get("recording")
+    if r:
+        head = f"{r['file']}: {_g(r['seconds'])} s at {fmt_rate(r['rate_hz'])}, {len(r['channels'])} channels"
+        if "part" in r:
+            head += f", part {r['part']} of {r['parts']}"
+        out.append(head + (", complete" if r["complete"] else ", INCOMPLETE"))
+        for x in r["lost"]:
+            line = f"  lost after part {x['after_part']}"
+            if "ticks" in x:
+                line += f": {x['ticks']} ticks ({_g(x['seconds'])} s)"
+            if x["stopped"]:
+                line += ", stopped there"
+            out.append(line + f": {x['reason']}")
+        if r.get("lost_more"):
+            out.append(f"  ... {r['lost_more']} more losses")
+    bs = s.get("buses")
+    if bs is not None:
+        if not bs:
+            out.append("no bus found")
+        pw = max((len(b["protocol"]) for b in bs), default=0)
+        vw = max((len(b["verdict"]) for b in bs), default=0)
+        for b in bs:
+            what = " ".join(f"{k}={v}" for k, v in b["roles"].items())
+            p = b["params"] if isinstance(b["params"], dict) else {}
+            if isinstance(p.get("baud"), (int, float)) and not isinstance(p.get("baud"), bool):
+                what += f" {_round(float(p['baud']))} baud"
+            if isinstance(p.get("mode"), int) and not isinstance(p.get("mode"), bool):
+                what += f" mode {p['mode']}"
+            items = [f"{n} {k}" for k, n in b["items"].items()] or ["no items"]
+            tail = f"{', '.join(items)}, {b['errors']} errors"
+            if b["unread"]:
+                tail += f", {b['unread']} unread"
+            if b["restored"]:
+                tail += f", {b['restored']} restored"
+            out.append(f"{b['protocol']:{pw}}  {b['verdict']:{vw}}  {what}  {tail}")
+    q = s.get("quality")
+    if q is not None:
+        def name(i):
+            b = next((b for b in bs or [] if b["claim"] == i), None)
+            return _label(b) if b else f"#{i}"
+        rate = float(max(r["rate_hz"], 1)) if r else 1.0
+        for u in q["undersampled"]:
+            out.append(f"quality: {name(u['bus'])}: {u['clock']} too fast for {fmt_rate(u['rate_hz'])}: capture at "
+                       f"{fmt_rate(u['least_rate_hz'])} at least, {fmt_rate(u['best_rate_hz'])} best")
+        for n in q["noisy"]:
+            out.append(f"quality: {name(n['bus'])}: {_trim(n['share'] * 100, 1)} % of {n['line']}'s changes are "
+                       f"glitches or ringing")
+        for x in q["stopped"]:
+            what = "oscillates from" if x.get("oscillating") else "stopped changing at"
+            out.append(f"quality: {name(x['bus'])}: {x['line']} {what} {_g(x['tick'] / rate)} s")
+        if not (q["undersampled"] or q["noisy"] or q["stopped"]):
+            out.append("quality: the rate is enough for every clock, no noise, no line stopped")
+    v = s.get("verdict")
+    if v:
+        out.append(f"verdict: {v['ok']} ok, {v['ng']} ng, {v['unchecked']} unchecked, {v['measured']} measured, "
+                   f"{v['notices']} notice{'' if v['notices'] == 1 else 's'}")
+        for f in v["failed"]:
+            out.append(f"  NG  {f['path']}  {f['check']}  {f['capture'] or ''}  {f['reason']}".rstrip())
+        if v.get("failed_more"):
+            out.append(f"  ... {v['failed_more']} more")
+    return out

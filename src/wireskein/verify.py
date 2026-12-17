@@ -2400,7 +2400,30 @@ def _in_segment(c: dict, t: int, path: str, seg) -> bool:
 EMPTY = object()                  # a section shorter than its bounds' uncertainty: no inner window
 
 
+def with_defaults(x: dict) -> dict:
+    """A check with the keys it leaves out taken as its builder in wireskein.runlog gives them (run format §2.3: a
+    check written by hand, or by another tool, need not name every key); the keys given kept as they are."""
+    import inspect
+    f = getattr(runlog, str(x.get("kind")), None)
+    if not callable(f):
+        return x
+    args = {}
+    for n, p in inspect.signature(f).parameters.items():
+        if p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
+            if n not in x:
+                return x                         # a key it cannot go without: the check says so
+            args[n] = x[n]
+    try:
+        full = f(**args)
+    except Exception:                            # noqa: BLE001 (values the builder refuses: the check judges them)
+        return x
+    if not isinstance(full, dict) or full.get("kind") != x["kind"]:
+        return x
+    return {**full, **x}
+
+
 def _judge(cap: Capture, x: dict, pins: set[str]):
+    x = with_defaults(x)
     """(ok, measured, why) of one check on one capture."""
     if x["kind"] not in CHECKS:
         return False, {}, f"no check named {x['kind']!r}"
@@ -2424,6 +2447,31 @@ def _judge(cap: Capture, x: dict, pins: set[str]):
         ok, got, why = CHECKS[x["kind"]](_window(cap, s0, s1), x)
         return ok, {**got, "trimmed": [s0, s1]}, why          # ticks of the segment's window that were judged
     return CHECKS[x["kind"]](cap, x)
+
+
+def checks_run(capture: str | Path, checks: list, into: str | Path) -> Path:
+    """A run (in the directory `into`) that checks one capture file against a list of checks (run format §2.3): one
+    section named after the file's stem, the capture in it (by its absolute path, so `mark` writes into the file
+    itself). `verify` on it, then `as_capture`, gives `wireskein verify CAPTURE --checks`."""
+    capture, into = Path(capture), Path(into)
+    stem = capture.stem
+    doc = {"format": "wireskein-run/1", "meta": {},
+           "log": [{"host_ns": 0, "src": "marker", "text": f"# {stem}"},
+                   {"host_ns": 2, "src": "marker", "text": "#"}],
+           "captures": [{"file": str(capture.resolve()), "host_ns": 1, "channels": [], "path": stem}],
+           "expect": {stem: {"checks": checks}}}
+    (into / "run.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    return into
+
+
+def as_capture(rep: dict, capture: str | Path) -> dict:
+    """A report of `checks_run`'s run told of the capture as it was given: `run` and each result's capture."""
+    full, given = str(Path(capture).resolve()), str(Path(capture))
+    rep["run"] = given
+    for r in rep["results"]:
+        if r.get("capture") and r["capture"].startswith(full):
+            r["capture"] = given + r["capture"][len(full):]
+    return rep
 
 
 def verify(run_dir: str | Path, mark: bool = False, step=None) -> dict:
@@ -2725,13 +2773,20 @@ def summary_line(report: dict) -> str:
             + f" ({s['segments']} segments, {s['captures']} captures)")
 
 
-def junit(report: dict, allow_unchecked: bool = False) -> str:
-    """JUnit XML: ng -> failure; unchecked -> failure (skipped when allowed); measured -> passed, with the values."""
+def suite_name(report: dict) -> str:
+    """The JUnit test suite's default name: `wireskein verify NAME`, NAME the run's directory's (or the capture's)
+    own name, not the path it was given by (an absolute path says nothing in a CI's report)."""
+    return "wireskein verify " + (Path(report["run"]).name or report["run"])
+
+
+def junit(report: dict, allow_unchecked: bool = False, suite: str | None = None) -> str:
+    """JUnit XML: ng -> failure; unchecked -> failure (skipped when allowed); measured -> passed, with the values.
+    suite: the test suite's name (default: `suite_name`)."""
     from xml.sax.saxutils import escape, quoteattr
     rs = report["results"]
     fail = [r for r in rs if r["status"] == "ng" or (r["status"] == "unchecked" and not allow_unchecked)]
     skip = [r for r in rs if r["status"] == "unchecked" and allow_unchecked]
-    out = [f'<testsuite name={quoteattr("wireskein verify " + report["run"])} tests="{len(rs)}" '
+    out = [f'<testsuite name={quoteattr(suite_name(report) if suite is None else suite)} tests="{len(rs)}" '
            f'failures="{len(fail)}" skipped="{len(skip)}">']
     for r in rs:
         name = f'{r["check"]} [{r["capture"] or "-"}]'

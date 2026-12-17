@@ -1,7 +1,7 @@
 //! `analyze` and `decode`: the analysis document of a capture (Python's `wireskein analyze` / `decode`), what each
 //! claim or bus read said on stderr (`_warn_undersampled`).
 
-use crate::{Args, Takes, emit, fail, hint, hint_j, names, thresholds, usage_error};
+use crate::{Args, Takes, emit, fail, hint_j, names, thresholds, usage_error};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::ExitCode;
@@ -28,14 +28,115 @@ fn upper_checks(r: &J) -> String {
     format!(", {broken} of {} upper checks failed", py_str(r.get("upper_checked")))
 }
 
-/// How each bus (decode) or claim (analyze) read, a line each on stderr, and what to do when it did not read well
-/// (Python's `cli._warn_undersampled`). order: a bus's pins in the order its spec gave them.
-fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
-    for x in items {
+/// The items of a claim's or bus's result, a layer each: "2 transactions", "20 lines" ("nothing": none).
+fn counts(x: &J) -> String {
+    let mut out = vec![];
+    for (k, v) in x.get("result").items() {
+        let n = match v {
+            J::List(a) => Some(a.len()),
+            J::Dict(_) => {
+                let s = if v.has("s") { v.get("s") } else { v.get("t") };
+                matches!(s, J::List(_)).then(|| s.list().len())
+            }
+            _ => None,
+        };
+        if let Some(n) = n {
+            out.push(format!("{n} {k}"));
+        }
+    }
+    if out.is_empty() {
+        "nothing".into()
+    } else {
+        out.join(", ")
+    }
+}
+
+/// How a claim or bus read, after its name: its frames that fit, or read and ok, with what it did not read; a part
+/// read in pieces without a reading, its items and the pieces (empty: nothing to tell but its upper checks).
+fn body(x: &J, split: bool) -> String {
+    let r = x.get("reading");
+    if !r.truthy() {
+        if !split {
+            return String::new();
+        }
+        let us = x.get("uninterpreted_summary");
+        let mut s = counts(x);
+        if x.get("fit_pieces").truthy() {
+            s += &format!(" read in {} pieces", x.get("fit_pieces").list().len());
+        }
+        if us.truthy() {
+            s += &if us.get("count").truthy() {
+                format!(
+                    "; {} stretches unread ({} changes)",
+                    py_str(us.get("count")),
+                    py_str(us.get("edges"))
+                )
+            } else {
+                "; nothing unread".to_string()
+            };
+        }
+        return s;
+    }
+    if !r.has("frames") {
+        // (a reading of its framing only: I2C, UART - `wireskein_analysis::read_fit`)
+        let s = if r.has("framed") {
+            format!("{} of {} frames fit", py_str(r.get("fit")), py_str(r.get("framed")))
+        } else {
+            String::new()
+        };
+        return s + &upper_checks(r);
+    }
+    let mut line = format!("{} frames read, {} ok", py_str(r.get("frames")), py_str(r.get("ok")));
+    for (k, w) in [
+        ("unanswered", "unanswered"),
+        ("restored", "with a lost clock restored"),
+        ("repaired", "with glitch clocks dropped"),
+    ] {
+        if r.get(k).truthy() {
+            line += &format!(", {} {w}", py_str(r.get(k)));
+        }
+    }
+    line += &upper_checks(r);
+    if r.has("unread") {
+        line += &if r.get("unread").truthy() {
+            format!(
+                "; {} stretches unread ({} changes)",
+                py_str(r.get("unread")),
+                py_str(r.get("unread_edges"))
+            )
+        } else {
+            "; nothing unread".to_string()
+        };
+    }
+    line
+}
+
+/// How each bus (decode) or claim (analyze) of each part read, a line each on stderr (with its verdict; `part K: `
+/// before it when the capture has several parts or the part was read in pieces; within a window, the items in it
+/// and then how the part read), and what to do when it did not read well (Python's `cli._warn_undersampled`).
+/// key: "claims" or "buses"; order: a bus's pins in the order its spec gave them.
+fn warn(doc: &J, key: &str, order: &dyn Fn(&J) -> Vec<(String, J)>) {
+    let many = doc.get("capture").get("parts").i().unwrap_or(1) > 1;
+    for p in doc.get("parts").list() {
+        let split = p.has("split");
+        let prefix = if many || split {
+            format!("part {}: ", py_str(p.get("part")))
+        } else {
+            String::new()
+        };
+        let window = p.has("window");
+        for x in p.get(key).list() {
+            warn_one(x, &prefix, window, split, order);
+        }
+    }
+}
+
+fn warn_one(x: &J, prefix: &str, window: bool, split: bool, order: &dyn Fn(&J) -> Vec<(String, J)>) {
+    {
         let r = x.get("reading");
         let pins = order(x);
         let name = format!(
-            "{}({})",
+            "{prefix}{}({})",
             py_str(x.get("protocol")),
             pins.iter()
                 .map(|(k, v)| format!("{k}={}", py_str(v)))
@@ -52,53 +153,39 @@ fn warn(items: &[J], order: &dyn Fn(&J) -> Vec<(String, J)>) {
                 join(ru.get("roles"))
             );
         }
-        if !r.truthy() {
-            if x.get("decoded") == &J::Bool(false) {
-                eprintln!("{name}: not read");
-            }
-            continue;
+        if !r.truthy() && x.get("decoded") == &J::Bool(false) {
+            eprintln!("{name}: not read");
+            return;
+        }
+        if !r.truthy() && !split {
+            return;
+        }
+        let verdict = if x.has("verdict") {
+            x.get("verdict")
+        } else {
+            x.get("fit").get("verdict")
+        };
+        let head = match verdict.s() {
+            Some(v) => format!("{name} {v}"),
+            None => name,
+        };
+        let b = body(x, split);
+        let b = if window && b.is_empty() {
+            format!("{} in the window", counts(x))
+        } else if window {
+            format!("{} in the window; over the part: {b}", counts(x))
+        } else {
+            b
+        };
+        if b.is_empty() || b.starts_with(',') {
+            eprintln!("{head}:{b}");
+        } else {
+            eprintln!("{head}: {b}");
         }
         if !r.has("frames") {
-            // (a reading of its framing only: I2C, UART - `wireskein_analysis::read_fit`)
-            let line = if r.has("framed") {
-                format!(
-                    "{name}: {} of {} frames fit",
-                    py_str(r.get("fit")),
-                    py_str(r.get("framed"))
-                )
-            } else {
-                format!("{name}:")
-            };
-            eprintln!("{line}{}", upper_checks(r));
-            continue;
+            // (a reading of its framing only tells no more)
+            return;
         }
-        let mut line = format!(
-            "{name}: {} frames read, {} ok",
-            py_str(r.get("frames")),
-            py_str(r.get("ok"))
-        );
-        for (k, w) in [
-            ("unanswered", "unanswered"),
-            ("restored", "with a lost clock restored"),
-            ("repaired", "with glitch clocks dropped"),
-        ] {
-            if r.get(k).truthy() {
-                line += &format!(", {} {w}", py_str(r.get(k)));
-            }
-        }
-        line += &upper_checks(r);
-        if r.has("unread") {
-            line += &if r.get("unread").truthy() {
-                format!(
-                    "; {} stretches unread ({} changes)",
-                    py_str(r.get("unread")),
-                    py_str(r.get("unread_edges"))
-                )
-            } else {
-                "; nothing unread".to_string()
-            };
-        }
-        eprintln!("{line}");
         let f = |v: &J| v.f().unwrap_or(f64::NAN);
         let us = x.get("undersampled");
         if us.truthy() {
@@ -207,6 +294,59 @@ fn split_of(cmd: &str, v: Option<&str>) -> Result<Option<split::Options>, ExitCo
     }
 }
 
+/// A bus `--require` names: its protocol and the lines of its roles given.
+type Required = (String, Vec<(String, String)>);
+
+/// "i2c(scl=SCL,sda=SDA)" or "uart" as a bus required; None when it is neither.
+fn require_of(text: &str) -> Option<Required> {
+    let t = text.trim();
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c == '_' || c.is_alphanumeric());
+    let Some((proto, rest)) = t.split_once('(') else {
+        return word(t).then(|| (t.to_string(), vec![]));
+    };
+    let inner = rest.strip_suffix(')')?;
+    let mut roles = vec![];
+    for kv in inner.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        let (k, v) = kv.split_once('=')?;
+        let (k, v) = (k.trim(), v.trim());
+        if !word(k) || v.is_empty() {
+            return None;
+        }
+        roles.push((k.to_string(), v.to_string()));
+    }
+    let proto = proto.trim();
+    word(proto).then(|| (proto.to_string(), roles))
+}
+
+/// The buses required that a part read does not have (a claim of the protocol, confirmed or likely, on the lines
+/// given), as stderr says them: "PROG analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0".
+fn missing(doc: &J, required: &[Required]) -> Vec<String> {
+    let mut out = vec![];
+    for p in doc.get("parts").list() {
+        for (proto, roles) in required {
+            let found = p.get("claims").list().iter().any(|c| {
+                c.get("protocol").s() == Some(proto.as_str())
+                    && matches!(c.get("verdict").s(), Some("confirmed" | "likely"))
+                    && roles.iter().all(|(r, l)| c.get("roles").get(r).s() == Some(l.as_str()))
+            });
+            if !found {
+                let name = if roles.is_empty() {
+                    proto.clone()
+                } else {
+                    let rs: Vec<String> = roles.iter().map(|(r, l)| format!("{r}={l}")).collect();
+                    format!("{proto}({})", rs.join(", "))
+                };
+                out.push(format!(
+                    "{} analyze: required bus not found: {name} in part {}",
+                    crate::PROG,
+                    py_str(p.get("part"))
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// `wireskein analyze`.
 pub fn analyze(args: &[String]) -> ExitCode {
     let takes = Takes {
@@ -222,6 +362,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
             "--items",
             "--pins",
             "--part",
+            "--require",
         ],
         flags: &["--alternatives", "--events"],
         lists: &[("--select", None), ("--devices", None), ("--window", Some(2))],
@@ -233,6 +374,18 @@ pub fn analyze(args: &[String]) -> ExitCode {
     let [file] = a.pos.as_slice() else {
         return usage_error("analyze", "give CAPTURE (one)");
     };
+    let mut required = vec![];
+    for r in a.all("--require") {
+        match require_of(r) {
+            Some(x) => required.push(x),
+            None => {
+                return usage_error(
+                    "analyze",
+                    &format!("argument --require: not PROTOCOL or PROTOCOL(ROLE=LINE,...): '{r}'"),
+                );
+            }
+        }
+    }
     let mode = a.get("--mode").unwrap_or("final");
     if !["final", "all", "select"].contains(&mode) {
         return usage_error(
@@ -261,7 +414,7 @@ pub fn analyze(args: &[String]) -> ExitCode {
             _ => return usage_error("analyze", "argument --window: not a time"),
         },
     };
-    let mut hints = match hint(a.get("--hint")) {
+    let mut hints = match crate::hint_or_saved(a.get("--hint"), Path::new(file)) {
         Ok(h) => h,
         Err(e) => return fail("analyze", &e),
     };
@@ -330,14 +483,14 @@ pub fn analyze(args: &[String]) -> ExitCode {
     };
     let mut doc = wireskein_analysis::order::analysis(&doc, Some(&hints_doc));
     doc.set("analysis_seconds", round_n(t0.elapsed().as_secs_f64(), 3));
-    let claims: Vec<J> = doc
-        .get("parts")
-        .list()
-        .iter()
-        .flat_map(|p| p.get("claims").list().iter().cloned())
-        .collect();
-    warn(&claims, &own_order);
+    let lost = crate::summary::say_incomplete(Path::new(file), Some(&doc));
+    warn(&doc, "claims", &own_order);
+    let missing = missing(&doc, &required);
+    for m in &missing {
+        eprintln!("{}", m);
+    }
     match emit(&doc.dumps(), a.get("--out")) {
+        Ok(()) if lost || !missing.is_empty() => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("analyze", &e),
     }
@@ -405,14 +558,10 @@ pub fn decode(args: &[String]) -> ExitCode {
         }
         mine
     };
-    let buses: Vec<J> = doc
-        .get("parts")
-        .list()
-        .iter()
-        .flat_map(|p| p.get("buses").list().iter().cloned())
-        .collect();
-    warn(&buses, &order);
+    let lost = crate::summary::say_incomplete(Path::new(file), Some(&doc));
+    warn(&doc, "buses", &order);
     match emit(&doc.dumps(), a.get("--out")) {
+        Ok(()) if lost => ExitCode::FAILURE,
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail("decode", &e),
     }

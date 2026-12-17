@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from fractions import Fraction
 from pathlib import Path
 
@@ -45,7 +46,7 @@ RS = _binary()
 pytestmark = pytest.mark.skipif(RS is None, reason="wireskein-rs not built (cargo build -p wireskein-cli)")
 engine = pytest.mark.skipif(not HAS_CORE, reason="the Rust core (wireskein._core) not built")
 CMDS = ("analyze", "decode", "segments", "survey", "states", "convert", "info", "annotate", "align", "note", "attach",
-        "measure")
+        "measure", "summary", "verify")
 
 
 @pytest.fixture
@@ -1328,3 +1329,178 @@ def test_definitions_tables_beside_scpi(env, tmp_path, args):
         assert set(rel) == {"scpi", "examples.demo_cmd"}, rel
         assert list(rel["scpi"]["roles"]) == ["tx", "rx"] and rel["scpi"]["roles"]["tx"] == "S"
         same("analyze", f, stdout_json=True)        # (without the directory: the Rust core's stage on both sides)
+
+
+# ---------------- the summary, lost data, the gates, one capture judged (docs/ai-guide.md, guide-advanced.md) ----
+
+def usage(*args) -> int:
+    """A usage error from both: exit 2, the same error line (the usage line before it is each one's own, §6)."""
+    p, r = py(*args), rs(*args)
+    assert p[2] == r[2] == 2 and p[1].splitlines()[-1] == r[1].splitlines()[-1], (p, r)
+    return 2
+
+
+def _buses(tmp_path) -> Path:
+    """demo:buses (the guide's capture): UART "Hello, wireskein!" on TX, I2C at 0x50 on SCL / SDA, SPI, "OK" on RX
+    (the demo's known traffic, not a device's)."""
+    from wireskein import sources
+    names = ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]
+    req = sources.Request([(n, f"D{k}") for k, n in enumerate(names)], 1_000_000, 5_000)
+    return Path(sources.capture("demo:buses?lines=8", req, tmp_path / "boot.wireskein"))
+
+
+@engine
+@pytest.mark.parametrize("f", EXAMPLES, ids=lambda f: f.name)
+def test_summary(env, f):
+    """`summary` (wireskein-summary/1, the apps' core's model) alike from both command lines, as lines and JSON."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    text = same("summary", f.relative_to(ROOT))[0]
+    assert text.startswith(f"{f.name}: ") and ", complete" in text.splitlines()[0]
+    doc = json.loads(same("summary", f.relative_to(ROOT), "--json", stdout_json=True)[0])
+    assert doc["format"] == "wireskein-summary/1" and doc["recording"]["complete"] is True
+
+
+@engine
+def test_summary_of_the_demo(env, tmp_path):
+    """The guide's demo summarised: the buses it sends, by their names, and a quality line."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    text = same("summary", f)[0]
+    assert "uart" in text and "i2c" in text and "scl=SCL sda=SDA" in text and "data=TX" in text, text
+    doc = json.loads(same("summary", f, "--json", stdout_json=True)[0])
+    buses = {(b["protocol"], tuple(sorted(b["roles"].values()))) for b in doc["buses"]}
+    assert {("uart", ("TX",)), ("i2c", ("SCL", "SDA"))} <= buses, buses
+    assert doc["recording"]["channels"] == ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]
+
+
+@engine
+def test_lost_data_is_said_and_fails(env, tmp_path):
+    """A recording that lost data: summary, analyze, decode and survey say INCOMPLETE on stderr as capture does,
+    and exit 1, the answer given all the same; both command lines alike."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _parts(tmp_path)
+    spec = json.dumps({"buses": [{"protocol": "uart", "pins": {"data": "D0"}}]})
+    for args in (["summary"], ["summary", "--json"], ["analyze"], ["decode", "--spec", spec]):
+        out, err, code = same(args[0], f, *args[1:], stdout_json=True)
+        assert code == 1 and "INCOMPLETE: 2 loss" in err and out, (args, err)
+    from wireskein import capture as wc
+    one = wc.write(tmp_path / "stopped.wireskein", wc.Capture(Fraction(1_000_000), [
+        wc.Part(4000, [wc.logic("D0", 0, [100, 150], 4000)])], lost=[{"after_part": 0, "reason": "a test",
+                                                                       "stopped": True}]))
+    for args in (["survey"], ["survey", "--json"], ["summary"]):
+        out, err, code = same(args[0], one, *args[1:], stdout_json=True)
+        assert code == 1 and "INCOMPLETE: 1 loss" in err and out, (args, err)
+    doc = json.loads(same("summary", f, "--json", stdout_json=True)[0])
+    assert doc["recording"]["complete"] is False and len(doc["recording"]["lost"]) == 2
+    assert "part 1 of 3" in same("summary", f, "--part", "1")[0]
+    assert same("summary", f, "--part", "5")[2] == 1
+
+
+@engine
+def test_analyze_require(env, tmp_path):
+    """`analyze --require`: exit 1 with a line for each bus missing, a malformed one refused (2)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    assert same("analyze", f, "--require", "uart", "--require", "i2c(scl=SCL,sda=SDA)", stdout_json=True)[2] == 0
+    out, err, code = same("analyze", f, "--require", "can", "--require", "i2c(scl=SDA)", stdout_json=True)
+    assert code == 1 and out
+    assert "required bus not found: can in part 0" in err and "required bus not found: i2c(scl=SDA)" in err
+    assert usage("analyze", f, "--require", "uart(")
+
+
+@engine
+def test_hint_saved(env, tmp_path):
+    """`--hint saved`: the hints the GUI kept (view/hints.json), or a note that there are none."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    for cmd in ("analyze", "summary"):
+        out, err, code = same(cmd, f, "--hint", "saved", stdout_json=True)
+        assert code == 0 and f"note: no saved hints in {f}" in err
+    fileformat.put(f, "view/hints.json", {"format": "wireskein-view-hints/1",
+                                          "hints": {"protocols": ["uart"]}})
+    doc = json.loads(same("analyze", f, "--hint", "saved", stdout_json=True)[0])
+    assert doc["hints"] == {"protocols": ["uart"]}
+    assert {c["protocol"] for c in doc["parts"][0]["claims"]} == {"uart"}
+    same("annotate", f, "--hint", "saved")
+
+
+@engine
+def test_the_lines_on_stderr(env, tmp_path):
+    """stderr's line per bus: its verdict, UART's characters counted by decode, a window's counts, UART's lines cut
+    by the window (both command lines alike)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    err = same("analyze", f, stdout_json=True)[1]
+    assert re.search(r"^uart\(data=TX\) (confirmed|likely): ", err, re.M), err
+    spec = json.dumps({"buses": [{"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 115200}}]})
+    err = same("decode", f, "--spec", spec, stdout_json=True)[1]
+    assert re.search(r"\b(\d+) frames read", err) and " 0 frames" not in err, err
+    out, err, _ = same("analyze", f, "--select", "uart.lines", "--window", "0", "0.002", stdout_json=True)
+    assert "in the window; over the part:" in err
+    lines = [c for c in json.loads(out)["parts"][0]["claims"] if c["roles"] == {"data": "TX"}][0]["result"]["lines"]
+    assert lines == ["Hello, wireskein!"], lines
+
+
+@engine
+def test_verify_quiet_suite_and_one_capture(env, tmp_path):
+    """verify --quiet (only what is not OK), --suite (JUnit's name; by default the run's own name, not its path), and
+    one capture judged against a list of checks (--checks): the same from both command lines."""
+    import demo_run
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    run = tmp_path / "run1"
+    run.mkdir()
+    demo_run.main(run)
+    full, quiet = same("verify", run)[0], same("verify", run, "--quiet")[0]
+    assert len(quiet) < len(full) and not any(x.startswith("OK ") for x in quiet.splitlines())
+    assert quiet.splitlines()[-1] == full.splitlines()[-1]
+    assert '<testsuite name="wireskein verify run1"' in same("verify", run, "-q", "--junit", "-")[0]
+    assert '<testsuite name="nightly"' in same("verify", run, "--junit", "-", "--suite", "nightly")[0]
+    f = _buses(tmp_path)
+    checks = [{"kind": "uart", "pin": "TX", "baud": 115200, "data": b"Hello, wireskein!\r\n".hex()},
+              {"kind": "i2c", "scl": "SCL", "sda": "SDA",
+               "transactions": [{"addr": 80, "rw": "write", "bytes": [0]},
+                                {"addr": 80, "rw": "read", "bytes": [18, 52]}]}]
+    (tmp_path / "checks.json").write_text(json.dumps({"checks": checks}))
+    out, _, code = same("verify", f, "--checks", f"@{tmp_path / 'checks.json'}", "--json", "-", "--junit", "-")
+    assert code == 0
+    rep = json.loads(next(x for x in out.splitlines() if x.startswith("{")))
+    assert rep["run"] == str(f) and [(r["path"], r["capture"], r["status"]) for r in rep["results"]] == [
+        ("boot", str(f), "ok"), ("boot", str(f), "ok")]
+    assert '<testsuite name="wireskein verify boot.wireskein"' in out
+    assert same("verify", f, "--checks", json.dumps([{"kind": "uart", "pin": "TX", "baud": 9600}]))[2] == 1
+    for bad in ("[1]", "x", "@" + str(tmp_path / "none.json")):
+        assert same("verify", f, "--checks", bad)[2] == 1
+    assert usage("verify", run, "--checks", "[]")
+    # --mark writes the verdicts into the capture itself
+    p, r = py("verify", f, "--checks", json.dumps(checks), "--mark"), rs("verify", f, "--checks", json.dumps(checks),
+                                                                          "--mark")
+    assert p == r and r[2] == 0
+    assert fileformat.get(f, fileformat.VERDICTS) is not None
+
+
+@engine
+def test_measure_with_a_setup_from_a_file(env, tmp_path):
+    """`measure --setup FILE`: the items of a file (as unzip -p gives view/measures.json) worked out on a recording
+    that keeps none, the same as on the recording set up; --save writes it in."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    good, new = tmp_path / "good.wireskein", tmp_path / "new.wireskein"
+    shutil.copy(DATA / "examples" / "mixed-1.wireskein", good)
+    shutil.copy(good, new)
+    setup = {"format": "wireskein-view-measures/1", "measures": {
+        "custom": [{"name": "rises", "expr": "rises(D0)"}, {"name": "hi", "expr": "high(D0)", "each": "D0"}]}}
+    fileformat.put(good, "view/measures.json", setup)
+    m = tmp_path / "measures.json"
+    with zipfile.ZipFile(good) as z:
+        m.write_bytes(z.read("view/measures.json"))
+    want = json.loads(same("measure", good, "--json")[0])["items"]
+    assert [i["name"] for i in want] == ["rises", "hi"]
+    assert json.loads(same("measure", new, "--setup", m, "--json")[0])["items"] == want
+    assert json.loads(same("measure", new, "--json")[0])["items"] == []
+    p = py("measure", new, "--setup", m, "--save")
+    assert p[2] == 0
+    assert json.loads(same("measure", new, "--json")[0])["items"] == want
+    assert usage("measure", new, "--save")
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}")
+    _, err, code = same("measure", new, "--setup", bad)
+    assert code == 1 and "not a wireskein-view-measures/1 file" in err

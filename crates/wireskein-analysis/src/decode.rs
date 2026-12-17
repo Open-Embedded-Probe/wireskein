@@ -756,12 +756,10 @@ fn bus(
     let frames: Vec<Value> = nd
         .as_ref()
         .and_then(|n| {
-            let k = if n.lay.get("dmi").is_some_and(|v| v.is_array()) {
-                "dmi"
-            } else {
-                report::lower(&n.protocol)
-            };
-            n.lay.get(k).and_then(|v| v.as_array()).cloned()
+            n.lay
+                .get(report::frame_key(&n.lay, &n.protocol))
+                .and_then(|v| v.as_array())
+                .cloned()
         })
         .unwrap_or_default();
     let speeds = if clk.is_some() {
@@ -1568,6 +1566,19 @@ fn join_bus(per: &[(&Piece, &Map<String, Value>)], rate: f64, sunk: bool, order:
             v0.clone()
         };
         res.insert(k, joined);
+    }
+    // a UART's text lines split again from the bytes joined (each piece's lines are its own text, a line across
+    // two pieces cut in both)
+    if res
+        .get("lines")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| a.iter().all(|l| l.is_string()))
+        && let Some(all) = res.get("bytes").and_then(crate::lines_of_bytes)
+    {
+        res.insert(
+            "lines".into(),
+            Value::Array(all.into_iter().map(|(_, l)| Value::String(l)).collect()),
+        );
     }
     let proto = out["protocol"].as_str().unwrap_or("").to_string();
     if (proto == "rvswd" || proto == "swio") && res.contains_key("dmi") && !sunk {

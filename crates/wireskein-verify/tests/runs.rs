@@ -182,7 +182,8 @@ fn waveforms_buses_and_sections() {
     assert!(wireskein_verify::summary_line(&rep).contains("4 segments, 1 captures"));
     assert!(rep.dumps().starts_with(r#"{"format":"wireskein-report/1","run":"#));
     assert!(
-        wireskein_verify::junit(&rep, false).contains("<failure message=\"no segment with this path in the log\">")
+        wireskein_verify::junit(&rep, false, None)
+            .contains("<failure message=\"no segment with this path in the log\">")
     );
     let _ = std::fs::remove_dir_all(&d);
 }

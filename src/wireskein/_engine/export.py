@@ -300,8 +300,51 @@ def final_of(n, lay: dict, up=None) -> dict:
     return {}
 
 
+def lines_of_bytes(b) -> list[tuple[int, str]] | None:
+    """A UART's bytes ({"s": [...], "hex": ...}) as its text lines, each with its first byte's tick: split at "\\n",
+    a "\\r" before it dropped, the text after the last left out (as its `lines` are made)."""
+    if not (isinstance(b, dict) and isinstance(b.get("s"), list) and isinstance(b.get("hex"), str)):
+        return None
+    try:
+        data = bytes.fromhex(b["hex"])
+    except ValueError:
+        return None
+    if len(data) != len(b["s"]):
+        return None
+    out, cur, first = [], bytearray(), None
+    for x, t in zip(data, b["s"]):
+        if first is None:
+            first = int(t)
+        if x == 0x0A:
+            if cur[-1:] == b"\r":
+                cur = cur[:-1]
+            out.append((first, cur.decode("latin-1")))
+            cur, first = bytearray(), None
+        else:
+            cur.append(x)
+    return out
+
+
+def _lines_inside(lay: dict, s0: int, s1: int) -> list[str] | None:
+    """A UART's text lines whose first byte is inside [s0, s1) (lines_of_bytes); None when its lines are not those
+    of its bytes (left as they are)."""
+    lines, every = lay.get("lines"), lines_of_bytes(lay.get("bytes"))
+    if not isinstance(lines, list) or every is None or [t for _, t in every] != lines:
+        return None
+    return [t for s, t in every if s0 <= s < s1]
+
+
 def _window(lay: dict, s0: int, s1: int) -> dict:
-    """Keep only the items inside [s0, s1): what a GUI needs for the visible range."""
+    """Keep only the items inside [s0, s1): what a GUI needs for the visible range; a UART's text lines those that
+    start inside (_lines_inside)."""
+    lines = _lines_inside(lay, s0, s1)
+    out = _window_items(lay, s0, s1)
+    if lines is not None:
+        out["lines"] = lines
+    return out
+
+
+def _window_items(lay: dict, s0: int, s1: int) -> dict:
     out = {}
     for k, v in lay.items():
         if isinstance(v, list) and v and isinstance(v[0], dict) and "s" in v[0]:

@@ -47,6 +47,36 @@ pub struct Request<'a> {
     pub sections: bool,
     /// only the sections whose path matches this glob (`pwm*/value=*`; given: by section)
     pub section: Option<&'a str>,
+    /// the items, quantities and limits to work out in place of the recording's `view/measures.json` (the
+    /// `measures` object of a `wireskein-view-measures/1` file: `read_setup`; None: the recording's own)
+    pub setup: Option<Value>,
+}
+
+/// A `wireskein-view-measures/1` file's setup (`measure --setup FILE`: the recording's `view/measures.json` as
+/// `unzip -p` gives it), its `measures` object.
+pub fn read_setup(path: &std::path::Path) -> Result<Value, String> {
+    let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let j = wireskein_io::markers::view_measures_of(&data).ok_or_else(|| {
+        format!(
+            "{}: not a {} file",
+            path.display(),
+            wireskein_io::markers::VIEW_MEASURES_FORMAT
+        )
+    })?;
+    serde_json::from_str(&j.dumps()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The setup written into a WireSkein recording as its `view/measures.json` (`measure --setup FILE --save`).
+pub fn save_setup(path: &std::path::Path, setup: &Value) -> Result<(), String> {
+    if wireskein_io::sniff_path(path) != Some(wireskein_io::Kind::WireSkein) {
+        return Err(format!(
+            "{}: the setup is kept in a WireSkein file only",
+            path.display()
+        ));
+    }
+    let j = wireskein_io::j::J::parse(&setup.to_string())?;
+    let entry = wireskein_io::markers::view_measures_entry(&j);
+    wireskein_io::markers::put_all(path, &[(wireskein_io::markers::VIEW_MEASURES, entry.as_bytes())])
 }
 
 /// Whether a section's path matches a glob as `states --section` matches it (`[` taken as itself).
@@ -174,7 +204,10 @@ fn window_ticks(
 }
 
 /// The table worked out over ticks `a..b` of the part open.
-fn over(r: &Request, doc: crate::document::Document, (a, b): (crate::Tick, crate::Tick)) -> Result<Report, String> {
+fn over(r: &Request, mut doc: crate::document::Document, (a, b): (crate::Tick, crate::Tick)) -> Result<Report, String> {
+    if let Some(m) = &r.setup {
+        doc.view_measures = Some(m.clone());
+    }
     let hz = doc.tick_hz;
     let n = doc.n_ticks;
     let part = doc.part;

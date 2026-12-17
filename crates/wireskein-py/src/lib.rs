@@ -1011,14 +1011,16 @@ fn wireskein_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// measure_file(path, part=0, start=None, end=None, measures=[], python=None, all=False, sections=False,
-/// section=None) -> (json, text, failed): the items of one's own the recording keeps in view/measures.json worked
-/// out by the apps' core over the part or a window of it (seconds), or over each section of a run's directory or of
+/// section=None, setup=None, save=False) -> (json, text, failed): the items of one's own the recording keeps in
+/// view/measures.json worked out by the apps' core over the part or a window of it (seconds), or over each section of a run's directory or of
 /// the verdicts the recording keeps (`sections`; `section`: only those whose path matches the glob; the window then
 /// from each section's start), as `wireskein-rs measure` gives them (wireskein_view::measure_report): the JSON
 /// (`wireskein-measures/1`, pretty, with a newline), the text, and the limits that failed as a line (None: none).
-/// `measures`: files of Python's functions (run by `python`).
+/// `measures`: files of Python's functions (run by `python`). `setup`: a `wireskein-view-measures/1` file worked out
+/// in place of the recording's view/measures.json (`save`: then written into the recording).
 #[pyfunction]
-#[pyo3(signature = (path, part=0, start=None, end=None, measures=vec![], python=None, all=false, sections=false, section=None))]
+#[pyo3(signature = (path, part=0, start=None, end=None, measures=vec![], python=None, all=false, sections=false,
+                    section=None, setup=None, save=false))]
 #[allow(clippy::too_many_arguments)]
 fn measure_file(
     py: Python<'_>,
@@ -1031,8 +1033,14 @@ fn measure_file(
     all: bool,
     sections: bool,
     section: Option<String>,
+    setup: Option<String>,
+    save: bool,
 ) -> PyResult<(String, String, Option<String>)> {
     py.detach(|| {
+        let setup = setup
+            .map(|f| wireskein_view::measure_report::read_setup(std::path::Path::new(&f)))
+            .transpose()
+            .map_err(PyValueError::new_err)?;
         let mut providers: Vec<std::sync::Arc<dyn wireskein_view::custom::MeasureProvider>> = vec![];
         if !measures.is_empty() {
             providers.push(std::sync::Arc::new(
@@ -1048,8 +1056,12 @@ fn measure_file(
             all,
             sections,
             section: section.as_deref(),
+            setup: setup.clone(),
         })
         .map_err(PyValueError::new_err)?;
+        if let (true, Some(v)) = (save, &setup) {
+            wireskein_view::measure_report::save_setup(std::path::Path::new(path), v).map_err(PyValueError::new_err)?;
+        }
         let mut j = serde_json::to_string_pretty(&r.json()).unwrap_or_default();
         j.push('\n');
         Ok((j, r.text(), r.failed()))
