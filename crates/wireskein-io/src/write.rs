@@ -81,17 +81,25 @@ pub fn new_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    // (a browser's wasm has neither a clock nor a process id in std: they panic there; its hasher's keys and the
+    // counter alone)
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let (now, pid) = (
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+        std::process::id(),
+    );
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let (now, pid) = (0u128, 0u32);
     let k = COUNT.fetch_add(1, Ordering::Relaxed);
     let half = |salt: u64| {
         let mut h = RandomState::new().build_hasher();
         h.write_u128(now);
         h.write_u64(k);
         h.write_u64(salt);
-        h.write_u32(std::process::id());
+        h.write_u32(pid);
         h.finish()
     };
     format!("{:016x}{:016x}", half(1), half(2))

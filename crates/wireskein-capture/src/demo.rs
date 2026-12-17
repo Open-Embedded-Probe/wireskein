@@ -391,9 +391,13 @@ impl Driver for Demo {
          memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&firmware=FILE...]"
     }
     fn list(&self) -> Result<Vec<Found>> {
+        // its channels and fastest rate as it opens by default (a list shows them before it is opened)
+        let o = Options::default();
         let mut facts = Map::new();
         facts.insert("model".into(), json!("demo counter"));
-        let mut buses = Map::new();
+        facts.insert("channels".into(), json!(o.lines));
+        facts.insert("max_rate_hz".into(), json!(o.max_rate));
+        let mut buses = facts.clone();
         buses.insert("model".into(), json!("demo buses"));
         Ok(vec![
             Found {

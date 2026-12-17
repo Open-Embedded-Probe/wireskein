@@ -20,6 +20,7 @@
 
 pub mod demo;
 pub mod demo_buses;
+pub mod demo_now;
 pub mod driver;
 pub mod error;
 pub mod flow;
