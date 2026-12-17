@@ -23,8 +23,8 @@
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
     "@webgpu/types": "0.1.74",
-    "puppeteer-core": "26.0.0",
+    "puppeteer-core": "26.2.0",
     "typescript": "7.0.2",
-    "vite": "8.4.1"
+    "vite": "8.4.4"
   }
 }
