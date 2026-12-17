@@ -64,10 +64,10 @@ There is no need to work it out: choose *What to measure* when you capture, and 
 
 From a GitHub release, choose what suits you.
 
-- **An installer**: a setup (`.msi`) on Windows, a disk image (`.dmg`) on macOS, a package (`.deb`) or an AppImage on Linux. Once installed, double-clicking a `.wireskein`, `.sr` or `.vcd` file opens it in WireSkein; with the app already open, it opens in a tab of that app rather than in a new window.
-- **The portable app**: unpack the `wireskein-VERSION-TARGET-portable` archive (.zip on Windows, .tar.gz on Linux and macOS) and start `wireskein-gui` in it. Its settings stay in the `wireskein-config` folder beside it, so it can live on a USB stick; it writes nothing to the PC.
+- **An installer**: a setup (`.msi`) on Windows, a disk image (`.dmg`) on macOS, a package (`.deb`) or an AppImage on Linux (named `wireskein-VERSION-TARGET` and the extension). Once installed, double-clicking a `.wireskein`, `.sr` or `.vcd` file opens it in WireSkein; with the app already open, it opens in a tab of that app rather than in a new window. An AppImage is a single file with nothing to install, so its file types are left to a desktop integration tool such as AppImageLauncher (they are inside it).
+- **The portable app**: unpack the `wireskein-VERSION-TARGET-portable` archive (.zip on Windows, .tar.gz on Linux and macOS) and start `wireskein-gui` in it. Its settings stay in the `wireskein-config` folder beside it, so it can live on a USB stick; it writes nothing to the PC. `wireskein-gui --where` tells where the settings are.
 
-Both hold the command line, `wireskein-rs`. With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).
+Both hold the command line, `wireskein-rs` (in `/usr/bin` from the `.deb`, beside the app in the portable one; in the app's folder from the Windows and macOS installers, not added to PATH). With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).
 
 ### 3.2 Wiring
 

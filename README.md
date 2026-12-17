@@ -55,7 +55,7 @@ pip install wireskein              # or: uv add wireskein
 
 Python 3.11 or newer. The only dependency is numpy. The wheel has WireSkein's engine in Rust built in (Linux x86_64 and arm64, macOS arm64 and x86_64, Windows x86_64); on other platforms pip builds it from the sdist, which needs Rust. `WIRESKEIN_ENGINE=python` runs the Python implementation instead.
 
-The command-line tool in Rust alone, `wireskein-rs` (no Python), is attached to each GitHub release for the same platforms.
+The command-line tool in Rust alone, `wireskein-rs` (no Python), and the desktop app `wireskein-gui` are attached to each GitHub release for the same platforms: installers (`wireskein-VERSION-TARGET.msi`, `.dmg`, `.deb`, `.AppImage`, opening `.wireskein`, `.sr` and `.vcd`) and a portable archive (`wireskein-VERSION-TARGET-portable`, its settings in the `wireskein-config` folder beside it). docs/tutorial.md §3.1.
 
 Capturing from an OEP probe works the same on Linux, macOS and Windows (in `wireskein-rs capture` and in the wheel): USB vendor bulk, the probe's USB serial port found by its unit id, a serial port by its name (`/dev/ttyACM0`, `/dev/cu.usbmodem...`, `COM3`), TCP and DNS-SD. The host times kept with a capture use the same clock as Python's `time.monotonic_ns()` on each system, so a test run's log and the capture line up. HID is read on Linux only. On macOS and Windows the system's HID driver holds that interface, so the open says so and `usb` goes on to the serial port. On Windows, vendor bulk needs the WinUSB driver on that interface.
 
@@ -201,7 +201,7 @@ The "GUI bench" workflow runs this bench, the web app's and the GUI core's on Gi
 (on a push to main touching the GUI, or by hand; CPU-side numbers, no GPU there), its reports and a summary.json in the
 artifact `gui-bench-<run id>`; `python bench/gui_compare.py OLD_DIR NEW_DIR` compares two of them unpacked.
 
-The native app (egui on wgpu), in each release's `wireskein-rs` archive beside `wireskein-rs`. A frontend of the GUI
+The native app (egui on wgpu), in each release's installers and portable archive beside `wireskein-rs` (one app per user: a file opened while it is open goes to it, in a tab). A frontend of the GUI
 core `crates/wireskein-view`, it opens a recording without waiting for it to be read (summaries first, the analysis
 in the background) and shows the buses found with their confidence, the results apart from the waveform (as many
 lists as wanted, in windows of their own), errors, losses, gaps and parts and a test run's NG on the overview, a run's
@@ -471,6 +471,7 @@ tests/                  pytest (tests/data: real captures and examples)
 eval/                   measuring what analyze infers: the corpus with ground truth and the scripts (not packaged)
 docs/                   specifications and design decisions (English and Japanese)
 tools/                  fetching the viewer, release scripts
+packaging/              the desktop app's installers and portable archive (package.py, cargo-packager), its icons and file types
 ```
 
 To measure the inference: `uv sync`, then `cd eval && uv run python evaluate.py --set heldout`. See [eval/README.md](eval/README.md).
@@ -493,7 +494,7 @@ Releases use GitHub Actions, the same way as pytest-embedded-arduino-cli.
 
 1. Update the `## Unreleased` section of `CHANGELOG.md`.
 2. Run the `Release` workflow manually and enter the version (`X.Y.Z`).
-3. The workflow does the rest. It updates the version in `pyproject.toml`, `src/wireskein/__init__.py` and the Rust crates, moves the changelog entries under the new version, runs the tests, commits, tags `v<version>`, then builds from the tag (`build.yml`: the wheels for five platforms and the sdist, the `wireskein-rs` archives), creates a GitHub Release with the archives, and publishes the wheels and the sdist to PyPI. Nothing built is kept in git.
+3. The workflow does the rest. It updates the version in `pyproject.toml`, `src/wireskein/__init__.py` and the Rust crates, moves the changelog entries under the new version, runs the tests, commits, tags `v<version>`, then builds from the tag (`build.yml`: the wheels for five platforms and the sdist, the app's installers and portable archives by packaging/package.py with cargo-packager, checked for what they hold), creates a GitHub Release with them, and publishes the wheels and the sdist to PyPI. Nothing built is kept in git.
 
 PyPI publishing uses Trusted Publishing.
 
