@@ -75,3 +75,34 @@ def test_a_whole_capture_is_added_with_its_parts_and_losses(tmp_path):
     assert wc.read(path.parent / name).lost[0]["ticks"] == 24
     rep = verify.verify(path.parent)
     assert any(r["status"] == "ng" and "lost" in r["reason"] for r in rep["results"])     # a loss fails the run
+
+
+def test_capture_from_a_source_into_the_run(tmp_path):
+    """Recorder.capture_from: the guide's run (guide-advanced §7) on demo:buses, whose traffic is known (not a
+    device's): captured into the run as c0001.wireskein under the section open, and every check of it passes."""
+    import importlib.util
+    if importlib.util.find_spec("wireskein._core") is None:
+        pytest.skip("the Rust core (wireskein._core) not built")
+    from wireskein import sources
+    from wireskein.runlog import i2c, only_moving, spi, uart
+    from wireskein.verify import verify
+    chans = [("TX", "D0"), ("SCL", "D1"), ("SDA", "D2"), ("SCLK", "D3"), ("MOSI", "D4"), ("MISO", "D5"),
+             ("CS", "D6"), ("RX", "D7")]
+    rec = Recorder(tmp_path / "run1", target="demo")
+    with rec.section(1, "test_buses"):
+        with rec.section(2, "boot", expect=[
+                uart("TX", 115200, data=b"Hello, wireskein!\r\n".hex()),
+                i2c("SCL", "SDA", [{"addr": 0x50, "rw": "write", "bytes": [0x00]},
+                                   {"addr": 0x50, "rw": "read", "bytes": [0x12, 0x34]}]),
+                spi("SCLK", "MOSI", "MISO", "CS", mode=0, mosi_bytes="9f000000", miso_bytes="ffef4018"),
+                only_moving([n for n, _ in chans])]):
+            name = rec.capture_from("demo:buses?lines=8", sources.Request(chans, rate_hz=1_000_000, samples=5_000),
+                                    label="boot")
+    run = rec.close().parent              # (close gives run.json)
+    assert name == "c0001.wireskein" and (run / name).is_file()
+    doc = json.loads((run / "run.json").read_text())
+    assert doc["captures"][0] | {"host_ns": 0} == {"file": name, "host_ns": 0, "channels": [n for n, _ in chans],
+                                                   "path": "test_buses/boot"}
+    rep = verify(run)
+    assert [(r["check"], r["status"]) for r in rep["results"]] == [("uart", "ok"), ("i2c", "ok"), ("spi", "ok"),
+                                                                  ("only_moving", "ok")], rep["results"]

@@ -234,6 +234,19 @@ class Recorder:
             wc.write(self.dir / name, cap)
         return self._entry(name, armed, cap.parts[0].names if cap.parts else [])
 
+    def capture_from(self, source: str, request, *, attachments: dict | None = None, **meta) -> str:
+        """Capture from a device (`source`, as `wireskein capture --source` names it: `oep:...`, `sigrok:...`,
+        `demo:...`) with a wireskein.sources.Request, and store the capture (all its parts and what was lost, as
+        `add`) as cNNNN.wireskein of this run; the armed time taken as it starts. meta and attachments go into the
+        file as `capture`'s. A capture that lost data is stored all the same (verify says it)."""
+        from . import sources
+        self._open()
+        name = self._next_name()
+        armed = self.armed()
+        sources.capture(source, request, self.dir / name, attachments, **meta)
+        names = [n for n, _ in request.channels] + [a[0] for a in request.analog]
+        return self._entry(name, armed, names)
+
     def _next_name(self) -> str:
         return f"c{len(self.doc['captures']) + 1:04d}{fileformat.SUFFIX}"
 
