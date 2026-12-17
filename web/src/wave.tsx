@@ -12,6 +12,7 @@ import { download } from './files';
 import { screenshot } from './shot';
 import { SpanField } from './tools';
 import { claimMenuItems } from './panels';
+import { StartScreen } from './start';
 
 /** The wave views shown in a panel (a view of the session is in one panel at most). */
 const shown = new Set<number>();
@@ -404,12 +405,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           )}
         </Show>
         <Show when={st() && !doc()}>
-          <div class="empty">
-            <h2>{t('doc.none')}</h2>
-            <p>{t('web.open_hint')}</p>
-            <button onClick={() => runId('app.open')}>{t('ui.open')}</button>{' '}
-            <button onClick={() => cmd({ OpenSynth: { changes: 1e6, lines: 8 } })}>{t('ui.synth')}</button>
-          </div>
+          <StartScreen />
         </Show>
       </div>
     </div>

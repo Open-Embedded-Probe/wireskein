@@ -99,8 +99,16 @@ impl Default for Core {
 
 impl Core {
     pub fn new() -> Self {
+        let mut s = Session::new();
+        // the web's device: the demo taken at once (wireskein_capture::demo_now), its recordings as a file's bytes
+        // (the engine reads bytes); the native app's drivers do not run in a browser
+        s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+        s.capture.as_bytes = true;
+        // its devices listed (the demo's: they never change)
+        let _ = s.apply(Command::Capture(wireskein_view::capture::CaptureCmd::Refresh));
+        s.step_capture_tasks();
         Core {
-            s: Session::new(),
+            s,
             waves: HashMap::new(),
             remote: vec![],
             summaries_apart: false,
@@ -119,6 +127,9 @@ impl Core {
     pub fn apply(&mut self, cmd: Command) -> Value {
         let keys = matches!(cmd, Command::Undo | Command::Redo).then(|| self.s.keymap.clone());
         let r = self.s.apply(cmd);
+        // a device's work (a listing, the demo opened, a capture) done in place: the web has no thread for it, and
+        // its demo device makes its samples at once
+        self.s.step_capture_tasks();
         let mut v = self.outcome(r);
         if keys.is_some_and(|k| k != self.s.keymap) {
             v["keymap"] = serde_json::to_value(&self.s.keymap).unwrap_or_default();

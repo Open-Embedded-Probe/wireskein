@@ -977,6 +977,30 @@ function check(ok, what) {
   await page.close();
 }
 
+// 2c. the start screen with nothing open (docs/tutorial.md §4-§6): "Try the demo", the capture settings' four steps
+// with the demo's four buses, the pass conditions ticked, captured (the demo made in the page), the summary judged
+{
+  const page = await open('?gpu=webgl2&lang=en', 'start', null, false);
+  check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] button[data-start-demo]'))), 'start: the start screen');
+  await page.evaluate(() => document.querySelector('button[data-start-demo]').click());
+  check(await until(() => page.evaluate(() => document.querySelectorAll('[data-setup] [data-plan-bus]').length === 4)), 'start: the demo\'s four buses to measure');
+  const rate = await page.evaluate(() => window.__wsk.state()?.setup?.rate_hz);
+  check(rate === 2_000_000, `start: the rate from what to measure, 10 / T (${rate})`);
+  for (const key of ['all_found', 'no_errors', 'no_loss']) {
+    await page.evaluate((k) => document.querySelector(`[data-condition="${k}"]`).click(), key);
+  }
+  check(await until(() => page.evaluate(() => Object.values(window.__wsk.state()?.setup?.conditions ?? {}).filter(Boolean).length === 3)), 'start: the pass conditions ticked');
+  await page.evaluate(() => document.querySelector('button[data-setup-start]').click());
+  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.doc)), 'start: captured and opened');
+  const verdict = await until(() => page.evaluate(() => {
+    const v = window.__wsk.state()?.summary?.doc?.verdict;
+    return v && !window.__wsk.state()?.busy ? v : null;
+  }), 60000);
+  check(verdict && verdict.ng === 0 && verdict.ok === 6, `start: judged by the conditions (${JSON.stringify(verdict)})`);
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-start.png') });
+  await page.close();
+}
+
 // 3. markers not saved: opening another file asks first; cancel keeps the first, save downloads it with its marker
 {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'unsaved');

@@ -457,6 +457,10 @@ fn summary(s: &Session) -> Value {
 pub fn state(s: &Session) -> Value {
     json!({
         "summary": summary(s),
+        // the start screen (no recording open: the web keeps no recent files) and the capture's settings in four
+        // steps (`start::setup_view`)
+        "start": wireskein_view::start::start_view(s, &[]),
+        "setup": wireskein_view::start::setup_view(s),
         "lang": s.lang,
         "doc": doc(s),
         "layout": s.layout,

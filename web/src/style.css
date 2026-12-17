@@ -366,6 +366,50 @@ table.channels input.name {
   max-width: 34em;
   color: var(--dim);
 }
+/* the start screen (start.tsx): its three buttons, then the devices and the presets */
+.start {
+  justify-content: flex-start;
+  overflow: auto;
+}
+.start-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 18em;
+}
+.start-buttons button {
+  font-size: 1.1em;
+  padding: 6px 12px;
+}
+.start-cols {
+  display: flex;
+  gap: 3em;
+  text-align: left;
+  margin-top: 1em;
+}
+.start-device {
+  display: block;
+  text-align: left;
+  margin: 2px 0;
+}
+/* the capture's settings in four steps */
+.setup h4 {
+  margin: 10px 0 4px;
+}
+.setup .row {
+  display: block;
+  margin: 3px 0;
+}
+.setup .plan-bus {
+  border: 1px solid var(--line, #555);
+  border-radius: 4px;
+  padding: 4px 6px;
+  margin: 4px 0;
+}
+.setup .warn {
+  color: var(--warn, #e0a030);
+  margin: 2px 0;
+}
 
 /* a results list */
 .list {

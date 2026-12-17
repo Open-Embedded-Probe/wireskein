@@ -7,6 +7,7 @@ import { cmd, draftInfo, draftTemplates, keysChanged, type DraftInfo, keysList, 
 import type { MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
+import { SetupPanel } from './start';
 import { gpuInfo } from './gpu';
 import { pickDefinitions, removeDefinitions } from './defs';
 import { draftText, putDraft, removeDraft } from './drafts';
@@ -1284,12 +1285,13 @@ export async function rememberDefaultKeys() {
   defaultBindings = rows.flatMap((r) => r.keys.map((k) => [chord(k), r.id]));
 }
 
+/** The capture's settings in four steps (`start.tsx`): the demo device in the browser; hardware is the desktop
+ * app's. */
 export function CapturePanel() {
   return (
     <div>
-      <h4>{t('panel.capture')}</h4>
-      <p>{t('web.capture_native')}</p>
-      <p class="dim small">{t('ui.capture_meanwhile')}</p>
+      <SetupPanel />
+      <p class="dim small">{t('web.capture_native')}</p>
       <p class="dim small">
         {t('web.webusb')} {capture.available() ? '(WebUSB: ✓)' : '(WebUSB: –)'}
       </p>
