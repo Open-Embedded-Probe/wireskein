@@ -218,18 +218,19 @@ def test_link_line():
 
 
 def test_a_busy_port_ends_in_one_line(monkeypatch):
+    """A port name that is no device: were the capture ever routed past the stand-in, nothing real is opened."""
     class PortBusy(OSError):                          # stands for oep_client.link.PortBusy
         pass
 
     def fail(*a, **k):
-        raise PortBusy("/dev/ttyUSB0 is open in another program")
+        raise PortBusy("/dev/wireskein-test-no-port is open in another program")
     monkeypatch.setattr(sources, "capture", fail)
     from wireskein import cli
-    monkeypatch.setattr(sys, "argv", ["wireskein", "capture", "--source", "oep:/dev/ttyUSB0", "--channels", "A=0",
+    monkeypatch.setattr(sys, "argv", ["wireskein", "capture", "--source", "oep:/dev/wireskein-test-no-port", "--channels", "A=0",
                                       "--rate", "1M", "--samples", "10", "-o", "x.wireskein"])
     with pytest.raises(SystemExit) as e:
         cli.main()
-    assert str(e.value) == "wireskein capture: PortBusy: /dev/ttyUSB0 is open in another program"
+    assert str(e.value) == "wireskein capture: PortBusy: /dev/wireskein-test-no-port is open in another program"
 
 
 
