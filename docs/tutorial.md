@@ -137,7 +137,7 @@ The *Summary*, at the front after a capture or an open, puts what was found on o
 - **Reading**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
 - **Pass or fail**: with pass conditions, passed or failed, and which condition failed.
 
-For `demo:buses` it shows these four buses confirmed, with no errors and no data lost:
+For `demo:buses` it shows these four buses found, with no errors and no data lost. The UART on D7 may be *likely*: all it sends is a short `OK` again and again, too little to be sure. The other three are *confirmed*.
 
 - a UART on D0 (115200 bps, `Hello, wireskein!`)
 - an I2C on D1 and D2 (100 kHz, a write to address 0x50 and a read of 2 bytes)
