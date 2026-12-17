@@ -1986,7 +1986,9 @@ if (python) {
     check(!!run && run.verified && !run.error, `served-run: verified by the server (${run?.summary ?? run?.error})`);
     check(run?.here === 'c0001.wireskein', `served-run: its capture open (${run?.here})`);
     check(run?.results.length > 0 && run?.sections.some((s) => s.file === 'c0001.wireskein'), 'served-run: results and sections');
-    check(await page.evaluate(() => !!document.querySelector('[data-run-summary]')), 'served-run: the run panel shows it');
+    // the results summary comes forward when the capture opens (G6); the run panel is a tab behind it
+    await page.evaluate(() => window.__wsk.showPanel('run'));
+    check(await until(() => page.evaluate(() => !!document.querySelector('[data-run-summary]'))), 'served-run: the run panel shows it');
     // verified in the background by the server, its progress polled: every expected section judged
     const p = await page.evaluate(() => window.__wsk.runProgressLast());
     check(!!p && p.judged[1] > 0 && p.judged[0] === p.judged[1] && p.progress === 1,
