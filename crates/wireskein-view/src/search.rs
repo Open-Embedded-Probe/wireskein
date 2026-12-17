@@ -1,6 +1,6 @@
 //! Search over the analysis items by words: all words must match an item. `key=value` compares a field (`0x..` or
 //! a number as a number, else as text), `key>value` / `key<value` compare numbers; `nack`, `error` / `エラー` /
-//! `誤り`, `warn` / `疑わしい`, `write` / `書き込み`, `read` / `読み出し` match an item's state or direction; any
+//! `誤り`, `warn` / `要確認` / `疑わしい`, `unread` / `未解読`, `write` / `書き込み`, `read` / `読み出し` match an item's state or direction; any
 //! other word is looked for in the item's text. A word is folded to lower case; Japanese words are taken as they
 //! are (no conversion is in progress when a query reaches here: the frontend sends it when its input is
 //! committed).
@@ -67,8 +67,8 @@ pub fn words(q: &str) -> Vec<Word> {
             match lw.as_str() {
                 "nack" | "ナック" => Word::Status(Status::Note),
                 "error" | "エラー" | "誤り" => Word::Status(Status::Error),
-                "warn" | "疑わしい" => Word::Status(Status::Warn),
-                "unread" | "読めない" => Word::Status(Status::Unread),
+                "warn" | "要確認" | "疑わしい" => Word::Status(Status::Warn),
+                "unread" | "未解読" | "読めない" => Word::Status(Status::Unread),
                 "write" | "書き込み" | "書き" => Word::Rw("write"),
                 "read" | "読み出し" | "読み" => Word::Rw("read"),
                 _ => Word::Text(lw),

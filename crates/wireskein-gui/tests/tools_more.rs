@@ -634,8 +634,8 @@ fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
     // in Japanese
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     h.run_steps(3);
-    assert!(h.query_all_by_label_contains("動いた 2").next().is_some());
-    assert!(h.query_all_by_label("取り込みが終わった").next().is_some());
+    assert!(h.query_all_by_label_contains("実行回数 2").next().is_some());
+    assert!(h.query_all_by_label("取り込みの完了").next().is_some());
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.run_steps(3);
     // turned on again from its box; edited from its row (the form takes it), put back in its place
@@ -1233,7 +1233,7 @@ fn definitions_written_in_the_settings() {
     front(&mut h, Tab::AnalysisSettings);
     h.run_steps(3);
     h.get_by_label("ここで書く");
-    h.get_by_label("デバイスの定義 MySensor (i2c)");
+    h.get_by_label("デバイス定義 MySensor (i2c)");
 }
 
 /// The marker segments in the analysis settings (§18.151): headings sent on a UART (encoded here), nothing found

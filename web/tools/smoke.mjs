@@ -302,7 +302,7 @@ function check(ok, what) {
   const tabText = () => page.evaluate(() => [...document.querySelectorAll('.dv-default-tab')].map((t) => t.textContent).join('|'));
   await until(async () => (await tabText()).includes('波形'));
   const tabs = await tabText();
-  check(tabs.includes('波形') && tabs.includes('結果の一覧'), `synth: the tabs in Japanese (${tabs})`);
+  check(tabs.includes('波形') && tabs.includes('結果一覧'), `synth: the tabs in Japanese (${tabs})`);
   // a list row chosen
   const row = await page.$('.lrow');
   if (row) await row.click();
@@ -1543,7 +1543,7 @@ function check(ok, what) {
   check(await until(() => S((n) => window.__wsk.state().markers.length === n, nm)), 'undo: the header button did it again');
   // a note undone: a withdrawal written at the browser's time (notes are never removed), the note struck through
   await S(() => window.wireskein.command({ AddNoteAt: { text: 'undone note', time: '2026-12-10T10:00:00+09:00' } }));
-  check(await until(() => S(() => /Add a note|メモを足す/.test(document.querySelector('button[data-undo]')?.title ?? ''))), 'undo: the button names the note');
+  check(await until(() => S(() => /Add a note|メモの追加/.test(document.querySelector('button[data-undo]')?.title ?? ''))), 'undo: the button names the note');
   await S(() => document.querySelector('button[data-undo]').click());
   check(
     await until(() => S(() => window.__wsk.state().doc.notes.some((n) => n.text === 'undone note' && n.withdrawn))),

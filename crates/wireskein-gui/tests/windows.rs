@@ -470,7 +470,7 @@ fn a_tab_drawn_in_a_window_of_its_own() {
         .apply(Command::SetLang(wireskein_view::Lang::Ja))
         .unwrap();
     h.run_steps(2);
-    let _ = h.get_by_label("メインのウィンドウに戻す");
+    let _ = h.get_by_label("メインウィンドウに戻す");
     let n = h.state().tabs.len();
     h.get_all_by_label("タブを閉じる").last().unwrap().click();
     h.run_steps(3);

@@ -153,7 +153,10 @@ fn list_open_form_check_capture_and_a_loss_shown() {
     // in Japanese, the form's own checks
     cap(&mut s, K::SetLength(Length::Samples(100_000))).unwrap();
     cap(&mut s, K::SetRate(0)).unwrap();
-    assert_eq!(s.capture.check(Lang::Ja).unwrap_err().text, "速さを決めてください");
+    assert_eq!(
+        s.capture.check(Lang::Ja).unwrap_err().text,
+        "サンプリングレートを指定してください"
+    );
     cap(&mut s, K::SetRate(1_000_000)).unwrap();
 
     // a one-shot: taken, opened as the recording, nothing lost

@@ -258,7 +258,7 @@ fn keys_palette_and_texts() {
     let t = c.texts();
     assert_eq!(t["panel.wave"], json!("波形"));
     assert_eq!(t["view.fit"], json!("全体を表示"));
-    assert_eq!(t["web.drop"], json!("落とすと記録を開きます"));
+    assert_eq!(t["web.drop"], json!("ドロップして記録を開く"));
     let k = c.keys();
     assert!(
         k.as_array()

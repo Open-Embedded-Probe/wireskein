@@ -651,8 +651,8 @@ fn a_file_changed_on_the_disk_is_asked_about_before_a_save() {
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     mark(&mut h, 200);
     save(&mut h);
-    h.get_by_label("ファイルが変わっています");
-    h.get_by_label("それでも上書きする").click();
+    h.get_by_label("ファイルが変更されています");
+    h.get_by_label("上書きする").click();
     h.run_steps(2);
     assert!(h.state().s.confirm().is_none() && h.state().s.unsaved().is_none());
     assert_eq!(markers(&path), n0 + 2);
@@ -895,8 +895,8 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
     // drawn in Japanese too
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     h.run_steps(3);
-    h.get_by_label("比べる線");
-    h.get_by_label("比べる記録の解析 · theirs.wireskein");
+    h.get_by_label("比較するチャンネル");
+    h.get_by_label("比較対象の解析 · theirs.wireskein");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -963,7 +963,7 @@ fn the_file_changed_on_the_disk_is_told_at_once() {
     assert!(h.state().t.disk_changed);
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     h.run_steps(2);
-    h.get_by_label("読み直す").click();
+    h.get_by_label("再読み込み").click();
     h.run_steps(2);
     assert!(h.state().s.confirm().is_some());
     h.get_by_label("保存しない").click();
@@ -1419,7 +1419,7 @@ fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languag
         // a sigrok source typed: the program chosen beside it
         h.state_mut().t.capture.source = Some("sigrok:demo?cli=fork1".into());
         h.run_steps(2);
-        h.get_by_label(if lang == Lang::En { "Take it out" } else { "外す" })
+        h.get_by_label(if lang == Lang::En { "Take it out" } else { "削除" })
             .click_accesskit();
         h.run_steps(3);
         assert!(sigrok::load_tools_file(&file).unwrap().is_empty());

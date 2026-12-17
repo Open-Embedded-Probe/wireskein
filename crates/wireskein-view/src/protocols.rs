@@ -89,19 +89,19 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                     max: 1_000_000_000,
                 },
                 en: "Baud rate (empty: read from the line)",
-                ja: "ボーレート（空: 線から読む）",
+                ja: "ボーレート（空欄: 信号から推定）",
             },
             Setting {
                 key: "data_bits",
                 kind: SettingKind::Choice((5..=9).map(Value::from).collect()),
                 en: "Data bits (empty: read from the line)",
-                ja: "データのビット数（空: 線から読む）",
+                ja: "データビット数（空欄: 信号から推定）",
             },
             Setting {
                 key: "parity",
                 kind: SettingKind::Choice(["none", "even", "odd"].into_iter().map(Value::from).collect()),
                 en: "Parity (empty: read from the line)",
-                ja: "パリティ（空: 線から読む）",
+                ja: "パリティ（空欄: 信号から推定）",
             },
             Setting {
                 key: "stop_bits",
@@ -113,39 +113,39 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                 key: "idle",
                 kind: SettingKind::Choice(vec![Value::from(1), Value::from(0)]),
                 en: "Idle level (0: inverted; empty: read from the line)",
-                ja: "休みの水準（0: 反転; 空: 線から読む）",
+                ja: "アイドルレベル（0: 反転。空欄: 信号から推定）",
             },
         ],
         "can" => vec![Setting {
             key: "bitrate",
             kind: SettingKind::Float { min: 1.0, max: 1e8 },
             en: "Bit rate, bit/s (empty: read from the line)",
-            ja: "ビットレート bit/s（空: 線から読む）",
+            ja: "ビットレート bit/s（空欄: 信号から推定）",
         }],
         "spi" => vec![
             Setting {
                 key: "mode",
                 kind: SettingKind::Choice((0..4).map(Value::from).collect()),
                 en: "Mode (empty: read from the lines)",
-                ja: "モード（空: 線から読む）",
+                ja: "モード（空欄: 信号から推定）",
             },
             Setting {
                 key: "cs_active",
                 kind: SettingKind::Choice(vec![Value::from(0), Value::from(1)]),
                 en: "CS active level",
-                ja: "CS の有効な水準",
+                ja: "CS のアクティブレベル",
             },
             Setting {
                 key: "bit_order",
                 kind: SettingKind::Choice(vec![Value::from("msb"), Value::from("lsb")]),
                 en: "Bit order",
-                ja: "ビットの順",
+                ja: "ビット順",
             },
             Setting {
                 key: "word_bits",
                 kind: SettingKind::Int { min: 2, max: 64 },
                 en: "Bits a word (empty: 8)",
-                ja: "1 語のビット数（空: 8）",
+                ja: "ワードのビット数（空欄: 8）",
             },
         ],
         "i2c" => vec![
@@ -153,13 +153,13 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
                 key: "freq_hz",
                 kind: SettingKind::Float { min: 1.0, max: 1e8 },
                 en: "SCL rate, Hz (empty: measured)",
-                ja: "SCL の速さ Hz（空: 測る）",
+                ja: "SCL 周波数 Hz（空欄: 測定）",
             },
             Setting {
                 key: "addr_bits",
                 kind: SettingKind::Choice(vec![Value::from(7), Value::from(10)]),
                 en: "Address bits (10: 10-bit addresses read)",
-                ja: "アドレスのビット数（10: 10 ビットのアドレスを読む）",
+                ja: "アドレスのビット数（10: 10 ビットアドレスとして読む）",
             },
         ],
         _ => vec![],
@@ -168,7 +168,7 @@ fn settings_of(protocol: &str) -> Vec<Setting> {
         key: "idle_s",
         kind: SettingKind::Float { min: 0.0, max: 1e6 },
         en: "Idle that splits bursts, s (empty: 16 bit times)",
-        ja: "まとまりを分ける間、秒（空: 16 ビット分）",
+        ja: "バーストを区切るアイドル時間、秒（空欄: 16 ビット分）",
     });
     out
 }

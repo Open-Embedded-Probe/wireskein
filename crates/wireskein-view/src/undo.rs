@@ -493,7 +493,7 @@ impl Session {
     }
 
     /// The undo's (`undo`) or the redo's button and menu item, with what it would undo or do again: "Undo: Move a
-    /// marker", "取り消す: マーカーを動かす"; "Undo" alone when there is nothing.
+    /// marker", "元に戻す: マーカーの移動"; "Undo" alone when there is nothing.
     pub fn edit_label(&self, undo: bool) -> String {
         let (key, name) = if undo {
             ("edit.undo_short", self.undo_name())
