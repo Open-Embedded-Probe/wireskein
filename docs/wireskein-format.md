@@ -42,6 +42,7 @@ A zip file. The extension is `.wireskein`. Its contents are:
 | `view/analysis.json` | Optional | The range of each part a viewer analyzes alone (§5.9) |
 | `view/callouts.json` | Optional | Boxes of text a viewer put over the waves, with an arrow to a time on a channel (§5.10) |
 | `view/mask.json` | Optional | The mask a viewer tests an analog line's sweeps against: polygons drawn by hand and a band kept (§5.11) |
+| `view/conditions.json` | Optional | The pass conditions the capture was asked to meet (§5.12) |
 | `verify/verdicts.json` | Optional | A test run's verdicts on the capture (§5.8) |
 | the rest of `verify/` and `view/` | — | Reserved (§2.4) |
 
@@ -92,6 +93,7 @@ Writers choose the output format by extension (`.sr` for sigrok, anything else f
 | `view/analysis.json` | Defined (§5.9) | The range of each part a viewer analyzes alone |
 | `view/callouts.json` | Defined (§5.10) | Boxes of text over the waves with an arrow to a time on a channel |
 | `view/mask.json` | Defined (§5.11) | The mask an analog line's sweeps are tested against |
+| `view/conditions.json` | Defined (§5.12) | The pass conditions the capture was asked to meet |
 | `view/` (other names) | Reserved | Viewer display state |
 
 - The contents of a reserved name are decided when it is defined. Writers MUST NOT use these names before they are defined.
@@ -598,6 +600,34 @@ The mask (each key optional):
 - Whether the test is on is not kept: a viewer turns it on by the user's hand.
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file, and the mask changed is unsaved as a marker is) once it holds something other than the defaults (written back with the defaults once all is gone), and reads it when the recording is opened (`wireskein._fileformat.view_mask` reads it in Python).
 - `convert` of a part or an excerpt carries it as it is (its places are across a sweep, not ticks).
+
+### 5.12 The pass conditions a capture was asked to meet (`view/conditions.json`)
+
+The conditions the capture's form asked the result to be judged by (docs/tutorial.md §4.2, step 4): kept with the
+recording so that whoever opens it, and `summary`, judge it the same way. It is optional: the capture's meaning does
+not depend on it, and readers that do not know it ignore it (§2.2). Defining it does not change `format` (§7).
+
+A UTF-8 JSON object.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | `"wireskein-view-conditions/1"`. Readers MUST NOT use one with an unknown value (they leave it alone, as an unknown entry) |
+| `conditions` | object | Each condition asked, its key with `true` (absent or not `true`: not asked) |
+
+The conditions:
+
+| Key | Holds when |
+| --- | --- |
+| `all_found` | each bus to measure is found, confirmed or likely, on its lines (the buses of `view/hints.json`'s `buses`, §5.6: a check each); with none listed, a bus is found at all |
+| `no_errors` | no bus found has an item that failed its checks |
+| `no_loss` | the recording is complete (§3.4) |
+
+- The summary (`wireskein-summary/1`, `summary` on the command line, the apps' result summary) judges them into its
+  verdict under the path `conditions`, a check each by its key, an NG with its reason; `all_found`'s and
+  `no_errors`'s wait for the analysis.
+- WireSkein's GUI and the web app write it with the capture (the form's conditions, with what to measure as
+  `view/hints.json`), and with the markers when the recording is saved; `capture --preset` writes it from the preset
+  (both engines). `convert` of a part or an excerpt carries it as it is.
 
 ## 6. Relation to other formats
 

@@ -112,7 +112,7 @@ The capture's settings come in four steps, top to bottom.
    - Tick *Everything to measure is found*, *No decoding errors*, *No data lost*.
    - With conditions, the summary says *Passed* or *Failed*, and which condition failed.
 
-A field with a problem shows ▲ and why; *Start* stays off until it is put right. A form you use often can be kept as a named preset (*Presets*), what to measure and the pass conditions with it.
+A field with a problem (two lines of one name, a value the device does not have, and so on) shows ▲ and why; *Start* stays off until it is put right. The ▲ of a bus under 5 / T is a warning: you can capture as it is (that bus may not read). A form you use often can be kept as a named preset (*Presets*), what to measure and the pass conditions with it.
 
 ### 4.3 Capturing
 
@@ -176,7 +176,7 @@ WireSkein does not fill in with a guess: the summary says what it could not read
 
 ## 7. Next steps
 
-- **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is. In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
+- **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is (export it from *Presets*, then `wireskein-rs capture --preset FILE -o OUT.wireskein`: what to measure and the pass conditions too, exit 1 when they fail). In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
 - **Having an AI agent use it**: through the MCP server (`wireskein mcp`) or the desktop app's local API, an AI agent captures, analyzes and checks. → [Guide for AI agents](ai-guide.md)
 - **Pass or fail in tests**: write what the wire should show (a 1 kHz square wave, an I2C write to 0x42) and check the recording against it. → [Checking captures in tests](capture-test-guide.md)
 - **A protocol of your own**: add your own frames on UART and the like with a definition file. → [Protocols of your own](protocols.md)

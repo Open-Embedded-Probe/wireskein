@@ -590,7 +590,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 | --- | --- |
 | 解析に与えたヒント（`view/hints.json` に保存） | `analyze FILE --hint saved`。どの記録にも使うなら `unzip -p FILE view/hints.json \| jq .hints > hints.json` として `--hint @hints.json` |
 | 測定項目とリミット（`view/measures.json` に保存） | `unzip -p FILE view/measures.json > measures.json` のあと `measure NEW --setup measures.json` |
-| 取り込みパネルの設定 | 同じオプションで `capture`（パネルのプリセットはファイルにエクスポートでき、スクリプトの隣に置けます） |
+| 取り込みパネルの設定 | パネルからエクスポートしたプリセットのファイルで `capture --preset FILE [--preset-name NAME]`（`--source` がなければプリセットのデバイス。測るものと合否の条件も記録に入り、判定され、外れると終了コード 1）、または同じオプションで `capture` |
 | プロトコル表、デバイス定義、マーカー書式（「ここで書く」） | 「ディレクトリに保存…」のあと `wireskein --definitions DIR analyze ...`（[独自の解析を追加する](extending.ja.md) §2） |
 | 「解析結果をエクスポート（JSON）」 | `analyze FILE --out analysis.json`。同じ文書です |
 | ストリーミングのソフトウェアトリガ | `capture --soft-trigger SPEC`（§3.2） |

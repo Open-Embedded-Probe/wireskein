@@ -590,7 +590,7 @@ Once the setup holds, it moves to files, and the GUI is not needed for the run.
 | --- | --- |
 | Hints given to the analysis (kept as `view/hints.json`) | `analyze FILE --hint saved`, or `unzip -p FILE view/hints.json \| jq .hints > hints.json` and `--hint @hints.json` for every capture |
 | Measurements and limits (kept as `view/measures.json`) | `unzip -p FILE view/measures.json > measures.json`, then `measure NEW --setup measures.json` |
-| A capture's settings in the capture panel | `capture` with the same options (the panel's presets can be exported to a file, to keep beside the scripts) |
+| A capture's settings in the capture panel | `capture --preset FILE [--preset-name NAME]` with a presets file the panel exported (its device unless `--source`; what to measure and the pass conditions kept in the recording and judged, exit 1 when they fail), or `capture` with the same options |
 | Protocol tables, device packs, marker dialects (*Written here*) | *Write into a directory…*, then `wireskein --definitions DIR analyze ...` ([extending](extending.md) §2) |
 | *Export the analysis (JSON)* | `analyze FILE --out analysis.json`: the same document |
 | A software trigger on the stream | `capture --soft-trigger SPEC` (§3.2) |
