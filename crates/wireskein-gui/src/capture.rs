@@ -33,6 +33,8 @@ pub struct CaptureUi {
     /// a sigrok-cli program's path and name as typed, to be added
     pub sigrok_path: String,
     pub sigrok_name: String,
+    /// a bus's speed as typed (by its field), until the field is left
+    pub speeds: std::collections::HashMap<String, String>,
 }
 
 /// Capture tasks on threads of their own (one each: a capture lasts as long as asked, and a device's listing or
@@ -116,6 +118,150 @@ pub fn fmt_bytes(n: u64) -> String {
     }
 }
 
+/// A step's heading (the settings come in four, top to bottom: docs/tutorial.md §4.2).
+fn step(ui: &mut egui::Ui, cx: &Ctx, key: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(t(cx, key)).strong().size(15.0));
+}
+
+/// Step 2, what to measure: each bus (its protocol, speed, the line of each role, the rate it wants, ▲ where the
+/// rate is short of it), + Add, or Automatic (none listed).
+fn buses(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
+    let pal = cx.u.pal;
+    let s = cx.s.capture.settings.clone();
+    let rates = cx.s.capture.bus_rates(cx.s.lang);
+    ui.horizontal(|ui| {
+        if ui
+            .selectable_label(s.buses.is_empty(), t(cx, "plan.auto"))
+            .on_hover_text(t(cx, "plan.auto_hint"))
+            .clicked()
+            && !s.buses.is_empty()
+        {
+            cmds.push(K::ClearBuses);
+        }
+        egui::ComboBox::from_id_salt("plan-add")
+            .selected_text(t(cx, "plan.add"))
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                for p in wireskein_view::protocols::protocols() {
+                    if ui.selectable_label(false, &p.name).clicked() {
+                        cmds.push(K::AddBus {
+                            protocol: p.name.clone(),
+                            speed: None,
+                        });
+                    }
+                }
+            });
+    });
+    if s.buses.is_empty() {
+        ui.label(RichText::new(t(cx, "plan.auto_hint")).color(pal.dim).small());
+        return;
+    }
+    let line_text = |id: &str| {
+        s.lines
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| {
+                if l.name == l.id {
+                    l.id.clone()
+                } else {
+                    format!("{} ({})", l.id, l.name)
+                }
+            })
+            .unwrap_or(id.to_string())
+    };
+    for (i, b) in s.buses.iter().enumerate() {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&b.protocol);
+                // its speed: a clock's Hz, else bit/s
+                let clocked = wireskein_view::plan::clocked(&b.protocol);
+                let hint = t(cx, if clocked { "plan.speed_clock" } else { "plan.speed_bit" });
+                let key = format!("plan-speed-{i}");
+                let mut text =
+                    cx.t.capture
+                        .speeds
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_else(|| b.speed.map(|f| format!("{f}")).unwrap_or_default());
+                ui.label(t(cx, "plan.speed"));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .hint_text(hint)
+                        .desired_width(110.0),
+                );
+                crate::panels::read_as(ui, &r, format!("{} {}", b.protocol, t(cx, "plan.speed")));
+                if r.changed() {
+                    let speed = wireskein_view::limits::parse_si(&text).filter(|f| *f > 0.0);
+                    cx.t.capture.speeds.insert(key.clone(), text.clone());
+                    if speed != b.speed {
+                        cmds.push(K::SetBusSpeed { bus: i, speed });
+                    }
+                }
+                if r.lost_focus() {
+                    cx.t.capture.speeds.remove(&key);
+                }
+                for role in wireskein_view::plan::roles_of(&b.protocol) {
+                    ui.label(wireskein_view::plan::role_name(&b.protocol, &role.name));
+                    let cur = b.pin(&role.name).map(|x| x.to_string());
+                    let shown = cur.as_deref().map(line_text).unwrap_or(t(cx, "plan.role_none").into());
+                    egui::ComboBox::from_id_salt(("plan-pin", i, &role.name))
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if role.optional && ui.selectable_label(cur.is_none(), t(cx, "plan.role_none")).clicked() {
+                                cmds.push(K::SetBusPin {
+                                    bus: i,
+                                    role: role.name.clone(),
+                                    line: None,
+                                });
+                            }
+                            for l in &s.lines {
+                                if ui
+                                    .selectable_label(cur.as_deref() == Some(l.id.as_str()), line_text(&l.id))
+                                    .clicked()
+                                {
+                                    cmds.push(K::SetBusPin {
+                                        bus: i,
+                                        role: role.name.clone(),
+                                        line: Some(l.id.clone()),
+                                    });
+                                }
+                            }
+                        });
+                }
+                if ui.small_button(t(cx, "plan.remove")).clicked() {
+                    cmds.push(K::RemoveBus(i));
+                }
+            });
+            if let Some(r) = rates.iter().find(|r| r.bus == i) {
+                let want = wireskein_view::plan::fill(
+                    t(cx, "plan.wants"),
+                    &[("want", wireskein_view::summary::fmt_rate(r.want_hz))],
+                );
+                ui.label(RichText::new(want).color(pal.dim).small());
+                if let Some(why) = &r.short {
+                    ui.label(RichText::new(format!("▲ {why}")).color(pal.warn).small());
+                }
+            }
+        });
+    }
+}
+
+/// Step 4, the pass conditions.
+fn conditions(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
+    let c = cx.s.capture.settings.conditions;
+    for key in wireskein_view::plan::Conditions::KEYS {
+        let mut on = c.get(key);
+        if ui
+            .checkbox(&mut on, t(cx, wireskein_view::plan::Conditions::text_key(key)))
+            .changed()
+        {
+            cmds.push(K::SetCondition { key: key.into(), on });
+        }
+    }
+    ui.label(RichText::new(t(cx, "plan.conditions_hint")).color(cx.u.pal.dim).small());
+}
+
 /// The problem on a field, drawn under it.
 fn problem_at(ui: &mut egui::Ui, cx: &Ctx, p: Option<&Problem>, f: Field) {
     if let Some(p) = p.filter(|p| p.field == f) {
@@ -136,7 +282,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
             cx.run(Command::Capture(K::Refresh));
         }
     }
+    // shown: F5 starts from now on
+    if !cx.s.capture.shown {
+        cx.run(Command::Capture(K::Shown));
+    }
     let mut cmds: Vec<K> = vec![];
+    step(ui, cx, "plan.step_device");
     devices(ui, cx, &mut cmds);
     ui.separator();
     if cx.s.capture.device.is_some() {
@@ -158,7 +309,6 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let pal = cx.u.pal;
     let m = &cx.s.capture;
     ui.horizontal(|ui| {
-        ui.strong(t(cx, "cap.devices"));
         if ui.small_button(t(cx, "cap.refresh")).clicked() {
             cmds.push(K::Refresh);
         }
@@ -170,15 +320,14 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     if m.listed && m.devices.is_empty() {
         ui.label(RichText::new(t(cx, "cap.none_found")).color(pal.dim));
     }
-    let open_src = m.device.as_ref().map(|d| d.source.clone());
-    for f in &m.devices {
-        let on = open_src.as_deref() == Some(f.source.as_str());
-        if ui
-            .selectable_label(on, format!("{}  ·  {}", f.label, f.source))
-            .clicked()
-        {
-            cx.t.capture.source = Some(f.source.clone());
-            cmds.push(K::OpenDevice(f.source.clone()));
+    for d in wireskein_view::start::device_rows(cx.s) {
+        let mut text = format!("{}  ·  {}", d.label, d.source);
+        if !d.detail.is_empty() {
+            text += &format!("  ·  {}", d.detail);
+        }
+        if ui.selectable_label(d.chosen, text).clicked() {
+            cx.t.capture.source = Some(d.source.clone());
+            cmds.push(K::OpenDevice(d.source.clone()));
         }
     }
     for (kind, e) in &m.failures {
@@ -395,6 +544,9 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         );
     }
 
+    step(ui, cx, "plan.step_measure");
+    buses(ui, cx, cmds);
+    problem_at(ui, cx, p, Field::Buses);
     // the lines: on, the device's id, the name recorded
     ui.horizontal(|ui| {
         ui.strong(t(cx, "cap.lines"));
@@ -453,6 +605,8 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     }
     problem_at(ui, cx, p, Field::Lines);
 
+    ui.separator();
+    step(ui, cx, "plan.step_settings");
     egui::Grid::new("cap-form").num_columns(2).show(ui, |ui| {
         // the mode
         ui.label(t(cx, "cap.mode"));
@@ -498,8 +652,23 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                         .small(),
                 );
             }
+            // set from what to measure (10 / T), until set by hand
+            if !s.buses.is_empty() {
+                let mut auto = s.rate_auto;
+                if ui.checkbox(&mut auto, t(cx, "plan.rate_auto")).changed() {
+                    cmds.push(K::SetRateAuto(auto));
+                }
+            }
         });
         ui.end_row();
+        // the buses the rate is short for (▲, and why)
+        for r in cx.s.capture.bus_rates(lang) {
+            if let Some(why) = r.short {
+                ui.label("");
+                ui.label(RichText::new(format!("▲ {why}")).color(pal.warn).small());
+                ui.end_row();
+            }
+        }
         // the length: samples or seconds
         ui.label(t(cx, "cap.length"));
         ui.horizontal(|ui| {
@@ -808,6 +977,9 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         problem_at(ui, cx, p, Field::Reductions);
     }
     options(ui, cx, &f, &s, cmds);
+    ui.separator();
+    step(ui, cx, "plan.step_conditions");
+    conditions(ui, cx, cmds);
 }
 
 /// A line of the form chosen by its name.

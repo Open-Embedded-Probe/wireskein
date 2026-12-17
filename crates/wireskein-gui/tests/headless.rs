@@ -271,14 +271,21 @@ fn a_test_run_and_a_decode_by_hand() {
 fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages() {
     use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, RunState};
     let mut h = harness(App::headless(args()));
-    // F5 with no device: refused, said on its field
+    // F5 the first time: the capture settings brought forward (a new capture), not started
+    h.key_press(Key::F5);
+    h.run_steps(4);
+    assert!(h.state().dock.find_tab(&Tab::Capture).is_some());
+    assert!(h.state().s.capture.shown);
+    assert!(h.state().s.capture.refused.is_none());
+    // F5 again with no device: refused, said on its field
+    h.state_mut().s.capture.settings.source.clear();
+    h.state_mut().s.capture.device = None;
     h.key_press(Key::F5);
     h.run_steps(2);
     assert_eq!(h.state().s.capture.refused.as_ref().unwrap().field, Field::Device);
-    // the panel brought forward lists the devices (the demo only in a test)
+    // the panel lists the devices (the demo only in a test)
     h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
     h.run_steps(4);
-    assert!(h.state().dock.find_tab(&Tab::Capture).is_some());
     assert!(h.state().s.capture.listed, "listed on the panel's first frame");
     assert_eq!(h.state().s.capture.devices[0].source, "demo:counter");
     // a device that drops a chunk, opened; the form fitted and drawn; a problem shown on its field
@@ -393,6 +400,58 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     assert!(h.state().s.capture.open_error.is_some());
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.run_steps(3);
+}
+
+#[test]
+fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages() {
+    use wireskein_view::capture::CaptureCmd as K;
+    // the tutorial's §4 to §6: the start screen, "Try the demo", the four steps drawn, captured, judged
+    for lang in [Lang::En, Lang::Ja] {
+        let mut h = harness(App::headless(args()));
+        h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
+        h.run_steps(3);
+        assert!(h.state().s.doc.is_none(), "the start screen drawn");
+        h.state_mut().s.apply(Command::Capture(K::Demo)).unwrap();
+        h.run_steps(4);
+        settle(&mut h);
+        let c = &h.state().s.capture;
+        assert!(c.device.is_some(), "the demo device opened");
+        assert_eq!(c.settings.buses.len(), 4);
+        assert!(c.bus_rates(lang).iter().all(|r| r.short.is_none()));
+        let names: Vec<&str> = c
+            .settings
+            .lines
+            .iter()
+            .filter(|l| l.on)
+            .map(|l| l.name.as_str())
+            .collect();
+        assert_eq!(names, ["UART", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "UART2"]);
+        for key in wireskein_view::plan::Conditions::KEYS {
+            h.state_mut()
+                .s
+                .apply(Command::Capture(K::SetCondition {
+                    key: key.into(),
+                    on: true,
+                }))
+                .unwrap();
+        }
+        h.run_steps(3);
+        assert!(h.state().s.capture.form(lang).problem.is_none());
+        // F5: the settings are shown, so it starts
+        h.key_press(Key::F5);
+        h.run_steps(4);
+        settle(&mut h);
+        let s = &h.state().s;
+        assert!(s.doc.as_ref().unwrap().view_conditions.is_some());
+        let sum = wireskein_view::summary::Summary::of_session(s);
+        let v = sum.verdict.as_ref().expect("judged by the conditions");
+        assert!(v.pass(), "{v:?}");
+        show_each(&mut h);
+        // "Use for the next capture" from the analysis
+        h.state_mut().s.apply(Command::UseForCapture).unwrap();
+        h.run_steps(3);
+        assert_eq!(h.state().s.capture.settings.buses.len(), 4);
+    }
 }
 
 #[test]
@@ -533,6 +592,8 @@ fn a_recording_not_saved_is_asked_about_save_discard_cancel() {
     cap(&mut h, K::OpenDevice("demo:?lines=8&pace=fast".into()));
     h.run_steps(3);
     cap(&mut h, K::SetLength(Length::Samples(5000)));
+    // (the settings seen: F5 starts)
+    cap(&mut h, K::Shown);
     h.key_press(Key::F5);
     h.run_steps(3);
     assert!(matches!(h.state().s.doc.as_ref().unwrap().source, Source::Memory(_)));

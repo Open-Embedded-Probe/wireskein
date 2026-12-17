@@ -32,24 +32,106 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-/// The waveform's place when nothing is open: how to open, the recent files.
+/// The waveform's place when nothing is open: the start screen (docs/tutorial.md §4.1, the core's
+/// `start::start_view`) - New capture (F5), Open a file (Ctrl+O), Try the demo; the devices connected (listed
+/// again every few seconds while it shows: one plugged in shows at once), the recent files, the presets.
 pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(40.0);
-        ui.heading(tr(cx, "doc.none"));
-        ui.label(tr(cx, "ui.open_hint"));
-        ui.add_space(8.0);
-        if ui.button(tr(cx, "ui.open")).clicked()
-            && let Some(c) = cx.s.command_for("app.open")
-        {
-            cx.run(c);
-        }
-        ui.add_space(8.0);
-        for p in cx.u.recent.clone().iter().take(8) {
-            if ui.link(p).clicked() {
-                cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+    let now = ui.input(|i| i.time);
+    if cx.s.capture.relist(now) {
+        ui.ctx().request_repaint();
+    }
+    // the next listing's turn comes without input
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(wireskein_view::capture::RELIST_S));
+    let v = wireskein_view::start::start_view(cx.s, &cx.u.recent);
+    let pal = cx.u.pal;
+    egui::ScrollArea::vertical().id_salt("start").show(ui, |ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space(32.0);
+            ui.heading(tr(cx, "start.title"));
+            ui.add_space(12.0);
+            let big = |ui: &mut egui::Ui, text: String| {
+                ui.add_sized([280.0, 34.0], egui::Button::new(RichText::new(text).size(16.0)))
+            };
+            let new = format!("● {}  (F5)", tr(cx, "start.new"));
+            if big(ui, new).clicked() {
+                cx.run(Command::NewCapture {
+                    source: None,
+                    preset: None,
+                });
             }
-        }
+            let open = format!("{}  (Ctrl+O)", tr(cx, "start.open"));
+            if big(ui, open).clicked()
+                && let Some(c) = cx.s.command_for("app.open")
+            {
+                cx.run(c);
+            }
+            if big(ui, tr(cx, "start.demo").to_string())
+                .on_hover_text(tr(cx, "start.demo_hint"))
+                .clicked()
+            {
+                cx.run(Command::Capture(wireskein_view::capture::CaptureCmd::Demo));
+            }
+            if let Some(why) = &v.unavailable {
+                ui.label(RichText::new(why).color(pal.dim).small());
+            }
+        });
+        ui.add_space(16.0);
+        ui.columns(3, |c| {
+            // the devices connected
+            c[0].horizontal(|ui| {
+                ui.strong(tr(cx, "start.devices"));
+                if v.listing {
+                    ui.spinner();
+                }
+            });
+            if v.devices.is_empty() {
+                c[0].label(RichText::new(tr(cx, "start.no_devices")).color(pal.dim));
+            }
+            for d in &v.devices {
+                let text = if d.detail.is_empty() {
+                    d.label.clone()
+                } else {
+                    format!("{}\n{}", d.label, d.detail)
+                };
+                if c[0].button(text).on_hover_text(&d.source).clicked() {
+                    cx.run(Command::NewCapture {
+                        source: Some(d.source.clone()),
+                        preset: None,
+                    });
+                }
+            }
+            for (kind, e) in &v.failures {
+                c[0].label(RichText::new(format!("{kind}: {e}")).color(pal.dim).small());
+            }
+            // the files opened lately
+            c[1].strong(tr(cx, "start.recent"));
+            if v.recent.is_empty() {
+                c[1].label(RichText::new(tr(cx, "start.no_recent")).color(pal.dim));
+            }
+            for p in v.recent.iter().take(8) {
+                let name = std::path::Path::new(p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or(p.clone());
+                if c[1].link(name).on_hover_text(p).clicked() {
+                    cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+                }
+            }
+            // the presets kept
+            c[2].strong(tr(cx, "start.presets"));
+            if v.presets.is_empty() {
+                c[2].label(RichText::new(tr(cx, "start.no_presets")).color(pal.dim));
+            }
+            for name in &v.presets {
+                if c[2].link(name).clicked() {
+                    cx.run(Command::NewCapture {
+                        source: None,
+                        preset: Some(name.clone()),
+                    });
+                }
+            }
+        });
     });
 }
 
