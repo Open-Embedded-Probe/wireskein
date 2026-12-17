@@ -471,8 +471,10 @@ fn a_recording_compared_from_its_bytes() {
     settle(&mut c, Some(("mixed-1.wireskein", &main)));
     assert_eq!(state(&c)["reference"], Value::Null);
     let (inst0, _) = frame(&mut c);
-    // the annotations left out, so the reference's lanes fit in the panel
+    // the annotations left out and the lanes lower than their own height (taller since 89400178), so the
+    // reference's lanes fit in the panel
     c.apply_json(&json!({"SetAnnLayers": 0}).to_string());
+    c.apply_json(&json!({"SetLaneScale": {"scale": 0.75}}).to_string());
     // another recording as the reference: aligned as both allow, drawn under the main one
     let r = c.open_reference_bytes("mixed-0.wireskein", data("examples/mixed-0.wireskein"));
     assert_eq!(r["ok"], json!(true), "{r}");
