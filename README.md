@@ -270,7 +270,7 @@ pair's commands and answers in time; bytes not text in hex cut at silences), a c
 follows the view or not, filters and copies. The analysis of the part shown is exported as `wireskein analyze --mode
 all` writes it, and its annotation rows kept in the file as `annotate --save` writes them (the Analysis settings
 panel, or the palette). That panel also sets definitions directories: their device packs (`devices/`) are read by the
-analysis; their protocols and marker dialects are Python's `wireskein`'s only, and the panel says so.
+analysis; their protocol tables and marker dialects are run by the Rust core in both apps, as in Python's `wireskein` (docs/extending.md, markers.md §5).
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
 theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
@@ -287,8 +287,8 @@ link's speeds, the analog rate: each drawn from its type, range, default and hel
 anything is sent. While it runs: received bytes, the backlog waiting to be written against its budget, and losses,
 as numbers and bars. The result opens as the recording (a loss shows it as a failure, what came kept), in memory
 until saved as `.wireskein` or written as it ends. Forms are kept as named presets. A device is held only while it
-captures (an OEP probe's lease included). The waveform while it captures is the next step. Try it without hardware:
-`demo:counter`, or `demo:counter?drop=3` for a loss.
+captures (an OEP probe's lease included). The waveform is drawn while it captures. Try it without hardware:
+`demo:counter`, `demo:buses` (UART, I2C and SPI to read), or `demo:counter?drop=3` for a loss.
 
 ## The web app (web/, in development)
 
@@ -368,7 +368,7 @@ wireskein align B.wireskein --to A.wireskein --reference SYNC --via SYNC --save
 # B.wireskein onto A.wireskein: tick 0 at +3699.999 us, clock -79.98 +- 0.02 ppm, 264/264 edges matched, residual 0.031 us
 ```
 
-The result goes into B's `alignment.json` (with A's identity); neither file's samples change. The viewer's "Add another probe's file" then draws B's channels on A's time axis (`align.between()` in Python).
+The result goes into B's `alignment.json` (with A's identity); neither file's samples change. The viewer's compared recording (Compared: Open…) then draws B's channels under A's on A's time axis, aligned by the files' alignment (`align.between()` in Python).
 
 A WireSkein file can also carry anything else about the capture: acquisition settings, a wiring note, analysis results. Attachments are named files (text, JSON or bytes) and can be replaced. Notes form an append-only log, one entry per call, with its time. Both can be added to an existing file without rewriting the channels:
 
