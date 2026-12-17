@@ -31,8 +31,8 @@
 //! The analysis is the Rust core's (wireskein-core), the rest wireskein-analysis, wireskein-io and wireskein-verify;
 //! a definitions directory's protocol tables run by the core's `declared` after the engine, its marker dialects read
 //! as the apps read them (`wireskein_view::drafts::dialect_value`), and by verify's checks of a protocol of one's own.
-//! Not here (Python's only, `wireskein`): gui; capture from sigrok, of analog channels, or from a probe the Rust OEP
-//! client does not open (HID outside Linux, a line label).
+//! Not here (Python's only, `wireskein`): gui, mcp; capture from a probe the Rust OEP client does not open (a broker,
+//! `tcp://HOST` without a port).
 
 mod analyze;
 mod capture;
@@ -462,7 +462,7 @@ fn help() {
         "--definitions DIR (repeatable, before the subcommand; WIRESKEIN_DEFINITIONS too): a definitions directory's \
          device packs (devices/), protocol tables (protocols/) and marker dialects (markers/)."
     );
-    println!("Python's only (use `wireskein`): gui; capture of analog or sigrok.");
+    println!("Python's only (use `wireskein`): gui, mcp; capture from a probe only oep-client-python reaches.");
 }
 
 /// `wireskein verify`: the lines, the summary, the report and JUnit when asked; 1 when the run fails.
@@ -663,7 +663,7 @@ fn main() -> ExitCode {
         "note" => notes::note(rest),
         "attach" => notes::attach(rest),
         "capture" => capture::capture(rest),
-        "gui" => usage_error(
+        "gui" | "mcp" => usage_error(
             cmd,
             &format!("{cmd} is not in the Rust command line yet: use `wireskein {cmd}`"),
         ),

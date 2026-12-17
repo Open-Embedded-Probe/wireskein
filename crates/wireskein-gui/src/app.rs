@@ -1377,6 +1377,7 @@ impl App {
                 for id in [
                     "analysis.run",
                     "analysis.manual",
+                    "analysis.use_for_capture",
                     "search.focus",
                     "error.next",
                     "error.prev",

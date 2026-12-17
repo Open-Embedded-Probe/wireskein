@@ -146,6 +146,10 @@ pub fn hint_chips(ui: &mut egui::Ui, cx: &mut Ctx) {
         if cx.s.hints.len() > 1 && ui.small_button(tr(cx, "ui.clear_hints")).clicked() {
             cmds.push(Command::ClearHints);
         }
+        // the hints given (else the buses found) into the capture's "What to measure" (tutorial §6.3)
+        if ui.small_button(tr(cx, "ui.use_for_capture")).clicked() {
+            cmds.push(Command::UseForCapture);
+        }
     });
     if !cx.s.hints.is_empty() && !cx.s.manual.is_empty() {
         ui.label(RichText::new(tr(cx, "ui.hints_waiting")).color(pal.warn).small());

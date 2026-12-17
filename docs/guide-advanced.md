@@ -17,7 +17,7 @@ The full reference of every option is [the command line and the Python API](inte
 | What it is | The Python package's command (`pip install wireskein`; also `python -m wireskein`) | One binary in Rust, no Python (an archive per platform on each GitHub release: `wireskein-rs-VERSION-TARGET.tar.gz`, `.zip` on Windows, with `wireskein-gui` beside it) |
 | Engine | The same Rust core, built into the wheel (`WIRESKEIN_ENGINE=python` for Python's) | The Rust core |
 | Output | The same stdout, stderr and exit codes for every subcommand both have (compared in tests/test_rust_cli.py) | |
-| Only here | `gui` (the web app in the browser), Python's API, `oep:` through oep-client-python (a broker, ...) | Nothing to install but the file |
+| Only here | `gui` (the web app in the browser), `mcp` (the MCP server, §10), Python's API, `oep:` through oep-client-python (a broker, ...) | Nothing to install but the file |
 
 Choose by where it runs:
 
@@ -147,7 +147,7 @@ spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
 uart(data=RX) likely: 80 of 80 frames fit
-10891 bytes -> analysis.json
+10725 bytes -> analysis.json
 ```
 
 Each bus found is a **claim** with a verdict: `confirmed`, `likely`, `ambiguous`. Only what the evidence carries is claimed; a capture of one short transfer may claim nothing (then use `decode`, §4.3).
@@ -230,7 +230,7 @@ true
 # a decode: did each named bus decode, and how well
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.953,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 The keys each layer has are in [analysis format](analysis-format.md) §3 and in [analysis-format.fields.json](analysis-format.fields.json). Read keys, never the text lines: the documents are versioned (`format`), the lines for people are not.
@@ -406,9 +406,9 @@ if failed(report):                          # allow_unchecked=False by default, 
 
 doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
-    print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"]["lines"][:1])
+    print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart likely {'data': 'RX'} ['OK']
+# uart ambiguous {'data': 'RX'} []      (one OK in 5 ms is too little to tell: its bytes only)
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```
@@ -557,7 +557,7 @@ The same for recorded runs: `wireskein verify` on the runs kept from earlier rel
 An AI agent works the loop as a person does on the command line: it runs `analyze`, `decode`, `verify`, reads the JSON and decides the next step. Give it:
 
 - **The commands and the documents.** `analyze --select` / `--window` / `--segment` / `--depth` pass only what a question needs; the reports carry measured values and reasons. Tell it the channel names and which spec or checks belong to which capture.
-- **The MCP server.** `wireskein mcp` serves MCP on stdio: `analyze_file`, `decode_file`, `verify_run` and `measure_file` without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
+- **The MCP server.** `wireskein mcp` serves MCP on stdio: `summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run` and `measure_file` without the app, and the `gui_` tools that read and drive the desktop app ([interface](interface.md) §7.2). Register it once:
 
   ```sh
   claude mcp add wireskein -- wireskein mcp
@@ -592,7 +592,7 @@ Once the setup holds, it moves to files, and the GUI is not needed for the run.
 | Measurements and limits (kept as `view/measures.json`) | `unzip -p FILE view/measures.json > measures.json`, then `measure NEW --setup measures.json` |
 | A capture's settings in the capture panel | `capture --preset FILE [--preset-name NAME]` with a presets file the panel exported (its device unless `--source`; what to measure and the pass conditions kept in the recording and judged, exit 1 when they fail), or `capture` with the same options |
 | Protocol tables, device packs, marker dialects (*Written here*) | *Write into a directory…*, then `wireskein --definitions DIR analyze ...` ([extending](extending.md) §2) |
-| *Export the analysis (JSON)* | `analyze FILE --out analysis.json`: the same document |
+| *Export the analysis (JSON)* | `analyze FILE --mode all --out analysis.json`: the same document (every layer, as the app reads it) |
 | A software trigger on the stream | `capture --soft-trigger SPEC` (§3.2) |
 
 ## 12. Where to read more

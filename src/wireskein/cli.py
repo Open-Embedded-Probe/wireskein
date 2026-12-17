@@ -1147,7 +1147,7 @@ def main() -> None:
     ap.add_argument("--definitions", action="append", default=[], metavar="DIR", type=Path,
                     help="a definitions directory: protocols, devices/, markers/ (repeatable)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("analyze")
+    a = sub.add_parser("analyze", help="find the buses and decode them (wireskein-analysis/1)")
     a.add_argument("capture", type=Path)
     a.add_argument("--mode", choices=["final", "all", "select"], default="final")
     a.add_argument("--select", nargs="*", default=[])
@@ -1379,7 +1379,10 @@ def main() -> None:
                     help="how far off the start may be (e.g. 300us; a plain number is seconds; default from the probe)")
     al.add_argument("--apply-to", default=None, help="analog channels that get the result (default: all)")
     al.add_argument("--save", action="store_true", help="store it in the file as attach/alignment.json")
-    args = ap.parse_args()
+    args, extra = ap.parse_known_args()
+    if extra:
+        # said by the subcommand's parser, as every other usage error: "wireskein CMD: error: ..." (interface §3)
+        sub.choices[args.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
     if args.definitions:
         # through the environment, so the worker processes of a split read (--split workers=N) add them too
         key = "WIRESKEIN_DEFINITIONS"

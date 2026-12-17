@@ -519,6 +519,7 @@ function HintChips() {
         <Show when={(st()?.hints ?? []).length > 1}>
           <button onClick={() => cmd('ClearHints')}>{t('ui.clear_hints')}</button>
         </Show>
+        <button onClick={() => cmd('UseForCapture')}>{t('ui.use_for_capture')}</button>
       </div>
       <Show when={(st()?.hints ?? []).length && st()?.manual?.length}><p class="warn small">{t('ui.hints_waiting')}</p></Show>
     </Show>

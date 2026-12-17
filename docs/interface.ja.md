@@ -108,6 +108,7 @@
 | 箇所 | `wireskein` | `wireskein-rs` |
 | --- | --- | --- |
 | `gui` | ビューア | 終了コード 2:「gui is not in the Rust command line yet: use `wireskein gui`」 |
+| `mcp` | MCP サーバ（§7.2） | 終了コード 2:「mcp is not in the Rust command line yet: use `wireskein mcp`」 |
 | `--definitions DIR` のプロトコル表（`protocols/*.toml`）とマーカー書式（`markers/*.toml`） | Python の `_declared` と上位段（Rust のエンジンが検出したバスの上で動く） | エンジンの後にコアの `declared` を動かし、マーカー書式はアプリと同じ方法で読む（`wireskein_view::drafts::dialect_value`）: 同じ文書（区画を分割して読む `--split` でも）が得られ、ユーザー定義のプロトコルに対する `verify` のチェックも同じ報告になる（tests/test_rust_cli.py で比較）。マーカー書式のパターンは Rust の `regex`（先読み・後読み・後方参照は使えない）。誤りのあるプロトコル表はコアの文言で報告する（TOML のエラーの文面は異なる）。UART の組の SCPI によって上がる、検出したバスの点数と margin は両方で同じ（Rust のコアの上位段も、Python がコアの点数から始めるのと同じく、書き出して丸めた点数から始める） |
 | `capture` のソース | `oep:`（可能なら Rust のクライアント、それ以外は oep-client-python: ブローカー、ポートなしの `tcp://HOST` など）、`sigrok:`、`demo:` | `oep:`（USB bulk、HID、CDC、TCP、DNS-SD、シリアルポート）、`sigrok:`（Python と同じプログラム: PATH 上の sigrok-cli と、ツールのファイルまたは `WIRESKEIN_SIGROK_CLI` で指定するフォーク）、`demo:`。それ以外は `wireskein capture` を案内して受け付けない |
 | 使い方の誤りの 1 行目 | argparse の使い方の全文 | `usage: wireskein-rs CMD ... (see wireskein-rs --help)`（エラーの行は同じ形） |

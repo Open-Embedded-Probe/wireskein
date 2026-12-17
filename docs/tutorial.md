@@ -110,7 +110,7 @@ The capture's settings come in four steps, top to bottom.
    - **Threshold**: the voltage between 0 and 1, where the device lets you set it.
 4. **Pass conditions (optional)**: to have the result passed or failed.
    - Tick *Everything to measure is found*, *No decoding errors*, *No data lost*.
-   - With conditions, the summary says *Passed* or *Failed*, and which condition failed.
+   - With conditions, the summary says *Pass* or *Fail*, and which condition failed.
 
 A field with a problem (two lines of one name, a value the device does not have, and so on) shows ▲ and why; *Start* stays off until it is put right. The ▲ of a bus under 5 / T is a warning: you can capture as it is (that bus may not read). A form you use often can be kept as a named preset (*Presets*), what to measure and the pass conditions with it.
 
@@ -134,8 +134,8 @@ The *Summary*, at the front after a capture or an open, puts what was found on o
 
 - **Recording**: its length, rate and channels; data lost, where and how much, if any.
 - **Buses found**: each bus's protocol, channels, how sure it is, its frames, its errors and what could not be read.
-- **Reading**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
-- **Pass or fail**: with pass conditions, passed or failed, and which condition failed.
+- **Reading quality**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
+- **Verdict**: with pass conditions, *Pass* or *Fail*, and which condition failed.
 
 For `demo:buses` it shows these four buses found, with no errors and no data lost. The UART on D7 may be *likely*: all it sends is a short `OK` again and again, too little to be sure. The other three are *confirmed*.
 

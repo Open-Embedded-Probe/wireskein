@@ -293,6 +293,26 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let Some(b) = it.get("bit") {
         return (b.to_string(), b.to_string());
     }
+    // a UART's character ({"s", "value", "ok"}) as itself ('H'; one not printable as its hex), and a byte of a
+    // column of bytes ({"s", "hex"}) as its hex: their fields' names in a row are noise ("ok=true value=72")
+    let only = |keys: &[&str]| {
+        it.as_object().is_some_and(|o| {
+            o.keys()
+                .all(|k| matches!(k.as_str(), "s" | "e") || keys.contains(&k.as_str()))
+        })
+    };
+    if let (Some(v), true) = (
+        it.get("value").and_then(|v| v.as_u64()),
+        only(&["value", "ok"]) && it.get("ok").is_some(),
+    ) {
+        let c = char::from_u32(v as u32).filter(|c| v < 0x80 && (c.is_ascii_graphic() || *c == ' '));
+        let s = c.map(|c| format!("'{c}'")).unwrap_or(format!("0x{v:02x}"));
+        let short = c.map(|c| c.to_string()).unwrap_or(format!("{v:02x}"));
+        return (s, short);
+    }
+    if let (Some(h), true) = (it.get("hex").and_then(|h| h.as_str()), only(&["hex"])) {
+        return (h.to_string(), h.to_string());
+    }
     // an SWD packet: its port, read or write, the register's address (A[3:2] as a byte address), the target's
     // answer and the word ("DP W 0x0C FAULT", "AP R 0x04 OK 0x12345678")
     if let (Some(port), Some(rnw), Some(a)) = (
@@ -605,6 +625,19 @@ mod tests {
         assert_eq!(item_text(&it).0, "DP W 0x0C FAULT");
         let it = serde_json::json!({"a": 1, "ack": "OK", "apndp": "AP", "data": 305419896, "rnw": "R"});
         assert_eq!(item_text(&it), ("AP R 0x04 OK 0x12345678".into(), "AR 4".into()));
+    }
+
+    #[test]
+    fn a_uart_s_character_and_byte_are_written_as_themselves() {
+        let it = serde_json::json!({"s": 1000, "value": 72, "ok": true});
+        assert_eq!(item_text(&it), ("'H'".into(), "H".into()));
+        let it = serde_json::json!({"s": 1000, "value": 10, "ok": true});
+        assert_eq!(item_text(&it), ("0x0a".into(), "0a".into()));
+        let it = serde_json::json!({"s": 1000, "e": 1100, "hex": "48"});
+        assert_eq!(item_text(&it), ("48".into(), "48".into()));
+        // another item with a value keeps its fields
+        let it = serde_json::json!({"s": 1, "value": 3, "ok": true, "kind": "x"});
+        assert!(item_text(&it).0.contains("kind=x"));
     }
     use serde_json::json;
 

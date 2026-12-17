@@ -1029,6 +1029,7 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
         "手動で追加したバスをデコードしている間、ヒントは使われません",
     ),
     ("ui.clear_hints", "Clear the hints", "ヒントをクリア"),
+    ("ui.use_for_capture", "Use for the next capture", "次の取り込みに使う"),
     ("ui.not_this", "Not this", "これではない"),
     (
         "ui.not_this_tip",

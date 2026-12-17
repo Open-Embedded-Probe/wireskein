@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | Way | When | What it costs |
 | --- | --- | --- |
-| The MCP server, `wireskein mcp` | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `verify_run`, `read_items`, `survey_file`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
+| The MCP server, `wireskein mcp` | An agent with an MCP client. Files without the app (`summarize_file`, `analyze_file`, `decode_file`, `read_items`, `survey_file`, `verify_run`, `measure_file`); the desktop app's tab with it (`gui_*`) | The least: every answer is summarised and capped by default (`max_items`, `max_chars`) |
 | The command line, `wireskein` / `wireskein-rs` | An agent with a shell, CI, scripts | Small when the output is narrowed (§2); a whole `--mode all` document is large. Exit codes and stderr's one-line summaries cost almost nothing |
 | The desktop app's local API (`wireskein-gui --listen`, [interface](interface.md) §7.1) | A person is looking at the same recording, or the agent needs the app's tools (measurements, the pattern search, markers a person sees) | The state and the rows are paged; a screenshot costs the most |
 
@@ -99,7 +99,7 @@ Measured on the demo's recordings (bytes on stdout):
 | `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | | 1,800 |
 | `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005` (one 5 ms scene) | 2,879 | | 720 |
+| `analyze --window 0 0.005` (one 5 ms scene) | 2,405 | | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
 | `analyze` stderr | 249 | 258 | 60 |
@@ -109,15 +109,15 @@ Measured on the demo's recordings (bytes on stdout):
 | `states` (every line) | 65,489 | 658,238 | 16,000 |
 | `states --pin SCL` | 2,298 | | 570 |
 | `info` | 1,778 | | 440 |
-| MCP `analyze_file` (summary, `max_items` 20) | 8,646 | 8,685 | 2,200 |
-| MCP `analyze_file`, `max_items: 3` | 3,170 | 3,208 | 800 |
-| MCP `analyze_file`, `max_items: 0` | 2,226 | 2,265 | 560 |
-| MCP `analyze_file`, `detail: "full"` | 12,572 | 104,949 | 3,100 |
+| MCP `analyze_file` (summary, `max_items` 20) | 8,683 | 8,722 | 2,200 |
+| MCP `analyze_file`, `max_items: 3` | 3,207 | 3,246 | 800 |
+| MCP `analyze_file`, `max_items: 0` | 2,262 | 2,302 | 570 |
+| MCP `analyze_file`, `detail: "full"` | 12,609 | 104,985 | 3,200 |
 
 What each choice does:
 
 - **`--mode final`** (the default) gives each bus's final reading (text lines, transactions, transfers); **`--mode all`** adds every lower layer (characters, bits, frames) and the engine's evidence: six to seven times larger. Ask for `all` only to see why a reading came out as it did, and then with `--select` and `--window`.
-- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol`, `device` (the default; device packs matched). On the demo, `protocol` and `device` are the same size: no device pack matches.
+- **`--depth`** stops the reading at a layer: `transport` (the bus's settings and how it read, no items: the size of a summary), `frames`, `protocol` (the default), `device` (device packs matched on each bus besides: on the demo the SPI flash's JEDEC id, 12,423 bytes).
 - **`--select PROTOCOL.LAYER`** (wildcards: `i2c.*`, `*.final`) gives only those layers, and only the buses they name.
 - **`--pins A,B`** reads only those lines; **`--window FROM TO`** (seconds from the part's start) only that time; **`--part K`** one part; **`--segment PATH`** one marker segment ([markers](markers.md)). A window's output is as large as what the window holds, whatever the recording's length.
 - **`--hint`** narrows what is tried (`--hint uart`: 1,338 bytes here), never what is claimed: a reading still stands on its evidence ([analysis format](analysis-format.md) §4.1).

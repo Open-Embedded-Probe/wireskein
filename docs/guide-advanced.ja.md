@@ -17,7 +17,7 @@ GUI は入口です。記録に何が入っているかを見せてくれます�
 | 何か | Python パッケージのコマンド（`pip install wireskein`。`python -m wireskein` でも可） | Rust だけで書いた 1 つの実行ファイル。Python は不要（GitHub の各リリースにプラットフォームごとのアーカイブ `wireskein-rs-VERSION-TARGET.tar.gz`、Windows は `.zip`。`wireskein-gui` も同梱） |
 | エンジン | wheel に組み込んだ同じ Rust コア（`WIRESKEIN_ENGINE=python` で Python 版） | Rust コア |
 | 出力 | 両方にあるサブコマンドでは、標準出力・標準エラー出力・終了コードが同じです（tests/test_rust_cli.py で比べています） | |
-| こちらだけ | `gui`（ブラウザで開く Web アプリ）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
+| こちらだけ | `gui`（ブラウザで開く Web アプリ）、`mcp`（MCP サーバ、§10）、Python API、oep-client-python 経由の `oep:`（ブローカーなど） | ファイル 1 つで済み、ほかに入れるものがない |
 
 動かす場所で選びます。
 
@@ -147,7 +147,7 @@ spi(clk=SCLK, cs=CS, data0=MISO, data1=MOSI) confirmed: 20 frames read, 20 ok, 0
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
 uart(data=RX) likely: 80 of 80 frames fit
-10891 bytes -> analysis.json
+10725 bytes -> analysis.json
 ```
 
 見つけたバスはそれぞれ**検出したバス**（claim）として、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠のあるものだけを検出とするので、短い転送が 1 回だけの取り込みでは何も検出しないことがあります（そのときは `decode`、§4.3）。
@@ -230,7 +230,7 @@ true
 # decode: 指定した各バスがデコードできたか、どれだけ合っているか
 $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|length)}' decoded.json
 {"protocol":"i2c","decoded":true,"fit":{"score":1.0,"claimed":true,"verdict":"confirmed"},"unread":0}
-{"protocol":"uart","decoded":true,"fit":{"score":0.953,"claimed":true,"verdict":"confirmed"},"unread":0}
+{"protocol":"uart","decoded":true,"fit":{"score":0.9543,"claimed":true,"verdict":"confirmed"},"unread":0}
 ```
 
 各層のキーは [解析結果の形式](analysis-format.ja.md) §3 と [analysis-format.fields.json](analysis-format.fields.json) にあります。人向けの行ではなく、キーを読んでください。文書には版（`format`）がありますが、人向けの行にはありません。
@@ -406,9 +406,9 @@ if failed(report):                          # 既定は allow_unchecked=False。
 
 doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
-    print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"]["lines"][:1])
+    print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart likely {'data': 'RX'} ['OK']
+# uart ambiguous {'data': 'RX'} []      （5 ms には OK が 1 つだけ: 判断の材料が足りず、バイトだけ）
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```
@@ -557,7 +557,7 @@ exit ${status:-0}
 AI エージェントは、人がコマンドラインでするのと同じように流れを回します。`analyze`、`decode`、`verify` を動かし、JSON を読み、次の手を決めます。渡すものは次のとおりです。
 
 - **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの記録にどのスペックやチェックが対応するかを伝えてください。
-- **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える `analyze_file`、`decode_file`、`verify_run`、`measure_file` と、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
+- **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える `summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file` と、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
 
   ```sh
   claude mcp add wireskein -- wireskein mcp
@@ -592,7 +592,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 | 測定項目とリミット（`view/measures.json` に保存） | `unzip -p FILE view/measures.json > measures.json` のあと `measure NEW --setup measures.json` |
 | 取り込みパネルの設定 | パネルからエクスポートしたプリセットのファイルで `capture --preset FILE [--preset-name NAME]`（`--source` がなければプリセットのデバイス。測るものと合否の条件も記録に入り、判定され、外れると終了コード 1）、または同じオプションで `capture` |
 | プロトコル表、デバイス定義、マーカー書式（「ここで書く」） | 「ディレクトリに保存…」のあと `wireskein --definitions DIR analyze ...`（[独自の解析を追加する](extending.ja.md) §2） |
-| 「解析結果をエクスポート（JSON）」 | `analyze FILE --out analysis.json`。同じ文書です |
+| 「解析結果をエクスポート（JSON）」 | `analyze FILE --mode all --out analysis.json`。同じ文書です（アプリが読むすべてのレイヤー） |
 | ストリーミングのソフトウェアトリガ | `capture --soft-trigger SPEC`（§3.2） |
 
 ## 12. さらに読むもの

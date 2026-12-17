@@ -19,7 +19,7 @@ wireskein capture --source 'demo:buses?lines=8' \
 
 | 入口 | 使う場面 | コスト |
 | --- | --- | --- |
-| MCP サーバ `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`verify_run`、`read_items`、`survey_file`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
+| MCP サーバ `wireskein mcp` | MCP クライアントを持つエージェント。アプリなしでファイルを扱うツール（`summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file`）と、デスクトップアプリのタブを扱うツール（`gui_*`） | 最小。どの答えも既定で要約され、上限があります（`max_items`、`max_chars`） |
 | コマンドライン `wireskein` / `wireskein-rs` | シェルを使えるエージェント、CI、スクリプト | 出力を絞れば小さい（§2）。`--mode all` の文書を丸ごと読むと大きい。終了コードと stderr の 1 行の要約はほとんどコストがかかりません |
 | デスクトップアプリのローカル API（`wireskein-gui --listen`、[インターフェース](interface.ja.md) §7.1） | 人が同じ記録を見ているとき、またはアプリの機能（測定、パターン検索、人に見せるマーカー）が要るとき | 状態と行はページ単位で取れます。スクリーンショットがいちばん高くつきます |
 
@@ -99,7 +99,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 | `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
 | `analyze --select i2c.transactions` | 7,068 | | 1,800 |
 | `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,879 | | 720 |
+| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,405 | | 600 |
 | `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
 | `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 359 | | 90 |
 | `analyze` の stderr | 249 | 258 | 60 |
@@ -109,15 +109,15 @@ quality: the rate is enough for every clock, no noise, no line stopped
 | `states`（全チャンネル） | 65,489 | 658,238 | 16,000 |
 | `states --pin SCL` | 2,298 | | 570 |
 | `info` | 1,778 | | 440 |
-| MCP `analyze_file`（要約、`max_items` 20） | 8,646 | 8,685 | 2,200 |
-| MCP `analyze_file`、`max_items: 3` | 3,170 | 3,208 | 800 |
-| MCP `analyze_file`、`max_items: 0` | 2,226 | 2,265 | 560 |
-| MCP `analyze_file`、`detail: "full"` | 12,572 | 104,949 | 3,100 |
+| MCP `analyze_file`（要約、`max_items` 20） | 8,683 | 8,722 | 2,200 |
+| MCP `analyze_file`、`max_items: 3` | 3,207 | 3,246 | 800 |
+| MCP `analyze_file`、`max_items: 0` | 2,262 | 2,302 | 570 |
+| MCP `analyze_file`、`detail: "full"` | 12,609 | 104,985 | 3,200 |
 
 それぞれの選択肢の働きは次のとおりです。
 
 - **`--mode final`**（既定）は各バスの最終的な読み（テキストの行、トランザクション、転送）を出します。**`--mode all`** は下のレイヤー（文字、ビット、フレーム）とエンジンの根拠もすべて加え、6〜7 倍になります。`all` は読みがなぜそうなったかを見るときだけ、それも `--select` と `--window` で絞って使います。
-- **`--depth`** は読みをどのレイヤーで止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`、`device`（既定。合うデバイス定義を当てる）。デモでは合うデバイス定義がないので、`protocol` と `device` は同じ大きさです。
+- **`--depth`** は読みをどのレイヤーで止めるかを決めます。`transport`（バスの設定と読みの状況だけで項目なし。要約と同じくらいの大きさ）、`frames`、`protocol`（既定）、`device`（各バスに合うデバイス定義も当てる。デモでは SPI フラッシュの JEDEC ID が当たり、12,423 バイト）。
 - **`--select PROTOCOL.LAYER`**（ワイルドカード可: `i2c.*`、`*.final`）は、指定したレイヤーと、それを持つバスだけを出します。
 - **`--pins A,B`** はそのチャンネルだけを、**`--window FROM TO`**（区画の先頭からの秒）はその時間だけを、**`--part K`** は 1 つの区画を、**`--segment PATH`** はマーカーの 1 つの区間を読みます（[マーカー](markers.ja.md)）。時間窓の出力の大きさは、記録の長さではなく窓の中身で決まります。
 - **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,338 バイト）、検出するものを決めはしません。読みは根拠があるときだけ検出されます（[解析結果の形式](analysis-format.ja.md) §4.1）。
