@@ -217,12 +217,28 @@ def wrong_kind(claim: dict, truth: dict, aliased: set) -> str:
     return "roles"
 
 
+def spi_direction(claim: dict, truth: dict) -> str | None:
+    """An SPI claim's data lines by direction against the truth bus of its clock and data lines: 'right' (its mosi the
+    truth's), 'swapped', 'unknown' (named data0 / data1, no direction told); None without such a truth bus with both a
+    MOSI and a MISO (one data line, or the claim not on a true bus's lines)."""
+    roles = claim.get("roles") or {}
+    lines = {v for k, v in roles.items() if k in ("mosi", "miso") or k.startswith("data")}
+    for b in truth.get("buses", []):
+        r = b.get("roles") or {}
+        if (b["protocol"] == "spi" and r.get("clk") == roles.get("clk") and "mosi" in r and "miso" in r
+                and {r["mosi"], r["miso"]} == lines):
+            if "mosi" not in roles:
+                return "unknown"
+            return "right" if roles["mosi"] == r["mosi"] else "swapped"
+    return None
+
+
 class E2E(Stage):
     name = "e2e"
     about = "the whole analysis: buses found against the truth (eval/evaluate.py's judging)"
     headline = "ok"
     LOWER = ("false_confirmed", "false_likely", "seconds", "silent", "false_confirmed_aliased", "false_confirmed_protocol",
-             "false_confirmed_roles", "false_confirmed_params")
+             "false_confirmed_roles", "false_confirmed_params", "spi_dir_swapped")
 
     def run(self, algo, case):
         return algo(case.cap)
@@ -268,7 +284,12 @@ class E2E(Stage):
                  "false_confirmed_kinds": dict(Counter(
                      wrong_kind(out[i], case.truth, case.aliased) for i, c in enumerate(rec["claims"])
                      if not c["correct"] and c["verdict"] == "confirmed")),
-                 "decode": [b.get("decode") for b in buses if b["outcome"] in ("confirmed", "likely")]}]
+                 "decode": [b.get("decode") for b in buses if b["outcome"] in ("confirmed", "likely")],
+                 # the confirmed and likely SPI claims' data lines named by direction against the generator's truth
+                 # (eval compares the data lines as a set: a claim the wrong way round is right there)
+                 "spi_dir": dict(Counter(d for o in out if o.get("protocol") == "spi"
+                                         and o.get("verdict") in ("confirmed", "likely")
+                                         for d in [spi_direction(o, case.truth)] if d))}]
 
     def summarize(self, rows):
         nb = sum(r["buses"] for r in rows)
@@ -287,6 +308,11 @@ class E2E(Stage):
         out["false_confirmed_protocol"] = kinds["protocol"] + kinds["aliased"]
         out["false_confirmed_roles"] = kinds["roles"]
         out["false_confirmed_params"] = kinds["params"]
+        dirs = Counter()
+        for r in rows:
+            dirs.update(r.get("spi_dir", {}))
+        if dirs:
+            out.update({f"spi_dir_{k}": dirs[k] for k in ("right", "swapped", "unknown")})
         # apart: buses a capture can show (no hardness tag) and those it cannot well (data.hardness), each tag too
         det = [b for r in rows for b in r.get("detail", [])]
         good = lambda bs: sum(b["outcome"] in ("confirmed", "likely") for b in bs) / len(bs) if bs else None  # noqa

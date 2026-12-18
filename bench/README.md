@@ -131,6 +131,11 @@ def comb(cap, lines, max_mult):
   `false_confirmed_aliased` (wrong confirmations using an aliasing line). The rules' version is `HARDNESS` (kept in
   each run's env: the readable counts move with it). **False confirmations count in the total
   on any data**: a confident wrong claim harms a user however hard the capture.
+- **SPI's data lines by direction** (e2e's `spi_dir_right` / `spi_dir_swapped` / `spi_dir_unknown`): eval compares
+  a bus's data lines as a set, so a claim naming MOSI and MISO the wrong way round counts right in every figure
+  above. These count the confirmed and likely SPI claims on a truth bus with both data lines whose `mosi` is the
+  generator's, the other one, or not named (data0 / data1). `report.py` shows them after e2e's headline table as
+  right/swapped/unknown (`--metric spi_dir`)
 - **A case answers one question**: does it read a protocol (each of its shapes), does it keep from claiming what is
   not there (other protocols' lines, decoys, unreadable lines), does it hold on under bad conditions (noise, slow
   rises, low rates, a capture starting midway), does it read real captures, how do time and memory grow. Its length

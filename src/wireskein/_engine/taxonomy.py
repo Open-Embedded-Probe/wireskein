@@ -143,8 +143,12 @@ SELECT_SET_MAX = 8      # select-like lines on one clock tried in sets (3^n: out
 def _select_set(rels, pins) -> list[str]:
     """A target on each select: each line frames only its share of the clock's bursts, the lines never the same
     burst, and together nearly all of them. A line's share may be at either of its levels (the level framing more
-    bursts may be the other targets' transfers in its idle level). The lines of the set framing the most (then of the
-    fewest lines) that frame under SELECT_BOUNDARY each are returned (those over it are candidates anyway)."""
+    bursts may be the other targets' transfers in its idle level). The lines of every set framing nearly all of them
+    (SELECTS_TOGETHER) are returned, those of the set framing the most (then of the fewest lines) first: which set is
+    the bus's the readings tell (staged.shared_buses) - the fewest lines may be another bus's select framing most of
+    the bursts by chance beside a target of a few (rust plan notes §83: spimultimix-1022's targets of one and two
+    windows), and a target's line framing as many as SELECT_BOUNDARY may be past the GROUP_SELECTS framing best
+    (spimultimix-571)."""
     opts = []
     for r in rels:
         if r.selects is None or "sparse" not in pins[r.other].candidates:
@@ -160,11 +164,13 @@ def _select_set(rels, pins) -> list[str]:
     n = max(1, opts[0][0].n_real)
     best: list = [0, 0, ()]
     covering: set = set()          # the line sets framing nearly all the bursts
+    lines: dict = {}               # their lines (in the order found)
 
     def dfs(i, used, chosen):
         if i == len(opts):
             if len(chosen) >= 2 and len(used) >= SELECTS_TOGETHER * n:
                 covering.add(frozenset(opts[j][0].other for j in chosen))
+                lines.update(dict.fromkeys(chosen))
             if len(chosen) >= 2 and (len(used), -len(chosen)) > (best[0], best[1]):
                 best[:] = [len(used), -len(chosen), tuple(chosen)]
             return
@@ -176,7 +182,7 @@ def _select_set(rels, pins) -> list[str]:
     _select_set.ambiguous = len(covering) >= 2   # several sets of lines frame the bursts: which are the selects is open
     if best[0] < SELECTS_TOGETHER * n:
         return []
-    return [opts[i][0].other for i in best[2] if opts[i][0].boundary < SELECT_BOUNDARY]
+    return [opts[i][0].other for i in dict.fromkeys([*best[2], *lines])]
 
 
 GROUP_SELECTS = 6      # select candidates a clock's groups take at most (the best framing)
@@ -208,15 +214,17 @@ def groups(sv: Survey, pins: dict[str, PinClass]) -> list[Group]:
                             and not (whole.get(r.other, set()) - {c} and r.boundary < 0.5
                                      and r.data_score < WHOLE_DATA)))
         sel = [r.other for r in rels if r.boundary >= SELECT_BOUNDARY and "sparse" in pins[r.other].candidates]
-        _select_set.ambiguous = False
-        sel += _select_set(rels, pins)
-        if _select_set.ambiguous:
-            sv.select_ambiguous.add(c)
         # (a parallel bus - 30 lines keeping to one clock, eight framing its bursts: a Z80's - made 200 groups of one
         # clock and minutes of reading: the selects that frame best and the lines that keep best, a few each)
         if len(sel) > GROUP_SELECTS:
             bnd = {r.other: r.boundary for r in rels}
             sel = sorted(dict.fromkeys(sel), key=lambda x: -bnd.get(x, 0.0))[:GROUP_SELECTS]
+        # (and the lines of the sets of selects, beside them: a target of a single transfer frames too few bursts to
+        # be among the best framing - SELECT_SET_MAX of them at most)
+        _select_set.ambiguous = False
+        sel += [x for x in _select_set(rels, pins) if x not in sel]
+        if _select_set.ambiguous:
+            sv.select_ambiguous.add(c)
         clk_score = sv.clocks[c].clock_score
         for s in [None, *sel]:
             d_all = tuple(x for x in data if x != s)

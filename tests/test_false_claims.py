@@ -392,3 +392,20 @@ def test_a_select_found_is_read_at_the_level_holding_the_frames(env):
     want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"])
     got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
     assert got == want, held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+@pytest.mark.parametrize("seed,clk", [(132, "D9"), (571, "D1"), (766, "D9")])
+def test_a_line_holding_every_burst_leaves_the_targets_set_its_place(env, seed, clk):
+    """spimultimix-132, -571, -766: one SPI clock with a target on each of two or three selects, among a UART's and an
+    I2C's lines. A line of another bus whose wide windows held every burst of the clock was the best set of selects
+    (the Rust core's `shared`), alone no bus, and the targets' own set was never tried; or the select of a target of
+    a few transfers was past the selects framing best (Python's GROUP_SELECTS) and its transfers went to the reading
+    without one: the bus confirmed with no select. The sets are taken in turn, the first making a bus taken, and the
+    lines of every set of selects holding the bursts are read (rust plan notes §83, spimultimix-1022's shape)."""
+    cap, truth = _case(f"gen:spimultimix::{seed}:0.0", "gen:spimultimix", "")
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"]
+                  if b["protocol"] == "spi" and b["roles"]["clk"] == clk)
+    held = _held(_claims(env, cap))
+    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi" and r.get("clk") == clk)
+    assert len(want) >= 2 and got == want, held

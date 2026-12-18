@@ -1854,7 +1854,10 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             sb = n.metrics.get("select_boundary")
             return float(min(0.99, n.total / sb)) if sb else float(n.total)
         cands = [(n, spans(n), adjusted(n)) for n in sorted(per.values(), key=lambda n: -adjusted(n))]
-        cands = [x for x in cands if len(x[1])][:SHARED_MAX]
+        # (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
+        # with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
+        # one: spixtalk-54, rust plan notes §83)
+        cands = [x for x in cands if len(x[1]) and x[2] > 0][:SHARED_MAX]
 
         def holds(sp):
             sp = sp[np.argsort(sp[:, 0])]
@@ -1868,55 +1871,77 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
             return _tight_windows(cap.channel(n.roles["cs"]), sv.features[n.roles["cs"]].idle_level, sv,
                                   cap.n_samples) >= SHARED_SNUG
 
-        def choose(cands):
-            """Every set of targets whose selections never overlap: the one holding the most bursts, then scoring
-            best (a decoy select-like line taken first would keep the real ones out): (bursts held, the set)."""
+        def ranked(cands):
+            """Every set of targets whose selections never overlap, as a reading of the bus: the one holding the most
+            bursts first, then scoring best (a decoy select-like line taken first would keep the real ones out):
+            [((bursts held, score), the set)], best first (the first set of a key as found)."""
             held_by = [holds(sp) for _, sp, _ in cands]
-            best: list = [(-1, -1.0), ()]
+            sets: list = []
 
             def dfs(i, chosen, held):
                 if i == len(cands):
                     if len(chosen) >= (1 if free is not None else 2):
-                        key = (int(held.sum()), sum(cands[j][2] for j in chosen))
-                        if key > best[0]:
-                            best[:] = [key, tuple(chosen)]
+                        sets.append(((int(held.sum()), sum(cands[j][2] for j in chosen)), tuple(chosen)))
                     return
                 dfs(i + 1, chosen, held)
                 if all(apart(cands[j][1], cands[i][1]) for j in chosen):
                     dfs(i + 1, chosen + [i], held | held_by[i])
             dfs(0, [], np.zeros(len(mid), bool))
-            return best, held_by
-        best, held_by = choose(cands)
-        if not best[1]:
+            # (stable: of equal keys the one found first, as the one best set kept before)
+            order = sorted(range(len(sets)), key=lambda i: (-sets[i][0][0], -sets[i][0][1], i))
+            return [sets[i] for i in order], held_by
+
+        def bus_of(cands, best, held_by, retry):
+            """The bus a set makes, or None: its selects together holding SHARED_COVER of the bursts, two targets or
+            more with the one read without its select: (chosen, cover) | None, or "retry" where only the snug
+            selects should be tried again."""
+            cover = best[0][0] / len(mid)
+            # (each captured select snug round its bursts, as a CS is: a line toggling on its own - a decoy, a tied
+            # or slow line - frames some bursts by chance, and the rest read without it was a second target of no one)
+            snug = cap is not None and all(tight(cands[j][0]) for j in best[1])
+            if cover < SHARED_COVER and free is not None and cap is not None and not snug and retry:
+                # (the sets again of the snug selects only: a decoy line whose wide windows held more bursts than the
+                # real select was chosen in its place, and the bus, its select not snug, was none - the lines read
+                # without a select kept the captured target's transfers too: spi-shapes' uncaptured)
+                return "retry"
+            chosen = [(cands[j][0], cands[j][2]) for j in best[1]]
+            if cover < SHARED_COVER and free is not None and snug:
+                # the bursts no captured select holds, read by the lines without one: a target whose CS is not on the
+                # probe (two or more of its transfers, all of them framed by that reading)
+                held = np.zeros(len(mid), bool)
+                for j in best[1]:
+                    held |= held_by[j]
+                rest = ~held & holds(spans(free)) if len(spans(free)) else np.zeros(len(mid), bool)
+                if int(rest.sum()) >= SHARED_FREE and (held | rest).mean() >= SHARED_COVER:
+                    # (its claim the transfers outside the captured selections only: the others are their targets')
+                    taken = np.concatenate([cands[j][1] for j in best[1]])
+                    chosen.append((_outside(free, taken), float(free.total)))
+                    cover = float((held | rest).mean())
+            if cover < SHARED_COVER or len(chosen) < 2:
+                return None
+            return chosen, cover
+
+        # the sets in turn, best first, the first that makes a bus taken: a set that does not - a line whose wide
+        # windows hold every burst, alone - leaves the next one its place (rust plan notes §83: spimultimix-1022's
+        # targets of one and two windows)
+        got = None
+        sets, held_by = ranked(cands)
+        for best in sets:
+            got = bus_of(cands, best, held_by, True)
+            if got == "retry":
+                snug_c = [x for x in cands if tight(x[0])]
+                got = None
+                sets2, held2 = ranked(snug_c)
+                for b2 in sets2:
+                    got = bus_of(snug_c, b2, held2, False)
+                    if got is not None:
+                        break
+                break
+            if got is not None:
+                break
+        if got is None:
             continue
-        cover = best[0][0] / len(mid)
-        # (each captured select snug round its bursts, as a CS is: a line toggling on its own - a decoy, a tied or
-        # slow line - frames some bursts by chance, and the rest read without it was a second target of no one)
-        snug = cap is not None and all(tight(cands[j][0]) for j in best[1])
-        if cover < SHARED_COVER and free is not None and cap is not None and not snug:
-            # (the set again of the snug selects only: a decoy line whose wide windows held more bursts than the real
-            # select was chosen in its place, and the bus, its select not snug, was none - the lines read without a
-            # select kept the captured target's transfers too: spi-shapes' uncaptured)
-            cands = [x for x in cands if tight(x[0])]
-            best, held_by = choose(cands)
-            if not best[1]:
-                continue
-            cover, snug = best[0][0] / len(mid), True
-        chosen = [(cands[j][0], cands[j][2]) for j in best[1]]
-        if cover < SHARED_COVER and free is not None and snug:
-            # the bursts no captured select holds, read by the lines without one: a target whose CS is not on the
-            # probe (two or more of its transfers, all of them framed by that reading)
-            held = np.zeros(len(mid), bool)
-            for j in best[1]:
-                held |= held_by[j]
-            rest = ~held & holds(spans(free)) if len(spans(free)) else np.zeros(len(mid), bool)
-            if int(rest.sum()) >= SHARED_FREE and (held | rest).mean() >= SHARED_COVER:
-                # (its claim the transfers outside the captured selections only: the others are their targets')
-                taken = np.concatenate([cands[j][1] for j in best[1]])
-                chosen.append((_outside(free, taken), float(free.total)))
-                cover = float((held | rest).mean())
-        if cover < SHARED_COVER or len(chosen) < 2:
-            continue
+        chosen, cover = got
         w = np.array([max(1, n.metrics.get("frames", 1)) for n, _ in chosen], float)
         total = float(np.dot(w, [a for _, a in chosen]) / w.sum()) * cover
         sel = [n for n, _ in chosen if "cs" in n.roles]

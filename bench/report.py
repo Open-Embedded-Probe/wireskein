@@ -8,6 +8,12 @@
     uv run python bench/report.py --run 20261116T...       # one run only
     uv run python bench/report.py --cost                   # score against cost (bench/wsbench/cost.py)
     uv run python bench/report.py --metric cost.vs_main    # any cost.* key as a table
+    uv run python bench/report.py --stage e2e --metric spi_dir    # SPI's data lines by direction: right/swapped/unknown
+
+The e2e stage's headline table is followed, where its suites have SPI buses with both data lines, by spi_dir: the
+confirmed and likely SPI claims whose mosi / miso are the generator's (right), the other way round (swapped) or not
+named (unknown), as right/swapped/unknown (eval compares the data lines as a set: only this shows a bus named
+backwards).
 
 Marks: * main, . trial, x retired; ! the algorithm's source changed since (or it is gone): run it again;
 P (with --cost) on the Pareto front: no other algorithm both scores higher and costs less.
@@ -44,7 +50,10 @@ def fmt(v) -> str:
 
 
 def value(r: dict, metric: str):
-    """A summary key, or cost.<key> from the run's cost."""
+    """A summary key, cost.<key> from the run's cost, or spi_dir: right/swapped/unknown (spi_dir_* together)."""
+    if metric == "spi_dir":
+        d = [r["summary"].get(f"spi_dir_{k}") for k in ("right", "swapped", "unknown")]
+        return None if d[0] is None else "/".join(str(x) for x in d)
     if metric.startswith("cost."):
         return (r.get("cost") or {}).get(metric[5:])
     return r["summary"].get(metric)
@@ -66,8 +75,9 @@ def table(recs: list[dict], stage: str, metric: str, delta: bool, algos) -> None
         pass
     sources = {latest[k]["source"] for k in latest}
     head = [(d.split("+", 1)[1] if "+" in d else "clean") if len(sources) == 1 else d for d in dsets]
-    better = "lower" if metric in lower else "higher"
-    print(f"\n== {stage}: {metric} ({better} is better)" + (" - against main" if delta else "")
+    better = ("right/swapped/unknown, fewer swapped is better" if metric == "spi_dir"
+              else ("lower" if metric in lower else "higher") + " is better")
+    print(f"\n== {stage}: {metric} ({better})" + (" - against main" if delta else "")
           + (f"  [{next(iter(sources))}]" if len(sources) == 1 else ""))
     main = next((a for a in names if latest.get((a, dsets[0]), {}).get("status") == "main"), None)
     w0 = max([len(n) for n in names] + [10]) + 4
@@ -206,6 +216,8 @@ def main() -> None:
                 cost_table(sub, stage, args.metric or STAGES[stage].headline)
             else:
                 table(sub, stage, args.metric or STAGES[stage].headline, args.delta, algos)
+                if stage == "e2e" and not args.metric and any(value(r, "spi_dir") is not None for r in sub):
+                    table(sub, stage, "spi_dir", False, algos)
 
 
 if __name__ == "__main__":

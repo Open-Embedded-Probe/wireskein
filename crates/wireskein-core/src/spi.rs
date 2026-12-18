@@ -2052,10 +2052,13 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             }
             cut as f64 > SHARED_CUT * reached as f64
         };
+        // (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
+        // with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
+        // one: spixtalk-54, rust plan notes §83)
         let mut list: Vec<Target> = by_cs
             .values()
             .map(|&c| (c, spans(c), adjusted(c)))
-            .filter(|x| !x.1.is_empty() && !cuts(&x.1))
+            .filter(|x| !x.1.is_empty() && !cuts(&x.1) && x.2 > 0.0)
             .collect();
         list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
         list.truncate(SHARED_MAX);
@@ -2070,8 +2073,11 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         let held_by: Vec<Vec<bool>> = list.iter().map(|x| holds(&x.1)).collect();
         let apart =
             |a: &[(i64, i64)], b: &[(i64, i64)]| !b.iter().any(|&(s, e)| a.iter().any(|&(x, y)| x <= e && y >= s));
-        // every set of targets whose selections never overlap: the one holding the most bursts, then scoring best
-        let mut best: ((f64, f64), Vec<usize>) = ((0.0, -1.0), vec![]);
+        // every set of targets whose selections never overlap, as a reading of the bus: the one holding the most
+        // bursts, then scoring best, of those that make a bus (each select snug, two targets or more with the one read
+        // without its select): a set that does not - a line whose wide windows hold every burst, alone - leaves the
+        // next one its place (rust plan notes §83: spimultimix-1022's targets of one and two windows)
+        let mut sets: Vec<((f64, f64), Vec<usize>)> = vec![];
         let n = list.len();
         for mask in 1u32..(1u32 << n) {
             let set: Vec<usize> = (0..n).filter(|&i| mask & (1 << i) != 0).collect();
@@ -2096,34 +2102,10 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
                 })
                 .sum();
             let sum: f64 = set.iter().map(|&i| list[i].2).sum();
-            if (held, sum) > best.0 {
-                best = ((held, sum), set);
-            }
+            sets.push(((held, sum), set));
         }
-        if best.1.len() < least {
-            continue;
-        }
-        let mut cover = (0..mid.len())
-            .filter(|&k| best.1.iter().any(|&i| held_by[i][k]))
-            .count() as f64
-            / mid.len() as f64;
-        let snug = best.1.iter().all(|&i| {
-            list[i]
-                .0
-                .evidence
-                .get("select_snug")
-                .and_then(|x| x.as_f64())
-                .unwrap_or(0.0)
-                >= SHARED_SNUG
-        });
-        if !snug {
-            continue;
-        }
-        // the bursts no captured select holds, read by the lines without one: a target whose CS is not on the probe
-        // (SHARED_FREE of its transfers or more, all of them framed by that reading)
-        let mut members: Vec<(&Candidate, f64)> = best.1.iter().map(|&i| (list[i].0, list[i].2)).collect();
-        // (the target read without its select: its windows inside the captured selections, left to their targets)
-        let mut outside: Option<(*const Candidate, Vec<bool>)> = None;
+        // (a stable sort: among equal keys the first mask, as the first best before)
+        sets.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
         // (the bursts outside the selections another target's only where the selections end with their transfers:
         // a select held on after them - or a line changing at random, whose windows hold a few bursts by chance - says
         // nothing of the bursts beyond; each window's margin after the clock's last edge in it no longer than a
@@ -2144,80 +2126,106 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             }
             snug as f64 >= SHARED_SNUG * held.max(1) as f64
         };
-        if cover < SHARED_COVER
-            && let Some(f) = free
-            && best.1.iter().all(|&i| ends_snug(&list[i].1))
-        {
-            let held: Vec<bool> = (0..mid.len()).map(|k| best.1.iter().any(|&i| held_by[i][k])).collect();
-            let fh = holds(&spans(f));
-            let rest = (0..mid.len()).filter(|&k| !held[k] && fh[k]).count();
-            let both = (0..mid.len()).filter(|&k| held[k] || fh[k]).count() as f64 / mid.len() as f64;
-            if rest >= SHARED_FREE && both >= SHARED_COVER {
-                members.push((f, f.score));
-                cover = both;
-                let taken: Vec<(i64, i64)> = best.1.iter().flat_map(|&i| list[i].1.iter().copied()).collect();
-                let own = cands
-                    .iter()
-                    .position(|x| std::ptr::eq(x, f))
-                    .and_then(|i| windows.get(i));
-                outside = own.map(|w| (f as *const Candidate, outside_of(w, &taken)));
-            }
-        }
-        if cover < SHARED_COVER || members.len() < 2 {
-            continue;
-        }
-        let w: Vec<f64> = members
-            .iter()
-            .map(|&(c, _)| {
-                c.evidence
-                    .get("windows")
+        let bus = |set: &[usize]| -> Option<Candidate> {
+            let mut cover =
+                (0..mid.len()).filter(|&k| set.iter().any(|&i| held_by[i][k])).count() as f64 / mid.len() as f64;
+            let snug = set.iter().all(|&i| {
+                list[i]
+                    .0
+                    .evidence
+                    .get("select_snug")
                     .and_then(|x| x.as_f64())
-                    .unwrap_or(1.0)
-                    .max(1.0)
-            })
-            .collect();
-        let total = members.iter().zip(&w).map(|(m, w)| w * m.1).sum::<f64>() / w.iter().sum::<f64>() * cover;
-        let mut roles: std::collections::BTreeMap<String, String> = Default::default();
-        roles.insert("clk".into(), clk.clone());
-        for (i, d) in data.iter().enumerate() {
-            roles.insert(format!("data{i}"), d.clone());
-        }
-        let mut targets = vec![];
-        let mut k = 0;
-        for &(c, score) in &members {
-            if let Some(cs) = c.roles.get("cs") {
-                roles.insert(if k == 0 { "cs".to_string() } else { format!("cs{k}") }, cs.clone());
-                k += 1;
+                    .unwrap_or(0.0)
+                    >= SHARED_SNUG
+            });
+            if !snug {
+                return None;
             }
-            let mut lay: Value = serde_json::from_str(c.layers.get()).unwrap_or(Value::Null);
-            let mut evidence = c.evidence.clone();
-            if let Some((p, gone)) = &outside
-                && std::ptr::eq(*p, c)
-                && let Some(w) = cands
-                    .iter()
-                    .position(|x| std::ptr::eq(x, c))
-                    .and_then(|i| windows.get(i))
+            // the bursts no captured select holds, read by the lines without one: a target whose CS is not on the probe
+            // (SHARED_FREE of its transfers or more, all of them framed by that reading)
+            let mut members: Vec<(&Candidate, f64)> = set.iter().map(|&i| (list[i].0, list[i].2)).collect();
+            // (the target read without its select: its windows inside the captured selections, left to their targets)
+            let mut outside: Option<(*const Candidate, Vec<bool>)> = None;
+            if cover < SHARED_COVER
+                && let Some(f) = free
+                && set.iter().all(|&i| ends_snug(&list[i].1))
             {
-                let word = c.params.get("word_bits").and_then(|x| x.as_u64()).unwrap_or(8) as usize;
-                trim(&mut lay, &mut evidence, w, gone, word);
+                let held: Vec<bool> = (0..mid.len()).map(|k| set.iter().any(|&i| held_by[i][k])).collect();
+                let fh = holds(&spans(f));
+                let rest = (0..mid.len()).filter(|&k| !held[k] && fh[k]).count();
+                let both = (0..mid.len()).filter(|&k| held[k] || fh[k]).count() as f64 / mid.len() as f64;
+                if rest >= SHARED_FREE && both >= SHARED_COVER {
+                    members.push((f, f.score));
+                    cover = both;
+                    let taken: Vec<(i64, i64)> = set.iter().flat_map(|&i| list[i].1.iter().copied()).collect();
+                    let own = cands
+                        .iter()
+                        .position(|x| std::ptr::eq(x, f))
+                        .and_then(|i| windows.get(i));
+                    outside = own.map(|w| (f as *const Candidate, outside_of(w, &taken)));
+                }
             }
-            targets.push(
-                json!({"roles": c.roles, "score": score, "params": c.params, "evidence": evidence, "layers": lay}),
-            );
+            if cover < SHARED_COVER || members.len() < 2 {
+                return None;
+            }
+            let w: Vec<f64> = members
+                .iter()
+                .map(|&(c, _)| {
+                    c.evidence
+                        .get("windows")
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(1.0)
+                        .max(1.0)
+                })
+                .collect();
+            let total = members.iter().zip(&w).map(|(m, w)| w * m.1).sum::<f64>() / w.iter().sum::<f64>() * cover;
+            let mut roles: std::collections::BTreeMap<String, String> = Default::default();
+            roles.insert("clk".into(), clk.clone());
+            for (i, d) in data.iter().enumerate() {
+                roles.insert(format!("data{i}"), d.clone());
+            }
+            let mut targets = vec![];
+            let mut k = 0;
+            for &(c, score) in &members {
+                if let Some(cs) = c.roles.get("cs") {
+                    roles.insert(if k == 0 { "cs".to_string() } else { format!("cs{k}") }, cs.clone());
+                    k += 1;
+                }
+                let mut lay: Value = serde_json::from_str(c.layers.get()).unwrap_or(Value::Null);
+                let mut evidence = c.evidence.clone();
+                if let Some((p, gone)) = &outside
+                    && std::ptr::eq(*p, c)
+                    && let Some(w) = cands
+                        .iter()
+                        .position(|x| std::ptr::eq(x, c))
+                        .and_then(|i| windows.get(i))
+                {
+                    let word = c.params.get("word_bits").and_then(|x| x.as_u64()).unwrap_or(8) as usize;
+                    trim(&mut lay, &mut evidence, w, gone, word);
+                }
+                targets.push(
+                    json!({"roles": c.roles, "score": score, "params": c.params, "evidence": evidence, "layers": lay}),
+                );
+            }
+            let mut params = Map::new();
+            params.insert("bus".into(), json!(format!("spi:{clk}")));
+            params.insert("targets".into(), json!(targets.len()));
+            params.insert("cover".into(), json!(cover));
+            Some(Candidate {
+                protocol: "spi".into(),
+                roles,
+                score: total,
+                alt: None,
+                params,
+                evidence: Map::new(),
+                layers: crate::claim::raw(serde_json::to_string(&json!({ "targets": targets })).unwrap()),
+            })
+        };
+        // (of the sets making a bus, the first in that order: the bus scoring best of them all took a decoy's set or a
+        // QSPI-like reading of more data lines, rust plan notes §83)
+        if let Some(c) = sets.iter().find_map(|(_, set)| bus(set)) {
+            out.push(c);
         }
-        let mut params = Map::new();
-        params.insert("bus".into(), json!(format!("spi:{clk}")));
-        params.insert("targets".into(), json!(targets.len()));
-        params.insert("cover".into(), json!(cover));
-        out.push(Candidate {
-            protocol: "spi".into(),
-            roles,
-            score: total,
-            alt: None,
-            params,
-            evidence: Map::new(),
-            layers: crate::claim::raw(serde_json::to_string(&json!({ "targets": targets })).unwrap()),
-        });
     }
     out
 }
