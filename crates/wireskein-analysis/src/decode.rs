@@ -1855,12 +1855,23 @@ pub fn part_split(
     Ok(out)
 }
 
-/// The buses of a part whose items went to a file: each one's result their counts, its unread stretches summed up.
+/// The buses of a part whose items went to a file: each one's result their counts, its unread stretches summed up;
+/// a layer not of items (an ambiguous UART's bytes as columns) kept in the result as it is, as a part read whole
+/// keeps it (`items_of_whole`).
 pub(crate) fn sunk(out: &mut Map<String, Value>, s: &Items, name: &str) {
     if let Some(Value::Array(bs)) = out.get_mut("buses") {
         for (j, b) in bs.iter_mut().enumerate() {
             let b = b.as_object_mut().unwrap();
-            b.insert("result".into(), json!({"items": {"file": name, "counts": s.counts[j]}}));
+            let mut kept = Map::new();
+            kept.insert("items".into(), json!({"file": name, "counts": s.counts[j]}));
+            if let Some(Value::Object(r)) = b.get("result") {
+                kept.extend(
+                    r.iter()
+                        .filter(|(_, v)| !v.is_array())
+                        .map(|(k, v)| (k.clone(), v.clone())),
+                );
+            }
+            b.insert("result".into(), Value::Object(kept));
             b.remove("uninterpreted");
             b.remove("_owned");
             b.insert("uninterpreted_summary".into(), split::unread_summary(&s.unread[j]));

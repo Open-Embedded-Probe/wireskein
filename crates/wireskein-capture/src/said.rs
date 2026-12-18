@@ -104,31 +104,20 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     }
     let probe = got.meta.get("probe").cloned().unwrap_or(Value::Null);
     if let Some(link) = probe.get("link") {
-        let mut items = vec![];
-        if link.get("rate").and_then(|v| v.as_f64()) == Some(0.0) {
-            items.push(format!(
-                "not raised ({})",
-                link.get("why").and_then(|v| v.as_str()).unwrap_or("no serial port")
-            ));
-        }
-        let jl = |k: &str| link.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-        items.push(format!("opened in {:.2} s", jl("open_s")));
-        let kb = jl("read_bytes") / 1000.0;
-        let r = if jl("read_s") > 0.0 {
-            format!(" ({:.1} KB/s)", kb / jl("read_s"))
-        } else {
-            String::new()
-        };
-        items.push(format!("read {kb:.1} KB in {:.2} s{r}", jl("read_s")));
-        println!("link: {}", items.join(", "));
+        println!("link: {}", link_line(link));
     }
     if let Some(d) = probe.get("data") {
+        // format 1: what the probe sent against what the setting makes of it, and format 0
         let dj = |k: &str| d.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let want = ["expected_bytes", "worst_bytes"]
+            .iter()
+            .find_map(|k| d.get(*k).and_then(|v| v.as_f64()));
         println!(
-            "data: format {}, {:.1} KB (expected {:.1} KB, format 0 {:.1} KB), blocks of {} samples",
+            "data: format {}, {:.1} KB ({}format 0 {:.1} KB), blocks of {} samples",
             d.get("format").unwrap_or(&Value::Null),
             dj("bytes") / 1000.0,
-            dj("expected_bytes") / 1000.0,
+            want.map(|w| format!("expected {:.1} KB, ", w / 1000.0))
+                .unwrap_or_default(),
             dj("format0_bytes") / 1000.0,
             d.get("block").unwrap_or(&Value::Null)
         );
@@ -161,17 +150,7 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
         );
     }
     if let Some(st) = got.meta.get("stream") {
-        let kb = st["bytes"].as_f64().unwrap_or(0.0) / 1000.0;
-        let rs = st["read_s"].as_f64().unwrap_or(0.0);
-        println!(
-            "stream: {kb:.1} KB in {} frames over {rs:.2} s{}",
-            st["frames"],
-            if rs > 0.0 {
-                format!(" ({:.1} KB/s)", kb / rs)
-            } else {
-                String::new()
-            }
-        );
+        println!("{}", stream_line(st));
     }
     if let Some(st) = got.meta.get("soft_trigger") {
         let n = |k: &str| st[k].as_u64().unwrap_or(0);
@@ -190,7 +169,8 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
         );
         if n("skipped_samples") > 0 || n("missed") > 0 {
             eprintln!(
-                "note: the trigger's evaluator was slower than the stream: it skipped {} samples ({} triggers found                  too late); the data is whole, the search was not",
+                "note: the trigger's evaluator was slower than the stream: it skipped {} samples ({} triggers found \
+                 too late); the data is whole, the search was not",
                 n("skipped_samples"),
                 n("missed")
             );
@@ -257,5 +237,188 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     Said {
         lines: said_lines,
         failed: false,
+    }
+}
+
+/// A value as Python's f-string puts it: a string as it is, anything else as JSON.
+fn plain(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// Python's truth of a JSON value: null, false, 0, "" and empty lists and objects are false.
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(x)) => !x.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+/// What a stream moved (meta.stream): its bytes, frames and read time; a stream whose link failed part way has what
+/// was taken, without its frames and read time, and why it failed.
+pub fn stream_line(st: &Value) -> String {
+    let kb = st["bytes"].as_f64().unwrap_or(0.0) / 1000.0;
+    let rs = st["read_s"].as_f64();
+    format!(
+        "stream: {kb:.1} KB{}{}{}{}",
+        st.get("frames")
+            .filter(|v| !v.is_null())
+            .map(|f| format!(" in {f} frames"))
+            .unwrap_or_default(),
+        rs.map(|r| format!(" over {r:.2} s")).unwrap_or_default(),
+        rs.filter(|&r| r > 0.0)
+            .map(|r| format!(" ({:.1} KB/s)", kb / r))
+            .unwrap_or_default(),
+        if truthy(st.get("failed")) {
+            format!("; the link failed: {}", plain(&st["failed"]))
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// How the probe's link went (meta.probe.link): the rate in force and the trials (a serial port's; USB and TCP say
+/// why there is none), the open and the read. Python's `cli._link_line`.
+pub fn link_line(link: &Value) -> String {
+    let mut parts = vec![];
+    if link.get("rate").is_some() && !truthy(link.get("rate")) {
+        parts.push(format!(
+            "not raised ({})",
+            link.get("why").map(plain).unwrap_or_else(|| "no serial port".into())
+        ));
+    } else if let Some(rate) = link.get("rate") {
+        let tried: Vec<String> = link
+            .get("trials")
+            .and_then(|t| t.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter(|t| t["result"].as_str() != Some("committed"))
+                    .map(|t| format!("{} {}", plain(&t["rate"]), plain(&t["result"])))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut x = format!(
+            "{} baud{}",
+            plain(rate),
+            if truthy(link.get("raised")) {
+                " (raised)"
+            } else {
+                " (the boot speed)"
+            }
+        );
+        if !tried.is_empty() {
+            x += &format!(", tried {}", tried.join("; "));
+        }
+        if truthy(link.get("why")) {
+            x += &format!(", {}", plain(&link["why"]));
+        }
+        if truthy(link.get("skipped")) {
+            let sk: Vec<String> = link["skipped"]
+                .as_array()
+                .map(|a| a.iter().map(plain).collect())
+                .unwrap_or_default();
+            x += &format!(", skipped {} (failed before)", sk.join(", "));
+        }
+        let downs = link
+            .get("step_downs")
+            .and_then(|d| d.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for d in &downs {
+            x += &format!(
+                ", {} -> {} {} ({})",
+                plain(&d["from"]),
+                if truthy(d.get("to")) {
+                    plain(&d["to"])
+                } else {
+                    "the boot speed".into()
+                },
+                if truthy(d.get("probation")) {
+                    "in its probation"
+                } else {
+                    "in use"
+                },
+                plain(&d["why"])
+            );
+        }
+        if truthy(link.get("stepped_down")) && downs.is_empty() {
+            x += &format!(", stepped down while in use ({})", plain(&link["stepped_down"]));
+        }
+        if truthy(link.get("retried")) {
+            x += &format!(", retried {} (all failed before)", plain(&link["retried"]));
+        }
+        if truthy(link.get("remembered")) {
+            x += ", rates from what this port and probe did before";
+        }
+        parts.push(x);
+    }
+    let jl = |k: &str| link.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    parts.push(format!("opened in {:.2} s", jl("open_s")));
+    let kb = jl("read_bytes") / 1000.0;
+    let r = if jl("read_s") > 0.0 {
+        format!(" ({:.1} KB/s)", kb / jl("read_s"))
+    } else {
+        String::new()
+    };
+    parts.push(format!("read {kb:.1} KB in {:.2} s{r}", jl("read_s")));
+    parts.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// As Python's tests/test_sources.py test_link_line has them.
+    #[test]
+    fn a_link_line_says_the_rate_its_trials_and_the_read() {
+        let line = link_line(
+            &json!({"open_s": 4.3, "read_bytes": 64000, "read_s": 6.1, "asked": [1_500_000],
+            "rate": 115200, "raised": false, "trials": [{"rate": 1_500_000, "result": "verify broke", "broken_in": 3,
+            "broken_out": 0}]}),
+        );
+        assert_eq!(
+            line,
+            "115200 baud (the boot speed), tried 1500000 verify broke, opened in 4.30 s, read 64.0 KB in 6.10 s \
+             (10.5 KB/s)"
+        );
+        let line = link_line(
+            &json!({"open_s": 0.5, "read_bytes": 64000, "read_s": 0.8, "rate": 500_000,
+            "raised": true, "trials": [{"rate": 500_000, "result": "committed"}], "skipped": [1_500_000, 921_600],
+            "remembered": true}),
+        );
+        assert!(
+            line.starts_with("500000 baud (raised), skipped 1500000, 921600 (failed before)"),
+            "{line}"
+        );
+        assert!(
+            line.contains("rates from what this port and probe did before"),
+            "{line}"
+        );
+        let line = link_line(&json!({"open_s": 0.2, "read_bytes": 0, "read_s": 0.0, "rate": 0, "why": "USB"}));
+        assert_eq!(line, "not raised (USB), opened in 0.20 s, read 0.0 KB in 0.00 s");
+        let line = link_line(
+            &json!({"open_s": 0.2, "read_bytes": 1000, "read_s": 1.0, "rate": 921600,
+            "raised": true, "step_downs": [{"from": 1500000, "to": null, "probation": false, "why": "CRC"}]}),
+        );
+        assert!(line.contains(", 1500000 -> the boot speed in use (CRC)"), "{line}");
+    }
+
+    /// As Python's tests/test_sources.py has a stream whose link failed part way.
+    #[test]
+    fn a_stream_line_says_what_it_moved_or_why_its_link_failed() {
+        let st = json!({"bytes": 8000, "failed": "ShortPayload: TLV 0x24: truncated value"});
+        assert_eq!(
+            stream_line(&st),
+            "stream: 8.0 KB; the link failed: ShortPayload: TLV 0x24: truncated value"
+        );
+        let st = json!({"bytes": 64000, "frames": 12, "read_s": 2.0});
+        assert_eq!(stream_line(&st), "stream: 64.0 KB in 12 frames over 2.00 s (32.0 KB/s)");
     }
 }

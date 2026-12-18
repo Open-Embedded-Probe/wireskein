@@ -738,11 +738,18 @@ def source_capture(source: str, req) -> tuple[dict, list]:
 def captures_file(source: str) -> bool:
     """Whether `wireskein capture` from `source` is the Rust core's from end to end (capture_file: taken, written
     and said as `wireskein-rs capture` does, so both give the same file and lines): the demo device (it has no Python
-    implementation). An OEP probe and sigrok-cli's devices still go through the Python sources (sources.capture: the
-    OEP driver the Rust client where it opens the route; sigrok's analog lines among --channels, A0, which
-    wireskein-rs takes by --analog) and are written by Python: their lines and file are not yet wireskein-rs's (the
-    coarser step)."""
-    return source.partition(":")[0] == "demo" and built()
+    implementation, so whatever WIRESKEIN_RUST says); an OEP probe on a route the Rust client opens (oep_route) and
+    sigrok-cli's devices (an analog line among --channels, A0, taken as analog) while capture is Rust's
+    (WIRESKEIN_RUST, by default). Otherwise - WIRESKEIN_RUST without capture, an OEP probe only oep-client-python
+    reaches (a broker, COM3) - the Python sources take and write it (sources.capture)."""
+    kind, _, target = source.partition(":")
+    if not built():
+        return False
+    if kind == "demo":
+        return True
+    if kind == "oep":
+        return on("capture") and oep_route(target) is not None
+    return kind == "sigrok" and on("capture")
 
 
 def capture_file(source: str, request: dict, out, note: str | None = None,

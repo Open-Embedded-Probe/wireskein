@@ -88,31 +88,31 @@ Two more things cost nothing and come first:
 
 ### 2.2 Narrowing the output
 
-Measured on the demo's recordings (bytes on stdout):
+Measured on the demo's recordings (bytes on stdout; the MCP rows: bytes of the answer's text, the recording given by a relative path):
 
 | Command | 0.1 s | 1 s | ≈ tokens (0.1 s) |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 65,864 | 657,527 | 16,000 |
-| `analyze` (`--mode final`, the default) | 10,890 | 92,641 | 2,700 |
-| `analyze --depth frames` | 14,503 | | 3,600 |
-| `analyze --depth transport` | 1,847 | 1,878 | 460 |
-| `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
-| `analyze --select i2c.transactions` | 7,068 | | 1,800 |
-| `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005` (one 5 ms scene) | 2,403 | | 600 |
-| `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
-| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | | 90 |
-| `analyze` stderr | 247 | 258 | 60 |
+| `analyze --mode all` | 65,864 | 657,524 | 16,000 |
+| `analyze` (`--mode final`, the default) | 10,890 | 92,638 | 2,700 |
+| `analyze --depth frames` | 14,503 | 133,151 | 3,600 |
+| `analyze --depth transport` | 1,847 | 1,875 | 460 |
+| `analyze --pins SCL,SDA` | 7,068 | 66,293 | 1,800 |
+| `analyze --select i2c.transactions` | 7,068 | 66,293 | 1,800 |
+| `analyze --select uart.lines` | 1,319 | 5,827 | 330 |
+| `analyze --window 0 0.005` (one 5 ms scene) | 2,403 | 2,430 | 600 |
+| `analyze --pins SCL,SDA --window 0 0.005` | 916 | 921 | 230 |
+| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | 357 | 90 |
+| `analyze` stderr | 247 | 256 | 60 |
 | `survey` (text) | 843 | 844 | 210 |
-| `survey --json` (1000 bins, the default) | 22,625 | | 5,700 |
-| `survey --json --bins 10 --top 1` | 3,197 | | 800 |
+| `survey --json` (1000 bins, the default) | 22,625 | 23,709 | 5,700 |
+| `survey --json --bins 10 --top 1` | 3,197 | 3,361 | 800 |
 | `states` (every line) | 65,489 | 658,238 | 16,000 |
-| `states --pin SCL` | 2,298 | | 570 |
-| `info` | 1,778 | | 440 |
-| MCP `analyze_file` (summary, `max_items` 20) | 8,683 | 8,722 | 2,200 |
-| MCP `analyze_file`, `max_items: 3` | 3,207 | 3,246 | 800 |
-| MCP `analyze_file`, `max_items: 0` | 2,262 | 2,302 | 570 |
-| MCP `analyze_file`, `detail: "full"` | 12,609 | 104,985 | 3,200 |
+| `states --pin SCL` | 2,298 | 22,999 | 570 |
+| `info` | 1,776 | 1,789 | 440 |
+| MCP `analyze_file` (summary, `max_items` 20) | 8,678 | 8,718 | 2,200 |
+| MCP `analyze_file`, `max_items: 3` | 3,203 | 3,242 | 800 |
+| MCP `analyze_file`, `max_items: 0` | 2,259 | 2,298 | 560 |
+| MCP `analyze_file`, `detail: "full"` | 12,605 | 104,982 | 3,200 |
 
 What each choice does:
 
@@ -121,7 +121,7 @@ What each choice does:
 - **`--select PROTOCOL.LAYER`** (wildcards: `i2c.*`, `*.final`) gives only those layers, and only the buses they name.
 - **`--pins A,B`** reads only those lines; **`--window FROM TO`** (seconds from the part's start) only that time; **`--part K`** one part; **`--segment PATH`** one marker segment ([markers](markers.md)). A window's output is as large as what the window holds, whatever the recording's length.
 - **`--hint`** narrows what is tried (`--hint uart`: 1,338 bytes here), never what is claimed: a reading still stands on its evidence ([analysis format](analysis-format.md) §4.1).
-- **`decode --spec`** when the wiring is known: exactly those buses, no search (10,088 bytes for the I2C bus alone here, with every item and how it fits).
+- **`decode --spec`** when the wiring is known: exactly those buses, no search (10,086 bytes for the I2C bus alone here, with every item and how it fits).
 - **`survey`** reads a recording of any length once, with no decoding: how each line moves. Its text is under a kilobyte at any length; ask for `--json` with `--bins 10 --top 1`, not the default 1000 bins.
 - **`states --pin P`**, never `states` over every line of a long recording: it lists every stretch.
 - MCP: `analyze_file` answers a summary unless `detail: "full"`; `max_items` caps the items shown a layer (20 by default; 0 gives the counts only). Its size does not grow with the recording. `detail: "full"` is cut at `max_chars` (200,000 characters by default): write the document with `out` and read parts of it instead.

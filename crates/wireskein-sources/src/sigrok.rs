@@ -36,6 +36,8 @@ const SCAN_S: u64 = 30;
 const SHOW_S: u64 = 30;
 /// what opening a device may take beyond its samples (a firmware sent, its USB device found again), seconds
 const OPEN_S: f64 = 10.0;
+/// The raw value of 0 V in an analog line sigrok gives (µV, unsigned 32 bits: half way).
+const ANALOG_ZERO: i64 = 1 << 31;
 const TRIGGER: [(&str, &str); 5] = [("rise", "r"), ("fall", "f"), ("both", "e"), ("high", "1"), ("low", "0")];
 
 /// A sigrok-cli program: the name a source chooses it by, and where it is.
@@ -691,6 +693,21 @@ pub fn caps_of(s: &Shown) -> Caps {
     }
 }
 
+/// `req` with the device's analog lines named among its logic ones (`--channels V=A0`: sigrok's analog ids ride
+/// with the logic ones, one rate for the device) as analog lines (`--analog V=A0`), in their order after those
+/// already analog. A line both logic and analog stays logic.
+pub fn analog_among(req: &Request, s: &Shown) -> Request {
+    let is_analog = |id: &str| s.analog.iter().any(|a| a == id) && !s.logic.iter().any(|l| l == id);
+    if !req.channels.iter().any(|(_, id)| is_analog(id)) {
+        return req.clone();
+    }
+    let mut r = req.clone();
+    let (analog, logic): (Vec<_>, Vec<_>) = req.channels.iter().cloned().partition(|(_, id)| is_analog(id));
+    r.channels = logic;
+    r.analog.extend(analog.into_iter().map(|(name, id)| (name, id, None)));
+    r
+}
+
 /// The command line of one capture into `out`.
 pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<Vec<String>> {
     let mut a: Vec<String> = vec![
@@ -804,6 +821,7 @@ impl Device for SigrokDevice {
     }
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let caps = self.caps()?;
+        let req = &analog_among(req, self.shown.as_ref().unwrap());
         caps.check(req)?;
         if !req.resolution.is_empty() || req.glitch_filter_ns.is_some() {
             return Err(Error::Value(
@@ -933,10 +951,12 @@ impl Device for SigrokDevice {
                 part.analog.iter().find(|a| &a.name == id).ok_or_else(|| {
                     Error::Runtime(format!("{}: analog line {id} not in its capture", self.tool.name))
                 })?;
+            // µV as unsigned raw values (wireskein-format §4.2), 0 V at 2^31: a negative voltage below it
             let volts = a.volts().unwrap_or_default();
             let data: Vec<u8> = volts
                 .iter()
-                .flat_map(|v| ((v * 1e6).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes())
+                .map(|v| ((v * 1e6).round() + ANALOG_ZERO as f64).clamp(0.0, u32::MAX as f64) as u32)
+                .flat_map(u32::to_le_bytes)
                 .collect();
             chans.push(Chan::Analog(Box::new(AnalogChan {
                 name: name.clone(),
@@ -946,7 +966,7 @@ impl Device for SigrokDevice {
                 t0: Ratio::new(a.t0_ticks.0 as i128, a.t0_ticks.1.max(1) as i128),
                 width: 32,
                 value_bits: None,
-                zero: Some(0),
+                zero: Some(ANALOG_ZERO),
                 scale_nv: Some(1000),
                 acquisition: Map::new(),
             })));
@@ -1089,6 +1109,37 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         assert!(j.contains("-t D0=f -w"), "{j}");
         req.rate_hz = 5_000_000;
         assert!(caps_of(&s).check(&req).is_err());
+    }
+
+    #[test]
+    fn analog_lines_among_the_logic_ones_are_taken_as_analog() {
+        let s = parse_show(SHOW_DEMO);
+        let mut req = Request::new(
+            vec![
+                ("V".into(), "A0".into()),
+                ("CLK".into(), "D0".into()),
+                ("W".into(), "A2".into()),
+            ],
+            1_000_000,
+            1000,
+        );
+        req.analog.push(("U".into(), "A1".into(), Some(3)));
+        let r = analog_among(&req, &s);
+        assert_eq!(r.channels, vec![("CLK".to_string(), "D0".to_string())]);
+        assert_eq!(
+            r.analog,
+            vec![
+                ("U".to_string(), "A1".to_string(), Some(3)),
+                ("V".to_string(), "A0".to_string(), None),
+                ("W".to_string(), "A2".to_string(), None)
+            ]
+        );
+        caps_of(&s).check(&r).unwrap();
+        assert!(caps_of(&s).check(&req).is_err());
+        let a = capture_args("demo", &s, &r, Path::new("o.sr")).unwrap().join(" ");
+        assert!(a.contains("-C D0,A1,A0,A2"), "{a}");
+        let only_logic = Request::new(vec![("CLK".into(), "D0".into())], 1_000_000, 1000);
+        assert_eq!(analog_among(&only_logic, &s).channels, only_logic.channels);
     }
 
     #[test]

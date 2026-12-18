@@ -1430,6 +1430,29 @@ def test_items_of_a_part_read_whole(env, tmp_path):
 
 
 @engine
+def test_items_of_a_part_read_in_pieces_keep_its_columns(env, tmp_path):
+    """`--items` on a part read in pieces: a layer not of items (an ambiguous UART's bytes, as columns) stays in the
+    result as it does in a part read whole (both command lines alike)."""
+    env.setenv(_engines.ENGINE_ENV, "rust")
+    f = _buses(tmp_path)
+    keys = {}
+    for name, run in (("py", py), ("rs", rs)):
+        for split in ("off", "max_edges=40"):
+            out, err, code = run("analyze", f, "--split", split, "--items", tmp_path / f"{name}.ndjson")
+            assert code == 0, err
+            part = json.loads(out)["parts"][0]
+            assert (split == "off") == ("split" not in part or part["split"].get("pieces", 1) == 1), part.get("split")
+            keys[name, split] = [(c["protocol"], sorted(c["result"])) for c in part["claims"]]
+            assert all(isinstance(v, dict) for c in part["claims"] for v in c["result"].values())
+    assert keys["py", "off"] == keys["rs", "off"] and keys["py", "max_edges=40"] == keys["rs", "max_edges=40"], keys
+    assert ("uart", ["bytes", "items"]) in keys["rs", "max_edges=40"], keys
+    env.setenv(_engines.ENGINE_ENV, "python")                # Python's engine (decode._sunk_result) alike
+    out, err, code = py("analyze", f, "--split", "max_edges=40", "--items", tmp_path / "python.ndjson")
+    assert code == 0, err
+    assert any("s" in c["result"].get("bytes", {}) for c in json.loads(out)["parts"][0]["claims"]), out
+
+
+@engine
 def test_spi_named_by_direction_and_its_hinted_clock(env, tmp_path):
     """SPI's data lines named mosi / miso (the demo's controller moves MOSI first after CS), the old data0 / data1
     taken in a hint; an SPI clock the hint expects too fast for the rate said as undersampled with given_hz (both
@@ -1705,3 +1728,158 @@ def test_measure_with_a_setup_from_a_file(env, tmp_path):
     bad.write_text("{}")
     _, err, code = same("measure", new, "--setup", bad)
     assert code == 1 and "not a wireskein-view-measures/1 file" in err
+
+
+# ---------------- capture from an OEP probe and from sigrok-cli: the Rust core's in both ----------------
+# (only stand-ins: oep-client-python's virtual bench on TCP, a sigrok-cli of this test's own; no device is opened)
+
+@pytest.fixture
+def virtual_probe():
+    """oep-client-python's virtual bench on TCP (a new one per call): `oep:tcp://127.0.0.1:PORT`."""
+    pytest.importorskip("oep_client")
+    procs = []
+
+    def start(profile="p4-x035"):
+        p = subprocess.Popen([sys.executable, "-m", "oep_client.virtual_bench_serve", "--tcp", "0", "--framing",
+                              "length", "--profile", profile], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        procs.append(p)
+        port = re.search(r"PORT (\d+)", p.stdout.readline()).group(1)
+        return f"oep:tcp://127.0.0.1:{port}"
+    yield start
+    for p in procs:
+        p.stdin.close()
+        p.wait(5)
+
+
+def _probe_timeless(doc: dict) -> dict:
+    """A recording's header without what an OEP probe's capture has differ run to run: the source's port, the
+    probe's clock and boot, the link's and the stream's counts of what moved."""
+    doc = json.loads(json.dumps(doc))
+    for m in [doc["meta"], *(p.get("meta", {}) for p in doc.get("parts", []))]:
+        for k in ("source", "start_ns", "start_uncertainty_ns", "capture_ns", "armed_ns"):
+            m.pop(k, None)
+    probe = doc["meta"].get("probe", {})
+    for k in ("address", "boot_id", "link", "clock", "group_start_ns"):
+        probe.pop(k, None)
+    doc["meta"].pop("stream", None)
+    for p in doc.get("parts", []):
+        for c in p["channels"]:
+            c.get("acquisition", {}).pop("vrefint_ns", None)      # (when the probe read its reference)
+    return doc
+
+
+@engine
+@pytest.mark.parametrize("args", [
+    ["--channels", "A=GPIO10,B=GPIO11,C=GPIO12", "--rate", "20M", "--samples", "1000"],
+    ["--channels", "A=GPIO10", "--analog", "SQ=GPIO16,SINE=GPIO17@3", "--analog-rate", "48k", "--analog-samples",
+     "64", "--rate", "20M", "--samples", "2000"],
+    ["--channels", "A=GPIO10,B=GPIO11", "--rate", "1M", "--mode", "stream", "--duration", "0.05s"],
+], ids=["oneshot", "analog", "stream"])
+def test_capture_from_an_oep_probe_the_same(env, tmp_path, virtual_probe, args):
+    """`wireskein capture --source oep:...` on a route the Rust client opens is the Rust core's (_rust.capture_file)
+    as `wireskein-rs capture` is: the same lines (the coarser step said; the link's and the stream's times and counts
+    aside), exit code and recording (its id, the probe's clock and the link aside). A stream runs on until it is
+    stopped, its length a little past --duration as the host's pace has it: the same lines and channels but for
+    their length."""
+    stream = "stream" in args
+    got = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.wireskein"
+        out, err, c = run("capture", "--source", virtual_probe(), *args, "-o", o)
+        assert c == 0, (name, out, err)
+        lines = [x for x in _timeless(out, o).splitlines() if not x.startswith(("link: ", "stream: "))]
+        cap = _captured(o)
+        cap["doc"] = _probe_timeless(cap["doc"])
+        if stream:
+            lines[0] = re.sub(r"\d+ ticks at (.*) \([0-9.]+ s\)", r"N ticks at \1", lines[0])
+            cap.pop("data")
+            for p in cap["doc"]["parts"]:
+                p.pop("ticks")
+                for ch in p["channels"]:
+                    ch.pop("n")
+        got[name] = (lines, err, cap)
+        assert any(x.startswith("link: ") for x in out.splitlines()), out
+    assert got["py"] == got["rs"]
+    assert re.match(r"OUT: \d+ logic .*channels", got["py"][0][0]), got["py"][0]
+
+
+FAKE_SIGROK = r'''
+import struct, sys, zipfile
+a = sys.argv[1:]
+SHOW = ("fake - Fake device with 4 channels: D0 D1 A0 A1\n"
+        "Channel groups:\n    Logic: channels D0 D1\n    Analog: channels A0 A1\n"
+        "Supported configuration options across all channel groups:\n"
+        "    samplerate (1 Hz - 100 MHz in steps of 1 Hz)\n    Supported triggers: 0 1 r f e \n")
+if "-L" in a:
+    print("Supported hardware drivers:\n  fake                 a stand-in for a device\n")
+    sys.exit()
+if "--show" in a:
+    print(SHOW)
+    sys.exit()
+if "--scan" in a:
+    print("The following devices were found:\n" + SHOW.splitlines()[0])
+    sys.exit()
+opt = lambda k: a[a.index(k) + 1]
+rate = int(next(c.split("=")[1] for i, c in enumerate(a) if a[i - 1] == "--config" and c.startswith("samplerate=")))
+n, ids, out = int(opt("--samples")), opt("-C").split(","), opt("-o")
+logic, analog = [i for i in ids if i.startswith("D")], [i for i in ids if i.startswith("A")]
+meta = ["[global]", "sigrok version=0.5.2", "", "[device 1]", "capturefile=logic-1", f"total probes={len(logic)}",
+        f"samplerate={rate} Hz", f"total analog={len(analog)}"]
+meta += [f"probe{k + 1}={c}" for k, c in enumerate(logic)]
+meta += [f"analog{len(logic) + k + 1}={c}" for k, c in enumerate(analog)] + ["unitsize=1", ""]
+with zipfile.ZipFile(out, "w") as z:
+    z.writestr("version", "2")
+    z.writestr("metadata", "\n".join(meta))
+    z.writestr("logic-1-1", bytes(sum(((i >> int(c[1:])) & 1) << k for k, c in enumerate(logic)) for i in range(n)))
+    for k, c in enumerate(analog):
+        v = [(1.0 if (i // 50) % 2 else -1.0) if c == "A0" else (i % 100) / 100 for i in range(n)]
+        z.writestr(f"analog-1-{len(logic) + k + 1}-1", struct.pack(f"<{n}f", *v))
+'''
+
+
+@pytest.fixture
+def fake_sigrok(env, tmp_path):
+    """A sigrok-cli of this test's own (its device: D0 D1 the bits of a counter, A0 a square, A1 a ramp), the only
+    tool the source is given (?cli=fake): `sigrok:fake?cli=fake`."""
+    exe = tmp_path / "fake-sigrok-cli"
+    exe.write_text(f"#!{sys.executable}\n{FAKE_SIGROK}")
+    exe.chmod(0o755)
+    env.setenv("WIRESKEIN_CONFIG_DIR", str(tmp_path / "config"))
+    env.setenv("WIRESKEIN_SIGROK_CLI", f"fake={exe}")
+    return "sigrok:fake?cli=fake"
+
+
+@engine
+@pytest.mark.parametrize("channels, analog", [("CLK=D0,DAT=D1", []), ("CLK=D0,SQ=A0,RAMP=A1", ["SQ", "RAMP"])],
+                         ids=["logic", "analog-among-channels"])
+def test_capture_from_sigrok_the_same(env, tmp_path, fake_sigrok, channels, analog):
+    """`wireskein capture --source sigrok:...` is the Rust core's as `wireskein-rs capture` is: the same lines, exit
+    code and recording; an analog line among --channels (A0) taken as analog by both (wireskein-sources' sigrok
+    driver), as Python's own sources take it (WIRESKEIN_RUST=none: the same channels, as volts)."""
+    args = ["--source", fake_sigrok, "--channels", channels, "--rate", "1M", "--samples", "2000"]
+    got = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.wireskein"
+        out, err, c = run("capture", *args, "-o", o)
+        assert c == 0, (name, out, err)
+        got[name] = (_timeless(out, o), err, _captured(o))
+    assert got["py"] == got["rs"]
+    head = got["rs"][2]["doc"]
+    names = {c["name"]: c["encoding"] for c in head["parts"][0]["channels"]}
+    assert [n for n, e in names.items() if e.startswith("analog")] == analog, names
+    assert head["meta"]["probe"]["driver"] == "sigrok:fake" and head["meta"]["probe"]["sigrok_cli"] == "fake"
+    first = got["rs"][0].splitlines()[0]
+    assert first.startswith(f"OUT: {len(channels.split(',')) - len(analog)} logic"), first
+    assert (" + 2 analog channels, " in first) == bool(analog), first
+    # Python's own sources (no Rust capture): the same channels, the analog ones as volts alike
+    env.setenv(_rust.RUST_ENV, "none")
+    o = tmp_path / "none.wireskein"
+    out, err, c = py("capture", *args, "-o", o)
+    assert c == 0, err
+    from wireskein._engine import fileio
+    a, b = fileio.load(o), fileio.load(tmp_path / "rs.wireskein")
+    assert [x.name for x in a.channels] == [x.name for x in b.channels] and a.n_samples == b.n_samples
+    assert [(x.name, x.volts().round(3).tolist()) for x in a.analog] == \
+        [(x.name, x.volts().round(3).tolist()) for x in b.analog]
+    assert [x.edges.tolist() for x in a.channels] == [x.edges.tolist() for x in b.channels]

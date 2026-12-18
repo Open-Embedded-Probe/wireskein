@@ -88,31 +88,31 @@ quality: the rate is enough for every clock, no noise, no line stopped
 
 ### 2.2 出力を絞る
 
-デモの記録で測った標準出力のバイト数です。
+デモの記録で測った標準出力のバイト数です（MCP の行は、記録を相対パスで渡した答えのテキストのバイト数）。
 
 | コマンド | 0.1 秒 | 1 秒 | トークンの目安（0.1 秒） |
 | --- | ---: | ---: | ---: |
-| `analyze --mode all` | 65,864 | 657,527 | 16,000 |
-| `analyze`（`--mode final`、既定） | 10,890 | 92,641 | 2,700 |
-| `analyze --depth frames` | 14,503 | | 3,600 |
-| `analyze --depth transport` | 1,847 | 1,878 | 460 |
-| `analyze --pins SCL,SDA` | 7,068 | | 1,800 |
-| `analyze --select i2c.transactions` | 7,068 | | 1,800 |
-| `analyze --select uart.lines` | 1,320 | 5,828 | 330 |
-| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,403 | | 600 |
-| `analyze --pins SCL,SDA --window 0 0.005` | 916 | | 230 |
-| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | | 90 |
-| `analyze` の stderr | 247 | 258 | 60 |
+| `analyze --mode all` | 65,864 | 657,524 | 16,000 |
+| `analyze`（`--mode final`、既定） | 10,890 | 92,638 | 2,700 |
+| `analyze --depth frames` | 14,503 | 133,151 | 3,600 |
+| `analyze --depth transport` | 1,847 | 1,875 | 460 |
+| `analyze --pins SCL,SDA` | 7,068 | 66,293 | 1,800 |
+| `analyze --select i2c.transactions` | 7,068 | 66,293 | 1,800 |
+| `analyze --select uart.lines` | 1,319 | 5,827 | 330 |
+| `analyze --window 0 0.005`（5 ms の 1 場面） | 2,403 | 2,430 | 600 |
+| `analyze --pins SCL,SDA --window 0 0.005` | 916 | 921 | 230 |
+| `analyze ... \| jq -c '[.parts[].claims[] \| {protocol,verdict,score,roles}]'` | 357 | 357 | 90 |
+| `analyze` の stderr | 247 | 256 | 60 |
 | `survey`（テキスト） | 843 | 844 | 210 |
-| `survey --json`（既定の 1000 区切り） | 22,625 | | 5,700 |
-| `survey --json --bins 10 --top 1` | 3,197 | | 800 |
+| `survey --json`（既定の 1000 区切り） | 22,625 | 23,709 | 5,700 |
+| `survey --json --bins 10 --top 1` | 3,197 | 3,361 | 800 |
 | `states`（全チャンネル） | 65,489 | 658,238 | 16,000 |
-| `states --pin SCL` | 2,298 | | 570 |
-| `info` | 1,778 | | 440 |
-| MCP `analyze_file`（要約、`max_items` 20） | 8,683 | 8,722 | 2,200 |
-| MCP `analyze_file`、`max_items: 3` | 3,207 | 3,246 | 800 |
-| MCP `analyze_file`、`max_items: 0` | 2,262 | 2,302 | 570 |
-| MCP `analyze_file`、`detail: "full"` | 12,609 | 104,985 | 3,200 |
+| `states --pin SCL` | 2,298 | 22,999 | 570 |
+| `info` | 1,776 | 1,789 | 440 |
+| MCP `analyze_file`（要約、`max_items` 20） | 8,678 | 8,718 | 2,200 |
+| MCP `analyze_file`、`max_items: 3` | 3,203 | 3,242 | 800 |
+| MCP `analyze_file`、`max_items: 0` | 2,259 | 2,298 | 560 |
+| MCP `analyze_file`、`detail: "full"` | 12,605 | 104,982 | 3,200 |
 
 それぞれの選択肢の働きは次のとおりです。
 
@@ -121,7 +121,7 @@ quality: the rate is enough for every clock, no noise, no line stopped
 - **`--select PROTOCOL.LAYER`**（ワイルドカード可: `i2c.*`、`*.final`）は、指定したレイヤーと、それを持つバスだけを出します。
 - **`--pins A,B`** はそのチャンネルだけを、**`--window FROM TO`**（区画の先頭からの秒）はその時間だけを、**`--part K`** は 1 つの区画を、**`--segment PATH`** はマーカーの 1 つの区間を読みます（[マーカー](markers.ja.md)）。時間窓の出力の大きさは、記録の長さではなく窓の中身で決まります。
 - **`--hint`** は試すものを絞りますが（ここでは `--hint uart` で 1,338 バイト）、検出するものを決めはしません。読みは根拠があるときだけ検出されます（[解析結果の形式](analysis-format.ja.md) §4.1）。
-- **`decode --spec`** は配線がわかっているときに使います。探索せず、指定したバスだけを読みます（ここでは I2C だけで 10,088 バイト。全項目と、どれだけ合うかを含みます）。
+- **`decode --spec`** は配線がわかっているときに使います。探索せず、指定したバスだけを読みます（ここでは I2C だけで 10,086 バイト。全項目と、どれだけ合うかを含みます）。
 - **`survey`** はどんな長さの記録も 1 回だけ読み、デコードせずに各チャンネルの動きを示します。テキストはどの長さでも 1 KB 未満です。`--json` は既定の 1000 区切りではなく、`--bins 10 --top 1` を付けて使います。
 - **`states --pin P`** を使い、長い記録で全チャンネルの `states` は取らないでください。区間を 1 つ残らず並べます。
 - MCP の `analyze_file` は、`detail: "full"` を付けない限り要約を返します。`max_items` はレイヤーごとに見せる件数の上限です（既定 20。0 なら件数だけ）。大きさは記録の長さで増えません。`detail: "full"` は `max_chars`（既定 200,000 文字）で切られるので、`out` で文書をファイルに書き、必要な所だけ読みます。

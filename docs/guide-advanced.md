@@ -58,7 +58,7 @@ Which one judges? When the test knows the pins and what should be on them, **ver
 | Source | Device | Channels (`--channels NAME=ID`) |
 | --- | --- | --- |
 | `oep:oep://UNIT_ID` (or `?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`; or a serial port, `tcp://HOST:PORT`) | An OEP probe | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`) |
-| `sigrok:DRIVER` (`fx2lafw`, `dreamsourcelab-dslogic`, ...) | A device sigrok-cli supports | sigrok's names (`D0`, `A0`) |
+| `sigrok:DRIVER` (`fx2lafw`, `dreamsourcelab-dslogic`, ...) | A device sigrok-cli supports | sigrok's names (`D0`, `A0`; an analog line in `--channels` or by `--analog`) |
 | `demo:buses`, `demo:counter` (`?lines=8`, ...) | The demo device, no hardware | `D0` ... |
 
 `capture --list` lists what the drivers see now, one `SOURCE<TAB>LABEL` a line, so a script can pick its probe:

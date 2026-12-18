@@ -909,7 +909,7 @@ def _analyze_split(source, hints, opts, depth: str, head: dict, items=None) -> d
     joined = _join_part(outs, spec, source, opts, noisy, sunk=sink is not None)
     if sink is not None:
         for j, b in enumerate(joined["buses"]):
-            b["result"] = {"items": {"file": str(items), "counts": sink.counts[j]}}
+            b["result"] = _sunk_result(b, items, sink.counts[j])
             b["uninterpreted"] = []
             b["uninterpreted_summary"] = sink.unread[j].doc()
     claims = [{**c, "result": b.get("result", {}), "fit_pieces": b.get("fit", {}).get("pieces"),
@@ -1168,7 +1168,7 @@ def _part_split(source, spec: dict, head: dict, opts, items=None) -> dict:
     out = _join_part(outs, spec, source, opts, noisy, sunk=sink is not None)
     if sink is not None:
         for j, b in enumerate(out["buses"]):
-            b["result"] = {"items": {"file": str(items), "counts": sink.counts[j]}}
+            b["result"] = _sunk_result(b, items, sink.counts[j])
             b.pop("uninterpreted", None)
             b["uninterpreted_summary"] = sink.unread[j].doc()
     return out
@@ -1194,6 +1194,13 @@ def _edges_from_first(pieces, spec: dict, head: dict, most: int = 3):
         if len(edges) == len(want) or len(first) >= most:
             break
     return edges, first
+
+
+def _sunk_result(b: dict, items, counts: dict) -> dict:
+    """The result of a bus of a part read in pieces whose items went to a file: the file and their counts; a layer not
+    of items (an ambiguous UART's bytes as columns) kept as it is, as a part read whole keeps it (_items_of_whole)."""
+    return {"items": {"file": str(items), "counts": counts},
+            **{k: v for k, v in (b.get("result") or {}).items() if not isinstance(v, list)}}
 
 
 def _items_of_whole(claims: list, items, part: int, res=None) -> None:

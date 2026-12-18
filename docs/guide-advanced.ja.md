@@ -58,7 +58,7 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 | ソース | デバイス | チャンネル（`--channels NAME=ID`） |
 | --- | --- | --- |
 | `oep:oep://UNIT_ID`（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH` も可。シリアルポート、`tcp://HOST:PORT` でも可） | OEP プローブ | プローブのチャンネル名（`GPIO47`）か、ポートの線のラベル（`x035.scl`） |
-| `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`） |
+| `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログの線は `--channels` に入れても `--analog` でもよい） |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 
 `capture --list` は、いまドライバから見えるものを 1 行に 1 つ `SOURCE<TAB>LABEL` で出すので、スクリプトからプローブを選べます。

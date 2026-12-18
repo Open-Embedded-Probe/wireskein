@@ -10,7 +10,11 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from wireskein import capture, sources, _fileformat as fileformat
+from wireskein import capture, sources, _rust, _fileformat as fileformat
+
+
+def _no_rust_capture(*a, **k):
+    raise AssertionError("the capture was routed to the Rust core past its stand-in")
 
 
 def test_parsers():
@@ -197,6 +201,7 @@ def test_a_probe_error_ends_in_one_line(monkeypatch, capsys):
     def fail(*a, **k):
         raise Expired("the lease (5000 ms) ran out")
     monkeypatch.setattr(sources, "capture", fail)
+    monkeypatch.setattr(_rust, "capture_file", fail)      # (the Rust core's capture, where it takes the route)
     from wireskein import cli
     monkeypatch.setattr(sys, "argv", ["wireskein", "capture", "--source", "oep:/dev/null", "--channels", "A=0",
                                       "--rate", "1M", "--samples", "10", "-o", "x.wireskein"])
@@ -225,6 +230,7 @@ def test_a_busy_port_ends_in_one_line(monkeypatch):
     def fail(*a, **k):
         raise PortBusy("/dev/wireskein-test-no-port is open in another program")
     monkeypatch.setattr(sources, "capture", fail)
+    monkeypatch.setattr(_rust, "capture_file", fail)      # (the Rust core's capture, where it takes the route)
     from wireskein import cli
     monkeypatch.setattr(sys, "argv", ["wireskein", "capture", "--source", "oep:/dev/wireskein-test-no-port", "--channels", "A=0",
                                       "--rate", "1M", "--samples", "10", "-o", "x.wireskein"])
@@ -254,7 +260,10 @@ def test_a_reduced_line_keeps_its_part_to_the_probes_length(tmp_path):
 
 def test_a_stream_whose_link_failed_part_way_is_said_and_kept(monkeypatch, tmp_path, capsys):
     """oep-client-python 0.0.65 returns what a stream took before its link failed: meta.stream has no frames or
-    read time then, only the bytes and why it failed. The summary says it, keeps the file and fails (exit 1)."""
+    read time then, only the bytes and why it failed. The summary says it, keeps the file and fails (exit 1). (The
+    Python sources' capture: the Rust core's says it as wireskein-capture's said::stream_line does.)"""
+    monkeypatch.setenv("WIRESKEIN_RUST", "none")
+    monkeypatch.setattr(_rust, "capture_file", _no_rust_capture)
     out = tmp_path / "s.wireskein"
 
     def took(source, req, output):
