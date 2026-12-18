@@ -225,9 +225,11 @@ jobs:
             dmg=$(ls wireskein-*.dmg | grep -v sha256)
             hdiutil attach -nobrowse -mountpoint /tmp/wsk-dmg "$dmg"
             plist=/tmp/wsk-dmg/WireSkein.app/Contents/Info.plist
-            plutil -p "$plist"
-            plutil -p "$plist" | grep -q CFBundleDocumentTypes
-            plutil -p "$plist" | grep -q '"wireskein"'
+            # taken whole first: grep -q ends at its match, and under pipefail the writer's broken pipe fails the step
+            info=$(plutil -p "$plist")
+            echo "$info"
+            grep -q CFBundleDocumentTypes <<< "$info"
+            grep -q '"wireskein"' <<< "$info"
             test -x /tmp/wsk-dmg/WireSkein.app/Contents/MacOS/wireskein-gui
             hdiutil detach /tmp/wsk-dmg
           fi
