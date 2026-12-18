@@ -294,8 +294,9 @@ Rust's engine is the default; `WIRESKEIN_RUST=none` reads with Python's. Where t
 - I2C: where SDA changes in the same sample as SCL rises, Rust reads a data bit, Python a STOP (Rust then reads one
   word more).
 - I2C's score: Python's also weighs how clock-like SCL is and how SDA keeps to it as data (each 0.75 + 0.25 of it)
-  and takes its START / STOP clear of SCL's edges and SDA's changes per bit whole; Rust leaves the first two out and
-  weighs the others softly. A capture of a transaction or two scores lower in Python (0.5-0.6, often ambiguous,
+  and takes its START / STOP clear of SCL's edges (the better share of SCL as the reading's view has it and with
+  changes nearer than a quarter of its period merged) and SDA's changes per bit whole; Rust leaves the first two out
+  and weighs the others softly. A capture of a transaction or two scores lower in Python (0.5-0.6, often ambiguous,
   where Rust's is 0.7, likely), and where views of a bus read nearly as well (a capture of slow, bouncing edges at
   20 MS/s), Python's score of a bus's addresses (acknowledged at least sometimes) may keep another view than Rust's.
 - I2C's views are the same set in both engines (the lines as they are, pulses taken out by width, the input view,

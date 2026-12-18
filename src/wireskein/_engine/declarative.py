@@ -151,6 +151,14 @@ CLOCK_SHARE = 0.5   # of the clock's median high and low inside its frames: a ri
                     # is a clock's, a spike's or a crosstalk pulse's is not (I2C's coverage of its clock)
 
 
+def _cut_frames(fr, keep) -> int:
+    """Of a framing's frames kept, those the capture's start or end cuts (`fr.cut`; 0 where not known)."""
+    cut = getattr(fr, "cut", None)
+    if cut is None or len(cut) != len(keep):
+        return 0
+    return int(np.count_nonzero(np.asarray(cut, bool)[keep]))
+
+
 def startstop_coverage(fr, view) -> float | None:
     """Of a START / STOP framing (I2C), the share of the bus's clock its frames explain (`bit_coverage`,
     decode.read_fit): of the clock's rises in `view` after a low and before a high of CLOCK_SHARE of their medians
@@ -196,29 +204,39 @@ def startstop_coverage(fr, view) -> float | None:
     return float((counted & inside).sum()) / float(counted.sum())
 
 
+def _clear_share(ce: np.ndarray, t: np.ndarray, step: int, share: float) -> float | None:
+    """Of the events t, the share at least `share` of the local clock half (the shortest of the clock's runs around
+    it) and a sample (`step`) away from any change of the clock ce. None: too few changes."""
+    if len(ce) < 3:
+        return None
+    j = np.clip(np.searchsorted(ce, t), 1, len(ce) - 1)
+    d = np.minimum(np.abs(t - ce[j - 1]), np.abs(ce[j] - t))
+    jj = np.clip(j, 2, len(ce) - 2)
+    half = np.minimum(ce[jj] - ce[jj - 1], np.minimum(ce[jj + 1] - ce[jj], ce[jj - 1] - ce[jj - 2])).astype(float)
+    return float(np.mean(d >= np.maximum(step, share * half)))
+
+
 def startstop_clearance(e: dict, share: float = 0.15) -> float | None:
     """Of the frames' START / Sr / STOP events (the data line changing while the clock is high), the share at least
     `share` of the local clock half away from any clock change. I2C's are (t_SU;STA, t_HD;STA, t_SU;STO: well into the
     high); a data line that changes with its clock (SPI mode 1 / 3) makes "events" on the clock's edges. None: not
-    known."""
+    known.
+    The clock taken two ways, the better share kept: as the reading's view has it, as the Rust core's i2c frames
+    measure it (gated at a quarter of its period, an open-drain clock's short highs under a slow rise went as pulses
+    and its conditions' local half was many bits long - nack-67 + odslow:1000 read 2 conditions in 17 clear, rust plan
+    notes §76), and gated (a clock of a few samples a period has its data's changes in the same sample as its rises,
+    read as STOPs on its edges as it is: an ESP32-P4's 1 MHz bus taken at 5 MS/s had 86 % clear and was ambiguous,
+    every condition clear gated, rust plan notes §87)."""
     fr, sb = e["frames_obj"], e["bits"]
     cap = getattr(sb, "view", None)
     events = [t for kind, t in (fr.events or []) if kind in ("S", "Sr", "P")]
     if cap is None or not events:
         return None
-    # (the clock as the reading's view has it, as the Rust core's i2c frames measure it: gated at a quarter of its
-    # period, an open-drain clock's short highs under a slow rise went as pulses and its conditions' local half was
-    # many bits long - nack-67 + odslow:1000 read 2 conditions in 17 clear, rust plan notes §76)
-    ce = np.asarray(cap.channel(sb.clock).edges, np.int64)
-    if len(ce) < 3:
-        return None
     t = np.asarray(events, np.int64)
-    j = np.clip(np.searchsorted(ce, t), 1, len(ce) - 1)
-    d = np.minimum(np.abs(t - ce[j - 1]), np.abs(ce[j] - t))
-    jj = np.clip(j, 2, len(ce) - 2)          # the local half: the shortest of the clock's runs around the event
-    half = np.minimum(ce[jj] - ce[jj - 1], np.minimum(ce[jj + 1] - ce[jj], ce[jj - 1] - ce[jj - 2])).astype(float)
     step = max(1, cap.channel(sb.clock).step)
-    return float(np.mean(d >= np.maximum(step, share * half)))
+    got = [x for x in (_clear_share(np.asarray(cap.channel(sb.clock).edges, np.int64), t, step, share),
+                       _clear_share(_gated_clock(e, cap, sb), t, step, share)) if x is not None]
+    return max(got) if got else None
 
 
 def bus_free(e: dict, allow: int = 2) -> float | None:
@@ -943,7 +961,11 @@ class DeclarativePlugin:
             if vals and all(one(v) for v in vals) and sum(len(v) for v in vals) >= 4:
                 score *= STATIC_DATA
                 evidence["static_data"] = True
-        if "single_frame_penalty" in terms and fr.delimiter == "gap" and int(keep.sum()) <= 1:
+        if "single_frame_penalty" in terms and fr.delimiter == "gap" and int(keep.sum()) <= 1 + _cut_frames(fr, keep):
+            # a lone burst, beside the pieces the capture's ends cut (no framing of their own): a free clock's run
+            # through the capture, split in a view that took a few of its pulses out, framed as a whole burst
+            # between two cut ones (protocols-317 + bounce:0.1's 1 MHz decoy clock reading SD's CMD line at 0.81, a
+            # rival to the SD bus; the Rust core's spi reads it as one burst, SINGLE_BURST: rust plan notes §87)
             score *= 0.5
         if "startstop_clearance" in terms:
             cl = startstop_clearance(evidence)

@@ -409,3 +409,42 @@ def test_a_line_holding_every_burst_leaves_the_targets_set_its_place(env, seed, 
     held = _held(_claims(env, cap))
     got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi" and r.get("clk") == clk)
     assert len(want) >= 2 and got == want, held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_select_s_own_edge_on_the_clock_cuts_no_transfer(env):
+    """spimulti-802 + xtalk:0.3:01: two targets on one clock; a select's rise coupled into the clock a tick after
+    its last transfer, a pulse the clock's last burst ran on into past the window: the select seemed to cut a
+    transfer and was no target (the Rust core's shared, SHARED_CUT), its transfers read without a select (rust plan
+    notes §87, holdout spimulti-1122 + xtalk:0.3's shape). The bursts are taken as the clock is and with its pulses of
+    a sample out, a select cutting them in both."""
+    cap, truth = _case("gen:spimulti::802:0.0", "gen:spimulti", "xtalk:0.3:01")
+    held = _held(_claims(env, cap))
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
+    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
+    assert got == want, held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_free_clock_s_lone_burst_is_no_rival_to_sd(env):
+    """protocols-317 + bounce:0.1: SD's CMD line on its clock beside a free-running 1 MHz decoy clock. Python framed
+    the decoy's run through the capture as a whole burst between two the capture's ends cut (a view taking a few of
+    its pulses out) and read it as an SPI of the CMD line at 0.81, a rival leaving SD likely; a lone burst beside the
+    pieces the capture cuts is a lone burst (single_frame_penalty; the Rust core's SINGLE_BURST, rust plan notes §87)."""
+    cap, truth = _case("gen:protocols::317:0.0", "gen:protocols", "bounce:0.1")
+    claims = _claims(env, cap)
+    sd = [c for c in claims if c["protocol"] == "sdmmc"]
+    assert [c["verdict"] for c in sd] == ["confirmed"], claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_conditions_on_a_fast_bus_s_clock_edges_are_told_by_the_gated_clock(env):
+    """An ESP32-P4's 1 MHz I2C (EmbedBenchDeviceData's ENV III, nack answers) taken at 5 MS/s: SDA changes in the same
+    sample as SCL rises read as STOPs, 86 % of the conditions clear of SCL's edges as the reading's view has it, the
+    bus 0.55 in Python (ambiguous; the Rust core weighs the share softly). Python keeps the better share of that clock
+    and the clock gated, every condition clear (rust plan notes §87)."""
+    run = next((ROOT / "bench" / "data" / "embedbench-device-data-50m" / "runs").glob(
+        "esp32p4-i2c-nack-answers__i2c-1000k__*"))
+    cap, truth = _case(f"ebdd:{run}", "ebdd:embedbench-device-data-50m/tune", "decimate:10")
+    held = _held(_claims(env, cap))
+    assert [p for p, _ in held] == ["i2c"], held

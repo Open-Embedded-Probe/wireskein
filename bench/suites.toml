@@ -326,7 +326,7 @@ transforms = [""]
 [suite.spi-multi-xtalk]
 role = "tune"
 about = "spi-multi's buses (a target on each of 2-3 CS, transfers interleaved) with crosstalk on every line from its neighbour: a select under crosstalk read by no reading, its target's transfers read without a select and confirmed so - the shape of spivar-1037 + xtalk:0.3:01's wrong confirmation, which spi-shapes' ten cases of the shape did not show (rust plan notes §71, §72)"
-sources = ["gen:spimulti[0:160]"]   # (80 more seeds: a free clock's burst away from the frames read as every target's data, spimulti-1053's shape, rust plan notes §73)
+sources = ["gen:spimulti[0:1000]"]   # (80 more seeds: a free clock's burst away from the frames read as every target's data, spimulti-1053's shape, rust plan notes §73; to 1000: a select's own edge coupled into the clock just after its last transfer, a burst the select seemed to cut, spimulti-1122's shape, §87)
 transforms = ["xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
 

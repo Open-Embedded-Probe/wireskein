@@ -2036,22 +2036,12 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             s
         };
         // a select never cuts a transfer: each burst of the clock its windows reach lies inside one of them (a line
-        // toggling on its own cuts them anywhere), SHARED_CUT of them at most (a spike, a bounce)
-        let whole_bursts: Vec<(i64, i64)> = transfers_of(&ce);
-        let cuts = |sp: &[(i64, i64)]| -> bool {
-            let (mut reached, mut cut) = (0usize, 0usize);
-            for &(a, b) in &whole_bursts {
-                let over: Vec<&(i64, i64)> = sp.iter().filter(|&&(s, e)| s <= b && e >= a).collect();
-                if over.is_empty() {
-                    continue;
-                }
-                reached += 1;
-                if !over.iter().any(|&&(s, e)| s <= a && b <= e) {
-                    cut += 1;
-                }
-            }
-            cut as f64 > SHARED_CUT * reached as f64
-        };
+        // toggling on its own cuts them anywhere), SHARED_CUT of them at most (a spike, a bounce) - with the bursts as
+        // the clock is taken and as it is with its pulses of a sample out, a select cutting them in both: a select's
+        // own edge coupled into the clock a tick after its last transfer is a pulse of the burst outside the window in
+        // the first and gone in the second (spimulti-1122 + xtalk:0.3's target of three windows, rust plan notes §87)
+        let bursts_of = [transfers_of(&ce), transfers_of(&deglitch(ch.edges, 2))];
+        let cuts = |sp: &[(i64, i64)]| cuts_bursts(sp, &bursts_of);
         // (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
         // with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
         // one: spixtalk-54, rust plan notes §83)
@@ -2228,6 +2218,26 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Whether a select's windows `sp` cut the clock's bursts - more than SHARED_CUT of those they reach not inside one
+/// of them - in every one of `views` (the bursts of the clock as taken and with its pulses of a sample out): a pulse
+/// coupled into the clock from the select's own edge lies outside its window in one and is gone in the other.
+fn cuts_bursts(sp: &[(i64, i64)], views: &[Vec<(i64, i64)>]) -> bool {
+    views.iter().all(|bursts| {
+        let (mut reached, mut cut) = (0usize, 0usize);
+        for &(a, b) in bursts {
+            let over: Vec<&(i64, i64)> = sp.iter().filter(|&&(s, e)| s <= b && e >= a).collect();
+            if over.is_empty() {
+                continue;
+            }
+            reached += 1;
+            if !over.iter().any(|&&(s, e)| s <= a && b <= e) {
+                cut += 1;
+            }
+        }
+        cut as f64 > SHARED_CUT * reached as f64
+    })
 }
 
 /// Which of a reading's windows lie inside the spans `taken` (their middles): the transfers a target read without
@@ -2616,6 +2626,37 @@ mod tests {
         let (_, sel, ..) = roles(&v, &rises, &frames, &["SCK"], false, &[]);
         assert_eq!(sel.iter().map(|s| s.0).collect::<Vec<_>>(), ["CS2"]);
         assert_eq!(sel[0].1.len(), 12);
+    }
+
+    #[test]
+    fn a_pulse_of_the_select_on_the_clock_cuts_no_burst() {
+        // three bursts of 8 periods of 4 ticks, a select low round each; a pulse of a tick on the clock a tick after
+        // the select's last rise (its own edge coupled in, spimulti-1122 + xtalk:0.3, rust plan notes §87): the burst
+        // as taken runs past the window, with the pulses of a sample out it does not
+        let (mut clk, mut sp) = (vec![], vec![]);
+        let mut t = 100i64;
+        for k in 0..3 {
+            let s = t;
+            t += 4;
+            for _ in 0..8 {
+                clk.extend([t, t + 2]);
+                t += 4;
+            }
+            t += 2;
+            sp.push((s, t));
+            if k == 2 {
+                clk.extend([t + 1, t + 2]);
+            }
+            t += 100;
+        }
+        let taken = transfers_of(&clk);
+        let quiet = transfers_of(&deglitch(&clk, 2));
+        assert!(cuts_bursts(&sp, std::slice::from_ref(&taken)));
+        assert!(!cuts_bursts(&sp, &[taken, quiet.clone()]));
+        // (a window ending in the middle of a burst cuts it in both)
+        let mut short = sp.clone();
+        short[1].1 -= 20;
+        assert!(cuts_bursts(&short, &[transfers_of(&clk), quiet]));
     }
 
     #[test]
