@@ -1,8 +1,8 @@
 """How algorithms could be chosen between, from what a run already measured (its item rows; nothing is run again).
 
-    uv run python bench/select.py --stage bit_unit --suite noise
-    uv run python bench/select.py --stage e2e --suite noise --by noise
-    uv run python bench/select.py --stage clock_period --suite rate --by rate
+    uv run python bench/choose.py --stage bit_unit --suite noise
+    uv run python bench/choose.py --stage e2e --suite noise --by noise
+    uv run python bench/choose.py --stage clock_period --suite rate --by rate
 
 Strategies, each scored on the same items:
   fixed <algo>     one algorithm for everything

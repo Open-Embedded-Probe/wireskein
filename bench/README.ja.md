@@ -13,7 +13,7 @@ uv run python bench/run.py --stage clock_period --suite noise --note "comb: 候�
 uv run python bench/report.py                                      # アルゴリズム × データセットの表
 uv run python bench/report.py --stage e2e --delta                  # 本命との差
 uv run python bench/report.py --history clock_period/comb          # 1 つの方式の試行の跡
-uv run python bench/select.py --stage e2e --suite noise --by noise # 切り替えの検討（1.8）
+uv run python bench/choose.py --stage e2e --suite noise --by noise # 切り替えの検討（1.8）
 uv run python bench/confusion.py 実行のディレクトリ...             # 取り違えたプロトコルの組と、拮抗した組（実行のシャードから）
 ```
 
@@ -196,13 +196,13 @@ def comb(cap, lines, max_mult):
   これで判断します。WSL2 や多くのクラウドの VM（GitHub のランナーも）には PMU がなく、記録しません。
   `python bench/wsbench/perfcount.py` で、その機械で取れるか（取れないなら理由）が分かります。
 
-### 1.8 切り替えの検討（`select.py`）
+### 1.8 切り替えの検討（`choose.py`）
 
-どんなデータにも一番の方式があるとは限りません。`select.py` は、実行の明細から（走らせ直さずに）切り替えの
+どんなデータにも一番の方式があるとは限りません。`choose.py` は、実行の明細から（走らせ直さずに）切り替えの
 やり方を比べます。
 
 ```sh
-uv run python bench/select.py --stage e2e --suite noise --by noise
+uv run python bench/choose.py --stage e2e --suite noise --by noise
 ```
 
 | やり方 | 意味 |

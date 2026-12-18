@@ -14,7 +14,7 @@ uv run python bench/run.py --stage clock_period --suite noise --note "comb: cand
 uv run python bench/report.py                                      # algorithms x datasets
 uv run python bench/report.py --stage e2e --delta                  # against the main algorithm
 uv run python bench/report.py --history clock_period/comb          # the trail of one algorithm
-uv run python bench/select.py --stage e2e --suite noise --by noise # choosing between algorithms (1.8)
+uv run python bench/choose.py --stage e2e --suite noise --by noise # choosing between algorithms (1.8)
 uv run python bench/confusion.py RUN_DIR...                       # protocols taken for each other / close (a run's shards)
 ```
 
@@ -199,13 +199,13 @@ the steadiest down (`wsbench/cost.py`):
   they are counted, decide on them. WSL2 and most cloud VMs (GitHub's runners too) have no PMU and record none;
   `python bench/wsbench/perfcount.py` tells whether a machine counts (and if not, why).
 
-### 1.8 Choosing between algorithms (`select.py`)
+### 1.8 Choosing between algorithms (`choose.py`)
 
-No one algorithm need be best on every kind of data. `select.py` compares ways of switching between them from a
+No one algorithm need be best on every kind of data. `choose.py` compares ways of switching between them from a
 run's item rows (nothing is run again).
 
 ```sh
-uv run python bench/select.py --stage e2e --suite noise --by noise
+uv run python bench/choose.py --stage e2e --suite noise --by noise
 ```
 
 | Strategy | Meaning |

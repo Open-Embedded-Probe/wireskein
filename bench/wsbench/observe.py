@@ -1,5 +1,5 @@
 """What a capture shows of itself before anything is decided: what a switch between algorithms could go by at run time
-(select.py's dispatch:obs_*). Nothing here sees the truth.
+(choose.py's dispatch:obs_*). Nothing here sees the truth.
 
     short_share   share of the whole runs (all active lines) of 2 samples or less
     short_rel     share of the whole runs shorter than a fifth of their line's unit (2 samples on a line whose unit the

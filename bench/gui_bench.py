@@ -23,12 +23,6 @@ from __future__ import annotations
 import os
 import sys
 
-# bench/ holds select.py (the algorithm selector), which would hide the standard library's select (socket and
-# subprocess import it): this script's directory goes after the standard library, still there for its neighbours
-_HERE = os.path.dirname(os.path.abspath(__file__))
-if sys.path and os.path.abspath(sys.path[0] or ".") == _HERE:
-    sys.path.append(sys.path.pop(0))
-
 import argparse
 import json
 import platform
