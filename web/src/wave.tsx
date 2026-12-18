@@ -72,8 +72,13 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
   ];
   let font = '';
   let clip = -1;
+  // the right end of the text drawn before (a text whose align has AFTER, 9, starts its x from there)
+  let right = 0;
   for (const tx of fj.texts as Text[]) {
-    const [x, y, text, color, align, size, cl, maxw, bg] = tx;
+    const [x0in, y, text, color, align0, size, cl, maxw, bg] = tx;
+    const after = align0 >= 9;
+    const align = after ? align0 - 9 : align0;
+    const x = after ? right + x0in : x0in;
     const f = `${Math.abs(size)}px ${size < 0 ? MONO : FONT}`;
     if (f !== font) {
       c.font = f;
@@ -120,6 +125,7 @@ export function drawTexts(c: CanvasRenderingContext2D, fj: FrameJson, w: number,
     c.textBaseline = 'middle';
     if (lines) lines.forEach((l, i) => c.fillText(l, x0, y0 + lh * i + lh / 2));
     else c.fillText(text, x0, y0 + lh / 2);
+    right = x0 + tw;
   }
   if (clip !== -1) c.restore();
 }

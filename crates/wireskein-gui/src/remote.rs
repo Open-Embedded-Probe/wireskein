@@ -14,8 +14,8 @@
 //!
 //! The requests go to the app's frame, which answers them from the session of the tab asked (`?tab=I`, the tab in
 //! front by default) with the core's `remote::handle`; the app's own: `GET /api/info`, `GET /api/tabs`,
-//! `POST /api/tab`, `POST /api/open`, `GET /api/screenshot` (a waveform view drawn on its own as PNG: `shot`; or a
-//! panel, `panel=persist`: `App::panel_image`).
+//! `POST /api/tab`, `POST /api/open`, `GET /api/screenshot` (a waveform view drawn on its own as PNG: `shot`;
+//! `pointer=X,Y` with the pointer held there; or a panel, `panel=persist`: `App::panel_image`).
 //! A command with `"wait": true` is answered once its tab's jobs are done.
 //!
 //! `GET /api/events` is answered by the connection's own thread from the events the frame tells (`Events`: what
@@ -822,11 +822,22 @@ impl App {
             None => None,
             Some(v) => Some(v.parse::<u32>().map_err(|_| (400, "view: a view's id".to_string()))?),
         };
+        let pointer = match query_value(q, "pointer") {
+            None => None,
+            Some(v) => {
+                let xy: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                match xy[..] {
+                    [x, y] if x.is_finite() && y.is_finite() => Some((x, y)),
+                    _ => return Err((400, "pointer: X,Y points from the view's top left".to_string())),
+                }
+            }
+        };
         let ask = crate::shot::ViewShot {
             view,
             range,
             size,
             scale: num("scale")?.map(|x| x as f32),
+            pointer,
         };
         let (px, w, h) = self.view_image_at(i, &ask).map_err(|e| (400, e))?;
         Ok(crate::png::encode(w, h, &px))

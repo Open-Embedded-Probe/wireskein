@@ -81,6 +81,9 @@ fn run_color(s: RunStatus) -> f32 {
     })
 }
 
+/// About a character's width in the monospace font of 10.5 px the time under the pointer is written in.
+pub const TIME_CHAR_PX: f32 = 6.4;
+
 /// The width of the lanes' labels on the left.
 pub const LABEL_W: f32 = 150.0;
 pub const MINIMAP_H: f32 = 30.0;
@@ -146,7 +149,7 @@ impl Areas {
 }
 
 /// A text: where (its anchor), what (lines apart by "\n"), its colour code, its anchor (`align`: 0 left, 1 centre,
-/// 2 right, plus 3 x 0 top / 1 middle / 2 bottom), its font (px; below 0 monospace), its clip (0 the panel, 1 the
+/// 2 right, plus 3 x 0 top / 1 middle / 2 bottom, plus `AFTER`: x from the previous text's right end), its font (px; below 0 monospace), its clip (0 the panel, 1 the
 /// plot's lanes, 2 the labels, 3 a tip kept inside the panel, 4 the plot from the ruler down), the widest it may be
 /// (0: any; wider is not drawn), its ground (a colour code: a box behind it).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -168,6 +171,9 @@ pub const RIGHT: u8 = 2;
 pub const TOP: u8 = 0;
 pub const MIDDLE: u8 = 3;
 pub const BOTTOM: u8 = 6;
+/// x is from the right end of the text before it as drawn (the frontend measures it): a channel's tag after its
+/// name
+pub const AFTER: u8 = 9;
 
 /// A frame's display list.
 #[derive(Default)]
@@ -790,18 +796,47 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
         p.with_clip([plot_l, a.ruler_t, w, a.h], |p| {
             p.vline(x, a.ruler_t, a.h, theme(pal::DIM), 0.6, 1.0)
         });
+        // the time under the pointer: on a box of its own in the ruler's strip, never over the waves (its width
+        // as a monospace font's of 10.5 px about writes it)
         if let Some((t, _)) = s.hover {
-            p.text(
-                x + 4.0,
-                a.lanes_top + 1.0,
-                s.axis().label(t),
+            let label = s.axis().label(t);
+            let tw = label.chars().count() as f32 * TIME_CHAR_PX;
+            let bx = plot_l + wireskein_view::scene::pointer_time_x(x - plot_l, tw + 4.0, w - plot_l);
+            p.texts.push(Text(
+                bx + 2.0,
+                a.ruler_t + 1.0,
+                label,
                 theme(pal::TEXT),
                 LEFT + TOP,
                 -10.5,
                 0,
-            );
+                0.0,
+                Some(theme(pal::BG)),
+            ));
         }
         pointer_tip(&mut p, s, scene, a, a.lanes_top - ptr.scroll_y, ptr.at);
+    }
+    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
+    if let Some((px, py)) = ptr.at.filter(|(x, y)| *x < plot_l && *y >= a.lanes_top) {
+        let y0 = a.lanes_top - ptr.scroll_y;
+        if let Some(tip) = scene
+            .lanes
+            .iter()
+            .find(|l| py >= y0 + l.y && py < y0 + l.y + l.lane.height)
+            .and_then(|l| s.lane_tip(&l.lane.kind))
+        {
+            p.texts.push(Text(
+                px + 12.0,
+                py + 14.0,
+                tip,
+                theme(pal::TEXT),
+                LEFT + TOP,
+                11.5,
+                3,
+                0.0,
+                Some(theme(pal::BG)),
+            ));
+        }
     }
     if scene.summary_progress < 1.0 {
         p.text(
@@ -922,6 +957,18 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                     pal::TEXT
                 };
                 p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
+                // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
+                if !l.lane.tag.is_empty() {
+                    p.text(
+                        4.0,
+                        cy,
+                        l.lane.tag.clone(),
+                        theme(pal::DIM),
+                        AFTER + LEFT + MIDDLE,
+                        11.0,
+                        2,
+                    );
+                }
             }
         }
         // the content
@@ -1134,28 +1181,10 @@ fn pointer_tip(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, lanes_y0: f
     } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
         let x = px - a.plot_l;
         // the main recording's item, or the reference's on the main one's time
-        if let (Some(b), Some(kind)) = (
-            boxes.iter().find(|b| x >= b.x0 && x <= b.x1.max(b.x0 + 1.0)),
-            lane.map(|l| &l.lane.kind),
-        ) && let Some(row) = b.row
-            && let Some((what, t0, t1, st)) = s.lane_item(kind, row)
+        if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
+            && let Some(row) = b.row
         {
-            text = Some(format!(
-                "{}\n{} – {} · {}",
-                what,
-                axis.label(t0),
-                axis.label(t1),
-                tr(
-                    s,
-                    match st {
-                        Status::Ok => "status.ok",
-                        Status::Note => "status.note",
-                        Status::Warn => "status.warn",
-                        Status::Error => "status.error",
-                        Status::Unread => "status.unread",
-                    }
-                )
-            ));
+            text = s.item_tip(kind, row);
         }
     }
     let Some(t) = text else { return };

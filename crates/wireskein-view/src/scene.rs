@@ -189,6 +189,43 @@ pub struct Scene {
     pub callouts: Vec<CalloutShape>,
 }
 
+/// The item of an annotation lane under the pointer at x (the plot's pixels): the box x is in, else the nearest
+/// within `NEAR_PX` (an event at an instant is a box of a pixel).
+pub fn ann_box_at(boxes: &[AnnBox], x: f32) -> Option<&AnnBox> {
+    let dist = |b: &AnnBox| {
+        let x1 = b.x1.max(b.x0 + 1.0);
+        if x < b.x0 {
+            b.x0 - x
+        } else if x > x1 {
+            x - x1
+        } else {
+            0.0
+        }
+    };
+    boxes
+        .iter()
+        .filter(|b| dist(b) <= NEAR_PX)
+        .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+}
+
+/// How far from an item the pointer still shows it (`ann_box_at`).
+pub const NEAR_PX: f32 = 3.0;
+
+/// Where the time under the pointer is written: in the ruler's strip on a box of its own, never over the lanes
+/// (the waves under it stay in sight); its box's left edge in the plot's pixels: right of the pointer's line at
+/// `x`, or left of it where a box `text_w` wide would pass the plot's right end (`plot_w`).
+pub fn pointer_time_x(x: f32, text_w: f32, plot_w: f32) -> f32 {
+    let right = x + POINTER_TIME_GAP;
+    if right + text_w + 2.0 > plot_w {
+        (x - POINTER_TIME_GAP - text_w).max(0.0)
+    } else {
+        right
+    }
+}
+
+/// The pixels between the pointer's line and the time written beside it (`pointer_time_x`).
+pub const POINTER_TIME_GAP: f32 = 4.0;
+
 /// The callout of `callouts` (a scene's, as drawn) under the pointer at (x, y) (x from the plot's left, y from the
 /// lanes' top as the scene's): its tip (within `TIP_PX`) first, then its box; the one on top first.
 pub fn callout_at(callouts: &[CalloutShape], x: f32, y: f32) -> Option<(CalloutId, CalloutPart)> {
@@ -398,7 +435,8 @@ impl Session {
 
     fn scene_of(&mut self, doc: &Document, axis: crate::time::TimeAxis, view: ViewId, char_px: f32) -> Option<Scene> {
         let vp = self.view_by(view)?.vp;
-        let lanes = self.layout.lanes(doc);
+        let mut lanes = self.layout.lanes(doc);
+        crate::lane_info::label_lanes(&mut lanes, doc.analysis.as_ref(), None, self.lang);
         let mut out = vec![];
         let mut hidden = vec![];
         let mut y = 0.0;
@@ -603,6 +641,8 @@ impl Session {
             v.push(h);
             v.extend(crate::compare::lanes(r));
         }
+        let r = self.reference.as_ref().and_then(|r| r.doc.analysis.as_ref());
+        crate::lane_info::label_lanes(&mut v, doc.analysis.as_ref(), r, self.lang);
         v
     }
 
@@ -618,7 +658,9 @@ impl Session {
             content: LaneContent::Group { collapsed: false },
         });
         y += h;
-        for lane in crate::compare::lanes(r) {
+        let mut lanes = crate::compare::lanes(r);
+        crate::lane_info::label_lanes(&mut lanes, None, r.doc.analysis.as_ref(), self.lang);
+        for lane in lanes {
             let h = lane.height;
             let content = match lane.kind {
                 LaneKind::RefDigital(i) => {
@@ -843,6 +885,7 @@ fn header_of(r: &crate::compare::Reference, lang: crate::text::Lang, main_hz: Op
             axis.duration(r.offset.abs()),
         ),
         color: Rgba::rgb(0x90, 0x90, 0x90),
+        tag: String::new(),
     }
 }
 

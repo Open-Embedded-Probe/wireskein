@@ -112,7 +112,7 @@ export interface Areas {
   sect_b: number;
   lanes_top: number;
 }
-/** [x, y, text, color, align, font, clip, max width, ground] */
+/** [x, y, text, color, align (+ 9: x from the previous text's right end), font, clip, max width, ground] */
 export type Text = [number, number, string, number, number, number, number, number, number | null];
 export interface FrameJson {
   areas: Areas;

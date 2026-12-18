@@ -3,7 +3,7 @@
 // the waveform as the core's commands. Past ~8 million px the scroll is scaled (a browser's element height limit).
 
 import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
-import { addList, cmd, requestDraw, st, stateNow, t } from './core';
+import { addList, cmd, requestDraw, st, stateNow, t, texts } from './core';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
 
@@ -40,7 +40,9 @@ export function listForPanel(want: number | null): Promise<number> {
   return p;
 }
 
-const colName = (c: string) => (c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : c);
+// a result's field by its title where its key is terse (`field.*`, as the desktop's list: `text::field_title`)
+const colName = (c: string) =>
+  c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : (texts()['field.' + c] ?? c);
 
 export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const id = props.list;

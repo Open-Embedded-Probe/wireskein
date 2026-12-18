@@ -242,6 +242,7 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
                 height: ANN_H,
                 label: format!("{} {}", c.protocol, c.layers[li].name),
                 color: ann_color,
+                tag: String::new(),
             });
         }
         if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -250,6 +251,7 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
                 height: UNREAD_H,
                 label: String::new(),
                 color: ann_color,
+                tag: String::new(),
             });
         }
     };
@@ -280,6 +282,10 @@ pub(crate) fn lanes(r: &Reference) -> Vec<crate::layout::Lane> {
             height: st.height,
             label: st.shown_name().into(),
             color: st.color,
+            tag: match (line, r.doc.analysis.as_ref()) {
+                (Some(_), Some(a)) => crate::lane_info::tag(&crate::lane_info::roles_of(a, key), st.shown_name()),
+                _ => String::new(),
+            },
         });
         for (ci, c) in claims.iter().enumerate() {
             if line.is_some() && c.anchor == line {

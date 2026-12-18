@@ -1,5 +1,6 @@
 //! The strings of the tools' bands on the waveform, the tables written out, a bus's value in the pattern search
-//! and the measurements, in English and Japanese (`text::tr` looks in every table).
+//! and the measurements, and of the lanes' names and tips (`lane_info`), in English and Japanese (`text::tr` looks
+//! in every table).
 
 /// (key, English, Japanese).
 pub const TEXTS: &[(&str, &str, &str)] = &[
@@ -36,4 +37,99 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "A parallel bus of the channels, or the values of an analysis's layer",
         "チャンネルを束ねたパラレルバス、または解析結果のレイヤーの値",
     ),
+    // the annotation layers' names (`lane_info::layer_name`) and what their items are (`lane_info::layer_about`)
+    ("layer.transactions", "transactions", "トランザクション"),
+    ("layer.transfers", "transfers", "転送"),
+    ("layer.frames", "frames", "フレーム"),
+    ("layer.conditions", "START/STOP", "START/STOP"),
+    ("layer.words", "words", "ワード"),
+    ("layer.bits", "bits", "ビット"),
+    ("layer.blocks", "bit time", "ビット幅"),
+    ("layer.lines", "text lines", "テキスト行"),
+    ("layer.bytes", "bytes", "バイト"),
+    ("layer.chars", "characters", "文字"),
+    ("layer.breaks", "breaks", "ブレーク"),
+    ("layer.packets", "packets", "パケット"),
+    ("layer.messages", "messages", "メッセージ"),
+    (
+        "layer_about.transactions",
+        "Each exchange from a START to a STOP or a repeated START: R (read) or W (write), the address and the data bytes; NACK when the address was not acknowledged",
+        "START から STOP（または繰り返し START）までの 1 回のやり取り。R（読み出し）か W（書き込み）、アドレス、データのバイト。アドレスに応答がなければ NACK",
+    ),
+    (
+        "layer_about.transfers",
+        "Each transfer while CS is active: every data line's bits in hex",
+        "CS が有効な間の 1 回の転送。データ線ごとのビットを 16 進で",
+    ),
+    (
+        "layer_about.frames",
+        "Each frame the reading took on the clock, with its length in bits (how the bus framed its data, under what it carried)",
+        "クロックで読み取ったフレームと、その長さ（ビット数）。運んだ中身ではなく、データの区切り方を示す補助の情報です",
+    ),
+    (
+        "layer_about.conditions",
+        "START (S), repeated START (Sr) and STOP (P): the data line changing while the clock is high, at an instant",
+        "START（S）・繰り返し START（Sr）・STOP（P）。クロックが High の間にデータ線が変わった瞬間です",
+    ),
+    (
+        "layer_about.words",
+        "Each data line's words as sampled, in hex (I2C: a byte and its acknowledge bit, 9 bits)",
+        "データ線ごとに取り込んだワード（16 進）。I2C ではバイトと ACK ビットの 9 ビットです",
+    ),
+    (
+        "layer_about.bits",
+        "Each bit sampled on the clock",
+        "クロックで取り込んだ 1 ビットずつ",
+    ),
+    (
+        "layer_about.blocks",
+        "Stretches the UART was read at one bit time: the bit time and the baud it gives (how the characters were timed, not what they say)",
+        "同じビット幅で UART を読んだ区間。ビット幅と、それに当たるボーレート（文字の中身ではなく、読み取りの時間の基準です）",
+    ),
+    (
+        "layer_about.lines",
+        "The text, a line up to each newline",
+        "改行ごとに区切ったテキスト",
+    ),
+    (
+        "layer_about.bytes",
+        "Each character's data in hex, from its start bit to its stop bit",
+        "各文字のデータ（16 進）。スタートビットからストップビットまで",
+    ),
+    (
+        "layer_about.chars",
+        "Each character as text ('H'; hex when it cannot be printed), an error when its stop bit was wrong",
+        "各文字（表示できない文字は 16 進）。ストップビットが合わない文字はエラー",
+    ),
+    (
+        "layer_about.breaks",
+        "Breaks: the line held low for longer than a character",
+        "ブレーク（1 文字より長く Low に保たれた区間）",
+    ),
+    ("layer_about.packets", "Each packet", "パケットごと"),
+    ("layer_about.messages", "Each message", "メッセージごと"),
+    // a lane's tip (`Session::lane_tip`)
+    ("lane.items", "{n} items", "{n} 件"),
+    ("lane.recorded_as", "recorded as", "記録での名前"),
+    ("lane.analog", "Analog channel", "アナログチャンネル"),
+    (
+        "lane.no_bus",
+        "No bus was found on this channel",
+        "このチャンネルではバスが見つかっていません",
+    ),
+    ("lane.not_analysed", "Not analysed yet", "まだ解析していません"),
+    ("lane.changes", "{n} changes in this part", "この区画での変化 {n} 回"),
+    (
+        "lane.measured",
+        "{freq} · duty {duty}% (as last measured)",
+        "{freq} · デューティ {duty}%（直近の測定）",
+    ),
+    // the list's heads of a result's terse fields (`text::field_title`)
+    ("field.kind", "Event", "イベント"),
+    ("field.unit_samples", "Bit time (ticks)", "ビット幅（tick）"),
+    ("field.bits", "Bits", "ビット数"),
+    ("field.pin", "Line", "チャンネル"),
+    ("field.high_ns", "Clock high (ns)", "クロック High（ns）"),
+    ("field.period_ns", "Clock period (ns)", "クロック周期（ns）"),
+    ("field.scl_low_ticks", "SCL low (ticks)", "SCL Low（tick）"),
 ];

@@ -210,6 +210,9 @@ pub struct Lane {
     pub height: f32,
     pub label: String,
     pub color: Rgba,
+    /// written after the label, dimmer: the roles the analysis gave a channel's line ("(I2C SCL)",
+    /// `lane_info::tag`); empty for none
+    pub tag: String,
 }
 
 /// The layout of a recording's channels.
@@ -456,6 +459,7 @@ impl Layout {
                     height: ANN_H,
                     label,
                     color: ann_color,
+                    tag: String::new(),
                 });
             }
             if c.unread.as_ref().is_some_and(|u| !u.is_empty()) {
@@ -464,6 +468,7 @@ impl Layout {
                     height: UNREAD_H,
                     label: String::new(),
                     color: ann_color,
+                    tag: String::new(),
                 });
             }
         };
@@ -480,6 +485,7 @@ impl Layout {
                                 height: GROUP_H,
                                 label: g.name.clone(),
                                 color: st.color,
+                                tag: String::new(),
                             });
                         }
                         if g.collapsed {
@@ -496,6 +502,7 @@ impl Layout {
                                 height: st.height,
                                 label: st.shown_name().into(),
                                 color: st.color,
+                                tag: String::new(),
                             });
                         }
                         continue;
@@ -508,6 +515,11 @@ impl Layout {
                         height: st.height,
                         label: st.shown_name().into(),
                         color: st.color,
+                        tag: doc
+                            .analysis
+                            .as_ref()
+                            .map(|a| crate::lane_info::tag(&crate::lane_info::roles_of(a, key), st.shown_name()))
+                            .unwrap_or_default(),
                     });
                     for (ci, c) in claims.iter().enumerate() {
                         if c.anchor == Some(i) && shown(ci) {
@@ -522,6 +534,7 @@ impl Layout {
                             height: BUS_H,
                             label: b.name.clone(),
                             color: b.color,
+                            tag: String::new(),
                         });
                     }
                 }

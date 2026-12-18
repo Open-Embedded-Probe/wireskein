@@ -60,6 +60,7 @@ pub mod export;
 pub mod ext;
 pub mod hints;
 pub mod job;
+pub mod lane_info;
 pub mod layout;
 pub mod limits;
 pub mod list;

@@ -891,3 +891,62 @@ fn the_summary_in_the_state_its_rows_lead_to_their_places() {
     // the palette's Summary brings it forward
     assert_eq!(c.run_id("app.summary"), json!({"ok": true, "ui": "ShowSummary"}));
 }
+
+/// The time under the pointer is written in the ruler's strip on a box of its own, never over the lanes (by the
+/// frame's coordinates), beside the pointer's line and inside the plot at its right end too; a channel's name has
+/// its roles after it, and a name under the pointer its tip.
+#[test]
+fn the_time_under_the_pointer_in_the_ruler_and_the_lanes_names_told() {
+    let mut c = Core::new();
+    c.apply_json(&json!({"OpenSynth": {"changes": 200_000, "lines": 4}}).to_string());
+    settle(&mut c, None);
+    let (_, j) = frame(&mut c);
+    let a = j["areas"].clone();
+    let f = |k: &str| a[k].as_f64().unwrap();
+    let (pl, lt, rt, rb, w) = (f("plot_l"), f("lanes_top"), f("ruler_t"), f("ruler_b"), f("w"));
+    let ev = |k: &str, x: f64, y: f64| json!({"k": k, "x": x, "y": y, "t": 0.0}).to_string();
+    let mut j = j;
+    for x in [pl + 300.0, w - 5.0] {
+        c.pointer(1, &ev("move", x, lt + 10.0));
+        j = frame(&mut c).1;
+        let label = c.s.axis().label(c.s.hover.unwrap().0);
+        let t = j["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t[2] == json!(label))
+            .unwrap_or_else(|| panic!("the time {label} written"));
+        let (tx, ty, font) = (t[0].as_f64().unwrap(), t[1].as_f64().unwrap(), t[5].as_f64().unwrap());
+        assert!(t[8].is_number(), "on a box of its own");
+        let bottom = ty + font.abs() * 1.3;
+        assert!(
+            ty >= rt && bottom <= rb && bottom <= lt,
+            "{ty}..{bottom} in the ruler {rt}..{rb}, lanes at {lt}"
+        );
+        let tw = label.chars().count() as f64 * wireskein_view_wasm::paint::TIME_CHAR_PX as f64;
+        assert!(tx >= pl && tx + tw <= w, "{tx} + {tw} inside {pl}..{w}");
+    }
+    // a made-up claim's line: its name, then its roles after it (x from the name's end)
+    let texts = j["texts"].as_array().unwrap().clone();
+    let tags: Vec<&Value> = texts
+        .iter()
+        .filter(|t| t[4].as_u64().unwrap() >= wireskein_view_wasm::paint::AFTER as u64)
+        .collect();
+    assert!(!tags.is_empty(), "a tag after a name");
+    assert!(tags.iter().all(|t| t[2].as_str().unwrap().starts_with('(')));
+    // the pointer over a channel's name: its tip, kept inside the panel
+    let lanes = c.s.lanes();
+    let lane = lanes.iter().position(|l| !l.tag.is_empty()).unwrap();
+    let y: f32 = lanes[..lane].iter().map(|l| l.height).sum();
+    c.pointer(1, &ev("move", 20.0, lt + y as f64 + 5.0));
+    let (_, j) = frame(&mut c);
+    let name = lanes[lane].label.clone();
+    assert!(
+        j["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t[6] == json!(3) && t[2].as_str().unwrap().starts_with(&name)),
+        "the tip of {name}"
+    );
+}

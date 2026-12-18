@@ -1036,14 +1036,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             [pos2(x, ruler.top()), pos2(x, rect.bottom())],
             Stroke::new(1.0, pal.dim.gamma_multiply(0.6)),
         );
+        // the time under the pointer: on a box of its own in the ruler's strip, never over the waves
         if let Some((t, _)) = cx.s.hover {
-            fp.text(
-                pos2(x + 4.0, lanes_top + 1.0),
-                Align2::LEFT_TOP,
+            let g = fp.layout_no_wrap(
                 cx.s.axis().label(t),
                 FontId::monospace(crate::theme::px(10.5)),
                 pal.text,
             );
+            let bx = plot_l + wireskein_view::scene::pointer_time_x(x - plot_l, g.size().x + 4.0, plot_w);
+            let r = Rect::from_min_size(pos2(bx, ruler.top() + 1.0), g.size() + egui::vec2(4.0, 0.0));
+            fp.rect_filled(r, 2.0, pal.bg);
+            fp.rect_stroke(r, 2.0, Stroke::new(1.0, pal.grid), egui::StrokeKind::Inside);
+            fp.galley(pos2(bx + 2.0, ruler.top() + 1.0), g, pal.text);
         }
         pointer_tip(
             &painter,
@@ -1054,6 +1058,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             lanes_top - st.scroll_y,
             resp.hover_pos(),
         );
+    }
+    // a lane's name under the pointer: what is known of it (a channel's use, a layer's items: `lane_tip`)
+    if let Some(p) = resp.hover_pos().filter(|p| p.x < plot_l && p.y >= lanes_top)
+        && let Some((lane, _)) = cx.s.lane_at(p.y - lanes_top + st.scroll_y)
+        && let Some(tip) = cx.s.lane_tip(&lane.kind)
+    {
+        tip_box(&painter, &pal, rect, pos2(p.x + 12.0, p.y + 14.0), tip);
     }
     if scene.summary_progress < 1.0 {
         painter.text(
@@ -1229,7 +1240,7 @@ fn draw_lanes(
                     .row_drag
                     .as_ref()
                     .is_some_and(|(k, _)| row_key(s, &l.lane.kind).as_ref() == Some(k));
-                label_painter.text(
+                let named = label_painter.text(
                     pos2(rect.left() + 10.0, lr.center().y),
                     Align2::LEFT_CENTER,
                     &l.lane.label,
@@ -1240,6 +1251,16 @@ fn draw_lanes(
                         pal.text
                     },
                 );
+                // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
+                if !l.lane.tag.is_empty() {
+                    label_painter.text(
+                        pos2(named.right() + 4.0, lr.center().y),
+                        Align2::LEFT_CENTER,
+                        &l.lane.tag,
+                        FontId::proportional(crate::theme::px(11.0)),
+                        pal.dim,
+                    );
+                }
             }
         }
         // the content
@@ -1492,32 +1513,22 @@ fn pointer_tip(
     } else if let Some(LaneContent::Ann(boxes)) = lane.map(|l| &l.content) {
         let x = p.x - plot_l;
         // the main recording's item, or the reference's on the main one's time
-        if let (Some(b), Some(kind)) = (
-            boxes.iter().find(|b| x >= b.x0 && x <= b.x1.max(b.x0 + 1.0)),
-            lane.map(|l| &l.lane.kind),
-        ) && let Some(row) = b.row
-            && let Some((what, t0, t1, st)) = s.lane_item(kind, row)
+        if let (Some(b), Some(kind)) = (wireskein_view::scene::ann_box_at(boxes, x), lane.map(|l| &l.lane.kind))
+            && let Some(row) = b.row
         {
-            text = Some(format!(
-                "{}\n{} – {} · {}",
-                what,
-                axis.label(t0),
-                axis.label(t1),
-                s.tr(match st {
-                    Status::Ok => "status.ok",
-                    Status::Note => "status.note",
-                    Status::Warn => "status.warn",
-                    Status::Error => "status.error",
-                    Status::Unread => "status.unread",
-                })
-            ));
+            text = s.item_tip(kind, row);
         }
     }
     let Some(t) = text else { return };
-    let g = painter.layout_no_wrap(t, FontId::proportional(crate::theme::px(11.5)), pal.text);
+    tip_box(painter, &pal, rect, pos2(p.x + 12.0, below), t);
+}
+
+/// A tip's text on a box of its own at `at` (its top left), kept inside the panel's `rect`.
+fn tip_box(painter: &egui::Painter, pal: &crate::theme::Pal, rect: Rect, at: Pos2, text: String) {
+    let g = painter.layout_no_wrap(text, FontId::proportional(crate::theme::px(11.5)), pal.text);
     let at = pos2(
-        (p.x + 12.0).min(rect.right() - g.size().x - 6.0),
-        below.min(rect.bottom() - g.size().y - 4.0),
+        at.x.min(rect.right() - g.size().x - 6.0).max(rect.left() + 4.0),
+        at.y.min(rect.bottom() - g.size().y - 4.0),
     );
     let r = Rect::from_min_size(at, g.size()).expand(3.0);
     painter.rect_filled(r, 3.0, pal.bg.gamma_multiply(0.94));

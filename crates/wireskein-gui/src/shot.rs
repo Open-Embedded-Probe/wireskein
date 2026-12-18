@@ -11,6 +11,8 @@ pub struct Offscreen {
     pub ctx: egui::Context,
     tex: HashMap<TextureId, Texture>,
     fonts: bool,
+    /// the pointer held there in the runs (points on the surface; None: no pointer)
+    pub pointer: Option<egui::Pos2>,
 }
 
 struct Texture {
@@ -50,6 +52,7 @@ impl Offscreen {
         Offscreen {
             ctx: egui::Context::default(),
             tex: HashMap::new(),
+            pointer: None,
             fonts: false,
         }
     }
@@ -112,6 +115,9 @@ impl Offscreen {
         };
         if let Some(v) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
             v.native_pixels_per_point = Some(ppp);
+        }
+        if let Some(p) = self.pointer {
+            input.events.push(egui::Event::PointerMoved(p));
         }
         let mut last = None;
         for pass in 0..passes.max(1) {
@@ -265,6 +271,9 @@ pub struct ViewShot {
     pub range: Option<(wireskein_view::Tick, wireskein_view::Tick)>,
     pub size: Option<(f32, f32)>,
     pub scale: Option<f32>,
+    /// the pointer held at (x, y) points from the view's top left: what it shows there drawn as the screen draws
+    /// it (the time under it in the ruler, an item's or a lane name's tip)
+    pub pointer: Option<(f32, f32)>,
 }
 
 /// The largest side of a picture, in pixels.
@@ -308,7 +317,7 @@ pub fn view_image_in(
         cx.s.apply(Command::SetViewport(wireskein_view::Viewport::showing(t0, t1, plot_w)));
     let _ = cx.s.apply(Command::FocusView(focus));
     let dark = cx.u.pal.dark;
-    let mut draw = |cx: &mut crate::app::Ctx, hh: f32, passes: usize| {
+    let draw = |cx: &mut crate::app::Ctx, off: &mut Offscreen, hh: f32, passes: usize| {
         off.run(egui::vec2(w, hh), ppp, dark, passes, |ui, _| {
             let mut c = crate::app::Ctx {
                 s: &mut *cx.s,
@@ -319,9 +328,15 @@ pub fn view_image_in(
         })
     };
     // the view's bar above it: measured first, then the surface made that much taller
-    let _ = draw(cx, h + 60.0, 1);
+    let _ = draw(cx, off, h + 60.0, 1);
     let top = cx.t.wave_rects.get(&tmp.0).map(|r| r.top()).unwrap_or(0.0);
-    let out = draw(cx, h + top, 2);
+    // the pointer, held over the view as asked (the first of the passes moves the session's hover there)
+    let left = cx.t.wave_rects.get(&tmp.0).map(|r| r.left()).unwrap_or(0.0);
+    off.pointer = ask.pointer.map(|(x, y)| egui::pos2(left + x, top + y));
+    let out = draw(cx, off, h + top, if ask.pointer.is_some() { 3 } else { 2 });
+    if off.pointer.take().is_some() {
+        let _ = cx.s.apply(Command::HoverEnd);
+    }
     let rect = cx.t.wave_rects.get(&tmp.0).copied();
     let (sw, sh) = ((w * ppp).round() as usize, ((h + top) * ppp).round() as usize);
     let bg = cx.u.pal.bg;
