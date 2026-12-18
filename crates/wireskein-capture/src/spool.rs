@@ -201,6 +201,8 @@ struct Cur {
     sinks: Vec<Sink>,
     /// a stream written as it came (`Spool::raw_first`): its samples' bytes, made into the lines' bits at the end
     raw: Option<Sink>,
+    /// the bytes written to `raw` (a partial sample at its end is not a sample)
+    raw_bytes: u64,
     /// per channel: (start level, intervals, (carriage, D)) of a reduced one
     red: Vec<Red>,
 }
@@ -243,6 +245,10 @@ pub struct Spool {
     /// parts written as they came, to make into their lines' bits at the end: (raw file, samples, the lines' files)
     to_split: Vec<(PathBuf, u64, Vec<PathBuf>)>,
 }
+
+/// The pending run a spool's worker puts together as soon as it has this much, without waiting for the reader's
+/// poll (`Job::Work`): at 400 MB/s a poll's 200 ms were 80 MB in one piece of work (§84).
+const WORK_PIECE: usize = 8 << 20;
 
 /// Samples a raw part is made into its lines' bits by at a time (a multiple of 8: each line's bytes follow on).
 const SPLIT_SAMPLES: usize = 4 << 20;
@@ -348,6 +354,7 @@ impl Spool {
                         samples: 0,
                         sinks,
                         raw: None,
+                        raw_bytes: 0,
                         red: vec![(None, 0, None); self.names.len()],
                     });
                 }
@@ -450,8 +457,63 @@ impl Spool {
             None => self.at = Some(p0),
             Some(_) => {}
         }
+        if self.cur.as_ref().map_or_else(|| self.raw_first(), |c| c.raw.is_some()) {
+            return self.raw_run(data);
+        }
         self.pending.extend_from_slice(data);
         Ok(())
+    }
+
+    /// Bytes that follow on, of a part written as it comes (`raw_first`): its whole samples to its file at once
+    /// (through the file's buffer), no pending run to put together later - a piece of work the size of a push, not
+    /// of a poll's worth of the stream (§84). A sample cut in two by the pushes waits in the pending run for the
+    /// rest of it, as a stream split as it comes keeps it (where a part ends, and so the next one's tick, alike).
+    fn raw_run(&mut self, data: &[u8]) -> Result<()> {
+        let Format::Packed { width, .. } = self.format else {
+            unreachable!("a raw part is of whole-byte samples")
+        };
+        let b = width / 8;
+        let head = self.pending.len();
+        let whole = (head + data.len()) / b * b;
+        if whole == 0 {
+            self.pending.extend_from_slice(data);
+            return Ok(());
+        }
+        let at = self.at.expect("at");
+        self.open(at, None)?;
+        let cur = self.cur.as_mut().expect("open");
+        let k = whole - head;
+        if let Some(Sink::File(_, f, _)) = cur.raw.as_mut() {
+            f.write_all(&self.pending)?;
+            f.write_all(&data[..k])?;
+        }
+        self.pending.clear();
+        self.pending.extend_from_slice(&data[k..]);
+        cur.raw_bytes += whole as u64;
+        cur.samples = cur.raw_bytes / b as u64;
+        let at = at + whole as u64;
+        self.at = Some(at);
+        while let Some((&q, _)) = self.segs.first_key_value() {
+            if q >= at {
+                break;
+            }
+            self.segs.remove(&q);
+        }
+        Ok(())
+    }
+
+    /// A part written as it comes cut at an error stop's write position: nothing at or past it is data.
+    fn raw_cut(&mut self, write_pos: u64) {
+        let Format::Packed { width, .. } = self.format else {
+            return;
+        };
+        let b = (width / 8) as u64;
+        let at = self.at.unwrap_or(0);
+        if let Some(cur) = self.cur.as_mut().filter(|c| c.raw.is_some()) {
+            let start = at - cur.raw_bytes;
+            let keep = write_pos.saturating_sub(start).min(cur.raw_bytes);
+            cur.samples = keep / b;
+        }
     }
 
     /// Put together what can be: `fin` everything (the end), `write_pos` the end of the data after an error stop.
@@ -489,10 +551,12 @@ impl Spool {
         let gated = self.gate.is_some();
         let cur = self.cur.as_mut().expect("open");
         if let Some(raw) = cur.raw.as_mut() {
-            // written as it came: the lines' bits made at the end
+            // written as it came: the lines' bits made at the end (`raw_run` writes a raw part's bytes as they come,
+            // so its pending run is empty: this only if one was left)
             if let Sink::File(_, f, _) = raw {
                 f.write_all(&self.pending[..n * b])?;
             }
+            cur.raw_bytes += (n * b) as u64;
             cur.samples += n as u64;
             self.pending.drain(..n * b);
             let at = at + (n * b) as u64;
@@ -701,6 +765,7 @@ impl Spool {
             samples: 0,
             sinks,
             raw,
+            raw_bytes: 0,
             red: vec![(None, 0, None); self.names.len()],
         });
         self.follows = false;
@@ -772,13 +837,10 @@ impl Spool {
         let io = |p: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
         for (raw, n, outs) in std::mem::take(&mut self.to_split) {
             let t = Instant::now();
+            // each line's bits of SPLIT_SAMPLES samples are 512 KiB written in one go: no buffer of its own
             let mut dst = outs
                 .iter()
-                .map(|p| {
-                    std::fs::File::create(p)
-                        .map(|f| std::io::BufWriter::with_capacity(1 << 20, f))
-                        .map_err(|e| io(p, e))
-                })
+                .map(|p| std::fs::File::create(p).map_err(|e| io(p, e)))
                 .collect::<Result<Vec<_>>>()?;
             {
                 // closed before it is removed (Windows does not remove an open file)
@@ -930,6 +992,9 @@ impl Spool {
 
     /// The end: everything put together (`write_pos`: an error stop's, nothing at or past it is data).
     pub fn finish(&mut self, write_pos: Option<u64>) -> Result<()> {
+        if let Some(w) = write_pos {
+            self.raw_cut(w);
+        }
         self.work(true, write_pos)?;
         self.close(false)?;
         self.split_raw()?;
@@ -952,6 +1017,11 @@ impl Spool {
 pub trait Feed {
     fn segment(&mut self, info: SegmentInfo);
     fn run(&mut self, p0: u64, data: Vec<u8>) -> Result<()>;
+    /// Bytes from `p0` that are `buf[range]` (a push's frame, its header and tail kept around them): a feed that
+    /// keeps the buffer takes it as it is, without copying the bytes out (§84).
+    fn run_in(&mut self, p0: u64, buf: Vec<u8>, range: std::ops::Range<usize>) -> Result<()> {
+        self.run(p0, buf[range].to_vec())
+    }
     /// put together what can be (a poll's worth)
     fn work(&mut self) -> Result<()>;
     fn lost_any(&self) -> bool;
@@ -963,6 +1033,9 @@ impl Feed for Spool {
     }
     fn run(&mut self, p0: u64, data: Vec<u8>) -> Result<()> {
         Spool::run(self, p0, &data)
+    }
+    fn run_in(&mut self, p0: u64, buf: Vec<u8>, range: std::ops::Range<usize>) -> Result<()> {
+        Spool::run(self, p0, &buf[range])
     }
     fn work(&mut self) -> Result<()> {
         Spool::work(self, false, None)?;
@@ -976,7 +1049,8 @@ impl Feed for Spool {
 
 enum Job {
     Segment(SegmentInfo),
-    Run(u64, Vec<u8>),
+    /// bytes from a position: `buf[range]`
+    Run(u64, Vec<u8>, std::ops::Range<usize>),
     Work,
     Watch(u64, Arc<crate::live::LiveQueue>),
     Gate(Arc<crate::soft::SoftRun>, Arc<std::sync::atomic::AtomicBool>),
@@ -1034,13 +1108,19 @@ impl SpoolWorker {
                     }
                     match job {
                         Job::Segment(i) => spool.segment(i),
-                        Job::Run(p, d) => {
+                        Job::Run(p, d, range) => {
                             // counted as pending before it leaves `behind`: the backlog is never seen smaller
                             // than it is
-                            let r = spool.run(p, &d);
+                            let n = range.len() as u64;
+                            let r = spool.run(p, &d[range]);
                             fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
-                            fl.taken(d.len() as u64);
-                            r?
+                            fl.taken(n);
+                            r?;
+                            // a pending run past WORK_PIECE put together now, not at the next poll: a piece of
+                            // work stays short whatever the stream's rate (§84)
+                            if spool.pending.len() >= WORK_PIECE {
+                                spool.work(false, None)?;
+                            }
                         }
                         Job::Work => {
                             spool.work(false, None)?;
@@ -1050,7 +1130,7 @@ impl SpoolWorker {
                         Job::Gate(run, stop) => spool.gate_with(run, stop)?,
                     }
                     fl.pending.store(spool.pending.len() as u64, Ordering::Relaxed);
-                    Flow::longest(&fl.work_max_us, t);
+                    fl.worked(t);
                     if spool.lost_any() {
                         flag.store(true, Ordering::SeqCst);
                     }
@@ -1112,7 +1192,7 @@ impl SpoolWorker {
     }
 
     fn send(&mut self, job: Job) -> Result<()> {
-        if let Job::Run(_, d) = &job {
+        if let Job::Run(_, _, d) = &job {
             if !self.flow.spool_room() {
                 let t = Instant::now();
                 while !self.flow.spool_room() && self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
@@ -1126,7 +1206,7 @@ impl SpoolWorker {
             Some(tx) => match tx.send(job) {
                 Ok(()) => Ok(()),
                 Err(e) => {
-                    if let Job::Run(_, d) = &e.0 {
+                    if let Job::Run(_, _, d) = &e.0 {
                         self.flow.taken(d.len() as u64);
                     }
                     Err(self.stop_err())
@@ -1185,7 +1265,11 @@ impl Feed for SpoolWorker {
         let _ = self.send(Job::Segment(info));
     }
     fn run(&mut self, p0: u64, data: Vec<u8>) -> Result<()> {
-        self.send(Job::Run(p0, data))
+        let n = data.len();
+        self.send(Job::Run(p0, data, 0..n))
+    }
+    fn run_in(&mut self, p0: u64, buf: Vec<u8>, range: std::ops::Range<usize>) -> Result<()> {
+        self.send(Job::Run(p0, buf, range))
     }
     fn work(&mut self) -> Result<()> {
         self.send(Job::Work)
@@ -1379,6 +1463,113 @@ mod tests {
         watched.watch(0, Arc::new(crate::live::LiveQueue::new(4)));
         assert!(!watched.raw_first());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stream through a spool's worker as a probe's pushes bring it (`Feed::run_in`: each push's bytes inside its
+    /// frame), in pushes that cut samples in two, with segment records, a skipped stretch (a loss), past WORK_PIECE
+    /// between two polls, and an error stop's write position inside the last pushes: written as it comes and split
+    /// at the end (split=after, `raw_run`, §84), split as it comes (split=stream) and in memory, the same record -
+    /// parts, ticks, meta, losses and every line's bits, which are the samples' - for 16 lines of two bytes (a WeAct
+    /// LA V2's) and 7 of one (a P4's).
+    #[test]
+    fn every_shape_of_a_stream_makes_the_same_record() {
+        for (width, lines) in [(16usize, 16usize), (8, 7)] {
+            let b = (width / 8) as u64;
+            let sample = |i: u64| (i.wrapping_mul(2654435761) >> 5) as u32;
+            let byte = |q: u64| (sample(q / b) >> (8 * (q % b))) as u8;
+            // (position, bytes) of each push: odd lengths; a stretch skipped after the third
+            let mut pushes = vec![];
+            let mut pos = 0u64;
+            for k in 0..40u64 {
+                let n = if k == 20 { 9 << 20 } else { 16_383 + 2 * k };
+                if k == 3 {
+                    pos += 1001 * b + 1;
+                }
+                pushes.push((pos, n));
+                pos += n;
+            }
+            let end = pos;
+            let write_pos = end - 50_001;
+            let positions: Vec<usize> = (0..lines).rev().collect();
+            let run = |dir: Option<&Path>, shape: &str| {
+                let s = Spool::new(
+                    (0..lines).map(|k| format!("L{k}")).collect(),
+                    (0..lines as u16).collect(),
+                    (200_000_000, 1),
+                    Format::Packed {
+                        width,
+                        positions: positions.clone(),
+                    },
+                    false,
+                    dir,
+                );
+                let mut w = SpoolWorker::start_with(s, Arc::new(Flow::new(crate::flow::Shape::parse(shape))));
+                for (k, &(p, n)) in pushes.iter().enumerate() {
+                    if k % 7 == 0 {
+                        w.segment(info(p, n / b, 1_000 + p * 5));
+                    }
+                    // a frame: a header, the bytes, a tail
+                    let mut f = vec![0xA5u8; 15];
+                    f.extend((p..p + n).map(byte));
+                    f.extend([0x5A; 6]);
+                    Feed::run_in(&mut w, p, f, 15..15 + n as usize).unwrap();
+                    if k % 9 == 4 {
+                        Feed::work(&mut w).unwrap();
+                    }
+                }
+                w.finish(Some(write_pos)).unwrap()
+            };
+            let dir = std::env::temp_dir().join(format!("wsk-shapes-{}-{width}", std::process::id()));
+            let (a, s, m) = (dir.join("after"), dir.join("stream"), dir.join("mem"));
+            for d in [&a, &s, &m] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let records = [run(Some(&a), ""), run(Some(&s), "split=stream"), run(None, "")];
+            let seen = |(parts, lost): &(Vec<Part>, Vec<Loss>)| {
+                let lines: Vec<Vec<(Vec<u8>, u64)>> = parts
+                    .iter()
+                    .map(|p| {
+                        p.channels
+                            .iter()
+                            .map(|c| {
+                                let Chan::Bits { data, n, .. } = c else { panic!("bits") };
+                                let bits = data.bytes().unwrap();
+                                (bits[..(*n as usize).div_ceil(8)].to_vec(), *n)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let heads: Vec<_> = parts.iter().map(|p| (p.tick0, p.samples, p.meta.clone())).collect();
+                let losses: Vec<_> = lost.iter().map(|l| format!("{l:?}")).collect();
+                (heads, lines, losses)
+            };
+            let want = seen(&records[2]);
+            assert_eq!(want.0.len(), 2, "two parts");
+            assert_eq!(want.2.len(), 1, "one loss");
+            for r in &records[..2] {
+                assert!(seen(r) == want, "width {width}");
+            }
+            // the bits are the samples': each part from its first byte, line k at bit positions[k]; the last part
+            // ends before the write position
+            for ((p0, part), lines_bits) in [0, pushes[3].0].iter().zip(&want.0).zip(&want.1) {
+                let n = part.1.unwrap();
+                for (k, (bits, _)) in lines_bits.iter().enumerate() {
+                    for i in (0..n).step_by(997) {
+                        let s = sample(p0 / b + i) as u64;
+                        assert_eq!(packed::bit(bits, i as usize) as u64, s >> positions[k] & 1);
+                    }
+                }
+            }
+            assert_eq!(pushes[3].0 + want.0[1].1.unwrap() * b, write_pos / b * b);
+            for d in [&a, &s] {
+                assert!(
+                    std::fs::read_dir(d)
+                        .unwrap()
+                        .all(|e| !e.unwrap().path().to_string_lossy().ends_with(".raw"))
+                );
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

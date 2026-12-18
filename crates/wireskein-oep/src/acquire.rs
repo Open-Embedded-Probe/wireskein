@@ -2520,7 +2520,7 @@ impl Collector {
                 rest.push_back(f);
                 continue;
             }
-            let p = capture::parse_push(&f)?;
+            let (p, range) = capture::parse_push_at(&f)?;
             if let Some(mut want) = self.seq {
                 while want != p.seq {
                     if let Some(i) = event_seqs.iter().position(|&s| s == want) {
@@ -2542,9 +2542,9 @@ impl Collector {
                 spool.segment(info);
             }
             self.frames += 1;
-            self.bytes += p.data.len() as u64;
-            self.end = Some(p.position + p.data.len() as u64);
-            spool.run(p.position, p.data)?;
+            self.bytes += range.len() as u64;
+            self.end = Some(p.position + range.len() as u64);
+            spool.run_in(p.position, f, range)?;
         }
         link.pushes = rest;
         Ok(())
@@ -3055,14 +3055,30 @@ mod tests {
         flow: Value,
         /// the process's peak resident memory, kB
         peak_kb: u64,
-        /// each thread's CPU seconds
+        /// each thread's CPU seconds, and of them in the system
         cpu: Value,
+        sys: Value,
         /// bits of the first part not as the stand-in made them
         wrong: u64,
+        /// seconds the stream took to arrive and be handed on, and the spool's end after it (its split included)
+        stream_s: f64,
+        finish_s: f64,
+        /// the most the transport's queue, what was handed to the spool, and its pending run came to (bytes)
+        most: [u64; 3],
     }
 
     /// Each thread's CPU seconds (user + system) by its name, from /proc (ticks of 1/100 s).
     fn thread_cpu() -> Value {
+        thread_cpu_of(&[11, 12])
+    }
+
+    /// Each thread's CPU seconds in the system (the kernel's work for it: writes, page faults).
+    fn thread_sys() -> Value {
+        thread_cpu_of(&[12])
+    }
+
+    /// Each thread's CPU seconds of these fields of its stat (after its name).
+    fn thread_cpu_of(fields: &[usize]) -> Value {
         let mut out = Map::new();
         for e in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
             let Ok(st) = std::fs::read_to_string(e.path().join("stat")) else {
@@ -3075,7 +3091,7 @@ mod tests {
             let t = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
             let name = st[a + 1..b].to_string();
             let prev = out.get(&name).and_then(|v| v.as_f64()).unwrap_or(0.0);
-            out.insert(name, json!(prev + (t(11) + t(12)) / 100.0));
+            out.insert(name, json!(prev + fields.iter().map(|&i| t(i)).sum::<f64>() / 100.0));
         }
         Value::Object(out)
     }
@@ -3091,36 +3107,83 @@ mod tests {
             .unwrap_or(0)
     }
 
-    /// A 7-line format 0 stream of `rate` bytes a second for `secs` from a stand-in probe: frames of `frame` bytes
-    /// made as time goes, kept in its buffer of `ring` bytes until the kernel's queue of transport::DEPTH transfers
-    /// has room (past it the probe drops whole frames, a skipped position), taken back by the transport's IN side
-    /// (`Transport::in_side_of`) and read, collected and spooled to disk as `stream_into` does, counted in `flow`.
-    /// `after_drop`: a test of a loss - the spool stalls from its first job until the probe has dropped a frame (and
-    /// the IN side held back), and the probe goes on past `secs` until it has made this many bytes since its last
-    /// drop, so the loss always has data after it whatever the host's pace (`secs` + 30 s at most).
+    /// The stand-in probe's stream (`paced`): its lines and sample width, each frame's payload, how the kernel's
+    /// transfers hold the frames and how many are queued. `urb` 0: a transfer a frame (a High Speed probe ends each
+    /// frame with a short packet); else transfers of `urb` bytes filled with the frames end to end, a frame split
+    /// across two (a SuperSpeed probe's, the CH32H417's).
+    #[derive(Debug, Clone, Copy)]
+    struct Stand {
+        lines: usize,
+        width: usize,
+        frame: usize,
+        urb: usize,
+        depth: usize,
+    }
+
+    impl Stand {
+        /// A P4's 7-line stream of one byte a sample, a transfer a frame.
+        fn p4(frame: usize) -> Stand {
+            Stand {
+                lines: 7,
+                width: 8,
+                frame,
+                urb: 0,
+                depth: transport::DEPTH,
+            }
+        }
+
+        /// A WeAct LA V2's (CH32H417) lines in SuperSpeed transfers: 9-16 of two bytes a sample, up to 8 of one.
+        fn la_v2(lines: usize, frame: usize) -> Stand {
+            Stand {
+                lines,
+                width: if lines > 8 { 16 } else { 8 },
+                frame,
+                urb: transport::URB_SIZE_SS,
+                depth: transport::DEPTH_SS,
+            }
+        }
+    }
+
+    /// A format 0 stream of `rate` bytes a second for `secs` from a stand-in probe (`stand`): frames made as time
+    /// goes, kept in its buffer of `ring` bytes until the kernel's queue of transfers has room (past it the probe
+    /// drops whole frames, a skipped position), taken back by the transport's IN side (`Transport::in_side_of`) and
+    /// read, collected and spooled to disk as `stream_into` does, counted in `flow`. `rate` 0: as fast as the host
+    /// takes it (the probe waits for room and never drops: what the stages after USB take a second), `secs` x 400 MB
+    /// of it. `after_drop`: a test of a loss - the spool stalls from its first job until the probe has dropped a
+    /// frame (and the IN side held back), and the probe goes on past `secs` until it has made this many bytes since
+    /// its last drop, so the loss always has data after it whatever the host's pace (`secs` + 30 s at most).
     fn paced(
         flow: std::sync::Arc<crate::flow::Flow>,
+        stand: Stand,
         rate: f64,
         secs: f64,
         ring: usize,
-        frame: usize,
         after_drop: Option<u64>,
     ) -> Paced {
+        use std::collections::VecDeque;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicU64, Ordering};
-        let (ktx, krx) = std::sync::mpsc::sync_channel::<Vec<u8>>(transport::DEPTH);
+        use std::sync::mpsc::TrySendError;
+        let frame = stand.frame;
+        let (ktx, krx) = std::sync::mpsc::sync_channel::<Vec<u8>>(stand.depth);
         let dropped = Arc::new(AtomicU64::new(0));
         let made = Arc::new(AtomicU64::new(0));
         // the longest the stand-in's own thread slept between two rounds (a host so busy that the stand-in itself
         // lagged: what the IN side's gap shows then is partly the stand-in's)
         let late = Arc::new(AtomicU64::new(0));
         let (dr, md, lt) = (dropped.clone(), made.clone(), late.clone());
+        let unpaced = rate <= 0.0;
+        let total = (secs * 400e6) as u64;
+        // byte q of the stream is q / 3 (a period of 768): a frame's payload is a slice of this
+        let pattern: Vec<u8> = (0..768 + frame).map(|q| (q / 3) as u8).collect();
         let probe = std::thread::Builder::new()
             .name("bench-probe".into())
             .spawn(move || {
                 let t0 = Instant::now();
                 let (mut pos, mut seq) = (0u64, 0u16);
-                let mut buf: std::collections::VecDeque<Vec<u8>> = Default::default();
+                let mut buf: VecDeque<Vec<u8>> = Default::default();
+                // the transfer being filled (`Stand::urb`)
+                let mut cur: Vec<u8> = Vec::with_capacity(stand.urb);
                 let mut held = 0usize;
                 let mut last = 0f64;
                 // the stream position just past the last frame dropped (None: none yet)
@@ -3128,13 +3191,39 @@ mod tests {
                 let last_t = secs + if after_drop.is_some() { 30.0 } else { 0.0 };
                 // whether the stream is long enough: `secs` of it, and with `after_drop` that many bytes since a drop
                 let enough = |pos: u64, t: f64, drop_end: Option<u64>| {
+                    if unpaced {
+                        return pos + frame as u64 > total;
+                    }
                     t >= last_t || (t >= secs && after_drop.is_none_or(|n| drop_end.is_some_and(|d| pos >= d + n)))
+                };
+                // the transfers made into the kernel's queue as it has room (waiting for it when `wait`); false: the
+                // reader is gone
+                let send = |buf: &mut VecDeque<Vec<u8>>, held: &mut usize, wait: bool| -> bool {
+                    while let Some(f) = buf.pop_front() {
+                        let n = f.len();
+                        let r = if wait {
+                            ktx.send(f).map_err(|e| TrySendError::Disconnected(e.0))
+                        } else {
+                            ktx.try_send(f)
+                        };
+                        match r {
+                            Ok(()) => *held = held.saturating_sub(n),
+                            Err(TrySendError::Full(f)) => {
+                                buf.push_front(f);
+                                break;
+                            }
+                            Err(_) => return false,
+                        }
+                    }
+                    true
                 };
                 loop {
                     let t = t0.elapsed().as_secs_f64();
                     lt.fetch_max(((t - last) * 1e6) as u64, Ordering::Relaxed);
                     last = t;
-                    let due = if after_drop.is_some() {
+                    let due = if unpaced {
+                        total.min(pos + 64 * frame as u64)
+                    } else if after_drop.is_some() {
                         if enough(pos, t, drop_end) {
                             pos
                         } else {
@@ -3144,53 +3233,62 @@ mod tests {
                         (t.min(secs) * rate) as u64
                     };
                     while pos + frame as u64 <= due {
-                        if held + frame > ring {
+                        if !unpaced && held + frame > ring {
                             dr.fetch_add(frame as u64, Ordering::Relaxed);
                             drop_end = Some(pos + frame as u64);
                         } else {
-                            let mut f = vec![msg::ROLE_DATA];
+                            let mut f = Vec::with_capacity(17 + frame);
+                            f.extend(((15 + frame) as u16).to_le_bytes());
+                            f.push(msg::ROLE_DATA);
                             f.extend(5u16.to_le_bytes());
                             f.extend(seq.to_le_bytes());
                             f.extend(pos.to_le_bytes());
                             f.extend((frame as u16).to_le_bytes());
-                            f.extend((0..frame).map(|i| ((pos as usize + i) / 3) as u8));
-                            let mut w = (f.len() as u16).to_le_bytes().to_vec();
-                            w.extend(f);
+                            let at = (pos % 768) as usize;
+                            f.extend_from_slice(&pattern[at..at + frame]);
                             held += frame;
-                            buf.push_back(w);
-                        }
-                        // each frame into a free transfer as it is made (the stand-in's thread may have slept: the
-                        // probe's frames went on meanwhile)
-                        while let Some(f) = buf.pop_front() {
-                            match ktx.try_send(f) {
-                                Ok(()) => held -= frame,
-                                Err(std::sync::mpsc::TrySendError::Full(f)) => {
-                                    buf.push_front(f);
-                                    break;
+                            if stand.urb == 0 {
+                                buf.push_back(f);
+                            } else {
+                                // the frame's bytes into the transfers, end to end
+                                let mut rest = &f[..];
+                                while !rest.is_empty() {
+                                    let k = rest.len().min(stand.urb - cur.len());
+                                    cur.extend_from_slice(&rest[..k]);
+                                    rest = &rest[k..];
+                                    if cur.len() == stand.urb {
+                                        buf.push_back(std::mem::replace(&mut cur, Vec::with_capacity(stand.urb)));
+                                    }
                                 }
-                                Err(_) => return,
                             }
+                        }
+                        // each transfer into a free one of the kernel's as it is made (the stand-in's thread may
+                        // have slept: the probe's frames went on meanwhile)
+                        if !send(&mut buf, &mut held, unpaced) {
+                            return;
                         }
                         seq = seq.wrapping_add(1);
                         pos += frame as u64;
                     }
-                    while let Some(f) = buf.pop_front() {
-                        match ktx.try_send(f) {
-                            Ok(()) => held -= frame,
-                            Err(std::sync::mpsc::TrySendError::Full(f)) => {
-                                buf.push_front(f);
-                                break;
-                            }
-                            Err(_) => return,
-                        }
+                    if !send(&mut buf, &mut held, unpaced) {
+                        return;
                     }
                     if enough(pos, t, drop_end) && buf.is_empty() {
+                        // the last transfer short (the probe's stream ended)
+                        if !cur.is_empty() {
+                            buf.push_back(std::mem::take(&mut cur));
+                            if !send(&mut buf, &mut held, true) {
+                                return;
+                            }
+                        }
                         md.store(pos, Ordering::SeqCst);
                         // the kernel's queue stays open until the reader is done
                         std::thread::sleep(Duration::from_secs(600));
                         return;
                     }
-                    std::thread::sleep(Duration::from_micros(250));
+                    if !unpaced {
+                        std::thread::sleep(Duration::from_micros(250));
+                    }
                 }
             })
             .unwrap();
@@ -3207,18 +3305,29 @@ mod tests {
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let dir = make_temp_dir(&base, ".oep-bench-").unwrap();
-        let names: Vec<String> = (0..7).map(|k| format!("D{k}")).collect();
+        let lines = stand.lines;
+        let names: Vec<String> = (0..lines).map(|k| format!("D{k}")).collect();
         let fmt = Format::Packed {
-            width: 8,
-            positions: (0..7).collect(),
+            width: stand.width,
+            positions: (0..lines).collect(),
         };
+        let b = stand.width / 8;
         let mut spool = SpoolWorker::start_with(
-            Spool::new(names, (0..7).collect(), (40_000_000, 1), fmt, false, Some(&dir)),
+            Spool::new(
+                names,
+                (0..lines as u16).collect(),
+                (40_000_000, 1),
+                fmt,
+                false,
+                Some(&dir),
+            ),
             flow.clone(),
         );
         let mut col = Collector::default();
         let t0 = Instant::now();
         let mut last = Instant::now();
+        // the most each part of the backlog came to: the transport's queue, handed to the spool, its pending run
+        let mut most = [0u64; 3];
         loop {
             let m = made.load(Ordering::SeqCst);
             if m > 0 && col.end.unwrap_or(0) + dropped.load(Ordering::SeqCst).min(m) >= m {
@@ -3232,13 +3341,20 @@ mod tests {
             }
             link.pump(Duration::from_millis(20), true).unwrap();
             col.take(&mut link, 5, None, &mut spool).unwrap();
+            for (k, a) in [&flow.queued, &flow.behind, &flow.pending].iter().enumerate() {
+                most[k] = most[k].max(a.load(Ordering::Relaxed));
+            }
             if last.elapsed() >= STREAM_POLL {
                 Feed::work(&mut spool).unwrap();
                 last = Instant::now();
             }
         }
+        let stream_s = t0.elapsed().as_secs_f64();
         let cpu = thread_cpu();
+        let sys = thread_sys();
+        let t1 = Instant::now();
         let (parts, lost) = spool.finish(None).unwrap();
+        let finish_s = t1.elapsed().as_secs_f64();
         // the first part's lines as the stand-in made them (byte q of the stream: q / 3), its first 2M samples
         let mut wrong = 0u64;
         if let Some(p) = parts.first() {
@@ -3247,7 +3363,8 @@ mod tests {
                 if let Chan::Bits { data, n, .. } = c {
                     let bits = data.bytes().unwrap();
                     for i in 0..(*n).min(2_000_000) {
-                        let want = (((q0 + i) / 3) as u8 >> k) & 1;
+                        let q = (q0 + i) * b as u64 + (k / 8) as u64;
+                        let want = ((q / 3) as u8 >> (k % 8)) & 1;
                         if (bits[(i / 8) as usize] >> (i % 8)) & 1 != want {
                             wrong += 1;
                         }
@@ -3269,7 +3386,11 @@ mod tests {
             flow: flow.report(),
             peak_kb: peak_kb(),
             cpu,
+            sys,
             wrong,
+            stream_s,
+            finish_s,
+            most,
         }
     }
 
@@ -3299,7 +3420,7 @@ mod tests {
         *flow.stall.lock().unwrap() = Some(crate::flow::Stall::until(|f| f.backlog() >= 4_000_000));
         // the stand-in's own buffer holds the whole stream: a host too busy to run the IN side for a while does not
         // make it drop (what is tried is the IN side's holding back, `held`, which only the budget decides)
-        let got = paced(flow, 8e6, 1.5, 64 << 20, 16_384, None);
+        let got = paced(flow, Stand::p4(16_384), 8e6, 1.5, 64 << 20, None);
         assert_eq!(got.dropped, 0, "{got:?}");
         assert_eq!((got.parts, got.lost, got.held), (1, 0, 0), "{got:?}");
         assert_eq!(got.wrong, 0, "{got:?}");
@@ -3321,7 +3442,7 @@ mod tests {
         // the spool held from its first job until the probe dropped a frame, and 1 MB made after the last drop: the
         // loss is always followed by data (a time's stall that began late let the probe drop only the stream's tail,
         // which no later position shows: dropped, and no loss)
-        let got = paced(flow, 8e6, 2.0, 256 << 10, 16_384, Some(1 << 20));
+        let got = paced(flow, Stand::p4(16_384), 8e6, 2.0, 256 << 10, Some(1 << 20));
         assert!(got.dropped > 0, "{got:?}");
         assert!(got.held > 0 && got.lost > 0 && got.parts > 1, "{got:?}");
         // the budget, and what the reader took into its own buffer at most (Link::recv: 8 MiB)
@@ -3342,13 +3463,59 @@ mod tests {
         let shape = format!("{:?}", flow.shape);
         let secs = num("BENCH_SECS", 30.0);
         // the P4's ring at 40 MB/s holds about 26 ms (oep-client-python's usb_stream)
-        let got = paced(flow, num("BENCH_MBPS", 40.0) * 1e6, secs, 1 << 20, 19_456, None);
+        let got = paced(
+            flow,
+            Stand::p4(19_456),
+            num("BENCH_MBPS", 40.0) * 1e6,
+            secs,
+            1 << 20,
+            None,
+        );
         println!(
             "{}",
             json!({"shape": shape, "secs": secs, "dropped": got.dropped, "parts": got.parts, "lost": got.lost,
                    "received": got.received, "held": got.held, "gap_max_ms": got.gap_max_ms,
                    "probe_gap_max_ms": got.probe_gap_max_ms, "flow": got.flow,
                    "peak_kb": got.peak_kb, "cpu": got.cpu, "wrong": got.wrong})
+        );
+    }
+
+    /// The stages after USB under a WeAct LA V2's stream (bench/notes/2026-11-24-rust-plan.ja.md §84): BENCH_LINES
+    /// (16: two bytes a sample; 8 or fewer: one) in 256 KiB transfers, BENCH_MBPS (400: 16 x 200 MS/s; 320: 16 x 160;
+    /// 200: 8 x 200; 0: as fast as the host takes it) for
+    /// BENCH_SECS (2), frames of BENCH_FRAME bytes (16384), the stand-in's buffer BENCH_RING MiB (64), the shape
+    /// from WIRESKEIN_CAPTURE_FLOW; one JSON line, with each thread's MB a CPU second (cargo test --release -p
+    /// wireskein-oep -- --ignored --nocapture la_v2_bench; WIRESKEIN_BENCH_DIR=/dev/shm for tmpfs).
+    #[test]
+    #[ignore]
+    fn la_v2_bench() {
+        let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let flow = std::sync::Arc::new(crate::flow::Flow::default());
+        let shape = format!("{:?}", flow.shape);
+        let secs = num("BENCH_SECS", 2.0);
+        let stand = Stand::la_v2(num("BENCH_LINES", 16.0) as usize, num("BENCH_FRAME", 16384.0) as usize);
+        let ring = (num("BENCH_RING", 64.0) as usize) << 20;
+        let got = paced(flow, stand, num("BENCH_MBPS", 400.0) * 1e6, secs, ring, None);
+        let mb = got.received as f64 / 1e6;
+        let per_cpu: Map<String, Value> = got
+            .cpu
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter_map(|(k, v)| {
+                v.as_f64()
+                    .filter(|&s| s > 0.0)
+                    .map(|s| (k.clone(), json!((mb / s).round())))
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({"shape": shape, "stand": format!("{stand:?}"), "secs": secs, "dropped": got.dropped,
+                   "parts": got.parts, "lost": got.lost, "received": got.received, "held": got.held,
+                   "mb_s": (mb / got.stream_s).round(), "stream_s": got.stream_s, "finish_s": got.finish_s,
+                   "most": {"queued": got.most[0], "behind": got.most[1], "pending": got.most[2]},
+                   "gap_max_ms": got.gap_max_ms, "probe_gap_max_ms": got.probe_gap_max_ms, "flow": got.flow,
+                   "peak_kb": got.peak_kb, "cpu": got.cpu, "sys": got.sys, "mb_per_cpu_s": per_cpu, "wrong": got.wrong})
         );
     }
 }

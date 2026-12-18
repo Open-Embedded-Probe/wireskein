@@ -128,41 +128,131 @@ fn gather16(x: u64) -> u64 {
 }
 
 /// Every line's bits of `n` samples of `width` bits (`column` for each position), the samples read once: for samples
-/// of whole bytes each 8 samples' byte lane is transposed at once (byte p of the result: bit p of the 8 samples), then
-/// each position's bytes taken out in one pass of its own (a stream's spool spent most of its time here, §42).
+/// of whole bytes each 8 samples' byte lanes are transposed at once (byte p of a lane's word: bit p of the 8 samples),
+/// a tile of `TILE` such words a lane kept, and each position's bytes taken out of its lane's tile in a row (a
+/// stream's spool spent most of its time here, §42; §84: a pass for each position over the whole of the lanes' words
+/// read each lane eight times from memory, a byte for each position at each 8 samples stored them all over).
 pub fn columns(data: &[u8], width: usize, positions: &[usize], n: usize) -> Vec<Vec<u8>> {
     if !(width == 8 || width == 16 || width == 32) || positions.iter().any(|&p| p >= width) {
         return positions.iter().map(|&p| column(data, width, p, n)).collect();
     }
     let b = width / 8;
     let whole = n / 8;
-    let mut lanes: Vec<Option<Vec<u64>>> = vec![None; b];
+    let mut used = [false; 4];
     for &p in positions {
-        let lane = p / 8;
-        if lanes[lane].is_none() {
-            lanes[lane] = Some(
-                (0..whole)
-                    .map(|k| transpose8(lane_word(data, k * 8 * b, b, lane)))
-                    .collect(),
-            );
-        }
+        used[p / 8] = true;
     }
-    let mut out: Vec<Vec<u8>> = positions
-        .iter()
-        .map(|&p| {
-            let t = lanes[p / 8].as_ref().expect("lane");
+    let mut out: Vec<Vec<u8>> = positions.iter().map(|_| vec![0u8; n.div_ceil(8)]).collect();
+    // 16 samples at a time with SSE2 where it is (every x86_64), for one or two bytes a sample
+    let first = wide::columns16(data, b, positions, n, &mut out) * 2;
+    let mut tile = [[0u64; TILE]; 4];
+    let mut k0 = first;
+    while k0 < whole {
+        let m = TILE.min(whole - k0);
+        for (lane, t) in tile.iter_mut().enumerate().take(b) {
+            if used[lane] {
+                for (j, w) in t[..m].iter_mut().enumerate() {
+                    *w = transpose8(lane_word(data, (k0 + j) * 8 * b, b, lane));
+                }
+            }
+        }
+        for (o, &p) in out.iter_mut().zip(positions) {
             let sh = 8 * (p % 8);
-            let mut o: Vec<u8> = t.iter().map(|x| (x >> sh) as u8).collect();
-            o.resize(n.div_ceil(8), 0);
-            o
-        })
-        .collect();
+            for (d, w) in o[k0..k0 + m].iter_mut().zip(&tile[p / 8][..m]) {
+                *d = (w >> sh) as u8;
+            }
+        }
+        k0 += m;
+    }
     for (o, &p) in out.iter_mut().zip(positions) {
         for i in whole * 8..n {
             o[i / 8] |= ((data[i * b + p / 8] >> (p % 8)) & 1) << (i % 8);
         }
     }
     out
+}
+
+/// The 8-sample words of a lane `columns` keeps at a time (8 KiB a lane: in the first cache).
+const TILE: usize = 1024;
+
+/// Each line's bits 16 samples at a time with SSE2 (x86_64, one or two bytes a sample): each byte lane's 16 bytes in a
+/// vector, its bit j of each byte gathered by a movemask (the vector doubled for the next bit), a tile of them kept
+/// and each position's taken out in a row (§84). -> the 16-sample blocks done.
+#[cfg(target_arch = "x86_64")]
+mod wide {
+    use std::arch::x86_64::*;
+
+    /// 16-sample blocks a tile.
+    const TILE: usize = 1024;
+
+    /// 16 bytes as a vector (two words: no pointer).
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn load(d: &[u8]) -> __m128i {
+        let lo = i64::from_le_bytes(d[0..8].try_into().expect("8"));
+        let hi = i64::from_le_bytes(d[8..16].try_into().expect("8"));
+        _mm_set_epi64x(hi, lo)
+    }
+
+    /// Bit j of each of the 16 bytes into bits[j] (byte i at bit i).
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn planes(mut v: __m128i, bits: &mut [u16]) {
+        for j in (0..8).rev() {
+            bits[j] = _mm_movemask_epi8(v) as u16;
+            v = _mm_add_epi8(v, v);
+        }
+    }
+
+    pub fn columns16(data: &[u8], b: usize, positions: &[usize], n: usize, out: &mut [Vec<u8>]) -> usize {
+        // SAFETY: SSE2 is part of every x86_64 (its baseline): the target feature is always there
+        unsafe { columns16_sse2(data, b, positions, n, out) }
+    }
+
+    #[target_feature(enable = "sse2")]
+    fn columns16_sse2(data: &[u8], b: usize, positions: &[usize], n: usize, out: &mut [Vec<u8>]) -> usize {
+        if b > 2 {
+            return 0;
+        }
+        let blocks = n / 16;
+        // a block's 16 bits of each bit position side by side (a row of 32 bytes: the stores in a row, not a
+        // plane apart, which put them all in two of the first cache's sets)
+        let mut tile = vec![[0u16; 16]; TILE];
+        let mask = _mm_set1_epi16(0x00FF);
+        let mut k0 = 0;
+        while k0 < blocks {
+            let m = TILE.min(blocks - k0);
+            for (j, row) in tile[..m].iter_mut().enumerate() {
+                let k = k0 + j;
+                if b == 1 {
+                    planes(load(&data[16 * k..]), &mut row[..8]);
+                } else {
+                    // each 16-bit sample's low bytes in one vector and high bytes in another, samples in order
+                    let (x, y) = (load(&data[32 * k..]), load(&data[32 * k + 16..]));
+                    let lo = _mm_packus_epi16(_mm_and_si128(x, mask), _mm_and_si128(y, mask));
+                    let hi = _mm_packus_epi16(_mm_srli_epi16(x, 8), _mm_srli_epi16(y, 8));
+                    planes(lo, &mut row[..8]);
+                    planes(hi, &mut row[8..]);
+                }
+            }
+            for (o, &p) in out.iter_mut().zip(positions) {
+                let (pairs, _) = o[2 * k0..2 * (k0 + m)].as_chunks_mut::<2>();
+                for (d, row) in pairs.iter_mut().zip(&tile[..m]) {
+                    *d = row[p].to_le_bytes();
+                }
+            }
+            k0 += m;
+        }
+        blocks
+    }
+}
+
+/// Elsewhere: none (the 8 x 8 transpose does them all).
+#[cfg(not(target_arch = "x86_64"))]
+mod wide {
+    pub fn columns16(_: &[u8], _: usize, _: &[usize], _: usize, _: &mut [Vec<u8>]) -> usize {
+        0
+    }
 }
 
 /// A line's bits (as `column` gives them) as its first level and the ticks it changes at (sample i at tick

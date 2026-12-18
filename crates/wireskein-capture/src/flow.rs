@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 /// 256 MiB).
 pub const BUDGET: u64 = 512 << 20;
 
+/// The spans the spool's pieces of work are counted in (`Flow::work_hist`), their upper ends in microseconds.
+pub const WORK_SPANS: [u64; 8] = [100, 300, 1_000, 3_000, 10_000, 30_000, 100_000, 300_000];
+
 /// A spool file's buffer: a channel's bits go to the disk this many bytes at a time.
 pub const FILE_BUFFER: usize = 1 << 20;
 
@@ -110,6 +113,10 @@ pub struct Flow {
     pub held_max_us: AtomicU64,
     /// the longest one piece of the spool's work took (its writes included), in microseconds
     pub work_max_us: AtomicU64,
+    /// how many of the spool's pieces of work took each span of `WORK_SPANS` (the last: longer), and all of
+    /// them together in microseconds
+    pub work_hist: [AtomicU64; WORK_SPANS.len() + 1],
+    pub work_total_us: AtomicU64,
     /// the longest one write to a file took, in microseconds
     pub write_max_us: AtomicU64,
     /// how long a stream written as it came took to make into its lines' bits after it ended, in microseconds
@@ -184,6 +191,8 @@ impl Flow {
             backlog_max: AtomicU64::new(0),
             held_max_us: AtomicU64::new(0),
             work_max_us: AtomicU64::new(0),
+            work_hist: Default::default(),
+            work_total_us: AtomicU64::new(0),
             split_us: AtomicU64::new(0),
             write_max_us: AtomicU64::new(0),
             hand_max_us: AtomicU64::new(0),
@@ -245,6 +254,15 @@ impl Flow {
         which.fetch_max(since.elapsed().as_micros() as u64, Ordering::Relaxed);
     }
 
+    /// One piece of the spool's work, from `since` to now: the longest, its span's count and the total.
+    pub fn worked(&self, since: Instant) {
+        let us = since.elapsed().as_micros() as u64;
+        self.work_max_us.fetch_max(us, Ordering::Relaxed);
+        self.work_total_us.fetch_add(us, Ordering::Relaxed);
+        let k = WORK_SPANS.iter().position(|&e| us < e).unwrap_or(WORK_SPANS.len());
+        self.work_hist[k].fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The counts for meta.probe.link (bytes and milliseconds).
     pub fn report(&self) -> serde_json::Value {
         let ms = |a: &AtomicU64| a.load(Ordering::Relaxed) as f64 / 1000.0;
@@ -256,6 +274,24 @@ impl Flow {
             "write_max_ms": ms(&self.write_max_us),
             "hand_max_ms": ms(&self.hand_max_us),
         });
+        let total = self.work_total_us.load(Ordering::Relaxed);
+        if total > 0 {
+            out["work_total_ms"] = serde_json::json!(total as f64 / 1000.0);
+            // "<0.1": the pieces under 0.1 ms, ..., ">=300": the rest
+            let mut hist = serde_json::Map::new();
+            for (k, a) in self.work_hist.iter().enumerate() {
+                let n = a.load(Ordering::Relaxed);
+                if n == 0 {
+                    continue;
+                }
+                let key = match WORK_SPANS.get(k) {
+                    Some(&e) => format!("<{}", e as f64 / 1000.0),
+                    None => format!(">={}", WORK_SPANS[WORK_SPANS.len() - 1] as f64 / 1000.0),
+                };
+                hist.insert(key, serde_json::json!(n));
+            }
+            out["work_hist_ms"] = serde_json::Value::Object(hist);
+        }
         let split = self.split_us.load(Ordering::Relaxed);
         if split > 0 {
             out["split_ms"] = serde_json::json!(split as f64 / 1000.0);

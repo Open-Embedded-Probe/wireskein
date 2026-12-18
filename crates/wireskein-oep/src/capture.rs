@@ -347,6 +347,14 @@ pub struct Push {
 }
 
 pub fn parse_push(frame: &[u8]) -> Result<Push> {
+    let (mut p, range) = parse_push_at(frame)?;
+    p.data = frame[range].to_vec();
+    Ok(p)
+}
+
+/// A data push read in place: its header and tail, and where its data is in `frame` (`data` left empty: a stream's
+/// collector hands the frame on as it is, §84).
+pub fn parse_push_at(frame: &[u8]) -> Result<(Push, std::ops::Range<usize>)> {
     if frame.len() < 13 {
         return Err(Error::Protocol("a data frame shorter than its header".into()));
     }
@@ -354,7 +362,8 @@ pub fn parse_push(frame: &[u8]) -> Result<Push> {
     let seq = u16::from_le_bytes([frame[3], frame[4]]);
     let position = u64::from_le_bytes(frame[5..13].try_into().expect("8"));
     let mut rd = Reader::new(&frame[13..]);
-    let data = rd.counted16()?.to_vec();
+    let n = rd.counted16()?.len();
+    let range = 15..15 + n;
     let tail = rd.tail()?;
     let generation = msg::first(&tail, 0x01)
         .filter(|g| g.len() == 4)
@@ -365,14 +374,17 @@ pub fn parse_push(frame: &[u8]) -> Result<Push> {
         start_ns: u64::from_le_bytes(v[12..20].try_into().expect("8")),
         start_uncertainty_ns: u32::from_le_bytes(v[20..24].try_into().expect("4")) as u64,
     });
-    Ok(Push {
-        fn_,
-        seq,
-        position,
-        data,
-        generation,
-        info,
-    })
+    Ok((
+        Push {
+            fn_,
+            seq,
+            position,
+            data: vec![],
+            generation,
+            info,
+        },
+        range,
+    ))
 }
 
 /// What configure is asked.
