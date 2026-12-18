@@ -287,7 +287,7 @@ fn kept_with_the_recording_and_read_elsewhere() {
     );
 }
 
-/// The starts of the items of the finest layer of each claim on `line`.
+/// The starts of the items of the finest layer (the most items) of each claim on `line`.
 fn items_on(s: &Session, line: &str) -> Vec<Tick> {
     let Some(a) = s.analysis() else { return vec![] };
     a.claims
@@ -295,7 +295,8 @@ fn items_on(s: &Session, line: &str) -> Vec<Tick> {
         .filter(|c| c.roles.iter().any(|(_, l)| l == line))
         .flat_map(|c| {
             c.layers
-                .last()
+                .iter()
+                .max_by_key(|l| l.len())
                 .map(|l| l.track.items().iter().map(|i| i.s).collect::<Vec<_>>())
         })
         .flatten()

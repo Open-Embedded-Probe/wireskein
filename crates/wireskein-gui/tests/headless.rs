@@ -1377,7 +1377,8 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     // (a taller window: in the short panel at the bottom right the row lies by the status bar)
     h.set_size(egui::vec2(1400.0, 1200.0));
     h.run_steps(3);
-    h.get_all_by_label("ACME Instruments Model One").next().unwrap().click();
+    // (the terminal's row: the results list shows the same line, its bus's first layer being its text lines)
+    h.get_all_by_label("ACME Instruments Model One").last().unwrap().click();
     h.run_steps(2);
     // (the rows in view: the terminal followed the waveform to its centre)
     assert!(h.state().s.terminal(term).unwrap().selected.is_some());

@@ -275,7 +275,9 @@ impl Track {
         k.checked_sub(1).map(|k| self.bad[k] as usize)
     }
 
-    /// The track laid out for a view; `char_px` the width of a character, to tell which text fits.
+    /// The track laid out for a view; `char_px` the width of a character, to tell which text fits. An item under
+    /// 2 px with no other near it (an event at an instant: a START, a STOP) stays itself, a bare box of 1 px, so
+    /// its tip and its row are there.
     pub fn layout(&self, vp: &Viewport, char_px: f32, out: &mut Vec<AnnShape>) {
         out.clear();
         let t0 = vp.t0.floor() as Tick;
@@ -286,9 +288,21 @@ impl Track {
             self.layout_dense(vp, out);
             return;
         }
-        let mut busy: Option<(f32, f32, u32, Status, Tally)> = None;
-        let flush = |busy: &mut Option<(f32, f32, u32, Status, Tally)>, out: &mut Vec<AnnShape>| {
-            if let Some((a, b, n, st, tally)) = busy.take() {
+        // (x0, x1, count, worst status, tally, the first item's index)
+        type Run = (f32, f32, u32, Status, Tally, u32);
+        let mut busy: Option<Run> = None;
+        let flush = |busy: &mut Option<Run>, out: &mut Vec<AnnShape>| {
+            if let Some((a, b, n, st, tally, first)) = busy.take() {
+                if n == 1 {
+                    out.push(AnnShape::Box {
+                        x0: a,
+                        x1: b,
+                        idx: first,
+                        fit: Fit::None,
+                        status: st,
+                    });
+                    return;
+                }
                 out.push(AnnShape::Busy {
                     x0: a,
                     x1: b,
@@ -307,7 +321,7 @@ impl Track {
             let x1 = vp.x_of(it.e as f64).min(width + 1.0);
             if x1 - x0 < 2.0 {
                 match &mut busy {
-                    Some((_, bx1, n, st, tally)) if x0 <= *bx1 + 1.0 => {
+                    Some((_, bx1, n, st, tally, _)) if x0 <= *bx1 + 1.0 => {
                         *bx1 = bx1.max(x1.max(x0 + 1.0));
                         *n += 1;
                         *st = (*st).max(it.status);
@@ -315,7 +329,7 @@ impl Track {
                     }
                     _ => {
                         flush(&mut busy, out);
-                        busy = Some((x0, x1.max(x0 + 1.0), 1, it.status, Tally::of(it.status)));
+                        busy = Some((x0, x1.max(x0 + 1.0), 1, it.status, Tally::of(it.status), i as u32));
                     }
                 }
                 continue;

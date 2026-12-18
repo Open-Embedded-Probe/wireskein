@@ -256,6 +256,25 @@ fn scalar(v: &Value) -> Option<String> {
     }
 }
 
+/// An item's text as `item_text` writes it, with the document's tick rate (None: not known) to write what is in
+/// ticks as a time: a UART's bit time with its baud.
+pub fn item_text_at(it: &Value, rate: Option<f64>) -> (String, String) {
+    if let (Some(u), Some(r)) = (
+        it.get("unit_samples").and_then(|v| v.as_f64()).filter(|u| *u > 0.0),
+        rate.filter(|r| *r > 0.0),
+    ) && it
+        .as_object()
+        .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "s" | "e" | "unit_samples")))
+    {
+        let baud = (r / u).round();
+        return (
+            format!("1 bit = {} · {baud} baud", crate::time::fmt_time(u / r)),
+            format!("{baud} Bd"),
+        );
+    }
+    item_text(it)
+}
+
 /// The full and short text of an item: a bus transaction as a viewer writes it, a byte, a bit, else its fields.
 pub fn item_text(it: &Value) -> (String, String) {
     // a message's own text (a protocol table's, docs/extending.md §3)
@@ -338,11 +357,44 @@ pub fn item_text(it: &Value) -> (String, String) {
         let short = format!("{}{} {:X}", &port[..1.min(port.len())], rnw, a * 4);
         return (s, short);
     }
+    // a START / STOP framing's event ({"s", "kind": "S" | "Sr" | "P"}): its name, not "kind=P"
+    if let (Some(k), true) = (it.get("kind").and_then(|v| v.as_str()), only(&["kind"])) {
+        let full = match k {
+            "S" => "START",
+            "Sr" => "repeated START",
+            "P" => "STOP",
+            x => x,
+        };
+        return (full.to_string(), k.to_string());
+    }
+    // a clocked reading's frame ({"s", "e", "bits"}): its length
+    if let (Some(n), true) = (it.get("bits").and_then(|v| v.as_u64()), only(&["bits"])) {
+        return (format!("{n} bits"), format!("{n}b"));
+    }
+    // a word of a data line ({"s", "e", "pin", "value"}): the line and the value in hex
+    if let (Some(p), Some(v), true) = (
+        it.get("pin").and_then(|v| v.as_str()),
+        it.get("value").and_then(|v| v.as_u64()),
+        only(&["pin", "value"]),
+    ) {
+        return (format!("{p} 0x{v:02x}"), format!("{v:02x}"));
+    }
+    // a stretch a UART read at one bit time ({"s", "e", "unit_samples"}): the bit time in ticks (the rate turns it
+    // into a time and a baud: `item_text_at`)
+    if let (Some(u), true) = (it.get("unit_samples").and_then(|v| v.as_f64()), only(&["unit_samples"])) {
+        return (format!("1 bit = {u:.2} ticks"), format!("{u:.1}"));
+    }
     let mut parts = vec![];
     let mut short = String::new();
     if let Some(o) = it.as_object() {
+        // the reading's own measures (a clock's period, an SCL's low time) are in the row, not in its text, while
+        // there is anything else to say
+        let measure = |k: &str| k.ends_with("_ns") || k.ends_with("_ticks") || k.ends_with("_samples");
+        let other = o
+            .iter()
+            .any(|(k, v)| !matches!(k.as_str(), "s" | "e") && !measure(k) && scalar(v).is_some());
         for (k, v) in o {
-            if matches!(k.as_str(), "s" | "e") {
+            if matches!(k.as_str(), "s" | "e") || (other && measure(k)) {
                 continue;
             }
             if let Some(x) = scalar(v) {
@@ -393,6 +445,23 @@ fn tick_of(v: Option<&Value>) -> Option<Tick> {
 
 /// A layer from its rows (any order): the track sorted by start, the rows in the track's order.
 pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
+    layer_with(name, items, &Ends::Next, None)
+}
+
+/// Where an item the document gives no end ("e") ends.
+pub enum Ends {
+    /// at the next item's start (a layer whose items follow on)
+    Next,
+    /// where it starts: an event at an instant (a START or a STOP)
+    Instant,
+    /// this many ticks after its start (a UART's character: its frame, start bit to stop bit), never past the next
+    /// item's start
+    After(Box<dyn Fn(Tick) -> f64>),
+}
+
+/// A layer from its rows as `layer_of` makes it, the items without an end ended as `ends` says, their text written
+/// with the document's tick rate (`item_text_at`).
+pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>) -> Layer {
     let mut columns: Vec<String> = vec![];
     for it in items.iter().take(2000) {
         if let Some(o) = it.as_object() {
@@ -409,10 +478,17 @@ pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
     let mut tr = Vec::with_capacity(items.len());
     for (i, it) in items.iter().enumerate() {
         let s = starts[i];
-        // its end (inclusive in the document), or the next one's start
+        // its end (inclusive in the document), else as `ends` says
         let e = tick_of(it.get("e")).map(|e| e + 1).unwrap_or_else(|| {
-            let next = starts.get(i + 1).copied().unwrap_or(s + 1);
-            if next > s { next } else { s + 1 }
+            let next = starts.get(i + 1).copied().filter(|n| *n > s);
+            match ends {
+                Ends::Next => next.unwrap_or(s + 1),
+                Ends::Instant => s + 1,
+                Ends::After(len) => {
+                    let e = s + (len(s).round() as Tick).max(1);
+                    next.map_or(e, |n| e.min(n))
+                }
+            }
         });
         let has = |k: &str| {
             it.get(k)
@@ -421,7 +497,7 @@ pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
         restored += has("restored") as usize;
         repaired += has("repaired") as usize;
         incomplete += (it.get("complete") == Some(&Value::Bool(false))) as usize;
-        let (full, short) = item_text(it);
+        let (full, short) = item_text_at(it, rate);
         tr.push((
             Item {
                 s,
@@ -461,6 +537,69 @@ pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
         restored,
         repaired,
         incomplete,
+    }
+}
+
+/// The layers a reading frames its content with (a UART's stretches at one bit time and its breaks, a clocked
+/// reading's frames, words and bits, I2C's START and STOP events): shown under what was read, the first left out
+/// when fewer layers are shown (`Layout::ann_layers`).
+pub const FRAMING_LAYERS: [&str; 6] = ["blocks", "breaks", "conditions", "frames", "words", "bits"];
+
+/// Where a layer of a claim goes among its layers, first first: 0 a device's or a table's messages, 1 the
+/// protocol's final reading (`wireskein_analysis::final_layers`: I2C's transactions, a UART's text lines and
+/// bytes), 2 the others, 3 the reading's framing (`FRAMING_LAYERS`).
+pub fn layer_rank(protocol: &str, name: &str) -> u8 {
+    if wireskein_analysis::final_layers(protocol).contains(&name) {
+        1
+    } else if FRAMING_LAYERS.contains(&name) {
+        3
+    } else {
+        2
+    }
+}
+
+/// How a layer's items without an end end: a UART's characters and bytes after their frame (start bit, data
+/// bits, parity, stop bits: its `L` bits at the bit time of the stretch they are in, else at its baud), I2C's
+/// START and STOP events at their instant, the others at the next item's start.
+fn ends_of(
+    protocol: &str,
+    layer: &str,
+    lay: &serde_json::Map<String, Value>,
+    params: &Value,
+    rate: Option<f64>,
+) -> Ends {
+    match (protocol, layer) {
+        (_, "conditions") => Ends::Instant,
+        ("uart", "chars" | "bytes") => {
+            let bits = params["L"].as_f64().filter(|l| *l > 0.0).unwrap_or(10.0);
+            let blocks: Vec<(f64, f64, f64)> = lay
+                .get("blocks")
+                .and_then(|b| b.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|b| Some((b["s"].as_f64()?, b["e"].as_f64()?, b["unit_samples"].as_f64()?)))
+                .filter(|b| b.2 > 0.0)
+                .collect();
+            let unit = match (params["baud"].as_f64(), rate) {
+                (Some(b), Some(r)) if b > 0.0 && r > 0.0 => Some(r / b),
+                _ => None,
+            };
+            if blocks.is_empty() && unit.is_none() {
+                return Ends::Next;
+            }
+            Ends::After(Box::new(move |s| {
+                let s = s as f64;
+                let u = blocks
+                    .iter()
+                    .find(|b| b.0 <= s && s <= b.1)
+                    .map(|b| b.2)
+                    .or(unit)
+                    .or(blocks.first().map(|b| b.2))
+                    .unwrap_or(1.0);
+                bits * u
+            }))
+        }
+        _ => Ends::Next,
     }
 }
 
@@ -558,18 +697,28 @@ fn claim_of(
         .or(roles.last())
         .map(|(_, n)| n.clone());
     let anchor = anchor_name.and_then(|n| line_names.iter().position(|x| *x == n));
-    let mut layers: Vec<Layer> = vec![];
+    let protocol = c["protocol"].as_str().unwrap_or("?");
+    // a document without its rate (a part's analysis run apart): a UART's baud is its rate over its first
+    // stretch's bit time, so they give the rate back
+    let rate = rate.or_else(|| {
+        let u = c["layers"]["blocks"][0]["unit_samples"].as_f64()?;
+        let b = c["params"]["baud"].as_f64()?;
+        (u > 0.0 && b > 0.0).then_some(u * b)
+    });
+    // each layer with its rank (`layer_rank`)
+    let mut layers: Vec<(u8, Layer)> = vec![];
     for key in layers_of {
         if let Some(o) = c[*key].as_object() {
             for (k, v) in o {
                 if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
-                    layers.push(layer_of(k, rows));
+                    let ends = ends_of(protocol, k, o, &c["params"], rate);
+                    layers.push((layer_rank(protocol, k), layer_with(k, rows, &ends, rate)));
                 } else if let Some(rows) = text_lines(o, &c["params"], rate).filter(|_| k == "lines") {
                     // a UART's text lines, timed by its bytes
-                    layers.push(layer_of(k, rows));
+                    layers.push((layer_rank(protocol, k), layer_of(k, rows)));
                 } else if let Some(rows) = v.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
                     // a protocol of one's own's messages (a table's: `drafts`, `wireskein --definitions`)
-                    layers.push(layer_of(k, rows));
+                    layers.push((0, layer_of(k, rows)));
                 } else if k == "devices"
                     && let Some(a) = v.as_array()
                 {
@@ -577,7 +726,7 @@ fn claim_of(
                     for d in a {
                         let name = d["device"].as_str().unwrap_or("device");
                         if let Some(rows) = d.get("messages").and_then(rows_of).filter(|r| !r.is_empty()) {
-                            layers.push(layer_of(name, rows));
+                            layers.push((0, layer_of(name, rows)));
                         }
                     }
                 }
@@ -587,10 +736,12 @@ fn claim_of(
             }
         }
     }
+    // what was read first (a device's messages, the final reading), the reading's own framing last; of a rank,
     // coarse first: fewer items
-    layers.sort_by_key(|l| l.len());
+    layers.sort_by_key(|(rank, l)| (*rank, l.len()));
+    let layers = layers.into_iter().map(|(_, l)| l).collect();
     Claim {
-        protocol: c["protocol"].as_str().unwrap_or("?").into(),
+        protocol: protocol.into(),
         verdict,
         score: c["score"].as_f64().unwrap_or(0.0),
         roles,
@@ -744,8 +895,9 @@ mod tests {
         assert_eq!(c.anchor, Some(1));
         assert_eq!(c.verdict, Verdict::Likely);
         let names: Vec<&str> = c.layers.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["frames", "transactions", "bits"]);
-        let tr = &c.layers[1];
+        // what was read first (the final reading), the reading's framing after it
+        assert_eq!(names, ["transactions", "frames", "bits"]);
+        let tr = &c.layers[0];
         assert_eq!(tr.track.text(0), "W 0x50 0a 0b");
         assert_eq!(tr.track.item(1).status, Status::Note);
         assert_eq!(tr.track.item(0).e, 200);
@@ -753,7 +905,7 @@ mod tests {
         assert_eq!(c.layers[2].value(1)["bit"], json!(0));
         let conf = c.confidence();
         assert_eq!((conf.unread, conf.restored), (1, 1));
-        assert_eq!(c.layers[0].track.item(0).status, Status::Warn);
+        assert_eq!(c.layers[1].track.item(0).status, Status::Warn);
         // the summary's items: the result final mode gives (an I2C's transactions), not every layer
         assert_eq!(c.items, [("transactions".to_string(), 2)].into_iter().collect());
     }
