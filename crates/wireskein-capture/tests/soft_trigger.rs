@@ -49,7 +49,7 @@ fn windows(a: &Acquired, lines: &[usize]) -> Vec<(i64, u64, i64)> {
             let Chan::Bits { data, n, .. } = c else { panic!("bits") };
             let bytes = match data {
                 Data::Mem(b) => b.clone(),
-                Data::File(f) => std::fs::read(f).unwrap(),
+                d => d.bytes().unwrap(),
             };
             for i in 0..*n as usize {
                 let want = ((t0 + i as u64) >> k) as u8 & 1;

@@ -474,11 +474,9 @@ fn run(
     // what to measure and the pass conditions, as the app keeps them in a capture (view/hints.json,
     // view/conditions.json)
     let extras = preset.map(wireskein_view::plan::entry_files).unwrap_or_default();
-    // a stream's files removed as its record is put together (§85): the room for them and the record is not
-    // taken twice
-    let written = wireskein_capture::to_capture_spending(&got, &extra)
-        .map_err(|e| err_text(&e))
-        .and_then(|cap| wireskein_io::write::write(out, &cap, &extras));
+    // a stream's files made into the record on disk a piece at a time and removed as they are (§85, §86): the room
+    // for them and the record is not taken twice, nor the record held in memory
+    let written = wireskein_capture::write_spending(&got, out, &extra, &extras).map_err(|e| err_text(&e));
     if let Some(d) = &got.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }

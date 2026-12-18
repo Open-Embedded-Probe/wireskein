@@ -41,5 +41,5 @@ pub use error::{Error, Result};
 pub use live::{Live, LiveQueue};
 pub use parts::{Acquired, AnalogChan, Chan, Data, Loss, Part};
 pub use request::{Mode, Request};
-pub use save::{fmt_g, to_capture, to_capture_spending, to_doc};
+pub use save::{fmt_g, to_capture, to_capture_spending, to_doc, write_spending};
 pub use source::Registry;

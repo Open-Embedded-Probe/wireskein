@@ -12,8 +12,9 @@
 use crate::j::J;
 use crate::{Analog, Capture, Events, Line, Part, jd};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
@@ -180,10 +181,159 @@ fn events_data(
     Ok(out)
 }
 
+/// A line's bits kept on disk (a stream's, as wireskein-capture keeps them): sample i at bit i % 8 of byte i / 8 of
+/// its files read end to end (each a whole number of bytes), `n` samples (bytes past the files read as 0, as
+/// `packed_edges` reads past its slice). Written by [`write_wireskein_disk`] a piece at a time, neither its bits nor
+/// its changes held in memory; `spend`: each file removed as soon as it is read through for the last time, so the
+/// files and the record do not take their room side by side (rust plan notes §86).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BitsOnDisk {
+    pub files: Vec<PathBuf>,
+    pub n: u64,
+    pub spend: bool,
+}
+
+/// The bytes of a line on disk read at a time.
+const DISK_PIECE: usize = 1 << 20;
+
+/// A line's files read end to end as one run of bytes (zeros past them), each removed once read through when spent.
+struct Cat<'a> {
+    files: &'a [PathBuf],
+    i: usize,
+    f: Option<std::fs::File>,
+    spend: bool,
+}
+
+impl<'a> Cat<'a> {
+    fn new(files: &'a [PathBuf], spend: bool) -> Cat<'a> {
+        Cat {
+            files,
+            i: 0,
+            f: None,
+            spend,
+        }
+    }
+
+    fn err(&self, e: std::io::Error) -> String {
+        match self.files.get(self.i) {
+            Some(p) => format!("{}: {e}", p.display()),
+            None => e.to_string(),
+        }
+    }
+
+    /// `buf` filled: the files' next bytes, zeros past their end.
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        use std::io::Read;
+        let mut got = 0;
+        while got < buf.len() {
+            if self.f.is_none() {
+                let Some(p) = self.files.get(self.i) else {
+                    buf[got..].fill(0);
+                    return Ok(());
+                };
+                self.f = Some(std::fs::File::open(p).map_err(|e| self.err(e))?);
+            }
+            let r = self.f.as_mut().expect("open").read(&mut buf[got..]);
+            match r {
+                Ok(0) => {
+                    // closed before it is removed (Windows does not remove an open file)
+                    self.f = None;
+                    if self.spend {
+                        let _ = std::fs::remove_file(&self.files[self.i]);
+                    }
+                    self.i += 1;
+                }
+                Ok(r) => got += r,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(self.err(e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The files not read through removed too (when spent).
+    fn end(mut self) {
+        self.f = None;
+        if self.spend {
+            for p in &self.files[self.i.min(self.files.len())..] {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+}
+
+/// The level of sample 0 of `n` samples read from `cat` (0 when there are none, as `packed_edges`), `f(k)` called
+/// for each change in order (sample k differs from sample k - 1); stops early when `f` returns false.
+fn each_change(cat: &mut Cat, n: u64, mut f: impl FnMut(u64) -> bool) -> Result<u8, String> {
+    if n == 0 {
+        return Ok(0);
+    }
+    let mut buf = vec![0u8; DISK_PIECE];
+    let (mut at, mut first) = (0u64, 0u8);
+    // the last sample before the word (None: the first word, whose sample 0 is no change)
+    let mut prev: Option<u64> = None;
+    while at < n {
+        let bytes = (n - at).div_ceil(8).min(DISK_PIECE as u64) as usize;
+        cat.fill(&mut buf[..bytes])?;
+        if at == 0 {
+            first = buf[0] & 1;
+        }
+        for (i, c) in buf[..bytes].chunks(8).enumerate() {
+            let w = match <[u8; 8]>::try_from(c) {
+                Ok(a) => u64::from_le_bytes(a),
+                Err(_) => {
+                    let mut a = [0u8; 8];
+                    a[..c.len()].copy_from_slice(c);
+                    u64::from_le_bytes(a)
+                }
+            };
+            let base = at + 64 * i as u64;
+            let mut d = w ^ ((w << 1) | prev.unwrap_or(w & 1));
+            if n - base < 64 {
+                d &= (1u64 << (n - base)) - 1;
+            }
+            prev = Some(w >> 63);
+            while d != 0 {
+                if !f(base + d.trailing_zeros() as u64) {
+                    return Ok(first);
+                }
+                d &= d - 1;
+            }
+        }
+        at += 8 * bytes as u64;
+    }
+    Ok(first)
+}
+
+/// The bytes of a varint of `x` (`events_data`).
+fn varint_len(mut x: u64) -> u64 {
+    let mut k = 1;
+    while x > 0x7F {
+        x >>= 7;
+        k += 1;
+    }
+    k
+}
+
+/// A stored channel's data: in memory, or a line's bits on disk made into the entry as it is written.
+enum Data {
+    Mem(Vec<u8>),
+    Disk(DiskData),
+}
+
+/// A line on disk as its entry: `n` samples (the first of them from the files, the last of those held after), as
+/// its events (from `start`) or as its bits, `len` bytes.
+struct DiskData {
+    src: BitsOnDisk,
+    n: u64,
+    events: Option<u8>,
+    len: u64,
+}
+
 /// One stored channel: its header entry and its data.
 struct Entry {
     head: J,
-    data: Vec<u8>,
+    data: Data,
     /// the tick just after it (None: analog, its end from the tick)
     end: i64,
     step: i64,
@@ -213,7 +363,7 @@ fn logic_entry(l: &Line, n_ticks: i64, prefix: &str) -> Result<Entry, String> {
             "n" => n, "step" => 1, "phase" => l.phase, "start_level" => start as i64, "events" => ks.len()};
             return Ok(Entry {
                 head: with_acq(head, &l.acquisition),
-                data,
+                data: Data::Mem(data),
                 end: l.phase + n,
                 step: 1,
                 logic: true,
@@ -231,11 +381,290 @@ fn logic_entry(l: &Line, n_ticks: i64, prefix: &str) -> Result<Entry, String> {
     "step" => l.step, "phase" => l.phase};
     Ok(Entry {
         head: with_acq(head, &l.acquisition),
-        data,
+        data: Data::Mem(data),
         end: l.phase + n * l.step,
         step: l.step,
         logic: true,
     })
+}
+
+/// The events of a line on disk kept in memory as they are counted, up to this many bytes (`count_changes`): a
+/// line of few changes (a DUT's) is then read once, not twice.
+const EVENTS_KEPT: u64 = 1 << 20;
+
+/// A line on disk counted as events (`count_changes`): its level at sample 0, its changes, the events' bytes, and
+/// those bytes when they are no more than EVENTS_KEPT.
+struct Count {
+    start: u8,
+    ks: u64,
+    len: u64,
+    kept: Option<Vec<u8>>,
+}
+
+/// One event (a change at sample `k` after one at `prev`, to `level`) as `events_data` writes it.
+fn push_event(out: &mut Vec<u8>, k: u64, prev: i64, level: u8) {
+    let mut gap = (k as i64 - prev - 1) as u64;
+    loop {
+        out.push((gap & 0x7F) as u8 | if gap > 0x7F { 0x80 } else { 0 });
+        gap >>= 7;
+        if gap == 0 {
+            break;
+        }
+    }
+    out.push((level << 7) | 1);
+}
+
+/// A line on disk of a part of `n_ticks` as events, if its changes are few enough (`logic_entry`: changes * 3 <
+/// n / 8), counted once through its files and stopped as soon as they come to too many (None).
+fn count_changes(src: &BitsOnDisk, n_ticks: i64) -> Result<Option<Count>, String> {
+    let n = n_ticks.max(0) as u64;
+    let limit = n / 8;
+    let (mut ks, mut len, mut prev) = (0u64, 0u64, -1i64);
+    let (mut kept, mut level) = (Some(vec![]), None::<u8>);
+    let start = each_change(&mut Cat::new(&src.files, false), n.min(src.n), |k| {
+        ks += 1;
+        if ks * 3 >= limit {
+            return false;
+        }
+        len += varint_len((k as i64 - prev - 1) as u64) + 1;
+        if len > EVENTS_KEPT {
+            kept = None;
+        }
+        if let Some(out) = kept.as_mut() {
+            // the level after the change: sample k's, the opposite of the one before it
+            let lv = level.map_or(1, |l| l ^ 1);
+            level = Some(lv);
+            push_event(out, k, prev, lv);
+        }
+        prev = k as i64;
+        true
+    })?;
+    if ks * 3 >= limit {
+        return Ok(None);
+    }
+    // the levels were reckoned from 0: from the start level, every one the other way
+    if start == 1
+        && let Some(out) = kept.as_mut()
+    {
+        let mut i = 0;
+        while i < out.len() {
+            while out[i] & 0x80 != 0 {
+                i += 1;
+            }
+            out[i + 1] ^= 0x80;
+            i += 2;
+        }
+    }
+    Ok(Some(Count { start, ks, len, kept }))
+}
+
+/// `count_changes` of each of a part's lines on disk of step 1 (by their index in `lines`), on as many threads as
+/// the host's CPUs (at most 4): each line's files are read through on their own.
+fn count_all(lines: &[(&Line, &BitsOnDisk)], n_ticks: i64) -> Result<Vec<Option<Count>>, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let todo: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].0.step == 1).collect();
+    type Got = Option<Result<Option<Count>, String>>;
+    let got: Vec<std::sync::Mutex<Got>> = (0..lines.len()).map(|_| std::sync::Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        loop {
+            let j = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&i) = todo.get(j) else { return };
+            let r = count_changes(lines[i].1, n_ticks);
+            let failed = r.is_err();
+            *got[i].lock().expect("count") = Some(r);
+            if failed {
+                next.store(todo.len(), Ordering::Relaxed);
+                return;
+            }
+        }
+    };
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4)
+        .min(todo.len());
+    if threads <= 1 {
+        work();
+    } else {
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(work);
+            }
+        });
+    }
+    got.into_iter()
+        .map(|m| m.into_inner().expect("count").unwrap_or(Ok(None)))
+        .collect()
+}
+
+/// A line whose bits are on disk (`src`; the line's own initial level and changes unused) as `logic_entry` makes it
+/// of them: as events when `count` (`count_changes`) found them few enough, else as bits; the entry's data made as
+/// it is written (`put_disk`).
+fn disk_entry(l: &Line, src: &BitsOnDisk, n_ticks: i64, prefix: &str, count: Option<Count>) -> Result<Entry, String> {
+    if l.phase != 0 || l.reduction.is_some() || l.step < 1 {
+        return Err(format!(
+            "{}: a line on disk has phase 0, step 1 or more and no reduction",
+            l.name
+        ));
+    }
+    if l.step == 1 {
+        let n = n_ticks.max(0);
+        if let Some(Count { start, ks, len, kept }) = count {
+            let head = jd! {"name" => l.name.as_str(), "file" => format!("{prefix}.events"), "encoding" => "events",
+            "n" => n, "step" => 1, "phase" => 0, "start_level" => start as i64, "events" => ks as i64};
+            let data = match kept {
+                // its events in hand: its files no longer needed
+                Some(events) => {
+                    Cat::new(&src.files, src.spend).end();
+                    Data::Mem(events)
+                }
+                None => Data::Disk(DiskData {
+                    src: src.clone(),
+                    n: n as u64,
+                    events: Some(start),
+                    len,
+                }),
+            };
+            return Ok(Entry {
+                head: with_acq(head, &l.acquisition),
+                data,
+                end: n,
+                step: 1,
+                logic: true,
+            });
+        }
+    }
+    let n = (n_ticks + l.step - 1).div_euclid(l.step).max(0);
+    let head = jd! {"name" => l.name.as_str(), "file" => format!("{prefix}.bits"), "encoding" => "bits", "n" => n,
+    "step" => l.step, "phase" => 0};
+    Ok(Entry {
+        head: with_acq(head, &l.acquisition),
+        data: Data::Disk(DiskData {
+            src: src.clone(),
+            n: n as u64,
+            events: None,
+            len: (n as u64).div_ceil(8),
+        }),
+        end: n * l.step,
+        step: l.step,
+        logic: true,
+    })
+}
+
+/// An entry's data as it is made, a piece at a time, into the zip: its first MiB kept until the entry's method is
+/// chosen by it (`data_opts_of`), the rest written as it comes.
+struct Put<'z, W: std::io::Write + std::io::Seek> {
+    z: &'z mut ZipWriter<W>,
+    name: &'z str,
+    len: u64,
+    head: Option<Vec<u8>>,
+}
+
+impl<W: std::io::Write + std::io::Seek> Put<'_, W> {
+    fn put(&mut self, b: &[u8]) -> Result<(), String> {
+        match self.head.as_mut() {
+            Some(h) => {
+                h.extend_from_slice(b);
+                if (h.len() as u64) >= self.len.min(TRY_BYTES as u64) && !h.is_empty() {
+                    self.start()?;
+                }
+                Ok(())
+            }
+            None => self.z.write_all(b).map_err(zip_err),
+        }
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        if let Some(h) = self.head.take() {
+            self.z
+                .start_file(self.name, data_opts_of(&h[..h.len().min(TRY_BYTES)], self.len))
+                .map_err(zip_err)?;
+            self.z.write_all(&h).map_err(zip_err)?;
+        }
+        Ok(())
+    }
+}
+
+/// A line on disk made into its entry as it is written (as `events_data` or `sample_levels` make it of the line's
+/// changes), DISK_PIECE bytes at a time; its files removed as they are read through when spent.
+fn put_disk<W: std::io::Write + std::io::Seek>(z: &mut ZipWriter<W>, name: &str, d: &DiskData) -> Result<(), String> {
+    let mut out = Put {
+        z,
+        name,
+        len: d.len,
+        head: Some(vec![]),
+    };
+    let mut cat = Cat::new(&d.src.files, d.src.spend);
+    // samples from the files; past them the last one's level holds (`sample_levels`)
+    let m = d.n.min(d.src.n);
+    match d.events {
+        Some(start) => {
+            let (mut buf, mut prev, mut level) = (Vec::with_capacity(DISK_PIECE + 16), -1i64, start);
+            let mut failed = None;
+            each_change(&mut cat, m, |k| {
+                level ^= 1;
+                push_event(&mut buf, k, prev, level);
+                prev = k as i64;
+                if buf.len() >= DISK_PIECE {
+                    if let Err(e) = out.put(&buf) {
+                        failed = Some(e);
+                        return false;
+                    }
+                    buf.clear();
+                }
+                true
+            })?;
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            out.put(&buf)?;
+        }
+        None => {
+            let mut buf = vec![0u8; DISK_PIECE];
+            let whole = m / 8;
+            let mut level = 0u8;
+            let mut at = 0u64;
+            while at < whole {
+                let k = (whole - at).min(DISK_PIECE as u64) as usize;
+                cat.fill(&mut buf[..k])?;
+                level = buf[k - 1] >> 7;
+                out.put(&buf[..k])?;
+                at += k as u64;
+            }
+            let total = d.n.div_ceil(8);
+            let mut tail = vec![];
+            if !m.is_multiple_of(8) {
+                // the byte holding the files' last samples, the rest of it (to n) at the last one's level
+                let mut b = [0u8];
+                cat.fill(&mut b)?;
+                let r = (m % 8) as u32;
+                level = (b[0] >> (r - 1)) & 1;
+                let mut v = b[0] & ((1u8 << r) - 1);
+                for i in r..(d.n - 8 * whole).min(8) as u32 {
+                    v |= level << i;
+                }
+                tail.push(v);
+            }
+            let fill = if level == 1 { 0xFF } else { 0 };
+            let mut left = total - whole - tail.len() as u64;
+            while left > 0 || !tail.is_empty() {
+                let k = left.min(DISK_PIECE as u64) as usize;
+                tail.resize(tail.len() + k, fill);
+                left -= k as u64;
+                if left == 0 && !d.n.is_multiple_of(8) && total > whole + !m.is_multiple_of(8) as u64 {
+                    // the last byte: no samples past n
+                    let last = tail.len() - 1;
+                    tail[last] &= (1u8 << (d.n % 8)) - 1;
+                }
+                out.put(&tail)?;
+                tail.clear();
+            }
+        }
+    }
+    out.start()?;
+    cat.end();
+    Ok(())
 }
 
 /// A line kept as its changes at a coarser step: `events`, or a `change_latch` one as its intervals (Python's
@@ -273,7 +702,7 @@ fn events_entry(t: &Events, prefix: &str) -> Result<Entry, String> {
         "start_level" => t.start_level as i64};
         return Ok(Entry {
             head: with_acq(head, &t.acquisition),
-            data,
+            data: Data::Mem(data),
             end,
             step: t.step,
             logic: true,
@@ -285,7 +714,7 @@ fn events_entry(t: &Events, prefix: &str) -> Result<Entry, String> {
     "events" => t.quanta.len()};
     Ok(Entry {
         head: with_acq(head, &t.acquisition),
-        data,
+        data: Data::Mem(data),
         end,
         step: t.step,
         logic: true,
@@ -345,7 +774,7 @@ fn analog_entry(a: &Analog, tick: (i64, i64), prefix: &str) -> Result<Entry, Str
     }
     Ok(Entry {
         head: with_acq(head, &a.acquisition),
-        data: analog_bytes(a)?,
+        data: Data::Mem(analog_bytes(a)?),
         end: analog_end(a, tick),
         step: 1,
         logic: false,
@@ -364,12 +793,17 @@ fn opts(method: CompressionMethod, level: Option<i64>, large: bool) -> SimpleFil
 /// nothing). Level 2: zip 9's deflate is zlib-rs, whose level 1 is its quick method (a counter's lines twice the size
 /// of miniz's level 1); at 2, the 12 largest files of tests/data come to 70 % of zip 2's level 1, in less time.
 fn data_opts(data: &[u8]) -> SimpleFileOptions {
-    let large = data.len() as u64 >= 1 << 31;
-    if data.len() < TRY_BYTES {
+    data_opts_of(&data[..data.len().min(TRY_BYTES)], data.len() as u64)
+}
+
+/// The same of data of `len` bytes that begins with `head` (its first TRY_BYTES, or all of it).
+fn data_opts_of(head: &[u8], len: u64) -> SimpleFileOptions {
+    let large = len >= 1 << 31;
+    if len < TRY_BYTES as u64 {
         return opts(CompressionMethod::Deflated, Some(2), large);
     }
     let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(2));
-    let _ = e.write_all(&data[..TRY_BYTES]);
+    let _ = e.write_all(&head[..TRY_BYTES]);
     let got = e.finish().map(|v| v.len()).unwrap_or(0);
     if got as f64 > 0.9 * TRY_BYTES as f64 {
         opts(CompressionMethod::Stored, None, large)
@@ -383,13 +817,24 @@ fn zip_err(e: impl std::fmt::Display) -> String {
 }
 
 /// A part's channels for the file: its logic lines (but those kept as changes too), its lines kept as changes, its
-/// analog channels, in that order.
-fn entries(p: &Part, k: usize, tick: (i64, i64)) -> Result<Vec<Entry>, String> {
+/// analog channels, in that order; a line whose bits are on disk (`disk`, by part and name) made of them.
+fn entries(p: &Part, k: usize, tick: (i64, i64), disk: &OnDisk) -> Result<Vec<Entry>, String> {
     let kept: Vec<&str> = p.events.iter().map(|t| t.name.as_str()).collect();
     let mut out = vec![];
     let mut i = 0;
-    for l in p.lines.iter().filter(|l| !kept.contains(&l.name.as_str())) {
-        out.push(logic_entry(l, p.ticks, &format!("part/{k}/ch/{i}"))?);
+    let logic: Vec<&Line> = p.lines.iter().filter(|l| !kept.contains(&l.name.as_str())).collect();
+    // the lines on disk counted first, side by side
+    let on_disk: Vec<(&Line, &BitsOnDisk)> = logic
+        .iter()
+        .filter_map(|l| disk.get(&(k, l.name.clone())).map(|s| (*l, s)))
+        .collect();
+    let mut counts = count_all(&on_disk, p.ticks)?.into_iter();
+    for l in logic {
+        let prefix = format!("part/{k}/ch/{i}");
+        out.push(match disk.get(&(k, l.name.clone())) {
+            Some(src) => disk_entry(l, src, p.ticks, &prefix, counts.next().flatten())?,
+            None => logic_entry(l, p.ticks, &prefix)?,
+        });
         i += 1;
     }
     for t in &p.events {
@@ -408,14 +853,36 @@ fn entries(p: &Part, k: usize, tick: (i64, i64)) -> Result<Vec<Entry>, String> {
 /// the keys of its meta that differ from the capture's, in the part's meta; the capture's PART_META go to the first
 /// part's), and entries carried from another file (attachments, notes) as they are.
 pub fn write_wireskein(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result<(), String> {
+    write_wireskein_disk(path, cap, extras, &OnDisk::new())
+}
+
+/// The lines whose bits are on disk, by part and name ([`write_wireskein_disk`]).
+pub type OnDisk = HashMap<(usize, String), BitsOnDisk>;
+
+/// The same, the lines named in `disk` (by part and name: a stream's, wireskein-capture's `write_spending`) made of
+/// their bits on disk a piece at a time as they are written - the line in `cap` gives its name, step and acquisition,
+/// its initial level and changes unused - so the record is put together on disk, in memory of a size that does not
+/// grow with the stream (rust plan notes §86). The file is the one `write_wireskein` writes of the line's changes.
+pub fn write_wireskein_disk(
+    path: &Path,
+    cap: &Capture,
+    extras: &[(String, Vec<u8>)],
+    disk: &OnDisk,
+) -> Result<(), String> {
     write_wireskein_with(
         || {
             let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(std::io::BufWriter::new(f))
+            Ok(std::io::BufWriter::with_capacity(DISK_PIECE, f))
         },
         cap,
         extras,
+        disk,
     )
+}
+
+/// Whether [`write`] writes a WireSkein file by the name (not a .sr, .vcd or .csv).
+pub fn writes_wireskein(path: &Path) -> bool {
+    !matches!(path.extension().and_then(|e| e.to_str()), Some("sr" | "vcd" | "csv"))
 }
 
 /// A WireSkein file written into `w` (as [`write_wireskein`]: a file in memory where there is no disk, the web).
@@ -425,7 +892,7 @@ pub fn write_wireskein_to<W: std::io::Write + std::io::Seek>(
     cap: &Capture,
     extras: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
-    write_wireskein_with(|| Ok(w), cap, extras)
+    write_wireskein_with(|| Ok(w), cap, extras, &OnDisk::new())
 }
 
 /// The file opened by `open` once the capture is found fit to write.
@@ -433,6 +900,7 @@ fn write_wireskein_with<W: std::io::Write + std::io::Seek>(
     open: impl FnOnce() -> Result<W, String>,
     cap: &Capture,
     extras: &[(String, Vec<u8>)],
+    disk: &OnDisk,
 ) -> Result<(), String> {
     let tick = cap.tick_hz;
     if tick.0 <= 0 || tick.1 <= 0 {
@@ -453,11 +921,11 @@ fn write_wireskein_with<W: std::io::Write + std::io::Seek>(
             cap.layout
         ));
     }
-    let mut files: Vec<(String, Vec<u8>)> = vec![];
+    let mut files: Vec<(String, Data)> = vec![];
     let mut heads = vec![];
     let mut names0: Option<Vec<String>> = None;
     for (k, p) in cap.parts.iter().enumerate() {
-        let es = entries(p, k, tick)?;
+        let es = entries(p, k, tick, disk)?;
         let mut names: Vec<String> = es
             .iter()
             .map(|e| e.head.get("name").s().unwrap_or("").to_string())
@@ -565,8 +1033,13 @@ fn write_wireskein_with<W: std::io::Write + std::io::Seek>(
         .map_err(zip_err)?;
     z.write_all(head.dumps_py().as_bytes()).map_err(zip_err)?;
     for (name, data) in &files {
-        z.start_file(name.as_str(), data_opts(data)).map_err(zip_err)?;
-        z.write_all(data).map_err(zip_err)?;
+        match data {
+            Data::Mem(data) => {
+                z.start_file(name.as_str(), data_opts(data)).map_err(zip_err)?;
+                z.write_all(data).map_err(zip_err)?;
+            }
+            Data::Disk(d) => put_disk(&mut z, name, d)?,
+        }
     }
     for (name, data) in extras {
         z.start_file(
@@ -939,5 +1412,193 @@ pub fn write(path: &Path, cap: &Capture, extras: &[(String, Vec<u8>)]) -> Result
         Some("vcd") => write_vcd(path, cap),
         Some("csv") => crate::csv::write_csv(path, cap),
         _ => write_wireskein(path, cap, extras),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bits of n samples packed (sample i at bit i % 8 of byte i / 8) from a level for each sample.
+    fn packed(n: usize, level: impl Fn(usize) -> u8) -> Vec<u8> {
+        pack((0..n).map(level), n)
+    }
+
+    fn line(name: &str, bits: &[u8], n: usize, step: i64) -> Line {
+        let (initial, edges) = crate::packed_edges(bits, n, step, 0);
+        Line {
+            name: name.into(),
+            initial,
+            edges,
+            step,
+            phase: 0,
+            reduction: None,
+            acquisition: [("pin".to_string(), serde_json::json!(3))].into_iter().collect(),
+        }
+    }
+
+    /// `bits` in files of `cut` bytes each (the last what is left), under `dir`.
+    fn files(dir: &Path, name: &str, bits: &[u8], cut: usize) -> Vec<PathBuf> {
+        bits.chunks(cut.max(1))
+            .enumerate()
+            .map(|(i, c)| {
+                let p = dir.join(format!("{name}.{i}.bits"));
+                std::fs::write(&p, c).unwrap();
+                p
+            })
+            .collect()
+    }
+
+    /// Levels of n samples from 1, toggled at each of `at` (ascending).
+    fn toggles(at: &[usize], n: usize) -> Vec<u8> {
+        let mut v = vec![0u8; n];
+        let (mut lv, mut j) = (1u8, 0usize);
+        for (i, x) in v.iter_mut().enumerate() {
+            while j < at.len() && at[j] <= i {
+                lv ^= 1;
+                j += 1;
+            }
+            *x = lv;
+        }
+        v
+    }
+
+    /// A line's bits on disk written a piece at a time make the file that its changes in memory make, byte for
+    /// byte, whatever its pieces: lines kept as events (short and long gaps; past a MiB of events, read twice; fewer,
+    /// kept as they are counted, from 1 and from 0; just under the bound) and as bits (noise stored, a fast clock
+    /// deflated, just over the bound), a part longer than a line (the line's last level held after it, 1 and 0), a
+    /// line of step 2, samples that are not whole bytes, a file shorter than its samples, a line of no samples;
+    /// spent, its files are gone.
+    #[test]
+    fn a_line_on_disk_makes_the_file_its_changes_make() {
+        let dir = std::env::temp_dir().join(format!("wsk-disk-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let n = 20_000_003usize;
+        // events: a change every 30 to 40 samples (past a MiB of events); one every few thousand (varints of 2 and
+        // 3 bytes)
+        let mut at = vec![];
+        let mut k = 0usize;
+        while k < n {
+            k += 30 + (rnd() % 11) as usize;
+            at.push(k);
+        }
+        let dense = toggles(&at, n);
+        let mut sparse_at = vec![];
+        let mut k = 5usize;
+        while k < n {
+            k += 100 + (rnd() % 40_000) as usize;
+            sparse_at.push(k);
+        }
+        let sparse = toggles(&sparse_at, n);
+        // just under and just over the bound (changes * 3 < n / 8) for 9600 samples: 399 and 400 changes
+        let bound = |c: usize| toggles(&(1..=c).map(|i| i * 23).collect::<Vec<_>>(), 9600);
+        let (under, over) = (bound(399), bound(400));
+        let noise: Vec<u8> = (0..n).map(|_| (rnd() >> 40) as u8 & 1).collect();
+        let lines: Vec<(&str, Vec<u8>, usize, i64)> = vec![
+            ("dense", packed(n, |i| dense[i]), n, 1),
+            ("sparse", packed(n, |i| sparse[i]), n, 1),
+            ("sparse_low", packed(n, |i| sparse[i] ^ 1), n, 1),
+            ("clock", packed(n - 5, |i| ((i / 5) & 1) as u8), n - 5, 1),
+            ("noise", packed(n, |i| noise[i]), n, 1),
+            // shorter than the part: its last level, high and low, held after it
+            ("short_high", packed(4_001, |i| (i >= 3_000) as u8), 4_001, 1),
+            (
+                "short_low",
+                packed(4_096, |i| (i % 1000 < 500 && i < 4_000) as u8),
+                4_096,
+                1,
+            ),
+            ("half", packed(n / 2 + 1, |i| ((i / 7) & 1) as u8), n / 2 + 1, 2),
+            ("under", packed(9_600, |i| under[i]), 9_600, 1),
+            ("over", packed(9_600, |i| over[i]), 9_600, 1),
+            ("none", vec![], 0, 1),
+        ];
+        for cut in [1usize << 20, 4096 + 3, 1] {
+            // one byte a file only for the short lines
+            let picked: Vec<_> = lines.iter().filter(|(_, b, _, _)| cut > 1 || b.len() < 5_000).collect();
+            let ticks = picked.iter().map(|(_, _, n, s)| *n as i64 * s).max().unwrap();
+            let mut disk = OnDisk::new();
+            let mut ls = vec![];
+            for (name, bits, nb, step) in &picked {
+                // the file of "short_high" one byte short of its samples: read as zeros
+                let kept = if *name == "short_high" {
+                    &bits[..bits.len() - 1]
+                } else {
+                    &bits[..]
+                };
+                let fs = files(&dir, &format!("{name}-{cut}"), kept, cut);
+                ls.push(line(name, kept, *nb, *step));
+                disk.insert(
+                    (0, name.to_string()),
+                    BitsOnDisk {
+                        files: fs,
+                        n: *nb as u64,
+                        spend: true,
+                    },
+                );
+            }
+            let cap = Capture {
+                kind: crate::Kind::WireSkein,
+                tick_hz: (200_000_000, 1),
+                id: Some("0123456789abcdef0123456789abcdef".into()),
+                complete: true,
+                lost: vec![],
+                layout: "timeline".into(),
+                n_parts: 1,
+                meta: Map::new(),
+                parts: vec![Part {
+                    part: 0,
+                    parts: None,
+                    ticks,
+                    tick0: Some(0),
+                    meta: Map::new(),
+                    lines: ls,
+                    events: vec![],
+                    analog: vec![],
+                    skipped: vec![],
+                }],
+            };
+            let (a, b) = (
+                dir.join(format!("mem-{cut}.wireskein")),
+                dir.join(format!("disk-{cut}.wireskein")),
+            );
+            write_wireskein(&a, &cap, &[]).unwrap();
+            write_wireskein_disk(&b, &cap, &[], &disk).unwrap();
+            let (x, y) = (std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
+            assert!(x == y, "pieces of {cut} bytes: {} and {} bytes", x.len(), y.len());
+            for src in disk.values() {
+                assert!(src.files.iter().all(|p| !p.exists()), "spent");
+            }
+            // what the file holds: events and bits (the bound's two lines in a part of their 9600 samples)
+            let head: Value = serde_json::from_slice(&crate::wsk::entry(&x, crate::wsk::CAPTURE).unwrap()).unwrap();
+            let enc: Vec<(String, String)> = head["parts"][0]["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    (
+                        c["name"].as_str().unwrap().into(),
+                        c["encoding"].as_str().unwrap().into(),
+                    )
+                })
+                .collect();
+            let of = |n: &str| enc.iter().find(|(k, _)| k == n).unwrap().1.clone();
+            if cut == 1 {
+                assert_eq!(["under", "over"].map(of), ["events", "bits"].map(String::from));
+            } else {
+                assert_eq!(
+                    ["dense", "sparse", "clock", "noise", "half"].map(of),
+                    ["events", "events", "bits", "bits", "bits"].map(String::from)
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

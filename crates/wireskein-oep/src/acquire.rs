@@ -3516,7 +3516,8 @@ mod tests {
                 }
             }
         }
-        // the record written out as `wireskein-rs capture` writes it (its lines' changes, then the file)
+        // the record written out as `wireskein-rs capture` writes it (`write_spending`: its lines on disk made into
+        // the file a piece at a time, §86; BENCH_WRITE=memory as before: its lines' changes in memory, then the file)
         let mut room_v = Value::Null;
         if let Some(w) = watch {
             let (n_parts, n_lost) = (parts.len(), lost.len());
@@ -3530,19 +3531,23 @@ mod tests {
                 temp_dir: Some(dir.clone()),
                 samples: None,
             };
-            w.stage(3);
-            let t = Instant::now();
-            let cap = if std::env::var_os("BENCH_KEEP_BITS").is_some() {
-                wireskein_capture::to_capture(&a, &Map::new()).unwrap()
+            let (capture_s, write_s);
+            if std::env::var("BENCH_WRITE").is_ok_and(|v| v == "memory") {
+                w.stage(3);
+                let t = Instant::now();
+                let cap = wireskein_capture::to_capture_spending(&a, &Map::new()).unwrap();
+                capture_s = t.elapsed().as_secs_f64();
+                w.stage(4);
+                let t = Instant::now();
+                wireskein_io::write::write(&out, &cap, &[]).unwrap();
+                write_s = t.elapsed().as_secs_f64();
+                drop(cap);
             } else {
-                wireskein_capture::to_capture_spending(&a, &Map::new()).unwrap()
-            };
-            let capture_s = t.elapsed().as_secs_f64();
-            w.stage(4);
-            let t = Instant::now();
-            wireskein_io::write::write(&out, &cap, &[]).unwrap();
-            let write_s = t.elapsed().as_secs_f64();
-            drop(cap);
+                w.stage(4);
+                let t = Instant::now();
+                wireskein_capture::write_spending(&a, &out, &Map::new(), &[]).unwrap();
+                (capture_s, write_s) = (0.0, t.elapsed().as_secs_f64());
+            }
             w.stage(5);
             let out_len = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
             room_v = w.end();
@@ -3667,9 +3672,11 @@ mod tests {
     /// (16: two bytes a sample; 8 or fewer: one) in 256 KiB transfers, BENCH_MBPS (400: 16 x 200 MS/s; 320: 16 x 160;
     /// 200: 8 x 200; 0: as fast as the host takes it) for
     /// BENCH_SECS (2), frames of BENCH_FRAME bytes (16384), the stand-in's buffer BENCH_RING MiB (64), the shape
-    /// from WIRESKEIN_CAPTURE_FLOW, BENCH_SLOW=1 a slow ramp of bytes, BENCH_ROOM=1 (and the ramp) the room it takes
-    /// on disk and in memory until its record is written (§85, `Room`); one JSON line, with each thread's MB a CPU second (cargo test --release -p
-    /// wireskein-oep -- --ignored --nocapture la_v2_bench; WIRESKEIN_BENCH_DIR=/dev/shm for tmpfs).
+    /// from WIRESKEIN_CAPTURE_FLOW, BENCH_SLOW=1 a slow ramp of bytes, BENCH_ROOM=1 the room it takes on disk and in
+    /// memory until its record is written (§85, `Room`; the ramp unless BENCH_SLOW=0, q / 3's fast changes, §86;
+    /// BENCH_WRITE=memory the record's changes made in memory first, as before §86); one JSON line, with each
+    /// thread's MB a CPU second (cargo test --release -p wireskein-oep -- --ignored --nocapture la_v2_bench;
+    /// WIRESKEIN_BENCH_DIR=/dev/shm for tmpfs).
     #[test]
     #[ignore]
     fn la_v2_bench() {
@@ -3679,7 +3686,7 @@ mod tests {
         let secs = num("BENCH_SECS", 2.0);
         let mut stand = Stand::la_v2(num("BENCH_LINES", 16.0) as usize, num("BENCH_FRAME", 16384.0) as usize);
         let room = num("BENCH_ROOM", 0.0) != 0.0;
-        stand.slow = room || num("BENCH_SLOW", 0.0) != 0.0;
+        stand.slow = num("BENCH_SLOW", if room { 1.0 } else { 0.0 }) != 0.0;
         let ring = (num("BENCH_RING", 64.0) as usize) << 20;
         let got = paced(flow, stand, num("BENCH_MBPS", 400.0) * 1e6, secs, ring, None, room);
         let mb = got.received as f64 / 1e6;

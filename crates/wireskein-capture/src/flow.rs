@@ -30,11 +30,18 @@ pub const FILE_BUFFER: usize = 1 << 20;
 /// §85), where one file for the stream held it twice while it was split.
 pub const RAW_PIECE: usize = 64 << 20;
 
+/// The most threads a stream written as it came is made into its lines' bits by after it ends (fewer where the host
+/// has fewer CPUs, `Shape::split_threads`): its pieces cut into stretches taken in turn, each piece's file removed
+/// once its last stretch is made, one piece at a time (the room: the stream and one piece, as on one thread, §86).
+pub const SPLIT_THREADS: usize = 4;
+
 /// The shape of the flow, changed by `WIRESKEIN_CAPTURE_FLOW` (or `WIRESKEIN_OEP_FLOW`, the name an OEP stream has
 /// taken it by; words separated by commas): `budget=MIB` the backlog's
-/// bound (the host's room is its user's to give), and for a bench comparing shapes `counts` (the first shape of §37),
-/// `buffer=KIB` (a spool file's buffer), `piece=KIB` (a raw piece's bytes, `RAW_PIECE`), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written on a
-/// thread of their own), `split=stream` (a stream's lines' bits made as it comes, as before the default became
+/// bound (the host's room is its user's to give), `split_threads=N` (the threads making a stream written as it came
+/// into its lines' bits, `SPLIT_THREADS`; 0: as many as the host's CPUs, at most that), and for a bench comparing
+/// shapes `counts` (the first shape of §37), `buffer=KIB` (a spool file's buffer), `piece=KIB` (a raw piece's bytes,
+/// `RAW_PIECE`), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written
+/// on a thread of their own), `split=stream` (a stream's lines' bits made as it comes, as before the default became
 /// `split=after`: a stream on disk written as it came, made into its lines' bits after it ends, `Spool::raw_first`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
@@ -52,6 +59,8 @@ pub struct Shape {
     pub split_after: bool,
     /// the bytes of each file of a stream written as it came (`RAW_PIECE`)
     pub raw_piece: usize,
+    /// the threads that make it into its lines' bits after it ends (0: the host's CPUs, at most `SPLIT_THREADS`)
+    pub split_threads: usize,
 }
 
 impl Default for Shape {
@@ -64,6 +73,7 @@ impl Default for Shape {
             writer: false,
             split_after: true,
             raw_piece: RAW_PIECE,
+            split_threads: 0,
         }
     }
 }
@@ -96,10 +106,23 @@ impl Shape {
                 ("writer", _) => s.writer = true,
                 ("split", _) if v == "after" => s.split_after = true,
                 ("split", _) if v == "stream" => s.split_after = false,
+                ("split_threads", Some(n)) => s.split_threads = n as usize,
                 _ => {}
             }
         }
         s
+    }
+
+    /// The threads a stream written as it came is made into its lines' bits by: `split_threads`, else the host's
+    /// CPUs, at most SPLIT_THREADS.
+    pub fn split_threads(&self) -> usize {
+        match self.split_threads {
+            0 => std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(SPLIT_THREADS),
+            n => n,
+        }
     }
 }
 

@@ -39,19 +39,64 @@ pub fn value_bits(kind: u8) -> usize {
     if kind == CHANGE_LATCH { 2 } else { 1 }
 }
 
-/// A channel's bits: in memory, or in a file (a long stream's).
+/// A channel's bits: in memory, in a file (a long stream's), or in files read end to end (a stream written as it
+/// came: a file for each of its raw pieces, each a whole number of bytes, made in turn into the record and removed,
+/// rust plan notes §86).
 #[derive(Debug, Clone)]
 pub enum Data {
     Mem(Vec<u8>),
     File(PathBuf),
+    Pieces(Vec<PathBuf>),
 }
 
 impl Data {
     pub fn bytes(&self) -> Result<Vec<u8>> {
+        let read = |p: &PathBuf| std::fs::read(p).map_err(|e| Error::Io(format!("{}: {e}", p.display())));
         match self {
             Data::Mem(b) => Ok(b.clone()),
-            Data::File(p) => std::fs::read(p).map_err(|e| Error::Io(format!("{}: {e}", p.display()))),
+            Data::File(p) => read(p),
+            Data::Pieces(ps) => {
+                let mut out = vec![];
+                for p in ps {
+                    out.extend(read(p)?);
+                }
+                Ok(out)
+            }
         }
+    }
+
+    /// Its files on disk, in order (none: in memory).
+    pub fn files(&self) -> Vec<PathBuf> {
+        match self {
+            Data::Mem(_) => vec![],
+            Data::File(p) => vec![p.clone()],
+            Data::Pieces(ps) => ps.clone(),
+        }
+    }
+
+    /// Its pieces joined into one file, the first (each appended and removed in turn: the room of one piece more),
+    /// for a reader that takes one file (Python's `OnDisk`).
+    pub fn join(&mut self) -> Result<()> {
+        let Data::Pieces(ps) = self else { return Ok(()) };
+        let io = |p: &PathBuf, e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
+        let Some(first) = ps.first().cloned() else {
+            return Ok(());
+        };
+        {
+            let mut out = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&first)
+                .map_err(|e| io(&first, e))?;
+            for p in &ps[1..] {
+                {
+                    let mut src = std::fs::File::open(p).map_err(|e| io(p, e))?;
+                    std::io::copy(&mut src, &mut out).map_err(|e| io(p, e))?;
+                }
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        *self = Data::File(first);
+        Ok(())
     }
 }
 
@@ -188,6 +233,30 @@ pub struct Acquired {
 }
 
 impl Acquired {
+    /// Every line's pieces on disk joined into one file (`Data::join`), for a reader that takes one file a line.
+    pub fn join_pieces(&mut self) -> Result<()> {
+        let chans = self
+            .channels
+            .iter_mut()
+            .chain(self.parts.iter_mut().flatten().flat_map(|p| p.channels.iter_mut()));
+        // the one part's channels may be held twice (`channels` and `parts`): joined once
+        let mut joined = std::collections::HashSet::new();
+        for c in chans {
+            if let Chan::Bits { data, .. } = c
+                && let Data::Pieces(ps) = data
+                && let Some(first) = ps.first().cloned()
+            {
+                if joined.contains(&first) {
+                    *data = Data::File(first);
+                } else {
+                    data.join()?;
+                    joined.insert(first);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The parts, the one part made of `channels` and `meta` when it came in one.
     pub fn all_parts(&self) -> Vec<Part> {
         match &self.parts {

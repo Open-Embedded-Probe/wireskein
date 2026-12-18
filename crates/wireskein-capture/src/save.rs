@@ -44,17 +44,63 @@ fn part_ticks(p: &Part, tick: ratio::Ratio) -> i64 {
 /// A capture as WireSkein's (wireskein-io, for its writers): each part's lines as their changes, a change_latch line
 /// as its events; `extra_meta` (source, requested_rate, ...) before the capture's own.
 pub fn to_capture(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wireskein_io::Capture> {
-    capture_of(a, extra_meta, false)
+    capture_of(a, extra_meta, Lines::Keep)
 }
 
 /// The same, a stream's files on disk (its lines' bits in `temp_dir`) each removed as soon as its line's changes are
 /// made: the room the bits took gives way to the record as it is put together, so a stream's files and its record
 /// are not held side by side (§85). For a caller that is done with the files (it removes `temp_dir` after).
 pub fn to_capture_spending(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wireskein_io::Capture> {
-    capture_of(a, extra_meta, true)
+    capture_of(a, extra_meta, Lines::Spend)
 }
 
-fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, spend: bool) -> Result<wireskein_io::Capture> {
+/// A capture written to `out` as `wireskein_io::write::write` writes `to_capture_spending`'s, `extras` its entries
+/// carried as they are: a WireSkein file put together on disk - a stream's lines on disk made into their entries a
+/// piece at a time as the file is written, each file removed once read through (`write_wireskein_disk`), so the
+/// memory it takes does not grow with the stream and the files and the record do not take their room side by side
+/// (rust plan notes §86); a .sr, .vcd or .csv of the lines' changes in memory. For a caller that is done with the
+/// files (it removes `temp_dir` after).
+pub fn write_spending(
+    a: &Acquired,
+    out: &Path,
+    extra_meta: &Map<String, Value>,
+    extras: &[(String, Vec<u8>)],
+) -> Result<()> {
+    write_spending_as(a, out, extra_meta, extras, None)
+}
+
+/// The same with the capture's id (a test's: the same file twice).
+pub(crate) fn write_spending_as(
+    a: &Acquired,
+    out: &Path,
+    extra_meta: &Map<String, Value>,
+    extras: &[(String, Vec<u8>)],
+    id: Option<&str>,
+) -> Result<()> {
+    let werr = |e: String| Error::Io(format!("{}: {e}", out.display()));
+    if !wireskein_io::write::writes_wireskein(out) {
+        let mut cap = to_capture_spending(a, extra_meta)?;
+        cap.id = id.map(String::from);
+        return wireskein_io::write::write(out, &cap, extras).map_err(werr);
+    }
+    let mut disk = wireskein_io::write::OnDisk::new();
+    let mut cap = capture_of(a, extra_meta, Lines::Disk(&mut disk))?;
+    cap.id = id.map(String::from);
+    wireskein_io::write::write_wireskein_disk(out, &cap, extras, &disk).map_err(werr)
+}
+
+/// What `capture_of` does with a line's bits on disk.
+enum Lines<'a> {
+    /// made into its changes, its files kept
+    Keep,
+    /// made into its changes, its files removed
+    Spend,
+    /// left on disk (the line's changes empty), named here by part and name for `write_wireskein_disk`, which
+    /// removes them as it writes them
+    Disk(&'a mut wireskein_io::write::OnDisk),
+}
+
+fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, mut how: Lines) -> Result<wireskein_io::Capture> {
     let mut meta = extra_meta.clone();
     for (k, v) in &a.meta {
         meta.insert(k.clone(), v.clone());
@@ -103,17 +149,32 @@ fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, spend: bool) -> Res
                 Chan::Bits {
                     name, data, n, step, ..
                 } => {
-                    let (initial, edges) = match data {
+                    let (initial, edges) = match (data, &mut how) {
+                        (Data::Mem(bits), _) => wireskein_io::packed_edges(bits, *n as usize, *step as i64, 0),
+                        // left on disk for the writer
+                        (d, Lines::Disk(disk)) => {
+                            disk.insert(
+                                (k, name.clone()),
+                                wireskein_io::write::BitsOnDisk {
+                                    files: d.files(),
+                                    n: *n,
+                                    spend: true,
+                                },
+                            );
+                            (0, vec![])
+                        }
                         // a stream's line on disk read a piece at a time: its bits are not held whole beside the
                         // record (6 s of 200 MS/s are 150 MB a line, §85)
-                        Data::File(p) => {
-                            let got = file_edges(p, *n as usize, *step as i64, EDGES_PIECE);
-                            if spend {
-                                let _ = std::fs::remove_file(p);
+                        (d, how) => {
+                            let files = d.files();
+                            let got = file_edges(&files, *n as usize, *step as i64, EDGES_PIECE);
+                            if matches!(how, Lines::Spend) {
+                                for p in &files {
+                                    let _ = std::fs::remove_file(p);
+                                }
                             }
                             got?
                         }
-                        Data::Mem(bits) => wireskein_io::packed_edges(bits, *n as usize, *step as i64, 0),
                     };
                     lines.push(wireskein_io::Line {
                         name: name.clone(),
@@ -215,10 +276,11 @@ const EDGES_PIECE: usize = 1 << 20;
 /// A line's bits in a file (as `packed`: sample i at bit i % 8 of byte i / 8) as `wireskein_io::packed_edges` makes
 /// them into its level at sample 0 and its changes, read `piece` bytes at a time; bytes past the file's end read as 0
 /// (as `packed_edges` reads them past its slice).
-fn file_edges(p: &Path, n: usize, step: i64, piece: usize) -> Result<(u8, Vec<i64>)> {
+fn file_edges(files: &[std::path::PathBuf], n: usize, step: i64, piece: usize) -> Result<(u8, Vec<i64>)> {
     use std::io::Read;
-    let io = |e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
-    let mut f = std::fs::File::open(p).map_err(io)?;
+    let io = |p: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
+    // the files end to end, one open at a time
+    let (mut i, mut f) = (0usize, None::<std::fs::File>);
     let mut buf = vec![0u8; piece.max(1)];
     let (mut initial, mut level, mut out) = (0u8, 0u8, vec![]);
     let mut at = 0usize;
@@ -226,10 +288,18 @@ fn file_edges(p: &Path, n: usize, step: i64, piece: usize) -> Result<(u8, Vec<i6
         let k = (n - at).min(buf.len() * 8);
         let want = k.div_ceil(8);
         let mut got = 0;
-        while got < want {
-            let r = f.read(&mut buf[got..want]).map_err(io)?;
+        while got < want && i < files.len() {
+            if f.is_none() {
+                f = Some(std::fs::File::open(&files[i]).map_err(|e| io(&files[i], e))?);
+            }
+            let r = f
+                .as_mut()
+                .expect("open")
+                .read(&mut buf[got..want])
+                .map_err(|e| io(&files[i], e))?;
             if r == 0 {
-                break;
+                f = None;
+                i += 1;
             }
             got += r;
         }
@@ -248,7 +318,7 @@ fn file_edges(p: &Path, n: usize, step: i64, piece: usize) -> Result<(u8, Vec<i6
 }
 
 /// A capture as one JSON document and its channels' data (for Python: the doc's channels name their data by index
-/// into the list, or by a file's path).
+/// into the list, or by a file's path: a line in pieces joined first, `Acquired::join_pieces`).
 pub fn to_doc(a: &Acquired) -> (Value, Vec<Vec<u8>>) {
     let mut datas = vec![];
     let mut parts = vec![];
@@ -270,6 +340,12 @@ pub fn to_doc(a: &Acquired) -> (Value, Vec<Vec<u8>>) {
                             (json!(datas.len() - 1), Value::Null)
                         }
                         Data::File(p) => (Value::Null, json!(p.to_string_lossy())),
+                        Data::Pieces(ps) if ps.len() == 1 => (Value::Null, json!(ps[0].to_string_lossy())),
+                        // pieces not joined (`Acquired::join_pieces`): read whole
+                        d => {
+                            datas.push(d.bytes().unwrap_or_default());
+                            (json!(datas.len() - 1), Value::Null)
+                        }
                     };
                     json!({"kind": "bits", "name": name, "n": n, "step": step, "pin": pin, "data": index,
                            "path": path})
@@ -338,9 +414,7 @@ pub fn assemble_pushes(
 /// A capture saved to `out` (a WireSkein file, or .sr / .vcd by its suffix), `extra_meta` (source, requested_rate,
 /// ...) before its own; a stream's files on disk (`temp_dir`) removed once written, whether or not it was.
 pub fn save(a: &Acquired, out: &Path, extra_meta: &Map<String, Value>) -> Result<()> {
-    let written = to_capture_spending(a, extra_meta).and_then(|cap| {
-        wireskein_io::write::write(out, &cap, &[]).map_err(|e| Error::Io(format!("{}: {e}", out.display())))
-    });
+    let written = write_spending(a, out, extra_meta, &[]);
     if let Some(d) = &a.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -352,7 +426,8 @@ mod tests {
     use super::*;
 
     /// A line's bits read from its file a piece at a time make the same changes as read whole, whatever the piece
-    /// (one byte, odd sizes, longer than the line) and the samples (not whole bytes, a file shorter than them).
+    /// (one byte, odd sizes, longer than the line), the samples (not whole bytes, a file shorter than them) and the
+    /// files they are in (one, or pieces of 1, 5 and 77 bytes read end to end).
     #[test]
     fn a_file_read_in_pieces_makes_the_changes_of_it_whole() {
         let dir = std::env::temp_dir().join(format!("wsk-file-edges-{}", std::process::id()));
@@ -370,15 +445,30 @@ mod tests {
             });
         }
         std::fs::write(&p, &bits).unwrap();
+        // the same bits in files read end to end (a stream's line in its pieces, §86): files of 1, 5 and 77 bytes
+        let cut = |c: usize| -> Vec<std::path::PathBuf> {
+            bits.chunks(c)
+                .enumerate()
+                .map(|(i, b)| {
+                    let q = dir.join(format!("l{c}.{i}.bits"));
+                    std::fs::write(&q, b).unwrap();
+                    q
+                })
+                .collect()
+        };
+        let sets = [vec![p.clone()], cut(1), cut(5), cut(77)];
         for n in [1usize, 8, 9, 4797, 4800, 5000] {
             for step in [1i64, 3] {
                 let whole = wireskein_io::packed_edges(&bits, n, step, 0);
                 for piece in [1usize, 3, 7, 64, 599, 4096] {
-                    assert_eq!(
-                        file_edges(&p, n, step, piece).unwrap(),
-                        whole,
-                        "n {n} step {step} piece {piece}"
-                    );
+                    for files in &sets {
+                        assert_eq!(
+                            file_edges(files, n, step, piece).unwrap(),
+                            whole,
+                            "n {n} step {step} piece {piece} files {}",
+                            files.len()
+                        );
+                    }
                 }
             }
         }

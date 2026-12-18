@@ -108,6 +108,12 @@ fn request(v: &Value) -> PyResult<Request> {
     Ok(r)
 }
 
+/// A stream's lines in pieces on disk joined, a file a line (Python's `OnDisk` reads one).
+fn joined(py: Python<'_>, mut a: wireskein_capture::Acquired) -> PyResult<wireskein_capture::Acquired> {
+    py.detach(|| a.join_pieces()).map_err(py_err)?;
+    Ok(a)
+}
+
 fn out<'py>(py: Python<'py>, a: &wireskein_capture::Acquired) -> (String, Vec<Bound<'py, PyBytes>>) {
     let (doc, datas) = wireskein_capture::to_doc(a);
     (doc.to_string(), datas.iter().map(|d| PyBytes::new(py, d)).collect())
@@ -129,6 +135,7 @@ pub fn oep_capture<'py>(
     let got = py
         .detach(|| wireskein_oep::capture_at(address, &req, owner))
         .map_err(|e| py_err(e.into()))?;
+    let got = joined(py, got)?;
     Ok(out(py, &got))
 }
 
@@ -146,6 +153,7 @@ pub fn capture_source<'py>(
     let got = py
         .detach(|| wireskein_sources::capture(source, &req, owner, &wireskein_capture::Ctl::new()))
         .map_err(py_err)?;
+    let got = joined(py, got)?;
     Ok(out(py, &got))
 }
 
@@ -192,9 +200,8 @@ pub fn capture_file(
     extra.insert("source".into(), serde_json::json!(source));
     extra.insert("requested_rate".into(), serde_json::json!(req.rate_hz));
     let written = py.detach(|| {
-        let w = wireskein_capture::to_capture_spending(&got, &extra)
-            .map_err(|e| e.to_string())
-            .and_then(|cap| wireskein_io::write::write(&out, &cap, &entries));
+        // the record put together on disk, the stream's files removed as they are made into it (§86)
+        let w = wireskein_capture::write_spending(&got, &out, &extra, &entries).map_err(|e| e.to_string());
         if let Some(d) = &got.temp_dir {
             let _ = std::fs::remove_dir_all(d);
         }

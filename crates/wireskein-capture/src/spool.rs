@@ -254,8 +254,8 @@ pub struct Spool {
     /// comes, as without a gate, not the window
     live_stream: bool,
     /// parts written as they came, to make into their lines' bits at the end: (the raw files of its pieces, samples,
-    /// the lines' files)
-    to_split: Vec<(Vec<PathBuf>, u64, Vec<PathBuf>)>,
+    /// each line's files, one for each piece)
+    to_split: Vec<(Vec<PathBuf>, u64, Vec<Vec<PathBuf>>)>,
 }
 
 /// The pending run a spool's worker puts together as soon as it has this much, without waiting for the reader's
@@ -264,6 +264,123 @@ const WORK_PIECE: usize = 8 << 20;
 
 /// Samples a raw part is made into its lines' bits by at a time (a multiple of 8: each line's bytes follow on).
 const SPLIT_SAMPLES: usize = 4 << 20;
+
+/// A raw part's piece to make into its lines' bits: its file, each line's file for it, its samples.
+struct RawPiece {
+    raw: PathBuf,
+    outs: Vec<PathBuf>,
+    samples: usize,
+}
+
+/// The pieces begun at most at once while a stream is split (`split_pieces`): the room it takes past the stream.
+const SPLIT_WINDOW: usize = 1;
+
+/// `pieces` made into their lines' bits on `threads` threads: each piece cut into stretches of SPLIT_SAMPLES / threads
+/// (the memory the threads take together that of one thread's SPLIT_SAMPLES) taken in order, each line's bits of a
+/// stretch written in one go at their place in the line's file for the piece; no stretch of a piece begun while the
+/// piece SPLIT_WINDOW before it is unfinished, each piece's raw file removed once all its stretches are made. Every
+/// stretch is on its own: the pieces' lines' files are the ones one thread makes in turn (§86).
+fn split_pieces(pieces: &[RawPiece], width: usize, pos: &[usize], threads: usize) -> Result<()> {
+    use std::sync::{Condvar, Mutex};
+    let threads = threads.max(1);
+    let stretch = (SPLIT_SAMPLES / threads / 8 * 8).max(8);
+    let jobs: Vec<(usize, usize)> = pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p)| (0..p.samples).step_by(stretch).map(move |off| (i, off)))
+        .collect();
+    struct State {
+        next: usize,
+        /// each piece's stretches not yet made
+        left: Vec<usize>,
+        /// the first piece not yet made
+        low: usize,
+        failed: Option<Error>,
+    }
+    let st = Mutex::new(State {
+        next: 0,
+        left: pieces.iter().map(|p| p.samples.div_ceil(stretch)).collect(),
+        low: 0,
+        failed: None,
+    });
+    let cv = Condvar::new();
+    let work = || {
+        let mut buf = vec![];
+        loop {
+            let (i, off) = {
+                let mut s = st.lock().expect("split");
+                loop {
+                    if s.failed.is_some() || s.next >= jobs.len() {
+                        return;
+                    }
+                    let j = jobs[s.next];
+                    if j.0 < s.low + SPLIT_WINDOW {
+                        s.next += 1;
+                        break j;
+                    }
+                    s = cv.wait(s).expect("split");
+                }
+            };
+            let p = &pieces[i];
+            let got = split_stretch(p, off, (p.samples - off).min(stretch), width, pos, &mut buf);
+            let mut s = st.lock().expect("split");
+            if let Err(e) = got {
+                s.failed.get_or_insert(e);
+                cv.notify_all();
+                return;
+            }
+            s.left[i] -= 1;
+            if s.left[i] == 0 {
+                while s.low < pieces.len() && s.left[s.low] == 0 {
+                    s.low += 1;
+                }
+                drop(s);
+                // every stretch's file closed: removed (Windows does not remove an open file)
+                let _ = std::fs::remove_file(&p.raw);
+                cv.notify_all();
+            }
+        }
+    };
+    let n = threads.clamp(1, jobs.len().max(1));
+    if n == 1 {
+        work();
+    } else {
+        std::thread::scope(|sc| {
+            for _ in 0..n {
+                sc.spawn(work);
+            }
+        });
+    }
+    match st.into_inner().expect("split").failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// `k` samples of a raw piece from sample `off` (a multiple of 8) made into each line's bits at their place in the
+/// line's file for the piece.
+fn split_stretch(p: &RawPiece, off: usize, k: usize, width: usize, pos: &[usize], buf: &mut Vec<u8>) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let io = |q: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", q.display()));
+    let b = width / 8;
+    buf.resize(k * b, 0);
+    {
+        let mut src = std::fs::File::open(&p.raw).map_err(|e| io(&p.raw, e))?;
+        src.seek(SeekFrom::Start((off * b) as u64)).map_err(|e| io(&p.raw, e))?;
+        src.read_exact(&mut buf[..k * b]).map_err(|e| io(&p.raw, e))?;
+    }
+    for (q, col) in p.outs.iter().zip(packed::columns(&buf[..k * b], width, pos, k)) {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(q)
+            .map_err(|e| io(q, e))?;
+        f.seek(SeekFrom::Start((off / 8) as u64)).map_err(|e| io(q, e))?;
+        f.write_all(&col).map_err(|e| io(q, e))?;
+    }
+    Ok(())
+}
 
 impl Spool {
     /// `dir`: where the channels' bits go while it runs (None: memory).
@@ -885,9 +1002,17 @@ impl Spool {
         ))
     }
 
-    /// The parts written as they came made into their lines' bits: SPLIT_SAMPLES at a time through `packed::columns`
-    /// (an 8 x 8 bit transpose of each byte lane), each piece's raw file removed as soon as it is made into bits (the
-    /// room: the stream and one piece, §85).
+    /// The bytes of a raw part's sample (`raw_first`: whole bytes).
+    fn raw_width(&self) -> usize {
+        match self.format {
+            Format::Packed { width, .. } => (width / 8).max(1),
+            Format::Blocks(_) => 1,
+        }
+    }
+
+    /// The parts written as they came made into their lines' bits, a file for each line of each raw piece
+    /// (`split_pieces`: stretches of SPLIT_SAMPLES / threads on `Shape::split_threads` threads, one piece at a time,
+    /// each piece's raw file removed once it is made into bits; the room: the stream and one piece, §85, §86).
     fn split_raw(&mut self) -> Result<()> {
         let Format::Packed { width, positions } = self.format.clone() else {
             return Ok(());
@@ -896,48 +1021,37 @@ impl Spool {
         if self.to_split.is_empty() {
             return Ok(());
         }
-        let b = width / 8;
+        let t = Instant::now();
         let pos: Vec<usize> = (0..self.names.len())
             .map(|k| positions.get(k).copied().unwrap_or(k))
             .collect();
-        let io = |p: &Path, e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
-        let piece = self.raw_piece() / b;
-        let mut buf = vec![];
+        let piece = self.raw_piece() / self.raw_width();
+        // every piece but a part's last holds `piece` samples, a multiple of 8: each line's bits follow on in its
+        // next file; past an error stop's cut (`raw_cut`) a piece is removed unread
+        let mut pieces = vec![];
         for (raws, n, outs) in std::mem::take(&mut self.to_split) {
-            let t = Instant::now();
-            // each line's bits of SPLIT_SAMPLES samples are 512 KiB written in one go: no buffer of its own
-            let mut dst = outs
-                .iter()
-                .map(|p| std::fs::File::create(p).map_err(|e| io(p, e)))
-                .collect::<Result<Vec<_>>>()?;
-            buf.resize(SPLIT_SAMPLES.min(piece) * b, 0);
-            let mut left = n as usize;
-            // every piece but the last holds `piece` samples, a multiple of 8: each line's bits follow on; past an
-            // error stop's cut (`raw_cut`) a piece is removed unread
-            for raw in &raws {
-                {
-                    // closed before it is removed (Windows does not remove an open file)
-                    let mut src = std::fs::File::open(raw).map_err(|e| io(raw, e))?;
-                    let mut here = left.min(piece);
-                    while here > 0 {
-                        let k = here.min(SPLIT_SAMPLES);
-                        std::io::Read::read_exact(&mut src, &mut buf[..k * b]).map_err(|e| io(raw, e))?;
-                        for (d, col) in dst.iter_mut().zip(packed::columns(&buf[..k * b], width, &pos, k)) {
-                            d.write_all(&col)?;
-                        }
-                        here -= k;
-                        left -= k;
-                    }
+            for (i, raw) in raws.into_iter().enumerate() {
+                let here = (n as usize).saturating_sub(i * piece).min(piece);
+                if here == 0 {
+                    let _ = std::fs::remove_file(&raw);
+                    continue;
                 }
-                let _ = std::fs::remove_file(raw);
+                pieces.push(RawPiece {
+                    raw,
+                    outs: outs.iter().map(|o| o[i].clone()).collect(),
+                    samples: here,
+                });
             }
-            for d in dst.iter_mut() {
-                d.flush()?;
-            }
-            if let Some(f) = &self.flow {
-                f.split_us
-                    .fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-            }
+        }
+        let threads = self
+            .flow
+            .as_ref()
+            .map(|f| f.shape.split_threads())
+            .unwrap_or_else(|| crate::flow::Shape::default().split_threads());
+        split_pieces(&pieces, width, &pos, threads)?;
+        if let Some(f) = &self.flow {
+            f.split_us
+                .fetch_add(t.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(())
     }
@@ -978,15 +1092,18 @@ impl Spool {
             }
             let k = self.parts.len();
             let dir = self.dir.clone().expect("dir");
-            let outs: Vec<PathBuf> = (0..self.names.len())
-                .map(|j| dir.join(format!("p{k}-{j}.bits")))
+            // each line's bits in a file for each raw piece (the pieces past an error stop's cut have none): the
+            // record is made of them in turn and each removed as it is (§86)
+            let pieces = (n as usize).div_ceil(self.raw_piece() / self.raw_width());
+            let outs: Vec<Vec<PathBuf>> = (0..self.names.len())
+                .map(|j| (0..pieces).map(|i| dir.join(format!("p{k}-{j}.{i}.bits"))).collect())
                 .collect();
             let chans = outs
                 .iter()
                 .enumerate()
                 .map(|(role, p)| Chan::Bits {
                     name: self.names[role].clone(),
-                    data: Data::File(p.clone()),
+                    data: Data::Pieces(p.clone()),
                     n,
                     step: 1,
                     pin: self.ids.get(role).copied().unwrap_or(0),
@@ -1517,7 +1634,7 @@ mod tests {
                 };
                 assert_eq!(na, nb);
                 let (x, y) = (da.bytes().unwrap(), db.bytes().unwrap());
-                assert!(matches!(da, Data::File(_)));
+                assert!(matches!(da, Data::Pieces(_)));
                 assert_eq!(x[..(*na as usize).div_ceil(8)], y[..(*nb as usize).div_ceil(8)]);
             }
         }
@@ -1544,14 +1661,25 @@ mod tests {
     /// frame), in pushes that cut samples in two, with segment records, a skipped stretch (a loss), past WORK_PIECE
     /// between two polls, and an error stop's write position inside the last pushes: written as it comes and split
     /// at the end (split=after, `raw_run`, §84; in its usual pieces, and in pieces of 16 and 24 KiB that the pushes
-    /// and their cut samples cross, the last pieces past the write position, also with a writer's thread, §85), split
-    /// as it comes (split=stream) and in memory, the same record - parts, ticks, meta, losses and every line's bits,
-    /// which are the samples' - for 16 lines of two bytes (a WeAct LA V2's) and 7 of one (a P4's).
+    /// and their cut samples cross, the last pieces past the write position, also with a writer's thread, §85; split
+    /// on one thread and on three, §86), split as it comes (split=stream) and in memory, the same record - parts,
+    /// ticks, meta, losses and every line's bits, which are the samples' - for 16 lines of two bytes (a WeAct LA V2's)
+    /// and 7 of one (a P4's); written out a piece at a time (`save::write_spending`), the same file, byte for byte, as
+    /// the record's changes in memory make, with no file of the lines left (§86).
     #[test]
     fn every_shape_of_a_stream_makes_the_same_record() {
         for (width, lines) in [(16usize, 16usize), (8, 7)] {
             let b = (width / 8) as u64;
-            let sample = |i: u64| (i.wrapping_mul(2654435761) >> 5) as u32;
+            // half the lines noise (a change every other sample: written as bits), half slow (a change every 2048
+            // samples: written as events)
+            let sample = |i: u64| {
+                let (h, slow) = ((i.wrapping_mul(2654435761) >> 5) as u32, (i >> 11) as u32);
+                if width == 16 {
+                    (h & 0xFF) | (slow & 0xFF) << 8
+                } else {
+                    (h & 0x0F) | (slow & 0x0F) << 4
+                }
+            };
             let byte = |q: u64| (sample(q / b) >> (8 * (q % b))) as u8;
             // (position, bytes) of each push: odd lengths; a stretch skipped after the third
             let mut pushes = vec![];
@@ -1596,7 +1724,16 @@ mod tests {
                 w.finish(Some(write_pos)).unwrap()
             };
             let dir = std::env::temp_dir().join(format!("wsk-shapes-{}-{width}", std::process::id()));
-            let disk = ["", "piece=16", "piece=24", "piece=16,writer", "split=stream"];
+            let disk = [
+                "",
+                "piece=16",
+                "piece=24",
+                "piece=16,writer",
+                "split=stream",
+                "piece=16,split_threads=3",
+                "piece=24,split_threads=1",
+                "split_threads=1",
+            ];
             let ds: Vec<PathBuf> = (0..disk.len()).map(|k| dir.join(format!("d{k}"))).collect();
             for d in &ds {
                 std::fs::create_dir_all(d).unwrap();
@@ -1647,8 +1784,136 @@ mod tests {
                         .all(|e| !e.unwrap().path().to_string_lossy().ends_with(".raw"))
                 );
             }
+            // written out (`save::write_spending`, the lines on disk made into the file a piece at a time): the file
+            // the record's changes in memory make (`to_capture`), byte for byte, from every shape; no file of the
+            // lines left behind
+            let acquired = |(parts, lost): &(Vec<Part>, Vec<Loss>)| crate::parts::Acquired {
+                tick_hz: (200_000_000, 1),
+                channels: vec![],
+                meta: Map::new(),
+                parts: Some(parts.clone()),
+                lost: lost.clone(),
+                layout: "timeline".into(),
+                temp_dir: None,
+                samples: None,
+            };
+            let id = "00112233445566778899aabbccddeeff";
+            let mut cap = crate::save::to_capture(&acquired(&records[mem]), &Map::new()).unwrap();
+            cap.id = Some(id.into());
+            let want_file = dir.join("want.wireskein");
+            wireskein_io::write::write_wireskein(&want_file, &cap, &[]).unwrap();
+            let want_file = std::fs::read(&want_file).unwrap();
+            for (k, (r, shape)) in records.iter().zip(disk.iter().chain([&"memory"])).enumerate() {
+                let out = dir.join(format!("{k}.wireskein"));
+                crate::save::write_spending_as(&acquired(r), &out, &Map::new(), &[], Some(id)).unwrap();
+                assert!(
+                    std::fs::read(&out).unwrap() == want_file,
+                    "width {width}, {shape:?} written"
+                );
+                if let Some(d) = ds.get(k) {
+                    assert_eq!(
+                        std::fs::read_dir(d).unwrap().count(),
+                        0,
+                        "width {width}, {shape:?} spent"
+                    );
+                }
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// A long stream of fast clocks (a line that changes at every sample, every other, ... beside slow ones: changes
+    /// that, held in memory, take 64 times the bits) in many pieces, split on one thread and on three and in one
+    /// piece: the same lines' bits as in memory, and written out a piece at a time the file their changes in memory
+    /// make, byte for byte, no file of the lines left (§86).
+    #[test]
+    fn a_long_stream_of_fast_clocks_makes_the_same_record() {
+        let lines = 16usize;
+        let n = 3_000_017u64;
+        let sample = |i: u64| -> u16 {
+            let fast = (i & 0xFF) as u16; // D0 changes at every sample, D7 every 128
+            let slow = ((i >> 13) & 0x0F) as u16 | (((i.wrapping_mul(2654435761) >> 9) & 0x0F) as u16) << 4;
+            fast | slow << 8
+        };
+        let dir = std::env::temp_dir().join(format!("wsk-fast-{}", std::process::id()));
+        let run = |d: Option<&Path>, shape: &str| {
+            let mut s = Spool::new(
+                (0..lines).map(|k| format!("D{k}")).collect(),
+                (0..lines as u16).collect(),
+                (200_000_000, 1),
+                Format::Packed {
+                    width: 16,
+                    positions: (0..lines).collect(),
+                },
+                false,
+                d,
+            );
+            s.flow = Some(Arc::new(Flow::new(crate::flow::Shape::parse(shape))));
+            let mut i = 0u64;
+            while i < n {
+                let k = (n - i).min(333_331);
+                let data: Vec<u8> = (i..i + k).flat_map(|j| sample(j).to_le_bytes()).collect();
+                s.run(2 * i, &data).unwrap();
+                s.work(false, None).unwrap();
+                i += k;
+            }
+            s.finish(None).unwrap();
+            s.take()
+        };
+        let shapes = ["piece=64,split_threads=3", "piece=64,split_threads=1", ""];
+        let ds: Vec<PathBuf> = (0..shapes.len()).map(|k| dir.join(format!("d{k}"))).collect();
+        for d in &ds {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mem = run(None, "");
+        let records: Vec<_> = ds.iter().zip(shapes).map(|(d, s)| run(Some(d), s)).collect();
+        let bits = |(parts, _): &(Vec<Part>, Vec<Loss>)| -> Vec<Vec<u8>> {
+            parts[0]
+                .channels
+                .iter()
+                .map(|c| {
+                    let Chan::Bits { data, .. } = c else { panic!("bits") };
+                    data.bytes().unwrap()
+                })
+                .collect()
+        };
+        let want = bits(&mem);
+        assert!(
+            (0..n as usize)
+                .step_by(4999)
+                .all(|i| packed::bit(&want[0], i) == (i & 1) as u8)
+        );
+        let Chan::Bits { data, .. } = &records[0].0[0].channels[0] else {
+            panic!()
+        };
+        assert!(matches!(data, Data::Pieces(p) if p.len() == (n as usize).div_ceil(32 << 10)));
+        for (r, shape) in records.iter().zip(shapes) {
+            assert_eq!(r.0.len(), 1);
+            assert!(bits(r) == want, "{shape:?}");
+        }
+        let acquired = |(parts, lost): &(Vec<Part>, Vec<Loss>)| crate::parts::Acquired {
+            tick_hz: (200_000_000, 1),
+            channels: vec![],
+            meta: Map::new(),
+            parts: Some(parts.clone()),
+            lost: lost.clone(),
+            layout: "timeline".into(),
+            temp_dir: None,
+            samples: None,
+        };
+        let id = "00112233445566778899aabbccddeeff";
+        let mut cap = crate::save::to_capture(&acquired(&mem), &Map::new()).unwrap();
+        cap.id = Some(id.into());
+        let want_file = dir.join("want.wireskein");
+        wireskein_io::write::write_wireskein(&want_file, &cap, &[]).unwrap();
+        let want_file = std::fs::read(&want_file).unwrap();
+        for ((r, shape), d) in records.iter().zip(shapes).zip(&ds) {
+            let out = dir.join("out.wireskein");
+            crate::save::write_spending_as(&acquired(r), &out, &Map::new(), &[], Some(id)).unwrap();
+            assert!(std::fs::read(&out).unwrap() == want_file, "{shape:?} written");
+            assert_eq!(std::fs::read_dir(d).unwrap().count(), 0, "{shape:?} spent");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A stream on disk of samples narrower than a byte (2 lines in 4 bits) is split as it comes, split=after or not:
