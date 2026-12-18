@@ -394,6 +394,7 @@ fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<u
             .iter()
             .map(|s| s.to_string())
             .collect(),
+        pin: None,
         restored: 0,
         repaired: 0,
         incomplete: 0,
@@ -411,6 +412,8 @@ fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<u
         params: serde_json::Value::Null,
         reading: serde_json::Value::Null,
         undersampled: serde_json::Value::Null,
+        clock_hz: None,
+        clock_ticks: None,
     };
     Analysis {
         claims: vec![claim],

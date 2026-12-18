@@ -950,3 +950,34 @@ fn the_time_under_the_pointer_in_the_ruler_and_the_lanes_names_told() {
         "the tip of {name}"
     );
 }
+
+/// I2C's START and STOP as the core lays them out (`scene::mark_rects`), the web drawing them alike: a mark at each
+/// instant and its name right of it, where it fits.
+#[test]
+fn an_instant_drawn_as_its_mark_with_its_name_beside_it() {
+    let name = "i2c-controller-100k-nack.vcd";
+    let bytes = data(&format!("p4x-i1/{name}"));
+    let mut c = Core::new();
+    c.open_bytes(name, bytes.clone(), 0);
+    settle(&mut c, Some((name, &bytes)));
+    let a = c.s.analysis().expect("analysed");
+    let (ci, li) = a
+        .claims
+        .iter()
+        .enumerate()
+        .find_map(|(ci, cl)| cl.layers.iter().position(|l| l.track.instant()).map(|li| (ci, li)))
+        .expect("an I2C claim with its START / STOP");
+    let start = a.claims[ci].layers[li].track.item(0).s as f64;
+    c.apply_json(&json!({"ShowRange": {"t0": start - 50.0, "t1": start + 2000.0}}).to_string());
+    let (_, j) = frame(&mut c);
+    let texts = j["texts"].as_array().unwrap();
+    let t = texts
+        .iter()
+        .find(|t| t[2] == json!("START"))
+        .unwrap_or_else(|| panic!("START written: {texts:?}"));
+    // right of its mark, room for capitals wider than the digit the page measures (`MARK_TEXT_SLACK`)
+    let x = t[0].as_f64().unwrap();
+    let maxw = t[7].as_f64().unwrap();
+    assert!(maxw >= 5.0 * 6.6 * 1.3, "{maxw}");
+    assert!(x - maxw / 2.0 > j["areas"]["plot_l"].as_f64().unwrap(), "{x}");
+}

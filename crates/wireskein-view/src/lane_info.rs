@@ -116,10 +116,33 @@ pub fn layer_about(layer: &str, lang: Lang) -> Option<&'static str> {
         .map(|&(_, en, ja)| if lang == Lang::Ja { ja } else { en })
 }
 
-/// An annotation lane's label: the protocol and the layer in words ("I2C transactions").
+/// An annotation lane's label: the protocol and the layer in words ("I2C transactions"), the data line its items
+/// are of after it where another layer of the name is of another line ("SPI words MOSI": `Layer::pin`).
 pub fn ann_label(c: &Claim, layer: usize, lang: Lang) -> String {
-    let name = c.layers.get(layer).map(|l| l.name.as_str()).unwrap_or("");
-    format!("{} {}", protocol_name(&c.protocol), layer_name(name, lang))
+    let l = c.layers.get(layer);
+    let name = l.map(|l| l.name.as_str()).unwrap_or("");
+    let mut s = format!("{} {}", protocol_name(&c.protocol), layer_name(name, lang));
+    let pin = l.and_then(|l| l.pin.as_deref());
+    if let Some(p) = pin.filter(|_| c.layers.iter().any(|o| o.name == name && o.pin.as_deref() != pin)) {
+        s += " ";
+        s += p;
+    }
+    s
+}
+
+/// A claim's roles as a tip writes them: "SCL = D0, SDA = D1", a role whose line is called by it alone ("SCL").
+pub fn roles_text(c: &Claim) -> String {
+    c.roles
+        .iter()
+        .map(|(r, n)| {
+            if r.eq_ignore_ascii_case(n.trim()) {
+                r.to_uppercase()
+            } else {
+                format!("{} = {n}", r.to_uppercase())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The annotation lanes' labels in `lang` (`ann_label`; the reference's own from its analysis: `ref_analysis`).
@@ -136,25 +159,19 @@ pub fn label_lanes(lanes: &mut [Lane], a: Option<&Analysis>, ref_analysis: Optio
     }
 }
 
-/// A bus's speed as its claim tells it: a UART's baud, else a clock's rate from its items' period (`period_ns`, an
-/// SPI clock's); None when it tells none.
-pub fn speed_of(c: &Claim) -> Option<String> {
+/// A bus's speed as its claim tells it: a UART's baud, else the rate its clock ran at (`Claim::clock_rate`: an SPI
+/// clock's, an I2C SCL's, at the recording's tick rate `tick_hz`); None when it tells none.
+pub fn speed_of(c: &Claim, tick_hz: Option<f64>) -> Option<String> {
     if let Some(b) = c.params["baud"].as_f64().filter(|b| *b > 0.0) {
         return Some(format!("{} baud", b.round()));
     }
-    c.layers.iter().find_map(|l| {
-        if !l.columns.iter().any(|k| k == "period_ns") || l.is_empty() {
-            return None;
-        }
-        let p = l.value(0)["period_ns"].as_f64().filter(|p| *p > 0.0)?;
-        Some(crate::time::fmt_freq(1e9 / p))
-    })
+    c.clock_rate(tick_hz).map(crate::time::fmt_speed)
 }
 
 /// A reading of a line as the tip writes it: "I2C SCL · 100 kHz — confirmed".
-pub fn role_line(r: &LineRole, c: Option<&Claim>, lang: Lang) -> String {
+pub fn role_line(r: &LineRole, c: Option<&Claim>, tick_hz: Option<f64>, lang: Lang) -> String {
     let mut s = format!("{} {}", protocol_name(&r.protocol), r.role.to_uppercase());
-    if let Some(sp) = c.and_then(speed_of) {
+    if let Some(sp) = c.and_then(|c| speed_of(c, tick_hz)) {
         s += " · ";
         s += &sp;
     }
@@ -165,21 +182,18 @@ pub fn role_line(r: &LineRole, c: Option<&Claim>, lang: Lang) -> String {
 
 /// What a pointer over an annotation lane's name shows: the bus, how sure the reading is, what the layer's items
 /// are and how many.
-pub fn layer_tip(c: &Claim, layer: usize, lang: Lang) -> Option<String> {
+pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
     let l = c.layers.get(layer)?;
-    let roles: Vec<String> = c
-        .roles
-        .iter()
-        .map(|(r, n)| format!("{} = {n}", r.to_uppercase()))
-        .collect();
+    let speed = speed_of(c, tick_hz).map(|s| format!(" · {s}")).unwrap_or_default();
     let mut out = vec![format!(
-        "{} ({}) — {}",
+        "{} ({}){speed} — {}",
         protocol_name(&c.protocol),
-        roles.join(", "),
+        roles_text(c),
         tr(c.verdict.text_key(), lang)
     )];
+    let pin = l.pin.as_deref().map(|p| format!(" {p}")).unwrap_or_default();
     out.push(format!(
-        "{}: {}",
+        "{}{pin}: {}",
         layer_name(&l.name, lang),
         crate::plan::fill(tr("lane.items", lang), &[("n", l.len().to_string())])
     ));
@@ -203,9 +217,17 @@ impl crate::Session {
         match *kind {
             LaneKind::Digital(i) => self.channel_tip(&doc.lines.get(i)?.name),
             LaneKind::Analog(i) => self.channel_tip(&doc.analog.get(i)?.name),
-            LaneKind::Ann { claim, layer } => layer_tip(self.analysis()?.claims.get(claim)?, layer, self.lang),
+            LaneKind::Ann { claim, layer } => {
+                layer_tip(self.analysis()?.claims.get(claim)?, layer, Some(doc.tick_hz), self.lang)
+            }
             LaneKind::RefAnn { claim, layer } => {
-                layer_tip(self.reference_analysis()?.claims.get(claim)?, layer, self.lang)
+                let r = self.reference.as_ref()?;
+                layer_tip(
+                    self.reference_analysis()?.claims.get(claim)?,
+                    layer,
+                    Some(r.doc.tick_hz),
+                    self.lang,
+                )
             }
             _ => None,
         }
@@ -229,10 +251,18 @@ impl crate::Session {
             crate::ann::Status::Unread => "status.unread",
         };
         let mut s = what;
-        if let Some(c) = a.and_then(|a| a.claims.get(claim)) {
+        let c = a.and_then(|a| a.claims.get(claim));
+        if let Some(c) = c {
             s += &format!("  ({})", ann_label(c, layer, self.lang));
         }
-        s += &format!("\n{} – {} · {}", axis.label(t0), axis.label(t1), tr(status, self.lang));
+        // an event at an instant: its time alone (its end is the next tick, no length of its own)
+        let instant = c.and_then(|c| c.layers.get(layer)).is_some_and(|l| l.track.instant());
+        let when = if instant {
+            axis.label(t0)
+        } else {
+            format!("{} – {}", axis.label(t0), axis.label(t1))
+        };
+        s += &format!("\n{when} · {}", tr(status, self.lang));
         Some(s)
     }
 
@@ -275,7 +305,7 @@ impl crate::Session {
                 continue;
             }
             seen.push((r.claim, r.role.as_str()));
-            out.push(role_line(r, claims.get(r.claim), lang));
+            out.push(role_line(r, claims.get(r.claim), Some(doc.tick_hz), lang));
         }
         if let Some(l) = doc.lines.iter().find(|l| l.name == key)
             && let Some(n) = changes_of(l)
@@ -337,6 +367,18 @@ mod tests {
         assert_eq!(tag(&two, "D3"), "(SPI CLK +1)");
         assert_eq!(protocol_name("onewire"), "1-Wire");
         assert_eq!(protocol_name("usb_pd"), "USB PD");
+    }
+
+    #[test]
+    fn a_speed_in_four_digits_at_most() {
+        use crate::time::fmt_speed;
+        assert_eq!(fmt_speed(100e3), "100 kHz");
+        assert_eq!(fmt_speed(99_960.0), "99.96 kHz");
+        assert_eq!(fmt_speed(1e6), "1 MHz");
+        assert_eq!(fmt_speed(12.5e6), "12.5 MHz");
+        assert_eq!(fmt_speed(400_123.0), "400.1 kHz");
+        assert_eq!(fmt_speed(50.0), "50 Hz");
+        assert_eq!(fmt_speed(f64::NAN), "–");
     }
 
     #[test]

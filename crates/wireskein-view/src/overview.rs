@@ -166,6 +166,7 @@ impl Overview {
                         let (x0, x1, shares) = match *s {
                             AnnShape::Busy { x0, x1, n, tally, .. } => (x0, x1, tally.shares(n)),
                             AnnShape::Box { x0, x1, status, .. } => (x0, x1, Tally::of(status).shares(1)),
+                            AnnShape::Mark { x, status, .. } => (x, x + 1.0, Tally::of(status).shares(1)),
                         };
                         for (st, share) in shares {
                             let kind = match st {
@@ -187,6 +188,7 @@ impl Overview {
                     for s in &shapes {
                         let (x0, x1) = match *s {
                             AnnShape::Busy { x0, x1, .. } | AnnShape::Box { x0, x1, .. } => (x0, x1),
+                            AnnShape::Mark { x, .. } => (x, x + 1.0),
                         };
                         out.push(Mark::new(x0, x1.max(x0 + 1.0), MarkKind::Unread));
                     }

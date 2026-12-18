@@ -152,6 +152,27 @@ pub fn fmt_freq(f: f64) -> String {
     }
 }
 
+/// A bus's speed as text: four significant digits at most, the zeros after them left out ("100 kHz",
+/// "99.96 kHz", "1 MHz"): a speed measured over many clocks, not to a tick.
+pub fn fmt_speed(f: f64) -> String {
+    if !f.is_finite() || f <= 0.0 {
+        return "–".into();
+    }
+    let (v, unit) = if f >= 1e6 {
+        (f / 1e6, "MHz")
+    } else if f >= 1e3 {
+        (f / 1e3, "kHz")
+    } else {
+        (f, "Hz")
+    };
+    let decimals = (3 - v.log10().floor() as i32).clamp(0, 3) as usize;
+    let mut t = format!("{v:.decimals$}");
+    if t.contains('.') {
+        t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    format!("{t} {unit}")
+}
+
 /// A time typed, in seconds: a number with a unit (s, ms, us / µs, ns, ps; none: seconds; spaces between allowed,
 /// as `fmt_time` and the ruler write it), or with `wall`, also a time of day ("09:30:01.25": seconds since midnight,
 /// as a wall clock's axis counts them).

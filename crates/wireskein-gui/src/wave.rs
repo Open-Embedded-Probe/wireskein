@@ -1378,7 +1378,14 @@ fn draw_lanes(
                 for b in boxes {
                     let (a, e) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(rect.right()));
                     let fill = pal.status(b.status);
-                    if b.row.is_some() {
+                    if let Some(x) = b.at {
+                        // an event at an instant: its mark, as the core gives it
+                        for (m0, n0, m1, n1) in wireskein_view::scene::mark_rects(plot_l + x, y0, y1) {
+                            if m1 > plot_l && m0 < rect.right() {
+                                rect_x(&mut mesh, m0.max(plot_l), m1.min(rect.right()), n0, n1, fill);
+                            }
+                        }
+                    } else if b.row.is_some() {
                         rect_x(&mut mesh, a, e, y0, y1, fill);
                         rect_x(&mut mesh, a, a + 1.0, y0, y1, pal.text.gamma_multiply(0.35));
                     } else {
@@ -1408,6 +1415,11 @@ fn draw_lanes(
                     }
                     if let Some(t) = &b.text {
                         let t = if b.row.is_none() { format!("×{t}") } else { t.clone() };
+                        let (t0, t1) = b.text_span();
+                        let r = Rect::from_min_max(
+                            pos2((plot_l + t0).max(plot_l), y0),
+                            pos2((plot_l + t1).min(rect.right()), y1),
+                        );
                         texts.push((r, t, if b.row.is_some() { pal.text } else { pal.dim }));
                     }
                 }

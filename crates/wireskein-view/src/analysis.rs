@@ -78,6 +78,9 @@ pub struct Layer {
     pub track: Track,
     /// the columns its rows have (scalar keys, first seen first)
     pub columns: Vec<String>,
+    /// the data line its items are all of (a clocked reading's words: `pin`), each line's words a layer of its own
+    /// so a bus's MOSI and MISO words, at the same times, do not lie over each other (None: not of one line)
+    pub pin: Option<String>,
     /// items read with a clock restored, with glitches removed, cut short
     pub restored: usize,
     pub repaired: usize,
@@ -146,9 +149,22 @@ pub struct Claim {
     pub reading: Value,
     /// a clock speed too fast for the rate and the rates that would read it (§3.1 `undersampled`; Null: none)
     pub undersampled: Value,
+    /// the rate its clock ran at, in Hz, as its document tells it (`clock_speeds`, its frames' `period_ns`; None:
+    /// not told)
+    pub clock_hz: Option<f64>,
+    /// its clock's period in ticks, from its frames' bits (`clock_ticks`; None: not told): the rate with the
+    /// recording's tick rate (`clock_rate`), for a document that gives none
+    pub clock_ticks: Option<f64>,
 }
 
 impl Claim {
+    /// The rate its clock ran at in Hz (`clock_hz`, else its period in ticks at `tick_hz`, the recording's).
+    pub fn clock_rate(&self, tick_hz: Option<f64>) -> Option<f64> {
+        self.clock_hz.or_else(|| {
+            let (p, r) = (self.clock_ticks?, tick_hz?);
+            (p > 0.0 && r > 0.0).then(|| r / p)
+        })
+    }
     pub fn confidence(&self) -> Confidence {
         let sum = |f: fn(&Layer) -> usize| self.layers.iter().map(f).max().unwrap_or(0);
         Confidence {
@@ -257,8 +273,22 @@ fn scalar(v: &Value) -> Option<String> {
 }
 
 /// An item's text as `item_text` writes it, with the document's tick rate (None: not known) to write what is in
-/// ticks as a time: a UART's bit time with its baud.
-pub fn item_text_at(it: &Value, rate: Option<f64>) -> (String, String) {
+/// ticks as a time (a UART's bit time with its baud) and its claim's protocol (an I2C word: its byte and its
+/// acknowledge, "0xa0 ACK").
+pub fn item_text_at(it: &Value, rate: Option<f64>, protocol: &str) -> (String, String) {
+    // an I2C word ({"s", "e", "pin", "value"}): 9 bits, the byte and its acknowledge (0: ACK)
+    if protocol == "i2c"
+        && let Some(v) = it.get("value").and_then(|v| v.as_u64()).filter(|v| *v < 0x200)
+        && it
+            .as_object()
+            .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "s" | "e" | "pin" | "value")))
+    {
+        let (b, ack) = (v >> 1, v & 1 == 0);
+        return (
+            format!("0x{b:02x} {}", if ack { "ACK" } else { "NACK" }),
+            format!("{b:02x}{}", if ack { "" } else { "!" }),
+        );
+    }
     if let (Some(u), Some(r)) = (
         it.get("unit_samples").and_then(|v| v.as_f64()).filter(|u| *u > 0.0),
         rate.filter(|r| *r > 0.0),
@@ -371,13 +401,13 @@ pub fn item_text(it: &Value) -> (String, String) {
     if let (Some(n), true) = (it.get("bits").and_then(|v| v.as_u64()), only(&["bits"])) {
         return (format!("{n} bits"), format!("{n}b"));
     }
-    // a word of a data line ({"s", "e", "pin", "value"}): the line and the value in hex
-    if let (Some(p), Some(v), true) = (
+    // a word of a data line ({"s", "e", "pin", "value"}): the value in hex (the line is its layer's: `Layer::pin`)
+    if let (Some(_), Some(v), true) = (
         it.get("pin").and_then(|v| v.as_str()),
         it.get("value").and_then(|v| v.as_u64()),
         only(&["pin", "value"]),
     ) {
-        return (format!("{p} 0x{v:02x}"), format!("{v:02x}"));
+        return (format!("0x{v:02x}"), format!("{v:02x}"));
     }
     // a stretch a UART read at one bit time ({"s", "e", "unit_samples"}): the bit time in ticks (the rate turns it
     // into a time and a baud: `item_text_at`)
@@ -445,7 +475,7 @@ fn tick_of(v: Option<&Value>) -> Option<Tick> {
 
 /// A layer from its rows (any order): the track sorted by start, the rows in the track's order.
 pub fn layer_of(name: &str, items: Vec<Value>) -> Layer {
-    layer_with(name, items, &Ends::Next, None)
+    layer_with(name, items, &Ends::Next, None, "")
 }
 
 /// Where an item the document gives no end ("e") ends.
@@ -460,8 +490,8 @@ pub enum Ends {
 }
 
 /// A layer from its rows as `layer_of` makes it, the items without an end ended as `ends` says, their text written
-/// with the document's tick rate (`item_text_at`).
-pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>) -> Layer {
+/// with the document's tick rate and for the claim's protocol (`item_text_at`).
+pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>, protocol: &str) -> Layer {
     let mut columns: Vec<String> = vec![];
     for it in items.iter().take(2000) {
         if let Some(o) = it.as_object() {
@@ -497,7 +527,7 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>)
         restored += has("restored") as usize;
         repaired += has("repaired") as usize;
         incomplete += (it.get("complete") == Some(&Value::Bool(false))) as usize;
-        let (full, short) = item_text_at(it, rate);
+        let (full, short) = item_text_at(it, rate, protocol);
         tr.push((
             Item {
                 s,
@@ -509,7 +539,8 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>)
             short,
         ));
     }
-    let track = Track::new(name, tr);
+    // events at an instant laid out as marks (`ann::AnnShape::Mark`)
+    let track = Track::new(name, tr).with_instant(matches!(ends, Ends::Instant));
     let bits_only = columns == ["bit"];
     let rows = if bits_only {
         Rows::Bits(
@@ -534,6 +565,7 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>)
         rows,
         track,
         columns,
+        pin: None,
         restored,
         repaired,
         incomplete,
@@ -543,7 +575,9 @@ pub fn layer_with(name: &str, items: Vec<Value>, ends: &Ends, rate: Option<f64>)
 /// The layers a reading frames its content with (a UART's stretches at one bit time and its breaks, a clocked
 /// reading's frames, words and bits, I2C's START and STOP events): shown under what was read, the first left out
 /// when fewer layers are shown (`Layout::ann_layers`).
-pub const FRAMING_LAYERS: [&str; 6] = ["blocks", "breaks", "conditions", "frames", "words", "bits"];
+/// In this order among themselves: I2C's START and STOP, the words each data line carried, then the frames (one a
+/// transfer, as long as what it carried) and their bits.
+pub const FRAMING_LAYERS: [&str; 6] = ["conditions", "words", "frames", "bits", "blocks", "breaks"];
 
 /// Where a layer of a claim goes among its layers, first first: 0 a device's or a table's messages, 1 the
 /// protocol's final reading (`wireskein_analysis::final_layers`: I2C's transactions, a UART's text lines and
@@ -712,7 +746,11 @@ fn claim_of(
             for (k, v) in o {
                 if let Some(rows) = rows_of(v).filter(|r| !r.is_empty()) {
                     let ends = ends_of(protocol, k, o, &c["params"], rate);
-                    layers.push((layer_rank(protocol, k), layer_with(k, rows, &ends, rate)));
+                    for (pin, rows) in by_pin(rows, &roles) {
+                        let mut l = layer_with(k, rows, &ends, rate, protocol);
+                        l.pin = pin;
+                        layers.push((layer_rank(protocol, k), l));
+                    }
                 } else if let Some(rows) = text_lines(o, &c["params"], rate).filter(|_| k == "lines") {
                     // a UART's text lines, timed by its bytes
                     layers.push((layer_rank(protocol, k), layer_of(k, rows)));
@@ -738,7 +776,11 @@ fn claim_of(
     }
     // what was read first (a device's messages, the final reading), the reading's own framing last; of a rank,
     // coarse first: fewer items
-    layers.sort_by_key(|(rank, l)| (*rank, l.len()));
+    // the reading's framing in `FRAMING_LAYERS`' order
+    layers.sort_by_key(|(rank, l)| {
+        let framing = FRAMING_LAYERS.iter().position(|f| *f == l.name).unwrap_or(0);
+        (*rank, framing, l.len())
+    });
     let layers = layers.into_iter().map(|(_, l)| l).collect();
     Claim {
         protocol: protocol.into(),
@@ -753,7 +795,85 @@ fn claim_of(
         params: c.get("params").cloned().unwrap_or(Value::Null),
         reading: c.get("reading").cloned().unwrap_or(Value::Null),
         undersampled: c.get("undersampled").cloned().unwrap_or(Value::Null),
+        clock_hz: clock_hz(c),
+        clock_ticks: clock_ticks(c),
     }
+}
+
+/// A layer's rows split by the data line they are of (`pin`: a clocked reading's words), the lines in the order of
+/// their roles in `DATA_ROLES` (MOSI before MISO); rows not all of a line: as they are, of no line.
+fn by_pin(rows: Vec<Value>, roles: &[(String, String)]) -> Vec<(Option<String>, Vec<Value>)> {
+    if !rows.iter().all(|r| r["pin"].is_string()) {
+        return vec![(None, rows)];
+    }
+    let mut groups: Vec<(Option<String>, Vec<Value>)> = vec![];
+    for r in rows {
+        let p = r["pin"].as_str().map(str::to_string);
+        match groups.iter_mut().find(|g| g.0 == p) {
+            Some(g) => g.1.push(r),
+            None => groups.push((p, vec![r])),
+        }
+    }
+    let rank = |p: &Option<String>| {
+        roles
+            .iter()
+            .find(|(_, n)| Some(n) == p.as_ref())
+            .and_then(|(r, _)| DATA_ROLES.iter().position(|d| d == r))
+            .unwrap_or(DATA_ROLES.len())
+    };
+    groups.sort_by_key(|g| rank(&g.0));
+    groups
+}
+
+/// The rate a claim's clock ran at (Hz), as its document tells it: its fastest clock speed (§3.1 `clock_speeds`, a
+/// bus with a `clk` role), else its `params.clock_hz` (SWD's, MDIO's, PS/2's), else the median of its frames'
+/// `period_ns` (an SPI transfer's). None: none of them.
+pub fn clock_hz(c: &Value) -> Option<f64> {
+    if let Some(f) = [&c["clock_speeds"][0]["freq_hz"], &c["params"]["clock_hz"]]
+        .into_iter()
+        .find_map(|v| v.as_f64().filter(|f| *f > 0.0))
+    {
+        return Some(f);
+    }
+    let lower = wireskein_analysis::report::lower(c["protocol"].as_str().unwrap_or(""));
+    let periods: Vec<f64> = claim_rows(c, lower)
+        .iter()
+        .filter_map(|r| r["period_ns"].as_f64().filter(|p| *p > 0.0))
+        .collect();
+    median_of(periods).map(|p| 1e9 / p)
+}
+
+/// A claim's clock period in ticks from its frames' bits: each frame's first and last sampling edges (`s`, `e`)
+/// `bits - 1` clocks apart (I2C's frames: its SCL has no `clk` role, so no `clock_speeds`), the median of those
+/// pitches. None: no frames of two bits or more.
+pub fn clock_ticks(c: &Value) -> Option<f64> {
+    let pitches: Vec<f64> = claim_rows(c, "frames")
+        .iter()
+        .filter_map(|f| {
+            let (s, e, n) = (f["s"].as_f64()?, f["e"].as_f64()?, f["bits"].as_f64()?);
+            (n >= 2.0 && e > s).then(|| (e - s) / (n - 1.0))
+        })
+        .collect();
+    median_of(pitches)
+}
+
+/// A claim's layer `k` as rows (its "all" mode layers, else its result).
+fn claim_rows(c: &Value, k: &str) -> Vec<Value> {
+    c["layers"]
+        .as_object()
+        .or(c["result"].as_object())
+        .and_then(|o| o.get(k))
+        .and_then(rows_of)
+        .unwrap_or_default()
+}
+
+/// The median of `v` (the upper of the two middle ones; None: empty).
+fn median_of(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    Some(v[v.len() / 2])
 }
 
 /// A document's tick rate: its capture's `tick_hz` ([n, d]), else its `rate`.

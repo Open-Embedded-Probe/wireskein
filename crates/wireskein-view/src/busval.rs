@@ -337,7 +337,10 @@ impl Session {
                     .or(field.clone())
                     .unwrap_or_default();
                 match (c, l) {
-                    (Some(c), Some(l)) => format!("{} {} {f}", c.title(), l.name),
+                    (Some(c), Some(l)) => match &l.pin {
+                        Some(p) => format!("{} {} {p} {f}", c.title(), l.name),
+                        None => format!("{} {} {f}", c.title(), l.name),
+                    },
                     _ => format!("claim {claim} layer {layer} {f}"),
                 }
             }

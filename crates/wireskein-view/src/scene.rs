@@ -37,6 +37,36 @@ pub struct AnnBox {
     pub tally: crate::ann::Tally,
     pub hit: bool,
     pub selected: bool,
+    /// an event at an instant (I2C's START, STOP): its x, drawn as a mark there (`mark_rects`), its text right of it
+    /// (`text_span`); its box (x0, x1) the mark and the text, where the pointer finds it
+    pub at: Option<f32>,
+}
+
+impl AnnBox {
+    /// Where its text goes (x0, x1): right of an event's mark, else the box.
+    pub fn text_span(&self) -> (f32, f32) {
+        match self.at {
+            Some(x) => (x + crate::ann::MARK_HALF + crate::ann::MARK_GAP, self.x1),
+            None => (self.x0, self.x1),
+        }
+    }
+}
+
+/// How much wider than `char_px` a character of an event's name may be drawn (`AnnBox::text_span`): a frontend's
+/// font measures its digit `0`, a name is in capitals.
+pub const MARK_TEXT_SLACK: f32 = 1.4;
+
+/// An event's mark at x on a lane from y0 to y1 (`AnnBox::at`), as rectangles (x0, y0, x1, y1) a frontend fills in
+/// the item's status colour: a line 2 px wide down the lane and a head of `ann::MARK_HALF` each side at its top
+/// narrowing down (a pin), so an instant is found whatever the zoom.
+pub fn mark_rects(x: f32, y0: f32, y1: f32) -> [(f32, f32, f32, f32); 4] {
+    let h = crate::ann::MARK_HALF;
+    [
+        (x - 1.0, y0, x + 1.0, y1),
+        (x - h, y0, x + h, y0 + 2.0),
+        (x - h + 1.0, y0 + 2.0, x + h - 1.0, y0 + 4.0),
+        (x - h + 2.0, y0 + 4.0, x + h - 2.0, y0 + 6.0),
+    ]
 }
 
 /// What a lane draws.
@@ -927,6 +957,40 @@ fn ann_content(
                         tally: crate::ann::Tally::of(status),
                         hit,
                         selected,
+                        at: None,
+                    }
+                }
+                AnnShape::Mark {
+                    x,
+                    idx,
+                    fit,
+                    status,
+                    room,
+                } => {
+                    let i = idx as usize;
+                    let text = match fit {
+                        Fit::Full => Some(l.track.text(i).to_string()),
+                        Fit::Short => Some(l.track.short(i).to_string()),
+                        Fit::None => None,
+                    };
+                    let h = crate::ann::MARK_HALF;
+                    // its text's room: as wide as a frontend's font may draw it (its capitals wider than the
+                    // digit `char_px` measures), within the room to the next mark
+                    let text_w = text.as_ref().map_or(0.0, |t| {
+                        crate::ann::MARK_GAP + t.chars().count() as f32 * char_px * MARK_TEXT_SLACK + 4.0
+                    });
+                    let (hit, selected) = mark(i);
+                    AnnBox {
+                        x0: x - h,
+                        x1: (x + h + text_w).min(room).max(x + h),
+                        status,
+                        text,
+                        row: Some(i),
+                        count: 1,
+                        tally: crate::ann::Tally::of(status),
+                        hit,
+                        selected,
+                        at: Some(x),
                     }
                 }
                 AnnShape::Busy {
@@ -948,6 +1012,7 @@ fn ann_content(
                         tally,
                         hit: false,
                         selected: false,
+                        at: None,
                     }
                 }
             })
@@ -964,6 +1029,7 @@ fn unread_content(u: &crate::ann::Track, vp: &Viewport, char_px: f32) -> LaneCon
             .iter()
             .map(|s| match *s {
                 AnnShape::Box { x0, x1, .. } | AnnShape::Busy { x0, x1, .. } => (x0, x1),
+                AnnShape::Mark { x, .. } => (x, x + 1.0),
             })
             .collect(),
     )

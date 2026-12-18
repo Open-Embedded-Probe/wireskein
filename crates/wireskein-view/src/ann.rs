@@ -4,7 +4,8 @@
 //! searches whether they overlap or not. A view lays them out (`layout`): an item wide enough gets its full text,
 //! narrower its short text, then a bare box; items under 2 px are merged into busy blocks with their count and worst
 //! status; with far more items than pixels each pixel is looked up on its own (two searches a pixel, whatever the
-//! count).
+//! count). A track of events at an instant (I2C's START and STOP: `Track::instant`) is laid out as marks of the same
+//! width at every zoom (`AnnShape::Mark`), its text beside each where it fits.
 
 use crate::{Tick, Viewport};
 
@@ -126,7 +127,15 @@ pub struct Track {
     /// of those, the ones whose status is Error, and Unread (a stretch's tally by four binary searches)
     errs: Vec<u32>,
     unread: Vec<u32>,
+    /// its items are events at an instant (I2C's START and STOP): laid out as marks (`AnnShape::Mark`)
+    instant: bool,
 }
+
+/// Half the width of an event's mark (`AnnShape::Mark`): however far the view is zoomed out, an event at an instant
+/// is a mark this wide each side of its instant, and the pointer finds it there.
+pub const MARK_HALF: f32 = 4.0;
+/// The gap between a mark and its text.
+pub const MARK_GAP: f32 = 2.0;
 
 /// An item or a merge of items laid out in a view.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,6 +147,15 @@ pub enum AnnShape {
         idx: u32,
         fit: Fit,
         status: Status,
+    },
+    /// an event at an instant (`Track::instant`): its x, its index in the track, how much of its text fits right of
+    /// its mark in the room to the next mark (`room`: where that room ends) and its status
+    Mark {
+        x: f32,
+        idx: u32,
+        fit: Fit,
+        status: Status,
+        room: f32,
     },
     /// items too narrow to tell apart: how many, the worst status among them, and how many of them read badly
     Busy {
@@ -213,7 +231,17 @@ impl Track {
             bad,
             errs,
             unread,
+            instant: false,
         }
+    }
+    /// The track as events at an instant (laid out as marks, `AnnShape::Mark`) or not.
+    pub fn with_instant(mut self, instant: bool) -> Self {
+        self.instant = instant;
+        self
+    }
+    /// Whether its items are events at an instant.
+    pub fn instant(&self) -> bool {
+        self.instant
     }
     /// The tally of items [i0, i1) (in order of start): how many of them read badly, by how.
     pub fn tally(&self, i0: usize, i1: usize) -> Tally {
@@ -286,6 +314,13 @@ impl Track {
         let width = vp.width.max(1.0);
         if r.len() as f32 > 2.0 * width {
             self.layout_dense(vp, out);
+            if self.instant {
+                widen_marks(out);
+            }
+            return;
+        }
+        if self.instant {
+            self.layout_marks(vp, char_px, r, out);
             return;
         }
         // (x0, x1, count, worst status, tally, the first item's index)
@@ -354,6 +389,61 @@ impl Track {
         flush(&mut busy, out);
     }
 
+    /// Events at an instant laid out as marks: each a mark `MARK_HALF` each side of its instant, whatever the zoom;
+    /// marks that would touch merged into one busy block as wide as their marks; a mark's text (full, else short)
+    /// right of it where it fits before the next mark.
+    fn layout_marks(&self, vp: &Viewport, char_px: f32, r: std::ops::Range<usize>, out: &mut Vec<AnnShape>) {
+        let width = vp.width.max(1.0);
+        // the groups of marks that touch: (first x, last x, first index, count, worst status, tally)
+        let mut groups: Vec<(f32, f32, u32, u32, Status, Tally)> = vec![];
+        for i in r {
+            let it = &self.items[i];
+            let x = vp.x_of(it.s as f64);
+            if x < -MARK_HALF || x > width + MARK_HALF {
+                continue;
+            }
+            match groups.last_mut() {
+                Some(g) if x - g.1 < 2.0 * MARK_HALF + 1.0 => {
+                    g.1 = x;
+                    g.3 += 1;
+                    g.4 = g.4.max(it.status);
+                    g.5.add(it.status, 1);
+                }
+                _ => groups.push((x, x, i as u32, 1, it.status, Tally::of(it.status))),
+            }
+        }
+        for (k, &(xa, xb, idx, n, status, tally)) in groups.iter().enumerate() {
+            if n > 1 {
+                out.push(AnnShape::Busy {
+                    x0: xa - MARK_HALF,
+                    x1: xb + MARK_HALF,
+                    n,
+                    status,
+                    tally,
+                });
+                continue;
+            }
+            // the room for its text: to the next mark's left edge (or the view's end)
+            let next = groups.get(k + 1).map_or(width, |g| g.0 - MARK_HALF - 2.0);
+            let room = next - (xa + MARK_HALF + MARK_GAP) - 2.0;
+            let i = idx as usize;
+            let fit = if self.text(i).chars().count() as f32 * char_px <= room {
+                Fit::Full
+            } else if self.short(i).chars().count() as f32 * char_px <= room {
+                Fit::Short
+            } else {
+                Fit::None
+            };
+            out.push(AnnShape::Mark {
+                x: xa,
+                idx,
+                fit,
+                status,
+                room: next,
+            });
+        }
+    }
+
     /// Far more items than pixels: each pixel's items counted by two searches, its tally (and so its worst status)
     /// by the bad indices. Pixels with nothing bad are merged; a pixel with something bad stays its own, so its
     /// share is its own.
@@ -404,6 +494,49 @@ impl Track {
             + self.buf.capacity()
             + self.off.capacity() * 4
     }
+}
+
+/// A dense layout of events at an instant (`layout_dense`'s busy blocks) widened to their marks: each block
+/// `MARK_HALF` more each side, the blocks that then touch merged (their counts and tallies summed).
+fn widen_marks(out: &mut Vec<AnnShape>) {
+    let mut merged: Vec<AnnShape> = Vec::with_capacity(out.len());
+    for s in out.drain(..) {
+        let AnnShape::Busy {
+            x0,
+            x1,
+            n,
+            status,
+            tally,
+        } = s
+        else {
+            merged.push(s);
+            continue;
+        };
+        let (x0, x1) = (x0 - MARK_HALF, x1 + MARK_HALF);
+        if let Some(AnnShape::Busy {
+            x1: px1,
+            n: pn,
+            status: ps,
+            tally: pt,
+            ..
+        }) = merged.last_mut()
+            && x0 <= *px1
+        {
+            *px1 = px1.max(x1);
+            *pn += n;
+            *ps = (*ps).max(status);
+            pt.merge(tally);
+            continue;
+        }
+        merged.push(AnnShape::Busy {
+            x0,
+            x1,
+            n,
+            status,
+            tally,
+        });
+    }
+    *out = merged;
 }
 
 /// Item `i` of status `s` put in the bad indices (Warn or worse; Error; Unread).

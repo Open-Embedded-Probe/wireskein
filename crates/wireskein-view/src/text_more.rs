@@ -73,8 +73,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     (
         "layer_about.words",
-        "Each data line's words as sampled, in hex (I2C: a byte and its acknowledge bit, 9 bits)",
-        "データ線ごとに取り込んだワード（16 進）。I2C ではバイトと ACK ビットの 9 ビットです",
+        "Each data line's words as sampled, in hex, a lane for each line (I2C: a byte and its acknowledge, ACK or NACK)",
+        "データ線ごとに取り込んだワード（16 進）。線ごとに 1 段。I2C ではバイトとその応答（ACK / NACK）です",
     ),
     (
         "layer_about.bits",

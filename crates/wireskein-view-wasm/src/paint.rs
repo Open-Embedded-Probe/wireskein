@@ -1072,7 +1072,14 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                 for b in boxes {
                     let (x0, x1) = ((plot_l + b.x0).max(plot_l), (plot_l + b.x1).min(w));
                     let fill = status(b.status);
-                    if b.row.is_some() {
+                    if let Some(x) = b.at {
+                        // an event at an instant: its mark, as the core gives it
+                        for (m0, n0, m1, n1) in wireskein_view::scene::mark_rects(plot_l + x, y0, y1) {
+                            if m1 > plot_l && m0 < w {
+                                p.rect(m0.max(plot_l), n0, m1.min(w), n1, fill, 1.0);
+                            }
+                        }
+                    } else if b.row.is_some() {
                         p.rect(x0, y0, x1, y1, fill, 1.0);
                         p.rect(x0, y0, x0 + 1.0, y1, theme(pal::TEXT), 0.35);
                     } else {
@@ -1105,15 +1112,17 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                         } else {
                             (t.clone(), pal::TEXT)
                         };
+                        let (t0, t1) = b.text_span();
+                        let (t0, t1) = ((plot_l + t0).max(plot_l), (plot_l + t1).min(w));
                         p.texts.push(Text(
-                            (x0 + x1) / 2.0,
+                            (t0 + t1) / 2.0,
                             cy,
                             t,
                             theme(col),
                             CENTER + MIDDLE,
                             -11.0,
                             1,
-                            x1 - x0 - 2.0,
+                            t1 - t0 - 2.0,
                             None,
                         ));
                     }

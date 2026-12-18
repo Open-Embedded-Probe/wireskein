@@ -270,7 +270,7 @@ fn merged_annotations_tell_their_share_of_errors() {
                     assert!(tally.bad() <= n);
                     assert_eq!(status.max(Status::Note), tally.worst().max(Status::Note), "{s:?}");
                 }
-                AnnShape::Box { status, .. } => {
+                AnnShape::Box { status, .. } | AnnShape::Mark { status, .. } => {
                     items += 1;
                     sum.add(status, 1);
                 }
@@ -302,4 +302,76 @@ fn merged_annotations_tell_their_share_of_errors() {
         vec![(Status::Unread, 0.3), (Status::Error, 0.2), (Status::Warn, 0.1)]
     );
     assert!(Tally::default().shares(5).is_empty());
+}
+
+#[test]
+fn events_at_an_instant_are_marks_as_wide_at_every_zoom() {
+    use wireskein_view::ann::MARK_HALF;
+    // a START, a STOP 40 ticks after it, the next START 1000 ticks on; 2000 such pairs
+    let mut items = vec![];
+    for k in 0..2000i64 {
+        for (dt, full, short) in [(0, "START", "S"), (40, "STOP", "P")] {
+            let s = k * 1000 + dt;
+            items.push((
+                Item {
+                    s,
+                    e: s + 1,
+                    status: Status::Ok,
+                    id: items.len() as u32,
+                },
+                full.to_string(),
+                short.to_string(),
+            ));
+        }
+    }
+    let t = Track::new("conditions", items).with_instant(true);
+    assert!(t.instant());
+    let mut out = vec![];
+    // close: a mark each, its text right of it where it fits before the next mark
+    t.layout(&Viewport::new(0.0, 0.25, 800.0), 7.0, &mut out);
+    let AnnShape::Mark { x, idx: 0, fit, .. } = out[0] else {
+        panic!("{:?}", out[0])
+    };
+    assert_eq!((x, fit), (0.0, Fit::Full));
+    // 4 px from a START to its STOP (40 ticks at 10 a pixel): the marks would touch, one block as wide as both marks
+    t.layout(&Viewport::new(-100.0, 10.0, 800.0), 7.0, &mut out);
+    let AnnShape::Busy { x0, x1, n: 2, .. } = out[0] else {
+        panic!("{:?}", out[0])
+    };
+    assert_eq!((x0, x1), (10.0 - MARK_HALF, 14.0 + MARK_HALF));
+    // 32 px apart: marks of their own, the short text fitting in the room between them (the full one does not)
+    t.layout(&Viewport::new(-100.0, 1.25, 800.0), 7.0, &mut out);
+    assert!(
+        matches!(
+            out[0],
+            AnnShape::Mark {
+                idx: 0,
+                fit: Fit::Short,
+                ..
+            }
+        ),
+        "{:?}",
+        out[0]
+    );
+    // the whole (far more items than pixels): merged, each block still as wide as a mark each side
+    t.layout(&Viewport::fit(2_000_000, 200.0), 7.0, &mut out);
+    let mut n = 0;
+    for s in &out {
+        let AnnShape::Busy { x0, x1, n: k, .. } = *s else {
+            panic!("{s:?}")
+        };
+        assert!(x1 - x0 >= 2.0 * MARK_HALF, "{x0} {x1}");
+        n += k;
+    }
+    assert_eq!(n, 4000);
+    // a track of spans is not laid out as marks
+    let one = Item {
+        s: 0,
+        e: 1,
+        status: Status::Ok,
+        id: 0,
+    };
+    let spans = Track::new("tx", vec![(one, "a".into(), "a".into())]);
+    spans.layout(&Viewport::new(0.0, 10.0, 800.0), 7.0, &mut out);
+    assert!(matches!(out[0], AnnShape::Box { .. }));
 }

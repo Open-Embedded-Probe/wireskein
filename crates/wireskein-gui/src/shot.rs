@@ -116,9 +116,11 @@ impl Offscreen {
         if let Some(v) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
             v.native_pixels_per_point = Some(ppp);
         }
-        if let Some(p) = self.pointer {
-            input.events.push(egui::Event::PointerMoved(p));
-        }
+        // the pointer held where asked, else gone: one held for an earlier picture is not drawn in this one
+        input.events.push(match self.pointer {
+            Some(p) => egui::Event::PointerMoved(p),
+            None => egui::Event::PointerGone,
+        });
         let mut last = None;
         for pass in 0..passes.max(1) {
             let mut out = self.ctx.run_ui(input.clone(), |ui| draw(ui, pass));
