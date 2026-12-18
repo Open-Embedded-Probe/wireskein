@@ -412,10 +412,9 @@ pub fn stage_with_packs(
             c.layers = with_layers(&c.layers, up.layers);
         }
     }
-    // an SPI bus's data lines named by direction where it can be told (the device packs read: their command line)
-    for c in claims.iter_mut() {
-        crate::spi::name_directions(c);
-    }
+    // an SPI bus's data lines named by direction where it can be told (the device packs read: their command line),
+    // a bus's targets alike
+    crate::spi::name_directions(&mut claims);
     (claims, rel)
 }
 

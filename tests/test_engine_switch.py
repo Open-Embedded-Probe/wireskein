@@ -86,3 +86,32 @@ def test_rust_and_python_agree_on_a_clean_bus(monkeypatch):
     rs = decode.export(decode.analyze(cap), cap, mode="final")["claims"]
     assert [(c["protocol"], c["roles"], c["verdict"]) for c in rs] == [(c["protocol"], c["roles"], c["verdict"]) for c in py]
     assert rs[0]["result"] == py[0]["result"]
+
+
+def test_spi_directions_named_past_chance_and_a_bus_alike():
+    """An SPI bus's data lines named mosi / miso only where the line that moves first does so in more transfers than
+    two lines of random bits would give it (one transfer tells nothing), the targets of one bus named alike from all
+    their transfers, and a device pack's command line naming the bus's every target (rust plan notes §82; the Rust
+    core's spi::name_directions the same)."""
+    from types import SimpleNamespace
+    jedec = {"s": 0, "e": 31, "MISO": "ffef4018", "MOSI": "9f000000"}
+
+    def claim(cs, transfers):
+        roles = {"clk": "SCLK", "cs": cs, "data0": "MISO", "data1": "MOSI"}
+        node = _engines.ForeignNode("spi", {}, dict(roles), 1.0, {}, {"transfers": transfers})
+        return staged.Claim("spi", dict(roles), {}, 1.0, 1.0, "confirmed", node, None)
+
+    cs = [claim("CS", [jedec] * 7)]
+    _engines.name_directions(cs)
+    assert cs[0].roles == {"clk": "SCLK", "cs": "CS", "miso": "MISO", "mosi": "MOSI"} and not cs[0].params
+    cs = [claim("CS", [jedec])]
+    _engines.name_directions(cs)
+    assert cs[0].roles["data0"] == "MISO" and cs[0].params["direction"] == "unknown"
+    cs = [claim("CS0", [jedec] * 4), claim("CS1", [jedec] * 4)]
+    _engines.name_directions(cs)
+    assert all(c.roles.get("mosi") == "MOSI" for c in cs)
+    cs = [claim("CS0", [{"s": 0, "e": 7, "MISO": "55", "MOSI": "aa"}]), claim("CS1", [jedec] * 7)]
+    cs[0].upper = SimpleNamespace(devices=[SimpleNamespace(level="identified", evidence={"command_pin": "MISO"})],
+                                  layers={})
+    _engines.name_directions(cs)
+    assert all(c.roles.get("mosi") == "MISO" for c in cs)
