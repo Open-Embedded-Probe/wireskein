@@ -157,7 +157,7 @@ A click on a row of the summary takes the waveform and the results there.
 ### 6.2 Reading what it carries
 
 - **Results**: what was decoded (frames, bytes, characters) in time order. Choosing a row moves the waveform there.
-- **Waveform**: the decoded annotations over the lines. The wheel zooms, a drag moves it, the F key shows all.
+- **Waveform**: under each bus's data line, what was decoded, what it carries first (I2C's transactions, a UART's text lines and bytes) and how it was framed below (frames, START/STOP; *Layers shown of each bus* sets how many). A channel's name says what the analysis read on it (`SCLK (SPI CLK)`; `SCL (I2C)` where the name already says the role; `?` after a reading only likely). Hold the pointer over a channel's name for what is known of it (its bus, role and speed, its changes), over a layer's name for what its items are, over an item for its times; the time under the pointer is written in the ruler. The wheel zooms, a drag moves it, the F key shows all.
 - **Buses found**: each bus in detail, with the buttons that change how it is read.
 - **Measure**: the time, period, pulse width and so on where the pointer is.
 
