@@ -691,6 +691,8 @@ fn link_info(hst: &Host, open_s: f64, read_bytes: u64, read_s: f64, oneshot: boo
             json!({"urb_size": t.urb_size, "depth": t.depth, "transfers": s.transfers.load(Relaxed),
                    "inflight_min": s.inflight_min.load(Relaxed),
                    "gap_max_ms": round3(s.gap_max_us.load(Relaxed) as f64 / 1000.0),
+                   "gap_max_at_ms": round3(s.gap_max_at_us.load(Relaxed) as f64 / 1000.0),
+                   "gap_max_after": s.gap_max_after.load(Relaxed),
                    "held": s.held.load(Relaxed)}),
         );
     }

@@ -55,6 +55,10 @@ pub struct Stats {
     pub inflight_min: AtomicU64,
     /// the longest between two completions, in microseconds
     pub gap_max_us: AtomicU64,
+    /// where the longest gap ended: microseconds since the first completion, and the transfers that came back before
+    /// it (a gap at the start or the end of the stream, or one in its middle)
+    pub gap_max_at_us: AtomicU64,
+    pub gap_max_after: AtomicU64,
     /// times a chunk was held back (the stream's backlog at its budget) until there was room
     pub held: AtomicU64,
 }
@@ -383,6 +387,8 @@ fn usb_in(
     urb: usize,
 ) {
     let mut last: Option<std::time::Instant> = None;
+    let mut first: Option<std::time::Instant> = None;
+    let mut came = 0u64;
     let mut failed_at_start = 0usize;
     let mut got_any = false;
     while !stop.load(Ordering::SeqCst) && ep.pending() > 0 {
@@ -392,9 +398,15 @@ fn usb_in(
         let now = std::time::Instant::now();
         if let Some(t) = last {
             let us = now.duration_since(t).as_micros() as u64;
-            stats.gap_max_us.fetch_max(us, Ordering::Relaxed);
+            if us > stats.gap_max_us.fetch_max(us, Ordering::Relaxed) {
+                let at = now.duration_since(*first.get_or_insert(t)).as_micros() as u64;
+                stats.gap_max_at_us.store(at, Ordering::Relaxed);
+                stats.gap_max_after.store(came, Ordering::Relaxed);
+            }
         }
+        first.get_or_insert(now);
         last = Some(now);
+        came += 1;
         stats.inflight_min.fetch_min(ep.pending() as u64, Ordering::Relaxed);
         match c.status {
             Ok(()) => {
