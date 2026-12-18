@@ -474,17 +474,16 @@ fn run(
     // what to measure and the pass conditions, as the app keeps them in a capture (view/hints.json,
     // view/conditions.json)
     let extras = preset.map(wireskein_view::plan::entry_files).unwrap_or_default();
-    let written = wireskein_capture::to_capture(&got, &extra)
+    // a stream's files removed as its record is put together (§85): the room for them and the record is not
+    // taken twice
+    let written = wireskein_capture::to_capture_spending(&got, &extra)
         .map_err(|e| err_text(&e))
         .and_then(|cap| wireskein_io::write::write(out, &cap, &extras));
     if let Some(d) = &got.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }
     written?;
-    let wsk = std::fs::read(out)
-        .ok()
-        .and_then(|b| wireskein_io::sniff(&b))
-        .is_some_and(|k| k == wireskein_io::Kind::WireSkein);
+    let wsk = wireskein_io::sniff_path(out).is_some_and(|k| k == wireskein_io::Kind::WireSkein);
     if let Some(n) = a.get("--note")
         && wsk
     {

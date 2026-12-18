@@ -192,7 +192,7 @@ pub fn capture_file(
     extra.insert("source".into(), serde_json::json!(source));
     extra.insert("requested_rate".into(), serde_json::json!(req.rate_hz));
     let written = py.detach(|| {
-        let w = wireskein_capture::to_capture(&got, &extra)
+        let w = wireskein_capture::to_capture_spending(&got, &extra)
             .map_err(|e| e.to_string())
             .and_then(|cap| wireskein_io::write::write(&out, &cap, &entries));
         if let Some(d) = &got.temp_dir {
@@ -201,10 +201,7 @@ pub fn capture_file(
         w
     });
     written.map_err(PyOSError::new_err)?;
-    let wsk = std::fs::read(&out)
-        .ok()
-        .and_then(|b| wireskein_io::sniff(&b))
-        .is_some_and(|k| k == wireskein_io::Kind::WireSkein);
+    let wsk = wireskein_io::sniff_path(&out).is_some_and(|k| k == wireskein_io::Kind::WireSkein);
     if let Some(n) = note.filter(|_| wsk) {
         wireskein_io::attach::note(&out, &wireskein_io::j::J::from(n), &[])
             .map_err(|e| PyOSError::new_err(e.to_string()))?;

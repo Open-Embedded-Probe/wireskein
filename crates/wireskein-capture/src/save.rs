@@ -44,6 +44,17 @@ fn part_ticks(p: &Part, tick: ratio::Ratio) -> i64 {
 /// A capture as WireSkein's (wireskein-io, for its writers): each part's lines as their changes, a change_latch line
 /// as its events; `extra_meta` (source, requested_rate, ...) before the capture's own.
 pub fn to_capture(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wireskein_io::Capture> {
+    capture_of(a, extra_meta, false)
+}
+
+/// The same, a stream's files on disk (its lines' bits in `temp_dir`) each removed as soon as its line's changes are
+/// made: the room the bits took gives way to the record as it is put together, so a stream's files and its record
+/// are not held side by side (§85). For a caller that is done with the files (it removes `temp_dir` after).
+pub fn to_capture_spending(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wireskein_io::Capture> {
+    capture_of(a, extra_meta, true)
+}
+
+fn capture_of(a: &Acquired, extra_meta: &Map<String, Value>, spend: bool) -> Result<wireskein_io::Capture> {
     let mut meta = extra_meta.clone();
     for (k, v) in &a.meta {
         meta.insert(k.clone(), v.clone());
@@ -92,8 +103,18 @@ pub fn to_capture(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wires
                 Chan::Bits {
                     name, data, n, step, ..
                 } => {
-                    let bits = data.bytes()?;
-                    let (initial, edges) = wireskein_io::packed_edges(&bits, *n as usize, *step as i64, 0);
+                    let (initial, edges) = match data {
+                        // a stream's line on disk read a piece at a time: its bits are not held whole beside the
+                        // record (6 s of 200 MS/s are 150 MB a line, §85)
+                        Data::File(p) => {
+                            let got = file_edges(p, *n as usize, *step as i64, EDGES_PIECE);
+                            if spend {
+                                let _ = std::fs::remove_file(p);
+                            }
+                            got?
+                        }
+                        Data::Mem(bits) => wireskein_io::packed_edges(bits, *n as usize, *step as i64, 0),
+                    };
                     lines.push(wireskein_io::Line {
                         name: name.clone(),
                         initial,
@@ -188,6 +209,44 @@ pub fn to_capture(a: &Acquired, extra_meta: &Map<String, Value>) -> Result<wires
     })
 }
 
+/// The bytes of a line's bits on disk read at a time to make its changes (`file_edges`).
+const EDGES_PIECE: usize = 1 << 20;
+
+/// A line's bits in a file (as `packed`: sample i at bit i % 8 of byte i / 8) as `wireskein_io::packed_edges` makes
+/// them into its level at sample 0 and its changes, read `piece` bytes at a time; bytes past the file's end read as 0
+/// (as `packed_edges` reads them past its slice).
+fn file_edges(p: &Path, n: usize, step: i64, piece: usize) -> Result<(u8, Vec<i64>)> {
+    use std::io::Read;
+    let io = |e: std::io::Error| Error::Io(format!("{}: {e}", p.display()));
+    let mut f = std::fs::File::open(p).map_err(io)?;
+    let mut buf = vec![0u8; piece.max(1)];
+    let (mut initial, mut level, mut out) = (0u8, 0u8, vec![]);
+    let mut at = 0usize;
+    while at < n {
+        let k = (n - at).min(buf.len() * 8);
+        let want = k.div_ceil(8);
+        let mut got = 0;
+        while got < want {
+            let r = f.read(&mut buf[got..want]).map_err(io)?;
+            if r == 0 {
+                break;
+            }
+            got += r;
+        }
+        buf[got..want].fill(0);
+        let (first, edges) = wireskein_io::packed_edges(&buf[..want], k, step, at as i64 * step);
+        if at == 0 {
+            initial = first;
+        } else if first != level {
+            out.push(at as i64 * step);
+        }
+        level = first ^ (edges.len() % 2) as u8;
+        out.extend(edges);
+        at += k;
+    }
+    Ok((initial, out))
+}
+
 /// A capture as one JSON document and its channels' data (for Python: the doc's channels name their data by index
 /// into the list, or by a file's path).
 pub fn to_doc(a: &Acquired) -> (Value, Vec<Vec<u8>>) {
@@ -279,11 +338,50 @@ pub fn assemble_pushes(
 /// A capture saved to `out` (a WireSkein file, or .sr / .vcd by its suffix), `extra_meta` (source, requested_rate,
 /// ...) before its own; a stream's files on disk (`temp_dir`) removed once written, whether or not it was.
 pub fn save(a: &Acquired, out: &Path, extra_meta: &Map<String, Value>) -> Result<()> {
-    let written = to_capture(a, extra_meta).and_then(|cap| {
+    let written = to_capture_spending(a, extra_meta).and_then(|cap| {
         wireskein_io::write::write(out, &cap, &[]).map_err(|e| Error::Io(format!("{}: {e}", out.display())))
     });
     if let Some(d) = &a.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A line's bits read from its file a piece at a time make the same changes as read whole, whatever the piece
+    /// (one byte, odd sizes, longer than the line) and the samples (not whole bytes, a file shorter than them).
+    #[test]
+    fn a_file_read_in_pieces_makes_the_changes_of_it_whole() {
+        let dir = std::env::temp_dir().join(format!("wsk-file-edges-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("l.bits");
+        // runs of every length, a byte of all ones and all zeros among them
+        let mut bits = vec![];
+        let mut x = 7u64;
+        for _ in 0..600 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            bits.push(match x >> 61 {
+                0 => 0x00,
+                1 => 0xFF,
+                _ => (x >> 33) as u8,
+            });
+        }
+        std::fs::write(&p, &bits).unwrap();
+        for n in [1usize, 8, 9, 4797, 4800, 5000] {
+            for step in [1i64, 3] {
+                let whole = wireskein_io::packed_edges(&bits, n, step, 0);
+                for piece in [1usize, 3, 7, 64, 599, 4096] {
+                    assert_eq!(
+                        file_edges(&p, n, step, piece).unwrap(),
+                        whole,
+                        "n {n} step {step} piece {piece}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

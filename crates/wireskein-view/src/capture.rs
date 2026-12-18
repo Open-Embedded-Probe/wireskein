@@ -898,7 +898,7 @@ fn take(
     let mut extra = Map::new();
     extra.insert("source".into(), json!(source));
     extra.insert("requested_rate".into(), json!(req.rate_hz));
-    let cap = wireskein_capture::to_capture(&got, &extra).map_err(|e| e.to_string());
+    let cap = wireskein_capture::to_capture_spending(&got, &extra).map_err(|e| e.to_string());
     if let Some(d) = &got.temp_dir {
         let _ = std::fs::remove_dir_all(d);
     }

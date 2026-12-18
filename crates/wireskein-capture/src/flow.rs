@@ -25,10 +25,15 @@ pub const WORK_SPANS: [u64; 8] = [100, 300, 1_000, 3_000, 10_000, 30_000, 100_00
 /// A spool file's buffer: a channel's bits go to the disk this many bytes at a time.
 pub const FILE_BUFFER: usize = 1 << 20;
 
+/// The bytes of a stream written as it came (`split=after`) each file holds: after the stream ends each piece is made
+/// into the lines' bits and removed in turn, so the files never hold much more than the stream (64 MiB more at most,
+/// §85), where one file for the stream held it twice while it was split.
+pub const RAW_PIECE: usize = 64 << 20;
+
 /// The shape of the flow, changed by `WIRESKEIN_CAPTURE_FLOW` (or `WIRESKEIN_OEP_FLOW`, the name an OEP stream has
 /// taken it by; words separated by commas): `budget=MIB` the backlog's
 /// bound (the host's room is its user's to give), and for a bench comparing shapes `counts` (the first shape of §37),
-/// `buffer=KIB` (a spool file's buffer), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written on a
+/// `buffer=KIB` (a spool file's buffer), `piece=KIB` (a raw piece's bytes, `RAW_PIECE`), `nice=N` (the spool's thread that much nicer than the IN side), `writer` (the spool's files written on a
 /// thread of their own), `split=stream` (a stream's lines' bits made as it comes, as before the default became
 /// `split=after`: a stream on disk written as it came, made into its lines' bits after it ends, `Spool::raw_first`).
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +50,8 @@ pub struct Shape {
     /// a stream written as it came, made into its lines' bits after it ends (`Spool::raw_first`; the default,
     /// `split=stream` the other way)
     pub split_after: bool,
+    /// the bytes of each file of a stream written as it came (`RAW_PIECE`)
+    pub raw_piece: usize,
 }
 
 impl Default for Shape {
@@ -56,6 +63,7 @@ impl Default for Shape {
             spool_nice: 0,
             writer: false,
             split_after: true,
+            raw_piece: RAW_PIECE,
         }
     }
 }
@@ -83,6 +91,7 @@ impl Shape {
                 }
                 ("budget", Some(n)) => s.budget = n << 20,
                 ("buffer", Some(n)) => s.file_buffer = (n as usize) << 10,
+                ("piece", Some(n)) => s.raw_piece = (n as usize) << 10,
                 ("nice", Some(n)) => s.spool_nice = n as i32,
                 ("writer", _) => s.writer = true,
                 ("split", _) if v == "after" => s.split_after = true,

@@ -3065,6 +3065,117 @@ mod tests {
         finish_s: f64,
         /// the most the transport's queue, what was handed to the spool, and its pending run came to (bytes)
         most: [u64; 3],
+        /// the room it took on disk and in memory as it went (`Room`), with `room`
+        room: Value,
+    }
+
+    /// The stages of a stream `Room` tells apart: the stream arriving, the spool's end (its split), the check of
+    /// its bits (not counted), its record's lines' changes (`to_capture`), the record's file written, done.
+    const STAGES: [&str; 6] = ["stream", "split", "check", "capture", "write", "done"];
+
+    /// The room a stream takes as it goes (bench/notes/2026-11-24-rust-plan.ja.md §85): every 5 ms the blocks of the
+    /// spool's directory's files and of the record's file, and the process's anonymous resident memory (both count
+    /// in a cgroup's memory on tmpfs), the most of each and of their sum in each stage of `STAGES`.
+    struct Room {
+        stage: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        got: std::thread::JoinHandle<Value>,
+    }
+
+    impl Room {
+        fn start(dir: &std::path::Path, out: &std::path::Path) -> Room {
+            use std::os::unix::fs::MetadataExt;
+            use std::sync::atomic::Ordering;
+            let stage = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (st, sp) = (stage.clone(), stop.clone());
+            let (dir, out) = (dir.to_path_buf(), out.to_path_buf());
+            let got = std::thread::spawn(move || {
+                let blocks = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.blocks() * 512).unwrap_or(0);
+                let anon = || {
+                    std::fs::read_to_string("/proc/self/status")
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .find(|l| l.starts_with("RssAnon:"))
+                                .and_then(|l| l.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()))
+                        })
+                        .unwrap_or(0)
+                        * 1024
+                };
+                let t0 = Instant::now();
+                // per stage: the most of the files, the memory and their sum; its first and last sample (s); the
+                // files at its last
+                let mut most = vec![[0u64; 3]; STAGES.len()];
+                let mut span = vec![[f64::NAN; 2]; STAGES.len()];
+                let mut left = vec![0u64; STAGES.len()];
+                let mut series = vec![];
+                let mut last_note = -1.0f64;
+                loop {
+                    let k = st.load(Ordering::SeqCst);
+                    let files: u64 = std::fs::read_dir(&dir)
+                        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| blocks(&e.path())).sum())
+                        .unwrap_or(0)
+                        + blocks(&out);
+                    let mem = anon();
+                    let t = t0.elapsed().as_secs_f64();
+                    let m = &mut most[k];
+                    m[0] = m[0].max(files);
+                    m[1] = m[1].max(mem);
+                    m[2] = m[2].max(files + mem);
+                    if span[k][0].is_nan() {
+                        span[k][0] = t;
+                    }
+                    span[k][1] = t;
+                    left[k] = files;
+                    if t - last_note >= 0.25 {
+                        series.push(json!([(t * 100.0).round() / 100.0, STAGES[k], files >> 20, mem >> 20]));
+                        last_note = t;
+                    }
+                    if sp.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let mut v = Map::new();
+                for (k, name) in STAGES.iter().enumerate() {
+                    if span[k][0].is_nan() {
+                        continue;
+                    }
+                    v.insert(
+                        name.to_string(),
+                        json!({"files_mb": most[k][0] >> 20, "mem_mb": most[k][1] >> 20,
+                               "sum_mb": most[k][2] >> 20, "left_mb": left[k] >> 20,
+                               "s": ((span[k][1] - span[k][0]) * 100.0).round() / 100.0}),
+                    );
+                }
+                let counted = |k: usize| k != 2;
+                let peak = (0..STAGES.len())
+                    .filter(|&k| counted(k))
+                    .map(|k| most[k][2])
+                    .max()
+                    .unwrap_or(0);
+                let files = (0..STAGES.len())
+                    .filter(|&k| counted(k))
+                    .map(|k| most[k][0])
+                    .max()
+                    .unwrap_or(0);
+                json!({"stages": v, "peak_sum_mb": peak >> 20, "peak_files_mb": files >> 20, "series": series})
+            });
+            Room { stage, stop, got }
+        }
+
+        /// The stage from now on (an index into `STAGES`), sampled once as it begins.
+        fn stage(&self, k: usize) {
+            std::thread::sleep(Duration::from_millis(6));
+            self.stage.store(k, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+
+        fn end(self) -> Value {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.got.join().unwrap()
+        }
     }
 
     /// Each thread's CPU seconds (user + system) by its name, from /proc (ticks of 1/100 s).
@@ -3118,6 +3229,23 @@ mod tests {
         frame: usize,
         urb: usize,
         depth: usize,
+        /// the stand-in's bytes a slow ramp (each line's level held for thousands of samples, as a DUT's lines are:
+        /// a record of a few edges, which `paced`'s `room` writes out), not q / 3 (a change every few samples)
+        slow: bool,
+    }
+
+    impl Stand {
+        /// Byte q of the stand-in's stream, and the period its bytes repeat over.
+        fn byte(&self, q: u64) -> u8 {
+            if self.slow {
+                ((q % (1 << 20)) >> 12) as u8
+            } else {
+                (q / 3) as u8
+            }
+        }
+        fn period(&self) -> usize {
+            if self.slow { 1 << 20 } else { 768 }
+        }
     }
 
     impl Stand {
@@ -3129,6 +3257,7 @@ mod tests {
                 frame,
                 urb: 0,
                 depth: transport::DEPTH,
+                slow: false,
             }
         }
 
@@ -3140,6 +3269,7 @@ mod tests {
                 frame,
                 urb: transport::URB_SIZE_SS,
                 depth: transport::DEPTH_SS,
+                slow: false,
             }
         }
     }
@@ -3159,6 +3289,7 @@ mod tests {
         secs: f64,
         ring: usize,
         after_drop: Option<u64>,
+        room: bool,
     ) -> Paced {
         use std::collections::VecDeque;
         use std::sync::Arc;
@@ -3174,8 +3305,9 @@ mod tests {
         let (dr, md, lt) = (dropped.clone(), made.clone(), late.clone());
         let unpaced = rate <= 0.0;
         let total = (secs * 400e6) as u64;
-        // byte q of the stream is q / 3 (a period of 768): a frame's payload is a slice of this
-        let pattern: Vec<u8> = (0..768 + frame).map(|q| (q / 3) as u8).collect();
+        // byte q of the stream is `Stand::byte` (q / 3, a period of 768): a frame's payload is a slice of this
+        let period = stand.period();
+        let pattern: Vec<u8> = (0..(period + frame) as u64).map(|q| stand.byte(q)).collect();
         let probe = std::thread::Builder::new()
             .name("bench-probe".into())
             .spawn(move || {
@@ -3244,7 +3376,7 @@ mod tests {
                             f.extend(seq.to_le_bytes());
                             f.extend(pos.to_le_bytes());
                             f.extend((frame as u16).to_le_bytes());
-                            let at = (pos % 768) as usize;
+                            let at = (pos % period as u64) as usize;
                             f.extend_from_slice(&pattern[at..at + frame]);
                             held += frame;
                             if stand.urb == 0 {
@@ -3305,6 +3437,8 @@ mod tests {
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let dir = make_temp_dir(&base, ".oep-bench-").unwrap();
+        let out = base.join(format!(".oep-bench-{}.wireskein", std::process::id()));
+        let watch = room.then(|| Room::start(&dir, &out));
         let lines = stand.lines;
         let names: Vec<String> = (0..lines).map(|k| format!("D{k}")).collect();
         let fmt = Format::Packed {
@@ -3353,9 +3487,16 @@ mod tests {
         let cpu = thread_cpu();
         let sys = thread_sys();
         let t1 = Instant::now();
+        if let Some(w) = &watch {
+            w.stage(1);
+        }
         let (parts, lost) = spool.finish(None).unwrap();
         let finish_s = t1.elapsed().as_secs_f64();
-        // the first part's lines as the stand-in made them (byte q of the stream: q / 3), its first 2M samples
+        if let Some(w) = &watch {
+            w.stage(2);
+        }
+        // the first part's lines as the stand-in made them (byte q of the stream: `Stand::byte`), its first 2M
+        // samples
         let mut wrong = 0u64;
         if let Some(p) = parts.first() {
             let q0 = p.tick0.unwrap_or(0) as u64;
@@ -3364,7 +3505,7 @@ mod tests {
                     let bits = data.bytes().unwrap();
                     for i in 0..(*n).min(2_000_000) {
                         let q = (q0 + i) * b as u64 + (k / 8) as u64;
-                        let want = ((q / 3) as u8 >> (k % 8)) & 1;
+                        let want = (stand.byte(q) >> (k % 8)) & 1;
                         if (bits[(i / 8) as usize] >> (i % 8)) & 1 != want {
                             wrong += 1;
                         }
@@ -3372,10 +3513,48 @@ mod tests {
                 }
             }
         }
+        // the record written out as `wireskein-rs capture` writes it (its lines' changes, then the file)
+        let mut room_v = Value::Null;
+        if let Some(w) = watch {
+            let (n_parts, n_lost) = (parts.len(), lost.len());
+            let a = wireskein_capture::Acquired {
+                tick_hz: (40_000_000, 1),
+                channels: parts.first().map(|p| p.channels.clone()).unwrap_or_default(),
+                meta: Map::new(),
+                parts: Some(parts.clone()),
+                lost: vec![],
+                layout: "timeline".into(),
+                temp_dir: Some(dir.clone()),
+                samples: None,
+            };
+            w.stage(3);
+            let t = Instant::now();
+            let cap = if std::env::var_os("BENCH_KEEP_BITS").is_some() {
+                wireskein_capture::to_capture(&a, &Map::new()).unwrap()
+            } else {
+                wireskein_capture::to_capture_spending(&a, &Map::new()).unwrap()
+            };
+            let capture_s = t.elapsed().as_secs_f64();
+            w.stage(4);
+            let t = Instant::now();
+            wireskein_io::write::write(&out, &cap, &[]).unwrap();
+            let write_s = t.elapsed().as_secs_f64();
+            drop(cap);
+            w.stage(5);
+            let out_len = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+            room_v = w.end();
+            room_v["capture_s"] = json!(capture_s);
+            room_v["write_s"] = json!(write_s);
+            room_v["out_bytes"] = json!(out_len);
+            room_v["parts"] = json!(n_parts);
+            room_v["lost"] = json!(n_lost);
+        }
+        let _ = std::fs::remove_file(&out);
         let _ = std::fs::remove_dir_all(&dir);
         drop(link);
         drop(probe); // detached: it sleeps until the test process ends
         Paced {
+            room: room_v,
             dropped: dropped.load(Ordering::SeqCst),
             parts: parts.len(),
             lost: lost.len(),
@@ -3420,7 +3599,7 @@ mod tests {
         *flow.stall.lock().unwrap() = Some(crate::flow::Stall::until(|f| f.backlog() >= 4_000_000));
         // the stand-in's own buffer holds the whole stream: a host too busy to run the IN side for a while does not
         // make it drop (what is tried is the IN side's holding back, `held`, which only the budget decides)
-        let got = paced(flow, Stand::p4(16_384), 8e6, 1.5, 64 << 20, None);
+        let got = paced(flow, Stand::p4(16_384), 8e6, 1.5, 64 << 20, None, false);
         assert_eq!(got.dropped, 0, "{got:?}");
         assert_eq!((got.parts, got.lost, got.held), (1, 0, 0), "{got:?}");
         assert_eq!(got.wrong, 0, "{got:?}");
@@ -3442,7 +3621,7 @@ mod tests {
         // the spool held from its first job until the probe dropped a frame, and 1 MB made after the last drop: the
         // loss is always followed by data (a time's stall that began late let the probe drop only the stream's tail,
         // which no later position shows: dropped, and no loss)
-        let got = paced(flow, Stand::p4(16_384), 8e6, 2.0, 256 << 10, Some(1 << 20));
+        let got = paced(flow, Stand::p4(16_384), 8e6, 2.0, 256 << 10, Some(1 << 20), false);
         assert!(got.dropped > 0, "{got:?}");
         assert!(got.held > 0 && got.lost > 0 && got.parts > 1, "{got:?}");
         // the budget, and what the reader took into its own buffer at most (Link::recv: 8 MiB)
@@ -3470,6 +3649,7 @@ mod tests {
             secs,
             1 << 20,
             None,
+            false,
         );
         println!(
             "{}",
@@ -3484,7 +3664,8 @@ mod tests {
     /// (16: two bytes a sample; 8 or fewer: one) in 256 KiB transfers, BENCH_MBPS (400: 16 x 200 MS/s; 320: 16 x 160;
     /// 200: 8 x 200; 0: as fast as the host takes it) for
     /// BENCH_SECS (2), frames of BENCH_FRAME bytes (16384), the stand-in's buffer BENCH_RING MiB (64), the shape
-    /// from WIRESKEIN_CAPTURE_FLOW; one JSON line, with each thread's MB a CPU second (cargo test --release -p
+    /// from WIRESKEIN_CAPTURE_FLOW, BENCH_SLOW=1 a slow ramp of bytes, BENCH_ROOM=1 (and the ramp) the room it takes
+    /// on disk and in memory until its record is written (§85, `Room`); one JSON line, with each thread's MB a CPU second (cargo test --release -p
     /// wireskein-oep -- --ignored --nocapture la_v2_bench; WIRESKEIN_BENCH_DIR=/dev/shm for tmpfs).
     #[test]
     #[ignore]
@@ -3493,9 +3674,11 @@ mod tests {
         let flow = std::sync::Arc::new(crate::flow::Flow::default());
         let shape = format!("{:?}", flow.shape);
         let secs = num("BENCH_SECS", 2.0);
-        let stand = Stand::la_v2(num("BENCH_LINES", 16.0) as usize, num("BENCH_FRAME", 16384.0) as usize);
+        let mut stand = Stand::la_v2(num("BENCH_LINES", 16.0) as usize, num("BENCH_FRAME", 16384.0) as usize);
+        let room = num("BENCH_ROOM", 0.0) != 0.0;
+        stand.slow = room || num("BENCH_SLOW", 0.0) != 0.0;
         let ring = (num("BENCH_RING", 64.0) as usize) << 20;
-        let got = paced(flow, stand, num("BENCH_MBPS", 400.0) * 1e6, secs, ring, None);
+        let got = paced(flow, stand, num("BENCH_MBPS", 400.0) * 1e6, secs, ring, None, room);
         let mb = got.received as f64 / 1e6;
         let per_cpu: Map<String, Value> = got
             .cpu
@@ -3515,7 +3698,8 @@ mod tests {
                    "mb_s": (mb / got.stream_s).round(), "stream_s": got.stream_s, "finish_s": got.finish_s,
                    "most": {"queued": got.most[0], "behind": got.most[1], "pending": got.most[2]},
                    "gap_max_ms": got.gap_max_ms, "probe_gap_max_ms": got.probe_gap_max_ms, "flow": got.flow,
-                   "peak_kb": got.peak_kb, "cpu": got.cpu, "sys": got.sys, "mb_per_cpu_s": per_cpu, "wrong": got.wrong})
+                   "peak_kb": got.peak_kb, "cpu": got.cpu, "sys": got.sys, "mb_per_cpu_s": per_cpu, "wrong": got.wrong,
+                   "room": got.room})
         );
     }
 }
