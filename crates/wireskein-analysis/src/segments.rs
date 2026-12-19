@@ -168,38 +168,63 @@ fn glob(p: &[char], s: &[char]) -> bool {
 /// A text line: its text, its first tick, the tick after its last character.
 pub type TextLine = (String, i64, i64);
 
-/// (text, first tick, the tick after its last character) of each complete line a UART claim's bytes hold (Python's
-/// `markers.lines_with_times`). layers: the claim's layers (its "bytes": {"s", "hex"}); params: its "baud", "L".
-pub fn lines_with_times(layers: &Value, params: &Map<String, Value>, rate: f64) -> Vec<TextLine> {
-    let b = &layers["bytes"];
-    let st: Vec<i64> = b["s"]
+/// The complete lines of a UART's bytes (`{"s", "hex"}`), split at LF: (what came before the LF, Latin-1, its first
+/// byte's start (a bare LF's: its own), the LF's start). The text after the last LF (a line not ended) is left out.
+fn lf_lines(bytes: &Value) -> Vec<(String, i64, i64)> {
+    let st: Vec<i64> = bytes["s"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|x| x.as_i64())
         .collect();
-    let hex = b["hex"].as_str().unwrap_or("");
+    let hex = bytes["hex"].as_str().unwrap_or("");
     let vals: Vec<u8> = (0..hex.len() / 2)
         .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
         .collect();
-    let Some(baud) = params.get("baud").and_then(|x| x.as_f64()) else {
-        return vec![];
-    };
-    let l = params.get("L").and_then(|x| x.as_f64()).unwrap_or(10.0);
-    let ch = wireskein_io::pyfmt::round(l * rate / baud);
     let (mut out, mut a) = (vec![], 0usize);
     for i in 0..vals.len().min(st.len()) {
         if vals[i] != 0x0A {
             continue;
         }
-        let text: String = vals[a..i].iter().map(|&c| c as char).collect(); // latin-1
-        let text = text.trim_end_matches('\r').to_string();
-        if a < i || !text.is_empty() {
-            out.push((text, if a < st.len() { st[a] } else { st[i] }, st[i] + ch));
-        }
+        let body: String = vals[a..i].iter().map(|&c| c as char).collect(); // latin-1
+        out.push((body, st[a], st[i]));
         a = i + 1;
     }
     out
+}
+
+/// Every complete line of a UART's bytes (`{"s", "hex"}`), one for each of the analysis's `lines`, a blank one too
+/// (docs/analysis-format.md §3.2): its text (without its terminator: the LF and one CR right before it; a lone CR is
+/// no line end and stays in the text), its first byte's start (a bare LF's: its own) and the tick after its LF
+/// (`char_ticks`, one character's frame, after the LF's start). The terminator is inside the line's time though not
+/// in its text.
+pub fn text_lines(bytes: &Value, char_ticks: i64) -> Vec<TextLine> {
+    lf_lines(bytes)
+        .into_iter()
+        .map(|(mut text, s, lf)| {
+            if text.ends_with('\r') {
+                text.pop();
+            }
+            (text, s, lf + char_ticks.max(0))
+        })
+        .collect()
+}
+
+/// (text, first tick, the tick after its LF) of each complete line a UART claim's bytes hold but a bare LF, every
+/// CR at its end dropped (Python's `markers.lines_with_times`: the marker dialects' lines). layers: the claim's
+/// layers (its "bytes": {"s", "hex"}); params: its "baud", "L".
+pub fn lines_with_times(layers: &Value, params: &Map<String, Value>, rate: f64) -> Vec<TextLine> {
+    let Some(baud) = params.get("baud").and_then(|x| x.as_f64()) else {
+        return vec![];
+    };
+    let l = params.get("L").and_then(|x| x.as_f64()).unwrap_or(10.0);
+    let ch = wireskein_io::pyfmt::round(l * rate / baud);
+    lf_lines(&layers["bytes"])
+        .into_iter()
+        // (nothing before the LF: no line of a dialect's)
+        .filter(|(_, s, lf)| s < lf)
+        .map(|(body, s, lf)| (body.trim_end_matches('\r').to_string(), s, lf + ch))
+        .collect()
 }
 
 fn value_of(s: &str) -> Value {

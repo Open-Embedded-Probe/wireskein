@@ -684,28 +684,30 @@ fn final_items(c: &Value) -> std::collections::BTreeMap<String, usize> {
 }
 
 /// A UART's text lines (its `lines`, strings) as rows with their times, from its bytes
-/// (`wireskein_analysis::segments::lines_with_times`: {"s": its first byte's start, "e": its last character's end,
-/// "text"}); None when the layers have no such lines or no bytes to time them. rate: the document's tick rate (None:
-/// each line ends at its newline's start).
+/// (`wireskein_analysis::segments::text_lines`, docs/analysis-format.md §3.2: {"s": its first byte's start, "e": the
+/// end of its LF, the terminator inside its time, "text": without it}); None when the layers have no such lines or
+/// no bytes to time them. A character's frame (the LF's) is its `L` bits at its baud and the document's tick rate,
+/// else the shortest step between two bytes' starts (a document without its rate).
 fn text_lines(lay: &serde_json::Map<String, Value>, params: &Value, rate: Option<f64>) -> Option<Vec<Value>> {
     let lines = lay.get("lines")?.as_array()?;
-    if !lines.first().is_some_and(|x| x.is_string()) || !lay.get("bytes")?.is_object() {
+    let bytes = lay.get("bytes").filter(|b| b.is_object())?;
+    if !lines.first().is_some_and(|x| x.is_string()) {
         return None;
     }
-    let mut p = params.as_object().cloned().unwrap_or_default();
-    let rate = match rate {
-        Some(r) => r,
-        // (no rate: a character's length taken as nothing)
-        None => {
-            p.insert("baud".into(), serde_json::json!(1.0));
-            0.0
-        }
-    };
-    let rows: Vec<Value> =
-        wireskein_analysis::segments::lines_with_times(&serde_json::json!({"bytes": lay["bytes"]}), &p, rate)
-            .into_iter()
-            .map(|(text, s, e)| serde_json::json!({"s": s, "e": (e - 1).max(s), "text": text}))
-            .collect();
+    let bits = params["L"].as_f64().filter(|l| *l > 0.0).unwrap_or(10.0);
+    let frame = match (params["baud"].as_f64(), rate) {
+        (Some(b), Some(r)) if b > 0.0 && r > 0.0 => Some(wireskein_io::pyfmt::round(bits * r / b)),
+        _ => None,
+    }
+    .or_else(|| {
+        let st: Vec<i64> = bytes["s"].as_array()?.iter().filter_map(|x| x.as_i64()).collect();
+        st.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0).min()
+    })
+    .unwrap_or(1);
+    let rows: Vec<Value> = wireskein_analysis::segments::text_lines(bytes, frame)
+        .into_iter()
+        .map(|(text, s, e)| serde_json::json!({"s": s, "e": (e - 1).max(s), "text": text}))
+        .collect();
     (!rows.is_empty()).then_some(rows)
 }
 
@@ -1053,5 +1055,34 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(l.track.text(1), "OK");
         assert_eq!((l.track.item(1).s, l.track.item(1).e), (1000, 1400));
+    }
+
+    fn line_spans(a: &Analysis) -> Vec<(String, Tick, Tick)> {
+        let l = a.claims[0]
+            .layers
+            .iter()
+            .find(|l| l.name == "lines")
+            .expect("the lines as a layer");
+        (0..l.len())
+            .map(|i| (l.track.text(i).to_string(), l.track.item(i).s, l.track.item(i).e))
+            .collect()
+    }
+
+    #[test]
+    fn a_text_line_s_time_ends_with_its_lf_in_a_decode_of_the_session() {
+        // "OK\r\n", a blank "\r\n", "a\rb\n" (a lone CR no line end) and "rest" not ended, at 1000 baud and 10 kHz:
+        // a character 100 ticks, back to back; a decode's part as the session makes it, its rate beside it and no
+        // blocks (its result only)
+        let s: Vec<i64> = (0..14).map(|i| 100 * i).collect();
+        let bus = json!({"protocol": "uart", "pins": {"data": "RX"}, "params": {"baud": 1000.0},
+            "result": {"bytes": {"s": s, "hex": "4f4b0d0a0d0a610d620a72657374"},
+                       "lines": ["OK", "", "a\rb"]}});
+        let doc = json!({"part": 0, "rate": 10000.0, "buses": [bus.clone()]});
+        let want: Vec<(String, Tick, Tick)> =
+            vec![("OK".into(), 0, 400), ("".into(), 400, 600), ("a\rb".into(), 600, 1000)];
+        assert_eq!(line_spans(&from_decode(&doc, &["RX".into()])), want);
+        // without its rate: a character as long as the shortest step between two bytes
+        let doc = json!({"part": 0, "buses": [bus]});
+        assert_eq!(line_spans(&from_decode(&doc, &["RX".into()])), want);
     }
 }

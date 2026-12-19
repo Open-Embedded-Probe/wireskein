@@ -469,7 +469,8 @@ impl AnalysisWork {
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
         }
-        let mut doc = json!({ "parts": [part] });
+        // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
+        let mut doc = json!({ "parts": [part], "rate": p.tick_hz });
         // the tables written in the app, as `wireskein --definitions DIR analyze` runs a directory's after its engine
         if !self.tables.is_empty() {
             let pr = crate::drafts::provider();
@@ -498,7 +499,8 @@ impl AnalysisWork {
         if !relations.is_empty() {
             part["relations"] = Value::Array(relations);
         }
-        let mut doc = json!({ "parts": [part] });
+        // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
+        let mut doc = json!({ "parts": [part], "rate": p.tick_hz });
         if !self.tables.is_empty() {
             let pr = crate::drafts::provider();
             crate::drafts::run_on(&mut doc, &self.tables, p.tick_hz, pr.as_deref());
@@ -582,7 +584,10 @@ impl DecodeWork {
         let p = &self.input;
         let spec = wireskein_analysis::decode::Spec::of(&self.spec)?;
         let gf = glitch_filter(&p.meta);
-        let m = wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
+        let mut m =
+            wireskein_analysis::decode::part(&p.lines, p.tick_hz, p.n_ticks, &spec, &p.head(), false, gf.as_ref())?;
+        // its tick rate (`analysis::rate_of`): what a UART's characters and text lines end by
+        m.entry("rate").or_insert(json!(p.tick_hz));
         Ok(Value::Object(m))
     }
 }

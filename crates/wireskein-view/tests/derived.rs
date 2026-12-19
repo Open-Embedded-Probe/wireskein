@@ -287,6 +287,34 @@ fn kept_with_the_recording_and_read_elsewhere() {
     );
 }
 
+/// A UART's text lines as the session reads them, by analyze and by decode (here and as a worker does): each from
+/// its first byte's start to the end of its LF (docs/analysis-format.md §3.2), the LF's frame inside the line's
+/// time though not in its text. "Hello, world\n" starts at 1000, its LF at 13000, a frame 1000 ticks.
+#[test]
+fn a_text_line_ends_at_the_end_of_its_lf() {
+    let (d, _) = doc();
+    let names: Vec<String> = d.lines.iter().map(|l| l.name.clone()).collect();
+    let spec = serde_json::json!({"buses": [{"protocol": "uart", "pins": {"data": "TX"}, "params": {"baud": 10000}}],
+                                  "depth": "protocol"});
+    for req in [serde_json::json!({"decode": spec}), serde_json::json!({"analyze": {}})] {
+        let a = wireskein_view::job::output_of(&req, d.job_document(&req), 0, &names);
+        let c = a
+            .claims
+            .iter()
+            .find(|c| c.protocol == "uart" && c.roles.iter().any(|(_, l)| l == "TX"))
+            .unwrap_or_else(|| panic!("{req}: no UART on TX"));
+        let l = c.layers.iter().find(|l| l.name == "lines").expect("its text lines");
+        let got: Vec<(&str, Tick, Tick)> = (0..l.len())
+            .map(|i| (l.track.text(i), l.track.item(i).s, l.track.item(i).e))
+            .collect();
+        assert_eq!(
+            got,
+            [("Hello, world", 1000, 14_000), ("Again", 30_000, 36_000)],
+            "{req}"
+        );
+    }
+}
+
 /// The starts of the items of the finest layer (the most items) of each claim on `line`.
 fn items_on(s: &Session, line: &str) -> Vec<Tick> {
     let Some(a) = s.analysis() else { return vec![] };

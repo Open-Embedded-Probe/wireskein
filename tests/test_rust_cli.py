@@ -808,6 +808,31 @@ def test_analyze_split_out_and_items(env, tmp_path):
     assert _keys(rows[0]) == _keys(rows[1])
 
 
+TEXT = b"OK\r\n\r\nplain\n50%\r100%\r\nAT+X\r\r\nnot ended"
+TEXT_LINES = ["OK", "", "plain", "50%\r100%", "AT+X\r"]
+
+
+@engine
+@pytest.mark.parametrize("engine_name", ["python", "rust"])
+def test_text_lines_cut_alike(env, tmp_path, engine_name):
+    """A UART's text lines (docs/analysis-format.md §3.2) as both engines and wireskein-rs cut them: at each LF, one
+    CR before it dropped, a lone CR kept in the text, a blank line kept, the text not ended left out."""
+    from wireskein._engine import fileio, gen
+    w = gen.Wave(1)
+    end = gen.uart(w, 50e-6, TEXT * 3, 115200, gap_bits=2.0)
+    f = fileio.save(tmp_path / "text.wireskein", gen.quantize({"TX": w}, 1e6, end + 200e-6, np.random.default_rng(0)))
+    args = ("analyze", f, "--select", "uart.lines")
+    env.setenv(_engines.ENGINE_ENV, engine_name)
+    p = py(*args)
+    (c,) = [c for c in _json(p[0])["parts"][0]["claims"] if c["protocol"] == "uart"]
+    # (the text three times: "not ended" runs into the next one's first line)
+    again = ["not ended" + TEXT_LINES[0], *TEXT_LINES[1:]]
+    want = TEXT_LINES + again + again
+    assert c["result"]["lines"] == want
+    if engine_name == "rust":
+        same(*args, stdout_json=True)
+
+
 def _spec(f) -> dict:
     t = f.with_name(f.name.replace(".wireskein", ".truth.json"))
     buses = json.loads(t.read_text()).get("buses") if t.exists() else None
