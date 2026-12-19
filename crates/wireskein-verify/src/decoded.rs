@@ -49,11 +49,7 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
                 ),
             );
         }
-        return out(
-            V::Ng,
-            J::dict(),
-            format!("nothing decoded as {n} on these pins (is its definition added?)"),
-        );
+        return wire_protocol(cap, x, n);
     }
     let tables: &[serde_json::Value] = match TABLES.get() {
         Some(t) => t,
@@ -177,6 +173,63 @@ fn check_protocol(cap: &Cap, x: &J) -> Out {
         return out(V::Ng, got, format!("{n} failed: {e}"));
     }
     compare_messages(x, got)
+}
+
+/// A protocol the engine reads on the wire itself (no bus: dmx512, lin, ...; Python's `verify._declared_protocol`):
+/// the pins decoded as it, its best reading on them (the highest score, as `_best`), its frames (its layers' frames
+/// or packets) compared as check_protocol's messages, each frame's own `ok` counted as a check.
+fn wire_protocol(cap: &Cap, x: &J, n: &str) -> Out {
+    let none = || {
+        out(
+            V::Ng,
+            J::dict(),
+            format!("nothing decoded as {n} on these pins (is its definition added?)"),
+        )
+    };
+    let roles: Vec<(String, String)> = x
+        .get("roles")
+        .items()
+        .iter()
+        .map(|(r, p)| (r.clone(), p.s().unwrap_or("").to_string()))
+        .collect();
+    let mut pins = serde_json::Map::new();
+    for (r, p) in &roles {
+        let mut h = serde_json::json!({"protocol": n, "role": r});
+        if x.get("baud").truthy() {
+            h["baud"] = serde_json::json!(x.get("baud").f());
+        }
+        pins.insert(p.clone(), h);
+    }
+    let hints = serde_json::json!({"protocols": [n], "pins": pins});
+    let chans: Vec<wireskein_core::Channel> = cap.channels.iter().map(|c| c.core()).collect();
+    let Ok(view) = wireskein_core::View::new(cap.rate, cap.n, chans) else {
+        return none();
+    };
+    let best = wireskein_core::readings(&view, &hints)
+        .into_iter()
+        .filter(|c| c.protocol == n && roles.iter().all(|(r, p)| c.roles.get(r) == Some(p)))
+        .fold(None, |a: Option<wireskein_core::Candidate>, c| match a {
+            Some(b) if b.score >= c.score => Some(b),
+            _ => Some(c),
+        });
+    let Some(best) = best else {
+        return none();
+    };
+    let layers: serde_json::Value = serde_json::from_str(best.layers.get()).unwrap_or_default();
+    let frames = layers
+        .get("frames")
+        .or_else(|| layers.get("packets"))
+        .and_then(|f| f.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let said = |want: bool| {
+        frames
+            .iter()
+            .filter(|f| f.get("ok").and_then(|o| o.as_bool()) == Some(want))
+            .count()
+    };
+    let found = serde_json::json!({"messages": frames, "checks_passed": said(true), "checks_failed": said(false)});
+    compare_messages(x, J::parse(&found.to_string()).unwrap_or_else(|_| J::dict()))
 }
 
 /// Every reading of the hints' bus (Python's `_engines.rust` with readings: the engine's claims before the upper

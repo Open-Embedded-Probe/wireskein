@@ -992,6 +992,33 @@ def test_verify_a_protocol_declared_in_wireskein_is_pythons(clean, tmp_path):
     assert rs == py and json.loads(py)["results"][0]["status"] == "ok"
 
 
+
+@rust_only
+@pytest.mark.parametrize("right", [True, False])
+def test_verify_a_protocol_the_engine_reads_on_the_wire(clean, tmp_path, right):
+    """A protocol the engine reads itself, with no bus (dmx512: [core]'s PIOC DMX on WireSkein 0.1.2 was "nothing
+    decoded" in the Rust verify, ok in Python's): the Rust verify reads the pin as it, its packets the messages - the
+    same status as Python's, ok for the packets sent and ng for another."""
+    from wireskein._engine import gen
+    from wireskein.runlog import Recorder, protocol
+    w = gen.Wave(1)
+    sent = [bytes(range(k, k + 24)) for k in (5, 6, 7)]
+    t = gen.dmx(w, 50e-6, sent)
+    cap = gen.quantize({"DMX": w}, 4e6, t + 1e-4, np.random.default_rng(0))
+    lv = cap.channels[0].level_at(np.arange(cap.n_samples)).astype(np.uint8)
+    want = [{"start_code": 0, "data": (s if right or k else bytes([9]) + s[1:]).hex()} for k, s in enumerate(sent)]
+    rec = Recorder(tmp_path / "run")
+    with rec.section(1, "t", expect=[protocol("dmx512", None, {"data": "DMX"}, messages=want)]):
+        rec.capture(rec.armed(), 4e6, interleaved=lv.tobytes(), names=["DMX"])
+    rec.close()
+    from wireskein import _core as wireskein_core
+    raw = json.loads(wireskein_core.verify(str(tmp_path / "run")))
+    py = verify.verify(tmp_path / "run")["results"]
+    assert raw["results"][0]["status"] == py[0]["status"] == ("ok" if right else "ng"), \
+        (raw["results"][0]["reason"], py[0]["reason"])
+    assert not _rust.left_to_python(raw)
+
+
 # ---------------- device packs picked: hints' devices, a definitions directory's devices/ ----------------
 
 def _crc8(data) -> int:
