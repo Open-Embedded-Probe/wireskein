@@ -3087,14 +3087,28 @@ mod tests {
 
     impl Room {
         fn start(dir: &std::path::Path, out: &std::path::Path) -> Room {
-            use std::os::unix::fs::MetadataExt;
             use std::sync::atomic::Ordering;
             let stage = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (st, sp) = (stage.clone(), stop.clone());
             let (dir, out) = (dir.to_path_buf(), out.to_path_buf());
             let got = std::thread::spawn(move || {
-                let blocks = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.blocks() * 512).unwrap_or(0);
+                // the blocks a file takes (on Unix; its length elsewhere, where /proc is not either)
+                let blocks = |p: &std::path::Path| {
+                    std::fs::metadata(p)
+                        .map(|m| {
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::MetadataExt;
+                                m.blocks() * 512
+                            }
+                            #[cfg(not(unix))]
+                            {
+                                m.len()
+                            }
+                        })
+                        .unwrap_or(0)
+                };
                 let anon = || {
                     std::fs::read_to_string("/proc/self/status")
                         .ok()
