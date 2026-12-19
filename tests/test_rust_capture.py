@@ -35,8 +35,13 @@ def clean(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def own_sessions(monkeypatch, tmp_path):
-    """Each test's kept sessions (oep-client-python's and the Rust client's) in its own directory."""
+    """Each test's kept sessions (oep-client-python's and the Rust client's) in its own directory, and no broker of
+    the host's in sight (_broker reads $XDG_RUNTIME_DIR/oep/brokers: a broker serving a bench probe whose serial a
+    test names made the route oep-client-python's)."""
     monkeypatch.setenv("OEP_SESSION_DIR", str(tmp_path / "sessions"))
+    monkeypatch.delenv("OEP_BROKER", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
 
 
 def _no_core(mp):
