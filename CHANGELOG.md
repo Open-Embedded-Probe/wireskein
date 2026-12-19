@@ -1,6 +1,8 @@
 # Changelog / 変更履歴
 
 ## Unreleased
+
+## 0.1.3
 - (EN) Fix, verify: the Rust verify (the default) checks a protocol the engine reads on the wire itself, with no bus (`protocol("dmx512", None, {"data": pin}, messages=...)`; dmx512, lin and the like) as Python's does: the pins decoded as it, its best reading's frames or packets compared as the messages, each frame's `ok` counted as a check. It said "nothing decoded as dmx512 on these pins (is its definition added?)" for every one, while analyze and decode read them (a PIOC's DMX512 on three boards; `WIRESKEIN_RUST=none` was ok).
 - (JA) 修正、verify: Rust の verify（既定）が、エンジンが自分で線から読むバスのないプロトコル（`protocol("dmx512", None, {"data": ピン}, messages=...)`。dmx512・lin など）を Python と同じに確かめるようにした: ピンをそのプロトコルとして読み、一番点の高い読みの frames か packets をメッセージと比べ、各フレームの `ok` を検査として数える。これまでは analyze と decode が読めるのに、いつも「nothing decoded as dmx512 on these pins (is its definition added?)」で NG だった（3 つのボードの PIOC の DMX512。`WIRESKEIN_RUST=none` では ok だった）。
 
