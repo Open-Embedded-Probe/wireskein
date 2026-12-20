@@ -1908,3 +1908,116 @@ def test_capture_from_sigrok_the_same(env, tmp_path, fake_sigrok, channels, anal
     assert [(x.name, x.volts().round(3).tolist()) for x in a.analog] == \
         [(x.name, x.volts().round(3).tolist()) for x in b.analog]
     assert [x.edges.tolist() for x in a.channels] == [x.edges.tolist() for x in b.channels]
+
+
+# ---------------- a stream that fails part way, Ctrl-C, a slow disk, a tally of the losses (rust plan notes §91) ----
+# (stand-ins only: the demo device, oep-client-python's virtual bench on TCP)
+
+def _spools_left(d: Path) -> list[str]:
+    return [p.name for p in d.iterdir() if p.name.startswith((".oep-acquire-stream-", ".wireskein-demo-stream-"))]
+
+
+def test_a_stream_whose_probe_goes_part_way_keeps_what_came(tmp_path):
+    """The probe gone part way (its virtual bench killed: the link ends under the stream): what came before is the
+    record, the failure a loss there that stopped it (meta.stream.failed), exit 1, and no spool file left beside the
+    output (§91: a failure after the stream had left 11 GB of them and no record)."""
+    pytest.importorskip("oep_client")
+    import time
+    bench = subprocess.Popen([sys.executable, "-m", "oep_client.virtual_bench_serve", "--tcp", "0", "--framing",
+                              "length", "--profile", "p4-x035"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+    try:
+        port = re.search(r"PORT (\d+)", bench.stdout.readline()).group(1)
+        o = tmp_path / "gone.wireskein"
+        p = subprocess.Popen([RS, "capture", "--source", f"oep:tcp://127.0.0.1:{port}", "--channels",
+                              "A=GPIO10,B=GPIO11", "--rate", "1M", "--mode", "stream", "--duration", "30s",
+                              "--on-loss", "continue", "-o", str(o)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not _spools_left(tmp_path):
+            time.sleep(0.05)
+        time.sleep(0.8)
+        bench.kill()
+        out, err = p.communicate(timeout=30)
+    finally:
+        bench.kill()
+        bench.wait(5)
+    assert p.returncode == 1, (out, err)
+    head = fileformat.read_header(o)
+    assert head["complete"] is False
+    last = head["lost"][-1]
+    assert last["reason"].startswith("the stream failed: ") and last.get("stopped") is True, head["lost"]
+    assert head["meta"]["stream"]["failed"], head["meta"]["stream"]
+    assert sum(p["ticks"] for p in head["parts"]) > 0
+    assert "the stream failed: " in err and "kept what was taken; the capture failed" in err, err
+    assert _spools_left(tmp_path) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="SIGINT")
+def test_ctrl_c_stops_a_stream_and_writes_what_came(tmp_path):
+    """The first Ctrl-C stops a stream as the app's stop does: what came is written (whole: a stop is not a loss), the
+    spool's files removed, exit 0."""
+    import signal
+    import time
+    o = tmp_path / "stopped.wireskein"
+    p = subprocess.Popen([RS, "capture", "--source", "demo:?lines=8", "--channels", "A=D0,B=D1", "--rate", "1M",
+                          "--mode", "stream", "--duration", "30s", "-o", str(o)],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not _spools_left(tmp_path):
+        time.sleep(0.05)
+    time.sleep(0.5)
+    p.send_signal(signal.SIGINT)
+    out, err = p.communicate(timeout=30)
+    assert p.returncode == 0, (out, err)
+    assert "stopped by Ctrl-C" in err, err
+    head = fileformat.read_header(o)
+    assert head["complete"] is True and 0 < head["parts"][0]["ticks"] < 30_000_000
+    assert _spools_left(tmp_path) == []
+
+
+def test_a_slow_disk_is_a_loss_on_the_host(tmp_path):
+    """A disk slower than the stream (the demo's disk=: the spool's writes paced at 3 MB/s, the stream 12 MB/s): the
+    reading goes on, what the spool could not take is dropped on the host - each loss says so - and the record keeps
+    the rest; exit 1."""
+    o = tmp_path / "slow.wireskein"
+    out, err, c = rs("capture", "--source", "demo:?lines=8&disk=3&budget=4&buffer=64M", "--channels", "A=D0,B=D5",
+                     "--rate", "12M", "--mode", "stream", "--duration", "1.5s", "--on-loss", "continue", "-o", o)
+    assert c == 1, (out, err)
+    head = fileformat.read_header(o)
+    assert head["complete"] is False and head["lost"], head
+    assert all("host dropped" in x["reason"] for x in head["lost"]), head["lost"]
+    link = head["meta"]["probe"]["link"]
+    assert link["flow"]["dropped_bytes"] > 0 and link["held"] == 0, link
+    assert _spools_left(tmp_path) == []
+
+
+@engine
+def test_a_tally_of_a_stream_s_losses_the_same(env, tmp_path):
+    """--keep losses: no samples kept, nothing on disk while it runs - a JSON tally of what came and what was lost
+    (each loss's place and length in ticks, its cause), the same from both command lines; exit 1 on a loss. A
+    recording's name is refused (it is not one)."""
+    args = ["--source", "demo:?lines=8&drop=3,7", "--channels", "A=D0", "--rate", "1M", "--mode", "stream",
+            "--duration", "1s", "--on-loss", "continue", "--keep", "losses"]
+    got = {}
+    for name, run in (("py", py), ("rs", rs)):
+        o = tmp_path / f"{name}.json"
+        out, err, c = run("capture", *args, "-o", o)
+        assert c == 1, (name, out, err)
+        doc = json.loads(o.read_text())
+        for k in ("read_s", "open_s", "flow"):
+            doc["meta"]["probe"]["link"].pop(k, None)
+            doc["meta"]["stream"].pop(k, None)
+        got[name] = (_timeless(out, o), _timeless(err.replace("wireskein-rs capture:", "wireskein capture:"), o), doc)
+    assert got["py"] == got["rs"]
+    out, err, doc = got["rs"]
+    assert doc["wireskein_tally"] == 1 and doc["complete"] is False and doc["channels"] == ["A"]
+    assert [(x["after_part"], x["at_tick"], x["ticks"]) for x in doc["lost"]] == [(0, 3 * 65536, 65536),
+                                                                                (1, 7 * 65536, 65536)]
+    assert doc["lost_total"] == {"count": 2, "ticks": 2 * 65536, "without_length": 0}
+    assert doc["received"]["ticks"] == doc["meta"]["stream"]["bytes"]
+    assert out.startswith("OUT: a tally of 1 logic channels, "), out
+    assert "INCOMPLETE: 2 losses" in err and "OUT: the losses tallied; the capture failed" in err, err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["py.json", "rs.json"]
+    out, err, c = rs("capture", *args, "-o", tmp_path / "t.wireskein")
+    assert c == 1 and "name the output .json" in err, err

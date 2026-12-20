@@ -38,6 +38,7 @@
 mod analyze;
 mod capture;
 mod files;
+mod interrupt;
 mod measure;
 mod notes;
 mod summary;

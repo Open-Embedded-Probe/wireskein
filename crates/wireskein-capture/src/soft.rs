@@ -1654,9 +1654,12 @@ pub fn finish(got: Result<Acquired>, run: &SoftRun, rate_hz: f64) -> Result<Acqu
     if !r.installed {
         return match got {
             Err(e) => Err(e),
-            Ok(_) => Err(Error::Value(
-                "a software trigger: this device's driver does not put its samples through the shared spool".into(),
-            )),
+            Ok(a) => Err({
+                a.discard();
+                Error::Value(
+                    "a software trigger: this device's driver does not put its samples through the shared spool".into(),
+                )
+            }),
         };
     }
     let spec = run.trigger.condition.to_spec();

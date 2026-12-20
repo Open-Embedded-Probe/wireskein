@@ -34,6 +34,34 @@ impl Mode {
     }
 }
 
+/// What a stream keeps of what it takes (`--keep`, Python's `keep=`): every line's samples (a recording, the
+/// default), or only the tally of what came and what was lost (`losses`: each loss's place, length and cause, the
+/// bytes received, the link's and the flow's counts) with nothing written to disk - a check of a probe and its link
+/// over a long stream, whose data is not wanted (§91). Room for more ways beside these (some lines only, a check's
+/// windows): a device refuses a way it does not take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keep {
+    #[default]
+    All,
+    Losses,
+}
+
+impl Keep {
+    pub fn parse(s: &str) -> Result<Keep> {
+        Ok(match s {
+            "all" => Keep::All,
+            "losses" => Keep::Losses,
+            _ => return Err(Error::Value(format!("keep {s:?}: all or losses"))),
+        })
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            Keep::All => "all",
+            Keep::Losses => "losses",
+        }
+    }
+}
+
 /// What a reason for refusing a request is about: the field of a form it belongs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
@@ -149,6 +177,8 @@ pub struct Request {
     /// a trigger the host decides, for a stream (`soft`): only the windows around its triggers are kept, each a
     /// part (`layout: "segments"`); the stream's duration then the longest it runs (None: until its count or a stop)
     pub soft_trigger: Option<crate::soft::SoftTrigger>,
+    /// what a stream keeps of what it takes (`Keep`: its samples, or only the tally of its losses)
+    pub keep: Keep,
 }
 
 impl Request {
@@ -177,6 +207,7 @@ impl Request {
             fast: None,
             options: Default::default(),
             soft_trigger: None,
+            keep: Keep::All,
         }
     }
 
@@ -361,6 +392,23 @@ impl Request {
                 ));
             }
             t.check(&names, self.rate_hz)?;
+        }
+        if self.keep == Keep::Losses {
+            if self.mode != Mode::Stream {
+                return Err(Refused::new(
+                    Field::Mode,
+                    "keep losses: for a stream (mode stream), which tallies what came and what was lost",
+                ));
+            }
+            if self.soft_trigger.is_some() {
+                return Err(Refused::new(
+                    Field::Other,
+                    "keep losses: no software trigger (nothing is kept to trigger on)",
+                ));
+            }
+            if !self.analog.is_empty() {
+                return Err(Refused::new(Field::Lines, "keep losses: logic lines only"));
+            }
         }
         if self.glitch_filter_ns == Some(0) {
             return Err(Refused::new(

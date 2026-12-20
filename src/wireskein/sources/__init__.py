@@ -78,6 +78,9 @@ class Request:
                                              # or "1ms", "count": N or None (until duration_s or a stop)}; only the
                                              # windows around its triggers are kept, each a part (layout "segments");
                                              # duration_s then the longest it runs (docs/capturing.md)
+    keep: str = "all"                        # stream: what is kept - "all" (every line's samples, a recording) or
+                                             # "losses" (only the tally of what came and what was lost, nothing on
+                                             # disk: capture() writes its JSON; the Rust drivers, docs/interface.md)
 
     def __post_init__(self):
         names = [n for n, _ in self.channels] + [n for n, *_ in self.analog]
@@ -112,6 +115,11 @@ class Request:
                 raise ValueError("a software trigger until stopped (count None): give duration_s")
         elif self.mode == "stream" and not (self.duration_s and self.duration_s > 0):
             raise ValueError("a stream needs a duration (seconds)")
+        if self.keep not in ("all", "losses"):
+            raise ValueError(f"keep {self.keep!r}: all or losses")
+        if self.keep == "losses" and (self.mode != "stream" or self.soft_trigger is not None or self.analog):
+            raise ValueError("keep losses: for a stream of logic lines, without a software trigger (it tallies what "
+                             "came and what was lost)")
         if self.arm not in ("pretrigger", "now"):
             raise ValueError(f"arm {self.arm!r}: pretrigger or now")
         logic = {n for n, _ in self.channels}
@@ -158,6 +166,14 @@ def capture(source: str, request: Request, out: str | Path, attachments: dict | 
     import dataclasses
     import shutil
     out = Path(out)
+    if request.keep == "losses":
+        # a tally of the stream's losses (JSON), nothing on disk while it runs: the Rust drivers'
+        from .. import _rust
+        if not _rust.captures_file(source):
+            raise ValueError(f"keep='losses': a tally is the Rust drivers' (the demo device, an OEP probe on a route "
+                             f"the Rust client opens, sigrok-cli's devices): {source} is taken by Python's sources")
+        _rust.capture_file(source, _rust._request_doc(request), out)
+        return out
     if request.mode == "stream" and request.spool_dir is None:
         request = dataclasses.replace(request, spool_dir=str(out.resolve().parent))
     res = run(source, request)

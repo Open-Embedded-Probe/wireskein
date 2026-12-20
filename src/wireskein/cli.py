@@ -561,7 +561,7 @@ def _soft_trigger(args) -> dict | None:
 
 PRESET_NOT_WITH = ("channels", "analog", "analog_rate", "analog_samples", "rate", "samples", "trigger", "mode",
                    "segments", "duration", "glitch_filter", "on_loss", "pretrigger", "soft_trigger", "post", "arm",
-                   "threshold")
+                   "threshold", "keep")
 
 
 def preset_settings(file, name: str | None) -> dict:
@@ -771,7 +771,10 @@ def capture_cmd(args) -> None:
         analog_rate_hz=sources.parse_count(args.analog_rate) if args.analog_rate else None,
         analog_samples=sources.parse_count(args.analog_samples) if args.analog_samples else None,
         resolution=sources.parse_resolution(args.channels or ""), fast=sources.parse_fast(args.fast), glitch_filter_ns=args.glitch_filter,
-        threshold_v=args.threshold)
+        threshold_v=args.threshold, keep=args.keep or "all")
+    if req.keep == "losses" and not _rust.captures_file(args.source):
+        raise ValueError(f"--keep losses: a tally is the Rust drivers' (the demo device, an OEP probe on a route the "
+                         f"Rust client opens, sigrok-cli's devices): {args.source} is taken by Python's sources")
     if _rust.captures_file(args.source):         # (a stream spooled beside the output, as wireskein-rs does)
         return _capture_by_rust(args, _rust._request_doc(req), preset)
     out = sources.capture(args.source, req, args.output)
@@ -1316,6 +1319,10 @@ def main() -> None:
     cp.add_argument("--on-loss", choices=("stop", "continue"), default=None,
                     help="stream: when the probe drops data, stop there (default) or go on to the end; either way "
                          "what was taken is kept and the capture fails (exit 1)")
+    cp.add_argument("--keep", choices=("all", "losses"), default=None,
+                    help="stream: keep every line's samples (default), or only the tally of what came and what was "
+                         "lost - each loss's place, length and cause, the link's counts - as JSON in -o (.json), "
+                         "nothing written to disk while it runs (the Rust drivers; docs/interface.md)")
     cp.add_argument("--pretrigger", default=None,
                     help="samples kept before the trigger (with --soft-trigger: or a time, 20us)")
     cp.add_argument("--arm", choices=("pretrigger", "now"), default=None,

@@ -91,6 +91,7 @@ link: opened in 0.00 s, read 100.0 KB in 0.10 s (961.5 KB/s)
 | `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリに 1 回、取りながら `--duration` の間送る、`K` 回の取り込み |
 | `--soft-trigger SPEC --post N\|T` | ストリーミングをホストで判定するトリガ。パターン、幅、段階、UART のバイト、I2C のアドレス、SPI のワード（[上手に取り込むには](capturing.ja.md) §5） |
 | `--on-loss stop\|continue` | ストリーミングを最初の欠落で止める（既定）か、最後まで続けるか。どちらでも取り込みは失敗です |
+| `--keep all\|losses` | ストリーミングのサンプルを残す（既定）か、届いた量と欠落の集計だけを JSON で残すか（§3.3） |
 | `--note TEXT` | ファイルに残すメモ（どのビルドか、どの基板か） |
 
 デコードした値でトリガを掛けると、必要な窓だけを残せます。窓はそれぞれ記録の区画になります。
@@ -118,6 +119,21 @@ INCOMPLETE: 1 loss, 65536 ticks lost against 983040 taken (6.2 %)
   after part 0: the probe dropped a segment (no room to send) (65536 ticks)
 lost.wireskein: kept what was taken; the capture failed
 1
+```
+
+欠落の理由で原因が分かります: `the probe dropped a segment`（プローブが送り出せなかった: レートを下げるか線を減らす）、`the host dropped N bytes`（ホストのディスクの書き込みがストリーミングより遅かった: 受け取りは続け、ディスクが受けきれない分をホストで捨てた。速いディスク、別のドライブへの出力、低いレートで）、`the stream failed: ...`（途中でリンクが切れた: それまでの分を残し、失敗を最後の欠落にする）。出力の横のストリーミングのファイルはどの場合も消します。Ctrl-C はストリーミングを止めて、届いた分を書きます。
+
+データを残さずに、長いストリーミングでデバイスとリンクを確かめるには、`--keep losses` で届いた量と欠落だけを数え、記録の代わりに JSON の集計を書きます（流している間はディスクに何も書きません。[インターフェース](interface.ja.md) §3）:
+
+```sh
+wireskein capture --source 'demo:?lines=8&drop=3,7' --channels A=D0 --rate 1M --mode stream --duration 1s \
+    --on-loss continue --keep losses -o check.json; echo $?
+jq -c '.lost[] | {at_tick, ticks, reason}' check.json
+```
+
+```text
+{"at_tick":196608,"ticks":65536,"reason":"the probe dropped a segment (no room to send)"}
+{"at_tick":458752,"ticks":65536,"reason":"the probe dropped a segment (no room to send)"}
 ```
 
 スクリプトはそこで止まるか、調べるためにファイルを残します。穴のある取り込みを、穴のないもののように判定することはありません。後の段階も同じように伝えます。`analyze` と `decode` はそのファイルで終了コード 1 を返し（§5.3）、`verify` は `capture` の NG にします。

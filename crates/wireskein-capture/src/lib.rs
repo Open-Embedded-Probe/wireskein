@@ -11,6 +11,7 @@
 //! - `soft`: a trigger the host decides for any device that streams (a pattern over lines in stages, a pulse's
 //!   width, a decoded value), the samples around each kept from a ring of bounded bytes, its evaluator never holding
 //!   the stream back (`Request::soft_trigger`)
+//! - `tally`: a stream's losses counted, nothing kept (`Keep::Losses`)
 //! - `spool`: the bytes put together in order of their positions, a skipped position a loss (on_loss stop /
 //!   continue), each line's bits to disk
 //! - `packed`: samples of 1, 2, 4 bytes (or any width) into each line's bits and its changes
@@ -35,11 +36,12 @@ pub mod soft;
 pub mod source;
 pub mod spool;
 pub mod stream;
+pub mod tally;
 
 pub use driver::{Caps, Ctl, Device, Driver, Found, Hold, Open, OptionCap, OptionKind, Progress};
 pub use error::{Error, Result};
 pub use live::{Live, LiveQueue};
 pub use parts::{Acquired, AnalogChan, Chan, Data, Loss, Part};
-pub use request::{Mode, Request};
+pub use request::{Keep, Mode, Request};
 pub use save::{fmt_g, to_capture, to_capture_spending, to_doc, write_spending};
 pub use source::Registry;

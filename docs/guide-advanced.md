@@ -91,6 +91,7 @@ Name the channels after the target's pins (`TX`, `SCL`): every later step - hint
 | `--mode oneshot\|stream\|repeat`, `--duration T`, `--segments K` | In the device's memory once; sent as taken for `--duration`; `K` acquisitions |
 | `--soft-trigger SPEC --post N\|T` | A trigger the host decides on a stream: a pattern, a width, stages, a UART byte, an I2C address, an SPI word ([capturing](capturing.md) §5) |
 | `--on-loss stop\|continue` | A stream stops at the first loss (default), or goes on to the end. Either way the capture failed |
+| `--keep all\|losses` | A stream's samples kept (default), or only a tally of what came and what was lost, as JSON (§3.3) |
 | `--note TEXT` | A note kept in the file (which build, which board) |
 
 A trigger on a decoded value keeps only the windows that matter, each a part of the recording:
@@ -118,6 +119,21 @@ INCOMPLETE: 1 loss, 65536 ticks lost against 983040 taken (6.2 %)
   after part 0: the probe dropped a segment (no room to send) (65536 ticks)
 lost.wireskein: kept what was taken; the capture failed
 1
+```
+
+Where it is lost says why: `the probe dropped a segment` (the probe had no room to send: a lower rate or fewer lines), `the host dropped N bytes` (the host's disk wrote slower than the stream came: the reading goes on, and what the disk could not take is dropped there - a faster disk, the output on another drive, or a lower rate), `the stream failed: ...` (the link went part way: what came before it is kept, the failure its last loss). A stream's files beside the output are removed whatever happened, and Ctrl-C stops a stream and writes what came.
+
+To check a device and its link over a long stream without keeping the data, `--keep losses` counts what came and what was lost and writes a JSON tally instead of a recording (nothing on disk while it runs; [interface](interface.md) §3):
+
+```sh
+wireskein capture --source 'demo:?lines=8&drop=3,7' --channels A=D0 --rate 1M --mode stream --duration 1s \
+    --on-loss continue --keep losses -o check.json; echo $?
+jq -c '.lost[] | {at_tick, ticks, reason}' check.json
+```
+
+```text
+{"at_tick":196608,"ticks":65536,"reason":"the probe dropped a segment (no room to send)"}
+{"at_tick":458752,"ticks":65536,"reason":"the probe dropped a segment (no room to send)"}
 ```
 
 A script stops there or keeps the file for a look; it never judges a capture with holes as if it were whole. Every later step says so too: `analyze` and `decode` exit 1 on such a file (§5.3), and `verify` gives it a `capture` NG.

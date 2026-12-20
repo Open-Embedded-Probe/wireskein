@@ -28,7 +28,8 @@
 //!   that long (a disk that stood still), `stall=drop` held until the device dropped a chunk and `stall=backlog:BYTES`
 //!   until the stream's backlog came to that (a stall that ends on what happened, not on the host's pace: a test's), `fail=K` the device stops in error after chunk K,
 //!   `firmware=FILE` the device needs FILE sent at each open (found as a vendor's file would be: `find_firmware`),
-//!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s)
+//!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s), `disk=MBPS` the spool's writes paced at that
+//!   many MB/s (a disk slower than the stream: the reader drops what the spool cannot take, a loss on the host, §91)
 
 use crate::demo_buses::Scene;
 use crate::driver::{
@@ -39,9 +40,10 @@ use crate::error::{Error, Result};
 use crate::flow::{Flow, Shape, Stall};
 use crate::packed::Packing;
 use crate::parts::{Acquired, Loss, Part};
-use crate::request::{Mode, Request};
+use crate::request::{Keep, Mode, Request};
 use crate::spool::{Format, Spool, SpoolWorker};
 use crate::stream::{self, Chunk, Inlet, Until};
+use crate::tally::{Taker, Tally};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -81,6 +83,8 @@ pub struct Options {
     pub firmware: Option<String>,
     /// the stream's budget in MiB (None: WIRESKEIN_CAPTURE_FLOW's or the default)
     pub budget_mib: Option<u64>,
+    /// a slow disk: the spool's writes paced at this many MB/s (`Shape::disk_mbps`)
+    pub disk_mbps: Option<f64>,
     /// analog lines A0..A{n-1}
     pub analog: usize,
 }
@@ -110,6 +114,7 @@ impl Default for Options {
             fail: None,
             firmware: None,
             budget_mib: None,
+            disk_mbps: None,
             analog: 0,
         }
     }
@@ -191,11 +196,19 @@ impl Options {
                 "fail" => o.fail = Some(count(k, v)?),
                 "firmware" => o.firmware = Some(v.to_string()),
                 "budget" => o.budget_mib = Some(count(k, v)?),
+                "disk" => {
+                    o.disk_mbps = Some(
+                        v.parse::<f64>()
+                            .ok()
+                            .filter(|x| *x > 0.0)
+                            .ok_or_else(|| Error::Value(format!("demo: disk={v}: MB/s, above 0")))?,
+                    )
+                }
                 "analog" => o.analog = count(k, v)? as usize,
                 _ => {
                     return Err(Error::Value(format!(
                         "demo: {k}: not an option (lines, type, max_rate, link, memory, buffer, pace, read, chunk, \
-                         drop, stall, fail, firmware, budget, analog)"
+                         drop, stall, fail, firmware, budget, disk, analog)"
                     )));
                 }
             }
@@ -388,7 +401,7 @@ impl Driver for Demo {
     }
     fn about(&self) -> &'static str {
         "a logic analyser with no hardware sending a counter or real buses as packed samples: demo:[counter|buses][?lines=16&type=stream|\
-         memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&firmware=FILE...]"
+         memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&disk=MBPS&firmware=FILE...]"
     }
     fn list(&self) -> Result<Vec<Found>> {
         // its channels and fastest rate as it opens by default (a list shows them before it is opened)
@@ -465,13 +478,19 @@ impl DemoDevice {
         if let Some(m) = self.o.budget_mib {
             shape.budget = m << 20;
         }
+        if let Some(d) = self.o.disk_mbps {
+            shape.disk_mbps = d;
+        }
         let flow = Arc::new(Flow::new(shape));
         let stall = match self.o.stall {
             None => None,
             Some(DemoStall::Ms(ms)) => Some(Stall::For(Duration::from_millis(ms))),
             Some(DemoStall::Drop) => {
+                // the device dropped a chunk, or the reader dropped a run (the spool behind it, §91)
                 let d = drops.clone();
-                Some(Stall::until(move |_| d.load(Ordering::SeqCst) > 0))
+                Some(Stall::until(move |f| {
+                    d.load(Ordering::SeqCst) > 0 || f.dropped_bytes.load(Ordering::Relaxed) > 0
+                }))
             }
             Some(DemoStall::Backlog(n)) => Some(Stall::until(move |f| f.backlog() >= n)),
         };
@@ -614,6 +633,12 @@ impl DemoDevice {
             ),
             flow.clone(),
         );
+        // a memory read out, or samples sent as fast as the host takes them: the IN side waits, nothing dropped
+        let spool = if self.o.memory_type || !self.o.real_pace {
+            spool.waits()
+        } else {
+            spool
+        };
         let (pace, waits, stage) = if self.o.memory_type {
             (self.o.read as f64, true, Stage::Reading)
         } else if self.o.real_pace {
@@ -901,34 +926,46 @@ impl DemoDevice {
 
     fn stream(&self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let p = self.o.packing();
+        // a tally keeps nothing on disk
+        if req.keep == Keep::Losses {
+            return self.stream_into(req, ctl, &p, None);
+        }
         let base = req.spool_dir.clone().unwrap_or_else(std::env::temp_dir);
         let dir = stream::temp_dir(&base, ".wireskein-demo-stream-")?;
-        let out = self.stream_into(req, ctl, &p, &dir);
+        let out = self.stream_into(req, ctl, &p, Some(&dir));
         if out.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
         out
     }
 
-    fn stream_into(&self, req: &Request, ctl: &Ctl, p: &Packing, dir: &std::path::Path) -> Result<Acquired> {
+    fn stream_into(&self, req: &Request, ctl: &Ctl, p: &Packing, dir: Option<&std::path::Path>) -> Result<Acquired> {
         let drops = Arc::new(AtomicU64::new(0));
         let flow = self.flow(&drops);
         let (inlet, outlet) = stream::pipe(flow.clone());
         let held = inlet.held.clone();
-        let spool = SpoolWorker::start_with(
-            Spool::new(
-                req.channels.iter().map(|(n, _)| n.clone()).collect(),
-                self.positions(req).iter().map(|&k| k as u16).collect(),
-                (req.rate_hz, 1),
-                Format::Packed {
-                    width: p.width,
-                    positions: self.positions(req),
-                },
-                req.on_loss_stop,
-                Some(dir),
+        let names: Vec<String> = req.channels.iter().map(|(n, _)| n.clone()).collect();
+        let spool = match dir {
+            None => Taker::Tally(Tally::new(names, Some(p.width), req.on_loss_stop)),
+            Some(dir) => Taker::Spool(
+                SpoolWorker::start_with(
+                    Spool::new(
+                        names,
+                        self.positions(req).iter().map(|&k| k as u16).collect(),
+                        (req.rate_hz, 1),
+                        Format::Packed {
+                            width: p.width,
+                            positions: self.positions(req),
+                        },
+                        req.on_loss_stop,
+                        Some(dir),
+                    ),
+                    flow.clone(),
+                )
+                // sent as fast as the host takes them: the IN side waits, nothing dropped
+                .waits_if(!self.o.real_pace),
             ),
-            flow.clone(),
-        );
+        };
         let bps = req.rate_hz as f64 * (p.width / 8) as f64;
         let duration = req.duration_s.unwrap_or(0.0);
         // pace fast: as many bytes as the duration holds, as fast as they are taken
@@ -965,7 +1002,8 @@ impl DemoDevice {
         sent.read_bytes = got.bytes;
         sent.read_s = got.read_s;
         let mut lost = got.lost;
-        if got.parts.is_empty() {
+        let tallied = got.tally.is_some();
+        if got.parts.is_empty() && !(tallied && got.bytes > 0) {
             return Err(Error::Runtime(format!(
                 "the stream brought no data{}",
                 if lost.is_empty() {
@@ -975,38 +1013,54 @@ impl DemoDevice {
                 }
             )));
         }
+        // the last part (a tally's last stretch), and where the stream got to in ticks (a tally's losses say it)
+        let last = match &got.tally {
+            Some(t) => t["stretches"].as_i64().unwrap_or(0) - 1,
+            None => got.parts.len() as i64 - 1,
+        };
+        let end_tick = got
+            .end
+            .filter(|_| tallied)
+            .map(|e| (e * 8 / p.width.max(1) as u64) as i64);
         if let Some(at) = sent.failed_at {
-            lost.push(Loss::new(
-                got.parts.len() as i64 - 1,
+            let mut l = Loss::new(
+                last,
                 format!("the device stopped in error after {at} bytes (fail=)"),
                 true,
-            ));
+            );
+            l.at_tick = end_tick;
+            lost.push(l);
         } else if let Some(at) = sent
             .last_drop_at
             .filter(|a| *a < of_bytes && *a >= got.end.unwrap_or(0))
         {
             // dropped in the stream's time after the last chunk that came: no later position shows it
-            lost.push(Loss::new(
-                got.parts.len() as i64 - 1,
+            let mut l = Loss::new(
+                last,
                 format!("the device dropped the stream's tail from byte {at} (no room to send)"),
                 req.on_loss_stop,
-            ));
+            );
+            l.at_tick = end_tick;
+            lost.push(l);
         }
         let mut meta = self.base_meta(req, &flow, held.load(Ordering::Relaxed), &sent);
         meta.insert(
             "stream".into(),
             json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
                    "frames": got.chunks, "bytes": got.bytes, "read_s": (got.read_s * 1000.0).round() / 1000.0,
-                   "stopped": got.stopped}),
+                   "stopped": got.stopped, "keep": req.keep.name()}),
         );
+        if let Some(t) = got.tally {
+            meta.insert("tally".into(), t);
+        }
         Ok(Acquired {
             tick_hz: (req.rate_hz, 1),
-            channels: got.parts[0].channels.clone(),
+            channels: got.parts.first().map(|p| p.channels.clone()).unwrap_or_default(),
             meta,
             parts: Some(got.parts),
             lost,
             layout: "timeline".into(),
-            temp_dir: Some(dir.to_path_buf()),
+            temp_dir: dir.map(|d| d.to_path_buf()),
             samples: None,
         })
     }
@@ -1330,15 +1384,83 @@ mod tests {
         for r in [stream_req(&[2], 8_000_000, 2.0, &dir), one] {
             let a = cap("demo:?lines=8&stall=drop&budget=2&buffer=1M", &r).unwrap();
             assert!(!a.lost.is_empty(), "{:?}", r.mode);
-            assert!(drops(&a) > 0);
-            assert!(a.meta["probe"]["link"]["held"].as_u64().unwrap() > 0);
-            assert!(a.meta["probe"]["link"]["flow"]["backlog_max"].as_u64().unwrap() <= 3 << 20);
+            // the reader dropped what the stalled spool could not take (a loss on the host, §91), and went on reading
+            let flow = &a.meta["probe"]["link"]["flow"];
+            assert!(flow["dropped_bytes"].as_u64().unwrap_or(0) > 0, "{flow}");
+            assert!(a.lost.iter().any(|l| l.reason.contains("host dropped")), "{:?}", a.lost);
+            assert!(flow["backlog_max"].as_u64().unwrap() <= 3 << 20);
             // what was kept is right where it was put
             check_counter(&a, &[2]);
             if let Some(d) = &a.temp_dir {
                 let _ = std::fs::remove_dir_all(d);
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A disk slower than the stream (`disk=`, the spool's writes paced at 3 MB/s against a stream of 12 MB/s): the
+    /// reader never waits for it - the IN side never held back, the device dropped nothing, every byte the device
+    /// sent was read in the stream's time - and what the spool could not take was dropped on the host, each stretch
+    /// a loss saying so, the tail too; what was kept is right where it was put, and no file is left behind (§91).
+    #[test]
+    fn a_slow_disk_is_a_loss_on_the_host_and_the_reader_goes_on() {
+        let dir = scratch("slowdisk");
+        let r = stream_req(&[0, 5], 12_000_000, 1.5, &dir);
+        let a = cap("demo:?lines=8&disk=3&budget=4&buffer=64M", &r).unwrap();
+        let link = &a.meta["probe"]["link"];
+        assert_eq!(link["held"], 0, "{link}");
+        assert_eq!(drops(&a), 0);
+        let flow = &link["flow"];
+        let dropped = flow["dropped_bytes"].as_u64().unwrap_or(0);
+        assert!(dropped > 0, "{flow}");
+        assert!(flow["backlog_max"].as_u64().unwrap() <= 4 << 20, "{flow}");
+        assert!(!a.lost.is_empty());
+        assert!(a.lost.iter().all(|l| l.reason.contains("host dropped")), "{:?}", a.lost);
+        // what was read: the spool's and the losses' ticks together (one byte a sample)
+        let read = a.meta["stream"]["bytes"].as_u64().unwrap();
+        let kept = check_counter(&a, &[0, 5]);
+        let lost: i64 = a.lost.iter().map(|l| l.ticks.unwrap_or(0)).sum();
+        assert_eq!(kept + lost as u64, read, "{:?}", a.lost);
+        assert_eq!(lost as u64, dropped);
+        if let Some(d) = &a.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stream tallied (`Keep::Losses`): nothing on disk, its losses each with where it began and how long, the
+    /// same losses a recording of it holds.
+    #[test]
+    fn a_tallied_stream_keeps_nothing_and_says_its_losses() {
+        let dir = scratch("tally");
+        let mut r = stream_req(&[0], 1_000_000, 0.3, &dir);
+        r.keep = Keep::Losses;
+        let a = cap("demo:?lines=8&pace=fast&chunk=4096&drop=3,7", &r).unwrap();
+        assert!(crate::tally::is_tally(&a));
+        assert!(a.temp_dir.is_none());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing on disk");
+        assert_eq!(a.lost.len(), 2);
+        assert_eq!(
+            (a.lost[0].after_part, a.lost[0].at_tick, a.lost[0].ticks),
+            (0, Some(3 * 4096), Some(4096))
+        );
+        assert_eq!(
+            (a.lost[1].after_part, a.lost[1].at_tick, a.lost[1].ticks),
+            (1, Some(7 * 4096), Some(4096))
+        );
+        let t = &a.meta["tally"];
+        assert_eq!(t["stretches"], 3);
+        assert_eq!(t["ticks"], a.meta["stream"]["bytes"]);
+        // a recording of the same stream: the same losses
+        r.keep = Keep::All;
+        let b = cap("demo:?lines=8&pace=fast&chunk=4096&drop=3,7", &r).unwrap();
+        let strip = |l: &[Loss]| {
+            l.iter()
+                .map(|x| (x.after_part, x.ticks, x.reason.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&a.lost), strip(&b.lost));
+        b.discard();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

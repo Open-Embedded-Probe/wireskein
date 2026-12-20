@@ -92,6 +92,7 @@ fn request(v: &Value) -> PyResult<Request> {
     r.duration_s = f("duration_s");
     r.segments = u("segments");
     r.on_loss_stop = s("on_loss").unwrap_or("stop") == "stop";
+    r.keep = wireskein_capture::Keep::parse(s("keep").unwrap_or("all")).map_err(py_err)?;
     r.spool_dir = s("spool_dir").map(Into::into);
     r.glitch_filter_ns = u("glitch_filter_ns").map(|x| x as u32);
     r.threshold_v = f("threshold_v");
@@ -189,7 +190,14 @@ pub fn capture_file(
         }
         None => (given, vec![]),
     };
-    if req.mode == Mode::Stream {
+    let tally = req.keep == wireskein_capture::Keep::Losses;
+    if tally && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        return Err(PyValueError::new_err(format!(
+            "--keep losses writes a tally of the stream's losses (JSON), not a recording: name the output .json ({})",
+            out.display()
+        )));
+    }
+    if req.mode == Mode::Stream && !tally {
         let full = std::path::absolute(&out).map_err(|e| PyOSError::new_err(e.to_string()))?;
         req.spool_dir = full.parent().map(std::path::PathBuf::from);
     }
@@ -199,6 +207,13 @@ pub fn capture_file(
     let mut extra = serde_json::Map::new();
     extra.insert("source".into(), serde_json::json!(source));
     extra.insert("requested_rate".into(), serde_json::json!(req.rate_hz));
+    if tally {
+        // a tally's document: nothing on disk to remove
+        py.detach(|| wireskein_capture::tally::write(&got, &out, &extra))
+            .map_err(|e| PyOSError::new_err(e.to_string()))?;
+        let s = wireskein_capture::said::said(&out, &req, &got, false);
+        return Ok((serde_json::json!(s.lines).to_string(), s.failed));
+    }
     let written = py.detach(|| {
         // the record put together on disk, the stream's files removed as they are made into it (§86)
         let w = wireskein_capture::write_spending(&got, &out, &extra, &entries).map_err(|e| e.to_string());

@@ -102,6 +102,7 @@ impl Writer {
                     if let Err(e) = (&*f).write_all(&d) {
                         f2.lock().expect("failed").get_or_insert(e.to_string());
                     }
+                    flow.pace_disk(d.len());
                     Flow::longest(&flow.write_max_us, t);
                     flow.writing.fetch_sub(d.len() as u64, Ordering::Relaxed);
                 }
@@ -137,6 +138,9 @@ impl Write for Timed {
         let t = Instant::now();
         let r = (&*self.f).write(buf);
         if let Some(fl) = &self.flow {
+            if let Ok(n) = &r {
+                fl.pace_disk(*n);
+            }
             Flow::longest(&fl.write_max_us, t);
         }
         r
@@ -256,6 +260,9 @@ pub struct Spool {
     /// parts written as they came, to make into their lines' bits at the end: (the raw files of its pieces, samples,
     /// each line's files, one for each piece)
     to_split: Vec<(Vec<PathBuf>, u64, Vec<Vec<PathBuf>>)>,
+    /// the stretches [from, to) of the stream the reader dropped on the host (its spool behind, `Flow::spool_full`),
+    /// joined where they follow on: a skipped position in one of them is the host's loss, not the probe's
+    host_dropped: Vec<(u64, u64)>,
 }
 
 /// The pending run a spool's worker puts together as soon as it has this much, without waiting for the reader's
@@ -419,6 +426,7 @@ impl Spool {
             tl_last: None,
             live_stream: false,
             to_split: vec![],
+            host_dropped: vec![],
         }
     }
 
@@ -536,6 +544,43 @@ impl Spool {
         self.segs.insert(info.position, info);
     }
 
+    /// `n` bytes from stream position `p0` the reader dropped on the host (its spool behind, `Flow::spool_full`): the
+    /// position the next run skips to says the loss, this its cause.
+    pub fn host_dropped(&mut self, p0: u64, n: u64) {
+        match self.host_dropped.last_mut() {
+            Some(last) if last.1 == p0 => last.1 = p0 + n,
+            _ => self.host_dropped.push((p0, p0 + n)),
+        }
+    }
+
+    /// The bytes of [from, to) the host dropped, its dropped stretches before `to` forgotten.
+    fn host_dropped_in(&mut self, from: u64, to: u64) -> u64 {
+        let n = self
+            .host_dropped
+            .iter()
+            .map(|&(a, b)| b.min(to).saturating_sub(a.max(from)))
+            .sum();
+        self.host_dropped.retain(|&(_, b)| b > to);
+        n
+    }
+
+    /// Why a stretch of `skipped` bytes went missing, `host` of them dropped on the host.
+    fn skip_reason(skipped: u64, host: u64) -> String {
+        if host == 0 {
+            "the probe dropped a segment (no room to send)".into()
+        } else if host >= skipped {
+            format!(
+                "the host dropped {host} bytes: its spool stayed behind the stream (the disk wrote slower than the \
+                 stream came) and the reader went on without it"
+            )
+        } else {
+            format!(
+                "the host dropped {host} of {skipped} bytes (its spool behind the stream: the disk wrote slower than \
+                 it came), the probe the rest (no room to send)"
+            )
+        }
+    }
+
     /// Bytes from stream position `p0` (a stretch with no gap inside).
     pub fn run(&mut self, p0: u64, data: &[u8]) -> Result<()> {
         if self.stopped || data.is_empty() {
@@ -551,16 +596,20 @@ impl Spool {
                              lower --rate or fewer channels, or --on-loss continue)"
                         )));
                     }
-                    self.lost.push(Loss::new(
-                        -1,
-                        format!("the probe dropped the first {p0} bytes (no room to send)"),
-                        false,
-                    ));
+                    let host = self.host_dropped_in(0, p0);
+                    let why = if host > 0 {
+                        Spool::skip_reason(p0, host)
+                    } else {
+                        format!("the probe dropped the first {p0} bytes (no room to send)")
+                    };
+                    self.lost.push(Loss::new(-1, why, false));
                 }
                 self.at = Some(p0);
             }
             Some(at) if p0 != at + self.pending.len() as u64 => {
-                // a skipped position: the probe dropped a segment
+                // a skipped position: the probe dropped a segment (or the host did, `host_dropped`)
+                let from = at + self.pending.len() as u64;
+                let host = self.host_dropped_in(from, p0);
                 self.work(true, None)?;
                 self.close(false)?;
                 let mut out = vec![];
@@ -570,7 +619,7 @@ impl Spool {
                 self.apply(out)?;
                 let mut l = Loss::new(
                     self.parts.len() as i64 - 1,
-                    "the probe dropped a segment (no room to send)",
+                    Spool::skip_reason(p0.saturating_sub(from), host),
                     self.stop_on_loss,
                 );
                 if self.gate.is_none() {
@@ -1184,6 +1233,26 @@ impl Spool {
 
     /// The end: everything put together (`write_pos`: an error stop's, nothing at or past it is data).
     pub fn finish(&mut self, write_pos: Option<u64>) -> Result<()> {
+        // the stream's tail dropped on the host: no later position shows it
+        let end = self.at.map(|a| a + self.pending.len() as u64);
+        let tail = self
+            .host_dropped_in(end.unwrap_or(0), u64::MAX)
+            .min(write_pos.map_or(u64::MAX, |w| w.saturating_sub(end.unwrap_or(0))));
+        if tail > 0 && !self.stopped {
+            let after = self.parts.len() as i64 - if self.cur.is_some() { 0 } else { 1 };
+            let mut l = Loss::new(
+                after,
+                format!(
+                    "the host dropped the stream's last {tail} bytes: its spool stayed behind the stream (the disk \
+                     wrote slower than the stream came)"
+                ),
+                self.stop_on_loss,
+            );
+            if let Format::Packed { width, .. } = self.format {
+                l.ticks = Some((tail * 8 / width.max(1) as u64) as i64);
+            }
+            self.lost.push(l);
+        }
         if let Some(w) = write_pos {
             self.raw_cut(w);
         }
@@ -1243,6 +1312,8 @@ enum Job {
     Segment(SegmentInfo),
     /// bytes from a position: `buf[range]`
     Run(u64, Vec<u8>, std::ops::Range<usize>),
+    /// bytes from a position the reader dropped on the host (`Flow::spool_full`)
+    Dropped(u64, u64),
     Work,
     Watch(u64, Arc<crate::live::LiveQueue>),
     Gate(Arc<crate::soft::SoftRun>, Arc<std::sync::atomic::AtomicBool>),
@@ -1260,6 +1331,9 @@ pub struct SpoolWorker {
     watcher: Option<Watcher>,
     /// a software trigger handed over (`watch`)
     gated: bool,
+    /// a device read at the host's pace (a memory read out): the reader hands everything over and the IN side waits
+    /// at the budget, nothing dropped on the host (`waits`)
+    waits: bool,
 }
 
 /// A watcher's queue, the thread that calls it, and word of its end.
@@ -1314,6 +1388,7 @@ impl SpoolWorker {
                                 spool.work(false, None)?;
                             }
                         }
+                        Job::Dropped(p, n) => spool.host_dropped(p, n),
                         Job::Work => {
                             spool.work(false, None)?;
                             spool.live_flush(false);
@@ -1337,7 +1412,20 @@ impl SpoolWorker {
             flow,
             watcher: None,
             gated: false,
+            waits: false,
         }
+    }
+
+    /// For a device read at the host's pace (a memory read out, whose IN side waits for room): what the spool has
+    /// not taken never makes the reader drop a run (`Flow::spool_full` is a streaming device's).
+    pub fn waits(self) -> SpoolWorker {
+        self.waits_if(true)
+    }
+
+    /// `waits` when `yes`.
+    pub fn waits_if(mut self, yes: bool) -> SpoolWorker {
+        self.waits = yes;
+        self
     }
 
     /// `ctl`'s watcher (if any) told what the spool puts together from now on, at each poll (`Feed::work`) and at
@@ -1384,6 +1472,16 @@ impl SpoolWorker {
     }
 
     fn send(&mut self, job: Job) -> Result<()> {
+        // a spool that stayed behind (a disk slower than the stream): the run dropped here, counted and said where it
+        // was, and the reader goes on - it never waits for the disk (§91)
+        let full = match &job {
+            Job::Run(p, _, d) if !self.waits => self.flow.spool_full(d.len() as u64).then_some((*p, d.len() as u64)),
+            _ => None,
+        };
+        if let Some((p, n)) = full {
+            self.flow.dropped(n);
+            return self.send(Job::Dropped(p, n));
+        }
         if let Job::Run(_, _, d) = &job {
             if !self.flow.spool_room() {
                 let t = Instant::now();
@@ -1466,8 +1564,11 @@ impl Feed for SpoolWorker {
     fn work(&mut self) -> Result<()> {
         self.send(Job::Work)
     }
+    /// A loss the spool found, or a run the reader dropped (the spool behind it: a loss whose place the spool
+    /// says once it catches up, and a stream stopping at its first loss stops now).
     fn lost_any(&self) -> bool {
         self.lost.load(std::sync::atomic::Ordering::SeqCst)
+            || self.flow.dropped_bytes.load(std::sync::atomic::Ordering::Relaxed) > 0
     }
 }
 

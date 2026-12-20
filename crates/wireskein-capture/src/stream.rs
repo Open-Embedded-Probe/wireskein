@@ -11,7 +11,8 @@ use crate::driver::{Ctl, Progress, Stage};
 use crate::error::{Error, Result};
 use crate::flow::{self, Flow};
 use crate::parts::{Loss, Part};
-use crate::spool::{Feed, SpoolWorker};
+use crate::spool::Feed;
+use crate::tally::Taker;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -114,6 +115,8 @@ pub struct Collected {
     pub read_s: f64,
     /// stopped by the caller (`Ctl::stop`) before its end
     pub stopped: bool,
+    /// a tally's report (`Keep::Losses`: no parts)
+    pub tally: Option<serde_json::Value>,
 }
 
 /// When the reading ends: at a time (a stream's duration), or when the IN side is done (it dropped its Inlet).
@@ -132,11 +135,12 @@ pub struct Until {
 /// `write_pos`: the end of the data when the device stopped in error (nothing at or past it is data).
 pub fn collect(
     outlet: &Outlet,
-    mut spool: SpoolWorker,
+    spool: impl Into<Taker>,
     until: &Until,
     ctl: &Ctl,
     write_pos: impl FnOnce() -> Option<u64>,
 ) -> Result<Collected> {
+    let mut spool: Taker = spool.into();
     let t0 = Instant::now();
     // a watcher sees what the spool puts together at each poll (never on this thread: the reading never waits)
     spool.watch(ctl);
@@ -202,9 +206,11 @@ pub fn collect(
         }
     }
     let read_s = t0.elapsed().as_secs_f64();
-    let (parts, lost) = spool.finish(write_pos())?;
+    let taken = spool.finish(write_pos())?;
+    let (parts, lost) = (taken.parts, taken.lost);
     tell(bytes, lost.len());
     Ok(Collected {
+        tally: taken.tally,
         parts,
         lost,
         chunks,

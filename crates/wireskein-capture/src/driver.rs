@@ -737,8 +737,17 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
         Some(run) => crate::soft::finish(got, run, req.rate_hz as f64),
         None => got,
     };
-    let got = got?;
-    closed?;
+    // a device that does not close after a capture taken whole: the capture kept, the failure said beside it
+    let mut got = got?;
+    if req.keep == crate::request::Keep::Losses && !crate::tally::is_tally(&got) {
+        got.discard();
+        return Err(Error::Value(
+            "keep losses: this device's driver keeps a stream's samples (it does not tally its losses)".into(),
+        ));
+    }
+    if let Err(e) = closed {
+        crate::parts::end_error(&mut got.meta, format!("the device was not closed: {e}"));
+    }
     Ok(got)
 }
 

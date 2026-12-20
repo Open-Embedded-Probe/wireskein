@@ -11,7 +11,7 @@ use crate::{Args, Takes, usage_error};
 use serde_json::{Map, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use wireskein_capture::{Acquired, Error, Mode, Request};
+use wireskein_capture::{Acquired, Error, Keep, Mode, Request};
 use wireskein_io::j::J;
 
 /// --fast (Python's sources.parse_fast): absent or "1": None (the client's record decides); "0": none (the boot
@@ -141,6 +141,7 @@ pub fn capture(args: &[String]) -> ExitCode {
             "--duration",
             "--glitch-filter",
             "--on-loss",
+            "--keep",
             "--pretrigger",
             "--soft-trigger",
             "--post",
@@ -200,6 +201,7 @@ pub fn capture(args: &[String]) -> ExitCode {
     for (opt, choices) in [
         ("--mode", &["oneshot", "stream", "repeat"][..]),
         ("--on-loss", &["stop", "continue"]),
+        ("--keep", &["all", "losses"]),
         ("--arm", &["pretrigger", "now"]),
     ] {
         if let Some(v) = a.get(opt)
@@ -254,6 +256,7 @@ const PRESET_NOT_WITH: &[&str] = &[
     "--post",
     "--arm",
     "--threshold",
+    "--keep",
 ];
 
 /// The form of a preset of the app's presets file (`{"wireskein_presets": 1, "presets": [{"name", "settings"}]}`,
@@ -455,22 +458,40 @@ fn run(
         }
         None => args_request(a)?,
     };
+    if let Some(k) = a.get("--keep") {
+        req.keep = Keep::parse(k).map_err(|e| err_text(&e))?;
+    }
+    // a tally (`--keep losses`) is a JSON document, not a recording
+    let tally = req.keep == Keep::Losses;
+    if tally && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        return Err(format!(
+            "--keep losses writes a tally of the stream's losses (JSON), not a recording: name the output .json ({})",
+            out.display()
+        ));
+    }
     let stream = req.mode == Mode::Stream;
-    if stream {
+    if stream && !tally {
         let full = std::path::absolute(out).map_err(|e| e.to_string())?;
         req.spool_dir = full.parent().map(PathBuf::from);
     }
+    // the first Ctrl-C stops the capture as the app's stop does (a stream ends there and is written), a second ends
+    // the program
+    let ctl = wireskein_capture::Ctl::new();
+    crate::interrupt::stop_on_ctrl_c(ctl.stop_flag());
     let got = registry
-        .capture(
-            source,
-            &req,
-            &wireskein_capture::Open::new("wireskein capture"),
-            &wireskein_capture::Ctl::new(),
-        )
+        .capture(source, &req, &wireskein_capture::Open::new("wireskein capture"), &ctl)
         .map_err(|e| err_text(&e))?;
+    if crate::interrupt::was_heard() {
+        eprintln!("note: stopped by Ctrl-C: the capture ends where it was stopped");
+    }
     let mut extra = Map::new();
     extra.insert("source".into(), json!(source));
     extra.insert("requested_rate".into(), json!(req.rate_hz));
+    if tally {
+        // nothing on disk to remove: the tally's document, and what it says
+        wireskein_capture::tally::write(&got, out, &extra).map_err(|e| err_text(&e))?;
+        return Ok(say(out, &req, &got, false));
+    }
     // what to measure and the pass conditions, as the app keeps them in a capture (view/hints.json,
     // view/conditions.json)
     let extras = preset.map(wireskein_view::plan::entry_files).unwrap_or_default();

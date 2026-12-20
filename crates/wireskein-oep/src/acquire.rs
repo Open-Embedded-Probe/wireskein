@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-pub use wireskein_capture::request::{ANALOG_TRIGGERS, Mode, REDUCTIONS, Request, TRIGGERS};
+pub use wireskein_capture::request::{ANALOG_TRIGGERS, Keep, Mode, REDUCTIONS, Request, TRIGGERS};
+use wireskein_capture::tally::{Taker, Tally};
 /// a stream's notifications: at least this much a frame, or after this long (core §10.3)
 const STREAM_MIN_BYTES: u16 = 16384;
 const STREAM_MAX_DELAY_MS: u32 = 20;
@@ -1157,32 +1158,47 @@ impl Run<'_> {
             }
             false => None,
         };
+        // a tally keeps nothing on disk (`Keep::Losses`)
+        if self.req.keep == Keep::Losses {
+            return self.stream_into(&cfg, acfg.as_ref(), None);
+        }
         let base = self.req.spool_dir.clone().unwrap_or_else(std::env::temp_dir);
         let dir = make_temp_dir(&base, ".oep-acquire-stream-")?;
-        let out = self.stream_into(&cfg, acfg.as_ref(), &dir);
+        let out = self.stream_into(&cfg, acfg.as_ref(), Some(&dir));
         if out.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
         out
     }
 
-    /// A stream collected and put together in `dir`; with `acfg`, the analog track streamed beside it in one group
-    /// (acquire's `_group_stream_result`).
-    fn stream_into(&mut self, cfg: &Config, acfg: Option<&Config>, dir: &std::path::Path) -> Result<Acquired> {
+    /// A stream collected and put together in `dir` (None: tallied, nothing kept, `Keep::Losses`); with `acfg`, the
+    /// analog track streamed beside it in one group (acquire's `_group_stream_result`). The session is kept alive a
+    /// second at a time from the start to the end, while the stream is put together after it too (`Keeper`, §91: a
+    /// slow disk's split of a long stream outlasted the lease). A failure part way (the link gone, the probe refusing
+    /// a request) keeps what was taken: the record is made of it, the failure a loss there that stopped the stream
+    /// (and meta.stream.failed); only with nothing taken is it the capture's error.
+    fn stream_into(&mut self, cfg: &Config, acfg: Option<&Config>, dir: Option<&std::path::Path>) -> Result<Acquired> {
         let req = self.req;
-        let dir = dir.to_path_buf();
-        // the spool's backlog counted with the transport's: its IN side sees the whole of it
-        let mut spool = SpoolWorker::start_with(
-            Spool::new(
-                self.names.clone(),
-                self.ids.clone(),
-                cfg.rate,
-                Self::format(cfg),
-                req.on_loss_stop,
-                Some(&dir),
-            ),
-            self.hst.link.t.flow.clone(),
-        );
+        let format = Self::format(cfg);
+        let bits = match &format {
+            Format::Packed { width, .. } => Some(*width),
+            Format::Blocks(_) => None,
+        };
+        let mut spool: Taker = match dir {
+            None => Taker::Tally(Tally::new(self.names.clone(), bits, req.on_loss_stop)),
+            // the spool's backlog counted with the transport's: its IN side sees the whole of it
+            Some(dir) => Taker::Spool(SpoolWorker::start_with(
+                Spool::new(
+                    self.names.clone(),
+                    self.ids.clone(),
+                    cfg.rate,
+                    format,
+                    req.on_loss_stop,
+                    Some(dir),
+                ),
+                self.hst.link.t.flow.clone(),
+            )),
+        };
         // a watcher (a window drawing the stream as it comes) told what the spool puts together at each poll
         spool.watch(&self.ctl);
         let mut col = Collector::default();
@@ -1213,7 +1229,7 @@ impl Run<'_> {
         }
         let t_read = Instant::now();
         let deadline = t_read + Duration::from_secs_f64(req.duration_s.unwrap_or(0.0));
-        let mut kept = Instant::now();
+        let mut keeper = Keeper::new();
         let collected: Result<()> = (|| {
             while Instant::now() < deadline {
                 let slice = STREAM_POLL.min(deadline.saturating_duration_since(Instant::now()));
@@ -1224,9 +1240,8 @@ impl Run<'_> {
                     if let Some(an) = self.an.as_ref().filter(|_| group.is_some()) {
                         ag.collect(&mut self.hst.link, afn, an.generation)?;
                     }
-                    if kept.elapsed() >= Duration::from_secs(1) {
-                        self.hst.keepalive()?;
-                        kept = Instant::now();
+                    if keeper.due() {
+                        keeper.keep(&mut self.hst)?;
                     }
                 }
                 spool.work()?;
@@ -1247,41 +1262,72 @@ impl Run<'_> {
             }
             Ok(())
         })();
+        // a failure part way: what came before it is kept, the failure said as a loss that stopped the stream
+        let mut failure: Option<Error> = collected.err();
         let stopped = match group.as_mut() {
             Some(g) => g.stop(&mut self.hst),
             None => self.logic.stop(&mut self.hst),
         };
-        collected?;
-        stopped?;
-        // the rest, up to the last byte captured (status's write position)
-        let st = self.logic.status(&mut self.hst)?;
-        let error = st.state == capture::STATE_ERROR;
-        let fin = Instant::now()
-            + if error {
-                Duration::from_millis(100)
-            } else {
-                Duration::from_secs(5)
-            };
-        while Instant::now() < fin {
-            if !error && col.end.is_some_and(|e| e >= st.write_pos) {
-                break;
+        if let Err(e) = stopped {
+            failure.get_or_insert(e);
+        }
+        // the rest, up to the last byte captured (status's write position); not after a failure (the link may be
+        // gone: nothing more is asked of it)
+        let mut st: Option<capture::Status> = None;
+        if failure.is_none() {
+            let rest: Result<capture::Status> = (|| {
+                let st = self.logic.status(&mut self.hst)?;
+                let error = st.state == capture::STATE_ERROR;
+                let fin = Instant::now()
+                    + if error {
+                        Duration::from_millis(100)
+                    } else {
+                        Duration::from_secs(5)
+                    };
+                while Instant::now() < fin {
+                    if !error && col.end.is_some_and(|e| e >= st.write_pos) {
+                        break;
+                    }
+                    self.hst.pump(Duration::from_millis(20), true)?;
+                    col.take(&mut self.hst.link, fn_, self.logic.generation, &mut spool)?;
+                    if keeper.due() {
+                        keeper.keep(&mut self.hst)?;
+                    }
+                }
+                Ok(st)
+            })();
+            match rest {
+                Ok(s) => st = Some(s),
+                Err(e) => failure = Some(e),
             }
-            self.hst.pump(Duration::from_millis(20), true)?;
-            col.take(&mut self.hst.link, fn_, self.logic.generation, &mut spool)?;
         }
         let mut analog_end = None;
-        if let Some(g) = group.as_mut() {
+        if let Some(g) = group.as_mut().filter(|_| failure.is_none()) {
             let an = self.an.as_mut().expect("analog");
-            finish_received(&mut self.hst, an, &mut ag)?;
-            g.bind(&mut self.hst, &[], &[])?;
-            analog_end = Some(an.status(&mut self.hst)?);
+            let ended: Result<capture::Status> = (|| {
+                finish_received(&mut self.hst, an, &mut ag)?;
+                g.bind(&mut self.hst, &[], &[])?;
+                an.status(&mut self.hst)
+            })();
+            match ended {
+                Ok(s) => analog_end = Some(s),
+                Err(e) => failure = Some(e),
+            }
         }
         let read_s = t_read.elapsed().as_secs_f64();
-        let st = self.logic.status(&mut self.hst)?;
-        let error = st.state == capture::STATE_ERROR;
-        let (parts, mut lost) = spool.finish(if error { Some(st.write_pos) } else { None })?;
+        if failure.is_none() {
+            match self.logic.status(&mut self.hst) {
+                Ok(s) => st = Some(s),
+                Err(e) => failure = Some(e),
+            }
+        }
+        let error = st.as_ref().is_some_and(|s| s.state == capture::STATE_ERROR);
+        let write_pos = st.as_ref().filter(|_| error).map(|s| s.write_pos);
+        // put together (a long stream's split on a slow disk takes tens of seconds) with the session kept alive
+        let taken = kept_while(&mut self.hst, &mut keeper, move || spool.finish(write_pos))?;
+        let (parts, mut lost) = (taken.parts, taken.lost);
         let mut drops_line = String::new();
-        for (name, v) in &st.named {
+        for (name, v) in st.iter().flat_map(|s| s.named.iter()) {
             if name == capture::CAPTURE_DROPS {
                 if let Some(d) = drops(v) {
                     drops_line = ["no_stage_bytes", "unqueued_bytes", "dma_overruns", "queue_overflows"]
@@ -1309,16 +1355,17 @@ impl Run<'_> {
             }
         }
         let received = col.bytes + ag.data.len() as u64;
-        let tail = (!error && col.end.is_some_and(|e| st.write_pos > e)).then(|| st.write_pos - col.end.unwrap_or(0));
-        let tail = if !error && col.end.is_none() && st.write_pos > 0 {
-            Some(st.write_pos)
-        } else {
-            tail
-        };
-        self.probe.insert(
-            "link".into(),
-            Value::Object(link_info(&self.hst, self.open_s, received, read_s, false)),
-        );
+        // the bytes the probe wrote that did not come (not known after a failure: the failure says it)
+        let tail = st
+            .as_ref()
+            .filter(|_| !error && failure.is_none())
+            .and_then(|s| match col.end {
+                Some(e) => (s.write_pos > e).then(|| s.write_pos - e),
+                None => (s.write_pos > 0).then_some(s.write_pos),
+            });
+        let mut link = link_info(&self.hst, self.open_s, received, read_s, false);
+        link.insert("keepalive".into(), keeper.report());
+        self.probe.insert("link".into(), Value::Object(link));
         self.clock_after();
         self.generation();
         if let Some(c) = calib.as_ref().filter(|c| !c.factory.is_empty()) {
@@ -1335,13 +1382,23 @@ impl Run<'_> {
             }
         }
         meta.insert("probe".into(), Value::Object(std::mem::take(&mut self.probe)));
-        meta.insert(
-            "stream".into(),
-            json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
-                   "frames": col.frames + ag.frames, "bytes": received, "read_s": round3(read_s)}),
-        );
-        if parts.is_empty() {
-            let _ = std::fs::remove_dir_all(&dir);
+        let mut stream = json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
+                   "frames": col.frames + ag.frames, "bytes": received, "read_s": round3(read_s)});
+        if req.keep != Keep::All {
+            stream["keep"] = json!(req.keep.name());
+        }
+        if let Some(e) = &failure {
+            stream["failed"] = json!(e.to_string());
+        }
+        meta.insert("stream".into(), stream);
+        let tallied = taken.tally.is_some();
+        if let Some(t) = taken.tally {
+            meta.insert("tally".into(), t);
+        }
+        if parts.is_empty() && !(tallied && col.bytes > 0) {
+            if let Some(e) = failure {
+                return Err(e);
+            }
             return Err(Error::Runtime(format!(
                 "the stream brought no data{}",
                 if lost.is_empty() {
@@ -1351,22 +1408,37 @@ impl Run<'_> {
                 }
             )));
         }
-        let last = parts.len() as i64 - 1;
-        if error {
-            lost.push(Loss::new(
-                last,
-                format!("the probe stopped in error ({})", st.error_name()),
-                true,
-            ));
-        } else if st.dropped() && lost.is_empty() {
-            lost.push(Loss::new(last, "the probe dropped data (status flags bit 0)", false));
+        // the last part (a tally's last stretch), and where the stream got to in ticks (a tally's losses say it)
+        let last = match meta.get("tally") {
+            Some(t) => t["stretches"].as_i64().unwrap_or(0) - 1,
+            None => parts.len() as i64 - 1,
+        };
+        let end_tick = match (tallied, bits, col.end) {
+            (true, Some(b), Some(e)) => Some((e * 8 / b.max(1) as u64) as i64),
+            _ => None,
+        };
+        let none_lost = lost.is_empty();
+        let mut at_end = |reason: String, stopped: bool, ticks: Option<i64>| {
+            let mut l = Loss::new(last, reason, stopped);
+            l.at_tick = end_tick;
+            l.ticks = ticks.filter(|_| tallied);
+            lost.push(l);
+        };
+        if let Some(s) = st.as_ref().filter(|_| error) {
+            at_end(format!("the probe stopped in error ({})", s.error_name()), true, None);
+        } else if st.as_ref().is_some_and(|s| s.dropped()) && none_lost {
+            at_end("the probe dropped data (status flags bit 0)".into(), false, None);
         }
         if let Some(t) = tail {
-            lost.push(Loss::new(
-                last,
+            let ticks = bits.map(|b| (t * 8 / b.max(1) as u64) as i64);
+            at_end(
                 format!("the stream's last {t} bytes did not arrive after the stop"),
                 true,
-            ));
+                ticks,
+            );
+        }
+        if let Some(e) = &failure {
+            at_end(format!("the stream failed: {e}"), true, None);
         }
         if !drops_line.is_empty()
             && let Some(l) = lost.last_mut()
@@ -1389,15 +1461,83 @@ impl Run<'_> {
         }
         Ok(Acquired {
             tick_hz: cfg.rate,
-            channels: parts[0].channels.clone(),
+            channels: parts.first().map(|p| p.channels.clone()).unwrap_or_default(),
             meta,
             parts: Some(parts),
             lost,
             layout: "timeline".into(),
-            temp_dir: Some(dir),
+            temp_dir: dir.map(|d| d.to_path_buf()),
             samples: None,
         })
     }
+}
+
+/// How often a stream's session is kept alive (its lease, LEASE_MS, is 30 s).
+const KEEP_EVERY: Duration = Duration::from_secs(1);
+
+/// A stream's keepalives (§91): one a second from its start to its record put together, never waiting on the spool
+/// (the reader hands its runs over, or drops them when the spool is behind, `Flow::spool_full`), while the stream is
+/// put together after it too (`kept_while`). The longest between two (and from the last to the end) and the first
+/// that failed go to meta.probe.link.keepalive.
+struct Keeper {
+    last: Instant,
+    gap_max: Duration,
+    sent: u64,
+    failed: Option<String>,
+}
+
+impl Keeper {
+    fn new() -> Keeper {
+        Keeper {
+            last: Instant::now(),
+            gap_max: Duration::ZERO,
+            sent: 0,
+            failed: None,
+        }
+    }
+
+    fn due(&self) -> bool {
+        self.last.elapsed() >= KEEP_EVERY
+    }
+
+    fn keep(&mut self, hst: &mut Host) -> Result<()> {
+        self.gap_max = self.gap_max.max(self.last.elapsed());
+        let r = hst.keepalive();
+        self.last = Instant::now();
+        self.sent += 1;
+        if let Err(e) = &r {
+            self.failed.get_or_insert_with(|| e.to_string());
+        }
+        r
+    }
+
+    /// meta.probe.link.keepalive: how many, the longest between two (to now for the last), the first failure.
+    fn report(&self) -> Value {
+        let gap = self.gap_max.max(self.last.elapsed());
+        let mut v = json!({"sent": self.sent, "gap_max_ms": round3(gap.as_secs_f64() * 1000.0)});
+        if let Some(f) = &self.failed {
+            v["failed"] = json!(f);
+        }
+        v
+    }
+}
+
+/// `job` run on a thread of its own while this one keeps the session alive (`Keeper`, a second at a time; after a
+/// keepalive failed it asks no more: the job goes on, the failure is reported) -> what `job` came to.
+fn kept_while<T: Send>(hst: &mut Host, keeper: &mut Keeper, job: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| {
+        let h = s.spawn(job);
+        while !h.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+            if keeper.due() && keeper.failed.is_none() {
+                let _ = keeper.keep(hst);
+            }
+        }
+        match h.join() {
+            Ok(v) => v,
+            Err(p) => std::panic::resume_unwind(p),
+        }
+    })
 }
 
 // ---------------- analog lines (oep.fixture.analog) and the capture group ----------------
@@ -2855,7 +2995,15 @@ fn session(
         (Mode::Stream, _, _) => run.stream(),
     };
     let released = run.hst.plan_release(&fns);
-    let res = out.and_then(|a| released.map(|_| a));
+    // a release refused after every byte was taken (a lease that ran out, the link gone at the end) leaves the
+    // capture whole: it is kept, the refusal said beside it (`end_errors`), and its files are never left behind
+    let res = match (out, released) {
+        (Ok(mut a), Err(e)) => {
+            wireskein_capture::parts::end_error(&mut a.meta, format!("the probe's plan was not released: {e}"));
+            Ok(a)
+        }
+        (out, _) => out,
+    };
     (run.hst, res)
 }
 
@@ -3070,6 +3218,11 @@ mod tests {
         most: [u64; 3],
         /// the room it took on disk and in memory as it went (`Room`), with `room`
         room: Value,
+        /// the longest one round of the reader's loop took (where a stream's keepalive goes: it never waits on the
+        /// spool), ms
+        loop_gap_max_ms: f64,
+        /// the losses' reasons
+        reasons: Vec<String>,
     }
 
     /// The stages of a stream `Room` tells apart: the stream arriving, the spool's end (its split), the check of
@@ -3320,6 +3473,9 @@ mod tests {
         // lagged: what the IN side's gap shows then is partly the stand-in's)
         let late = Arc::new(AtomicU64::new(0));
         let (dr, md, lt) = (dropped.clone(), made.clone(), late.clone());
+        // the host's drops (its reader's, the spool behind it, §91) count as drops for `after_drop` too
+        let fl = flow.clone();
+        let mut host_seen = 0u64;
         let unpaced = rate <= 0.0;
         let total = (secs * 400e6) as u64;
         // byte q of the stream is `Stand::byte` (q / 3, a period of 768): a frame's payload is a slice of this
@@ -3369,6 +3525,11 @@ mod tests {
                 loop {
                     let t = t0.elapsed().as_secs_f64();
                     lt.fetch_max(((t - last) * 1e6) as u64, Ordering::Relaxed);
+                    let host = fl.dropped_bytes.load(Ordering::Relaxed);
+                    if host > host_seen {
+                        host_seen = host;
+                        drop_end = Some(pos);
+                    }
                     last = t;
                     let due = if unpaced {
                         total.min(pos + 64 * frame as u64)
@@ -3445,8 +3606,9 @@ mod tests {
         let stats = t.stats.clone();
         if after_drop.is_some() {
             let (dr, st) = (dropped.clone(), stats.clone());
-            *flow.stall.lock().unwrap() = Some(crate::flow::Stall::until(move |_| {
-                dr.load(Ordering::SeqCst) > 0 && st.held.load(Ordering::Relaxed) > 0
+            *flow.stall.lock().unwrap() = Some(crate::flow::Stall::until(move |f| {
+                (dr.load(Ordering::SeqCst) > 0 && st.held.load(Ordering::Relaxed) > 0)
+                    || f.dropped_bytes.load(Ordering::Relaxed) > 0
             }));
         }
         let mut link = Link::new(t);
@@ -3479,7 +3641,11 @@ mod tests {
         let mut last = Instant::now();
         // the most each part of the backlog came to: the transport's queue, handed to the spool, its pending run
         let mut most = [0u64; 3];
+        let mut round = Instant::now();
+        let mut loop_gap = Duration::ZERO;
         loop {
+            loop_gap = loop_gap.max(round.elapsed());
+            round = Instant::now();
             let m = made.load(Ordering::SeqCst);
             if m > 0 && col.end.unwrap_or(0) + dropped.load(Ordering::SeqCst).min(m) >= m {
                 break;
@@ -3576,6 +3742,8 @@ mod tests {
         drop(link);
         drop(probe); // detached: it sleeps until the test process ends
         Paced {
+            loop_gap_max_ms: loop_gap.as_secs_f64() * 1000.0,
+            reasons: lost.iter().map(|l| l.reason.clone()).collect(),
             room: room_v,
             dropped: dropped.load(Ordering::SeqCst),
             parts: parts.len(),
@@ -3630,8 +3798,9 @@ mod tests {
         assert!(most >= 4_000_000, "the stall's bytes waited in the backlog: {got:?}");
     }
 
-    /// The same stall past the budget: the IN side holds back, the probe drops whole frames and the positions show it
-    /// as a loss (memory stays bounded).
+    /// The same stall past the budget: the reader drops what the stalled spool cannot take (§91: before, the IN side
+    /// held back and the probe dropped whole frames), the positions show it as a loss said to be the host's, the IN
+    /// side never holds back, and memory stays bounded.
     #[test]
     fn a_stall_past_the_budget_is_a_loss() {
         use crate::flow::{Flow, Shape};
@@ -3640,17 +3809,125 @@ mod tests {
             ..Shape::default()
         };
         let flow = std::sync::Arc::new(Flow::new(shape));
-        // the spool held from its first job until the probe dropped a frame, and 1 MB made after the last drop: the
-        // loss is always followed by data (a time's stall that began late let the probe drop only the stream's tail,
-        // which no later position shows: dropped, and no loss)
+        // the spool held from its first job until the reader dropped a run, and 1 MB made after the last drop: the
+        // loss is always followed by data (a time's stall that began late let only the stream's tail be dropped,
+        // which no later position shows)
         let got = paced(flow, Stand::p4(16_384), 8e6, 2.0, 256 << 10, Some(1 << 20), false);
-        assert!(got.dropped > 0, "{got:?}");
-        assert!(got.held > 0 && got.lost > 0 && got.parts > 1, "{got:?}");
+        assert!(got.flow["dropped_bytes"].as_u64().unwrap_or(0) > 0, "{got:?}");
+        assert!(got.lost > 0 && got.parts > 1, "{got:?}");
+        assert!(got.reasons.iter().any(|r| r.contains("host dropped")), "{got:?}");
         // the budget, and what the reader took into its own buffer at most (Link::recv: 8 MiB)
         assert!(
             got.flow["backlog_max"].as_u64().unwrap() <= (10 << 20) + 16_384 + 64,
             "{got:?}"
         );
+    }
+
+    /// A disk slower than the stream (`Shape::disk_mbps`: the spool's writes paced at 3 MB/s, a stream of 8 MB/s):
+    /// the reader drops what the spool cannot take (a loss on the host, said so) and goes on - the IN side never
+    /// holds back, the probe drops nothing, a round of the reader's loop (where the keepalive goes) stays short
+    /// (§91: a slow disk had stopped the reading and the probe's session ran out).
+    #[test]
+    fn a_slow_disk_is_a_loss_on_the_host_and_the_reading_goes_on() {
+        use crate::flow::{Flow, Shape};
+        let shape = Shape {
+            budget: 8 << 20,
+            disk_mbps: 3.0,
+            ..Shape::default()
+        };
+        let flow = std::sync::Arc::new(Flow::new(shape));
+        let got = paced(flow, Stand::p4(16_384), 8e6, 2.0, 64 << 20, None, false);
+        assert_eq!((got.dropped, got.held), (0, 0), "{got:?}");
+        assert!(got.flow["dropped_bytes"].as_u64().unwrap_or(0) > 0, "{got:?}");
+        assert!(
+            got.lost > 0 && got.reasons.iter().all(|r| r.contains("host dropped")),
+            "{got:?}"
+        );
+        assert_eq!(got.received, 16_000_000 / 16_384 * 16_384, "{got:?}");
+        assert_eq!(got.wrong, 0, "{got:?}");
+        assert!(
+            got.flow["backlog_max"].as_u64().unwrap() <= (8 << 20) + 16_384 + 64,
+            "{got:?}"
+        );
+        assert!(got.loop_gap_max_ms < 500.0, "{got:?}");
+    }
+
+    /// The ops a test's probe was asked and when.
+    type AskedLog = std::sync::Arc<std::sync::Mutex<Vec<(u8, Instant)>>>;
+
+    /// A probe of this test's own on a scripted link: every request answered (`refuse`: keepalives rejected, no
+    /// session), the ops it was asked and when.
+    fn keeping_probe(refuse: bool) -> (Host, AskedLog) {
+        let log: AskedLog = Default::default();
+        let l2 = log.clone();
+        let t = transport::Transport::scripted(
+            move |data: &[u8]| {
+                let mut out = vec![];
+                let mut at = 0;
+                while at + 2 <= data.len() {
+                    let len = u16::from_le_bytes([data[at], data[at + 1]]) as usize;
+                    let m = &data[at + 2..at + 2 + len];
+                    at += 2 + len;
+                    let (corr, op) = (u16::from_le_bytes([m[1], m[2]]), m[5]);
+                    l2.lock().unwrap().push((op, Instant::now()));
+                    let mut r = vec![msg::ROLE_RESULT];
+                    r.extend(corr.to_le_bytes());
+                    if refuse && op == host::OP_KEEPALIVE {
+                        r.extend([msg::REJECTED, msg::NO_SESSION]);
+                    } else {
+                        r.extend([msg::COMPLETED, msg::SUCCESS]);
+                    }
+                    let mut chunk = (r.len() as u16).to_le_bytes().to_vec();
+                    chunk.extend(r);
+                    out.push(chunk);
+                }
+                out
+            },
+            true,
+        );
+        (Host::new(Link::new(t)), log)
+    }
+
+    /// A stream put together after it ends (a long stream's split on a slow disk: tens of seconds) keeps the session
+    /// alive a second at a time (`kept_while`): the lease never runs out under it (§91: it did, and the plan's
+    /// release after it was refused - no session - and the stream's files were left behind).
+    #[test]
+    fn a_stream_put_together_after_it_ends_keeps_the_session_alive() {
+        let (mut h, log) = keeping_probe(false);
+        let mut k = Keeper::new();
+        let t0 = Instant::now();
+        let v = kept_while(&mut h, &mut k, || {
+            std::thread::sleep(Duration::from_millis(3300));
+            7
+        });
+        assert_eq!(v, 7);
+        let kept: Vec<Instant> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|x| x.0 == host::OP_KEEPALIVE)
+            .map(|x| x.1)
+            .collect();
+        assert!(kept.len() >= 3, "{} keepalives in {:?}", kept.len(), t0.elapsed());
+        let r = k.report();
+        assert!(r["gap_max_ms"].as_f64().unwrap() < 2500.0, "{r}");
+        assert!(r.get("failed").is_none(), "{r}");
+    }
+
+    /// A keepalive refused (the session gone) is said, not retried, and the job goes on to its end.
+    #[test]
+    fn a_refused_keepalive_is_said_and_the_job_goes_on() {
+        let (mut h, log) = keeping_probe(true);
+        let mut k = Keeper::new();
+        let v = kept_while(&mut h, &mut k, || {
+            std::thread::sleep(Duration::from_millis(2300));
+            "done"
+        });
+        assert_eq!(v, "done");
+        let n = log.lock().unwrap().iter().filter(|x| x.0 == host::OP_KEEPALIVE).count();
+        assert_eq!(n, 1);
+        let r = k.report();
+        assert!(r["failed"].as_str().unwrap().contains("no session"), "{r}");
     }
 
     /// The flow under a busy host: a paced 7-line stream through the stand-in probe, the shape from
@@ -3723,7 +4000,8 @@ mod tests {
                    "most": {"queued": got.most[0], "behind": got.most[1], "pending": got.most[2]},
                    "gap_max_ms": got.gap_max_ms, "probe_gap_max_ms": got.probe_gap_max_ms, "flow": got.flow,
                    "peak_kb": got.peak_kb, "cpu": got.cpu, "sys": got.sys, "mb_per_cpu_s": per_cpu, "wrong": got.wrong,
-                   "room": got.room})
+                   "room": got.room, "loop_gap_max_ms": got.loop_gap_max_ms,
+                   "host_losses": got.reasons.iter().filter(|r| r.contains("host dropped")).count()})
         );
     }
 }

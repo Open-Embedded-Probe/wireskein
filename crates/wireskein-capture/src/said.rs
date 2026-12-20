@@ -29,7 +29,16 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     let shown = out.display();
     let rate = got.tick_hz.0 as f64 / got.tick_hz.1 as f64;
     let parts = got.all_parts();
-    let (what, n_parts, total) = if wsk && let Ok(raw) = wireskein_io::markers::read_header(out) {
+    // a tally (`Keep::Losses`): no samples, what came and what was lost
+    let tally = got.meta.get("tally");
+    let (what, n_parts, total) = if let Some(t) = tally {
+        let n = t["channels"].as_array().map(|a| a.len()).unwrap_or(0);
+        (
+            format!("{n} logic channels"),
+            t["stretches"].as_u64().unwrap_or(0) as usize,
+            t["ticks"].as_i64().unwrap_or(0),
+        )
+    } else if wsk && let Ok(raw) = wireskein_io::markers::read_header(out) {
         let ps = raw.get("parts").list();
         let chans = ps
             .first()
@@ -62,7 +71,14 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
         (format!("{n} logic channels"), parts.len(), total)
     };
     let g = |x: f64| crate::fmt_g(x);
-    if n_parts > 1 {
+    if tally.is_some() {
+        println!(
+            "{shown}: a tally of {what}, {total} ticks received at {} Hz ({} s), in {n_parts} stretch{}; no samples kept",
+            g(rate),
+            g(total as f64 / rate),
+            if n_parts != 1 { "es" } else { "" }
+        );
+    } else if n_parts > 1 {
         println!(
             "{shown}: {what}, {n_parts} parts, {total} ticks taken at {} Hz ({} s)",
             g(rate),
@@ -152,6 +168,15 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
     if let Some(st) = got.meta.get("stream") {
         println!("{}", stream_line(st));
     }
+    for e in got
+        .meta
+        .get("end_errors")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        eprintln!("note: {} (after every byte was taken: the capture is whole)", plain(e));
+    }
     if let Some(st) = got.meta.get("soft_trigger") {
         let n = |k: &str| st[k].as_u64().unwrap_or(0);
         println!(
@@ -228,7 +253,11 @@ pub fn said(out: &Path, req: &Request, got: &Acquired, wsk: bool) -> Said {
         for l in lines {
             eprintln!("{l}");
         }
-        eprintln!("{shown}: kept what was taken; the capture failed");
+        if tally.is_some() {
+            eprintln!("{shown}: the losses tallied; the capture failed");
+        } else {
+            eprintln!("{shown}: kept what was taken; the capture failed");
+        }
         return Said {
             lines: said_lines,
             failed: true,

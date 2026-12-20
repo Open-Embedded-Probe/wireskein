@@ -190,6 +190,9 @@ pub struct Loss {
     pub reason: String,
     pub stopped: bool,
     pub ticks: Option<i64>,
+    /// where it began, in ticks from the stream's start, when known (a tally's, `tally`: a recording places a loss
+    /// by its parts, so this is not written into one)
+    pub at_tick: Option<i64>,
     pub(crate) next: Option<u64>,
 }
 
@@ -200,6 +203,7 @@ impl Loss {
             reason: reason.into(),
             stopped,
             ticks: None,
+            at_tick: None,
             next: None,
         }
     }
@@ -232,7 +236,24 @@ pub struct Acquired {
     pub samples: Option<u64>,
 }
 
+/// A failure after every byte of a capture was taken (its device not closed, an OEP probe's plan not released: a
+/// lease that ran out, the link gone at the end) said in its meta (`end_errors`, a list): the capture is whole and
+/// kept; `capture` says these as notes.
+pub fn end_error(meta: &mut Map<String, Value>, why: impl Into<String>) {
+    let list = meta.entry("end_errors").or_insert_with(|| json!([]));
+    if let Some(a) = list.as_array_mut() {
+        a.push(json!(why.into()));
+    }
+}
+
 impl Acquired {
+    /// A capture not written after all (an error after it was taken): its files on disk (`temp_dir`) removed.
+    pub fn discard(self) {
+        if let Some(d) = &self.temp_dir {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     /// Every line's pieces on disk joined into one file (`Data::join`), for a reader that takes one file a line.
     pub fn join_pieces(&mut self) -> Result<()> {
         let chans = self
