@@ -4279,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-analysis"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "regex",
  "serde_json",
@@ -4291,7 +4291,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-capture"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "libc",
  "rustix 1.1.6",
@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde_json",
  "wireskein-analysis",
@@ -4318,7 +4318,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "regex",
  "serde",
@@ -4328,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-gui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "eframe",
  "egui_dock",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-io"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "chrono",
  "flate2",
@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-oep"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "core-foundation 0.10.1",
  "io-kit-sys",
@@ -4380,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-py"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "numpy",
  "pyo3",
@@ -4397,7 +4397,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-sources"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rustix 1.1.6",
  "serde",
@@ -4409,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-verify"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -4420,7 +4420,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-view"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -4434,7 +4434,7 @@ dependencies = [
 
 [[package]]
 name = "wireskein-view-wasm"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
