@@ -252,8 +252,8 @@ fn open_usb_ways(unit: &str, via: Via) -> Result<Host> {
     for &k in kinds {
         let t = match k {
             "vendor" => {
-                let (urb, depth) = transport::urbs_for(info.speed());
-                transport::open_usb(&info, urb, depth)
+                let plan = transport::urbs_planned(info.speed());
+                transport::open_usb(&info, &plan)
             }
             _ => crate::hid::open_hid(&info),
         };
@@ -438,8 +438,8 @@ fn open_bare_usb() -> Result<Host> {
             for kind in ["vendor", "hid"] {
                 let t = match kind {
                     "vendor" => {
-                        let (urb, depth) = transport::urbs_for(info.speed());
-                        transport::open_usb(info, urb, depth)
+                        let plan = transport::urbs_planned(info.speed());
+                        transport::open_usb(info, &plan)
                     }
                     _ => crate::hid::open_hid(info),
                 };
@@ -653,7 +653,6 @@ fn round3(x: f64) -> f64 {
 
 /// meta.probe.link: how the link went; `oneshot`: a one-shot's (a serial port's rate is said there, as acquire says it).
 fn link_info(hst: &Host, open_s: f64, read_bytes: u64, read_s: f64, oneshot: bool) -> Map<String, Value> {
-    use std::sync::atomic::Ordering::Relaxed;
     let mut out = Map::new();
     out.insert("open_s".into(), json!(round3(open_s)));
     out.insert("read_bytes".into(), json!(read_bytes));
@@ -686,22 +685,61 @@ fn link_info(hst: &Host, open_s: f64, read_bytes: u64, read_s: f64, oneshot: boo
         out.insert("broken".into(), json!(hst.link.corrupt));
     }
     if t.depth > 0 {
-        let s = &t.stats;
-        out.insert(
-            "usb".into(),
-            json!({"urb_size": t.urb_size, "depth": t.depth, "transfers": s.transfers.load(Relaxed),
-                   "inflight_min": s.inflight_min.load(Relaxed),
-                   "gap_max_ms": round3(s.gap_max_us.load(Relaxed) as f64 / 1000.0),
-                   "gap_max_at_ms": round3(s.gap_max_at_us.load(Relaxed) as f64 / 1000.0),
-                   "gap_max_after": s.gap_max_after.load(Relaxed),
-                   "gap_tail_ms": round3(s.gap_tail_us.load(Relaxed) as f64 / 1000.0),
-                   "held": s.held.load(Relaxed)}),
-        );
+        out.insert("usb".into(), usb_report(t));
     }
     if !oneshot {
         out.insert("flow".into(), t.flow.report());
     }
     out
+}
+
+/// meta.probe.link.usb: the IN transfers (their size and depth, and how they were chosen within usbfs's limit, §92),
+/// the gaps between them in the stream (the longest, where, and the longest few with the host's clock and what was
+/// queued: a host that stopped taking them back shows there), and usbfs's refusals for room (ENOMEM) tried again.
+fn usb_report(t: &transport::Transport) -> Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let s = &t.stats;
+    let ms = |us: u64| round3(us as f64 / 1000.0);
+    let mut v = json!({"urb_size": t.urb_size, "depth": t.depth, "transfers": s.transfers.load(Relaxed),
+                       "inflight_min": s.inflight_min.load(Relaxed),
+                       "gap_max_ms": ms(s.gap_max_us.load(Relaxed)),
+                       "gap_max_at_ms": ms(s.gap_max_at_us.load(Relaxed)),
+                       "gap_max_after": s.gap_max_after.load(Relaxed),
+                       "gap_tail_ms": ms(s.gap_tail_us.load(Relaxed)),
+                       "held": s.held.load(Relaxed)});
+    if let Some(p) = &t.plan {
+        v["usbfs_limit_mb"] = json!(p.usbfs_limit_mb);
+        v["urb_budget"] = json!(p.budget);
+        v["plan"] = json!(p.why);
+    }
+    let gaps: Vec<Value> = s
+        .gaps()
+        .iter()
+        .map(|g| {
+            json!({"ms": ms(g.us), "at_ms": ms(g.at_us), "unix_ms": g.unix_ms, "after": g.after,
+                   "inflight_before": g.inflight_before, "inflight_after": g.inflight_after})
+        })
+        .collect();
+    if !gaps.is_empty() {
+        v["gaps"] = json!(gaps);
+    }
+    let (ri, ro, given) = (
+        s.no_room_in.load(Relaxed),
+        s.no_room_out.load(Relaxed),
+        s.no_room_given_up.load(Relaxed),
+    );
+    if ri + ro + given > 0 {
+        v["no_room"] = json!({"in_again": ri, "out_again": ro, "given_up": given,
+                              "wait_ms": ms(s.no_room_wait_us.load(Relaxed))});
+    }
+    let refused = s.refused_at_start.load(Relaxed);
+    if refused > 0 {
+        v["refused_at_start"] = json!(refused);
+    }
+    if let Some(f) = s.failed() {
+        v["failed"] = json!(f);
+    }
+    v
 }
 
 /// A configure item for people (the probe names the TLV it refused with its tag as sent).
@@ -1227,6 +1265,8 @@ impl Run<'_> {
         } else {
             self.logic.start(&mut self.hst)?;
         }
+        // the USB gaps are the stream's from here to its last byte (not the answers after it, §92)
+        self.hst.link.t.stats.stream_begins();
         let t_read = Instant::now();
         let deadline = t_read + Duration::from_secs_f64(req.duration_s.unwrap_or(0.0));
         let mut keeper = Keeper::new();
@@ -1314,6 +1354,7 @@ impl Run<'_> {
                 Err(e) => failure = Some(e),
             }
         }
+        self.hst.link.t.stats.stream_ends();
         let read_s = t_read.elapsed().as_secs_f64();
         if failure.is_none() {
             match self.logic.status(&mut self.hst) {
@@ -2360,6 +2401,7 @@ impl Run<'_> {
         let mut got = Received::default();
         self.hst.subscribe(afn, STREAM_MIN_BYTES, STREAM_MAX_DELAY_MS)?;
         self.an.as_mut().expect("analog").start(&mut self.hst)?;
+        self.hst.link.t.stats.stream_begins();
         let t_read = Instant::now();
         let deadline = t_read + Duration::from_secs_f64(req.duration_s.unwrap_or(0.0));
         let mut kept = Instant::now();
@@ -2390,6 +2432,7 @@ impl Run<'_> {
             let an = self.an.as_mut().expect("analog");
             finish_received(&mut self.hst, an, &mut got)?;
         }
+        self.hst.link.t.stats.stream_ends();
         let read_s = t_read.elapsed().as_secs_f64();
         let st = self.an.as_mut().expect("analog").status(&mut self.hst)?;
         let drops_line = self.note_status(&st);
@@ -3930,6 +3973,42 @@ mod tests {
         assert!(r["failed"].as_str().unwrap().contains("no session"), "{r}");
     }
 
+    /// meta.probe.link.usb says how the transfers were chosen within usbfs's limit, the longest gaps with the host's
+    /// clock and what was queued, and the refusals for room tried again (§92).
+    #[test]
+    fn the_usb_meta_says_the_plan_the_gaps_and_the_refusals() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (_tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let mut t = transport::Transport::from_rx(rx);
+        let plan = transport::urbs_within(Some(nusb::Speed::Super), Some(16));
+        (t.urb_size, t.depth, t.plan) = (plan.urb, plan.depth, Some(plan));
+        let v = usb_report(&t);
+        assert_eq!(v["depth"], 47);
+        assert_eq!(v["usbfs_limit_mb"], 16);
+        assert_eq!(v["plan"], "fitted to usbfs's limit");
+        assert!(v.get("gaps").is_none() && v.get("no_room").is_none(), "{v}");
+        let mut g = transport::Gaps::default();
+        let t0 = Instant::now();
+        t.stats.stream_begins();
+        for (ms, unix) in [(0, 1_000), (2, 1_002), (315, 1_315), (317, 1_317)] {
+            g.came(&t.stats, t0 + Duration::from_millis(ms), unix, 40);
+            g.sent(47);
+        }
+        t.stats.no_room_out.fetch_add(2, Relaxed);
+        t.stats.no_room_wait_us.fetch_add(10_000, Relaxed);
+        let v = usb_report(&t);
+        assert_eq!(v["gap_max_ms"], 313.0);
+        assert_eq!(
+            v["gaps"][0],
+            json!({"ms": 313.0, "at_ms": 315.0, "unix_ms": 1_315, "after": 2,
+                                        "inflight_before": 47, "inflight_after": 40})
+        );
+        assert_eq!(
+            v["no_room"],
+            json!({"in_again": 0, "out_again": 2, "given_up": 0, "wait_ms": 10.0})
+        );
+    }
+
     /// The flow under a busy host: a paced 7-line stream through the stand-in probe, the shape from
     /// WIRESKEIN_OEP_FLOW, BENCH_SECS (30) at BENCH_MBPS (40); one JSON line (bench/notes §42:
     /// cargo test --release -p wireskein-oep -- --ignored --nocapture paced_bench).
@@ -3976,6 +4055,11 @@ mod tests {
         let shape = format!("{:?}", flow.shape);
         let secs = num("BENCH_SECS", 2.0);
         let mut stand = Stand::la_v2(num("BENCH_LINES", 16.0) as usize, num("BENCH_FRAME", 16384.0) as usize);
+        // the IN transfers as usbfs's limit of BENCH_USBFS_MB would choose them (§92; unset: 60 x 256 KiB)
+        if let Some(mb) = std::env::var("BENCH_USBFS_MB").ok().and_then(|v| v.parse().ok()) {
+            let p = transport::urbs_within(Some(nusb::Speed::Super), Some(mb));
+            (stand.urb, stand.depth) = (p.urb, p.depth);
+        }
         let room = num("BENCH_ROOM", 0.0) != 0.0;
         stand.slow = num("BENCH_SLOW", if room { 1.0 } else { 0.0 }) != 0.0;
         let ring = (num("BENCH_RING", 64.0) as usize) << 20;

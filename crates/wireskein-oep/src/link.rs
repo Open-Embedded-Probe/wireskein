@@ -223,7 +223,10 @@ impl Link {
                 }
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Error::Io("the link to the probe closed".into()));
+                    return Err(Error::Io(match self.t.stats.failed() {
+                        Some(why) => format!("the link to the probe closed: {why}"),
+                        None => "the link to the probe closed".into(),
+                    }));
                 }
             }
         }

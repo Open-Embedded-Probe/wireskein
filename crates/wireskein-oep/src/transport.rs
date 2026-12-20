@@ -35,7 +35,7 @@ pub const DEPTH: usize = 480;
 pub const URB_SIZE_SS: usize = 256 * 1024;
 pub const DEPTH_SS: usize = 60;
 
-/// The IN transfers' size and depth for a device by its speed.
+/// The IN transfers' size and depth for a device by its speed (what `urbs_within` starts from).
 pub fn urbs_for(speed: Option<nusb::Speed>) -> (usize, usize) {
     match speed {
         Some(nusb::Speed::Super | nusb::Speed::SuperPlus) => (URB_SIZE_SS, DEPTH_SS),
@@ -43,8 +43,99 @@ pub fn urbs_for(speed: Option<nusb::Speed>) -> (usize, usize) {
     }
 }
 
+/// Where Linux says how much usbfs may hold for every process's USB transfers together, in MiB (0: no limit).
+pub const USBFS_LIMIT_PATH: &str = "/sys/module/usbcore/parameters/usbfs_memory_mb";
+/// What the IN transfers leave of usbfs's limit: a quarter of it, 2 MiB at least (another process's transfers, a
+/// probe opened beside this one) ...
+pub const USBFS_SPARE_MIN: usize = 2 << 20;
+/// ... and the OUT writes' (a command or a keepalive, its zero-length packet).
+pub const OUT_ROOM: usize = 64 << 10;
+/// A SuperSpeed device's transfers are halved (to `URB_SIZE_SS_MIN` at least) before their depth falls under this.
+pub const DEPTH_SS_MIN: usize = 16;
+pub const URB_SIZE_SS_MIN: usize = 32 << 10;
+
+/// The IN transfers chosen for a device: their size and depth, and from what (meta.probe.link.usb).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrbPlan {
+    pub urb: usize,
+    pub depth: usize,
+    /// usbfs_memory_mb as read (None: not read - not Linux, or no such file)
+    pub usbfs_limit_mb: Option<u64>,
+    /// the bytes the IN transfers may hold within it (None: no limit to fit)
+    pub budget: Option<usize>,
+    pub why: &'static str,
+}
+
+/// usbfs_memory_mb (Linux; elsewhere, or not read, None).
+pub fn usbfs_limit_mb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string(USBFS_LIMIT_PATH).ok()?.trim().parse().ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// The IN transfers for a device by its speed within usbfs's limit of `limit_mb` (rust plan notes §92). usbfs's
+/// memory is the host's, shared by every process: the default 16 MiB held 60 x 256 KiB (15 MiB) and a keepalive's
+/// write was refused (ENOMEM) part way through a stream. So the transfers take the limit less a quarter of it (2 MiB
+/// at least) and the OUT writes' room: as many of `urbs_for`'s size as fit, never more bytes than it; a SuperSpeed
+/// device's halved while fewer than `DEPTH_SS_MIN` would fit. Not read, or 0 (no limit): `urbs_for`'s.
+pub fn urbs_within(speed: Option<nusb::Speed>, limit_mb: Option<u64>) -> UrbPlan {
+    let (urb0, depth0) = urbs_for(speed);
+    let plan = |urb, depth, budget, why| UrbPlan {
+        urb,
+        depth,
+        usbfs_limit_mb: limit_mb,
+        budget,
+        why,
+    };
+    let limit = match limit_mb {
+        None => return plan(urb0, depth0, None, "usbfs's limit not read: the default"),
+        Some(0) => return plan(urb0, depth0, None, "usbfs has no limit: the default"),
+        Some(mb) => (mb.min(1 << 20) as usize) << 20,
+    };
+    let spare = (limit / 4).max(USBFS_SPARE_MIN) + OUT_ROOM;
+    let budget = limit.saturating_sub(spare);
+    if urb0 * depth0 <= budget {
+        return plan(urb0, depth0, Some(budget), "the default, within usbfs's limit");
+    }
+    let mut urb = urb0;
+    if urb0 == URB_SIZE_SS {
+        while budget / urb < DEPTH_SS_MIN && urb / 2 >= URB_SIZE_SS_MIN {
+            urb /= 2;
+        }
+    }
+    plan(urb, (budget / urb).max(1), Some(budget), "fitted to usbfs's limit")
+}
+
+/// The IN transfers for a device by its speed within this host's usbfs limit (`urbs_within`).
+pub fn urbs_planned(speed: Option<nusb::Speed>) -> UrbPlan {
+    urbs_within(speed, usbfs_limit_mb())
+}
+
 /// The first shape's bound on the queue to the caller, in chunks (§37; a bench compares it, `Flow::counts`).
 pub const BACKLOG: usize = 4096;
+
+/// The longest gaps between IN transfers kept with their time and what was queued (meta.probe.link.usb.gaps).
+pub const GAPS_KEPT: usize = 5;
+
+/// One gap between two IN transfers coming back, as the IN side saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapNote {
+    pub us: u64,
+    /// where it ended: microseconds since the stream's first transfer, and the host's clock (Unix ms)
+    pub at_us: u64,
+    pub unix_ms: u64,
+    /// the transfers that came back before it
+    pub after: u64,
+    /// the IN transfers queued in the kernel through it (after the one before it was sent again), and still queued
+    /// when it ended (the one that ended it not counted)
+    pub inflight_before: u64,
+    pub inflight_after: u64,
+}
 
 /// What the IN side did (meta.probe.link's reader statistics).
 #[derive(Debug, Default)]
@@ -53,7 +144,9 @@ pub struct Stats {
     pub transfers: AtomicU64,
     /// the fewest transfers queued when one came back (near 0: the stream outran the host)
     pub inflight_min: AtomicU64,
-    /// the longest between two completions, in microseconds
+    /// the longest between two completions, in microseconds - a stream's only, from its start to its stop and the
+    /// rest taken after it (`stream_begins` / `stream_ends`: not the answers after it, a keepalive's while the record
+    /// is put together; with no stream, every completion's)
     /// (the last gap, before the transfer that comes back last, is not among them: it is the stream's end, the
     /// probe stopped - `gap_tail_us`)
     pub gap_max_us: AtomicU64,
@@ -63,8 +156,138 @@ pub struct Stats {
     pub gap_max_after: AtomicU64,
     /// the gap before the transfer that came back last, in microseconds (the stream's end)
     pub gap_tail_us: AtomicU64,
+    /// the longest gaps (`GAPS_KEPT`, longest first; the tail not among them)
+    pub gaps: Mutex<Vec<GapNote>>,
     /// times a chunk was held back (the stream's backlog at its budget) until there was room
     pub held: AtomicU64,
+    /// the stream's window of the gaps: 0 none yet, odd open, even closed
+    pub window: AtomicU64,
+    /// usbfs with no room (ENOMEM, its limit shared by the host's processes): IN transfers sent again, OUT writes
+    /// tried again, the time waited for it, IN transfers given up (the depth one less each)
+    pub no_room_in: AtomicU64,
+    pub no_room_out: AtomicU64,
+    pub no_room_wait_us: AtomicU64,
+    pub no_room_given_up: AtomicU64,
+    /// IN transfers refused at the start for another reason (the depth is what was taken)
+    pub refused_at_start: AtomicU64,
+    /// why the IN side ended by itself (its reader then sees the link closed)
+    pub failed: Mutex<Option<String>>,
+}
+
+impl Stats {
+    /// A stream starts: the gaps counted from here (each stream's own), until `stream_ends`.
+    pub fn stream_begins(&self) {
+        let w = self.window.load(Ordering::SeqCst);
+        for a in [
+            &self.gap_max_us,
+            &self.gap_max_at_us,
+            &self.gap_max_after,
+            &self.gap_tail_us,
+        ] {
+            a.store(0, Ordering::Relaxed);
+        }
+        if let Ok(mut g) = self.gaps.lock() {
+            g.clear();
+        }
+        self.window
+            .store(if w % 2 == 1 { w + 2 } else { w + 1 }, Ordering::SeqCst);
+    }
+
+    /// The stream's last byte came: what comes back after it (answers, keepalives) is not a gap of the stream.
+    pub fn stream_ends(&self) {
+        let w = self.window.load(Ordering::SeqCst);
+        if w % 2 == 1 {
+            self.window.store(w + 1, Ordering::SeqCst);
+        }
+    }
+
+    /// The longest gaps kept, longest first.
+    pub fn gaps(&self) -> Vec<GapNote> {
+        self.gaps.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// Why the IN side ended by itself, if it did.
+    pub fn failed(&self) -> Option<String> {
+        self.failed.lock().ok().and_then(|f| f.clone())
+    }
+
+    fn note_gap(&self, g: GapNote) {
+        if g.us > self.gap_max_us.fetch_max(g.us, Ordering::Relaxed) {
+            self.gap_max_at_us.store(g.at_us, Ordering::Relaxed);
+            self.gap_max_after.store(g.after, Ordering::Relaxed);
+        }
+        if let Ok(mut top) = self.gaps.lock()
+            && (top.len() < GAPS_KEPT || top.last().is_some_and(|l| g.us > l.us))
+        {
+            let at = top.partition_point(|x| x.us >= g.us);
+            top.insert(at, g);
+            top.truncate(GAPS_KEPT);
+        }
+    }
+}
+
+/// The host's clock now, in Unix ms.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The IN side's count of the gaps between transfers coming back (a thread's own; `Stats` has what it found). A gap
+/// is counted once a transfer has come back after it: the last one stays the tail. Within a stream's window only
+/// once one was opened (`Stats::stream_begins`).
+#[derive(Debug, Default)]
+pub(crate) struct Gaps {
+    window: u64,
+    /// the last transfer back, and the transfers queued after it was sent again
+    last: Option<(Instant, u64)>,
+    first: Option<Instant>,
+    came: u64,
+    tail: Option<GapNote>,
+}
+
+impl Gaps {
+    /// A transfer came back at `now` (`unix_ms` the host's clock), `inflight` others still queued.
+    pub(crate) fn came(&mut self, stats: &Stats, now: Instant, unix_ms: u64, inflight: u64) {
+        let w = stats.window.load(Ordering::SeqCst);
+        if w != self.window {
+            *self = Gaps {
+                window: w,
+                ..Gaps::default()
+            };
+        }
+        if w != 0 && w.is_multiple_of(2) {
+            // after the stream: nothing counted, its tail stays
+            return;
+        }
+        if let Some(g) = self.tail.take() {
+            stats.note_gap(g);
+        }
+        if let Some((t, before)) = self.last {
+            let us = now.duration_since(t).as_micros() as u64;
+            let at_us = now.duration_since(*self.first.get_or_insert(t)).as_micros() as u64;
+            self.tail = Some(GapNote {
+                us,
+                at_us,
+                unix_ms,
+                after: self.came,
+                inflight_before: before,
+                inflight_after: inflight,
+            });
+            stats.gap_tail_us.store(us, Ordering::Relaxed);
+        }
+        self.first.get_or_insert(now);
+        self.last = Some((now, inflight));
+        self.came += 1;
+    }
+
+    /// The transfer that came back last was sent again: `inflight` queued now.
+    pub(crate) fn sent(&mut self, inflight: u64) {
+        if let Some(l) = self.last.as_mut() {
+            l.1 = inflight;
+        }
+    }
 }
 
 /// What came in, in order, as the reader takes it (the bytes counted out of the stream's backlog).
@@ -132,6 +355,8 @@ pub struct Transport {
     pub whole_frames: bool,
     /// HID: reports found missing or broken
     pub report_losses: Option<Arc<AtomicU64>>,
+    /// USB: how its IN transfers were chosen (`urbs_planned`)
+    pub plan: Option<UrbPlan>,
 }
 
 impl Transport {
@@ -165,6 +390,7 @@ impl Transport {
             set_baud: None,
             whole_frames: false,
             report_losses: None,
+            plan: None,
         }
     }
 
@@ -259,6 +485,7 @@ pub fn open_tcp(host: &str, port: u16) -> Result<Transport> {
         set_baud: None,
         whole_frames: false,
         report_losses: None,
+        plan: None,
     })
 }
 
@@ -267,20 +494,91 @@ pub fn open_tcp(host: &str, port: u16) -> Result<Transport> {
 use nusb::MaybeFuture;
 use nusb::transfer::{Buffer, Bulk, In, Out};
 
+/// How long usbfs may have no room (ENOMEM) for a transfer before it is given up: an OUT write tried again, an IN
+/// transfer sent again, a few ms apart at first and 100 ms at most (`no_room_wait`).
+pub const NO_ROOM_FOR: Duration = Duration::from_secs(2);
+
+/// The wait before trying again, `since` the first refusal: 5 ms, 20 ms after 50 ms, 100 ms after 500 ms.
+pub(crate) fn no_room_wait(since: Duration) -> Duration {
+    Duration::from_millis(match since.as_millis() {
+        0..50 => 5,
+        50..500 => 20,
+        _ => 100,
+    })
+}
+
+/// A transfer refused for usbfs's memory (Linux's ENOMEM: its usbfs_memory_mb is shared by every process).
+pub(crate) fn no_room(e: &nusb::transfer::TransferError) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        matches!(e, nusb::transfer::TransferError::Unknown(12))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = e;
+        false
+    }
+}
+
+/// `f` (a write) tried again while it is refused for room (`no_room`), `no_room_wait` apart, for `for_` at most:
+/// each try again and the time waited counted in `stats` -> its last result.
+pub(crate) fn with_room<E>(
+    stats: &Stats,
+    for_: Duration,
+    no_room: impl Fn(&E) -> bool,
+    mut f: impl FnMut() -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let t0 = Instant::now();
+    loop {
+        match f() {
+            Err(e) if no_room(&e) && t0.elapsed() < for_ => {
+                let w = no_room_wait(t0.elapsed());
+                stats.no_room_out.fetch_add(1, Ordering::Relaxed);
+                stats.no_room_wait_us.fetch_add(w.as_micros() as u64, Ordering::Relaxed);
+                std::thread::sleep(w);
+            }
+            r => return r,
+        }
+    }
+}
+
 struct UsbSink {
     ep: Mutex<nusb::Endpoint<Bulk, Out>>,
+    stats: Arc<Stats>,
+}
+
+impl UsbSink {
+    fn transfer(&self, ep: &mut nusb::Endpoint<Bulk, Out>, data: &[u8]) -> Result<()> {
+        with_room(&self.stats, NO_ROOM_FOR, no_room, || {
+            let b = if data.is_empty() {
+                Buffer::new(0)
+            } else {
+                Buffer::from(data.to_vec())
+            };
+            ep.transfer_blocking(b, Duration::from_secs(2)).status
+        })
+        .map_err(|e| {
+            let why = if no_room(&e) {
+                format!(
+                    " (usbfs had no room for {} s: its usbfs_memory_mb is shared by every process on the host)",
+                    NO_ROOM_FOR.as_secs()
+                )
+            } else {
+                String::new()
+            };
+            Error::Io(format!("USB write: {e}{why}"))
+        })
+    }
 }
 
 impl Sink for UsbSink {
     fn send(&mut self, data: &[u8]) -> Result<()> {
         let mut ep = self.ep.lock().map_err(|_| Error::Io("the USB OUT endpoint".into()))?;
         let packet = ep.max_packet_size();
-        let c = ep.transfer_blocking(Buffer::from(data.to_vec()), Duration::from_secs(2));
-        c.status.map_err(|e| Error::Io(format!("USB write: {e}")))?;
+        self.transfer(&mut ep, data)?;
         if !data.is_empty() && data.len().is_multiple_of(packet) {
             // a zero-length packet ends the transfer (transports §1)
-            let c = ep.transfer_blocking(Buffer::new(0), Duration::from_secs(2));
-            c.status.map_err(|e| Error::Io(format!("USB write: {e}")))?;
+            self.transfer(&mut ep, &[])?;
         }
         Ok(())
     }
@@ -302,8 +600,9 @@ pub fn find_usb(unit_id: &str) -> Result<nusb::DeviceInfo> {
     )))
 }
 
-/// The probe's vendor bulk interface opened, `depth` IN transfers of `urb` bytes queued on a thread of their own.
-pub fn open_usb(info: &nusb::DeviceInfo, urb: usize, depth: usize) -> Result<Transport> {
+/// The probe's vendor bulk interface opened, `plan`'s IN transfers queued on a thread of their own (`urbs_planned`).
+pub fn open_usb(info: &nusb::DeviceInfo, plan: &UrbPlan) -> Result<Transport> {
+    let (urb, depth) = (plan.urb, plan.depth);
     let intf = info
         .interfaces()
         .find(|i| (i.class(), i.subclass(), i.protocol()) == (VENDOR_CLASS, VENDOR_SUBCLASS, VENDOR_PROTOCOL))
@@ -355,7 +654,7 @@ pub fn open_usb(info: &nusb::DeviceInfo, urb: usize, depth: usize) -> Result<Tra
     let (st, stats2, flow2) = (stop.clone(), stats.clone(), flow.clone());
     let thread = std::thread::Builder::new()
         .name("oep-usb-in".into())
-        .spawn(move || usb_in(rd, tx, st, stats2, flow2, urb))?;
+        .spawn(move || take_in(UsbIn { ep: rd, urb }, tx, st, stats2, flow2, NO_ROOM_FOR))?;
     Ok(Transport {
         rx: Incoming {
             rx,
@@ -363,7 +662,10 @@ pub fn open_usb(info: &nusb::DeviceInfo, urb: usize, depth: usize) -> Result<Tra
             counted: true,
         },
         flow,
-        out: Box::new(UsbSink { ep: Mutex::new(wr) }),
+        out: Box::new(UsbSink {
+            ep: Mutex::new(wr),
+            stats: stats.clone(),
+        }),
         stop,
         thread: Some(thread),
         shutdown: None,
@@ -376,82 +678,156 @@ pub fn open_usb(info: &nusb::DeviceInfo, urb: usize, depth: usize) -> Result<Tra
         set_baud: None,
         whole_frames: false,
         report_losses: None,
+        plan: Some(plan.clone()),
     })
+}
+
+/// How an IN transfer came back, as the IN side reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Came {
+    Ok,
+    Cancelled,
+    /// refused for usbfs's memory (`no_room`): sent again a little later
+    NoRoom,
+    Failed,
+}
+
+/// The IN transfers queued in the kernel, as the IN side uses them (nusb's endpoint; a test's stand-in).
+pub(crate) trait InPipe {
+    type Buf: std::ops::Deref<Target = [u8]>;
+    fn pending(&self) -> usize;
+    /// The next transfer back within `wait`: its buffer, the bytes it holds, how it came.
+    fn next(&mut self, wait: Duration) -> Option<(Self::Buf, usize, Came)>;
+    /// A transfer's buffer queued again, emptied, for a transfer's size.
+    fn submit(&mut self, b: Self::Buf);
+    fn cancel_all(&mut self);
+}
+
+struct UsbIn {
+    ep: nusb::Endpoint<Bulk, In>,
+    urb: usize,
+}
+
+impl InPipe for UsbIn {
+    type Buf = Buffer;
+    fn pending(&self) -> usize {
+        self.ep.pending()
+    }
+    fn next(&mut self, wait: Duration) -> Option<(Buffer, usize, Came)> {
+        let c = self.ep.wait_next_complete(wait)?;
+        let came = match &c.status {
+            Ok(()) => Came::Ok,
+            Err(nusb::transfer::TransferError::Cancelled) => Came::Cancelled,
+            Err(e) if no_room(e) => Came::NoRoom,
+            Err(_) => Came::Failed,
+        };
+        Some((c.buffer, c.actual_len, came))
+    }
+    fn submit(&mut self, mut b: Buffer) {
+        b.clear();
+        b.set_requested_len(self.urb);
+        self.ep.submit(b);
+    }
+    fn cancel_all(&mut self) {
+        self.ep.cancel_all();
+    }
 }
 
 /// The IN thread: every transfer that comes back is copied out and sent out again at once, unless the stream's
 /// backlog is at its budget - then it waits there (the kernel takes no more into it meanwhile; the others stay
-/// queued).
-fn usb_in(
-    mut ep: nusb::Endpoint<Bulk, In>,
+/// queued). A transfer refused for usbfs's memory (ENOMEM: its limit is the host's, shared) is sent again
+/// `no_room_wait` later, the others going on meanwhile; one refused for `no_room_for` since the last transfer came
+/// back is given up (the depth one less), and with every one given up the IN side ends, saying why
+/// (`Stats::failed`: its reader sees the link closed).
+pub(crate) fn take_in<P: InPipe>(
+    mut pipe: P,
     tx: Sender<Vec<u8>>,
     stop: Arc<AtomicBool>,
     stats: Arc<Stats>,
     flow: Arc<Flow>,
-    urb: usize,
+    no_room_for: Duration,
 ) {
-    let mut last: Option<std::time::Instant> = None;
-    let mut first: Option<std::time::Instant> = None;
-    let mut came = 0u64;
-    let mut tail: Option<(u64, u64, u64)> = None;
-    let mut failed_at_start = 0usize;
+    let mut gaps = Gaps::default();
+    // transfers refused for room, each with when it is sent again
+    let mut again: Vec<(Instant, P::Buf)> = Vec::new();
+    let mut no_room_since: Option<Instant> = None;
     let mut got_any = false;
-    while !stop.load(Ordering::SeqCst) && ep.pending() > 0 {
-        let Some(c) = ep.wait_next_complete(Duration::from_millis(100)) else {
+    while !stop.load(Ordering::SeqCst) && (pipe.pending() > 0 || !again.is_empty()) {
+        let now = Instant::now();
+        let mut i = 0;
+        while i < again.len() {
+            if again[i].0 <= now {
+                let (_, b) = again.swap_remove(i);
+                stats.no_room_in.fetch_add(1, Ordering::Relaxed);
+                pipe.submit(b);
+            } else {
+                i += 1;
+            }
+        }
+        let wait = again
+            .iter()
+            .map(|(due, _)| due.saturating_duration_since(now))
+            .min()
+            .unwrap_or(Duration::from_millis(100))
+            .min(Duration::from_millis(100));
+        let Some((buf, len, came)) = pipe.next(wait) else {
             continue;
         };
-        let now = std::time::Instant::now();
-        // a gap is counted once a transfer has come back after it: the last one stays the tail
-        if let Some((us, at, after)) = tail.take()
-            && us > stats.gap_max_us.fetch_max(us, Ordering::Relaxed)
-        {
-            stats.gap_max_at_us.store(at, Ordering::Relaxed);
-            stats.gap_max_after.store(after, Ordering::Relaxed);
-        }
-        if let Some(t) = last {
-            let us = now.duration_since(t).as_micros() as u64;
-            let at = now.duration_since(*first.get_or_insert(t)).as_micros() as u64;
-            tail = Some((us, at, came));
-            stats.gap_tail_us.store(us, Ordering::Relaxed);
-        }
-        first.get_or_insert(now);
-        last = Some(now);
-        came += 1;
-        stats.inflight_min.fetch_min(ep.pending() as u64, Ordering::Relaxed);
-        match c.status {
-            Ok(()) => {
+        let now = Instant::now();
+        match came {
+            Came::Ok => {
                 got_any = true;
-                let n = c.actual_len.min(c.buffer.len());
+                no_room_since = None;
+                let inflight = pipe.pending() as u64;
+                gaps.came(&stats, now, unix_ms(), inflight);
+                stats.inflight_min.fetch_min(inflight, Ordering::Relaxed);
+                let n = len.min(buf.len());
                 if n > 0 {
                     stats.bytes.fetch_add(n as u64, Ordering::Relaxed);
                     stats.transfers.fetch_add(1, Ordering::Relaxed);
-                    if !deliver(&tx, c.buffer[..n].to_vec(), &flow, &stats, &stop) {
+                    if !deliver(&tx, buf[..n].to_vec(), &flow, &stats, &stop) {
                         return;
                     }
                 }
-                let mut b = c.buffer;
-                b.clear();
-                b.set_requested_len(urb);
-                ep.submit(b);
+                pipe.submit(buf);
+                gaps.sent(pipe.pending() as u64);
             }
-            Err(nusb::transfer::TransferError::Cancelled) => {}
-            Err(_) if !got_any => {
-                // a submit usbfs refused (its memory): the depth is what it took, unless none was taken
-                failed_at_start += 1;
+            Came::Cancelled => {}
+            Came::NoRoom => {
+                let since = now.duration_since(*no_room_since.get_or_insert(now));
+                if since >= no_room_for {
+                    stats.no_room_given_up.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    let w = no_room_wait(since);
+                    stats.no_room_wait_us.fetch_add(w.as_micros() as u64, Ordering::Relaxed);
+                    again.push((now + w, buf));
+                }
             }
-            Err(_) => {
+            Came::Failed if !got_any => {
+                // a submit refused at the start: the depth is what it took, unless none was taken
+                stats.refused_at_start.fetch_add(1, Ordering::Relaxed);
+            }
+            Came::Failed => {
                 std::thread::sleep(Duration::from_millis(10));
-                let mut b = c.buffer;
-                b.clear();
-                b.set_requested_len(urb);
-                ep.submit(b);
+                pipe.submit(buf);
             }
         }
     }
-    let _ = failed_at_start;
-    ep.cancel_all();
-    while ep.pending() > 0 {
-        if ep.wait_next_complete(Duration::from_secs(1)).is_none() {
+    if !stop.load(Ordering::SeqCst)
+        && stats.no_room_given_up.load(Ordering::Relaxed) > 0
+        && let Ok(mut f) = stats.failed.lock()
+    {
+        f.get_or_insert_with(|| {
+            format!(
+                "usbfs had no room for the IN transfers for {} s (ENOMEM; its usbfs_memory_mb is shared by every \
+                     process on the host)",
+                no_room_for.as_secs_f64()
+            )
+        });
+    }
+    pipe.cancel_all();
+    while pipe.pending() > 0 {
+        if pipe.next(Duration::from_secs(1)).is_none() {
             break;
         }
     }
@@ -489,6 +865,7 @@ impl Transport {
             set_baud: None,
             whole_frames: false,
             report_losses: None,
+            plan: None,
         }
     }
 
@@ -544,6 +921,7 @@ impl Transport {
             set_baud: None,
             whole_frames: false,
             report_losses: None,
+            plan: None,
         }
     }
 
@@ -572,6 +950,7 @@ impl Transport {
             set_baud: None,
             whole_frames: false,
             report_losses: None,
+            plan: None,
         }
     }
 }
@@ -975,6 +1354,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
         set_baud: Some(Box::new(move |b| termios_at(&setter, b))),
         whole_frames: false,
         report_losses: None,
+        plan: None,
     })
 }
 
@@ -1190,6 +1570,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
         set_baud: Some(Box::new(move |b| com::comm_at(&setter, b))),
         whole_frames: false,
         report_losses: None,
+        plan: None,
     })
 }
 
@@ -1211,6 +1592,309 @@ mod urbs {
         assert_eq!(urbs_for(Some(nusb::Speed::High)), (32 * 1024, 480));
         assert_eq!(urbs_for(None), (URB_SIZE, DEPTH));
         assert_eq!(URB_SIZE_SS * DEPTH_SS, URB_SIZE * DEPTH);
+    }
+
+    const SS: Option<nusb::Speed> = Some(nusb::Speed::Super);
+    const HS: Option<nusb::Speed> = Some(nusb::Speed::High);
+
+    #[test]
+    fn the_transfers_fit_usbfs_s_limit_with_room_left() {
+        // not read (not Linux) or no limit: as before
+        for l in [None, Some(0)] {
+            let p = urbs_within(SS, l);
+            assert_eq!((p.urb, p.depth, p.budget), (URB_SIZE_SS, DEPTH_SS, None), "{p:?}");
+            assert_eq!(p.usbfs_limit_mb, l);
+        }
+        // the default 16 MiB: 16 - 4 - 1/16 MiB for the IN transfers, the same size, fewer
+        let p = urbs_within(SS, Some(16));
+        assert_eq!(p.budget, Some((16 << 20) - (4 << 20) - (64 << 10)));
+        assert_eq!((p.urb, p.depth), (256 << 10, 47), "{p:?}");
+        assert_eq!(p.why, "fitted to usbfs's limit");
+        let p = urbs_within(HS, Some(16));
+        assert_eq!((p.urb, p.depth), (32 << 10, 382), "{p:?}");
+        // a small limit: a SuperSpeed device's transfers halved to keep 16 queued; a High Speed one's stay a frame
+        let p = urbs_within(SS, Some(4));
+        assert_eq!((p.urb, p.depth), (64 << 10, 31), "{p:?}");
+        let p = urbs_within(HS, Some(4));
+        assert_eq!((p.urb, p.depth), (32 << 10, 62), "{p:?}");
+        // nothing left: one transfer still
+        let p = urbs_within(SS, Some(1));
+        assert_eq!((p.urb, p.depth), (URB_SIZE_SS_MIN, 1), "{p:?}");
+        // room enough: never more than before
+        for l in [64, 1000, u64::MAX] {
+            let p = urbs_within(SS, Some(l));
+            assert_eq!((p.urb, p.depth), (URB_SIZE_SS, DEPTH_SS), "{p:?}");
+            assert_eq!(p.why, "the default, within usbfs's limit");
+        }
+        for mb in 2..=64u64 {
+            for sp in [SS, HS] {
+                let p = urbs_within(sp, Some(mb));
+                let b = p.budget.unwrap();
+                assert!(p.urb * p.depth <= b.max(p.urb), "{mb} {p:?}");
+                assert!(p.urb * p.depth <= URB_SIZE * DEPTH, "{mb} {p:?}");
+                assert!(b + (mb as usize * 1024 * 1024) / 4 <= (mb as usize) << 20, "{mb} {p:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod in_side {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// A stand-in for the kernel's queue of IN transfers: transfer k (from 1) comes back as `how(k)` says, after
+    /// `pause(k)`; an Ok one holds k's 4 bytes.
+    struct FakePipe {
+        queued: VecDeque<Vec<u8>>,
+        k: u32,
+        how: Box<dyn FnMut(u32) -> Came + Send>,
+        pause: Box<dyn FnMut(u32) -> Duration + Send>,
+    }
+
+    impl InPipe for FakePipe {
+        type Buf = Vec<u8>;
+        fn pending(&self) -> usize {
+            self.queued.len()
+        }
+        fn next(&mut self, wait: Duration) -> Option<(Vec<u8>, usize, Came)> {
+            let Some(mut b) = self.queued.pop_front() else {
+                std::thread::sleep(wait);
+                return None;
+            };
+            self.k += 1;
+            std::thread::sleep((self.pause)(self.k));
+            let came = (self.how)(self.k);
+            if came == Came::Ok {
+                b = self.k.to_le_bytes().to_vec();
+            }
+            let n = if came == Came::Ok { 4 } else { 0 };
+            Some((b, n, came))
+        }
+        fn submit(&mut self, b: Vec<u8>) {
+            self.queued.push_back(b);
+        }
+        fn cancel_all(&mut self) {
+            self.queued.clear();
+        }
+    }
+
+    fn run(
+        depth: usize,
+        how: impl FnMut(u32) -> Came + Send + 'static,
+        pause: impl FnMut(u32) -> Duration + Send + 'static,
+        no_room_for: Duration,
+    ) -> (Receiver<Vec<u8>>, Arc<AtomicBool>, Arc<Stats>, JoinHandle<()>) {
+        run_with(Arc::new(Stats::default()), depth, how, pause, no_room_for)
+    }
+
+    fn run_with(
+        stats: Arc<Stats>,
+        depth: usize,
+        how: impl FnMut(u32) -> Came + Send + 'static,
+        pause: impl FnMut(u32) -> Duration + Send + 'static,
+        no_room_for: Duration,
+    ) -> (Receiver<Vec<u8>>, Arc<AtomicBool>, Arc<Stats>, JoinHandle<()>) {
+        let pipe = FakePipe {
+            queued: (0..depth).map(|_| vec![0u8; 4]).collect(),
+            k: 0,
+            how: Box::new(how),
+            pause: Box::new(pause),
+        };
+        let (tx, rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flow = Arc::new(Flow::default());
+        let (st, s2) = (stop.clone(), stats.clone());
+        let h = std::thread::spawn(move || take_in(pipe, tx, st, s2, flow, no_room_for));
+        (rx, stop, stats, h)
+    }
+
+    fn word(c: &[u8]) -> u32 {
+        u32::from_le_bytes(c.try_into().unwrap())
+    }
+
+    /// usbfs refusing transfers for room for a while (ENOMEM): each sent again a little later, nothing lost, no failure.
+    #[test]
+    fn a_transfer_refused_for_room_is_sent_again() {
+        let no_room = |k: u32| if (5..=10).contains(&k) { Came::NoRoom } else { Came::Ok };
+        // a transfer back a ms: the ones refused are back in the queue long before the 40th
+        let (rx, stop, stats, h) = run(4, no_room, |_| Duration::from_millis(1), NO_ROOM_FOR);
+        let got: Vec<u32> = (0..40)
+            .map(|_| word(&rx.recv_timeout(Duration::from_secs(5)).expect("a transfer")))
+            .collect();
+        stop.store(true, Ordering::SeqCst);
+        drop(rx);
+        h.join().unwrap();
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+        assert!(got.iter().all(|k| !(5..=10).contains(k)), "{got:?}");
+        assert_eq!(stats.no_room_in.load(Ordering::Relaxed), 6);
+        assert_eq!(stats.no_room_given_up.load(Ordering::Relaxed), 0);
+        assert!(stats.no_room_wait_us.load(Ordering::Relaxed) >= 6 * 5000);
+        assert_eq!(stats.failed(), None);
+    }
+
+    /// No room at all past `no_room_for`: every transfer given up, the IN side ends by itself and says why.
+    #[test]
+    fn transfers_never_given_room_end_the_in_side_and_say_why() {
+        let no_room = |k: u32| if k > 3 { Came::NoRoom } else { Came::Ok };
+        let (rx, _stop, stats, h) = run(4, no_room, |_| Duration::ZERO, Duration::from_millis(60));
+        let mut n = 0;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(_) => n += 1,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => panic!("the IN side did not end"),
+            }
+        }
+        h.join().unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(stats.no_room_given_up.load(Ordering::Relaxed), 4);
+        assert!(stats.no_room_in.load(Ordering::Relaxed) >= 4);
+        assert!(
+            stats.failed().unwrap().contains("usbfs had no room"),
+            "{:?}",
+            stats.failed()
+        );
+    }
+
+    /// An OUT write refused for room is tried again (counted), up to its time; another failure is not.
+    #[test]
+    fn a_write_refused_for_room_is_tried_again() {
+        let s = Stats::default();
+        let mut left = 3;
+        let r = with_room(
+            &s,
+            NO_ROOM_FOR,
+            |e: &&str| *e == "room",
+            || {
+                if left > 0 {
+                    left -= 1;
+                    Err("room")
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(r, Ok(()));
+        assert_eq!(s.no_room_out.load(Ordering::Relaxed), 3);
+        let s = Stats::default();
+        let t0 = Instant::now();
+        let r = with_room(&s, Duration::from_millis(40), |e: &&str| *e == "room", || Err("room"));
+        assert_eq!(r, Err("room"));
+        assert!(t0.elapsed() >= Duration::from_millis(40));
+        assert!(s.no_room_out.load(Ordering::Relaxed) >= 3);
+        let s = Stats::default();
+        let r = with_room(&s, NO_ROOM_FOR, |e: &&str| *e == "room", || Err("gone"));
+        assert_eq!(r, Err("gone"));
+        assert_eq!(s.no_room_out.load(Ordering::Relaxed), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn enomem_is_no_room() {
+        use nusb::transfer::TransferError;
+        assert!(no_room(&TransferError::Unknown(12)));
+        assert!(!no_room(&TransferError::Disconnected));
+        assert!(!no_room(&TransferError::Unknown(5)));
+    }
+
+    fn at(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    /// The gaps are a stream's: what comes back after its end (a keepalive's answer a second while the record is put
+    /// together) is not among them, and its last gap stays the tail.
+    #[test]
+    fn the_gaps_are_the_stream_s_only() {
+        let s = Stats::default();
+        let mut g = Gaps::default();
+        let t0 = Instant::now();
+        // answers before the stream starts: not counted
+        g.came(&s, t0, 0, 4);
+        s.stream_begins();
+        for (ms, inflight) in [(500, 3), (505, 3), (540, 1), (547, 3)] {
+            g.came(&s, at(t0, ms), 10_000 + ms, inflight);
+            g.sent(4);
+        }
+        s.stream_ends();
+        for ms in [1547, 2548, 3549] {
+            g.came(&s, at(t0, ms), 10_000 + ms, 4);
+            g.sent(4);
+        }
+        assert_eq!(s.gap_max_us.load(Ordering::Relaxed), 35_000);
+        assert_eq!(s.gap_max_at_us.load(Ordering::Relaxed), 40_000);
+        assert_eq!(s.gap_max_after.load(Ordering::Relaxed), 2);
+        assert_eq!(s.gap_tail_us.load(Ordering::Relaxed), 7_000);
+        let top = s.gaps();
+        assert_eq!(top.len(), 2, "{top:?}");
+        assert_eq!(
+            top[0],
+            GapNote {
+                us: 35_000,
+                at_us: 40_000,
+                unix_ms: 10_540,
+                after: 2,
+                inflight_before: 4,
+                inflight_after: 1
+            }
+        );
+        assert_eq!(top[1].us, 5_000);
+        // the next stream's gaps its own
+        s.stream_begins();
+        assert_eq!(s.gap_max_us.load(Ordering::Relaxed), 0);
+        for ms in [5000, 5002, 5004] {
+            g.came(&s, at(t0, ms), 0, 4);
+        }
+        assert_eq!(s.gap_max_us.load(Ordering::Relaxed), 2_000);
+        assert_eq!(s.gaps().len(), 1);
+    }
+
+    /// With no stream (a one-shot's read), every gap but the last as before; the longest few kept, longest first.
+    #[test]
+    fn with_no_stream_every_gap_counts_and_the_longest_are_kept() {
+        let s = Stats::default();
+        let mut g = Gaps::default();
+        let t0 = Instant::now();
+        let mut ms = 0;
+        for d in [1, 9, 2, 8, 3, 7, 4, 6, 5, 100] {
+            ms += d;
+            g.came(&s, at(t0, ms), ms, 1);
+        }
+        assert_eq!(s.gap_max_us.load(Ordering::Relaxed), 9_000);
+        assert_eq!(s.gap_tail_us.load(Ordering::Relaxed), 100_000);
+        let top: Vec<u64> = s.gaps().iter().map(|g| g.us / 1000).collect();
+        assert_eq!(top, vec![9, 8, 7, 6, 5]);
+    }
+
+    /// Through the IN side: a stream's transfers close together, then (its end) answers a while apart - its gap_max
+    /// is the stream's.
+    #[test]
+    fn answers_after_the_stream_are_not_its_gaps() {
+        let stats = Arc::new(Stats::default());
+        let s = stats.clone();
+        // transfers 1-10 the stream's, 1 ms apart; then the stream ends; 11-13 answers 150 ms apart
+        let pause = move |k: u32| {
+            if k == 1 {
+                s.stream_begins();
+            }
+            if k == 11 {
+                s.stream_ends();
+            }
+            Duration::from_millis(if k > 11 { 150 } else { 1 })
+        };
+        let (rx, stop, stats, h) = run_with(stats, 2, |_| Came::Ok, pause, NO_ROOM_FOR);
+        for _ in 0..13 {
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        stop.store(true, Ordering::SeqCst);
+        drop(rx);
+        h.join().unwrap();
+        let gap = stats.gap_max_us.load(Ordering::Relaxed);
+        assert!(
+            stats.window.load(Ordering::SeqCst) == 2,
+            "the stream's window opened and closed"
+        );
+        assert!(gap < 100_000, "gap_max {gap} us took an answer's");
     }
 }
 
