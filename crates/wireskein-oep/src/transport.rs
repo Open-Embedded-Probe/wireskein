@@ -1779,9 +1779,10 @@ mod in_side {
         assert_eq!(s.no_room_out.load(Ordering::Relaxed), 3);
         let s = Stats::default();
         let t0 = Instant::now();
-        let r = with_room(&s, Duration::from_millis(40), |e: &&str| *e == "room", || Err("room"));
+        // (a time that holds three tries though a host's sleep runs long: a 5 ms wait was 15 ms and more on macOS's CI)
+        let r = with_room(&s, Duration::from_millis(300), |e: &&str| *e == "room", || Err("room"));
         assert_eq!(r, Err("room"));
-        assert!(t0.elapsed() >= Duration::from_millis(40));
+        assert!(t0.elapsed() >= Duration::from_millis(300));
         assert!(s.no_room_out.load(Ordering::Relaxed) >= 3);
         let s = Stats::default();
         let r = with_room(&s, NO_ROOM_FOR, |e: &&str| *e == "room", || Err("gone"));
