@@ -288,7 +288,7 @@ long_transforms = []        # nothing of the rate a short one does not, and runs
 [suite.spi-multi]
 role = "tune"
 about = "one SPI bus with 2 or 3 targets, each on its own CS, transfers interleaved (eval/synth.py's spimulti: one truth bus per target, the shared lines in each, told together by `bus`), alone and among a UART and an I2C (spimultimix): what the test plan's lines-and-time review (bench/notes/2026-11-17-lines-and-time-review.ja.md) measures first"
-sources = ["gen:spimulti[0:40]", "gen:spimultimix[0:800]"]   # (760 more seeds among the other buses: a line of another bus whose wide windows hold every burst of the clock, read as one target, kept the targets' set out - spimultimix-132 and -766 in the Rust core, -571 in Python, holdout 1022's shape, rust plan notes §83)
+sources = ["gen:spimulti[0:1000]", "gen:spimultimix[0:800]"]   # (760 more seeds among the other buses: a line of another bus whose wide windows hold every burst of the clock, read as one target, kept the targets' set out - spimultimix-132 and -766 in the Rust core, -571 in Python, holdout 1022's shape, rust plan notes §83; spimulti to 1000: a reading of the bus with a data line less beside a free clock's or a PWM's line read with that data line as SWD or MDIO by chance, tying the whole bus - spimulti-506 in the Rust core, -653 in Python - and a target of one transfer among many left out in Python, spimulti-482, §89)
 transforms = [""]
 
 [suite.spi-multi-holdout]

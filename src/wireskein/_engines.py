@@ -66,9 +66,11 @@ def main(view, hints: dict | None = None):
     return res
 
 
-DIRECTION_CHANCE = 0.01   # the most chance that two lines of random bits give one of them the first change in as many
-                          # of an SPI bus's transfers (of those they tell apart) as its MOSI has, for that line to be
-                          # named its MOSI (name_directions; crates/wireskein-core spi.rs; rust plan notes §82)
+DIRECTION_CHANCE = 0.01   # the most chance that two lines of random bits give one of them as many of an SPI bus's
+                          # transfers in which it sends while the other holds still through the first word as its MOSI
+                          # has, for that line to be named its MOSI (sender; crates/wireskein-core spi.rs; rust plan
+                          # notes §82, §89)
+DIRECTION_WORD = 8        # bits: a command's word, the answer's line holding still through it
 _NUMBERED = re.compile(r"data\d+")
 
 
@@ -91,30 +93,41 @@ def _first_change(hexs: str, lsb: bool) -> int | None:
     return None
 
 
-def first_mover(transfers: list, lines: list) -> str | None:
-    """Of two data lines, the one whose first change in a transfer comes first in more of the transfers that tell
-    them apart than two lines of random bits would give it but by DIRECTION_CHANCE (a controller sends its command
-    before the answer comes; a line that does not change in a transfer comes after one that does); None when none
-    does. transfers: (transfer, lsb) pairs, each with its bit order."""
+def sender(transfers: list, lines: list) -> str | None:
+    """Of two data lines, the one that sends while the other holds still through the first word (DIRECTION_WORD) in
+    most of the transfers of a word or more on both, and in more of them than two lines of random bits would give it
+    but by DIRECTION_CHANCE (a line of random bits holds still through a word one time in 2^(word - 1), either line
+    one in 2^(word - 2)): a controller sends a command in every transfer and the target answers after it, its line
+    idle meanwhile. Which line moves first (rust plan notes §82) random bits give to one line or the other half the
+    time, and the tail at 1 % named one random bus in a hundred, half the wrong way round (§89). None when no line
+    does so. transfers: (transfer, lsb) pairs, each with its bit order. As the Rust core's spi::sender."""
     from ._engine.declarative import binomial_tail
-    votes = [0, 0]
+    w = DIRECTION_WORD
+    votes, total = [0, 0], 0
     for t, lsb in transfers:
-        f = [_first_change(t.get(ln) or "", lsb) if isinstance(t.get(ln), str) else None for ln in lines]
-        if f[0] is not None and (f[1] is None or f[0] < f[1]):
+        hexs = [t.get(ln) for ln in lines]
+        if not all(isinstance(h, str) for h in hexs) or 4 * min(len(h) for h in hexs) < w:
+            continue
+        total += 1
+        still = []
+        for h in hexs:
+            k = _first_change(h, lsb)
+            still.append(k is None or k >= w)
+        if still == [False, True]:
             votes[0] += 1
-        elif f[1] is not None and (f[0] is None or f[1] < f[0]):
+        elif still == [True, False]:
             votes[1] += 1
-    total = votes[0] + votes[1]
+    chance = 0.5 ** (w - 2)
     return next((lines[i] for i in (0, 1)
-                 if votes[i] > votes[1 - i] and binomial_tail(total, votes[i], 0.5) <= DIRECTION_CHANCE), None)
+                 if 2 * votes[i] > total and binomial_tail(total, votes[i], chance) <= DIRECTION_CHANCE), None)
 
 
 def name_directions(claims) -> None:
     """The SPI claims' data lines named by direction where it can be told (docs/analysis-format.md §3.1: mosi,
     miso), once for each bus: the claims of one clock and the same data lines (a bus's targets, each on its select)
     are named alike, from all of their transfers and device packs (rust plan notes §82). The line a device pack the
-    bus fits (identified or consistent) read its commands on is MOSI; else of two lines the first to move in the
-    transfers, past chance (first_mover). Where it cannot be told, the lines keep their numbers (data0, data1) and
+    bus fits (identified or consistent) read its commands on is MOSI; else of two lines the one sending while the
+    other holds still through the first word in most of the transfers, past chance (sender, §89). Where it cannot be told, the lines keep their numbers (data0, data1) and
     params' direction is "unknown". A bus of more data lines (quad SPI) keeps its numbers; a claim named already (by
     hints) is left as it is. As the Rust core's stage names them (spi::name_directions)."""
     buses: dict = {}
@@ -134,7 +147,7 @@ def name_directions(claims) -> None:
             from ._engine import export
             transfers = [(t, c.params.get("bit_order") == "lsb") for c, up in zip(members, ups)
                          for t in export.layers_of(c.node, up).get("transfers") or [] if isinstance(t, dict)]
-            mosi = first_mover(transfers, lines)
+            mosi = sender(transfers, lines)
         for c in members:
             if mosi is None:
                 # (in key order, as the core's map)

@@ -1867,6 +1867,21 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
         def apart(a, b):
             return not any(((a[:, 0] <= e) & (a[:, 1] >= s)).any() for s, e in b)
 
+        # (a frame inside one burst of the clock, a period or more from both its ends, is a pulse on the select - a
+        # neighbour's edge coupled in - no selection: it overlapped the frames of the target the burst is and kept that
+        # target out of the bus, its transfers read without a select: spimulti-519 + xtalk:0.3:01, holdout 1125's
+        # shape, rust plan notes §89; the Rust core's spi::shared the same on its windows)
+        bb = ci.bursts[real].astype(np.int64)
+        per = max(1, int(round(ci.period)))
+
+        def no_pulses(sp):
+            if not len(sp) or not len(bb):
+                return sp
+            k = np.searchsorted(bb[:, 0], sp[:, 0], side="right") - 1
+            kk = np.maximum(k, 0)
+            pulse = (k >= 0) & (bb[kk, 0] + per < sp[:, 0]) & (sp[:, 1] + per < bb[kk, 1])
+            return sp[~pulse]
+
         def tight(n):
             return _tight_windows(cap.channel(n.roles["cs"]), sv.features[n.roles["cs"]].idle_level, sv,
                                   cap.n_samples) >= SHARED_SNUG
@@ -1884,7 +1899,7 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
                         sets.append(((int(held.sum()), sum(cands[j][2] for j in chosen)), tuple(chosen)))
                     return
                 dfs(i + 1, chosen, held)
-                if all(apart(cands[j][1], cands[i][1]) for j in chosen):
+                if all(apart(no_pulses(cands[j][1]), no_pulses(cands[i][1])) for j in chosen):
                     dfs(i + 1, chosen + [i], held | held_by[i])
             dfs(0, [], np.zeros(len(mid), bool))
             # (stable: of equal keys the one found first, as the one best set kept before)
@@ -1952,6 +1967,80 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
         bus.members = chosen
         out.append(bus)
     return out
+
+
+PART_SCALE = 5.0       # a left-out line's changes in a reading's windows counted as 1 - exp(-n / PART_SCALE)
+PART_KEEPS = 0.5       # ... and its keeping to the clock as data, at full weight from this
+
+
+def _spans(n: Node) -> np.ndarray:
+    """A reading's transfers' spans (first to last sampling edge of each frame)."""
+    fr = n.layers["frames"]
+    t = np.asarray(fr.source.t, np.int64)
+    b = np.asarray(fr.bounds, np.int64).reshape(-1, 2)
+    b = b[b[:, 1] > b[:, 0]]
+    return np.stack([t[b[:, 0]], t[b[:, 1] - 1]], 1) if len(b) else np.zeros((0, 2), np.int64)
+
+
+def _left_out(n: Node, line: str, sv, cap) -> float:
+    """How surely a line a reading does not read is its bus's (the Rust core's spi `unexplained`): its changes, its
+    runs shorter than a clock period out, gathering in the reading's transfers (each a period wider at both ends) past
+    chance - their share of the capture - weighed by how many fall inside and by how the line keeps to the clock."""
+    from .kernels import deglitch
+    clk = n.roles["clk"]
+    period = max(2, int(round(sv.clocks[clk].period)))
+    sp = _spans(n)
+    if not len(sp):
+        return 0.0
+    w = np.stack([sp[:, 0] - period, sp[:, 1] + period], 1)
+    total = int(np.clip(w[:, 1], 0, cap.n_samples).sum() - np.clip(w[:, 0], 0, cap.n_samples).sum())
+    chance = total / max(1, cap.n_samples)
+    if chance >= 1.0:
+        return 0.0
+    e = deglitch(np.asarray(cap.channel(line).edges, np.int64), period)
+    if not len(e):
+        return 0.0
+    k = int(_inside(e, w).sum())
+    lift = max(0.0, (k / len(e) - chance) / (1.0 - chance))
+    pair = sv.pairs.get((clk, line))
+    keeps = pair.data_score if pair is not None else 0.0
+    return lift * (1.0 - math.exp(-k / PART_SCALE)) * min(1.0, keeps / PART_KEEPS)
+
+
+def _whole_readings(roots: list[Node], sv, cap) -> list[Node]:
+    """The readings without those that are another reading with a line less: an SPI reading whose transfers gather a
+    line it does not read past chance, keeping to its clock (`_left_out`, past a claim's cost), where a reading of the
+    same clock and select reads that line too, as surely, is that reading of a part of the bus. Left in, it frees the
+    line for a protocol on another clock that finds its frames there by chance - a PWM's line as MDC, a free clock's
+    as SWCLK - and the pair of them tied the whole bus (rust plan notes §89: spimulti-653; the Rust core's
+    spi::whole_readings). Where no reading reads the line, the reading of a part stays."""
+    if cap is None:
+        return roots
+    spi = [n for n in roots if n.analyzer == "spi" and n.output is not None and "frames" in getattr(n, "layers", {})
+           and n.roles.get("clk") in sv.clocks]
+
+    def data(n):
+        return {v for k, v in n.roles.items() if k.startswith("data")}
+
+    def key(n):
+        return tuple(sorted(n.roles.items()))
+    # (each set of lines once, its best reading: a set of lines is a part or not, all its readings with it - the Rust
+    # core keeps one reading of a set of lines; a part's other readings, kept, made a bus of the part's lines
+    # elsewhere, spimulti-870 + xtalk:0.3:01)
+    best: dict = {}
+    for n in spi:
+        if key(n) not in best or n.total > best[key(n)].total:
+            best[key(n)] = n
+    gone = set()
+    for k, s in best.items():
+        ds = data(s)
+        extra = {x for t in best.values() if t is not s and t.roles["clk"] == s.roles["clk"]
+                 and t.roles.get("cs") == s.roles.get("cs") and t.total >= s.total and data(t) > ds
+                 for x in data(t) - ds}
+        if any(s.total * _left_out(s, x, sv, cap) > CLAIM_COST for x in sorted(extra)):
+            gone.add(k)
+    ids = {id(n) for n in spi}
+    return [n for n in roots if not (id(n) in ids and key(n) in gone)]
 
 
 def _outside(free: Node, taken: np.ndarray) -> Node:
@@ -2581,6 +2670,7 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                     and k.total >= sp.total - SCAN_BELOW)
         roots_pack = [n for n in roots_pack if n.analyzer != "spi" or "cs" in n.roles
                       or not any(same_bits(n, k) for k in framed)]
+    roots_pack = _whole_readings(roots_pack, tx.survey, cap)
     roots_pack += shared_buses(roots_pack, tx.survey, cap)
     twins = twin_lines(cap)
     exps = explanations(roots_pack, value)

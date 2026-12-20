@@ -1726,7 +1726,7 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
     for k in lost {
         best.remove(&k);
     }
-    let (mut out, windows): (Vec<Candidate>, Vec<Win>) = best
+    let (out, windows): (Vec<Candidate>, Vec<Win>) = best
         .into_values()
         // (no reading of a clock with a line its frames said is none of its data, where selects share them: read
         // with each select it frames that select's transfers too, as every target's line - a free clock's burst away
@@ -1746,8 +1746,55 @@ pub fn candidates_given(view: &View, given: &std::collections::BTreeMap<String, 
             (c, ws)
         })
         .unzip();
+    let (mut out, windows) = whole_readings(out, windows);
     out.extend(shared(view, &out, &windows));
     out
+}
+
+/// The readings without those that are another reading with a line less: a reading whose windows gather a line it
+/// does not read past chance, keeping to its clock (`unexplained`, past a claim's cost as its rival `partial` asks),
+/// where a reading of the same clock and select reads that line too, as surely, is that reading of a part of the bus.
+/// Left in, it frees the line for a protocol on another clock that finds its frames there by chance - a free clock's
+/// line as SWCLK, a PWM's as MDC - and the pair of them tied the whole bus (rust plan notes §89: spimulti-506,
+/// spixtalk/multi-255; Python's `staged._whole_readings`). Where no reading reads the line (crosstalk breaks it), the
+/// reading of a part stays, its rival of unknown framing beside it.
+fn whole_readings(out: Vec<Candidate>, windows: Vec<Win>) -> (Vec<Candidate>, Vec<Win>) {
+    let data = |c: &Candidate| -> Vec<String> {
+        c.roles
+            .iter()
+            .filter(|(k, _)| k.starts_with("data"))
+            .map(|(_, v)| v.clone())
+            .collect()
+    };
+    let part = |s: &Candidate| -> bool {
+        let (Some(u), Some(line)) = (
+            s.evidence.get("unexplained").and_then(|x| x.as_f64()),
+            s.evidence.get("unexplained_line").and_then(|x| x.as_str()),
+        ) else {
+            return false;
+        };
+        if s.score * u <= crate::CLAIM_COST {
+            return false;
+        }
+        let mut need = data(s);
+        need.push(line.to_string());
+        out.iter().any(|t| {
+            t.roles.get("clk") == s.roles.get("clk")
+                && t.roles.get("cs") == s.roles.get("cs")
+                && t.score >= s.score
+                && {
+                    let have = data(t);
+                    need.iter().all(|d| have.contains(d))
+                }
+        })
+    };
+    let gone: Vec<bool> = out.iter().map(part).collect();
+    out.into_iter()
+        .zip(windows)
+        .zip(gone)
+        .filter(|(_, g)| !g)
+        .map(|(x, _)| x)
+        .unzip()
 }
 
 /// An SPI bus read on exactly the lines the hints name (its clock, a select, its data lines) on the edge they give it
@@ -2041,7 +2088,17 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         // own edge coupled into the clock a tick after its last transfer is a pulse of the burst outside the window in
         // the first and gone in the second (spimulti-1122 + xtalk:0.3's target of three windows, rust plan notes §87)
         let bursts_of = [transfers_of(&ce), transfers_of(&deglitch(ch.edges, 2))];
-        let cuts = |sp: &[(i64, i64)]| cuts_bursts(sp, &bursts_of);
+        // (a window opening and closing inside one burst of the clock is a pulse on the select - a neighbour's edge
+        // coupled in - no selection: it cuts that burst and overlaps the window of the target the burst is, and kept
+        // that target out of the bus, its transfers read without a select: spimulti-519 + xtalk:0.3:01, holdout 1125's
+        // shape, rust plan notes §89)
+        let no_pulses = |sp: &[(i64, i64)]| -> Vec<(i64, i64)> {
+            sp.iter()
+                .copied()
+                .filter(|&(s, e)| !bursts_of[0].iter().any(|&(a, b)| a < s && e < b))
+                .collect()
+        };
+        let cuts = |sp: &[(i64, i64)]| cuts_bursts(&no_pulses(sp), &bursts_of);
         // (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
         // with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
         // one: spixtalk-54, rust plan notes §83)
@@ -2063,6 +2120,7 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         let held_by: Vec<Vec<bool>> = list.iter().map(|x| holds(&x.1)).collect();
         let apart =
             |a: &[(i64, i64)], b: &[(i64, i64)]| !b.iter().any(|&(s, e)| a.iter().any(|&(x, y)| x <= e && y >= s));
+        let whole: Vec<Vec<(i64, i64)>> = list.iter().map(|x| no_pulses(&x.1)).collect();
         // every set of targets whose selections never overlap, as a reading of the bus: the one holding the most
         // bursts, then scoring best, of those that make a bus (each select snug, two targets or more with the one read
         // without its select): a set that does not - a line whose wide windows hold every burst, alone - leaves the
@@ -2077,7 +2135,7 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             if set
                 .iter()
                 .enumerate()
-                .any(|(a, &i)| set[a + 1..].iter().any(|&j| !apart(&list[i].1, &list[j].1)))
+                .any(|(a, &i)| set[a + 1..].iter().any(|&j| !apart(&whole[i], &whole[j])))
             {
                 continue;
             }
@@ -2294,10 +2352,10 @@ fn trim(lay: &mut Value, evidence: &mut Map<String, Value>, w: &Win, gone: &[boo
     );
 }
 
-/// The most chance that two lines of random bits give one of them the first change in as many of an SPI bus's
-/// transfers (of those they tell apart) as its MOSI has, for that line to be named its MOSI (`name_directions`): a
-/// bus's data both ways random, as a test's or a protocol's that sends no command first, tells no direction (rust plan
-/// notes §82).
+/// The most chance that two lines of random bits give one of them as many of an SPI bus's transfers in which it sends
+/// while the other holds still through the first word as its MOSI has, for that line to be named its MOSI
+/// (`name_directions`, `sender`): a bus's data both ways random, as a test's or a protocol's that sends no command
+/// first, tells no direction (rust plan notes §82, §89).
 pub const DIRECTION_CHANCE: f64 = 0.01;
 
 /// A role an SPI claim numbers its data lines by (`data0`, `data1`, ...), not yet named by direction.
@@ -2331,25 +2389,38 @@ fn first_change(hex: &str, lsb: bool) -> Option<usize> {
     None
 }
 
-/// Of two data lines, the one whose first change in a transfer comes first in more of the transfers that tell them
-/// apart than two lines of random bits would give it but by DIRECTION_CHANCE (a controller sends its command before
-/// the answer comes; a line that does not change in a transfer comes after one that does); None when none does.
+pub const DIRECTION_WORD: usize = 8; // bits: a command's word, the answer's line holding still through it
+
+/// Of two data lines, the one that sends while the other holds still through the first word (`DIRECTION_WORD`) in
+/// most of the transfers of a word or more on both, and in more of them than two lines of random bits would give it
+/// but by DIRECTION_CHANCE (a line of random bits holds still through a word one time in 2^(word - 1), either line
+/// one in 2^(word - 2)): a controller sends a command in every transfer and the target answers after it (a flash's,
+/// an SD card's, a sensor's register address), its line idle meanwhile. Which line moves first was asked before (rust
+/// plan notes §82): random bits both ways give that to one line or the other half the time, and the tail at 1 % named
+/// one random bus in a hundred, half of them the wrong way round; a line holding still through the command in most
+/// of the transfers random bits never give (rust plan notes §89). None when no line does so.
 /// transfers: each with its bit order (`lsb`: each byte's lowest bit sent first).
-pub fn first_mover<'a>(transfers: &[(&Map<String, Value>, bool)], lines: &[&'a str; 2]) -> Option<&'a str> {
-    let mut votes = [0usize; 2];
+pub fn sender<'a>(transfers: &[(&Map<String, Value>, bool)], lines: &[&'a str; 2]) -> Option<&'a str> {
+    let w = DIRECTION_WORD;
+    let (mut votes, mut total) = ([0usize; 2], 0usize);
     for (t, lsb) in transfers {
-        let f = lines.map(|l| t.get(l).and_then(|v| v.as_str()).and_then(|h| first_change(h, *lsb)));
-        match f {
-            [Some(a), Some(b)] if a < b => votes[0] += 1,
-            [Some(a), Some(b)] if b < a => votes[1] += 1,
-            [Some(_), None] => votes[0] += 1,
-            [None, Some(_)] => votes[1] += 1,
+        let hex = lines.map(|l| t.get(l).and_then(|v| v.as_str()));
+        let [Some(a), Some(b)] = hex else { continue };
+        if 4 * a.len().min(b.len()) < w {
+            continue;
+        }
+        total += 1;
+        // (still: no change within the first word)
+        let still = [a, b].map(|h| first_change(h, *lsb).is_none_or(|k| k >= w));
+        match still {
+            [false, true] => votes[0] += 1,
+            [true, false] => votes[1] += 1,
             _ => {}
         }
     }
-    let total = votes[0] + votes[1];
+    let chance = 0.5f64.powi(w as i32 - 2);
     (0..2)
-        .find(|&i| votes[i] > votes[1 - i] && crate::i2c::tail(total, votes[i], 0.5) <= DIRECTION_CHANCE)
+        .find(|&i| 2 * votes[i] > total && crate::i2c::tail(total, votes[i], chance) <= DIRECTION_CHANCE)
         .map(|i| lines[i])
 }
 
@@ -2376,8 +2447,8 @@ struct Told {
 /// The SPI claims' data lines named by direction where it can be told (docs/analysis-format.md §3.1: `mosi`,
 /// `miso`), once for each bus: the claims of one clock and the same data lines (a bus's targets, each on its select)
 /// are named alike, from all of their transfers and device packs (rust plan notes §82). The line a device pack the
-/// bus fits read its commands on is MOSI; else of two lines the first to move in the transfers, past chance
-/// (`first_mover`). Where it cannot be told, the lines keep their numbers (`data0`, `data1`) and `params.direction`
+/// bus fits read its commands on is MOSI; else of two lines the one sending while the other holds still through the
+/// first word in most of the transfers, past chance (`sender`, §89). Where it cannot be told, the lines keep their numbers (`data0`, `data1`) and `params.direction`
 /// is "unknown". A bus of more data lines (quad SPI: IO0..IO3) keeps its numbers; a claim named already (by hints)
 /// is left as it is.
 pub fn name_directions(claims: &mut [crate::Claim]) {
@@ -2417,7 +2488,7 @@ pub fn name_directions(claims: &mut [crate::Claim]) {
                         .iter()
                         .flat_map(|(t, lsb)| t.transfers.iter().map(|x| (x, *lsb)))
                         .collect();
-                    first_mover(&transfers, &[a, b])
+                    sender(&transfers, &[a, b])
                 }
                 _ => None,
             })
@@ -2442,7 +2513,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_data_lines_named_by_who_moves_first_or_the_command_a_pack_read() {
+    fn the_data_lines_named_by_who_sends_while_the_other_holds_still_or_the_command_a_pack_read() {
         let claim = |cs: &str, layers: Value| crate::Claim {
             protocol: "spi".into(),
             roles: [("clk", "SCLK"), ("cs", cs), ("data0", "MISO"), ("data1", "MOSI")]
@@ -2472,6 +2543,20 @@ mod tests {
         name_directions(&mut cs);
         assert_eq!(cs[0].roles.get("data0").map(|s| s.as_str()), Some("MISO"));
         assert_eq!(cs[0].params["direction"], "unknown");
+        // the same line moving first in every transfer, the other changing within the first byte too: random bits
+        // give that order to one line or the other, no command and answer - not told (rust plan notes §89)
+        let mut cs = vec![claim(
+            "CS",
+            json!({"transfers": vec![json!({"s": 0, "e": 7, "MISO": "3c", "MOSI": "9f"}); 12]}),
+        )];
+        name_directions(&mut cs);
+        assert_eq!(cs[0].params["direction"], "unknown");
+        // the answer's line still through the command in most transfers, not in every one: told
+        let mut tr = vec![json!({"s": 0, "e": 15, "MISO": "ff12", "MOSI": "0b00"}); 5];
+        tr.extend(vec![json!({"s": 0, "e": 15, "MISO": "3c12", "MOSI": "9f00"}); 3]);
+        let mut cs = vec![claim("CS", json!({ "transfers": tr }))];
+        name_directions(&mut cs);
+        assert_eq!(cs[0].roles.get("mosi").map(|s| s.as_str()), Some("MOSI"));
         // both lines moving at once: not told, the numbers kept
         let mut cs = vec![claim(
             "CS",
@@ -2499,6 +2584,70 @@ mod tests {
         assert!(
             cs.iter()
                 .all(|c| c.roles.get("mosi").map(|s| s.as_str()) == Some("MISO"))
+        );
+    }
+
+    #[test]
+    fn a_reading_with_a_line_less_than_another_as_sure_is_left_out() {
+        let cand = |data: &[&str], score: f64, unexplained: Option<(f64, &str)>| {
+            let mut roles: std::collections::BTreeMap<String, String> = [
+                ("clk".to_string(), "C".to_string()),
+                ("cs".to_string(), "S".to_string()),
+            ]
+            .into();
+            for (i, d) in data.iter().enumerate() {
+                roles.insert(format!("data{i}"), d.to_string());
+            }
+            let mut evidence = Map::new();
+            if let Some((u, l)) = unexplained {
+                evidence.insert("unexplained".into(), json!(u));
+                evidence.insert("unexplained_line".into(), json!(l));
+            }
+            Candidate {
+                protocol: "spi".into(),
+                roles,
+                score,
+                alt: None,
+                params: Map::new(),
+                evidence,
+                layers: crate::claim::raw("{}".to_string()),
+            }
+        };
+        let win = || -> Win { (vec![(0, 10)], vec![(8, false)]) };
+        let kept = |out: Vec<Candidate>| -> Vec<usize> {
+            let n = out.len();
+            let (left, w) = whole_readings(out, (0..n).map(|_| win()).collect());
+            assert_eq!(left.len(), w.len());
+            left.iter().map(|c| c.roles.len() - 2).collect()
+        };
+        // MOSI alone leaves MISO gathering in its windows, the reading of both as sure: the part left out
+        assert_eq!(
+            kept(vec![
+                cand(&["M"], 0.99, Some((0.9, "N"))),
+                cand(&["M", "N"], 0.99, None)
+            ]),
+            vec![2]
+        );
+        // the reading of both less sure (the line read badly): the part stays
+        assert_eq!(
+            kept(vec![cand(&["M"], 0.99, Some((0.9, "N"))), cand(&["M", "N"], 0.6, None)]),
+            vec![1, 2]
+        );
+        // the line gathering only a little (under a claim's cost): the part stays
+        assert_eq!(
+            kept(vec![
+                cand(&["M"], 0.99, Some((0.2, "N"))),
+                cand(&["M", "N"], 0.99, None)
+            ]),
+            vec![1, 2]
+        );
+        // the other reading reads another line, not the one left unexplained: the part stays
+        assert_eq!(
+            kept(vec![
+                cand(&["M"], 0.99, Some((0.9, "N"))),
+                cand(&["M", "X"], 0.99, None)
+            ]),
+            vec![1, 2]
         );
     }
 

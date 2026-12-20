@@ -88,11 +88,11 @@ def test_rust_and_python_agree_on_a_clean_bus(monkeypatch):
     assert rs[0]["result"] == py[0]["result"]
 
 
-def test_spi_directions_named_past_chance_and_a_bus_alike():
-    """An SPI bus's data lines named mosi / miso only where the line that moves first does so in more transfers than
-    two lines of random bits would give it (one transfer tells nothing), the targets of one bus named alike from all
-    their transfers, and a device pack's command line naming the bus's every target (rust plan notes §82; the Rust
-    core's spi::name_directions the same)."""
+def test_spi_directions_named_by_the_sender_past_chance_and_a_bus_alike():
+    """An SPI bus's data lines named mosi / miso only where one line sends while the other holds still through the
+    first word in most transfers, and in more than two lines of random bits would give it (one transfer tells
+    nothing), the targets of one bus named alike from all their transfers, and a device pack's command line naming
+    the bus's every target (rust plan notes §82, §89; the Rust core's spi::name_directions the same)."""
     from types import SimpleNamespace
     jedec = {"s": 0, "e": 31, "MISO": "ffef4018", "MOSI": "9f000000"}
 
@@ -107,6 +107,16 @@ def test_spi_directions_named_past_chance_and_a_bus_alike():
     cs = [claim("CS", [jedec])]
     _engines.name_directions(cs)
     assert cs[0].roles["data0"] == "MISO" and cs[0].params["direction"] == "unknown"
+    # one line first in every transfer, the other changing within the first byte too: random bits give that order to
+    # one line or the other, no command and answer - not told (rust plan notes §89)
+    cs = [claim("CS", [{"s": 0, "e": 7, "MISO": "3c", "MOSI": "9f"}] * 12)]
+    _engines.name_directions(cs)
+    assert cs[0].params["direction"] == "unknown"
+    # the answer's line still through the command in most transfers, not in every one: told
+    cs = [claim("CS", [{"s": 0, "e": 15, "MISO": "ff12", "MOSI": "0b00"}] * 5
+                + [{"s": 0, "e": 15, "MISO": "3c12", "MOSI": "9f00"}] * 3)]
+    _engines.name_directions(cs)
+    assert cs[0].roles.get("mosi") == "MOSI"
     cs = [claim("CS0", [jedec] * 4), claim("CS1", [jedec] * 4)]
     _engines.name_directions(cs)
     assert all(c.roles.get("mosi") == "MOSI" for c in cs)

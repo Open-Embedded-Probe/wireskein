@@ -135,8 +135,8 @@ def pin_classes(sv: Survey, cap) -> dict[str, PinClass]:
 DATA_PAIR = 0.3
 BEST_DATA = 0.15        # a data-line variant of the partners within this of the best
 SELECT_BOUNDARY = 0.25  # candidates only; plugins re-measure on the filtered view
-SELECT_SHARE = 0.05     # a select line framing this share of the bursts is a candidate when the select lines framing
-SELECTS_TOGETHER = 0.9  # ... this much together (one bus, a target on each select: staged.shared_buses)
+SELECTS_TOGETHER = 0.9  # select lines framing this share of the bursts together (one bus, a target on each select:
+                        # staged.shared_buses)
 SELECT_SET_MAX = 8      # select-like lines on one clock tried in sets (3^n: out, or at either level)
 
 
@@ -153,8 +153,11 @@ def _select_set(rels, pins) -> list[str]:
     for r in rels:
         if r.selects is None or "sparse" not in pins[r.other].candidates:
             continue
+        # (a line framing any burst whole, however few: a target of one transfer among many frames a share of the
+        # bursts too small for a share to tell it from chance, and the set without it held nearly all of them - which
+        # set is the bus's the readings tell, as the Rust core reads every line of few changes as a select; rust plan
+        # notes §89: spimulti-482's target of one transfer among 22)
         sets = [set(x.tolist()) for x in (r.selects, r.selects_idle) if x is not None and len(x)]
-        sets = [x for x in sets if len(x) >= SELECT_SHARE * max(1, r.n_real)]
         if sets:
             opts.append((r, sets))
     if len(opts) < 2:

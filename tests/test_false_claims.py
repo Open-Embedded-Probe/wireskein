@@ -448,3 +448,34 @@ def test_conditions_on_a_fast_bus_s_clock_edges_are_told_by_the_gated_clock(env)
     cap, truth = _case(f"ebdd:{run}", "ebdd:embedbench-device-data-50m/tune", "decimate:10")
     held = _held(_claims(env, cap))
     assert [p for p, _ in held] == ["i2c"], held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+@pytest.mark.parametrize("ref,source", [("gen:spimulti::506:0.0", "gen:spimulti"),
+                                        ("gen:spimulti::653:0.0", "gen:spimulti"),
+                                        ("gen:spixtalk:multi:255:0.0", "gen:spixtalk/multi")])
+def test_a_reading_with_a_data_line_less_frees_no_line_for_chance(env, ref, source):
+    """spimulti-506 / -653, spixtalk/multi-255: a shared SPI bus beside a free clock or a PWM. The reading of the bus
+    with one data line less is as sure as the whole one and freed the other data line for a protocol on the decoy's
+    line that found its frames there by chance (SWD on the free clock in the Rust core, MDIO on the PWM in Python),
+    the pair tying the whole bus. A reading whose transfers gather a line it does not read, where a reading of the
+    same clock and select reads it as surely, is that reading of a part of the bus (rust plan notes §89)."""
+    cap, truth = _case(ref, source, "")
+    held = _held(_claims(env, cap))
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
+    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
+    assert got == want and all(p == "spi" for p, _ in held), held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_pulse_on_a_select_inside_another_target_s_burst_keeps_no_target_out(env):
+    """spimulti-519 + xtalk:0.3:01: a select takes a neighbour's edges as pulses of a few samples, inside another
+    target's transfer: a window there cut that transfer and overlapped the other target's selection, and the target
+    was left out of the bus, its transfers read without a select (the Rust core's claim confirmed, wrong; holdout
+    1125's shape). A window opening and closing inside one burst of the clock is a pulse, no selection (rust plan notes
+    §89)."""
+    cap, truth = _case("gen:spimulti::519:0.0", "gen:spimulti", "xtalk:0.3:01")
+    held = _held(_claims(env, cap))
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
+    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
+    assert got == want, held
