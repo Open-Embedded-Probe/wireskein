@@ -479,3 +479,19 @@ def test_a_pulse_on_a_select_inside_another_target_s_burst_keeps_no_target_out(e
     want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
     got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
     assert got == want, held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+@pytest.mark.parametrize("ref,chain", [("gen:mixed::2459:0.0", "xtalk:0.3"), ("gen:mixed::2500:0.0", "xtalk:0.3:01")])
+def test_another_clock_s_select_is_no_target_of_pulses(env, ref, chain):
+    """mixed-2459 + xtalk:0.3, -2500 + xtalk:0.3:01: two SPI buses, each on its own clock and select. The other bus's
+    select opens and closes inside this clock's bursts where their transfers meet - pulses here, by §89's rule - so it
+    overlapped no selection of this bus, and with the windows that held this clock's bursts all pulses it made a bus
+    with this clock's target as a target of nothing (0.69, 0.86 in the Rust core), the right claim's margin 0.67 ->
+    0.22-0.24 (holdout 1010 + xtalk:0.3 and 1086 + xtalk:0.3:01 ambiguous so). A target selects: its windows that are
+    no pulses hold a burst (rust plan notes §93)."""
+    cap, truth = _case(ref, "gen:mixed", chain)
+    claims = [c for c in _claims(env, cap) if c["protocol"] == "spi"]
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
+    assert sorted(tuple(sorted(c["roles"].values())) for c in claims if c["verdict"] == "confirmed") == want, claims
+    assert all(c["margin"] > 0.5 for c in claims), claims

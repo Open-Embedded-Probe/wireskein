@@ -2099,16 +2099,6 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
                 .collect()
         };
         let cuts = |sp: &[(i64, i64)]| cuts_bursts(&no_pulses(sp), &bursts_of);
-        // (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
-        // with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
-        // one: spixtalk-54, rust plan notes §83)
-        let mut list: Vec<Target> = by_cs
-            .values()
-            .map(|&c| (c, spans(c), adjusted(c)))
-            .filter(|x| !x.1.is_empty() && !cuts(&x.1) && x.2 > 0.0)
-            .collect();
-        list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
-        list.truncate(SHARED_MAX);
         let holds = |sp: &[(i64, i64)]| -> Vec<bool> {
             mid.iter()
                 .map(|&m| {
@@ -2117,6 +2107,19 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
                 })
                 .collect()
         };
+        // (a target is a reading: a select whose reading scores nothing, the others' transfers not counted, is none -
+        // with the sets taken in turn, a busy line's no reading made a bus of one select and the lines read without
+        // one: spixtalk-54, rust plan notes §83;
+        // and a target selects: its windows that are no pulses hold a burst - another clock's select, its windows
+        // inside this clock's bursts where their transfers meet, all pulses here, made a bus with this clock's target
+        // as a target of nothing, rust plan notes §93)
+        let mut list: Vec<Target> = by_cs
+            .values()
+            .map(|&c| (c, spans(c), adjusted(c)))
+            .filter(|x| !x.1.is_empty() && !cuts(&x.1) && x.2 > 0.0 && holds(&no_pulses(&x.1)).contains(&true))
+            .collect();
+        list.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
+        list.truncate(SHARED_MAX);
         let held_by: Vec<Vec<bool>> = list.iter().map(|x| holds(&x.1)).collect();
         let apart =
             |a: &[(i64, i64)], b: &[(i64, i64)]| !b.iter().any(|&(s, e)| a.iter().any(|&(x, y)| x <= e && y >= s));
