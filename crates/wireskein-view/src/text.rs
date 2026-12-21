@@ -284,7 +284,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("run.none", "no check", "チェックなし"),
     ("run.measured", "measured", "測定のみ"),
     ("run.ok", "OK", "OK"),
-    ("run.unchecked", "unchecked", "未判定"),
+    ("run.unchecked", "unchecked", "未チェック"),
     ("run.ng", "NG", "NG"),
     ("panel.run", "Test run", "テスト実行"),
     ("panel.verdicts", "Verdicts", "記録の合否"),
