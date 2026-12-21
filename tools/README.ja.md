@@ -2,12 +2,12 @@
 
 [English](README.md)
 
-開発とリリースに使うスクリプトです。package には入りません。
+開発とリリースに使うスクリプトです。パッケージには含めません。
 
 | ファイル | 内容 |
 | --- | --- |
-| `degrade.py` | テストデータのために記録を悪くする: サンプリングを落とす（`--every N[:位相]`）、ひげ、隣の線を拾う（クロストーク）、縁での揺れ、時刻の揺らぎ。出力の `meta.degraded` に、手順、元の sha256、乱数のシード（`--seed`。無ければ引いて表示する）を残すので、同じものを作り直せる。`uv run python tools/degrade.py IN OUT --help` |
-| `knowledge_decl.py` | EmbedBenchDeviceData の知識（`--devicedata DIR` か `WIRESKEIN_DEVICEDATA`）から、I²C のデバイスの定義（`src/wireskein/decl/devices`）を作る。`--check` はそのずれを示す（あれば終了コード 1）。pyyaml が要る（dev の依存にある） |
-| `prepare_release.py` | リリースの workflow が呼ぶ。`pyproject.toml` と `src/wireskein/__init__.py` の版を書き換え、`CHANGELOG.md` の `## Unreleased` を版の見出しの下へ移す |
+| `degrade.py` | テストデータ用に取り込みデータを劣化させます: サンプリングレートを下げる（`--every N[:位相]`）、グリッチ、隣の信号線からの飛び込み（クロストーク）、エッジのリンギング、ジッタ。出力の `meta.degraded` に、手順、元のファイルの sha256、乱数のシード（`--seed`。指定しなければ乱数で決めて表示します）を残すので、まったく同じものを作り直せます。`uv run python tools/degrade.py IN OUT --help` |
+| `knowledge_decl.py` | EmbedBenchDeviceData の知識（`--devicedata DIR` か `WIRESKEIN_DEVICEDATA`）から、I²C のデバイス定義（`src/wireskein/decl/devices`）を生成します。`--check` は両者のずれを示します（ずれがあれば終了コード 1）。pyyaml が必要です（dev グループに入っています） |
+| `prepare_release.py` | リリースのワークフローが呼びます。`pyproject.toml` と `src/wireskein/__init__.py` のバージョンを書き換え、`CHANGELOG.md` の `## Unreleased` をそのバージョンの見出しの下に移します |
 
 リリースの手順はリポジトリの [README](../README.ja.md#リリース) にあります。
