@@ -15,7 +15,8 @@
 | device、capture device | サンプルの取り元: OEP プローブ、sigrok 対応のデバイス、デモ | デバイス、取り込みデバイス |
 | part | 取り込みデータのうち、途中にギャップのない 1 つの範囲。区画が複数ある取り込みデータも 1 つのファイル（`parts[]`、`--part K`） | 区画 |
 | segment（取り込みデータの） | トリガのたびに取った取り込みデータの区画（`layout: "segments"`、取り込みパネルの繰り返し） | セグメント |
-| window（capture window） | 1 回の取り込みで取る時間の範囲 | 取り込みの時間窓 |
+| window（capture window） | 1 回の取り込みで取る時間の範囲。チェックの時間窓は、チェックが判定する範囲 | 取り込みの時間窓、時間窓 |
+| stretch | 取り込みデータのうちのある範囲。途中にギャップのない範囲、フレームを読めなかった範囲など（`stretches`、`unread`） | 範囲 |
 | loss、lost | 取り込みで取れなかったサンプル（`complete`、`lost`）。欠落のある取り込みデータは失敗 | データ欠落、欠落 |
 | channel | 取り込みデータの中の 1 つの信号のサンプル（`channels`、`encoding`） | チャンネル |
 | line | 解析とビューアから見た信号: 取り込みデータのチャンネル（波形の 1 行として表示）か、配線そのもの | チャンネル（チャンネルのこと）、信号線（配線のこと） |
@@ -33,7 +34,7 @@
 | heading | 区間を開くマーカーの行 | 見出し |
 | expectation | 区間に現れるべきもの。テストの中にコードとして書く | 期待値 |
 | check | 期待値の 1 つの条件で、取り込みデータで判定する（`freq`、`becomes`、`protocol` など） | チェック |
-| result、status | チェックの結果: `ok`、`ng`、`unchecked`（チェックできなかった。既定で不合格）、`measured`（測定のみ） | 結果 |
+| result、status | チェックの結果: `ok`、`ng`、`unchecked`（チェックできなかった。未チェック。既定で不合格）、`measured`（測定のみ） | 結果 |
 | verdict（テストの） | 区間・テスト実行・記録が合格かどうか: テスト実行の合否（`verify/verdicts.json`）、合否の条件による合否 | 合否 |
 | pass conditions | 記録が満たすよう求められ、記録と一緒に残す条件（`view/conditions.json`） | 合否の条件 |
 | tolerance | 測定値が期待値からどこまで離れてよいか | 許容幅 |
@@ -51,7 +52,7 @@
 | reading | バスの読み方の候補の 1 つ（解釈の候補）: 「最終の読み」「この読みではない」 | 読み |
 | verdict（解析の） | 主張がどれだけ確かか: `confirmed`、`likely`、`ambiguous` | 判定（確定、有力、あいまい） |
 | hint | 利用者が解析に伝えたこと（「この読みではない」「この信号線はこのプロトコル」「この信号線は 1 つのバス」）。記録と一緒に残す | ヒント |
-| layer、depth | バスを読む段階（`transport`、`frames`、`protocol`、`device`） | 層 |
+| layer、depth | バスを読む段階（`transport`、`frames`、`protocol`、`device`） | 層（アプリでは「バスごとの表示レイヤー」） |
 | frame、transaction | プロトコルが送る単位。要求とその応答 | フレーム、トランザクション |
 | annotation | デコードした項目を時間軸の上に描いたもの | 注釈 |
 | engine | 解析を動かすもの: Rust のコアか Python のもの | エンジン |

@@ -15,7 +15,8 @@ The words these documents use for WireSkein's things, how the English documents 
 | device, capture device | What samples come from: an OEP probe, a sigrok-supported device, the demo | デバイス, 取り込みデバイス |
 | part | One stretch of a capture with no gap inside; a capture of several parts is one file (`parts[]`, `--part K`) | 区画 |
 | segment (of a capture) | One part of a capture taken at each trigger (`layout: "segments"`, the capture panel's repeat) | セグメント |
-| window (capture window) | The span of time one capture takes | 取り込みの時間窓 |
+| window (capture window) | The span of time one capture takes; a check's window is the span it judges | 取り込みの時間窓, 時間窓 |
+| stretch | A span of a capture, such as one with no gap inside or one no frame read (`stretches`, `unread`) | 範囲 |
 | loss, lost | Samples a capture did not get (`complete`, `lost`); a capture with a loss is a failure | データ欠落, 欠落 |
 | channel | One signal's samples in a capture (`channels`, `encoding`) | チャンネル |
 | line | A signal as the analysis and the viewer see it: a channel of the capture (shown as a row of the waveform), or the wire itself | チャンネル (a channel), 信号線 (the wire) |
@@ -33,7 +34,7 @@ The words these documents use for WireSkein's things, how the English documents 
 | heading | The marker line that opens a segment | 見出し |
 | expectation | What a segment should show, written in the test as code | 期待値 |
 | check | One condition of an expectation, judged on the capture (`freq`, `becomes`, `protocol`, ...) | チェック |
-| result, status | A check's outcome: `ok`, `ng`, `unchecked` (could not be checked; a failure by default), `measured` (measured only) | 結果 |
+| result, status | A check's outcome: `ok`, `ng`, `unchecked` (could not be checked; a failure by default; 未チェック), `measured` (measured only) | 結果 |
 | verdict (of a test) | Whether a section, a run or a recording passes: the run's verdicts (`verify/verdicts.json`), the pass conditions' verdict | 合否 |
 | pass conditions | What a recording is asked to meet, kept with it (`view/conditions.json`) | 合否の条件 |
 | tolerance | How far a measured value may be from the expectation | 許容幅 |
@@ -51,7 +52,7 @@ The words these documents use for WireSkein's things, how the English documents 
 | reading | One way a bus can be read (a candidate interpretation): "the final reading", "not this reading" | 読み |
 | verdict (of an analysis) | How sure a claim is: `confirmed`, `likely`, `ambiguous` | 判定 (確定, 有力, あいまい) |
 | hint | What a user told the analysis ("not this reading", "it is this protocol on these lines", "these lines are one bus"), kept with the recording | ヒント |
-| layer, depth | The stages a bus is read in (`transport`, `frames`, `protocol`, `device`) | 層 |
+| layer, depth | The stages a bus is read in (`transport`, `frames`, `protocol`, `device`) | 層 (the app shows them as 表示レイヤー, the layers shown of each bus) |
 | frame, transaction | A unit a protocol sends; a request with its answer | フレーム, トランザクション |
 | annotation | A decoded item drawn on the time axis | 注釈 |
 | engine | What runs the analysis: the Rust core or Python's | エンジン |
