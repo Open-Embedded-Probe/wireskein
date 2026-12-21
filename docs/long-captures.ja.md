@@ -125,7 +125,7 @@ wireskein survey long.sr --json --plan         # 文書（wireskein-survey/1）�
 {"part": 0, "bus": 0, "layer": "dmi", "s": 5512646, "e": 5524342, "op": "R", "addr": 4, ...}
 ```
 
-`part` は区画、`bus` は spec のバス（または主張）、`layer` は結果のレイヤー（`dmi`、`dm`、`transactions`、`uninterpreted`
+`part` は区画、`bus` は spec のバス（または主張）、`layer` は結果の層（`dmi`、`dm`、`transactions`、`uninterpreted`
 など）で、残りは [analysis-format](analysis-format.ja.md) §3.2 のとおりの項目です。tick は区画の tick です（オブジェクト
 ではない項目、たとえばテキストの行は `item` に入れます）。文書では、各バスの `result.items` が `{"file", "counts"}` になり、
 `reading` はチャンクごとの件数の合計になります。
