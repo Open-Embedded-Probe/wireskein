@@ -2,7 +2,7 @@
 
 [English](interface.md)
 
-この文書は、利用者が WireSkein の上に何かを作るときに頼れるものを定めます。`wireskein` と `wireskein-rs` のコマンド（サブコマンド、オプション、終了コード、標準出力と標準エラー出力、環境変数）と、公開している Python API です。ファイル形式はそれぞれ別の文書にあります（[ファイル形式](wireskein-format.ja.md)、[テスト実行の形式](run-format.ja.md)、[解析結果の形式](analysis-format.ja.md)）。
+この文書は、ユーザーが WireSkein の上に何かを作るときに頼れるものを定めます。`wireskein` と `wireskein-rs` のコマンド（サブコマンド、オプション、終了コード、標準出力と標準エラー出力、環境変数）と、公開している Python API です。ファイル形式はそれぞれ別の文書にあります（[ファイル形式](wireskein-format.ja.md)、[テスト実行の形式](run-format.ja.md)、[解析結果の形式](analysis-format.ja.md)）。
 
 > **状態: 1.0 に向けた取り決めです。** 各項目に **S**（安定: 1.0 でも維持する）か **P**（暫定: 1.0 の前にも後にも変わる可能性がある）を付けています。文書（README、docs/）に記載があり、テスト（tests/）があり、作り直しの途中でない項目が S、それ以外が P です。内容は現在の版のものです。§3 の規約は `tests/test_cli_contract.py` が両方のコマンドで確認しています。
 
