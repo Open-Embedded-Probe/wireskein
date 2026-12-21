@@ -2,7 +2,7 @@
 
 WCH-LinkE → CH32V203C8T6 の RVSWD を、OEP のプローブで LinkE の側のピンから 160 MS/s で取り込んだ記録です。測定台の
 `linke:` の元（`bench/wsbench/data.py`）が読みます。切り出す前の生の記録と、取り方・正解・切り出しの道具は、
-wireskein-captures の `v203-linke-2026-11-17/` にあります（`SOURCE.json` にコミット）。
+wireskein-captures の `v203-linke-2026-11-17/` にあります（コミットは `SOURCE.json` に記載）。
 
 ## 取り方
 
