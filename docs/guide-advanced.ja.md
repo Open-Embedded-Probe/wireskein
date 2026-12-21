@@ -378,7 +378,7 @@ wireskein measure new.wireskein --setup measures.json --json    # 新しい記�
 wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(scl=SCL,sda=SDA)' --require uart --out analysis.json
 ```
 
-`--require PROTOCOL[(ROLE=LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定か有力の検出（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
+`--require PROTOCOL[(ROLE=LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定（`confirmed`）か有力（`likely`）の検出（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
 
 ## 7. 自分の Python テストに組み込む
 
