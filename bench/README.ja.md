@@ -91,7 +91,7 @@ def comb(cap, lines, max_mult):
     に「S, 0x13 書き込み, NACK, P」が 50 回。正解は読むときに作る。SCL と SDA は D0 と D1 に付け替える。アドレスの
     ACK / NACK まで比べる（正解の `expect.compare_ack`。eval の生成データは比べない）
   - ほかのリポジトリの記録（コピー）: `wchfix:<サブディレクトリ>[a:b]`（LinkE の fixture の wire-linke-p4-2026-09-25。wch-protocols から wireskein-captures に移った。実機の
-    RVSWD / SWIO、正解は参照の復号器の `.dmi.txt`）、`ebdd:<名前>[/tune|/holdout][a:b]`（EmbedBenchDeviceData の記録。実機の I2C、
+    RVSWD / SWIO、正解は参照のデコーダの `.dmi.txt`）、`ebdd:<名前>[/tune|/holdout][a:b]`（EmbedBenchDeviceData の記録。実機の I2C、
     正解はファームウェアの出力。`embedbench-device-data` は 2 MS/s 以下で取ったもの、`embedbench-device-data-50m` は
     ENV III を 50 MS/s で、バスは 100 k / 400 k / 1 MHz。`/tune`、`/holdout` はケースの名前で半分を確認用に取り分ける）
   - 測定台のために取った記録: `linke:<ディレクトリ>[/rate]/<tune|holdout>[a:b]`（`bench/data/<ディレクトリ>`。
@@ -144,9 +144,9 @@ def comb(cap, lines, max_mult):
   前と比べやすいことではありません（各実行の `bench_sha` が、どの定義で走ったかを示します）。
 - **調整用（tune）と確認用（holdout）を分ける。** holdout のスイート（生成の heldout のシード、実機の記録）を
   見て方式を直すことはしません。
-- **正解は WireSkein の外から取る。** 生成器、ほかの確立した復号器、試験のファームウェアが送ったもの、のどれか
+- **正解は WireSkein の外から取る。** 生成器、ほかの確立したデコーダ、試験のファームウェアが送ったもの、のどれか
   です。WireSkein の出力を正解にはしません。一番よいのは機器が実際にしたこと（ch32rv が読んだ中身、ファームウェアの
-  記録）で、別の復号器の出力は次善です。点数の低いケースは、まず正解を疑います（参照の復号器が連続の読み出しを
+  記録）で、別のデコーダの出力は次善です。点数の低いケースは、まず正解を疑います（参照のデコーダが連続の読み出しを
   数え落とし、正しく全部読んだものを 0.487 と採点していたことがあります）。
 - **実機の記録はプローブの最速で取り、遅い速さはそこから作る**（`decimate`、`resample`。逆はできません）。同じ回
   なので、正解をそのまま使えます。L103 では、プローブが遅く取った記録が、160 MS/s を遅く取り直したものと同じに

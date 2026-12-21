@@ -172,7 +172,7 @@ uart(data=RX) likely: 80 of 80 frames fit
 
 | オプション | 残すもの |
 | --- | --- |
-| `--depth transport\|frames\|protocol\|device` | 結果をどの層まで上げるか（既定は `protocol`。UART はテキストの行、`frames` ならティック付きのバイト） |
+| `--depth transport\|frames\|protocol\|device` | 結果をどの層まで上げるか（既定は `protocol`。UART はテキストの行、`frames` なら tick 付きのバイト） |
 | `--mode final\|all\|select`、`--select i2c.transactions uart.lines` | 最終の層（既定）、根拠付きのすべての層、指定した層（`PROTOCOL.LAYER`、ワイルドカード可） |
 | `--window 1ms 5ms`、`--part K` | ある区画の、ある時間範囲の項目だけ |
 | `--segment PATH` | マーカーの区間だけ。ターゲットが見出し行（`# test`、`## step`）を UART に出し、それも取り込んでおきます（[マーカー](markers.ja.md)） |
@@ -220,7 +220,7 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 
 ### 5.1 JSON の文書（jq）
 
-`analyze` と `decode` は `wireskein-analysis/1` を標準出力（または `--out FILE`）に書きます。時刻はすべて区画の先頭からのティック数の整数（1 秒は `capture.tick_hz` ティック）、バイト列は小文字の 16 進です。
+`analyze` と `decode` は `wireskein-analysis/1` を標準出力（または `--out FILE`）に書きます。時刻はすべて区画の先頭からの tick 数の整数（1 秒は `capture.tick_hz` tick）、バイト列は小文字の 16 進です。
 
 ```sh
 # 検出したバス: プロトコル、判定、チャンネル
