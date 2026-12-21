@@ -7,6 +7,8 @@ The repository's [README](../README.md) gives an overview of using WireSkein. Th
 | Document | Contents |
 | --- | --- |
 | [Your first logic analyzer](tutorial.md) | For a first logic analyzer: choosing a device (OEP probes, sigrok's, the demo), the rate and channels, wiring, capturing and reading the results in the desktop app |
+| [Capturing well](capturing.md) | When a bus does not read well: a rate too low for its clock or noise on the lines, telling which from what the analysis says, and what to do about each |
+| [Long captures](long-captures.md) | Captures of gigabytes: looking at one first (`survey`), keeping a stretch or some lines (`convert`), analysing it in pieces with bounded memory |
 | [Purpose and scope](concept.md) | The problems to solve, the properties that matter, what is out of scope |
 | [Design decisions and reasons](design.md) | Versions and compatibility, implementation language, the decoding stages and verdicts, how checks work, evaluation |
 | [The WireSkein file format](wireskein-format.md) | The `.wireskein` specification: container, `capture.json`, channel `encoding`s, attachments, notes, markers, annotations, relation to `.sr` and VCD |
@@ -17,6 +19,6 @@ The repository's [README](../README.md) gives an overview of using WireSkein. Th
 | [Analyses of your own](extending.md) | Which way to add what WireSkein does not have (protocols, definitions, device packs, marker dialects, checks, a test's own verdicts), what every addition follows, results in the viewer |
 | [Protocols of your own](protocols.md) | Adding a protocol to the analysis and the checks: one that rides on UART, SPI or I2C (Python), or one on the wire itself (a TOML definition), each with an example |
 | [Markers](markers.md) | Heading markers and the segment rules |
-| [Checking captures in tests](capture-test-guide.md) | How to record a test run, capture windows, the list of checks, how to choose tolerances |
+| [Testing with captures](capture-test-guide.md) | How to record a test run, capture windows, the list of checks, how to choose tolerances |
 | [WireSkein for AI agents](ai-guide.md) | For an AI agent using WireSkein (MCP, the command line, the desktop app's API) and the person setting it up: which way in, saving tokens (the summary first, narrowing the output, measured sizes), the steps for a recording not known, a test that failed and a capture, reading the verdicts and what was not read, what not to do, a cheat sheet to paste |
 | [Adding a capture device](devices.md) | The drivers' interface (find, open and hold, what a device can do, capture, stop), adding a driver with the demo device as the example, devices that keep samples in their memory or need firmware sent, writing a protocol by watching the device (usbmon, Wireshark) without reading GPL code |

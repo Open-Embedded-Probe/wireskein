@@ -59,7 +59,7 @@ Decisions and reasons:
 - **Anything with state or syntax spanning frames is written in Python.** For example, the RISC-V Debug Module (abstract commands on top of DMI, and the program buffer run on what the wire shows) and SCPI.
 - **A vendor's transport and the standard above it are kept apart.** RVSWD and SWIO are WCH's; the DMI accesses they carry and the Debug Module above are RISC-V's (`_engine/riscv_dm.py`), read the same whatever carries them.
 - Embedded scripting languages (JS, Lua, WASM, etc.) are not adopted. TOML and Python are enough, and this avoids the cost of learning a third language.
-- **What a user adds is tables (a definitions directory) and data in and out through the documented formats; there is no way in for code** ([Your own analysis](extending.md)).
+- **What a user adds is tables (a definitions directory) and data in and out through the documented formats; there is no way in for code** ([Analyses of your own](extending.md)).
   - Reason: a table works the same in Rust, on the web and in Python. The ways in for code (`register_*`, entry points, `--plugin`) were used by no repository outside this one, and were taken out on 2026-11-24.
 
 ### 3.3 Verdicts

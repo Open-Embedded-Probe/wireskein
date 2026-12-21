@@ -616,7 +616,7 @@ Once the setup holds, it moves to files, and the GUI is not needed for the run.
 | For | Read |
 | --- | --- |
 | Every subcommand, option, exit code and environment variable | [The command line and the Python API](interface.md) |
-| Every check, capture windows, tolerances | [Checking captures in tests](capture-test-guide.md) |
+| Every check, capture windows, tolerances | [Testing with captures](capture-test-guide.md) |
 | `run.json` and the report | [Run format](run-format.md) |
 | The analysis document | [Analysis format](analysis-format.md) |
 | Capturing fast enough and clean | [Capturing well](capturing.md) |
