@@ -2,9 +2,9 @@
 
 [English](guide-advanced.md)
 
-GUI は入口です。記録に何が入っているかを見せてくれますし、知らない信号を最初に調べるのも GUI です。しかし、解析がバスを正しく読み、各ステップで信号線がどうなるべきかをチェックに書けたら、日々の作業に波形の画面はもう要りません。コマンドで取り込み、コマンドで解析し、コマンドが OK か NG かを返し、その終了コードで次の動きを決めます。シェルスクリプトでも、pytest でも、CI でも、AI エージェントに任せても同じです。
+GUI は入口です。取り込みデータに何が入っているかを見せてくれますし、知らない信号を最初に調べるのも GUI です。しかし、解析がバスを正しく読み、各ステップで信号線がどうなるべきかをチェックに書けたら、日々の作業に波形の画面はもう要りません。コマンドで取り込み、コマンドで解析し、コマンドが OK か NG かを返し、その終了コードで次の動きを決めます。シェルスクリプトでも、pytest でも、CI でも、AI エージェントに任せても同じです。
 
-この手引きは、チュートリアルを終えた組み込み開発者・テスト技術者が、この流れを組めるようになるためのものです。どちらのコマンドラインを使うか（§1）、流れの全体（§2）、各段階として取り込み（§3）、解析（§4）、出力の読み方（§5）、合否判定（§6）を説明し、続いて Python（§7）、CI（§8）、流れの例を 3 つ（§9）、AI エージェント（§10）、GUI に戻る場面（§11）を扱います。
+この手引きは、チュートリアルを終え、この流れを組みたい組み込み開発者・テスト技術者のためのものです。どちらのコマンドラインを使うか（§1）、流れの全体（§2）、各段階として取り込み（§3）、解析（§4）、出力の読み方（§5）、合否判定（§6）を説明し、続いて Python（§7）、CI（§8）、流れの例 3 つ（§9）、AI エージェント（§10）、GUI に戻る場面（§11）を扱います。
 
 例はすべて、実機なしでデモデバイス `demo:buses` で動きます。D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0（フラッシュの JEDEC ID）、D7 に UART 57600（`OK`）が出ており、5 ms の場面を繰り返します（[デバイス](devices.ja.md) §2）。実機のプローブでは `--source` と `--channels` だけが変わります。
 
@@ -44,10 +44,10 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 
 - **capture** はデバイスから記録を取り込みます。データ欠落があれば失敗（終了コード 1）とし、取れた分は残します。
 - **analyze** はバスを自分で見つけてデコードします。**decode** は指定したバスを、指定した役割どおりにデコードします。どちらも JSON の文書を出力します。
-- **verify** は取り込みを各ステップのあるべき姿（チェック）と比べ、測定値付きで OK か NG かを返します。
+- **verify** は取り込みデータを各ステップのあるべき姿（チェック）と比べ、測定値付きで OK か NG かを返します。
 - **measure** は記録に保存した測定項目を計算し、リミットを確かめます。
 
-合否はどれで決めるか。テストがピンと流れるべき内容を知っているなら **verify** です。自動解析が何を見つけるかに左右されません。**analyze** は「この線に何が載っているか」を調べるときと、「I2C バスが見つかること」のような関門に使います。
+合否はどれで決めるか。テストがピンとそこに流れるべき内容を知っているなら **verify** です。自動解析が何を見つけるかに左右されません。**analyze** は「この線に何が載っているか」を調べるときと、「I2C バスが見つかること」のような関門に使います。
 
 ## 3. 取り込み
 
@@ -58,7 +58,7 @@ capture ──> FILE.wireskein ──> analyze / decode ──> wireskein-analys
 | ソース | デバイス | チャンネル（`--channels NAME=ID`） |
 | --- | --- | --- |
 | `oep:oep://UNIT_ID`（`?via=usb`、`cdc`、`net`、`tcp:HOST:PORT`、`tty:PATH` も可。シリアルポート、`tcp://HOST:PORT` でも可） | OEP プローブ | プローブのチャンネル名（`GPIO47`）か、ポートの線のラベル（`x035.scl`） |
-| `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログの線は `--channels` に入れても `--analog` でもよい） |
+| `sigrok:DRIVER`（`fx2lafw`、`dreamsourcelab-dslogic` など） | sigrok-cli が扱えるデバイス | sigrok の名前（`D0`、`A0`。アナログのチャンネルは `--channels` に入れても `--analog` でもよい） |
 | `demo:buses`、`demo:counter`（`?lines=8` など） | デモデバイス（実機なし） | `D0` … |
 
 `capture --list` は、いまドライバから見えるものを 1 行に 1 つ `SOURCE<TAB>LABEL` で出すので、スクリプトからプローブを選べます。
@@ -86,15 +86,15 @@ link: opened in 0.00 s, read 100.0 KB in 0.10 s (961.5 KB/s)
 
 | オプション | 働き |
 | --- | --- |
-| `--rate`、`--samples` | サンプリングレートとサンプル数（`1M`、`100k`）。バスに対してレートが足りないときは、解析がそう伝え、取り込むべきレートを示します（§5.2） |
+| `--rate`、`--samples` | 1 秒あたりのサンプル数と、取るサンプル数（`1M`、`100k`）。バスに対してレートが足りないときは、解析がそう伝え、取り込むべきレートを示します（§5.2） |
 | `--trigger NAME:rise\|fall\|both\|high\|low`、`--pretrigger N` | デバイス自身のトリガと、その前に残すサンプル数 |
-| `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリに 1 回、取りながら `--duration` の間送る、`K` 回の取り込み |
+| `--mode oneshot\|stream\|repeat`、`--duration T`、`--segments K` | デバイスのメモリに 1 回取る、`--duration` の間取りながら送る、`K` 回取る |
 | `--soft-trigger SPEC --post N\|T` | ストリーミングをホストで判定するトリガ。パターン、幅、段階、UART のバイト、I2C のアドレス、SPI のワード（[上手に取り込むには](capturing.ja.md) §5） |
 | `--on-loss stop\|continue` | ストリーミングを最初の欠落で止める（既定）か、最後まで続けるか。どちらでも取り込みは失敗です |
 | `--keep all\|losses` | ストリーミングのサンプルを残す（既定）か、届いた量と欠落の集計だけを JSON で残すか（§3.3） |
 | `--note TEXT` | ファイルに残すメモ（どのビルドか、どの基板か） |
 
-デコードした値でトリガを掛けると、必要な窓だけを残せます。窓はそれぞれ記録の区画になります。
+デコードした値でトリガを掛けると、必要な時間窓だけを残せます。時間窓はそれぞれ記録の区画になります。
 
 ```sh
 wireskein capture --source 'demo:buses?lines=8' \
@@ -121,9 +121,9 @@ lost.wireskein: kept what was taken; the capture failed
 1
 ```
 
-欠落の理由で原因が分かります: `the probe dropped a segment`（プローブが送り出せなかった: レートを下げるか線を減らす）、`the host dropped N bytes`（ホストのディスクの書き込みがストリーミングより遅かった: 受け取りは続け、ディスクが受けきれない分をホストで捨てた。速いディスク、別のドライブへの出力、低いレートで）、`the stream failed: ...`（途中でリンクが切れた: それまでの分を残し、失敗を最後の欠落にする）。出力の横のストリーミングのファイルはどの場合も消します。Ctrl-C はストリーミングを止めて、届いた分を書きます。
+欠落した所に理由が出ます: `the probe dropped a segment`（プローブに送る余裕がなかった: レートを下げるかチャンネルを減らす）、`the host dropped N bytes`（ホストのディスクの書き込みがストリーミングより遅かった: 受け取りは続け、ディスクが受けきれない分をホストで捨てた。速いディスク、別のドライブへの出力、低いレートで）、`the stream failed: ...`（途中でリンクが切れた: それまでに届いた分を残し、失敗を最後の欠落にする）。出力の横に置くストリーミングのファイルは、何が起きても消します。Ctrl-C はストリーミングを止めて、届いた分を書きます。
 
-データを残さずに、長いストリーミングでデバイスとリンクを確かめるには、`--keep losses` で届いた量と欠落だけを数え、記録の代わりに JSON の集計を書きます（流している間はディスクに何も書きません。[インターフェース](interface.ja.md) §3）:
+データを残さずに、長いストリーミングでデバイスとリンクを確かめるには、`--keep losses` で届いた量と欠落だけを数え、記録の代わりに JSON の集計を書きます（流している間はディスクに何も書きません。[コマンドラインと Python API](interface.ja.md) §3）。
 
 ```sh
 wireskein capture --source 'demo:?lines=8&drop=3,7' --channels A=D0 --rate 1M --mode stream --duration 1s \
@@ -136,11 +136,11 @@ jq -c '.lost[] | {at_tick, ticks, reason}' check.json
 {"at_tick":458752,"ticks":65536,"reason":"the probe dropped a segment (no room to send)"}
 ```
 
-スクリプトはそこで止まるか、調べるためにファイルを残します。穴のある取り込みを、穴のないもののように判定することはありません。後の段階も同じように伝えます。`analyze` と `decode` はそのファイルで終了コード 1 を返し（§5.3）、`verify` は `capture` の NG にします。
+スクリプトはそこで止まるか、調べるためにファイルを残します。穴のある取り込みデータを、穴のないもののように判定することはありません。後の段階も同じように伝えます。`analyze` と `decode` はそのファイルで終了コード 1 を返し（§5.3）、`verify` は `capture` の NG にします。
 
 ### 3.4 長時間の取り込み
 
-数分のストリーミングは数ギガバイトになります。WireSkein はブロック単位で読み、使うメモリは長さによらず一定です（[長時間の取り込み](long-captures.ja.md)）。
+数分のストリーミングは数ギガバイトになります。WireSkein はブロック単位で読み、使うメモリには上限があります（[長時間の取り込み](long-captures.ja.md)）。
 
 ```sh
 wireskein survey long.wireskein                       # 全体で各チャンネルがどう動くかを 1 回の読み込みで
@@ -148,7 +148,7 @@ wireskein convert long.wireskein part.wireskein --from 0.1 --to 0.5 --pins SCL,S
 wireskein analyze long.wireskein --split workers=2 --items items.ndjson --out analysis.json
 ```
 
-`--items` は、デコードした項目を読んだそばから 1 行 1 つの JSON（`{"part", "bus", "layer", ...}`）で書き出すので、スクリプトは文書全体を待たずに長い読み込みを追えます。分けずに読める短い区画も、読み終えた所で項目を書きます（各バスの最後の層、続いて解釈できなかったもの）。そのとき文書の `result` は書いた先を示します（`{"items": {"file", "counts"}}`）。
+`--items` は、デコードした項目を読んだそばから 1 行 1 つの JSON（`{"part", "bus", "layer", ...}`）で書き出すので、スクリプトは文書全体を待たずに長い読み込みを追えます。分けずに読める短い区画も、読み終えた所で項目を書きます（各バスの最終の層、続いて解釈できずに残ったもの）。そのとき文書の `result` は書いた先を示します（`{"items": {"file", "counts"}}`）。
 
 ## 4. 解析
 
@@ -166,7 +166,7 @@ uart(data=RX) likely: 80 of 80 frames fit
 10723 bytes -> analysis.json
 ```
 
-見つけたバスはそれぞれ**検出したバス**（claim）として、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠のあるものだけを検出とするので、短い転送が 1 回だけの取り込みでは何も検出しないことがあります（そのときは `decode`、§4.3）。
+見つけたバスはそれぞれ**主張**（claim。アプリでは「検出したバス」）になり、`confirmed`（確定）、`likely`（有力）、`ambiguous`（あいまい）の判定を持ちます。根拠が支えるものだけを主張するので、短い転送が 1 回だけの取り込みデータでは何も主張しないことがあります（そのときは `decode`、§4.3）。
 
 問いに必要な分だけに文書を絞るオプションは次のとおりです。
 
@@ -174,14 +174,14 @@ uart(data=RX) likely: 80 of 80 frames fit
 | --- | --- |
 | `--depth transport\|frames\|protocol\|device` | 結果をどの層まで上げるか（既定は `protocol`。UART はテキストの行、`frames` なら tick 付きのバイト） |
 | `--mode final\|all\|select`、`--select i2c.transactions uart.lines` | 最終の層（既定）、根拠付きのすべての層、指定した層（`PROTOCOL.LAYER`、ワイルドカード可） |
-| `--window 1ms 5ms`、`--part K` | ある区画の、ある時間範囲の項目だけ |
-| `--segment PATH` | マーカーの区間だけ。ターゲットが見出し行（`# test`、`## step`）を UART に出し、それも取り込んでおきます（[マーカー](markers.ja.md)） |
+| `--window 1ms 5ms`、`--part K` | ある区画の、ある時間の範囲の項目だけ |
+| `--segment PATH` | マーカーの区間だけ。ターゲットが見出しの行（`# test`、`## step`）を UART に出し、その UART も取り込んでおきます（[マーカー](markers.ja.md)） |
 | `--pins A,B` | このチャンネルだけを読む |
 | `--threshold NAME=V` | アナログチャンネルもロジックとして読む |
 
 ### 4.2 ヒント
 
-ヒントは試す範囲を絞るだけで、読めたものを検出とするかは、やはり根拠だけで決まります（[解析結果の形式](analysis-format.ja.md) §4.1）。
+ヒントは試す範囲を絞るだけで、読めたものを主張するかは、やはり根拠だけで決まります（[解析結果の形式](analysis-format.ja.md) §4.1）。
 
 ```sh
 wireskein analyze buses.wireskein --hint uart,i2c                                       # このプロトコルだけ
@@ -190,11 +190,11 @@ wireskein analyze buses.wireskein --hint @hints.json                            
 wireskein analyze buses.wireskein --hint saved                                          # 記録に保存したヒント
 ```
 
-`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読み方ではない」「この線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
+`--hint saved` は記録に保存したヒント（`view/hints.json`）を使います。GUI で与えたヒント（「この読みではない」「この信号線は 1 つのバス」）を、コマンドラインでもそのまま使えます（§11.2）。
 
 ### 4.3 decode: 指定したバスを読む
 
-配線がわかっているなら、`decode` はスペックに書いたバスを、短い取り込みでもそのとおりにデコードし、どれだけ合っているか、何が読めなかったかを返します（[解析結果の形式](analysis-format.ja.md) §1）。
+配線が分かっているなら、`decode` はスペックに書いたバスを、短い取り込みデータでもそのとおりにデコードし、どれだけ合っているか、何が読めなかったかを返します（[解析結果の形式](analysis-format.ja.md) §1）。
 
 ```json
 {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}},
@@ -210,11 +210,11 @@ i2c(scl=SCL, sda=SDA) confirmed: 40 frames read, 40 ok; nothing unread
 uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 ```
 
-文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら検出したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いた線は区画の `undeclared` に並ぶので、信号線上の何かが黙って抜け落ちることはありません。
+文書の各バスには `decoded`、`fit`（`score`、`claimed`、`verdict`: analyze なら主張したか）、`result`、`uninterpreted`（動きはあったがデコードできなかった区間）があります。スペックに書いていないのに動いたチャンネルは区画の `undeclared` に並ぶので、信号線の上の何かが黙って抜け落ちることはありません。
 
 ### 4.4 分割して読む
 
-変化が `max_edges`（1 000 000）より多い区画は、線が静かな所で切って 1 片ずつ読みます。`--split off` で丸ごと読み、`--split KEY=VALUE,...` で切り方を決めます（[長時間の取り込み](long-captures.ja.md) §3.1: `max_edges`、`workers`、`watch=A;B`、`cuts=T1;T2` など）。区画の `split` に、どう切ったか、どの片がうまく読めなかったか（`doubtful`）が入ります。
+変化が `max_edges`（1 000 000）より多い区画は、信号線が静かな所で切って 1 片ずつ読みます。`--split off` で丸ごと読み、`--split KEY=VALUE,...` で切り方を決めます（[長時間の取り込み](long-captures.ja.md) §3.1: `max_edges`、`workers`、`watch=A;B`、`cuts=T1;T2` など）。区画の `split` に、どう切ったか、どの片がうまく読めなかったか（`doubtful`）が入ります。
 
 ## 5. 出力の読み方
 
@@ -223,14 +223,14 @@ uart(data=TX) confirmed: 380 frames read, 380 ok; nothing unread
 `analyze` と `decode` は `wireskein-analysis/1` を標準出力（または `--out FILE`）に書きます。時刻はすべて区画の先頭からの tick 数の整数（1 秒は `capture.tick_hz` tick）、バイト列は小文字の 16 進です。
 
 ```sh
-# 検出したバス: プロトコル、判定、チャンネル
+# 主張したバス: プロトコル、判定、チャンネル
 $ jq -r '.parts[].claims[] | "\(.protocol)\t\(.verdict)\t\(.roles|tostring)"' analysis.json
 spi	confirmed	{"clk":"SCLK","cs":"CS","miso":"MISO","mosi":"MOSI"}
 i2c	confirmed	{"scl":"SCL","sda":"SDA"}
 uart	confirmed	{"data":"TX"}
 uart	likely	{"data":"RX"}
 
-# TX の UART が出した行
+# TX の UART が出した内容（行ごと）
 $ jq -r '.parts[].claims[] | select(.protocol=="uart" and .roles.data=="TX") | .result.lines[]' analysis.json | sort | uniq -c
      20 Hello, wireskein!
 
@@ -253,7 +253,7 @@ $ jq -c '.parts[].buses[] | {protocol, decoded, fit, unread: (.uninterpreted|len
 
 ### 5.2 標準エラー出力の要約行
 
-`analyze` と `decode` は、バスごとにどう読めたかを確定度と一緒に 1 行で書きます（記録に区画が複数あるときと、分割して読んだときは、先頭に `part K: ` が付きます。`--window` では窓の中の数を先に、続けて `over the part:` で区画全体の数を書きます）。
+`analyze` と `decode` は、バスごとにどう読めたかを判定と一緒に 1 行で書きます（取り込みデータに区画が複数あるときと、分割して読んだときは、先頭に `part K: ` が付きます。`--window` では時間窓の中の数を先に、続けて `over the part:` で区画全体の数を書きます）。
 
 ```text
 rvswd(clk=SWCLK, dio=SWDIO) confirmed: 1736 frames read, 1323 ok, 404 unanswered, 33 with a lost clock restored
@@ -269,7 +269,7 @@ rvswd(clk=SWCLK, dio=SWDIO) confirmed: 1736 frames read, 1323 ok, 404 unanswered
 | コード | 場合 |
 | --- | --- |
 | 0 | 完了。`verify` では不合格の結果がないとき、`measure` ではすべてのリミットを満たしたとき |
-| 1 | 失敗。エラーは標準エラー出力に `PROG CMD: MESSAGE` の形で出ます。`verify` で `ng`（`--allow-unchecked` なしなら `unchecked` も）があるとき、`measure` でリミットを外れたとき、`capture` でデータ欠落があったとき、`analyze` / `decode` でデータ欠落のある記録を読んだとき、`analyze` の `--require` を満たさないとき（どの場合も文書は書きます） |
+| 1 | 失敗。エラーは標準エラー出力に `PROG CMD: MESSAGE` の形で出ます。`verify` で `ng`（`--allow-unchecked` なしなら `unchecked` も）があるとき、`measure` でリミットを外れたとき、`capture` でデータ欠落があったとき、`analyze` / `decode` でデータ欠落のある取り込みデータを読んだとき、`analyze` の `--require` を満たさないとき（どの場合も文書は書きます） |
 | 2 | 使い方の誤り。知らないオプション、引数の不足など（`PROG CMD: error: MESSAGE`） |
 
 そのため、シェルスクリプトの `set -e` や Python の `check=True` で最初の失敗で流れを止められ、それまでに書いたファイルは調べるために残ります。
@@ -278,7 +278,7 @@ rvswd(clk=SWCLK, dio=SWDIO) confirmed: 1736 frames read, 1323 ok, 404 unanswered
 
 ### 6.1 テスト実行と verify
 
-**テスト実行**はディレクトリです。`run.json`（見出し、取り込み、各ステップのあるべき姿）と取り込み `c0001.wireskein`、… が入ります（[テスト実行の形式](run-format.ja.md)）。Python の `wireskein.runlog.Recorder` がこれを書き（§7）、`verify` が検証します。
+**テスト実行**はディレクトリです。`run.json`（見出し、取り込みデータ、各ステップのあるべき姿）と取り込みデータ `c0001.wireskein`、… が入ります（[テスト実行の形式](run-format.ja.md)）。Python の `wireskein.runlog.Recorder` がこれを書き（§7）、`verify` が検証します。
 
 ```sh
 wireskein verify run1 --json run1/report.json --junit run1/report.xml
@@ -298,9 +298,9 @@ OK  test_buses/boot  only_moving  c0001.wireskein
 NG  test_buses/boot  i2c  c0001.wireskein  transactions differ: 1 expected, 8 decoded; #1 extra Sr 0x50 read [12 34:NACK] P  ...
 ```
 
-`-v` は各結果の下に注意を並べます。`--mark` は注意と各区間の合否を取り込みファイルに書き込むので、GUI はファイルだけで時間軸に OK / NG を表示できます。`--suite NAME` で JUnit のテストスイート名を付けます（既定は `wireskein verify` と実行の名前で `wireskein verify run1`。渡したパスではありません）。`--quiet`（`-q`）は OK 以外の結果と要約の行だけを出します。
+`-v` は各結果の下に通知を並べます。`--mark` は通知と各区間の合否を取り込みデータのファイルに書き込むので、GUI はファイルだけで時間軸に OK / NG を表示できます。`--suite NAME` で JUnit のテストスイート名を付けます（既定は `wireskein verify` とテスト実行自身の名前で `wireskein verify run1`。渡したときのパスではありません）。`--quiet`（`-q`）は OK 以外の結果と要約の行だけを出します。
 
-チェック（`uart`、`i2c`、`spi`、`square`、`level`、`voltage`、`pulses`、`can` など）と、取り込みの時間窓・許容幅の決め方は [キャプチャを使ったテスト](capture-test-guide.ja.md) §3〜§5 にあります。
+チェック（`uart`、`i2c`、`spi`、`square`、`level`、`voltage`、`pulses`、`can` など）と、取り込みの時間窓・許容幅の決め方は [取り込みデータを使ったテスト](capture-test-guide.ja.md) §3〜§5 にあります。
 
 ### 6.2 スクリプトからレポートを読む
 
@@ -314,9 +314,9 @@ $ jq -c '.results[] | select(.check=="uart") | .measured | {baud, baud_error, ch
 
 測定値は OK の結果にも入っているので、ビルドごとのボーレート誤差の推移なども jq ですぐに取れます。
 
-### 6.3 1 つの記録をファイルのチェックで判定する
+### 6.3 1 つの取り込みデータをファイルのチェックで判定する
 
-テストの枠組みがなくても、シェルスクリプトで 1 つの記録をチェックの一覧と照らし合わせられます。
+テストの枠組みがなくても、シェルスクリプトで 1 つの取り込みデータをチェックの一覧と照らし合わせて判定できます。
 
 ```json
 [{"kind": "uart", "pin": "TX", "baud": 115200, "data": "48656c6c6f2c2077697265736b65696e210d0a"},
@@ -336,7 +336,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 2 ok, 0 ng, 0 unchecked, 0 measured, 1 notice (1 segments, 1 captures)
 ```
 
-チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。記録はファイル名の区間（`boot`）1 つとして扱います。区画が複数ある記録（ソフトウェアトリガの窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
+チェックはテスト実行の形式（§2.3）のものです。Python の組み立て関数が作るオブジェクトと同じで、省いたキーは組み立て関数の既定値になります。取り込みデータはファイル名の区間（`boot`）1 つとして扱います。区画が複数ある取り込みデータ（ソフトウェアトリガの時間窓など）では区画ごとに一覧と照らし合わせ、結果にその区画を示します（`boot.wireskein#part0`、`boot.wireskein#part1`、…）。出力、`--json`、`--junit`、`-v`、`--allow-unchecked`、終了コードは `verify RUN_DIR` と同じです。
 
 ステップのチェックは Python で書いて、一度 JSON に出すと楽です。
 
@@ -344,7 +344,7 @@ OK  boot  i2c  boot.wireskein  [SCL's shorter half 5 us: 5 samples of 1 us]  [1 
 python -c 'import json; from wireskein.runlog import uart; print(json.dumps([uart("TX", 115200)]))'
 ```
 
-ステップが複数あるなら、やはりテスト実行のディレクトリにします。どの取り込みがどのステップのものか、送ったコマンドと返答も残るからです。
+ステップが複数あるなら、やはりテスト実行のディレクトリにします。どの取り込みデータがどのステップのものか、送ったコマンドと返答が残るからです。
 
 ### 6.4 measure: 測定とリミット
 
@@ -361,14 +361,14 @@ wireskein measure: limits failed: cs_rate 1/1
 1
 ```
 
-よい記録で一度 GUI で項目を設定したら、あとは新しい記録をファイルの設定（同じ `wireskein-view-measures/1` のオブジェクト、[ファイル形式](wireskein-format.ja.md) §5.7）で `--setup` を付けて測ります。設定は記録ごとではなく、リポジトリに置けます。
+よい取り込みデータで一度 GUI で項目を設定したら、あとは新しい取り込みデータをファイルの設定（同じ `wireskein-view-measures/1` のオブジェクト、[ファイル形式](wireskein-format.ja.md) §5.7）で `--setup` を付けて測ります。設定は記録ごとではなく、リポジトリに置くことになります。
 
 ```sh
 unzip -p good.wireskein view/measures.json > measures.json      # 一度だけ。GUI で設定した記録から
-wireskein measure new.wireskein --setup measures.json --json    # 新しい記録ごとに。--save で記録にも書き込む
+wireskein measure new.wireskein --setup measures.json --json    # 新しい取り込みデータごとに。--save で記録にも書き込む
 ```
 
-テスト実行に対しては、`measure RUN_DIR` が区間ごとにその取り込みを計算します（一部だけなら `--section GLOB`）。JSON は `wireskein-measures/1`（`--json`）です。
+テスト実行に対しては、`measure RUN_DIR` が区間ごとにその取り込みデータを計算します（一部だけなら `--section GLOB`）。JSON は `wireskein-measures/1`（`--json`）です。
 
 ### 6.5 解析を関門にする
 
@@ -378,7 +378,7 @@ wireskein measure new.wireskein --setup measures.json --json    # 新しい記�
 wireskein analyze boot.wireskein --hint uart,i2c --require 'i2c(scl=SCL,sda=SDA)' --require uart --out analysis.json
 ```
 
-`--require PROTOCOL[(ROLE=LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定（`confirmed`）か有力（`likely`）の検出（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
+`--require PROTOCOL[(ROLE=LINE,...)]` はそれぞれ、読んだすべての区画で、そのプロトコルの確定（`confirmed`）か有力（`likely`）の主張（チャンネルを書いたときはそのチャンネルで）によって満たされなければなりません。満たされないものは標準エラー出力に書き（`wireskein analyze: required bus not found: i2c(scl=SCL, sda=SDA) in part 0`）、終了コードは 1 です。文書はそれでも書きます。もっと細かい条件は文書を jq で（§5.1）、またはチェックで（§6.3）。
 
 ## 7. 自分の Python テストに組み込む
 
@@ -407,7 +407,7 @@ with rec.section(1, "test_buses"):
 rec.close()
 ```
 
-`Recorder.capture_from(source, request)` は、アームした時刻を取り、`wireskein.sources` で取り込み、その記録（すべての区画と欠落の情報）をテスト実行の次のファイルとして保存します。取り込み済みの記録があるなら、アーム前に `t = rec.armed()`、その後で `rec.add(t, path_or_capture)` を呼びます。プローブの生のサンプルなら `rec.capture(t, rate, interleaved=data, names=[...])` です（[ガイド](capture-test-guide.ja.md) §2）。
+`Recorder.capture_from(source, request)` は、アームした時刻を取り、`wireskein.sources` で取り込み、その取り込みデータ（すべての区画と、欠落したもの）をテスト実行の次のファイルとして保存します。取り込み済みの取り込みデータがあるなら、アーム前に `t = rec.armed()`、その後で `rec.add(t, path_or_capture)` を呼びます。プローブの生のサンプルなら `rec.capture(t, rate, interleaved=data, names=[...])` です（[ガイド](capture-test-guide.ja.md) §2）。
 
 続けて同じスクリプトで次のようにします。
 
@@ -424,12 +424,12 @@ doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
     print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart ambiguous {'data': 'RX'} []      （5 ms には OK が 1 つだけ: 判断の材料が足りず、バイトだけ）
+# uart ambiguous {'data': 'RX'} []      （5 ms に OK が 1 つでは見分けるには少なすぎる: バイトだけ）
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```
 
-チェックにない判定は、区間の解析に対する自分のコードで行います。`wireskein.verify.sections(run)` が各区間を、その区間に切った取り込み付きで返し、`rec.result(path, name, status, measured=...)` で自分の合否をチェックと並べて記録します（[独自の解析を追加する](extending.ja.md) §1）。
+チェックにない合否は、区間の解析に対する自分のコードで決めます。`wireskein.verify.sections(run)` が各区間を、その区間に切った取り込みデータ付きで返し、`rec.result(path, name, status, measured=...)` で自分の合否をチェックと並べて記録します（[独自の解析を追加する](extending.ja.md) §1）。
 
 ## 8. CI
 
@@ -452,14 +452,14 @@ def test_boot_banner(dut, ws_run, probe):          # probe: アナライザを�
 FAILED test_boot.py::test_boot_banner - wireskein: 1 NG (0 ok, 1 ng, 0 unchecked, 0 measured (1 segments, 1 captures))
 ```
 
-各テストのテスト実行は、pytest-embedded の `dut.log` の隣（`<root-logdir>/pytest-embedded/<time>/<test>/wireskein/`: `run.json`、取り込み、`report.json`、`report.junit`）に書かれます。`--wireskein-verify=report` は報告だけ、`--wireskein-unchecked=pass` は unchecked を通します。
+各テストのテスト実行は、pytest-embedded の `dut.log` の隣（`<root-logdir>/pytest-embedded/<time>/<test>/wireskein/`: `run.json`、取り込みデータ、`report.json`、`report.junit`）に書かれます。`--wireskein-verify=report` は報告だけ、`--wireskein-unchecked=pass` は unchecked を通します。
 
 ### 8.2 JUnit XML
 
 - `pytest --junitxml=results.xml`: pytest のテスト 1 つが 1 テストケース。wireskein の NG 行がその失敗に入ります。
-- `wireskein verify RUN --junit FILE`: チェック 1 つが 1 テストケース（`classname` は区間、`name` はチェックと取り込み）。`ng` は失敗、`unchecked` も失敗（`--allow-unchecked` ならスキップ）、`measured` は合格で、測定値が system-out に入ります。
+- `wireskein verify RUN --junit FILE`: チェック 1 つが 1 テストケース（`classname` は区間、`name` はチェックと取り込みデータ）。`ng` は失敗、`unchecked` も失敗（`--allow-unchecked` ならスキップ）、`measured` は合格で、測定値が system-out に入ります。
 
-どちらも、たいていの CI のテストレポートで読めます。
+どちらも、どの CI のテストレポートでも読めます。
 
 ### 8.3 GitHub Actions
 
@@ -513,10 +513,10 @@ jobs:
 
 NG の価値は、後から調べられるかどうかで決まります。レポートだけでなく、テスト実行のディレクトリを丸ごと残してください。
 
-- 取り込みが証拠です。`wireskein gui RUN_DIR`（または `wireskein-gui RUN_DIR`）はテスト実行を開き、区間を時間軸の帯として、それぞれに OK / NG を表示し、NG から NG へ移れます。
-- 先に `verify --mark` で合否と注意を取り込みファイルに書いておけば、テスト実行から 1 つの `.wireskein` を取り出しても表示されます。
-- `wireskein note FILE TEXT` や `wireskein attach FILE NAME SRC` で、ビルドの ID、コミット、ファームウェアのマップファイルをサンプルの隣に置けます。次の人、あるいは次の AI が、経緯を追えます。
-- 新しい版の WireSkein のほうが同じ記録をうまく読めることがあります。記録を残し、解析は作り直してください。
+- 取り込みデータが証拠です。`wireskein gui RUN_DIR`（または `wireskein-gui RUN_DIR`）はテスト実行を開き、区間を時間軸の帯として、それぞれに OK / NG を表示し、NG から NG へ移れます。
+- 先に `verify --mark` で合否と通知を取り込みデータのファイルに書いておけば、テスト実行から 1 つの `.wireskein` を取り出しても表示されます。
+- `wireskein note FILE TEXT` や `wireskein attach FILE NAME SRC` で、ビルドの ID、コミット、ファームウェアのマップファイルをサンプルの隣に置けます。次の人、あるいは次の AI が、どういう経緯で取ったかを追えます。
+- 新しい版の WireSkein のほうが同じ取り込みデータをうまく読めることがあります。取り込みデータを残し、解析は作り直してください。
 
 ## 9. 流れの例
 
@@ -543,15 +543,15 @@ wireskein-rs decode "$out/boot.wireskein" --spec @spec.json --out "$out/decoded.
 jq -r '.parts[].buses[] | select(.protocol=="uart") | .result.lines[]' "$out/decoded.json"
 ```
 
-失敗しても `$out` には取れた分、つまり取り込みと、理由を書いたレポートが残ります。
+失敗しても `$out` には取れたもの、つまり取り込みデータと、理由を書いたレポートが残ります。
 
 ### 9.2 push のたびに pytest のテスト群
 
-§8.1 と §8.3 のとおりです。各テストがステップと取り込みを記録し、プラグインが本体の後で検証し、JUnit は CI のレポートへ、失敗したテストのテスト実行はアーティファクトとして残ります。手元では同じテスト群を `pytest tests/hil -k boot` で動かせます。
+§8.1 と §8.3 のとおりです。各テストがステップと取り込みデータを記録し、プラグインが本体の後で検証し、JUnit は CI のレポートへ、失敗したテストのテスト実行はアーティファクトとして残ります。手元では同じテスト群を `pytest tests/hil -k boot` で動かせます。
 
-### 9.3 記録の夜間回帰
+### 9.3 記録した取り込みデータの夜間回帰
 
-リポジトリに置いた記録（実機のバスの集まり。それぞれデコードに使ったスペック付き）を毎晩デコードし直し、保存してある結果と比べます。
+リポジトリに置いた取り込みデータ（実機のバスの集まり。それぞれデコードに使ったスペック付き）を毎晩デコードし直し、保存してある結果と比べます。
 
 ```sh
 #!/bin/sh
@@ -566,13 +566,13 @@ done
 exit ${status:-0}
 ```
 
-テスト実行も同じです。以前のリリースで残したテスト実行に `wireskein verify` を掛ければ、新しい WireSkein や新しい許容幅で合否が変わるかがわかります。
+記録したテスト実行も同じです。以前のリリースで残したテスト実行に `wireskein verify` を掛ければ、新しい WireSkein や新しい許容幅で合否が変わるかが分かります。
 
 ## 10. AI エージェントに使わせる
 
 AI エージェントは、人がコマンドラインでするのと同じように流れを回します。`analyze`、`decode`、`verify` を動かし、JSON を読み、次の手を決めます。渡すものは次のとおりです。
 
-- **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの記録にどのスペックやチェックが対応するかを伝えてください。
+- **コマンドと文書。** `analyze --select` / `--window` / `--segment` / `--depth` で、問いに必要な分だけを渡せます。レポートには測定値と理由が入っています。チャンネル名と、どの取り込みデータにどのスペックやチェックが対応するかを伝えてください。
 - **MCP サーバ。** `wireskein mcp` は標準入出力で MCP を提供します。アプリなしで使える `summarize_file`、`analyze_file`、`decode_file`、`read_items`、`survey_file`、`verify_run`、`measure_file` と、デスクトップアプリを読んで操作する `gui_` のツールがあります（[コマンドラインと Python API](interface.ja.md) §7.2）。一度登録すれば使えます。
 
   ```sh
@@ -586,7 +586,7 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
   ```
 
   `wireskein` が仮想環境にあるときは、`command` にフルパスを書きます。
-- **デスクトップアプリを一緒に見る。** `wireskein-gui --listen`（またはファイル →「ローカル API を開始」）で、アプリのローカル API を 127.0.0.1 で提供します。トークンは本人しか読めないファイルに書かれます（[コマンドラインと Python API](interface.ja.md) §7.1）。エージェントは、あなたが見ているタブ、その検出したバスや測定値を読み、見つけた所にマーカーを付け、スクリーンショットを撮れます。Python の `wireskein.gui_remote` も同じ API を使います。
+- **デスクトップアプリを横から一緒に見る。** `wireskein-gui --listen`（またはファイル →「ローカル API を開始」）で、アプリのローカル API を 127.0.0.1 で提供します。トークンは本人しか読めないファイルに書かれます（[コマンドラインと Python API](interface.ja.md) §7.1）。エージェントは、あなたが見ているタブ、その主張（検出したバス）や測定値を読み、見つけた所にマーカーを付け、スクリーンショットを撮れます。Python の `wireskein.gui_remote` も同じ API を使います。
 
 取り込みはハードウェアを動かすので、自分のスクリプトに残してください。サーバのファイル向けのツールは取り込みをしません（デスクトップアプリ経由なら、アプリでするのと同じように `gui_command` でアプリの `capture.start` を実行できます）。エージェントが文書を無駄なく読む方法（どの層、どの時間窓を取り、どう掘り下げるか）は [AI エージェント向けのガイド](ai-guide.ja.md) にあります。
 
@@ -594,21 +594,21 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 
 ### 11.1 GUI が向いていること
 
-- **初めての信号。** どの線が動いているか、どのくらいの速さか、解析がそれを何と見たか。クリックでヒントを与える（「これではない」「これは 1 つのバス」）。
-- **NG の調査。** テスト実行を開き（`wireskein gui RUN_DIR`）、NG へ移り、チェックが測ったエッジを見て、よい記録を隣に開いて比べる。
+- **初めての信号。** どのチャンネルが動いているか、どのくらいの速さか、解析がそれを何と見たか。クリックでヒントを与える（「これではない」「これは 1 つのバス」）。
+- **NG の調査。** テスト実行を開き（`wireskein gui RUN_DIR`）、NG へ移り、チェックが測ったエッジを見て、よい取り込みデータを隣に開いて比べる。
 - **設定作り。** 測定項目とリミット、「ここで書く」でのプロトコル表・デバイス定義の作成と試し、ストリーミングでのトリガの試し。
 
-設定が固まったらファイルに移し、テスト実行には GUI を使いません。
+設定が固まったらファイルに移し、テスト実行に GUI は要りません。
 
 ### 11.2 GUI からコマンドへ
 
 | GUI でしたこと | コマンドラインでは |
 | --- | --- |
-| 解析に与えたヒント（`view/hints.json` に保存） | `analyze FILE --hint saved`。どの記録にも使うなら `unzip -p FILE view/hints.json \| jq .hints > hints.json` として `--hint @hints.json` |
+| 解析に与えたヒント（`view/hints.json` に保存） | `analyze FILE --hint saved`。どの取り込みデータにも使うなら `unzip -p FILE view/hints.json \| jq .hints > hints.json` として `--hint @hints.json` |
 | 測定項目とリミット（`view/measures.json` に保存） | `unzip -p FILE view/measures.json > measures.json` のあと `measure NEW --setup measures.json` |
-| 取り込みパネルの設定 | パネルからエクスポートしたプリセットのファイルで `capture --preset FILE [--preset-name NAME]`（`--source` がなければプリセットのデバイス。測るものと合否の条件も記録に入り、判定され、外れると終了コード 1）、または同じオプションで `capture` |
+| 取り込みパネルでの取り込みの設定 | パネルからエクスポートしたプリセットのファイルで `capture --preset FILE [--preset-name NAME]`（`--source` がなければプリセットのデバイス。測るものと合否の条件も記録に入って合否を判定し、外れると終了コード 1）、または同じオプションで `capture` |
 | プロトコル表、デバイス定義、マーカー書式（「ここで書く」） | 「ディレクトリに保存…」のあと `wireskein --definitions DIR analyze ...`（[独自の解析を追加する](extending.ja.md) §2） |
-| 「解析結果をエクスポート（JSON）」 | `analyze FILE --mode all --out analysis.json`。同じ文書です（アプリが読むすべてのレイヤー） |
+| 「解析結果をエクスポート（JSON）」 | `analyze FILE --mode all --out analysis.json`。同じ文書です（アプリが読むとおりのすべての層） |
 | ストリーミングのソフトウェアトリガ | `capture --soft-trigger SPEC`（§3.2） |
 
 ## 12. さらに読むもの
@@ -616,10 +616,10 @@ AI エージェントは、人がコマンドラインでするのと同じよ�
 | 知りたいこと | 文書 |
 | --- | --- |
 | すべてのサブコマンド、オプション、終了コード、環境変数 | [コマンドラインと Python API](interface.ja.md) |
-| すべてのチェック、取り込みの時間窓、許容幅 | [キャプチャを使ったテスト](capture-test-guide.ja.md) |
+| すべてのチェック、取り込みの時間窓、許容幅 | [取り込みデータを使ったテスト](capture-test-guide.ja.md) |
 | `run.json` とレポート | [テスト実行の形式](run-format.ja.md) |
 | 解析結果の文書 | [解析結果の形式](analysis-format.ja.md) |
 | 十分な速さできれいに取り込む | [上手に取り込むには](capturing.ja.md) |
-| ギガバイト級の記録 | [長時間の取り込み](long-captures.ja.md) |
+| ギガバイト級の取り込みデータ | [長時間の取り込み](long-captures.ja.md) |
 | 独自のプロトコル、デバイス定義、マーカー書式 | [独自の解析を追加する](extending.ja.md) |
 | デバイスとドライバ | [取り込みデバイスの追加](devices.ja.md) |
