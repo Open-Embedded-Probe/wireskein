@@ -2044,8 +2044,11 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             continue;
         }
         let Some(ch) = view.channel(&clk) else { continue };
-        // (the clock as the targets' readings took it: its pulses of a sample out, or as it is where they read it so -
-        // a clock of a few samples a period has runs of a sample of its own; crosstalk's pulses go)
+        // (the clock as the targets' readings took it: its pulses shorter than a quarter period out (two samples at
+        // least), as Python's gated view of the clock takes them, or as it is where they read it so - a clock of a few
+        // samples a period has runs of a sample of its own; crosstalk's pulses go: pulses of two samples coupled into a
+        // clock of twelve, kept with a sample's out, made bursts of their own outside every select, a target read
+        // without its select out of nothing, spimulti-137 + xtalk:0.3:01, rust plan notes §94)
         let as_is = by_cs
             .values()
             .filter(|c| c.params.get("clean").and_then(|v| v.as_str()) == Some(CLEAN_NAMES[AS_IS]))
@@ -2053,7 +2056,9 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         let ce = if 2 * as_is > by_cs.len() {
             ch.edges.to_vec()
         } else {
-            deglitch(ch.edges, 2)
+            let d = deglitch(ch.edges, 2);
+            let h = median(&d.windows(2).map(|w| (w[1] - w[0]) as f64).collect::<Vec<_>>());
+            deglitch(ch.edges, ((h / 2.0) as i64).max(2))
         };
         let mid: Vec<i64> = transfers_of(&ce)
             .iter()
@@ -2203,9 +2208,33 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
             {
                 let held: Vec<bool> = (0..mid.len()).map(|k| set.iter().any(|&i| held_by[i][k])).collect();
                 let fh = holds(&spans(f));
-                let rest = (0..mid.len()).filter(|&k| !held[k] && fh[k]).count();
+                let rest: Vec<usize> = (0..mid.len()).filter(|&k| !held[k] && fh[k]).collect();
                 let both = (0..mid.len()).filter(|&k| held[k] || fh[k]).count() as f64 / mid.len() as f64;
-                if rest >= SHARED_FREE && both >= SHARED_COVER {
+                // (the bursts left are no target's of its own where a captured select outside the set holds every one
+                // of them and selects as a CS does - snug at its start, its own windows holding the bursts snugly
+                // (`tight_windows`, Python's `_tight_windows`): those are that select's transfers, and a set that left
+                // it out - a line toggling on its own, a few of its windows round the bursts by chance, the I2C's slow
+                // SDA - made a bus of a target of one transfer and the lines read without a select, odslow
+                // nack-73's, rust plan notes §90, §94; a decoy's wide windows holding the target's transfers are not
+                // tight, and a target whose CS went uncaptured stays, spicsx/lowrate-178's)
+                let theirs = (0..list.len()).any(|j| {
+                    !set.contains(&j)
+                        && list[j]
+                            .0
+                            .evidence
+                            .get("select_snug")
+                            .and_then(|x| x.as_f64())
+                            .unwrap_or(0.0)
+                            >= SHARED_SNUG
+                        && rest.iter().all(|&k| held_by[j][k])
+                        && tight_windows(
+                            view.channel(&list[j].0.roles["cs"]).unwrap_or(ch),
+                            list[j].0.params.get("cs_active").and_then(|x| x.as_u64()).unwrap_or(0) as u8,
+                            &bursts_of[0],
+                            half,
+                        ) >= SHARED_SNUG
+                });
+                if rest.len() >= SHARED_FREE && both >= SHARED_COVER && !theirs {
                     members.push((f, f.score));
                     cover = both;
                     let taken: Vec<(i64, i64)> = set.iter().flat_map(|&i| list[i].1.iter().copied()).collect();
@@ -2279,6 +2308,37 @@ fn shared(view: &View, cands: &[Candidate], windows: &[Win]) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// How tightly a select line's own windows hold the clock's bursts (Python's `staged._tight_windows`): of its whole
+/// windows at the active level `active`, a clock period long or more (its changes within a quarter period one), the
+/// share holding one of `bursts` snugly - the margins before and after it together no longer than the burst, a burst
+/// reaching past a window's end by a period still inside. A target's CS selects each of its transfers so; a line that
+/// changes on its own (another bus's line, a decoy) holds a burst in a few of its windows by chance.
+fn tight_windows(cs: &Channel, active: u8, bursts: &[(i64, i64)], half: f64) -> f64 {
+    let period = 2.0 * half;
+    let e = deglitch(cs.edges, ((half / 2.0) as i64).max(2));
+    let tol = period as i64;
+    let ws: Vec<(i64, i64)> = (0..e.len().saturating_sub(1))
+        .filter(|&i| (cs.initial as usize + i + 1) & 1 == (active & 1) as usize)
+        .map(|i| (e[i], e[i + 1]))
+        .filter(|&(a, b)| b - a >= tol)
+        .collect();
+    if ws.len() < 2 {
+        return 0.0;
+    }
+    let mut snug = vec![false; ws.len()];
+    for &(bs, be) in bursts {
+        let j = ws.partition_point(|&(a, _)| a <= bs + tol);
+        if j == 0 {
+            continue;
+        }
+        let (a, b) = ws[j - 1];
+        if be - tol <= b && (bs - a).max(0) + (b - be).max(0) <= be - bs {
+            snug[j - 1] = true;
+        }
+    }
+    snug.iter().filter(|&&s| s).count() as f64 / ws.len() as f64
 }
 
 /// Whether a select's windows `sp` cut the clock's bursts - more than SHARED_CUT of those they reach not inside one
@@ -3182,5 +3242,21 @@ mod tests {
                 .all(|c| c.protocol != "spi" || !c.roles.contains_key("cs")),
             "{claims:?}"
         );
+    }
+
+    #[test]
+    fn a_select_whose_own_windows_hold_the_bursts_is_tight() {
+        // four bursts of the clock; a CS low snug round each, and a line low round the first only and then on its own
+        // three times (the I2C's slow SDA beside an SPI clock: odslow nack-73, rust plan notes §94)
+        let bursts = [(100, 180), (300, 380), (500, 580), (700, 780)];
+        let cs = [95i64, 185, 295, 385, 495, 585, 695, 785];
+        let sda = [95i64, 185, 1000, 1100, 1200, 1300, 1400, 1500];
+        let t = tight_windows(&Channel::new("CS", 1, &cs), 0, &bursts, 5.0);
+        assert!((t - 1.0).abs() < 1e-9, "{t}");
+        let t = tight_windows(&Channel::new("SDA", 1, &sda), 0, &bursts, 5.0);
+        assert!((t - 0.25).abs() < 1e-9, "{t}");
+        // (its idle level's windows, the others' transfers between its selections, are none of its own)
+        let t = tight_windows(&Channel::new("CS", 1, &cs), 1, &bursts, 5.0);
+        assert!(t < SHARED_SNUG, "{t}");
     }
 }

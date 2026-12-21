@@ -495,3 +495,41 @@ def test_another_clock_s_select_is_no_target_of_pulses(env, ref, chain):
     want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
     assert sorted(tuple(sorted(c["roles"].values())) for c in claims if c["verdict"] == "confirmed") == want, claims
     assert all(c["margin"] > 0.5 for c in claims), claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_captured_select_s_transfers_are_no_target_without_a_select(env):
+    """mixed/nack-73 + odslow:4000: an SPI bus with its CS captured (it selects every transfer), and an I2C whose SDA
+    rises late. A set of the SDA alone (one of its windows round one transfer) left the CS out, and the transfers read
+    without a select made it a bus of two targets (0.86 in the Rust core): the right reading's margin 0.69 -> 0.10.
+    The bursts left to a target with no CS are no target's of its own where a captured select outside the set holds
+    every one of them snugly (rust plan notes §90, §94)."""
+    cap, truth = _case("gen:mixed:nack:73:0.0", "gen:mixed/nack", "odslow:4000")
+    claims = [c for c in _claims(env, cap) if c["protocol"] == "spi"]
+    want = [tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi"]
+    assert [tuple(sorted(c["roles"].values())) for c in claims if c["verdict"] == "confirmed"] == want, claims
+    assert all(c["margin"] > 0.5 for c in claims), claims
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_pulses_coupled_into_a_shared_clock_are_no_target(env):
+    """spimulti-137 + xtalk:0.3:01: two targets on one clock, the clock taking a fast neighbour's edges as pulses of
+    two samples. Outside every select they made bursts of their own, and the lines read without a select a target of
+    those (likely, wrong, in both engines). The bursts are the clock's as its gated view has them: pulses shorter than
+    a quarter period no transfer of anyone (rust plan notes §94)."""
+    cap, truth = _case("gen:spimulti::137:0.0", "gen:spimulti", "xtalk:0.3:01")
+    held = _held(_claims(env, cap))
+    want = sorted(tuple(sorted(b["roles"].values())) for b in truth["buses"] if b["protocol"] == "spi")
+    got = sorted(tuple(sorted(r.values())) for p, r in held if p == "spi")
+    assert got == want, held
+
+
+@pytest.mark.parametrize("env", ENGINES)
+def test_a_target_read_without_its_select_is_not_confirmed_over_its_own_reading(env):
+    """spimulti-473 + xtalk:0.3: one target's CS under a fast neighbour's crosstalk reads as no select, its transfers
+    read without one (0.71), a target of the bus with no CS - its CS is on the probe, so the claim is wrong. Python
+    confirmed it over a rival that was its own reading outside the bus (0.60 / 0.50 over a rival). A target's own
+    reading is no rival of it (rust plan notes §89, §94)."""
+    cap, truth = _case("gen:spimulti::473:0.0", "gen:spimulti", "xtalk:0.3")
+    claims = [c for c in _claims(env, cap) if c["protocol"] == "spi"]
+    assert not any(c["verdict"] == "confirmed" and "cs" not in c["roles"] for c in claims), claims

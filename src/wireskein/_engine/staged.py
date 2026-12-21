@@ -1840,6 +1840,23 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
         ci = sv.clocks[clk]
         real = ci.bits >= 2
         mid = ((ci.bursts[real, 0] + ci.bursts[real, 1]) // 2) if real.any() else np.zeros(0, np.int64)
+        # (the bursts as the clock's gated view has them too (its changes closer than a quarter period one: survey's
+        # gated_view, the Rust core's spi::shared the same): a burst made of pulses only - crosstalk coupled into the
+        # clock outside every transfer - is no transfer of anyone, and outside every select it made a target read
+        # without its select out of nothing, spimulti-717 + xtalk:0.3 and -137 + xtalk:0.3:01, rust plan notes §94; the
+        # other bursts stay as the survey has them: the gated view's bursts in their place joined an I2S's SCK, cut by
+        # spikes, into a few that two lines' windows held between them, a bus of no one beside the I2S, divclk-86 +
+        # spike:0.02)
+        vc = sv.gated.get(clk, (None, ci))[1]
+        if len(mid) and vc is not ci:
+            gb = vc.bursts[vc.bits >= 2].astype(np.int64)
+            rb = ci.bursts[real].astype(np.int64)
+            k = np.searchsorted(gb[:, 0], rb[:, 1], side="right") - 1
+            kk = np.maximum(k, 0)
+            keep = (k >= 0) & (gb[kk, 1] >= rb[:, 0]) if len(gb) else np.zeros(len(rb), bool)
+            real = real.copy()
+            real[np.flatnonzero(real)[~keep]] = False
+            mid = mid[keep]
         if not len(mid):
             continue
 
@@ -1927,7 +1944,12 @@ def shared_buses(roots: list[Node], sv, cap=None) -> list[Node]:
                 for j in best[1]:
                     held |= held_by[j]
                 rest = ~held & holds(spans(free)) if len(spans(free)) else np.zeros(len(mid), bool)
-                if int(rest.sum()) >= SHARED_FREE and (held | rest).mean() >= SHARED_COVER:
+                # (the bursts left are no target's of its own where a captured select outside the set holds every
+                # one of them snugly, as a CS does (`_tight_windows`): they are that select's transfers - the Rust
+                # core's spi::shared the same, rust plan notes §94: odslow nack-73's I2C SDA as the set's select)
+                theirs = any(j not in best[1] and tight(cands[j][0]) and held_by[j][rest].all()
+                             for j in range(len(cands)))
+                if int(rest.sum()) >= SHARED_FREE and (held | rest).mean() >= SHARED_COVER and not theirs:
                     # (its claim the transfers outside the captured selections only: the others are their targets')
                     taken = np.concatenate([cands[j][1] for j in best[1]])
                     chosen.append((_outside(free, taken), float(free.total)))
@@ -2693,7 +2715,13 @@ def analyze(cap: Capture, hints: dict | None = None) -> StagedResult:
                 bus_sure = max(a for _, a in n.members)
                 for m, adj in n.members:
                     adj = max(adj, bus_sure * float(m.metrics.get("length_fit", 0)))
-                    v = _verdict(adj, margin, ru is not None)
+                    # (a target's own reading outside the bus is no rival of it: the lower bars over a rival are for a
+                    # reading that beat another one - the target read without its select had its reading on the same
+                    # lines alone as its rival and was confirmed at 0.71 over it, spimulti-473 + xtalk:0.3, rust plan
+                    # notes §94; the non-member claims leave their equivalents out of the alternative likewise)
+                    rm = max((r for r in alt_set if set(n.roles.values()) & set(r.roles.values())
+                              and not equivalent(r, m, twins)), key=lambda r: r.total, default=None)
+                    v = _verdict(adj, margin, rm is not None)
                     claims.append(Claim(m.analyzer, dict(m.roles), dict(m.params), adj, margin, v, m, ru,
                                         bus=n.params["bus"]))
                 continue

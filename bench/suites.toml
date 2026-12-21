@@ -300,7 +300,7 @@ transforms = [""]
 [suite.spi-shapes]
 role = "tune"
 about = "SPI in each shape the spec allows (eval/synth.py's spivar, the shapes in turn by seed): a CS; none; active high; tied low (a captured line that never moves: no CS, nothing shows it selects); two tied low; selections holding several transfers; one selection around everything (its CS may be left out: cs_optional); a target on each of 2-3 CS; two targets with one CS captured (the other a target with no CS); selections with no clock"
-sources = ["gen:spivar[0:100]"]
+sources = ["gen:spivar[0:400]"]   # (300 more seeds: 30 more of each shape, the target with no CS beside a captured one among them - a captured select whose transfers the reading without a select took as its own, odslow nack-73's shape, rust plan notes §90, §94)
 transforms = ["", "xtalk:0.3", "xtalk:0.3:01"]
 cycle = [["xtalk:0.3", "xtalk:0.3:01"]]   # each case clean and with crosstalk (a tick after the neighbour's edge, or in its sample or the next)
 
@@ -314,7 +314,7 @@ cycle = [["xtalk:0.3", "xtalk:0.3:01"]]   # each case clean and with crosstalk (
 [suite.spi-xtalk]
 role = "tune"
 about = "an SPI bus beside a free-running clock that takes the SPI clock's edges as crosstalk (eval/synth.py's spixtalk: one-sample pulses on 10-50 % of the clock's edges, in the edge's sample or the next; one selection around everything every other seed, the other shapes in turn): a decoy that keeps to the SPI clock as data, the shape of spivar-1036 + xtalk:0.3's wrong confirmation (rust plan notes §64, §68)"
-sources = ["gen:spixtalk[0:100]", "gen:spixtalk/multi[0:300]"]   # (stress multi: a target on each of 2-3 selects every seed, spixtalk-1095's shape, rust plan notes §73; 200 more seeds: the free clock at the bus's pace read as every target's data, spixtalk/multi-147, 187, §74)
+sources = ["gen:spixtalk[0:400]", "gen:spixtalk/multi[0:300]"]   # (stress multi: a target on each of 2-3 selects every seed, spixtalk-1095's shape, rust plan notes §73; 200 more seeds: the free clock at the bus's pace read as every target's data, spixtalk/multi-147, 187, §74; spixtalk to 400: more targets with no CS captured beside a decoy, §94)
 transforms = [""]
 
 [suite.spi-xtalk-holdout]
@@ -340,7 +340,7 @@ cycle = [["xtalk:0.3", "xtalk:0.3:01"]]
 [suite.spi-csx]
 role = "tune"
 about = "SPI in each shape with a captured select (eval/synth.py's spicsx), a fast line in bursts beside every select, its changes 1.2-4 samples apart, each select taking a share of them as crosstalk; at the scenario's rate and at 3-4 times the bus clock (stress lowrate): pulses so many that some run on past a clock period, splitting the select's windows - the shape of spivar-1035 + xtalk:0.3's wrong confirmation (rust plan notes §71, §72)"
-sources = ["gen:spicsx[0:60]", "gen:spicsx/lowrate[0:60]"]
+sources = ["gen:spicsx[0:300]", "gen:spicsx/lowrate[0:300]"]   # (to 300: 50 targets with no CS captured beside a captured one each, rust plan notes §90, §94)
 transforms = [""]
 
 [suite.spi-csx-holdout]
