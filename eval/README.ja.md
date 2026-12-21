@@ -15,7 +15,7 @@ uv run python evaluate.py --set heldout --tag NAME                 # 凍結し�
 uv run python evaluate.py --synth 200 --tag NAME                   # 実機の記録 + 生成した 200 件
 uv run python large_eval.py                                        # 100 万エッジの実機の記録
 uv run python rates.py --trials 100                                # T に k サンプルのときチェックがどう読むか -> work/rates.json
-uv run python i2c_vs_truth.py FILE...                              # I2C のキャプチャを、写っているはずの波形と突き合わせる
+uv run python i2c_vs_truth.py FILE...                              # I2C の取り込みデータを、写っているはずの波形と突き合わせる
 ```
 
 `evaluate.py` の主な引数:
@@ -43,7 +43,7 @@ uv run python i2c_vs_truth.py FILE...                              # I2C のキ�
 
 | 場所 | 内容 |
 | --- | --- |
-| `corpus/real/` | 実機の記録。`i2cdb-*`: I²C 100 kHz（SHT30 / QMP6988）と UART 115200 のマーカー。正解はデコード済みの `.jsonl` から取ります。`wch-*-target-info`、`wch-*-flash-pattern4k`: WCH の RVSWD（L103 / V203、50、100、160 MHz）と SWIO（V003）。正解はチャンネル名と wch-protocols のデコーダから取ります（キャプチャは現在 wireskein-captures にあります）。UART / I²C / SPI の負例も兼ねます。`flash-pattern4k` は 100 万エッジを超えるので、`--large` と `large_eval.py` だけが使います |
+| `corpus/real/` | 実機の記録。`i2cdb-*`: I²C 100 kHz（SHT30 / QMP6988）と UART 115200 のマーカー。正解はデコード済みの `.jsonl` から取ります。`wch-*-target-info`、`wch-*-flash-pattern4k`: WCH の RVSWD（L103 / V203、50、100、160 MHz）と SWIO（V003）。正解はチャンネル名と wch-protocols のデコーダから取ります（取り込みデータは現在 wireskein-captures にあります）。UART / I²C / SPI の負例も兼ねます。`flash-pattern4k` は 100 万エッジを超えるので、`--large` と `large_eval.py` だけが使います |
 | `corpus/synth/<組>/` | 生成した組を凍結したもの（`manifest.json` にシード）: `tuning`（シード 0 から。調整に使う）、`heldout`（シード 1000 から。調整には一切使わない）、ストレスの組、`uartlike`、`duplex`、`upper`。ほかの言語で作り直した実装も、同じ入力で試せます |
 | `raw/`、`work/` | git に含めません: 集めた元のファイル（`collect.py`）、評価の結果 |
 
@@ -55,4 +55,4 @@ cd eval && uv run python convert_real.py      # raw/ -> corpus/real/
 cd eval && uv run python export_synth.py      # 生成器（synth.py、シードで決まる）-> corpus/synth/
 ```
 
-WCH のキャプチャは、このリポジトリの隣にある wireskein-captures のチェックアウトから読みます。元のファイルが別の場所にあるときは `collect.py --i2c-root DIR --captures-root DIR` を使います。`convert_real.py` は、`WIRESKEIN_WCH_TOOLS` がそのディレクトリを指しているときだけ、wch-protocols の SWIO デコーダ（captures/tools/swio.py、419cc3d の時点）の読み取りを正解に加えます。I²C のケースは I2CDeviceDB から取りました。I2CDeviceDB は現在アーカイブされています（読み取り専用。作り直しのために残しています）。`corpus/real/` には正解ごと変換したものが入っているので、評価するだけなら何も集める必要はありません。新しいケースの正解は、確立したツール（WireSkein の外のデコーダやドライバ）か、合成したキャプチャ（`synth.py`）から取り、WireSkein 自身の出力からは決して取りません。EmbedBenchDeviceData の runs/ は解析する材料であって、正解ではありません（その `cNNNN.i2c.json` は WireSkein のデコード結果です）。
+WCH の取り込みデータは、このリポジトリの隣にある wireskein-captures のチェックアウトから読みます。元のファイルが別の場所にあるときは `collect.py --i2c-root DIR --captures-root DIR` を使います。`convert_real.py` は、`WIRESKEIN_WCH_TOOLS` がそのディレクトリを指しているときだけ、wch-protocols の SWIO デコーダ（captures/tools/swio.py、419cc3d の時点）の読み取りを正解に加えます。I²C のケースは I2CDeviceDB から取りました。I2CDeviceDB は現在アーカイブされています（読み取り専用。作り直しのために残しています）。`corpus/real/` には正解ごと変換したものが入っているので、評価するだけなら何も集める必要はありません。新しいケースの正解は、確立したツール（WireSkein の外のデコーダやドライバ）か、合成した取り込みデータ（`synth.py`）から取り、WireSkein 自身の出力からは決して取りません。EmbedBenchDeviceData の runs/ は解析する材料であって、正解ではありません（その `cNNNN.i2c.json` は WireSkein のデコード結果です）。

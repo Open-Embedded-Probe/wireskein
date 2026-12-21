@@ -8,15 +8,15 @@ pytest のテストです。`uv run pytest` で実行します。
 | --- | --- |
 | `test_*.py` | 機能ごとのテスト |
 | `test_oep_virtual_bench.py` | OEP のソースを、oep-client-python の仮想ベンチ（`virtual_bench_serve`、TCP）に実際のリンクでつないで試します。oep-client-python がなければスキップします |
-| `test_real.py` と `data/real/` | かつてチェックの不具合を明らかにした実機のキャプチャ（gzip したサンプルか JSON と、期待値を書いた `manifest.json`）。直した不具合が再発しないことを確かめます |
-| `test_p4x_i1.py` と `data/p4x-i1/` | ESP32-P4 のプローブで取った VCD のキャプチャでの、信号線と周辺機能のチェック。それぞれ、取ったときの設定を同じ名前の JSON に持ちます |
+| `test_real.py` と `data/real/` | かつてチェックの不具合を明らかにした実機の取り込みデータ（gzip したサンプルか JSON と、期待値を書いた `manifest.json`）。直した不具合が再発しないことを確かめます |
+| `test_p4x_i1.py` と `data/p4x-i1/` | ESP32-P4 のプローブで取った VCD の取り込みデータでの、信号線と周辺機能のチェック。それぞれ、取ったときの設定を同じ名前の JSON に持ちます |
 | `test_uart_receiver.py` と `data/uart_truth/` | 受信器と同じように読む uart のチェック: テストの中で作った信号線でのグリッチ、ブレーク、連続するエラー。さらに、OEP のプローブの ESP-IDF の UART ドライバがフレーミングエラーやパリティエラー、最大 3 % ずれたボーレートで送ったものと、送った内容（`<名前>.truth.json`） |
-| `test_examples.py` と `data/examples/` | analyze の例（analysis-format §4）: キャプチャと、そこに含まれるバス（`<名前>.truth.json`） |
+| `test_examples.py` と `data/examples/` | analyze の例（analysis-format §4）: 取り込みデータと、そこに含まれるバス（`<名前>.truth.json`） |
 | `test_bench_oep.py` | 実機の OEP のプローブでの取り込み。`WIRESKEIN_BENCH_OEP=oep://<unit_id>` が設定されていなければスキップします |
-| `test_rvswd_long.py` と `data/rvswd_long_truth/` | WCH-LinkE のキャプチャの RVSWD と SWIO。ch32rv の出力を正解にします。わざと残した悪いキャプチャもあります（クロックに対してサンプリングレートが低い、ノイズが多い: データの [README](data/rvswd_long_truth/README.md)） |
+| `test_rvswd_long.py` と `data/rvswd_long_truth/` | WCH-LinkE の取り込みデータの RVSWD と SWIO。ch32rv の出力を正解にします。わざと残した悪い取り込みデータもあります（クロックに対してサンプリングレートが低い、ノイズが多い: データの [README](data/rvswd_long_truth/README.md)） |
 | `test_knowledge_decl.py` | デバイス定義と EmbedBenchDeviceData の知識の突き合わせ（`tools/knowledge_decl.py --check`）。`WIRESKEIN_DEVICEDATA` がそのクローンを指していなければスキップします |
-| `test_degrade.py` | `tools/degrade.py`: キャプチャから劣化させたテストデータを、そのシードから同じように作り直せること |
-| `demo_run.py` | 不具合を仕込んだテスト実行の記録を合成します。`test_verify.py` が使い、単体でも動きます（`uv run python tests/demo_run.py OUT && uv run wireskein verify OUT`） |
+| `test_degrade.py` | `tools/degrade.py`: 取り込みデータから劣化させたテストデータを、そのシードから同じように作り直せること |
+| `demo_run.py` | 不具合を仕込んだ、記録したテスト実行を合成します。`test_verify.py` が使い、単体でも動きます（`uv run python tests/demo_run.py OUT && uv run wireskein verify OUT`） |
 
 推定がどれだけ正しいか（正解付きのコーパスでの正答率）は、ここではなく [eval/](../eval/README.ja.md) で測ります。
 
