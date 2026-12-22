@@ -50,6 +50,20 @@ pub fn read(bytes: &[u8]) -> Result<Capture, String> {
     read_from(Cursor::new(bytes))
 }
 
+/// The bytes a sample of its logic lines takes in a session (`unitsize`: line k of the device at bit k), as its
+/// metadata says; none said: one.
+pub fn unit_bytes<R: Read + std::io::Seek>(r: R) -> Result<usize, String> {
+    let mut z = zip::ZipArchive::new(r).map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    z.by_name("metadata")
+        .map_err(|e| e.to_string())?
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    let md = metadata(&text);
+    let n = md.get("device 1").and_then(|d| d.get("unitsize"));
+    Ok(n.and_then(|v| v.parse().ok()).unwrap_or(1))
+}
+
 /// A sigrok session read from a reader (a file on disk: its chunks decompressed as they are read).
 pub fn read_from<R: Read + std::io::Seek>(r: R) -> Result<Capture, String> {
     let mut z = zip::ZipArchive::new(r).map_err(|e| e.to_string())?;

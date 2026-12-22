@@ -14,17 +14,22 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
     self, Caps, Ctl, Device, Driver, Found, Hold, LineCap, MemoryCaps, Open, Progress, RateLimit, Stage, StreamCaps,
     Thresholds,
 };
+use wireskein_capture::flow::{Flow, Shape};
 use wireskein_capture::ratio::Ratio;
-use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Loss, Mode, Request, Result};
+use wireskein_capture::spool::{Format, Spool, SpoolWorker};
+use wireskein_capture::stream::{self, Chunk, Until};
+use wireskein_capture::tally::{Taker, Tally};
+use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Keep, Loss, Mode, Request, Result};
 
 /// The name a sigrok-cli on PATH is known by.
 pub const PATH_TOOL: &str = "sigrok-cli";
@@ -251,7 +256,7 @@ pub fn with_cli(address: &str, cli: Option<&str>) -> String {
 
 /// A tool's process, its output taken in full, ended after `limit` (killed: Error::Timeout).
 fn run(tool: &Tool, args: &[String], limit: Duration) -> Result<(bool, String, String)> {
-    let mut child = spawn(tool, args)?;
+    let mut child = spawn(tool, args, Stdio::null())?;
     let out = child.stdout.take();
     let err = child.stderr.take();
     let read = |r: Option<std::process::ChildStdout>| {
@@ -295,10 +300,10 @@ fn run(tool: &Tool, args: &[String], limit: Duration) -> Result<(bool, String, S
     ))
 }
 
-fn spawn(tool: &Tool, args: &[String]) -> Result<Child> {
+fn spawn(tool: &Tool, args: &[String], stdin: Stdio) -> Result<Child> {
     Command::new(&tool.path)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -807,8 +812,8 @@ pub fn caps_of(s: &Shown, known: Known) -> Caps {
             }),
         ),
     };
-    // taken until stopped (`--continuous`): sigrok-cli ends its file on an interrupt, which only Unix can send it
-    // (elsewhere it could only be killed, whatever that leaves of the file)
+    // taken until stopped (`--continuous`): sigrok-cli ends its file on a key, which it takes from a pipe on Unix
+    // (on Windows from a console, not tried: it could only be killed, whatever that leaves of the file)
     let modes = if known.keeps == Keeps::Live && s.continuous && cfg!(unix) {
         vec![Mode::OneShot, Mode::Stream]
     } else {
@@ -851,8 +856,8 @@ pub fn analog_among(req: &Request, s: &Shown) -> Request {
 /// change of 8 bytes every other sample).
 const HELD_BYTES: f64 = 4.0;
 
-/// The command line of one capture into `out`.
-pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<Vec<String>> {
+/// The command line of one capture into the .sr `out` (None: its logic samples as they are, on its output).
+pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: Option<&Path>) -> Result<Vec<String>> {
     let mut a: Vec<String> = vec![
         "-d".into(),
         spec.into(),
@@ -900,12 +905,15 @@ pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<
             .ok_or_else(|| Error::Value(format!("trigger {kind}: rise, fall, both, high or low")))?;
         a.extend(["-t".into(), format!("{id}={code}"), "-w".into()]);
     }
-    a.extend([
-        "-O".into(),
-        "srzip".into(),
-        "-o".into(),
-        out.to_string_lossy().into_owned(),
-    ]);
+    match out {
+        Some(p) => a.extend([
+            "-O".into(),
+            "srzip".into(),
+            "-o".into(),
+            p.to_string_lossy().into_owned(),
+        ]),
+        None => a.extend(["-O".into(), "binary".into()]),
+    }
     Ok(a)
 }
 
@@ -933,8 +941,14 @@ pub fn bits_of(initial: u8, edges: &[i64], n: u64) -> Vec<u8> {
     out
 }
 
-/// Sends the process a stop it ends cleanly on (sigrok-cli writes what it took on SIGINT); elsewhere, kills it.
-fn interrupt(child: &mut Child) {
+/// Ends sigrok-cli with what it took: a key where it waits for one (`--continuous`: its last samples written too),
+/// else SIGINT (it dies of it, the file there up to what it had written; elsewhere than on Unix, killed).
+fn interrupt(child: &mut Child, key: &mut Option<std::process::ChildStdin>) {
+    if let Some(mut k) = key.take()
+        && k.write_all(b"q").is_ok()
+    {
+        return;
+    }
     #[cfg(unix)]
     {
         let _ = rustix::process::kill_process(rustix::process::Pid::from_child(child), rustix::process::Signal::INT);
@@ -978,10 +992,16 @@ impl Device for SigrokDevice {
             ));
         }
         let shown = self.shown.clone().unwrap();
+        if req.mode == Mode::Stream && req.analog.is_empty() {
+            return self.stream(req, ctl, &shown);
+        }
         let dir = tempdir()?;
         let out = dir.join("c.sr");
-        let args = capture_args(&self.spec, &shown, req, &out)?;
-        let mut child = spawn(&self.tool, &args)?;
+        let args = capture_args(&self.spec, &shown, req, Some(&out))?;
+        // `--continuous` runs until a key comes, and /dev/null counts as one at once: a pipe held open here
+        let keyed = args.iter().any(|a| a == "--continuous");
+        let mut child = spawn(&self.tool, &args, if keyed { Stdio::piped() } else { Stdio::null() })?;
+        let mut key = child.stdin.take();
         let so = child.stdout.take();
         let out_text = std::thread::spawn(move || {
             let mut s = String::new();
@@ -1011,6 +1031,7 @@ impl Device for SigrokDevice {
         let mut stopped_at = None;
         let mut stopped = false;
         let mut timed_out = false;
+        let mut asked_again = false;
         let status = loop {
             if let Some(s) = child.try_wait().map_err(|e| Error::Io(e.to_string()))? {
                 break s;
@@ -1019,7 +1040,12 @@ impl Device for SigrokDevice {
             if ctl.stopped() && !stopped {
                 stopped = true;
                 stopped_at = Some(el);
-                interrupt(&mut child);
+                interrupt(&mut child, &mut key);
+            }
+            // (a key not taken: interrupted)
+            if keyed && !asked_again && stopped_at.is_some_and(|s| el > s + 10.0) {
+                asked_again = true;
+                interrupt(&mut child, &mut None);
             }
             // (a stream stopped: its file ended within the time it took to come, and some)
             if el
@@ -1030,7 +1056,7 @@ impl Device for SigrokDevice {
                 if !stopped {
                     stopped = true;
                     timed_out = true;
-                    interrupt(&mut child);
+                    interrupt(&mut child, &mut key);
                 } else {
                     let _ = child.kill();
                 }
@@ -1212,6 +1238,261 @@ impl Device for SigrokDevice {
     }
 }
 
+/// The samples of the short capture that says how many bytes one takes.
+const UNIT_SAMPLES: u64 = 1000;
+/// How long a stream asked to stop may take: by its key, then by an interrupt, seconds (then killed).
+const STOP_S: (f64, f64) = (2.0, 4.0);
+
+impl SigrokDevice {
+    /// The bytes a sample takes in this device's logic data with these lines (an FX2: 2 with a line past D7), which
+    /// raw samples do not say: a short capture's .sr does.
+    fn unit_bytes(&self, shown: &Shown, req: &Request) -> Result<usize> {
+        let mut q = Request::new(req.channels.clone(), req.rate_hz, UNIT_SAMPLES);
+        q.threshold_v = req.threshold_v;
+        let dir = tempdir()?;
+        let out = dir.join("unit.sr");
+        let got = capture_args(&self.spec, shown, &q, Some(&out)).and_then(|args| {
+            let limit = UNIT_SAMPLES as f64 / req.rate_hz.max(1) as f64 + OPEN_S;
+            run(&self.tool, &args, Duration::from_secs_f64(limit))
+        });
+        let unit = std::fs::File::open(&out)
+            .map_err(|e| e.to_string())
+            .and_then(wireskein_io::sr::unit_bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (_, _, err) = got?;
+        match unit {
+            Ok(n @ 1..=8) => Ok(n),
+            Ok(n) => Err(Error::Runtime(format!(
+                "{}: a sample of {n} bytes: up to 8 read",
+                self.tool.name
+            ))),
+            Err(e) => Err(Error::Runtime(format!(
+                "{} failed: {}",
+                self.tool.name,
+                if err.trim().is_empty() { &e } else { err.trim() }
+            ))),
+        }
+    }
+
+    /// A stream of logic lines: sigrok-cli's raw samples taken from its output as they come, through the spool as any
+    /// streaming device's. (Not a .sr: sigrok-cli writes the whole zip again for each packet it adds, slower the
+    /// longer it runs - its demo at 12 MS/s falls behind within 5 s, and then does not take the key that ends it.)
+    fn stream(&self, req: &Request, ctl: &Ctl, shown: &Shown) -> Result<Acquired> {
+        let positions: Vec<usize> = req
+            .channels
+            .iter()
+            .map(|(_, id)| {
+                let k = shown.logic.iter().position(|l| l == id);
+                k.ok_or_else(|| Error::Value(format!("{id}: no such line on this device")))
+            })
+            .collect::<Result<_>>()?;
+        let width = 8 * self.unit_bytes(shown, req)?;
+        if let Some(k) = positions.iter().find(|k| **k >= width) {
+            return Err(Error::Runtime(format!(
+                "{}: samples of {width} bits, line {} not in them",
+                self.tool.name, shown.logic[*k]
+            )));
+        }
+        let dir = match req.keep {
+            Keep::Losses => None,
+            Keep::All => {
+                let base = req.spool_dir.clone().unwrap_or_else(std::env::temp_dir);
+                Some(stream::temp_dir(&base, ".wireskein-sigrok-stream-")?)
+            }
+        };
+        let got = self.stream_into(req, ctl, shown, (width, positions), dir.as_deref());
+        if let (Err(_), Some(d)) = (&got, &dir) {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        got
+    }
+
+    fn stream_into(
+        &self,
+        req: &Request,
+        ctl: &Ctl,
+        shown: &Shown,
+        (width, positions): (usize, Vec<usize>),
+        dir: Option<&Path>,
+    ) -> Result<Acquired> {
+        let nothing = || Error::Runtime(format!("{}: stopped before it wrote anything", self.tool.name));
+        if ctl.stopped() {
+            return Err(nothing());
+        }
+        let args = capture_args(&self.spec, shown, req, None)?;
+        // `--continuous` runs until a key comes, and /dev/null counts as one at once: a pipe held open here
+        let keyed = req.duration().is_none();
+        let mut child = spawn(&self.tool, &args, if keyed { Stdio::piped() } else { Stdio::null() })?;
+        let mut key = child.stdin.take();
+        let mut out = child.stdout.take().expect("piped");
+        let mut err = child.stderr.take().expect("piped");
+        let err = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = err.read_to_string(&mut s);
+            s
+        });
+        let names: Vec<String> = req.channels.iter().map(|(n, _)| n.clone()).collect();
+        let flow = Arc::new(Flow::new(Shape::from_env()));
+        let (inlet, outlet) = stream::pipe(flow.clone());
+        let taker = match dir {
+            None => Taker::Tally(Tally::new(names, Some(width), req.on_loss_stop)),
+            Some(d) => Taker::Spool(
+                SpoolWorker::start_with(
+                    Spool::new(
+                        names,
+                        positions.iter().map(|&k| k as u16).collect(),
+                        (req.rate_hz, 1),
+                        Format::Packed { width, positions },
+                        req.on_loss_stop,
+                        Some(d),
+                    ),
+                    flow.clone(),
+                )
+                // nothing dropped here: a host behind makes sigrok-cli wait, which says so itself
+                .waits(),
+            ),
+        };
+        let begun = Arc::new(AtomicBool::new(false));
+        let begun_in = begun.clone();
+        let reader = std::thread::spawn(move || {
+            let mut at = 0u64;
+            loop {
+                let mut data = vec![0u8; 256 << 10];
+                let n = match out.read(&mut data) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                begun_in.store(true, Ordering::SeqCst);
+                data.truncate(n);
+                if !inlet.put(Chunk { at, data }) {
+                    break;
+                }
+                at += n as u64;
+            }
+        });
+        // the process: ended when the capture is, or when nothing comes (its trigger, its device)
+        let stop = ctl.stop_flag();
+        let wait_s = OPEN_S + req.timeout_s.max(1.0);
+        let guard = std::thread::spawn(move || {
+            let t0 = Instant::now();
+            let mut asked: Option<f64> = None;
+            let (mut again, mut late) = (false, false);
+            loop {
+                match child.try_wait() {
+                    Ok(None) => {}
+                    Ok(Some(s)) => return (s.code(), late),
+                    Err(_) => return (None, late),
+                }
+                let el = t0.elapsed().as_secs_f64();
+                match asked {
+                    None => {
+                        late = !begun.load(Ordering::SeqCst) && el > wait_s;
+                        if late || stop.load(Ordering::SeqCst) {
+                            asked = Some(el);
+                            interrupt(&mut child, &mut key);
+                        }
+                    }
+                    Some(s) if el > s + STOP_S.1 => {
+                        let _ = child.kill();
+                    }
+                    Some(s) if el > s + STOP_S.0 && !again => {
+                        again = true;
+                        interrupt(&mut child, &mut None);
+                    }
+                    _ => {}
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let until = Until {
+            deadline: None,
+            of_bytes: req
+                .duration()
+                .map(|d| (d * req.rate_hz as f64) as u64 * (width / 8) as u64),
+            stage: Stage::Taking,
+            on_loss_stop: req.on_loss_stop,
+        };
+        let got = stream::collect(&outlet, taker, &until, ctl, || None);
+        // (an error of the spool's: nobody reads any more, the process is ended too)
+        if got.is_err() {
+            ctl.stop();
+        }
+        drop(outlet);
+        let _ = reader.join();
+        let (code, late) = guard.join().unwrap_or((None, false));
+        let err = err.join().unwrap_or_default();
+        let (got, err) = (got?, err.trim());
+        let samples = got.bytes / (width / 8) as u64;
+        if samples == 0 {
+            return Err(match (late, &req.trigger) {
+                (true, Some(_)) => Error::Timeout(format!(
+                    "{}: no trigger came in {} s (--timeout)",
+                    self.tool.name, req.timeout_s
+                )),
+                (true, None) => Error::Timeout(format!("{}: no samples came in {wait_s} s", self.tool.name)),
+                _ if ctl.stopped() => nothing(),
+                _ => Error::Runtime(format!(
+                    "{} failed ({}): {}",
+                    self.tool.name,
+                    code.map_or("killed".into(), |c| c.to_string()),
+                    if err.is_empty() { "no samples came" } else { err }
+                )),
+            });
+        }
+        let mut lost = got.lost;
+        // it ends when it is stopped; one that ended by itself before (its device gone, or behind) lost the rest
+        let asked = req.duration().map_or(f64::INFINITY, |d| d * req.rate_hz as f64);
+        if !ctl.stopped() && (samples as f64) < asked * 0.99 {
+            let mut l = Loss::new(
+                got.parts.len() as i64 - 1,
+                format!(
+                    "{} ended by itself after {samples} samples{}",
+                    self.tool.name,
+                    if err.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {err}")
+                    }
+                ),
+                true,
+            );
+            l.at_tick = got.tally.is_some().then_some(samples as i64);
+            lost.push(l);
+        }
+        let mut meta = Map::new();
+        let pc: Map<String, Value> = req.channels.iter().map(|(n, id)| (n.clone(), json!(id))).collect();
+        meta.insert("probe_channels".into(), Value::Object(pc));
+        let mut probe = self.facts();
+        probe.insert("command".into(), json!(args));
+        if !err.is_empty() {
+            probe.insert("stderr".into(), json!(err));
+        }
+        if let Some(v) = req.threshold_v {
+            probe.insert("threshold_v".into(), json!(v));
+        }
+        meta.insert("probe".into(), Value::Object(probe));
+        meta.insert(
+            "stream".into(),
+            json!({"duration_s": req.duration(), "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
+                   "frames": got.chunks, "bytes": got.bytes, "read_s": (got.read_s * 1000.0).round() / 1000.0,
+                   "stopped": got.stopped, "keep": req.keep.name(), "flow": flow.report()}),
+        );
+        if let Some(t) = got.tally {
+            meta.insert("tally".into(), t);
+        }
+        Ok(Acquired {
+            tick_hz: (req.rate_hz, 1),
+            channels: got.parts.first().map(|p| p.channels.clone()).unwrap_or_default(),
+            meta,
+            parts: Some(got.parts),
+            lost,
+            layout: "timeline".into(),
+            temp_dir: dir.map(Path::to_path_buf),
+            samples: None,
+        })
+    }
+}
+
 fn tempdir() -> Result<PathBuf> {
     let base = std::env::temp_dir();
     for k in 0..1000u32 {
@@ -1345,7 +1626,7 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         req.pretrigger = Some(250);
         req.threshold_v = Some(1.0);
         caps_of(&s, known("demo")).check(&req).unwrap();
-        let a = capture_args("wch-ch32h417-libusb", &s, &req, Path::new("o.sr")).unwrap();
+        let a = capture_args("wch-ch32h417-libusb", &s, &req, Some(Path::new("o.sr"))).unwrap();
         let j = a.join(" ");
         assert!(j.contains("samplerate=4000000"), "{j}");
         assert!(j.contains("voltage_threshold=1.00-1.00"), "{j}");
@@ -1381,7 +1662,7 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         );
         caps_of(&s, known("demo")).check(&r).unwrap();
         assert!(caps_of(&s, known("demo")).check(&req).is_err());
-        let a = capture_args("demo", &s, &r, Path::new("o.sr")).unwrap().join(" ");
+        let a = capture_args("demo", &s, &r, Some(Path::new("o.sr"))).unwrap().join(" ");
         assert!(a.contains("-C D0,A1,A0,A2"), "{a}");
         let only_logic = Request::new(vec![("CLK".into(), "D0".into())], 1_000_000, 1000);
         assert_eq!(analog_among(&only_logic, &s).channels, only_logic.channels);
@@ -1449,8 +1730,9 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         assert_eq!(got.meta["probe"]["sigrok_cli"], json!("sigrok-cli"));
     }
 
-    /// A sigrok-cli stood in for by a script: it takes until it is interrupted, then writes the .sr made before (D0
-    /// and D1 clocks, `n` samples); with `--samples` or `alone` it ends by itself.
+    /// A sigrok-cli stood in for by a script: with `--continuous` it takes until its input has something to read (a
+    /// key; at once from /dev/null, as sigrok-cli 0.7.2 does); its samples (D0 and D1 clocks, `n` of them) on its output,
+    /// the half of them at its end, or in the .sr made before; with `--samples` or `alone` it ends by itself.
     #[cfg(unix)]
     fn stand_in(name: &str, n: usize, alone: bool) -> (PathBuf, SigrokDevice) {
         use std::io::Write;
@@ -1472,17 +1754,24 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         }
         z.finish().unwrap();
         let cli = dir.join("sigrok-cli");
-        // (Python: a shell started with SIGINT ignored, as in the background, cannot take it back)
         let text = format!(
             "#!/usr/bin/env python3\n\
-             import shutil, signal, sys, time\n\
+             import select, shutil, sys\n\
              dir = '{}'\n\
-             def end(*_):\n    shutil.copy(dir + '/made.sr', sys.argv[-1])\n    sys.exit(0)\n\
-             signal.signal(signal.SIGINT, end)\n\
+             def key(s):\n    return select.select([sys.stdin], [], [], s)[0]\n\
+             raw = 'binary' in sys.argv\n\
+             bits = bytes(k & 3 for k in range({n}))\n\
+             def end():\n\
+             \x20   if not raw:\n        shutil.copy(dir + '/made.sr', sys.argv[-1])\n\
+             \x20   else:\n        sys.stdout.buffer.write(bits[{n} // 2:])\n        sys.stdout.flush()\n\
+             \x20   sys.exit(0)\n\
              open(dir + '/args', 'w').write(' '.join(sys.argv[1:]))\n\
-             open(dir + '/began', 'w')\n\
+             if raw:\n    sys.stdout.buffer.write(bits[:{n} // 2])\n    sys.stdout.flush()\n\
              if '--samples' in sys.argv or {}:\n    end()\n\
-             while True:\n    time.sleep(0.02)\n",
+             if key(0):\n    sys.exit(0)\n\
+             open(dir + '/began', 'w')\n\
+             key(None)\n\
+             end()\n",
             dir.display(),
             if alone { "True" } else { "False" },
         );
@@ -1500,6 +1789,58 @@ Supported configuration options across all channel groups:\n    continuous: on, 
             }),
         };
         (dir, dev)
+    }
+
+    /// The sigrok-cli of this computer, its demo device (no hardware): a stream until stopped, at a rate its .sr
+    /// falls behind at, ends at once when stopped with all it took; lines past the first byte in 2-byte samples.
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "needs sigrok-cli"]
+    fn sigrok_cli_s_demo_is_taken_until_stopped() {
+        let mut dev = SigrokDevice {
+            tool: Tool::new(Path::new(PATH_TOOL), None),
+            spec: "demo:logic_channels=16:analog_channels=0".into(),
+            shown: None,
+        };
+        let mut q = Request::new(
+            vec![("A".into(), "D0".into()), ("B".into(), "D9".into())],
+            12_000_000,
+            0,
+        );
+        q.mode = Mode::Stream;
+        q.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
+        let ctl = Ctl::new();
+        let (c2, asked) = (ctl.clone(), Arc::new(Mutex::new(None)));
+        let a2 = asked.clone();
+        let ctl2 = ctl.clone().hearing(move |p| {
+            if p.elapsed_s > 8.0 && !c2.stopped() {
+                *a2.lock().unwrap() = Some(Instant::now());
+                c2.stop();
+            }
+        });
+        let a = dev.capture(&q, &ctl2).unwrap();
+        let took = asked.lock().unwrap().unwrap().elapsed().as_secs_f64();
+        let p = a.all_parts();
+        let n = p[0].samples.unwrap();
+        println!(
+            "{n} samples, ended {took:.2} s after the stop, {:?}, {}",
+            a.lost, a.meta["stream"]
+        );
+        assert!(
+            p.len() == 1 && a.lost.is_empty() && n > 85_000_000 && n < 100_000_000,
+            "{n}"
+        );
+        a.discard();
+        // a length of its own
+        (q.rate_hz, q.duration_s) = (1_000_000, Some(1.5));
+        let a = dev.capture(&q, &Ctl::new()).unwrap();
+        let n = a.all_parts()[0].samples.unwrap();
+        assert!(
+            a.lost.is_empty() && (1_480_000..1_600_000).contains(&n),
+            "{n} {:?}",
+            a.lost
+        );
+        a.discard();
     }
 
     /// Until stopped: sigrok-cli runs open-ended, a stop ends it with what it took, and that is no loss; one that
@@ -1521,7 +1862,23 @@ Supported configuration options across all channel groups:\n    continuous: on, 
             }
         });
         let a = dev.capture(&q, &ctl2).unwrap();
-        assert_eq!((a.samples, a.lost.len()), (Some(4000), 0), "{:?}", a.lost);
+        // every sample, those written at its end too, each line its bit
+        let all = |a: &Acquired| {
+            let p = a.all_parts();
+            assert_eq!(
+                (p.len(), p[0].samples, a.lost.len()),
+                (1, Some(4000), 0),
+                "{:?}",
+                a.lost
+            );
+            for (k, c) in p[0].channels.iter().enumerate() {
+                let Chan::Bits { data, .. } = c else { panic!("bits") };
+                let b = data.bytes().unwrap();
+                assert!((0..4000).all(|j| (b[j / 8] >> (j % 8)) & 1 == (j >> k) as u8 & 1));
+            }
+        };
+        all(&a);
+        a.discard();
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--continuous") && !args.contains("--samples"), "{args}");
         // the memory it would take read back over what there is: ended the same way
@@ -1532,7 +1889,8 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         let ctl = Ctl::new().with_room(std::sync::Arc::new(room));
         let a = dev.capture(&q, &ctl).unwrap();
         assert_eq!(ctl.ended(), Some(wireskein_capture::room::Full::Memory));
-        assert_eq!((a.samples, a.lost.len()), (Some(4000), 0));
+        all(&a);
+        a.discard();
         let _ = std::fs::remove_dir_all(&dir);
 
         // its device gone: it ends by itself
