@@ -567,3 +567,38 @@ fn a_stream_stopped_or_out_of_room_is_kept_whole() {
     assert!(got.doc.losses.is_empty() && got.doc.n_ticks > 0);
     assert_eq!(s.capture.run.as_ref().unwrap().ended(), None);
 }
+
+/// A device whose lines go together in sets (a CH32's ports): the first lines chosen are of one, the capture of a mix
+/// is refused on its lines, and where a stream takes them the stream does.
+#[test]
+fn lines_of_different_sets_are_not_taken_together() {
+    let set = |r: std::ops::Range<usize>| r.map(|k| format!("D{k}")).collect::<Vec<_>>();
+    let mut caps = Caps {
+        lines: lines(16),
+        memory: Some(MemoryCaps {
+            limits: limits(&[(8, 100_000)]),
+            bytes: Some(8192),
+            together: vec![set(0..4), set(4..16)],
+            ..Default::default()
+        }),
+        modes: vec![Mode::OneShot],
+        ..Default::default()
+    };
+    let on = |r: std::ops::Range<usize>| taking_by_hand(r, CaptureMode::OneShot);
+    assert_eq!(caps.apart(Mode::OneShot, ["D3", "D4"].into_iter()), Some(("D3", "D4")));
+    assert_eq!(caps.apart(Mode::OneShot, ["D4", "D15"].into_iter()), None);
+    let mix = Settings {
+        source: "demo:buses".into(),
+        ..on(2..6)
+    };
+    let e = wireskein_view::capture::request_of(&mix, Some(&caps), wireskein_view::Lang::En).unwrap_err();
+    assert_eq!(e.field, wireskein_view::capture::Field::Lines, "{}", e.text);
+    caps.stream = Some(StreamCaps {
+        limits: limits(&[(16, 10 * M)]),
+        ..Default::default()
+    });
+    caps.modes.push(Mode::Stream);
+    let t = triggered(on(2..6));
+    let t = Settings { how: How::Auto, ..t };
+    assert_eq!(taking(&t, &caps, None, How::Auto).unwrap().mode, CaptureMode::Stream);
+}

@@ -1021,14 +1021,23 @@ pub fn capture_name(source: &str, n: u64) -> String {
 /// one).
 pub const FIRST_LINES: usize = 8;
 /// A device's first `n` lines (its `of` lines at most to choose from): of one that streams only some of its lines, the
-/// first of those (its fast inputs); all of them asked for, all.
+/// first of those (its fast inputs); of one that does not take the first `n` together, the first of a set it does; all
+/// of them asked for, all.
 fn first_lines(c: &wireskein_capture::driver::Caps, of: usize, n: usize) -> Vec<String> {
     let fast = c.stream.as_ref().map_or(&[][..], |s| &s.lines[..]);
     if n < of && fast.len() >= n {
         return fast.iter().take(n).cloned().collect();
     }
-    let logic = c.lines.iter().filter(|l| !l.analog);
-    logic.take(n).map(|l| l.id.clone()).collect()
+    let logic: Vec<String> = c.lines.iter().filter(|l| !l.analog).map(|l| l.id.clone()).collect();
+    let first = &logic[..n.min(logic.len())];
+    if n < of
+        && let Some(m) = c.modes.first()
+        && c.apart(*m, first.iter().map(|l| l.as_str())).is_some()
+        && let Some(set) = c.together(*m).iter().find(|s| s.len() >= n)
+    {
+        return set.iter().take(n).cloned().collect();
+    }
+    first.to_vec()
 }
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
 pub fn rate_steps(max: u64) -> Vec<u64> {

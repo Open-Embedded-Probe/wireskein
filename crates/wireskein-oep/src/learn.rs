@@ -111,6 +111,69 @@ impl Declared {
     }
 }
 
+/// The channels of a function that go in one plan, in sets, where not any do: which go together is the function's own
+/// rule (oep-if-plan §2.1; a CH32's sampler reads the pins of one port) and not in its describe, so pairs of them are
+/// planned. A pair refused as not supported is of two sets; a line refused otherwise (its pin in use) is in none.
+/// The first and the last taken together: any are (empty). Nothing is left planned.
+pub fn together(h: &mut Host, d: &Declared) -> Result<Vec<Vec<u16>>, Error> {
+    let chans = d.channels();
+    if d.most < 2 || chans.len() < 2 {
+        return Ok(vec![]);
+    }
+    // Some(whether the plan of these is taken), None: refused for another reason, or no roles for them
+    let takes = |h: &mut Host, on: &[u16]| -> Result<Option<bool>, Error> {
+        let mut plan: Vec<(u16, u8, u16)> = vec![];
+        for ch in on {
+            let free = |r: &u8| plan.iter().all(|p| p.1 != *r);
+            let Some((role, _)) = d.roles.iter().find(|(r, c)| free(r) && c.contains(ch)) else {
+                return Ok(None);
+            };
+            plan.push((d.fn_, *role, *ch));
+        }
+        match h.plan_apply(&plan) {
+            Ok(()) => Ok(Some(true)),
+            Err(Error::Rejected(msg::UNSUPPORTED, _)) => Ok(Some(false)),
+            Err(Error::Rejected(..)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    let mut sets: Vec<Vec<u16>> = vec![];
+    let got = (|| -> Result<(), Error> {
+        // (a pin in use says nothing of the others)
+        let mut at = 0;
+        while takes(h, &chans[at..=at])? != Some(true) {
+            at += 1;
+            if at + 1 >= chans.len() {
+                return Ok(());
+            }
+        }
+        if takes(h, &[chans[at], chans[chans.len() - 1]])? == Some(true) {
+            return Ok(());
+        }
+        sets.push(vec![chans[at]]);
+        'line: for &ch in &chans[at + 1..] {
+            // the set found last first: a port's lines follow each other
+            for k in (0..sets.len()).rev() {
+                match takes(h, &[sets[k][0], ch])? {
+                    Some(true) => {
+                        sets[k].push(ch);
+                        continue 'line;
+                    }
+                    Some(false) => {}
+                    None => continue 'line,
+                }
+            }
+            if takes(h, &[ch])? == Some(true) {
+                sets.push(vec![ch]);
+            }
+        }
+        Ok(())
+    })();
+    let _ = h.plan_release(&[d.fn_]);
+    got?;
+    Ok(if sets.len() > 1 { sets } else { vec![] })
+}
+
 /// What the logic functions take together.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Takes {
@@ -410,6 +473,8 @@ mod tests {
         query: Option<Query>,
         /// GPIO0 to 31 it takes, a bit each
         pins: u32,
+        /// the lines of one plan are of one port of so many (0: any)
+        port: u16,
     }
 
     fn width(lines: u32) -> u32 {
@@ -433,6 +498,7 @@ mod tests {
                 (rate, if mode == 3 { 0 } else { bytes * 8 / w }, w, 8 << 20)
             }),
             pins: u32::MAX,
+            port: 0,
         }
     }
 
@@ -444,6 +510,7 @@ mod tests {
             trigger: (0b111, 59_999),
             query: None,
             pins: u32::MAX,
+            port: 0,
         }
     }
 
@@ -455,6 +522,7 @@ mod tests {
             trigger: (0b1, 0),
             query: Some(|_, rate, lines, _| (rate, 0, if lines > 8 { 16 } else { 8 }, 229_376)),
             pins: 0xFFFF_0000,
+            port: 0,
         }
     }
 
@@ -515,7 +583,16 @@ mod tests {
                 }
                 (1, host::OP_PLAN_APPLY) if refuse_plan => (msg::REJECTED, msg::UNAVAILABLE, vec![]),
                 (1, host::OP_PLAN_APPLY) => {
-                    planned = msg::split_tlvs(p).unwrap().len() as u32;
+                    let t = msg::split_tlvs(p).unwrap();
+                    let f = &fns[u16::from_le_bytes([t[0].1[0], t[0].1[1]]) as usize - 2];
+                    let ports = t
+                        .iter()
+                        .filter(|_| f.port > 0)
+                        .map(|(_, v)| u16::from_le_bytes([v[3], v[4]]) / f.port);
+                    if ports.clone().min() != ports.max() {
+                        return (msg::REJECTED, msg::UNSUPPORTED, vec![]);
+                    }
+                    planned = t.len() as u32;
                     ok(vec![])
                 }
                 (1, host::OP_PLAN_RELEASE) => {
@@ -688,6 +765,40 @@ mod tests {
         // one that only streams has neither a memory nor a trigger
         let c = caps_of(vec![uhsif()], nusb::Speed::Super);
         assert!(c.memory.is_none() && c.triggers.is_empty() && c.modes == [Mode::Stream]);
+    }
+
+    /// A CH32's sampler reads the pins of one port: which lines go together is asked of its plan, a mix refused before
+    /// anything is started, and said with what to choose from. One that takes any is asked once.
+    #[test]
+    fn the_lines_that_go_together_are_learned() {
+        let ports = Fn_ { port: 12, ..sampler() };
+        let c = caps_of(vec![ports, uhsif()], nusb::Speed::Super);
+        let sets = c.together(Mode::OneShot);
+        assert_eq!(sets.iter().map(|s| s.len()).collect::<Vec<_>>(), [12, 12, 8]);
+        assert_eq!((&*sets[1][0], &*sets[2][7]), ("GPIO12", "GPIO31"));
+        assert!(c.together(Mode::Stream).is_empty());
+        c.check_field(&req(8, 100_000, 1000, Mode::OneShot)).unwrap();
+        let mut r = req(3, 100_000, 1000, Mode::OneShot);
+        r.channels[2].1 = "GPIO30".into();
+        let e = c.check_field(&r).unwrap_err();
+        assert_eq!(e.field, Field::Lines);
+        assert!(
+            e.reason.contains("GPIO0 and GPIO30") && e.reason.contains(" / GPIO12 "),
+            "{}",
+            e.reason
+        );
+        assert!(!c.does(Mode::OneShot, ["GPIO0", "GPIO30"].into_iter()));
+        assert!(c.does(Mode::OneShot, ["GPIO24", "GPIO30"].into_iter()));
+        // any with any: two plans, and it let go
+        let (mut h, ops) = probe(vec![p4()], false);
+        let d = functions(&mut h, capture::NAME).remove(0);
+        ops.lock().unwrap().clear();
+        assert!(together(&mut h, &d).unwrap().is_empty());
+        let plans: Vec<u8> = ops.lock().unwrap().iter().filter(|o| o.0 == 1).map(|o| o.1).collect();
+        assert_eq!(plans, [host::OP_PLAN_APPLY, host::OP_PLAN_APPLY, host::OP_PLAN_RELEASE]);
+        // every plan refused for another reason (its pins in use): nothing is claimed
+        let (h, _) = probe(vec![Fn_ { port: 12, ..sampler() }], true);
+        assert!(OepDevice::on(h).caps().unwrap().together(Mode::OneShot).is_empty());
     }
 
     /// A part bounded by its time (an ESP32's sampler: 0.2 s): as many samples as that is at the rate.

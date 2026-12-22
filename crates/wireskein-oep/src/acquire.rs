@@ -2928,6 +2928,29 @@ impl Held {
         if let Some(m) = &mut out.takes.memory {
             m.lines = kept;
         }
+        // the lines that go together, of a way of taking that one function does (over a slow link not asked: a capture
+        // refused says it)
+        if h.link.baud.is_none() {
+            let mut asked: BTreeMap<u16, Vec<Vec<String>>> = BTreeMap::new();
+            for streams in [true, false] {
+                let mut ds = logic
+                    .iter()
+                    .filter(|d| d.modes.iter().any(|(m, _)| (*m == Mode::Stream) == streams));
+                let (Some(d), None) = (ds.next(), ds.next()) else {
+                    continue;
+                };
+                let sets = asked.entry(d.fn_).or_insert_with(|| {
+                    let sets = learn::together(h, d).unwrap_or_default();
+                    let ids = |s: &Vec<u16>| s.iter().filter_map(|c| names.get(c).cloned()).collect();
+                    sets.iter().map(ids).collect()
+                });
+                match (&mut out.takes.stream, &mut out.takes.memory) {
+                    (Some(s), _) if streams => s.together = sets.clone(),
+                    (_, Some(m)) if !streams => m.together = sets.clone(),
+                    _ => {}
+                }
+            }
+        }
         for (m, _) in analog.iter().flat_map(|d| &d.modes) {
             if !out.takes.modes.contains(m) {
                 out.takes.modes.push(*m);

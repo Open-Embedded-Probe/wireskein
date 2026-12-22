@@ -132,6 +132,9 @@ pub fn max_rate(limits: &[RateLimit], lines: usize) -> Option<u64> {
 pub struct StreamCaps {
     /// the lines it streams, by their ids (empty: any of the device's)
     pub lines: Vec<String>,
+    /// the lines that go together, where not any do (a CH32's sampler reads one port at a time): two of different sets
+    /// are not taken at once; a line in none is not known of (empty: any with any)
+    pub together: Vec<Vec<String>>,
     pub limits: Vec<RateLimit>,
     /// the slowest it takes (0: none known)
     pub min_hz: u64,
@@ -167,6 +170,9 @@ impl StreamCaps {
 pub struct MemoryCaps {
     /// the lines it keeps in it, by their ids (empty: any of the device's)
     pub lines: Vec<String>,
+    /// the lines that go together, where not any do (a CH32's sampler reads one port at a time): two of different sets
+    /// are not taken at once; a line in none is not known of (empty: any with any)
+    pub together: Vec<Vec<String>>,
     pub limits: Vec<RateLimit>,
     /// the slowest it takes (0: none known)
     pub min_hz: u64,
@@ -386,10 +392,37 @@ impl Caps {
             _ => &[],
         }
     }
+    /// The sets of lines a capture in `mode` takes together (empty: any with any).
+    pub fn together(&self, mode: Mode) -> &[Vec<String>] {
+        match (&self.stream, &self.memory) {
+            (Some(s), _) if self.live(mode) => &s.together,
+            (_, Some(m)) if !self.live(mode) => &m.together,
+            _ => &[],
+        }
+    }
+    /// Two of these lines that a capture in `mode` does not take at once.
+    pub fn apart<'a>(&self, mode: Mode, on: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+        let sets = self.together(mode);
+        let mut first: Option<(&str, usize)> = None;
+        for id in on {
+            let Some(k) = sets.iter().position(|s| s.iter().any(|l| l == id)) else {
+                continue;
+            };
+            match first {
+                Some((a, of)) if of != k => return Some((a, id)),
+                Some(_) => {}
+                None => first = Some((id, k)),
+            }
+        }
+        None
+    }
     /// Whether it does `mode` with these lines on.
-    pub fn does<'a>(&self, mode: Mode, mut on: impl Iterator<Item = &'a str>) -> bool {
+    pub fn does<'a>(&self, mode: Mode, on: impl Iterator<Item = &'a str>) -> bool {
         let of = self.lines_of(mode);
-        self.modes.contains(&mode) && (of.is_empty() || on.all(|id| of.iter().any(|l| l == id)))
+        let on: Vec<&str> = on.collect();
+        self.modes.contains(&mode)
+            && (of.is_empty() || on.iter().all(|id| of.iter().any(|l| l == id)))
+            && self.apart(mode, on.into_iter()).is_none()
     }
     /// The fastest a capture can go with `lines` lines on (`count`): what the device takes, and where the samples
     /// cross the link as they are taken, what the link carries.
@@ -493,6 +526,17 @@ impl Caps {
                     "{id}: this device does not take it in mode {} (the lines it takes so: {})",
                     req.mode.name(),
                     of.join(", ")
+                ),
+            ));
+        }
+        if let Some((a, b)) = self.apart(req.mode, req.channels.iter().map(|(_, id)| id.as_str())) {
+            let sets: Vec<String> = self.together(req.mode).iter().map(|s| s.join(" ")).collect();
+            return Err(Refused::new(
+                Field::Lines,
+                format!(
+                    "{a} and {b}: this device does not take them together in mode {} (choose from one of: {})",
+                    req.mode.name(),
+                    sets.join(" / ")
                 ),
             ));
         }
@@ -669,10 +713,10 @@ impl Caps {
             "lines": self.lines.iter().map(|l| json!({"id": l.id, "analog": l.analog})).collect::<Vec<_>>(),
             "from_first": self.from_first,
             "rates": self.rates,
-            "stream": self.stream.as_ref().map(|s| json!({"lines": s.lines, "limits": lim(&s.limits), "min_hz": s.min_hz, "bytes_per_s": s.bytes_per_s,
+            "stream": self.stream.as_ref().map(|s| json!({"lines": s.lines, "together": s.together, "limits": lim(&s.limits), "min_hz": s.min_hz, "bytes_per_s": s.bytes_per_s,
                                                            "sample_bits": s.sample_bits, "pretrigger": s.pretrigger,
                                                            "buffer_bytes": s.buffer_bytes})),
-            "memory": self.memory.as_ref().map(|m| json!({"lines": m.lines, "limits": lim(&m.limits), "min_hz": m.min_hz, "bytes": m.bytes,
+            "memory": self.memory.as_ref().map(|m| json!({"lines": m.lines, "together": m.together, "limits": lim(&m.limits), "min_hz": m.min_hz, "bytes": m.bytes,
                                                            "held": m.held.iter().map(|h| json!({
                                                                "mode": h.mode.name(), "trigger": h.trigger,
                                                                "lines": h.lines, "max_hz": h.max_hz,
