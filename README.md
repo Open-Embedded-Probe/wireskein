@@ -323,8 +323,9 @@ cd web && node tools/serve.mjs --files ../tests/data          # http://127.0.0.1
 The same GUI core in the browser: `crates/wireskein-view-wasm` wraps it with wasm-bindgen, its session runs in a Web
 Worker (jobs stepped between frames, frames first; made-up lines' summaries in workers of their own, analyze and
 decode in another), and the page (Solid, dockview,
-WebGPU or WebGL2) only draws the frames the core makes and sends it commands. It has the desktop app's elements where a
-browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
+WebGPU or WebGL2) only draws the frames the core makes and sends it commands. Its screen is laid out as the desktop
+app's (the same bar on the left, sides, details, bar at the top, menus and settings; on a phone's screen the bar at the
+foot and a side as a sheet), with its elements where a browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
 the buses found and their confidence, a second recording compared under the main one, the measurements table, every
 period with its histogram, the pattern search, a span typed in a view's bar, several recordings as tabs (a core worker
 each), a claim corrected and read again with its hints, terminals of the text read on a bus, the analysis exported
@@ -332,7 +333,7 @@ each), a claim corrected and read again with its hints, terminals of the text re
 list as CSV / JSON, the selected range as a .wireskein with its markers, the view as PNG). Recordings come from the
 file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
 in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.
-Capturing is in the desktop app.
+Capturing from a device is in the desktop app; here the demo device, made in the page, shows how it goes.
 `node tools/smoke.mjs` checks the built app in a headless Chrome. The built files are not in git.
 
 ## WireSkein files (.wireskein) and conversion
