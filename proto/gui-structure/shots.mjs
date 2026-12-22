@@ -7,7 +7,7 @@ const out = process.argv[2], url = "file://" + fileURLToPath(new URL("index.html
 const b = await pp.launch({ executablePath: process.env.CHROME || "google-chrome", args: ["--no-sandbox"], headless: true });
 const p = await b.newPage();
 p.on("pageerror", (e) => console.log("ERR", e.message));
-const S = [["a-view","v=a&s=view&sel=spi&b=list"],["a-capture","v=a&s=capture"],["a-run","v=a&s=run"],["a-settings","v=a&s=settings&set=files"],["b-capture","v=b&s=capture"],["b-view","v=b&s=view&sel=spi&b=list"],["c-view","v=c&s=view&sel=spi&b=list"],["c-capture","v=c&s=capture"]];
+const S = [["a-result","v=a&s=view&sel=spi"],["a-test","v=a&s=view&test=1"],["a-pop","v=a&s=view&pop=rate"],["a-chans","v=a&s=chans&sel=SCLK"],["a-capture","v=a&s=capture"],["a-settings","v=a&s=settings&set=files"],["b-capture","v=b&s=capture"],["b-view","v=b&s=view&sel=spi&b=list"],["c-view","v=c&s=view&sel=spi&b=list"],["c-capture","v=c&s=capture"]];
 for (const [w, h] of [[1366, 768], [1920, 1080]]) for (const [n, q] of S) {
   await p.setViewport({ width: w, height: h });
   await p.goto(`${url}?bare=1&${q}`);
