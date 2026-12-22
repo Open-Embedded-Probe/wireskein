@@ -114,7 +114,10 @@ impl Declared {
 /// The channels of a function that go in one plan, in sets, where not any do: which go together is the function's own
 /// rule (oep-if-plan §2.1; a CH32's sampler reads the pins of one port) and not in its describe, so pairs of them are
 /// planned. A pair refused as not supported is of two sets; a line refused otherwise (its pin in use) is in none.
-/// The first and the last taken together: any are (empty). Nothing is left planned.
+/// The first and the last taken together: any are (empty). The sets are taken not to overlap, and a line to go with a
+/// whole set when it goes with its first: so it is with every probe known, though no specification says so (a rule
+/// missed by this is said by the probe as the capture begins; a line of two sets would be refused with one of them).
+/// Nothing is left planned.
 pub fn together(h: &mut Host, d: &Declared) -> Result<Vec<Vec<u16>>, Error> {
     let chans = d.channels();
     if d.most < 2 || chans.len() < 2 {
@@ -783,7 +786,7 @@ mod tests {
         let e = c.check_field(&r).unwrap_err();
         assert_eq!(e.field, Field::Lines);
         assert!(
-            e.reason.contains("GPIO0 and GPIO30") && e.reason.contains(" / GPIO12 "),
+            e.reason.contains("GPIO0 and GPIO30") && e.reason.contains("GPIO0-GPIO11 / GPIO12-GPIO23 / GPIO24-GPIO31"),
             "{}",
             e.reason
         );

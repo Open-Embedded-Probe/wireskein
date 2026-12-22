@@ -366,6 +366,23 @@ pub struct Caps {
     pub extra: Map<String, Value>,
 }
 
+/// Line ids as they are read, those numbered one after the other as a run: "PA0-PA15 PB3".
+fn runs(ids: &[String]) -> String {
+    let split = |id: &str| -> Option<(String, u64)> {
+        let at = id.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        Some((id[..at].to_string(), id[at..].parse().ok()?))
+    };
+    let mut out: Vec<(&str, &str)> = vec![];
+    for id in ids {
+        match out.last_mut() {
+            Some((_, last)) if split(last).map(|(p, n)| (p, n + 1)) == split(id) && split(id).is_some() => *last = id,
+            _ => out.push((id, id)),
+        }
+    }
+    let said = |(a, b): &(&str, &str)| if a == b { a.to_string() } else { format!("{a}-{b}") };
+    out.iter().map(said).collect::<Vec<_>>().join(" ")
+}
+
 impl Caps {
     /// How many lines the ones on (by their ids) are to its limits: as many as they are, or up to the last of them
     /// (`from_first`).
@@ -530,7 +547,7 @@ impl Caps {
             ));
         }
         if let Some((a, b)) = self.apart(req.mode, req.channels.iter().map(|(_, id)| id.as_str())) {
-            let sets: Vec<String> = self.together(req.mode).iter().map(|s| s.join(" ")).collect();
+            let sets: Vec<String> = self.together(req.mode).iter().map(|s| runs(s)).collect();
             return Err(Refused::new(
                 Field::Lines,
                 format!(

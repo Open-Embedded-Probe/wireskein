@@ -281,7 +281,10 @@ pub fn taking(s: &Settings, caps: &Caps, known: Option<&KnownDevice>, how: How) 
     let on = || s.lines.iter().filter(|l| l.on).map(|l| l.id.as_str());
     let has = |m: Mode| caps.does(m, on());
     let trigger = s.trigger.is_some();
-    let stream = has(Mode::Stream) && caps.stream.is_some() && (s.soft.is_some() || !trigger || !has(Mode::OneShot));
+    // (a stream leaves the device's trigger unused: never gone over to for lines its one-shot does not take, which is
+    // said on the channels)
+    let waits = trigger && caps.modes.contains(&Mode::OneShot);
+    let stream = has(Mode::Stream) && caps.stream.is_some() && (s.soft.is_some() || !waits);
     let shot = has(Mode::OneShot) && s.soft.is_none();
     let mut t = Settings {
         how: How::Auto,

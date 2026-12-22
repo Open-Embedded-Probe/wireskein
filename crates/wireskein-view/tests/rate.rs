@@ -569,7 +569,8 @@ fn a_stream_stopped_or_out_of_room_is_kept_whole() {
 }
 
 /// A device whose lines go together in sets (a CH32's ports): the first lines chosen are of one, the capture of a mix
-/// is refused on its lines, and where a stream takes them the stream does.
+/// is refused on its lines, and where a stream takes them the stream does - not with a trigger, which it would leave
+/// unused.
 #[test]
 fn lines_of_different_sets_are_not_taken_together() {
     let set = |r: std::ops::Range<usize>| r.map(|k| format!("D{k}")).collect::<Vec<_>>();
@@ -598,7 +599,10 @@ fn lines_of_different_sets_are_not_taken_together() {
         ..Default::default()
     });
     caps.modes.push(Mode::Stream);
-    let t = triggered(on(2..6));
-    let t = Settings { how: How::Auto, ..t };
-    assert_eq!(taking(&t, &caps, None, How::Auto).unwrap().mode, CaptureMode::Stream);
+    let mode = |s: Settings| {
+        let s = Settings { how: How::Auto, ..s };
+        [How::Auto, How::Fine, How::Long].map(|how| taking(&s, &caps, None, how).unwrap().mode)
+    };
+    assert_eq!(mode(on(2..6)), [CaptureMode::Stream; 3]);
+    assert_eq!(mode(triggered(on(2..6))), [CaptureMode::OneShot; 3]);
 }
