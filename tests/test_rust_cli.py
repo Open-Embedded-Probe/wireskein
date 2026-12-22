@@ -652,7 +652,11 @@ def test_note_and_attach(tmp_path):
     assert ea == eb
     assert len([n for n in ea if n.startswith("notes/")]) == 4
     assert fileformat.notes(b)[2]["kind"] == "setup" and fileformat.attachments(b)["readme.txt"] == b"replaced"
-    assert _view(b) == _view(a)
+    va, vb = _view(a), _view(b)
+    assert vb[:5] == va[:5]
+    # the notes' times too: the two are written one after the other, at times in different seconds
+    assert [(n, TIME.sub('"time": "T"', str(v))) for n, v in vb[5]] == \
+        [(n, TIME.sub('"time": "T"', str(v))) for n, v in va[5]]
 
 
 @engine
