@@ -564,9 +564,13 @@ impl CaptureModel {
         note(text, warn)
     }
 
-    /// For the last capture, when it lost data: the rate to take it at instead (None: no loss, or nothing slower).
+    /// For the last capture, when it lost data: the rate to take it at instead, or that its link went (None: no loss,
+    /// or nothing slower).
     pub fn loss_advice(&self, lang: Lang) -> Option<String> {
         let r = self.run.as_ref()?;
+        if r.link_lost {
+            return Some(tr("cap.ended_link", lang).into());
+        }
         let to = r.try_rate?;
         let args = [
             ("rate", fmt_rate(r.settings.rate_hz as f64)),

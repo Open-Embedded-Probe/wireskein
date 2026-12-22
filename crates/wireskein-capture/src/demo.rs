@@ -27,7 +27,8 @@
 //! stream's one-shot starting where it comes (as the web's `crate::demo_now` does).
 //! - on purpose: `drop=K[,K...]` the device drops those chunks (a loss), `stall=MS` the spool's first job held
 //!   that long (a disk that stood still), `stall=drop` held until the device dropped a chunk and `stall=backlog:BYTES`
-//!   until the stream's backlog came to that (a stall that ends on what happened, not on the host's pace: a test's), `fail=K` the device stops in error after chunk K,
+//!   until the stream's backlog came to that (a stall that ends on what happened, not on the host's pace: a test's), `fail=K` the device stops in error after chunk K, `unplug=K` its connection is lost there
+//!   (`ended_by: link`),
 //!   `firmware=FILE` the device needs FILE sent at each open (found as a vendor's file would be: `find_firmware`),
 //!   `budget=MIB` the stream's budget (else `WIRESKEIN_CAPTURE_FLOW`'s), `disk=MBPS` the spool's writes paced at that
 //!   many MB/s (a disk slower than the stream: the reader drops what the spool cannot take, a loss on the host, §91)
@@ -81,6 +82,8 @@ pub struct Options {
     pub drop: Vec<u64>,
     pub stall: Option<DemoStall>,
     pub fail: Option<u64>,
+    /// that failure is its connection lost (`unplug=`)
+    pub unplug: bool,
     pub firmware: Option<String>,
     /// the stream's budget in MiB (None: WIRESKEIN_CAPTURE_FLOW's or the default)
     pub budget_mib: Option<u64>,
@@ -113,6 +116,7 @@ impl Default for Options {
             drop: vec![],
             stall: None,
             fail: None,
+            unplug: false,
             firmware: None,
             budget_mib: None,
             disk_mbps: None,
@@ -200,6 +204,7 @@ impl Options {
                     })
                 }
                 "fail" => o.fail = Some(count(k, v)?),
+                "unplug" => (o.fail, o.unplug) = (Some(count(k, v)?), true),
                 "firmware" => o.firmware = Some(v.to_string()),
                 "budget" => o.budget_mib = Some(count(k, v)?),
                 "disk" => {
@@ -214,7 +219,7 @@ impl Options {
                 _ => {
                     return Err(Error::Value(format!(
                         "demo: {k}: not an option (lines, type, max_rate, link, memory, buffer, pace, read, chunk, \
-                         drop, stall, fail, firmware, budget, disk, analog)"
+                         drop, stall, fail, unplug, firmware, budget, disk, analog)"
                     )));
                 }
             }
@@ -412,7 +417,7 @@ impl Driver for Demo {
     }
     fn about(&self) -> &'static str {
         "a logic analyser with no hardware sending a counter or real buses as packed samples: demo:[counter|buses][?lines=16&type=stream|\
-         memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&disk=MBPS&firmware=FILE...]"
+         memory&pace=real|fast&drop=K&stall=MS|drop|backlog:N&fail=K&unplug=K&disk=MBPS&firmware=FILE...]"
     }
     fn list(&self) -> Result<Vec<Found>> {
         // its channels and fastest rate as it opens by default (a list shows them before it is opened)
@@ -1063,6 +1068,9 @@ impl DemoDevice {
                    "frames": got.chunks, "bytes": got.bytes, "read_s": (got.read_s * 1000.0).round() / 1000.0,
                    "stopped": got.stopped, "keep": req.keep.name()}),
         );
+        if self.o.unplug && sent.failed_at.is_some() {
+            meta.insert("ended_by".into(), json!("link"));
+        }
         if let Some(t) = got.tally {
             meta.insert("tally".into(), t);
         }

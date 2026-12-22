@@ -688,6 +688,7 @@ impl Summary {
         match r.ended_by.as_deref() {
             Some("disk") => out.push(row(S::Recording, Level::Warn, t("cap.ended_disk").into(), None)),
             Some("memory") => out.push(row(S::Recording, Level::Warn, t("cap.ended_memory").into(), None)),
+            Some("link") => out.push(row(S::Recording, Level::Warn, t("cap.ended_link").into(), None)),
             _ => {}
         }
         if r.complete {

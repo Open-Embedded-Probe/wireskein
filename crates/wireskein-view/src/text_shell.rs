@@ -246,6 +246,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "Ended by itself before the memory ran out (half of what was free). What was taken is kept.",
         "メモリが足りなくなる前に（空きの半分を使ったところで）止めました。取った分は残っています。",
     ),
+    (
+        "cap.ended_link",
+        "The device's USB connection was lost. Check its cable and hub, and take it again; the rate need not change.",
+        "デバイスとの USB 接続が切れました。ケーブルとハブを確かめて、もう一度取ってください。レートを下げる必要はありません。",
+    ),
     ("rate.bus", "for the {bus} given", "指定した {bus} に合わせたレート"),
     (
         "rate.over",

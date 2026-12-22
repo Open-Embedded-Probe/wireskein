@@ -486,6 +486,29 @@ fn a_form_of_before_is_by_hand_unless_it_was_never_set() {
     assert_eq!(old(true, r#"{"Seconds": 2.0}"#).of_last_run().how, How::Hand);
 }
 
+/// A device whose connection was lost: said as that, a failed capture still, and the rate stays what it was.
+#[test]
+fn a_lost_connection_says_nothing_of_the_rate() {
+    let mut s = open("demo:counter?lines=8&max_rate=2M&unplug=3");
+    let rate = s.capture.settings.rate_hz;
+    cap(&mut s, K::Start);
+    assert!(s.step_capture_tasks());
+    let r = s.capture.run.clone().unwrap();
+    assert!(
+        r.link_lost && r.try_rate.is_none() && !r.losses.is_empty(),
+        "{:?}",
+        r.losses
+    );
+    assert_eq!(s.capture.settings.rate_hz, rate);
+    assert!(
+        s.capture
+            .loss_advice(Lang::Ja)
+            .unwrap()
+            .contains("USB 接続が切れました")
+    );
+    assert!(!wireskein_view::summary::recording_of(s.doc.as_ref().unwrap()).complete);
+}
+
 /// Until stopped: the user's stop, or the disk filling, keeps the recording; neither is a loss.
 #[test]
 fn a_stream_stopped_or_out_of_room_is_kept_whole() {

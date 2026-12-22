@@ -711,6 +711,24 @@ impl SigrokDevice {
         }
     }
 
+    /// Whether the device left its place on USB (a cable, a hub: gone, or back at another one): what ended a capture
+    /// that ended by itself, when it did. Not known of one named another way: false.
+    fn link_lost(&self, shown: &Shown) -> bool {
+        let seen = shown.device.as_ref().map(|d| d.spec.as_str());
+        let Some((spec, driver)) = [Some(self.spec.as_str()), seen]
+            .into_iter()
+            .flatten()
+            .find_map(|s| Some((s, by_place(s)?)))
+        else {
+            return false;
+        };
+        let args = vec!["-d".into(), driver.to_string(), "--scan".into()];
+        match run(&self.tool, &args, Duration::from_secs(SCAN_S)) {
+            Ok((true, out, _)) => !parse_scan(&out).iter().any(|d| d.spec == spec),
+            _ => false,
+        }
+    }
+
     fn show(&mut self) -> Result<&Shown> {
         if self.shown.is_none() {
             let ask = |d: &SigrokDevice| {
@@ -1242,11 +1260,14 @@ impl SigrokDevice {
                 true,
             ));
         }
+        let mut link = false;
         if !stream && n < req.samples && !(req.fill && (stopped || status.success())) {
+            link = !stopped && self.link_lost(&shown);
             lost.push(Loss::new(
                 0,
                 format!(
-                    "{} gave {n} of the {} samples asked for{}",
+                    "{}{} gave {n} of the {} samples asked for{}",
+                    if link { LINK_LOST } else { "" },
                     self.tool.name,
                     req.samples,
                     if stopped {
@@ -1282,6 +1303,9 @@ impl SigrokDevice {
             probe.insert("threshold_v".into(), json!(v));
         }
         meta.insert("probe".into(), Value::Object(probe));
+        if link {
+            meta.insert("ended_by".into(), json!("link"));
+        }
         let rate = cap.tick_hz;
         Ok(Acquired {
             tick_hz: (rate.0.max(1) as u64, rate.1.max(1) as u64),
@@ -1298,6 +1322,8 @@ impl SigrokDevice {
 
 /// The samples of the short capture that says how many bytes one takes.
 const UNIT_SAMPLES: u64 = 1000;
+/// A loss's words when the device's link went (`ended_by: link`), before what sigrok-cli says.
+const LINK_LOST: &str = "the device's USB connection was lost; ";
 /// How long a stream asked to stop may take: by its key, then by an interrupt, seconds (then killed).
 const STOP_S: (f64, f64) = (2.0, 4.0);
 
@@ -1498,13 +1524,16 @@ impl SigrokDevice {
             });
         }
         let mut lost = got.lost;
+        let mut link = false;
         // it ends when it is stopped; one that ended by itself before (its device gone, or behind) lost the rest
         let asked = req.duration().map_or(f64::INFINITY, |d| d * req.rate_hz as f64);
         if !ctl.stopped() && (samples as f64) < asked * 0.99 {
+            link = self.link_lost(shown);
             let mut l = Loss::new(
                 got.parts.len() as i64 - 1,
                 format!(
-                    "{} ended by itself after {samples} samples{}",
+                    "{}{} ended by itself after {samples} samples{}",
+                    if link { LINK_LOST } else { "" },
                     self.tool.name,
                     if err.is_empty() {
                         String::new()
@@ -1537,6 +1566,9 @@ impl SigrokDevice {
         );
         if let Some(t) = got.tally {
             meta.insert("tally".into(), t);
+        }
+        if link {
+            meta.insert("ended_by".into(), json!("link"));
         }
         Ok(Acquired {
             tick_hz: (req.rate_hz, 1),
@@ -1823,6 +1855,7 @@ Supported configuration options across all channel groups:\n    continuous: on, 
              \x20   if not raw:\n        shutil.copy(dir + '/made.sr', sys.argv[-1])\n\
              \x20   else:\n        sys.stdout.buffer.write(bits[{n} // 2:])\n        sys.stdout.flush()\n\
              \x20   sys.exit(0)\n\
+             if '--scan' in sys.argv:\n    print('fx2lafw:conn=3.95 - Saleae Logic with 2 channels: D0 D1')\n    sys.exit(0)\n\
              open(dir + '/args', 'w').write(' '.join(sys.argv[1:]))\n\
              if raw:\n    sys.stdout.buffer.write(bits[:{n} // 2])\n    sys.stdout.flush()\n\
              if '--samples' in sys.argv or {}:\n    end()\n\
@@ -1987,6 +2020,22 @@ Supported configuration options across all channel groups:\n    continuous: on, 
             "{:?}",
             a.lost
         );
+        assert!(a.meta.get("ended_by").is_none());
+        a.discard();
+        // its place on USB empty since: its connection was lost
+        for (spec, link) in [("fx2lafw:conn=3.90", true), ("fx2lafw:conn=3.95", false)] {
+            dev.spec = spec.into();
+            let a = dev.capture(&q, &Ctl::new()).unwrap();
+            assert_eq!(a.meta.get("ended_by").is_some_and(|v| v == "link"), link, "{spec}");
+            assert_eq!(
+                a.lost[0].reason.contains("USB connection was lost"),
+                link,
+                "{:?}",
+                a.lost
+            );
+            a.discard();
+        }
+        dev.spec = "fx2lafw".into();
         // fewer samples than asked: a loss; than the most wanted: not
         (q.mode, q.duration_s, q.samples) = (Mode::OneShot, None, 5000);
         assert_eq!(dev.capture(&q, &Ctl::new()).unwrap().lost.len(), 1);

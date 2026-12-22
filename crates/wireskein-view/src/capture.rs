@@ -753,6 +753,8 @@ pub struct CaptureRun {
     pub losses: Vec<crate::document::Loss>,
     /// data was lost: the rate to take it at instead (`CaptureModel::loss_advice`)
     pub try_rate: Option<u64>,
+    /// its device's connection was lost (`ended_by: link`): what it lost says nothing of the rate
+    pub link_lost: bool,
     /// the name its recording is given until saved (`capture_name`: `demo-buses-1.wireskein`)
     pub name: String,
     heard: Arc<Mutex<Heard>>,
@@ -2038,6 +2040,7 @@ impl CaptureModel {
             saved: None,
             losses: vec![],
             try_rate: None,
+            link_lost: false,
             name: name.clone(),
             heard,
             ctl: ctl.clone(),
@@ -2146,8 +2149,9 @@ impl CaptureModel {
                         cur.state = RunState::Done {
                             lost: c.doc.losses.len(),
                         };
+                        cur.link_lost = c.doc.meta.get("ended_by").and_then(|v| v.as_str()) == Some("link");
                         // (a one-shot stopped by the user may be short for that alone)
-                        if !cur.stopping || cur.settings.mode.streams() {
+                        if !cur.link_lost && (!cur.stopping || cur.settings.mode.streams()) {
                             self.went(lost);
                         }
                         Some(c)
