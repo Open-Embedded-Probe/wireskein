@@ -136,7 +136,19 @@ For connecting a high-speed parallel-output ADC to the probe's digital inputs, *
 - The converted values are held with the `analog` encoding ([file format](wireskein-format.md) §4.6). The board description goes in that channel's `acquisition`.
 - WireSkein has no conversion from the bits to values.
 
-## 6. Evaluation
+## 6. The app's screen
+
+The desktop app and the web app are laid out the same. How to use them is in the [tutorial](tutorial.md); the reasons are here.
+
+- **What is looked at (the waveform) in the middle, a few areas with one role each around it.** The bar on the left shows one side at a time; under the waveform are the results list, the text and the tools opened. Things of different roles (preparing a capture, the results, tools, settings) as tabs of one rank leave no way to tell where anything is. The bar gets no more entries: a new tool goes in the "Tools" menu and the command palette.
+- **The details of what is chosen are always in one place**: at the right of a wide window, at the right under the waveform of a narrow one.
+- **"Results", not "pass or fail".** What is always wanted is what the analysis found. A line says what to look at first; a verdict stands at the top only where something judges the recording (conditions, a test run).
+- **Settings seldom changed are on a settings screen; what changes from capture to capture is where it is used.** The rate, the trigger and a measurement's limits are not on the settings screen. Those changed most are on the bar at the top too, both showing the same settings.
+- **The arrangement is fixed at first, and free once unlocked.** A good default and an easy way back come before free placement.
+- **Choosing the channels and capturing is enough to begin.** The names stay the device's own; buses, names and pass conditions are optional. What is given is said in a line even while folded, so that an earlier setting never acts unnoticed. A role found is written after the name.
+- **The app decides the mode, the rate and the length from the device.** Their limits depend on the device, the channels, the mode and the trigger, so there is no fixed value. A length means nothing for a stream and is set by the memory in a one-shot, so they are not chosen separately. "Automatic" stays within half of the fastest (a device that sends as it captures easily loses data near its limit). Every choice comes with what it comes to on that device.
+
+## 7. Evaluation
 
 - Estimation correctness is measured on the corpus with ground truth (`eval/corpus/`). Channel names are replaced with `D0…Dn` and their order shuffled, and the ground truth (`<id>.truth.json`) is kept where the estimator cannot see it.
 - Seeds used for tuning and seeds not used, and noise conditions (glitches, mid-stream start, low sampling rate, jitter, rate changes), are measured separately to check for overfitting and weakness to noise.
