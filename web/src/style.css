@@ -1682,6 +1682,14 @@ a {
 .phone .pref .control {
   max-width: 100%;
 }
+/* (a list's bar is scrolled across: its choices as wide as they need to be read) */
+.phone .list .bar > select {
+  flex: none;
+  max-width: 13em;
+}
+.phone .list .bar > .filter {
+  flex: none;
+}
 /* (the keys are on their buttons too) */
 .phone .settings[data-settings='keys'] .prefs tr > :nth-child(2) {
   display: none;

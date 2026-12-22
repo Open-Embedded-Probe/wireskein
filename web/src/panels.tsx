@@ -1121,12 +1121,16 @@ export function RecordingPanel() {
           <Show when={d().wall}><tr><td>{t('tb.wall')}</td><td>{d().wall}</td></tr></Show>
         </tbody>
       </table>
+      <Show when={d().failed}>
+        <p class="err">{t('doc.lost')}</p>
+        <For each={d().losses}>{(l: { after_part: number; reason: string }) => <p>{t('doc.loss')} {l.after_part}: {l.reason}</p>}</For>
+      </Show>
       <RecordingMore />
     </Show>
   );
 }
 
-/** The recording's parts (one chosen is opened) when there are several, what was lost, what its file says of it as it
+/** The recording's parts (one chosen is opened) when there are several, what its file says of it as it
  * is, and its notes. */
 export function RecordingMore() {
   const d = () => st()?.doc;
@@ -1143,10 +1147,6 @@ export function RecordingMore() {
             )}
           </For>
         </div>
-      </Show>
-      <Show when={d().failed}>
-        <p class="err">{t('doc.lost')}</p>
-        <For each={d().losses}>{(l: { after_part: number; reason: string }) => <p>{t('doc.loss')} {l.after_part}: {l.reason}</p>}</For>
       </Show>
       <details>
         <summary>meta</summary>
