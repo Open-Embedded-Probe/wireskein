@@ -1346,6 +1346,7 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_summary::TEXTS)
         .chain(crate::text_setup::TEXTS)
         .chain(crate::text_shell::TEXTS)
+        .chain(crate::text_ribbon::TEXTS)
 }
 
 /// A result field's title in a list's head where its key is terse (`a`, `rnw`, `apndp`): None for the others,

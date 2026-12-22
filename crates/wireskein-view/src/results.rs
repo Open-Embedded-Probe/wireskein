@@ -47,6 +47,136 @@ pub struct Results {
     pub offer_conditions: bool,
 }
 
+/// A capture running, as the line of results says it in the results' place.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Live {
+    /// "Capturing", "Waiting for the trigger", "Reading back"
+    pub state: String,
+    /// "1.25 s"
+    pub elapsed: String,
+    /// "100 MS/s"
+    pub rate: String,
+    /// "12.4 MB" (of a known total: "12.4 MB / 64 MB")
+    pub taken: String,
+    /// what waits to be written, of what may: "0.5 MB / 256 MB"
+    pub backlog: String,
+    /// the same as a share, 0 to 1
+    pub backlog_fraction: f64,
+    /// how far, 0 to 1, when it can be told
+    pub fraction: Option<f64>,
+    pub losses: usize,
+    /// it waits for its trigger and can be told to take it now (`CaptureCmd::ForceTrigger`)
+    pub can_force: bool,
+    /// told to stop, not yet stopped
+    pub stopping: bool,
+}
+
+/// The one line of results over the waveform (docs/design.md §6): quiet when all is well, the problems standing
+/// out. While a capture runs, `live` is shown in its place.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ResultLine {
+    pub level: Level,
+    pub headline: String,
+    /// the buses found, a chip each
+    pub buses: Vec<BusRow>,
+    /// what is to be looked at (empty: nothing): the reading's quality, data lost; where a click leads in `go`
+    pub problems: Vec<Row>,
+    /// the recording in a few words: "5.686 ms · 100 MS/s · 7 channels" (empty: none open)
+    pub facts: String,
+    pub live: Option<Live>,
+}
+
+fn bytes_text(n: u64) -> String {
+    const K: f64 = 1024.0;
+    let v = n as f64;
+    if v >= K * K * K {
+        format!("{:.2} GB", v / (K * K * K))
+    } else if v >= K * K {
+        format!("{:.1} MB", v / (K * K))
+    } else if v >= K {
+        format!("{:.1} kB", v / K)
+    } else {
+        format!("{n} B")
+    }
+}
+
+impl Session {
+    /// The line of results as it stands.
+    pub fn result_line(&self) -> ResultLine {
+        let lang = self.lang;
+        let t = |k: &'static str| tr(k, lang);
+        let r = Results::of(self);
+        let mut problems: Vec<Row> = r
+            .recording
+            .iter()
+            .filter(|x| x.level == Level::Fail)
+            .chain(
+                r.quality
+                    .iter()
+                    .filter(|x| matches!(x.level, Level::Fail | Level::Warn)),
+            )
+            .cloned()
+            .collect();
+        for b in &r.buses {
+            if let Some(w) = &b.warn {
+                problems.push(Row {
+                    section: Section::Buses,
+                    level: b.level,
+                    text: format!("{} {w}", b.name),
+                    go: Some(crate::summary::Target::Bus { claim: b.claim }),
+                    rate_hz: None,
+                });
+            }
+        }
+        let facts = match &self.doc {
+            Some(d) => {
+                let n = d.n_own_lines() + d.analog.len();
+                [
+                    self.axis().duration(d.n_ticks as f64),
+                    crate::summary::fmt_rate(d.tick_hz),
+                    fill(t("rl.channels"), &[("n", n.to_string())]),
+                ]
+                .join(" · ")
+            }
+            None => String::new(),
+        };
+        let m = &self.capture;
+        let live = m.progress().filter(|_| m.capturing()).map(|p| {
+            use crate::capture::RunState;
+            use wireskein_capture::driver::Stage;
+            let state = match (&p.state, p.stage) {
+                (RunState::Queued, _) => t("cap.state_queued"),
+                (_, Some(Stage::Reading)) => t("cap.stage_reading"),
+                _ if m.can_force() => t("rl.waiting"),
+                _ => t("cap.state_running"),
+            };
+            Live {
+                state: state.to_string(),
+                elapsed: format!("{:.2} s", p.elapsed_s),
+                rate: crate::summary::fmt_rate(m.settings.rate_hz as f64),
+                taken: match p.of_bytes {
+                    Some(o) => format!("{} / {}", bytes_text(p.bytes), bytes_text(o)),
+                    None => bytes_text(p.bytes),
+                },
+                backlog: format!("{} / {}", bytes_text(p.backlog), bytes_text(p.budget)),
+                backlog_fraction: p.backlog_fraction(),
+                fraction: p.fraction,
+                losses: p.losses,
+                can_force: m.can_force(),
+                stopping: m.run.as_ref().is_some_and(|r| r.stopping),
+            }
+        });
+        ResultLine {
+            level: r.level,
+            headline: r.headline,
+            buses: r.buses,
+            problems,
+            facts,
+            live,
+        }
+    }
+}
+
 /// "20 transfers", "転送 20".
 pub fn count_text(n: usize, layer: &str, lang: Lang) -> String {
     fill(

@@ -168,7 +168,12 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
             _ => plain(T::Mask, "edit.what.mask"),
         },
         C::ScaleAnalog { key, .. } => Some((T::Layout, "edit.what.line_look", Some(Moving::Scale(key.clone())))),
+        C::EditChannels {
+            edit: crate::chantable::ChanEdit::Group(_),
+            ..
+        } => plain(T::Layout, "edit.what.rows"),
         C::RenameChannel { .. }
+        | C::EditChannels { .. }
         | C::NameByRoles(_)
         | C::SetChannelColor { .. }
         | C::SetChannelHeight { .. }

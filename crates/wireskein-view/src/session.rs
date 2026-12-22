@@ -291,6 +291,9 @@ pub struct Session {
     /// the channels picked, in the order they were picked (`Command::PickChannels`): moved, grouped and dragged
     /// together
     pub picked: Vec<String>,
+    /// what the screen shows beyond the recording: the ribbon's tab, the band folded, the list below in front
+    /// (`Command::Screen`, `ribbon`)
+    pub screen: crate::ribbon::Screen,
     /// the pattern searched for on the waveform and its hits (`Command::Pattern`)
     pub pattern: crate::pattern::PatternSearch,
     /// the delay between two lines: its settings and what it found (`Command::Delays`, `delay_view`, `delay_rows`)
@@ -393,6 +396,7 @@ impl Session {
             persist: Default::default(),
             persist_cache: Default::default(),
             picked: vec![],
+            screen: Default::default(),
             pattern: Default::default(),
             delays: Default::default(),
             bands: Default::default(),
@@ -4331,9 +4335,22 @@ impl Session {
             C::PickChannels { mut keys } => {
                 let mut seen = std::collections::HashSet::new();
                 keys.retain(|k| seen.insert(k.clone()));
-                self.check_channels(&keys)?;
+                if self.doc.is_some() {
+                    self.check_channels(&keys)?;
+                } else {
+                    // before a recording: the device's lines (the channels' table lists them)
+                    let set = &self.capture.settings;
+                    if let Some(k) = keys
+                        .iter()
+                        .find(|k| !set.lines.iter().chain(&set.analog).any(|l| l.id == **k))
+                    {
+                        return Err(format!("no such channels: {k}"));
+                    }
+                }
                 self.picked = keys;
             }
+            C::EditChannels { keys, edit } => self.edit_channels(keys, edit)?,
+            C::Screen(c) => self.screen.apply(c),
             C::AddGroup { name, members } => {
                 self.check_channels(&members)?;
                 self.layout.add_group(&name, members);
@@ -4622,7 +4639,7 @@ impl Session {
         Ok([a.lo() as f64, (a.hi() as f64).max(a.lo() as f64 + 1e-6)])
     }
 
-    fn check_channels(&self, keys: &[String]) -> Result<(), String> {
+    pub(crate) fn check_channels(&self, keys: &[String]) -> Result<(), String> {
         let miss: Vec<&str> = keys
             .iter()
             .filter(|k| self.layout.style(k).is_none())

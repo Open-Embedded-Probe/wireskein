@@ -665,6 +665,14 @@ pub enum Command {
     PickChannels {
         keys: Vec<String>,
     },
+    /// one change of a column of the channels' table to each of `keys` (empty: the channels chosen,
+    /// `Session::chan_targets`): the rows ticked changed together (`chantable`)
+    EditChannels {
+        keys: Vec<String>,
+        edit: crate::chantable::ChanEdit,
+    },
+    /// what the screen shows: the ribbon's tab, the band folded, which of the lists below is in front (`ribbon`)
+    Screen(crate::ribbon::ScreenCmd),
     AddGroup {
         name: String,
         members: Vec<String>,

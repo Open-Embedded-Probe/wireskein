@@ -1,0 +1,230 @@
+//! The strings of the ribbon (`ribbon`), the line of results (`results::ResultLine`), a lane's label, the channels'
+//! table (`chantable`) and the buses' table (`bustable`), in English and Japanese (`text::tr` looks in every
+//! table). `{name}` is filled in.
+
+/// (key, English, Japanese).
+pub const TEXTS: &[(&str, &str, &str)] = &[
+    // the ribbon's tabs
+    ("rb.capture", "Capture", "取り込み"),
+    ("rb.channels", "Channels", "チャンネル"),
+    ("rb.analysis", "Analysis", "解析"),
+    ("rb.tools", "Tools", "道具"),
+    ("rb.view", "View", "表示"),
+    ("rb.fold", "Fold the band", "帯をたたむ"),
+    ("rb.unfold", "Keep the band open", "帯を出したままにする"),
+    ("rb.menu", "Menu", "メニュー"),
+    ("rb.summary", "Capture", "取り込み"),
+    (
+        "rb.summary_tip",
+        "What the next capture takes. Press for the Capture tab",
+        "次の取り込みの内容。押すと「取り込み」タブを開きます",
+    ),
+    ("rb.close", "Close", "閉じる"),
+    // capture
+    ("rb.lines", "Lines", "線"),
+    ("rb.lines_of", "{on} of {n}", "{on} / {n} 本"),
+    ("rb.lines_title", "Lines the capture takes", "取り込みで使う線"),
+    (
+        "rb.lines_hint",
+        "A line's name, colour and trigger: the Channels table below, or the Channels tab",
+        "線ごとの名前・色・トリガは、下の「チャンネル」の表か「チャンネル」タブで決めます",
+    ),
+    (
+        "rb.optional",
+        "Optional: hints, names, pass",
+        "任意: 手がかり・名前・合否",
+    ),
+    ("rb.buses_given", "Buses given", "バスの指定"),
+    ("rb.conditions", "Pass conditions", "合否"),
+    ("rb.none_given", "none", "なし"),
+    ("rb.n_given", "{n} given", "{n} 個"),
+    ("rb.find_auto", "found by itself", "自動で探す"),
+    ("rb.more", "More", "ほか"),
+    ("rb.go", "Capture", "取り込む"),
+    ("rb.rescan", "Look again", "再検索"),
+    ("rb.connected", "connected", "つながっています"),
+    ("rb.not_connected", "not connected", "未接続"),
+    (
+        "rb.trigger_hint",
+        "or by the mark beside a line's name",
+        "線の名前の横の印でも決められます",
+    ),
+    ("rb.position", "Position", "位置"),
+    // channels
+    ("rb.target", "Chosen (the lines picked)", "対象（選んでいる線）"),
+    ("rb.no_target", "No channel chosen", "チャンネルを選んでいません"),
+    (
+        "rb.no_target_hint",
+        "Press a lane's label, or tick rows of the Channels table below",
+        "波形の行ラベルを押すか、下の「チャンネル」の表でチェックを付けます",
+    ),
+    ("rb.n_channels", "{n} channels", "{n} 本"),
+    (
+        "rb.n_same",
+        "{n} lines: a change goes to all",
+        "{n} 本・変えると全部変わる",
+    ),
+    ("rb.unchoose", "Let go", "選択を外す"),
+    ("rb.prev", "The channel before", "前のチャンネル"),
+    ("rb.next", "The channel after", "次のチャンネル"),
+    ("rb.basic", "Basics", "基本"),
+    ("rb.each_name", "named one at a time", "1 本ずつ決めます"),
+    ("rb.arrange", "Height and order", "高さ・並び"),
+    ("rb.order", "Order", "順番"),
+    ("rb.up", "Up", "上へ"),
+    ("rb.down", "Down", "下へ"),
+    ("rb.height_auto", "auto", "自動"),
+    ("rb.no_group", "none", "なし"),
+    ("rb.new_group", "A new group", "新しいグループ"),
+    ("rb.role", "Role", "役割"),
+    ("rb.role_found", "{role} (found by itself)", "{role}（自動で見つけた）"),
+    ("rb.role_given", "{role} (given by hand)", "{role}（手で決めた）"),
+    ("rb.role_none", "none found", "見つかっていません"),
+    (
+        "rb.role_each",
+        "roles are given one at a time",
+        "役割は 1 本ずつ決めます",
+    ),
+    ("rb.add_bus_here", "Add a bus on this line…", "この線でバスを足す…"),
+    ("rb.read_as_bus", "Read as a bus…", "バスとして読む…"),
+    (
+        "rb.role_fix_hint",
+        "Corrected, it is read again",
+        "違えば直すと読み直します",
+    ),
+    (
+        "rb.next_capture",
+        "Capture (from the next one)",
+        "取り込み（次の取り込みから）",
+    ),
+    ("rb.filter", "Display filter", "表示のフィルタ"),
+    ("rb.hide_short", "Hide short pulses", "短いパルスを隠す"),
+    ("rb.shorter", "and shorter", "より短い"),
+    ("rb.analog", "Analog", "アナログ"),
+    (
+        "rb.with_these",
+        "With these channels (opens below)",
+        "このチャンネルで（下に開く）",
+    ),
+    ("rb.mixed", "(differ)", "（まちまち）"),
+    // analysis
+    ("rb.all_results", "All of it…", "すべて見る…"),
+    ("rb.buses", "Buses", "バス"),
+    ("rb.reading", "How it is read", "読み方"),
+    ("rb.judged", "Judged", "判定"),
+    ("rb.reference", "The other recording's buses", "比較対象のバス"),
+    // tools
+    ("rb.compare_with", "With another recording…", "別の記録と比べる…"),
+    ("rb.rules", "Rules…", "ルール…"),
+    // view
+    ("rb.lanes", "Lanes' height", "行の高さ"),
+    ("rb.lanes_fit", "Fit", "合わせる"),
+    ("rb.taller", "Taller", "高く"),
+    ("rb.lower", "Lower", "低く"),
+    // the trigger's mark
+    ("trig.none", "No trigger on this line", "この線にトリガなし"),
+    ("trig.rise", "Rising edge", "立ち上がり"),
+    ("trig.fall", "Falling edge", "立ち下がり"),
+    ("trig.high", "High level", "High の間"),
+    ("trig.low", "Low level", "Low の間"),
+    ("trig.none_short", "None", "なし"),
+    (
+        "trig.not_here",
+        "This device has no trigger of that kind as it is set",
+        "このデバイスの今の設定では、その種類のトリガは使えません",
+    ),
+    ("trig.mark", "Trigger of {line}: {mark}", "{line} のトリガ: {mark}"),
+    (
+        "trig.no_device",
+        "The trigger is set once a device with one is open",
+        "トリガのあるデバイスを開くと決められます",
+    ),
+    // the line of results
+    ("rl.add_bus", "Add a bus", "バスを足す"),
+    ("rl.channels", "{n} channels", "{n} チャンネル"),
+    ("rl.waiting", "Waiting for the trigger", "トリガ待ち"),
+    ("rl.taken", "taken", "受けた量"),
+    ("rl.backlog", "backlog", "遅れ"),
+    ("rl.lost", "{n} lost", "欠落 {n}"),
+    ("rl.more_problems", "{n} more", "ほか {n} 件"),
+    ("rl.trigger_now", "Trigger now", "今すぐトリガ"),
+    // a lane's label
+    ("ll.too_slow", "rate too low?", "レート不足？"),
+    ("ll.noisy", "noise", "ノイズ"),
+    ("ll.stopped", "stopped", "停止"),
+    ("ll.oscillating", "oscillating", "発振"),
+    ("ll.show", "Show {line}", "{line} を表示"),
+    ("ll.hide", "Hide {line}", "{line} を隠す"),
+    ("ll.drag", "Drag to reorder", "ドラッグで並べ替え"),
+    // the channels' table
+    ("ct.look", "Look and role", "見た目・役割"),
+    ("ct.role", "Role (correct it if wrong)", "役割（違えば直す）"),
+    ("ct.use", "Use in the capture", "取り込みで使う"),
+    ("ct.use_short", "Use", "使う"),
+    ("ct.threshold", "Threshold", "しきい値"),
+    ("ct.fixed", "fixed by the device", "この機材は固定"),
+    ("ct.default", "the device's own", "デバイスの既定"),
+    ("ct.glitch", "Hide short pulses", "短いパルスを隠す"),
+    ("ct.digitised", "Digital at", "デジタル化のしきい値"),
+    ("ct.count", "{n} channels", "{n} 本"),
+    (
+        "ct.ticked",
+        "{n} ticked: the row at the top changes them all",
+        "{n} 本を選択中: 一番上の行で、まとめて変えられます",
+    ),
+    (
+        "ct.before",
+        "{n} lines taken: names and the trigger can be set before capturing",
+        "{n} 本・取り込む前に名前とトリガを決められます",
+    ),
+    (
+        "ct.no_device",
+        "No device open: its lines are listed here once one is",
+        "デバイスを開くと、その線がここに並びます",
+    ),
+    (
+        "ct.after_capture",
+        "How a line looks is set once there is a recording",
+        "見た目は、記録ができてから決められます",
+    ),
+    (
+        "ct.no_line",
+        "The device open has no line {line}",
+        "開いているデバイスに {line} はありません",
+    ),
+    ("ct.pick", "Tick {line}", "{line} を選ぶ"),
+    ("ct.pick_all", "Tick all", "すべて選ぶ"),
+    ("ct.bulk", "The rows ticked", "選んだ行"),
+    ("ct.filter", "name or role", "名前・役割で絞る"),
+    (
+        "ct.many_hint",
+        "Ctrl, Shift or the ticks at the left for several",
+        "Ctrl・Shift か左のチェックで複数",
+    ),
+    ("ct.of", "{what} of {line}", "{line} の{what}"),
+    // the buses' table
+    ("bt.title", "Buses", "バス"),
+    ("bt.text", "Text", "文字"),
+    ("bt.protocol", "Protocol", "プロトコル"),
+    ("bt.lines", "Lines by role", "役割ごとの線"),
+    ("bt.count", "Read", "読めた数"),
+    ("bt.verdict", "How sure", "確かさ"),
+    ("bt.settings", "Settings", "設定"),
+    ("bt.not", "Not", "次ではない:"),
+    ("bt.by_hand", "given by hand", "手で決めた"),
+    ("bt.none", "No bus found", "バスは見つかっていません"),
+    ("bt.tools", "With this bus", "このバスで"),
+    // the lists below
+    ("bottom.fold", "Fold", "たたむ"),
+    ("bottom.unfold", "Unfold", "ひらく"),
+    ("bottom.detail_of", "Chosen", "選んだもの"),
+];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn listed() {
+        assert_eq!(crate::text::tr("rb.capture", crate::Lang::Ja), "取り込み");
+        assert_eq!(crate::text::tr("trig.rise", crate::Lang::En), "Rising edge");
+    }
+}

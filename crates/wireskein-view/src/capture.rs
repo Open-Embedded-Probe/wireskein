@@ -134,6 +134,59 @@ pub struct Trigger {
     pub kind: String,
 }
 
+/// One line's trigger as a mark beside its name (the lane's label, the channels' table, the ribbon: all edit the one
+/// trigger of the settings, `Settings::trigger`): none, a rising or a falling edge, a high or a low level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrigMark {
+    #[default]
+    None,
+    Rise,
+    Fall,
+    High,
+    Low,
+}
+
+impl TrigMark {
+    pub const ALL: [TrigMark; 5] = [
+        TrigMark::None,
+        TrigMark::Rise,
+        TrigMark::Fall,
+        TrigMark::High,
+        TrigMark::Low,
+    ];
+    /// As it is written on a label: "–", "↑", "↓", "H", "L".
+    pub fn glyph(self) -> &'static str {
+        match self {
+            TrigMark::None => "–",
+            TrigMark::Rise => "↑",
+            TrigMark::Fall => "↓",
+            TrigMark::High => "H",
+            TrigMark::Low => "L",
+        }
+    }
+    /// The text key of its name ("Rising edge").
+    pub fn text_key(self) -> &'static str {
+        match self {
+            TrigMark::None => "trig.none",
+            TrigMark::Rise => "trig.rise",
+            TrigMark::Fall => "trig.fall",
+            TrigMark::High => "trig.high",
+            TrigMark::Low => "trig.low",
+        }
+    }
+    /// The mark of a driver's trigger kind by its name (None: a kind of another sort).
+    pub fn of_kind(kind: &str) -> Option<TrigMark> {
+        Some(match kind.to_ascii_lowercase().as_str() {
+            "rise" | "rising" | "r" => TrigMark::Rise,
+            "fall" | "falling" | "f" => TrigMark::Fall,
+            "high" | "h" | "1" => TrigMark::High,
+            "low" | "l" | "0" => TrigMark::Low,
+            _ => return None,
+        })
+    }
+}
+
 /// What a software trigger looks for, in the form (lines by the names they are recorded by).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SoftWhat {
@@ -604,6 +657,13 @@ pub enum CaptureCmd {
     SetMode(CaptureMode),
     SetSegments(u64),
     SetTrigger(Option<Trigger>),
+    /// the trigger as one line's mark (its device id): the settings' one trigger put on that line with the device's
+    /// kind of that mark (so it leaves the line it was on), or, with `TrigMark::None`, taken off it (another line's
+    /// stays)
+    SetTriggerMark {
+        line: String,
+        mark: TrigMark,
+    },
     SetPretrigger(u64),
     SetThreshold(Option<f64>),
     /// a line kept reduced (kind, every so many samples), or not
@@ -1391,6 +1451,35 @@ impl CaptureModel {
         self.device.as_ref().filter(|d| d.source == source)
     }
 
+    /// The trigger's mark on a line (its device id): none where the trigger is on another line, of another sort, or
+    /// there is none.
+    pub fn trigger_mark(&self, line: &str) -> TrigMark {
+        self.settings
+            .trigger
+            .as_ref()
+            .filter(|t| t.line == line)
+            .and_then(|t| TrigMark::of_kind(&t.kind))
+            .unwrap_or_default()
+    }
+
+    /// The marks a line can be given on this device as it is set: `TrigMark::None` first, then those of its trigger
+    /// kinds; empty where it has no trigger (or none in this mode), or no device is open.
+    pub fn trigger_marks(&self, lang: Lang) -> Vec<TrigMark> {
+        if self.device_for(&self.settings.source).is_none() {
+            return vec![];
+        }
+        let kinds = self.form(lang).triggers;
+        let mut v: Vec<TrigMark> = TrigMark::ALL[1..]
+            .iter()
+            .copied()
+            .filter(|m| kinds.iter().any(|k| TrigMark::of_kind(k) == Some(*m)))
+            .collect();
+        if !v.is_empty() {
+            v.insert(0, TrigMark::None);
+        }
+        v
+    }
+
     /// What the form offers for the device opened and the settings as they are, and what is wrong.
     pub fn form(&self, lang: Lang) -> FormView {
         let s = &self.settings;
@@ -1667,6 +1756,7 @@ impl CaptureModel {
                 | C::SetLength(_)
                 | C::SetSegments(_)
                 | C::SetTrigger(_)
+                | C::SetTriggerMark { .. }
                 | C::SetSoft(_)
                 | C::SetHow(_)
         );
@@ -1674,6 +1764,27 @@ impl CaptureModel {
         if needs_device && let Some(why) = self.unavailable(lang) {
             return Err(why.into());
         }
+        // a line's mark: the one trigger, by the device's kind of it
+        let cmd = match cmd {
+            C::SetTriggerMark { line, mark } => {
+                self.line(&line)?;
+                if mark == TrigMark::None {
+                    if self.settings.trigger.as_ref().is_none_or(|t| t.line != line) {
+                        return Ok(());
+                    }
+                    C::SetTrigger(None)
+                } else {
+                    let kind = self
+                        .form(lang)
+                        .triggers
+                        .into_iter()
+                        .find(|k| TrigMark::of_kind(k) == Some(mark))
+                        .ok_or_else(|| tr("trig.not_here", lang).to_string())?;
+                    C::SetTrigger(Some(Trigger { line, kind }))
+                }
+            }
+            c => c,
+        };
         match cmd {
             C::Refresh => {
                 if !self.busy_with(TaskKind::List) {
@@ -1851,6 +1962,7 @@ impl CaptureModel {
                 }
                 s.trigger = t;
             }
+            C::SetTriggerMark { .. } => unreachable!("made a SetTrigger above"),
             C::SetPretrigger(n) => self.settings.pretrigger = n,
             C::SetThreshold(v) => self.settings.threshold_v = v,
             C::SetReduction { line, reduction } => {
