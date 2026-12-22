@@ -12,17 +12,79 @@ use wireskein_view::list::ListId;
 use wireskein_view::search::ItemRef;
 use wireskein_view::session::RowView;
 
-/// What a list keeps of its own: its filter as typed (sent when it changes), what its columns were fitted to.
+/// What a list keeps of its own: its filter as typed (sent when it changes), its columns' widths.
 #[derive(Default)]
 pub struct ListUi {
     filter: String,
-    /// what the columns' widths were last fitted to (their contents: the claim, the layer, the columns, the radix,
-    /// rows or none); fitted again only when it changes, kept (or as the user dragged them) between
+    /// what the columns' widths were last fitted to (the claim, the layer, the headings, the radix, rows or none);
+    /// fitted anew only when it changes
     fitted: Option<FitKey>,
+    widths: Widths,
 }
 
-/// What a list's columns are fitted to: its claim, its layer, its columns, its radix, whether it has rows.
+/// What a list's columns are fitted to: its claim, its layer, its headings, its radix, whether it has rows.
 type FitKey = (usize, usize, Vec<String>, Option<Radix>, bool);
+
+/// The widths of a list's columns: what their contents need of the rows seen so far (they grow as wider ones come
+/// into view, and never shrink under them), or what the user dragged them to, kept by the column's name.
+#[derive(Default)]
+struct Widths {
+    need: Vec<f32>,
+    /// the columns set again in this frame's table
+    fit: Vec<bool>,
+    /// as last drawn (None: set again since)
+    was: Vec<Option<f32>>,
+    hand: std::collections::HashMap<String, f32>,
+}
+
+/// A column's text is given this much at most by itself (a long string's rest is cut; dragged, any).
+const WIDEST: f32 = 420.0;
+
+impl Widths {
+    /// All set anew: the headings' widths (or the least) to begin with.
+    fn reset(&mut self, need: Vec<f32>) {
+        self.fit = vec![true; need.len()];
+        self.was = vec![None; need.len()];
+        self.need = need;
+    }
+    fn column(&self, i: usize, name: &str, least: f32) -> Column {
+        let need = self.need[i].max(least);
+        let c = Column::initial(need).clip(true).auto_size_this_frame(self.fit[i]);
+        match (self.fit[i], self.hand.get(name)) {
+            // (a width is set only in such a frame: from what is drawn in it, within these)
+            (true, Some(w)) => c.range(*w..=*w),
+            (true, None) => c.range(need..=need),
+            (false, _) => c.at_least(least),
+        }
+    }
+    /// The table drawn: each column's width as it was drawn and what its contents took. Whether one is set again.
+    fn drawn(&mut self, names: &[String], drawn: &[(f32, f32)]) -> bool {
+        let mut again = false;
+        for (i, &(w, used)) in drawn.iter().enumerate().take(self.need.len()) {
+            if std::mem::take(&mut self.fit[i]) {
+                self.was[i] = None; // (drawn at it from the next frame on)
+                again = true;
+            } else {
+                if w > 0.0 && self.was[i].is_some_and(|b| (b - w).abs() > 0.5) {
+                    self.hand.insert(names[i].clone(), w);
+                }
+                if w > 0.0 {
+                    self.was[i] = Some(w);
+                }
+            }
+            let used = used.ceil().min(WIDEST);
+            if used > self.need[i] {
+                self.need[i] = used;
+                if !self.hand.contains_key(&names[i]) {
+                    self.fit[i] = true;
+                    self.was[i] = None;
+                    again = true;
+                }
+            }
+        }
+        again
+    }
+}
 
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let pal = cx.u.pal;
@@ -56,7 +118,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let c = &a.claims[claim];
     let mut st = cx.t.lists.remove(&list.0).unwrap_or_else(|| ListUi {
         filter: model.filter.clone(),
-        fitted: None,
+        ..ListUi::default()
     });
     ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt(("claim", list.0))
@@ -173,31 +235,6 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let scroll = cx.s.take_scroll(list);
     let row_h = 19.0;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    // the columns fitted to the rows in view once their contents change (a frame measuring them), then kept: not
-    // measured every frame; clipped, and resizable by the user
-    let fit_key = (model.claim, model.layer, cols.clone(), model.radix, n > 0);
-    let fit = st.fitted.as_ref() != Some(&fit_key);
-    st.fitted = Some(fit_key);
-    let column = |w: f32, min: f32| Column::initial(w).at_least(min).clip(true).auto_size_this_frame(fit);
-    let mut tb = TableBuilder::new(ui)
-        .id_salt(("list", list.0))
-        .striped(true)
-        .resizable(true)
-        .sense(egui::Sense::click())
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(column(56.0, 40.0))
-        .column(column(110.0, 60.0))
-        .column(column(80.0, 50.0));
-    for _ in cols.iter().skip(3) {
-        tb = tb.column(column(60.0, 30.0));
-    }
-    tb = tb.column(Column::remainder());
-    if let Some(r) = scroll {
-        tb = tb.scroll_to_row(r, Some(egui::Align::Center));
-    }
-    let sort = model.sort.clone();
-    let mut clicked: Option<usize> = None;
-    let mut sort_by: Option<(String, bool)> = None;
     let heads: Vec<String> = cols
         .iter()
         .enumerate()
@@ -210,6 +247,37 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                 .unwrap_or_else(|| c.clone()),
         })
         .collect();
+    // each column as wide as its heading and the values seen in it
+    let head_w = |text: &str| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let g = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+        g.size().x
+    };
+    let fit_key = (model.claim, model.layer, heads.clone(), model.radix, n > 0);
+    if st.fitted.as_ref() != Some(&fit_key) {
+        st.widths.reset(heads.iter().map(|h| head_w(h)).collect());
+        st.fitted = Some(fit_key);
+    }
+    let mut drawn: Vec<(f32, f32)> = vec![(0.0, 0.0); cols.len()];
+    let ctx = ui.ctx().clone();
+    let mut tb = TableBuilder::new(ui)
+        .id_salt(("list", list.0))
+        .striped(true)
+        .resizable(true)
+        .sense(egui::Sense::click())
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+    for (i, c) in cols.iter().enumerate() {
+        tb = tb.column(st.widths.column(i, c, 30.0));
+    }
+    tb = tb.column(Column::remainder());
+    if let Some(r) = scroll {
+        tb = tb.scroll_to_row(r, Some(egui::Align::Center));
+    }
+    let sort = model.sort.clone();
+    let mut clicked: Option<usize> = None;
+    let mut sort_by: Option<(String, bool)> = None;
     // what is said of the list's claim from a row's menu ("not this", "it is…", "one bus", its terminal)
     let claim_title =
         cx.s.analysis()
@@ -223,6 +291,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         for (i, name) in heads.iter().enumerate() {
             h.col(|ui| {
                 let key = &cols[i];
+                drawn[i].0 = ui.max_rect().width();
                 let mark = match &sort {
                     Some((k, d)) if k == key => {
                         if *d {
@@ -233,8 +302,12 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                     }
                     _ => "",
                 };
+                let title = format!("{name}{mark}");
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let g = ui.painter().layout_no_wrap(title.clone(), font, Color32::PLACEHOLDER);
+                drawn[i].1 = g.size().x;
                 if ui
-                    .add(egui::Label::new(RichText::new(format!("{name}{mark}")).strong()).sense(egui::Sense::click()))
+                    .add(egui::Label::new(RichText::new(title).strong()).sense(egui::Sense::click()))
                     .clicked()
                 {
                     let desc = matches!(&sort, Some((k, false)) if k == key);
@@ -261,6 +334,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             };
             for (k, cell) in r.cells.iter().enumerate() {
                 row.col(|ui| {
+                    let left = ui.cursor().min.x;
                     if k == 0
                         && let Some(c) = mark
                     {
@@ -277,6 +351,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                     // its text for screen readers (and tests), as a label gives
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, g.text()));
                     ui.painter().galley(rect.min, g, color);
+                    if let Some(d) = drawn.get_mut(k) {
+                        d.1 = d.1.max(rect.right() - left);
+                    }
                 });
             }
             row.col(|_| {});
@@ -290,6 +367,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             });
         });
     });
+    if st.widths.drawn(&cols, &drawn) {
+        ctx.request_repaint();
+    }
     if let Some((column, desc)) = sort_by {
         cx.run(Command::ListSort {
             list,
@@ -314,4 +394,34 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         crate::steer::act(cx, claim, a);
     }
     cx.t.lists.insert(list.0, st);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Widths;
+
+    /// Wider values coming into view widen their column; one dragged by hand stays, whatever comes, and comes back
+    /// when the list shows it again.
+    #[test]
+    fn columns_grow_with_their_contents_and_a_width_set_by_hand_stays() {
+        let names = ["time".to_string(), "clock".to_string()];
+        let mut w = Widths::default();
+        w.reset(vec![30.0, 40.0]);
+        assert!(w.drawn(&names, &[(30.0, 50.0), (40.0, 40.0)]));
+        assert_eq!(w.need, [50.0, 40.0]);
+        assert!(w.drawn(&names, &[(30.0, 50.0), (40.0, 40.0)]), "set in this frame");
+        assert!(!w.drawn(&names, &[(50.0, 50.0), (40.0, 40.0)]), "at rest");
+        // scrolled to a longer time
+        assert!(w.drawn(&names, &[(50.0, 81.5), (40.0, 40.0)]));
+        assert_eq!(w.need[0], 82.0);
+        w.drawn(&names, &[(50.0, 81.5), (40.0, 40.0)]);
+        w.drawn(&names, &[(82.0, 60.0), (40.0, 40.0)]);
+        assert!(w.hand.is_empty());
+        // the clock's dragged narrower, then a longer value in it
+        w.drawn(&names, &[(82.0, 60.0), (35.0, 40.0)]);
+        assert_eq!(w.hand["clock"], 35.0);
+        assert!(!w.drawn(&names, &[(82.0, 60.0), (35.0, 90.0)]));
+        w.reset(vec![30.0, 40.0]);
+        assert_eq!((w.hand.get("clock"), w.hand.get("time")), (Some(&35.0), None));
+    }
 }
