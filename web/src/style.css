@@ -349,6 +349,7 @@ table.grid tr.link:hover td {
 }
 .start-device {
   display: block;
+  width: 100%;
   text-align: left;
   margin: 2px 0;
 }
@@ -657,6 +658,12 @@ label.block {
 details.lines {
   max-height: 260px;
   overflow-y: auto;
+}
+label:has(> [data-scope]) {
+  gap: 6px;
+}
+details.lines button {
+  flex: none;
 }
 table.grid tr.sel td {
   background: color-mix(in srgb, var(--sel) 60%, transparent);
