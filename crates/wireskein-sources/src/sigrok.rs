@@ -670,12 +670,58 @@ pub struct SigrokDevice {
     shown: Option<Shown>,
 }
 
+/// A device by its place on USB (`conn=BUS.ADDRESS`), which changes each time it is plugged in or its link comes
+/// back: the driver of the spec (None: named another way).
+fn by_place(spec: &str) -> Option<&str> {
+    let mut words = spec.split(':');
+    let driver = words.next()?;
+    let conn = words.find_map(|w| w.strip_prefix("conn="))?;
+    let (bus, at) = conn.split_once('.')?;
+    // (three digits at most: VENDOR.PRODUCT, the other form, has four)
+    let number = |t: &str| (1..=3).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit());
+    (number(bus) && number(at)).then_some(driver)
+}
+
+/// Which of a driver's devices there are now is the one that was at a place on USB it is no longer at: the only one
+/// like it (`was`: as it was seen before; None: not seen, the only one of the driver).
+fn found_again<'a>(now: &'a [Scanned], driver: &str, was: Option<&Scanned>) -> Option<&'a Scanned> {
+    let mut like = now.iter().filter(|d| {
+        d.spec.split(':').next() == Some(driver) && was.is_none_or(|w| w.label == d.label && w.serial == d.serial)
+    });
+    like.next().filter(|_| like.next().is_none())
+}
+
 impl SigrokDevice {
+    /// The device looked for again where its place on USB may have changed: whether it is at another now.
+    fn look_again(&mut self) -> bool {
+        let Some(driver) = by_place(&self.spec) else {
+            return false;
+        };
+        let args = vec!["-d".into(), driver.to_string(), "--scan".into()];
+        let Ok((_, out, _)) = run(&self.tool, &args, Duration::from_secs(SCAN_S)) else {
+            return false;
+        };
+        let was = self.shown.as_ref().and_then(|s| s.device.as_ref());
+        match found_again(&parse_scan(&out), driver, was) {
+            Some(d) if d.spec != self.spec => {
+                self.spec = d.spec.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn show(&mut self) -> Result<&Shown> {
         if self.shown.is_none() {
-            let args = vec!["-d".into(), self.spec.clone(), "--show".into()];
-            let (ok, out, err) = run(&self.tool, &args, Duration::from_secs(SHOW_S))?;
-            let s = parse_show(&out);
+            let ask = |d: &SigrokDevice| {
+                let args = vec!["-d".into(), d.spec.clone(), "--show".into()];
+                let (ok, out, err) = run(&d.tool, &args, Duration::from_secs(SHOW_S))?;
+                Ok::<_, Error>((ok, parse_show(&out), err))
+            };
+            let (mut ok, mut s, mut err) = ask(self)?;
+            if (!ok || (s.logic.is_empty() && s.analog.is_empty())) && self.look_again() {
+                (ok, s, err) = ask(self)?;
+            }
             if !ok || (s.logic.is_empty() && s.analog.is_empty()) {
                 return Err(Error::NotFound(format!(
                     "sigrok:{} ({}): no device found{}",
@@ -983,6 +1029,21 @@ impl Device for SigrokDevice {
         Ok(caps_of(self.show()?, known))
     }
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
+        match self.take(req, ctl) {
+            // (sigrok-cli's words when nothing is where it was told to look)
+            Err(Error::Runtime(e)) if e.contains("No devices found") && !ctl.stopped() && self.look_again() => {
+                self.take(req, ctl)
+            }
+            got => got,
+        }
+    }
+    fn close(self: Box<Self>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl SigrokDevice {
+    fn take(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let caps = self.caps()?;
         let req = &analog_among(req, self.shown.as_ref().unwrap());
         caps.check(req)?;
@@ -1232,9 +1293,6 @@ impl Device for SigrokDevice {
             temp_dir: None,
             samples: Some(n),
         })
-    }
-    fn close(self: Box<Self>) -> Result<()> {
-        Ok(())
     }
 }
 
@@ -1789,6 +1847,34 @@ Supported configuration options across all channel groups:\n    continuous: on, 
             }),
         };
         (dir, dev)
+    }
+
+    /// A device whose place on USB changed (plugged in again, its link back) is the only one like it now, never one of
+    /// several, nor another when it was seen before.
+    #[test]
+    fn a_device_that_moved_on_usb_is_found_again() {
+        assert_eq!(by_place("fx2lafw:conn=3.90"), Some("fx2lafw"));
+        for s in [
+            "fx2lafw",
+            "fx2lafw:conn=0925.3881",
+            "wch:conn=usb/4-1.4",
+            "ols:conn=/dev/ttyACM0",
+        ] {
+            assert_eq!(by_place(s), None, "{s}");
+        }
+        let now = parse_scan(
+            "fx2lafw:conn=3.108 - CWAV USBee AX [S/N: CWAV USBee AX] with 9 channels: D0 D1 D2 D3 D4 D5 D6 D7 A0\n\
+             fx2lafw:conn=3.95 - Saleae Logic [S/N: Saleae Logic] with 8 channels: D0 D1 D2 D3 D4 D5 D6 D7\n",
+        );
+        let was = Scanned {
+            spec: "fx2lafw:conn=3.90".into(),
+            ..now[1].clone()
+        };
+        let at = |now: &[Scanned], was: Option<&Scanned>| found_again(now, "fx2lafw", was).map(|d| d.spec.clone());
+        assert_eq!(at(&now, Some(&was)).as_deref(), Some("fx2lafw:conn=3.95"));
+        assert_eq!(at(&now, None), None);
+        assert_eq!(at(&now[..1], Some(&was)), None);
+        assert_eq!(at(&now[..1], None).as_deref(), Some("fx2lafw:conn=3.108"));
     }
 
     /// The sigrok-cli of this computer, its demo device (no hardware): a stream until stopped, at a rate its .sr
