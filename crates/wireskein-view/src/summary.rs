@@ -70,6 +70,9 @@ pub struct Recording {
     pub part: Option<usize>,
     pub channels: Vec<String>,
     pub complete: bool,
+    /// a stream ended by itself: before the "disk" or the "memory" ran out (`wireskein_capture::room`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
     pub lost: Vec<Lost>,
     /// the losses not listed in `lost`
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -339,6 +342,7 @@ pub fn recording_of(d: &Document) -> Recording {
     let lost_more = lost.len().saturating_sub(MAX_LISTED);
     Recording {
         file: d.title.clone(),
+        ended_by: d.meta.get("ended_by").and_then(|v| v.as_str()).map(String::from),
         seconds: d.n_ticks as f64 / d.tick_hz,
         rate_hz: d.tick_hz.round() as u64,
         parts: d.parts.len(),
@@ -681,6 +685,11 @@ impl Summary {
             head += &fill(t("summary.parts"), &[("n", r.parts.to_string())]);
         }
         out.push(row(S::Recording, Level::Ok, format!("{}: {head}", r.file), None));
+        match r.ended_by.as_deref() {
+            Some("disk") => out.push(row(S::Recording, Level::Warn, t("cap.ended_disk").into(), None)),
+            Some("memory") => out.push(row(S::Recording, Level::Warn, t("cap.ended_memory").into(), None)),
+            _ => {}
+        }
         if r.complete {
             out.push(row(S::Recording, Level::Ok, t("summary.complete").into(), None));
         } else if r.lost.is_empty() {
@@ -910,6 +919,7 @@ pub fn recording(
         part: (parts > 1).then_some(part),
         channels,
         complete: lost.is_empty(),
+        ended_by: None,
         lost: all.into_iter().take(MAX_LISTED).collect(),
         lost_more,
     }

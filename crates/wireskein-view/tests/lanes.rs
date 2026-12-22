@@ -18,7 +18,8 @@ fn demo() -> Session {
     // its buses given and the lines named by their roles
     let mut f = s.capture.settings.clone();
     f.buses = wireskein_view::plan::demo_buses();
-    for c in [K::Set(f), K::NameByRoles, K::SetRateAuto(true)] {
+    let len = K::SetLength(wireskein_view::capture::Length::Seconds(0.1));
+    for c in [K::Set(f), K::NameByRoles, len, K::SetRateAuto(true)] {
         s.apply(Command::Capture(c)).unwrap();
     }
     s.apply(Command::Capture(K::Start)).unwrap();

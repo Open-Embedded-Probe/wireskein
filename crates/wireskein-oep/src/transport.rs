@@ -357,7 +357,29 @@ pub struct Transport {
     pub report_losses: Option<Arc<AtomicU64>>,
     /// USB: how its IN transfers were chosen (`urbs_planned`)
     pub plan: Option<UrbPlan>,
+    /// what it carries from the probe at most, bytes a second (None: not known; a serial port's is its baud's)
+    pub bytes_per_s: Option<u64>,
 }
+
+/// What a probe's USB way in ("vendor", "hid", "cdc") carries from it, bytes a second, by the device's speed: what
+/// was measured with the probes of oep-probe-arduino (its README's table; a CH32H417 on SuperSpeed 16 lines at 200
+/// MS/s), or what the class gives (a HID report of 64 bytes, on low speed 8, each ms). An unknown speed: full
+/// speed's, the slowest a probe with a USB peripheral has.
+pub fn usb_bytes_per_s(way: &str, speed: Option<nusb::Speed>) -> u64 {
+    use nusb::Speed as S;
+    match (way, speed) {
+        ("vendor", Some(S::Super | S::SuperPlus)) => 400_000_000,
+        ("vendor", Some(S::High)) => 40_000_000,
+        ("hid", Some(S::Super | S::SuperPlus | S::High)) => 1_000_000,
+        ("hid", Some(S::Low)) => 8_000,
+        ("hid", _) => 64_000,
+        ("cdc", Some(S::Super | S::SuperPlus | S::High)) => 8_000_000,
+        ("cdc", _) => 800_000,
+        _ => 1_000_000,
+    }
+}
+/// What a TCP connection is taken to carry (a 100 Mb/s network's; one over Wi-Fi less): not known by itself.
+pub const TCP_BYTES_PER_S: u64 = 10_000_000;
 
 impl Transport {
     /// A stream from its parts: what comes in (counted in `flow`), how to write, what stops its reader.
@@ -391,6 +413,7 @@ impl Transport {
             whole_frames: false,
             report_losses: None,
             plan: None,
+            bytes_per_s: None,
         }
     }
 
@@ -464,6 +487,7 @@ pub fn open_tcp(host: &str, port: u16) -> Result<Transport> {
         }
     })?;
     Ok(Transport {
+        bytes_per_s: Some(TCP_BYTES_PER_S),
         rx: Incoming {
             rx,
             flow: flow.clone(),
@@ -656,6 +680,7 @@ pub fn open_usb(info: &nusb::DeviceInfo, plan: &UrbPlan) -> Result<Transport> {
         .name("oep-usb-in".into())
         .spawn(move || take_in(UsbIn { ep: rd, urb }, tx, st, stats2, flow2, NO_ROOM_FOR))?;
     Ok(Transport {
+        bytes_per_s: None,
         rx: Incoming {
             rx,
             flow: flow.clone(),
@@ -866,6 +891,7 @@ impl Transport {
             whole_frames: false,
             report_losses: None,
             plan: None,
+            bytes_per_s: None,
         }
     }
 
@@ -922,6 +948,7 @@ impl Transport {
             whole_frames: false,
             report_losses: None,
             plan: None,
+            bytes_per_s: None,
         }
     }
 
@@ -951,6 +978,7 @@ impl Transport {
             whole_frames: false,
             report_losses: None,
             plan: None,
+            bytes_per_s: None,
         }
     }
 }
@@ -1331,6 +1359,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
     let setter = f;
     let closer = setter.try_clone()?;
     Ok(Transport {
+        bytes_per_s: None,
         rx: Incoming {
             rx,
             flow: flow.clone(),
@@ -1551,6 +1580,7 @@ pub fn open_serial(path: &str, baud: u32) -> Result<Transport> {
         })?;
     let setter = f;
     Ok(Transport {
+        bytes_per_s: None,
         rx: Incoming {
             rx,
             flow: flow.clone(),

@@ -3226,6 +3226,11 @@ impl Session {
                 self.open(d);
             }
             C::Capture(CaptureCmd::Save { path }) => self.save_captured(&path)?,
+            C::Capture(c @ CaptureCmd::SetHow(crate::rate::How::Hand)) => {
+                // by hand: where it is set, shown
+                self.capture.apply(c, self.lang)?;
+                return Ok(Outcome::Ui(UiAction::Capture));
+            }
             C::Capture(CaptureCmd::Demo) => {
                 self.capture.apply(CaptureCmd::Demo, self.lang)?;
                 return Ok(Outcome::Ui(UiAction::Capture));

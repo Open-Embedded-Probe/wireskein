@@ -16,6 +16,7 @@
 //!   continue), each line's bits to disk
 //! - `packed`: samples of 1, 2, 4 bytes (or any width) into each line's bits and its changes
 //! - `parts`, `save`: the capture put together, and written out (wireskein-io)
+//! - `room`: a stream ended before the disk or the memory runs out
 //! - `source`: `<kind>:<address>` and the registry of kinds
 //! - `demo`: the demo device (`demo:`), a counter as packed samples, streaming or kept in memory
 
@@ -30,6 +31,7 @@ pub mod packed;
 pub mod parts;
 pub mod ratio;
 pub mod request;
+pub mod room;
 pub mod said;
 pub mod save;
 pub mod soft;

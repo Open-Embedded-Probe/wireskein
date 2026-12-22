@@ -386,6 +386,7 @@ fn a_software_trigger_from_the_form_and_the_pattern_search() {
     open(&mut s, "demo:?lines=8");
     lines_a_b(&mut s);
     // a one-shot has none to choose; a stream from a device that streams has
+    cap(&mut s, K::SetMode(CaptureMode::OneShot)).unwrap();
     assert!(!s.capture.form(Lang::En).soft);
     cap(&mut s, K::SetMode(CaptureMode::Stream)).unwrap();
     assert!(s.capture.form(Lang::En).soft);
@@ -914,13 +915,14 @@ fn a_device_opened_once_shows_its_channels_and_rate_before_it_is_opened_again() 
     assert_eq!((row(&s).channels, row(&s).max_rate_hz), (None, None));
     assert_eq!(row(&s).detail, "");
     open(&mut s, "demo:buses");
-    assert_eq!((row(&s).channels, row(&s).max_rate_hz), (Some(16), Some(200_000_000)));
+    assert_eq!((row(&s).channels, row(&s).max_rate_hz), (Some(16), Some(40_000_000)));
     let kept = s.capture.known.clone();
     assert_eq!(
         kept["demo:buses"],
         wireskein_view::capture::KnownDevice {
             channels: 16,
-            max_rate_hz: Some(200_000_000)
+            max_rate_hz: Some(40_000_000),
+            lost: vec![],
         }
     );
     // as the app's settings keep it (JSON), then given to the next run's session: shown before it is opened
@@ -932,10 +934,10 @@ fn a_device_opened_once_shows_its_channels_and_rate_before_it_is_opened_again() 
     s2.step_capture_tasks();
     assert!(s2.capture.device.is_none(), "not opened");
     let r = row(&s2);
-    assert_eq!((r.channels, r.max_rate_hz), (Some(16), Some(200_000_000)));
-    assert_eq!(r.detail, "16 channels, up to 200 MS/s");
+    assert_eq!((r.channels, r.max_rate_hz), (Some(16), Some(40_000_000)));
+    assert_eq!(r.detail, "16 channels, up to 40 MS/s");
     s2.apply(Command::SetLang(Lang::Ja)).unwrap();
-    assert_eq!(row(&s2).detail, "16 チャンネル、最大 200 MS/s");
+    assert_eq!(row(&s2).detail, "16 チャンネル、最大 40 MS/s");
 }
 
 /// The devices' names in the session's language (C25): the drivers name theirs in English, the lists say them in

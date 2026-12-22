@@ -66,6 +66,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
         look::section(ui, &pal, t("summary.recording"));
         rows(ui, cx, &r.recording, &mut cmds);
+        // the capture just taken lost data: what to take it at instead
+        let taken = cx.s.capture.run.as_ref().map(|r| &r.name);
+        if taken == cx.s.doc.as_ref().map(|d| &d.title)
+            && let Some(a) = cx.s.capture.loss_advice(lang)
+        {
+            ui.add(egui::Label::new(a).wrap());
+        }
         if r.offer_conditions {
             look::section(ui, &pal, t("summary.verdict"));
             look::hint(ui, &pal, t("results.conditions_none"));

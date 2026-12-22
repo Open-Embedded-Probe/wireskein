@@ -28,6 +28,7 @@
 //! ([`crate::Session::pump_live`]); the view follows its end until moved ([`CaptureCmd::FollowLive`]).
 
 use crate::document::{Document, Source};
+use crate::rate::How;
 use crate::text::{Lang, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -377,8 +378,38 @@ pub struct Settings {
     pub buses: Vec<crate::plan::PlanBus>,
     /// the rate follows what to measure (10 / T of its fastest bus); a rate set by hand turns it off
     pub rate_auto: bool,
+    /// how it is taken: by itself (the mode, the rate and the length set from the device: `rate`), or as set by hand
+    /// (settings kept before this was)
+    #[serde(default = "crate::rate::How::hand")]
+    pub how: How,
     /// the pass conditions the result is judged by (kept in the recording)
     pub conditions: crate::plan::Conditions,
+}
+
+impl Settings {
+    /// The form as the last run left it: what was never chosen in a version before (0.1 s, a rate by itself, no
+    /// repeat) is taken by itself now.
+    pub fn of_last_run(mut self) -> Settings {
+        let never = self.length == Length::Seconds(0.1) || self.length == Length::default();
+        if self.how == How::Hand && self.rate_auto && self.mode == CaptureMode::OneShot && never {
+            self.how = How::Auto;
+        }
+        self
+    }
+
+    /// Set by hand from here on; what was chosen by itself stays.
+    fn by_hand(&mut self) {
+        self.how = How::Hand;
+    }
+
+    /// The parts a device's memory is shared by (a repeat's segments, else one).
+    pub fn part_count(&self) -> u64 {
+        if self.mode == CaptureMode::Repeat {
+            self.segments
+        } else {
+            1
+        }
+    }
 }
 
 impl Default for Settings {
@@ -402,6 +433,7 @@ impl Default for Settings {
             soft: None,
             buses: vec![],
             rate_auto: true,
+            how: How::Auto,
             conditions: Default::default(),
         }
     }
@@ -473,6 +505,8 @@ pub struct FormView {
     pub rate_free: bool,
     /// the fastest with the lines chosen, in the mode chosen
     pub rate_max: Option<u64>,
+    /// the fastest that can be set: what the device takes, where that is more than its link carries (`rate_max`)
+    pub rate_top: Option<u64>,
     pub modes: Vec<CaptureMode>,
     /// trigger kinds (empty: no trigger in this mode or on this device)
     pub triggers: Vec<String>,
@@ -662,6 +696,8 @@ pub enum CaptureCmd {
     ClearBuses,
     /// the rate set from what to measure again (true), or left as set (false)
     SetRateAuto(bool),
+    /// how it is taken: by itself (the mode, the rate and the length from the device), or by hand from here on
+    SetHow(How),
     /// a pass condition ticked or not (`plan::Conditions::KEYS`)
     SetCondition {
         key: String,
@@ -715,10 +751,19 @@ pub struct CaptureRun {
     pub saved: Option<String>,
     /// its losses, once done (reason, stopped there)
     pub losses: Vec<crate::document::Loss>,
+    /// data was lost: the rate to take it at instead (`CaptureModel::loss_advice`)
+    pub try_rate: Option<u64>,
     /// the name its recording is given until saved (`capture_name`: `demo-buses-1.wireskein`)
     pub name: String,
     heard: Arc<Mutex<Heard>>,
     ctl: Ctl,
+}
+
+impl CaptureRun {
+    /// What ran out, when it was ended for that (`wireskein_capture::room`): what it took is kept.
+    pub fn ended(&self) -> Option<wireskein_capture::room::Full> {
+        self.ctl.ended()
+    }
 }
 
 /// What a capture's watcher hands over, waiting for the session (`Session::pump_live`) at most.
@@ -779,6 +824,7 @@ pub struct Captured {
     pub saved: Option<String>,
 }
 
+#[allow(clippy::large_enum_variant)] // a few in the queue at most
 enum TaskWhat {
     List,
     Open {
@@ -972,22 +1018,16 @@ pub fn capture_name(source: &str, n: u64) -> String {
 /// The lines taken when a device is opened the first time and nothing is given: its first so many (all of a smaller
 /// one).
 pub const FIRST_LINES: usize = 8;
-/// The rate at least when none was set and no bus is given: a clock of 1 MHz has 10 samples in each half of its
-/// period, so UARTs, I2C and the SPI of most boards read; a faster clock is said so in the results, with the rate to
-/// take it at. Faster by default would only make short captures of small memories and large files.
-pub const AUTO_RATE_HZ: u64 = 20_000_000;
-
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
 pub fn rate_steps(max: u64) -> Vec<u64> {
     let mut out = vec![];
     let mut base = 1_000u64;
     'o: loop {
         for m in [1, 2, 5] {
-            let r = base * m;
-            if r > max {
-                break 'o;
+            match base.checked_mul(m) {
+                Some(r) if r <= max => out.push(r),
+                _ => break 'o,
             }
-            out.push(r);
         }
         base = match base.checked_mul(10) {
             Some(b) => b,
@@ -1036,8 +1076,8 @@ pub fn request_of(s: &Settings, caps: Option<&Caps>, lang: Lang) -> Result<Reque
     }
     let samples = s.length.samples(s.rate_hz);
     let soft = s.soft.as_ref().filter(|_| s.mode == CaptureMode::Stream);
-    // a software trigger's stream may run until its count or a stop
-    if samples == 0 && soft.is_none() {
+    // a stream may run until it is stopped (a software trigger's: or its count)
+    if samples == 0 && s.mode != CaptureMode::Stream {
         return Err(p(Field::Length, "cap.no_length"));
     }
     let name_of = |id: &str| on.iter().find(|l| l.id == id).map(|l| l.name.trim().to_string());
@@ -1052,7 +1092,8 @@ pub fn request_of(s: &Settings, caps: Option<&Caps>, lang: Lang) -> Result<Reque
     match s.mode {
         CaptureMode::Stream => {
             req.samples = 0;
-            req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0 || soft.is_none());
+            let until = soft.is_none().then_some(wireskein_capture::soft::UNTIL_STOPPED_S);
+            req.duration_s = Some(s.length.seconds(s.rate_hz)).filter(|d| *d > 0.0).or(until);
         }
         CaptureMode::Ring => {
             // until stopped, the last `length` kept: one window at the stream's end
@@ -1070,7 +1111,8 @@ pub fn request_of(s: &Settings, caps: Option<&Caps>, lang: Lang) -> Result<Reque
             req.soft_trigger = Some(t);
         }
         CaptureMode::Repeat => req.segments = Some(s.segments),
-        CaptureMode::OneShot => {}
+        // (its length by itself: what the device keeps of it is what was wanted)
+        CaptureMode::OneShot => req.fill = s.how != How::Hand,
     }
     req.analog = aon
         .iter()
@@ -1193,15 +1235,19 @@ pub struct CaptureModel {
     pub as_bytes: bool,
     /// when the devices were last listed (the frontend's clock, seconds): `relist`
     last_list: Option<f64>,
+    /// the room a stream is given (None: this computer's disk and memory, `wireskein_capture::room`)
+    pub room: Option<Arc<dyn Fn() -> wireskein_capture::room::Room + Send + Sync>>,
 }
 
 /// What a device was found to be when it was last opened, kept by its source (`CaptureModel::known`): its logic
-/// lines and its fastest rate (with one line, streaming or into its memory, whichever is faster).
+/// lines and its fastest rate (with one line, streaming or into its memory, whichever is faster), and the captures
+/// that lost data on it, which the rate chosen by itself stays under (`rate::Lost`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KnownDevice {
     pub channels: usize,
     pub max_rate_hz: Option<u64>,
+    pub lost: Vec<crate::rate::Lost>,
 }
 
 /// The most devices kept in `CaptureModel::known` (the ones opened last kept).
@@ -1236,6 +1282,7 @@ impl Default for CaptureModel {
             open_last: false,
             as_bytes: false,
             last_list: None,
+            room: None,
         }
     }
 }
@@ -1326,13 +1373,13 @@ impl CaptureModel {
     /// What the form offers for the device opened and the settings as they are, and what is wrong.
     pub fn form(&self, lang: Lang) -> FormView {
         let s = &self.settings;
-        let n = s.lines.iter().filter(|l| l.on).count();
         let stream = s.mode.streams();
         let Some(d) = self.device_for(&s.source) else {
             return FormView {
                 rates: rate_steps(200_000_000),
                 rate_free: true,
                 rate_max: None,
+                rate_top: None,
                 modes: CaptureMode::ALL.to_vec(),
                 triggers: vec![],
                 pretrigger: false,
@@ -1351,28 +1398,34 @@ impl CaptureModel {
             };
         };
         let c = &d.caps;
-        let rate_max = c.max_rate(n.max(1), stream);
-        let rates = if c.rates.is_empty() {
-            rate_steps(rate_max.unwrap_or(0))
+        let n = crate::rate::count(s, c);
+        let trigger = s.trigger.is_some() && !stream;
+        let rate_top = c.max_rate(n, stream);
+        let min = c.min_rate(s.mode.mode());
+        let mut rates = if c.rates.is_empty() {
+            rate_steps(rate_top.unwrap_or(0))
         } else {
-            c.rates
-                .iter()
-                .copied()
-                .filter(|r| rate_max.is_none_or(|m| *r <= m))
-                .collect()
+            c.rates.clone()
         };
+        rates.retain(|r| *r >= min && rate_top.is_none_or(|m| *r <= m));
         let memory = c.memory.as_ref().filter(|_| !stream);
         FormView {
             rates,
             rate_free: c.rates.is_empty(),
-            rate_max,
+            rate_max: c.ceiling(s.mode.mode(), n, trigger),
+            rate_top,
             modes: CaptureMode::ALL
                 .into_iter()
                 .filter(|m| c.modes.contains(&m.mode()) && (*m != CaptureMode::Ring || c.stream.is_some()))
                 .collect(),
-            triggers: if stream { vec![] } else { c.triggers.clone() },
-            pretrigger: memory.is_some_and(|m| m.pretrigger),
-            max_samples: memory.map(|m| m.samples_for(n.max(1))),
+            // (by itself, a trigger chosen makes it a one-shot)
+            triggers: if stream && s.how == How::Hand {
+                vec![]
+            } else {
+                c.triggers.clone()
+            },
+            pretrigger: !stream && c.pretrigger(),
+            max_samples: memory.and_then(|m| m.part_samples(s.mode.mode(), n, trigger, s.rate_hz, s.part_count())),
             thresholds: c.thresholds.clone(),
             reductions: c.reductions.clone(),
             firmware: c.firmware.clone(),
@@ -1409,7 +1462,6 @@ impl CaptureModel {
         let before = std::mem::take(&mut s.lines);
         let shared = before.iter().any(|b| c.lines.iter().any(|l| l.id == b.id));
         // with buses to measure, the lines they take (turned on below); else the first eight (`FIRST_LINES`)
-        let fresh = before.is_empty();
         let planned = !s.buses.is_empty();
         s.lines = c
             .lines
@@ -1431,8 +1483,7 @@ impl CaptureModel {
         {
             s.mode = CaptureMode::of(c.modes.first().copied().unwrap_or(Mode::OneShot));
         }
-        let n = s.lines.iter().filter(|l| l.on).count().max(1);
-        let max = c.max_rate(n, s.mode.streams());
+        let max = c.max_rate(crate::rate::count(s, c), s.mode.streams());
         if let Some(m) = max
             && s.rate_hz > m
         {
@@ -1484,7 +1535,7 @@ impl CaptureModel {
         // the settings it declares, in their range (else back to the default)
         s.options
             .retain(|k, v| c.options.iter().any(|o| &o.key == k && o.check(v).is_ok()));
-        if !c.memory.as_ref().is_some_and(|m| m.pretrigger) {
+        if !c.pretrigger() {
             s.pretrigger = 0;
         }
         s.reductions.retain(|r| c.reductions.contains(&r.kind));
@@ -1494,6 +1545,7 @@ impl CaptureModel {
         let k = KnownDevice {
             channels: c.lines.iter().filter(|l| !l.analog).count(),
             max_rate_hz: c.max_rate(1, false).max(c.max_rate(1, true)),
+            lost: self.known.get(&d.source).map(|k| k.lost.clone()).unwrap_or_default(),
         };
         self.known.insert(d.source.clone(), k);
         // (more than a person plugs in: the others than this one let go, in their order)
@@ -1504,28 +1556,14 @@ impl CaptureModel {
             self.known.remove(&other);
         }
         self.refit_rate_with(Some(d));
-        if fresh {
-            self.auto_rate(d);
-        }
+        self.auto_rate(d);
     }
 
-    /// The rates the form offers for the device (or, none opened, 1-2-5 steps up to 200 MHz), low to high.
+    /// The rates offered for the device up to its ceiling (none opened: 1-2-5 steps up to 200 MHz), low to high.
     fn offered(&self, d: Option<&DeviceInfo>) -> Vec<u64> {
-        let s = &self.settings;
-        let Some(d) = d else {
-            return rate_steps(200_000_000);
-        };
-        let n = s.lines.iter().filter(|l| l.on).count().max(1);
-        let max = d.caps.max_rate(n, s.mode.streams());
-        if d.caps.rates.is_empty() {
-            rate_steps(max.unwrap_or(200_000_000))
-        } else {
-            d.caps
-                .rates
-                .iter()
-                .copied()
-                .filter(|r| max.is_none_or(|m| *r <= m))
-                .collect()
+        match d {
+            Some(d) => crate::rate::offered(&self.settings, &d.caps),
+            None => rate_steps(200_000_000),
         }
     }
 
@@ -1540,34 +1578,21 @@ impl CaptureModel {
         }
     }
 
-    /// The rate set from the device alone, no bus with a speed given (`AUTO_RATE_HZ`): the least offered at or above
-    /// it for the channels taken, else the fastest; no faster than what its memory holds for the length asked.
+    /// The mode, the rate and the length by themselves (`rate::taking`); by hand, the rate while it is left to the
+    /// device, no bus with a speed given (`rate::auto`).
     fn auto_rate(&mut self, d: &DeviceInfo) {
-        let s = &self.settings;
-        if !s.rate_auto || crate::plan::wanted_rate(s).is_some() {
+        let s = &mut self.settings;
+        if s.how != How::Hand {
+            if let Some(t) = crate::rate::taking(s, &d.caps, self.known.get(&d.source), s.how) {
+                (s.mode, s.rate_hz, s.length) = (t.mode, t.rate_hz, t.length);
+            }
             return;
         }
-        let mut offered = self.offered(Some(d));
-        offered.sort_unstable();
-        let n = s.lines.iter().filter(|l| l.on).count().max(1);
-        let holds = d.caps.memory.as_ref().filter(|_| !s.mode.streams());
-        let fits = |r: u64| match (holds, s.length) {
-            (Some(m), Length::Seconds(x)) => r as f64 * x <= m.samples_for(n) as f64,
-            _ => true,
-        };
-        let fast = |r: &&u64| **r >= AUTO_RATE_HZ;
-        let best = offered.iter().find(fast).or(offered.last()).copied();
-        let r = match best {
-            Some(r) if !fits(r) => offered
-                .iter()
-                .rev()
-                .copied()
-                .find(|r| fits(*r))
-                .or(offered.first().copied()),
-            r => r,
-        };
-        if let Some(r) = r {
-            self.settings.rate_hz = r;
+        let auto = (s.rate_auto && crate::plan::wanted_rate(s).is_none())
+            .then(|| crate::rate::auto(s, &d.caps, self.known.get(&d.source)))
+            .flatten();
+        if let Some(a) = &auto {
+            s.rate_hz = a.rate_hz;
         }
     }
 
@@ -1579,8 +1604,9 @@ impl CaptureModel {
     /// Each bus against the rate set: what it wants, the least it reads at, why it is short (▲).
     pub fn bus_rates(&self, lang: Lang) -> Vec<crate::plan::BusRate> {
         let d = self.device_for(&self.settings.source);
-        let n = self.settings.lines.iter().filter(|l| l.on).count().max(1);
-        let max = d.and_then(|d| d.caps.max_rate(n, self.settings.mode.streams()));
+        let s = &self.settings;
+        let trigger = s.trigger.is_some() && !s.mode.streams();
+        let max = d.and_then(|d| d.caps.ceiling(s.mode.mode(), crate::rate::count(s, &d.caps), trigger));
         crate::plan::bus_rates(&self.settings, max, lang)
     }
 
@@ -1618,6 +1644,10 @@ impl CaptureModel {
                 | C::Forget
                 | C::SetMode(_)
                 | C::SetLength(_)
+                | C::SetSegments(_)
+                | C::SetTrigger(_)
+                | C::SetSoft(_)
+                | C::SetHow(_)
         );
         let before = self.settings.clone();
         if needs_device && let Some(why) = self.unavailable(lang) {
@@ -1640,9 +1670,20 @@ impl CaptureModel {
                 });
             }
             C::Set(s) => {
-                let other = s.source != self.settings.source;
+                let was = &self.settings;
+                let other = s.source != was.source;
+                // the mode, the rate or the length changed in it: set by hand
+                let hand = !other
+                    && s.how == was.how
+                    && s.how != How::Hand
+                    && (s.mode, s.rate_hz, s.length) != (was.mode, was.rate_hz, was.length);
                 self.settings = s;
-                if other && let Some(d) = self.device_for(&self.settings.source).cloned() {
+                if hand {
+                    self.settings.by_hand();
+                }
+                if (other || self.settings.how != How::Hand)
+                    && let Some(d) = self.device_for(&self.settings.source).cloned()
+                {
                     self.fit(&d);
                 }
             }
@@ -1664,6 +1705,7 @@ impl CaptureModel {
                 }
             }
             C::SetRate(r) => {
+                self.settings.by_hand();
                 self.settings.rate_hz = r;
                 self.settings.rate_auto = false;
             }
@@ -1685,7 +1727,23 @@ impl CaptureModel {
                     crate::plan::remove_bus(&mut self.settings, 0)?;
                 }
             }
-            C::SetRateAuto(on) => self.settings.rate_auto = on,
+            C::SetRateAuto(on) => {
+                if !on {
+                    self.settings.by_hand();
+                }
+                self.settings.rate_auto = on;
+            }
+            C::SetHow(how) => {
+                let s = &mut self.settings;
+                if how == How::Hand && s.how != How::Hand {
+                    // as they are now: the rate too stays the one shown
+                    s.rate_auto = s.how == How::Auto;
+                }
+                s.how = how;
+                if how != How::Hand {
+                    s.rate_auto = true;
+                }
+            }
             C::SetCondition { key, on } => self.settings.conditions.set(&key, on)?,
             C::Shown => {
                 self.shown = true;
@@ -1705,7 +1763,8 @@ impl CaptureModel {
                 s.buses.clear();
                 s.conditions = Default::default();
                 s.mode = CaptureMode::OneShot;
-                s.length = Length::Seconds(0.1);
+                s.length = Length::default();
+                s.how = How::Auto;
                 s.trigger = None;
                 s.soft = None;
                 s.rate_auto = true;
@@ -1719,16 +1778,54 @@ impl CaptureModel {
                     });
                 }
             }
-            C::SetLength(l) => self.settings.length = l,
+            C::SetLength(l) => {
+                let s = &mut self.settings;
+                // a length asked of a capture that ran until stopped: a one-shot's, unless its memory is too small
+                if s.how != How::Hand && s.mode == CaptureMode::Stream && s.soft.is_none() {
+                    let d = self.device.as_ref().filter(|d| d.source == s.source);
+                    let one = |c: &Caps| {
+                        let n = crate::rate::count(s, c);
+                        let held = c
+                            .memory
+                            .as_ref()
+                            .and_then(|m| m.part_samples(Mode::OneShot, n, false, s.rate_hz, 1));
+                        c.modes.contains(&Mode::OneShot) && held.is_none_or(|h| l.samples(s.rate_hz) <= h)
+                    };
+                    if d.is_some_and(|d| one(&d.caps)) {
+                        s.mode = CaptureMode::OneShot;
+                    }
+                }
+                s.by_hand();
+                s.length = l;
+            }
             C::SetMode(m) => {
+                self.settings.by_hand();
                 self.settings.mode = m;
+                if m != CaptureMode::Stream && self.settings.length.seconds(self.settings.rate_hz) <= 0.0 {
+                    self.settings.length = Length::default();
+                }
                 if m.streams() && matches!(self.settings.length, Length::Samples(_)) {
                     let secs = self.settings.length.seconds(self.settings.rate_hz);
                     self.settings.length = Length::Seconds(secs);
                 }
             }
-            C::SetSegments(n) => self.settings.segments = n,
-            C::SetTrigger(t) => self.settings.trigger = t,
+            C::SetSegments(n) => {
+                self.settings.by_hand();
+                self.settings.segments = n;
+            }
+            C::SetTrigger(t) => {
+                let one = self.device_for(&self.settings.source);
+                let one = one.is_none_or(|d| d.caps.modes.contains(&Mode::OneShot));
+                let s = &mut self.settings;
+                // a stream starts at once: one that waits is a one-shot
+                if t.is_some() && s.mode == CaptureMode::Stream && s.soft.is_none() && one {
+                    s.mode = CaptureMode::OneShot;
+                    if s.length.seconds(s.rate_hz) <= 0.0 {
+                        s.length = Length::default();
+                    }
+                }
+                s.trigger = t;
+            }
             C::SetPretrigger(n) => self.settings.pretrigger = n,
             C::SetThreshold(v) => self.settings.threshold_v = v,
             C::SetReduction { line, reduction } => {
@@ -1777,6 +1874,10 @@ impl CaptureModel {
             C::RepeatLast => {
                 let last = self.last.clone().ok_or(tr("cap.no_last", lang))?;
                 self.settings = last;
+                // (a rate chosen by itself still is: under one that lost data since)
+                if let Some(d) = self.device_for(&self.settings.source).cloned() {
+                    self.auto_rate(&d);
+                }
                 self.start(lang)?;
             }
             C::Save { .. } => unreachable!("the session saves the recording"),
@@ -1804,7 +1905,7 @@ impl CaptureModel {
                 let open = self.device_for(&s.source).is_none() && !s.source.is_empty();
                 self.settings = s;
                 // its rate as it was kept, whatever is changed after (with buses given it follows them)
-                if crate::plan::wanted_rate(&self.settings).is_none() {
+                if self.settings.how == How::Hand && crate::plan::wanted_rate(&self.settings).is_none() {
                     self.settings.rate_auto = false;
                 }
                 if open && self.unavailable(lang).is_none() {
@@ -1892,6 +1993,10 @@ impl CaptureModel {
                 }
             })
             .watching(move |l| ib.push(l.clone()));
+        let ctl = match &self.room {
+            Some(f) => ctl.with_room(Arc::new(f())),
+            None => ctl,
+        };
         self.next += 1;
         let run = self.next;
         let names: Vec<String> = req.channels.iter().map(|(n, _)| n.clone()).collect();
@@ -1899,7 +2004,12 @@ impl CaptureModel {
             CaptureMode::Stream => s
                 .length
                 .samples(s.rate_hz)
-                .max(if s.soft.is_some() { s.rate_hz } else { 0 }),
+                // (until stopped: a second to begin with)
+                .max(if s.soft.is_some() || s.length.samples(s.rate_hz) == 0 {
+                    s.rate_hz
+                } else {
+                    0
+                }),
             CaptureMode::Ring => s.length.samples(s.rate_hz),
             CaptureMode::Repeat => req.samples.saturating_mul(s.segments.max(1)),
             CaptureMode::OneShot => req.samples,
@@ -1927,6 +2037,7 @@ impl CaptureModel {
             stopping: false,
             saved: None,
             losses: vec![],
+            try_rate: None,
             name: name.clone(),
             heard,
             ctl: ctl.clone(),
@@ -2031,9 +2142,14 @@ impl CaptureModel {
                     Ok(c) => {
                         cur.losses = c.doc.losses.clone();
                         cur.saved = c.saved.clone();
+                        let lost = !c.doc.losses.is_empty();
                         cur.state = RunState::Done {
                             lost: c.doc.losses.len(),
                         };
+                        // (a one-shot stopped by the user may be short for that alone)
+                        if !cur.stopping || cur.settings.mode.streams() {
+                            self.went(lost);
+                        }
                         Some(c)
                     }
                     Err(e) => {
@@ -2042,6 +2158,28 @@ impl CaptureModel {
                     }
                 }
             }
+        }
+    }
+
+    /// The capture of the form ended, with data lost or not: kept with the device, and the rate chosen by itself set
+    /// again (under the one that lost some).
+    fn went(&mut self, lost: bool) {
+        let Some(run) = self.run.as_mut() else { return };
+        let secs = run.heard().last.map_or(0.0, |p| p.elapsed_s);
+        let s = &run.settings;
+        let Some(d) = self.device.as_ref().filter(|d| d.source == s.source).cloned() else {
+            return;
+        };
+        let known = self.known.entry(d.source.clone()).or_default();
+        let before = known.lost.clone();
+        known.went(s, &d.caps, lost, secs);
+        if lost {
+            run.try_rate = crate::rate::auto(s, &d.caps, Some(known))
+                .map(|a| a.rate_hz)
+                .filter(|r| *r < s.rate_hz);
+        }
+        if known.lost != before && self.settings.source == d.source {
+            self.auto_rate(&d);
         }
     }
 

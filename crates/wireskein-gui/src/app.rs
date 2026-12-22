@@ -742,7 +742,7 @@ impl App {
         let _ = s.apply(Command::Auto(AutoCmd::SetRules(config.auto_rules.clone())));
         let _ = s.apply(Command::Auto(AutoCmd::SystemNotices(config.system_notices)));
         if let Some(f) = &config.capture_form {
-            let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
+            let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone().of_last_run())));
             // the device of last time opened for the form once a listing finds it connected
             s.capture.open_last = true;
         }

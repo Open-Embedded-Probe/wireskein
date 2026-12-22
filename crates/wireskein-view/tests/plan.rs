@@ -5,9 +5,10 @@
 //! hints back; presets keep it all. The truth is the demo's own scene (wireskein_capture::demo_buses), not a
 //! device's output.
 
-use wireskein_view::capture::{CaptureCmd as K, Field, Length, Preset, presets_from_text, presets_text};
+use wireskein_view::capture::{CaptureCmd as K, CaptureMode, Field, Length, Preset, presets_from_text, presets_text};
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::plan::Conditions;
+use wireskein_view::rate::How;
 use wireskein_view::summary::Summary;
 use wireskein_view::{Lang, Outcome, Session};
 
@@ -42,6 +43,7 @@ fn given(s: &mut Session) {
     f.buses = wireskein_view::plan::demo_buses();
     cap(s, K::Set(f));
     cap(s, K::NameByRoles);
+    cap(s, K::SetLength(Length::Seconds(0.1)));
     cap(s, K::SetRateAuto(true));
 }
 
@@ -55,8 +57,15 @@ fn try_the_demo_takes_the_channels_by_their_own_names_and_the_analysis_finds_the
     let on: Vec<&str> = st.lines.iter().filter(|l| l.on).map(|l| l.name.as_str()).collect();
     assert_eq!(on, ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
     assert_eq!(plan::given(st, Lang::En), None, "nothing given");
-    // the rate with nothing given: 20 MS/s (`AUTO_RATE_HZ`), until set by hand
+    // the rate with nothing given: from the device (half of what its link carries, `rate`), until
+    // stopped; a length asked: a one-shot of it
     assert_eq!((st.rate_hz, st.rate_auto), (20_000_000, true));
+    assert_eq!(
+        (st.how, st.mode, st.length),
+        (How::Auto, CaptureMode::Stream, Length::Seconds(0.0))
+    );
+    cap(&mut s, K::SetLength(Length::Seconds(0.1)));
+    assert_eq!(s.capture.settings.mode, CaptureMode::OneShot);
     cap(&mut s, K::Start);
     assert!(s.step_capture_tasks());
     run_jobs(&mut s);
@@ -423,9 +432,9 @@ fn the_start_screen_lists_the_devices_again_and_opens_the_one_of_last_time() {
     s.step_capture_tasks();
     let v = wireskein_view::start::start_view(&s, &["/x/a.wireskein".into()]);
     let buses = v.devices.iter().find(|d| d.source == "demo:buses").unwrap();
-    assert_eq!((buses.channels, buses.max_rate_hz), (Some(16), Some(200_000_000)));
+    assert_eq!((buses.channels, buses.max_rate_hz), (Some(16), Some(40_000_000)));
     assert!(
-        buses.detail.contains("16 channels") && buses.detail.contains("200 MS/s"),
+        buses.detail.contains("16 channels") && buses.detail.contains("40 MS/s"),
         "{}",
         buses.detail
     );

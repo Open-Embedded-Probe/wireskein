@@ -27,6 +27,8 @@ fn captured(before: impl Fn(&mut Session)) -> Session {
     let mut s = session();
     cap(&mut s, K::Demo);
     s.step_capture_tasks();
+    cap(&mut s, K::SetLength(Length::Seconds(0.1)));
+    s.step_capture_tasks();
     before(&mut s);
     cap(&mut s, K::Start);
     assert!(s.step_capture_tasks());
@@ -190,12 +192,7 @@ fn the_bar_s_settings_are_the_form_s() {
     let q = |s: &Session, k: QuickKind| s.quick().into_iter().find(|q| q.kind == k).unwrap();
     // nothing open: only the device, the rest said why
     assert!(q(&s, QuickKind::Device).enabled);
-    for k in [
-        QuickKind::Channels,
-        QuickKind::Rate,
-        QuickKind::Length,
-        QuickKind::Trigger,
-    ] {
+    for k in [QuickKind::Channels, QuickKind::How, QuickKind::Trigger] {
         let q = q(&s, k);
         assert!(!q.enabled && q.value == "—" && q.note.is_some(), "{q:?}");
     }
@@ -204,16 +201,13 @@ fn the_bar_s_settings_are_the_form_s() {
     s.step_capture_tasks();
     assert!(s.quick_ready());
     assert_eq!(q(&s, QuickKind::Channels).value, "8/16");
-    assert_eq!(q(&s, QuickKind::Rate).value, "20 MS/s");
-    assert_eq!(q(&s, QuickKind::Length).value, "100 ms");
+    assert_eq!(
+        q(&s, QuickKind::How).value,
+        "automatic · 100 MS/s · 83.9 ms (memory full)"
+    );
     assert_eq!(q(&s, QuickKind::Trigger).value, "none");
     // each choice is a command of the form, and then the one marked
-    for k in [
-        QuickKind::Channels,
-        QuickKind::Rate,
-        QuickKind::Length,
-        QuickKind::Trigger,
-    ] {
+    for k in [QuickKind::Channels, QuickKind::How, QuickKind::Trigger] {
         for i in 0..q(&s, k).choices.len() {
             let c = q(&s, k).choices[i].clone();
             if matches!(c.cmd, K::AllLines(false)) {
@@ -231,5 +225,5 @@ fn the_bar_s_settings_are_the_form_s() {
     // a length of samples said as a time
     cap(&mut s, K::SetRate(1_000_000));
     cap(&mut s, K::SetLength(Length::Samples(2000)));
-    assert_eq!(q(&s, QuickKind::Length).value, "2 ms");
+    assert_eq!(q(&s, QuickKind::How).value, "by hand · 1 MS/s · 2 ms");
 }

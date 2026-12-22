@@ -14,10 +14,12 @@ use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wireskein_view::Session;
 use wireskein_view::capture::{
-    CaptureCmd as K, CaptureMode, Field, FormView, Length, Problem, RunState, SoftForm, SoftWhat, TaskKind, Trigger,
+    CaptureCmd as K, CaptureMode, Field, FormView, Length, Problem, RunState, Settings, SoftForm, SoftWhat, TaskKind,
+    Trigger,
 };
 use wireskein_view::command::Command;
 use wireskein_view::pattern::PatternCmd;
+use wireskein_view::rate::{How, RateNote};
 use wireskein_view::text::tr;
 
 /// What the panel keeps while it is typed (the rest is the session's).
@@ -543,6 +545,139 @@ pub(crate) fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
+/// The mode, the rate and the length, as set by hand (rows of the form's grid).
+fn by_hand(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &Settings, note: Option<&RateNote>, cmds: &mut Vec<K>) {
+    let pal = cx.u.pal;
+    ui.label(t(cx, "cap.mode"));
+    let r = egui::ComboBox::from_id_salt("cap-mode")
+        .selected_text(t(cx, s.mode.text_key()))
+        .show_ui(ui, |ui| {
+            for m in &f.modes {
+                if ui.selectable_label(s.mode == *m, t(cx, m.text_key())).clicked() && s.mode != *m {
+                    cmds.push(K::SetMode(*m));
+                }
+            }
+        });
+    crate::panels::read_as(ui, &r.response, t(cx, "cap.mode"));
+    ui.end_row();
+    // the rate: the device's list, or steps up to the fastest
+    ui.label(t(cx, "quick.rate"));
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("cap-rate")
+            .selected_text(fmt_rate(s.rate_hz))
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                for r in &f.rates {
+                    if ui.selectable_label(*r == s.rate_hz, fmt_rate(*r)).clicked() {
+                        cmds.push(K::SetRate(*r));
+                    }
+                }
+            });
+        if f.rate_free {
+            // any rate, in MS/s as the rest of the app says it (to the sample a second)
+            let mut ms = s.rate_hz as f64 / 1e6;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut ms)
+                        .clamp_existing_to_range(false)
+                        .range(1e-6..=f.rate_top.map_or(f64::MAX, |m| m as f64 / 1e6))
+                        .max_decimals(6)
+                        .speed(0.01)
+                        .suffix(" MS/s"),
+                )
+                .changed()
+            {
+                let hz = (ms * 1e6).round().max(1.0) as u64;
+                if hz != s.rate_hz {
+                    cmds.push(K::SetRate(hz));
+                }
+            }
+        }
+    });
+    ui.end_row();
+    // chosen by itself (from the buses given, else from the device: the core's `rate`) until set by hand
+    ui.label("");
+    let mut auto = s.rate_auto;
+    if ui
+        .checkbox(&mut auto, t(cx, "cap.rate_auto"))
+        .on_hover_text(t(cx, "cap.rate_auto_tip"))
+        .changed()
+    {
+        cmds.push(K::SetRateAuto(auto));
+    }
+    ui.end_row();
+    if let Some(n) = note {
+        ui.label("");
+        let text = RichText::new(&n.text).small();
+        ui.add(egui::Label::new(text.color(if n.warn { pal.alert } else { pal.dim })).wrap());
+        ui.end_row();
+    }
+    // the length: samples or seconds
+    ui.label(t(cx, "cap.length"));
+    ui.horizontal(|ui| {
+        let secs = matches!(s.length, Length::Seconds(_));
+        match s.length {
+            Length::Samples(n) => {
+                let mut n = n;
+                if ui.add(egui::DragValue::new(&mut n).speed(1000.0)).changed() {
+                    cmds.push(K::SetLength(Length::Samples(n)));
+                }
+            }
+            Length::Seconds(x) => {
+                let mut x = x;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut x)
+                            .speed(0.01)
+                            .clamp_existing_to_range(false)
+                            .range(0.0..=86_400.0),
+                    )
+                    .changed()
+                {
+                    cmds.push(K::SetLength(Length::Seconds(x)));
+                }
+            }
+        }
+        if ui.selectable_label(!secs, t(cx, "cap.samples")).clicked() && secs {
+            cmds.push(K::SetLength(Length::Samples(s.length.samples(s.rate_hz))));
+        }
+        if ui.selectable_label(secs, t(cx, "cap.seconds")).clicked() && !secs {
+            cmds.push(K::SetLength(Length::Seconds(s.length.seconds(s.rate_hz))));
+        }
+    });
+    ui.end_row();
+    if s.mode == CaptureMode::Stream {
+        ui.label("");
+        look::hint(ui, &pal, t(cx, "cap.length_0"));
+        ui.end_row();
+    }
+    if let Some(m) = f.max_samples {
+        ui.label("");
+        look::hint(ui, &pal, &format!("{} {m}", t(cx, "cap.max_samples")));
+        ui.end_row();
+    }
+    if s.mode == CaptureMode::Ring {
+        ui.label("");
+        ui.label(RichText::new(t(cx, "cap.ring_hint")).color(pal.dim).small());
+        ui.end_row();
+    }
+    if s.mode == CaptureMode::Repeat {
+        ui.label(t(cx, "cap.segments"));
+        let mut n = s.segments;
+        if ui
+            .add(
+                egui::DragValue::new(&mut n)
+                    .clamp_existing_to_range(false)
+                    .range(0..=100_000),
+            )
+            .changed()
+        {
+            cmds.push(K::SetSegments(n));
+        }
+        ui.end_row();
+    }
+}
+
 fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let lang = cx.s.lang;
     let f: FormView = cx.s.capture.form(lang);
@@ -568,124 +703,30 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     problem_at(ui, cx, p, Field::Lines);
 
     look::section(ui, &pal, t(cx, "cap.how"));
+    // by itself, with what each way comes to; by hand, the mode, the rate and the length below
+    for c in cx.s.capture.how_choices(lang) {
+        let r = look::Item {
+            on: c.on,
+            radio: true,
+            name: &c.text,
+            detail: &c.detail,
+            ..Default::default()
+        }
+        .show(ui, &pal);
+        if r.clicked() && !c.on {
+            cmds.push(K::SetHow(c.how));
+        }
+    }
+    let hand = s.how == How::Hand;
+    let note = cx.s.capture.rate_note(lang);
+    if !hand && let Some(n) = &note {
+        let text = RichText::new(&n.text).small();
+        ui.add(egui::Label::new(text.color(if n.warn { pal.alert } else { pal.dim })).wrap());
+    }
+    ui.add_space(4.0);
     egui::Grid::new("cap-form").num_columns(2).show(ui, |ui| {
-        // the mode
-        ui.label(t(cx, "cap.mode"));
-        let r = egui::ComboBox::from_id_salt("cap-mode")
-            .selected_text(t(cx, s.mode.text_key()))
-            .show_ui(ui, |ui| {
-                for m in &f.modes {
-                    if ui.selectable_label(s.mode == *m, t(cx, m.text_key())).clicked() && s.mode != *m {
-                        cmds.push(K::SetMode(*m));
-                    }
-                }
-            });
-        crate::panels::read_as(ui, &r.response, t(cx, "cap.mode"));
-        ui.end_row();
-        // the rate: the device's list, or steps up to the fastest
-        ui.label(t(cx, "quick.rate"));
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("cap-rate")
-                .selected_text(fmt_rate(s.rate_hz))
-                .height(400.0)
-                .show_ui(ui, |ui| {
-                    for r in &f.rates {
-                        if ui.selectable_label(*r == s.rate_hz, fmt_rate(*r)).clicked() {
-                            cmds.push(K::SetRate(*r));
-                        }
-                    }
-                });
-            if f.rate_free {
-                // any rate, in MS/s as the rest of the app says it (to the sample a second)
-                let mut ms = s.rate_hz as f64 / 1e6;
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut ms)
-                            .clamp_existing_to_range(false)
-                            .range(1e-6..=f.rate_max.map_or(f64::MAX, |m| m as f64 / 1e6))
-                            .max_decimals(6)
-                            .speed(0.01)
-                            .suffix(" MS/s"),
-                    )
-                    .changed()
-                {
-                    let hz = (ms * 1e6).round().max(1.0) as u64;
-                    if hz != s.rate_hz {
-                        cmds.push(K::SetRate(hz));
-                    }
-                }
-            }
-        });
-        ui.end_row();
-        // chosen by itself (from the buses given, else as `AUTO_RATE_HZ`) until set by hand
-        ui.label("");
-        let mut auto = s.rate_auto;
-        if ui
-            .checkbox(&mut auto, t(cx, "cap.rate_auto"))
-            .on_hover_text(t(cx, "cap.rate_auto_tip"))
-            .changed()
-        {
-            cmds.push(K::SetRateAuto(auto));
-        }
-        ui.end_row();
-        // the length: samples or seconds
-        ui.label(t(cx, "cap.length"));
-        ui.horizontal(|ui| {
-            let secs = matches!(s.length, Length::Seconds(_));
-            match s.length {
-                Length::Samples(n) => {
-                    let mut n = n;
-                    if ui.add(egui::DragValue::new(&mut n).speed(1000.0)).changed() {
-                        cmds.push(K::SetLength(Length::Samples(n)));
-                    }
-                }
-                Length::Seconds(x) => {
-                    let mut x = x;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut x)
-                                .speed(0.01)
-                                .clamp_existing_to_range(false)
-                                .range(0.0..=86_400.0),
-                        )
-                        .changed()
-                    {
-                        cmds.push(K::SetLength(Length::Seconds(x)));
-                    }
-                }
-            }
-            if ui.selectable_label(!secs, t(cx, "cap.samples")).clicked() && secs {
-                cmds.push(K::SetLength(Length::Samples(s.length.samples(s.rate_hz))));
-            }
-            if ui.selectable_label(secs, t(cx, "cap.seconds")).clicked() && !secs {
-                cmds.push(K::SetLength(Length::Seconds(s.length.seconds(s.rate_hz))));
-            }
-        });
-        ui.end_row();
-        if let Some(m) = f.max_samples {
-            ui.label("");
-            look::hint(ui, &pal, &format!("{} {m}", t(cx, "cap.max_samples")));
-            ui.end_row();
-        }
-        if s.mode == CaptureMode::Ring {
-            ui.label("");
-            ui.label(RichText::new(t(cx, "cap.ring_hint")).color(pal.dim).small());
-            ui.end_row();
-        }
-        if s.mode == CaptureMode::Repeat {
-            ui.label(t(cx, "cap.segments"));
-            let mut n = s.segments;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut n)
-                        .clamp_existing_to_range(false)
-                        .range(0..=100_000),
-                )
-                .changed()
-            {
-                cmds.push(K::SetSegments(n));
-            }
-            ui.end_row();
+        if hand {
+            by_hand(ui, cx, &f, &s, note.as_ref(), cmds);
         }
         // the trigger, where the device has one: on a logic line, or on an analog line at a voltage
         if !f.triggers.is_empty() || !f.analog_triggers.is_empty() {
@@ -1680,11 +1721,17 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         ui.label(RichText::new(t(cx, "cap.live_next")).color(pal.dim).small());
     }
     if let RunState::Done { lost } = pv.state {
+        if let Some(a) = m.ended_note(cx.s.lang) {
+            ui.add(egui::Label::new(a).wrap());
+        }
         if lost > 0 {
             ui.label(RichText::new(t(cx, "cap.lost")).color(pal.fail).strong());
             for l in &r.losses {
                 let how = l.ticks.map(|n| format!(" ({n} ticks)")).unwrap_or_default();
                 ui.label(RichText::new(format!("· {}{how}", l.reason)).color(pal.fail).small());
+            }
+            if let Some(a) = m.loss_advice(cx.s.lang) {
+                ui.add(egui::Label::new(a).wrap());
             }
         }
         ui.horizontal_wrapped(|ui| match &r.saved {

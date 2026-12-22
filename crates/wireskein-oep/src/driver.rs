@@ -6,10 +6,8 @@ use crate::acquire::{self, Held};
 use crate::transport::{VENDOR_CLASS, VENDOR_PROTOCOL, VENDOR_SUBCLASS};
 use nusb::MaybeFuture;
 use serde_json::{Map, Value, json};
-use wireskein_capture::driver::{
-    Caps, Ctl, Device, Driver, Found, Hold, LineCap, MemoryCaps, Open, RateLimit, StreamCaps, Thresholds,
-};
-use wireskein_capture::{Acquired, Mode, Request, Result};
+use wireskein_capture::driver::{Caps, Ctl, Device, Driver, Found, Hold, LineCap, Open, Thresholds};
+use wireskein_capture::{Acquired, Request, Result};
 
 /// How long a lease lasts unless renewed (the capture renews it while it runs).
 const LEASE_MS: u32 = 30_000;
@@ -84,6 +82,13 @@ pub struct OepDevice {
 }
 
 impl OepDevice {
+    /// A device on a host already open (a test's stand-in probe).
+    #[cfg(test)]
+    pub(crate) fn on(hst: crate::host::Host) -> OepDevice {
+        OepDevice {
+            held: Some(Held::on(hst)),
+        }
+    }
     fn held(&mut self) -> Result<&mut Held> {
         self.held
             .as_mut()
@@ -112,8 +117,8 @@ impl Device for OepDevice {
             None => Hold::None,
         }
     }
-    /// What the probe declares (its lines by channel name from its capture functions' role_channels, the logic
-    /// clock's fastest over its roles); its configure answers the rest (a capture asked beyond the probe is refused
+    /// What the probe declares and answers to a query (its lines by channel name from its capture functions'
+    /// role_channels; the modes, the rates by how many lines, what it keeps: `learn`); its configure answers the rest (a capture asked beyond the probe is refused
     /// by it, with its reason). A line named by its label (S.N) is the probe's too, though not listed here.
     fn caps(&mut self) -> Result<Caps> {
         let facts = self.held()?.facts();
@@ -130,15 +135,6 @@ impl Device for OepDevice {
             id: id.clone(),
             analog: true,
         }));
-        let limits: Vec<RateLimit> = l
-            .max_hz
-            .map(|hz| {
-                vec![RateLimit {
-                    lines: l.roles.max(1),
-                    max_hz: hz,
-                }]
-            })
-            .unwrap_or_default();
         let mut extra: Map<String, Value> = [("probe".to_string(), Value::Object(facts))].into_iter().collect();
         if let Some(hz) = l.analog_max_hz {
             extra.insert("analog_max_hz".into(), json!(hz));
@@ -151,23 +147,16 @@ impl Device for OepDevice {
         let options = options(l.analog_max_hz, !l.analog.is_empty());
         Ok(Caps {
             lines,
-            rates: vec![],
-            stream: Some(StreamCaps {
-                limits: limits.clone(),
-                ..Default::default()
-            }),
-            memory: Some(MemoryCaps {
-                limits,
-                pretrigger: true,
-                ..Default::default()
-            }),
-            modes: vec![Mode::OneShot, Mode::Stream, Mode::Repeat],
-            triggers: acquire::TRIGGERS.iter().map(|s| s.to_string()).collect(),
+            stream: l.takes.stream,
+            memory: l.takes.memory,
+            modes: l.takes.modes,
+            triggers: l.takes.triggers,
             thresholds: Thresholds::Fixed,
             reductions: acquire::REDUCTIONS.iter().map(|s| s.to_string()).collect(),
             firmware: vec![],
             options,
             extra,
+            ..Caps::default()
         })
     }
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {

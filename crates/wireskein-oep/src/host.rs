@@ -726,6 +726,15 @@ impl Host {
         Ok(out)
     }
 
+    /// What the link carries from the probe at most, bytes a second: a USB way's by its speed, a serial port's 10 bits
+    /// a byte at its baud, a TCP connection's as a wired network's. None: not known.
+    pub fn link_bytes_per_s(&self) -> Option<u64> {
+        let t = &self.link.t;
+        t.bytes_per_s
+            .or(self.link.baud.map(|b| b as u64 / 10))
+            .or((t.keeps_boundaries).then_some(crate::transport::TCP_BYTES_PER_S))
+    }
+
     /// The probe's interfaces listed (core §7.2), once a boot: each name's first fn kept for `find`, and all of them.
     fn list_fns(&mut self) -> Result<()> {
         if self.listed.is_some() {

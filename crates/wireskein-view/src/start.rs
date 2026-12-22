@@ -214,7 +214,7 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
             RunState::Failed(e) => format!("{}: {e}", tr("cap.state_failed", lang)),
         };
         json!({"state": state, "fraction": p.fraction, "bytes": p.bytes, "elapsed_s": p.elapsed_s,
-               "failed": matches!(p.state, RunState::Failed(_))})
+               "failed": matches!(p.state, RunState::Failed(_)), "advice": m.loss_advice(lang)})
     });
     let thresholds = match &f.thresholds {
         wireskein_capture::driver::Thresholds::Fixed => json!(null),
@@ -249,6 +249,10 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
         "rates": f.rates,
         "rate_free": f.rate_free,
         "rate_max": f.rate_max,
+        "rate_note": m.rate_note(lang),
+        "how": st.how,
+        "hows": m.how_choices(lang),
+        "ended": m.ended_note(lang),
         "modes": f.modes.iter().map(|x| json!({"mode": x, "name": tr(x.text_key(), lang)})).collect::<Vec<_>>(),
         "mode": st.mode,
         "length": st.length,

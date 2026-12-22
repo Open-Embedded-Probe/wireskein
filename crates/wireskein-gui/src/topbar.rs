@@ -426,7 +426,11 @@ fn setting(ui: &mut egui::Ui, s: &Session, pal: &Pal, q: &Quick, names: bool, ou
     }
     // a channel after another taken without the list closing; elsewhere a choice closes it
     // (eight channels across)
-    let width = if q.kind == QuickKind::Channels { 312.0 } else { 250.0 };
+    let width = match q.kind {
+        QuickKind::Channels => 312.0,
+        QuickKind::How => 380.0,
+        _ => 250.0,
+    };
     let behave = if q.kind == QuickKind::Channels {
         egui::PopupCloseBehavior::CloseOnClickOutside
     } else {

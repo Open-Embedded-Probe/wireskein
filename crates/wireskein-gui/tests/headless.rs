@@ -448,6 +448,9 @@ fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages(
         }
         h.run_steps(3);
         assert!(h.state().s.capture.form(lang).problem.is_none());
+        // (by itself it goes until stopped)
+        let len = wireskein_view::capture::Length::Seconds(0.1);
+        h.state_mut().s.apply(Command::Capture(K::SetLength(len))).unwrap();
         // F5: the settings are shown, so it starts
         h.key_press(Key::F5);
         h.run_steps(4);
@@ -475,6 +478,7 @@ fn a_software_trigger_is_chosen_drawn_and_captured_in_both_languages() {
     cap(&mut h, K::OpenDevice("demo:?lines=8".into()));
     h.run_steps(3);
     // a one-shot has none to choose; a stream from the demo (it streams) has (the panel scrolled to it is drawn)
+    cap(&mut h, K::SetMode(CaptureMode::OneShot));
     assert!(!h.state().s.capture.form(Lang::En).soft);
     cap(&mut h, K::SetMode(CaptureMode::Stream));
     cap(&mut h, K::SetLength(Length::Seconds(5.0)));

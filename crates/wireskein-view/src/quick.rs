@@ -1,12 +1,12 @@
 //! The capture settings changed most, on the bar beside "Capture" as lists that open: the device, the channels, the
-//! rate, the length, the trigger. Each shows what is set and offers a few choices, each a [`CaptureCmd`] on the same
+//! how it is taken (the mode, the rate and the length are one: `rate`), the trigger. Each shows what is set and offers a few choices, each a [`CaptureCmd`] on the same
 //! settings the "Capture" side edits (`CaptureModel::settings`). With no device open only the device can be chosen;
 //! what the device does not have (a trigger) is said so in its place.
 
 use crate::Session;
-use crate::capture::{CaptureCmd, CaptureMode, Length, Trigger};
+use crate::capture::{CaptureCmd, CaptureMode, Trigger};
 use crate::plan::fill;
-use crate::summary::{fmt_rate, fmt_secs};
+use crate::summary::fmt_rate;
 use crate::text::tr;
 use serde::Serialize;
 
@@ -16,8 +16,7 @@ use serde::Serialize;
 pub enum QuickKind {
     Device,
     Channels,
-    Rate,
-    Length,
+    How,
     Trigger,
 }
 
@@ -58,10 +57,6 @@ pub struct Quick {
     pub note: Option<String>,
 }
 
-/// The lengths offered, seconds.
-pub const LENGTHS_S: [f64; 6] = [0.001, 0.01, 0.1, 1.0, 10.0, 60.0];
-/// The rates offered at most (the fastest first).
-const RATES_MAX: usize = 9;
 /// The lines whose edges are offered at most.
 const TRIGGER_LINES: usize = 8;
 
@@ -140,61 +135,24 @@ impl Session {
             }),
         };
 
-        // the rate: the device's, the fastest first; the one set always among them
-        let mut rates: Vec<u64> = form.rates.clone();
-        rates.sort_unstable_by(|a, b| b.cmp(a));
-        rates.dedup();
-        rates.truncate(RATES_MAX);
-        if s.rate_hz > 0 && !rates.contains(&s.rate_hz) {
-            rates.push(s.rate_hz);
-            rates.sort_unstable_by(|a, b| b.cmp(a));
-        }
-        let rate = Quick {
-            kind: QuickKind::Rate,
-            name: t("quick.rate").into(),
-            value: value(fmt_rate(s.rate_hz as f64)),
+        // how it is taken: what each way comes to on this device with these channels
+        let how = Quick {
+            kind: QuickKind::How,
+            name: t("quick.how").into(),
+            value: value(m.how_text(lang)),
             enabled: open,
-            choices: rates
-                .iter()
-                .map(|&r| QuickChoice::new(fmt_rate(r as f64), r == s.rate_hz, CaptureCmd::SetRate(r)))
+            choices: m
+                .how_choices(lang)
+                .into_iter()
+                .map(|c| QuickChoice {
+                    detail: c.detail,
+                    ..QuickChoice::new(c.text, c.on, CaptureCmd::SetHow(c.how))
+                })
                 .collect(),
             note: first
                 .clone()
-                .or_else(|| m.bus_rates(lang).into_iter().find_map(|r| r.short)),
-        };
-
-        // the length: a time, whatever way it is set
-        let secs = s.length.seconds(s.rate_hz);
-        let fits = |x: f64| {
-            // no longer than the device holds (a stream: as long as asked)
-            form.max_samples
-                .is_none_or(|n| s.rate_hz == 0 || x * s.rate_hz as f64 <= n as f64)
-        };
-        let length = Quick {
-            kind: QuickKind::Length,
-            name: t("quick.length").into(),
-            value: value(if secs > 0.0 {
-                fmt_secs(secs)
-            } else {
-                t("quick.until_stopped").into()
-            }),
-            enabled: open,
-            choices: LENGTHS_S
-                .iter()
-                .filter(|x| fits(**x))
-                .map(|&x| {
-                    QuickChoice::new(
-                        fmt_secs(x),
-                        (secs - x).abs() <= x * 1e-6,
-                        CaptureCmd::SetLength(Length::Seconds(x)),
-                    )
-                })
-                .collect(),
-            note: first.clone().or_else(|| {
-                let n = form.max_samples.filter(|_| s.rate_hz > 0)?;
-                let most = fmt_secs(n as f64 / s.rate_hz as f64);
-                Some(fill(t("quick.holds"), &[("len", most)]))
-            }),
+                .or_else(|| m.bus_rates(lang).into_iter().find_map(|r| r.short))
+                .or_else(|| m.rate_note(lang).map(|n| n.text)),
         };
 
         // the trigger: at once, or an edge of a line taken; where the device has none, said so
@@ -250,7 +208,7 @@ impl Session {
             choices,
             note: first.or_else(|| (!has).then(|| t("quick.no_trigger").into())),
         };
-        vec![device, channels, rate, length, trigger]
+        vec![device, channels, how, trigger]
     }
 
     /// "Capture" on the bar starts one now: a device is open and nothing is wrong with the settings (else it shows

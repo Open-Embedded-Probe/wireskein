@@ -20,7 +20,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wireskein_capture::driver::{
-    self, Caps, Ctl, Device, Driver, Found, Hold, LineCap, MemoryCaps, Open, Progress, RateLimit, Stage, Thresholds,
+    self, Caps, Ctl, Device, Driver, Found, Hold, LineCap, MemoryCaps, Open, Progress, RateLimit, Stage, StreamCaps,
+    Thresholds,
 };
 use wireskein_capture::ratio::Ratio;
 use wireskein_capture::{Acquired, AnalogChan, Chan, Data, Error, Loss, Mode, Request, Result};
@@ -688,9 +689,72 @@ impl SigrokDevice {
     }
 }
 
-/// What a device's `--show` says, as caps: one-shot into the host (sigrok-cli keeps what it takes), the rates
-/// listed (or any up to the range's top), its triggers, a pretrigger when it has a capture ratio.
-pub fn caps_of(s: &Shown) -> Caps {
+/// Where a sigrok driver's devices keep their samples, which `--show` does not say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Keeps {
+    /// nowhere: they cross USB as they are taken, and a host that is late loses them
+    Live,
+    /// in the device's own memory, read out once done: its bytes where one size is known
+    Memory(Option<u64>),
+}
+
+/// What is known of a sigrok driver's devices beyond `--show`: public facts (the makers' data, sigrok.org's wiki of
+/// each device).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Known {
+    pub keeps: Keeps,
+    /// the fastest by the lines, fewest first: (up to so many lines, Hz); empty: `--show`'s fastest whatever the lines
+    pub limits: &'static [(usize, u64)],
+    /// those lines are the first so many of the device, not any (`Caps::from_first`)
+    pub from_first: bool,
+}
+
+/// The driver's devices (`spec`: `DRIVER[:KEY=VALUE...]`); a driver not here is taken to send its samples as it takes
+/// them, the side on which nothing is lost by being wrong.
+pub fn known(spec: &str) -> Known {
+    let any = |keeps| Known {
+        keeps,
+        limits: &[],
+        from_first: false,
+    };
+    match spec.split(':').next().unwrap_or(spec) {
+        // an FX2 sends a byte a sample, or two with a line past D7 on: 24 MB/s of USB either way
+        "fx2lafw" => Known {
+            keeps: Keeps::Live,
+            limits: &[(8, 24_000_000), (16, 12_000_000)],
+            from_first: true,
+        },
+        "saleae-logic16" => Known {
+            keeps: Keeps::Live,
+            limits: &[(3, 100_000_000), (6, 50_000_000), (9, 32_000_000), (16, 16_000_000)],
+            from_first: false,
+        },
+        "dreamsourcelab-dslogic" => Known {
+            keeps: Keeps::Memory(None),
+            limits: &[(4, 400_000_000), (8, 200_000_000), (16, 100_000_000)],
+            from_first: true,
+        },
+        "kingst-la2016" => any(Keeps::Memory(Some(128 << 20))),
+        "chronovu-la" => any(Keeps::Memory(Some(8 << 20))),
+        "asix-sigma"
+        | "hantek-4032l"
+        | "ikalogic-scanalogic2"
+        | "lecroy-logicstudio"
+        | "link-mso19"
+        | "ols"
+        | "p-ols"
+        | "pipistrello-ols"
+        | "sysclk-lwla"
+        | "sysclk-sla5032"
+        | "zeroplus-logic-cube" => any(Keeps::Memory(None)),
+        // saleae-logic-pro, ftdi-la, greatfet, ikalogic-scanaplus, wch-ch32h417-libusb (a fork's), and any other
+        _ => any(Keeps::Live),
+    }
+}
+
+/// What a device's `--show` says, as caps: one-shot (sigrok-cli keeps what it takes, `Known` how the device does),
+/// the rates listed (or any up to the range's top), its triggers, a pretrigger when it has a capture ratio.
+pub fn caps_of(s: &Shown, known: Known) -> Caps {
     let max_hz = s.rates.last().copied().or(s.range.map(|r| r.1)).unwrap_or(u64::MAX);
     let mut lines: Vec<LineCap> = s
         .logic
@@ -708,20 +772,55 @@ pub fn caps_of(s: &Shown) -> Caps {
     if let Some((lo, hi)) = s.range {
         extra.insert("rate_range".into(), json!([lo, hi]));
     }
+    let n = s.logic.len().max(1);
+    let mut limits: Vec<RateLimit> = known
+        .limits
+        .iter()
+        .map(|&(lines, hz)| RateLimit {
+            lines,
+            max_hz: hz.min(max_hz),
+        })
+        .collect();
+    // (a device of more lines than the known ones: as its --show says)
+    if limits.last().is_none_or(|l| l.lines < n) {
+        limits = vec![RateLimit { lines: n, max_hz }];
+    }
+    let min_hz = s.range.map_or(0, |r| r.0);
+    let (stream, memory) = match known.keeps {
+        Keeps::Live => (
+            Some(StreamCaps {
+                limits,
+                min_hz,
+                pretrigger: s.captureratio,
+                ..StreamCaps::default()
+            }),
+            None,
+        ),
+        Keeps::Memory(bytes) => (
+            None,
+            Some(MemoryCaps {
+                limits,
+                min_hz,
+                bytes,
+                pretrigger: s.captureratio,
+                ..MemoryCaps::default()
+            }),
+        ),
+    };
+    // taken until stopped (`--continuous`): sigrok-cli ends its file on an interrupt, which only Unix can send it
+    // (elsewhere it could only be killed, whatever that leaves of the file)
+    let modes = if known.keeps == Keeps::Live && s.continuous && cfg!(unix) {
+        vec![Mode::OneShot, Mode::Stream]
+    } else {
+        vec![Mode::OneShot]
+    };
     Caps {
         lines,
+        from_first: known.from_first,
         rates: s.rates.clone(),
-        stream: None,
-        memory: Some(MemoryCaps {
-            limits: vec![RateLimit {
-                lines: s.logic.len().max(1),
-                max_hz,
-            }],
-            bytes: 1 << 56,
-            sample_bits: None,
-            pretrigger: s.captureratio,
-        }),
-        modes: vec![Mode::OneShot],
+        stream,
+        memory,
+        modes,
         triggers: s.triggers.clone(),
         thresholds: if s.thresholds.is_empty() {
             Thresholds::Fixed
@@ -747,6 +846,10 @@ pub fn analog_among(req: &Request, s: &Shown) -> Request {
     r.analog.extend(analog.into_iter().map(|(name, id)| (name, id, None)));
     r
 }
+
+/// What a sample's changes are counted to take in memory, bytes (a clock of a quarter of the rate on one line: a
+/// change of 8 bytes every other sample).
+const HELD_BYTES: f64 = 4.0;
 
 /// The command line of one capture into `out`.
 pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<Vec<String>> {
@@ -777,7 +880,12 @@ pub fn capture_args(spec: &str, s: &Shown, req: &Request, out: &Path) -> Result<
         .map(|(_, id)| id.as_str())
         .chain(req.analog.iter().map(|(_, id, _)| id.as_str()))
         .collect();
-    a.extend(["--samples".into(), req.samples.to_string(), "-C".into(), ids.join(",")]);
+    match (req.mode, req.duration()) {
+        (Mode::Stream, None) => a.push("--continuous".into()),
+        (Mode::Stream, Some(d)) => a.extend(["--time".into(), ((d * 1000.0).ceil() as u64).to_string()]),
+        _ => a.extend(["--samples".into(), req.samples.to_string()]),
+    }
+    a.extend(["-C".into(), ids.join(",")]);
     if let Some((name, kind)) = &req.trigger {
         let id = req
             .channels
@@ -857,7 +965,8 @@ impl Device for SigrokDevice {
         }
     }
     fn caps(&mut self) -> Result<Caps> {
-        Ok(caps_of(self.show()?))
+        let known = known(&self.spec);
+        Ok(caps_of(self.show()?, known))
     }
     fn capture(&mut self, req: &Request, ctl: &Ctl) -> Result<Acquired> {
         let caps = self.caps()?;
@@ -892,7 +1001,14 @@ impl Device for SigrokDevice {
         let t0 = Instant::now();
         // the longest it may take: the samples at the rate, the time it waits for its trigger, and a margin
         // (firmware sent on opening, its USB device found again); with a trigger, its wait is the request's timeout
-        let limit = req.samples as f64 / req.rate_hz.max(1) as f64 + req.timeout_s.max(1.0) + OPEN_S;
+        // (none for a stream until stopped)
+        let stream = req.mode == Mode::Stream;
+        let asked_s = match req.mode {
+            Mode::Stream => req.duration().unwrap_or(f64::INFINITY),
+            _ => req.samples as f64 / req.rate_hz.max(1) as f64,
+        };
+        let limit = asked_s + req.timeout_s.max(1.0) + OPEN_S;
+        let mut stopped_at = None;
         let mut stopped = false;
         let mut timed_out = false;
         let status = loop {
@@ -902,9 +1018,15 @@ impl Device for SigrokDevice {
             let el = t0.elapsed().as_secs_f64();
             if ctl.stopped() && !stopped {
                 stopped = true;
+                stopped_at = Some(el);
                 interrupt(&mut child);
             }
-            if el > limit + if stopped { 10.0 } else { 0.0 } {
+            // (a stream stopped: its file ended within the time it took to come, and some)
+            if el
+                > stopped_at
+                    .filter(|_| stream)
+                    .map_or(limit + if stopped { 10.0 } else { 0.0 }, |s| s * 2.0 + 30.0)
+            {
                 if !stopped {
                     stopped = true;
                     timed_out = true;
@@ -913,10 +1035,15 @@ impl Device for SigrokDevice {
                     let _ = child.kill();
                 }
             }
+            if let Some(r) = ctl.room() {
+                // read back whole once it ends: a bit a sample and line, and its changes
+                let samples = el * req.rate_hz as f64;
+                r.holds((samples * (req.channels.len() as f64 / 8.0 + HELD_BYTES)) as u64);
+            }
             ctl.tell(&Progress {
                 stage: Stage::Taking,
                 elapsed_s: el,
-                bytes: 0,
+                bytes: std::fs::metadata(&out).map_or(0, |m| m.len()),
                 of_bytes: None,
                 backlog: 0,
                 losses: 0,
@@ -1012,7 +1139,23 @@ impl Device for SigrokDevice {
             })));
         }
         let mut lost = vec![];
-        if n < req.samples {
+        // a stream ends when it is stopped; one that ended by itself before (its device gone, or behind) lost the rest
+        if stream && !stopped && (n as f64) < asked_s * req.rate_hz as f64 * 0.99 {
+            lost.push(Loss::new(
+                0,
+                format!(
+                    "{} ended by itself after {n} samples{}",
+                    self.tool.name,
+                    if err.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", err.trim())
+                    }
+                ),
+                true,
+            ));
+        }
+        if !stream && n < req.samples && !(req.fill && (stopped || status.success())) {
             lost.push(Loss::new(
                 0,
                 format!(
@@ -1145,11 +1288,49 @@ Supported configuration options across all channel groups:\n    continuous: on, 
             s.thresholds.iter().map(|t| t.1).collect::<Vec<_>>(),
             vec![0.6, 1.0, 1.5]
         );
-        let c = caps_of(&s);
+        let c = caps_of(&s, known("demo"));
         assert_eq!(c.max_rate(16, false), Some(200_000_000));
         let d = parse_show(SHOW_DEMO);
         assert_eq!((d.logic.len(), d.analog.len()), (8, 5));
         assert_eq!(d.range, Some((1, 1_000_000_000)));
+    }
+
+    /// An FX2 sends its samples over USB as it takes them: 24 MS/s on D0 to D7, 12 with a line past them on; a device
+    /// with a memory of its own says so, its size only where known; an unknown driver counts as sending them.
+    #[test]
+    fn a_driver_says_whether_its_samples_cross_usb_as_they_are_taken() {
+        let ids: Vec<String> = (0..16).map(|k| format!("D{k}")).collect();
+        let s = Shown {
+            logic: ids.clone(),
+            rates: vec![1_000_000, 6_000_000, 12_000_000, 16_000_000, 24_000_000],
+            captureratio: true,
+            ..Shown::default()
+        };
+        let c = caps_of(&s, known("fx2lafw:conn=3.40"));
+        assert!(c.live(Mode::OneShot) && c.memory.is_none() && c.pretrigger());
+        let most = |on: &[&str]| c.ceiling(Mode::OneShot, c.count(on.iter().copied()), false).unwrap();
+        assert_eq!(most(&["D0", "D7"]), 24_000_000);
+        assert_eq!(most(&["D8"]), 12_000_000);
+        let mut r = Request::new(vec![("A".into(), "D8".into())], 24_000_000, 1_000_000_000);
+        let e = c.check_field(&r).unwrap_err();
+        assert!(e.reason.contains("12000000") && e.reason.contains("D8"), "{}", e.reason);
+        r.rate_hz = 12_000_000;
+        c.check_field(&r).unwrap();
+        // a memory of a size not known refuses no length
+        let c = caps_of(&s, known("ols"));
+        assert!(!c.live(Mode::OneShot) && c.memory.as_ref().unwrap().samples_for(8).is_none());
+        c.check_field(&r).unwrap();
+        let c = caps_of(&s, known("kingst-la2016"));
+        assert_eq!(c.memory.unwrap().samples_for(16), Some(64 << 20));
+        assert!(caps_of(&s, known("some-new-one")).live(Mode::OneShot));
+        // by how many lines, whichever they are
+        let l16 = Shown {
+            rates: vec![100_000_000],
+            ..s
+        };
+        let c = caps_of(&l16, known("saleae-logic16"));
+        assert_eq!(c.max_rate(c.count(["D15"].into_iter()), false), Some(100_000_000));
+        assert_eq!(c.max_rate(9, false), Some(32_000_000));
     }
 
     #[test]
@@ -1163,7 +1344,7 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         req.trigger = Some(("CLK".into(), "fall".into()));
         req.pretrigger = Some(250);
         req.threshold_v = Some(1.0);
-        caps_of(&s).check(&req).unwrap();
+        caps_of(&s, known("demo")).check(&req).unwrap();
         let a = capture_args("wch-ch32h417-libusb", &s, &req, Path::new("o.sr")).unwrap();
         let j = a.join(" ");
         assert!(j.contains("samplerate=4000000"), "{j}");
@@ -1172,7 +1353,7 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         assert!(j.contains("-C D0,D3"), "{j}");
         assert!(j.contains("-t D0=f -w"), "{j}");
         req.rate_hz = 5_000_000;
-        assert!(caps_of(&s).check(&req).is_err());
+        assert!(caps_of(&s, known("demo")).check(&req).is_err());
     }
 
     #[test]
@@ -1198,8 +1379,8 @@ Supported configuration options across all channel groups:\n    continuous: on, 
                 ("W".to_string(), "A2".to_string(), None)
             ]
         );
-        caps_of(&s).check(&r).unwrap();
-        assert!(caps_of(&s).check(&req).is_err());
+        caps_of(&s, known("demo")).check(&r).unwrap();
+        assert!(caps_of(&s, known("demo")).check(&req).is_err());
         let a = capture_args("demo", &s, &r, Path::new("o.sr")).unwrap().join(" ");
         assert!(a.contains("-C D0,A1,A0,A2"), "{a}");
         let only_logic = Request::new(vec![("CLK".into(), "D0".into())], 1_000_000, 1000);
@@ -1266,5 +1447,107 @@ Supported configuration options across all channel groups:\n    continuous: on, 
         assert!(got.lost.is_empty());
         assert_eq!(got.channels.len(), 2);
         assert_eq!(got.meta["probe"]["sigrok_cli"], json!("sigrok-cli"));
+    }
+
+    /// A sigrok-cli stood in for by a script: it takes until it is interrupted, then writes the .sr made before (D0
+    /// and D1 clocks, `n` samples); with `--samples` or `alone` it ends by itself.
+    #[cfg(unix)]
+    fn stand_in(name: &str, n: usize, alone: bool) -> (PathBuf, SigrokDevice) {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("wsk-sigrok-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(dir.join("made.sr")).unwrap());
+        let meta = "[global]\nsigrok version=0.5.2\n\n[device 1]\ncapturefile=logic-1\ntotal probes=2\nsamplerate=1 MHz\n\
+                    total analog=0\nprobe1=D0\nprobe2=D1\nunitsize=1\n";
+        let bits: Vec<u8> = (0..n).map(|k| (k & 3) as u8).collect();
+        for (f, d) in [
+            ("version", b"2" as &[u8]),
+            ("metadata", meta.as_bytes()),
+            ("logic-1-1", &bits),
+        ] {
+            z.start_file(f, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(d).unwrap();
+        }
+        z.finish().unwrap();
+        let cli = dir.join("sigrok-cli");
+        // (Python: a shell started with SIGINT ignored, as in the background, cannot take it back)
+        let text = format!(
+            "#!/usr/bin/env python3\n\
+             import shutil, signal, sys, time\n\
+             dir = '{}'\n\
+             def end(*_):\n    shutil.copy(dir + '/made.sr', sys.argv[-1])\n    sys.exit(0)\n\
+             signal.signal(signal.SIGINT, end)\n\
+             open(dir + '/args', 'w').write(' '.join(sys.argv[1:]))\n\
+             open(dir + '/began', 'w')\n\
+             if '--samples' in sys.argv or {}:\n    end()\n\
+             while True:\n    time.sleep(0.02)\n",
+            dir.display(),
+            if alone { "True" } else { "False" },
+        );
+        std::fs::write(&cli, text).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ids: Vec<String> = ["D0", "D1"].map(String::from).to_vec();
+        let dev = SigrokDevice {
+            tool: Tool::new(&cli, Some("stand-in")),
+            spec: "fx2lafw".into(),
+            shown: Some(Shown {
+                logic: ids,
+                rates: vec![1_000_000, 24_000_000],
+                continuous: true,
+                ..Shown::default()
+            }),
+        };
+        (dir, dev)
+    }
+
+    /// Until stopped: sigrok-cli runs open-ended, a stop ends it with what it took, and that is no loss; one that
+    /// ends by itself lost the rest. A one-shot stopped short says so, unless its length was only the most wanted.
+    #[test]
+    #[cfg(unix)]
+    fn a_capture_until_stopped_keeps_what_it_took_and_lost_nothing() {
+        let mut q = Request::new(vec![("A".into(), "D0".into()), ("B".into(), "D1".into())], 1_000_000, 0);
+        q.mode = Mode::Stream;
+        q.duration_s = Some(wireskein_capture::soft::UNTIL_STOPPED_S);
+        let (dir, mut dev) = stand_in("stop", 4000, false);
+        assert_eq!(dev.caps().unwrap().modes, [Mode::OneShot, Mode::Stream]);
+        // stopped once it runs
+        let ctl = Ctl::new();
+        let (c2, began) = (ctl.clone(), dir.join("began"));
+        let ctl2 = ctl.clone().hearing(move |_| {
+            if began.is_file() {
+                c2.stop();
+            }
+        });
+        let a = dev.capture(&q, &ctl2).unwrap();
+        assert_eq!((a.samples, a.lost.len()), (Some(4000), 0), "{:?}", a.lost);
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("--continuous") && !args.contains("--samples"), "{args}");
+        // the memory it would take read back over what there is: ended the same way
+        let _ = std::fs::remove_file(dir.join("began"));
+        let began = dir.join("began");
+        let room =
+            wireskein_capture::room::Room::with(|| None, move || Some(if began.is_file() { 1 } else { 1 << 30 }));
+        let ctl = Ctl::new().with_room(std::sync::Arc::new(room));
+        let a = dev.capture(&q, &ctl).unwrap();
+        assert_eq!(ctl.ended(), Some(wireskein_capture::room::Full::Memory));
+        assert_eq!((a.samples, a.lost.len()), (Some(4000), 0));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // its device gone: it ends by itself
+        let (dir, mut dev) = stand_in("alone", 4000, true);
+        let a = dev.capture(&q, &Ctl::new()).unwrap();
+        assert!(
+            a.lost.len() == 1 && a.lost[0].reason.contains("ended by itself"),
+            "{:?}",
+            a.lost
+        );
+        // fewer samples than asked: a loss; than the most wanted: not
+        (q.mode, q.duration_s, q.samples) = (Mode::OneShot, None, 5000);
+        assert_eq!(dev.capture(&q, &Ctl::new()).unwrap().lost.len(), 1);
+        q.fill = true;
+        assert_eq!(dev.capture(&q, &Ctl::new()).unwrap().lost.len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

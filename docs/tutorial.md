@@ -56,7 +56,7 @@ Aim for **10 samples in the shortest time you look at (T)**, 5 at least (more in
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 
-There is no need to work it out: the app takes a rate that is enough for clocks up to 1 MHz, and with the buses given it sets the rate by this rule (§4.3). A capture taken short of the rate is read as far as it goes, and the results say it fell short and what rate to use (§6.1). It does not misread in silence.
+There is no need to work it out: the app begins at a rate with room to spare on your device, and with the buses given it sets the rate by this rule (§4.3). A capture taken short of the rate is read as far as it goes, and the results say it fell short and what rate to use (§6.1). It does not misread in silence.
 
 ## 3. Getting ready
 
@@ -97,7 +97,7 @@ The example here is *Try the demo*. With a device, press *New capture* and choos
 Each thing on the screen has one place.
 
 - **The bar on the left**: *Capture*, *Results*, *Channels*, *Find*, *Measure*, and *Settings* at its foot. Each shows one side beside it; pressed again, it folds away and leaves the room to the waveform.
-- **The bar at the top**: the menus, the capture settings changed most (device, channels, rate, length, trigger) and the green *● Capture*: capture again from wherever you are.
+- **The bar at the top**: the menus, the capture settings changed most (device, channels, how, trigger) and the green *● Capture*: capture again from wherever you are.
 - **The middle**: the waveform; under it the results list, the text (terminal), and the tables and pictures of the tools you open.
 - **Details**: what is chosen (a channel, a bus, an item read, a marker, a range; with none, the recording) and what can be done with it. At the right in a wide window, else at the right of what is under the waveform.
 - **The foot**: the device open, how far the analysis is (a click lists the background work), the time at the pointer.
@@ -110,11 +110,13 @@ Drag the edges between them to size them; they stay so the next time. The panels
 
 1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already. The one in use has the circle before it filled and says "in use" ("not open" until it is opened); it is the one under **Device** on the bar at the top.
 2. **Channels**: press the channels to use in the grid of `D0`, `D1`, ...; *All*, *First 8* and *None* take many at once. The first 8 are taken to begin with. Above the grid are how many are taken and the fastest rate for that many (some devices are faster with fewer). The recording's channels keep these names.
-3. **How to capture**:
-   - **Rate**: *automatic* to begin with: 20 MS/s, or the most the device gives with these channels. That meets §2.3's rule (10 / T) for clocks up to 1 MHz; with a faster bus the results say the rate is too low, and which to use. You can change it by hand.
-   - **Length**: in seconds or samples. Try 0.1 to 1 s at first.
-   - **Trigger**: to start at a given change. None will do at first.
-   - **Mode**: *One-shot* (one capture of the length set) is enough to start. *Stream* captures for a long time.
+3. **How to capture**: the app chooses the mode, the rate and the length from the device and the channels taken. None is a fixed value: each way says in numbers what it comes to on your device. *Automatic* will do to begin with.
+   - **Automatic**: a rate with room to spare. A device that sends its samples over USB as it takes them (an FX2, an OEP probe that streams) loses data more easily the nearer it is to its fastest, so it takes at most half of the fastest these channels allow, and goes on **until you stop it** (an FX2 with 8 channels: 12 MS/s; with `D8` or above taken: 6 MS/s). A device that keeps them in its own memory takes once, until its memory is full at that rate (10 seconds at most). After a capture that lost data, the rate stays under the one it was lost at.
+   - **Fine**: the fastest the device gives. Its own memory then lasts a shorter time; a device that sends as it takes may lose data.
+   - **Longer**: about a tenth of the rate, for a longer time (a smaller recording where it goes until stopped).
+   - **Set by hand…**: the mode, the rate and the length, from what they are now. The rate is used as you set it, and you are told when the device has no room at it. The length is in seconds or samples; 0 in *Stream* is until stopped.
+   - **Trigger**: to start at a given change. None will do at first. With one, it is taken once, from that change.
+   - Under the choices is why the rate is what it is. With a bus too fast for it (§2.3's rule, 10 / T), the results say the rate is too low, and which to use.
    - *More settings* holds what else the device lets you set: the threshold, where to save, and so on.
 4. **Optional** (not needed to capture), shown when unfolded:
    - **Buses to look for**: *+ Add* a protocol (UART, I2C, SPI, ...), its speed if you know it, and its channels. The analysis takes them as hints, and the rate follows them (10 / T); a bus left under 5 / T says why.
@@ -127,7 +129,7 @@ A field with a problem (two channels of one name, a value the device does not ha
 
 ### 4.4 Capturing
 
-Press *● Capture* at the top (F5). While it runs, the waveform scrolls by, and the top of *Capture* shows the bytes received and the data waiting to be written. It stops at the length set; *■ Stop* (Shift+F5) stops it sooner. Ctrl+F5 takes the same capture again.
+Press *● Capture* at the top (F5). While it runs, the waveform scrolls by, and the top of *Capture* shows the bytes received and the data waiting to be written. Where it goes until stopped, *■ Stop* (Shift+F5) ends it, and what was taken is the recording. Where it has a length, it ends there (*■ Stop* ends it sooner). Left running, it ends by itself before the disk has less than 1 GB free or the recording takes half of the memory that was free, what was taken kept (*Results* says why). Ctrl+F5 takes the same capture again.
 
 When it ends, the recording opens, the analysis starts by itself, and *Results* comes to the front (§6.1). The buses given, if any, go into the recording as analysis hints.
 

@@ -337,7 +337,7 @@ impl App {
             self.config.capture_known.clone(),
         )));
         if let Some(f) = &self.config.capture_form {
-            let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone())));
+            let _ = s.apply(Command::Capture(CaptureCmd::Set(f.clone().of_last_run())));
         }
         s.auto.programs = true;
         let _ = s.apply(Command::Auto(wireskein_view::automation::AutoCmd::SetRules(

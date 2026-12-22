@@ -108,6 +108,18 @@ pub struct RateLimit {
     pub max_hz: u64,
 }
 
+/// How much a device keeps of a capture in its own memory: a part of up to `samples` samples with up to `lines` lines
+/// on, at up to `max_hz` samples a second, in `mode`, with a trigger to wait for or without (some keep more, or take
+/// slower, when they wait for one).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Held {
+    pub mode: Mode,
+    pub trigger: bool,
+    pub lines: usize,
+    pub max_hz: u64,
+    pub samples: u64,
+}
+
 /// The fastest of `limits` with `lines` lines on (None: more lines than any allows).
 pub fn max_rate(limits: &[RateLimit], lines: usize) -> Option<u64> {
     limits.iter().filter(|l| lines <= l.lines).map(|l| l.max_hz).max()
@@ -117,18 +129,45 @@ pub fn max_rate(limits: &[RateLimit], lines: usize) -> Option<u64> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StreamCaps {
     pub limits: Vec<RateLimit>,
-    /// what its link carries at most, bytes a second (None: not known)
+    /// the slowest it takes (0: none known)
+    pub min_hz: u64,
+    /// what its link carries at most, bytes a second (None: not known, or `limits` has it already)
     pub bytes_per_s: Option<u64>,
+    /// how a sample crosses the link: bits a sample with up to so many lines on, fewest lines first (empty: the
+    /// fewest whole bytes of 1, 2 or 4)
+    pub sample_bits: Vec<(usize, usize)>,
     /// bytes it holds back itself while the host is late (None: not known)
     pub buffer_bytes: Option<u64>,
+    /// whether a one-shot sent as it is taken keeps samples before its trigger
+    pub pretrigger: bool,
+}
+
+impl StreamCaps {
+    /// The bits a sample of `lines` lines crosses the link in.
+    pub fn bits(&self, lines: usize) -> usize {
+        self.sample_bits
+            .iter()
+            .find(|(n, _)| lines <= *n)
+            .map(|(_, b)| *b)
+            .unwrap_or_else(|| crate::packed::Packing::bytes_for(lines.max(1)).width)
+            .max(1)
+    }
+    /// The fastest its link carries with `lines` lines on (None: the link's speed is not known).
+    pub fn link_hz(&self, lines: usize) -> Option<u64> {
+        self.bytes_per_s.map(|b| b.saturating_mul(8) / self.bits(lines) as u64)
+    }
 }
 
 /// A device that keeps its samples in its own memory and is read out once done.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MemoryCaps {
     pub limits: Vec<RateLimit>,
-    /// its memory for samples, in bytes
-    pub bytes: u64,
+    /// the slowest it takes (0: none known)
+    pub min_hz: u64,
+    /// its memory for samples, in bytes (None: it has one, how large is not known)
+    pub bytes: Option<u64>,
+    /// what it keeps by the mode, the lines, the rate and the trigger, where it says so
+    pub held: Vec<Held>,
     /// how a sample of `lines` lines is packed in it: bits a sample, the fewest whole bytes of 1, 2 or 4 (None)
     /// or a width of its own
     pub sample_bits: Option<usize>,
@@ -137,12 +176,31 @@ pub struct MemoryCaps {
 }
 
 impl MemoryCaps {
-    /// The most samples it keeps with `lines` lines on.
-    pub fn samples_for(&self, lines: usize) -> u64 {
+    /// The most samples its memory keeps with `lines` lines on (None: not known).
+    pub fn samples_for(&self, lines: usize) -> Option<u64> {
         let bits = self
             .sample_bits
             .unwrap_or_else(|| crate::packed::Packing::bytes_for(lines.max(1)).width) as u64;
-        self.bytes * 8 / bits.max(1)
+        Some(self.bytes?.saturating_mul(8) / bits.max(1))
+    }
+    /// What it says it keeps in `mode` with `lines` lines on, with a trigger or without.
+    fn held(&self, mode: Mode, lines: usize, trigger: bool) -> impl Iterator<Item = &Held> {
+        self.held
+            .iter()
+            .filter(move |h| h.mode == mode && h.trigger == trigger && lines <= h.lines)
+    }
+    /// The most samples of a part (one of `segments`) at `rate_hz` (None: not known).
+    pub fn part_samples(&self, mode: Mode, lines: usize, trigger: bool, rate_hz: u64, segments: u64) -> Option<u64> {
+        let said = self
+            .held(mode, lines, trigger)
+            .filter(|h| rate_hz <= h.max_hz)
+            .map(|h| h.samples)
+            .max();
+        let whole = self.samples_for(lines).map(|n| n / segments.max(1));
+        match (said, whole) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 }
 
@@ -271,6 +329,9 @@ pub struct LineCap {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Caps {
     pub lines: Vec<LineCap>,
+    /// it takes its lines from the first up to the last one on, whole (an FX2: a byte, or two once a line past D7 is
+    /// on): what counts against its limits is where the last line on is, not how many are (`count`)
+    pub from_first: bool,
     /// the rates it takes (empty: any up to its limits, the nearest it keeps taken)
     pub rates: Vec<u64>,
     pub stream: Option<StreamCaps>,
@@ -291,6 +352,49 @@ pub struct Caps {
 }
 
 impl Caps {
+    /// How many lines the ones on (by their ids) are to its limits: as many as they are, or up to the last of them
+    /// (`from_first`).
+    pub fn count<'a>(&self, on: impl Iterator<Item = &'a str>) -> usize {
+        if !self.from_first {
+            return on.count();
+        }
+        let logic: Vec<&str> = self.lines.iter().filter(|l| !l.analog).map(|l| l.id.as_str()).collect();
+        on.map(|id| logic.iter().position(|l| *l == id).map_or(1, |k| k + 1))
+            .max()
+            .unwrap_or(0)
+    }
+    /// Whether a capture's samples cross the link as they are taken (a stream, or a one-shot of a device with no
+    /// memory of its own): a host that is late loses them.
+    pub fn live(&self, mode: Mode) -> bool {
+        mode == Mode::Stream || self.memory.is_none()
+    }
+    /// The fastest a capture can go with `lines` lines on (`count`): what the device takes, and where the samples
+    /// cross the link as they are taken, what the link carries.
+    pub fn ceiling(&self, mode: Mode, lines: usize, trigger: bool) -> Option<u64> {
+        let most = self.max_rate(lines, mode == Mode::Stream)?;
+        let least = if self.live(mode) {
+            self.stream.as_ref().and_then(|s| s.link_hz(lines))
+        } else {
+            let m = self.memory.as_ref();
+            m.and_then(|m| m.held(mode, lines, trigger).map(|h| h.max_hz).max())
+        };
+        Some(least.map_or(most, |l| most.min(l)))
+    }
+    /// The slowest it takes in `mode` (0: none known).
+    pub fn min_rate(&self, mode: Mode) -> u64 {
+        if self.live(mode) {
+            self.stream.as_ref().map_or(0, |s| s.min_hz)
+        } else {
+            self.memory.as_ref().map_or(0, |m| m.min_hz)
+        }
+    }
+    /// Whether samples before a one-shot's trigger can be kept.
+    pub fn pretrigger(&self) -> bool {
+        match &self.memory {
+            Some(m) => m.pretrigger,
+            None => self.stream.as_ref().is_some_and(|s| s.pretrigger),
+        }
+    }
     /// The fastest it takes with `lines` lines on, streaming or into its memory.
     pub fn max_rate(&self, lines: usize, stream: bool) -> Option<u64> {
         let limits = if stream {
@@ -354,14 +458,15 @@ impl Caps {
             ));
         }
         let stream = req.mode == Mode::Stream;
-        let n = req.channels.len();
+        let on = req.channels.len();
+        let n = self.count(req.channels.iter().map(|(_, id)| id.as_str()));
         if n > 0 {
             match self.max_rate(n, stream) {
                 None => {
                     return Err(Refused::new(
                         Field::Lines,
                         format!(
-                            "{n} lines: more than this device takes{}",
+                            "{on} lines: more than this device takes{}",
                             if stream { " streaming" } else { "" }
                         ),
                     ));
@@ -370,13 +475,28 @@ impl Caps {
                     return Err(Refused::new(
                         Field::Rate,
                         format!(
-                            "{} Hz with {n} lines: this device takes {max} Hz at most{}",
+                            "{} Hz with {on} lines{}: this device takes {max} Hz at most{}",
                             req.rate_hz,
+                            if n > on {
+                                format!(
+                                    " up to {}",
+                                    self.lines.iter().filter(|l| !l.analog).nth(n - 1).map_or("", |l| &l.id)
+                                )
+                            } else {
+                                String::new()
+                            },
                             if stream { " streaming" } else { "" }
                         ),
                     ));
                 }
                 _ => {}
+            }
+            let min = self.min_rate(req.mode);
+            if req.rate_hz < min {
+                return Err(Refused::new(
+                    Field::Rate,
+                    format!("{} Hz: this device takes {min} Hz at least", req.rate_hz),
+                ));
             }
             if !self.rates.is_empty() && !self.rates.contains(&req.rate_hz) {
                 return Err(Refused::new(
@@ -390,15 +510,34 @@ impl Caps {
             }
         }
         if !stream && let Some(m) = &self.memory {
-            let most = m.samples_for(n);
-            let want = req.samples * req.segments.unwrap_or(1);
-            if want > most {
-                return Err(Refused::new(
+            let segments = req.segments.unwrap_or(1);
+            let want = req.samples.saturating_mul(segments);
+            let keeps = |most: u64, how: &str| {
+                Refused::new(
                     Field::Length,
-                    format!(
-                        "{want} samples of {n} lines: this device keeps {most} at most ({} bytes of memory)",
-                        m.bytes
-                    ),
+                    format!("{want} samples of {on} lines: this device keeps {most} at most{how}"),
+                )
+            };
+            if n > 0
+                && let Some(most) = m.samples_for(n).filter(|most| want > *most)
+            {
+                return Err(keeps(
+                    most,
+                    &format!(" ({} bytes of memory)", m.bytes.unwrap_or_default()),
+                ));
+            }
+            if n > 0
+                && let Some(part) = m
+                    .part_samples(req.mode, n, req.trigger.is_some(), req.rate_hz, 1)
+                    .filter(|part| req.samples > *part)
+            {
+                return Err(keeps(
+                    part.saturating_mul(segments),
+                    if segments > 1 {
+                        " in so many parts"
+                    } else {
+                        " at this rate"
+                    },
                 ));
             }
             if req.pretrigger.is_some_and(|p| p > 0) && !m.pretrigger {
@@ -490,10 +629,16 @@ impl Caps {
         };
         json!({
             "lines": self.lines.iter().map(|l| json!({"id": l.id, "analog": l.analog})).collect::<Vec<_>>(),
+            "from_first": self.from_first,
             "rates": self.rates,
-            "stream": self.stream.as_ref().map(|s| json!({"limits": lim(&s.limits), "bytes_per_s": s.bytes_per_s,
+            "stream": self.stream.as_ref().map(|s| json!({"limits": lim(&s.limits), "min_hz": s.min_hz, "bytes_per_s": s.bytes_per_s,
+                                                           "sample_bits": s.sample_bits, "pretrigger": s.pretrigger,
                                                            "buffer_bytes": s.buffer_bytes})),
-            "memory": self.memory.as_ref().map(|m| json!({"limits": lim(&m.limits), "bytes": m.bytes,
+            "memory": self.memory.as_ref().map(|m| json!({"limits": lim(&m.limits), "min_hz": m.min_hz, "bytes": m.bytes,
+                                                           "held": m.held.iter().map(|h| json!({
+                                                               "mode": h.mode.name(), "trigger": h.trigger,
+                                                               "lines": h.lines, "max_hz": h.max_hz,
+                                                               "samples": h.samples})).collect::<Vec<_>>(),
                                                            "sample_bits": m.sample_bits, "pretrigger": m.pretrigger})),
             "modes": self.modes.iter().map(|m| m.name()).collect::<Vec<_>>(),
             "triggers": self.triggers,
@@ -548,6 +693,10 @@ pub struct Ctl {
     soft: Option<Arc<crate::soft::SoftRun>>,
     /// "trigger now" asked (`force_trigger`): shared by every copy, taken by what waits for the trigger
     force: Arc<AtomicBool>,
+    /// a stream's room on the disk and in the memory (`room`; put here by `capture_with` when the caller did not)
+    room: Option<Arc<crate::room::Room>>,
+    /// what ran out, when that ended it: shared by every copy
+    ended: Arc<std::sync::OnceLock<crate::room::Full>>,
 }
 
 impl Ctl {
@@ -607,7 +756,35 @@ impl Ctl {
     pub fn force_flag(&self) -> Arc<AtomicBool> {
         self.force.clone()
     }
+    /// The room its recording has (a test's; without one `capture_with` gives a stream this computer's).
+    pub fn with_room(mut self, room: Arc<crate::room::Room>) -> Ctl {
+        self.room = Some(room);
+        self
+    }
+    pub fn room(&self) -> Option<&crate::room::Room> {
+        self.room.as_deref()
+    }
+    /// What ran out, when the capture was ended for that (`room`): what it took is kept.
+    pub fn ended(&self) -> Option<crate::room::Full> {
+        self.ended.get().copied()
+    }
+    /// The watcher's calls counted in the room too.
+    fn counting(mut self) -> Ctl {
+        if let (Some(w), Some(r)) = (self.watch.take(), self.room.clone()) {
+            self.watch = Some(Arc::new(move |l| {
+                r.took(l);
+                w(l)
+            }));
+        }
+        self
+    }
     pub fn tell(&self, p: &Progress) {
+        if !self.stopped()
+            && let Some(why) = self.room.as_ref().and_then(|r| r.full())
+        {
+            let _ = self.ended.set(why);
+            self.stop();
+        }
         if let Some(h) = &self.hear {
             h(p)
         }
@@ -730,6 +907,14 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
         }
         None => (std::borrow::Cow::Borrowed(req), ctl.clone(), None),
     };
+    let ctl = match req.mode {
+        crate::request::Mode::Stream => {
+            let room = ctl.room.clone();
+            let room = room.unwrap_or_else(|| Arc::new(crate::room::Room::of(req.spool_dir.clone())));
+            ctl.with_room(room).counting()
+        }
+        _ => ctl,
+    };
     let mut dev = driver.open(address, how)?;
     let got = dev.capture(&req, &ctl);
     let closed = dev.close();
@@ -744,6 +929,9 @@ pub fn capture_with(driver: &dyn Driver, address: &str, req: &Request, how: &Ope
         return Err(Error::Value(
             "keep losses: this device's driver keeps a stream's samples (it does not tally its losses)".into(),
         ));
+    }
+    if let Some(why) = ctl.ended() {
+        got.meta.insert("ended_by".into(), json!(why.name()));
     }
     if let Err(e) = closed {
         crate::parts::end_error(&mut got.meta, format!("the device was not closed: {e}"));

@@ -4407,6 +4407,7 @@ dependencies = [
  "wireskein-capture",
  "wireskein-io",
  "wireskein-oep",
+ "zip",
 ]
 
 [[package]]

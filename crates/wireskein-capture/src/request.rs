@@ -158,6 +158,8 @@ pub struct Request {
     pub on_loss_stop: bool,
     /// stream: where its channels are put together on disk while it runs (None: the system's temporary directory)
     pub spool_dir: Option<PathBuf>,
+    /// a one-shot of up to `samples`: what the device keeps of them is all that was wanted (no loss)
+    pub fill: bool,
     pub glitch_filter_ns: Option<u32>,
     pub input_hysteresis: Option<bool>,
     /// logic lines' threshold in volts, for a device that sets one (None: the device's own)
@@ -182,6 +184,10 @@ pub struct Request {
 }
 
 impl Request {
+    /// How long a stream was asked to be, seconds (None: until stopped).
+    pub fn duration(&self) -> Option<f64> {
+        self.duration_s.filter(|d| *d < crate::soft::UNTIL_STOPPED_S)
+    }
     pub fn new(channels: Vec<(String, String)>, rate_hz: u64, samples: u64) -> Request {
         Request {
             channels,
@@ -196,6 +202,7 @@ impl Request {
             duration_s: None,
             segments: None,
             on_loss_stop: true,
+            fill: false,
             spool_dir: None,
             glitch_filter_ns: None,
             input_hysteresis: None,

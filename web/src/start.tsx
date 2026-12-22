@@ -26,10 +26,14 @@ type Setup = {
   }[];
   lines: { id: string; name: string; on: boolean; bus: number | null; role: string | null }[];
   rate_hz: number;
+  how: string;
+  hows: { how: string; text: string; detail: string; on: boolean }[];
+  ended: string | null;
   rate_auto: boolean;
   rates: number[];
   rate_free: boolean;
   rate_max: number | null;
+  rate_note: { text: string; warn: boolean } | null;
   modes: { mode: string; name: string }[];
   mode: string;
   length: { Samples?: number; Seconds?: number };
@@ -248,49 +252,64 @@ export function SetupPanel() {
           <Warn text={problemOn('Lines')} />
 
           <h4>{t('plan.step_settings')}</h4>
-          <div class="row">
-            {t('cap.rate')}{' '}
-            <select data-setup-rate value={String(s()!.rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
-              <Show when={!s()!.rates.includes(s()!.rate_hz)}>
-                <option value={String(s()!.rate_hz)}>{fmtRate(s()!.rate_hz)}</option>
-              </Show>
-              <For each={s()!.rates}>{(r) => <option value={String(r)}>{fmtRate(r)}</option>}</For>
-            </select>
-            <Show when={s()!.rate_max}>
-              <span class="dim small"> {t('cap.rate_max')} {fmtRate(s()!.rate_max!)}</span>
-            </Show>
-            <Show when={s()!.buses.length}>
-              <label>
-                {' '}
-                <input type="checkbox" checked={s()!.rate_auto} onChange={(e) => C({ SetRateAuto: e.currentTarget.checked })} />
-                {t('plan.rate_auto')}
-              </label>
-            </Show>
-          </div>
-          <For each={s()!.buses}>{(b) => <Warn text={b.short} />}</For>
-          <Warn text={problemOn('Rate')} />
-          <div class="row">
-            {t('cap.mode')}{' '}
-            <For each={s()!.modes}>
-              {(m) => (
+          <For each={s()!.hows}>
+            {(h) => (
+              <div class="row">
                 <label>
-                  <input type="radio" name="setup-mode" checked={s()!.mode === m.mode} onChange={() => C({ SetMode: m.mode })} />
-                  {m.name}{' '}
+                  <input type="radio" name="setup-how" data-setup-how={h.how} checked={h.on} onChange={() => C({ SetHow: h.how })} />
+                  {h.text} <span class="dim small">{h.detail}</span>
                 </label>
-              )}
-            </For>
-          </div>
-          <div class="row">
-            {t('cap.length')}{' '}
-            <input
-              data-setup-length
-              size={8}
-              value={s()!.length.Seconds ?? (s()!.length.Samples ?? 0) / Math.max(1, s()!.rate_hz)}
-              onChange={(e) => C({ SetLength: { Seconds: Number(e.currentTarget.value) } })}
-            />{' '}
-            {t('cap.seconds')}
-          </div>
-          <Warn text={problemOn('Length')} />
+              </div>
+            )}
+          </For>
+          <Show when={s()!.rate_note}>
+            {(n) => (n().warn ? <Warn text={n().text} /> : <div class="dim small">{n().text}</div>)}
+          </Show>
+          <Show when={s()!.how === 'Hand'}>
+            <div class="row">
+              {t('cap.rate')}{' '}
+              <select data-setup-rate value={String(s()!.rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
+                <Show when={!s()!.rates.includes(s()!.rate_hz)}>
+                  <option value={String(s()!.rate_hz)}>{fmtRate(s()!.rate_hz)}</option>
+                </Show>
+                <For each={s()!.rates}>{(r) => <option value={String(r)}>{fmtRate(r)}</option>}</For>
+              </select>
+              <Show when={s()!.rate_max}>
+                <span class="dim small"> {t('cap.rate_max')} {fmtRate(s()!.rate_max!)}</span>
+              </Show>
+              <Show when={s()!.buses.length}>
+                <label>
+                  {' '}
+                  <input type="checkbox" checked={s()!.rate_auto} onChange={(e) => C({ SetRateAuto: e.currentTarget.checked })} />
+                  {t('plan.rate_auto')}
+                </label>
+              </Show>
+            </div>
+            <For each={s()!.buses}>{(b) => <Warn text={b.short} />}</For>
+            <Warn text={problemOn('Rate')} />
+            <div class="row">
+              {t('cap.mode')}{' '}
+              <For each={s()!.modes}>
+                {(m) => (
+                  <label>
+                    <input type="radio" name="setup-mode" checked={s()!.mode === m.mode} onChange={() => C({ SetMode: m.mode })} />
+                    {m.name}{' '}
+                  </label>
+                )}
+              </For>
+            </div>
+            <div class="row">
+              {t('cap.length')}{' '}
+              <input
+                data-setup-length
+                size={8}
+                value={s()!.length.Seconds ?? (s()!.length.Samples ?? 0) / Math.max(1, s()!.rate_hz)}
+                onChange={(e) => C({ SetLength: { Seconds: Number(e.currentTarget.value) } })}
+              />{' '}
+              {t('cap.seconds')}
+            </div>
+            <Warn text={problemOn('Length')} />
+          </Show>
           <Show when={s()!.triggers.length}>
             <div class="row">
               {t('cap.trigger')}{' '}

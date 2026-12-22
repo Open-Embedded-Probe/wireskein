@@ -38,6 +38,7 @@ pub mod hid;
 pub mod host;
 pub mod kept;
 pub mod labels;
+pub mod learn;
 pub mod link;
 pub mod msg;
 pub mod ratio;

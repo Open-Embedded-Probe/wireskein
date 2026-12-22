@@ -12,6 +12,7 @@
 //!   is too late for) or `type=memory` (it keeps them in its memory, then is read out at the host's pace)
 //! - `max_rate=HZ` (200M), `link=BYTES_A_SECOND` (400M: what its link carries; streaming, the rate is limited by it
 //!   for the lines' packing), `memory=BYTES` (64M), `buffer=BYTES` (1M: a streaming device's own buffer)
+//! - the `buses` have a link of 80M and a memory of 16M unless given (a scene of 5 ms needs no more)
 //! - `pace=real` (the default: samples come at the rate asked) or `pace=fast` (as fast as the host takes them),
 //!   `read=BYTES_A_SECOND` (a memory read out this fast; 0, the default: as fast as the host takes it)
 //! - `chunk=BYTES` (64k): what one transfer brings
@@ -157,6 +158,11 @@ impl Options {
                 )));
             }
             o.name = name.into();
+            if name == "buses" {
+                // as fast as a high speed USB analyser with two bytes a sample; a scene is 5 ms
+                o.link = 80_000_000;
+                o.memory = 16 << 20;
+            }
         }
         for w in query.split('&').filter(|w| !w.is_empty()) {
             let (k, v) = w.split_once('=').unwrap_or((w, ""));
@@ -295,17 +301,22 @@ impl Options {
         }];
         Caps {
             lines,
+            from_first: false,
             rates: vec![],
             stream: (!self.memory_type).then_some(StreamCaps {
                 limits,
                 bytes_per_s: Some(self.link),
                 buffer_bytes: Some(self.buffer),
+                // (every line sent, whichever are on)
+                sample_bits: vec![(self.lines, self.packing().width)],
+                ..StreamCaps::default()
             }),
             memory: self.memory_type.then(|| MemoryCaps {
                 limits: memory_limits,
-                bytes: self.memory,
+                bytes: Some(self.memory),
                 sample_bits: Some(self.packing().width),
                 pretrigger: true,
+                ..MemoryCaps::default()
             }),
             modes: if self.memory_type {
                 vec![Mode::OneShot, Mode::Repeat]
@@ -409,9 +420,11 @@ impl Driver for Demo {
         let mut facts = Map::new();
         facts.insert("model".into(), json!("demo counter"));
         facts.insert("channels".into(), json!(o.lines));
-        facts.insert("max_rate_hz".into(), json!(o.max_rate));
+        let most = |address: &str| Options::parse(address).ok().and_then(|o| o.caps().max_rate(1, true));
+        facts.insert("max_rate_hz".into(), json!(most("counter")));
         let mut buses = facts.clone();
         buses.insert("model".into(), json!("demo buses"));
+        buses.insert("max_rate_hz".into(), json!(most("buses")));
         Ok(vec![
             Found {
                 source: "demo:counter".into(),
@@ -989,7 +1002,7 @@ impl DemoDevice {
                 .o
                 .real_pace
                 .then(|| Instant::now() + Duration::from_secs_f64(duration)),
-            of_bytes: Some(of_bytes),
+            of_bytes: req.duration().map(|_| of_bytes),
             stage: Stage::Taking,
             on_loss_stop: req.on_loss_stop,
         };
@@ -1046,7 +1059,7 @@ impl DemoDevice {
         let mut meta = self.base_meta(req, &flow, held.load(Ordering::Relaxed), &sent);
         meta.insert(
             "stream".into(),
-            json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
+            json!({"duration_s": req.duration(), "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
                    "frames": got.chunks, "bytes": got.bytes, "read_s": (got.read_s * 1000.0).round() / 1000.0,
                    "stopped": got.stopped, "keep": req.keep.name()}),
         );
@@ -1270,7 +1283,7 @@ mod tests {
         assert!(e.to_string().ends_with("takes 100000000 Hz at most"), "{e}");
         let mut d = Demo.open("?type=memory&memory=1M&lines=16", &Open::new("t")).unwrap();
         let c = d.caps().unwrap();
-        assert_eq!(c.memory.as_ref().unwrap().samples_for(16), 500_000);
+        assert_eq!(c.memory.as_ref().unwrap().samples_for(16), Some(500_000));
         assert!(c.to_json()["memory"]["pretrigger"].as_bool().unwrap());
         let e = cap("demo:?lines=4", &req(&[5], 1000, 10)).unwrap_err();
         assert!(e.to_string().contains("no such line"), "{e}");

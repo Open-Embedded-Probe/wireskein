@@ -14,6 +14,7 @@ fn caps() -> Caps {
                 analog: false,
             })
             .collect(),
+        from_first: false,
         rates: vec![],
         stream: Some(StreamCaps {
             limits: vec![RateLimit {
@@ -27,9 +28,8 @@ fn caps() -> Caps {
                 lines: 2,
                 max_hz: 2_000_000,
             }],
-            bytes: 1000,
-            sample_bits: None,
-            pretrigger: false,
+            bytes: Some(1000),
+            ..Default::default()
         }),
         modes: vec![Mode::OneShot, Mode::Repeat],
         triggers: vec!["rise".into()],

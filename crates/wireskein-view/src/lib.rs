@@ -78,6 +78,7 @@ pub mod persist;
 pub mod plan;
 pub mod protocols;
 pub mod quick;
+pub mod rate;
 pub mod remote;
 pub mod results;
 pub mod run;

@@ -258,7 +258,10 @@ fn open_usb_ways(unit: &str, via: Via) -> Result<Host> {
             _ => crate::hid::open_hid(&info),
         };
         let t = match t {
-            Ok(t) => t,
+            Ok(mut t) => {
+                t.bytes_per_s = Some(transport::usb_bytes_per_s(k, info.speed()));
+                t
+            }
             Err(e) => {
                 errors.push(format!("{k}: {e}"));
                 continue;
@@ -296,7 +299,9 @@ fn open_usb_ways(unit: &str, via: Via) -> Result<Host> {
             }
         )));
     }
-    probe_link(transport::open_serial(&ports[0], transport::BASE_BAUD)?, true, None)
+    let mut t = transport::open_serial(&ports[0], transport::BASE_BAUD)?;
+    t.bytes_per_s = Some(transport::usb_bytes_per_s("cdc", info.speed()));
+    probe_link(t, true, None)
 }
 
 /// One USB device on the project's VID:PID, whatever ways in it has (oep-client-python's `link.UsbProbe`): its USB
@@ -444,7 +449,10 @@ fn open_bare_usb() -> Result<Host> {
                     _ => crate::hid::open_hid(info),
                 };
                 let t = match t {
-                    Ok(t) => t,
+                    Ok(mut t) => {
+                        t.bytes_per_s = Some(transport::usb_bytes_per_s(kind, info.speed()));
+                        t
+                    }
                     Err(e) => {
                         errors.push(format!("{kind}: {e}"));
                         continue;
@@ -1423,7 +1431,7 @@ impl Run<'_> {
             }
         }
         meta.insert("probe".into(), Value::Object(std::mem::take(&mut self.probe)));
-        let mut stream = json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
+        let mut stream = json!({"duration_s": req.duration(), "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
                    "frames": col.frames + ag.frames, "bytes": received, "read_s": round3(read_s)});
         if req.keep != Keep::All {
             stream["keep"] = json!(req.keep.name());
@@ -2459,7 +2467,7 @@ impl Run<'_> {
         meta.insert("probe".into(), Value::Object(std::mem::take(&mut self.probe)));
         meta.insert(
             "stream".into(),
-            json!({"duration_s": req.duration_s, "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
+            json!({"duration_s": req.duration(), "on_loss": if req.on_loss_stop { "stop" } else { "continue" },
                    "frames": got.frames, "bytes": got.data.len(), "read_s": round3(read_s)}),
         );
         // the parts: each gapless stretch
@@ -2798,9 +2806,8 @@ fn capture_on(addr: &Address, target: &str, req: &Request, owner: &str) -> Resul
 pub struct Lines {
     pub logic: Vec<String>,
     pub analog: Vec<String>,
-    /// the logic capture's fastest clock and its roles (lines at once)
-    pub max_hz: Option<u64>,
-    pub roles: usize,
+    /// what its logic functions take: the modes, the rates by how many lines, what it keeps (`learn`)
+    pub takes: crate::learn::Takes,
     pub analog_max_hz: Option<u64>,
     /// the logic capture offers force (capture §3.2: "trigger now" while it waits for its trigger)
     pub force: bool,
@@ -2817,6 +2824,18 @@ pub struct Held {
 }
 
 impl Held {
+    #[cfg(test)]
+    pub(crate) fn on(hst: Host) -> Held {
+        Held {
+            hst: Some(hst),
+            addr: Address::UsbAny,
+            target: "test".into(),
+            owner: "test".into(),
+            boot_id: 1,
+            open_s: 0.0,
+        }
+    }
+
     /// The probe at `addr` opened, the session a run before left ended, its lease taken for `owner` (waiting up to
     /// 5 s for one who holds it).
     pub fn open(addr: &Address, target: &str, owner: &str) -> Result<Held> {
@@ -2873,62 +2892,31 @@ impl Held {
         }
     }
 
-    /// What the probe declares for capturing (its capture functions' describes): the logic and the analog lines by
-    /// their channel names (role_channels), each function's fastest clock (max_clock_hz) and roles.
+    /// What the probe takes for capturing: the logic and the analog lines by their channel names (role_channels), and
+    /// what its logic functions declare and answer to a query (`learn`).
     pub fn lines(&mut self) -> Lines {
+        use crate::learn;
         let mut out = Lines::default();
         let Some(h) = self.hst.as_mut() else { return out };
-        let names: Vec<(u16, String)> = h
-            .describe(host::CORE_FN)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(t, v)| *t == host::TAG_CHANNEL_NAME && v.len() >= 2)
-            .map(|(_, v)| {
-                (
-                    u16::from_le_bytes([v[0], v[1]]),
-                    String::from_utf8_lossy(&v[2..]).to_string(),
-                )
-            })
-            .collect();
-        for (name, analog) in [(capture::NAME, false), (capture::ANALOG_NAME, true)] {
-            let Ok(fn_) = h.find(name, 1) else { continue };
-            let d = h.describe(fn_).unwrap_or_default();
-            let mut chans: Vec<u16> = vec![];
-            let mut roles = 0;
-            for (t, v) in &d {
-                if *t == 0x01 && v.len() >= 3 {
-                    roles += 1;
-                    let base = u16::from_le_bytes([v[1], v[2]]) as usize;
-                    for (i, b) in v[3..].iter().enumerate() {
-                        for k in 0..8 {
-                            if b >> k & 1 == 1 {
-                                chans.push((base + i * 8 + k) as u16);
-                            }
-                        }
-                    }
-                }
-            }
+        let names = learn::channel_names(h);
+        let named = |ds: &[learn::Declared]| -> Vec<String> {
+            let mut chans: Vec<u16> = ds.iter().flat_map(|d| d.channels()).collect();
             chans.sort_unstable();
             chans.dedup();
-            let ids: Vec<String> = chans
-                .iter()
-                .filter_map(|c| names.iter().find(|(n, _)| n == c).map(|x| x.1.clone()))
-                .collect();
-            let hz = msg::first(&d, 0x02).and_then(|v| match v.len() {
-                4 => Some(u32::from_le_bytes([v[0], v[1], v[2], v[3]]) as u64),
-                8 => Some(u64::from_le_bytes([v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]])),
-                _ => None,
-            });
-            if analog {
-                out.analog = ids;
-                out.analog_max_hz = hz;
-            } else {
-                out.logic = ids;
-                out.max_hz = hz;
-                out.roles = roles;
-                out.force = capture::offers_force(h, fn_);
+            chans.iter().filter_map(|c| names.get(c).cloned()).collect()
+        };
+        let logic = learn::functions(h, capture::NAME);
+        let analog = learn::functions(h, capture::ANALOG_NAME);
+        out.logic = named(&logic);
+        out.analog = named(&analog);
+        out.analog_max_hz = analog.iter().filter_map(|d| d.max_hz).max();
+        out.takes = learn::takes(h, &logic);
+        for (m, _) in analog.iter().flat_map(|d| &d.modes) {
+            if !out.takes.modes.contains(m) {
+                out.takes.modes.push(*m);
             }
         }
+        out.force = logic.iter().any(|d| capture::offers_force(h, d.fn_));
         out
     }
 

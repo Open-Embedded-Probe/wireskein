@@ -220,7 +220,7 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
     let q = h.state().s.quick();
     assert_eq!(
         q.iter().map(|q| q.enabled).collect::<Vec<_>>(),
-        [true, false, false, false, false]
+        [true, false, false, false]
     );
     h.get_by_label("● Capture").click();
     h.run_steps(3);
@@ -242,14 +242,14 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
     assert_eq!(on(&h), 4);
     h.key_press(Key::Escape);
     h.run_steps(2);
-    // a rate chosen there is the side's, no more automatic
+    // a way to take it chosen there is the side's: the fastest
     let label = h.state().s.quick()[2].value.clone();
-    h.get_by_label(&format!("Rate {label}")).click();
+    h.get_by_label(&format!("How {label}")).click();
     h.run_steps(2);
-    h.get_all_by_label("50 MS/s").last().unwrap().click();
+    h.get_all_by_label_contains("fine · 40 MS/s").last().unwrap().click();
     h.run_steps(2);
     let s = &h.state().s.capture.settings;
-    assert_eq!((s.rate_hz, s.rate_auto), (50_000_000, false));
+    assert_eq!((s.rate_hz, s.how), (40_000_000, wireskein_view::rate::How::Fine));
     // what was given last time is said while it is folded, and let go
     h.state_mut()
         .s
