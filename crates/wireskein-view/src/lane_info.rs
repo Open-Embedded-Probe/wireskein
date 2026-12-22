@@ -110,10 +110,7 @@ pub fn layer_name(layer: &str, lang: Lang) -> String {
 
 /// What a layer's items are (None: a layer no table explains).
 pub fn layer_about(layer: &str, lang: Lang) -> Option<&'static str> {
-    let k = format!("layer_about.{layer}");
-    crate::text::all()
-        .find(|(x, _, _)| *x == k)
-        .map(|&(_, en, ja)| if lang == Lang::Ja { ja } else { en })
+    crate::text::find(&format!("layer_about.{layer}"), lang)
 }
 
 /// An annotation lane's label: the protocol and the layer in words ("I2C transactions"), the data line its items

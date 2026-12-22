@@ -689,6 +689,12 @@ impl App {
         a
     }
 
+    /// The languages the system asks for, most wanted first (the user's settings on Windows and macOS, the
+    /// locale's variables elsewhere).
+    fn wanted_languages() -> Vec<String> {
+        sys_locale::get_locales().collect()
+    }
+
     fn with(ctx: &egui::Context, args: Args, font: JpFont, threads: bool, config_path: Option<PathBuf>) -> App {
         let mut config = config_path.as_deref().map(Config::load_from).unwrap_or_default();
         let mut s = Session::new();
@@ -697,13 +703,7 @@ impl App {
             .as_deref()
             .map(Lang::of_locale)
             .or(config.lang)
-            .unwrap_or_else(|| {
-                let l = ["LC_ALL", "LC_MESSAGES", "LANG"]
-                    .iter()
-                    .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-                    .unwrap_or_default();
-                Lang::of_locale(&l)
-            });
+            .unwrap_or_else(|| Lang::of_locales(&Self::wanted_languages()));
         let _ = s.apply(Command::SetLang(lang));
         // a recording kept nowhere else (a capture in memory, markers not written back) is asked about before it goes
         s.ask_unsaved = true;

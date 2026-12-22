@@ -107,7 +107,8 @@ interface Kept {
   fixed?: boolean;
   sizes?: Partial<Sizes>;
   theme?: Theme;
-  lang?: 'Ja' | 'En';
+  /** the language chosen in the settings, by its code ("ja"; "Ja" as it was kept before is read too) */
+  lang?: string;
   dev?: boolean;
   /** the dock as it was left (dockview's JSON) */
   dock?: unknown;
@@ -129,7 +130,7 @@ export function keep(k: Partial<Kept>) {
     // no storage here (a private window): it lasts while the page is open
   }
 }
-export const keptLang = () => (kept.lang === 'Ja' || kept.lang === 'En' ? kept.lang : null);
+export const keptLang = () => (typeof kept.lang === 'string' && kept.lang ? kept.lang : null);
 export const keptDock = () => kept.dock;
 
 const num = (v: unknown, def: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
@@ -166,7 +167,7 @@ systemDark.addEventListener('change', () => themeIs === 'system' && applyTheme('
 /** The theme kept put in place (at the start). */
 export const startTheme = (x: Theme) => applyTheme(x);
 
-export function setLang(l: 'Ja' | 'En') {
+export function setLang(l: string) {
   keep({ lang: l });
   return cmd({ SetLang: l });
 }

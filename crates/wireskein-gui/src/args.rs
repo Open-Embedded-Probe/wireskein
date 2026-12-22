@@ -12,7 +12,7 @@ wireskein-gui [FILE | RUN_DIR ...] [options]
   --part K              the part of the recording to open (0 first)
   --synth N             a made-up recording of N changes (1e8, 1e9) instead of a file
   --lines L             its lines (16)
-  --lang en|ja          the language of the screen (else the one kept, else the system's)
+  --lang CODE           the language of the screen (en, ja; else the one kept, else the system's, else English)
   --light | --dark      the theme
   --layout NAME         a layout kept or one of: standard, list, two
   --size WxH            the window's size (1600x960)

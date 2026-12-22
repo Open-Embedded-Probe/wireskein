@@ -253,11 +253,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut Ctx, page: Page, q: &str) {
             row(ui, cx, q, t("settings.lang"), "", |ui, cx| {
                 let mut l = cx.s.lang;
                 let r = egui::ComboBox::from_id_salt("settings-lang")
-                    .selected_text(if l == Lang::Ja { "日本語" } else { "English" })
+                    .selected_text(l.name())
                     .width(150.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut l, Lang::Ja, "日本語");
-                        ui.selectable_value(&mut l, Lang::En, "English");
+                        for x in Lang::all() {
+                            ui.selectable_value(&mut l, x, x.name());
+                        }
                     });
                 crate::panels::read_as(ui, &r.response, t("settings.lang"));
                 if l != cx.s.lang {

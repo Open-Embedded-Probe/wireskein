@@ -300,7 +300,7 @@ function check(ok, what) {
   // Japanese, from the core's catalogue
   await page.evaluate(() => document.querySelector('.rail [data-side="settings"]').click());
   check(await until(() => page.evaluate(() => !!document.querySelector('.settings [data-page="keys"]'))), 'settings: opened by the bar on the left');
-  await page.select('select[data-lang]', 'Ja');
+  await page.select('select[data-lang]', 'ja');
   const tabText = () => page.evaluate(() => [...document.querySelectorAll('.rail button, .under-tabs button')].map((t) => t.textContent).join('|'));
   await until(async () => (await tabText()).includes('設定'));
   const tabs = await tabText();

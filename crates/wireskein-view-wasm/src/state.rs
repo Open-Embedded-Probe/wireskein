@@ -490,6 +490,8 @@ pub fn state(s: &Session) -> Value {
         "start": wireskein_view::start::start_view(s, &[]),
         "setup": wireskein_view::start::setup_view(s),
         "lang": s.lang,
+        // every language there is, as the settings list them
+        "langs": wireskein_view::Lang::all().map(|l| json!({"code": l.code(), "name": l.name()})).collect::<Vec<_>>(),
         "doc": doc(s),
         "layout": s.layout,
         "views": s.views.iter().map(|v| json!({

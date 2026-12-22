@@ -377,7 +377,7 @@ fn an_arrangement_of_a_version_before_is_kept_by_a_name() {
     let dock = drawn(vec![Tab::Wave(1), Tab::Summary, Tab::AnalysisSettings]);
     let mine = drawn(vec![Tab::Wave(1), Tab::Keys]);
     let text = serde_json::json!({
-        "lang": "Ja",
+        "lang": "ja",
         "dark": false,
         "dock": dock,
         "layouts": {"mine": mine},

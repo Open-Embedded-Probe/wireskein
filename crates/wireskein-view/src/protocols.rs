@@ -48,10 +48,7 @@ pub struct Setting {
 
 impl Setting {
     pub fn label(&self, lang: crate::Lang) -> &'static str {
-        match lang {
-            crate::Lang::En => self.en,
-            crate::Lang::Ja => self.ja,
-        }
+        lang.pick(&format!("setting.{}", self.key), self.en, self.ja)
     }
 }
 
@@ -227,6 +224,18 @@ fn parse() -> Vec<Protocol> {
 pub fn protocols() -> &'static [Protocol] {
     static P: OnceLock<Vec<Protocol>> = OnceLock::new();
     P.get_or_init(parse)
+}
+
+/// The settings' keys with their English, once each (a catalogue's `setting.<key>`; a key means the same on every
+/// bus that has it).
+pub fn setting_texts() -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = Vec::new();
+    for s in protocols().iter().flat_map(|p| &p.settings) {
+        if !out.iter().any(|(k, _)| *k == s.key) {
+            out.push((s.key, s.en));
+        }
+    }
+    out
 }
 
 /// A protocol by its name.

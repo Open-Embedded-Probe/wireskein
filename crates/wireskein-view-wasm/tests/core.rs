@@ -63,7 +63,7 @@ fn commands_as_json() {
     assert_eq!(c.apply_json("\"Fit\""), json!({"ok": true}));
     assert_eq!(c.apply_json(&json!({"SetLang": "Ja"}).to_string()), json!({"ok": true}));
     let s = state(&c);
-    assert_eq!(s["lang"], json!("Ja"));
+    assert_eq!(s["lang"], json!("ja"));
     assert_eq!(s["doc"]["lines"].as_array().unwrap().len(), 4);
     // a frontend's action comes back as "ui"
     assert_eq!(c.run_id("app.palette")["ui"], json!("OpenPalette"));

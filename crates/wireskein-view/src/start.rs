@@ -138,7 +138,7 @@ pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
                 label: device_label(f, lang),
                 channels,
                 max_rate_hz,
-                detail: parts.join(if lang == crate::Lang::Ja { "、" } else { ", " }),
+                detail: parts.join(crate::text::tr("list.sep", lang)),
                 chosen: set == f.source,
                 open: open == Some(f.source.as_str()),
             }

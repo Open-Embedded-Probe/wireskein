@@ -26,6 +26,8 @@ egui_extras = { version = "0.38", default-features = false }
 egui_dock = { version = "0.23", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the languages the system asks for (the user's settings on Windows and macOS, the locale elsewhere)
+sys-locale = "0.3"
 # the OS's file dialogs (a path typed in the app works without them)
 rfd = "0.18"
 # PNG of the view

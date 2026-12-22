@@ -52,7 +52,7 @@ async function request(method: string, path: string, opts: { query?: Record<stri
   switch (`${method} ${p}`) {
     case 'GET /api/info': {
       const tabs = tabsInfo();
-      return { status: 200, body: { app: 'wireskein-web', api: API, tabs: tabs.length, front: tabs.findIndex((x) => x.front), lang: st()?.lang === 'Ja' ? 'ja' : 'en', events: KINDS } };
+      return { status: 200, body: { app: 'wireskein-web', api: API, tabs: tabs.length, front: tabs.findIndex((x) => x.front), lang: st()?.lang ?? 'en', events: KINDS } };
     }
     case 'GET /api/tabs':
       return { status: 200, body: tabsInfo() };

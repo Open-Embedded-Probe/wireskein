@@ -1057,8 +1057,12 @@ impl Session {
             },
             "app.summary" => Command::Ui(UiAction::ShowSummary),
             "app.theme" => Command::Ui(UiAction::ToggleTheme),
-            "app.lang_en" => Command::SetLang(Lang::En),
-            "app.lang_ja" => Command::SetLang(Lang::Ja),
+            // the languages in the settings' order, around (the settings list them all)
+            "app.lang_next" => {
+                let all: Vec<Lang> = Lang::all().collect();
+                let at = all.iter().position(|l| *l == self.lang).unwrap_or(0);
+                Command::SetLang(all[(at + 1) % all.len()])
+            }
             "file.close" => Command::Close,
             "app.open_run" => Command::Ui(UiAction::OpenRun),
             "app.capture" => Command::Ui(UiAction::Capture),
@@ -4448,6 +4452,7 @@ impl Session {
             }
 
             C::SetLang(l) => self.lang = l,
+            C::SetLocale(wanted) => self.lang = Lang::of_locales(&wanted),
             C::ShowSummaryTarget(t) => self.show_summary_target(t)?,
             C::CaptureAtRate { rate_hz } => {
                 if rate_hz == 0 {

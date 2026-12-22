@@ -29,9 +29,8 @@ const ROWS: Partial<Record<Page, Row[]>> = {
     {
       name: 'settings.lang',
       control: () => (
-        <select data-lang aria-label={t('settings.lang')} value={st()?.lang} onChange={(e) => void setLang(e.currentTarget.value as 'Ja')}>
-          <option value="Ja">日本語</option>
-          <option value="En">English</option>
+        <select data-lang aria-label={t('settings.lang')} value={st()?.lang} onChange={(e) => void setLang(e.currentTarget.value)}>
+          <For each={(st()?.langs ?? []) as { code: string; name: string }[]}>{(l) => <option value={l.code}>{l.name}</option>}</For>
         </select>
       ),
     },

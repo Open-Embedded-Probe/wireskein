@@ -4,7 +4,7 @@
 // keys are the core's keymap and the palette its command list.
 //
 // URL parameters: file=URL (a recording to fetch), part=K, ref=URL (a second recording beside it, compared), run=DIR
-// (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=ja|en,
+// (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=CODE (ja, en),
 // light=1, layout=standard|list|two|a name an arrangement is kept by, gpu=webgl2, bench=1 (the bench on the first view), report=1,
 // summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
@@ -435,8 +435,9 @@ async function start() {
   await rememberDefaultKeys();
   // the language asked for, else the one chosen in the settings, else the browser's
   const asked = params.get('lang');
-  const lang = asked ? (asked === 'ja' ? 'Ja' : 'En') : (keptLang() ?? (navigator.language.toLowerCase().startsWith('ja') ? 'Ja' : 'En'));
-  await cmd({ SetLang: lang });
+  // (a code the core does not list is English; of the browser's, the first one it lists)
+  const chosen = asked ?? keptLang();
+  await cmd(chosen ? { SetLang: chosen } : { SetLocale: [...(navigator.languages ?? [navigator.language])] });
   // an arrangement asked for: one of the app's is the fixed one (for this page), one kept as it was kept
   const layout = params.get('layout');
   if (layout) {

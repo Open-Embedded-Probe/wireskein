@@ -1,32 +1,156 @@
-//! The UI's strings in English and Japanese. A frontend picks the language ([`Lang`], kept in the session and
-//! changed by `Command::SetLang`) and asks for each string by its key ([`tr`]). The commands' own labels are in
+//! The UI's strings. A frontend picks the language ([`Lang`], kept in the session and changed by
+//! `Command::SetLang`) and asks for each string by its key ([`tr`]). The commands' own labels are in
 //! [`crate::command`]; this is the rest (panel titles, column heads, statuses, messages).
 //!
-//! A key no table holds comes back as itself, so a missing string shows as its key rather than nothing.
+//! The languages are listed once, in [`LANGS`]: the settings' choices, the palette and the language taken from the
+//! environment all read that list. English and Japanese are written side by side in the tables here; any other
+//! language is a catalogue of its own (`lang/<code>.json`: `{"key": "text"}`, the commands under their ids, a
+//! bus's settings under `setting.<key>`), added with one line in `LANGS`. A string a language does not hold is shown
+//! in English, and a key no table holds comes back as itself, so a missing string shows as its key rather than
+//! nothing.
 
-use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
-/// The language the UI is shown in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Lang {
-    #[default]
-    En,
-    Ja,
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A language the UI can be shown in.
+pub struct LangInfo {
+    /// its code as a locale names it, in lower case ("en", "ja", "pt-br")
+    pub code: &'static str,
+    /// its name in itself, as the settings list it
+    pub name: &'static str,
+    /// its catalogue (`lang/<code>.json`); None for the two written in the tables
+    pub catalogue: Option<&'static str>,
 }
 
+/// Every language, English first (what is shown where another has no string). One more: its catalogue in `lang/`
+/// and a line here (`catalogue: Some(include_str!("../lang/de.json"))`).
+pub const LANGS: &[LangInfo] = &[
+    LangInfo {
+        code: "en",
+        name: "English",
+        catalogue: None,
+    },
+    LangInfo {
+        code: "ja",
+        name: "日本語",
+        catalogue: None,
+    },
+];
+
+/// The language the UI is shown in: one of [`LANGS`]. Written as its code ("ja"); "En" and "Ja", as it was written
+/// before, are read too, and a code no longer listed is read as English.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Lang(u8);
+
+#[allow(non_upper_case_globals)]
 impl Lang {
-    /// Of a locale name ("ja", "ja_JP.UTF-8", "en-US"): Japanese for "ja...", else English.
+    pub const En: Lang = Lang(0);
+    pub const Ja: Lang = Lang(1);
+
+    /// Every language, in the order the settings list them.
+    pub fn all() -> impl Iterator<Item = Lang> {
+        (0..LANGS.len()).map(|i| Lang(i as u8))
+    }
+
+    fn info(self) -> &'static LangInfo {
+        &LANGS[self.0 as usize]
+    }
+
+    /// Its code ("ja").
+    pub fn code(self) -> &'static str {
+        self.info().code
+    }
+
+    /// Its name in itself ("日本語").
+    pub fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    /// The language of a code or a locale name ("ja", "ja_JP.UTF-8", "pt-BR", "en-US"): the one listed under the
+    /// whole name ("pt-br"), else under its first part ("pt"); None when neither is.
+    pub fn find(s: &str) -> Option<Lang> {
+        let s = s
+            .split(['.', '@'])
+            .next()
+            .unwrap_or("")
+            .replace('_', "-")
+            .to_ascii_lowercase();
+        let first = s.split('-').next().unwrap_or("");
+        let by = |c: &str| Lang::all().find(|l| l.code() == c);
+        by(&s).or_else(|| by(first))
+    }
+
+    /// Of a locale name: [`Lang::find`], English when it is not listed.
     pub fn of_locale(s: &str) -> Lang {
-        if s.to_ascii_lowercase().starts_with("ja") {
-            Lang::Ja
-        } else {
-            Lang::En
+        Lang::find(s).unwrap_or_default()
+    }
+
+    /// Of the languages an environment asks for, most wanted first (a browser's `navigator.languages`, the
+    /// first set of LC_ALL, LC_MESSAGES and LANG): the first one listed, else English.
+    pub fn of_locales<S: AsRef<str>>(wanted: &[S]) -> Lang {
+        wanted.iter().find_map(|s| Lang::find(s.as_ref())).unwrap_or_default()
+    }
+
+    /// The one of two strings written side by side, or this language's own under `key`; English when it has none.
+    pub fn pick(self, key: &str, en: &'static str, ja: &'static str) -> &'static str {
+        match self {
+            Lang::En => en,
+            Lang::Ja => ja,
+            _ => catalogue(self).get(key).copied().unwrap_or(en),
         }
     }
 }
 
+impl Serialize for Lang {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.code())
+    }
+}
+
+impl<'de> Deserialize<'de> for Lang {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Lang, D::Error> {
+        Ok(Lang::of_locale(&String::deserialize(d)?))
+    }
+}
+
+/// A catalogue's text read: {key: text}; None when it is not one (not JSON, a value not a string).
+pub fn read_catalogue(text: &str) -> Option<HashMap<String, String>> {
+    serde_json::from_str(text).ok()
+}
+
+/// A language's own catalogue, read once (empty for the two in the tables, and for one that does not read).
+fn catalogue(lang: Lang) -> &'static HashMap<&'static str, &'static str> {
+    static ALL: OnceLock<Vec<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    &ALL.get_or_init(|| {
+        LANGS
+            .iter()
+            .map(|l| {
+                let m = l.catalogue.and_then(read_catalogue).unwrap_or_default();
+                m.into_iter()
+                    .map(|(k, v)| (&*Box::leak(k.into_boxed_str()), &*Box::leak(v.into_boxed_str())))
+                    .collect()
+            })
+            .collect()
+    })[lang.0 as usize]
+}
+
+/// The tables' rows by their keys.
+fn rows() -> &'static HashMap<&'static str, (&'static str, &'static str)> {
+    static ROWS: OnceLock<HashMap<&'static str, (&'static str, &'static str)>> = OnceLock::new();
+    ROWS.get_or_init(|| all().map(|&(k, en, ja)| (k, (en, ja))).collect())
+}
+
+/// The string of `key` in `lang` where a table holds it.
+pub fn find(key: &str, lang: Lang) -> Option<&'static str> {
+    rows().get(key).map(|&(en, ja)| lang.pick(key, en, ja))
+}
+
 /// (key, English, Japanese).
 pub const TEXTS: &[(&str, &str, &str)] = &[
+    // between the items of a list in a sentence
+    ("list.sep", ", ", "、"),
     // panels
     ("panel.wave", "Waveform", "波形"),
     ("panel.list", "Results", "結果一覧"),
@@ -1224,25 +1348,28 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_shell::TEXTS)
 }
 
-/// The string of `key` in `lang` (the key itself when no table holds it).
 /// A result field's title in a list's head where its key is terse (`a`, `rnw`, `apndp`): None for the others,
 /// shown by their keys.
 pub fn field_title(key: &str, lang: Lang) -> Option<&'static str> {
-    let k = format!("field.{key}");
-    all().find(|(x, _, _)| *x == k).map(|&(_, en, ja)| match lang {
-        Lang::En => en,
-        Lang::Ja => ja,
-    })
+    find(&format!("field.{key}"), lang)
 }
 
+/// The string of `key` in `lang` (the key itself when no table holds it).
 pub fn tr(key: &str, lang: Lang) -> &str {
-    match all().find(|(k, _, _)| *k == key) {
-        Some((_, en, ja)) => match lang {
-            Lang::En => en,
-            Lang::Ja => ja,
-        },
-        None => key,
+    find(key, lang).unwrap_or(key)
+}
+
+/// Every key a catalogue can hold with its English: the tables', the commands' (their ids) and the bus settings'
+/// (`setting.<key>`). What a new language's catalogue starts from.
+pub fn template() -> std::collections::BTreeMap<String, String> {
+    let mut m: std::collections::BTreeMap<String, String> = all().map(|&(k, en, _)| (k.into(), en.into())).collect();
+    for c in crate::command::CATALOGUE {
+        m.insert(c.id.into(), c.en.into());
     }
+    for (k, en) in crate::protocols::setting_texts() {
+        m.insert(format!("setting.{k}"), en.into());
+    }
+    m
 }
 
 #[cfg(test)]
@@ -1260,5 +1387,63 @@ mod tests {
         assert_eq!(tr("panel.wave", Lang::En), "Waveform");
         assert_eq!(tr("no.such", Lang::Ja), "no.such");
         assert_eq!(Lang::of_locale("ja_JP.UTF-8"), Lang::Ja);
+    }
+
+    #[test]
+    fn languages_are_a_list() {
+        // the environment's language, English for one not listed
+        assert_eq!(Lang::of_locale("en-US"), Lang::En);
+        assert_eq!(Lang::of_locale("JA"), Lang::Ja);
+        assert_eq!(Lang::of_locale("de_DE.UTF-8"), Lang::En);
+        assert_eq!(Lang::of_locale(""), Lang::En);
+        assert_eq!(Lang::find("de"), None);
+        assert_eq!(Lang::of_locales(&["de-DE", "ja", "en"]), Lang::Ja);
+        assert_eq!(Lang::of_locales(&["de-DE", "fr"]), Lang::En);
+        assert_eq!(Lang::of_locales::<&str>(&[]), Lang::En);
+        // written as its code; as it was written before read too, an unknown one as English
+        assert_eq!(serde_json::to_string(&Lang::Ja).unwrap(), "\"ja\"");
+        for (text, l) in [
+            ("\"ja\"", Lang::Ja),
+            ("\"Ja\"", Lang::Ja),
+            ("\"En\"", Lang::En),
+            ("\"xx\"", Lang::En),
+        ] {
+            assert_eq!(serde_json::from_str::<Lang>(text).unwrap(), l, "{text}");
+        }
+        // the list: codes in lower case and once each, a name each, English first
+        assert_eq!(LANGS[0].code, "en");
+        let mut seen = std::collections::BTreeSet::new();
+        for l in Lang::all() {
+            assert!(seen.insert(l.code()) && l.code() == l.code().to_ascii_lowercase() && !l.name().is_empty());
+            assert_eq!(Lang::find(l.code()), Some(l));
+        }
+    }
+
+    /// Every catalogue reads and holds only keys there are (a key renamed leaves its old string behind, shown
+    /// nowhere); what it does not hold is listed by `cargo test -p wireskein-view missing -- --nocapture`.
+    #[test]
+    fn catalogues_hold_only_known_keys() {
+        let known = template();
+        for l in LANGS {
+            let Some(text) = l.catalogue else { continue };
+            let m = read_catalogue(text).unwrap_or_else(|| panic!("lang/{}.json does not read", l.code));
+            for k in m.keys() {
+                assert!(known.contains_key(k), "lang/{}.json: {k} is no key", l.code);
+            }
+            let missing: Vec<&String> = known.keys().filter(|k| !m.contains_key(*k)).collect();
+            println!("{}: {} of {} missing {:?}", l.code, missing.len(), known.len(), missing);
+        }
+        assert!(read_catalogue("{\"panel.wave\": \"Wellenform\"}").unwrap()["panel.wave"] == "Wellenform");
+        assert!(read_catalogue("{\"panel.wave\": 1}").is_none() && read_catalogue("no").is_none());
+        // the template a new language starts from: the tables, the commands, the bus settings
+        assert_eq!(known["panel.wave"], "Waveform");
+        assert!(known.contains_key("view.zoom_in") && known.keys().any(|k| k.starts_with("setting.")));
+    }
+
+    /// `cargo test -p wireskein-view template -- --ignored --nocapture` prints the template.
+    #[test]
+    #[ignore]
+    fn print_template() {
+        println!("{}", serde_json::to_string_pretty(&template()).unwrap());
     }
 }

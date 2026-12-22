@@ -836,6 +836,9 @@ pub enum Command {
 
     // the app
     SetLang(Lang),
+    /// the language of what the environment asks for, most wanted first (a browser's `navigator.languages`): the
+    /// first one there is, else English (`Lang::of_locales`)
+    SetLocale(Vec<String>),
     /// where a row of the summary leads shown (a bus, a loss, a tick: `summary::Target`)
     ShowSummaryTarget(crate::summary::Target),
     /// the capture's rate set to this (a rate the summary found a bus needs: "Capture again at this rate"), and the
@@ -889,10 +892,7 @@ pub struct CommandInfo {
 
 impl CommandInfo {
     pub fn label(&self, lang: Lang) -> &'static str {
-        match lang {
-            Lang::En => self.en,
-            Lang::Ja => self.ja,
-        }
+        lang.pick(self.id, self.en, self.ja)
     }
 }
 
@@ -914,8 +914,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("app.save", "Save", "保存", Some("Ctrl+S")),
     c("app.summary", "Summary of the results", "結果の要約", None),
     c("app.theme", "Dark / light theme", "ダーク / ライトテーマ", None),
-    c("app.lang_en", "Show in English", "英語で表示", None),
-    c("app.lang_ja", "Show in Japanese", "日本語で表示", None),
+    c("app.lang_next", "Next language", "次の言語で表示", None),
     c("file.close", "Close the recording", "記録を閉じる", Some("Ctrl+W")),
     c(
         "file.reload",

@@ -236,7 +236,7 @@ export function detachTab(key: number): 'opened' | 'kept' | 'no-url' {
   for (const k of ['file', 'synth', 'run', 'ref', 'bench', 'part', 'name']) q.delete(k);
   q.set('file', url);
   if (s?.doc?.part) q.set('part', String(s.doc.part));
-  if (s?.lang) q.set('lang', String(s.lang).toLowerCase());
+  if (s?.lang) q.set('lang', String(s.lang));
   if (x.name) q.set('name', x.name);
   window.open(`${location.pathname}?${q}`, '_blank');
   if (s?.unsaved) return 'kept';
@@ -686,7 +686,7 @@ export async function frontStateNow(): Promise<State> {
 
 async function loadTexts(s: State) {
   setTexts(await request<Record<string, string>>({ t: 'texts' }));
-  document.documentElement.lang = s?.lang === 'Ja' ? 'ja' : 'en';
+  document.documentElement.lang = s?.lang ?? 'en';
 }
 
 function onMessage(tab: Tab, e: MessageEvent) {
