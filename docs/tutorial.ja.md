@@ -28,7 +28,7 @@ WireSkein は、記録からどのチャンネルにどのプロトコルが流�
 | WeAct の CH32H417 ボード | OEP のファームウェアを書いて OEP プローブとして使います | 16 本までのストリーミング（6.25〜200 MS/s） |
 | sigrok で使える市販のロジアナ | [sigrok](https://sigrok.org/) の `sigrok-cli` を入れると、sigrok が対応する機材（Cypress FX2 を使った安価な 8ch のボード〈fx2lafw〉、Kingst LA2016、DreamSourceLab DSLogic など）がデバイスの一覧に出ます | fx2lafw のボードなら 8 本で 24 MS/s ほど |
 
-- sigrok の機材は、`sigrok-cli` を PATH に入れておくか、メーカーが配る sigrok-cli の派生版を「取り込み」の「sigrok-cli のプログラム」にフルパスで足して使います（[取り込みデバイスの追加](devices.ja.md) §5）。sigrok の機材での取り込みはワンショットだけです。
+- sigrok の機材は、`sigrok-cli` をインストールしておくか（標準の場所か PATH にあれば見つかります）、メーカーが配る sigrok-cli の派生版を「取り込み」の「sigrok-cli のプログラム」にフルパスで足して使います（[取り込みデバイスの追加](devices.ja.md) §5）。sigrok の機材での取り込みはワンショットだけです。
 - OEP プローブは、テストごとに取り込むピンを選べ、配線やファームウェアを変えずに済みます。アナログの入力があるボードなら、電圧も一緒に記録できます。
 
 ### 2.2 何本要るか
@@ -64,7 +64,7 @@ WireSkein は、記録からどのチャンネルにどのプロトコルが流�
 
 GitHub のリリースから、使い方に合わせて選びます。
 
-- **インストーラ**: Windows はセットアップ（`.msi`）、macOS はディスクイメージ（`.dmg`）、Linux はパッケージ（`.deb`）か AppImage です（ファイル名は `wireskein-版-対象` に拡張子）。入れると、`.wireskein`・`.sr`・`.vcd` のファイルをダブルクリックしたときに WireSkein で開くようになります。アプリが開いていれば、新しい窓ではなく、そのアプリのタブで開きます。AppImage は入れる手順のない 1 つのファイルなので、関連付けは AppImageLauncher などのデスクトップへの統合の道具に任せます（中に関連付けの情報が入っています）。
+- **インストーラ**: Windows はセットアップ（`.msi`）、macOS はディスクイメージ（`.dmg`）、Linux はパッケージ（`.deb`）か AppImage です（ファイル名は `wireskein-版-対象` に拡張子）。入れると、`.wireskein` のファイルをダブルクリックしたときに WireSkein で開くようになります。アプリが開いていれば、新しい窓ではなく、そのアプリのタブで開きます。`.sr` と `.vcd` は、今まで開いていたプログラム（PulseView、GTKWave など）のまま変えません。「プログラムから開く」の候補に WireSkein が入るので、いつも WireSkein で開きたいときはそこで選んでください。AppImage は入れる手順のない 1 つのファイルなので、関連付けは AppImageLauncher などのデスクトップへの統合の道具に任せます（中に関連付けの情報が入っています）。
 - **ポータブル版**: `wireskein-版-対象-portable` のアーカイブ（Windows は .zip、Linux と macOS は .tar.gz）を展開し、中の `wireskein-gui` を起動します。設定はアプリの隣の `wireskein-config` フォルダに置かれるので、USB メモリに入れて持ち歩けます。PC には何も書きません。設定の置き場所は `wireskein-gui --where` で確かめられます。
 
 どちらにも、コマンドラインの `wireskein-rs` が入っています（`.deb` は `/usr/bin` に、ポータブル版はアプリの隣に。Windows と macOS のインストーラではアプリのフォルダの中で、PATH には足しません）。Python の環境があるなら、`pip install wireskein` で入るコマンドラインの `wireskein` と、ブラウザで記録を見る web アプリ（`wireskein gui`）も使えます。

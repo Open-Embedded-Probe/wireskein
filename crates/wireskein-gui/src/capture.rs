@@ -466,6 +466,7 @@ fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                                 cx,
                                 match origin {
                                     Origin::Path => "cap.sigrok_on_path",
+                                    Origin::Usual => "cap.sigrok_usual",
                                     Origin::File => "cap.sigrok_added",
                                     Origin::Env => "cap.sigrok_env",
                                 },

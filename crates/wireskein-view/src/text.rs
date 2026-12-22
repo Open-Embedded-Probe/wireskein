@@ -671,6 +671,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "見つかりません。sigrok-cli をインストールするか、フォークをパスで追加してください",
     ),
     ("cap.sigrok_on_path", "on PATH", "PATH 上"),
+    ("cap.sigrok_usual", "where it is installed", "標準のインストール先"),
     ("cap.sigrok_added", "added here", "ここで追加"),
     ("cap.sigrok_env", "WIRESKEIN_SIGROK_CLI", "WIRESKEIN_SIGROK_CLI"),
     ("cap.sigrok_remove", "Take it out", "削除"),

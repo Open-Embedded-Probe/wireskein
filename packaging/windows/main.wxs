@@ -1,6 +1,9 @@
 <!-- cargo-packager 0.11.8's WiX template (src/package/wix/main.wxs; Copyright CrabNebula Ltd. and the Tauri
-     Programme within The Commons Conservancy; Apache-2.0 OR MIT), one change: its file associations are read from
-     `extensions` (the field cargo-packager writes) where it read `ext`, which left the .msi with none. -->
+     Programme within The Commons Conservancy; Apache-2.0 OR MIT), two changes: its file associations are read from
+     `extensions` (the field cargo-packager writes) where it read `ext`, which left the .msi with none; and only a
+     type of WireSkein's own (role "editor": .wireskein) is made to open with it. A type that is another program's
+     (role "viewer": .sr, .vcd) keeps the program it opens with: WireSkein is one of its "Open with" (its ProgID
+     under OpenWithProgids) and of Windows's "Default apps" (RegisteredApplications), where its user may choose it. -->
 <?if $(sys.BUILDARCH)="x86"?>
     <?define Win64 = "no" ?>
     <?define PlatformProgramFilesFolder = "ProgramFilesFolder" ?>
@@ -133,12 +136,38 @@
             <Component Id="Path" Guid="{{path_component_guid}}" Win64="$(var.Win64)">
                 <File Id="Path" Source="{{app_exe_source}}" KeyPath="yes" Checksum="yes"/>
                 {{#each file_associations as |association| ~}}
+                {{#if (eq association.role "editor") ~}}
                 {{#each association.extensions as |ext| ~}}
                 <ProgId Id="{{../../product_name}}.{{ext}}" Advertise="yes" Description="{{association.description}}">
                     <Extension Id="{{ext}}" Advertise="yes">
                         <Verb Id="open" Command="Open with {{../../product_name}}" Argument="&quot;%1&quot;" />
                     </Extension>
                 </ProgId>
+                {{/each~}}
+                {{/if~}}
+                {{/each~}}
+            </Component>
+            <Component Id="OpenWith" Guid="*" Win64="$(var.Win64)">
+                <RegistryKey Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}\Capabilities">
+                    <RegistryValue Name="ApplicationName" Type="string" Value="{{product_name}}" KeyPath="yes" />
+                    <RegistryValue Name="ApplicationDescription" Type="string" Value="{{product_name}}" />
+                </RegistryKey>
+                <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="{{product_name}}" Type="string"
+                               Value="Software\\{{manufacturer}}\\{{product_name}}\Capabilities" />
+                {{#each file_associations as |association| ~}}
+                {{#each association.extensions as |ext| ~}}
+                <RegistryValue Root="HKLM" Key="Software\\{{../../manufacturer}}\\{{../../product_name}}\Capabilities\FileAssociations"
+                               Name=".{{ext}}" Type="string" Value="{{../../product_name}}.{{ext}}" />
+                {{#if (eq association.role "viewer") ~}}
+                <RegistryKey Root="HKLM" Key="Software\Classes\\{{../../product_name}}.{{ext}}">
+                    <RegistryValue Type="string" Value="{{association.description}}" />
+                    <RegistryKey Key="shell\open\command">
+                        <RegistryValue Type="string" Value="&quot;[!Path]&quot; &quot;%1&quot;" />
+                    </RegistryKey>
+                </RegistryKey>
+                <RegistryValue Root="HKLM" Key="Software\Classes\.{{ext}}\OpenWithProgids"
+                               Name="{{../../product_name}}.{{ext}}" Type="string" Value="" />
+                {{/if~}}
                 {{/each~}}
                 {{/each~}}
             </Component>
@@ -215,6 +244,7 @@
                 Title="Shortcuts"
                 Level="1">
                 <ComponentRef Id="Path"/>
+                <ComponentRef Id="OpenWith"/>
                 <ComponentRef Id="CMP_UninstallShortcut" />
                 <ComponentRef Id="ApplicationShortcut" />
                 <ComponentRef Id="ApplicationShortcutDesktop" />

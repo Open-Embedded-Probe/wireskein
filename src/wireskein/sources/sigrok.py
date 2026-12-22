@@ -50,8 +50,21 @@ def tools_file() -> Path | None:
     return Path(base) / "wireskein" / FILE if base else None
 
 
+def usual_places() -> list[Path]:
+    """Where sigrok-cli's installers put it (as the Rust driver's usual_places): Windows' under Program Files (PATH
+    left alone), macOS's package managers', a host's own."""
+    env = os.environ.get
+    if sys.platform == "win32":
+        bases = [env(k) for k in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")]
+        bases.append(str(Path(env("LOCALAPPDATA")) / "Programs") if env("LOCALAPPDATA") else None)
+        return [Path(b) / "sigrok" / "sigrok-cli" / "sigrok-cli.exe" for b in bases if b]
+    dirs = [Path(d) for d in ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")]
+    return [d / PATH_TOOL for d in dirs + ([Path(env("HOME")) / ".local" / "bin"] if env("HOME") else [])]
+
+
 def tools() -> list[tuple[str, str]]:
-    """(name, path) of every tool known, each name once: sigrok-cli on PATH, the tools file's, WIRESKEIN_SIGROK_CLI's."""
+    """(name, path) of every tool known, each name once: sigrok-cli on PATH, the tools file's, WIRESKEIN_SIGROK_CLI's,
+    then a sigrok-cli where its installer puts it."""
     out: list[tuple[str, str]] = []
     exe = shutil.which(PATH_TOOL)
     if exe:
@@ -65,6 +78,7 @@ def tools() -> list[tuple[str, str]]:
     for e in filter(str.strip, os.environ.get(ENV, "").split(os.pathsep)):
         n, eq, p = e.partition("=")
         out.append((n, p) if eq and "/" not in n and "\\" not in n else (Path(e).stem, e))
+    out += [(PATH_TOOL, str(p)) for p in usual_places() if p.is_file()][:1]
     seen: set[str] = set()
     return [(n, p) for n, p in out if not (n in seen or seen.add(n))]
 

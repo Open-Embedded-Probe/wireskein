@@ -2,8 +2,10 @@
 # binaries built for a target: packaging/package.py adds the version, the target's binaries and output directories
 # and makes the paths here (from the repository's root) whole, then runs it for the formats asked:
 #   Linux: deb, appimage; macOS: dmg (its .app); Windows: wix (.msi).
-# Each opens .wireskein, .sr and .vcd: the .desktop's MimeType and the shared-mime-info types (packaging/linux),
-# the .app's CFBundleDocumentTypes, the .msi's ProgIds. A file opened while the app is open goes to it, in a tab
+# A .wireskein opens with it. A .sr or a .vcd is other programs' (role "viewer"): what it opens with is left alone,
+# WireSkein only offered under "Open with" (the .msi's OpenWithProgids, packaging/windows; the .app's LSHandlerRank
+# Alternate, packaging/macos; the .desktop's MimeType, which sets no default, with the shared-mime-info types,
+# packaging/linux). A file opened while the app is open goes to it, in a tab
 # (wireskein-gui's single.rs; macOS's open events, macos.rs).
 
 # (a name given: cargo-packager 0.11.8 otherwise looks for the nearest Cargo package from the config file's path and
@@ -75,6 +77,7 @@ desktopTemplate = "packaging/linux/wireskein-gui.desktop"
 
 [macos]
 minimumSystemVersion = "11.0"
+infoPlistPath = "packaging/macos/Info.plist"
 
 [wix]
 template = "packaging/windows/main.wxs"

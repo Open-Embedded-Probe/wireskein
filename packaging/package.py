@@ -92,6 +92,7 @@ def config(ver: str, bins: Path, work: Path, msi: bool) -> dict:
     for k in ("deb", "appimage"):
         c[k]["files"] = {whole(s): d for s, d in c[k]["files"].items()}
     c["wix"]["template"] = whole(c["wix"]["template"])
+    c["macos"]["infoPlistPath"] = whole(c["macos"]["infoPlistPath"])
     return c
 
 

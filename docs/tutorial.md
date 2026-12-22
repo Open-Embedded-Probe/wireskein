@@ -28,7 +28,7 @@ WireSkein finds which channels carry which protocol by itself (the buses found),
 | A WeAct CH32H417 board | With OEP firmware, used as an OEP probe | Streaming on up to 16 lines (6.25-200 MS/s) |
 | A logic analyzer sigrok supports | With [sigrok](https://sigrok.org/)'s `sigrok-cli` installed, the devices sigrok supports (cheap 8-channel boards with a Cypress FX2 (fx2lafw), Kingst LA2016, DreamSourceLab DSLogic and more) show in the device list | An fx2lafw board: about 24 MS/s on 8 lines |
 
-- For sigrok's devices, put `sigrok-cli` on PATH, or add a vendor's build of it by its full path in the capture's *sigrok-cli programs* ([adding a capture device](devices.md) §5). A sigrok device captures one-shot only.
+- For sigrok's devices, install `sigrok-cli` (found where its installer puts it, or on PATH), or add a vendor's build of it by its full path in the capture's *sigrok-cli programs* ([adding a capture device](devices.md) §5). A sigrok device captures one-shot only.
 - An OEP probe lets each test choose the pins it captures, with no change to wiring or firmware. A board with analog inputs records voltages alongside.
 
 ### 2.2 How many channels
@@ -64,7 +64,7 @@ There is no need to work it out: choose *What to measure* when you capture, and 
 
 From a GitHub release, choose what suits you.
 
-- **An installer**: a setup (`.msi`) on Windows, a disk image (`.dmg`) on macOS, a package (`.deb`) or an AppImage on Linux (named `wireskein-VERSION-TARGET` and the extension). Once installed, double-clicking a `.wireskein`, `.sr` or `.vcd` file opens it in WireSkein; with the app already open, it opens in a tab of that app rather than in a new window. An AppImage is a single file with nothing to install, so its file types are left to a desktop integration tool such as AppImageLauncher (they are inside it).
+- **An installer**: a setup (`.msi`) on Windows, a disk image (`.dmg`) on macOS, a package (`.deb`) or an AppImage on Linux (named `wireskein-VERSION-TARGET` and the extension). Once installed, double-clicking a `.wireskein` file opens it in WireSkein; with the app already open, it opens in a tab of that app rather than in a new window. `.sr` and `.vcd` files keep opening with the program they opened with (PulseView, GTKWave, ...): WireSkein is offered under *Open with*, where you can also make it the one they always open with. An AppImage is a single file with nothing to install, so its file types are left to a desktop integration tool such as AppImageLauncher (they are inside it).
 - **The portable app**: unpack the `wireskein-VERSION-TARGET-portable` archive (.zip on Windows, .tar.gz on Linux and macOS) and start `wireskein-gui` in it. Its settings stay in the `wireskein-config` folder beside it, so it can live on a USB stick; it writes nothing to the PC. `wireskein-gui --where` tells where the settings are.
 
 Both hold the command line, `wireskein-rs` (in `/usr/bin` from the `.deb`, beside the app in the portable one; in the app's folder from the Windows and macOS installers, not added to PATH). With Python, `pip install wireskein` gives the `wireskein` command line and a web app to look at recordings in the browser (`wireskein gui`).

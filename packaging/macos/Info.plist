@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the .app's Info.plist takes over cargo-packager's (packager.toml's fileAssociations have no rank): a
+     .wireskein is WireSkein's own (Owner); a .sr and a .vcd are other programs' (Alternate: WireSkein is one of
+     "Open With", never the one they open with unless their user says so). -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>WireSkein recording</string>
+      <key>CFBundleTypeExtensions</key><array><string>wireskein</string></array>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>sigrok session</string>
+      <key>CFBundleTypeExtensions</key><array><string>sr</string></array>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Value Change Dump</string>
+      <key>CFBundleTypeExtensions</key><array><string>vcd</string></array>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+    </dict>
+  </array>
+</dict>
+</plist>

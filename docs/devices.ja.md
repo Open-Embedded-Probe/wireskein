@@ -86,7 +86,7 @@ Python からは、どの Rust ドライバも `wireskein_core.capture_source(so
 
 ## 5. sigrok-cli とそのフォーク
 
-`sigrok:`（`crates/wireskein-sources/src/sigrok.rs`、Python では `src/wireskein/sources/sigrok.py`）は、sigrok-cli のプログラムを別プロセスとして実行し、sigrok が対応する任意のデバイスから取り込みます。sigrok のものは何もリンクせず、そのコマンドラインと、それが書き出す `.sr` だけが取り決めのすべてです。PATH 上の `sigrok-cli` のほかに、特定の種類のデバイス向けにビルドされたフォーク（独自のドライバを持つメーカー版の libsigrok と、別の名前のコマンドライン。たとえば `wch-ch32h417-libusb` を持つ `u3logicanalyzer-cli`）をフルパスで追加できます。
+`sigrok:`（`crates/wireskein-sources/src/sigrok.rs`、Python では `src/wireskein/sources/sigrok.py`）は、sigrok-cli のプログラムを別プロセスとして実行し、sigrok が対応する任意のデバイスから取り込みます。sigrok のものは何もリンクせず、そのコマンドラインと、それが書き出す `.sr` だけが取り決めのすべてです。PATH 上の `sigrok-cli`（なければ、インストーラが置く場所: Windows は Program Files の `sigrok\sigrok-cli`、macOS は Homebrew と MacPorts の `bin`、ほかに `~/.local/bin`）のほかに、特定の種類のデバイス向けにビルドされたフォーク（独自のドライバを持つメーカー版の libsigrok と、別の名前のコマンドライン。たとえば `wch-ch32h417-libusb` を持つ `u3logicanalyzer-cli`）をフルパスで追加できます。
 
 - デスクトップアプリでは、取り込みパネルの「デバイス」にある「sigrok-cli のプログラム」で、パスと名前（既定はファイル名）を入れて「追加」します。
 - または、ツールのファイル `<config>/wireskein/sigrok-cli.json`（`WIRESKEIN_CONFIG_DIR` やポータブル版の `wireskein-config` があればその中）（アプリが書き込むもの: `{"tools": [{"name": "u3", "path": "/opt/U3LogicAnalyzer/u3logicanalyzer-cli"}]}`）か、`WIRESKEIN_SIGROK_CLI`（PATH と同じ区切り文字で並べ、それぞれ `NAME=PATH` か `PATH`）で指定します。

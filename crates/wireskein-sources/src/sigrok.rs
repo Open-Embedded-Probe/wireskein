@@ -120,11 +120,52 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
         .find_map(|d| exts.iter().map(|x| d.join(format!("{name}{x}"))).find(|p| p.is_file()))
 }
 
+/// The files sigrok-cli's installers put it in, in the order looked at: Windows' (`sigrok-cli-x86_64-installer.exe`:
+/// `sigrok\\sigrok-cli` under Program Files, PATH left alone) under each of `bases`; macOS's package managers'
+/// (an app started from the Finder has not their PATH); a Linux host's own.
+pub fn usual_places(bases: &[PathBuf]) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return bases
+            .iter()
+            .map(|b| b.join("sigrok").join("sigrok-cli").join("sigrok-cli.exe"))
+            .collect();
+    }
+    let mut out: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"]
+        .iter()
+        .map(|d| Path::new(d).join(PATH_TOOL))
+        .collect();
+    out.extend(bases.iter().map(|b| b.join(".local").join("bin").join(PATH_TOOL)));
+    out
+}
+
+/// The directories [`usual_places`] looks under here: Windows' Program Files (64 and 32 bits) and the user's own
+/// programs, elsewhere the user's home.
+fn usual_bases() -> Vec<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        let mut out: Vec<PathBuf> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(|k| var(k))
+            .collect();
+        out.extend(var("LOCALAPPDATA").map(|d| d.join("Programs")));
+        out
+    } else {
+        var("HOME").into_iter().collect()
+    }
+}
+
+/// A sigrok-cli not on PATH, in one of the places its installers put it.
+pub fn in_usual_place() -> Option<PathBuf> {
+    usual_places(&usual_bases()).into_iter().find(|p| p.is_file())
+}
+
 /// Where a tool comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     /// `sigrok-cli` on PATH
     Path,
+    /// `sigrok-cli` where its installer puts it (`usual_places`), not on PATH
+    Usual,
     /// the tools file (added in the app's settings)
     File,
     /// `WIRESKEIN_SIGROK_CLI`
@@ -132,7 +173,7 @@ pub enum Origin {
 }
 
 /// Every tool known with where it comes from, each name once (the first kept): `sigrok-cli` on PATH, then the
-/// tools file's, then `WIRESKEIN_SIGROK_CLI`'s.
+/// tools file's, then `WIRESKEIN_SIGROK_CLI`'s, then a `sigrok-cli` where its installer puts it (`usual_places`).
 pub fn tools_with_origin() -> Vec<(Tool, Origin)> {
     tools_in(tools_file().as_deref())
 }
@@ -152,6 +193,9 @@ pub fn tools_in(file: Option<&Path>) -> Vec<(Tool, Origin)> {
         );
     }
     all.extend(env_tools().into_iter().map(|t| (t, Origin::Env)));
+    if let Some(p) = in_usual_place() {
+        all.push((Tool::new(p, Some(PATH_TOOL)), Origin::Usual));
+    }
     let mut out: Vec<(Tool, Origin)> = vec![];
     for t in all {
         if !out.iter().any(|o| o.0.name == t.0.name) {
@@ -525,7 +569,7 @@ impl Sigrok {
         }
         if tools.is_empty() {
             return Err(Error::NotFound(format!(
-                "no sigrok-cli: none on PATH, none in the tools file ({}) or {ENV}",
+                "no sigrok-cli: none on PATH, where its installer puts it, in the tools file ({}) or {ENV}",
                 tools_file().map(|p| p.display().to_string()).unwrap_or_default()
             )));
         }
@@ -555,13 +599,9 @@ impl Driver for Sigrok {
          sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]"
     }
     fn list(&self) -> Result<Vec<Found>> {
-        let tools = self.tools();
-        if tools.is_empty() {
-            return Err(Error::NotFound(format!(
-                "no sigrok-cli on PATH, in the tools file or {ENV}"
-            )));
-        }
-        let scans: Vec<_> = tools
+        // (no sigrok-cli: no device of its, not a failure - most hosts have none and need none)
+        let scans: Vec<_> = self
+            .tools()
             .iter()
             .map(|t| {
                 let t = t.clone();
@@ -1056,6 +1096,30 @@ Supported configuration options across all channel groups:\n    continuous: on, 
 Channel groups:\n    Logic: channels D0 D1 D2 D3 D4 D5 D6 D7\n    Analog: channels A0 A1 A2 A3 A4\n    A0: channel A0\n\
 Supported configuration options across all channel groups:\n    continuous: on, off\n\
     samplerate (1 Hz - 1 GHz in steps of 1 Hz)\n    Supported triggers: 0 1 r f e \n    captureratio: 20 (current)\n";
+
+    #[test]
+    fn a_sigrok_cli_is_looked_for_where_its_installer_puts_it() {
+        let base = PathBuf::from(if cfg!(windows) {
+            r"C:\Program Files"
+        } else {
+            "/home/someone"
+        });
+        let got = usual_places(std::slice::from_ref(&base));
+        let want = if cfg!(windows) {
+            base.join("sigrok").join("sigrok-cli").join("sigrok-cli.exe")
+        } else {
+            base.join(".local/bin/sigrok-cli")
+        };
+        assert!(got.contains(&want), "{got:?}");
+    }
+
+    /// No sigrok-cli at all: no device, not a failure (the app said so in red to everyone who has none).
+    #[test]
+    fn no_sigrok_cli_is_no_failure() {
+        let none = Sigrok::new(vec![]);
+        assert!(none.list().unwrap().is_empty());
+        assert!(none.open("fx2lafw", &Open::new("test")).is_err());
+    }
 
     #[test]
     fn a_scan_names_each_device_with_its_spec_serial_and_lines() {

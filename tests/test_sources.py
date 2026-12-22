@@ -74,8 +74,17 @@ def test_sigrok_targets_and_tools(tmp_path, monkeypatch):
     (tmp_path / "wireskein").mkdir()
     (tmp_path / "wireskein" / "sigrok-cli.json").write_text('{"tools": [{"name": "fork", "path": "/opt/f/cli"}]}')
     monkeypatch.setenv("WIRESKEIN_SIGROK_CLI", "other=/opt/o/cli" + __import__("os").pathsep + "/opt/x/my-cli")
-    names = [n for n, _ in sigrok.tools()]
-    assert names[-3:] == ["fork", "other", "my-cli"]
+    monkeypatch.setattr(sigrok.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sigrok, "usual_places", lambda: [])
+    assert [n for n, _ in sigrok.tools()] == ["fork", "other", "my-cli"]
+    # one not on PATH but where its installer puts it (Windows' leaves PATH alone), after those chosen
+    exe = tmp_path / "sigrok" / "sigrok-cli"
+    monkeypatch.setattr(sigrok, "usual_places", lambda: [tmp_path / "none", exe])
+    assert "sigrok-cli" not in [n for n, _ in sigrok.tools()]
+    exe.parent.mkdir()
+    exe.write_text("")
+    assert sigrok.tools()[-1] == ("sigrok-cli", str(exe))
+    monkeypatch.setattr(sigrok, "usual_places", lambda: [])
     assert sigrok.tool_for("fx2lafw", "fork") == ("fork", "/opt/f/cli")
     with pytest.raises(RuntimeError, match="no sigrok-cli of that name"):
         sigrok.tool_for("fx2lafw", "none")
