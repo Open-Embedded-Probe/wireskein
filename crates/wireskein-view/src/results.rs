@@ -41,6 +41,8 @@ pub struct Results {
     pub no_buses: Option<Row>,
     pub quality: Vec<Row>,
     pub recording: Vec<Row>,
+    /// the capture just taken lost data: what to take it at instead (its link gone: said among the rows)
+    pub advice: Option<String>,
     /// nothing judges the recording: the way to set conditions is offered
     pub offer_conditions: bool,
 }
@@ -177,6 +179,13 @@ fn headline(s: &Session, sum: &Summary, n_buses: usize) -> (Level, String) {
     (Level::Ok, said(k, "n", n_buses.to_string()))
 }
 
+/// What to take the recording open at instead, when it is the capture just taken and lost data.
+fn advice(s: &Session) -> Option<String> {
+    let run = s.capture.run.as_ref().filter(|r| !r.link_lost)?;
+    let taken = s.doc.as_ref().is_some_and(|d| d.title == run.name);
+    taken.then(|| s.capture.loss_advice(s.lang)).flatten()
+}
+
 impl Results {
     /// Of what a session has open.
     pub fn of(s: &Session) -> Results {
@@ -201,6 +210,7 @@ impl Results {
             no_buses: None,
             quality: vec![],
             recording: vec![],
+            advice: advice(s),
             offer_conditions: !judged && sum.recording.is_some(),
         };
         for row in sum.rows(lang) {

@@ -243,6 +243,8 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
             .collect::<Vec<_>>(),
         "buses": buses,
         "lines": lines,
+        // the optional part in a line (None: nothing given)
+        "given": crate::plan::given(st, lang),
         "rate_hz": st.rate_hz,
         "rate_auto": st.rate_auto,
         "want_hz": crate::plan::wanted_rate(st),
@@ -253,6 +255,8 @@ pub fn setup_view(s: &Session) -> serde_json::Value {
         "how": st.how,
         "hows": m.how_choices(lang),
         "ended": m.ended_note(lang),
+        "max_samples": f.max_samples,
+        "pretrigger": f.pretrigger.then_some(st.pretrigger),
         "modes": f.modes.iter().map(|x| json!({"mode": x, "name": tr(x.text_key(), lang)})).collect::<Vec<_>>(),
         "mode": st.mode,
         "length": st.length,

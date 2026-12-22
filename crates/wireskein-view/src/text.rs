@@ -945,6 +945,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("web.saved", "Saved to", "保存しました:"),
     (
+        "web.kept_in",
+        "This browser, for this address",
+        "このブラウザ（このアドレスごと）",
+    ),
+    (
         "web.save_failed",
         "Could not write it back, so it was downloaded instead",
         "書き戻せなかったため、代わりにダウンロードしました",

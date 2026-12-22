@@ -453,12 +453,40 @@ fn summary(s: &Session) -> Value {
     })
 }
 
+/// The roles found for each channel ("SPI CLK"), as said beside its name (a channel without one left out).
+fn tags(s: &Session) -> Value {
+    use wireskein_view::lane_info::{roles_of, tag};
+    let Some(a) = s.analysis() else { return json!({}) };
+    s.layout
+        .channels
+        .iter()
+        .filter_map(|c| {
+            let t = tag(&roles_of(a, &c.key), c.shown_name());
+            let t = t.trim_matches(['(', ')']);
+            (!t.is_empty()).then(|| (c.key.clone(), json!(t)))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 /// The state the panels show.
 pub fn state(s: &Session) -> Value {
     json!({
+        // the core this was built with
+        "version": env!("CARGO_PKG_VERSION"),
         "summary": summary(s),
-        // the start screen (no recording open: the web keeps no recent files) and the capture's settings in four
-        // steps (`start::setup_view`)
+        // the screen's sides, as the desktop app draws them: "Results", the details of what is chosen, the capture
+        // settings on the bar (and whether "Capture" there starts one now), the roles found beside the channels' names
+        "results": wireskein_view::results::Results::of(s),
+        "detail": s.detail(),
+        "quick": s.quick(),
+        "quick_ready": s.quick_ready(),
+        "tags": tags(s),
+        // where the pointer is (else cursor A), as the ruler writes it
+        "at": s.hover.map(|h| h.0).or(s.cursors[0].map(|t| t as f64))
+            .filter(|_| s.doc.is_some()).map(|t| s.axis().label(t)),
+        // the start screen (no recording open: the web keeps no recent files) and the capture side's
+        // settings (`start::setup_view`)
         "start": wireskein_view::start::start_view(s, &[]),
         "setup": wireskein_view::start::setup_view(s),
         "lang": s.lang,
