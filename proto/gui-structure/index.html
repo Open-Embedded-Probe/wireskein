@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>WireSkein 画面構造の試作</title>
+<meta name="viewport" content="width=device-width">
+<style>
+:root{--bg:#14161a;--panel:#1b1e24;--raise:#252932;--line:#30353f;--text:#e6e8ec;--dim:#9aa2af;--accent:#4c9be8;--on:#1f4468;--ok:#45b767;--warn:#e0a83a;--bad:#e8685e}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.5 "Noto Sans CJK JP","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer;background:var(--raise);border:1px solid var(--line);border-radius:5px;padding:4px 11px}
+button:hover{border-color:var(--accent)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.go{background:#2d7a46;border-color:#2d7a46;font-weight:600}button.plain{background:none;border-color:transparent}
+select,input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 8px;max-width:100%}
+#app{height:100%;display:flex;flex-direction:column}
+.proto{display:flex;gap:6px;align-items:center;background:#000;padding:3px 10px;font-size:12px;color:var(--dim)}.proto button{padding:1px 9px;font-size:12px}.proto .on{background:var(--on);color:#fff}
+.top{display:flex;align-items:center;gap:10px;height:42px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line);white-space:nowrap}
+.top .sp{flex:1}.menu{display:flex;gap:14px;color:var(--dim)}.chip{display:flex;gap:7px;align-items:center}.chip small{color:var(--dim)}
+.tabs{display:flex;gap:2px;height:30px;padding:0 10px;background:var(--bg);border-bottom:1px solid var(--line);align-items:end}
+.tabs span{padding:4px 14px;border-radius:6px 6px 0 0;color:var(--dim)}.tabs .on{background:var(--panel);color:var(--text)}
+.main{flex:1;display:flex;min-height:0}.col{display:flex;flex-direction:column;min-width:0;min-height:0}.grow{flex:1;min-width:0;min-height:0}
+.rail{width:62px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:6px 5px;gap:3px}
+.rail button{border:0;background:none;padding:7px 0 5px;font-size:11.5px;line-height:1.25;color:var(--dim);display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:6px}
+.rail button.on{background:var(--on);color:#fff}.rail svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.rail .sp{flex:1}
+.side{width:300px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:10px 14px}
+.side.r{border-right:0;border-left:1px solid var(--line)}
+h2{font-size:15px;margin:2px 0 10px}h3{font-size:13px;margin:14px 0 6px;color:var(--dim);font-weight:600}
+.row{display:flex;gap:8px;align-items:center;padding:4px 0}.row .v{margin-left:auto;text-align:right}.dim{color:var(--dim)}.mono{font-family:"Noto Sans Mono","DejaVu Sans Mono",Consolas,monospace;font-size:13px}
+.item{display:flex;gap:9px;padding:7px 8px;border-radius:6px;width:100%;text-align:left;background:none;border:1px solid transparent;align-items:baseline}.item:hover{background:var(--raise)}.item.on{background:var(--on)}
+.item .v{margin-left:auto;white-space:nowrap}.item b{font-weight:600}.item small{display:block;color:var(--dim)}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--ok);align-self:center}.dot.w{background:var(--warn)}.dot.b{background:var(--bad)}.dot.n{background:var(--dim)}
+.bot{border-top:1px solid var(--line);background:var(--panel);display:flex;min-height:0}
+.seg{display:flex;gap:2px;padding:5px 10px;border-bottom:1px solid var(--line);align-items:center}.seg button{border:0;background:none;color:var(--dim);padding:3px 12px}.seg .on{background:var(--on);color:#fff}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:4px 14px;white-space:nowrap}th{color:var(--dim);font-weight:500;position:sticky;top:0;background:var(--panel)}tbody tr{cursor:pointer}tbody tr:hover{background:var(--raise)}tbody tr.on{background:var(--on)}
+.scroll{overflow:auto}.status{height:26px;display:flex;gap:18px;align-items:center;padding:0 12px;background:var(--panel);border-top:1px solid var(--line);font-size:12.5px;color:var(--dim)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:4px 0}.cards section{padding:6px 16px;border-right:1px solid var(--line);min-width:0}.cards section:last-child{border:0}.cards h3{margin-top:2px}
+.pages{display:flex;gap:2px}.pages button{border:0;background:none;padding:9px 18px;border-radius:0;border-bottom:3px solid transparent;color:var(--dim)}.pages .on{border-color:var(--accent);color:var(--text)}
+.wide{display:grid;grid-template-columns:minmax(260px,1fr) minmax(360px,1.5fr) minmax(280px,1fr);overflow:auto}.wide>section{padding:16px 22px;border-right:1px solid var(--line)}
+.set{display:grid;grid-template-columns:230px minmax(0,1fr);flex:1;min-height:0}.set nav{background:var(--panel);border-right:1px solid var(--line);padding:14px 10px}.set nav .item{padding:8px 12px}.set main{padding:20px 34px;overflow:auto;max-width:860px}
+.set .row{padding:11px 0;border-bottom:1px solid var(--line)}.set .row>div:first-child{max-width:480px}
+svg.wave{display:block;width:100%;height:100%}
+.cap{padding:3px 0}
+</style></head><body><div id="app"></div>
+<script>
+// WireSkein の画面構造を比べる試作（使い捨て。本番は crates/wireskein-gui）。?v=a|b|c&s=view|capture|find|tools|run|compare|settings
+const q=new URLSearchParams(location.search);
+const st={v:q.get('v')||'a',s:q.get('s')||'view',b:q.get('b')||'summary',sel:q.get('sel')||'',set:q.get('set')||'general',side:q.get('side')!=='0',bare:q.get('bare')==='1'};
+const go=o=>{Object.assign(st,o);draw()};window.go=go;
+const on=c=>c?' on':'';
+const I={cap:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/>',sig:'<path d="M2 16h4V8h5v8h5V8h6"/>',find:'<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l6 6"/>',tool:'<path d="M3 17L17 3l4 4L7 21zM8 12l2 2M11 9l2 2M14 6l2 2"/>',run:'<path d="M4 12l5 5L20 6"/>',set:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'};
+const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
+const LINES=[['TX','UART','#4da3e0'],['SCL','I2C','#6cbf47'],['SDA','I2C','#e7a13a'],['SCLK','SPI','#d455c8'],['MOSI','SPI','#3cc4b0'],['MISO','SPI','#e8685e'],['CS','SPI','#9a8cf0'],['RX','UART?','#c4b83f']];
+const BUS={TX:['uart','OK'],SDA:['i2c','0x50 W 00 10'],MISO:['spi','9f → ef 40 18'],RX:['uart?','OK']};
+function wave(W,H){ // 線ごとの段と、バスの読みの段
+ const L=128,rows=[];LINES.forEach(l=>{rows.push(['w',...l]);if(BUS[l[0]])rows.push(['b',l[0],...BUS[l[0]],l[2]])});
+ const T=26,h=(H-T-4)/rows.length;let o='',x=t=>L+(W-L)*t;
+ for(let i=0;i<=10;i++)o+=`<path d="M${x(i/10)} ${T}V${H}" stroke="#262b34"/><text x="${x(i/10)+4}" y="17" fill="#9aa2af" font-size="12">${i*2} ms</text>`;
+ const off={TX:.02,SCL:.09,SDA:.09,SCLK:.15,MOSI:.15,MISO:.15,CS:.148,RX:.19},len={TX:.05,SCL:.045,SDA:.045,SCLK:.035,MOSI:.035,MISO:.035,CS:.039,RX:.035},n={TX:9,SCL:20,SDA:8,SCLK:22,MOSI:5,MISO:9,CS:1,RX:7};
+ rows.forEach((r,i)=>{const y=T+i*h;const sel=st.sel===r[1]||(r[0]==='b'&&st.sel===r[2]);
+  if(sel)o+=`<rect x="0" y="${y}" width="${W}" height="${h}" fill="#1f4468" opacity=".55"/>`;
+  if(r[0]==='w'){o+=`<g style="cursor:pointer" onclick="go({sel:'${r[1]}'})"><rect x="0" y="${y}" width="${L}" height="${h}" fill="transparent"/><rect x="4" y="${y+4}" width="3" height="${h-8}" fill="${r[3]}"/><text x="14" y="${y+h/2+5}" fill="#e6e8ec" font-size="14">${r[1]} <tspan fill="#9aa2af" font-size="12">${r[2]}</tspan></text></g>`;
+   const lo=y+h*.8,hi=y+h*.22,idle=(r[1]==='SCLK'||r[1]==='MOSI'||r[1]==='MISO')?lo:hi,act=idle===hi?lo:hi;let d=`M${L} ${idle}`;
+   for(let k=0;k<4;k++){let a=k*.25+off[r[1]],w=len[r[1]]/(2*n[r[1]]-1);for(let j=0;j<n[r[1]];j++)d+=`H${x(a+2*j*w)}V${act}H${x(a+(2*j+1)*w)}V${idle}`}
+   o+=`<path d="${d}H${W}" fill="none" stroke="${r[3]}" stroke-width="1.6"/>`}
+  else{const nm=r[2],c=nm.endsWith('?');o+=`<g style="cursor:pointer" onclick="go({sel:'${nm}'})"><rect x="0" y="${y}" width="${L}" height="${h}" fill="transparent"/><circle cx="18" cy="${y+h/2}" r="4" fill="${c?'#e0a83a':'#45b767'}"/><text x="28" y="${y+h/2+4}" fill="#9aa2af" font-size="12.5">${nm.replace('?','').toUpperCase()}${c?' 有力':''}</text></g>`;
+   for(let k=0;k<4;k++){const a=x(k*.25+off[r[1]]),w=(W-L)*len[r[1]]*1.05,tw=r[3].length*7.4+12;o+=`<rect x="${a}" y="${y+3}" width="${Math.max(w,tw)}" height="${h-6}" rx="3" fill="#2a5a8a"/><text x="${a+6}" y="${y+h/2+4}" fill="#fff" font-size="12" font-family="Noto Sans Mono,DejaVu Sans Mono,Consolas,monospace">${r[3]}</text>`}}
+ });return `<svg class="wave" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${o}</svg>`}
+const waveBox=()=>`<div class="grow wavebox" style="overflow:hidden"></div>`;
+const bus=(d,n,id,verdict,c='')=>`<button class="item${on(st.sel===id)}" onclick="go({sel:'${id}'})"><span class="dot ${c}"></span><span><b>${n}</b><small>${d}</small></span><span class="v ${c?'':'dim'}">${verdict}</span></button>`;
+const buses=()=>bus('SCLK MOSI MISO CS、100 kHz','SPI','spi','20 転送')+bus('SCL SDA、100 kHz','I2C','i2c','40 件')+bus('TX、115200 bps','UART','uart','20 行')+bus('RX、57600 bps','UART','uart?','有力','w');
+const sigs=()=>`<h2>信号</h2><h3>検出したバス</h3>${buses()}<button class="cap" style="margin:6px 0">＋ バスを手で足す</button><h3>チャンネル</h3>${LINES.map(l=>`<button class="item${on(st.sel===l[0])}" onclick="go({sel:'${l[0]}'})"><span style="width:4px;height:15px;background:${l[2]};align-self:center"></span>${l[0]}<span class="v dim">${l[1]}</span></button>`).join('')}`;
+const f=(l,c)=>`<div class="row"><span class="dim" style="width:76px">${l}</span><span style="flex:1">${c}</span></div>`;
+const device=()=>`<button class="item on"><span class="dot"></span><span><b>WeAct LA V2</b><small>16 チャンネル、最大 200 MS/s</small></span></button><button class="item"><span class="dot"></span><span><b>OEP プローブ</b><small>8 チャンネル、最大 100 MS/s</small></span></button><button class="item"><span class="dot n"></span><span><b>デモ</b><small>デバイスなしで試す</small></span></button>`;
+const what=()=>`<div class="row">SPI <span class="dim">SCLK MOSI MISO CS</span><span class="v">10 MHz</span></div><div class="row">I2C <span class="dim">SCL SDA</span><span class="v">400 kHz</span></div><div class="row">UART <span class="dim">TX</span><span class="v">115200 bps</span></div><button>＋ バスを足す</button> <button class="plain dim">決めずに取り込む</button>`;
+const how=()=>f('レート','<select><option>100 MS/s（自動）</option></select>')+f('長さ','<select><option>100 ms</option></select>')+f('トリガ','<select><option>CS が下がったとき</option></select>');
+const cond=()=>`<label class="row"><input type="checkbox" checked> 上のバスが全部見つかる</label><label class="row"><input type="checkbox" checked> デコードのエラーがない</label><label class="row"><input type="checkbox" checked> データ欠落がない</label>`;
+const capture=()=>`<h2>取り込み</h2><h3>デバイス</h3>${device()}<h3>測るもの</h3>${what()}<h3>取り込み方</h3>${how()}<h3>合否の条件</h3>${cond()}<div class="row"><button class="go" style="flex:1" onclick="go({s:'view'})">● 取り込む</button><button>設定を保存</button></div>`;
+const find=()=>`<h2>探す</h2><input type="text" style="width:100%" value="0x50"><div class="row dim">読んだ値、文字、エラーから探します</div>${['0.90 ms','5.90 ms','10.90 ms','15.90 ms'].map(t=>`<button class="item"><span class="mono">0x50 W 00 10</span><span class="v dim">${t}</span></button>`).join('')}<h3>線の形で探す</h3><button>パルスの幅</button> <button>複数の線の組み合わせ</button>`;
+const tools=()=>`<h2>測る</h2><h3>時間</h3>${[['測定の表','周波数、幅、リミット'],['周期とジッタ','全部の周期を並べる'],['2 本の線の遅れ','セットアップ、ホールド']].map(a=>`<button class="item"><span><b>${a[0]}</b><small>${a[1]}</small></span></button>`).join('')}<h3>比べる</h3><button class="item"><span><b>別の記録と比べる</b><small>違う所の一覧</small></span></button><h3>アナログ</h3><div class="dim">この記録にアナログのチャンネルはありません</div>`;
+const RUN=[['起動直後のレベル','合格',''],['EEPROM の書き込み','合格',''],['PWM 1 kHz','不合格','b'],['UART の起動メッセージ','合格','']];
+const run=()=>`<h2>合否 <span style="color:var(--bad)">1 件不合格</span></h2>${RUN.map((r,i)=>`<button class="item${on(i==2)}"><span class="dot ${r[2]}"></span>${r[0]}<span class="v ${r[2]?'':'dim'}">${r[1]}</span></button>`).join('')}<h3>理由</h3><div>周波数が 1.013 kHz。期待は 1 kHz ± 1 %。</div><div class="row"><button>波形の場所へ</button><button>次の不合格</button></div>`;
+const sum=()=>`<div class="cards"><section><h3>記録</h3><div class="row"><span class="dot"></span>100 ms、100 MS/s、8 チャンネル</div><div class="row"><span class="dot"></span>データ欠落なし</div></section><section><h3>検出したバス</h3><div class="row"><span class="dot"></span>SPI、I2C、UART は確定</div><div class="row"><span class="dot w"></span>RX の UART は有力</div></section><section><h3>読みの質</h3><div class="row"><span class="dot"></span>レートは足りている</div><div class="row"><span class="dot"></span>ノイズなし</div></section><section><h3>合否</h3><div class="row"><span class="dot ${st.s=='run'?'b':''}"></span>${st.s=='run'?'不合格 1 件（4 件中）':'合格（条件 3 つ）'}</div><button>条件を変える</button></section></div>`;
+const list=()=>`<div class="scroll grow"><table><thead><tr><th>時刻</th><th>バス</th><th>内容</th><th>長さ</th><th></th></tr></thead><tbody>${[0,1,2,3].flatMap(k=>[[k*5+.4,'UART TX','OK',.8],[k*5+1.8,'I2C','0x50 W 00 10',.9],[k*5+3,'SPI','9f → ef 40 18　（JEDEC ID）',.62]]).map((r,i)=>`<tr class="${i==2?'on':''}" onclick="go({sel:'${['uart','i2c','spi'][i%3]}'})"><td class="mono">${r[0].toFixed(2)} ms</td><td>${r[1]}</td><td class="mono">${r[2]}</td><td class="mono dim">${r[3]} ms</td><td class="dim">正常</td></tr>`).join('')}</tbody></table></div>`;
+const bottom=()=>`<div class="seg">${[['summary','要約'],['list','結果一覧'],['term','文字']].map(a=>`<button class="${on(st.b==a[0])}" onclick="go({b:'${a[0]}'})">${a[1]}</button>`).join('')}<span style="flex:1"></span>${st.b=='list'?'<input type="text" placeholder="絞り込み" style="width:150px"><button>書き出し</button>':''}</div>${st.b=='list'?list():st.b=='term'?'<div class="mono scroll" style="padding:8px 14px">OK<br>OK<br>OK<br>OK</div>':sum()}`;
+const kv=a=>a.map(r=>`<div class="row"><span class="dim">${r[0]}</span><span class="v">${r[1]}</span></div>`).join('');
+function detail(){const s=st.sel;
+ if(!s)return `<h2>記録</h2>${kv([['長さ','100 ms'],['レート','100 MS/s'],['チャンネル','8'],['デバイス','WeAct LA V2']])}<h3>メモ</h3><input type="text" style="width:100%" placeholder="この記録について"><p class="dim">チャンネル、バス、値を選ぶと、その詳しい内容と操作がここに出ます。</p>`;
+ const l=LINES.find(x=>x[0]===s);
+ if(l)return `<h2>${l[0]} <span class="dim">（チャンネル）</span></h2>${kv([['今の周波数','100.0 kHz'],['High の幅','5.00 µs'],['デューティ比','50.0 %']])}<h3>見た目</h3>${f('名前',`<input type="text" value="${l[0]}" style="width:100%">`)}${f('色',`<span style="display:inline-block;width:40px;height:16px;background:${l[2]};border-radius:3px"></span>`)}<h3>このチャンネルで</h3><button>周期とジッタ</button> <button>パルスを探す</button>`;
+ const u=s=='uart?';return `<h2>${s.replace('?','').toUpperCase()} <span class="dim">（バス）</span></h2><div class="row"><span class="dot ${u?'w':''}"></span>${u?'有力。別の速さでも読めるため、断定していません':'確定'}</div>${kv(s=='spi'?[['クロック','SCLK 100 kHz'],['データ','MOSI、MISO'],['選択','CS'],['モード','0'],['転送','20']]:s=='i2c'?[['線','SCL、SDA'],['速さ','100 kHz'],['やり取り','40']]:[['線',u?'RX':'TX'],['速さ',u?'57600 bps':'115200 bps'],['行','20']])}<h3>違うとき</h3><button>設定を直す</button> <button>このバスではない</button><h3>このバスで</h3><button onclick="go({b:'list'})">一覧で見る</button> <button>次の取り込みに使う</button>`}
+const SET=[['general','全般'],['device','デバイス'],['analysis','解析'],['keys','キー割り当て'],['files','ファイルの関連付け'],['link','連携'],['dev','開発者向け'],['about','このアプリについて']];
+const sr=(a,b,c)=>`<div class="row"><div>${a}<div class="dim" style="font-size:13px">${b}</div></div><span class="v">${c}</span></div>`;
+const SP={general:()=>sr('言語','','<select><option>日本語</option></select>')+sr('テーマ','','<select><option>OS に合わせる</option></select>')+sr('ファイルが変わったら読み直す','開いている記録が外で書き換えられたとき','<input type="checkbox" checked>')+sr('画面の配置','パネルを動かせないように固定する','<input type="checkbox" checked>')+sr('配置を元に戻す','','<button>元に戻す</button>'),
+device:()=>sr('sigrok-cli','C:\\Program Files\\sigrok\\sigrok-cli\\sigrok-cli.exe<br>自動で見つけました','<button>変更</button>')+sr('別の sigrok-cli を足す','メーカーが配る派生版など','<button>＋ 足す</button>')+sr('OEP プローブ','USB とネットワークから探します','<input type="checkbox" checked>'),
+files:()=>sr('.wireskein','WireSkein で開きます','<span class="dim">設定済み</span>')+sr('.sr（sigrok の記録）','今は PulseView で開きます','<button>WireSkein で開く</button>')+sr('.vcd','今は GTKWave で開きます','<button>WireSkein で開く</button>')+'<p class="dim">押したときだけ変わります。Windows では OS の「既定のアプリ」が開きます。</p>'};
+const settings=()=>`<div class="set"><nav><input type="text" placeholder="設定を検索" style="width:100%;margin-bottom:10px">${SET.map(s=>`<button class="item${on(st.set==s[0])}" onclick="go({set:'${s[0]}'})">${s[1]}</button>`).join('')}</nav><main><div class="row" style="border:0;padding-top:0"><h2 style="font-size:19px">${SET.find(s=>s[0]==st.set)[1]}</h2><button class="v" onclick="go({s:'view'})">閉じる</button></div>${(SP[st.set]||(()=>'<p class="dim">試作では中身を省いています。</p>'))()}</main></div>`;
+const menu=`<b>WireSkein</b><span class="menu"><span>ファイル</span><span>編集</span><span>表示</span><span>道具</span><span>ヘルプ</span></span>`;
+const tabs=()=>`<div class="tabs"><span class="on">demo-buses-1</span><span>boot-ng.wireskein</span><span>＋</span></div>`;
+const status=`<div class="status"><span><span class="dot" style="display:inline-block;margin-right:6px"></span>WeAct LA V2 接続中</span><span>解析 完了</span><span style="margin-left:auto">12.40 ms</span></div>`;
+const goBtn=`<button class="go">● 取り込む</button>`;
+function A(){const it=[['capture','cap','取り込み'],['view','sig','信号'],['find','find','探す'],['tools','tool','測る'],['run','run','合否']];
+ const body={capture,view:sigs,find,tools,run}[st.s];
+ const rail=`<div class="rail">${it.map(i=>`<button class="${on(st.s==i[0]&&st.side)}" onclick="go({s:'${i[0]}',side:!(st.s=='${i[0]}'&&st.side)})">${icon(i[1])}${i[2]}</button>`).join('')}<span class="sp"></span><button class="${on(st.s=='settings')}" onclick="go({s:'settings'})">${icon('set')}設定</button></div>`;
+ const wide=innerWidth>1600;
+ return `<div class="top">${menu}<span class="sp"></span><span class="chip"><small>WeAct LA V2　100 MS/s　100 ms</small></span>${goBtn}</div>${tabs()}<div class="main">${rail}${st.s=='settings'?settings():`${st.side?`<div class="side">${body()}</div>`:''}<div class="col grow">${waveBox()}<div class="bot" style="height:${wide?250:205}px"><div class="col grow">${bottom()}</div>${!wide&&st.sel?`<div class="side r">${detail()}</div>`:''}</div></div>${wide?`<div class="side r">${detail()}</div>`:''}`}</div>${status}`}
+function B(){const p=[['capture','1　取り込む'],['view','2　見る'],['run','3　合否'],['compare','比べる']];
+ const pg={capture:()=>`<div class="wide grow"><section><h2>デバイス</h2>${device()}<h3>保存した設定</h3><button class="item">EEPROM の確認</button><button class="item">起動の UART</button></section><section><h2>測るもの</h2>${what()}<h2 style="margin-top:22px">取り込み方</h2>${how()}<p class="dim">SPI 10 MHz を読むには 100 MS/s 要ります。</p></section><section><h2>合否の条件</h2>${cond()}<h2 style="margin-top:22px">これで取り込むと</h2>${kv([['サンプル','1000 万'],['大きさ','約 2 MB']])}<button class="go" style="width:100%;padding:10px;margin-top:10px" onclick="go({s:'view'})">● 取り込む</button></section></div>`,
+ view:()=>`<div class="side" style="width:250px">${sigs()}</div><div class="col grow">${waveBox()}<div class="bot" style="height:205px"><div class="col grow">${bottom()}</div></div></div>${st.sel?`<div class="side r" style="width:270px">${detail()}</div>`:''}`,
+ run:()=>`<div class="side" style="width:360px">${run()}</div><div class="col grow">${waveBox()}</div>`,compare:()=>`<div class="col grow">${waveBox()}<div style="border-top:3px solid var(--accent)"></div>${waveBox()}<div class="bot" style="height:140px"><div class="col grow">${list()}</div></div></div>`,settings};
+ return `<div class="top"><b>WireSkein</b><div class="pages">${p.map(i=>`<button class="${on(st.s==i[0])}" onclick="go({s:'${i[0]}'})">${i[1]}</button>`).join('')}</div><span class="sp"></span>${st.s=='capture'?'':goBtn}<button class="plain" onclick="go({s:'settings'})">設定</button></div>${tabs()}<div class="main">${(pg[st.s]||pg.view)()}</div>${status}`}
+function C(){const c=(a,b)=>`<button class="chip" onclick="go({s:'capture'})"><small>${a}</small>${b} ▾</button>`;
+ const dlg=st.s=='capture'?`<div style="position:absolute;top:76px;right:10px;width:400px;max-height:calc(100% - 110px);overflow:auto;background:var(--panel);border:1px solid var(--accent);border-radius:8px;padding:12px 18px;box-shadow:0 12px 40px #000a">${capture()}</div>`:'';
+ return `<div class="top">${menu}<span class="sp"></span>${c('デバイス','LA V2')}${c('レート','100 MS/s')}${c('長さ','100 ms')}${c('トリガ','CS ↓')}${goBtn}<button class="plain" onclick="go({s:'settings'})">設定</button></div>${tabs()}<div class="main">${st.s=='settings'?settings():`<div class="col grow">${waveBox()}<div class="bot" style="height:200px"><div class="col grow">${bottom()}</div></div></div><div class="side r">${st.s=='run'?run():detail()}</div>`}</div>${status}${dlg}`}
+function draw(){const bar=st.bare?'':`<div class="proto">試作の切り替え ${[['a','A 左の帯'],['b','B 作業ごとのページ'],['c','C 選んだものの詳細']].map(x=>`<button class="${on(st.v==x[0])}" onclick="go({v:'${x[0]}',s:'view'})">${x[1]}</button>`).join('')}<span>線やバスを押すと詳細が出ます</span></div>`;
+ document.getElementById('app').innerHTML=bar+({a:A,b:B,c:C}[st.v]||A)();
+ document.querySelectorAll('.wavebox').forEach(e=>{e.innerHTML=wave(Math.max(e.clientWidth,300),Math.max(e.clientHeight,120))})}
+addEventListener('resize',draw);draw();
+</script></body></html>
