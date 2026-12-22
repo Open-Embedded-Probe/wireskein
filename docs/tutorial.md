@@ -82,40 +82,45 @@ Long wires can add pulses that are not there (reflections, crosstalk). Keep them
 
 ### 4.1 The start screen
 
-`wireskein-gui` opens on its start screen.
+`wireskein-gui` opens with the *Capture* tab of the band above and a large *● Capture* (F5) in the middle. With a device connected, that one press captures.
 
-- **New capture** (F5): the *Capture* settings open at the left.
+- **● Capture** (F5): captures with what the band above shows (device, lines, how, trigger); under it a line says what it will capture with.
 - **Open a file** (Ctrl+O): open a recording (§5).
-- **Try the demo**: on to the *Capture* settings with the demo device chosen, no hardware needed.
+- **Open the demo**: the demo device chosen, no hardware needed.
 
-Below them are the devices connected, the files opened lately and the presets kept. A device plugged in shows in the list at once.
+Below them are the files opened lately and the presets kept. The *Channels* table below lists the lines before anything is captured: their names and the trigger can be set there. A device plugged in shows under *Device* on the band at once.
 
-The example here is *Try the demo*. With a device, press *New capture* and choose yours in the device list.
+The example here is the demo. With a device, choose yours under *Device* on the band.
 
 ### 4.2 The screen
 
-Each thing on the screen has one place.
+Each thing on the screen has one place: a ribbon above, the waveform in the middle, lists below, no panes at the sides.
 
-- **The bar on the left**: *Capture*, *Results*, *Channels*, *Find*, *Measure*, and *Settings* at its foot. Each shows one side beside it; pressed again, it folds away and leaves the room to the waveform.
-- **The bar at the top**: the menus, the capture settings changed most (device, channels, how, trigger) and the green *● Capture*: capture again from wherever you are.
-- **The middle**: the waveform; under it the results list, the text (terminal), and the tables and pictures of the tools you open.
-- **Details**: what is chosen (a channel, a bus, an item read, a marker, a range; with none, the recording) and what can be done with it. At the right in a wide window, else at the right of what is under the waveform.
+- **The top line**: ☰ (the menus), the recordings' tabs, the capture's summary (device, lines, how, trigger; a press opens the *Capture* tab), the green *● Capture*, the settings (⚙). With the band folded or another tab shown, capture again from here.
+- **The ribbon**: the tabs *Capture*, *Channels*, *Analysis*, *Tools*, *View* and their band. A band is groups with a caption, left to right in the order of the work. A group that does not fit becomes a button of its caption and its value now, and opens when pressed; what no band holds opens below from its group's button. *Fold the band* folds it; while folded, a tab pressed drops the band for the moment.
+- **The line of results**: just above the waveform. The headline ("2 buses read"), the buses found, the problems (only when there are any), *Add a bus*, *Analyze again*, the recording's length, rate and channels. While it captures: the time run, the rate, what was taken, the backlog and *■ Stop*.
+- **The waveform**: a lane's label is the way into its channel: its name, the role found, the line's trigger mark (press it for ↑ ↓ H L), a warning (only when there is one, in words), the grip that reorders, shown or hidden. A label pressed chooses the channel and marks the *Channels* tab (the tab does not change by itself).
+- **The lists below**: *Results*, *Channels*, *Buses*, *Text* and the tools opened. *Channels* is a table of every channel's every field; tick several rows and the row at the top changes them all. What a result row, a marker or a range chosen is, and what can be done with it, stands at the table's right. The edge drags to size it; *Fold* folds it.
 - **The foot**: the device open, how far the analysis is (a click lists the background work), the time at the pointer.
 
-Drag the edges between them to size them; they stay so the next time. The panels are fixed, so none moves by accident. To arrange them as you like, turn off *View → Arrangement → Fixed arrangement* (*Back to the first arrangement* undoes it). Every command is found by its name in the command palette (Ctrl+Shift+P).
+The settings of the channel chosen (name, colour, shown, height, order and group, the role and its correction, used in the capture, threshold, trigger, short pulses hidden, analog, the tools for it) are on the *Channels* tab, in the same order for one channel or several. The table below changes the same settings.
+
+The sizes are kept for the next time. The arrangement is fixed; to move the panels freely, turn off *View* → *Arrangement* → *Fixed arrangement* (*Reset the arrangement* brings it back). Every action is in the command palette (Ctrl+Shift+P) by name.
 
 ### 4.3 The capture's settings
+
+The settings are on the *Capture* tab's band, left to right: device → lines → how → trigger → optional → capture. What the band does not hold (a rate and a length by hand, a software trigger, the threshold, where to save, presets) opens below from each group's *…*.
 
 **Choosing the channels and capturing** is all there is to it. No bus or line name has to be given: the app finds them after the capture.
 
 1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already. The one in use has the circle before it filled and says "in use" ("not open" until it is opened); it is the one under **Device** on the bar at the top.
-2. **Channels**: press the channels to use in the grid of `D0`, `D1`, ...; *All*, *First 8* and *None* take many at once. The first 8 are taken to begin with. Above the grid are how many are taken and the fastest rate for that many (some devices are faster with fewer). The recording's channels keep these names.
+2. **Lines**: the group's button (`D0–D7 8 / 16`) opens a grid; press the channels to use among `D0`, `D1`, ...; *All*, *First 8* and *None* take many at once. The first 8 are taken to begin with. Above the grid are how many are taken and the fastest rate for that many (some devices are faster with fewer). The recording's channels keep these names.
 3. **How to capture**: the app chooses the mode, the rate and the length from the device and the channels taken. None is a fixed value: each way says in numbers what it comes to on your device. *Automatic* will do to begin with.
    - **Automatic**: a rate with room to spare. A device that sends its samples over USB as it takes them (an FX2, an OEP probe that streams) loses data more easily the nearer it is to its fastest, so it takes at most half of the fastest these channels allow, and goes on **until you stop it** (an FX2 with 8 channels: 12 MS/s; with `D8` or above taken: 6 MS/s). A device that keeps them in its own memory takes once, until its memory is full at that rate (10 seconds at most). After a capture that lost data, the rate stays under the one it was lost at.
    - **Fine**: the fastest the device gives. Its own memory then lasts a shorter time; a device that sends as it takes may lose data.
    - **Longer**: about a tenth of the rate, for a longer time (a smaller recording where it goes until stopped).
    - **Set by hand…**: the mode, the rate and the length, from what they are now. The rate is used as you set it, and you are told when the device has no room at it. The length is in seconds or samples; 0 in *Stream* is until stopped.
-   - **Trigger**: to start at a given change. None will do at first. With one, it is taken once, from that change.
+   - **Trigger**: to start at a given change. None will do at first. With one, it is taken once, from that change. The trigger mark on a lane's label and the *Trigger* column of the *Channels* table below change the same setting (a device has one trigger line: put on another line, it leaves the first).
    - Under the choices is why the rate is what it is. With a bus too fast for it (§2.3's rule, 10 / T), the results say the rate is too low, and which to use.
    - *More settings* holds what else the device lets you set: the threshold, where to save, and so on.
 4. **Optional** (not needed to capture), shown when unfolded:
@@ -129,21 +134,21 @@ A field with a problem (two channels of one name, a value the device does not ha
 
 ### 4.4 Capturing
 
-Press *● Capture* at the top (F5). While it runs, the waveform scrolls by, and the top of *Capture* shows the bytes received and the data waiting to be written. Where it goes until stopped, *■ Stop* (Shift+F5) ends it, and what was taken is the recording. Where it has a length, it ends there (*■ Stop* ends it sooner). Left running, it ends by itself before the disk has less than 1 GB free or the recording takes half of the memory that was free, what was taken kept (*Results* says why). Ctrl+F5 takes the same capture again.
+Press *● Capture* on the top line or at the band's right end (F5). While it runs, the waveform scrolls by, and the line of results above it shows the time run, the rate, what was received and the data waiting to be written. Where it goes until stopped, *■ Stop* (Shift+F5) ends it, and what was taken is the recording. Where it has a length, it ends there (*■ Stop* ends it sooner). Left running, it ends by itself before the disk has less than 1 GB free or the recording takes half of the memory that was free, what was taken kept (the line of results and *Results* on the *Analysis* tab say why). Ctrl+F5 takes the same capture again.
 
-When it ends, the recording opens, the analysis starts by itself, and *Results* comes to the front (§6.1). The buses given, if any, go into the recording as analysis hints.
+When it ends, the recording opens, the analysis starts by itself, and the line of results and the *Results* list below show what was found (§6.1). The buses given, if any, go into the recording as analysis hints.
 
 ## 5. Opening a recording
 
 To look at a recording you have, choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the window, or double-click it: WireSkein recordings (`.wireskein`), sigrok's (`.sr`) and VCD (`.vcd`). A test run a test recorded (its folder or `run.json`) opens too.
 
-A recording opened is analyzed by itself and *Results* comes to the front, as with a capture.
+A recording opened is analyzed by itself and the line of results shows what was found, as with a capture.
 
 ## 6. Reading the results
 
 ### 6.1 Results
 
-*Results*, at the front after a capture or an open, says what was found, top to bottom.
+The line of results above the waveform says what to look at first and the buses found. *Results* on the *Analysis* tab opens what was found, top to bottom.
 
 - **A line first**: what to look at before anything else ("4 buses read", "Only D7 is not certain", "Data was lost").
 - **Verdict**: only where something judges the recording (pass conditions, a test run): passed or failed, and which condition failed.
@@ -151,7 +156,7 @@ A recording opened is analyzed by itself and *Results* comes to the front, as wi
 - **Reading quality**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
 - **Recording**: its length, rate and channels; data lost, where and how much, if any.
 
-With no pass conditions yet, *Set conditions* at the end leads to them.
+With no pass conditions yet, *Set conditions* at the end leads to them. The buses found and those hinted are in the *Buses* table below as well (protocol, the lines by role, speed, counts, how sure, its settings, tools).
 
 For `demo:buses` it shows these four buses found, with no errors and no data lost. The UART on D7 may be *likely*: all it sends is a short `OK` again and again, too little to be sure. The other three are *confirmed*.
 
@@ -168,26 +173,25 @@ How sure a bus is shows as one of three:
 | likely | It looks like that protocol, but there is not enough to be sure (a short recording, few frames) |
 | ambiguous | Another reading fits as well |
 
-A click on a bus takes the waveform and the results list there, and the details show the bus.
+A click on a bus takes the waveform and the results list there, chooses its row of the *Buses* table below, and shows the bus and what can be done with it at the table's right.
 
 ### 6.2 Reading what it carries
 
 - **Results**: what was decoded (frames, bytes, characters) in time order. Choosing a row moves the waveform there.
 - **Waveform**: under each bus's data line, what was decoded, what it carries first (I2C's transactions, a UART's text lines and bytes) and how it was framed below (START/STOP, each data line's words, frames; *Layers shown of each bus* sets how many). An event at an instant (I2C's START, repeated START, STOP) is a pin-shaped mark of the same width at every zoom, its name beside it where there is room; marks too close to tell apart become one block with their count. A channel's name says what the analysis read on it (`SCLK (SPI CLK)`; `SCL (I2C)` where the name already says the role; `?` after a reading only likely). Hold the pointer over a channel's name for what is known of it (its bus, role and speed - a UART's baud, an SPI clock's or an I2C SCL's rate -, its changes), over a layer's name for what its items are, over an item for its times; the time under the pointer is written in the ruler. The wheel zooms, a drag moves it, the F key shows all.
-- **Details**: what is chosen. A bus: its channels, its speed, how sure the reading is and why, the buttons that change how it is read. A channel (press its name beside the waveform): its frequency, pulse width and duty, its colour and name. Whatever is chosen, the pulse under the pointer and what lies between the cursors are measured there.
-- **Find**: words in what was read, errors, edges, short pulses, a pattern over several channels, the markers.
-- **Measure**: the measurements table, every period of a line, the delay between lines, another recording to compare, the analog tools. Their tables and pictures open under the waveform.
+- **What is chosen**: a bus, at the right of the *Buses* table below: its channels, its speed, how sure the reading is and why, the buttons that change how it is read. A channel (press its lane's label): its name, colour, role, trigger and the rest on the *Channels* tab. A result row, a marker or a range: at the right of the lists below, where the pulse under the pointer and what lies between the cursors are measured too.
+- **Tools** (the ribbon's *Tools* tab): measure (the measurements table, every period of a line, the delay between lines, the analog tools), compare (another recording), find (words in what was read, errors, edges, short pulses, a pattern over several channels, the markers). Their tables and pictures open among the lists below.
 
-A channel keeps the name it was captured by, with the role found beside it: `D3 (SPI CLK)`. To change the name itself, press *Name the channels so* in a bus's details for the names of its roles (`SCL`, `SDA`, ...), or type one in the channel's details.
+A channel keeps the name it was captured by, with the role found beside it: `D3 (SPI CLK)`. To change the name itself, choose a bus and press *Name the channels so* for the names of its roles (`SCL`, `SDA`, ...), or type one on the *Channels* tab or in the *Channels* table below.
 
 ### 6.3 When it does not read well
 
-WireSkein does not fill in with a guess: the results say what it could not read, and why.
+WireSkein does not fill in with a guess: the line of results (in a colour that stands out only when there is a problem) and *Results* on the *Analysis* tab say what it could not read, and why; the lane's label of that line says it too, in words ("rate too low?", "noise", "stopped").
 
 - **The rate fell short**: it gives the rate needed. *Capture again at this rate* puts that rate in the capture's settings.
 - **Much noise**: it names the channels with many glitches or much ringing. Shorten the wires, run GND close by.
 - **Data lost**: a capture that lost data on the way is a failure; what came is kept. Take fewer channels or a lower rate, or lighten the PC's load, and capture again.
-- **Read as another protocol**: choose the bus in *Results*; *Not this bus* in its details analyzes again without that reading. *Correct it…* lets you give the protocol, channels and baud rate by hand. *One bus* makes its channels one bus. What you give stays in the recording, and *Use for the next capture* puts it in the capture's *Buses to look for*.
+- **Read as another protocol**: choose the bus; *Not this bus* analyzes again without that reading. *Correct it…* lets you give the protocol, channels and baud rate by hand. *One bus* makes its channels one bus. What you give stays in the recording, and *Use for the next capture* puts it in the capture's *Buses to look for*.
 
 ### 6.4 Saving
 
