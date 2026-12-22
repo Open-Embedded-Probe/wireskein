@@ -1095,7 +1095,7 @@ pub const TEXTS_ANALYSIS: &[(&str, &str, &str)] = &[
         "The annotations are kept in the file (decode/annotations.json)",
         "注釈をファイルに保存しました（decode/annotations.json）",
     ),
-    ("panel.analysis_settings", "Analysis settings", "解析の設定"),
+    ("panel.analysis_settings", "What is analyzed", "解析する範囲"),
     ("ui.definitions", "Definitions directories", "定義ディレクトリ"),
     (
         "ui.definitions_hint",
@@ -1216,6 +1216,7 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_soft::TEXTS)
         .chain(crate::text_summary::TEXTS)
         .chain(crate::text_setup::TEXTS)
+        .chain(crate::text_shell::TEXTS)
 }
 
 /// The string of `key` in `lang` (the key itself when no table holds it).

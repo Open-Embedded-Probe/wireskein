@@ -301,11 +301,7 @@ fn the_mask_s_polygons_edited_by_the_pointer_on_the_grid() {
     settle(&mut h);
     {
         let app = h.state_mut();
-        if app.dock.find_tab(&Tab::Persist).is_none() {
-            app.dock.push_to_focused_leaf(Tab::Persist);
-        }
-        let i = app.dock.find_tab(&Tab::Persist).unwrap();
-        let _ = app.dock.set_active_tab(i);
+        app.show_tab(Tab::Persist);
         for c in [
             PersistCmd::Scope(Scope::Whole),
             PersistCmd::Y(YScale::Lane),

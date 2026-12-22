@@ -17,20 +17,25 @@
 
 pub mod app;
 pub mod args;
+pub mod assoc;
 pub mod auto;
 pub mod bench;
 pub mod capture;
 pub mod config;
+pub mod detail;
 pub mod keys;
 pub mod list;
+pub mod look;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod meter;
 pub mod notify;
 pub mod panels;
 pub mod png;
+pub mod prefs;
 pub mod prof;
 pub mod remote;
+pub mod shell;
 pub mod shot;
 pub mod single;
 pub mod sound;
@@ -39,6 +44,7 @@ pub mod summary;
 pub mod tabs;
 pub mod theme;
 pub mod tools;
+pub mod topbar;
 pub mod wave;
 
 pub use app::App;

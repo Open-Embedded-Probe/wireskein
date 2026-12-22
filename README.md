@@ -149,7 +149,7 @@ wireskein capture --source sigrok:fx2lafw --channels SDA=D0,SCL=D1 --rate 12M --
 | Source | Device | Channels |
 | --- | --- | --- |
 | `oep:<address>` | An OEP probe through oep-client-python (its `acquire`). `<address>` is its OEP address, `oep://<unit_id>` with an optional route (`?via=usb`, `cdc`, `net`, `tcp:HOST:PORT`, `tty:PATH`), or a short form: a serial port, `tcp://HOST:PORT` | The probe's channel names (`GPIO47`) or its ports' line labels (`x035.scl`); a number holds for one boot only |
-| `sigrok:<driver>[?cli=NAME]` | Any device sigrok supports, through `sigrok-cli` (`fx2lafw`, `dreamsourcelab-dslogic`, `demo`, ...) or a fork of it added by its full path (the app's capture panel, `WIRESKEIN_SIGROK_CLI`: [devices](docs/devices.md) §5) | sigrok's channel names (`D0`, ...) |
+| `sigrok:<driver>[?cli=NAME]` | Any device sigrok supports, through `sigrok-cli` (`fx2lafw`, `dreamsourcelab-dslogic`, `demo`, ...) or a fork of it added by its full path (the app's settings, `WIRESKEIN_SIGROK_CLI`: [devices](docs/devices.md) §5) | sigrok's channel names (`D0`, ...) |
 
 `--channels` names each logic channel (`NAME=ID`). On an OEP probe with capture format 1, a line that needs less than every sample can be reduced over intervals of D samples, written after the id as `MODE:D`: `CLK=6/sample:4` every 4th sample (`bits` with step 4 in the file), `CS=5/any_low:8` 0 for each 8 samples that held a 0 (`any_low`; `any_high` the other way), `EN=7/change_latch:64` per 64 samples its last level and whether it changed (`change_latch`) ([file format](docs/wireskein-format.md) §4.5). The checks answer only what a reduction makes sure (a count of pulses as a lower bound, a level read at the reduced level unchecked). `--glitch-filter NS` has the probe drop pulses shorter than NS on every logic line, for a steadier reading; the width it used is kept (`meta.probe.glitch_filter_ns`), and spikes under it are not judged ([capture-test-guide](docs/capture-test-guide.md) §4.11). `capture` prints the bytes the probe sent against what the setting makes of them (`data:`, kept in `meta.probe.data`), and a stream's bytes a second (`data rate:`, `meta.probe.data_rate`). `--mode stream --duration 2s` streams logic channels for longer than the probe's memory; if the probe drops data, `--on-loss stop` (the default) stops there and `--on-loss continue` goes on, and either way what was taken is kept but the capture fails (`INCOMPLETE`, exit 1; the file says `complete: false`). With `--analog`, a stream takes the analog channels too (both tracks started in one group; analog alone works too), each part holding the analog samples of its time. `--mode repeat --segments 20` takes 20 acquisitions of `--samples` into one file (OEP repeat), each read and released as it finishes, so more than the probe holds; with `--trigger` each starts on its own trigger (rearm) and the file is `layout: segments`, each part its own trigger and time (the viewer switches them as tabs); without, they run on as a timeline. `--analog NAME=ID[@FRONTEND],...` adds analog channels (`--analog-rate`, `--analog-samples`; by default as long as the logic capture). On an OEP probe, logic and analog are started together (capture-group); each analog channel keeps its own rate and start (the probe's estimate, with its uncertainty), raw values, input range, reference and the probe's factory calibration. With `--trigger` every track is cut on the one event (OEP capture §4.4's trigger source), each keeping its own pretrigger. An analog line can be the trigger too: `--trigger VDD:fall:2.9` (crossing down through 2.9 V) or `VDD:low:2.9` (staying below it); the event's time and uncertainty go to `meta.probe`. With sigrok, analog ids ride at the device's one rate.
 
@@ -217,7 +217,7 @@ can be compared (the Compare panel): its lines are drawn under the main one's on
 alignment either file holds, the probe's clock or the wall clock where both have it, else by a marker in each or by
 hand, and the cursors measure across both (an edge of one to an edge of the other). Its markers are drawn too (read
 only, in a colour of their own), and it is analysed as the main one is (a job of its own): its annotations under its
-lines, its claims listed under its name in the buses panel, all on the main recording's time. It shows on the
+lines, its claims listed under its name in the results, all on the main recording's time. It shows on the
 overview too, with the differences of the two: where a line and the compared recording's line paired with it (by
 default the one of the same name; the Compare panel pairs others) are at other levels for longer than a tolerance
 you set (by default 3 samples of the coarser rate), found from both recordings' edges, listed in the Compare panel
@@ -252,7 +252,7 @@ ruler (a click shows one; each kind turned on or off from the View menu). A tab'
 A tab can be drawn in a window of its own (its menu, or "Open the tab in a new window"; closing the window puts it
 back), its jobs and capture going on there; in the web app the same opens a recording opened by URL in a new browser
 window.
-The desktop app can serve an automation API on 127.0.0.1 (`wireskein-gui --listen`, or File → Serve the local API;
+The desktop app can serve an automation API on 127.0.0.1 (`wireskein-gui --listen`, or Settings → Automation API;
 provisional): another program or an AI agent reads its state (the recording, the view, cursors, markers, claims, a
 list's rows in a range, the measurements of a range) and gives it the core's commands as JSON, with a token from a
 file only you can read ([interface](docs/interface.md) §7.1; from Python, `wireskein.gui_remote`). `wireskein mcp`
@@ -261,23 +261,29 @@ with limits, periods, delays, a pattern, commands, markers and notes, exports), 
 too ([interface](docs/interface.md) §7.2; register it as `{"command": "wireskein", "args": ["mcp"]}`). Both give a
 picture of the waveform (PNG; the app draws it itself, so its window may be hidden or minimised) and tell what
 changes (an analysis done, a capture's end, a marker, the view moved: `GET /api/events`, `gui_wait_event`).
-The automatic reading can be corrected: on a claim (the Buses panel, a results list row's menu, the waveform band's
-menu) "Not this" reads the part again without that reading, "It is…" fills the decode form with it to say the
+The automatic reading can be corrected: on a claim (its details, a results list row's menu, the waveform band's
+menu) "Not this bus" reads the part again without that reading, "Correct it…" fills the decode form with it to say the
 protocol, lines and baud rate as a hint, "One bus" keeps readings from crossing its lines' edge (the Channels panel's
 marked lines too); the hints show as chips (× lets one go) and are kept in the recording (`view/hints.json`, as
 `--hint` takes them). A Terminal panel shows the text read on a bus as lines with their times (a UART's, or an SCPI
 pair's commands and answers in time; bytes not text in hex cut at silences), a click shows a line on the waveform; it
 follows the view or not, filters and copies. The analysis of the part shown is exported as `wireskein analyze --mode
-all` writes it, and its annotation rows kept in the file as `annotate --save` writes them (the Analysis settings
-panel, or the palette). That panel also sets definitions directories: their device packs (`devices/`) are read by the
+all` writes it, and its annotation rows kept in the file as `annotate --save` writes them (Tools → What
+is analyzed, or File → Export). The settings' Analysis page sets definitions directories: their device packs (`devices/`) are read by the
 analysis; their protocol tables and marker dialects are run by the Rust core in both apps, as in Python's `wireskein` (docs/extending.md, markers.md §5).
 Files can be dropped on its window. The channel layout is kept in the recording itself when its markers are
 (`view/layout.json`, so whoever opens the file sees it the same way). What it keeps for you (the language, the
-theme, the recent files, the panels' layout, the keys, the channel layout of each recording without one of its
+theme, the recent files, the panels' arrangement, the keys, the channel layout of each recording without one of its
 own) is a small file in the OS's config directory (`wireskein/gui.json`). It needs Rust 1.95 to build (eframe 0.38).
 
-The Summary panel puts what was found on one page, and comes to the front when a recording is opened or captured
-(filled in once the analysis ends): the recording (its length, rate, channels, and any data lost, where and how
+The screen has one place for each thing: a bar on the left (Capture, Results, Channels, Find, Measure; Settings at its
+foot) with one side beside it, the waveform with the results list, the text and the tools opened under it, and the
+details of what is chosen; the capture settings changed most (device, channels, rate, length, trigger) and Capture
+on the bar at the top. It is fixed until View → Arrangement → Fixed arrangement is turned off; then every panel is
+dragged, split and put in a window as wanted, and an arrangement is kept by a name.
+
+Results says what was found, and comes to the front when a recording is opened or captured
+(filled in once the analysis ends): a line that says what to look at first, then the recording (its length, rate, channels, and any data lost, where and how
 much), the buses found (protocol, channels, confirmed / likely / ambiguous, items, errors, unread), the reading's
 quality (a bus whose clock is too fast for the rate and the rate it needs, a noisy channel, a channel stopped or
 oscillating) and the verdict (a test run's results, the measurements' limits, the protocol tables' checks). A row
@@ -286,7 +292,8 @@ at this rate", which sets it in the capture's settings. The same summary is `GET
 [ai-guide](docs/ai-guide.md) §2.1). Save (`Ctrl+S`, File → Save) writes the markers, notes, hints and channel
 layout into the recording's file; a capture held in memory asks where at its first save.
 
-Capturing (the Capture panel, `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
+Capturing (the Capture side, or the bar at the top; choose the channels and capture: no bus or name has to be given,
+the lines are recorded by the device's own names and the analysis finds the buses; `F5` to start, `Shift+F5` to stop, `Ctrl+F5` for the same capture again): the devices
 the drivers see (the demo device and OEP probes; a kind that could not look says why), a device opened for what it
 is and what it can do, and a form built from that (never a screen per device): the lines with their ids and the
 names to record, the rate the device takes with the lines chosen, samples or seconds, one-shot, repeat (segments) or

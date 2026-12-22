@@ -1,6 +1,6 @@
 //! The capture's settings in four steps and the start screen (docs/tutorial.md §4), driven by commands against the
-//! demo device (no hardware): "Try the demo" gives its four buses on D0..D7 named by their roles and the rate they
-//! want (10 / T); the capture carries them into the recording as analysis hints and its pass conditions as
+//! demo device (no hardware): "Try the demo" takes its channels by their own names with no bus given, and the analysis
+//! finds the four; given (optional), the buses set the rate they want (10 / T), name their lines when asked, the capture carries them into the recording as analysis hints and its pass conditions as
 //! `view/conditions.json`, which the summary's verdict judges; "Use for the next capture" brings a recording's
 //! hints back; presets keep it all. The truth is the demo's own scene (wireskein_capture::demo_buses), not a
 //! device's output.
@@ -35,11 +35,102 @@ fn demo(s: &mut Session) {
     assert!(s.capture.device.is_some(), "{:?}", s.capture.open_error);
 }
 
+/// The demo with its four buses given (optional: "Buses to look for") and their lines named by their roles.
+fn given(s: &mut Session) {
+    demo(s);
+    let mut f = s.capture.settings.clone();
+    f.buses = wireskein_view::plan::demo_buses();
+    cap(s, K::Set(f));
+    cap(s, K::NameByRoles);
+    cap(s, K::SetRateAuto(true));
+}
+
 #[test]
-fn try_the_demo_gives_its_four_buses_named_and_the_rate_they_want() {
+fn try_the_demo_takes_the_channels_by_their_own_names_and_the_analysis_finds_the_buses() {
+    use wireskein_view::plan;
+    let mut s = session();
+    demo(&mut s);
+    let st = &s.capture.settings;
+    assert!(st.buses.is_empty() && !st.conditions.any());
+    let on: Vec<&str> = st.lines.iter().filter(|l| l.on).map(|l| l.name.as_str()).collect();
+    assert_eq!(on, ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
+    assert_eq!(plan::given(st, Lang::En), None, "nothing given");
+    // the rate with nothing given: 20 MS/s (`AUTO_RATE_HZ`), until set by hand
+    assert_eq!((st.rate_hz, st.rate_auto), (20_000_000, true));
+    cap(&mut s, K::Start);
+    assert!(s.step_capture_tasks());
+    run_jobs(&mut s);
+    let d = s.doc.as_ref().unwrap();
+    assert_eq!(d.lines[1].name, "D1", "recorded by the device's own names");
+    assert!(d.view_hints.is_none() && s.hints.is_empty());
+    let found: Vec<(String, Vec<String>)> = s
+        .analysis()
+        .unwrap()
+        .claims
+        .iter()
+        .map(|c| {
+            let mut l: Vec<String> = c.roles.iter().map(|r| r.1.clone()).collect();
+            l.sort();
+            (c.protocol.clone(), l)
+        })
+        .collect();
+    for (p, ls) in [
+        ("uart", &["D0"][..]),
+        ("i2c", &["D1", "D2"]),
+        ("spi", &["D3", "D4", "D5", "D6"]),
+        ("uart", &["D7"]),
+    ] {
+        assert!(found.iter().any(|(q, l)| q == p && l == ls), "{p} {ls:?}: {found:?}");
+    }
+    // a name by its role only when asked, one edit to undo
+    let i2c = s
+        .analysis()
+        .unwrap()
+        .claims
+        .iter()
+        .position(|c| c.protocol == "i2c")
+        .unwrap();
+    s.apply(Command::NameByRoles(i2c)).unwrap();
+    assert_eq!((s.layout.shown_name("D1"), s.layout.shown_name("D2")), ("SCL", "SDA"));
+    s.apply(Command::Undo).unwrap();
+    assert_eq!(s.layout.shown_name("D1"), "D1");
+
+    // what is given is said, and let go at once
+    given(&mut s);
+    assert_eq!(
+        plan::given(&s.capture.settings, Lang::En).unwrap(),
+        "UART, I2C, SPI given · 8 named"
+    );
+    cap(&mut s, K::Forget);
+    let st = &s.capture.settings;
+    assert_eq!(plan::given(st, Lang::En), None);
+    assert_eq!(st.rate_hz, 20_000_000);
+    // the first so many lines at once
+    cap(&mut s, K::FirstLines(4));
+    assert_eq!(s.capture.settings.lines.iter().filter(|l| l.on).count(), 4);
+    // a preset loaded keeps the rate it was saved with
+    cap(&mut s, K::SetPresets(presets_from_text(
+        r#"{"wireskein_presets": 1, "presets": [{"name": "old", "settings": {"source": "demo:buses", "rate_hz": 4000000,
+            "lines": [{"id": "D0", "name": "CLK", "on": true}, {"id": "D1", "name": "D1", "on": false}]}}]}"#,
+    ).unwrap()));
+    cap(&mut s, K::LoadPreset("old".into()));
+    s.step_capture_tasks();
+    cap(
+        &mut s,
+        K::SetLine {
+            id: "D1".into(),
+            on: true,
+        },
+    );
+    assert_eq!(s.capture.settings.rate_hz, 4_000_000);
+    assert_eq!(s.capture.settings.lines[0].name, "CLK");
+}
+
+#[test]
+fn the_demo_s_four_buses_given_named_and_the_rate_they_want() {
     let mut s = session();
     assert!(!s.capture.shown);
-    demo(&mut s);
+    given(&mut s);
     let st = &s.capture.settings;
     assert!(s.capture.shown);
     assert_eq!(st.source, "demo:buses");
@@ -90,7 +181,7 @@ fn try_the_demo_gives_its_four_buses_named_and_the_rate_they_want() {
     cap(&mut s, K::SetRateAuto(true));
     assert_eq!(s.capture.settings.rate_hz, 2_000_000);
 
-    // a bus added: free lines (D8, D9) named; a faster one raises the rate; taken out
+    // a bus added: free lines (D8, D9); a faster one raises the rate; taken out
     cap(
         &mut s,
         K::AddBus {
@@ -100,6 +191,8 @@ fn try_the_demo_gives_its_four_buses_named_and_the_rate_they_want() {
     );
     let b = s.capture.settings.buses[4].clone();
     assert_eq!(b.pins, [("scl".into(), "D8".into()), ("sda".into(), "D9".into())]);
+    assert_eq!(s.capture.settings.lines[8].name, "D8", "named only when asked");
+    cap(&mut s, K::NameByRoles);
     assert_eq!(s.capture.settings.lines[8].name, "SCL2");
     assert_eq!(s.capture.settings.rate_hz, 10_000_000, "8 MS/s wanted: the next step");
     cap(&mut s, K::RemoveBus(4));
@@ -136,7 +229,7 @@ fn try_the_demo_gives_its_four_buses_named_and_the_rate_they_want() {
 #[test]
 fn the_buses_go_into_the_recording_as_hints_and_the_conditions_judge_it() {
     let mut s = session();
-    demo(&mut s);
+    given(&mut s);
     for key in Conditions::KEYS {
         cap(
             &mut s,
@@ -166,7 +259,7 @@ fn the_buses_go_into_the_recording_as_hints_and_the_conditions_judge_it() {
 
     // a bus to measure that is not there: the verdict fails, the condition said
     let mut s = session();
-    demo(&mut s);
+    given(&mut s);
     cap(
         &mut s,
         K::AddBus {
@@ -189,13 +282,13 @@ fn the_buses_go_into_the_recording_as_hints_and_the_conditions_judge_it() {
     assert_eq!(v.ng, 1, "{v:?}");
     assert_eq!(v.failed[0].path, "conditions");
     assert_eq!(v.failed[0].check, "all_found");
-    assert!(v.failed[0].reason.contains("uart (TX2)"), "{:?}", v.failed[0]);
+    assert!(v.failed[0].reason.contains("uart (D8)"), "{:?}", v.failed[0]);
     assert!(sum.failed(false));
     // its row in the summary (in Japanese, the reason too)
     s.apply(Command::SetLang(Lang::Ja)).unwrap();
     let rows = sum_rows(&s, Lang::Ja);
     assert!(
-        rows.iter().any(|r| r.contains("uart (TX2) が見つかりません")),
+        rows.iter().any(|r| r.contains("uart (D8) が見つかりません")),
         "{rows:?}"
     );
 }
@@ -212,7 +305,7 @@ fn a_capture_written_to_a_file_keeps_them_and_opens_with_them() {
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("demo.wireskein");
     let mut s = session();
-    demo(&mut s);
+    given(&mut s);
     cap(
         &mut s,
         K::SetCondition {
@@ -252,7 +345,7 @@ fn a_capture_written_to_a_file_keeps_them_and_opens_with_them() {
 #[test]
 fn use_for_the_next_capture_brings_the_hints_back() {
     let mut s = session();
-    demo(&mut s);
+    given(&mut s);
     cap(&mut s, K::Start);
     assert!(s.step_capture_tasks());
     run_jobs(&mut s);
@@ -280,7 +373,7 @@ fn use_for_the_next_capture_brings_the_hints_back() {
 #[test]
 fn presets_keep_what_to_measure_and_the_conditions() {
     let mut s = session();
-    demo(&mut s);
+    given(&mut s);
     cap(
         &mut s,
         K::SetCondition {
@@ -378,7 +471,7 @@ fn the_web_s_demo_is_taken_at_once_as_a_file_s_bytes() {
     s.ask_unsaved = false;
     s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
     s.capture.as_bytes = true;
-    demo(&mut s);
+    given(&mut s);
     assert_eq!(s.capture.settings.rate_hz, 2_000_000);
     let v = wireskein_view::start::setup_view(&s);
     assert_eq!(v["buses"].as_array().unwrap().len(), 4);
@@ -416,7 +509,7 @@ fn the_demo_has_a_trigger_tx_and_rx_and_the_same_names_in_both_apps() {
     web.capture.as_bytes = true;
     let mut titles = vec![];
     for mut s in [desktop, web] {
-        demo(&mut s);
+        given(&mut s);
         // the trigger's row: none at first (at once), its kinds as the web's demo has them
         let v = wireskein_view::start::setup_view(&s);
         assert_eq!(v["triggers"], serde_json::json!(["rise", "fall", "high", "low"]));
@@ -488,6 +581,8 @@ fn a_uart_s_line_is_tx_or_rx_as_chosen() {
             .map(|l| l.name.clone())
             .collect::<Vec<_>>()
     };
+    assert_eq!(names(&s), ["D0", "D1"], "named only when asked");
+    cap(&mut s, K::NameByRoles);
     assert_eq!(names(&s), ["TX", "RX"]);
     // swapped: TX and RX again, on the other lines
     let name = |bus: usize, n: Option<&str>| K::SetBusName {

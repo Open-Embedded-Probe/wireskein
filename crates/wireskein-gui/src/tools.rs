@@ -982,7 +982,7 @@ pub fn periods(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     if v.truncated {
-        ui.label(RichText::new(tr(cx, "periods.truncated")).color(pal.warn).small());
+        ui.label(RichText::new(tr(cx, "periods.truncated")).color(pal.alert).small());
     }
     egui::Grid::new("periods-stats")
         .num_columns(7)
@@ -1380,7 +1380,7 @@ pub fn delays(ui: &mut egui::Ui, cx: &mut Ctx) {
         });
     }
     if v.truncated {
-        ui.label(RichText::new(tr(cx, "periods.truncated")).color(pal.warn).small());
+        ui.label(RichText::new(tr(cx, "periods.truncated")).color(pal.alert).small());
     }
     egui::Grid::new("delays-stats")
         .num_columns(6)
@@ -1913,7 +1913,7 @@ pub fn spectrum(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
             if v.truncated {
-                ui.label(RichText::new(tr(cx, "spectrum.truncated")).color(pal.warn).small());
+                ui.label(RichText::new(tr(cx, "spectrum.truncated")).color(pal.alert).small());
             }
             // the markers: each one's level, to the peak, taken away; the second's less the first's
             let read = v.markers(set.markers, set.db);
@@ -2341,7 +2341,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
             if v.truncated {
-                ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.warn).small());
+                ui.label(RichText::new(tr(cx, "persist.truncated")).color(pal.alert).small());
             }
             if let Some(m) = &v.mask {
                 ui.horizontal_wrapped(|ui| {
@@ -2351,7 +2351,7 @@ pub fn persist(ui: &mut egui::Ui, cx: &mut Ctx) {
                         ui.label(RichText::new(tr(cx, "mask.kept")).color(pal.dim));
                     }
                     if m.other_span {
-                        ui.label(RichText::new(tr(cx, "mask.other_span")).color(pal.warn).small());
+                        ui.label(RichText::new(tr(cx, "mask.other_span")).color(pal.alert).small());
                     }
                     if m.failed > 0 {
                         for (key, c) in [("mask.prev", MaskCmd::Prev), ("mask.next", MaskCmd::Next)] {

@@ -49,6 +49,7 @@ pub mod custom;
 pub mod custom_process;
 pub mod delay;
 pub mod derived;
+pub mod detail;
 pub mod digital;
 pub mod document;
 pub mod draft_text;
@@ -76,7 +77,9 @@ pub mod pattern;
 pub mod persist;
 pub mod plan;
 pub mod protocols;
+pub mod quick;
 pub mod remote;
+pub mod results;
 pub mod run;
 pub mod scene;
 pub mod search;
@@ -93,6 +96,7 @@ pub mod text;
 pub mod text_checks;
 pub mod text_more;
 pub mod text_setup;
+pub mod text_shell;
 pub mod text_soft;
 pub mod text_summary;
 pub mod text_tools;
@@ -134,6 +138,17 @@ impl Viewport {
         }
     }
     /// The tick at the right edge.
+    /// The view in a panel of another width: the same ticks a pixel (a wider panel shows more), but one that shows
+    /// all of the recording's n ticks goes on showing all.
+    pub fn resized(&self, width: f32, n: Tick) -> Self {
+        let width = width.max(1.0);
+        let all = Self::fit(n, self.width);
+        // (within a rounding: `clamped` works its left edge out)
+        if (self.t0 - all.t0).abs() <= all.tpp * 1e-3 && (self.tpp - all.tpp).abs() <= all.tpp * 1e-6 {
+            return Self::fit(n, width);
+        }
+        Viewport { width, ..*self }.clamped(n)
+    }
     pub fn t1(&self) -> f64 {
         self.t0 + self.span()
     }

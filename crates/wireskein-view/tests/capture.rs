@@ -83,14 +83,14 @@ fn list_open_form_check_capture_and_a_loss_shown() {
     assert!(cap(&mut s, K::Start).is_err());
     assert_eq!(s.capture.refused.as_ref().unwrap().field, Field::Device);
 
-    // opened: its facts and caps, the form fitted (its 8 lines by their ids, the first 4 on)
+    // opened: its facts and caps, the form fitted (its 8 lines by their ids, the first 8 on)
     open(&mut s, "demo:counter?lines=8&chunk=4096");
     let d = s.capture.device.clone().unwrap();
     assert_eq!(d.facts["model"], "demo counter");
     assert_eq!(d.caps.lines.len(), 8);
     let st = &s.capture.settings;
     assert_eq!(st.lines.len(), 8);
-    assert_eq!(st.lines.iter().filter(|l| l.on).count(), 4);
+    assert_eq!(st.lines.iter().filter(|l| l.on).count(), 8);
     assert_eq!(st.lines[2].name, "D2");
     let f = s.capture.form(Lang::En);
     assert!(f.problem.is_none(), "{:?}", f.problem);
@@ -500,6 +500,7 @@ fn a_ring_keeps_the_last_of_its_length_when_stopped() {
     open(&mut s, "demo:?lines=8");
     lines_a_b(&mut s);
     assert!(s.capture.form(Lang::En).modes.contains(&CaptureMode::Ring));
+    cap(&mut s, K::SetRate(1_000_000)).unwrap();
     cap(&mut s, K::SetMode(CaptureMode::Ring)).unwrap();
     cap(&mut s, K::SetLength(Length::Seconds(0.002))).unwrap();
     // no software trigger of its own: the ring is one (until stopped, its window at the end)
@@ -582,6 +583,11 @@ fn presets_saving_repeating_and_the_commands() {
     let kept = s.capture.settings.clone();
     cap(&mut s, K::SetRate(2_000_000)).unwrap();
     cap(&mut s, K::LoadPreset("two lines".into())).unwrap();
+    // (its rate as it was kept from now on, not chosen again)
+    let kept = wireskein_view::capture::Settings {
+        rate_auto: false,
+        ..kept
+    };
     assert_eq!(s.capture.settings, kept);
     assert!(cap(&mut s, K::SavePreset(" ".into())).is_err());
     assert!(cap(&mut s, K::LoadPreset("nope".into())).is_err());
@@ -618,7 +624,8 @@ fn presets_saving_repeating_and_the_commands() {
     s3.apply(Command::Capture(K::ImportPresets(text.clone()))).unwrap();
     assert_eq!(s3.capture.presets.len(), 2);
     assert_eq!(s3.capture.presets[0], other);
-    assert_eq!(s3.capture.presets[1].settings, kept);
+    assert_eq!(s3.capture.presets[1].settings.lines, kept.lines);
+    assert_eq!(s3.capture.presets[1].settings.rate_hz, kept.rate_hz);
     for bad in ["", "[]", r#"{"presets": []}"#, &text.replace(": 1,", ": 2,")] {
         assert!(
             s3.apply(Command::Capture(K::ImportPresets(bad.into()))).is_err(),

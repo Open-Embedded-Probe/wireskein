@@ -39,7 +39,7 @@ A project's `.mcp.json` (also Claude Desktop's `claude_desktop_config.json`):
 {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
 ```
 
-Where `wireskein` is in a virtual environment, give its full path as `command`, or `python` with `["-m", "wireskein", "mcp"]`. The `gui_*` tools appear while the desktop app serves its API (start it with `wireskein-gui --listen`, or File → "Serve the local API"); the file tools are there always. The server also offers the prompts `analyze_recording`, and while the app answers `find_pattern` and `check_timing`, and the resources `wireskein://file/survey{?path}` and `wireskein://file/analysis{?path,mode}` ([interface](interface.md) §7.2).
+Where `wireskein` is in a virtual environment, give its full path as `command`, or `python` with `["-m", "wireskein", "mcp"]`. The `gui_*` tools appear while the desktop app serves its API (start it with `wireskein-gui --listen`, or Settings → "Automation API"); the file tools are there always. The server also offers the prompts `analyze_recording`, and while the app answers `find_pattern` and `check_timing`, and the resources `wireskein://file/survey{?path}` and `wireskein://file/analysis{?path,mode}` ([interface](interface.md) §7.2).
 
 ## 2. Saving tokens
 

@@ -1,13 +1,15 @@
-//! The capture panel (gui-study §18.3 step 3): the core's capture model drawn (wireskein_view::capture) - the
-//! devices seen, one opened (its facts, how it is held, the files it needs), the form built from its caps with each
-//! problem on its field, start / stop / again as last time, the progress as numbers and bars, the result (its
-//! losses, where it is kept, save as), presets by name. Every change goes to the session as a command; the panel
-//! keeps only what is being typed.
+//! The capture side: the core's capture model drawn (wireskein_view::capture), in the order it is used - the
+//! device; its channels (a grid, many at a time, the fastest rate for that many); how to capture (the rate, the
+//! length, the trigger; the rest folded); then what is optional, folded, said in a line when something is given (the
+//! buses to look for, the channels' names, the pass conditions); presets. Each problem stands on its field. "Capture"
+//! itself is on the bar at the top, with the settings changed most; a capture's progress and its end are told at the
+//! top of the side. Every change goes to the session as a command; the panel keeps only what is being typed.
 //!
 //! Capture tasks (a listing, a device opened, a capture) run on a thread of their own each ([`CaptureThreads`]); the
 //! app's tests run them in the frame.
 
-use crate::app::Ctx;
+use crate::app::{Ctx, Tab};
+use crate::look;
 use eframe::egui::{self, RichText};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wireskein_view::Session;
@@ -35,6 +37,8 @@ pub struct CaptureUi {
     pub sigrok_name: String,
     /// a bus's speed as typed (by its field), until the field is left
     pub speeds: std::collections::HashMap<String, String>,
+    /// the optional part to be unfolded (the results' "Set conditions")
+    pub open_optional: bool,
 }
 
 /// Capture tasks on threads of their own (one each: a capture lasts as long as asked, and a device's listing or
@@ -108,13 +112,7 @@ pub fn fmt_bytes(n: u64) -> String {
     }
 }
 
-/// A step's heading (the settings come in four, top to bottom: docs/tutorial.md §4.2).
-fn step(ui: &mut egui::Ui, cx: &Ctx, key: &str) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(t(cx, key)).strong().size(15.0));
-}
-
-/// Step 2, what to measure: each bus (its protocol, speed, the line of each role, the rate it wants, ▲ where the
+/// The buses to look for: each bus (its protocol, speed, the line of each role, the rate it wants, ▲ where the
 /// rate is short of it), + Add, or Automatic (none listed).
 fn buses(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let pal = cx.u.pal;
@@ -252,14 +250,14 @@ fn buses(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 );
                 ui.label(RichText::new(want).color(pal.dim).small());
                 if let Some(why) = &r.short {
-                    ui.label(RichText::new(format!("▲ {why}")).color(pal.warn).small());
+                    ui.label(RichText::new(format!("▲ {why}")).color(pal.alert).small());
                 }
             }
         });
     }
 }
 
-/// Step 4, the pass conditions.
+/// The pass conditions.
 fn conditions(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let c = cx.s.capture.settings.conditions;
     for key in wireskein_view::plan::Conditions::KEYS {
@@ -277,15 +275,16 @@ fn conditions(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
 /// The problem on a field, drawn under it.
 fn problem_at(ui: &mut egui::Ui, cx: &Ctx, p: Option<&Problem>, f: Field) {
     if let Some(p) = p.filter(|p| p.field == f) {
-        ui.label(RichText::new(format!("▲ {}", p.text)).color(cx.u.pal.warn).small());
+        ui.label(RichText::new(format!("▲ {}", p.text)).color(cx.u.pal.alert).small());
     }
 }
 
 /// The panel.
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
+    look::title(ui, t(cx, "side.capture"));
     if let Some(why) = cx.s.capture.unavailable(cx.s.lang) {
-        ui.label(RichText::new(why).color(pal.dim));
+        look::hint(ui, &pal, why);
         return;
     }
     if !cx.t.capture.listed {
@@ -299,16 +298,16 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
         cx.run(Command::Capture(K::Shown));
     }
     let mut cmds: Vec<K> = vec![];
-    step(ui, cx, "plan.step_device");
+    run(ui, cx, &mut cmds);
     devices(ui, cx, &mut cmds);
-    ui.separator();
     if cx.s.capture.device.is_some() {
         form(ui, cx, &mut cmds);
-        ui.separator();
     }
-    run(ui, cx, &mut cmds);
-    ui.separator();
     presets(ui, cx, &mut cmds);
+    look::section(ui, &pal, t(cx, "cap.after"));
+    if ui.link(t(cx, "panel.auto")).clicked() {
+        cx.t.tabs_wanted.push(Tab::Auto);
+    }
     for c in cmds {
         let save = matches!(c, K::Save { .. });
         if cx.run(Command::Capture(c)) && save {
@@ -317,224 +316,233 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
+/// The devices: those connected, the one open marked; one by its address, folded; why one could not be opened; what
+/// the open one says of itself, folded.
 fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let pal = cx.u.pal;
-    let m = &cx.s.capture;
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.small_button(t(cx, "cap.refresh")).clicked() {
-            cmds.push(K::Refresh);
-        }
-        if m.busy_with(TaskKind::List) {
+        ui.label(RichText::new(t(cx, "quick.device")).color(pal.dim).strong());
+        if cx.s.capture.busy_with(TaskKind::List) {
             ui.spinner();
-            ui.label(RichText::new(t(cx, "cap.listing")).color(pal.dim).small());
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button(t(cx, "cap.refresh")).clicked() {
+                cmds.push(K::Refresh);
+            }
+        });
     });
+    let m = &cx.s.capture;
     if m.listed && m.devices.is_empty() {
-        ui.label(RichText::new(t(cx, "cap.none_found")).color(pal.dim));
+        look::hint(ui, &pal, t(cx, "cap.none_found"));
     }
+    let open = m.device.as_ref().map(|d| d.source.clone());
     for d in wireskein_view::start::device_rows(cx.s) {
-        let mut text = format!("{}  ·  {}", d.label, d.source);
-        if !d.detail.is_empty() {
-            text += &format!("  ·  {}", d.detail);
+        let on = open.as_deref() == Some(d.source.as_str());
+        let r = look::Item {
+            on,
+            dot: Some(if on { pal.pass } else { pal.dim }),
+            name: &d.label,
+            detail: &d.detail,
+            ..Default::default()
         }
-        if ui.selectable_label(d.chosen, text).clicked() {
+        .show(ui, &pal)
+        .on_hover_text(&d.source);
+        if r.clicked() {
             cx.t.capture.source = Some(d.source.clone());
             cmds.push(K::OpenDevice(d.source.clone()));
         }
     }
+    let m = &cx.s.capture;
     for (kind, e) in &m.failures {
         let who = if kind.is_empty() {
             String::new()
         } else {
             format!("{kind}: ")
         };
-        ui.label(
-            RichText::new(format!("{who}{} — {e}", t(cx, "cap.kind_failed")))
-                .color(pal.fail)
-                .small(),
-        );
+        look::said(ui, pal.fail, &format!("{who}{} — {e}", t(cx, "cap.kind_failed")), false);
     }
-    if cx.s.capture.kinds().contains(&"sigrok") {
-        sigrok_tools(ui, cx, cmds);
+    if m.busy_with(TaskKind::Open) {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            look::hint(ui, &pal, t(cx, "cap.opening"));
+        });
     }
+    if let Some(e) = &m.open_error {
+        look::said(ui, pal.fail, e, false);
+    }
+    look::folded(ui, &pal, "cap-address", t(cx, "cap.other_device"), None, false, |ui| {
+        address(ui, cx, cmds)
+    });
+    if let Some(d) = &cx.s.capture.device {
+        look::folded(ui, &pal, "cap-facts", t(cx, "cap.facts"), None, false, |ui| {
+            look::row(ui, &pal, t(cx, "cap.source"), &d.source);
+            for (k, v) in &d.facts {
+                let v = match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    x => x.to_string(),
+                };
+                look::row(ui, &pal, k, &v);
+            }
+            let hold = match &d.hold {
+                wireskein_capture::Hold::None => t(cx, "cap.hold_none").to_string(),
+                wireskein_capture::Hold::Lease { owner, ms } => {
+                    format!("{} ({owner}, {ms} ms)", t(cx, "cap.hold_lease"))
+                }
+                wireskein_capture::Hold::Lock { what } => format!("{} ({what})", t(cx, "cap.hold_lock")),
+            };
+            look::row(ui, &pal, t(cx, "cap.hold"), &hold);
+        });
+    }
+}
+
+/// A device opened by its address, typed (a sigrok one: the sigrok-cli program it goes through chosen beside it).
+fn address(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
+    let pal = cx.u.pal;
+    let mut src =
+        cx.t.capture
+            .source
+            .clone()
+            .unwrap_or_else(|| cx.s.capture.settings.source.clone());
+    let mut go = false;
     ui.horizontal(|ui| {
-        ui.label(t(cx, "cap.source"));
-        let mut src =
-            cx.t.capture
-                .source
-                .clone()
-                .unwrap_or_else(|| cx.s.capture.settings.source.clone());
         let r = ui.add(
             egui::TextEdit::singleline(&mut src)
                 .hint_text(t(cx, "cap.source_hint"))
-                .desired_width(300.0),
+                .desired_width((ui.available_width() - 64.0).max(100.0)),
         );
         crate::panels::read_as(ui, &r, t(cx, "cap.source_hint"));
         if r.changed() {
             cx.t.capture.source = Some(src.clone());
         }
-        if let Some(addr) = src.trim().strip_prefix("sigrok:") {
-            // the sigrok-cli program it goes through: the first with its driver, or one by its name
-            let (_, cli) = wireskein_sources::sigrok::parse_address(addr).unwrap_or_default();
-            let tools = wireskein_sources::sigrok::tools_in(cx.u.sigrok_file.as_deref());
-            let auto = t(cx, "cap.sigrok_auto").to_string();
-            let mut pick = cli.clone();
-            egui::ComboBox::from_id_salt("cap-sigrok-cli")
-                .selected_text(pick.clone().unwrap_or_else(|| auto.clone()))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut pick, None, auto.as_str());
-                    for (tool, _) in &tools {
-                        ui.selectable_value(&mut pick, Some(tool.name.clone()), tool.name.as_str())
-                            .on_hover_text(tool.path.to_string_lossy());
-                    }
-                });
-            if pick != cli {
-                src = format!("sigrok:{}", wireskein_sources::sigrok::with_cli(addr, pick.as_deref()));
-                cx.t.capture.source = Some(src.clone());
-            }
-        }
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (ui.button(t(cx, "cap.open")).clicked() || enter) && !src.trim().is_empty() {
-            cmds.push(K::OpenDevice(src));
-        }
+        go = ui.button(t(cx, "cap.open")).clicked() || enter;
     });
-    let m = &cx.s.capture;
-    if m.busy_with(TaskKind::Open) {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(RichText::new(t(cx, "cap.opening")).color(pal.dim).small());
-        });
-    }
-    if let Some(e) = &m.open_error {
-        ui.label(RichText::new(format!("▲ {e}")).color(pal.fail));
-    }
-    if let Some(d) = &m.device {
-        egui::CollapsingHeader::new(format!("{} · {}", t(cx, "cap.facts"), d.source))
-            .id_salt("cap-facts")
-            .default_open(false)
-            .show(ui, |ui| {
-                egui::Grid::new("cap-facts-grid")
-                    .num_columns(2)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (k, v) in &d.facts {
-                            ui.label(k);
-                            ui.label(match v {
-                                serde_json::Value::String(s) => s.clone(),
-                                x => x.to_string(),
-                            });
-                            ui.end_row();
-                        }
-                        ui.label(t(cx, "cap.hold"));
-                        ui.label(match &d.hold {
-                            wireskein_capture::Hold::None => t(cx, "cap.hold_none").to_string(),
-                            wireskein_capture::Hold::Lease { owner, ms } => {
-                                format!("{} ({owner}, {ms} ms)", t(cx, "cap.hold_lease"))
-                            }
-                            wireskein_capture::Hold::Lock { what } => format!("{} ({what})", t(cx, "cap.hold_lock")),
-                        });
-                        ui.end_row();
-                    });
+    if let Some(addr) = src.trim().strip_prefix("sigrok:").map(String::from) {
+        // the sigrok-cli program it goes through: the first with its driver, or one by its name
+        let (_, cli) = wireskein_sources::sigrok::parse_address(&addr).unwrap_or_default();
+        let tools = wireskein_sources::sigrok::tools_in(cx.u.sigrok_file.as_deref());
+        let auto = t(cx, "cap.sigrok_auto").to_string();
+        let mut pick = cli.clone();
+        let r = egui::ComboBox::from_id_salt("cap-sigrok-cli")
+            .selected_text(pick.clone().unwrap_or_else(|| auto.clone()))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, auto.as_str());
+                for (tool, _) in &tools {
+                    ui.selectable_value(&mut pick, Some(tool.name.clone()), tool.name.as_str())
+                        .on_hover_text(tool.path.to_string_lossy());
+                }
             });
+        crate::panels::read_as(ui, &r.response, "sigrok-cli");
+        if pick != cli {
+            src = format!("sigrok:{}", wireskein_sources::sigrok::with_cli(&addr, pick.as_deref()));
+            cx.t.capture.source = Some(src.clone());
+        }
     }
+    if cx.s.capture.kinds().contains(&"sigrok") && ui.link(t(cx, "cap.sigrok_in_settings")).clicked() {
+        cx.t.shell.settings = Some(crate::prefs::Page::Devices);
+    }
+    if go && !src.trim().is_empty() {
+        cmds.push(K::OpenDevice(src));
+    }
+    let _ = pal;
 }
 
 /// The sigrok-cli programs known (the one on PATH, those added here, those of WIRESKEIN_SIGROK_CLI), one added by
-/// its full path (a fork built for one kind of device) or taken out; the devices listed again after.
-fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
+/// its full path (a fork built for one kind of device) or taken out; the devices listed again after. A page of the
+/// settings.
+pub(crate) fn sigrok_tools(ui: &mut egui::Ui, cx: &mut Ctx) {
     use wireskein_sources::sigrok::{self, Origin};
     let pal = cx.u.pal;
     let file = cx.u.sigrok_file.clone();
     let tools = sigrok::tools_in(file.as_deref());
-    egui::CollapsingHeader::new(format!("{} ({})", t(cx, "cap.sigrok_tools"), tools.len()))
-        .id_salt("cap-sigrok-tools")
-        .default_open(false)
-        .show(ui, |ui| {
-            if tools.is_empty() {
-                ui.label(RichText::new(t(cx, "cap.sigrok_none")).color(pal.dim));
-            }
-            let mut remove = None;
-            egui::Grid::new("cap-sigrok-grid")
-                .num_columns(4)
-                .striped(true)
-                .show(ui, |ui| {
-                    for (tool, origin) in &tools {
-                        ui.label(RichText::new(&tool.name).strong());
-                        ui.label(tool.path.to_string_lossy());
-                        ui.label(
-                            RichText::new(t(
-                                cx,
-                                match origin {
-                                    Origin::Path => "cap.sigrok_on_path",
-                                    Origin::Usual => "cap.sigrok_usual",
-                                    Origin::File => "cap.sigrok_added",
-                                    Origin::Env => "cap.sigrok_env",
-                                },
-                            ))
-                            .color(pal.dim)
-                            .small(),
-                        );
-                        if *origin == Origin::File && file.is_some() {
-                            if ui.small_button(t(cx, "cap.sigrok_remove")).clicked() {
-                                remove = Some(tool.name.clone());
-                            }
-                        } else {
-                            ui.label("");
-                        }
-                        ui.end_row();
-                    }
-                });
-            let Some(file) = file else {
-                ui.label(RichText::new(t(cx, "cap.sigrok_no_config")).color(pal.dim).small());
-                return;
-            };
-            if let Some(name) = remove {
-                match sigrok::remove_tool(&file, &name) {
-                    Ok(()) => cmds.push(K::Refresh),
-                    Err(e) => cx.u.message(e.to_string(), true),
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.label(t(cx, "cap.sigrok_path"));
-                let hint = t(cx, "cap.sigrok_path_hint").to_string();
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut cx.t.capture.sigrok_path)
-                        .hint_text(hint.as_str())
-                        .desired_width(260.0),
-                );
-                crate::panels::read_as(ui, &r, t(cx, "cap.sigrok_path_hint"));
-                if cx.u.dialogs
-                    && ui.button(t(cx, "ui.browse")).clicked()
-                    && let Some(f) = rfd::FileDialog::new().pick_file()
-                {
-                    cx.t.capture.sigrok_path = f.to_string_lossy().into();
-                }
-                ui.label(t(cx, "cap.sigrok_name"));
-                let hint = t(cx, "cap.sigrok_name_hint").to_string();
-                ui.add(
-                    egui::TextEdit::singleline(&mut cx.t.capture.sigrok_name)
-                        .hint_text(hint.as_str())
-                        .desired_width(120.0),
-                );
-                let path = cx.t.capture.sigrok_path.trim().to_string();
-                if ui
-                    .add_enabled(!path.is_empty(), egui::Button::new(t(cx, "cap.sigrok_add")))
-                    .clicked()
-                {
-                    let name = cx.t.capture.sigrok_name.trim().to_string();
-                    match sigrok::add_tool(&file, std::path::Path::new(&path), Some(&name)) {
-                        Ok(tool) => {
-                            cx.u.message(format!("{}: {}", t(cx, "cap.sigrok_added_msg"), tool.name), false);
-                            cx.t.capture.sigrok_path.clear();
-                            cx.t.capture.sigrok_name.clear();
-                            cmds.push(K::Refresh);
-                        }
-                        Err(e) => cx.u.message(e.to_string(), true),
-                    }
-                }
+    let mut again = false;
+    look::section(ui, &pal, t(cx, "cap.sigrok_tools"));
+    look::hint(ui, &pal, t(cx, "cap.sigrok_help"));
+    if tools.is_empty() {
+        ui.label(t(cx, "cap.sigrok_none"));
+    }
+    let mut remove = None;
+    for (tool, origin) in &tools {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let from = t(
+                cx,
+                match origin {
+                    Origin::Path => "cap.sigrok_on_path",
+                    Origin::Usual => "cap.sigrok_usual",
+                    Origin::File => "cap.sigrok_added",
+                    Origin::Env => "cap.sigrok_env",
+                },
+            );
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 90.0).max(120.0));
+                ui.label(RichText::new(&tool.name).strong());
+                ui.add(egui::Label::new(tool.path.to_string_lossy()).wrap());
+                look::hint(ui, &pal, from);
             });
-            ui.label(RichText::new(t(cx, "cap.sigrok_help")).color(pal.dim).small());
+            if *origin == Origin::File && file.is_some() && ui.button(t(cx, "cap.sigrok_remove")).clicked() {
+                remove = Some(tool.name.clone());
+            }
         });
+        ui.separator();
+    }
+    let Some(file) = file else {
+        look::hint(ui, &pal, t(cx, "cap.sigrok_no_config"));
+        return;
+    };
+    if let Some(name) = remove {
+        match sigrok::remove_tool(&file, &name) {
+            Ok(()) => again = true,
+            Err(e) => cx.u.message(e.to_string(), true),
+        }
+    }
+    look::section(ui, &pal, t(cx, "cap.sigrok_add"));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t(cx, "cap.sigrok_path"));
+        let hint = t(cx, "cap.sigrok_path_hint").to_string();
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut cx.t.capture.sigrok_path)
+                .hint_text(hint.as_str())
+                .desired_width(300.0),
+        );
+        crate::panels::read_as(ui, &r, t(cx, "cap.sigrok_path_hint"));
+        if cx.u.dialogs
+            && ui.button(t(cx, "ui.browse")).clicked()
+            && let Some(f) = rfd::FileDialog::new().pick_file()
+        {
+            cx.t.capture.sigrok_path = f.to_string_lossy().into();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t(cx, "cap.sigrok_name"));
+        let hint = t(cx, "cap.sigrok_name_hint").to_string();
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut cx.t.capture.sigrok_name)
+                .hint_text(hint.as_str())
+                .desired_width(160.0),
+        );
+        crate::panels::read_as(ui, &r, t(cx, "cap.sigrok_name"));
+        let path = cx.t.capture.sigrok_path.trim().to_string();
+        if ui
+            .add_enabled(!path.is_empty(), egui::Button::new(t(cx, "cap.sigrok_add")))
+            .clicked()
+        {
+            let name = cx.t.capture.sigrok_name.trim().to_string();
+            match sigrok::add_tool(&file, std::path::Path::new(&path), Some(&name)) {
+                Ok(tool) => {
+                    cx.u.message(format!("{}: {}", t(cx, "cap.sigrok_added_msg"), tool.name), false);
+                    cx.t.capture.sigrok_path.clear();
+                    cx.t.capture.sigrok_name.clear();
+                    again = true;
+                }
+                Err(e) => cx.u.message(e.to_string(), true),
+            }
+        }
+    });
+    if again {
+        cx.run(Command::Capture(K::Refresh));
+    }
 }
 
 fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
@@ -557,82 +565,27 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
         );
     }
 
-    step(ui, cx, "plan.step_measure");
-    buses(ui, cx, cmds);
-    problem_at(ui, cx, p, Field::Buses);
-    // the lines: on, the device's id, the name recorded
-    ui.horizontal(|ui| {
-        ui.strong(t(cx, "cap.lines"));
-        if ui.small_button(t(cx, "cap.all")).clicked() {
-            cmds.push(K::AllLines(true));
-        }
-        if ui.small_button(t(cx, "cap.none")).clicked() {
-            cmds.push(K::AllLines(false));
-        }
-        let n = s.lines.iter().filter(|l| l.on).count();
-        ui.label(RichText::new(format!("{n} / {}", s.lines.len())).color(pal.dim).small());
-    });
-    egui::Grid::new("cap-lines")
-        .num_columns(3)
-        .striped(true)
-        .show(ui, |ui| {
-            for l in &s.lines {
-                let mut on = l.on;
-                if ui.checkbox(&mut on, "").changed() {
-                    cmds.push(K::SetLine { id: l.id.clone(), on });
-                }
-                ui.label(RichText::new(&l.id).monospace());
-                let mut name = l.name.clone();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut name).desired_width(120.0))
-                    .changed()
-                {
-                    cmds.push(K::NameLine { id: l.id.clone(), name });
-                }
-                ui.end_row();
-            }
-        });
-    // the analog lines, where the device has them
-    if !s.analog.is_empty() {
-        ui.strong(t(cx, "cap.analog"));
-        egui::Grid::new("cap-analog")
-            .num_columns(3)
-            .striped(true)
-            .show(ui, |ui| {
-                for l in &s.analog {
-                    let mut on = l.on;
-                    if ui.checkbox(&mut on, "").changed() {
-                        cmds.push(K::SetAnalog { id: l.id.clone(), on });
-                    }
-                    ui.label(RichText::new(&l.id).monospace());
-                    let mut name = l.name.clone();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut name).desired_width(120.0))
-                        .changed()
-                    {
-                        cmds.push(K::NameAnalog { id: l.id.clone(), name });
-                    }
-                    ui.end_row();
-                }
-            });
-    }
+    look::section(ui, &pal, t(cx, "quick.channels"));
+    channels(ui, cx.s, &pal, cmds);
     problem_at(ui, cx, p, Field::Lines);
 
-    ui.separator();
-    step(ui, cx, "plan.step_settings");
+    look::section(ui, &pal, t(cx, "cap.how"));
     egui::Grid::new("cap-form").num_columns(2).show(ui, |ui| {
         // the mode
         ui.label(t(cx, "cap.mode"));
-        ui.horizontal(|ui| {
-            for m in &f.modes {
-                if ui.selectable_label(s.mode == *m, t(cx, m.text_key())).clicked() && s.mode != *m {
-                    cmds.push(K::SetMode(*m));
+        let r = egui::ComboBox::from_id_salt("cap-mode")
+            .selected_text(t(cx, s.mode.text_key()))
+            .show_ui(ui, |ui| {
+                for m in &f.modes {
+                    if ui.selectable_label(s.mode == *m, t(cx, m.text_key())).clicked() && s.mode != *m {
+                        cmds.push(K::SetMode(*m));
+                    }
                 }
-            }
-        });
+            });
+        crate::panels::read_as(ui, &r.response, t(cx, "cap.mode"));
         ui.end_row();
         // the rate: the device's list, or steps up to the fastest
-        ui.label(t(cx, "cap.rate"));
+        ui.label(t(cx, "quick.rate"));
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("cap-rate")
                 .selected_text(fmt_rate(s.rate_hz))
@@ -664,30 +617,19 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                     }
                 }
             }
-            if let Some(m) = f.rate_max {
-                ui.label(
-                    RichText::new(format!("{} {}", t(cx, "cap.rate_max"), fmt_rate(m)))
-                        .color(pal.dim)
-                        .small(),
-                );
-            }
-            // set from what to measure (10 / T), until set by hand
-            if !s.buses.is_empty() {
-                let mut auto = s.rate_auto;
-                if ui.checkbox(&mut auto, t(cx, "plan.rate_auto")).changed() {
-                    cmds.push(K::SetRateAuto(auto));
-                }
-            }
         });
         ui.end_row();
-        // the buses the rate is short for (▲, and why)
-        for r in cx.s.capture.bus_rates(lang) {
-            if let Some(why) = r.short {
-                ui.label("");
-                ui.label(RichText::new(format!("▲ {why}")).color(pal.warn).small());
-                ui.end_row();
-            }
+        // chosen by itself (from the buses given, else as `AUTO_RATE_HZ`) until set by hand
+        ui.label("");
+        let mut auto = s.rate_auto;
+        if ui
+            .checkbox(&mut auto, t(cx, "cap.rate_auto"))
+            .on_hover_text(t(cx, "cap.rate_auto_tip"))
+            .changed()
+        {
+            cmds.push(K::SetRateAuto(auto));
         }
+        ui.end_row();
         // the length: samples or seconds
         ui.label(t(cx, "cap.length"));
         ui.horizontal(|ui| {
@@ -720,15 +662,13 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             if ui.selectable_label(secs, t(cx, "cap.seconds")).clicked() && !secs {
                 cmds.push(K::SetLength(Length::Seconds(s.length.seconds(s.rate_hz))));
             }
-            if let Some(m) = f.max_samples {
-                ui.label(
-                    RichText::new(format!("{} {m}", t(cx, "cap.max_samples")))
-                        .color(pal.dim)
-                        .small(),
-                );
-            }
         });
         ui.end_row();
+        if let Some(m) = f.max_samples {
+            ui.label("");
+            look::hint(ui, &pal, &format!("{} {m}", t(cx, "cap.max_samples")));
+            ui.end_row();
+        }
         if s.mode == CaptureMode::Ring {
             ui.label("");
             ui.label(RichText::new(t(cx, "cap.ring_hint")).color(pal.dim).small());
@@ -821,184 +761,341 @@ fn form(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
             });
             ui.end_row();
         }
-        if f.pretrigger {
-            ui.label(t(cx, "cap.pretrigger"));
-            let mut n = s.pretrigger;
-            if ui
-                .add(
-                    egui::DragValue::new(&mut n)
-                        .speed(10.0)
-                        .suffix(format!(" {}", t(cx, "cap.samples"))),
-                )
-                .changed()
-            {
-                cmds.push(K::SetPretrigger(n));
-            }
-            ui.end_row();
-        }
-        // the threshold, where the device sets one
-        match &f.thresholds {
-            wireskein_capture::driver::Thresholds::Fixed => {}
-            wireskein_capture::driver::Thresholds::Steps(vs) => {
-                ui.label(t(cx, "cap.threshold"));
-                let shown = s
-                    .threshold_v
-                    .map(|v| format!("{v} V"))
-                    .unwrap_or(t(cx, "cap.threshold_device").into());
-                egui::ComboBox::from_id_salt("cap-threshold")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(s.threshold_v.is_none(), t(cx, "cap.threshold_device"))
-                            .clicked()
-                        {
-                            cmds.push(K::SetThreshold(None));
-                        }
-                        for v in vs {
-                            if ui
-                                .selectable_label(s.threshold_v == Some(*v), format!("{v} V"))
-                                .clicked()
-                            {
-                                cmds.push(K::SetThreshold(Some(*v)));
-                            }
-                        }
-                    });
-                ui.end_row();
-            }
-            wireskein_capture::driver::Thresholds::Range { min, max, step } => {
-                ui.label(t(cx, "cap.threshold"));
-                ui.horizontal(|ui| {
-                    let mut own = s.threshold_v.is_none();
-                    if ui.checkbox(&mut own, t(cx, "cap.threshold_device")).changed() {
-                        cmds.push(K::SetThreshold(if own { None } else { Some((min + max) / 2.0) }));
-                    }
-                    if let Some(v) = s.threshold_v {
-                        let mut v = v;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut v)
-                                    .clamp_existing_to_range(false)
-                                    .range(*min..=*max)
-                                    .speed(*step)
-                                    .fixed_decimals(2)
-                                    .suffix(" V"),
-                            )
-                            .changed()
-                        {
-                            cmds.push(K::SetThreshold(Some(v)));
-                        }
-                    }
-                });
-                ui.end_row();
-            }
-        }
-        // on a loss: stop or go on (what came is kept either way)
-        ui.label(t(cx, "cap.on_loss"));
-        ui.horizontal(|ui| {
-            if ui.selectable_label(s.on_loss_stop, t(cx, "cap.on_loss_stop")).clicked() {
-                cmds.push(K::SetOnLoss { stop: true });
-            }
-            if ui
-                .selectable_label(!s.on_loss_stop, t(cx, "cap.on_loss_continue"))
-                .clicked()
-            {
-                cmds.push(K::SetOnLoss { stop: false });
-            }
-        });
-        ui.end_row();
-        // where it is written
-        ui.label(t(cx, "cap.save_to"));
-        ui.horizontal(|ui| {
-            let mut p = s.save_to.clone();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut p)
-                        .hint_text(t(cx, "cap.save_hint"))
-                        .desired_width(260.0),
-                )
-                .changed()
-            {
-                cmds.push(K::SetSaveTo(p));
-            }
-            if cx.u.dialogs
-                && ui.button(t(cx, "ui.browse")).clicked()
-                && let Some(f) = rfd::FileDialog::new()
-                    .add_filter("WireSkein", &["wireskein"])
-                    .set_file_name("capture.wireskein")
-                    .save_file()
-            {
-                cmds.push(K::SetSaveTo(f.to_string_lossy().into()));
-            }
-        });
-        ui.end_row();
     });
-    for fld in [
-        Field::Mode,
-        Field::Rate,
-        Field::Length,
-        Field::Segments,
-        Field::Trigger,
+    // the buses the rate is short for (why)
+    for r in cx.s.capture.bus_rates(lang) {
+        if let Some(why) = r.short {
+            look::said(ui, pal.alert, &why, false);
+        }
+    }
+    for fld in [Field::Mode, Field::Rate, Field::Length, Field::Segments, Field::Trigger] {
+        problem_at(ui, cx, p, fld);
+    }
+    // the rest, unfolded by itself when a problem is there
+    const REST: [Field; 5] = [
         Field::Pretrigger,
         Field::Threshold,
         Field::SaveTo,
-    ] {
-        problem_at(ui, cx, p, fld);
-    }
-    soft(ui, cx, &f, &s, cmds);
-    // reductions, where the device keeps lines reduced
-    if !f.reductions.is_empty() {
-        ui.strong(t(cx, "cap.reductions"));
-        egui::Grid::new("cap-red").num_columns(3).show(ui, |ui| {
-            for l in s.lines.iter().filter(|l| l.on) {
-                let cur = s.reductions.iter().find(|r| r.line == l.id);
-                ui.label(&l.name);
-                egui::ComboBox::from_id_salt(("cap-red", &l.id))
-                    .selected_text(cur.map(|r| r.kind.clone()).unwrap_or("–".into()))
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_label(cur.is_none(), "–").clicked() {
-                            cmds.push(K::SetReduction {
-                                line: l.id.clone(),
-                                reduction: None,
-                            });
-                        }
-                        for k in &f.reductions {
-                            if ui.selectable_label(cur.is_some_and(|r| r.kind == *k), k).clicked() {
-                                let every = cur.map(|r| r.every).unwrap_or(16);
-                                cmds.push(K::SetReduction {
-                                    line: l.id.clone(),
-                                    reduction: Some((k.clone(), every)),
-                                });
-                            }
-                        }
-                    });
-                if let Some(r) = cur {
-                    let mut every = r.every;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut every)
-                                .clamp_existing_to_range(false)
-                                .range(2..=1 << 20)
-                                .prefix(format!("{} ", t(cx, "cap.every"))),
-                        )
-                        .changed()
-                    {
-                        cmds.push(K::SetReduction {
-                            line: l.id.clone(),
-                            reduction: Some((r.kind.clone(), every)),
-                        });
-                    }
-                } else {
-                    ui.label("");
+        Field::Reductions,
+        Field::Options,
+    ];
+    let wrong = p.filter(|p| REST.contains(&p.field)).map(|p| p.text.clone());
+    look::folded(ui, &pal, "cap-more", t(cx, "cap.more"), wrong.as_deref(), false, |ui| {
+        egui::Grid::new("cap-rest").num_columns(2).show(ui, |ui| {
+            if f.pretrigger {
+                ui.label(t(cx, "cap.pretrigger"));
+                let mut n = s.pretrigger;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut n)
+                            .speed(10.0)
+                            .suffix(format!(" {}", t(cx, "cap.samples"))),
+                    )
+                    .changed()
+                {
+                    cmds.push(K::SetPretrigger(n));
                 }
                 ui.end_row();
             }
+            // the threshold, where the device sets one
+            match &f.thresholds {
+                wireskein_capture::driver::Thresholds::Fixed => {}
+                wireskein_capture::driver::Thresholds::Steps(vs) => {
+                    ui.label(t(cx, "cap.threshold"));
+                    let shown = s
+                        .threshold_v
+                        .map(|v| format!("{v} V"))
+                        .unwrap_or(t(cx, "cap.threshold_device").into());
+                    egui::ComboBox::from_id_salt("cap-threshold")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(s.threshold_v.is_none(), t(cx, "cap.threshold_device"))
+                                .clicked()
+                            {
+                                cmds.push(K::SetThreshold(None));
+                            }
+                            for v in vs {
+                                if ui
+                                    .selectable_label(s.threshold_v == Some(*v), format!("{v} V"))
+                                    .clicked()
+                                {
+                                    cmds.push(K::SetThreshold(Some(*v)));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+                wireskein_capture::driver::Thresholds::Range { min, max, step } => {
+                    ui.label(t(cx, "cap.threshold"));
+                    ui.horizontal(|ui| {
+                        let mut own = s.threshold_v.is_none();
+                        if ui.checkbox(&mut own, t(cx, "cap.threshold_device")).changed() {
+                            cmds.push(K::SetThreshold(if own { None } else { Some((min + max) / 2.0) }));
+                        }
+                        if let Some(v) = s.threshold_v {
+                            let mut v = v;
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut v)
+                                        .clamp_existing_to_range(false)
+                                        .range(*min..=*max)
+                                        .speed(*step)
+                                        .fixed_decimals(2)
+                                        .suffix(" V"),
+                                )
+                                .changed()
+                            {
+                                cmds.push(K::SetThreshold(Some(v)));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+            }
+            // on a loss: stop or go on (what came is kept either way)
+            ui.label(t(cx, "cap.on_loss"));
+            ui.horizontal(|ui| {
+                if ui.selectable_label(s.on_loss_stop, t(cx, "cap.on_loss_stop")).clicked() {
+                    cmds.push(K::SetOnLoss { stop: true });
+                }
+                if ui
+                    .selectable_label(!s.on_loss_stop, t(cx, "cap.on_loss_continue"))
+                    .clicked()
+                {
+                    cmds.push(K::SetOnLoss { stop: false });
+                }
+            });
+            ui.end_row();
+            // where it is written
+            ui.label(t(cx, "cap.save_to"));
+            ui.horizontal(|ui| {
+                let mut p = s.save_to.clone();
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut p)
+                            .hint_text(t(cx, "cap.save_hint"))
+                            .desired_width(150.0),
+                    )
+                    .changed()
+                {
+                    cmds.push(K::SetSaveTo(p));
+                }
+                if cx.u.dialogs
+                    && ui.button(t(cx, "ui.browse")).clicked()
+                    && let Some(f) = rfd::FileDialog::new()
+                        .add_filter("WireSkein", &["wireskein"])
+                        .set_file_name("capture.wireskein")
+                        .save_file()
+                {
+                    cmds.push(K::SetSaveTo(f.to_string_lossy().into()));
+                }
+            });
+            ui.end_row();
         });
-        problem_at(ui, cx, p, Field::Reductions);
+        for fld in [Field::Pretrigger, Field::Threshold, Field::SaveTo] {
+            problem_at(ui, cx, p, fld);
+        }
+        soft(ui, cx, &f, &s, cmds);
+        // reductions, where the device keeps lines reduced
+        if !f.reductions.is_empty() {
+            ui.strong(t(cx, "cap.reductions"));
+            egui::Grid::new("cap-red").num_columns(3).show(ui, |ui| {
+                for l in s.lines.iter().filter(|l| l.on) {
+                    let cur = s.reductions.iter().find(|r| r.line == l.id);
+                    ui.label(&l.name);
+                    egui::ComboBox::from_id_salt(("cap-red", &l.id))
+                        .selected_text(cur.map(|r| r.kind.clone()).unwrap_or("–".into()))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(cur.is_none(), "–").clicked() {
+                                cmds.push(K::SetReduction {
+                                    line: l.id.clone(),
+                                    reduction: None,
+                                });
+                            }
+                            for k in &f.reductions {
+                                if ui.selectable_label(cur.is_some_and(|r| r.kind == *k), k).clicked() {
+                                    let every = cur.map(|r| r.every).unwrap_or(16);
+                                    cmds.push(K::SetReduction {
+                                        line: l.id.clone(),
+                                        reduction: Some((k.clone(), every)),
+                                    });
+                                }
+                            }
+                        });
+                    if let Some(r) = cur {
+                        let mut every = r.every;
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut every)
+                                    .clamp_existing_to_range(false)
+                                    .range(2..=1 << 20)
+                                    .prefix(format!("{} ", t(cx, "cap.every"))),
+                            )
+                            .changed()
+                        {
+                            cmds.push(K::SetReduction {
+                                line: l.id.clone(),
+                                reduction: Some((r.kind.clone(), every)),
+                            });
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+            problem_at(ui, cx, p, Field::Reductions);
+        }
+        options(ui, cx, &f, &s, cmds);
+    });
+    optional(ui, cx, &f, &s, cmds);
+}
+
+/// The device's channels: how many are taken and the fastest rate for that many, many at a time, each a button of a
+/// grid by the device's own name for it (what it is recorded as on the pointer), its analog ones under them.
+pub(crate) fn channels(ui: &mut egui::Ui, of: &Session, pal: &crate::theme::Pal, cmds: &mut Vec<K>) {
+    let s = &of.capture.settings;
+    let t = |k: &'static str| tr(k, of.lang);
+    let on = s.lines.iter().filter(|l| l.on).count();
+    let q = of.quick();
+    let q = q.iter().find(|q| q.kind == wireskein_view::quick::QuickKind::Channels);
+    let taken = t("quick.taken")
+        .replace("{on}", &on.to_string())
+        .replace("{n}", &s.lines.len().to_string());
+    look::hint(
+        ui,
+        pal,
+        &match q.and_then(|q| q.note.clone()) {
+            Some(n) => format!("{taken} · {n}"),
+            None => taken,
+        },
+    );
+    ui.horizontal_wrapped(|ui| {
+        for c in q.map(|q| &q.choices[..]).unwrap_or(&[]) {
+            if ui.small_button(&c.label).clicked() {
+                cmds.push(c.cmd.clone());
+            }
+        }
+    });
+    // as wide as the longest name, as many across as fit (eight at most: a byte a row)
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let painter = ui.painter().clone();
+    let widest = |ls: &[wireskein_view::capture::LineChoice]| {
+        ls.iter()
+            .map(|l| painter.layout_no_wrap(l.id.clone(), font.clone(), pal.text).size().x)
+            .fold(18.0_f32, f32::max)
+            + 8.0
+    };
+    let (gap, room) = (4.0, ui.available_width());
+    for (analog, lines) in [(false, &s.lines), (true, &s.analog)] {
+        if lines.is_empty() {
+            continue;
+        }
+        if analog {
+            look::hint(ui, pal, t("cap.analog"));
+        }
+        let least = widest(lines);
+        let across = (((room + gap) / (least + gap)).floor() as usize).clamp(1, 8);
+        let across = [8, 4, 3, 2, 1].into_iter().find(|n| *n <= across).unwrap_or(1);
+        let w = ((room + gap) / across as f32 - gap).clamp(least, 64.0);
+        for row in lines.chunks(across) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.spacing_mut().button_padding.x = 2.0;
+                for l in row {
+                    let text = RichText::new(&l.id)
+                        .monospace()
+                        .color(if l.on { pal.text } else { pal.dim });
+                    let b = egui::Button::new(text)
+                        .fill(if l.on { pal.on } else { pal.raise })
+                        .selected(l.on);
+                    let r = ui.add_sized([w, 24.0], b);
+                    let r = if l.name.trim().is_empty() || l.name == l.id {
+                        r
+                    } else {
+                        r.on_hover_text(&l.name)
+                    };
+                    if r.clicked() {
+                        let (id, on) = (l.id.clone(), !l.on);
+                        cmds.push(if analog {
+                            K::SetAnalog { id, on }
+                        } else {
+                            K::SetLine { id, on }
+                        });
+                    }
+                }
+            });
+        }
     }
-    options(ui, cx, &f, &s, cmds);
-    ui.separator();
-    step(ui, cx, "plan.step_conditions");
-    conditions(ui, cx, cmds);
+}
+
+/// What is not needed to capture, folded: the buses to look for, the channels' names, the pass conditions. What is
+/// given (last time too) is said while it is folded, with a button that lets it go.
+fn optional(ui: &mut egui::Ui, cx: &mut Ctx, f: &FormView, s: &wireskein_view::capture::Settings, cmds: &mut Vec<K>) {
+    let pal = cx.u.pal;
+    let given = wireskein_view::plan::given(s, cx.s.lang);
+    let unfold = std::mem::take(&mut cx.t.capture.open_optional);
+    let p = f.problem.as_ref().filter(|p| p.field == Field::Buses);
+    look::folded(
+        ui,
+        &pal,
+        "cap-optional",
+        t(cx, "cap.optional"),
+        given.as_deref(),
+        unfold,
+        |ui| {
+            look::hint(ui, &pal, t(cx, "cap.optional_hint"));
+            look::section(ui, &pal, t(cx, "cap.opt_buses"));
+            buses(ui, cx, cmds);
+            if !s.buses.is_empty()
+                && ui
+                    .button(t(cx, "cap.name_by_roles"))
+                    .on_hover_text(t(cx, "cap.name_by_roles_tip"))
+                    .clicked()
+            {
+                cmds.push(K::NameByRoles);
+            }
+            look::section(ui, &pal, t(cx, "cap.opt_names"));
+            egui::Grid::new("cap-names").num_columns(2).show(ui, |ui| {
+                for (analog, l) in s
+                    .lines
+                    .iter()
+                    .map(|l| (false, l))
+                    .chain(s.analog.iter().map(|l| (true, l)))
+                    .filter(|(_, l)| l.on)
+                {
+                    ui.label(RichText::new(&l.id).monospace());
+                    let mut name = if l.name == l.id { String::new() } else { l.name.clone() };
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut name)
+                            .hint_text(&l.id)
+                            .desired_width(150.0),
+                    );
+                    crate::panels::read_as(ui, &r, format!("{} {}", t(cx, "detail.name"), l.id));
+                    if r.changed() {
+                        let id = l.id.clone();
+                        // empty: the device's own name
+                        let name = if name.trim().is_empty() { id.clone() } else { name };
+                        cmds.push(if analog {
+                            K::NameAnalog { id, name }
+                        } else {
+                            K::NameLine { id, name }
+                        });
+                    }
+                    ui.end_row();
+                }
+            });
+            look::section(ui, &pal, t(cx, "cap.opt_conditions"));
+            conditions(ui, cx, cmds);
+        },
+    );
+    if let Some(p) = p {
+        look::said(ui, pal.alert, &p.text, false);
+    }
+    if given.is_some() && ui.button(t(cx, "cap.forget")).clicked() {
+        cmds.push(K::Forget);
+    }
 }
 
 /// A line of the form chosen by its name.
@@ -1467,121 +1564,104 @@ fn options(ui: &mut egui::Ui, cx: &Ctx, f: &FormView, s: &wireskein_view::captur
     problem_at(ui, cx, f.problem.as_ref(), Field::Options);
 }
 
+/// The capture running or the last one, at the top of the side (nothing before the first): why one could not start,
+/// its state and numbers, what was lost, where it is kept; again as last time, "trigger now".
 fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     let pal = cx.u.pal;
     let m = &cx.s.capture;
-    let ready = m.device.is_some() && m.form(cx.s.lang).problem.is_none();
     let capturing = m.capturing();
     let key = |id: &str| {
         cx.s.keymap
             .keys_of(id)
             .first()
-            .map(|k| format!("  {k}"))
+            .map(|k| k.to_string())
             .unwrap_or_default()
     };
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                ready && !capturing,
-                egui::Button::new(RichText::new(format!("● {}", t(cx, "cap.start"))).strong()),
-            )
-            .on_hover_text(key("capture.start"))
-            .clicked()
-        {
-            cmds.push(K::Start);
-        }
-        if ui
-            .add_enabled(capturing, egui::Button::new(format!("■ {}", t(cx, "cap.stop"))))
-            .on_hover_text(key("capture.stop"))
-            .clicked()
-        {
-            cmds.push(K::Stop);
-        }
-        if m.can_force()
-            && ui
-                .button(format!("▶! {}", t(cx, "cap.force")))
-                .on_hover_text(key("capture.force"))
-                .clicked()
-        {
-            cmds.push(K::ForceTrigger);
-        }
-        if ui
-            .add_enabled(
-                m.last.is_some() && !capturing,
-                egui::Button::new(format!("▶▶ {}", t(cx, "cap.repeat"))),
-            )
-            .on_hover_text(key("capture.repeat"))
-            .clicked()
-        {
-            cmds.push(K::RepeatLast);
-        }
-    });
     if let Some(p) = &m.refused {
-        ui.label(RichText::new(format!("▲ {}", p.text)).color(pal.warn));
+        look::said(ui, pal.alert, &p.text, false);
+    }
+    if m.can_force() || m.last.is_some() && !capturing {
+        ui.horizontal_wrapped(|ui| {
+            if m.can_force()
+                && ui
+                    .button(t(cx, "cap.force"))
+                    .on_hover_text(key("capture.force"))
+                    .clicked()
+            {
+                cmds.push(K::ForceTrigger);
+            }
+            if m.last.is_some()
+                && !capturing
+                && ui
+                    .button(
+                        wireskein_view::command::info("capture.repeat")
+                            .map(|c| c.label(cx.s.lang))
+                            .unwrap_or_default(),
+                    )
+                    .on_hover_text(key("capture.repeat"))
+                    .clicked()
+            {
+                cmds.push(K::RepeatLast);
+            }
+        });
     }
     let Some(pv) = m.progress() else { return };
     let r = m.run.clone().expect("a progress has its run");
+    let running = matches!(pv.state, RunState::Queued | RunState::Running);
     let (state, color) = match &pv.state {
         RunState::Queued => (t(cx, "cap.state_queued").to_string(), pal.dim),
-        RunState::Running => (t(cx, "cap.state_running").to_string(), pal.accent),
+        RunState::Running => (t(cx, "cap.state_running").to_string(), pal.text),
         RunState::Done { lost: 0 } => (t(cx, "cap.state_done").to_string(), pal.pass),
         RunState::Done { .. } => (t(cx, "cap.state_done").to_string(), pal.fail),
         RunState::Failed(e) => (format!("{}: {e}", t(cx, "cap.state_failed")), pal.fail),
     };
     ui.horizontal_wrapped(|ui| {
-        if matches!(pv.state, RunState::Queued | RunState::Running) {
+        if running {
             ui.spinner();
+        } else {
+            look::dot(ui, color);
         }
-        ui.label(RichText::new(state).color(color).strong());
-        if let Some(st) = pv.stage {
+        ui.label(RichText::new(state).color(color));
+        if running && let Some(st) = pv.stage {
             ui.label(match st {
                 wireskein_capture::driver::Stage::Taking => t(cx, "cap.stage_taking"),
                 wireskein_capture::driver::Stage::Reading => t(cx, "cap.stage_reading"),
             });
         }
-        if r.stopping && matches!(pv.state, RunState::Queued | RunState::Running) {
+        if r.stopping && running {
             ui.label(RichText::new(t(cx, "cap.stopping")).color(pal.dim));
         }
-        ui.label(RichText::new(&r.settings.source).color(pal.dim).small());
+        // once it is over, what it took in a word
+        if matches!(pv.state, RunState::Done { .. }) {
+            ui.label(RichText::new(format!("{} · {:.2} s", fmt_bytes(pv.bytes), pv.elapsed_s)).color(pal.dim));
+        }
     });
-    if let Some(fr) = pv.fraction {
-        ui.add(egui::ProgressBar::new(fr as f32).show_percentage());
+    if running {
+        if let Some(fr) = pv.fraction {
+            ui.add(egui::ProgressBar::new(fr as f32).show_percentage());
+        }
+        look::row(ui, &pal, t(cx, "cap.elapsed"), &format!("{:.2} s", pv.elapsed_s));
+        let bytes = match pv.of_bytes {
+            Some(o) => format!("{} / {}", fmt_bytes(pv.bytes), fmt_bytes(o)),
+            None => fmt_bytes(pv.bytes),
+        };
+        look::row(ui, &pal, t(cx, "cap.bytes"), &bytes);
+        // what waits to be written, of what may; the most so far on the pointer
+        look::row(
+            ui,
+            &pal,
+            t(cx, "cap.backlog"),
+            &format!("{} / {}", fmt_bytes(pv.backlog), fmt_bytes(pv.budget)),
+        );
+        ui.add(egui::ProgressBar::new(pv.backlog_fraction() as f32).desired_height(6.0))
+            .on_hover_text(format!("{} {}", t(cx, "cap.backlog_max"), fmt_bytes(pv.backlog_max)));
     }
-    egui::Grid::new("cap-progress")
-        .num_columns(2)
-        .striped(true)
-        .show(ui, |ui| {
-            ui.label(t(cx, "cap.elapsed"));
-            ui.label(format!("{:.2} s", pv.elapsed_s));
-            ui.end_row();
-            ui.label(t(cx, "cap.bytes"));
-            ui.label(match pv.of_bytes {
-                Some(o) => format!("{} / {}", fmt_bytes(pv.bytes), fmt_bytes(o)),
-                None => fmt_bytes(pv.bytes),
-            });
-            ui.end_row();
-            ui.label(t(cx, "cap.backlog"));
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::ProgressBar::new(pv.backlog_fraction() as f32)
-                        .desired_width(140.0)
-                        .text(format!("{} / {}", fmt_bytes(pv.backlog), fmt_bytes(pv.budget))),
-                );
-                ui.label(
-                    RichText::new(format!("{} {}", t(cx, "cap.backlog_max"), fmt_bytes(pv.backlog_max)))
-                        .color(pal.dim)
-                        .small(),
-                );
-            });
-            ui.end_row();
-            ui.label(t(cx, "cap.losses"));
-            ui.label(
-                RichText::new(pv.losses.to_string())
-                    .color(if pv.losses > 0 { pal.fail } else { pal.text })
-                    .strong(),
-            );
-            ui.end_row();
+    if running || pv.losses > 0 {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t(cx, "cap.losses")).color(pal.dim));
+            ui.label(RichText::new(pv.losses.to_string()).color(if pv.losses > 0 { pal.fail } else { pal.text }));
         });
+    }
     if matches!(pv.state, RunState::Queued | RunState::Running)
         && let Some(l) = &m.live
     {
@@ -1609,12 +1689,12 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
                 ui.label(RichText::new(format!("· {}{how}", l.reason)).color(pal.fail).small());
             }
         }
-        ui.horizontal(|ui| match &r.saved {
+        ui.horizontal_wrapped(|ui| match &r.saved {
             Some(p) => {
-                ui.label(format!("{}: {p}", t(cx, "cap.saved_to")));
+                ui.add(egui::Label::new(format!("{}: {p}", t(cx, "cap.saved_to"))).wrap());
             }
             None => {
-                ui.label(RichText::new(t(cx, "cap.in_memory")).color(pal.warn));
+                ui.label(RichText::new(t(cx, "cap.in_memory")).color(pal.alert));
                 let memory =
                     cx.s.doc
                         .as_ref()
@@ -1628,10 +1708,11 @@ fn run(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
 }
 
 fn presets(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
-    ui.strong(t(cx, "cap.presets"));
-    ui.horizontal(|ui| {
+    let pal = cx.u.pal;
+    look::section(ui, &pal, t(cx, "cap.presets"));
+    ui.horizontal_wrapped(|ui| {
         ui.label(t(cx, "cap.preset_save"));
-        let r = ui.add(egui::TextEdit::singleline(&mut cx.t.capture.preset).desired_width(160.0));
+        let r = ui.add(egui::TextEdit::singleline(&mut cx.t.capture.preset).desired_width(120.0));
         crate::panels::read_as(ui, &r, t(cx, "cap.preset_save"));
         if ui.button(t(cx, "ui.save")).clicked() && !cx.t.capture.preset.trim().is_empty() {
             cmds.push(K::SavePreset(cx.t.capture.preset.clone()));

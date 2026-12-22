@@ -29,6 +29,8 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let lang = cx.s.lang;
     let t = |k: &'static str| wireskein_view::text::tr(k, lang);
     profiling::function_scope!();
+    // (as filtered: the core works the rows out once)
+    let shown = cx.s.list_len(list);
     let Some(model) = cx.s.list(list).cloned() else {
         ui.label(t("msg.no_analysis"));
         return;
@@ -52,14 +54,18 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let mut cmds: Vec<Command> = vec![];
     let claim = model.claim.min(a.claims.len() - 1);
     let c = &a.claims[claim];
-    let n_rows_layer = c.layers.get(model.layer).map(|l| l.len()).unwrap_or(0);
     let mut st = cx.t.lists.remove(&list.0).unwrap_or_else(|| ListUi {
         filter: model.filter.clone(),
         fitted: None,
     });
     ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt(("claim", list.0))
-            .selected_text(format!("{} · {}", c.protocol, t(c.verdict.text_key())))
+            .width(84.0)
+            .selected_text(format!(
+                "{} · {}",
+                wireskein_view::lane_info::protocol_name(&c.protocol),
+                t(c.verdict.text_key())
+            ))
             .show_ui(ui, |ui| {
                 for (i, c) in a.claims.iter().enumerate() {
                     let label = format!("{} · {}", c.title(), t(c.verdict.text_key()));
@@ -74,11 +80,15 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
             });
         if let Some(l) = c.layers.get(model.layer) {
             egui::ComboBox::from_id_salt(("layer", list.0))
-                .selected_text(&l.name)
+                .width(76.0)
+                .selected_text(wireskein_view::lane_info::layer_name(&l.name, lang))
                 .show_ui(ui, |ui| {
                     for (i, l) in c.layers.iter().enumerate() {
                         if ui
-                            .selectable_label(model.layer == i, format!("{} ({})", l.name, l.len()))
+                            .selectable_label(
+                                model.layer == i,
+                                format!("{} ({})", wireskein_view::lane_info::layer_name(&l.name, lang), l.len()),
+                            )
                             .clicked()
                         {
                             cmds.push(Command::ListShow { list, claim, layer: i });
@@ -101,7 +111,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         let r = ui.add(
             egui::TextEdit::singleline(&mut st.filter)
                 .hint_text(t("ui.filter"))
-                .desired_width(150.0),
+                .desired_width(84.0),
         );
         if r.changed() {
             cmds.push(Command::ListFilter {
@@ -115,7 +125,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
                 Some(r) => t(r.text_key()),
                 None => t("ui.radix_default"),
             })
-            .width(80.0)
+            .width(70.0)
             .show_ui(ui, |ui| {
                 if ui.selectable_label(radix.is_none(), t("ui.radix_default")).clicked() {
                     cmds.push(Command::ListRadix { list, radix: None });
@@ -149,14 +159,17 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         if ui.small_button("▣").on_hover_text(t("ui.detach")).clicked() {
             cx.t.detach.push(list.0);
         }
-        let _ = n_rows_layer;
+        ui.label(
+            RichText::new(format!("{shown} {}", t("ui.rows")))
+                .color(pal.dim)
+                .small(),
+        );
     });
     for c in cmds.drain(..) {
         cx.run(c);
     }
     let n = cx.s.list_len(list);
     let cols = cx.s.list_columns(list);
-    ui.label(RichText::new(format!("{n} {}", t("ui.rows"))).color(pal.dim).small());
     let scroll = cx.s.take_scroll(list);
     let row_h = 19.0;
     let font = egui::TextStyle::Monospace.resolve(ui.style());

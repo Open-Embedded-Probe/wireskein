@@ -603,7 +603,7 @@ The mask (each key optional):
 
 ### 5.12 The pass conditions a capture was asked to meet (`view/conditions.json`)
 
-The conditions the capture's form asked the result to be judged by (docs/tutorial.md §4.2, step 4): kept with the
+The conditions the capture's form asked the result to be judged by (docs/tutorial.md §4.3, step 4): kept with the
 recording so that whoever opens it, and `summary`, judge it the same way. It is optional: the capture's meaning does
 not depend on it, and readers that do not know it ignore it (§2.2). Defining it does not change `format` (§7).
 

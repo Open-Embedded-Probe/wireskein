@@ -558,6 +558,13 @@ pub enum CaptureCmd {
     },
     /// every line on or off
     AllLines(bool),
+    /// the device's first so many lines on, the others off
+    FirstLines(usize),
+    /// each bus's lines named by their roles (`plan::name_by_roles`): asked for, never done by itself
+    NameByRoles,
+    /// what is given beyond the channels let go: the buses, the lines' names (back to the device's ids), the pass
+    /// conditions
+    Forget,
     SetRate(u64),
     SetLength(Length),
     SetMode(CaptureMode),
@@ -628,7 +635,7 @@ pub enum CaptureCmd {
     /// zooming a view while it captures does that too)
     FollowLive(bool),
     /// a bus to measure added: its protocol and speed (a clock's Hz, else bit/s; None: not known), given free lines
-    /// named by their roles (`plan::add_bus`)
+    /// (`plan::add_bus`)
     AddBus {
         protocol: String,
         speed: Option<f64>,
@@ -961,6 +968,14 @@ pub fn capture_name(source: &str, n: u64) -> String {
     let base = base.trim_matches(|c| c == '-' || c == '.');
     format!("{}-{n}.wireskein", if base.is_empty() { "capture" } else { base })
 }
+
+/// The lines taken when a device is opened the first time and nothing is given: its first so many (all of a smaller
+/// one).
+pub const FIRST_LINES: usize = 8;
+/// The rate at least when none was set and no bus is given: a clock of 1 MHz has 10 samples in each half of its
+/// period, so UARTs, I2C and the SPI of most boards read; a faster clock is said so in the results, with the rate to
+/// take it at. Faster by default would only make short captures of small memories and large files.
+pub const AUTO_RATE_HZ: u64 = 20_000_000;
 
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
 pub fn rate_steps(max: u64) -> Vec<u64> {
@@ -1393,7 +1408,8 @@ impl CaptureModel {
         s.source = d.source.clone();
         let before = std::mem::take(&mut s.lines);
         let shared = before.iter().any(|b| c.lines.iter().any(|l| l.id == b.id));
-        // with buses to measure, the lines they take (turned on below); else the first four
+        // with buses to measure, the lines they take (turned on below); else the first eight (`FIRST_LINES`)
+        let fresh = before.is_empty();
         let planned = !s.buses.is_empty();
         s.lines = c
             .lines
@@ -1405,7 +1421,7 @@ impl CaptureModel {
                 None => LineChoice {
                     id: l.id.clone(),
                     name: l.id.clone(),
-                    on: !shared && !planned && k < 4,
+                    on: !shared && !planned && k < FIRST_LINES,
                 },
             })
             .collect();
@@ -1488,6 +1504,9 @@ impl CaptureModel {
             self.known.remove(&other);
         }
         self.refit_rate_with(Some(d));
+        if fresh {
+            self.auto_rate(d);
+        }
     }
 
     /// The rates the form offers for the device (or, none opened, 1-2-5 steps up to 200 MHz), low to high.
@@ -1517,6 +1536,37 @@ impl CaptureModel {
         }
         let offered = self.offered(d);
         if let Some(r) = crate::plan::rate_for(&self.settings, &offered) {
+            self.settings.rate_hz = r;
+        }
+    }
+
+    /// The rate set from the device alone, no bus with a speed given (`AUTO_RATE_HZ`): the least offered at or above
+    /// it for the channels taken, else the fastest; no faster than what its memory holds for the length asked.
+    fn auto_rate(&mut self, d: &DeviceInfo) {
+        let s = &self.settings;
+        if !s.rate_auto || crate::plan::wanted_rate(s).is_some() {
+            return;
+        }
+        let mut offered = self.offered(Some(d));
+        offered.sort_unstable();
+        let n = s.lines.iter().filter(|l| l.on).count().max(1);
+        let holds = d.caps.memory.as_ref().filter(|_| !s.mode.streams());
+        let fits = |r: u64| match (holds, s.length) {
+            (Some(m), Length::Seconds(x)) => r as f64 * x <= m.samples_for(n) as f64,
+            _ => true,
+        };
+        let fast = |r: &&u64| **r >= AUTO_RATE_HZ;
+        let best = offered.iter().find(fast).or(offered.last()).copied();
+        let r = match best {
+            Some(r) if !fits(r) => offered
+                .iter()
+                .rev()
+                .copied()
+                .find(|r| fits(*r))
+                .or(offered.first().copied()),
+            r => r,
+        };
+        if let Some(r) = r {
             self.settings.rate_hz = r;
         }
     }
@@ -1564,7 +1614,10 @@ impl CaptureModel {
                 | C::SetRateAuto(true)
                 | C::SetLine { .. }
                 | C::AllLines(_)
+                | C::FirstLines(_)
+                | C::Forget
                 | C::SetMode(_)
+                | C::SetLength(_)
         );
         let before = self.settings.clone();
         if needs_device && let Some(why) = self.unavailable(lang) {
@@ -1596,6 +1649,20 @@ impl CaptureModel {
             C::SetLine { id, on } => self.line(&id)?.on = on,
             C::NameLine { id, name } => self.line(&id)?.name = name,
             C::AllLines(on) => self.settings.lines.iter_mut().for_each(|l| l.on = on),
+            C::FirstLines(n) => {
+                for (k, l) in self.settings.lines.iter_mut().enumerate() {
+                    l.on = k < n;
+                }
+            }
+            C::NameByRoles => crate::plan::name_by_roles(&mut self.settings),
+            C::Forget => {
+                let s = &mut self.settings;
+                s.buses.clear();
+                s.conditions = Default::default();
+                for l in s.lines.iter_mut().chain(s.analog.iter_mut()) {
+                    l.name = l.id.clone();
+                }
+            }
             C::SetRate(r) => {
                 self.settings.rate_hz = r;
                 self.settings.rate_auto = false;
@@ -1630,18 +1697,18 @@ impl CaptureModel {
                 self.shown = true;
                 let source = "demo:buses".to_string();
                 let s = &mut self.settings;
-                if s.source != source {
-                    s.lines.clear();
-                    s.analog.clear();
-                }
+                // as any device opened the first time: its channels by their own names, no bus given (the analysis
+                // finds them)
+                s.lines.clear();
+                s.analog.clear();
                 s.source = source.clone();
-                s.buses = crate::plan::demo_buses();
+                s.buses.clear();
+                s.conditions = Default::default();
                 s.mode = CaptureMode::OneShot;
                 s.length = Length::Seconds(0.1);
                 s.trigger = None;
                 s.soft = None;
                 s.rate_auto = true;
-                crate::plan::apply_pins(s);
                 if let Some(d) = self.device_for(&source).cloned() {
                     self.fit(&d);
                 } else {
@@ -1736,6 +1803,10 @@ impl CaptureModel {
                 let s = p.settings.clone();
                 let open = self.device_for(&s.source).is_none() && !s.source.is_empty();
                 self.settings = s;
+                // its rate as it was kept, whatever is changed after (with buses given it follows them)
+                if crate::plan::wanted_rate(&self.settings).is_none() {
+                    self.settings.rate_auto = false;
+                }
                 if open && self.unavailable(lang).is_none() {
                     self.open_error = None;
                     self.queue(TaskWhat::Open {
@@ -1766,6 +1837,9 @@ impl CaptureModel {
         }
         if refit {
             self.refit_rate();
+            if let Some(d) = self.device_for(&self.settings.source).cloned() {
+                self.auto_rate(&d);
+            }
         }
         // the problem a start was refused for stands until the form changes or a start is taken
         if self.settings != before || self.capturing() {

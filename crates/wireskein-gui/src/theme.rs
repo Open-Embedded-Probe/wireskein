@@ -29,6 +29,16 @@ pub struct Pal {
     pub sel: Color32,
     pub pass: Color32,
     pub fail: Color32,
+    /// the frame around the waveform (the bars, the sides), what lies raised on it (buttons, a block), the lines
+    /// between, and what is chosen in a list
+    pub panel: Color32,
+    pub raise: Color32,
+    pub line: Color32,
+    pub on: Color32,
+    /// "Capture": the one button that stands out
+    pub go: Color32,
+    /// something to look at, as text and a dot (`warn` is a fill)
+    pub alert: Color32,
 }
 
 pub fn pal(dark: bool) -> Pal {
@@ -52,7 +62,13 @@ pub fn pal(dark: bool) -> Pal {
             unread: Color32::from_rgb(0x5a, 0x5a, 0x66),
             sel: Color32::from_rgb(0xff, 0xff, 0xff),
             pass: Color32::from_rgb(0x3f, 0xb9, 0x50),
-            fail: Color32::from_rgb(0xf0, 0x4a, 0x4a),
+            fail: Color32::from_rgb(0xf0, 0x5a, 0x52),
+            panel: Color32::from_rgb(0x1b, 0x1e, 0x24),
+            raise: Color32::from_rgb(0x28, 0x2d, 0x36),
+            line: Color32::from_rgb(0x30, 0x35, 0x3f),
+            on: Color32::from_rgb(0x1f, 0x44, 0x68),
+            go: Color32::from_rgb(0x2d, 0x7a, 0x46),
+            alert: Color32::from_rgb(0xe0, 0xa8, 0x3a),
         }
     } else {
         Pal {
@@ -75,11 +91,27 @@ pub fn pal(dark: bool) -> Pal {
             sel: Color32::from_rgb(0x10, 0x10, 0x10),
             pass: Color32::from_rgb(0x1e, 0x8e, 0x3e),
             fail: Color32::from_rgb(0xd0, 0x24, 0x24),
+            panel: Color32::from_rgb(0xf4, 0xf5, 0xf7),
+            raise: Color32::from_rgb(0xe4, 0xe7, 0xec),
+            line: Color32::from_rgb(0xd2, 0xd6, 0xdd),
+            on: Color32::from_rgb(0xc7, 0xde, 0xf6),
+            go: Color32::from_rgb(0x1f, 0x7a, 0x3d),
+            alert: Color32::from_rgb(0xa8, 0x68, 0x00),
         }
     }
 }
 
 impl Pal {
+    /// How a row of the results reads at a glance, as a dot or as text.
+    pub fn level(&self, l: wireskein_view::summary::Level) -> Color32 {
+        use wireskein_view::summary::Level as L;
+        match l {
+            L::Ok | L::Note => self.pass,
+            L::Warn => self.alert,
+            L::Fail => self.fail,
+            L::Dim => self.dim,
+        }
+    }
     /// An item's status as a fill.
     pub fn status(&self, s: Status) -> Color32 {
         match s {
@@ -108,6 +140,50 @@ impl Pal {
             RunStatus::None => self.dim,
         }
     }
+}
+
+/// egui's own look in a theme, by its colours here: the same quiet frame everywhere, a control raised a little on
+/// it, the thing chosen in one blue.
+fn visuals(dark: bool) -> egui::Visuals {
+    let p = pal(dark);
+    let mut v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel;
+    v.window_stroke = egui::Stroke::new(1.0, p.line);
+    v.extreme_bg_color = p.bg;
+    v.faint_bg_color = p.raise.gamma_multiply(0.45);
+    v.selection.bg_fill = p.on;
+    v.selection.stroke = egui::Stroke::new(1.0, p.text);
+    v.hyperlink_color = p.analog;
+    let w = &mut v.widgets;
+    w.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.line);
+    w.noninteractive.fg_stroke = egui::Stroke::new(1.0, p.text);
+    w.noninteractive.bg_fill = p.panel;
+    w.noninteractive.weak_bg_fill = p.panel;
+    w.inactive.bg_fill = p.raise;
+    w.inactive.weak_bg_fill = p.raise;
+    w.inactive.fg_stroke = egui::Stroke::new(1.0, p.text);
+    for x in [&mut w.hovered, &mut w.active, &mut w.open] {
+        x.bg_fill = p.raise;
+        x.weak_bg_fill = p.raise;
+        x.bg_stroke = egui::Stroke::new(1.0, p.analog.gamma_multiply(0.7));
+        x.fg_stroke = egui::Stroke::new(1.0, p.text);
+        x.expansion = 0.0;
+    }
+    for x in [
+        &mut w.noninteractive,
+        &mut w.inactive,
+        &mut w.hovered,
+        &mut w.active,
+        &mut w.open,
+    ] {
+        x.corner_radius = egui::CornerRadius::same(5);
+    }
+    v
 }
 
 /// A layout colour as egui's.
@@ -177,6 +253,8 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
         fonts.families.entry(fam).or_default().push("jp".into());
     }
     ctx.set_fonts(fonts);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(true));
+    ctx.set_visuals_of(egui::Theme::Light, visuals(false));
     ctx.all_styles_mut(|s| {
         use egui::{FontFamily, FontId, TextStyle};
         s.text_styles = [
@@ -188,7 +266,8 @@ pub fn install_fonts(ctx: &egui::Context, system: bool) -> JpFont {
         ]
         .into();
         s.spacing.item_spacing.y = 5.0;
-        s.spacing.interact_size.y = 22.0;
+        s.spacing.interact_size.y = 24.0;
+        s.spacing.button_padding = egui::vec2(8.0, 2.0);
     });
     found
 }

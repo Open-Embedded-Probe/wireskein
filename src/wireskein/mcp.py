@@ -453,7 +453,7 @@ class Server:
                 self._client = gui_remote.connect(self.file, timeout=self.timeout)
             except gui_remote.RemoteError as e:
                 raise ToolError(f"the desktop app is not serving its API ({e.message}): start it with "
-                                "`wireskein-gui --listen` (or File -> Serve the local API)") from None
+                                "`wireskein-gui --listen` (or Settings -> Automation API)") from None
             except (OSError, ValueError, KeyError) as e:
                 raise ToolError(f"the app's token file could not be read: {e}; start `wireskein-gui --listen`") \
                     from None

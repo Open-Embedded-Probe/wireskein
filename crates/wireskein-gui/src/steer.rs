@@ -152,7 +152,7 @@ pub fn hint_chips(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
     });
     if !cx.s.hints.is_empty() && !cx.s.manual.is_empty() {
-        ui.label(RichText::new(tr(cx, "ui.hints_waiting")).color(pal.warn).small());
+        ui.label(RichText::new(tr(cx, "ui.hints_waiting")).color(pal.alert).small());
     }
     for c in cmds {
         cx.run(c);
@@ -319,7 +319,7 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
                 if r.error {
                     text = text.color(pal.fail);
                 } else if !r.complete {
-                    text = text.color(pal.warn);
+                    text = text.color(pal.alert);
                 }
                 if r.selected {
                     text = text.background_color(pal.accent.gamma_multiply(0.25));
@@ -423,7 +423,7 @@ fn marker_segments(ui: &mut egui::Ui, cx: &mut Ctx) {
                         ui.add_space(12.0 * r.depth.saturating_sub(1) as f32);
                         let mut t = RichText::new(&r.path).monospace();
                         if r.problems > 0 {
-                            t = t.color(pal.warn);
+                            t = t.color(pal.alert);
                         }
                         if m.asked.as_deref() == Some(r.path.as_str()) {
                             t = t.strong();
@@ -735,10 +735,9 @@ fn row_lines(ui: &mut egui::Ui, cx: &Ctx, r: &wireskein_view::drafts::DraftRow) 
     }
 }
 
-/// The analysis settings: the definitions directories (their device packs, protocol tables and marker dialects read,
-/// each table and dialect with what it did), and the analysis carried out (the document, the annotation rows in the
-/// file).
-pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
+/// The definitions directories (their device packs, protocol tables and marker dialects read, each table and dialect
+/// with what it did): a page of the settings.
+pub fn definitions(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let mut dirs: Vec<String> = cx.s.definitions.iter().map(|d| d.dir.clone()).collect();
     let mut changed = false;
@@ -795,26 +794,12 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
     if changed {
         cx.run(Command::SetDefinitions(dirs));
     }
-    ui.separator();
-    marker_segments(ui, cx);
-    ui.separator();
-    drafts(ui, cx);
-    ui.separator();
+}
+
+/// What is analyzed: all of the part, a range of it (the selection's) or a segment of a marker stream; and the
+/// analysis carried out (the document, the annotation rows in the file).
+pub fn analyzed(ui: &mut egui::Ui, cx: &mut Ctx) {
     let has = cx.s.doc.is_some();
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(has, egui::Button::new(tr(cx, "ui.export_analysis")))
-            .clicked()
-        {
-            cx.run(Command::ExportAnalysis);
-        }
-        if ui
-            .add_enabled(has, egui::Button::new(tr(cx, "ui.save_annotations")))
-            .clicked()
-        {
-            cx.run(Command::SaveAnnotations);
-        }
-    });
     // what is analyzed: all of the part, or a range of it (the selection's)
     let range = cx.s.doc.as_ref().and_then(|d| d.analysis_range);
     let ax = cx.s.axis();
@@ -843,6 +828,23 @@ pub fn settings(ui: &mut egui::Ui, cx: &mut Ctx) {
             .clicked()
         {
             cx.run(Command::AnalyzeRange { range: None });
+        }
+    });
+    ui.separator();
+    marker_segments(ui, cx);
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(has, egui::Button::new(tr(cx, "ui.export_analysis")))
+            .clicked()
+        {
+            cx.run(Command::ExportAnalysis);
+        }
+        if ui
+            .add_enabled(has, egui::Button::new(tr(cx, "ui.save_annotations")))
+            .clicked()
+        {
+            cx.run(Command::SaveAnnotations);
         }
     });
 }

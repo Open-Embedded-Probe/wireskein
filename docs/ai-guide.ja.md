@@ -39,7 +39,7 @@ claude mcp add wireskein -- wireskein mcp
 {"mcpServers": {"wireskein": {"command": "wireskein", "args": ["mcp"]}}}
 ```
 
-`wireskein` が仮想環境にあるときは、`command` にフルパスを書くか、`python` に `["-m", "wireskein", "mcp"]` を渡します。`gui_*` のツールは、デスクトップアプリが API を提供している間だけ現れます（`wireskein-gui --listen` で起動するか、「ファイル」→「ローカル API を開始」）。ファイルを扱うツールは常にあります。このほか、プロンプト `analyze_recording`（アプリが応答している間は `find_pattern` と `check_timing` も）と、リソース `wireskein://file/survey{?path}`、`wireskein://file/analysis{?path,mode}` があります（[インターフェース](interface.ja.md) §7.2）。
+`wireskein` が仮想環境にあるときは、`command` にフルパスを書くか、`python` に `["-m", "wireskein", "mcp"]` を渡します。`gui_*` のツールは、デスクトップアプリが API を提供している間だけ現れます（`wireskein-gui --listen` で起動するか、「設定」→「連携」）。ファイルを扱うツールは常にあります。このほか、プロンプト `analyze_recording`（アプリが応答している間は `find_pattern` と `check_timing` も）と、リソース `wireskein://file/survey{?path}`、`wireskein://file/analysis{?path,mode}` があります（[インターフェース](interface.ja.md) §7.2）。
 
 ## 2. トークンの節約
 

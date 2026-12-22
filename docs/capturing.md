@@ -185,11 +185,11 @@ operations a change of its lines: lines that change every sample at tens of MS/s
 same.
 
 Python: `sources.Request(..., mode="stream", soft_trigger={"spec": "A=rise,B=1", "pretrigger": 20, "post": 100,
-"count": 3})` (`"20us"` for a time; `count` None: until `duration_s` or a stop). The desktop app: the capture panel in
-stream mode, *Software trigger*: a pattern with the pattern search's pieces (or taken from it), a decoded value, or a
+"count": 3})` (`"20us"` for a time; `count` None: until `duration_s` or a stop). The desktop app: *Capture* in
+stream mode, *More settings*, *Software trigger*: a pattern with the pattern search's pieces (or taken from it), a decoded value, or a
 spec written.
 
-**Trigger now**: while a capture waits for its trigger, *Trigger now* in the capture panel (the command
+**Trigger now**: while a capture waits for its trigger, *Trigger now* in *Capture* (the command
 `capture.force`) takes its samples from where it is, as if the trigger came there: a software trigger opens a window
 at the newest sample (counted in `meta.soft_trigger.forced`); a device's own trigger where the device can
 (`force_trigger` in its caps' extra: the demo device's memory type, and an OEP probe whose capture declares the
@@ -200,5 +200,5 @@ op force: a one-shot, the segment a repeat waits for, and an analog capture's gr
 one window of the last `--pretrigger` samples is kept, its trigger (`meta.trigger_tick`) at the end - the last
 seconds before whatever made you stop. `wireskein-rs capture ... --soft-trigger end --pretrigger 5s` (no
 `--duration`: until stopped). The ring holds that much in memory (half of a 64 MiB ring from the CLI, so many samples of so many lines;
-Python's `ring_bytes` for more; the desktop app sizes it from the length). The desktop app's capture panel has it as the mode *Ring (the last kept)*: a stream until
+Python's `ring_bytes` for more; the desktop app sizes it from the length). The desktop app's *Capture* has it as the mode *Ring (the last kept)*: a stream until
 stopped of which the length asked is kept. While it runs the stream is drawn as it comes, as a stream's (a watcher, `Ctl::watching`, is told the stream, not the window); when it stops the recording is the window kept. Over the stream a line marks where the window would start if stopped now (its last length's worth), and what would go before it is shaded, on the waveform and on the overview above it (`Session::ring_kept`, `Scene::ring_kept`, `Overview::ring_kept`).

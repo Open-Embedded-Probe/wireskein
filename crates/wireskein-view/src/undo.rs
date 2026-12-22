@@ -169,6 +169,7 @@ pub(crate) fn journaled(c: &Command) -> Option<(Tool, &'static str, Option<Movin
         },
         C::ScaleAnalog { key, .. } => Some((T::Layout, "edit.what.line_look", Some(Moving::Scale(key.clone())))),
         C::RenameChannel { .. }
+        | C::NameByRoles(_)
         | C::SetChannelColor { .. }
         | C::SetChannelHeight { .. }
         | C::SetLaneScale { .. }

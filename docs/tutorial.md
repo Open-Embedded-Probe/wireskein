@@ -56,7 +56,7 @@ Aim for **10 samples in the shortest time you look at (T)**, 5 at least (more in
 | SPI 1 MHz | 0.5 µs | 10 MS/s | 20 MS/s |
 | SPI 10 MHz | 50 ns | 100 MS/s | 200 MS/s |
 
-There is no need to work it out: choose *What to measure* when you capture, and the app sets the rate by this rule (§4.2). A capture taken short of the rate is read as far as it goes, and the summary says it fell short and what rate to use (§6.1). It does not misread in silence.
+There is no need to work it out: the app takes a rate that is enough for clocks up to 1 MHz, and with the buses given it sets the rate by this rule (§4.3). A capture taken short of the rate is read as far as it goes, and the results say it fell short and what rate to use (§6.1). It does not misread in silence.
 
 ## 3. Getting ready
 
@@ -84,58 +84,72 @@ Long wires can add pulses that are not there (reflections, crosstalk). Keep them
 
 `wireskein-gui` opens on its start screen.
 
-- **New capture** (F5): on to the capture's settings.
+- **New capture** (F5): the *Capture* settings open at the left.
 - **Open a file** (Ctrl+O): open a recording (§5).
-- **Try the demo**: on to the capture's settings with the demo device, no hardware needed.
+- **Try the demo**: on to the *Capture* settings with the demo device chosen, no hardware needed.
 
 Below them are the devices connected, the files opened lately and the presets kept. A device plugged in shows in the list at once.
 
 The example here is *Try the demo*. With a device, press *New capture* and choose yours in the device list.
 
-### 4.2 The capture's settings
+### 4.2 The screen
 
-The capture's settings come in four steps, top to bottom.
+Each thing on the screen has one place.
+
+- **The bar on the left**: *Capture*, *Results*, *Channels*, *Find*, *Measure*, and *Settings* at its foot. Each shows one side beside it; pressed again, it folds away and leaves the room to the waveform.
+- **The bar at the top**: the menus, the capture settings changed most (device, channels, rate, length, trigger) and the green *● Capture*: capture again from wherever you are.
+- **The middle**: the waveform; under it the results list, the text (terminal), and the tables and pictures of the tools you open.
+- **Details**: what is chosen (a channel, a bus, an item read, a marker, a range; with none, the recording) and what can be done with it. At the right in a wide window, else at the right of what is under the waveform.
+- **The foot**: the device open, how far the analysis is (a click lists the background work), the time at the pointer.
+
+Drag the edges between them to size them; they stay so the next time. The panels are fixed, so none moves by accident. To arrange them as you like, turn off *View → Arrangement → Fixed arrangement* (*Back to the first arrangement* undoes it). Every command is found by its name in the command palette (Ctrl+Shift+P).
+
+### 4.3 The capture's settings
+
+**Choosing the channels and capturing** is all there is to it. No bus or line name has to be given: the app finds them after the capture.
 
 1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already.
-2. **What to measure**: add what you want to measure.
-   - *+ Add* a protocol (UART, I2C, SPI, ...) and, if you know it, its speed (the baud rate or the clock's frequency).
-   - The app gives it free channels and names its lines (`SCL`, `SDA`, ...). A UART's line is `TX` or `RX` by which way it goes (the target sending or receiving): the first UART's is `TX`, the second's `RX`, and you can choose. Change the channels to match your wiring.
-   - Not knowing what is there, leave it at *Automatic (find them)*: choose the channels only, and the analysis finds the buses after the capture.
-   - With the demo, the four buses the demo device sends (a UART on D0 (`TX`), an I2C on D1 and D2, an SPI on D3-D6, a UART on D7 (`RX`)) are there already.
-3. **Capture settings**:
-   - **Rate**: set from *What to measure* by §2.3's rule (10 / T). Where the device cannot reach it, the highest it can; a bus left under 5 / T shows ▲ and why. You can change it by hand.
+2. **Channels**: press the channels to use in the grid of `D0`, `D1`, ...; *All*, *First 8* and *None* take many at once. The first 8 are taken to begin with. Above the grid are how many are taken and the fastest rate for that many (some devices are faster with fewer). The recording's channels keep these names.
+3. **How to capture**:
+   - **Rate**: *automatic* to begin with: 20 MS/s, or the most the device gives with these channels. That meets §2.3's rule (10 / T) for clocks up to 1 MHz; with a faster bus the results say the rate is too low, and which to use. You can change it by hand.
+   - **Length**: in seconds or samples. Try 0.1 to 1 s at first.
+   - **Trigger**: to start at a given change. None will do at first.
    - **Mode**: *One-shot* (one capture of the length set) is enough to start. *Stream* captures for a long time.
-   - **Length**: in samples or seconds. Try 0.1 to 1 s at first.
-   - **Trigger**: to start at a given change. *none (at once)* will do at first.
-   - **Threshold**: the voltage between 0 and 1, where the device lets you set it.
-4. **Pass conditions (optional)**: to have the result passed or failed.
-   - Tick *Everything to measure is found*, *No decoding errors*, *No data lost*.
-   - With conditions, the summary says *Pass* or *Fail*, and which condition failed.
+   - *More settings* holds what else the device lets you set: the threshold, where to save, and so on.
+4. **Optional** (not needed to capture), shown when unfolded:
+   - **Buses to look for**: *+ Add* a protocol (UART, I2C, SPI, ...), its speed if you know it, and its channels. The analysis takes them as hints, and the rate follows them (10 / T); a bus left under 5 / T says why.
+   - **Channel names**: to record `SCL` in place of `D1`. *Name by role* names the lines of the buses given.
+   - **Pass conditions**: tick *Everything to measure is found*, *No decoding errors*, *No data lost*, and every capture is passed or failed.
 
-A field with a problem (two lines of one name, a value the device does not have, and so on) shows ▲ and why; *Start* stays off until it is put right. The ▲ of a bus under 5 / T is a warning: you can capture as it is (that bus may not read). A form you use often can be kept as a named preset (*Presets*), what to measure and the pass conditions with it.
+   What is given is said while it is folded ("UART, I2C given · 2 conditions"), and *Clear what is given* lets it all go.
 
-### 4.3 Capturing
+A field with a problem (two channels of one name, a value the device does not have, and so on) shows ▲ and why; it does not capture until it is put right. Settings you use often can be kept as a named preset (*Presets*), the buses and the pass conditions with them.
 
-Press *Start* (F5). While it runs, the waveform scrolls by and it shows the bytes received and the data waiting to be written. It stops at the length set; *Stop* (Shift+F5) stops it sooner. Ctrl+F5 takes the same capture again.
+### 4.4 Capturing
 
-When it ends, the recording opens, the analysis starts by itself, and the summary comes to the front (§6.1). The protocols, channels and speeds given in *What to measure* go into the recording as analysis hints.
+Press *● Capture* at the top (F5). While it runs, the waveform scrolls by, and the top of *Capture* shows the bytes received and the data waiting to be written. It stops at the length set; *■ Stop* (Shift+F5) stops it sooner. Ctrl+F5 takes the same capture again.
+
+When it ends, the recording opens, the analysis starts by itself, and *Results* comes to the front (§6.1). The buses given, if any, go into the recording as analysis hints.
 
 ## 5. Opening a recording
 
 To look at a recording you have, choose it with *Open a file* (Ctrl+O) on the start screen, drop the file on the window, or double-click it: WireSkein recordings (`.wireskein`), sigrok's (`.sr`) and VCD (`.vcd`). A test run a test recorded (its folder or `run.json`) opens too.
 
-A recording opened is analyzed by itself and its summary comes to the front, as with a capture.
+A recording opened is analyzed by itself and *Results* comes to the front, as with a capture.
 
 ## 6. Reading the results
 
-### 6.1 The summary
+### 6.1 Results
 
-The *Summary*, at the front after a capture or an open, puts what was found on one page.
+*Results*, at the front after a capture or an open, says what was found, top to bottom.
 
-- **Recording**: its length, rate and channels; data lost, where and how much, if any.
-- **Buses found**: each bus's protocol, channels, how sure it is, its frames, its errors and what could not be read.
+- **A line first**: what to look at before anything else ("4 buses read", "Only D7 is not certain", "Data was lost").
+- **Verdict**: only where something judges the recording (pass conditions, a test run): passed or failed, and which condition failed.
+- **Buses found**: each bus's protocol, channels and speed, how much was read (how sure it is, when it is not certain), its errors and what could not be read.
 - **Reading quality**: the buses read short of the rate, with the rate to use; channels with much noise (glitches, ringing); channels that stopped.
-- **Verdict**: with pass conditions, *Pass* or *Fail*, and which condition failed.
+- **Recording**: its length, rate and channels; data lost, where and how much, if any.
+
+With no pass conditions yet, *Set conditions* at the end leads to them.
 
 For `demo:buses` it shows these four buses found, with no errors and no data lost. The UART on D7 may be *likely*: all it sends is a short `OK` again and again, too little to be sure. The other three are *confirmed*.
 
@@ -152,23 +166,26 @@ How sure a bus is shows as one of three:
 | likely | It looks like that protocol, but there is not enough to be sure (a short recording, few frames) |
 | ambiguous | Another reading fits as well |
 
-A click on a row of the summary takes the waveform and the results there.
+A click on a bus takes the waveform and the results list there, and the details show the bus.
 
 ### 6.2 Reading what it carries
 
 - **Results**: what was decoded (frames, bytes, characters) in time order. Choosing a row moves the waveform there.
 - **Waveform**: under each bus's data line, what was decoded, what it carries first (I2C's transactions, a UART's text lines and bytes) and how it was framed below (START/STOP, each data line's words, frames; *Layers shown of each bus* sets how many). An event at an instant (I2C's START, repeated START, STOP) is a pin-shaped mark of the same width at every zoom, its name beside it where there is room; marks too close to tell apart become one block with their count. A channel's name says what the analysis read on it (`SCLK (SPI CLK)`; `SCL (I2C)` where the name already says the role; `?` after a reading only likely). Hold the pointer over a channel's name for what is known of it (its bus, role and speed - a UART's baud, an SPI clock's or an I2C SCL's rate -, its changes), over a layer's name for what its items are, over an item for its times; the time under the pointer is written in the ruler. The wheel zooms, a drag moves it, the F key shows all.
-- **Buses found**: each bus in detail, with the buttons that change how it is read.
-- **Measure**: the time, period, pulse width and so on where the pointer is.
+- **Details**: what is chosen. A bus: its channels, its speed, how sure the reading is and why, the buttons that change how it is read. A channel (press its name beside the waveform): its frequency, pulse width and duty, its colour and name. Whatever is chosen, the pulse under the pointer and what lies between the cursors are measured there.
+- **Find**: words in what was read, errors, edges, short pulses, a pattern over several channels, the markers.
+- **Measure**: the measurements table, every period of a line, the delay between lines, another recording to compare, the analog tools. Their tables and pictures open under the waveform.
+
+A channel keeps the name it was captured by, with the role found beside it: `D3 (SPI CLK)`. To change the name itself, press *Name the channels so* in a bus's details for the names of its roles (`SCL`, `SDA`, ...), or type one in the channel's details.
 
 ### 6.3 When it does not read well
 
-WireSkein does not fill in with a guess: the summary says what it could not read, and why.
+WireSkein does not fill in with a guess: the results say what it could not read, and why.
 
 - **The rate fell short**: it gives the rate needed. *Capture again at this rate* puts that rate in the capture's settings.
 - **Much noise**: it names the channels with many glitches or much ringing. Shorten the wires, run GND close by.
 - **Data lost**: a capture that lost data on the way is a failure; what came is kept. Take fewer channels or a lower rate, or lighten the PC's load, and capture again.
-- **Read as another protocol**: in *Buses found*, *Not this* on the bus analyzes again without that reading. *It is…* lets you give the protocol, channels and baud rate by hand. *One bus* makes the channels chosen one bus. What you give stays in the recording, and *Use for the next capture* puts it in the capture's *What to measure*.
+- **Read as another protocol**: choose the bus in *Results*; *Not this bus* in its details analyzes again without that reading. *Correct it…* lets you give the protocol, channels and baud rate by hand. *One bus* makes its channels one bus. What you give stays in the recording, and *Use for the next capture* puts it in the capture's *Buses to look for*.
 
 ### 6.4 Saving
 
@@ -176,7 +193,7 @@ WireSkein does not fill in with a guess: the summary says what it could not read
 
 ## 7. Next steps
 
-- **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is (export it from *Presets*, then `wireskein-rs capture --preset FILE -o OUT.wireskein`: what to measure and the pass conditions too, exit 1 when they fail). In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
+- **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is (export it from *Presets*, then `wireskein-rs capture --preset FILE -o OUT.wireskein`: the buses given and the pass conditions too, exit 1 when they fail). In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
 - **Having an AI agent use it**: through the MCP server (`wireskein mcp`) or the desktop app's local API, an AI agent captures, analyzes and checks. → [WireSkein for AI agents](ai-guide.md)
 - **Pass or fail in tests**: write what the wire should show (a 1 kHz square wave, an I2C write to 0x42) and check the recording against it. → [Testing with captures](capture-test-guide.md)
 - **A protocol of your own**: add your own frames on UART and the like with a definition file. → [Protocols of your own](protocols.md)

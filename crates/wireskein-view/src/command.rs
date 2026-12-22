@@ -90,6 +90,8 @@ pub enum UiAction {
     AddTerminal,
     /// the settings of the analysis (the definitions directories: `Command::SetDefinitions`)
     AnalysisSettings,
+    /// the app's settings (its language, theme, devices, keys)
+    Settings,
     /// the summary of the results brought forward (`summary`)
     ShowSummary,
     /// the recording held in memory (a capture's) saved: the frontend asks where (`CaptureCmd::Save`), at its first
@@ -402,6 +404,9 @@ pub enum Command {
         from: Option<ListId>,
     },
     ClearItem,
+    /// what is chosen, for the place that shows the details of one thing (`detail::Subject`): a channel by a click on
+    /// its name, a bus in the results; the other commands choose what they act on (`Session::subject`)
+    Choose(crate::detail::Subject),
     NextError,
     PrevError,
 
@@ -555,6 +560,9 @@ pub enum Command {
         key: String,
         name: Option<String>,
     },
+    /// a claim's lines named by their roles in it ("SCL", "SDA"; one taken already with a number after it), as
+    /// `RenameChannel` names them: asked for, never done by itself (the names recorded are the default)
+    NameByRoles(usize),
     SetChannelColor {
         key: String,
         color: Rgba,
@@ -901,6 +909,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
         Some("Ctrl+Shift+P"),
     ),
     c("app.keys", "Show keys", "キー割り当てを表示", Some("?")),
+    c("app.settings", "Settings…", "設定…", Some("Ctrl+,")),
     c("app.open", "Open a recording…", "記録を開く…", Some("Ctrl+O")),
     c("app.save", "Save", "保存", Some("Ctrl+S")),
     c("app.summary", "Summary of the results", "結果の要約", None),

@@ -30,6 +30,7 @@ fn harness() -> Harness<'static, App> {
     let [_, r] = t.split_right(egui_dock::NodeIndex::root(), 0.4, rest);
     let [_, r] = t.split_below(r, 0.34, b);
     t.split_below(r, 0.5, c);
+    app.u.fixed = false;
     app.dock = d;
     let mut h = Harness::builder()
         .with_size(egui::vec2(1600.0, 1000.0))

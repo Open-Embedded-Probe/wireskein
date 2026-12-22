@@ -586,7 +586,7 @@ An AI agent works the loop as a person does on the command line: it runs `analyz
   ```
 
   Where `wireskein` is in a virtual environment, give its full path as `command`.
-- **The desktop app, to look over its shoulder.** `wireskein-gui --listen` (or File → "Serve the local API") serves the app's local API on 127.0.0.1 with a token written to a file only you can read ([interface](interface.md) §7.1). The agent then sees the tab you see, its claims and measurements, puts markers on what it found, and takes screenshots; Python's `wireskein.gui_remote` speaks the same API.
+- **The desktop app, to look over its shoulder.** `wireskein-gui --listen` (or Settings → "Automation API") serves the app's local API on 127.0.0.1 with a token written to a file only you can read ([interface](interface.md) §7.1). The agent then sees the tab you see, its claims and measurements, puts markers on what it found, and takes screenshots; Python's `wireskein.gui_remote` speaks the same API.
 
 Capturing drives your hardware, so keep it in your scripts: the server's file tools do not capture (through the desktop app, `gui_command` can run the app's `capture.start`, as you would there). How an agent should read the documents economically (which layers, which windows, how to follow up) is in the [guide for AI agents](ai-guide.md).
 

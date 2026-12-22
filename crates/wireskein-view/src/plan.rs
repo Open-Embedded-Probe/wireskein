@@ -205,17 +205,24 @@ pub fn set_name(s: &mut Settings, bus: usize, role: &str, name: Option<String>) 
     if let Some(n) = name {
         b.names.push((role.to_string(), n));
     }
-    // the names the app gave the buses' lines given back, then given again in the buses' order (TX and RX swapped
-    // come out TX and RX, not RX2; a name the user gave stays)
+    // the names by role given back, then given again in the buses' order with this line's (TX and RX swapped come out
+    // TX and RX, not RX2; a name the user gave stays, a line not named by its role keeps its id)
+    let mut named: Vec<String> = s.buses[bus]
+        .pins
+        .iter()
+        .filter(|(r, _)| r == role)
+        .map(|(_, l)| l.clone())
+        .collect();
     for (id, _, _) in taken(s) {
         if let Some(l) = s.lines.iter_mut().find(|l| l.id == id)
             && l.name != l.id
             && is_role_name(&l.name)
         {
             l.name = l.id.clone();
+            named.push(id);
         }
     }
-    apply_pins(s);
+    name_lines(s, &named);
     Ok(())
 }
 
@@ -301,9 +308,26 @@ fn unique_name(s: &Settings, id: &str, base: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Each line a bus takes turned on and named by its role, unless the user named it (its name is not its id).
+/// Each line a bus takes turned on. Its name stays as it is (the device's id by default): named by its role only when
+/// asked (`name_by_roles`).
 pub fn apply_pins(s: &mut Settings) {
-    for (id, bus, role) in taken(s) {
+    for (id, _, _) in taken(s) {
+        if let Some(l) = s.lines.iter_mut().find(|l| l.id == id) {
+            l.on = true;
+        }
+    }
+}
+
+/// Each line a bus takes named by its role (`CaptureCmd::NameByRoles`), unless the user named it (its name is not its
+/// id).
+pub fn name_by_roles(s: &mut Settings) {
+    let all: Vec<String> = taken(s).into_iter().map(|t| t.0).collect();
+    name_lines(s, &all);
+}
+
+/// The lines `ids` a bus takes turned on and named by their roles, unless the user named them.
+fn name_lines(s: &mut Settings, ids: &[String]) {
+    for (id, bus, role) in taken(s).into_iter().filter(|t| ids.contains(&t.0)) {
         let base = base_name(s, bus, &role);
         let name = unique_name(s, &id, &base);
         if let Some(l) = s.lines.iter_mut().find(|l| l.id == id) {
@@ -315,8 +339,7 @@ pub fn apply_pins(s: &mut Settings) {
     }
 }
 
-/// A bus added: its roles given the first free lines in the device's order (a line no bus takes), turned on and
-/// named; a role left without one when none is free (the form says so). Its index.
+/// A bus added: its roles given the first free lines in the device's order (a line no bus takes), turned on; a role left without one when none is free (the form says so). Its index.
 pub fn add_bus(s: &mut Settings, protocol_name: &str, speed: Option<f64>) -> Result<usize, String> {
     if protocol(protocol_name).is_none() {
         return Err(format!("no protocol {protocol_name}"));
@@ -460,6 +483,36 @@ pub fn problem(s: &Settings, lang: Lang) -> Option<String> {
         }
     }
     None
+}
+
+/// What is given beyond the channels, in a line ("SPI, I2C given · 8 named · 2 conditions"), so that what was given
+/// last time is seen without opening it; None: nothing.
+pub fn given(s: &Settings, lang: Lang) -> Option<String> {
+    let t = |k: &'static str| tr(k, lang);
+    let mut out = vec![];
+    if !s.buses.is_empty() {
+        let mut names: Vec<String> = vec![];
+        for b in &s.buses {
+            let n = crate::lane_info::protocol_name(&b.protocol);
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        out.push(fill(t("cap.given_buses"), &[("what", names.join(t("results.and")))]));
+    }
+    let named = s
+        .lines
+        .iter()
+        .chain(&s.analog)
+        .filter(|l| !l.name.trim().is_empty() && l.name != l.id)
+        .count();
+    let conditions = Conditions::KEYS.iter().filter(|k| s.conditions.get(k)).count();
+    for (n, k) in [(named, "cap.given_names"), (conditions, "cap.given_conditions")] {
+        if n > 0 {
+            out.push(fill(t(k), &[("n", n.to_string())]));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" · "))
 }
 
 /// The rate the buses want (10 / T of the fastest), Hz; None when no bus has a speed.
@@ -707,11 +760,17 @@ mod tests {
             [("scl".into(), "D0".into()), ("sda".into(), "D1".into())]
         );
         assert_eq!(s.buses[1].pins[0].1, "D2");
-        let names: Vec<&str> = s.lines.iter().take(4).map(|l| l.name.as_str()).collect();
+        let ids = |s: &Settings| s.lines.iter().take(4).map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&s), ["D0", "D1", "D2", "D3"], "named only when asked");
+        name_by_roles(&mut s);
+        let names = ids(&s);
         assert_eq!(names, ["SCL", "SDA", "SCL2", "SDA2"]);
         assert!(s.lines[..4].iter().all(|l| l.on) && !s.lines[4].on);
         add_bus(&mut s, "uart", Some(9600.0)).unwrap();
+        assert_eq!(s.lines[4].name, "D4");
+        name_by_roles(&mut s);
         assert_eq!(s.lines[4].name, "TX");
+        assert_eq!(given(&s, Lang::En).unwrap(), "I2C, UART given · 5 named");
         // taken out: the names given back, the lines still taken
         remove_bus(&mut s, 1).unwrap();
         assert_eq!(s.lines[2].name, "D2");
@@ -729,7 +788,7 @@ mod tests {
             buses: demo_buses(),
             ..Default::default()
         };
-        apply_pins(&mut s);
+        name_by_roles(&mut s);
         // I2C at 100 kHz: T 5 us, 2 MS/s; the UART at 115200: 1.152 MS/s
         assert!((wanted_rate(&s).unwrap() - 2e6).abs() < 1.0);
         let steps = crate::capture::rate_steps(200_000_000);
@@ -754,7 +813,7 @@ mod tests {
             buses: demo_buses(),
             ..Default::default()
         };
-        apply_pins(&mut s);
+        name_by_roles(&mut s);
         let h = hints(&s);
         assert_eq!(h.len(), 4);
         let v = crate::hints::analyze_hints(&h, &[]);

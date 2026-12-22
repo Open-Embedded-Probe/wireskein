@@ -316,8 +316,8 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     assert_eq!(parked.s.doc.as_ref().unwrap().lines.len(), 4);
     assert_eq!(app.s.doc.as_ref().unwrap().lines.len(), 3);
     let _ = h.get_by_label("Back into the main window");
-    // drawn from its own parts frame after frame, never brought to the front for it: its status line (its own
-    // recording's 4 lines, the main one's 3), its prompt kept and drawn
+    // drawn from its own parts frame after frame, never brought to the front for it: its status line, its prompt
+    // kept and drawn
     let swaps = h.state().swaps;
     h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = Some(wireskein_gui::app::Prompt::Save {
         what: wireskein_gui::app::SaveWhat::Text { text: "x".into() },
@@ -326,16 +326,17 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     h.run_steps(3);
     assert_eq!(h.state().swaps, swaps);
     assert!(
-        h.query_all_by_label_contains(" · 4 · ").count() >= 1,
-        "the window's status line"
-    );
-    assert!(
-        h.query_all_by_label_contains(" · 3 · ").count() >= 1,
-        "the main window's status line"
+        h.query_all_by_label(wireskein_view::text::tr("status.no_device", h.state().s.lang))
+            .count()
+            >= 2,
+        "the window's status line beside the main one's"
     );
     assert!(h.state().tabs[0].parked.as_ref().unwrap().ui.prompt.is_some());
     assert!(h.state().t.prompt.is_none());
-    h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = None;
+    {
+        let ui = &mut h.state_mut().tabs[0].parked.as_mut().unwrap().ui;
+        (ui.prompt, ui.shell.settings) = (None, None);
+    }
     // what every tab shares, changed in the window's tab, carried into the one in front (and back again)
     let snap = h.state().s.snap;
     h.state_mut()
@@ -369,17 +370,16 @@ fn a_tab_drawn_in_a_window_of_its_own() {
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), "from its window");
     let _ = std::fs::remove_file(&saved);
     let wkey = h.state().tabs[0].key;
-    let main_settings = h.state().dock.find_tab(&Tab::AnalysisSettings).is_some();
     let ctx = egui::Context::default();
     for a in [UiAction::AnalysisSettings, UiAction::OpenFile, UiAction::ExportRange] {
         h.state_mut().action_at(0, Some(wkey), a, &ctx);
     }
     let app = h.state();
     let p = app.tabs[0].parked.as_ref().unwrap();
-    assert!(p.dock.find_tab(&Tab::AnalysisSettings).is_some());
+    assert_eq!(p.ui.shell.settings, Some(wireskein_gui::prefs::Page::Analysis));
     assert!(matches!(p.ui.prompt, Some(Prompt::Open { .. })));
     assert!(app.t.prompt.is_none());
-    assert_eq!(app.dock.find_tab(&Tab::AnalysisSettings).is_some(), main_settings);
+    assert_eq!(app.t.shell.settings, None);
     assert_eq!(app.swaps, swaps);
     h.state_mut().tabs[0].parked.as_mut().unwrap().ui.prompt = None;
     h.run_steps(2);

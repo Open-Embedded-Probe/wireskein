@@ -88,7 +88,7 @@ Python からは、どの Rust ドライバも `wireskein_core.capture_source(so
 
 `sigrok:`（`crates/wireskein-sources/src/sigrok.rs`、Python では `src/wireskein/sources/sigrok.py`）は、sigrok-cli のプログラムを別プロセスとして実行し、sigrok が対応する任意のデバイスから取り込みます。sigrok のものは何もリンクせず、そのコマンドラインと、それが書き出す `.sr` だけが取り決めのすべてです。PATH 上の `sigrok-cli`（なければ、インストーラが置く場所: Windows は Program Files の `sigrok\sigrok-cli`、macOS は Homebrew と MacPorts の `bin`、ほかに `~/.local/bin`）のほかに、特定の種類のデバイス向けにビルドされたフォーク（独自のドライバを持つメーカー版の libsigrok と、別の名前のコマンドライン。たとえば `wch-ch32h417-libusb` を持つ `u3logicanalyzer-cli`）をフルパスで追加できます。
 
-- デスクトップアプリでは、取り込みパネルの「デバイス」にある「sigrok-cli のプログラム」で、パスと名前（既定はファイル名）を入れて「追加」します。
+- デスクトップアプリでは、「設定」→「デバイス」で、パスと名前（既定はファイル名）を入れて「追加」します。
 - または、ツールのファイル `<config>/wireskein/sigrok-cli.json`（`WIRESKEIN_CONFIG_DIR` やポータブル版の `wireskein-config` があればその中）（アプリが書き込むもの: `{"tools": [{"name": "u3", "path": "/opt/U3LogicAnalyzer/u3logicanalyzer-cli"}]}`）か、`WIRESKEIN_SIGROK_CLI`（PATH と同じ区切り文字で並べ、それぞれ `NAME=PATH` か `PATH`）で指定します。
 
 コマンドライン、Python、アプリはどれも同じツールの設定を読みます。`--list`（とアプリのデバイス一覧）は、それぞれのツールでスキャンし、見つかったデバイスは `sigrok:SPEC?cli=NAME` になります。ソースは `sigrok:DRIVER[:KEY=VALUE...][?cli=NAME|PATH]` で、`cli` がなければ、ドライバ一覧（`-L`）に DRIVER を含む最初のツールを使います。デバイスの能力は `-d DRIVER --show` から読みます（チャンネル、サンプリングレート、トリガ、プリトリガのための capture ratio、`--threshold` のための `voltage_threshold` の段階）。取り込みはワンショットです（`--samples N`）。要求より少ないサンプルしか届かなければデータ欠落（取り込みは失敗し、届いた分は残す）になり、来ないトリガはタイムアウトになります。取り込みの `meta.probe` にはツールの名前（`sigrok_cli`）とコマンドラインを記録し、ホストのパスは記録しません。

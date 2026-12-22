@@ -49,13 +49,7 @@ fn settle(h: &mut Harness<'static, App>) {
 }
 
 fn front(h: &mut Harness<'static, App>, t: Tab) {
-    let app = h.state_mut();
-    if app.dock.find_tab(&t).is_none() {
-        app.dock.push_to_focused_leaf(t.clone());
-    }
-    if let Some(i) = app.dock.find_tab(&t) {
-        let _ = app.dock.set_active_tab(i);
-    }
+    h.state_mut().show_tab(t);
     h.run_steps(2);
 }
 
@@ -247,6 +241,7 @@ fn an_analog_trigger_searched_in_the_recording_its_hits_marked() {
     let mut d = egui_dock::DockState::new(vec![Tab::Wave(v)]);
     d.main_surface_mut()
         .split_right(egui_dock::NodeIndex::root(), 0.55, vec![Tab::Pattern]);
+    app.u.fixed = false;
     app.dock = d;
     let mut h = harness(app);
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
@@ -555,7 +550,7 @@ fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
         .actions
         .push(wireskein_view::command::UiAction::ShowAuto);
     h.run_steps(3);
-    assert!(h.state().dock.find_tab(&Tab::Auto).is_some());
+    assert!(h.state().shows(&Tab::Auto));
     // typed: a save, its action added with its button; a count that is not one from 1 refused, the form kept
     let pattern = dir.join("run-{n}.wireskein").to_string_lossy().to_string();
     h.state_mut().t.tools.auto = AutoForm {
@@ -728,6 +723,9 @@ fn a_finger_held_still_then_dragged_selects_a_range_and_held_on_opens_the_menu()
     let view = h.state().s.focus;
     let rect = *h.state().t.wave_rects.get(&view.0).expect("the waveform drawn");
     let p = rect.center();
+    // (zoomed in: all of it in view, there is nowhere to pan)
+    h.state_mut().s.apply(Command::ZoomIn).unwrap();
+    h.run_steps(2);
     let vp = |h: &Harness<'static, App>| h.state().s.view_by(view).unwrap().vp;
     let before = vp(&h);
     // held still 0.75 s (a step is 0.25 s), then dragged 200 px: a range from where it was pressed, the view as it was
@@ -780,7 +778,7 @@ fn a_finger_held_still_then_dragged_selects_a_range_and_held_on_opens_the_menu()
 }
 
 #[test]
-fn the_edit_menu_and_the_bar_undo_and_redo_by_name() {
+fn the_edit_menu_undoes_and_redoes_by_name() {
     let mut a = args();
     a.synth = Some(100_000);
     let mut h = harness(App::headless(a));
@@ -788,11 +786,10 @@ fn the_edit_menu_and_the_bar_undo_and_redo_by_name() {
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.run_steps(2);
     let markers = |h: &Harness<'static, App>| h.state().s.doc.as_ref().unwrap().markers.iter().count();
-    // nothing to undo: the menu's item and the bar's button there, off
+    // nothing to undo: the menu's item there, off
     h.get_by_label("Edit").click();
     h.run_steps(2);
-    assert!(h.get_by_label("Undo    Ctrl+Z").accesskit_node().is_disabled());
-    assert!(h.get_by_label("Undo").accesskit_node().is_disabled());
+    assert!(h.get_by_label_contains("Undo").accesskit_node().is_disabled());
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     h.state_mut()
@@ -804,19 +801,15 @@ fn the_edit_menu_and_the_bar_undo_and_redo_by_name() {
         .unwrap();
     h.run_steps(2);
     assert_eq!(markers(&h), 1);
-    // the menu names what it undoes
+    // the menu names what it undoes, and does again
     h.get_by_label("Edit").click();
     h.run_steps(2);
-    h.get_by_label("Undo: Add a marker    Ctrl+Z").click();
+    h.get_by_label_contains("Undo: Add a marker").click();
     h.run_steps(2);
     assert_eq!(markers(&h), 0);
     h.get_by_label("Edit").click();
     h.run_steps(2);
-    assert!(h.query_by_label("Redo: Add a marker    Ctrl+Shift+Z").is_some());
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    // the bar's button does it again
-    h.get_by_label("Redo").click();
+    h.get_by_label_contains("Redo: Add a marker").click();
     h.run_steps(2);
     assert_eq!(markers(&h), 1);
     assert_eq!(h.state().s.undo_name(), Some("Add a marker"));
@@ -1134,11 +1127,11 @@ fn two_fingers_moved_up_scroll_the_lanes_and_keep_the_time() {
 /// with what it is, one refused keeps the fields and says why under them, Edit brings one back; a new tab has them
 /// (every tab's, as the definitions directories), and the settings keep them.
 #[test]
-fn definitions_written_in_the_settings() {
+fn definitions_written_in_the_app() {
     let mut h = harness(App::headless(args()));
     settle(&mut h);
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
-    front(&mut h, Tab::AnalysisSettings);
+    front(&mut h, Tab::Drafts);
     press(&mut h, "Device pack");
     h.run_steps(2);
     assert_eq!(h.state().u.settings.draft_path, "devices/i2c/my/sensor.toml");
@@ -1182,7 +1175,7 @@ fn definitions_written_in_the_settings() {
     assert_eq!(h.state().config.drafts.len(), 2);
     // what may be written at the cursor (§18.148): a protocol's keys, one clicked put in with the cursor after it,
     // then the values of that key; the text coloured (its layout job's pieces)
-    front(&mut h, Tab::AnalysisSettings);
+    front(&mut h, Tab::Drafts);
     h.state_mut().u.settings.draft_path = "protocols/x.toml".into();
     h.state_mut().u.settings.draft_text = "fo".into();
     h.state_mut().u.settings.draft_cursor = Some(2);
@@ -1232,7 +1225,7 @@ fn definitions_written_in_the_settings() {
     }
     // in Japanese too
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
-    front(&mut h, Tab::AnalysisSettings);
+    front(&mut h, Tab::Drafts);
     h.run_steps(3);
     h.get_by_label("ここで書く");
     h.get_by_label("デバイス定義 MySensor (i2c)");
@@ -1242,7 +1235,7 @@ fn definitions_written_in_the_settings() {
 /// until a stream is asked for (no dialect of the user's), then the segments listed, one analysed (the segment said,
 /// its range shown) and the whole part again; the segments written out.
 #[test]
-fn marker_segments_in_the_settings() {
+fn marker_segments_beside_the_results() {
     use wireskein_view::drafts::MarkerStream;
     let mut r = wireskein_view::synth::Recorder::new(&[1]);
     let mut t = 5000;

@@ -15,6 +15,7 @@ use wireskein_view::ann::Status;
 use wireskein_view::bands::{BandKind, BandShape};
 use wireskein_view::callouts::CalloutId;
 use wireskein_view::command::{Command, Cursor, UiAction, ViewId};
+use wireskein_view::detail::Subject;
 use wireskein_view::layout::{LaneKind, RowKey};
 use wireskein_view::markers::MarkerId;
 use wireskein_view::overview::{MarkKind, SpanKind};
@@ -468,21 +469,24 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 }
             });
         crate::panels::read_as(ui, &r.response, tr("a11y.time_base"));
-        ui.separator();
-        let mut linked = v.linked;
-        if ui
-            .checkbox(&mut linked, tr("ui.linked"))
-            .on_hover_text(tr("ui.linked_tip"))
-            .changed()
-        {
-            cmds.push(Command::LinkView { view, linked });
-        }
-        if s.views.len() > 1 && ui.small_button("×").on_hover_text(tr("ui.close_view")).clicked() {
-            cmds.push(Command::CloseView(view));
+        // (with more than one view)
+        if s.views.len() > 1 {
+            ui.separator();
+            let mut linked = v.linked;
+            if ui
+                .checkbox(&mut linked, tr("ui.linked"))
+                .on_hover_text(tr("ui.linked_tip"))
+                .changed()
+            {
+                cmds.push(Command::LinkView { view, linked });
+            }
+            if ui.small_button("×").on_hover_text(tr("ui.close_view")).clicked() {
+                cmds.push(Command::CloseView(view));
+            }
         }
         ui.separator();
         crate::tools::span_field(ui, s, &mut cx.t.tools, view, &mut cmds);
-        if let Some(d) = &s.doc {
+        if s.doc.is_some() {
             let axis = s.axis();
             ui.label(
                 egui::RichText::new(format!(
@@ -496,9 +500,6 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             if let Some(dl) = axis.date_label(v.vp.t0) {
                 ui.label(egui::RichText::new(dl).color(cx.u.pal.dim).small());
             }
-            if d.failed() {
-                ui.label(egui::RichText::new(tr("doc.lost")).color(cx.u.pal.fail).small());
-            }
         }
     });
     for c in cmds {
@@ -509,11 +510,11 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
 /// A waveform view's panel.
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     let t_start = Instant::now();
-    bar(ui, cx, view);
     if cx.s.doc.is_none() {
         crate::panels::nothing_open(ui, cx);
         return;
     }
+    bar(ui, cx, view);
     let pal = cx.u.pal;
     let avail = ui.available_rect_before_wrap();
     let (resp, painter) = ui.allocate_painter(avail.size(), Sense::click_and_drag());
@@ -1124,6 +1125,7 @@ fn draw_lanes(
     let mut n_shapes = 0;
     let s = &*cx.s;
     let analysis = s.analysis();
+    let subject = s.subject();
     for (li, l) in scene.lanes.iter().enumerate() {
         let y0 = base_y + l.y;
         let h = l.lane.height;
@@ -1140,6 +1142,23 @@ fn draw_lanes(
             )
         {
             rect_x(&mut alt, lr.left(), lr.right(), lr.top(), lr.bottom(), pal.lane_alt);
+        }
+        // what is chosen (its details shown): the channel, or a bus's lanes
+        let chosen = match (&subject, &l.lane.kind) {
+            (Subject::Channel(k), kind) => matches!(row_key(s, kind), Some(RowKey::Channel(c)) if c == *k),
+            (Subject::Bus(i), LaneKind::Ann { claim, .. }) => claim == i,
+            _ => false,
+        };
+        if chosen {
+            rect_x(&mut alt, lr.left(), plot_l - 2.0, lr.top(), lr.bottom(), pal.on);
+            rect_x(
+                &mut alt,
+                plot_l,
+                lr.right(),
+                lr.top(),
+                lr.bottom(),
+                pal.on.gamma_multiply(0.35),
+            );
         }
         // the label
         match (&l.lane.kind, &l.content) {
@@ -1896,7 +1915,7 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     keys.push(k);
                 }
                 cx.run(Command::PickChannels { keys });
-            } else if let Some(lane) = lane
+            } else if let Some(lane) = &lane
                 && let LaneKind::Group(id) = lane.kind
             {
                 let collapsed = cx.s.layout.groups.iter().any(|g| g.id == id && g.collapsed);
@@ -1904,6 +1923,24 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     id,
                     collapsed: !collapsed,
                 });
+            } else if let Some(lane) = lane {
+                // a name clicked: the channel or the bus chosen, its details shown
+                let what = match &lane.kind {
+                    LaneKind::Ann { claim, .. } => Some(Subject::Bus(*claim)),
+                    k => match row_key(cx.s, k) {
+                        Some(RowKey::Channel(k)) => Some(Subject::Channel(k)),
+                        _ => None,
+                    },
+                };
+                match what {
+                    Some(Subject::Channel(k)) => {
+                        cx.run(Command::PickChannels { keys: vec![k] });
+                    }
+                    Some(w) => {
+                        cx.run(Command::Choose(w));
+                    }
+                    None => {}
+                }
             }
         } else if in_plot(p)
             && resp.double_clicked()
@@ -1957,9 +1994,9 @@ fn grab_at(cx: &Ctx, vp: &Viewport, x: f32) -> Option<Grab> {
 }
 
 /// Where a row dropped at y (of the lanes) goes in the layout's order.
-/// Whether a lane is a channel picked (`Session::picked`).
+/// Whether a lane is a channel picked with others (`Session::picked`; one alone is the one chosen).
 fn picked(s: &Session, k: &LaneKind) -> bool {
-    matches!(row_key(s, k), Some(RowKey::Channel(c)) if s.picked.contains(&c))
+    s.picked.len() > 1 && matches!(row_key(s, k), Some(RowKey::Channel(c)) if s.picked.contains(&c))
 }
 
 fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {

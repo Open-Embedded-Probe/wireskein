@@ -144,7 +144,6 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
     let axis = cx.s.axis();
     let hz = d.tick_hz;
     let pal = cx.u.pal;
-    heading(ui, tr(cx, "ui.pointer"));
     match cx.s.hover_pulse() {
         Some(p) => {
             egui::Grid::new("pulse").num_columns(2).striped(true).show(ui, |ui| {
@@ -307,7 +306,10 @@ pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
         Tab::Auto => crate::auto::show(ui, cx),
         Tab::Summary => crate::summary::show(ui, cx),
         Tab::Terminal(x) => crate::steer::terminal(ui, cx, *x),
-        Tab::AnalysisSettings => crate::steer::settings(ui, cx),
+        Tab::AnalysisSettings => crate::steer::analyzed(ui, cx),
+        Tab::Tools => tools_list(ui, cx),
+        Tab::Detail => crate::detail::show(ui, cx),
+        Tab::Drafts => crate::steer::drafts(ui, cx),
         Tab::Wave(_) | Tab::List(_) => {}
     }
 }
@@ -334,7 +336,8 @@ fn compare(ui: &mut egui::Ui, cx: &mut Ctx) {
     ui.label(RichText::new(t("ref.hint")).color(pal.dim).small());
     ui.horizontal(|ui| {
         let f = &mut cx.t.compare;
-        let r = ui.add(egui::TextEdit::singleline(&mut f.path).desired_width(260.0));
+        let w = (ui.available_width() - if cx.u.dialogs { 130.0 } else { 60.0 }).clamp(80.0, 420.0);
+        let r = ui.add(egui::TextEdit::singleline(&mut f.path).desired_width(w));
         read_as(ui, &r, t("a11y.compare_path"));
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if cx.u.dialogs
@@ -585,7 +588,7 @@ fn differences(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<Command>) {
     ui.horizontal(|ui| {
         let n = d.items.len();
         let at = cx.s.difference.map(|i| format!("{} / ", i + 1)).unwrap_or_default();
-        ui.label(RichText::new(format!("{at}{n}")).color(pal.warn).strong());
+        ui.label(RichText::new(format!("{at}{n}")).color(pal.alert).strong());
         if d.truncated {
             ui.label(RichText::new(t("ref.diffs_more")).color(pal.dim).small());
         }
@@ -661,7 +664,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
     let ms: Vec<_> = d.markers.iter().cloned().collect();
     for m in ms {
         ui.push_id(m.id.0, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let mut c = m.color.map(rgba).unwrap_or(cx.u.pal.marker);
                 if ui.color_edit_button_srgba(&mut c).changed() {
                     cmds.push(Command::SetMarkerColor {
@@ -744,7 +747,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
     let cs: Vec<_> = d.callouts.iter().cloned().collect();
     for c in cs {
         ui.push_id(("callout", c.id.0), |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let mut col = c.color.map(rgba).unwrap_or(cx.u.pal.accent);
                 let r = ui.color_edit_button_srgba(&mut col);
                 read_as(ui, &r, tr(cx, "ui.callout_color"));
@@ -806,7 +809,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
             });
             // its other arrows: where each points, taken away
             for (k, m) in c.more.iter().enumerate() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add_space(16.0);
                     // its colour (the callout's until one is chosen)
                     let mut mc = m.color.or(c.color).map(rgba).unwrap_or(cx.u.pal.accent);
@@ -866,293 +869,82 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
+/// "Channels": a row for each, in the waveform's order - shown or not, its colour, its name with the role found -
+/// dragged by its handle to its place; a click chooses it (its details: its name, colour, scale), Ctrl+click several,
+/// moved, grouped or read as a bus together. Under them how the decoded values are shown.
 fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
+    use crate::look;
+    let pal = cx.u.pal;
+    look::title(ui, tr(cx, "side.channels"));
     if cx.s.doc.is_none() {
-        ui.label(tr(cx, "doc.none"));
+        look::hint(ui, &pal, tr(cx, "doc.none"));
         return;
     }
     let mut cmds = vec![];
     let layout = cx.s.layout.clone();
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.radix"));
-        for r in Radix::ALL {
-            if ui.selectable_label(layout.radix == r, tr(cx, r.text_key())).clicked() {
-                cmds.push(Command::SetRadix(r));
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.ann_layers"));
-        let mut n = layout.ann_layers;
-        if ui.add(egui::DragValue::new(&mut n).range(0..=8)).changed() {
-            cmds.push(Command::SetAnnLayers(n));
-        }
-    });
-    // the lines as CSV at a row every so often: typed, sent when the field is left
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.csv_every"));
-        let gid = egui::Id::unique("csv-every");
-        let cur = cx.s.csv_every.map(wireskein_view::time::fmt_time).unwrap_or_default();
-        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
-        let r = ui
-            .add(
-                egui::TextEdit::singleline(&mut text)
-                    .hint_text("1 ms")
-                    .desired_width(72.0),
-            )
-            .on_hover_text(tr(cx, "ui.csv_every_hint"));
-        read_as(ui, &r, tr(cx, "ui.csv_every"));
-        if r.changed() {
-            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
-        }
-        if r.lost_focus() {
-            ui.data_mut(|d| d.remove::<String>(gid));
-            if text.trim() != cur {
-                cmds.push(Command::SetCsvEvery { every: text });
-            }
-        }
-    });
-    ui.label(RichText::new(tr(cx, "ui.channels_hint")).color(cx.u.pal.dim).small());
-    ui.separator();
-    // the channels picked are the session's (Ctrl+click on a name beside the waves picks too)
-    let mut sel: Vec<String> = cx.s.picked.clone();
-    let n_rows = layout.order.len();
+    let picked = cx.s.picked.clone();
+    look::hint(ui, &pal, tr(cx, "channels.hint"));
+    ui.add_space(4.0);
     // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower);
     // a picked line takes the other picked lines with it
     let mut drop: Option<(RowKey, Option<RowKey>)> = None;
+    let chosen = cx.s.subject();
     for (i, row) in layout.order.iter().enumerate() {
         let line = ui.push_id(i, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
                 let handle = ui
-                    .add(egui::Label::new("↕").sense(egui::Sense::drag()))
+                    .add(egui::Label::new(RichText::new("↕").color(pal.dim)).sense(egui::Sense::drag()))
                     .on_hover_text(tr(cx, "ui.drag_row"));
                 handle.dnd_set_drag_payload(row.clone());
-                if ui.small_button("▲").clicked() && i > 0 {
-                    cmds.push(Command::MoveRow {
-                        row: row.clone(),
-                        to: i - 1,
-                    });
-                }
-                if ui.small_button("▼").clicked() && i + 1 < n_rows {
-                    cmds.push(Command::MoveRow {
-                        row: row.clone(),
-                        to: i + 1,
-                    });
-                }
                 match row {
                     RowKey::Channel(k) => {
                         let Some(c) = layout.style(k) else { return };
-                        let mut on = sel.contains(k);
-                        let r = ui.checkbox(&mut on, "");
-                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.picked")));
-                        if r.changed() {
-                            sel.retain(|x| x != k);
-                            if on {
-                                sel.push(k.clone());
-                            }
-                        }
-                        let mut col = rgba(c.color);
-                        if ui.color_edit_button_srgba(&mut col).changed() {
-                            cmds.push(Command::SetChannelColor {
-                                key: k.clone(),
-                                color: to_rgba(col),
-                            });
-                        }
-                        let mut name = c.label.clone().unwrap_or_default();
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut name)
-                                .hint_text(k.as_str())
-                                .desired_width(110.0),
-                        );
-                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.math_name")));
-                        if r.changed() {
-                            cmds.push(Command::RenameChannel {
-                                key: k.clone(),
-                                name: Some(name),
-                            });
-                        }
-                        let mut h = c.height;
-                        if ui
-                            .add(egui::DragValue::new(&mut h).range(8.0..=600.0).suffix(" px"))
-                            .on_hover_text(tr(cx, "ui.height"))
-                            .changed()
-                        {
-                            cmds.push(Command::SetChannelHeight {
-                                key: k.clone(),
-                                height: h,
-                            });
-                        }
-                        // the glitch filter (display only), or an analog line's vertical scale: typed, sent when
-                        // the field is left
-                        let gid = egui::Id::unique(("glitch", k.as_str()));
-                        let (cur, hint, tip) = if c.analog {
-                            (
-                                c.range.map(wireskein_view::layout::range_text).unwrap_or_default(),
-                                "ui.analog_range_short",
-                                format!("{}: {}", tr(cx, "ui.analog_range"), tr(cx, "ui.analog_range_hint")),
-                            )
-                        } else {
-                            (
-                                c.glitch_s.map(wireskein_view::time::fmt_time).unwrap_or_default(),
-                                "ui.glitch_short",
-                                format!("{}: {}", tr(cx, "ui.glitch"), tr(cx, "ui.glitch_hint")),
-                            )
-                        };
-                        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
-                        let r = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut text)
-                                    .hint_text(tr(cx, hint))
-                                    .desired_width(64.0),
-                            )
-                            .on_hover_text(tip);
-                        read_as(ui, &r, format!("{} {k}", tr(cx, hint)));
-                        if r.changed() {
-                            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
-                        }
-                        if r.lost_focus() {
-                            ui.data_mut(|d| d.remove::<String>(gid));
-                            if text.trim() != cur {
-                                cmds.push(if c.analog {
-                                    Command::SetAnalogRange {
-                                        key: k.clone(),
-                                        range: text,
-                                    }
-                                } else {
-                                    Command::SetGlitchFilter {
-                                        key: k.clone(),
-                                        width: text,
-                                    }
-                                });
-                            }
-                        }
-                        if c.analog
-                            && ui
-                                .small_button(tr(cx, "ui.analog_fit"))
-                                .on_hover_text(tr(cx, "ui.analog_fit_hint"))
-                                .clicked()
-                        {
-                            cmds.push(Command::FitAnalog { key: k.clone() });
-                        }
-                        if c.analog {
-                            // the probe's attenuation, an offset and the unit: typed, sent when the field is left
-                            let fields = [
-                                (
-                                    "probe",
-                                    c.probe.map(|v| format!("×{v}")),
-                                    "ui.analog_probe",
-                                    "ui.analog_probe_hint",
-                                ),
-                                (
-                                    "offset",
-                                    c.offset.map(|v| format!("{v:+}")),
-                                    "ui.analog_offset",
-                                    "ui.analog_offset_hint",
-                                ),
-                                ("unit", c.unit.clone(), "ui.analog_unit", "ui.analog_unit_hint"),
-                            ];
-                            for (what, cur, name, hint) in fields {
-                                let cur = cur.unwrap_or_default();
-                                let fid = egui::Id::unique((what, k.as_str()));
-                                let mut text: String = ui.data(|d| d.get_temp(fid)).unwrap_or_else(|| cur.clone());
-                                let r = ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut text)
-                                            .hint_text(tr(cx, name))
-                                            .desired_width(52.0),
-                                    )
-                                    .on_hover_text(format!("{}: {}", tr(cx, name), tr(cx, hint)));
-                                read_as(ui, &r, format!("{} {k}", tr(cx, name)));
-                                if r.changed() {
-                                    ui.data_mut(|d| d.insert_temp(fid, text.clone()));
-                                }
-                                if r.lost_focus() {
-                                    ui.data_mut(|d| d.remove::<String>(fid));
-                                    if text.trim() != cur {
-                                        let key = k.clone();
-                                        cmds.push(match what {
-                                            "probe" => Command::SetAnalogProbe { key, probe: text },
-                                            "offset" => Command::SetAnalogOffset { key, offset: text },
-                                            _ => Command::SetAnalogUnit { key, unit: text },
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        // a math line: its expression, typed, sent when the field is left (empty: let go)
-                        if let Some(m) = layout.math.iter().find(|m| m.name == *k) {
-                            ui.label("=");
-                            let mid = egui::Id::unique(("math", k.as_str()));
-                            let mut text: String = ui.data(|d| d.get_temp(mid)).unwrap_or_else(|| m.expr.clone());
-                            let r = ui
-                                .add(egui::TextEdit::singleline(&mut text).desired_width(110.0))
-                                .on_hover_text(format!("{}: {}", tr(cx, "ui.math"), tr(cx, "ui.math_hint")));
-                            read_as(ui, &r, format!("{} {k}", tr(cx, "ui.math")));
-                            if r.changed() {
-                                ui.data_mut(|d| d.insert_temp(mid, text.clone()));
-                            }
-                            if r.lost_focus() {
-                                ui.data_mut(|d| d.remove::<String>(mid));
-                                if text.trim() != m.expr {
-                                    cmds.push(Command::SetMath {
-                                        name: Some(k.clone()),
-                                        expr: text,
-                                    });
-                                }
-                            }
-                        }
-                        // a digital line made by a threshold: from an analog line (its line named as it is by
-                        // default), or the line made itself (the analog line it is from shown); typed, sent when the
-                        // field is left
-                        let made = layout.derived.iter().find(|x| x.name == *k);
-                        let own = wireskein_view::derived::Derived::default_name(k);
-                        let def = if c.analog {
-                            layout.derived.iter().find(|x| x.name == own && x.from == *k)
-                        } else {
-                            made
-                        };
-                        if c.analog || made.is_some() {
-                            if let (false, Some(x)) = (c.analog, made) {
-                                ui.label(RichText::new(format!("← {}", x.from)).color(cx.u.pal.dim))
-                                    .on_hover_text(tr(cx, "ui.derived_from"));
-                            }
-                            let cur = def.map(|x| x.threshold_text()).unwrap_or_default();
-                            let tid = egui::Id::unique(("threshold", k.as_str()));
-                            let mut text: String = ui.data(|d| d.get_temp(tid)).unwrap_or_else(|| cur.clone());
-                            let r = ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut text)
-                                        .hint_text(tr(cx, "ui.threshold"))
-                                        .desired_width(64.0),
-                                )
-                                .on_hover_text(format!("{}: {}", tr(cx, "ui.threshold"), tr(cx, "ui.threshold_hint")));
-                            if r.changed() {
-                                ui.data_mut(|d| d.insert_temp(tid, text.clone()));
-                            }
-                            if r.lost_focus() {
-                                ui.data_mut(|d| d.remove::<String>(tid));
-                                if text.trim() != cur {
-                                    cmds.push(Command::SetDerived {
-                                        name: Some(def.map(|x| x.name.clone()).unwrap_or(own)),
-                                        from: def.map(|x| x.from.clone()).unwrap_or_else(|| k.clone()),
-                                        threshold: text,
-                                    });
-                                }
-                            }
-                        }
                         let mut shown = !c.hidden;
-                        if ui.checkbox(&mut shown, tr(cx, "ui.shown")).changed() {
+                        let r = ui.checkbox(&mut shown, "").on_hover_text(tr(cx, "ui.shown"));
+                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.shown")));
+                        if r.changed() {
                             cmds.push(Command::HideChannel {
                                 key: k.clone(),
                                 hidden: !shown,
                             });
                         }
+                        let name = c.shown_name();
+                        let roles =
+                            cx.s.analysis()
+                                .map(|a| wireskein_view::lane_info::roles_of(a, k))
+                                .unwrap_or_default();
+                        let tag = wireskein_view::lane_info::tag(&roles, name);
+                        let on = chosen == wireskein_view::detail::Subject::Channel(k.clone());
+                        let r = look::Item {
+                            on: on || picked.len() > 1 && picked.contains(k),
+                            dot: Some(rgba(c.color)),
+                            bar: true,
+                            name,
+                            value: tag.trim_matches(['(', ')']),
+                            ..Default::default()
+                        }
+                        .show(ui, &pal);
+                        if r.clicked() {
+                            let mut keys = vec![];
+                            if ui.input(|i| i.modifiers.command) {
+                                keys = picked.clone();
+                                keys.retain(|x| x != k);
+                                if !picked.contains(k) {
+                                    keys.push(k.clone());
+                                }
+                            } else {
+                                keys.push(k.clone());
+                            }
+                            cmds.push(Command::PickChannels { keys });
+                        }
                     }
                     RowKey::Bus(id) => {
                         let Some(b) = layout.bus(*id) else { return };
-                        ui.label(RichText::new(format!("▣ {} [{}]", b.name, b.lines.join(" "))).strong());
-                        egui::ComboBox::from_id_salt(("bus-radix", id.0))
+                        ui.add(egui::Label::new(format!("▣ {} [{}]", b.name, b.lines.join(" "))).truncate());
+                        let r = egui::ComboBox::from_id_salt(("bus-radix", id.0))
                             .selected_text(tr(cx, b.radix.text_key()))
+                            .width(60.0)
                             .show_ui(ui, |ui| {
                                 for r in Radix::ALL {
                                     if ui.selectable_label(b.radix == r, tr(cx, r.text_key())).clicked() {
@@ -1160,7 +952,8 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                                     }
                                 }
                             });
-                        if ui.small_button("⊠").clicked() {
+                        read_as(ui, &r.response, tr(cx, "ui.radix"));
+                        if ui.small_button("×").on_hover_text(tr(cx, "ui.remove")).clicked() {
                             cmds.push(Command::RemoveBus(*id));
                         }
                     }
@@ -1173,7 +966,7 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             let upper = p.y < r.rect.center().y;
             let y = if upper { r.rect.top() } else { r.rect.bottom() };
             ui.painter()
-                .hline(r.rect.x_range(), y, egui::Stroke::new(2.0, cx.u.pal.accent));
+                .hline(r.rect.x_range(), y, egui::Stroke::new(2.0, pal.accent));
             if let Some(dragged) = r.dnd_release_payload::<RowKey>() {
                 let before = if upper {
                     Some(row.clone())
@@ -1186,58 +979,56 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
     if let Some((dragged, before)) = drop {
         let rows = match &dragged {
-            RowKey::Channel(k) if sel.contains(k) => sel.iter().map(|k| RowKey::Channel(k.clone())).collect(),
+            RowKey::Channel(k) if picked.contains(k) => picked.iter().map(|k| RowKey::Channel(k.clone())).collect(),
             _ => vec![dragged],
         };
         cmds.push(Command::MoveRowsBefore { rows, before });
     }
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(format!("{}: {}", tr(cx, "ui.picked"), sel.join(", ")));
-        // the picked lines moved together, a place at a time
-        for (up, glyph, tip) in [(true, "▲", "ui.picked_up"), (false, "▼", "ui.picked_down")] {
+    if !picked.is_empty() {
+        look::section(ui, &pal, tr(cx, "ui.picked"));
+        ui.label(picked.join(", "));
+        ui.horizontal_wrapped(|ui| {
+            // the picked lines moved together, a place at a time
+            for (up, glyph, tip) in [(true, "▲", "ui.picked_up"), (false, "▼", "ui.picked_down")] {
+                let r = ui.button(glyph).on_hover_text(tr(cx, tip));
+                read_as(ui, &r, tr(cx, tip));
+                if r.clicked() {
+                    cmds.push(Command::MoveChannels {
+                        keys: picked.clone(),
+                        up,
+                    });
+                }
+            }
+            if ui.button(tr(cx, "ui.make_group")).clicked() {
+                cmds.push(Command::AddGroup {
+                    name: format!("{} {}", tr(cx, "ui.group"), layout.groups.len() + 1),
+                    members: picked.clone(),
+                });
+            }
             if ui
-                .add_enabled(!sel.is_empty(), egui::Button::new(glyph).small())
-                .on_hover_text(tr(cx, tip))
+                .button(tr(cx, "ui.make_bus"))
+                .on_hover_text(tr(cx, "channels.make_bus_tip"))
                 .clicked()
             {
-                cmds.push(Command::MoveChannels { keys: sel.clone(), up });
+                cmds.push(Command::AddBus {
+                    name: format!("{} {}", tr(cx, "ui.bus"), layout.buses.len() + 1),
+                    lines: picked.clone(),
+                    radix: layout.radix,
+                });
             }
-        }
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new(tr(cx, "ui.make_group")))
-            .clicked()
-        {
-            cmds.push(Command::AddGroup {
-                name: format!("{} {}", tr(cx, "ui.group"), layout.groups.len() + 1),
-                members: sel.clone(),
-            });
-            sel.clear();
-        }
-        if ui
-            .add_enabled(!sel.is_empty(), egui::Button::new(tr(cx, "ui.make_bus")))
-            .on_hover_text(tr(cx, "ui.make_bus_tip"))
-            .clicked()
-        {
-            cmds.push(Command::AddBus {
-                name: format!("{} {}", tr(cx, "ui.bus"), layout.buses.len() + 1),
-                lines: sel.clone(),
-                radix: layout.radix,
-            });
-            sel.clear();
-        }
-        // the marked lines are one bus: a hint, the part read again
-        if ui
-            .add_enabled(sel.len() > 1, egui::Button::new(tr(cx, "ui.lines_one_bus")))
-            .on_hover_text(tr(cx, "ui.one_bus_tip"))
-            .clicked()
-        {
-            let mut lines = sel.clone();
-            lines.sort();
-            cmds.push(Command::AddHint(wireskein_view::hints::Hint::Group { lines }));
-            sel.clear();
-        }
-    });
+            // the picked lines are one bus: a hint, the part read again
+            if picked.len() > 1
+                && ui
+                    .button(tr(cx, "ui.one_bus"))
+                    .on_hover_text(tr(cx, "ui.one_bus_tip"))
+                    .clicked()
+            {
+                let mut lines = picked.clone();
+                lines.sort();
+                cmds.push(Command::AddHint(wireskein_view::hints::Hint::Group { lines }));
+            }
+        });
+    }
     // a math line added: its name (empty: M1, M2, ...) and expression; the fields emptied once it is made
     let (nid, eid) = (egui::Id::unique("math-new-name"), egui::Id::unique("math-new-expr"));
     let mut add_math = None;
@@ -1294,28 +1085,235 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                     collapsed: folded,
                 });
             }
-            if ui.small_button("⊠").clicked() {
+            if ui.small_button("×").clicked() {
                 cmds.push(Command::RemoveGroup(g.id));
             }
         });
     }
-    if sel != cx.s.picked {
-        cmds.insert(0, Command::PickChannels { keys: sel });
-    }
+    look::section(ui, &pal, tr(cx, "channels.values"));
+    ui.horizontal(|ui| {
+        ui.label(tr(cx, "ui.ann_layers"));
+        let mut n = layout.ann_layers;
+        let r = ui.add(egui::DragValue::new(&mut n).range(0..=8));
+        read_as(ui, &r, tr(cx, "ui.ann_layers"));
+        if r.changed() {
+            cmds.push(Command::SetAnnLayers(n));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr(cx, "ui.radix"));
+        let r = egui::ComboBox::from_id_salt("values-radix")
+            .selected_text(tr(cx, layout.radix.text_key()))
+            .width(80.0)
+            .show_ui(ui, |ui| {
+                for r in Radix::ALL {
+                    if ui.selectable_label(layout.radix == r, tr(cx, r.text_key())).clicked() {
+                        cmds.push(Command::SetRadix(r));
+                    }
+                }
+            });
+        read_as(ui, &r.response, tr(cx, "ui.radix"));
+    });
+    // the lines as CSV at a row every so often: typed, sent when the field is left
+    ui.horizontal(|ui| {
+        ui.label(tr(cx, "ui.csv_every"));
+        let gid = egui::Id::unique("csv-every");
+        let cur = cx.s.csv_every.map(wireskein_view::time::fmt_time).unwrap_or_default();
+        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text("1 ms")
+                    .desired_width(72.0),
+            )
+            .on_hover_text(tr(cx, "ui.csv_every_hint"));
+        read_as(ui, &r, tr(cx, "ui.csv_every"));
+        if r.changed() {
+            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(gid));
+            if text.trim() != cur {
+                cmds.push(Command::SetCsvEvery { every: text });
+            }
+        }
+    });
     for c in cmds {
         cx.run(c);
     }
 }
 
-/// The buses the analysis found, each with its confidence: what made it doubtful, its layers, its lines; then the
-/// compared recording's, under its name (a list of their own).
+/// A field typed and sent when it is left: `cur` its value as it is, `hint` what an empty one means. What was typed,
+/// once it is left with something else in it.
+fn typed(ui: &mut egui::Ui, id: egui::Id, name: &str, cur: &str, hint: &str, tip: &str) -> Option<String> {
+    let mut out = None;
+    ui.label(RichText::new(name).weak()).on_hover_text(tip);
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| cur.to_string());
+    let r = ui
+        .add(
+            egui::TextEdit::singleline(&mut text)
+                .hint_text(hint)
+                .desired_width(130.0),
+        )
+        .on_hover_text(tip);
+    read_as(ui, &r, name);
+    if r.changed() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    }
+    if r.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        if text.trim() != cur {
+            out = Some(text);
+        }
+    }
+    ui.end_row();
+    out
+}
+
+/// How a channel is drawn and read, field by field (its details): its lane's height, the glitch filter or the
+/// vertical scale, an analog line's probe, offset and unit, a math line's expression, the threshold that makes a
+/// digital line.
+pub(crate) fn channel_fields(ui: &mut egui::Ui, cx: &mut Ctx, k: &str) {
+    let layout = cx.s.layout.clone();
+    let Some(c) = layout.style(k) else { return };
+    let mut cmds = vec![];
+    let key = k.to_string();
+    let id = |what: &str| egui::Id::unique(("field", what, k));
+    egui::Grid::new(("fields", k)).num_columns(2).show(ui, |ui| {
+        ui.label(RichText::new(tr(cx, "ui.height")).weak());
+        let mut h = c.height;
+        let r = ui.add(egui::DragValue::new(&mut h).range(8.0..=600.0).suffix(" px"));
+        read_as(ui, &r, tr(cx, "ui.height"));
+        if r.changed() {
+            cmds.push(Command::SetChannelHeight {
+                key: key.clone(),
+                height: h,
+            });
+        }
+        ui.end_row();
+        if !c.analog {
+            let cur = c.glitch_s.map(wireskein_view::time::fmt_time).unwrap_or_default();
+            let (name, tip) = (tr(cx, "ui.glitch"), tr(cx, "ui.glitch_hint"));
+            if let Some(width) = typed(ui, id("glitch"), name, &cur, "50ns", tip) {
+                cmds.push(Command::SetGlitchFilter {
+                    key: key.clone(),
+                    width,
+                });
+            }
+        } else {
+            let cur = c.range.map(wireskein_view::layout::range_text).unwrap_or_default();
+            if let Some(range) = typed(
+                ui,
+                id("range"),
+                tr(cx, "ui.analog_range"),
+                &cur,
+                tr(cx, "ui.analog_range_short"),
+                tr(cx, "ui.analog_range_hint"),
+            ) {
+                cmds.push(Command::SetAnalogRange {
+                    key: key.clone(),
+                    range,
+                });
+            }
+            ui.label("");
+            if ui
+                .button(tr(cx, "ui.analog_fit"))
+                .on_hover_text(tr(cx, "ui.analog_fit_hint"))
+                .clicked()
+            {
+                cmds.push(Command::FitAnalog { key: key.clone() });
+            }
+            ui.end_row();
+            // the probe's attenuation, an offset and the unit
+            for (what, cur, hint, name, tip) in [
+                (
+                    "probe",
+                    c.probe.map(|v| format!("×{v}")),
+                    "×1",
+                    "ui.analog_probe",
+                    "ui.analog_probe_hint",
+                ),
+                (
+                    "offset",
+                    c.offset.map(|v| format!("{v:+}")),
+                    "0",
+                    "ui.analog_offset",
+                    "ui.analog_offset_hint",
+                ),
+                ("unit", c.unit.clone(), "V", "ui.analog_unit", "ui.analog_unit_hint"),
+            ] {
+                let cur = cur.unwrap_or_default();
+                if let Some(text) = typed(ui, id(what), tr(cx, name), &cur, hint, tr(cx, tip)) {
+                    let key = key.clone();
+                    cmds.push(match what {
+                        "probe" => Command::SetAnalogProbe { key, probe: text },
+                        "offset" => Command::SetAnalogOffset { key, offset: text },
+                        _ => Command::SetAnalogUnit { key, unit: text },
+                    });
+                }
+            }
+        }
+        // a math line: its expression (empty: let go)
+        if let Some(m) = layout.math.iter().find(|m| m.name == k)
+            && let Some(expr) = typed(
+                ui,
+                id("math"),
+                tr(cx, "ui.math"),
+                &m.expr,
+                "A0 - A1",
+                tr(cx, "ui.math_hint"),
+            )
+        {
+            cmds.push(Command::SetMath {
+                name: Some(key.clone()),
+                expr,
+            });
+        }
+        // a digital line made by a threshold: from an analog line (its line named as it is by default), or the line
+        // made itself (the analog line it is from said)
+        let made = layout.derived.iter().find(|x| x.name == k);
+        let own = wireskein_view::derived::Derived::default_name(k);
+        let def = if c.analog {
+            layout.derived.iter().find(|x| x.name == own && x.from == k)
+        } else {
+            made
+        };
+        if c.analog || made.is_some() {
+            let cur = def.map(|x| x.threshold_text()).unwrap_or_default();
+            let name = match made {
+                Some(x) if !c.analog => format!("{} ({})", tr(cx, "ui.threshold"), x.from),
+                _ => tr(cx, "ui.threshold").to_string(),
+            };
+            if let Some(threshold) = typed(ui, id("threshold"), &name, &cur, "1.65", tr(cx, "ui.threshold_hint")) {
+                cmds.push(Command::SetDerived {
+                    name: Some(def.map(|x| x.name.clone()).unwrap_or(own)),
+                    from: def.map(|x| x.from.clone()).unwrap_or_else(|| key.clone()),
+                    threshold,
+                });
+            }
+        }
+    });
+    for c in cmds {
+        cx.run(c);
+    }
+}
+
+/// The buses found alone (a dock's "Buses found", the automation API's `panel=claims`): as in the results.
 fn buses(ui: &mut egui::Ui, cx: &mut Ctx) {
-    own_buses(ui, cx);
-    reference_claims(ui, cx);
+    if cx.s.doc.is_none() {
+        ui.label(tr(cx, "doc.none"));
+        return;
+    }
+    let r = wireskein_view::results::Results::of(cx.s);
+    let mut cmds = vec![];
+    crate::summary::buses(ui, cx, &r, &mut cmds);
+    for c in cmds {
+        cx.run(c);
+    }
 }
 
 /// The compared recording's claims (its analysis, a job of its own): read only, but shown on the waveform or not.
-fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
+pub(crate) fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let Some(r) = cx.s.reference.as_ref() else { return };
     ui.separator();
@@ -1373,130 +1371,28 @@ fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
     }
 }
 
-fn own_buses(ui: &mut egui::Ui, cx: &mut Ctx) {
-    let pal = cx.u.pal;
-    if cx.s.doc.is_some() {
-        crate::steer::hint_chips(ui, cx);
-        ui.separator();
-    }
-    let Some(a) = cx.s.analysis() else {
-        let m = if cx.s.busy() {
-            "msg.analysing"
-        } else {
-            "msg.no_analysis"
-        };
-        ui.label(tr(cx, m));
-        return;
-    };
-    if let Some(e) = &a.error {
-        ui.colored_label(pal.fail, e);
-    }
-    if a.claims.is_empty() {
-        ui.label(tr(cx, "msg.no_claims"));
-    }
-    let mut cmds = vec![];
-    let hidden = cx.s.layout.hidden_claims.clone();
-    let mut acts = vec![];
-    let lang = cx.s.lang;
-    for (i, c) in a.claims.iter().enumerate() {
-        let conf = c.confidence();
-        ui.push_id(i, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter()
-                    .circle_filled(r.center(), 4.5, pal.verdict(c.verdict.status()));
-                ui.label(RichText::new(c.title()).strong());
-                let v = match &c.verdict {
-                    Verdict::Other(s) => s.clone(),
-                    v => tr(cx, v.text_key()).to_string(),
-                };
-                ui.label(RichText::new(format!("{v} · {:.2}", c.score)).color(pal.dim));
-            });
-            let mut flags = vec![];
-            for (n, k) in [
-                (conf.errors, "status.error"),
-                (conf.unread, "flag.unread"),
-                (conf.restored, "flag.restored"),
-                (conf.repaired, "flag.repaired"),
-                (conf.incomplete, "flag.incomplete"),
-            ] {
-                if n > 0 {
-                    flags.push(format!("{} {n}", tr(cx, k)));
-                }
-            }
-            if !flags.is_empty() {
-                ui.label(RichText::new(flags.join(" · ")).color(pal.warn).small());
-            }
-            ui.label(
-                RichText::new(
-                    c.layers
-                        .iter()
-                        .map(|l| format!("{} {}", l.name, l.len()))
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                )
-                .small(),
-            );
-            ui.horizontal(|ui| {
-                if ui.small_button(tr(cx, "ui.as_group")).clicked() {
-                    cmds.push(Command::GroupClaim(i));
-                }
-                let mut shown = !hidden.contains(&i);
-                if ui.checkbox(&mut shown, tr(cx, "ui.on_wave")).changed() {
-                    cmds.push(Command::HideClaim {
-                        claim: i,
-                        hidden: !shown,
-                    });
-                }
-                if ui.small_button(tr(cx, "ui.in_list")).clicked()
-                    && let Some(l) = cx.s.lists.first()
-                {
-                    cmds.push(Command::ListShow {
-                        list: l.id,
-                        claim: i,
-                        layer: 0,
-                    });
-                }
-            });
-            ui.horizontal(|ui| {
-                if let Some(a) = crate::steer::claim_buttons(ui, lang) {
-                    acts.push((i, a));
-                }
-            });
-        });
-        ui.separator();
-    }
-    if !cx.s.manual.is_empty() {
-        ui.label(RichText::new(tr(cx, "ui.manual_note")).color(pal.dim).small());
-    }
-    if ui.button(tr(cx, "ui.analyze_again")).clicked()
-        && let Some(c) = cx.s.command_for("analysis.run")
-    {
-        cmds.push(c);
-    }
-    for c in cmds {
-        cx.run(c);
-    }
-    for (i, a) in acts {
-        crate::steer::act(cx, i, a);
-    }
-}
-
+/// "Find": a word in what was read, its hits; the next error, edge or short pulse; a pattern of the waveform; the
+/// markers (a click goes there and shows its details).
 fn search(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
     let mut cmds = vec![];
+    crate::look::title(ui, tr(cx, "side.find"));
+    crate::look::section(ui, &pal, tr(cx, "find.values"));
     ui.horizontal(|ui| {
         let hint = tr(cx, "msg.search_hint");
         let r = ui.add(
             egui::TextEdit::singleline(&mut cx.t.search_text)
                 .hint_text(hint)
-                .desired_width(ui.available_width() - 90.0),
+                .desired_width((ui.available_width() - 44.0).max(80.0)),
         );
         read_as(ui, &r, tr(cx, "panel.search"));
         if std::mem::take(&mut cx.t.focus_search) {
             r.request_focus();
         }
         // the query goes when it is committed (Enter), so a word in conversion (IME) is not searched half-made
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || ui.button("▶").clicked() {
+        let go = ui.button("▶").on_hover_text(tr(cx, "panel.search"));
+        read_as(ui, &go, tr(cx, "panel.search"));
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) || go.clicked() {
             cmds.push(Command::Search(cx.t.search_text.clone()));
         }
     });
@@ -1512,30 +1408,119 @@ fn search(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         });
     }
-    ui.separator();
-    ui.label(RichText::new(tr(cx, "ui.search_help")).color(cx.u.pal.dim).small());
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        for (id, label) in [
-            ("error.prev", "◀ "),
-            ("error.next", "▶ "),
-            ("edge.prev", "◀ "),
-            ("edge.next", "▶ "),
-            ("glitch.prev", "◀ "),
-            ("glitch.next", "▶ "),
+    crate::look::hint(ui, &pal, tr(cx, "ui.search_help"));
+    crate::look::section(ui, &pal, tr(cx, "find.jump"));
+    egui::Grid::new("find-jump").num_columns(3).show(ui, |ui| {
+        for (name, prev, next) in [
+            ("find.error", "error.prev", "error.next"),
+            ("find.edge", "edge.prev", "edge.next"),
+            ("find.glitch", "glitch.prev", "glitch.next"),
         ] {
-            let name = wireskein_view::command::info(id)
-                .map(|c| c.label(cx.s.lang))
-                .unwrap_or(id);
-            if ui.button(format!("{label}{name}")).clicked()
-                && let Some(c) = cx.s.command_for(id)
-            {
-                cmds.push(c);
+            ui.label(tr(cx, name));
+            for (id, mark) in [(prev, "◀"), (next, "▶")] {
+                let label = wireskein_view::command::info(id)
+                    .map(|c| c.label(cx.s.lang))
+                    .unwrap_or(id);
+                let r = ui.button(mark).on_hover_text(label);
+                read_as(ui, &r, label);
+                if r.clicked()
+                    && let Some(c) = cx.s.command_for(id)
+                {
+                    cmds.push(c);
+                }
             }
+            ui.end_row();
+        }
+    });
+    crate::look::section(ui, &pal, tr(cx, "find.waves"));
+    if ui.button(tr(cx, "find.pattern")).clicked() {
+        cx.t.tabs_wanted.push(Tab::Pattern);
+    }
+    crate::look::section(ui, &pal, tr(cx, "panel.markers"));
+    let axis = cx.s.axis();
+    let chosen = cx.s.subject();
+    let ms: Vec<_> =
+        cx.s.doc
+            .as_ref()
+            .map(|d| d.markers.iter().cloned().collect())
+            .unwrap_or_default();
+    if ms.is_empty() {
+        crate::look::hint(ui, &pal, tr(cx, "find.no_markers"));
+    }
+    for m in &ms {
+        let on = chosen == wireskein_view::detail::Subject::Marker(m.id);
+        let r = crate::look::Item {
+            on,
+            dot: Some(m.color.map(rgba).unwrap_or(pal.marker)),
+            bar: true,
+            name: &m.name,
+            detail: &m.note,
+            value: &axis.label(m.range().0 as f64),
+            ..Default::default()
+        }
+        .show(ui, &pal);
+        if r.clicked() {
+            cmds.push(Command::JumpMarker(m.id));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(cx.s.doc.is_some(), egui::Button::new(tr(cx, "ui.add_marker")))
+            .clicked()
+        {
+            cmds.push(Command::AddMarker { t: None, name: None });
+        }
+        if ui.button(tr(cx, "find.markers")).clicked() {
+            cx.t.tabs_wanted.push(Tab::Markers);
         }
     });
     for c in cmds {
         cx.run(c);
+    }
+}
+
+/// "Measure": the tools by what they are for, each a line; one opens under the waveform.
+fn tools_list(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let pal = cx.u.pal;
+    crate::look::title(ui, tr(cx, "side.measure"));
+    let analog = cx.s.doc.as_ref().is_some_and(|d| !d.analog.is_empty());
+    let groups: [(&str, &[(Tab, &str)]); 3] = [
+        (
+            "tools.time",
+            &[
+                (Tab::Stats, "tools.stats"),
+                (Tab::Periods, "tools.periods"),
+                (Tab::Delays, "tools.delays"),
+            ],
+        ),
+        ("tools.compare", &[(Tab::Compare, "tools.other")]),
+        (
+            "tools.analog",
+            &[
+                (Tab::Spectrum, "tools.spectrum"),
+                (Tab::Xy, "tools.xy"),
+                (Tab::Persist, "tools.persist"),
+            ],
+        ),
+    ];
+    for (head, tools) in groups {
+        crate::look::section(ui, &pal, tr(cx, head));
+        if head == "tools.analog" && !analog {
+            crate::look::hint(ui, &pal, tr(cx, "tools.no_analog"));
+            continue;
+        }
+        for (tab, about) in tools {
+            let r = crate::look::Item {
+                on: cx.t.shell.tools.contains(tab),
+                name: tr(cx, tab.text_key()),
+                detail: tr(cx, about),
+                ..Default::default()
+            }
+            .show(ui, &pal);
+            if r.clicked() {
+                cx.t.tabs_wanted.push(tab.clone());
+            }
+        }
     }
 }
 
@@ -1577,7 +1562,6 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
         return;
     };
     let pal = cx.u.pal;
-    let mut cmds = vec![];
     egui::Grid::new("rec").num_columns(2).striped(true).show(ui, |ui| {
         ui.label(tr(cx, "ui.file"));
         ui.label(&d.title);
@@ -1603,15 +1587,6 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
             );
             ui.end_row();
         }
-        ui.label(tr(cx, "doc.part"));
-        ui.horizontal(|ui| {
-            for (i, p) in d.parts.iter().enumerate() {
-                if ui.selectable_label(i == d.part, format!("{}", p.number)).clicked() && i != d.part {
-                    cmds.push(Command::OpenPart(i));
-                }
-            }
-        });
-        ui.end_row();
     });
     if d.failed() {
         ui.colored_label(pal.fail, tr(cx, "doc.lost"));
@@ -1619,12 +1594,39 @@ fn recording(ui: &mut egui::Ui, cx: &mut Ctx) {
             ui.label(format!("{} {}: {}", tr(cx, "doc.loss"), l.after_part, l.reason));
         }
     }
+    parts(ui, cx);
+    notes(ui, cx);
+}
+
+/// The recording's parts (one chosen is opened), when there are several, and what its file says of it as it is.
+pub(crate) fn parts(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let Some(d) = cx.s.doc.as_ref() else { return };
+    let mut open = None;
+    if d.parts.len() > 1 {
+        crate::look::section(ui, &cx.u.pal, tr(cx, "doc.part"));
+        ui.horizontal_wrapped(|ui| {
+            for (i, p) in d.parts.iter().enumerate() {
+                if ui.selectable_label(i == d.part, format!("{}", p.number)).clicked() && i != d.part {
+                    open = Some(i);
+                }
+            }
+        });
+    }
     ui.collapsing("meta", |ui| {
         let text = serde_json::to_string_pretty(&d.meta).unwrap_or_default();
         ui.add(egui::Label::new(RichText::new(text).monospace().small()).wrap());
     });
-    ui.separator();
-    heading(ui, tr(cx, "panel.notes"));
+    if let Some(i) = open {
+        cx.run(Command::OpenPart(i));
+    }
+}
+
+/// The recording's notes, and one added.
+pub(crate) fn notes(ui: &mut egui::Ui, cx: &mut Ctx) {
+    let Some(d) = cx.s.doc.as_ref() else { return };
+    let pal = cx.u.pal;
+    let mut cmds = vec![];
+    crate::look::section(ui, &pal, tr(cx, "panel.notes"));
     // an undone note stays (notes are never removed), struck through; the withdrawals themselves not shown
     let withdrawn = wireskein_view::markers::withdrawn(&d.notes);
     for (n, gone) in d.notes.iter().zip(withdrawn) {
@@ -1942,8 +1944,9 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
     let t = |k: &'static str| wireskein_view::text::tr(k, lang);
     let mut cmds = vec![];
     ui.label(RichText::new(t("ui.decode_hint")).color(pal.dim).small());
-    egui::Grid::new("decode").num_columns(2).show(ui, |ui| {
-        ui.label(t("ui.protocol"));
+    // (each field under its name: the side is narrow, the names long)
+    ui.scope(|ui| {
+        ui.label(RichText::new(t("ui.protocol")).weak());
         let r = egui::ComboBox::from_id_salt("protocol")
             .selected_text(&f.protocol)
             .height(400.0)
@@ -1958,13 +1961,12 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                 }
             });
         read_as(ui, &r.response, t("ui.protocol"));
-        ui.end_row();
         let Some(p) = protocols::protocol(&f.protocol) else {
             return;
         };
         if p.role_sets.len() > 1 {
-            ui.label(t("ui.roles"));
-            ui.horizontal(|ui| {
+            ui.label(RichText::new(t("ui.roles")).weak());
+            ui.horizontal_wrapped(|ui| {
                 for (k, set) in p.role_sets.iter().enumerate() {
                     let names: Vec<&str> = set.iter().map(|r| r.name.as_str()).collect();
                     if ui.selectable_label(f.set == k, names.join(" ")).clicked() {
@@ -1973,36 +1975,37 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                     }
                 }
             });
-            ui.end_row();
         }
         let set = &p.role_sets[f.set.min(p.role_sets.len() - 1)];
+        ui.add_space(4.0);
         for r in set {
             let label = format!("{}{}", r.name, if r.optional { " ?" } else { "" });
-            ui.label(&label);
             let cur = f
                 .pins
                 .iter()
                 .find(|(k, _)| *k == r.name)
                 .map(|(_, v)| v.clone())
                 .unwrap_or_default();
-            let resp = egui::ComboBox::from_id_salt(("pin", &r.name))
-                .selected_text(if cur.is_empty() { "–".to_string() } else { cur.clone() })
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(cur.is_empty(), "–").clicked() {
-                        f.pins.retain(|(k, _)| *k != r.name);
-                    }
-                    for l in &lines {
-                        if ui.selectable_label(cur == *l, l).clicked() {
+            ui.horizontal(|ui| {
+                ui.add_sized([70.0, 20.0], egui::Label::new(&label));
+                let resp = egui::ComboBox::from_id_salt(("pin", &r.name))
+                    .selected_text(if cur.is_empty() { "–".to_string() } else { cur.clone() })
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(cur.is_empty(), "–").clicked() {
                             f.pins.retain(|(k, _)| *k != r.name);
-                            f.pins.push((r.name.clone(), l.clone()));
                         }
-                    }
-                });
-            read_as(ui, &resp.response, label);
-            ui.end_row();
+                        for l in &lines {
+                            if ui.selectable_label(cur == *l, l).clicked() {
+                                f.pins.retain(|(k, _)| *k != r.name);
+                                f.pins.push((r.name.clone(), l.clone()));
+                            }
+                        }
+                    });
+                read_as(ui, &resp.response, &label);
+            });
         }
         for st in &p.settings {
-            ui.label(st.label(lang));
+            ui.add(egui::Label::new(RichText::new(st.label(lang)).weak()).wrap());
             let mut v = f
                 .settings
                 .iter()
@@ -2045,7 +2048,6 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
                     f.settings.push((st.key.to_string(), v));
                 }
             }
-            ui.end_row();
         }
     });
     let bus = form_bus(f);
@@ -2054,7 +2056,7 @@ fn decode(ui: &mut egui::Ui, cx: &mut Ctx) {
         Err(e) => Some(e.clone()),
     };
     if let Some(p) = &problem {
-        ui.colored_label(pal.warn, p);
+        ui.colored_label(pal.alert, p);
     }
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -2140,6 +2142,7 @@ fn keys(ui: &mut egui::Ui, cx: &mut Ctx) {
     TableBuilder::new(ui)
         .id_salt("keys")
         .striped(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::auto().at_least(220.0))
         .column(Column::auto().at_least(120.0))
         .column(Column::remainder())
@@ -2151,7 +2154,7 @@ fn keys(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         })
         .body(|b| {
-            b.rows(20.0, rows.len(), |mut row| {
+            b.rows(26.0, rows.len(), |mut row| {
                 let (id, label, ks) = &rows[row.index()];
                 row.col(|ui| {
                     ui.label(*label).on_hover_text(&id.0);

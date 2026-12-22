@@ -42,13 +42,7 @@ fn settle(h: &mut Harness<'static, App>) {
 }
 
 fn front(h: &mut Harness<'static, App>, t: Tab) {
-    let app = h.state_mut();
-    if app.dock.find_tab(&t).is_none() {
-        app.dock.push_to_focused_leaf(t.clone());
-    }
-    if let Some(i) = app.dock.find_tab(&t) {
-        let _ = app.dock.set_active_tab(i);
-    }
+    h.state_mut().show_tab(t);
     h.run_steps(2);
 }
 
@@ -189,7 +183,8 @@ fn the_automation_api_end_to_end() {
     // what the API did is the app's: the delays' panel brought forward, the tabs
     h.run_steps(2);
     let app = h.state();
-    assert!(app.dock.find_tab(&Tab::Delays).is_some());
+    let first = app.tabs[0].parked.as_ref().map_or(&app.t, |p| &p.ui);
+    assert!(first.shell.tools.contains(&Tab::Delays), "{:?}", first.shell);
     assert_eq!(app.tabs.len(), 2);
     // stopped: the file taken away
     h.state_mut().set_remote(&egui::Context::default(), false);

@@ -4,11 +4,12 @@
 
 use crate::args::Args;
 use crate::config::Config;
+use crate::shell::Shell;
 use crate::tabs::TabUi;
 use crate::theme::{self, JpFont, Pal};
 use eframe::egui::{self, RichText};
 use egui_dock::tab_viewer::OnCloseResponse;
-use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
+use egui_dock::{DockState, TabViewer};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -16,7 +17,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use wireskein_view::automation::AutoCmd;
-use wireskein_view::bands::BandKind;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, UiAction, ViewId};
 use wireskein_view::job::Job;
@@ -114,13 +114,19 @@ pub enum Tab {
     Persist,
     /// the rules of automated actions (`auto`)
     Auto,
-    /// the summary of the results (`summary`: the recording, the buses found, the reading's quality, the verdict)
+    /// the results (`summary`: how it went, the verdict, the buses found, the reading's quality, the recording)
     Summary,
+    /// what is chosen and what can be done with it (`detail`)
+    Detail,
+    /// the measuring tools, listed (`panels`)
+    Tools,
+    /// the definitions written in the app (`steer`)
+    Drafts,
 }
 
 impl Tab {
     /// The panels one of which is enough (the others can be many).
-    pub const SINGLE: [Tab; 23] = [
+    pub const SINGLE: [Tab; 26] = [
         Tab::Summary,
         Tab::Measure,
         Tab::Markers,
@@ -144,6 +150,9 @@ impl Tab {
         Tab::Xy,
         Tab::Persist,
         Tab::Auto,
+        Tab::Detail,
+        Tab::Tools,
+        Tab::Drafts,
     ];
     pub fn text_key(&self) -> &'static str {
         match self {
@@ -153,7 +162,7 @@ impl Tab {
             Tab::Markers => "panel.markers",
             Tab::Channels => "panel.channels",
             Tab::Buses => "panel.claims",
-            Tab::Search => "panel.search",
+            Tab::Search => "side.find",
             Tab::Jobs => "panel.jobs",
             Tab::Recording => "panel.info",
             Tab::Run => "panel.run",
@@ -172,7 +181,10 @@ impl Tab {
             Tab::Xy => "panel.xy",
             Tab::Persist => "panel.persist",
             Tab::Auto => "panel.auto",
-            Tab::Summary => "panel.summary",
+            Tab::Summary => "side.results",
+            Tab::Detail => "panel.detail",
+            Tab::Tools => "side.measure",
+            Tab::Drafts => "panel.drafts",
         }
     }
 
@@ -184,6 +196,9 @@ impl Tab {
             Tab::Wave(_) | Tab::List(_) => None,
             Tab::Terminal(id) => Some(format!("terminal-{id}")),
             Tab::AnalysisSettings => Some("analysis".into()),
+            Tab::Search => Some("search".into()),
+            Tab::Summary => Some("summary".into()),
+            Tab::Tools => Some("tools".into()),
             t => t.text_key().strip_prefix("panel.").map(str::to_string),
         }
     }
@@ -230,7 +245,6 @@ pub struct Ui {
     pub pal: Pal,
     pub font: JpFont,
     pub status: Option<(String, bool, Instant)>,
-    pub keys_open: bool,
     /// a command waiting for the key to bind to it
     pub binding: Option<String>,
     /// a screenshot asked for: the view's rect and where it goes (None: the save prompt)
@@ -251,6 +265,23 @@ pub struct Ui {
     pub settings: crate::steer::SettingsUi,
     /// the sigrok-cli tools file the capture panel edits (beside the config file; None: no config kept)
     pub sigrok_file: Option<PathBuf>,
+    /// the arrangement fixed (`shell`): no panel is moved by a drag; off, the dock's
+    pub fixed: bool,
+    pub sizes: crate::shell::Sizes,
+    /// the theme chosen, and the settings' page shown last
+    pub theme: crate::prefs::Theme,
+    pub settings_page: crate::prefs::Page,
+    pub prefs: crate::prefs::PrefsUi,
+    /// frame times and memory in the status line
+    pub dev: bool,
+    /// what the settings and menus ask of the app, done after the frame
+    pub asks: Vec<crate::prefs::Ask>,
+    /// something kept for the user changed in a panel
+    pub keep: bool,
+    /// the automation API's address while it is served, the config file, the graphics in use (shown in the settings)
+    pub serving: Option<String>,
+    pub config_at: Option<PathBuf>,
+    pub gpu: String,
 }
 
 impl Ui {
@@ -268,6 +299,14 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// The same parts for a while (a dock's viewer keeps them).
+    pub fn lend(&mut self) -> Ctx<'_> {
+        Ctx {
+            s: self.s,
+            u: self.u,
+            t: self.t,
+        }
+    }
     /// A command applied: its error said in the status line, its outcome handled. True when done.
     pub fn run(&mut self, c: Command) -> bool {
         let r = self.s.apply(c);
@@ -516,6 +555,8 @@ pub struct App {
     shot_done: bool,
     /// pictures of a view drawn away from the window (`shot`: the API's screenshot, Export PNG)
     pub(crate) offscreen: Option<crate::shot::Offscreen>,
+    /// the main window's width as last drawn, in points
+    pub(crate) window_w: f32,
     /// the window's pixels a point (the pictures drawn as the screen has them)
     pub ppp: f32,
     /// what each tab was last seen as, for the API's events (by the tab's key), and the tabs then
@@ -542,47 +583,21 @@ pub struct App {
     pending_init: bool,
 }
 
-/// A layout of the panels by name ("standard", "list", "two").
-pub fn preset(kind: &str, s: &mut Session) -> DockState<Tab> {
-    let v1 = s.views[0].id.0;
-    let l1 = s.lists[0].id.0;
-    // the few panels used most beside the waveform (the summary of the results first: brought forward when a
-    // recording is opened, the list beside it); capturing beside the list, in front of the rest; the others
-    // (channels, the recording, a run, compare, decode, jobs, keys, ...) from the Panels menu or the palette, opened
-    // where the focus is
-    let side = vec![Tab::Summary, Tab::Measure, Tab::Markers, Tab::Buses];
-    let top = vec![Tab::List(l1), Tab::Capture, Tab::Search];
-    match kind {
-        "list" => {
-            let mut d = DockState::new(vec![Tab::Wave(v1)]);
-            let t = d.main_surface_mut();
-            let [_, b] = t.split_below(NodeIndex::root(), 0.5, top);
-            t.split_right(b, 0.62, side);
-            d
-        }
-        "two" => {
-            let v2 = if s.views.len() > 1 {
-                s.views[1].id.0
-            } else {
-                let focus = s.focus;
-                let _ = s.apply(Command::AddView);
-                let id = s.focus.0;
-                let _ = s.apply(Command::FocusView(focus));
-                id
-            };
-            let mut d = DockState::new(vec![Tab::Wave(v1)]);
-            let t = d.main_surface_mut();
-            let [a, _] = t.split_below(NodeIndex::root(), 0.5, vec![Tab::Wave(v2)]);
-            let [_, r] = t.split_right(a, 0.7, top);
-            t.split_below(r, 0.5, side);
-            d
-        }
-        _ => {
-            let mut d = DockState::new(vec![Tab::Wave(v1)]);
-            let t = d.main_surface_mut();
-            let [_, r] = t.split_right(NodeIndex::root(), 0.68, top);
-            t.split_below(r, 0.55, side);
-            d
+/// An arrangement by name: "standard", "list" (the results list as large as the waveform), "two" (two waveforms, one
+/// under the other): the sizes and the views it needs.
+pub fn preset(kind: &str, s: &mut Session, sizes: &mut crate::shell::Sizes) {
+    let list = crate::shell::Sizes::default().list;
+    sizes.list = if kind == "list" { 0.55 } else { list };
+    if kind == "two" && s.views.len() < 2 {
+        let focus = s.focus;
+        let _ = s.apply(Command::AddView);
+        let _ = s.apply(Command::FocusView(focus));
+    } else if kind != "two" {
+        while s.views.len() > 1 {
+            let id = s.views[s.views.len() - 1].id;
+            if s.apply(Command::CloseView(id)).is_err() {
+                break;
+            }
         }
     }
 }
@@ -669,12 +684,13 @@ impl App {
                 i.name, i.backend, i.device_type, i.driver, i.driver_info, rs.target_format
             );
             a.present = crate::bench::present_info(cc, rs, &a.args);
+            a.u.gpu = a.gpu.clone();
         }
         a
     }
 
     fn with(ctx: &egui::Context, args: Args, font: JpFont, threads: bool, config_path: Option<PathBuf>) -> App {
-        let config = config_path.as_deref().map(Config::load_from).unwrap_or_default();
+        let mut config = config_path.as_deref().map(Config::load_from).unwrap_or_default();
         let mut s = Session::new();
         let lang = args
             .lang
@@ -730,27 +746,40 @@ impl App {
             // the device of last time opened for the form once a listing finds it connected
             s.capture.open_last = true;
         }
-        let dark = args.dark.or(config.dark).unwrap_or(true);
-        ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
-        let named = args.layout.clone();
-        let mut dock = match named.as_deref() {
-            Some(n) if config.layouts.contains_key(n) => {
-                serde_json::from_value::<DockState<Tab>>(config.layouts[n].clone()).ok()
+        let theme = match (args.dark, config.theme) {
+            (Some(d), _) => dark_theme(d),
+            (None, Some(t)) => t,
+            (None, None) => dark_theme(config.dark.unwrap_or(true)),
+        };
+        let dark = theme != crate::prefs::Theme::Light;
+        ctx.set_theme(theme_preference(theme));
+        config.arrangement_carried(s.lang);
+        let mut sizes = config.sizes;
+        let mut fixed = config.fixed.unwrap_or(true);
+        let mut shell = config.shell.clone().map(Shell::from).unwrap_or_default();
+        let mut dock = None;
+        match args.layout.as_deref() {
+            Some(n) if config.layouts.contains_key(n) => match kept_arrangement(&config.layouts[n]) {
+                Some(Kept::Dock(d)) => (dock, fixed) = (Some(*d), false),
+                Some(Kept::Fixed(k, z)) => (shell, sizes, fixed) = (k.into(), z, true),
+                None => {}
+            },
+            Some(n) => preset(n, &mut s, &mut sizes),
+            None if !fixed => {
+                dock = config
+                    .dock
+                    .clone()
+                    .and_then(|v| serde_json::from_value::<DockState<Tab>>(v).ok());
             }
-            Some(n) => Some(preset(n, &mut s)),
-            None => config
-                .dock
-                .clone()
-                .and_then(|v| serde_json::from_value::<DockState<Tab>>(v).ok()),
+            None => {}
         }
-        .unwrap_or_else(|| preset("standard", &mut s));
+        let mut dock = dock.unwrap_or_else(|| crate::shell::to_dock(&s, &shell, &sizes, args.size.0));
         adopt(&mut dock, &mut s);
         let bench = args.bench.clone().map(crate::bench::Bench::new);
         let u = Ui {
             pal: theme::pal(dark),
             font,
             status: None,
-            keys_open: false,
             binding: None,
             shot_wanted: None,
             shots: Default::default(),
@@ -765,11 +794,25 @@ impl App {
             sigrok_file: config_path
                 .as_ref()
                 .and_then(|p| p.parent().map(|d| d.join(wireskein_sources::sigrok::FILE))),
+            fixed,
+            sizes,
+            theme,
+            settings_page: Default::default(),
+            prefs: Default::default(),
+            dev: config.dev,
+            asks: vec![],
+            keep: false,
+            serving: None,
+            config_at: config_path.clone(),
+            gpu: String::new(),
         };
         let mut app = App {
             s,
             u,
-            t: TabUi::default(),
+            t: TabUi {
+                shell,
+                ..Default::default()
+            },
             dock,
             config,
             config_path,
@@ -810,6 +853,7 @@ impl App {
             present: String::new(),
             shot_done: false,
             offscreen: None,
+            window_w: 1366.0,
             ppp: 1.0,
             watches: HashMap::new(),
             tabs_seen: None,
@@ -879,7 +923,7 @@ impl App {
         self.open_with(cmd, Some(p.to_string()));
     }
 
-    fn open_with(&mut self, cmd: Command, path: Option<String>) {
+    pub(crate) fn open_with(&mut self, cmd: Command, path: Option<String>) {
         // a recording opened goes in a tab of its own (the one in front when it is empty)
         if self.s.doc.is_some() || self.s.run.is_some() || self.s.capture.busy() {
             self.new_tab();
@@ -1008,10 +1052,20 @@ impl App {
         let Some(p) = self.config_path.clone() else { return };
         self.config.lang = Some(self.s.lang);
         self.config.dark = Some(self.u.pal.dark);
+        self.config.theme = Some(self.u.theme);
+        self.config.dev = self.u.dev;
+        self.config.fixed = Some(self.u.fixed);
+        self.config.sizes = self.u.sizes;
+        self.config.shell = Some(crate::config::ShellKept::of(&self.t.shell));
         self.config.keymap = Some(self.s.keymap.clone());
         self.config.snap = self.s.snap;
         self.config.auto_reload = self.s.auto_reload;
-        self.config.dock = serde_json::to_value(&self.dock).ok();
+        // (the dock is the user's only while the arrangement is not fixed)
+        self.config.dock = if self.u.fixed {
+            None
+        } else {
+            serde_json::to_value(&self.dock).ok()
+        };
         if let Err(e) = self.config.save_to(&p) {
             self.u.message(format!("{}: {e}", p.display()), true);
         }
@@ -1062,10 +1116,7 @@ impl App {
         }
         match a {
             UiAction::ToggleTheme => {
-                let dark = !self.u.pal.dark;
-                self.u.pal = theme::pal(dark);
-                ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
-                self.config_dirty = true;
+                self.set_theme(ctx, dark_theme(!self.u.pal.dark));
                 return;
             }
             UiAction::RenameTab => {
@@ -1101,32 +1152,37 @@ impl App {
         let Some((mut cx, dock)) = self.tab_parts(i) else {
             return;
         };
+        let cx = &mut cx;
         match a {
             UiAction::OpenPalette => cx.t.palette = Some((String::new(), 0)),
-            UiAction::ShowKeys => {
-                cx.u.keys_open = true;
-                show_in(dock, Tab::Keys);
+            UiAction::Settings => {
+                let page = cx.u.settings_page;
+                cx.t.shell.settings = match cx.t.shell.settings {
+                    Some(_) => None,
+                    None => Some(page),
+                };
             }
+            UiAction::ShowKeys => show_in(cx, dock, Tab::Keys),
             UiAction::OpenFile | UiAction::OpenRun => {
                 let path = cx.u.recent.first().cloned().unwrap_or_default();
                 cx.t.prompt = Some(Prompt::Open { path });
             }
             UiAction::FocusSearch => {
                 cx.t.focus_search = true;
-                show_in(dock, Tab::Search);
+                show_in(cx, dock, Tab::Search);
             }
             UiAction::DetachList => {
                 if let Some(l) = cx.s.lists.first().map(|l| l.id.0) {
                     cx.t.detach.push(l);
                 }
             }
-            UiAction::AddAnalysis => show_in(dock, Tab::Decode),
-            UiAction::AddTerminal => crate::steer::add_terminal(&mut cx, None),
-            UiAction::AnalysisSettings => show_in(dock, Tab::AnalysisSettings),
-            UiAction::Capture => show_in(dock, Tab::Capture),
-            UiAction::ShowSummary => show_in(dock, Tab::Summary),
+            UiAction::AddAnalysis => show_in(cx, dock, Tab::Decode),
+            UiAction::AddTerminal => crate::steer::add_terminal(cx, None),
+            UiAction::AnalysisSettings => cx.t.shell.settings = Some(crate::prefs::Page::Analysis),
+            UiAction::Capture => show_in(cx, dock, Tab::Capture),
+            UiAction::ShowSummary => show_in(cx, dock, Tab::Summary),
             UiAction::SaveRecording => cx.t.prompt = Some(save_recording_prompt(cx.s)),
-            UiAction::OpenReference => show_in(dock, Tab::Compare),
+            UiAction::OpenReference => show_in(cx, dock, Tab::Compare),
             UiAction::ExportRange => match cx.s.selection {
                 Some(_) => {
                     let name =
@@ -1148,14 +1204,14 @@ impl App {
                 }
             },
             UiAction::FocusViewTime => cx.t.tools.focus_span = true,
-            UiAction::ShowStats => show_in(dock, Tab::Stats),
-            UiAction::ShowPeriods => show_in(dock, Tab::Periods),
-            UiAction::ShowPattern => show_in(dock, Tab::Pattern),
-            UiAction::ShowDelays => show_in(dock, Tab::Delays),
-            UiAction::ShowSpectrum => show_in(dock, Tab::Spectrum),
-            UiAction::ShowXy => show_in(dock, Tab::Xy),
-            UiAction::ShowPersist => show_in(dock, Tab::Persist),
-            UiAction::ShowAuto => show_in(dock, Tab::Auto),
+            UiAction::ShowStats => show_in(cx, dock, Tab::Stats),
+            UiAction::ShowPeriods => show_in(cx, dock, Tab::Periods),
+            UiAction::ShowPattern => show_in(cx, dock, Tab::Pattern),
+            UiAction::ShowDelays => show_in(cx, dock, Tab::Delays),
+            UiAction::ShowSpectrum => show_in(cx, dock, Tab::Spectrum),
+            UiAction::ShowXy => show_in(cx, dock, Tab::Xy),
+            UiAction::ShowPersist => show_in(cx, dock, Tab::Persist),
+            UiAction::ShowAuto => show_in(cx, dock, Tab::Auto),
             // (done above)
             UiAction::ToggleTheme
             | UiAction::RenameTab
@@ -1196,8 +1252,137 @@ impl App {
     }
 
     /// A panel brought forward (added beside the first waveform if it is not in the dock).
-    pub(crate) fn show_tab(&mut self, t: Tab) {
-        show_in(&mut self.dock, t)
+    pub fn show_tab(&mut self, t: Tab) {
+        let mut cx = Ctx {
+            s: &mut self.s,
+            u: &mut self.u,
+            t: &mut self.t,
+        };
+        show_in(&mut cx, &mut self.dock, t)
+    }
+
+    /// Whether a panel is one that is seen in the main window (`shell::shown`).
+    pub fn shows(&self, t: &Tab) -> bool {
+        crate::shell::shown(&self.s, &self.t.shell, self.u.fixed, &self.dock, t)
+    }
+
+    /// The arrangement fixed again, or the dock's: begun as the screen is, so nothing jumps; the dock left kept by
+    /// a name of its own to come back to.
+    pub fn set_fixed(&mut self, on: bool) {
+        if on == self.u.fixed {
+            return;
+        }
+        if on {
+            if let Ok(v) = serde_json::to_value(&self.dock) {
+                let name = tr("arrange.moved", self.s.lang).to_string();
+                self.config.layouts.insert(name, v);
+            }
+        } else {
+            let width = self.window_w;
+            self.dock = crate::shell::to_dock(&self.s, &self.t.shell, &self.u.sizes, width);
+            for t in &mut self.tabs {
+                if let Some(p) = t.parked.as_mut() {
+                    p.dock = crate::shell::to_dock(&p.s, &p.ui.shell, &self.u.sizes, width);
+                }
+            }
+        }
+        self.u.fixed = on;
+        self.config_dirty = true;
+    }
+
+    /// The theme chosen: put in place (the system's: followed from now on).
+    pub fn set_theme(&mut self, ctx: &egui::Context, t: crate::prefs::Theme) {
+        self.u.theme = t;
+        ctx.set_theme(theme_preference(t));
+        if t != crate::prefs::Theme::System {
+            self.u.pal = theme::pal(t == crate::prefs::Theme::Dark);
+        }
+        self.config_dirty = true;
+    }
+
+    /// An arrangement by name: one of the app's ("standard", "list", "two"), or one kept (`kept:NAME`).
+    pub fn arrange(&mut self, name: &str) {
+        match name.strip_prefix("kept:") {
+            None => {
+                preset(name, &mut self.s, &mut self.u.sizes);
+                if !self.u.fixed {
+                    self.dock = crate::shell::to_dock(&self.s, &self.t.shell, &self.u.sizes, self.window_w);
+                }
+            }
+            Some(n) => match self.config.layouts.get(n).and_then(kept_arrangement) {
+                Some(Kept::Dock(mut d)) => {
+                    adopt(&mut d, &mut self.s);
+                    self.dock = *d;
+                    self.u.fixed = false;
+                }
+                Some(Kept::Fixed(k, z)) => {
+                    self.t.shell = k.into();
+                    self.u.sizes = z;
+                    self.u.fixed = true;
+                }
+                None => return,
+            },
+        }
+        self.config_dirty = true;
+    }
+
+    /// The arrangement as it is kept by a name.
+    pub(crate) fn keep_arrangement(&mut self) {
+        let v = if self.u.fixed {
+            serde_json::to_value(crate::config::FixedKept {
+                fixed: crate::config::ShellKept::of(&self.t.shell),
+                sizes: self.u.sizes,
+            })
+        } else {
+            serde_json::to_value(&self.dock)
+        };
+        let Ok(v) = v else { return };
+        let word = tr("ui.layout", self.s.lang);
+        let n = (1..)
+            .map(|k| format!("{word} {k}"))
+            .find(|n| !self.config.layouts.contains_key(n))
+            .unwrap_or_default();
+        self.config.layouts.insert(n, v);
+        self.config_dirty = true;
+    }
+
+    /// What the settings and the menus asked, done.
+    pub(crate) fn asked(&mut self, ctx: &egui::Context) {
+        use crate::prefs::Ask;
+        for a in std::mem::take(&mut self.u.asks) {
+            match a {
+                Ask::Theme(t) => self.set_theme(ctx, t),
+                Ask::Fixed(on) => self.set_fixed(on),
+                Ask::Reset => {
+                    let had = self.u.fixed;
+                    self.set_fixed(true);
+                    self.u.sizes = Default::default();
+                    preset("standard", &mut self.s, &mut self.u.sizes);
+                    let sh = &mut self.t.shell;
+                    let settings = sh.settings;
+                    *sh = Shell {
+                        side_open: true,
+                        settings,
+                        ..Default::default()
+                    };
+                    let _ = had;
+                    self.config_dirty = true;
+                }
+                Ask::Serve(on) => {
+                    self.set_remote(ctx, on);
+                    self.config.listen = on;
+                    self.config_dirty = true;
+                }
+                Ask::Synth(n) => {
+                    self.t.shell.settings = None;
+                    self.open_with(Command::OpenSynth { changes: n, lines: 16 }, None);
+                }
+            }
+        }
+        if std::mem::take(&mut self.u.keep) {
+            self.config_dirty = true;
+        }
+        self.u.serving = self.remote.as_ref().map(|r| r.url());
     }
 
     /// Screenshots asked for (the view as PNG, --shot) as they arrive.
@@ -1241,310 +1426,6 @@ impl App {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let lang = self.s.lang;
-        let t = |k: &'static str| tr(k, lang);
-        let label = |id: &str| {
-            let name = wireskein_view::command::info(id).map(|c| c.label(lang)).unwrap_or(id);
-            match self.s.keymap.keys_of(id).first() {
-                Some(k) => format!("{name}    {k}"),
-                None => name.to_string(),
-            }
-        };
-        let mut cmds: Vec<String> = vec![];
-        let bands = self.s.bands;
-        let mut open: Option<String> = None;
-        let mut panels: Vec<Tab> = vec![];
-        let mut layout: Option<String> = None;
-        let mut save_layout = false;
-        let mut toggle_remote = false;
-        let serving = self.remote.as_ref().map(|r| r.url());
-        // whether there is an edit to undo, to do again
-        let steps = (!self.s.edits.undo.is_empty(), !self.s.edits.redo.is_empty());
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.strong("WireSkein");
-            ui.menu_button(t("menu.file"), |ui| {
-                for id in [
-                    "app.open",
-                    "app.save",
-                    "app.open_run",
-                    "file.close",
-                    "file.reload",
-                    "file.auto_reload",
-                    "file.prev_part",
-                    "file.next_part",
-                    "app.capture",
-                    "capture.start",
-                    "capture.stop",
-                    "capture.repeat",
-                ] {
-                    if ui.button(label(id)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.label(RichText::new(t("ui.recent")).small());
-                for p in self.u.recent.iter().take(crate::config::RECENT_MAX) {
-                    if ui.button(p).clicked() {
-                        open = Some(p.clone());
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.menu_button(t("ui.synth"), |ui| {
-                    for n in [1e6, 1e7, 1e8, 1e9] {
-                        if ui.button(format!("{n:.0e}")).clicked() {
-                            open = Some(format!("synth:{n}"));
-                            ui.close();
-                        }
-                    }
-                });
-                ui.separator();
-                for id in [
-                    "export.png",
-                    "export.range",
-                    "export.csv",
-                    "list.export_csv",
-                    "list.export_json",
-                    "marker.save",
-                ] {
-                    if ui.button(label(id)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                // the automation API: programs and AI agents on this computer read and drive the app
-                let r = match &serving {
-                    Some(url) => ui.button(format!("{}  ({url})", t("remote.off"))),
-                    None => ui.button(t("remote.on")),
-                };
-                if r.on_hover_text(t("remote.hint")).clicked() {
-                    toggle_remote = true;
-                    ui.close();
-                }
-            });
-            // the last edit undone / done again, named by what it was (`undo::Edit::what`)
-            ui.menu_button(t("menu.edit"), |ui| {
-                for (id, can) in [("edit.undo", steps.0), ("edit.redo", steps.1)] {
-                    let name = self.s.edit_label(id == "edit.undo");
-                    let text = match self.s.keymap.keys_of(id).first() {
-                        Some(k) => format!("{name}    {k}"),
-                        None => name,
-                    };
-                    if ui.add_enabled(can, egui::Button::new(text)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-            });
-            ui.menu_button(t("menu.view"), |ui| {
-                for id in [
-                    "view.fit",
-                    "view.autoset",
-                    "view.zoom_in",
-                    "view.zoom_out",
-                    "view.back",
-                    "view.time",
-                    "view.add",
-                    "list.add",
-                    "list.detach",
-                    "time.start",
-                    "time.trigger",
-                    "time.marker",
-                    "time.clock",
-                    "time.wall",
-                    "radix.hex",
-                    "radix.dec",
-                    "radix.bin",
-                    "radix.ascii",
-                ] {
-                    if ui.button(label(id)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-                // the tools' findings as bands on the waveform, each kind on or off
-                ui.separator();
-                for (k, id) in [
-                    (BandKind::Limits, "bands.limits"),
-                    (BandKind::Pattern, "bands.pattern"),
-                    (BandKind::Delays, "bands.delays"),
-                ] {
-                    let mut on = bands.get(k);
-                    if ui.checkbox(&mut on, label(id)).clicked() {
-                        cmds.push(id.into());
-                    }
-                }
-            });
-            ui.menu_button(t("menu.analysis"), |ui| {
-                for id in [
-                    "analysis.run",
-                    "analysis.manual",
-                    "analysis.use_for_capture",
-                    "search.focus",
-                    "error.next",
-                    "error.prev",
-                    "run.next_ng",
-                    "run.prev_ng",
-                    "stats.show",
-                    "periods.show",
-                    "periods.next_outlier",
-                    "pattern.show",
-                    "pattern.next",
-                    "pattern.prev",
-                    "pattern.mark_hits",
-                    "stats.next_fail",
-                    "stats.prev_fail",
-                    "delays.show",
-                    "job.cancel_all",
-                ] {
-                    if ui.button(label(id)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-            });
-            ui.menu_button(t("menu.panels"), |ui| {
-                for tab in Tab::SINGLE {
-                    if ui.button(t(tab.text_key())).clicked() {
-                        panels.push(tab);
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.label(RichText::new(t("ui.layouts")).small());
-                for (k, name) in [
-                    ("standard", "layout.standard"),
-                    ("list", "layout.list"),
-                    ("two", "layout.two"),
-                ] {
-                    if ui.button(t(name)).clicked() {
-                        layout = Some(k.into());
-                        ui.close();
-                    }
-                }
-                for name in self.config.layouts.keys() {
-                    if ui.button(format!("★ {name}")).clicked() {
-                        layout = Some(format!("kept:{name}"));
-                        ui.close();
-                    }
-                }
-                if ui.button(t("ui.keep_layout")).clicked() {
-                    save_layout = true;
-                    ui.close();
-                }
-            });
-            ui.menu_button(t("menu.help"), |ui| {
-                for id in [
-                    "app.palette",
-                    "app.keys",
-                    "app.capture",
-                    "app.theme",
-                    "app.lang_en",
-                    "app.lang_ja",
-                ] {
-                    if ui.button(label(id)).clicked() {
-                        cmds.push(id.into());
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.label(format!("wireskein-gui {}", env!("CARGO_PKG_VERSION")));
-            });
-            ui.separator();
-            let mut ja = self.s.lang == Lang::Ja;
-            if ui.selectable_label(!ja, "EN").clicked() {
-                ja = false;
-            }
-            if ui.selectable_label(ja, "日本語").clicked() {
-                ja = true;
-            }
-            if ja != (self.s.lang == Lang::Ja) {
-                cmds.push(if ja { "app.lang_ja" } else { "app.lang_en" }.into());
-            }
-            ui.separator();
-            // undo / redo on the bar: what they would do on the pointer (and as their accessible description)
-            for (id, key, can, undo) in [
-                ("edit.undo", "edit.undo_short", steps.0, true),
-                ("edit.redo", "edit.redo_short", steps.1, false),
-            ] {
-                let mut what = self.s.edit_label(undo);
-                if let Some(k) = self.s.keymap.keys_of(id).first() {
-                    what = format!("{what}    {k}");
-                }
-                let r = ui.add_enabled(can, egui::Button::new(t(key))).on_hover_text(what);
-                if r.clicked() {
-                    cmds.push(id.into());
-                }
-            }
-            ui.separator();
-            // capturing in front: the capture panel brought forward (it sits beside the list in the standard
-            // layout, and a layout kept from before may have put it far behind)
-            if ui
-                .button(t("ui.capture_button"))
-                .on_hover_text(label("app.capture"))
-                .clicked()
-            {
-                cmds.push("app.capture".into());
-            }
-            if ui
-                .button(format!("▶ {}", t("ui.commands")))
-                .on_hover_text(label("app.palette"))
-                .clicked()
-            {
-                cmds.push("app.palette".into());
-            }
-        });
-        for id in cmds {
-            if let Some(c) = self.s.command_for(&id) {
-                if matches!(id.as_str(), "app.lang_en" | "app.lang_ja") {
-                    self.config_dirty = true;
-                }
-                self.ctx().run(c);
-            }
-        }
-        if let Some(p) = open {
-            match p.strip_prefix("synth:") {
-                Some(n) => {
-                    let n = n.parse::<f64>().unwrap_or(1e8) as u64;
-                    self.open_with(Command::OpenSynth { changes: n, lines: 16 }, None);
-                }
-                None => self.open_path(&p),
-            }
-        }
-        for t in panels {
-            self.show_tab(t);
-        }
-        if let Some(l) = layout {
-            let d = match l.strip_prefix("kept:") {
-                Some(n) => self
-                    .config
-                    .layouts
-                    .get(n)
-                    .and_then(|v| serde_json::from_value::<DockState<Tab>>(v.clone()).ok()),
-                None => Some(preset(&l, &mut self.s)),
-            };
-            if let Some(mut d) = d {
-                adopt(&mut d, &mut self.s);
-                self.dock = d;
-                self.config_dirty = true;
-            }
-        }
-        if save_layout && let Ok(v) = serde_json::to_value(&self.dock) {
-            let n = format!("{} {}", t("ui.layout"), self.config.layouts.len() + 1);
-            self.config.layouts.insert(n, v);
-            self.config_dirty = true;
-        }
-        if toggle_remote {
-            let on = self.remote.is_none();
-            self.set_remote(ui.ctx(), on);
-            self.config.listen = on;
-            self.config_dirty = true;
-        }
-    }
-
     /// The status line (`status_bar`) of the tab in front.
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         status_bar(ui, &mut self.ctx())
@@ -1562,8 +1443,14 @@ impl App {
     pub fn tick(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.pending_init) {
             self.u.font = theme::install_fonts(ctx, false);
-            let dark = self.u.pal.dark;
-            ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+            ctx.set_theme(theme_preference(self.u.theme));
+        }
+        // the system's theme, followed as it changes
+        if self.u.theme == crate::prefs::Theme::System {
+            let dark = ctx.theme() == egui::Theme::Dark;
+            if dark != self.u.pal.dark {
+                self.u.pal = theme::pal(dark);
+            }
         }
         let ctx = ctx.clone();
         // background work, every tab's (the one in front first)
@@ -1732,7 +1619,13 @@ impl App {
 
         self.watch_disk(&ctx);
         let t_bars = Instant::now();
-        egui::Panel::top("bar").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::top("bar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(self.u.pal.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 5)),
+            )
+            .show(ui, |ui| self.top_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         if self.t.disk_changed {
             egui::Panel::top("disk").show(ui, |ui| self.disk_bar(ui));
@@ -1741,25 +1634,18 @@ impl App {
         self.u.perf.acc[P_BARS] += t_bars.elapsed().as_secs_f64() * 1e3;
 
         let t_dock = Instant::now();
-        let mut added: Vec<Tab> = vec![];
+        let sizes = self.u.sizes;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let mut v = Viewer {
-                cx: Ctx {
-                    s: &mut self.s,
-                    u: &mut self.u,
-                    t: &mut self.t,
-                },
-                added: &mut added,
-                salt: 0,
+            self.window_w = ui.max_rect().width();
+            let mut cx = Ctx {
+                s: &mut self.s,
+                u: &mut self.u,
+                t: &mut self.t,
             };
-            DockArea::new(&mut self.dock)
-                .style(Style::from_egui(ui.style().as_ref()))
-                .show_add_buttons(true)
-                .show_leaf_collapse_buttons(false)
-                .show_inside(ui, &mut v);
+            crate::shell::screen(ui, &mut cx, &mut self.dock, 0);
         });
-        for t in added {
-            self.show_tab(t);
+        if self.u.sizes != sizes {
+            self.config_dirty = true;
         }
         self.u.perf.acc[P_DOCK] += t_dock.elapsed().as_secs_f64() * 1e3;
 
@@ -1768,6 +1654,7 @@ impl App {
         self.unsaved(&ctx);
         self.detached(&ctx);
         self.actions(&ctx);
+        self.asked(&ctx);
         crate::summary::bring_forward(
             &mut Ctx {
                 s: &mut self.s,
@@ -1851,7 +1738,7 @@ impl App {
         let t = |k: &'static str| tr(k, lang);
         let mut cmd = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("disk.changed")).color(self.u.pal.warn).strong());
+            ui.label(RichText::new(t("disk.changed")).color(self.u.pal.alert).strong());
             if ui.button(t("disk.reload")).clicked() {
                 cmd = Some(Command::Reload);
             }
@@ -2007,18 +1894,28 @@ pub(crate) fn recording_path_of(s: &Session) -> Option<String> {
     }
 }
 
-/// The status line: the frame's pace, a tab's jobs and capture (with their stops), its recording, its run, the
-/// memory, the last message. Drawn from any tab's parts (`App::tab_parts`: a tab in a window of its own).
+/// The status line: the device open, a tab's jobs (a click shows them) and capture (with their stops), its run, the
+/// last message; at the right the time at the pointer (else at cursor A) and, for developers, the frame's pace and
+/// the memory. Drawn from any tab's parts (`App::tab_parts`: a tab in a window of its own).
 pub(crate) fn status_bar(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let lang = cx.s.lang;
+    let t = |k: &'static str| tr(k, lang);
+    let small = |text: String, c| RichText::new(text).color(c).small();
     ui.horizontal(|ui| {
-        let (fps, avg) = cx.u.perf.fps();
-        ui.label(
-            RichText::new(format!("{fps:.0} fps · {avg:.1} ms · {:.2} ms", cx.u.perf.wave_avg()))
-                .color(pal.dim)
-                .small(),
-        );
+        // the device
+        let m = &cx.s.capture;
+        let (mark, text) = match &m.device {
+            Some(_) => {
+                let name = cx.s.quick().into_iter().next().map(|q| q.value).unwrap_or_default();
+                (pal.pass, t("status.connected").replace("{device}", &name))
+            }
+            None => (pal.dim, t("status.no_device").to_string()),
+        };
+        crate::look::dot(ui, mark);
+        ui.label(small(text, pal.dim));
+        ui.add_space(8.0);
+        // the background work: how far, or that the analysis is done
         let jobs = cx.s.jobs();
         let live: Vec<_> = jobs
             .iter()
@@ -2029,70 +1926,88 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, cx: &mut Ctx) {
                 )
             })
             .collect();
-        if !live.is_empty() {
+        let work = if live.is_empty() {
+            cx.s.analysis().map(|a| {
+                t(if a.error.is_some() {
+                    "results.analysis_failed"
+                } else {
+                    "status.analysed"
+                })
+                .to_string()
+            })
+        } else {
             ui.spinner();
             let p = live.iter().map(|j| j.progress).sum::<f64>() / live.len() as f64;
-            ui.label(format!("{} {} ({:.0}%)", tr("panel.jobs", lang), live.len(), p * 100.0));
-            if ui.small_button("×").on_hover_text(tr("ui.cancel", lang)).clicked() {
-                let _ = cx.s.apply(Command::CancelAllJobs);
-            }
+            Some(format!("{} {} ({:.0} %)", t("panel.jobs"), live.len(), p * 100.0))
+        };
+        if let Some(w) = work
+            && ui
+                .add(egui::Button::new(small(w, pal.dim)).frame(false))
+                .on_hover_text(t("status.jobs_tip"))
+                .clicked()
+        {
+            cx.t.shell.jobs = !cx.t.shell.jobs;
+        }
+        if !live.is_empty() && ui.small_button("×").on_hover_text(t("ui.cancel")).clicked() {
+            let _ = cx.s.apply(Command::CancelAllJobs);
         }
         if let Some(p) = cx.s.capture.progress()
             && cx.s.capture.capturing()
         {
             ui.spinner();
-            let at = p.fraction.map(|f| format!(" ({:.0}%)", f * 100.0)).unwrap_or_default();
+            let at = p.fraction.map(|f| format!(" ({:.0} %)", f * 100.0)).unwrap_or_default();
             ui.label(
                 RichText::new(format!(
                     "{}{at} · {}",
-                    tr("cap.state_running", lang),
+                    t("cap.state_running"),
                     crate::capture::fmt_bytes(p.bytes)
                 ))
-                .color(if p.losses > 0 { pal.fail } else { pal.accent }),
-            );
-            if ui.small_button("■").on_hover_text(tr("cap.stop", lang)).clicked() {
-                let _ = cx.s.apply(Command::Capture(CaptureCmd::Stop));
-            }
-        }
-        if let Some(d) = &cx.s.doc {
-            ui.label(
-                RichText::new(format!(
-                    "{} · {} · {:.2e}",
-                    d.title,
-                    d.lines.len(),
-                    d.total_edges as f64
-                ))
-                .color(pal.dim)
+                .color(if p.losses > 0 { pal.fail } else { pal.text })
                 .small(),
             );
-            if d.failed() {
-                ui.label(RichText::new(tr("doc.lost", lang)).color(pal.fail).small());
-            }
+        }
+        if cx.s.doc.as_ref().is_some_and(|d| d.failed()) {
+            ui.label(small(t("doc.lost").into(), pal.fail));
         }
         if let Some(r) = &cx.s.run {
             if let Some(p) = cx.s.run_progress() {
-                ui.label(
-                    RichText::new(match cx.s.run_sections_judged() {
-                        Some((d, n)) => format!("{} {:.0} % ({d} / {n})", tr("job.verify", lang), p * 100.0),
-                        None => format!("{} {:.0} %", tr("job.verify", lang), p * 100.0),
-                    })
-                    .color(pal.dim)
-                    .small(),
-                );
+                let text = match cx.s.run_sections_judged() {
+                    Some((d, n)) => format!("{} {:.0} % ({d} / {n})", t("job.verify"), p * 100.0),
+                    None => format!("{} {:.0} %", t("job.verify"), p * 100.0),
+                };
+                ui.label(small(text, pal.dim));
             } else if r.error.is_some() {
-                ui.label(RichText::new(tr("ui.run_failed", lang)).color(pal.fail).small());
+                ui.label(small(t("ui.run_failed").into(), pal.fail));
             } else {
-                ui.label(RichText::new(&r.summary).color(pal.run(r.worst())).small());
+                ui.label(small(r.summary.clone(), pal.run(r.worst())));
             }
         }
-        if let Some(m) = crate::meter::rss_mb() {
-            ui.label(RichText::new(format!("{m:.0} MB")).color(pal.dim).small());
-        }
-        if let Some((m, err, at)) = &cx.u.status
-            && at.elapsed().as_secs() < 12
-        {
-            ui.label(RichText::new(m).color(if *err { pal.fail } else { pal.text }).small());
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if cx.u.dev {
+                if let Some(m) = crate::meter::rss_mb() {
+                    ui.label(small(format!("{m:.0} MB"), pal.dim));
+                }
+                let (fps, avg) = cx.u.perf.fps();
+                ui.label(small(
+                    format!("{fps:.0} fps · {avg:.1} ms · {:.2} ms", cx.u.perf.wave_avg()),
+                    pal.dim,
+                ));
+            }
+            // where the pointer is (else cursor A), as the ruler writes it
+            let at = cx.s.hover.map(|h| h.0).or(cx.s.cursors[0].map(|t| t as f64));
+            if let Some(at) = at.filter(|_| cx.s.doc.is_some()) {
+                ui.label(RichText::new(cx.s.axis().label(at)).monospace().small());
+            }
+            if let Some((m, err, at)) = &cx.u.status
+                && at.elapsed().as_secs() < 12
+            {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let c = if *err { pal.fail } else { pal.text };
+                    ui.add(egui::Label::new(small(m.clone(), c)).truncate())
+                        .on_hover_text(m);
+                });
+            }
+        });
     });
 }
 
@@ -2268,15 +2183,15 @@ pub(crate) fn unsaved_drawn(ctx: &egui::Context, cx: &mut Ctx) -> Option<Answer>
         }));
         ui.label(RichText::new(&c.unsaved.title).strong());
         if changed {
-            ui.label(RichText::new(t("unsaved.changed")).color(pal.warn));
+            ui.label(RichText::new(t("unsaved.changed")).color(pal.alert));
             ui.label(t("unsaved.changed_ask"));
             ui.label(RichText::new(t("unsaved.save_copy_hint")).small());
         }
         if c.unsaved.capture {
-            ui.label(RichText::new(t("unsaved.capture")).color(pal.warn));
+            ui.label(RichText::new(t("unsaved.capture")).color(pal.alert));
         }
         if c.unsaved.markers {
-            ui.label(RichText::new(t("unsaved.markers")).color(pal.warn));
+            ui.label(RichText::new(t("unsaved.markers")).color(pal.alert));
         }
         if c.then == Then::OpenCaptured {
             ui.label(t("unsaved.captured"));
@@ -2357,20 +2272,46 @@ pub(crate) fn save_recording_prompt(s: &Session) -> Prompt {
     }
 }
 
-/// A panel brought forward in a dock (added beside the first waveform if it is not in it).
-pub(crate) fn show_in(dock: &mut DockState<Tab>, t: Tab) {
-    if let Some(i) = dock.find_tab(&t) {
-        let _ = dock.set_active_tab(i);
+pub(crate) use crate::shell::show_in;
+
+/// A theme chosen dark or light, and as egui follows it.
+fn dark_theme(dark: bool) -> crate::prefs::Theme {
+    if dark {
+        crate::prefs::Theme::Dark
     } else {
-        dock.push_to_focused_leaf(t);
+        crate::prefs::Theme::Light
     }
+}
+
+fn theme_preference(t: crate::prefs::Theme) -> egui::ThemePreference {
+    match t {
+        crate::prefs::Theme::Dark => egui::ThemePreference::Dark,
+        crate::prefs::Theme::Light => egui::ThemePreference::Light,
+        crate::prefs::Theme::System => egui::ThemePreference::System,
+    }
+}
+
+/// An arrangement kept by a name: a dock (moved as wanted; every one kept by a version before is one), or the fixed
+/// one with its sizes.
+enum Kept {
+    Dock(Box<DockState<Tab>>),
+    Fixed(crate::config::ShellKept, crate::shell::Sizes),
+}
+
+fn kept_arrangement(v: &serde_json::Value) -> Option<Kept> {
+    if let Ok(k) = serde_json::from_value::<crate::config::FixedKept>(v.clone()) {
+        return Some(Kept::Fixed(k.fixed, k.sizes));
+    }
+    serde_json::from_value(v.clone()).ok().map(|d| Kept::Dock(Box::new(d)))
 }
 
 /// Results lists in windows of their own (the OS's; closed: back into the dock), of any tab's parts (`key`: the
 /// tab's).
 pub(crate) fn detached(ctx: &egui::Context, cx: &mut Ctx, dock: &mut DockState<Tab>, key: u64) {
     for l in std::mem::take(&mut cx.t.detach) {
-        if let Some(i) = dock.find_tab(&Tab::List(l)) {
+        if !cx.u.fixed
+            && let Some(i) = dock.find_tab(&Tab::List(l))
+        {
             dock.remove_tab(i);
         }
         if !cx.t.os_lists.contains(&l) {
@@ -2397,8 +2338,26 @@ pub(crate) fn detached(ctx: &egui::Context, cx: &mut Ctx, dock: &mut DockState<T
     }
     for l in back {
         cx.t.os_lists.retain(|x| *x != l);
-        dock.push_to_focused_leaf(Tab::List(l));
+        if !cx.u.fixed {
+            dock.push_to_focused_leaf(Tab::List(l));
+        }
     }
+}
+
+/// A panel drawn, its time taken (the bench's breakdown).
+pub(crate) fn panel_ui(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
+    let t = Instant::now();
+    match tab {
+        Tab::Wave(v) => return crate::wave::show(ui, cx, ViewId(*v)),
+        Tab::List(l) => crate::list::show(ui, cx, ListId(*l)),
+        other => crate::panels::panel(ui, cx, other),
+    }
+    let part = match tab {
+        Tab::List(_) => P_LIST,
+        Tab::Measure | Tab::Detail => P_MEASURE,
+        _ => P_OTHER_TABS,
+    };
+    cx.u.perf.acc[part] += t.elapsed().as_secs_f64() * 1e3;
 }
 
 pub(crate) struct Viewer<'a, 'b> {
@@ -2428,7 +2387,7 @@ impl TabViewer for Viewer<'_, '_> {
                     .zip(s.analysis())
                     .and_then(|(m, a)| {
                         let c = a.claims.get(m.claim)?;
-                        Some(format!("{} {}", c.protocol, c.layers.get(m.layer)?.name))
+                        Some(wireskein_view::lane_info::ann_label(c, m.layer, s.lang))
                     })
                     .unwrap_or_default();
                 format!("{name} {l} {what}").into()
@@ -2438,31 +2397,7 @@ impl TabViewer for Viewer<'_, '_> {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
-        let t = Instant::now();
-        match tab {
-            Tab::Wave(v) => crate::wave::show(ui, &mut self.cx, ViewId(*v)),
-            Tab::List(l) => {
-                crate::list::show(ui, &mut self.cx, ListId(*l));
-                self.cx.u.perf.acc[P_LIST] += t.elapsed().as_secs_f64() * 1e3;
-            }
-            Tab::Terminal(x) => crate::steer::terminal(ui, &mut self.cx, *x),
-            Tab::AnalysisSettings => crate::steer::settings(ui, &mut self.cx),
-            Tab::Measure => {
-                crate::panels::measure(ui, &mut self.cx);
-                self.cx.u.perf.acc[P_MEASURE] += t.elapsed().as_secs_f64() * 1e3;
-            }
-            Tab::Stats => crate::tools::stats(ui, &mut self.cx),
-            Tab::Periods => crate::tools::periods(ui, &mut self.cx),
-            Tab::Pattern => crate::tools::pattern(ui, &mut self.cx),
-            Tab::Delays => crate::tools::delays(ui, &mut self.cx),
-            Tab::Spectrum => crate::tools::spectrum(ui, &mut self.cx),
-            Tab::Xy => crate::tools::xy(ui, &mut self.cx),
-            Tab::Persist => crate::tools::persist(ui, &mut self.cx),
-            other => {
-                crate::panels::panel(ui, &mut self.cx, other);
-                self.cx.u.perf.acc[P_OTHER_TABS] += t.elapsed().as_secs_f64() * 1e3;
-            }
-        }
+        panel_ui(ui, &mut self.cx, tab);
     }
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         match tab {
@@ -2479,11 +2414,7 @@ impl TabViewer for Viewer<'_, '_> {
                 self.cx.run(Command::CloseList(ListId(*l)));
             }
             Tab::Wave(_) | Tab::List(_) => return OnCloseResponse::Ignore,
-            // the measurements follow the view only while their panel is shown
-            Tab::Stats => {
-                self.cx
-                    .run(Command::Measure(wireskein_view::stats::MeasureCmd::On(false)));
-            }
+            Tab::Stats => crate::shell::closed(&mut self.cx, tab),
             Tab::Terminal(x) => {
                 self.cx
                     .run(Command::CloseTerminal(wireskein_view::terminal::TermId(*x)));

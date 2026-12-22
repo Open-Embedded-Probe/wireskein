@@ -130,6 +130,15 @@ pub fn ann_label(c: &Claim, layer: usize, lang: Lang) -> String {
     s
 }
 
+/// A claim's roles in the order its protocol names them (an SPI's clock first, its select last), those it does not
+/// name after.
+pub fn roles_in_order(c: &Claim) -> Vec<(&str, &str)> {
+    let order: Vec<String> = crate::plan::roles_of(&c.protocol).into_iter().map(|r| r.name).collect();
+    let mut v: Vec<(&str, &str)> = c.roles.iter().map(|(r, l)| (r.as_str(), l.as_str())).collect();
+    v.sort_by_key(|(r, _)| order.iter().position(|o| o == r).unwrap_or(usize::MAX));
+    v
+}
+
 /// A claim's roles as a tip writes them: "SCL = D0, SDA = D1", a role whose line is called by it alone ("SCL").
 pub fn roles_text(c: &Claim) -> String {
     c.roles
@@ -204,7 +213,7 @@ pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> O
 }
 
 /// A line's changes over the whole part, once its summary is built (None before).
-fn changes_of(l: &crate::document::DLine) -> Option<u64> {
+pub(crate) fn changes_of(l: &crate::document::DLine) -> Option<u64> {
     let lod = l.lod();
     (lod.built_until >= lod.n_ticks && !lod.levels.is_empty()).then(|| lod.estimate(0, lod.n_ticks))
 }

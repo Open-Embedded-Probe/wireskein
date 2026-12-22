@@ -26,7 +26,7 @@ pub struct Config {
     pub dark: Option<bool>,
     /// paths opened, the latest first (recordings and runs)
     pub recent: Vec<String>,
-    /// the panels as they were left (egui_dock's state)
+    /// the panels as they were left while the arrangement is not fixed (egui_dock's state)
     pub dock: Option<serde_json::Value>,
     /// layouts of panels kept by name
     pub layouts: BTreeMap<String, serde_json::Value>,
@@ -60,6 +60,49 @@ pub struct Config {
     pub main_window: Option<WindowPlace>,
     /// where the last window of tabs was and how large (a new one opens there)
     pub tab_window: Option<WindowPlace>,
+    /// the arrangement fixed (None: kept by a version before it was one: `arrangement_carried`), what it shows and
+    /// how large its parts are
+    pub fixed: Option<bool>,
+    pub shell: Option<ShellKept>,
+    pub sizes: crate::shell::Sizes,
+    /// the theme chosen (None: `dark`, a version before's)
+    pub theme: Option<crate::prefs::Theme>,
+    /// frame times and memory in the status line
+    pub dev: bool,
+}
+
+/// What the fixed arrangement shows, as kept (the tools opened and the settings are the run's own).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellKept {
+    pub side: crate::shell::Side,
+    pub detail_open: bool,
+}
+
+impl ShellKept {
+    pub fn of(s: &crate::shell::Shell) -> ShellKept {
+        ShellKept {
+            side: s.side,
+            detail_open: s.detail_open,
+        }
+    }
+}
+
+impl From<ShellKept> for crate::shell::Shell {
+    fn from(k: ShellKept) -> Self {
+        crate::shell::Shell {
+            side: k.side,
+            detail_open: k.detail_open,
+            ..Default::default()
+        }
+    }
+}
+
+/// The fixed arrangement kept by a name (`Config::layouts` holds it, or a dock's state).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FixedKept {
+    pub fixed: ShellKept,
+    pub sizes: crate::shell::Sizes,
 }
 
 /// A window's place on the screen: its outer top-left corner (None: where the system puts it) and its inner size,
@@ -126,6 +169,18 @@ impl Config {
         let tmp = p.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, p).map_err(|e| e.to_string())
+    }
+    /// The panels as a version before the fixed arrangement left them (`dock` with no `fixed`): kept by a name of
+    /// their own, to come back to from "View > Arrangement"; this start begins with the fixed one.
+    pub fn arrangement_carried(&mut self, lang: Lang) {
+        if self.fixed.is_some() {
+            return;
+        }
+        self.fixed = Some(true);
+        if let Some(d) = self.dock.take() {
+            let name = wireskein_view::text::tr("arrange.before", lang).to_string();
+            self.layouts.insert(name, d);
+        }
     }
     /// A path opened: first in the recent ones.
     pub fn opened(&mut self, p: &str) {

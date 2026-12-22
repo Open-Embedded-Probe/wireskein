@@ -21,7 +21,7 @@ fn args() -> Args {
     }
 }
 
-/// Every panel at once: the waveform and a list on the left, all the others in tabs and a second leaf.
+/// Every panel at once (the arrangement not fixed): the waveform and a list on the left, all the others in tabs and a second leaf.
 fn every_panel(app: &mut App) {
     let v = app.s.views[0].id.0;
     let l = app.s.lists[0].id.0;
@@ -32,6 +32,7 @@ fn every_panel(app: &mut App) {
     let half = rest.split_off(6);
     let [_, b] = t.split_below(r, 0.4, rest);
     t.split_below(b, 0.5, half);
+    app.u.fixed = false;
     app.dock = d;
 }
 
@@ -225,7 +226,7 @@ fn keys_become_the_core_s_commands() {
     // Ctrl+D: the decode form brought forward
     h.key_press_modifiers(Modifiers::COMMAND, Key::D);
     h.run_steps(2);
-    assert!(h.state().dock.find_tab(&Tab::Decode).is_some());
+    assert!(h.state().shows(&Tab::Decode));
 }
 
 #[test]
@@ -274,7 +275,7 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
     // F5 the first time: the capture settings brought forward (a new capture), not started
     h.key_press(Key::F5);
     h.run_steps(4);
-    assert!(h.state().dock.find_tab(&Tab::Capture).is_some());
+    assert!(h.state().shows(&Tab::Capture));
     assert!(h.state().s.capture.shown);
     assert!(h.state().s.capture.refused.is_none());
     // F5 again with no device: refused, said on its field
@@ -352,6 +353,7 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
             kind: "rise".into(),
         })),
     );
+    h.state_mut().show_tab(Tab::Capture);
     h.run_steps(3);
     assert_eq!(
         h.state().s.capture.settings.trigger_volts,
@@ -405,7 +407,7 @@ fn the_capture_panel_lists_opens_checks_and_captures_the_demo_in_both_languages(
 #[test]
 fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages() {
     use wireskein_view::capture::CaptureCmd as K;
-    // the tutorial's §4 to §6: the start screen, "Try the demo", the four steps drawn, captured, judged
+    // the tutorial's §4 to §6: the start screen, "Try the demo", its settings drawn, captured, judged
     for lang in [Lang::En, Lang::Ja] {
         let mut h = harness(App::headless(args()));
         h.state_mut().s.apply(Command::SetLang(lang)).unwrap();
@@ -416,8 +418,7 @@ fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages(
         settle(&mut h);
         let c = &h.state().s.capture;
         assert!(c.device.is_some(), "the demo device opened");
-        assert_eq!(c.settings.buses.len(), 4);
-        assert!(c.bus_rates(lang).iter().all(|r| r.short.is_none()));
+        assert!(c.settings.buses.is_empty(), "no bus given: the analysis finds them");
         let names: Vec<&str> = c
             .settings
             .lines
@@ -425,7 +426,7 @@ fn the_start_screen_the_demo_s_plan_a_capture_and_its_verdict_in_both_languages(
             .filter(|l| l.on)
             .map(|l| l.name.as_str())
             .collect();
-        assert_eq!(names, ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]);
+        assert_eq!(names, ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
         for key in wireskein_view::plan::Conditions::KEYS {
             h.state_mut()
                 .s
@@ -801,6 +802,7 @@ fn the_differences_of_two_recordings_in_the_compare_panel() {
     let mut d = DockState::new(vec![Tab::Wave(v)]);
     d.main_surface_mut()
         .split_right(egui_dock::NodeIndex::root(), 0.5, vec![Tab::Compare]);
+    app.u.fixed = false;
     app.dock = d;
     let mut h = harness(app);
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
@@ -882,6 +884,7 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
         .main_surface_mut()
         .split_right(egui_dock::NodeIndex::root(), 0.5, vec![Tab::Compare]);
     d.main_surface_mut().split_below(r, 0.5, vec![Tab::Buses]);
+    app.u.fixed = false;
     app.dock = d;
     let mut h = harness(app);
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
@@ -924,7 +927,8 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
     assert!(s.lanes().iter().any(|l| matches!(l.kind, LaneKind::RefAnn { .. })));
     // its claims under its name, beside the main one's
     h.get_by_label("The compared recording's analysis · theirs.wireskein");
-    assert_eq!(h.query_all_by_label(&first).count(), 2);
+    assert_eq!(h.query_all_by_label(&first).count(), 1);
+    let _ = h.get_by_label_contains("I2C · ");
     // hidden on the waveform by its own checkbox (the last "On the waveform" is the reference's)
     let on_wave = wireskein_view::text::tr("ui.on_wave", Lang::En);
     h.query_all_by_label(on_wave).last().unwrap().click();
@@ -932,7 +936,7 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
     let r = h.state().s.reference.as_ref().unwrap();
     assert!(r.layout.hidden_claims.contains(&(theirs_count(&h) - 1)));
     // the lines compared: by name, the first one not compared as the panel's combo sends it
-    h.get_by_label("Lines compared").click();
+    h.get_by_label("Lines compared").click_accesskit();
     h.run_steps(2);
     let pairs = h.state().s.diff_pairs();
     assert!(pairs.iter().all(|p| p.by_name));
@@ -1057,11 +1061,9 @@ fn settle_all(h: &mut Harness<'static, App>) {
     h.run_steps(3);
 }
 
-/// A panel of the dock brought to the front.
+/// A panel brought forward.
 fn front(h: &mut Harness<'static, App>, t: Tab) {
-    let app = h.state_mut();
-    let i = app.dock.find_tab(&t).unwrap();
-    let _ = app.dock.set_active_tab(i);
+    h.state_mut().show_tab(t);
     h.run_steps(2);
 }
 
@@ -1326,13 +1328,15 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     let n_claims = h.state().s.analysis().unwrap().claims.len();
     assert!(n_claims >= 2, "both lines read");
-    // the buses panel: "not this" on the first claim (the part read again without it), its chip, removed again
-    let app = h.state_mut();
-    if let Some(i) = app.dock.find_tab(&Tab::Buses) {
-        let _ = app.dock.set_active_tab(i);
-    }
-    h.run_steps(2);
-    h.get_all_by_label("Not this").next().unwrap().click();
+    // the first bus chosen: "not this" among its details (the part read again without it), its chip beside the
+    // buses, removed again
+    h.state_mut()
+        .s
+        .apply(Command::Choose(wireskein_view::detail::Subject::Bus(0)))
+        .unwrap();
+    front(&mut h, Tab::Buses);
+    front(&mut h, Tab::Detail);
+    h.get_by_label("Not this bus").click_accesskit();
     h.run_steps(1);
     settle(&mut h);
     assert_eq!(h.state().s.hints.len(), 1);
@@ -1357,7 +1361,7 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
     h.state_mut().ctx().run(c);
     h.run_steps(3);
     let term = h.state().s.terminals.last().unwrap().id;
-    assert!(h.state().dock.find_tab(&Tab::Terminal(term.0)).is_some());
+    assert!(h.state().shows(&Tab::Terminal(term.0)));
     let pair = h
         .state()
         .s
@@ -1423,22 +1427,21 @@ fn a_claim_corrected_a_terminal_and_the_analysis_carried_out() {
         .s
         .apply(Command::SetDefinitions(vec![defs.to_string_lossy().into()]))
         .unwrap();
-    let app = h.state_mut();
-    if let Some(i) = app.dock.find_tab(&Tab::AnalysisSettings) {
-        let _ = app.dock.set_active_tab(i);
-    }
+    h.state_mut().t.shell.settings = Some(wireskein_gui::prefs::Page::Analysis);
     h.run_steps(2);
     h.get_by_label("markers/acme.toml");
     h.get_by_label("markers/acme.toml: format must be \"wireskein-marker-dialect/1\"");
     h.get_by_label("protocols/link.toml");
     h.get_by_label("examples.demo_link (uart, spi)");
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    h.run_steps(2);
+    h.state_mut().t.shell.settings = None;
     show_each(&mut h);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languages() {
+fn the_settings_add_and_take_out_a_sigrok_cli_by_its_path_in_both_languages() {
     use wireskein_sources::sigrok;
     let dir = std::env::temp_dir().join(format!("wireskein-gui-sigrok-{}", std::process::id()));
     let file = dir.join(sigrok::FILE);
@@ -1454,26 +1457,19 @@ fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languag
                 .with(Box::new(sigrok::Sigrok::new(vec![]))),
         );
         let mut h = harness(app);
-        h.state_mut().u.actions.push(wireskein_view::command::UiAction::Capture);
+        h.state_mut().t.shell.settings = Some(wireskein_gui::prefs::Page::Devices);
         h.run_steps(4);
-        let head = if lang == Lang::En {
-            "sigrok-cli programs"
-        } else {
-            "sigrok-cli のプログラム"
-        };
-        h.get_by_label_contains(head).click();
-        h.run_steps(2);
         assert!(
-            h.query_by_label(if lang == Lang::En { "Program" } else { "プログラム" })
-                .is_some(),
-            "opened"
+            h.query_all_by_label(if lang == Lang::En { "Program" } else { "プログラム" })
+                .count()
+                > 0
         );
         h.run_steps(2);
         h.state_mut().t.capture.sigrok_path = exe.to_string_lossy().into();
         h.state_mut().t.capture.sigrok_name = "fork1".into();
         h.run_steps(2);
         let add = if lang == Lang::En { "Add" } else { "追加" };
-        h.get_by_label(add).click_accesskit();
+        h.get_all_by_label(add).last().unwrap().click_accesskit();
         h.run_steps(3);
         let have = sigrok::load_tools_file(&file).unwrap();
         assert_eq!(have.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["fork1"]);
@@ -1489,12 +1485,9 @@ fn the_capture_panel_adds_and_takes_out_a_sigrok_cli_by_its_path_in_both_languag
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Whether a panel is the one shown in its leaf of the main window's dock.
+/// Whether a panel is one that is seen in the main window.
 fn in_front(h: &Harness<'static, App>, t: Tab) -> bool {
-    h.state()
-        .dock
-        .iter_leaves()
-        .any(|(_, l)| l.tabs.get(l.active.0) == Some(&t))
+    h.state().shows(&t)
 }
 
 #[test]
@@ -1504,10 +1497,7 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
     let mut h = harness(App::headless(args()));
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.run_steps(2);
-    assert!(
-        h.state().dock.find_tab(&Tab::Summary).is_some(),
-        "in the default layout"
-    );
+    assert!(!h.state().shows(&Tab::Summary), "nothing open: the start screen alone");
     let cap = |h: &mut Harness<'static, App>, c: K| h.state_mut().s.apply(Command::Capture(c)).unwrap();
     // the demo's buses (D0..D7), at 10 MHz, then at 250 kHz (too slow for the SPI's clock)
     let capture = |h: &mut Harness<'static, App>, rate: u64| {
@@ -1537,14 +1527,17 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
     // in front once the capture opened, filled once analysed
     assert!(in_front(&h, Tab::Summary), "the summary brought forward");
     assert!(h.state().s.analysis().is_some_and(|a| a.claims.len() == 4));
-    // a link a bus (the plain rows are the model's: tests/summary.rs of the core)
-    assert_eq!(h.query_all_by_label_contains(" · 0 errors").count(), 4);
-    assert!(h.query_all_by_label_contains(" · confirmed · ").count() >= 3);
-    // a bus's row clicked: its first item chosen, the results list in front
-    h.get_by_label_contains("uart (data=D0)").click();
+    // a line a bus: its name, its channels by the device's names, how many it read (the words are the core's)
+    for bus in ["UART · D0 · 115", "I2C · D1 D2", "SPI · D3"] {
+        assert!(h.query_by_label_contains(bus).is_some(), "{bus}");
+    }
+    // a bus's row clicked: chosen (its details), its first item shown, the results list in front
+    h.get_by_label_contains("UART · D0 ·").click();
     h.run_steps(3);
     let it = h.state().s.item.expect("an item chosen");
     assert_eq!(h.state().s.analysis().unwrap().claims[it.claim].roles[0].1, "D0");
+    assert_eq!(h.state().s.subject(), wireskein_view::detail::Subject::Bus(it.claim));
+    let _ = h.get_by_label("Not this bus");
     let l = h.state().s.lists[0].id.0;
     assert!(in_front(&h, Tab::List(l)));
     // Ctrl+S: a capture in memory asks where at its first save
@@ -1565,15 +1558,17 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
     // in Japanese, drawn again
     h.state_mut().s.apply(Command::SetLang(Lang::Ja)).unwrap();
     front(&mut h, Tab::Summary);
-    assert!(h.query_all_by_label_contains(" · 確定 · ").count() >= 3);
-    assert_eq!(h.query_all_by_label_contains(" · エラー 0 件").count(), 4);
+    assert!(h.query_all_by_label("結果").count() > 0);
+    assert!(h.query_by_label_contains("UART · D0 ·").is_some());
+    assert!(h.query_by_label("条件を決める").is_some());
 
     // too slow a rate: its row, and "Capture again at this rate" sets it and brings the capture panel forward
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.state_mut().s.ask_unsaved = false;
     capture(&mut h, 250_000);
     assert!(in_front(&h, Tab::Summary));
-    let _ = h.get_by_label_contains("is too low for D3");
+    // (said first, and with the rate it needs)
+    assert_eq!(h.query_all_by_label_contains("is too low for D3").count(), 2);
     let l = h.state().s.lists[0].id.0;
     front(&mut h, Tab::List(l));
     assert!(!in_front(&h, Tab::Capture));

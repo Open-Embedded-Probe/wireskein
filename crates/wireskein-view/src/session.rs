@@ -198,6 +198,8 @@ pub struct Session {
     /// the item chosen, and the list it was chosen in
     pub item: Option<ItemRef>,
     pub item_from: Option<ListId>,
+    /// what the last command chose (`subject` gives it as long as it is there)
+    pub(crate) chosen: crate::detail::Subject,
     pub search: Search,
     pub lists: Vec<ListModel>,
     /// markers placed or moved snap to edges
@@ -348,6 +350,7 @@ impl Session {
             selection: None,
             item: None,
             item_from: None,
+            chosen: Default::default(),
             search: Search::default(),
             lists: vec![ListModel::new(ListId(1))],
             snap: false,
@@ -674,6 +677,32 @@ impl Session {
             to_main(it.e as f64),
             it.status,
         ))
+    }
+
+    /// A claim's lines named by their roles (`Command::NameByRoles`).
+    fn name_by_roles(&mut self, i: usize) -> Result<(), String> {
+        let c = self.analysis().and_then(|a| a.claims.get(i)).ok_or("no such bus")?;
+        let named: Vec<(String, String)> = c
+            .roles
+            .iter()
+            .map(|(r, l)| (l.clone(), crate::plan::role_name(&c.protocol, r)))
+            .collect();
+        for (line, base) in named {
+            let used = |n: &str| {
+                self.layout
+                    .channels
+                    .iter()
+                    .any(|c| c.key != line && c.shown_name() == n)
+            };
+            let name = std::iter::once(base.clone())
+                .chain((2..).map(|k| format!("{base}{k}")))
+                .find(|n| !used(n))
+                .unwrap_or(base);
+            if let Some(s) = self.layout.style_mut(&line) {
+                s.label = (name != line).then_some(name);
+            }
+        }
+        Ok(())
     }
 
     /// Where a row of the summary leads (`Command::ShowSummaryTarget`): a bus's first item in the waveform and the
@@ -1009,6 +1038,7 @@ impl Session {
         Some(match id {
             "app.palette" => Command::Ui(UiAction::OpenPalette),
             "app.keys" => Command::Ui(UiAction::ShowKeys),
+            "app.settings" => Command::Ui(UiAction::Settings),
             "app.open" => Command::Ui(UiAction::OpenFile),
             // a capture in memory: asked where at its first save; else its markers, notes, hints and layout written
             // into its file (or, opened from bytes, the file given back)
@@ -3054,7 +3084,12 @@ impl Session {
         if self.recording {
             self.log.push(cmd.clone());
         }
+        let by = crate::detail::chosen_by(&cmd);
+        let was = crate::detail::Before::of(self);
         let r = self.apply_journaled(cmd);
+        if r.is_ok() {
+            self.choose_after(by, was);
+        }
         self.last_error = r.as_ref().err().cloned();
         self.refresh_stats();
         r
@@ -3676,9 +3711,7 @@ impl Session {
             C::Resize { width } => {
                 let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
                 let v = self.view_mut();
-                // the same ticks a pixel: a wider panel shows more
-                v.vp.width = width.max(1.0);
-                v.vp = v.vp.clamped(n);
+                v.vp = v.vp.resized(width, n);
             }
             C::ResizeView { view, width } => {
                 let n = self.doc.as_ref().map(|d| d.n_ticks).unwrap_or(1);
@@ -3687,8 +3720,7 @@ impl Session {
                     .iter_mut()
                     .find(|v| v.id == view)
                     .ok_or(format!("no view {}", view.0))?;
-                v.vp.width = width.max(1.0);
-                v.vp = v.vp.clamped(n);
+                v.vp = v.vp.resized(width, n);
             }
             C::AddView => {
                 let id = ViewId(self.fresh());
@@ -3763,6 +3795,8 @@ impl Session {
             }
             C::SelectItem { item, from } => self.select_item(item, from)?,
             C::ClearItem => self.item = None,
+            // (what it chooses: `detail::chosen_by`)
+            C::Choose(_) => {}
             C::NextError => self.jump_error(true)?,
             C::PrevError => self.jump_error(false)?,
 
@@ -4050,6 +4084,7 @@ impl Session {
             C::RenameChannel { key, name } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.label = name.filter(|n| !n.is_empty())
             }
+            C::NameByRoles(i) => self.name_by_roles(i)?,
             C::SetChannelColor { key, color } => {
                 self.layout.style_mut(&key).ok_or(format!("no channel {key}"))?.color = color
             }

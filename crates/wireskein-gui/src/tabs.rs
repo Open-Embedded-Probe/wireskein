@@ -63,6 +63,8 @@ pub struct TabUi {
     pub tabs_wanted: Vec<crate::app::Tab>,
     /// the recording last seen open (`summary::opened_key`): the summary comes forward when another is opened
     pub summary_seen: Option<(u64, String)>,
+    /// what its screen shows (`shell`)
+    pub shell: crate::shell::Shell,
 }
 
 /// What a tab's own window asks of the main one.
@@ -236,7 +238,9 @@ impl App {
         }
         // the lists in windows of their own go back into the dock they came from
         for l in std::mem::take(&mut self.t.os_lists) {
-            self.dock.push_to_focused_leaf(Tab::List(l));
+            if !self.u.fixed {
+                self.dock.push_to_focused_leaf(Tab::List(l));
+            }
         }
         let shared = self.shared_settings();
         self.swap_front(i);
@@ -1068,7 +1072,11 @@ impl App {
                     if ui.button(tr("tab.close", lang)).clicked() {
                         close = Some(key);
                     }
-                    ui.label(RichText::new(tr("tab.window_hint", lang)).small());
+                    if let Some((mut cx, dock)) = self.tab_parts(i) {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            crate::topbar::capture_bar(ui, &mut cx, dock)
+                        });
+                    }
                 });
                 self.drop_mark(ui, Some(w.id), inner, &rects);
             });
@@ -1105,21 +1113,12 @@ impl App {
                     crate::app::status_bar(ui, &mut cx);
                 }
             });
-            // its panels from its own parts
-            let mut added: Vec<Tab> = vec![];
+            // its screen from its own parts
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-                let Some((cx, dock)) = self.tab_parts(i) else { return };
-                let mut v = crate::app::Viewer {
-                    cx,
-                    added: &mut added,
-                    salt: key,
+                let Some((mut cx, dock)) = self.tab_parts(i) else {
+                    return;
                 };
-                egui_dock::DockArea::new(dock)
-                    .id(egui::Id::unique(("tab-window-dock", key)))
-                    .style(egui_dock::Style::from_egui(ui.style().as_ref()))
-                    .show_add_buttons(true)
-                    .show_leaf_collapse_buttons(false)
-                    .show_inside(ui, &mut v);
+                crate::shell::screen(ui, &mut cx, dock, key);
             });
             // its panels' windows, the panels added, its keys, its lists in windows of the OS's, its prompt and its
             // question: from its own parts too
@@ -1128,9 +1127,6 @@ impl App {
             let mut answer = None;
             if let Some((mut cx, dock)) = self.tab_parts(i) {
                 crate::panels::windows(&wctx, &mut cx);
-                for t in added {
-                    crate::app::show_in(dock, t);
-                }
                 // keys: its own window's (embedded in the main one, the main window's keys are its)
                 if class != egui::ViewportClass::EmbeddedWindow {
                     bound = crate::app::keys(ui, &mut cx);
@@ -1157,7 +1153,7 @@ impl App {
             if let Some((mut cx, dock)) = self.tab_parts(i) {
                 crate::summary::bring_forward(&mut cx, dock);
                 for t in std::mem::take(&mut cx.t.tabs_wanted) {
-                    crate::app::show_in(dock, t);
+                    crate::app::show_in(&mut cx, dock, t);
                 }
             }
             self.sync_shared(i);

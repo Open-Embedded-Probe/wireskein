@@ -15,6 +15,12 @@ fn demo() -> Session {
     s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
     s.apply(Command::Capture(K::Demo)).unwrap();
     s.step_capture_tasks();
+    // its buses given and the lines named by their roles
+    let mut f = s.capture.settings.clone();
+    f.buses = wireskein_view::plan::demo_buses();
+    for c in [K::Set(f), K::NameByRoles, K::SetRateAuto(true)] {
+        s.apply(Command::Capture(c)).unwrap();
+    }
     s.apply(Command::Capture(K::Start)).unwrap();
     assert!(s.step_capture_tasks());
     s.apply(Command::Resize { width: 1000.0 }).unwrap();
