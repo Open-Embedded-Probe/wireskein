@@ -1,19 +1,22 @@
 // WireSkein's web app: a frontend of the GUI core (crates/wireskein-view, in a Web Worker through wasm-bindgen). The
-// screen keeps only how it looks (the dock, the theme, the drag's inertia is the core's too): every change is a core
-// command, every panel shows the core's state, every string is the core's catalogue (English and Japanese), the keys
-// are the core's keymap and the palette its command list.
+// screen keeps only how it looks (its structure: shell.tsx, the same as the desktop app's; the theme): every change is a
+// core command, every panel shows the core's state, every string is the core's catalogue (English and Japanese), the
+// keys are the core's keymap and the palette its command list.
 //
 // URL parameters: file=URL (a recording to fetch), part=K, ref=URL (a second recording beside it, compared), run=DIR
 // (a test run, served by `wireskein gui`), synth=1e8 (a made-up recording; lines=16), lang=ja|en,
-// light=1, layout=standard|list|two|a saved name, gpu=webgl2, bench=1 (the bench on the first view), report=1,
+// light=1, layout=standard|list|two|a name an arrangement is kept by, gpu=webgl2, bench=1 (the bench on the first view), report=1,
 // summaryWorkers=N (the workers that build made-up lines' summaries; 0: the core worker steps them itself).
 
 import './style.css';
-import { For, Show, createEffect, createSignal, getOwner, runWithOwner } from 'solid-js';
+import { For, Show, createEffect, createSignal } from 'solid-js';
 import { render } from '@solidjs/web';
-import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, lastError, moveTab, newTab, notice, openBytes, openSynth, perf, probeServer, ready, renameTab, renaming, requestDraw, runId, served, setDark, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
+import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
-import { PRESETS, deleteSaved, mountDock, popout, presetLayout, loadLayout, saveLayout, savedLayouts, showPanel, dockApi } from './dock';
+import { arrange, openedFixed } from './dock';
+import { bringsResults, change, detachList, fixed, keptLang, openTerminal, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
+import { Screen, StatusBar } from './shell';
+import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
 import { acceptDrops, autoReloadKept, diskChanged, download, exportRange, keepEtag, keepFile, keepOpen, openReferenceUrl, openRun, openUrl, originOf, pickFile, pickReference, reloadFront, runProgressLast, setAutoReload, watchServer } from './files';
 import { exportPng } from './wave';
@@ -21,7 +24,7 @@ import { restoreDefinitions } from './defs';
 import { restoreDrafts } from './drafts';
 import { keepRules, restoreRules } from './auto';
 import { installScriptApi } from './script';
-import { binding, focusSearch, hooks, rememberDefaultKeys, setBinding } from './panels';
+import { binding, focusSearch, rememberDefaultKeys, setBinding } from './panels';
 import { opening, startBench, watchOpening } from './bench';
 import { gpuDevice } from './gpu';
 import type { Outcome } from './protocol';
@@ -43,21 +46,20 @@ function outcome(o: Outcome) {
     case 'OpenFile':
       return pickFile();
     case 'ToggleTheme':
-      return setDark(!dark());
+      return setTheme(dark() ? 'light' : 'dark');
     case 'FocusSearch':
       showPanel('search');
       return setTimeout(() => focusSearch(), 50);
-    case 'DetachList': {
-      const p = dockApi?.panels.find((x) => x.id.startsWith('list-'));
-      if (p) popout(p.id);
-      return;
-    }
+    case 'DetachList':
+      return detachList();
     case 'AddAnalysis':
       return showPanel('decode');
     case 'AddTerminal':
-      return hooks.openTerminal(null);
+      return void openTerminal(null);
     case 'AnalysisSettings':
       return showPanel('analysis');
+    case 'Settings':
+      return showSettings();
     case 'ExportPng': {
       const v = (st()?.views ?? []).find((x: { focus: boolean }) => x.focus)?.id ?? 1;
       return exportPng.get(v)?.();
@@ -122,7 +124,9 @@ function openTabInWindow(key: number) {
 /** The chords bound in the core's keymap (refreshed when it or the language changes). */
 let bound = new Set<string>();
 async function refreshKeys() {
-  bound = new Set((await keysList()).flatMap((r) => r.keys));
+  const rows = await keysList();
+  bound = new Set(rows.flatMap((r) => r.keys));
+  setKeyNames(Object.fromEntries(rows.filter((r) => r.keys.length).map((r) => [r.id, r.keys[0]])));
 }
 
 function keyName(e: KeyboardEvent): string | null {
@@ -351,10 +355,9 @@ function TabBar() {
 // ------------------------------------------------------------------------------------------------ the app
 
 function App() {
-  let dockEl!: HTMLDivElement;
   const [over, setOver] = createSignal(false);
-  const [layouts, setLayouts] = createSignal(Object.keys(savedLayouts()));
   acceptDrops(setOver);
+  startTheme(theme());
   // the rules of automated actions kept in this browser when they change
   keepRules();
   // the keys bound, again when the language changes
@@ -362,20 +365,16 @@ function App() {
     () => [st()?.lang, ready(), keysChanged()] as const,
     ([, r]) => void (r && refreshKeys()),
   );
-  // the dock once the core is ready: its effects owned by the app (an effect's apply owns nothing)
-  const owner = getOwner();
-  let mounted = false;
+  let started = false;
   createEffect(
     () => ready() && !!st(),
     (go) => {
-      if (mounted || !go) return;
-      mounted = true;
-      runWithOwner(owner, () => mountDock(dockEl, params.get('layout') ?? 'standard'));
-      start();
+      if (started || !go) return;
+      started = true;
+      void start();
     },
   );
   const doc = () => st()?.doc;
-  const jobs = () => (st()?.jobs ?? []).filter((j: { live: boolean }) => j.live);
   createEffect(dark, (d) => {
     document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
     requestDraw();
@@ -384,94 +383,25 @@ function App() {
     () => (doc() ? `${doc().title} – WireSkein` : 'WireSkein'),
     (title) => void (document.title = title),
   );
-  // the summary of the results brought forward when a recording is opened or captured: not another part of it, nor
-  // it read again or saved (the core's `summary::opened_key` / `opened_anew`), each tab's last one seen
+  // the results brought forward when a recording is opened or captured: not another part of it, nor it read again or
+  // saved (the core's `summary::opened_key` / `opened_anew`), each tab's last one seen
   const summarySeen = new Map<number, [number, string] | null>();
   createEffect(
     () => [activeKey(), (st()?.summary?.key ?? null) as [number, string] | null, ready() && !!st()] as const,
     ([tab, now, go]) => {
-      if (!go || !dockApi) return;
+      if (!go) return;
       const before = summarySeen.get(tab) ?? null;
       summarySeen.set(tab, now);
-      // (where the layout has it: one without it is left as it is)
-      const there = dockApi.panels.some((p) => p.id.startsWith('summary-'));
-      if (there && now && (!before || (before[0] !== now[0] && before[1] !== now[1]))) showPanel('summary');
+      // (in a dock of the user's own only where they are there)
+      if (!bringsResults() || !now || !(!before || (before[0] !== now[0] && before[1] !== now[1]))) return;
+      showPanel('summary');
+      // the list under the waveform in front of a tool opened for the recording before
+      change((s) => ([s.under, s.under_open] = [null, true]));
     },
   );
   return (
     <div class="app">
-      <header class="top">
-        <b class="brand">WireSkein</b>
-        <button onClick={() => pickFile()} title={t('ui.open_hint')}>{t('ui.open')}</button>
-        <select
-          value=""
-          onChange={(e) => {
-            const v = e.currentTarget.value;
-            e.currentTarget.value = '';
-            if (v) openSynth(Number(v));
-          }}
-        >
-          <option value="">{t('ui.synth')}…</option>
-          <For each={['1e6', '1e8', '1e9']}>{(n) => <option value={n}>{n}</option>}</For>
-        </select>
-        <button
-          data-save
-          onClick={() => runId('app.save')}
-          disabled={!(st()?.unsaved?.markers || st()?.unsaved?.notes)}
-          title={t(inPlace() ? 'web.save_in_place' : 'web.save_download')}
-        >
-          {t('unsaved.save')}
-        </button>
-        <button onClick={() => runId('analysis.run')} disabled={!doc()}>{t('ui.analyze_again')}</button>
-        <button onClick={() => runId('analysis.manual')} disabled={!doc()}>{t('panel.decode')}</button>
-        <button onClick={() => runId('app.capture')}>{t('panel.capture')}</button>
-        <span class="sep" />
-        <select
-          value=""
-          title={t('ui.layouts')}
-          onChange={(e) => {
-            const v = e.currentTarget.value;
-            e.currentTarget.value = '';
-            if (v.startsWith('p:')) presetLayout(v.slice(2));
-            else if (v.startsWith('s:')) loadLayout(v.slice(2));
-            else if (v.startsWith('d:')) {
-              deleteSaved(v.slice(2));
-              setLayouts(Object.keys(savedLayouts()));
-            } else if (v === 'keep') {
-              const name = prompt(t('ui.keep_layout'));
-              if (name) {
-                saveLayout(name);
-                setLayouts(Object.keys(savedLayouts()));
-              }
-            }
-          }}
-        >
-          <option value="">{t('ui.layouts')}…</option>
-          <For each={PRESETS}>{(p) => <option value={`p:${p}`}>{t(`layout.${p}`)}</option>}</For>
-          <For each={layouts()}>{(n) => <option value={`s:${n}`}>{n}</option>}</For>
-          <option value="keep">{t('ui.keep_layout')}…</option>
-          <For each={layouts()}>{(n) => <option value={`d:${n}`}>× {n}</option>}</For>
-        </select>
-        <select onChange={(e) => showPanel(e.currentTarget.value as never)} value="">
-          <option value="">{t('menu.panels')}…</option>
-          <For each={['summary', 'wave', 'list', 'measure', 'stats', 'periods', 'delays', 'spectrum', 'xy', 'persist', 'pattern', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'perf']}>
-            {(k) => <option value={k}>{t(`panel.${k}`)}</option>}
-          </For>
-        </select>
-        <button onClick={() => setPaletteOpen(true)} title="Ctrl+Shift+P">{t('ui.commands')}</button>
-        <span class="sep" />
-        {/* the last edit undone / done again, named (undo::Edit::what) */}
-        <button data-undo class="edit-step" disabled={!st()?.edits?.undo} onClick={() => runId('edit.undo')} title={`${st()?.edits?.undo_label ?? t('edit.undo_short')} (Ctrl+Z)`}>
-          {st()?.edits?.undo_label ?? t('edit.undo_short')}
-        </button>
-        <button data-redo class="edit-step" disabled={!st()?.edits?.redo} onClick={() => runId('edit.redo')} title={`${st()?.edits?.redo_label ?? t('edit.redo_short')} (Ctrl+Shift+Z)`}>
-          {st()?.edits?.redo_label ?? t('edit.redo_short')}
-        </button>
-        <span class="grow" />
-        <button class={{ on: st()?.lang === 'En' }} onClick={() => cmd({ SetLang: 'En' })}>EN</button>
-        <button class={{ on: st()?.lang === 'Ja' }} onClick={() => cmd({ SetLang: 'Ja' })}>日本語</button>
-        <button onClick={() => setDark(!dark())} title={t('app.theme')}>{dark() ? '☾' : '☀'}</button>
-      </header>
+      <TopBar />
       <TabBar />
       {/* the file of the recording in front changed on the server's disk: read it again, or keep this one */}
       <Show when={diskChanged()}>
@@ -485,24 +415,10 @@ function App() {
           </label>
         </div>
       </Show>
-      <Show when={doc()?.failed}>
-        <div class="failed">{t('doc.lost')}</div>
+      <Show when={ready() || st()}>
+        <Screen />
       </Show>
-      <div class="dock" ref={dockEl} />
-      <footer class="status">
-        <span>{doc() ? `${doc().title} · ${doc().rate} · ${doc().length}` : t('doc.none')}</span>
-        <For each={jobs()}>
-          {(j: { kind: string; label: string; progress: number }) => (
-            <span class="job">
-              {j.kind} <progress max={1} value={j.progress} />
-            </span>
-          )}
-        </For>
-        <span class="grow" />
-        <Show when={lastError()} fallback={<Show when={notice()}><span class="notice">{notice()}</span></Show>}>
-          <span class="err">{lastError()}</span>
-        </Show>
-      </footer>
+      <StatusBar />
       <Palette />
       <UnsavedQuestion />
       <Show when={over()}>
@@ -517,8 +433,16 @@ function App() {
 async function start() {
   await probeServer();
   await rememberDefaultKeys();
-  const lang = params.get('lang') ?? (navigator.language.toLowerCase().startsWith('ja') ? 'ja' : 'en');
-  await cmd({ SetLang: lang === 'ja' ? 'Ja' : 'En' });
+  // the language asked for, else the one chosen in the settings, else the browser's
+  const asked = params.get('lang');
+  const lang = asked ? (asked === 'ja' ? 'Ja' : 'En') : (keptLang() ?? (navigator.language.toLowerCase().startsWith('ja') ? 'Ja' : 'En'));
+  await cmd({ SetLang: lang });
+  // an arrangement asked for: one of the app's is the fixed one (for this page), one kept as it was kept
+  const layout = params.get('layout');
+  if (layout) {
+    if (['standard', 'list', 'two'].includes(layout)) setFixed(true, false);
+    await arrange(layout);
+  }
   await restoreDefinitions();
   await restoreDrafts();
   await restoreRules();
@@ -598,4 +522,5 @@ onFrame((r) => {
   runProgressLast: () => runProgressLast,
 };
 
+if (fixed()) openedFixed();
 render(() => <App />, document.getElementById('app')!);

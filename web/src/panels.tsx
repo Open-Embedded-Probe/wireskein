@@ -1,29 +1,31 @@
 // The panels beside the waveform, each a view of the core's state (state.rs) whose changes are the core's commands:
-// measure, markers, channels, buses found, search, background work, the recording, a decode by hand, keys, capture
-// (the desktop app's for now), the test run, frame times.
+// "Results", "Channels", "Find" and "Measure" (the sides of the bar on the left, as the desktop app's), measurements,
+// markers, background work, the recording, a decode by hand, keys, capture, the test run, frame times.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { cmd, draftInfo, draftTemplates, keysChanged, type DraftInfo, keysList, perf, protocols, runId, served, setNotice, st, t, type Protocol } from './core';
-import type { MenuItem } from './menu';
+import { showMenu, type MenuItem } from './menu';
 import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
-import { SetupPanel } from './start';
+import { SetupPanel, fmtRate } from './start';
+import { Acts, Hint, Item, Said, Title, levelDot, type Level } from './look';
+import { openTerminal, setUnfoldOptional, shell, showPanel, type Kind } from './screen';
 import { gpuInfo } from './gpu';
 import { pickDefinitions, removeDefinitions } from './defs';
 import { draftText, putDraft, removeDraft } from './drafts';
 import { benchText } from './bench';
 
-const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
-const rgbOf = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).concat([255]);
+export const hexOf = (c: number[]) => '#' + c.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('');
+export const rgbOf = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).concat([255]);
 /** Seconds in the unit that fits (as the core's `time::fmt_time`, fewer digits): the glitch filter's width. */
-const fmtSecs = (s: number) => {
+export const fmtSecs = (s: number) => {
   const [k, u] = s >= 1 ? [1, 's'] : s >= 1e-3 ? [1e3, 'ms'] : s >= 1e-6 ? [1e6, 'us'] : [1e9, 'ns'];
   return `${Number((s * k).toPrecision(4))} ${u}`;
 };
 /** A digital line made from an analog one by a threshold (the core's `derived::Derived`, in the layout). */
-type Derived = { name: string; from: string; low: number; high: number };
+export type Derived = { name: string; from: string; low: number; high: number };
 /** Its thresholds as typed back (`Derived::threshold_text`). */
-const thresholdText = (d: Derived) => (d.low === d.high ? `${d.high}` : `${d.low}..${d.high}`);
+export const thresholdText = (d: Derived) => (d.low === d.high ? `${d.high}` : `${d.low}..${d.high}`);
 const Dim = (p: { children: unknown }) => <p class="dim small">{p.children as string}</p>;
 const None = () => <p class="dim">{t('doc.none')}</p>;
 
@@ -217,14 +219,17 @@ export function MarkersPanel() {
   );
 }
 
+/** "Channels": a line each (shown or not, its colour, its name, the bus role found), a click chooses it (its details:
+ * detail.tsx), Ctrl+click picks several to move, group or read as a bus; a row dragged by its handle. Then the groups,
+ * a math line added, and how the values read are written. */
 export function ChannelsPanel() {
   // the channels picked are the core's (Ctrl+click on a name beside the waves picks too)
   const picked = (): string[] => st()?.picked ?? [];
   const setPicked = (keys: string[]) => cmd({ PickChannels: { keys } });
   const lay = () => st()?.layout;
   const style = (k: string) => (lay()?.channels ?? []).find((c: { key: string }) => c.key === k);
-  const toggle = (k: string, on: boolean) => setPicked(on ? [...picked(), k] : picked().filter((x) => x !== k));
-  const mathOf = (k: string) => ((lay()?.math ?? []) as { name: string; expr: string }[]).find((m) => m.name === k);
+  const toggle = (k: string) => setPicked(picked().includes(k) ? picked().filter((x) => x !== k) : [...picked(), k]);
+  const chosen = () => st()?.detail?.subject?.Channel ?? null;
   // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower); a picked
   // line takes the other picked lines with it. The row held is a plain value (read in the same tick as the drop).
   type Row = { Channel?: string; Bus?: number };
@@ -234,34 +239,32 @@ export function ChannelsPanel() {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return e.clientY < r.top + r.height / 2;
   };
-  const dragFrom = (row: Row) => ({
-    draggable: 'true' as const,
-    onDragStart: (e: DragEvent) => {
-      dragged = row;
-      e.dataTransfer?.setData('text/plain', row.Channel ?? `bus ${row.Bus}`);
-      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-    },
-    onDragEnd: () => ((dragged = null), setDropAt(null)),
-  });
-  const dropOn = (i: () => number) => ({
-    onDragOver: (e: DragEvent) => {
-      if (!dragged) return;
-      e.preventDefault();
-      setDropAt({ i: i(), upper: upperHalf(e) });
-    },
-    onDrop: (e: DragEvent) => {
-      if (!dragged) return;
-      e.preventDefault();
-      const order: Row[] = lay()?.order ?? [];
-      const before = upperHalf(e) ? order[i()] : (order[i() + 1] ?? null);
-      const p = picked();
-      const rows = dragged.Channel !== undefined && p.includes(dragged.Channel) ? p.map((k) => ({ Channel: k })) : [dragged];
-      cmd({ MoveRowsBefore: { rows, before } });
-      dragged = null;
-      setDropAt(null);
-    },
-  });
-  const dropClass = (i: () => number) => ({ 'drop-before': dropAt()?.i === i() && dropAt()!.upper, 'drop-after': dropAt()?.i === i() && !dropAt()!.upper });
+  const Handle = (p: { row: Row }) => (
+    <span
+      class="handle"
+      title={t('ui.drag_row')}
+      draggable="true"
+      onDragStart={(e) => {
+        dragged = p.row;
+        e.dataTransfer?.setData('text/plain', p.row.Channel ?? `bus ${p.row.Bus}`);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragEnd={() => ((dragged = null), setDropAt(null))}
+    >
+      ↕
+    </span>
+  );
+  const drop = (e: DragEvent, i: number) => {
+    if (!dragged) return;
+    e.preventDefault();
+    const order: Row[] = lay()?.order ?? [];
+    const before = upperHalf(e) ? order[i] : (order[i + 1] ?? null);
+    const p = picked();
+    const rows = dragged.Channel !== undefined && p.includes(dragged.Channel) ? p.map((k) => ({ Channel: k })) : [dragged];
+    cmd({ MoveRowsBefore: { rows, before } });
+    dragged = null;
+    setDropAt(null);
+  };
   // a math line added: its name (empty: M1, M2, ...) and expression as typed (read from the fields: a click may come
   // in the same tick as the last key), the fields emptied once it is made
   let mathName!: HTMLInputElement;
@@ -271,139 +274,113 @@ export function ChannelsPanel() {
     cmd({ SetMath: { name: mathName.value.trim() || null, expr: mathExpr.value } }).then((o) => {
       if (o.ok) mathName.value = mathExpr.value = '';
     });
+  const move = (row: Row, to: number) => cmd({ MoveRow: { row, to: Math.max(0, to) } });
   return (
-    <Show when={st()?.doc} fallback={<None />}>
-      <div class="row wrap">
-        <span>{t('ui.radix')}</span>
-        <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>
-          {(r) => (
-            <button class={{ on: lay()?.radix === r }} onClick={() => cmd({ SetRadix: r })}>
-              {t(`radix.${r.toLowerCase()}`)}
-            </button>
-          )}
-        </For>
-        <span>{t('ui.ann_layers')}</span>
-        <input type="number" min={0} max={8} style={{ width: '4em' }} value={lay()?.ann_layers ?? 0} onChange={(e) => cmd({ SetAnnLayers: Number(e.currentTarget.value) })} />
-        <span title={t('ui.csv_every_hint')}>{t('ui.csv_every')}</span>
-        <input class="csv-every" style={{ width: '5.5em' }} placeholder="1 ms" title={t('ui.csv_every_hint')} value={st()?.csv_every != null ? fmtSecs(st().csv_every) : ''} onChange={(e) => cmd({ SetCsvEvery: { every: e.currentTarget.value } })} />
-      </div>
-      <Dim>{t('ui.channels_hint')}</Dim>
-      <table class="grid channels">
-        <thead>
-          <tr><th /><th>{t('ui.picked')}</th><th /><th>{t('ui.line')}</th><th>{t('ui.height')}</th><th title={t('ui.glitch_hint')}>{t('ui.glitch')}</th><th>{t('ui.shown')}</th><th /></tr>
-        </thead>
-        <tbody>
-          <For each={lay()?.order ?? []}>
-            {(row: { Channel?: string; Bus?: number }, i) => {
-              const up = () => cmd({ MoveRow: { row, to: Math.max(0, i() - 1) } });
-              const down = () => cmd({ MoveRow: { row, to: i() + 1 } });
-              if (row.Channel !== undefined) {
-                const k = row.Channel;
-                const c = () => style(k);
-                const derived = (): Derived[] => lay()?.derived ?? [];
-                const made = () => derived().find((x) => x.name === k);
-                const def = () => (c()?.analog ? derived().find((x) => x.name === `${k}_d` && x.from === k) : made());
-                return (
-                  <tr class={dropClass(i)} {...dropOn(i)}>
-                    <td class="handle" title={t('ui.drag_row')} {...dragFrom(row)}>↕</td>
-                    <td><input type="checkbox" checked={picked().includes(k)} onChange={(e) => toggle(k, e.currentTarget.checked)} /></td>
-                    <td><input type="color" value={c() ? hexOf(c().color) : '#888888'} onChange={(e) => cmd({ SetChannelColor: { key: k, color: rgbOf(e.currentTarget.value) } })} /></td>
-                    <td><input class="name" value={c()?.label ?? k} placeholder={k} onChange={(e) => cmd({ RenameChannel: { key: k, name: e.currentTarget.value || null } })} /></td>
-                    <td><input type="number" min={8} max={600} style={{ width: '4.5em' }} value={c()?.height ?? 22} onChange={(e) => cmd({ SetChannelHeight: { key: k, height: Number(e.currentTarget.value) } })} /></td>
-                    <td>
-                      <Show
-                        when={c()?.analog}
-                        fallback={<input class="glitch" style={{ width: '5.5em' }} title={t('ui.glitch_hint')} placeholder={t('ui.glitch_short')} value={c()?.glitch_s ? fmtSecs(c().glitch_s) : ''} onChange={(e) => cmd({ SetGlitchFilter: { key: k, width: e.currentTarget.value } })} />}
-                      >
-                        <input class="range" style={{ width: '5.5em' }} title={`${t('ui.analog_range')}: ${t('ui.analog_range_hint')}`} placeholder={t('ui.analog_range_short')} value={c()?.range ? `${c().range[0]}..${c().range[1]}` : ''} onChange={(e) => cmd({ SetAnalogRange: { key: k, range: e.currentTarget.value } })} />
-                        <button class="fit" title={t('ui.analog_fit_hint')} onClick={() => cmd({ FitAnalog: { key: k } })}>{t('ui.analog_fit')}</button>
-                        <input class="probe" style={{ width: '4em' }} title={`${t('ui.analog_probe')}: ${t('ui.analog_probe_hint')}`} placeholder={t('ui.analog_probe')} value={c()?.probe ? `×${c().probe}` : ''} onChange={(e) => cmd({ SetAnalogProbe: { key: k, probe: e.currentTarget.value } })} />
-                        <input class="offset" style={{ width: '4em' }} title={`${t('ui.analog_offset')}: ${t('ui.analog_offset_hint')}`} placeholder={t('ui.analog_offset')} value={c()?.offset ? `${c().offset > 0 ? '+' : ''}${c().offset}` : ''} onChange={(e) => cmd({ SetAnalogOffset: { key: k, offset: e.currentTarget.value } })} />
-                        <input class="unit" style={{ width: '3em' }} title={`${t('ui.analog_unit')}: ${t('ui.analog_unit_hint')}`} placeholder={t('ui.analog_unit')} value={c()?.unit ?? ''} onChange={(e) => cmd({ SetAnalogUnit: { key: k, unit: e.currentTarget.value } })} />
-                      </Show>
-                      {/* a math line: its expression (empty: let go) */}
-                      <Show when={mathOf(k)}>
-                        <span>=</span>
-                        <input class="math-expr" style={{ width: '9em' }} title={`${t('ui.math')}: ${t('ui.math_hint')}`} value={mathOf(k)?.expr ?? ''} onChange={(e) => cmd({ SetMath: { name: k, expr: e.currentTarget.value } })} />
-                      </Show>
-                      {/* a digital line made by a threshold: from an analog line (named KEY_d), or the line made (its analog line shown) */}
-                      <Show when={c()?.analog || made()}>
-                        <Show when={!c()?.analog && made()}>
-                          <span class="dim" title={t('ui.derived_from')}>← {made()?.from}</span>
-                        </Show>
-                        <input class="threshold" style={{ width: '5.5em' }} title={`${t('ui.threshold')}: ${t('ui.threshold_hint')}`} placeholder={t('ui.threshold')} value={def() ? thresholdText(def()!) : ''} onChange={(e) => cmd({ SetDerived: { name: def()?.name ?? `${k}_d`, from: def()?.from ?? k, threshold: e.currentTarget.value } })} />
-                      </Show>
-                    </td>
-                    <td><input type="checkbox" checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} /></td>
-                    <td><button onClick={up}>▲</button><button onClick={down}>▼</button></td>
-                  </tr>
-                );
-              }
-              const b = () => (lay()?.buses ?? []).find((x: { id: number }) => x.id === row.Bus);
+    <>
+      <Title>{t('side.channels')}</Title>
+      <Show when={st()?.doc} fallback={<None />}>
+        <Hint>{t('channels.hint')}</Hint>
+        <div class="channels">
+          <For each={(lay()?.order ?? []) as Row[]} keyed={(r) => JSON.stringify(r)}>
+            {(row, i) => {
+              const k = row().Channel;
+              const c = () => style(k ?? '');
+              const b = () => (lay()?.buses ?? []).find((x: { id: number }) => x.id === row().Bus);
               return (
-                <tr class={{ bus: true, ...dropClass(i) }} {...dropOn(i)}>
-                  <td class="handle" title={t('ui.drag_row')} {...dragFrom(row)}>↕</td>
-                  <td />
-                  <td>{t('ui.bus')}</td>
-                  <td>{b()?.name} ({(b()?.lines ?? []).join(' ')})</td>
-                  <td colspan={3}>
-                    <select value={b()?.radix} onChange={(e) => cmd({ SetBusRadix: { id: row.Bus, radix: e.currentTarget.value } })}>
-                      <For each={['Hex', 'Dec', 'Bin', 'Ascii']}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
-                    </select>
-                  </td>
-                  <td><button onClick={up}>▲</button><button onClick={down}>▼</button><button onClick={() => cmd({ RemoveBus: row.Bus })}>×</button></td>
-                </tr>
+                <div
+                  class={['crow', { 'drop-before': dropAt()?.i === i() && dropAt()!.upper, 'drop-after': dropAt()?.i === i() && !dropAt()!.upper }]}
+                  data-channel={k}
+                  data-bus={row().Bus}
+                  onDragOver={(e) => dragged && (e.preventDefault(), setDropAt({ i: i(), upper: upperHalf(e) }))}
+                  onDrop={(e) => drop(e, i())}
+                >
+                  <Handle row={row()} />
+                  <Show
+                    when={k !== undefined}
+                    fallback={
+                      <>
+                        <span class="grow cut" title={(b()?.lines ?? []).join(' ')}>▣ {b()?.name} [{(b()?.lines ?? []).join(' ')}]</span>
+                        <select aria-label={t('ui.radix')} value={b()?.radix} onChange={(e) => cmd({ SetBusRadix: { id: row().Bus, radix: e.currentTarget.value } })}>
+                          <For each={RADIX}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
+                        </select>
+                        <button class="quiet" title={t('ui.picked_up')} onClick={() => move(row(), i() - 1)}>▲</button>
+                        <button class="quiet" title={t('ui.picked_down')} onClick={() => move(row(), i() + 1)}>▼</button>
+                        <button class="quiet" title={t('ui.remove')} onClick={() => cmd({ RemoveBus: row().Bus })}>×</button>
+                      </>
+                    }
+                  >
+                    {/* (a finger has no Ctrl: a box to pick several while the screen is used by touch) */}
+                    <input type="checkbox" class="pick" title={t('ui.picked')} aria-label={`${t('ui.picked')} ${k}`} checked={picked().includes(k!)} onChange={() => toggle(k!)} />
+                    <input type="checkbox" class="shown" title={t('ui.shown')} aria-label={`${t('ui.shown')} ${k}`} checked={!c()?.hidden} onChange={(e) => cmd({ HideChannel: { key: k, hidden: !e.currentTarget.checked } })} />
+                    <Item
+                      bar={c() ? hexOf(c().color) : '#888888'}
+                      name={c()?.label || k!}
+                      value={st()?.tags?.[k!]}
+                      on={chosen() === k || (picked().length > 1 && picked().includes(k!))}
+                      onClick={(e) => (e.ctrlKey || e.metaKey ? toggle(k!) : setPicked([k!]))}
+                    />
+                  </Show>
+                </div>
               );
             }}
           </For>
-        </tbody>
-      </table>
-      <Show when={(lay()?.channels ?? []).some((c: { analog?: boolean }) => c.analog)}>
-        <div class="row wrap math">
-          <span title={t('ui.math_hint')}>{t('ui.math')}</span>
-          <input ref={mathName} class="math-name" style={{ width: '5em' }} placeholder={t('ui.math_name')} />
-          <span>=</span>
-          <input ref={mathExpr} class="math-new" style={{ width: '12em' }} placeholder="A0 - A1" title={t('ui.math_hint')} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && addMath()} />
-          <button class="math-add" onClick={addMath}>{t('ui.math_add')}</button>
         </div>
-      </Show>
-      <div class="row wrap">
-        <span class="dim">{t('ui.picked')}: {picked().join(', ') || '–'}</span>
-        <button class="picked-up" disabled={!picked().length} title={t('ui.picked_up')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: true } })}>▲</button>
-        <button class="picked-down" disabled={!picked().length} title={t('ui.picked_down')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: false } })}>▼</button>
-        <button disabled={!picked().length} onClick={() => (cmd({ AddGroup: { name: `${t('ui.group')} ${(lay()?.groups.length ?? 0) + 1}`, members: picked() } }), setPicked([]))}>
-          {t('ui.make_group')}
-        </button>
-        <button
-          disabled={!picked().length}
-          title={t('ui.make_bus_tip')}
-          onClick={() => (cmd({ AddBus: { name: `${t('ui.bus')} ${(lay()?.buses.length ?? 0) + 1}`, lines: picked(), radix: lay()?.radix ?? 'Hex' } }), setPicked([]))}
-        >
-          {t('ui.make_bus')}
-        </button>
-        <button
-          disabled={picked().length < 2}
-          title={t('ui.one_bus_tip')}
-          onClick={() => (cmd({ AddHint: { Group: { lines: [...picked()].sort() } } }), setPicked([]))}
-        >
-          {t('ui.lines_one_bus')}
-        </button>
-      </div>
-      <For each={lay()?.groups ?? []}>
-        {(g: { id: number; name: string; members: string[]; collapsed: boolean }) => (
-          <div class="row">
-            <b>{g.name}</b> <span class="dim">{g.members.join(' ')}</span>
-            <label>
-              <input type="checkbox" checked={g.collapsed} onChange={(e) => cmd({ CollapseGroup: { id: g.id, collapsed: e.currentTarget.checked } })} />
-              {t('ui.folded')}
-            </label>
-            <button onClick={() => cmd({ RemoveGroup: g.id })}>×</button>
+        <Show when={picked().length}>
+          <h4>{t('ui.picked')}</h4>
+          <p class="picked">{picked().join(', ')}</p>
+          <div class="row wrap">
+            <button class="picked-up" title={t('ui.picked_up')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: true } })}>▲</button>
+            <button class="picked-down" title={t('ui.picked_down')} onClick={() => cmd({ MoveChannels: { keys: picked(), up: false } })}>▼</button>
+            <button onClick={() => cmd({ AddGroup: { name: `${t('ui.group')} ${(lay()?.groups.length ?? 0) + 1}`, members: picked() } })}>{t('ui.make_group')}</button>
+            <button title={t('channels.make_bus_tip')} onClick={() => cmd({ AddBus: { name: `${t('ui.bus')} ${(lay()?.buses.length ?? 0) + 1}`, lines: picked(), radix: lay()?.radix ?? 'Hex' } })}>
+              {t('ui.make_bus')}
+            </button>
+            <Show when={picked().length > 1}>
+              <button title={t('ui.one_bus_tip')} onClick={() => cmd({ AddHint: { Group: { lines: [...picked()].sort() } } })}>{t('ui.one_bus')}</button>
+            </Show>
           </div>
-        )}
-      </For>
-    </Show>
+        </Show>
+        <Show when={(lay()?.channels ?? []).some((c: { analog?: boolean }) => c.analog)}>
+          <div class="row wrap math">
+            <span title={t('ui.math_hint')}>{t('ui.math')}</span>
+            <input ref={mathName} class="math-name" style={{ width: '5em' }} placeholder={t('ui.math_name')} />
+            <span>=</span>
+            <input ref={mathExpr} class="math-new" style={{ width: '11em' }} placeholder="A0 - A1" title={t('ui.math_hint')} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && addMath()} />
+            <button class="math-add" onClick={addMath}>{t('ui.math_add')}</button>
+          </div>
+        </Show>
+        <For each={(lay()?.groups ?? []) as { id: number; name: string; members: string[]; collapsed: boolean }[]} keyed={false}>
+          {(g) => (
+            <div class="row">
+              <span class="grow cut">▤ {g().name} ({g().members.join(' ')})</span>
+              <label>
+                <input type="checkbox" checked={g().collapsed} onChange={(e) => cmd({ CollapseGroup: { id: g().id, collapsed: e.currentTarget.checked } })} />
+                {t('ui.folded')}
+              </label>
+              <button class="quiet" title={t('ui.remove')} onClick={() => cmd({ RemoveGroup: g().id })}>×</button>
+            </div>
+          )}
+        </For>
+        <h4>{t('channels.values')}</h4>
+        <label class="field">
+          <span>{t('ui.ann_layers')}</span>
+          <input type="number" min={0} max={8} value={lay()?.ann_layers ?? 0} onChange={(e) => cmd({ SetAnnLayers: Number(e.currentTarget.value) })} />
+        </label>
+        <label class="field">
+          <span>{t('ui.radix')}</span>
+          <select data-radix value={lay()?.radix} onChange={(e) => cmd({ SetRadix: e.currentTarget.value })}>
+            <For each={RADIX}>{(r) => <option value={r}>{t(`radix.${r.toLowerCase()}`)}</option>}</For>
+          </select>
+        </label>
+        <label class="field" title={t('ui.csv_every_hint')}>
+          <span>{t('ui.csv_every')}</span>
+          <input class="csv-every" placeholder="1 ms" value={st()?.csv_every != null ? fmtSecs(st().csv_every) : ''} onChange={(e) => cmd({ SetCsvEvery: { every: e.currentTarget.value } })} />
+        </label>
+      </Show>
+    </>
   );
 }
+const RADIX = ['Hex', 'Dec', 'Bin', 'Ascii'];
 
 const VERDICT = ['pass', 'likely', 'doubt', 'doubt', 'doubt'];
 
@@ -416,16 +393,6 @@ interface ClaimRow {
   flags: string[];
   layers: { name: string; len: number }[];
   hidden: boolean;
-}
-
-/** The buses the analysis found, then the compared recording's under its name (a list of their own). */
-export function ClaimsPanel() {
-  return (
-    <>
-      <OwnClaims />
-      <RefClaims />
-    </>
-  );
 }
 
 /** The compared recording's claims (its analysis, run apart on its bytes): read only, shown on the waveform or not. */
@@ -463,18 +430,12 @@ function RefClaims() {
   );
 }
 
-/** What the dock does for a panel (it sets them: the panels do not import it). */
-export const hooks = {
-  showPanel: (_kind: string) => {},
-  openTerminal: (_source: unknown) => {},
-};
-
 export type ClaimAct = 'not' | 'is' | 'bus' | 'term';
-const ACTS: [ClaimAct, string, string][] = [
-  ['not', 'ui.not_this', 'ui.not_this_tip'],
-  ['is', 'ui.hint_is', 'ui.hint_is_tip'],
-  ['bus', 'ui.one_bus', 'ui.one_bus_tip'],
-  ['term', 'ui.terminal', 'panel.terminal'],
+const ACTS: [ClaimAct, string][] = [
+  ['not', 'ui.not_this'],
+  ['is', 'ui.hint_is'],
+  ['bus', 'ui.one_bus'],
+  ['term', 'ui.terminal'],
 ];
 
 /** What is said of claim `i`: not this, it is… (the form of a decode by hand filled with it), its lines one bus,
@@ -490,11 +451,11 @@ export async function claimAct(i: number, act: ClaimAct) {
     const pins = Object.fromEntries(c.roles as [string, string][]);
     const set = p ? Math.max(0, p.role_sets.findIndex((rs) => Object.keys(pins).every((r) => rs.some((x) => x.name === r)))) : 0;
     setDecodeForm({ protocol: c.protocol, set, pins, settings: typeof c.baud === 'number' ? { baud: String(Math.round(c.baud)) } : {} });
-    return hooks.showPanel('decode');
+    return showPanel('decode');
   }
   const source = { Claim: i };
   if (!(st()?.term_sources ?? []).some((s: { source: unknown }) => JSON.stringify(s.source) === JSON.stringify(source))) return setNotice(t('term.none'));
-  hooks.openTerminal(source);
+  void openTerminal(source);
 }
 
 /** A claim's acts as a menu's items, under its title. */
@@ -526,54 +487,199 @@ function HintChips() {
   );
 }
 
-function OwnClaims() {
-  const a = () => st()?.claims;
+/** A row of the results (the core's `summary::Row`). */
+interface SummaryRow {
+  section: 'recording' | 'buses' | 'quality' | 'verdict';
+  level: Level;
+  text: string;
+  go: unknown | null;
+  rate_hz: number | null;
+}
+/** A bus found, as the results list it (the core's `results::BusRow`). */
+interface BusRow {
+  claim: number;
+  level: Level;
+  name: string;
+  lines: string;
+  value: string;
+  warn: string | null;
+}
+/** What a recording gave, in order (the core's `results::Results`). */
+interface Results {
+  level: Level;
+  headline: string;
+  verdict: SummaryRow[];
+  buses: BusRow[];
+  no_buses: SummaryRow | null;
+  quality: SummaryRow[];
+  recording: SummaryRow[];
+  advice: string | null;
+  offer_conditions: boolean;
+}
+const results = (): Results | null => st()?.results ?? null;
+
+/** Where a row leads: its place (a bus: chosen, the waveform and the results list on its first item). */
+async function goTo(go: unknown) {
+  const o = await cmd({ ShowSummaryTarget: go });
+  if (o.ok && go && typeof go === 'object' && 'Bus' in go) showPanel('list');
+}
+
+/** Rows with a dot each, a click leading where they do; a rate too low offers to capture again at the one needed. */
+function Rows(p: { of: SummaryRow[] }) {
+  const again = async (hz: number) => {
+    const o = await cmd({ CaptureAtRate: { rate_hz: hz } });
+    if (o.ok) setNotice(t('summary.rate_set').replace('{rate}', fmtRate(hz)));
+  };
+  return (
+    <For each={p.of} keyed={false}>
+      {(r) => (
+        <div class="summary-row" data-section={r().section} data-level={r().level}>
+          <Said level={r().level} text={r().text} onClick={r().go ? () => void goTo(r().go) : undefined} />
+          <Show when={r().rate_hz}>
+            <button data-capture-at onClick={() => void again(r().rate_hz!)}>{t('summary.capture_at')}</button>
+          </Show>
+        </div>
+      )}
+    </For>
+  );
+}
+
+/** "Results": a line that says how it went, the verdict where something judges the recording, the buses found, how
+ * well they read, the recording's state, the way to set conditions (the desktop app's summary.rs). */
+export function SummaryPanel() {
+  const r = results;
+  return (
+    <div class="summary">
+      <Title>{t('results.title')}</Title>
+      <Show when={r()}>
+        <div class="headline" data-headline={r()!.level}>
+          <Said level={r()!.level} text={r()!.headline} />
+        </div>
+        <Show when={r()!.verdict.length || st()?.run}>
+          <h4>{t('summary.verdict')}</h4>
+          <Rows of={r()!.verdict} />
+          <Show when={st()?.run || st()?.verdicts}>
+            <Show when={st()?.run && runProgress()?.dir === st()?.run?.dir ? runProgress() : null}>
+              {(p) => (
+                <>
+                  <Hint>{t('ui.run_verifying')}</Hint>
+                  <progress class="fill" max={1} value={p().progress} />
+                </>
+              )}
+            </Show>
+            <Acts
+              of={[
+                { name: '◀ NG', tip: t('run.prev_ng'), run: () => void runId('run.prev_ng') },
+                { name: 'NG ▶', tip: t('run.next_ng'), run: () => void runId('run.next_ng') },
+                { name: t('results.run_table'), run: () => showPanel('run') },
+              ]}
+            />
+          </Show>
+        </Show>
+        <Show when={st()?.doc}>
+          <h4>{t('panel.claims')}</h4>
+          <Buses />
+          <Show when={r()!.quality.length}>
+            <h4>{t('summary.quality')}</h4>
+            <Rows of={r()!.quality} />
+          </Show>
+          <h4>{t('summary.recording')}</h4>
+          <Rows of={r()!.recording} />
+          <Show when={r()!.advice}>
+            <p data-advice>{r()!.advice}</p>
+          </Show>
+          <Show when={r()!.offer_conditions}>
+            <h4>{t('summary.verdict')}</h4>
+            <Hint>{t('results.conditions_none')}</Hint>
+            <button data-set-conditions onClick={() => (setUnfoldOptional(true), showPanel('capture'))}>{t('results.set_conditions')}</button>
+          </Show>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+/** The buses found, the compared recording's under its name (a panel of its own where the panels are moved). */
+export function ClaimsPanel() {
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      <Buses />
+    </Show>
+  );
+}
+
+/** The buses found: a line each (a click chooses it, a right click says something of it), what the user said of the
+ * reading, a bus added by hand; the compared recording's under its name. */
+function Buses() {
+  const chosen = () => {
+    const s = st()?.detail?.subject;
+    return s?.Bus ?? s?.Item?.claim ?? null;
+  };
+  const menu = (e: MouseEvent, b: BusRow) => {
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [...claimMenuItems(b.claim, `${b.name} (${b.lines})`), { label: t('results.name_lines'), run: () => void cmd({ NameByRoles: b.claim }) }]);
+  };
   return (
     <>
-    <HintChips />
-    <Show when={a()} fallback={<p class="dim">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</p>}>
-      <Show when={a().error}><p class="err">{a().error}</p></Show>
-      <Show when={!a().claims.length}><p>{t('msg.no_claims')}</p></Show>
-      <For each={a().claims}>
-        {(c: { title: string; status: number; verdict: string; score: number; flags: string[]; layers: { name: string; len: number }[]; hidden: boolean }, i) => (
-          <div class="claim">
-            <div class="row">
-              <span class={`dot v-${VERDICT[c.status] ?? 'doubt'}`} />
-              <b>{c.title}</b>
-              <span class="dim">{c.verdict} · {c.score.toFixed(2)}</span>
-            </div>
-            <Show when={c.flags.length}><div class="warn small">{c.flags.join(' · ')}</div></Show>
-            <div class="small">{c.layers.map((l) => `${l.name} ${l.len}`).join(' · ')}</div>
-            <div class="row">
-              <button onClick={() => cmd({ GroupClaim: i() })}>{t('ui.as_group')}</button>
-              <label>
-                <input type="checkbox" checked={!c.hidden} onChange={(e) => cmd({ HideClaim: { claim: i(), hidden: !e.currentTarget.checked } })} />
-                {t('ui.on_wave')}
-              </label>
-              <button onClick={() => cmd({ ListShow: { list: st()?.lists?.[0]?.id ?? 1, claim: i(), layer: 0 } })}>{t('ui.in_list')}</button>
-            </div>
-            <div class="row wrap acts">
-              <For each={ACTS}>
-                {([act, k, tip]) => (
-                  <button title={t(tip)} onClick={() => claimAct(i(), act)}>
-                    {t(k)}
-                  </button>
-                )}
-              </For>
-            </div>
-          </div>
+      <Show when={results()?.no_buses}>{(n) => <Said level={n().level} text={n().text} />}</Show>
+      <For each={results()?.buses ?? []} keyed={false}>
+        {(b) => (
+          <Item
+            data={{ 'data-bus-row': String(b().claim) }}
+            dot={levelDot(b().level)}
+            name={b().name}
+            detail={b().lines}
+            value={b().value}
+            plain={b().level !== 'ok'}
+            warn={b().warn}
+            on={chosen() === b().claim}
+            onClick={() => void goTo({ Bus: { claim: b().claim } })}
+            onContextMenu={(e) => menu(e, b())}
+          />
         )}
       </For>
-      <Show when={st()?.manual?.length}><Dim>{t('ui.manual_note')}</Dim></Show>
-      <button onClick={() => runId('analysis.run')}>{t('ui.analyze_again')}</button>
-    </Show>
+      <Acts
+        of={[
+          { name: t('results.add_bus'), run: () => showPanel('decode') },
+          { name: t('ui.analyze_again'), run: () => void runId('analysis.run') },
+        ]}
+      />
+      <Show when={(st()?.hints ?? []).length || (st()?.manual ?? []).length}>
+        <HintChips />
+        <Show when={(st()?.manual ?? []).length}>
+          <Hint>{t('ui.manual_note')}</Hint>
+        </Show>
+      </Show>
+      <RefClaims />
     </>
   );
 }
 
-/** The analysis carried out (the document as analyze writes it, the annotation rows into the file) and its settings
- * (the definitions: directories or device packs chosen in the browser, as the desktop app's settings take them). */
+/** What is analyzed: all of the part, a range of it (the selection's) or a segment of a marker stream; and the
+ * analysis carried out (the document as analyze writes it, the annotation rows into the file). */
 export function AnalysisPanel() {
+  return (
+    <Show when={st()?.doc} fallback={<None />}>
+      {/* what is analyzed: all of the part, or a range of it (the selection's) */}
+      <div class="row wrap" data-analysis-range>
+        <span>{t('ui.analysis_range')}:</span>
+        <Show when={st()?.analysis_range} fallback={<span class="dim">{t('ui.analysis_whole')}</span>}>
+          {(r) => <b>{`${r().from} – ${r().to} (${r().length})`}</b>}
+        </Show>
+        <button data-analyze-selection disabled={!st()?.measure?.selection} onClick={() => cmd({ AnalyzeRange: { range: [st().measure.selection.t0, st().measure.selection.t1] } })}>{t('analysis.range')}</button>
+        <button data-analyze-whole disabled={!st()?.analysis_range} onClick={() => cmd({ AnalyzeRange: { range: null } })}>{t('analysis.whole')}</button>
+      </div>
+      <MarkerSegments />
+      <div class="row wrap">
+        <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
+        <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
+      </div>
+    </Show>
+  );
+}
+
+/** The definitions the analysis reads (directories or device packs chosen in the browser), of the settings. */
+export function DefinitionsPanel() {
   type Line = { tone: 'pass' | 'dim' | 'warn' | 'fail'; text: string };
   type Def = {
     dir: string;
@@ -585,21 +691,6 @@ export function AnalysisPanel() {
   const defs = (): Def[] => st()?.definitions ?? [];
   return (
     <>
-      <Show when={st()?.doc}>
-        <div class="row wrap">
-          <button onClick={() => cmd('ExportAnalysis')}>{t('ui.export_analysis')}</button>
-          <button onClick={() => cmd('SaveAnnotations')}>{t('ui.save_annotations')}</button>
-        </div>
-        {/* what is analyzed: all of the part, or a range of it (the selection's) */}
-        <div class="row wrap" data-analysis-range>
-          <span>{t('ui.analysis_range')}:</span>
-          <Show when={st()?.analysis_range} fallback={<span class="dim">{t('ui.analysis_whole')}</span>}>
-            {(r) => <b>{`${r().from} – ${r().to} (${r().length})`}</b>}
-          </Show>
-          <button data-analyze-selection disabled={!st()?.measure?.selection} onClick={() => cmd({ AnalyzeRange: { range: [st().measure.selection.t0, st().measure.selection.t1] } })}>{t('analysis.range')}</button>
-          <button data-analyze-whole disabled={!st()?.analysis_range} onClick={() => cmd({ AnalyzeRange: { range: null } })}>{t('analysis.whole')}</button>
-        </div>
-      </Show>
       <h4>{t('ui.definitions')}</h4>
       <Dim>{t('web.definitions')}</Dim>
       <For each={defs()}>
@@ -633,8 +724,9 @@ export function AnalysisPanel() {
         <button data-def-dir onClick={() => pickDefinitions(true)}>{t('ui.definitions_add')}</button>
         <button data-def-files onClick={() => pickDefinitions(false)}>{t('web.definitions_files')}</button>
       </div>
-      <MarkerSegments />
-      <Drafts />
+      <p>
+        <a href="#" data-drafts-link onClick={(e) => (e.preventDefault(), showPanel('drafts'))}>{t('settings.drafts_link')}</a>
+      </p>
     </>
   );
 }
@@ -710,7 +802,7 @@ function MarkerSegments() {
 /** The definitions written here (the core's `drafts`, kept in this browser: `drafts.ts`): each one's place and what
  * it did on the recording (else why not), Edit and ×; a place and a text from a template, Apply (refused: the fields
  * kept, why under them). */
-function Drafts() {
+export function DraftsPanel() {
   type Row = { path: string; lines: { tone: 'pass' | 'dim' | 'warn' | 'fail'; text: string }[] };
   const rows = (): Row[] => st()?.drafts ?? [];
   const [path, setPath] = createSignal('');
@@ -725,7 +817,6 @@ function Drafts() {
   };
   return (
     <div data-drafts>
-      <h4>{t('ui.drafts')}</h4>
       <Dim>{t('ui.drafts_hint')}</Dim>
       <For each={rows()}>
         {(r: Row) => (
@@ -905,24 +996,31 @@ function DraftEditor(p: { path: string; text: string; setText: (s: string) => vo
 
 export let focusSearch: () => void = () => {};
 
+/** "Find": what was read (a word of the results), the next error / edge / short pulse, a pattern of several channels,
+ * the markers. */
 export function SearchPanel() {
   const [q, setQ] = createSignal(st()?.search?.query ?? '');
   let input!: HTMLInputElement;
   focusSearch = () => input?.focus();
   const s = () => st()?.search;
+  const go = () => cmd({ Search: input.value });
+  const chosen = () => st()?.detail?.subject?.Marker ?? null;
   return (
-    <div>
+    <>
+      <Title>{t('side.find')}</Title>
+      <h4>{t('find.values')}</h4>
       <div class="row">
         <input
           ref={input}
-          class="grow"
+          class="grow search"
+          aria-label={t('panel.search')}
           placeholder={t('msg.search_hint')}
           value={q()}
           onInput={(e) => setQ(e.currentTarget.value)}
           // the query goes when it is committed (Enter), so a word in conversion (IME) is not searched half-made
-          onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && cmd({ Search: q() })}
+          onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && go()}
         />
-        <button onClick={() => cmd({ Search: q() })}>▶</button>
+        <button title={t('panel.search')} onClick={go}>▶</button>
       </div>
       <Show when={s()?.query}>
         <div class="row">
@@ -931,13 +1029,62 @@ export function SearchPanel() {
           <button title={t('ui.next')} onClick={() => cmd('SearchNext')}>▶</button>
         </div>
       </Show>
-      <Dim>{t('ui.search_help')}</Dim>
+      <Hint>{t('ui.search_help')}</Hint>
+      <h4>{t('find.jump')}</h4>
+      <table class="jump">
+        <tbody>
+          <For each={['error', 'edge', 'glitch']}>
+            {(k) => (
+              <tr>
+                <td>{t(`find.${k}`)}</td>
+                <td><button title={t(`${k}.prev`)} aria-label={t(`${k}.prev`)} onClick={() => runId(`${k}.prev`)}>◀</button></td>
+                <td><button title={t(`${k}.next`)} aria-label={t(`${k}.next`)} onClick={() => runId(`${k}.next`)}>▶</button></td>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+      <h4>{t('find.waves')}</h4>
+      <button onClick={() => showPanel('pattern')}>{t('find.pattern')}</button>
+      <h4>{t('panel.markers')}</h4>
+      <Show when={!(st()?.markers ?? []).length}>
+        <Hint>{t('find.no_markers')}</Hint>
+      </Show>
+      <For each={(st()?.markers ?? []) as { id: number; name: string; note: string; color: string | null; at: string }[]} keyed={false}>
+        {(m) => <Item bar={m().color ?? '#f2a63b'} name={m().name} detail={m().note} value={m().at} on={chosen() === m().id} onClick={() => void cmd({ JumpMarker: m().id })} />}
+      </For>
       <div class="row wrap">
-        <For each={[['error.prev', '◀ '], ['error.next', '▶ '], ['edge.prev', '◀ '], ['edge.next', '▶ '], ['glitch.prev', '◀ '], ['glitch.next', '▶ ']]}>
-          {([id, a]) => <button onClick={() => runId(id)}>{a + t(id)}</button>}
-        </For>
+        <button disabled={!st()?.doc} onClick={() => cmd({ AddMarker: { t: null, name: null } })}>{t('ui.add_marker')}</button>
+        <button onClick={() => showPanel('markers')}>{t('find.markers')}</button>
       </div>
-    </div>
+    </>
+  );
+}
+
+/** "Measure": the tools by what they are for, each a line; one opens under the waveform. */
+export function ToolsPanel() {
+  const GROUPS: [string, [Kind, string][]][] = [
+    ['tools.time', [['stats', 'tools.stats'], ['periods', 'tools.periods'], ['delays', 'tools.delays']]],
+    ['tools.compare', [['compare', 'tools.other']]],
+    ['tools.analog', [['spectrum', 'tools.spectrum'], ['xy', 'tools.xy'], ['persist', 'tools.persist']]],
+  ];
+  const none = (head: string) => head === 'tools.analog' && !(st()?.doc?.analog ?? []).length;
+  return (
+    <>
+      <Title>{t('side.measure')}</Title>
+      <For each={GROUPS}>
+        {([head, tools]) => (
+          <>
+            <h4>{t(head)}</h4>
+            <Show when={!none(head)} fallback={<Hint>{t('tools.no_analog')}</Hint>}>
+              <For each={tools}>
+                {([k, about]) => <Item data={{ 'data-tool': k }} name={t(`panel.${k}`)} detail={t(about)} on={shell().tools.includes(k)} onClick={() => showPanel(k)} />}
+              </For>
+            </Show>
+          </>
+        )}
+      </For>
+    </>
   );
 }
 
@@ -960,59 +1107,6 @@ export function JobsPanel() {
   );
 }
 
-/** A row of the summary of the results (the core's `summary::Row`). */
-interface SummaryRow {
-  section: 'recording' | 'buses' | 'quality' | 'verdict';
-  level: 'ok' | 'note' | 'warn' | 'fail' | 'dim';
-  text: string;
-  go: unknown | null;
-  rate_hz: number | null;
-}
-const SUMMARY_SECTIONS: [SummaryRow['section'], string][] = [
-  ['recording', 'summary.recording'],
-  ['buses', 'panel.claims'],
-  ['quality', 'summary.quality'],
-  ['verdict', 'summary.verdict'],
-];
-const LEVEL_DOT: Record<SummaryRow['level'], string> = { ok: 'v-pass', note: 'v-likely', warn: 'v-doubt', fail: 'v-fail', dim: 'v-dim' };
-const LEVEL_TEXT: Record<SummaryRow['level'], string> = { ok: '', note: '', warn: 'warn', fail: 'err', dim: 'dim' };
-
-/** The summary of the results: the recording, the buses found, the reading's quality, the verdict (the core's
- * `summary`). A row leads to its place (a bus: the waveform and the results list on it); a rate too low offers to
- * capture again at the rate it needs. */
-export function SummaryPanel() {
-  const rows = (): SummaryRow[] => st()?.summary?.rows ?? [];
-  const go = async (r: SummaryRow) => {
-    await cmd({ ShowSummaryTarget: r.go });
-    if (r.go && typeof r.go === 'object' && 'Bus' in r.go) hooks.showPanel('list');
-  };
-  return (
-    <div class="summary">
-      <Show when={st()?.doc}><Dim>{t('summary.hint')}</Dim></Show>
-      <For each={SUMMARY_SECTIONS}>
-        {([sec, title]) => (
-          <Show when={rows().some((r) => r.section === sec)}>
-            <h4>{t(title)}</h4>
-            <For each={rows().filter((r) => r.section === sec)}>
-              {(r) => (
-                <div class="row summary-row" data-section={sec} data-level={r.level}>
-                  <span class={`dot ${LEVEL_DOT[r.level]}`} />
-                  <Show when={r.go} fallback={<span class={LEVEL_TEXT[r.level]}>{r.text}</span>}>
-                    <a href="#" class={LEVEL_TEXT[r.level]} onClick={(e) => { e.preventDefault(); void go(r); }}>{r.text}</a>
-                  </Show>
-                  <Show when={r.rate_hz}>
-                    <button data-capture-at onClick={() => cmd({ CaptureAtRate: { rate_hz: r.rate_hz } })}>{t('summary.capture_at')}</button>
-                  </Show>
-                </div>
-              )}
-            </For>
-          </Show>
-        )}
-      </For>
-    </div>
-  );
-}
-
 export function RecordingPanel() {
   const d = () => st()?.doc;
   return (
@@ -1025,20 +1119,31 @@ export function RecordingPanel() {
           <tr><td>{t('ui.changes')}</td><td>{d().changes}</td></tr>
           <tr><td>{t('ui.length')}</td><td>{d().length}</td></tr>
           <Show when={d().wall}><tr><td>{t('tb.wall')}</td><td>{d().wall}</td></tr></Show>
-          <tr>
-            <td>{t('doc.part')}</td>
-            <td>
-              <For each={d().parts}>
-                {(n: number, i) => (
-                  <button class={{ on: i() === d().part }} onClick={() => i() !== d().part && cmd({ OpenPart: i() })}>
-                    {n}
-                  </button>
-                )}
-              </For>
-            </td>
-          </tr>
         </tbody>
       </table>
+      <RecordingMore />
+    </Show>
+  );
+}
+
+/** The recording's parts (one chosen is opened) when there are several, what was lost, what its file says of it as it
+ * is, and its notes. */
+export function RecordingMore() {
+  const d = () => st()?.doc;
+  return (
+    <Show when={d()}>
+      <Show when={d().parts.length > 1}>
+        <h4>{t('doc.part')}</h4>
+        <div class="row wrap" data-parts>
+          <For each={d().parts as number[]}>
+            {(n, i) => (
+              <button class={{ on: i() === d().part }} onClick={() => i() !== d().part && cmd({ OpenPart: i() })}>
+                {n}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={d().failed}>
         <p class="err">{t('doc.lost')}</p>
         <For each={d().losses}>{(l: { after_part: number; reason: string }) => <p>{t('doc.loss')} {l.after_part}: {l.reason}</p>}</For>
@@ -1286,17 +1391,13 @@ export async function rememberDefaultKeys() {
   defaultBindings = rows.flatMap((r) => r.keys.map((k) => [chord(k), r.id]));
 }
 
-/** The capture's settings in four steps (`start.tsx`): the demo device in the browser; hardware is the desktop
- * app's. */
+/** The capture side (`start.tsx`): the demo device in the browser; hardware is the desktop app's. */
 export function CapturePanel() {
   return (
-    <div>
+    <>
       <SetupPanel />
-      <p class="dim small">{t('web.capture_native')}</p>
-      <p class="dim small">
-        {t('web.webusb')} {capture.available() ? '(WebUSB: ✓)' : '(WebUSB: –)'}
-      </p>
-    </div>
+      <Hint>{`${t('web.webusb')} ${capture.available() ? '(WebUSB: ✓)' : '(WebUSB: –)'}`}</Hint>
+    </>
   );
 }
 

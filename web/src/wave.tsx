@@ -16,6 +16,7 @@ import { StartScreen } from './start';
 
 /** The wave views shown in a panel (a view of the session is in one panel at most). */
 const shown = new Set<number>();
+export const viewShown = (id: number) => shown.has(id);
 
 /** A view of the session for a new panel: one not shown yet, else a new one (`AddView`). */
 let picking: Promise<unknown> = Promise.resolve();
@@ -139,7 +140,6 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   let renderer: Renderer | null = null;
   let textCtx: CanvasRenderingContext2D | null = null;
   let size = { w: 0, h: 0 };
-  const [gpuKind, setGpuKind] = createSignal('');
   const view = () => (st()?.views ?? []).find((v: { id: number }) => v.id === id);
   const doc = () => st()?.doc;
 
@@ -167,7 +167,6 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
       const r = await makeRenderer(gpuCanvas);
       if (gone) return r.dispose();
       renderer = r;
-      setGpuKind(r.kind);
       unreg = addWave({
         id,
         size: () => (renderer ? size : null),
@@ -332,7 +331,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   const tbValue = () => JSON.stringify(st()?.time_base ?? 'Start');
 
   return (
-    <div class="wave">
+    <div class={['wave', { idle: !doc() }]} data-view={id}>
       <div class="bar">
         <select
           title={t('ui.layout')}
@@ -366,7 +365,6 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         <Show when={view()?.focus}>
           <span class="dim small">●</span>
         </Show>
-        <span class="dim small">{gpuKind()}</span>
         <Show when={(st()?.views?.length ?? 1) > 1 && props.onClose}>
           <button title={t('ui.close_view')} onClick={() => props.onClose?.()}>×</button>
         </Show>

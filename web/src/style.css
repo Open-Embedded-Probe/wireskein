@@ -3,15 +3,18 @@
 :root,
 :root[data-theme='dark'] {
   --bg: #15171c;
-  --panel: #1a1d23;
-  --raise: #23272f;
-  --line: #2a2e36;
+  --panel: #1b1e24;
+  --raise: #282d36;
+  --line: #30353f;
+  --on: #1f4468;
+  --go: #2d7a46;
+  --edge: #454c59;
   --text: #dde1e8;
   --dim: #8a93a3;
   --accent: #ffd14a;
   --sel: #2f5d8c;
-  --warn: #e39a2a;
-  --err: #f04a4a;
+  --warn: #e0a83a;
+  --err: #f05a52;
   --pass: #3fb950;
   --likely: #e3b341;
   --doubt: #f07a3a;
@@ -25,14 +28,17 @@
 }
 :root[data-theme='light'] {
   --bg: #fbfbfc;
-  --panel: #f1f3f6;
-  --raise: #ffffff;
-  --line: #dce0e6;
+  --panel: #f4f5f7;
+  --raise: #e4e7ec;
+  --line: #d2d6dd;
+  --on: #c7def6;
+  --go: #1f7a3d;
+  --edge: #a9b0bb;
   --text: #1d222b;
   --dim: #6a7280;
   --accent: #c27a00;
   --sel: #c9dcf2;
-  --warn: #b86e00;
+  --warn: #a86800;
   --err: #d02424;
   --pass: #1e8e3e;
   --likely: #b8860b;
@@ -119,48 +125,14 @@ input[type='color'] {
   max-height: 160px;
   overflow: auto;
 }
-.top {
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  flex-wrap: wrap;
-}
-.brand {
-  letter-spacing: 0.04em;
-  margin-right: 6px;
-}
-/* undo / redo, named by the edit: long names cut */
-.edit-step {
-  max-width: 16em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .sep {
   width: 1px;
   height: 18px;
   background: var(--line);
 }
-.status {
-  padding: 3px 8px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
-  font-size: 12px;
-  color: var(--dim);
-  min-height: 24px;
-}
-.status progress {
-  width: 70px;
-  height: 8px;
-}
 .disk-changed {
   padding: 3px 10px;
   border-bottom: 1px solid var(--accent);
-}
-.failed {
-  background: var(--err);
-  color: #fff;
-  padding: 3px 10px;
 }
 .dock {
   flex: 1;
@@ -194,10 +166,9 @@ input[type='color'] {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 h4 {
-  margin: 10px 0 4px;
+  margin: 14px 0 4px;
   font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-weight: 600;
   color: var(--dim);
 }
 table.kv td:first-child {
@@ -243,20 +214,6 @@ table.grid tr.link:hover td {
 .note-form textarea {
   flex: 1;
 }
-table.channels td.handle {
-  cursor: grab;
-  user-select: none;
-  opacity: 0.6;
-}
-table.channels tr.drop-before > td {
-  box-shadow: inset 0 2px 0 var(--accent, #f2a63b);
-}
-table.channels tr.drop-after > td {
-  box-shadow: inset 0 -2px 0 var(--accent, #f2a63b);
-}
-table.channels input.name {
-  width: 9em;
-}
 .cur-a {
   color: var(--cur-a);
   font-weight: bold;
@@ -279,10 +236,6 @@ table.channels input.name {
   margin-top: 3px;
   resize: vertical;
 }
-.claim {
-  border-bottom: 1px solid var(--line);
-  padding: 5px 0;
-}
 .dot {
   width: 9px;
   height: 9px;
@@ -304,12 +257,6 @@ table.channels input.name {
 .v-dim {
   background: var(--dim);
 }
-.summary-row {
-  gap: 6px;
-  align-items: baseline;
-  flex-wrap: wrap;
-  padding: 2px 0;
-}
 .job {
   min-width: 10em;
 }
@@ -325,9 +272,22 @@ table.channels input.name {
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   font-size: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.wave .bar > * {
+  flex: none;
+}
+.wave .bar .grow {
+  flex: 1;
 }
 .wave .bar button {
   padding: 0 7px;
+}
+/* (nothing open: no bar over the start screen) */
+.wave.idle .bar {
+  display: none;
 }
 .canvas-box {
   position: relative;
@@ -392,25 +352,6 @@ table.channels input.name {
   text-align: left;
   margin: 2px 0;
 }
-/* the capture's settings in four steps */
-.setup h4 {
-  margin: 10px 0 4px;
-}
-.setup .row {
-  display: block;
-  margin: 3px 0;
-}
-.setup .plan-bus {
-  border: 1px solid var(--line, #555);
-  border-radius: 4px;
-  padding: 4px 6px;
-  margin: 4px 0;
-}
-.setup .warn {
-  color: var(--warn, #e0a030);
-  margin: 2px 0;
-}
-
 /* a results list */
 .list {
   display: flex;
@@ -421,13 +362,26 @@ table.channels input.name {
   padding: 3px 6px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-  flex-wrap: wrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.list .bar select {
+/* (one row: the choices give way first, then it scrolls) */
+.list .bar > * {
+  flex: none;
+}
+.list .bar > select {
+  flex: 0 1 auto;
+  min-width: 6em;
   max-width: 16em;
 }
-.list .filter {
+.list .bar > .filter {
+  flex: 0 1 9em;
+  min-width: 5em;
   width: 9em;
+}
+.list .bar > .grow {
+  flex: 1 1 0;
 }
 .list .cols {
   display: flex;
@@ -446,6 +400,8 @@ table.channels input.name {
   white-space: nowrap;
 }
 .lhead {
+  overflow: hidden;
+  flex: none;
   font-weight: 600;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
@@ -701,9 +657,6 @@ label.block {
 details.lines {
   max-height: 260px;
   overflow-y: auto;
-}
-.stat-line h4 {
-  text-transform: none;
 }
 table.grid tr.sel td {
   background: color-mix(in srgb, var(--sel) 60%, transparent);
@@ -980,6 +933,789 @@ table.pattern button {
   padding: 0 8px;
   font-size: 12px;
 }
+/* ---- the screen's structure (shell.tsx), as the desktop app's: the bar on the left, a side, the waveform with what
+   is under it, the details ---- */
+.screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.rail {
+  width: 74px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 4px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.rail button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.2;
+}
+.rail button:hover {
+  background: var(--raise);
+}
+.rail button.on {
+  background: var(--on);
+  color: var(--text);
+}
+.icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon .full {
+  fill: currentColor;
+  stroke: none;
+}
+.room {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.under-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.arranged {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+aside.side,
+aside.details {
+  flex: none;
+  overflow: auto;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+aside.side {
+  width: clamp(240px, var(--w), min(760px, 100% - 260px));
+}
+aside.details {
+  width: clamp(230px, var(--w), min(640px, 50%));
+  padding: 8px 12px 14px;
+}
+aside.side .pad {
+  padding: 8px 12px 16px;
+}
+.mid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.waves {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.waves > .wave {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.waves > .wave + .wave {
+  border-top: 1px solid var(--line);
+}
+/* the edge dragged to size what is beside it: a line, wider to hit */
+.edge {
+  flex: none;
+  height: 1px;
+  background: var(--line);
+  position: relative;
+  z-index: 3;
+  touch-action: none;
+}
+.edge.upright {
+  width: 1px;
+  height: auto;
+}
+.edge:not(.still)::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+  cursor: row-resize;
+}
+.edge.upright::after {
+  inset: 0 -4px;
+  cursor: col-resize;
+}
+.edge:not(.still):hover::after {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.under {
+  flex: none;
+  display: flex;
+  height: clamp(110px, var(--h), max(110px, 100% - 160px));
+  background: var(--panel);
+}
+.under.shut {
+  height: 32px;
+}
+.under > .left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.under-head {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.under-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  height: 100%;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.utab {
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+}
+.utab.on {
+  border-bottom-color: var(--accent);
+}
+.utab button {
+  border: none;
+  background: none;
+  color: var(--dim);
+}
+.utab.on button:first-child {
+  color: var(--text);
+  font-weight: 600;
+}
+.under-head .toggle {
+  border: none;
+  background: none;
+  color: var(--dim);
+}
+.under-head .toggle.on {
+  color: var(--text);
+  background: var(--on);
+}
+.under-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+/* (one behind keeps its size, so its scrolling stays where it was) */
+.upanel {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  visibility: hidden;
+  background: var(--bg);
+}
+.upanel.front {
+  visibility: visible;
+}
+.under.shut .upanel {
+  visibility: hidden;
+}
+.upanel.tool {
+  padding: 6px 12px 12px;
+}
+.jobs-window {
+  position: absolute;
+  left: 82px;
+  bottom: 8px;
+  z-index: 30;
+  width: min(460px, calc(100% - 90px));
+  max-height: 60%;
+  overflow: auto;
+  padding: 8px 12px 12px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px #0006;
+}
+.status {
+  flex: none;
+  height: 26px;
+  gap: 14px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.status .message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+/* ---- the bar at the top (topbar.tsx): the menus, the capture's settings and "Capture" ---- */
+.top {
+  flex: none;
+  min-height: 42px;
+  padding: 4px 8px;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.menus {
+  display: flex;
+  flex: none;
+}
+.mbutton {
+  border: none;
+  background: none;
+  padding: 5px 9px;
+}
+.mbutton:hover,
+.mbutton.on {
+  background: var(--raise);
+  color: var(--text);
+}
+.quick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+.quick-in {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.set {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+.set .qvalue {
+  max-width: 24em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.set .tri {
+  font-size: 8px;
+}
+.has-pop.open > .set {
+  background: var(--on);
+}
+.quick[data-fit='1'] .qname,
+.quick[data-fit='2'] .setting {
+  display: none;
+}
+.go,
+.stop {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  color: #fff;
+  background: var(--go);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.stop {
+  background: #b33a36;
+}
+.pop {
+  position: fixed;
+  z-index: 50;
+  overflow: auto;
+  padding: 5px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  box-shadow: 0 8px 28px #0007;
+}
+.menu-pop {
+  display: flex;
+  flex-direction: column;
+  min-width: 250px;
+  max-width: calc(100vw - 8px);
+}
+.quick-pop {
+  padding: 8px 10px;
+}
+.pop hr {
+  width: 100%;
+  margin: 5px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.mhead {
+  padding: 5px 9px 2px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.mitem {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  border: none;
+  background: none;
+  text-align: left;
+}
+.mitem.deep {
+  padding-left: 24px;
+}
+.mitem:hover:not(:disabled),
+.mitem:focus-visible {
+  background: var(--on);
+}
+.mitem .keys {
+  margin-left: 18px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.mark {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1px solid var(--dim);
+  border-radius: 3px;
+}
+.mark.radio,
+.ring {
+  border-radius: 50%;
+}
+.mark.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---- what the sides, the details and the settings are drawn with (look.tsx) ---- */
+button.quiet {
+  border: none;
+  background: none;
+  color: var(--dim);
+  padding: 2px 6px;
+}
+button.small {
+  padding: 1px 8px;
+}
+h3.title {
+  margin: 2px 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+p {
+  margin: 6px 0;
+}
+.hint {
+  margin: 4px 0 6px;
+  line-height: 1.45;
+}
+.fill {
+  width: 100%;
+}
+.pair {
+  display: flex;
+  gap: 12px;
+  padding: 2px 0;
+}
+.pair .value {
+  flex: 1;
+  text-align: right;
+}
+.said {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+  line-height: 1.45;
+}
+.said .dot,
+.item .dot {
+  flex: none;
+  margin-top: 5px;
+}
+.said[data-level='fail'] > span:last-child {
+  color: var(--err);
+}
+.said a {
+  color: inherit;
+}
+.item {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  margin: 1px 0;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.item:hover {
+  background: var(--raise);
+}
+.item.on {
+  background: var(--on);
+  color: var(--text);
+}
+.item .ring {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 3px;
+  border: 1.5px solid var(--dim);
+}
+.item.on .ring {
+  border: 4px solid var(--accent);
+}
+.item .strip {
+  flex: none;
+  width: 4px;
+  align-self: stretch;
+  border-radius: 2px;
+}
+.item .body {
+  flex: 1;
+  min-width: 0;
+}
+.item .line {
+  display: flex;
+  gap: 10px;
+}
+.item .name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.item .value {
+  flex: none;
+  max-width: 60%;
+}
+.item .under {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  height: auto;
+  background: none;
+}
+.folded {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.folded > summary {
+  padding: 7px 0;
+  cursor: pointer;
+}
+.folded .what {
+  margin-left: 8px;
+}
+.folded > .in {
+  padding: 0 0 6px 4px;
+}
+/* a field: its name, and the field in the rest */
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.field > :first-child {
+  flex: 0 0 38%;
+  min-width: 0;
+}
+.field > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.field .row > .grow {
+  min-width: 0;
+  width: 4em;
+}
+input.grow,
+select.grow {
+  min-width: 0;
+}
+.acts {
+  margin: 4px 0;
+}
+aside.side .pad {
+  position: relative;
+}
+.side-close {
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  font-size: 16px;
+}
+a {
+  color: color-mix(in srgb, #4a9be8 85%, var(--text));
+}
+.back {
+  display: inline-block;
+  margin-bottom: 4px;
+  text-decoration: none;
+}
+.detail textarea {
+  margin: 4px 0;
+  resize: vertical;
+}
+
+/* the capture side */
+.setup .head h4 {
+  margin-bottom: 4px;
+}
+.setup .head button {
+  margin-top: 10px;
+}
+.cgrid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 3px;
+  margin: 4px 0;
+}
+.cgrid button {
+  padding: 4px 0;
+  font-size: 11.5px;
+  overflow: hidden;
+  color: var(--dim);
+  background: none;
+}
+.cgrid button.on {
+  background: var(--on);
+  border-color: transparent;
+  color: var(--text);
+}
+.plan-bus {
+  margin: 6px 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+/* the results */
+.headline {
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--raise);
+  font-weight: 600;
+}
+.summary-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+.summary-row .dot {
+  flex: none;
+}
+
+/* the channels */
+.crow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.crow input {
+  margin: 0;
+}
+.crow .handle {
+  cursor: grab;
+  user-select: none;
+  color: var(--dim);
+  padding: 0 2px;
+}
+.crow.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.crow.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root:not([data-touch]) .crow .pick {
+  display: none;
+}
+
+/* the settings (prefs.tsx), over the rest */
+.settings {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  background: var(--bg);
+}
+.settings > nav {
+  flex: none;
+  width: 220px;
+  padding: 14px 12px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.settings .pages {
+  margin-top: 8px;
+}
+.prefs {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 24px 24px;
+}
+.prefs .column {
+  max-width: 720px;
+}
+.prefs h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.pref {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.pref .what {
+  flex: 1;
+}
+.pref .control {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+
+/* ---- a phone's screen: the bar on the left at the bottom, a side a sheet over the lower part, what is under the
+   waveform with the details one of it ---- */
+.screen.phone {
+  flex-direction: column-reverse;
+}
+.phone .rail {
+  width: auto;
+  flex-direction: row;
+  padding: 3px 4px;
+  border-right: none;
+  border-top: 1px solid var(--line);
+}
+:root .screen.phone .rail button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0 3px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.phone .rail > .grow,
+.phone .edge.upright {
+  display: none;
+}
+.phone aside.side {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  width: auto;
+  height: 66%;
+  border-top: 1px solid var(--edge);
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -8px 28px #0006;
+}
+.phone .settings {
+  flex-direction: column;
+}
+.phone .settings > nav {
+  width: auto;
+  padding: 8px 10px;
+  border-right: none;
+  border-bottom: 1px solid var(--line);
+}
+.phone .settings .pages {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.phone .settings .pages .item {
+  width: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.phone .prefs {
+  padding: 10px 12px 20px;
+}
+.phone .pref {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.phone .pref .control {
+  max-width: 100%;
+}
+/* (the keys are on their buttons too) */
+.phone .settings[data-settings='keys'] .prefs tr > :nth-child(2) {
+  display: none;
+}
+.phone .jobs-window {
+  left: 8px;
+  bottom: 60px;
+  width: calc(100% - 16px);
+}
+@media (max-width: 759px) {
+  .top {
+    gap: 6px;
+  }
+  .status {
+    gap: 10px;
+  }
+  .status .at,
+  .status .message:empty {
+    display: none;
+  }
+  .status > :not(button) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status > [data-lost] {
+    flex: 0 1 auto;
+  }
+  .status > button,
+  .status > .device {
+    flex: none;
+  }
+}
+
 /* the screen used by touch (touch.ts: data-touch on the root): the widgets a finger's size, about 40 px high (and
    check boxes, a mask's corners and the tabs as large to hit), the rows of a panel apart so a finger finds one; the
    waveform, the lists' rows and the text as they are */
@@ -1029,6 +1765,25 @@ table.pattern button {
 :root[data-touch] .menu button,
 :root[data-touch] .palette .items button {
   min-height: 44px;
+}
+:root[data-touch] .under-head {
+  height: 44px;
+}
+:root[data-touch] .under.shut {
+  height: 44px;
+}
+:root[data-touch] .item {
+  padding: 9px 8px;
+}
+:root[data-touch] .cgrid button {
+  min-width: 0;
+  padding: 6px 0;
+}
+:root[data-touch] label.field {
+  display: flex;
+}
+:root[data-touch] .crow .handle {
+  padding: 8px 4px;
 }
 :root[data-touch] nav.tabs .tab {
   min-height: 44px;

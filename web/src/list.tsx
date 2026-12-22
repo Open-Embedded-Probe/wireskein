@@ -15,6 +15,7 @@ const STATUS = ['ok', 'note', 'warn', 'error', 'unread'];
 
 /** The lists shown in a panel. */
 const shown = new Set<number>();
+export const listShown = (id: number) => shown.has(id);
 
 /** A list of the session for a new panel: one not shown yet, else a new one (`AddList`). */
 let picking: Promise<unknown> = Promise.resolve();
@@ -41,6 +42,8 @@ export function listForPanel(want: number | null): Promise<number> {
 }
 
 // a result's field by its title where its key is terse (`field.*`, as the desktop's list: `text::field_title`)
+/** The widest a column gets by itself. */
+const MOST_W = 420;
 const colName = (c: string) =>
   c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : (texts()['field.' + c] ?? c);
 
@@ -54,11 +57,33 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const [showCols, setShowCols] = createSignal(false);
   const [filter, setFilter] = createSignal('');
   let body!: HTMLDivElement;
+  let head: HTMLDivElement | undefined;
   let spacer!: HTMLDivElement;
   let rowsEl!: HTMLDivElement;
   let scrollTo: number | null = null;
 
-  const colW = (c: string) => widths()[c] ?? (c === '#' ? 64 : c === 'time' ? 120 : c === 'duration' ? 92 : 90);
+  // the columns as wide as the rows seen need, headings included: wider as wider ones come into view, never narrower
+  // under them (another claim or layer: from the start); one dragged keeps its width
+  const [needs, setNeeds] = createSignal<Record<string, number>>({});
+  let needsOf = '';
+  const pen = document.createElement('canvas').getContext('2d')!;
+  const fit = (columns: string[], cells: string[][]) => {
+    const m = model();
+    const of = `${m?.claim}/${m?.layer}/${m?.radix}`;
+    const old = of === needsOf ? needs() : {};
+    needsOf = of;
+    const next: Record<string, number> = { ...old };
+    const text = (font: string, s: string) => ((pen.font = font), pen.measureText(s).width);
+    const cs = body && getComputedStyle(body);
+    columns.forEach((c, i) => {
+      const long = cells.reduce((a, r) => ((r[i]?.length ?? 0) > a.length ? r[i] : a), '');
+      // (12 px of padding; a heading's mark of the sort and its grip)
+      const want = Math.min(MOST_W, Math.ceil(Math.max(text('600 13px system-ui, sans-serif', colName(c)) + 34, text(`12px ${cs?.fontFamily ?? 'monospace'}`, long) + 18, c === '#' ? 48 : 60)));
+      if (want > (next[c] ?? 0)) next[c] = want;
+    });
+    if (JSON.stringify(next) !== JSON.stringify(needs())) setNeeds(next);
+  };
+  const colW = (c: string) => widths()[c] ?? needs()[c] ?? 90;
   const template = () => (model()?.columns ?? []).map((c: string) => `${colW(c)}px`).join(' ') + ' 1fr';
 
   // the rows' height now (it follows the screen's use by touch)
@@ -94,6 +119,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
       else body.scrollTop = (Math.max(0, row - g.vis / 2) / Math.max(1, g.n - g.vis)) * (g.h - g.ch);
       requestDraw();
     }
+    fit(r.columns, r.rows.map((x) => x.slice(4) as string[]));
     const top = body.scrollTop;
     rowsEl.style.top = `${g.scaled ? top : top - (top % rh)}px`;
     const doc = body.ownerDocument;
@@ -238,7 +264,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
         fallback={<div class="note">{st()?.busy ? t('msg.analysing') : st()?.doc ? t('msg.no_analysis') : t('doc.none')}</div>}
       >
         <Show when={layers().length} fallback={<div class="note">{t('msg.no_claims')}</div>}>
-          <div class="lhead" style={{ 'grid-template-columns': template() }}>
+          <div class="lhead" ref={head} style={{ 'grid-template-columns': template() }}>
             <For each={model()?.columns ?? []}>
               {(c: string) => (
                 <span onClick={() => sortBy(c)}>
@@ -251,7 +277,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
           </div>
         </Show>
       </Show>
-      <div class="lbody" ref={body} onScroll={() => requestDraw()} onClick={select} onContextMenu={menu}>
+      <div class="lbody" ref={body} onScroll={() => ((head && (head.scrollLeft = body.scrollLeft)), requestDraw())} onClick={select} onContextMenu={menu}>
         <div ref={spacer} class="spacer" />
         <div ref={rowsEl} class="rows" />
       </div>

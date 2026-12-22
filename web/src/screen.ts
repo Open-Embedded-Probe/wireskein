@@ -1,0 +1,344 @@
+// What the screen shows, apart from how it draws it: the desktop app's arrangement (crates/wireskein-gui shell.rs).
+// A tab's screen is its `Shell` (which side is open beside the bar on the left, a page in it, the settings, what is
+// under the waveform); how large the parts are, the theme, the language and whether the arrangement is fixed are every
+// tab's, kept in this browser. `showPanel` brings any panel forward wherever it belongs, in the fixed arrangement or
+// in the dock of the user's own (dock.tsx, `setDock`).
+
+import { createSignal } from 'solid-js';
+import { activeKey, cmd, setDark, st, stateNow, tabKeyAt } from './core';
+
+/** The items of the bar on the left. */
+export const SIDES = ['capture', 'results', 'channels', 'find', 'measure'] as const;
+export type Side = (typeof SIDES)[number];
+export const SIDE_KIND: Record<Side, Kind> = { capture: 'capture', results: 'summary', channels: 'channels', find: 'search', measure: 'tools' };
+
+/** The settings' pages that mean something in a browser (the desktop app has the sigrok-cli programs, the automation
+ * API and the file types too). */
+export const PAGES = ['general', 'analysis', 'keys', 'dev', 'about'] as const;
+export type Page = (typeof PAGES)[number];
+
+export const KINDS = ['wave', 'list', 'summary', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto', 'detail', 'tools', 'drafts'] as const;
+export type Kind = (typeof KINDS)[number];
+export const TITLE: Record<Kind, string> = {
+  wave: 'panel.wave', list: 'bottom.list', summary: 'side.results', measure: 'panel.measure', markers: 'panel.markers', channels: 'side.channels',
+  claims: 'panel.claims', search: 'side.find', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
+  keys: 'panel.keys', capture: 'side.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
+  stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist', auto: 'panel.auto',
+  terminal: 'bottom.text', analysis: 'panel.analysis_settings', detail: 'panel.detail', tools: 'side.measure', drafts: 'panel.drafts',
+};
+
+/** Where a panel is in the fixed arrangement (shell.rs `place`). */
+export type Place =
+  | { at: 'middle' }
+  | { at: 'side'; side: Side }
+  | { at: 'page'; side: Side }
+  | { at: 'under' }
+  | { at: 'detail' }
+  | { at: 'settings'; page: Page }
+  | { at: 'jobs' };
+export function place(k: Kind): Place {
+  switch (k) {
+    case 'wave':
+      return { at: 'middle' };
+    case 'capture':
+      return { at: 'side', side: 'capture' };
+    case 'summary':
+    case 'claims':
+      return { at: 'side', side: 'results' };
+    case 'channels':
+      return { at: 'side', side: 'channels' };
+    case 'search':
+      return { at: 'side', side: 'find' };
+    case 'tools':
+      return { at: 'side', side: 'measure' };
+    case 'auto':
+      return { at: 'page', side: 'capture' };
+    case 'decode':
+    case 'analysis':
+      return { at: 'page', side: 'results' };
+    case 'markers':
+      return { at: 'page', side: 'find' };
+    case 'compare':
+      return { at: 'page', side: 'measure' };
+    case 'measure':
+    case 'info':
+    case 'detail':
+      return { at: 'detail' };
+    case 'keys':
+      return { at: 'settings', page: 'keys' };
+    case 'perf':
+      return { at: 'settings', page: 'dev' };
+    case 'jobs':
+      return { at: 'jobs' };
+    default:
+      return { at: 'under' };
+  }
+}
+
+/** What a tab's screen shows. What is under the waveform: `list-ID`, `terminal-ID`, a tool's kind, or (a phone)
+ * `detail`; null: the first list. */
+export interface Shell {
+  side: Side;
+  side_open: boolean;
+  page: Kind | null;
+  settings: Page | null;
+  tools: Kind[];
+  under: string | null;
+  under_open: boolean;
+  detail_open: boolean;
+  jobs: boolean;
+}
+const newShell = (): Shell => ({ side: 'results', side_open: false, page: null, settings: null, tools: [], under: null, under_open: true, detail_open: true, jobs: false });
+
+/** How large the parts are: CSS px, and shares of the height for what is under the waveform (a list's and a tool's). */
+export interface Sizes {
+  side: number;
+  detail: number;
+  list: number;
+  tool: number;
+}
+export const SIZES: Sizes = { side: 334, detail: 300, list: 0.31, tool: 0.48 };
+
+export type Theme = 'dark' | 'light' | 'system';
+
+// ------------------------------------------------------------------------------------------------ kept in this browser
+
+interface Kept {
+  fixed?: boolean;
+  sizes?: Partial<Sizes>;
+  theme?: Theme;
+  lang?: 'Ja' | 'En';
+  dev?: boolean;
+  /** the dock as it was left (dockview's JSON) */
+  dock?: unknown;
+}
+const KEEP = 'wireskein.screen';
+const kept: Kept = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEEP) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+})();
+export function keep(k: Partial<Kept>) {
+  Object.assign(kept, k);
+  try {
+    localStorage.setItem(KEEP, JSON.stringify(kept));
+  } catch {
+    // no storage here (a private window): it lasts while the page is open
+  }
+}
+export const keptLang = () => (kept.lang === 'Ja' || kept.lang === 'En' ? kept.lang : null);
+export const keptDock = () => kept.dock;
+
+const num = (v: unknown, def: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def);
+const sizesOf = (v: Partial<Sizes> | undefined): Sizes => ({
+  side: num(v?.side, SIZES.side, 240, 760),
+  detail: num(v?.detail, SIZES.detail, 230, 640),
+  list: num(v?.list, SIZES.list, 0.1, 0.85),
+  tool: num(v?.tool, SIZES.tool, 0.1, 0.85),
+});
+const [sizesNow, setSizesNow] = createSignal<Sizes>(sizesOf(kept.sizes));
+export const sizes = sizesNow;
+export function setSizes(s: Partial<Sizes>) {
+  const v = sizesOf({ ...kept.sizes, ...s });
+  setSizesNow(v);
+  keep({ sizes: v });
+}
+
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const [themeNow, setThemeNow] = createSignal<Theme>(
+  new URLSearchParams(location.search).get('light') === '1' ? 'light' : kept.theme === 'light' || kept.theme === 'system' ? kept.theme : 'dark',
+);
+export const theme = themeNow;
+let themeIs: Theme = 'dark';
+const applyTheme = (x: Theme) => {
+  themeIs = x;
+  setDark(x === 'system' ? systemDark.matches : x === 'dark');
+};
+export function setTheme(x: Theme) {
+  setThemeNow(x);
+  keep({ theme: x });
+  applyTheme(x);
+}
+systemDark.addEventListener('change', () => themeIs === 'system' && applyTheme('system'));
+/** The theme kept put in place (at the start). */
+export const startTheme = (x: Theme) => applyTheme(x);
+
+export function setLang(l: 'Ja' | 'En') {
+  keep({ lang: l });
+  return cmd({ SetLang: l });
+}
+
+const [devNow, setDevNow] = createSignal(!!kept.dev);
+/** Frame times in the status line. */
+export const dev = devNow;
+export function setDev(on: boolean) {
+  setDevNow(on);
+  keep({ dev: on });
+}
+
+// ------------------------------------------------------------------------------------------------ the window's size
+
+/** The details are a column of their own from this width on. */
+const WIDE = 1500;
+/** Under this width: a phone's screen (the bar at the bottom, a side as a sheet over the lower part). */
+const NARROW = 760;
+const [winW, setWinW] = createSignal(window.innerWidth);
+window.addEventListener('resize', () => setWinW(window.innerWidth));
+export const wide = () => winW() >= WIDE;
+export const phone = () => winW() < NARROW;
+
+// ------------------------------------------------------------------------------------------------ a tab's screen
+
+const shells = new Map<number, Shell>();
+const [changed, setChanged] = createSignal(0);
+const shellOf = (key: number) => {
+  let s = shells.get(key);
+  if (!s) shells.set(key, (s = newShell()));
+  return s;
+};
+/** The screen of the tab in front (read where it is drawn: it follows every change). */
+export const shell = () => (changed(), shellOf(activeKey()));
+/** Changes the screen of the tab in front. */
+export function change(f: (s: Shell) => void) {
+  f(shellOf(tabKeyAt() ?? 0));
+  setChanged((n) => n + 1);
+}
+
+// ------------------------------------------------------------------------------------------------ fixed, or a dock
+
+/** What the dock does for `showPanel` while it is there (dock.tsx). */
+export interface Dock {
+  show: (k: Kind) => void;
+  terminal: (id: number) => void;
+  has: (k: Kind) => boolean;
+  detachList: () => void;
+}
+let dock: Dock | null = null;
+export const setDock = (d: Dock | null) => void (dock = d);
+/** The kinds in front in the dock (the bar on the left marks them). */
+export const [dockFront, setDockFront] = createSignal<Kind[]>([]);
+
+const [fixedNow, setFixedNow] = createSignal(kept.fixed !== false);
+export const fixed = fixedNow;
+let isFixed = kept.fixed !== false;
+export function setFixed(on: boolean, keepIt = true) {
+  isFixed = on;
+  setFixedNow(on);
+  if (keepIt) keep({ fixed: on });
+}
+
+/** A panel brought forward, where it belongs in the arrangement there is (shell.rs `show_in`). */
+export function showPanel(k: Kind | string) {
+  const kind = k as Kind;
+  if (!KINDS.includes(kind)) return;
+  const p = place(kind);
+  if (p.at === 'settings') return change((s) => (s.settings = p.page));
+  if (!isFixed) {
+    change((s) => (s.settings = null));
+    return dock?.show(kind);
+  }
+  const narrow = window.innerWidth < NARROW;
+  change((s) => {
+    s.settings = null;
+    switch (p.at) {
+      case 'side':
+        [s.side, s.side_open, s.page] = [p.side, true, null];
+        break;
+      case 'page':
+        [s.side, s.side_open, s.page] = [p.side, true, kind];
+        break;
+      case 'under':
+        if (kind === 'list') s.under = null;
+        else if (kind === 'terminal') s.under = (st()?.terminals ?? []).length ? `terminal-${st().terminals[0].id}` : null;
+        else {
+          if (!s.tools.includes(kind)) s.tools = [...s.tools, kind];
+          s.under = kind;
+        }
+        s.under_open = true;
+        // (a phone's side lies over what is under the waveform)
+        if (narrow) s.side_open = false;
+        break;
+      case 'detail':
+        s.detail_open = s.under_open = true;
+        if (narrow) [s.under, s.side_open] = ['detail', false];
+        break;
+      case 'jobs':
+        s.jobs = true;
+        break;
+    }
+  });
+  if (kind === 'info') void cmd({ Choose: 'Recording' });
+}
+
+export const showSettings = (page: Page = 'general') => change((s) => (s.settings = page));
+
+/** A terminal made (of a source, or the first there is) and brought forward. */
+export async function openTerminal(source: unknown) {
+  await cmd({ AddTerminal: { source } });
+  const s = await stateNow();
+  const id = Math.max(...s.terminals.map((x: { id: number }) => x.id));
+  if (!isFixed) return dock?.terminal(id);
+  change((x) => {
+    x.settings = null;
+    x.under = `terminal-${id}`;
+    x.under_open = true;
+    if (window.innerWidth < NARROW) x.side_open = false;
+  });
+}
+
+/** The list in front of another window's ways (main.tsx asks; shell.tsx or the dock does it). */
+let detach: (() => void) | null = null;
+export const onDetachList = (f: (() => void) | null) => void (detach = f);
+export const detachList = () => (isFixed ? detach?.() : dock?.detachList());
+
+/** Whether the results come forward by themselves for a recording opened (in a dock: only where they are there). */
+export const bringsResults = () => isFixed || !!dock?.has('summary');
+
+/** The optional part of the capture side to be unfolded (the results' "Set conditions"). */
+export const [unfoldOptional, setUnfoldOptional] = createSignal(false);
+
+/** Each command's first key ("Ctrl+O"), for the menus. */
+export const [keyNames, setKeyNames] = createSignal<Record<string, string>>({});
+
+/** The arrangement as it is kept by a name, while it is fixed. */
+export const fixedKept = () => {
+  const s = shellOf(tabKeyAt() ?? 0);
+  return { fixed: { side: s.side, side_open: s.side_open, under_open: s.under_open, detail_open: s.detail_open }, sizes: { ...sizesOf(kept.sizes) } };
+};
+/** One kept so put in place again (what it does not say, or says wrongly, as at first). */
+export function fixedAgain(v: { fixed?: Partial<Shell>; sizes?: Partial<Sizes> }) {
+  const f = v.fixed ?? {};
+  setFixed(true);
+  setSizes(sizesOf(v.sizes));
+  change((s) => {
+    s.side = SIDES.includes(f.side as Side) ? (f.side as Side) : 'results';
+    s.side_open = f.side_open !== false;
+    s.under_open = f.under_open !== false;
+    s.detail_open = f.detail_open !== false;
+    s.page = null;
+  });
+}
+
+/** An arrangement of the app's (app.rs `preset`): the sizes and the views it needs. */
+export async function preset(kind: string) {
+  setSizes({ list: kind === 'list' ? 0.55 : SIZES.list });
+  const views: { id: number; focus: boolean }[] = (await stateNow())?.views ?? [];
+  if (kind === 'two' && views.length < 2) {
+    await cmd('AddView');
+    await cmd({ FocusView: views.find((v) => v.focus)?.id ?? views[0]?.id ?? 1 });
+  } else if (kind !== 'two') for (const v of views.slice(1).reverse()) await cmd({ CloseView: v.id });
+}
+
+/** The first arrangement again. */
+export async function resetScreen() {
+  setFixed(true);
+  setSizes(SIZES);
+  change((s) => {
+    const settings = s.settings;
+    Object.assign(s, newShell(), { side_open: true, settings });
+  });
+  await preset('standard');
+}

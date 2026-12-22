@@ -117,6 +117,8 @@ export function gpuDevice() {
 }
 
 export let gpuInfo = '';
+/** What the waveforms are drawn with (empty: none drawn yet). */
+export let gpuUsed = '';
 
 class GpuRenderer implements Renderer {
   readonly kind = 'WebGPU' as const;
@@ -315,8 +317,10 @@ export async function makeRenderer(canvas: HTMLCanvasElement): Promise<Renderer>
     const g = await gpuDevice();
     if (g) {
       gpuInfo = g.info;
+      gpuUsed = ['WebGPU', g.info].filter(Boolean).join(' · ');
       return new GpuRenderer(g.device, canvas);
     }
   }
+  gpuUsed = 'WebGL2';
   return new GlRenderer(canvas);
 }

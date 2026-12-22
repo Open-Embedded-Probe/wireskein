@@ -261,7 +261,7 @@ function check(ok, what) {
   // they were
   const sizes = () =>
     page.evaluate(() => {
-      const b = [...document.querySelectorAll('.dv-content-container button')].find((x) => x.offsetParent);
+      const b = [...document.querySelectorAll('.side button:not(.item), .under-body button')].find((x) => x.offsetParent);
       const row = [...document.querySelectorAll('.lrow')].find((x) => x.offsetParent);
       return {
         touch: 'touch' in document.documentElement.dataset,
@@ -298,11 +298,15 @@ function check(ok, what) {
   await pause(200);
   await page.keyboard.press('Enter');
   // Japanese, from the core's catalogue
-  await page.evaluate(() => [...document.querySelectorAll('header button')].find((b) => b.textContent === '日本語')?.click());
-  const tabText = () => page.evaluate(() => [...document.querySelectorAll('.dv-default-tab')].map((t) => t.textContent).join('|'));
-  await until(async () => (await tabText()).includes('波形'));
+  await page.evaluate(() => document.querySelector('.rail [data-side="settings"]').click());
+  check(await until(() => page.evaluate(() => !!document.querySelector('.settings [data-page="keys"]'))), 'settings: opened by the bar on the left');
+  await page.select('select[data-lang]', 'Ja');
+  const tabText = () => page.evaluate(() => [...document.querySelectorAll('.rail button, .under-tabs button')].map((t) => t.textContent).join('|'));
+  await until(async () => (await tabText()).includes('設定'));
   const tabs = await tabText();
-  check(tabs.includes('波形') && tabs.includes('結果一覧'), `synth: the tabs in Japanese (${tabs})`);
+  check(tabs.includes('取り込み') && tabs.includes('設定'), `synth: the screen in Japanese (${tabs})`);
+  await page.keyboard.press('Escape');
+  check(await until(() => page.evaluate(() => !document.querySelector('.settings'))), 'settings: closed by Escape');
   // a list row chosen
   const row = await page.$('.lrow');
   if (row) await row.click();
@@ -313,7 +317,17 @@ function check(ok, what) {
   // a digital line made from the analog one by a threshold with hysteresis, typed in the channels panel: its row and
   // lane, kept in the layout; let go again
   await page.evaluate(() => window.__wsk.showPanel('channels'));
-  const thr = 'table.channels input.threshold';
+  // (a channel's fields are in its details: it is chosen in the side)
+  const chooseChannel = (k) =>
+    until(() =>
+      page.evaluate((k) => {
+        if (window.__wsk.state()?.detail?.subject?.Channel === k) return true;
+        document.querySelector(`.crow[data-channel="${k}"] .item`)?.click();
+        return false;
+      }, k),
+    );
+  check(await chooseChannel('A0'), 'channels: one chosen, its details shown');
+  const thr = 'input.threshold';
   check(!!(await until(() => page.evaluate((q) => !!document.querySelector(q), thr))), 'derived: the analog line\'s threshold field');
   const typeIn = (q, v) =>
     page.evaluate(
@@ -345,11 +359,12 @@ function check(ok, what) {
   });
   const mathMade = await until(() => page.evaluate(() => JSON.stringify(window.__wsk.state()?.layout?.math ?? [])).then((d) => d.includes('M1') && d));
   check(!!mathMade && mathMade.includes('A0 * 2'), `math: M1 in the layout (${mathMade})`);
-  check(!!(await until(() => page.evaluate(() => !!document.querySelector('table.channels input.math-expr')))), 'math: its row with its expression');
+  await chooseChannel('M1');
+  check(!!(await until(() => page.evaluate(() => !!document.querySelector('input.math-expr')))), 'math: its details with its expression');
   check(await until(() => page.evaluate(() => document.querySelector('.math input.math-new').value === '')), 'math: the field emptied once made');
-  await typeIn('table.channels input.math-expr', 'A0 + 1');
+  await typeIn('input.math-expr', 'A0 + 1');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.layout?.math?.[0]?.expr === 'A0 + 1')), 'math: changed in its row');
-  await typeIn('table.channels input.math-expr', '');
+  await typeIn('input.math-expr', '');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0)), 'math: let go');
   check((await colours(page)) > 4, 'synth: still drawn after the math line');
   // the spectrum panel: worked out while it is shown (the view's, nothing selected), its window changed, then closed
@@ -483,8 +498,9 @@ function check(ok, what) {
   await page.click('button[data-xy-clear]');
   check(await until(() => page.evaluate(() => (window.__wsk.state()?.tools?.xy?.cursors ?? []).every((c) => c == null))), 'xy: cursors cleared');
   await page.evaluate(() => window.__wsk.showPanel('channels'));
-  await until(() => page.evaluate(() => !!document.querySelector('table.channels input.math-expr')));
-  await typeIn('table.channels input.math-expr', '');
+  await chooseChannel('M1');
+  await until(() => page.evaluate(() => !!document.querySelector('input.math-expr')));
+  await typeIn('input.math-expr', '');
   await until(() => page.evaluate(() => (window.__wsk.state()?.layout?.math ?? []).length === 0));
   await page.evaluate(() => window.__wsk.showPanel('xy'));
   const xyAlone = await until(() => page.evaluate(() => window.__wsk.state()?.tools?.xy?.on && !window.__wsk.state()?.tools?.xy?.view));
@@ -730,7 +746,7 @@ function check(ok, what) {
   }
   check(!!grid0 && !!(await until(async () => (await gridOf()) === grid0)), `panel picture: the panel shown kept on, its grid as before (${grid0}, ${await gridOf()})`);
   const badp = await page.evaluate(() => window.wireskein.request('GET', '/api/screenshot?panel=nope'));
-  check(badp.status === 400 && /^panel: one of summary, measure, markers, .*, persist, terminal-ID \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
+  check(badp.status === 400 && /^panel: one of summary, measure, markers, .*, persist, .*terminal-ID.* \(not nope\)$/.test(badp.body?.error ?? ''), `panel picture: another name refused (${badp.status} ${badp.body?.error})`);
   // the analog trigger searched in the recording: A0 rising through its middle over the whole part, a holdoff of an
   // eighth of it (a few hits), gone to, a marker at each
   await page.evaluate(() => window.__wsk.showPanel('pattern'));
@@ -762,15 +778,15 @@ function check(ok, what) {
   });
   await until(() => page.evaluate(() => !window.__wsk.state()?.tools?.pattern?.pattern?.analog));
   await page.evaluate(() => window.__wsk.showPanel('channels'));
-  await until(() => page.evaluate(() => !!document.querySelector('table.channels tbody tr')));
+  await until(() => page.evaluate(() => !!document.querySelector('.channels .crow')));
   // a row dragged by its handle in the channels panel and dropped on the upper half of the first row: it goes first
   const order0 = await page.evaluate(() => (window.__wsk.state()?.layout?.order ?? []).map((r) => r.Channel ?? `bus${r.Bus}`));
   await page.evaluate(() => {
-    const rows = document.querySelectorAll('table.channels tbody tr');
+    const rows = document.querySelectorAll('.channels .crow');
     const last = rows[rows.length - 1];
     const first = rows[0];
     const dt = new DataTransfer();
-    last.querySelector('td.handle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    last.querySelector('.handle').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
     const r = first.getBoundingClientRect();
     const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 4, clientY: r.top + 2 };
     first.dispatchEvent(new DragEvent('dragover', at));
@@ -920,14 +936,14 @@ function check(ok, what) {
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
   // the summary of the results brought forward on opening: its document, the bus a row; clicked, its first item
   // chosen
-  const busRows = await until(() => page.evaluate(() => document.querySelectorAll('.summary-row[data-section="buses"] a').length));
+  const busRows = await until(() => page.evaluate(() => document.querySelectorAll('.summary [data-bus-row]').length));
   check(busRows > 0, `summary: in front, the bus a row (${busRows})`);
   check(await page.evaluate(() => window.__wsk.state()?.summary?.doc?.format === 'wireskein-summary/1'), 'summary: its document');
   check(
-    await page.evaluate(() => [...document.querySelectorAll('.summary h4')].map((h) => h.textContent).join('|') === 'Recording|Buses found|Reading quality|Verdict'),
-    'summary: its four sections',
+    await page.evaluate(() => !!document.querySelector('.summary .headline')?.textContent && document.querySelectorAll('.summary .summary-row[data-section="recording"]').length > 0),
+    'summary: its headline and the recording',
   );
-  await page.evaluate(() => document.querySelector('.summary-row[data-section="buses"] a')?.click());
+  await page.evaluate(() => document.querySelector('.summary [data-bus-row]')?.click());
   check(await until(() => page.evaluate(() => window.__wsk.state()?.item?.row === 0)), 'summary: a bus row chooses its first item');
   const client = await page.createCDPSession();
   const dl = tempDir('wsk-smoke-');
@@ -938,9 +954,22 @@ function check(ok, what) {
       b?.click();
       return !!b;
     }, sel, text);
-  // its terminal, from the buses panel
-  await page.evaluate(() => window.__wsk.showPanel('claims'));
-  check(await until(() => clickText('.claim .acts button', 'Terminal')), 'steer: the claim\'s Terminal button');
+  const press = (sel) =>
+    page.evaluate((sel) => {
+      const b = document.querySelector(sel);
+      b?.click();
+      return !!b;
+    }, sel);
+  // its terminal, from the bus's details
+  const chooseBus = async () => {
+    await page.evaluate(() => window.__wsk.showPanel('summary'));
+    await until(() => press('[data-bus-row="0"]'));
+    await until(() => page.evaluate(() => window.__wsk.state()?.detail?.subject?.Bus === 0 || !!window.__wsk.state()?.detail?.subject?.Item));
+    await page.evaluate(() => window.__wsk.cmd({ Choose: { Bus: 0 } }));
+    return until(() => page.evaluate(() => !!document.querySelector('[data-bus-act="not"]')));
+  };
+  check(await chooseBus(), 'steer: the bus chosen, what can be done with it in its details');
+  check(await until(() => press('[data-bus-act="term"]')), 'steer: the claim\'s Terminal button');
   const lines = await until(() => page.evaluate(() => [...document.querySelectorAll('.trow .ttext')].map((x) => x.textContent)).then((l) => l.length && l));
   check(lines && lines.includes('U Hello'), `steer: the terminal shows the text lines (${lines})`);
   await page.evaluate(() => document.querySelector('.trow')?.click());
@@ -951,10 +980,10 @@ function check(ok, what) {
   if (row) await row.click({ button: 'right' });
   check(await until(() => page.evaluate(() => [...document.querySelectorAll('.menu button')].some((b) => b.textContent === 'Not this'))), "steer: a list row's menu has Not this");
   await page.keyboard.press('Escape');
-  await page.evaluate(() => window.__wsk.showPanel('claims'));
+  await chooseBus();
   // not this: read again without it, its chip shown; the chip let go: read as before
   const n0 = await nClaims();
-  check(await clickText('.claim .acts button', 'Not this'), 'steer: Not this clicked');
+  check(await press('[data-bus-act="not"]'), 'steer: Not this clicked');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.hints?.length === 1)), 'steer: the hint kept');
   check(await until(async () => (await nClaims()) === n0 - 1), 'steer: read again without the reading');
   check(await until(() => page.evaluate(() => (document.querySelector('.chip')?.textContent ?? '').startsWith('≠'))), 'steer: its chip shown');
@@ -983,19 +1012,28 @@ function check(ok, what) {
   const page = await open('?gpu=webgl2&lang=en', 'start', null, false);
   check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] button[data-start-demo]'))), 'start: the start screen');
   await page.evaluate(() => document.querySelector('button[data-start-demo]').click());
-  check(await until(() => page.evaluate(() => document.querySelectorAll('[data-setup] [data-plan-bus]').length === 4)), 'start: the demo\'s four buses to measure');
+  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.setup?.device && !!document.querySelector('[data-setup] [data-setup-how]'))), 'start: the demo open in the capture side');
+  // nothing is asked for first: no bus given, the channels by the device's own names, the optional part folded
+  check(await page.evaluate(() => !document.querySelector('[data-setup] [data-plan-bus]') && !document.querySelector('[data-folded="optional"]').open && window.__wsk.state().setup.lines.every((l) => l.name === l.id)), 'start: no bus and no name given at first');
   const rate = await page.evaluate(() => window.__wsk.state()?.setup?.rate_hz);
-  check(rate === 2_000_000, `start: the rate from what to measure, 10 / T (${rate})`);
-  // the UARTs' lines by their direction (TX on D0, RX on D7, each a choice), the trigger's row at none (at once)
-  const dirs = await page.evaluate(() => [...document.querySelectorAll('[data-setup] select[data-plan-name]')].map((e) => e.value));
-  check(JSON.stringify(dirs) === '["TX","RX"]', `start: the UARTs' lines TX and RX (${JSON.stringify(dirs)})`);
+  check(rate > 0 && !!(await page.evaluate(() => document.querySelector('.setup [data-setup-how].on'))), `start: how it is taken said, its rate by itself (${rate})`);
+  // a bus given (a UART): its line's direction a choice; let go again
+  await page.evaluate(() => {
+    const e = document.querySelector('select[data-plan-add]');
+    e.value = 'uart';
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const dirs = await until(() => page.evaluate(() => document.querySelector('[data-setup] select[data-plan-name]') && [...document.querySelectorAll('[data-setup] select[data-plan-name]')].map((e) => e.value)));
+  check(JSON.stringify(dirs) === '["TX"]' || JSON.stringify(dirs) === '["RX"]', `start: a UART given, its line's direction a choice (${JSON.stringify(dirs)})`);
+  await page.evaluate(() => document.querySelector('[data-forget]').click());
+  check(await until(() => page.evaluate(() => !document.querySelector('[data-setup] [data-plan-bus]') && !document.querySelector('[data-forget]'))), 'start: what was given let go');
   const trig = await page.evaluate(() => document.querySelector('[data-setup] select[data-setup-trigger]')?.value);
   check(trig === '', `start: the trigger's row, none at first (${trig})`);
   for (const key of ['all_found', 'no_errors', 'no_loss']) {
     await page.evaluate((k) => document.querySelector(`[data-condition="${k}"]`).click(), key);
   }
   check(await until(() => page.evaluate(() => Object.values(window.__wsk.state()?.setup?.conditions ?? {}).filter(Boolean).length === 3)), 'start: the pass conditions ticked');
-  await page.evaluate(() => document.querySelector('button[data-setup-start]').click());
+  await page.evaluate(() => document.querySelector('.top [data-capture]').click());
   check(await until(() => page.evaluate(() => !!window.__wsk.state()?.doc)), 'start: captured and opened');
   const named = await page.evaluate(() => window.__wsk.state()?.doc?.title);
   check(/^demo-buses-\d+\.wireskein$/.test(named ?? ''), `start: named as the desktop names it (${named})`);
@@ -1003,8 +1041,55 @@ function check(ok, what) {
     const v = window.__wsk.state()?.summary?.doc?.verdict;
     return v && !window.__wsk.state()?.busy ? v : null;
   }), 60000);
-  check(verdict && verdict.ng === 0 && verdict.ok === 6, `start: judged by the conditions (${JSON.stringify(verdict)})`);
+  check(verdict && verdict.ng === 0 && verdict.ok === 3, `start: judged by the conditions (${JSON.stringify(verdict)})`);
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-start.png') });
+  await page.close();
+}
+
+// 2d. the panels moved freely ("Fixed arrangement" off): an arrangement kept by the app before this screen opens as it
+// was, one that cannot be read gives the dock as the screen is, and back to the fixed one; the side by the bar on the
+// left, pressed again: folded
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'arrange');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  await S(() => {
+    const panel = (id, params = {}) => [id, { id, contentComponent: id.split('-')[0], title: id, params }];
+    const leaf = (id, views, size) => ({ type: 'leaf', data: { views, activeView: views[views.length - 1], id }, size });
+    const old = {
+      grid: { root: { type: 'branch', data: [leaf('1', ['wave-1'], 900), leaf('2', ['list-2', 'claims-3', 'keys-4', 'summary-5'], 400)], size: 700 }, width: 1300, height: 700, orientation: 'HORIZONTAL' },
+      panels: Object.fromEntries([panel('wave-1', { view: 1 }), panel('list-2', { list: 1 }), panel('claims-3'), panel('keys-4'), panel('summary-5')]),
+      activeGroup: '1',
+    };
+    const gone = JSON.parse(JSON.stringify(old).replaceAll('keys-4', 'gone-4').replaceAll('"keys"', '"gone"'));
+    localStorage.setItem('wireskein-web-layouts', JSON.stringify({ old: JSON.stringify(old), gone: JSON.stringify(gone), broken: '{"grid":{}}' }));
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
+  const pick = async (sel) => {
+    await S(() => document.querySelector('.pop') ?? document.querySelector('[data-menu="menu.view"]').click());
+    await until(() => S(() => !!document.querySelector('.pop')));
+    if (!(await S((q) => !!document.querySelector(q), sel))) await S(() => [...document.querySelectorAll('.pop .mitem[aria-expanded]')].pop().click());
+    return until(() => S((q) => (document.querySelector(q)?.click(), !!document.querySelector(q) || !document.querySelector('.pop')), sel));
+  };
+  const tabs = () => S(() => [...document.querySelectorAll('.dock .dv-default-tab')].map((e) => e.textContent));
+  await pick('[data-arrange="old"]');
+  const t0 = await until(async () => (await tabs()).length === 5 && (await tabs()));
+  check(!!t0, `arrange: one kept before opens in the dock (${t0 || (await tabs())})`);
+  check(await until(async () => (await colours(page)) > 4), 'arrange: its waveform drawn');
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-dock.png') });
+  await S(() => document.querySelector('.rail [data-side="channels"]').click());
+  check(await until(() => S(() => !!document.querySelector('.dock .channels .crow'))), 'arrange: a side by the bar on the left, a panel of the dock');
+  for (const k of ['gone', 'broken']) {
+    await pick(`[data-arrange="${k}"]`);
+    check(await until(async () => (await tabs()).length >= 4 && (await S(() => !!document.querySelector('.dock .canvas-box')))), `arrange: "${k}" leaves a dock that works (${await tabs()})`);
+  }
+  await pick('.pop [data-fixed]');
+  check(await until(() => S(() => !document.querySelector('.dock') && !!document.querySelector('.arranged .canvas-box'))), 'arrange: fixed again');
+  check(await until(async () => (await colours(page)) > 4), 'arrange: the waveform drawn again');
+  await S(() => document.querySelector('.rail [data-side="find"]').click());
+  check(await until(() => S(() => !!document.querySelector('aside.side [data-panel="search"]') || document.querySelector('aside.side .pad')?.dataset.panel === 'search')), 'arrange: Find beside the bar');
+  await S(() => document.querySelector('.rail [data-side="find"]').click());
+  check(await until(() => S(() => !document.querySelector('aside.side'))), 'arrange: pressed again, its side folded away');
   await page.close();
 }
 
@@ -1577,17 +1662,23 @@ function check(ok, what) {
   check(ev.events.length === 1 && ev.events[0].name === 'from a script' && ev.next >= ev.events[0].id, 'script: the marker by a long poll');
   // the header's undo names the edit; clicked, the marker gone, the redo names it, clicked, back
   const nm = await S(() => window.__wsk.state().markers.length);
-  const undoText = await until(() => S(() => document.querySelector('button[data-undo]:not([disabled])')?.textContent?.trim()));
-  check(/: /.test(undoText ?? ''), `undo: the button names the edit (${undoText})`);
+  // (in the Edit menu)
+  const inEdit = async (sel) => {
+    await S(() => document.querySelector('.pop') ?? document.querySelector('[data-menu="menu.edit"]').click());
+    return until(() => S((q) => document.querySelector(`${q}:not([disabled]) .grow`)?.textContent?.trim(), sel));
+  };
+  const undoText = await inEdit('button[data-undo]');
+  check(/: /.test(undoText ?? ''), `undo: the menu names the edit (${undoText})`);
   await S(() => document.querySelector('button[data-undo]').click());
-  check(await until(() => S((n) => window.__wsk.state().markers.length === n - 1, nm)), 'undo: the header button undid the marker');
-  const redoText = await until(() => S(() => document.querySelector('button[data-redo]:not([disabled])')?.textContent?.trim()));
+  check(await until(() => S((n) => window.__wsk.state().markers.length === n - 1, nm)), 'undo: the menu undid the marker');
+  const redoText = await inEdit('button[data-redo]');
   check(redoText === undoText.replace(/^[^:]*/, (v) => (v === 'Undo' ? 'Redo' : 'やり直す')), `undo: the redo names it (${redoText})`);
   await S(() => document.querySelector('button[data-redo]').click());
-  check(await until(() => S((n) => window.__wsk.state().markers.length === n, nm)), 'undo: the header button did it again');
+  check(await until(() => S((n) => window.__wsk.state().markers.length === n, nm)), 'undo: the menu did it again');
   // a note undone: a withdrawal written at the browser's time (notes are never removed), the note struck through
   await S(() => window.wireskein.command({ AddNoteAt: { text: 'undone note', time: '2026-12-10T10:00:00+09:00' } }));
-  check(await until(() => S(() => /Add a note|メモの追加/.test(document.querySelector('button[data-undo]')?.title ?? ''))), 'undo: the button names the note');
+  await inEdit('button[data-undo]');
+  check(await until(() => S(() => /Add a note|メモの追加/.test(document.querySelector('button[data-undo]')?.textContent ?? ''))), 'undo: the menu names the note');
   await S(() => document.querySelector('button[data-undo]').click());
   check(
     await until(() => S(() => window.__wsk.state().doc.notes.some((n) => n.text === 'undone note' && n.withdrawn))),
@@ -1631,8 +1722,8 @@ function check(ok, what) {
   const dir = tempDir('wsk-defs-');
   const sht = fs.readFileSync(path.join(here, '..', '..', 'src', 'wireskein', 'decl', 'devices', 'i2c', 'sensirion', 'sht30.toml'), 'utf8');
   fs.writeFileSync(path.join(dir, 'acme30.toml'), sht.replace('"SHT30"', '"ACME30"'));
-  await S(() => window.__wsk.showPanel('analysis'));
-  await until(() => S(() => !!document.querySelector('button[data-def-files]')));
+  await S(() => document.querySelector('.rail [data-side="settings"]').click());
+  await until(() => S(() => (document.querySelector('.settings [data-page="analysis"]')?.click(), !!document.querySelector('button[data-def-files]'))));
   const [chooser] = await Promise.all([page.waitForFileChooser(), S(() => document.querySelector('button[data-def-files]').click())]);
   await chooser.accept([path.join(dir, 'acme30.toml')]);
   check(
@@ -1678,6 +1769,7 @@ function check(ok, what) {
     "defs: a directory's protocol table and marker dialect run here, each with its outcome",
   );
   await S(() => window.__wsk.cmd({ SetDefinitionFiles: [] }));
+  await S(() => window.__wsk.showPanel('analysis'));
   check(await until(() => S(() => window.__wsk.state()?.definitions?.length === 0)), 'defs: let go');
   // the marker segments (§18.151): the block with the stream's choices (the recording's UART data lines, WireSkein's
   // heading); a line chosen from the list goes to the core (the part read again with it), none found here; the
@@ -1710,7 +1802,7 @@ function check(ok, what) {
     await until(() => S((n) => !window.__wsk.state()?.marker_segments?.asked && !window.__wsk.state()?.claims?.error && (window.__wsk.state()?.claims?.claims?.length ?? 0) === n, nClaims)),
     'segments: all of the part again, the stream let go',
   );
-  // definitions written here (the analysis panel's "Written here"): a template applied, kept in the browser and
+  // definitions written here ("Written here", a tool under the waveform): a template applied, kept in the browser and
   // listed with what it is; one refused keeps the fields and says why; a protocol table run here
   const typed = (sel, v) =>
     S((sel, v) => {
@@ -1718,6 +1810,7 @@ function check(ok, what) {
       el.value = v;
       el.dispatchEvent(new Event('input', { bubbles: true }));
     }, sel, v);
+  await S(() => window.__wsk.showPanel('drafts'));
   await until(() => S(() => !!document.querySelector('button[data-draft-template="ui.draft_device"]')));
   await S(() => document.querySelector('button[data-draft-template="ui.draft_device"]').click());
   check(await until(() => S(() => document.querySelector('input[data-draft-path]').value === 'devices/i2c/my/sensor.toml')), 'drafts: a template in the fields');
@@ -1849,6 +1942,12 @@ if (python) {
   const u = new URL(first);
   const token = u.searchParams.get('token');
   const at = (p) => `${u.origin}${p}${p.includes('?') ? '&' : '?'}token=${token}&gpu=webgl2&lang=en`;
+  /** Saved by the File menu. */
+  const save = async (page) => {
+    await page.evaluate(() => document.querySelector('[data-menu="menu.file"]').click());
+    await until(() => page.evaluate(() => !!document.querySelector('.pop button[data-save]:not([disabled])')));
+    await page.evaluate(() => document.querySelector('.pop button[data-save]')?.click());
+  };
   /** Python's own reading of a file (the markers' labels, the notes' contents). */
   const readBack = (file) => {
     const code = 'import json,sys; from wireskein import _fileformat as f; p=sys.argv[1]; '
@@ -1882,7 +1981,7 @@ if (python) {
     );
     check(noted, 'served: the note form is there');
     check(await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.notes === true)), 'served: a note added');
-    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    await save(page);
     check(await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('kept.wireskein'))), 'served: saved in place');
     check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served: nothing left unsaved');
     const back = readBack(path.join(tmp, 'kept.wireskein'));
@@ -1917,7 +2016,7 @@ if (python) {
     const changedAsked = () => page.evaluate(() => !!document.querySelector('.modal.unsaved.changed'));
     const answerChanged = (a) =>
       page.evaluate((a) => document.querySelector(`.modal.unsaved.changed [data-answer="${a}"]`)?.click(), a);
-    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    await save(page);
     check(await until(changedAsked), 'served-changed: the save asks (the file changed)');
     check(fs.readFileSync(other).equals(theirs), 'served-changed: nothing written while asked');
     await answerChanged('cancel');
@@ -1925,7 +2024,7 @@ if (python) {
     check(await page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true), 'served-changed: still unsaved');
     check(fs.readFileSync(other).equals(theirs), 'served-changed: cancel writes nothing');
     // a download: the recording with its marker, the file left as the other tool wrote it
-    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    await save(page);
     check(await until(changedAsked), 'served-changed: asked again');
     await answerChanged('download');
     const files = await until(() => fs.readdirSync(dl).filter((f) => !f.endsWith('.crdownload')).length && fs.readdirSync(dl));
@@ -1940,7 +2039,7 @@ if (python) {
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
-    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    await save(page);
     check(await until(changedAsked), 'served-changed: asked before overwriting');
     await answerChanged('overwrite');
     check(await until(() => page.evaluate(() => (window.__wsk.notice() ?? '').includes('other.wireskein'))), 'served-changed: overwritten');
@@ -1948,7 +2047,7 @@ if (python) {
     await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
-    await page.evaluate(() => document.querySelector('button[data-save]')?.click());
+    await save(page);
     check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served-changed: the next save written');
     check(!(await changedAsked()) && readBack(other)?.markers.length === 3, 'served-changed: without asking, with the new ETag');
     check(refused.length === 3, `served-changed: the server refused the three saves asked about (${refused.length})`);

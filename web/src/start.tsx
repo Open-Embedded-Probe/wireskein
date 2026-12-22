@@ -1,15 +1,18 @@
-// The start screen and the capture's settings in four steps (docs/tutorial.md §4.1-4.2), drawn from the core's
-// models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back as the core's
-// command (`Capture: ...`). In the browser the demo device stands in for hardware (wireskein_capture::demo_now:
-// its samples made at once): the same flow, Try the demo -> the four steps -> Start -> the summary.
+// The start screen and the capture side (docs/tutorial.md §4.1-4.2, the desktop app's capture.rs), drawn from the
+// core's models (state.rs: `start` = start::start_view, `setup` = start::setup_view); every change goes back as the
+// core's command (`Capture: ...`). In the browser the demo device stands in for hardware (wireskein_capture::demo_now:
+// its samples made at once): the same flow, Try the demo -> the side -> Capture -> the results.
 
 import { For, Show, createEffect, createSignal } from 'solid-js';
 import { cmd, runId, st, t } from './core';
+import { Folded, Hint, Item, Said, Title } from './look';
+import { setUnfoldOptional, showPanel, unfoldOptional } from './screen';
 
 type Setup = {
   unavailable: string | null;
-  devices: { source: string; label: string; detail: string; chosen: boolean }[];
+  devices: { source: string; label: string; detail: string; chosen: boolean; open: boolean }[];
   listing: boolean;
+  failures: [string, string][];
   opening: boolean;
   open_error: string | null;
   source: string;
@@ -29,6 +32,9 @@ type Setup = {
   how: string;
   hows: { how: string; text: string; detail: string; on: boolean }[];
   ended: string | null;
+  given: string | null;
+  max_samples: number | null;
+  pretrigger: number | null;
   rate_auto: boolean;
   rates: number[];
   rate_free: boolean;
@@ -46,7 +52,7 @@ type Setup = {
   problem: { field: string; text: string } | null;
   can_start: boolean;
   capturing: boolean;
-  progress: { state: string; fraction: number | null; failed: boolean } | null;
+  progress: { state: string; fraction: number | null; failed: boolean; advice: string | null } | null;
   presets: string[];
   last: boolean;
 };
@@ -121,11 +127,50 @@ const Warn = (p: { text: string | null | undefined }) => (
   </Show>
 );
 
-/** The capture's settings in four steps, Start and its progress, presets. */
+const setup = (): Setup | undefined => st()?.setup;
+
+/** The device's channels: how many are taken and the fastest rate for that many, many at a time, each a button of a
+ * grid by the device's own name for it (of the capture side and of the bar at the top). */
+export function ChannelGrid() {
+  const s = setup;
+  const q = () => (st()?.quick ?? []).find((x: { kind: string }) => x.kind === 'channels') as { note: string | null; choices: { label: string; cmd: unknown }[] } | undefined;
+  const taken = () =>
+    t('quick.taken')
+      .replace('{on}', String(s()?.lines.filter((l) => l.on).length ?? 0))
+      .replace('{n}', String(s()?.lines.length ?? 0));
+  return (
+    <div data-channel-grid>
+      <Hint>{q()?.note ? `${taken()} · ${q()!.note}` : taken()}</Hint>
+      <div class="row wrap">
+        <For each={q()?.choices ?? []} keyed={false}>{(c) => <button type="button" class="small" onClick={() => C(c().cmd)}>{c().label}</button>}</For>
+      </div>
+      <div class="cgrid">
+        <For each={s()?.lines ?? []} keyed={false}>
+          {(l) => (
+            <button
+              type="button"
+              class={['mono', { on: l().on }]}
+              data-line={l().id}
+              aria-pressed={l().on ? 'true' : 'false'}
+              title={l().name && l().name !== l().id ? l().name : undefined}
+              onClick={() => C({ SetLine: { id: l().id, on: !l().on } })}
+            >
+              {l().id}
+            </button>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+/** The capture side, in the order it is used: the device; its channels; how to capture (by itself, with what each way
+ * comes to; by hand, the mode, the rate and the length), the trigger, the rest folded; what is optional, folded; the
+ * presets; what is done after a capture. "Capture" itself is on the bar at the top. */
 export function SetupPanel() {
-  const s = (): Setup | undefined => st()?.setup;
+  const s = setup;
   const [preset, setPreset] = createSignal('');
-  const problemOn = (field: string) => (s()?.problem?.field === field ? s()?.problem?.text : null);
+  const problemOn = (...fields: string[]) => (fields.includes(s()?.problem?.field ?? '') ? s()?.problem?.text : null);
   // shown: F5 starts from now on
   createEffect(
     () => st()?.setup?.shown,
@@ -133,254 +178,101 @@ export function SetupPanel() {
       if (shown === false) C('Shown');
     },
   );
+  // (asked for by the results' "Set conditions": once)
+  createEffect(unfoldOptional, (on) => void (on && queueMicrotask(() => setUnfoldOptional(false))));
   return (
     <div class="setup" data-setup>
+      <Title>{t('side.capture')}</Title>
       <Show when={s()} fallback={<p class="dim">…</p>}>
         <Show when={s()!.unavailable}>
-          <p class="dim">{s()!.unavailable}</p>
+          <Hint>{s()!.unavailable}</Hint>
         </Show>
-        <p class="dim small">{t('start.web')}</p>
+        <Show when={s()!.last && !s()!.capturing}>
+          <button data-setup-repeat onClick={() => C('RepeatLast')} title="Ctrl+F5">{t('cap.repeat')}</button>
+        </Show>
+        <Show when={s()!.progress}>{(p) => <Said level={p().failed ? 'fail' : 'ok'} text={p().state} />}</Show>
+        <Show when={s()!.ended}>
+          <Said level="warn" text={s()!.ended!} />
+        </Show>
+        <Show when={s()!.progress?.advice}>
+          <p class="small">{s()!.progress!.advice}</p>
+        </Show>
 
-        <h4>{t('plan.step_device')}</h4>
-        <For each={s()!.devices}>
+        <div class="row head">
+          <h4 class="grow">{t('quick.device')}</h4>
+          <button class="small" onClick={() => C('Refresh')}>{t('cap.refresh')}</button>
+        </div>
+        <For each={s()!.devices} keyed={false}>
           {(d) => (
-            <label class="row">
-              <input type="radio" name="setup-device" checked={d.chosen} onChange={() => C({ OpenDevice: d.source })} />
-              {d.label} <span class="dim small">{d.detail}</span>
-            </label>
+            <Item
+              radio
+              on={d().chosen}
+              name={d().label}
+              detail={[d().chosen ? t(d().open ? 'start.in_use' : 'start.not_open') : '', d().detail].filter(Boolean).join(' · ')}
+              tip={d().source}
+              data={{ 'data-device': d().source }}
+              onClick={() => C({ OpenDevice: d().source })}
+            />
           )}
         </For>
+        <Show when={!s()!.listing && !s()!.devices.length}>
+          <Hint>{t('start.no_devices')}</Hint>
+        </Show>
+        <For each={s()!.failures} keyed={false}>{(f) => <Hint>{`${f()[0]}: ${f()[1]}`}</Hint>}</For>
         <Show when={s()!.opening}>
-          <p class="dim small">{t('cap.opening')}</p>
+          <Hint>{t('cap.opening')}</Hint>
         </Show>
         <Warn text={s()!.open_error} />
         <Warn text={problemOn('Device')} />
+        <Hint>{t('web.capture_native')}</Hint>
 
         <Show when={s()!.device}>
-          <h4>{t('plan.step_measure')}</h4>
-          <div class="row">
-            <label>
-              <input type="radio" name="setup-auto" checked={!s()!.buses.length} onChange={() => C('ClearBuses')} />
-              {t('plan.auto')}
-            </label>
-            <select
-              data-plan-add
-              value=""
-              onChange={(e) => {
-                const p = e.currentTarget.value;
-                e.currentTarget.value = '';
-                if (p) C({ AddBus: { protocol: p, speed: null } });
-              }}
-            >
-              <option value="">{t('plan.add')}</option>
-              <For each={s()!.protocols}>{(p) => <option value={p.name}>{p.name}</option>}</For>
-            </select>
-          </div>
-          <Show when={!s()!.buses.length}>
-            <p class="dim small">{t('plan.auto_hint')}</p>
-          </Show>
-          <For each={s()!.buses}>
-            {(b, i) => (
-              <div class="plan-bus" data-plan-bus={b.protocol}>
-                <b>{b.protocol}</b>{' '}
-                <label>
-                  {t('plan.speed')}{' '}
-                  <input
-                    size={10}
-                    value={b.speed ?? ''}
-                    placeholder={t(b.clocked ? 'plan.speed_clock' : 'plan.speed_bit')}
-                    onChange={(e) => C({ SetBusSpeed: { bus: i(), speed: parseSi(e.currentTarget.value) } })}
-                  />
-                </label>
-                <For each={b.pins}>
-                  {(p) => (
-                    <label>
-                      {' '}
-                      <Show when={p.names.length} fallback={p.name}>
-                        <select
-                          data-plan-name={p.role}
-                          title={t('plan.name_choice')}
-                          value={p.name}
-                          onChange={(e) => C({ SetBusName: { bus: i(), role: p.role, name: e.currentTarget.value } })}
-                        >
-                          <For each={p.names}>{(n) => <option value={n}>{n}</option>}</For>
-                        </select>
-                      </Show>{' '}
-                      <select
-                        value={p.line ?? ''}
-                        onChange={(e) => C({ SetBusPin: { bus: i(), role: p.role, line: e.currentTarget.value || null } })}
-                      >
-                        <Show when={p.optional || !p.line}>
-                          <option value="">{t('plan.role_none')}</option>
-                        </Show>
-                        <For each={s()!.lines}>{(l) => <option value={l.id}>{l.name === l.id ? l.id : `${l.id} (${l.name})`}</option>}</For>
-                      </select>
-                    </label>
-                  )}
-                </For>{' '}
-                <button class="small" onClick={() => C({ RemoveBus: i() })}>{t('plan.remove')}</button>
-                <Show when={b.want}>
-                  <span class="dim small"> {b.want}</span>
-                </Show>
-                <Warn text={b.short} />
-              </div>
-            )}
-          </For>
-          <Warn text={problemOn('Buses')} />
-          <details>
-            <summary>
-              {t('cap.lines')} ({s()!.lines.filter((l) => l.on).length} / {s()!.lines.length})
-            </summary>
-            <table class="setup-lines">
-              <tbody>
-                <For each={s()!.lines}>
-                  {(l) => (
-                    <tr>
-                      <td>
-                        <input type="checkbox" checked={l.on} onChange={(e) => C({ SetLine: { id: l.id, on: e.currentTarget.checked } })} />
-                      </td>
-                      <td class="mono">{l.id}</td>
-                      <td>
-                        <input size={10} value={l.name} onChange={(e) => C({ NameLine: { id: l.id, name: e.currentTarget.value } })} />
-                      </td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-          </details>
+          <h4>{t('quick.channels')}</h4>
+          <ChannelGrid />
           <Warn text={problemOn('Lines')} />
 
-          <h4>{t('plan.step_settings')}</h4>
-          <For each={s()!.hows}>
-            {(h) => (
-              <div class="row">
-                <label>
-                  <input type="radio" name="setup-how" data-setup-how={h.how} checked={h.on} onChange={() => C({ SetHow: h.how })} />
-                  {h.text} <span class="dim small">{h.detail}</span>
-                </label>
-              </div>
-            )}
+          <h4>{t('cap.how')}</h4>
+          <For each={s()!.hows} keyed={false}>
+            {(h) => <Item radio on={h().on} name={h().text} detail={h().detail} data={{ 'data-setup-how': h().how }} onClick={() => !h().on && C({ SetHow: h().how })} />}
           </For>
-          <Show when={s()!.rate_note}>
-            {(n) => (n().warn ? <Warn text={n().text} /> : <div class="dim small">{n().text}</div>)}
+          <Show when={s()!.how !== 'Hand' && s()!.rate_note}>
+            <Note />
           </Show>
           <Show when={s()!.how === 'Hand'}>
-            <div class="row">
-              {t('cap.rate')}{' '}
-              <select data-setup-rate value={String(s()!.rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
-                <Show when={!s()!.rates.includes(s()!.rate_hz)}>
-                  <option value={String(s()!.rate_hz)}>{fmtRate(s()!.rate_hz)}</option>
-                </Show>
-                <For each={s()!.rates}>{(r) => <option value={String(r)}>{fmtRate(r)}</option>}</For>
-              </select>
-              <Show when={s()!.rate_max}>
-                <span class="dim small"> {t('cap.rate_max')} {fmtRate(s()!.rate_max!)}</span>
-              </Show>
-              <Show when={s()!.buses.length}>
-                <label>
-                  {' '}
-                  <input type="checkbox" checked={s()!.rate_auto} onChange={(e) => C({ SetRateAuto: e.currentTarget.checked })} />
-                  {t('plan.rate_auto')}
+            <ByHand />
+          </Show>
+          <Trigger />
+          <For each={s()!.buses} keyed={false}>{(b) => <Warn text={b().short} />}</For>
+          <Warn text={problemOn('Mode', 'Rate', 'Length', 'Segments', 'Trigger')} />
+          <Show when={s()!.pretrigger != null || s()!.thresholds}>
+            <Folded name={t('cap.more')} what={problemOn('Pretrigger', 'Threshold')} id="more">
+              <Show when={s()!.pretrigger != null}>
+                <label class="field">
+                  <span>{t('cap.pretrigger')}</span>
+                  <input type="number" min={0} value={s()!.pretrigger ?? 0} onChange={(e) => C({ SetPretrigger: Math.max(0, Math.round(Number(e.currentTarget.value))) })} />
                 </label>
               </Show>
-            </div>
-            <For each={s()!.buses}>{(b) => <Warn text={b.short} />}</For>
-            <Warn text={problemOn('Rate')} />
-            <div class="row">
-              {t('cap.mode')}{' '}
-              <For each={s()!.modes}>
-                {(m) => (
-                  <label>
-                    <input type="radio" name="setup-mode" checked={s()!.mode === m.mode} onChange={() => C({ SetMode: m.mode })} />
-                    {m.name}{' '}
-                  </label>
-                )}
-              </For>
-            </div>
-            <div class="row">
-              {t('cap.length')}{' '}
-              <input
-                data-setup-length
-                size={8}
-                value={s()!.length.Seconds ?? (s()!.length.Samples ?? 0) / Math.max(1, s()!.rate_hz)}
-                onChange={(e) => C({ SetLength: { Seconds: Number(e.currentTarget.value) } })}
-              />{' '}
-              {t('cap.seconds')}
-            </div>
-            <Warn text={problemOn('Length')} />
-          </Show>
-          <Show when={s()!.triggers.length}>
-            <div class="row">
-              {t('cap.trigger')}{' '}
-              <select
-                data-setup-trigger
-                value={s()!.trigger?.line ?? ''}
-                onChange={(e) => {
-                  const line = e.currentTarget.value;
-                  C({ SetTrigger: line ? { line, kind: s()!.trigger?.kind ?? s()!.triggers[0] } : null });
-                }}
-              >
-                <option value="">{t('cap.trigger_none')}</option>
-                <For each={s()!.lines.filter((l) => l.on)}>{(l) => <option value={l.id}>{`${l.name} (${l.id})`}</option>}</For>
-              </select>
-              <Show when={s()!.trigger}>
-                <select value={s()!.trigger!.kind} onChange={(e) => C({ SetTrigger: { line: s()!.trigger!.line, kind: e.currentTarget.value } })}>
-                  <For each={s()!.triggers}>{(k) => <option value={k}>{k}</option>}</For>
-                </select>
+              <Show when={s()!.thresholds}>
+                <label class="field">
+                  <span>{t('cap.threshold')} (V)</span>
+                  <input value={s()!.threshold_v ?? ''} placeholder={t('cap.threshold_device')} onChange={(e) => C({ SetThreshold: e.currentTarget.value ? Number(e.currentTarget.value) : null })} />
+                </label>
               </Show>
-            </div>
-            <Warn text={problemOn('Trigger')} />
+            </Folded>
           </Show>
-          <Show when={s()!.thresholds}>
-            <div class="row">
-              {t('cap.threshold')}{' '}
-              <input
-                size={6}
-                value={s()!.threshold_v ?? ''}
-                placeholder={t('cap.threshold_device')}
-                onChange={(e) => C({ SetThreshold: e.currentTarget.value ? Number(e.currentTarget.value) : null })}
-              />{' '}
-              V
-            </div>
-          </Show>
-
-          <h4>{t('plan.step_conditions')}</h4>
-          <For each={s()!.condition_names}>
-            {(c) => (
-              <label class="row">
-                <input
-                  type="checkbox"
-                  data-condition={c.key}
-                  checked={!!s()!.conditions[c.key]}
-                  onChange={(e) => C({ SetCondition: { key: c.key, on: e.currentTarget.checked } })}
-                />
-                {c.name}
-              </label>
-            )}
-          </For>
-          <p class="dim small">{t('plan.conditions_hint')}</p>
+          <Optional />
+          <Warn text={problemOn('Buses')} />
         </Show>
-
-        <div class="row setup-start">
-          <button data-setup-start disabled={!s()!.can_start} onClick={() => C('Start')} title="F5">
-            {t('cap.start')}
-          </button>
-          <button disabled={!s()!.last || s()!.capturing} onClick={() => C('RepeatLast')} title="Ctrl+F5">
-            {t('cap.repeat')}
-          </button>
-          <Show when={s()!.progress}>
-            <span class={s()!.progress!.failed ? 'warn' : 'dim'}> {s()!.progress!.state}</span>
-          </Show>
-        </div>
-        <Show when={s()!.problem && !['Buses', 'Lines', 'Rate', 'Length', 'Trigger', 'Device'].includes(s()!.problem!.field)}>
+        <Show when={s()!.problem && !['Buses', 'Lines', 'Mode', 'Rate', 'Length', 'Segments', 'Trigger', 'Device', 'Pretrigger', 'Threshold'].includes(s()!.problem!.field)}>
           <Warn text={s()!.problem!.text} />
         </Show>
 
         <h4>{t('cap.presets')}</h4>
-        <div class="row">
+        <Show when={s()!.presets.length}>
           <select
+            class="fill"
             value=""
+            aria-label={t('cap.load')}
             onChange={(e) => {
               const p = e.currentTarget.value;
               e.currentTarget.value = '';
@@ -389,13 +281,212 @@ export function SetupPanel() {
           >
             <option value="">{t('cap.load')}…</option>
             <For each={s()!.presets}>{(p) => <option value={p}>{p}</option>}</For>
-          </select>{' '}
-          <input size={14} value={preset()} onInput={(e) => setPreset(e.currentTarget.value)} placeholder={t('cap.preset_save')} />
-          <button disabled={!preset().trim()} onClick={() => C({ SavePreset: preset() })}>
-            {t('cap.preset_save')}
-          </button>
+          </select>
+        </Show>
+        <div class="row">
+          <input class="grow" value={preset()} aria-label={t('cap.preset_save')} onInput={(e) => setPreset(e.currentTarget.value)} placeholder={t('cap.preset_save')} />
+          <button disabled={!preset().trim()} onClick={() => C({ SavePreset: preset() })}>{t('unsaved.save')}</button>
         </div>
+        <h4>{t('cap.after')}</h4>
+        <a href="#" onClick={(e) => (e.preventDefault(), showPanel('auto'))}>{t('panel.auto')}</a>
       </Show>
     </div>
+  );
+}
+
+/** Why the rate is what it is, or what to know of it. */
+const Note = () => <Show when={setup()?.rate_note}>{(n) => (n().warn ? <Warn text={n().text} /> : <Hint>{n().text}</Hint>)}</Show>;
+
+/** The mode, the rate and the length, as set by hand. */
+function ByHand() {
+  const s = () => setup()!;
+  const secs = () => s().length.Seconds !== undefined;
+  const samples = () => s().length.Samples ?? Math.round((s().length.Seconds ?? 0) * s().rate_hz);
+  const seconds = () => s().length.Seconds ?? (s().length.Samples ?? 0) / Math.max(1, s().rate_hz);
+  return (
+    <div class="fields">
+      <label class="field">
+        <span>{t('cap.mode')}</span>
+        <select data-setup-mode value={s().mode} onChange={(e) => C({ SetMode: e.currentTarget.value })}>
+          <For each={s().modes}>{(m) => <option value={m.mode}>{m.name}</option>}</For>
+        </select>
+      </label>
+      <label class="field">
+        <span>{t('quick.rate')}</span>
+        <select data-setup-rate value={String(s().rate_hz)} onChange={(e) => C({ SetRate: Number(e.currentTarget.value) })}>
+          <Show when={!s().rates.includes(s().rate_hz)}>
+            <option value={String(s().rate_hz)}>{fmtRate(s().rate_hz)}</option>
+          </Show>
+          <For each={s().rates}>{(r) => <option value={String(r)}>{fmtRate(r)}</option>}</For>
+        </select>
+      </label>
+      <Show when={s().rate_free}>
+        {/* any rate, in MS/s as the rest of the app says it (to the sample a second) */}
+        <label class="field">
+          <span>MS/s</span>
+          <input data-setup-rate-free value={s().rate_hz / 1e6} onChange={(e) => {
+            const hz = Math.round(Number(e.currentTarget.value) * 1e6);
+            if (hz >= 1) C({ SetRate: hz });
+          }} />
+        </label>
+      </Show>
+      <label class="field" title={t('cap.rate_auto_tip')}>
+        <span />
+        <span>
+          <input type="checkbox" checked={s().rate_auto} onChange={(e) => C({ SetRateAuto: e.currentTarget.checked })} />
+          {t('cap.rate_auto')}
+        </span>
+      </label>
+      <Note />
+      <div class="field">
+        <span>{t('cap.length')}</span>
+        <span class="row">
+          <input
+            class="grow"
+            data-setup-length
+            aria-label={t('cap.length')}
+            value={secs() ? seconds() : samples()}
+            onChange={(e) => {
+              const v = Number(e.currentTarget.value);
+              if (v >= 0) C({ SetLength: secs() ? { Seconds: v } : { Samples: Math.round(v) } });
+            }}
+          />
+          <select aria-label={t('cap.length')} value={secs() ? 's' : 'n'} onChange={(e) => C({ SetLength: e.currentTarget.value === 's' ? { Seconds: seconds() } : { Samples: samples() } })}>
+            <option value="s">{t('cap.seconds')}</option>
+            <option value="n">{t('cap.samples')}</option>
+          </select>
+        </span>
+      </div>
+      <Show when={s().max_samples}>
+        <Hint>{`${t('cap.max_samples')} ${s().max_samples}`}</Hint>
+      </Show>
+    </div>
+  );
+}
+
+/** The trigger, where the device has one: its line and edge. */
+function Trigger() {
+  const s = () => setup()!;
+  return (
+    <Show when={s().triggers.length}>
+      <div class="field">
+        <span>{t('cap.trigger')}</span>
+        <span class="row">
+          <select
+            class="grow"
+            data-setup-trigger
+            aria-label={t('cap.trigger')}
+            value={s().trigger?.line ?? ''}
+            onChange={(e) => {
+              const line = e.currentTarget.value;
+              C({ SetTrigger: line ? { line, kind: s().trigger?.kind ?? s().triggers[0] } : null });
+            }}
+          >
+            <option value="">{t('cap.trigger_none')}</option>
+            <For each={s().lines.filter((l) => l.on)}>{(l) => <option value={l.id}>{l.name === l.id ? l.id : `${l.name} (${l.id})`}</option>}</For>
+          </select>
+          <Show when={s().trigger}>
+            <select aria-label={t('cap.trigger')} value={s().trigger!.kind} onChange={(e) => C({ SetTrigger: { line: s().trigger!.line, kind: e.currentTarget.value } })}>
+              <For each={s().triggers}>{(k) => <option value={k}>{k}</option>}</For>
+            </select>
+          </Show>
+        </span>
+      </div>
+    </Show>
+  );
+}
+
+/** What is not needed to capture, folded: the buses to look for, the channels' names, the pass conditions. What is
+ * given is said while it is folded, with a button that lets it go. */
+function Optional() {
+  const s = () => setup()!;
+  return (
+    <>
+      <Folded name={t('cap.optional')} what={s().given} open={unfoldOptional()} id="optional">
+        <Hint>{t('cap.optional_hint')}</Hint>
+        <h4>{t('cap.opt_buses')}</h4>
+        <div class="row">
+          <button class={{ on: !s().buses.length }} title={t('plan.auto_hint')} onClick={() => s().buses.length && C('ClearBuses')}>{t('plan.auto')}</button>
+          <select
+            class="grow"
+            data-plan-add
+            aria-label={t('plan.add')}
+            value=""
+            onChange={(e) => {
+              const p = e.currentTarget.value;
+              e.currentTarget.value = '';
+              if (p) C({ AddBus: { protocol: p, speed: null } });
+            }}
+          >
+            <option value="">{t('plan.add')}</option>
+            <For each={s().protocols}>{(p) => <option value={p.name}>{p.name}</option>}</For>
+          </select>
+        </div>
+        <Show when={!s().buses.length}>
+          <Hint>{t('plan.auto_hint')}</Hint>
+        </Show>
+        <For each={s().buses} keyed={false}>
+          {(b, i) => (
+            <div class="plan-bus" data-plan-bus={b().protocol}>
+              <div class="row">
+                <b class="grow">{b().protocol}</b>
+                <button class="small" onClick={() => C({ RemoveBus: i })}>{t('plan.remove')}</button>
+              </div>
+              <label class="field">
+                <span>{t('plan.speed')}</span>
+                <input value={b().speed ?? ''} placeholder={t(b().clocked ? 'plan.speed_clock' : 'plan.speed_bit')} onChange={(e) => C({ SetBusSpeed: { bus: i, speed: parseSi(e.currentTarget.value) } })} />
+              </label>
+              <For each={b().pins} keyed={false}>
+                {(p) => (
+                  <div class="field">
+                    <Show when={p().names.length} fallback={<span>{p().name}</span>}>
+                      <select data-plan-name={p().role} title={t('plan.name_choice')} value={p().name} onChange={(e) => C({ SetBusName: { bus: i, role: p().role, name: e.currentTarget.value } })}>
+                        <For each={p().names}>{(n) => <option value={n}>{n}</option>}</For>
+                      </select>
+                    </Show>
+                    <select data-plan-pin={p().role} aria-label={p().name} value={p().line ?? ''} onChange={(e) => C({ SetBusPin: { bus: i, role: p().role, line: e.currentTarget.value || null } })}>
+                      <Show when={p().optional || !p().line}>
+                        <option value="">{t('plan.role_none')}</option>
+                      </Show>
+                      <For each={s().lines}>{(l) => <option value={l.id}>{l.name === l.id ? l.id : `${l.id} (${l.name})`}</option>}</For>
+                    </select>
+                  </div>
+                )}
+              </For>
+              <Show when={b().want}>
+                <Hint>{b().want}</Hint>
+              </Show>
+              <Warn text={b().short} />
+            </div>
+          )}
+        </For>
+        <Show when={s().buses.length}>
+          <button title={t('cap.name_by_roles_tip')} onClick={() => C('NameByRoles')}>{t('cap.name_by_roles')}</button>
+        </Show>
+        <h4>{t('cap.opt_names')}</h4>
+        <For each={s().lines.filter((l) => l.on)} keyed={(l) => l.id}>
+          {(l) => (
+            <label class="field">
+              <span class="mono">{l().id}</span>
+              {/* (empty: the device's own name) */}
+              <input data-line-name={l().id} value={l().name === l().id ? '' : l().name} placeholder={l().id} onChange={(e) => C({ NameLine: { id: l().id, name: e.currentTarget.value.trim() || l().id } })} />
+            </label>
+          )}
+        </For>
+        <h4>{t('cap.opt_conditions')}</h4>
+        <For each={s().condition_names}>
+          {(c) => (
+            <label class="row">
+              <input type="checkbox" data-condition={c.key} checked={!!s().conditions[c.key]} onChange={(e) => C({ SetCondition: { key: c.key, on: e.currentTarget.checked } })} />
+              {c.name}
+            </label>
+          )}
+        </For>
+        <Hint>{t('plan.conditions_hint')}</Hint>
+      </Folded>
+      <Show when={s().given}>
+        <button data-forget onClick={() => C('Forget')}>{t('cap.forget')}</button>
+      </Show>
+    </>
   );
 }
