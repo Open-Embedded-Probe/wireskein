@@ -2911,6 +2911,23 @@ impl Held {
         out.analog = named(&analog);
         out.analog_max_hz = analog.iter().filter_map(|d| d.max_hz).max();
         out.takes = learn::takes(h, &logic);
+        // the lines of each way of taking, where it is not all of them (a CH32H417 streams sixteen of its ninety-six)
+        let of = |streams: bool| -> Vec<String> {
+            let ds: Vec<learn::Declared> = logic
+                .iter()
+                .filter(|d| d.modes.iter().any(|(m, _)| (*m == Mode::Stream) == streams))
+                .cloned()
+                .collect();
+            let l = named(&ds);
+            if l.len() < out.logic.len() { l } else { vec![] }
+        };
+        let (streamed, kept) = (of(true), of(false));
+        if let Some(s) = &mut out.takes.stream {
+            s.lines = streamed;
+        }
+        if let Some(m) = &mut out.takes.memory {
+            m.lines = kept;
+        }
         for (m, _) in analog.iter().flat_map(|d| &d.modes) {
             if !out.takes.modes.contains(m) {
                 out.takes.modes.push(*m);
@@ -2998,7 +3015,20 @@ fn session(
         plan.extend(aids.iter().enumerate().map(|(k, &ch)| (a.fn_, k as u8, ch)));
     }
     let frontends = an.as_ref().map(|a| frontends_of(&mut hst, a.fn_)).unwrap_or_default();
-    tri!(hst.plan_apply(&plan));
+    if let Err(e) = hst.plan_apply(&plan) {
+        let e = match &e {
+            // which lines go together is the function's own rule (oep-if-plan §2.1), not always in its describe
+            Error::Rejected(msg::UNSUPPORTED, p) => Error::Runtime(format!(
+                "probe {target} does not take this set of lines in mode {} ({}): {e}{}; try other or fewer lines (a \
+                 CH32's general logic function, for one, takes the lines of one port only)",
+                req.mode.name(),
+                lines.iter().chain(&alines).cloned().collect::<Vec<_>>().join(", "),
+                p.iter().map(|b| format!(" {b:02x}")).collect::<String>(),
+            )),
+            _ => e,
+        };
+        return (hst, Err(e));
+    }
     let mut fns: Vec<u16> = plan.iter().map(|p| p.0).collect();
     fns.sort();
     fns.dedup();

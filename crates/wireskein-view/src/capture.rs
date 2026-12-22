@@ -1020,6 +1020,16 @@ pub fn capture_name(source: &str, n: u64) -> String {
 /// The lines taken when a device is opened the first time and nothing is given: its first so many (all of a smaller
 /// one).
 pub const FIRST_LINES: usize = 8;
+/// A device's first `n` lines (its `of` lines at most to choose from): of one that streams only some of its lines, the
+/// first of those (its fast inputs); all of them asked for, all.
+fn first_lines(c: &wireskein_capture::driver::Caps, of: usize, n: usize) -> Vec<String> {
+    let fast = c.stream.as_ref().map_or(&[][..], |s| &s.lines[..]);
+    if n < of && fast.len() >= n {
+        return fast.iter().take(n).cloned().collect();
+    }
+    let logic = c.lines.iter().filter(|l| !l.analog);
+    logic.take(n).map(|l| l.id.clone()).collect()
+}
 /// Rates of 1, 2 and 5 steps from 1 kHz up to `max` (and `max` itself).
 pub fn rate_steps(max: u64) -> Vec<u64> {
     let mut out = vec![];
@@ -1465,17 +1475,17 @@ impl CaptureModel {
         let shared = before.iter().any(|b| c.lines.iter().any(|l| l.id == b.id));
         // with buses to measure, the lines they take (turned on below); else the first eight (`FIRST_LINES`)
         let planned = !s.buses.is_empty();
+        let first = first_lines(c, usize::MAX, FIRST_LINES);
         s.lines = c
             .lines
             .iter()
             .filter(|l| !l.analog)
-            .enumerate()
-            .map(|(k, l)| match before.iter().find(|b| b.id == l.id) {
+            .map(|l| match before.iter().find(|b| b.id == l.id) {
                 Some(b) => b.clone(),
                 None => LineChoice {
                     id: l.id.clone(),
                     name: l.id.clone(),
-                    on: !shared && !planned && k < FIRST_LINES,
+                    on: !shared && !planned && first.contains(&l.id),
                 },
             })
             .collect();
@@ -1693,8 +1703,12 @@ impl CaptureModel {
             C::NameLine { id, name } => self.line(&id)?.name = name,
             C::AllLines(on) => self.settings.lines.iter_mut().for_each(|l| l.on = on),
             C::FirstLines(n) => {
+                let first = self
+                    .device
+                    .as_ref()
+                    .map_or(vec![], |d| first_lines(&d.caps, self.settings.lines.len(), n));
                 for (k, l) in self.settings.lines.iter_mut().enumerate() {
-                    l.on = k < n;
+                    l.on = if first.is_empty() { k < n } else { first.contains(&l.id) };
                 }
             }
             C::NameByRoles => crate::plan::name_by_roles(&mut self.settings),

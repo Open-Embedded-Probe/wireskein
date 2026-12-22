@@ -277,7 +277,9 @@ pub fn taking(s: &Settings, caps: &Caps, known: Option<&KnownDevice>, how: How) 
     if how == How::Hand {
         return None;
     }
-    let has = |m: Mode| caps.modes.contains(&m);
+    // with the channels taken: a device may stream only some of its lines
+    let on = || s.lines.iter().filter(|l| l.on).map(|l| l.id.as_str());
+    let has = |m: Mode| caps.does(m, on());
     let trigger = s.trigger.is_some();
     let stream = has(Mode::Stream) && caps.stream.is_some() && (s.soft.is_some() || !trigger || !has(Mode::OneShot));
     let shot = has(Mode::OneShot) && s.soft.is_none();

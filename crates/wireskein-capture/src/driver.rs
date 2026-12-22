@@ -118,6 +118,8 @@ pub struct Held {
     pub lines: usize,
     pub max_hz: u64,
     pub samples: u64,
+    /// the longest it lasts, whatever the rate (None: no such bound): fewer samples at a lower rate
+    pub seconds: Option<f64>,
 }
 
 /// The fastest of `limits` with `lines` lines on (None: more lines than any allows).
@@ -128,6 +130,8 @@ pub fn max_rate(limits: &[RateLimit], lines: usize) -> Option<u64> {
 /// A device that sends its samples as it takes them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StreamCaps {
+    /// the lines it streams, by their ids (empty: any of the device's)
+    pub lines: Vec<String>,
     pub limits: Vec<RateLimit>,
     /// the slowest it takes (0: none known)
     pub min_hz: u64,
@@ -161,6 +165,8 @@ impl StreamCaps {
 /// A device that keeps its samples in its own memory and is read out once done.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MemoryCaps {
+    /// the lines it keeps in it, by their ids (empty: any of the device's)
+    pub lines: Vec<String>,
     pub limits: Vec<RateLimit>,
     /// the slowest it takes (0: none known)
     pub min_hz: u64,
@@ -194,7 +200,10 @@ impl MemoryCaps {
         let said = self
             .held(mode, lines, trigger)
             .filter(|h| rate_hz <= h.max_hz)
-            .map(|h| h.samples)
+            .map(|h| match h.seconds {
+                Some(s) => h.samples.min((s * rate_hz as f64).round() as u64),
+                None => h.samples,
+            })
             .max();
         let whole = self.samples_for(lines).map(|n| n / segments.max(1));
         match (said, whole) {
@@ -368,6 +377,20 @@ impl Caps {
     pub fn live(&self, mode: Mode) -> bool {
         mode == Mode::Stream || self.memory.is_none()
     }
+    /// The lines a capture in `mode` takes, by their ids (empty: any of the device's): some have a part that streams
+    /// only a few of them.
+    pub fn lines_of(&self, mode: Mode) -> &[String] {
+        match (&self.stream, &self.memory) {
+            (Some(s), _) if self.live(mode) => &s.lines,
+            (_, Some(m)) if !self.live(mode) => &m.lines,
+            _ => &[],
+        }
+    }
+    /// Whether it does `mode` with these lines on.
+    pub fn does<'a>(&self, mode: Mode, mut on: impl Iterator<Item = &'a str>) -> bool {
+        let of = self.lines_of(mode);
+        self.modes.contains(&mode) && (of.is_empty() || on.all(|id| of.iter().any(|l| l == id)))
+    }
     /// The fastest a capture can go with `lines` lines on (`count`): what the device takes, and where the samples
     /// cross the link as they are taken, what the link carries.
     pub fn ceiling(&self, mode: Mode, lines: usize, trigger: bool) -> Option<u64> {
@@ -458,6 +481,21 @@ impl Caps {
             ));
         }
         let stream = req.mode == Mode::Stream;
+        let of = self.lines_of(req.mode);
+        if let Some((_, id)) = req
+            .channels
+            .iter()
+            .find(|(_, id)| !of.is_empty() && !of.contains(id) && known.contains(&id.as_str()))
+        {
+            return Err(Refused::new(
+                Field::Lines,
+                format!(
+                    "{id}: this device does not take it in mode {} (the lines it takes so: {})",
+                    req.mode.name(),
+                    of.join(", ")
+                ),
+            ));
+        }
         let on = req.channels.len();
         let n = self.count(req.channels.iter().map(|(_, id)| id.as_str()));
         if n > 0 {
@@ -631,14 +669,14 @@ impl Caps {
             "lines": self.lines.iter().map(|l| json!({"id": l.id, "analog": l.analog})).collect::<Vec<_>>(),
             "from_first": self.from_first,
             "rates": self.rates,
-            "stream": self.stream.as_ref().map(|s| json!({"limits": lim(&s.limits), "min_hz": s.min_hz, "bytes_per_s": s.bytes_per_s,
+            "stream": self.stream.as_ref().map(|s| json!({"lines": s.lines, "limits": lim(&s.limits), "min_hz": s.min_hz, "bytes_per_s": s.bytes_per_s,
                                                            "sample_bits": s.sample_bits, "pretrigger": s.pretrigger,
                                                            "buffer_bytes": s.buffer_bytes})),
-            "memory": self.memory.as_ref().map(|m| json!({"limits": lim(&m.limits), "min_hz": m.min_hz, "bytes": m.bytes,
+            "memory": self.memory.as_ref().map(|m| json!({"lines": m.lines, "limits": lim(&m.limits), "min_hz": m.min_hz, "bytes": m.bytes,
                                                            "held": m.held.iter().map(|h| json!({
                                                                "mode": h.mode.name(), "trigger": h.trigger,
                                                                "lines": h.lines, "max_hz": h.max_hz,
-                                                               "samples": h.samples})).collect::<Vec<_>>(),
+                                                               "samples": h.samples, "seconds": h.seconds})).collect::<Vec<_>>(),
                                                            "sample_bits": m.sample_bits, "pretrigger": m.pretrigger})),
             "modes": self.modes.iter().map(|m| m.name()).collect::<Vec<_>>(),
             "triggers": self.triggers,

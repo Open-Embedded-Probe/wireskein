@@ -160,6 +160,7 @@ fn declared(d: &Declared, lines: usize, stream: &mut StreamCaps, memory: &mut Me
                     lines,
                     max_hz,
                     samples,
+                    seconds: None,
                 });
             }
         }
@@ -212,6 +213,7 @@ fn asked(
         }
     }
     if let Some(samples) = d.mode(Mode::OneShot) {
+        let here = memory.held.len();
         let mut one = |h: &mut Host, rate: u64, trigger: bool| -> Result<Option<(u64, u64, usize)>, Error> {
             let mut s = setting(capture::ONE_SHOT, rate);
             s.samples = Some(samples);
@@ -224,6 +226,7 @@ fn asked(
             lines: n,
             max_hz,
             samples,
+            seconds: None,
         };
         let (max_hz, kept) = match one(h, top, false)? {
             Some((r, k, _)) => (r, k),
@@ -249,6 +252,28 @@ fn asked(
                 rate = step_below(r);
             }
         }
+        // a part may be bounded by its time and not its samples (an ESP32's sampler keeps its interrupts off for 0.2 s
+        // at the most): at a tenth of the fastest it keeps fewer
+        let slow = (top / 10).max(d.min_hz).max(1);
+        for trigger in [false, true] {
+            if slow >= top || trigger && !d.waits() {
+                continue;
+            }
+            let Some((r, k, _)) = one(h, slow, trigger)? else {
+                continue;
+            };
+            let of = |x: &Held| x.mode == Mode::OneShot && x.trigger == trigger && x.lines == n;
+            let kept = memory.held[here..]
+                .iter()
+                .filter(|x| of(x) && x.max_hz >= r)
+                .map(|x| x.samples)
+                .max();
+            if kept.is_some_and(|m| k < m) {
+                for x in memory.held[here..].iter_mut().filter(|x| of(x)) {
+                    x.seconds = Some(k as f64 / r as f64);
+                }
+            }
+        }
     }
     if let Some(samples) = d.mode(Mode::Repeat) {
         if d.mode(Mode::OneShot).is_none() {
@@ -261,6 +286,7 @@ fn asked(
                 lines: n,
                 max_hz: top,
                 samples,
+                seconds: None,
             });
         }
     }
@@ -382,6 +408,8 @@ mod tests {
         most: u8,
         trigger: (u32, u32),
         query: Option<Query>,
+        /// GPIO0 to 31 it takes, a bit each
+        pins: u32,
     }
 
     fn width(lines: u32) -> u32 {
@@ -404,6 +432,7 @@ mod tests {
                 };
                 (rate, if mode == 3 { 0 } else { bytes * 8 / w }, w, 8 << 20)
             }),
+            pins: u32::MAX,
         }
     }
 
@@ -414,6 +443,7 @@ mod tests {
             most: 8,
             trigger: (0b111, 59_999),
             query: None,
+            pins: u32::MAX,
         }
     }
 
@@ -424,6 +454,7 @@ mod tests {
             most: 16,
             trigger: (0b1, 0),
             query: Some(|_, rate, lines, _| (rate, 0, if lines > 8 { 16 } else { 8 }, 229_376)),
+            pins: 0xFFFF_0000,
         }
     }
 
@@ -461,7 +492,9 @@ mod tests {
                     } else if of >= 2 {
                         let f = &fns[of as usize - 2];
                         for role in 0..f.most {
-                            v.extend(msg::tlv(D_ROLE_CHANNELS, &[role, 0, 0, 255, 255, 255, 255]));
+                            let mut t = vec![role, 0, 0];
+                            t.extend(f.pins.to_le_bytes());
+                            v.extend(msg::tlv(D_ROLE_CHANNELS, &t));
                         }
                         for (m, samples, segments) in &f.modes {
                             let mut t = vec![*m];
@@ -633,9 +666,46 @@ mod tests {
         // (no query on the slow one: what it declares)
         c.check_field(&req(8, 300_000, 60_000, Mode::OneShot)).unwrap();
         assert!(c.check_field(&req(8, 300_000, 60_001, Mode::OneShot)).is_err());
+        // each takes the lines it has: the fast one's are the upper sixteen
+        let up = |mode, rate, n| {
+            let mut r = req(8, rate, n, mode);
+            for (k, c) in r.channels.iter_mut().enumerate() {
+                c.1 = format!("GPIO{}", 16 + k);
+            }
+            r
+        };
+        c.check_field(&up(Mode::Stream, 100_000_000, 0)).unwrap();
+        c.check_field(&up(Mode::OneShot, 300_000, 60_000)).unwrap();
+        let e = c.check_field(&req(8, 100_000_000, 0, Mode::Stream)).unwrap_err();
+        assert_eq!(e.field, Field::Lines);
+        assert!(
+            e.reason.contains("GPIO0:") && e.reason.contains("GPIO16"),
+            "{}",
+            e.reason
+        );
+        assert!(c.does(Mode::OneShot, ["GPIO0", "GPIO16"].into_iter()));
+        assert!(!c.does(Mode::Stream, ["GPIO0", "GPIO16"].into_iter()));
         // one that only streams has neither a memory nor a trigger
         let c = caps_of(vec![uhsif()], nusb::Speed::Super);
         assert!(c.memory.is_none() && c.triggers.is_empty() && c.modes == [Mode::Stream]);
+    }
+
+    /// A part bounded by its time (an ESP32's sampler: 0.2 s): as many samples as that is at the rate.
+    #[test]
+    fn a_part_bounded_by_its_time_is_shorter_at_a_lower_rate() {
+        let f = Fn_ {
+            query: Some(|_, rate, _, _| (rate, (rate / 5).min(60_000), 8, 0)),
+            ..sampler()
+        };
+        let c = caps_of(vec![f], nusb::Speed::Full);
+        let m = c.memory.as_ref().unwrap();
+        for trigger in [false, true] {
+            let at = |hz| m.part_samples(Mode::OneShot, 8, trigger, hz, 1);
+            assert_eq!([300_000, 100_000, 30_000].map(at), [60_000, 20_000, 6_000].map(Some));
+        }
+        // one bounded by its samples keeps them all at any rate
+        let c = caps_of(vec![p4()], nusb::Speed::High);
+        assert!(c.memory.unwrap().held.iter().all(|h| h.seconds.is_none()));
     }
 
     /// The plan refused (a pin taken): the declaration, one number whatever the lines.

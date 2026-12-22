@@ -50,6 +50,7 @@ fn probe() -> Caps {
         lines: n,
         max_hz: 160 * M,
         samples: 65408 * 8 / n as u64,
+        seconds: None,
     });
     Caps {
         lines: lines(16),
@@ -392,6 +393,7 @@ fn what_each_way_comes_to_on_a_probe_with_both() {
             lines: n,
             max_hz,
             samples,
+            seconds: None,
         });
     }
     let t = triggered(s);
@@ -484,6 +486,21 @@ fn a_form_of_before_is_by_hand_unless_it_was_never_set() {
     assert_eq!(old(true, r#"{"Seconds": 0.1}"#).of_last_run().how, How::Auto);
     assert_eq!(old(false, r#"{"Seconds": 0.1}"#).of_last_run().how, How::Hand);
     assert_eq!(old(true, r#"{"Seconds": 2.0}"#).of_last_run().how, How::Hand);
+}
+
+/// A device that streams only some of its lines (a CH32H417's fast inputs): those taken at first; with another on, into
+/// its memory, trigger or not.
+#[test]
+fn the_channels_decide_the_way_where_only_some_stream() {
+    let mut caps = probe();
+    caps.stream.as_mut().unwrap().lines = (8..16).map(|k| format!("D{k}")).collect();
+    let way = |on: std::ops::Range<usize>| {
+        let s = taking_by_hand(on, CaptureMode::OneShot);
+        taking(&s, &caps, None, How::Auto).unwrap().mode
+    };
+    assert_eq!(way(8..16), CaptureMode::Stream);
+    assert_eq!(way(0..8), CaptureMode::OneShot);
+    assert_eq!(way(7..9), CaptureMode::OneShot);
 }
 
 /// A device whose connection was lost: said as that, a failed capture still, and the rate stays what it was.
