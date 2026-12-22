@@ -157,6 +157,33 @@ fn one_thing_is_chosen_by_the_command_done_last() {
     }
 }
 
+/// The device of the form is one row of the list whatever its state: not open yet, in use, or one that could not be
+/// opened; the bar's list has the same one set.
+#[test]
+fn the_device_of_the_form_is_marked_with_its_state() {
+    let mut s = session();
+    cap(&mut s, K::Refresh);
+    s.step_capture_tasks();
+    let set = |s: &Session| -> Vec<(String, String)> {
+        let rows = wireskein_view::start::device_rows(s);
+        let on: Vec<bool> = rows.iter().map(|d| d.chosen).collect();
+        let bar: Vec<bool> = s.quick()[0].choices.iter().map(|c| c.on).collect();
+        assert_eq!(on, bar);
+        rows.iter()
+            .filter(|d| d.chosen)
+            .map(|d| (d.source.clone(), d.said(s.lang)))
+            .collect()
+    };
+    assert_eq!(set(&s), []);
+    cap(&mut s, K::OpenDevice("demo:buses".into()));
+    let got = set(&s);
+    assert!(got.len() == 1 && got[0].1.starts_with("not open"), "{got:?}");
+    s.step_capture_tasks();
+    let got = set(&s);
+    assert!(got.len() == 1 && got[0].1.starts_with("in use · 16 "), "{got:?}");
+    assert_eq!(s.quick()[0].value, "demo:buses");
+}
+
 #[test]
 fn the_bar_s_settings_are_the_form_s() {
     let mut s = session();

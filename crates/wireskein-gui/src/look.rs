@@ -74,6 +74,8 @@ pub struct Item<'a> {
     /// a dot before it, or (`bar`) a strip of the colour (a channel's)
     pub dot: Option<Color32>,
     pub bar: bool,
+    /// one of several, of which one is set: a ring before it, filled where `on` (told by its form, not a colour)
+    pub radio: bool,
     pub name: &'a str,
     pub detail: &'a str,
     pub value: &'a str,
@@ -88,7 +90,7 @@ impl Item<'_> {
         let body = egui::TextStyle::Body.resolve(ui.style());
         let small = egui::TextStyle::Small.resolve(ui.style());
         let w = ui.available_width();
-        let left = if self.dot.is_some() { 22.0 } else { 8.0 };
+        let left = if self.dot.is_some() || self.radio { 22.0 } else { 8.0 };
         let value = cut(
             ui,
             self.value,
@@ -119,7 +121,14 @@ impl Item<'_> {
                 p.rect_filled(rect, 5.0, pal.raise);
             }
             let mut y = rect.top() + 4.0;
-            if let Some(c) = self.dot {
+            if self.radio {
+                let c = pos2(rect.left() + 12.0, y + name.size().y / 2.0);
+                let ink = if self.on { pal.text } else { pal.dim };
+                p.circle_stroke(c, 5.0, egui::Stroke::new(1.5, ink));
+                if self.on {
+                    p.circle_filled(c, 2.8, ink);
+                }
+            } else if let Some(c) = self.dot {
                 let cy = y + name.size().y / 2.0;
                 if self.bar {
                     p.rect_filled(

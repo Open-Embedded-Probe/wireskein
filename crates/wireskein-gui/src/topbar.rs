@@ -425,13 +425,15 @@ fn setting(ui: &mut egui::Ui, s: &Session, pal: &Pal, q: &Quick, names: bool, ou
         out.cmds.push(Command::Capture(CaptureCmd::Refresh));
     }
     // a channel after another taken without the list closing; elsewhere a choice closes it
+    // (eight channels across)
+    let width = if q.kind == QuickKind::Channels { 312.0 } else { 250.0 };
     let behave = if q.kind == QuickKind::Channels {
         egui::PopupCloseBehavior::CloseOnClickOutside
     } else {
         egui::PopupCloseBehavior::CloseOnClick
     };
-    egui::Popup::menu(&r).close_behavior(behave).width(250.0).show(|ui| {
-        ui.set_width(250.0);
+    egui::Popup::menu(&r).close_behavior(behave).width(width).show(|ui| {
+        ui.set_width(width);
         egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
             if q.kind == QuickKind::Channels {
                 let mut cmds = vec![];
@@ -441,6 +443,7 @@ fn setting(ui: &mut egui::Ui, s: &Session, pal: &Pal, q: &Quick, names: bool, ou
                 for c in &q.choices {
                     let r = look::Item {
                         on: c.on,
+                        radio: true,
                         name: &c.label,
                         detail: &c.detail,
                         ..Default::default()

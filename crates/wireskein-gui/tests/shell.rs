@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use wireskein_gui::App;
 use wireskein_gui::app::Tab;
 use wireskein_gui::args::Args;
@@ -269,6 +269,59 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
     assert!(h.state().s.capture.settings.buses.is_empty());
 }
 
+/// The device in use is marked in the Capture side's list, in words too, and is the one the bar names; the list
+/// under the bar's marks the same.
+#[test]
+fn the_device_in_use_is_marked_in_the_side_as_on_the_bar() {
+    let mut h = harness(App::headless(args()), 1366.0, 768.0);
+    h.state_mut().show_tab(Tab::Capture);
+    h.run_steps(3);
+    let open = |h: &mut Harness<'static, App>, source: &str| {
+        h.state_mut()
+            .s
+            .apply(Command::Capture(K::OpenDevice(source.into())))
+            .unwrap();
+        h.run_steps(3);
+        settle(h);
+    };
+    for (source, own) in [
+        ("demo:counter", false),
+        ("demo:buses", false),
+        // by an address the listing does not give: a row of its own
+        ("demo:buses?type=memory&pace=fast", true),
+    ] {
+        open(&mut h, source);
+        let s = &h.state().s;
+        let rows = wireskein_view::start::device_rows(s);
+        assert_eq!(rows.len(), if own { 3 } else { 2 });
+        let chosen: Vec<_> = rows.iter().filter(|d| d.chosen).collect();
+        assert_eq!(chosen.len(), 1, "{source}");
+        assert_eq!((chosen[0].source.as_str(), chosen[0].open), (source, true));
+        // the bar: its name tells it from the other demo; its list has the same one set
+        let q = &s.quick()[0];
+        assert_eq!(q.value, source.split('?').next().unwrap());
+        let on: Vec<_> = q.choices.iter().filter(|c| c.on).map(|c| c.label.as_str()).collect();
+        assert_eq!(on, [chosen[0].label.as_str()]);
+        // drawn: one row of the side says "in use", and it is that one
+        let row = h.get_by_label_contains("in use");
+        let node = row.accesskit_node();
+        assert!(
+            node.label().unwrap().starts_with(&chosen[0].label),
+            "{:?}",
+            node.label()
+        );
+        assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+        // the list under the bar's says it once more
+        let label = format!("Device {}", q.value);
+        h.get_by_label(&label).click();
+        h.run_steps(3);
+        settle(&mut h);
+        assert_eq!(h.get_all_by_label_contains("in use").count(), 2, "{source}");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+    }
+}
+
 #[test]
 fn the_arrangement_made_free_begins_as_it_is_and_is_fixed_again() {
     let mut h = captured(Lang::En, 1366.0, 768.0);
@@ -405,6 +458,15 @@ fn screens() {
             let _ = a.s.apply(Command::Capture(K::Demo));
             a.show_tab(Tab::Capture);
         }),
+        ("menu@36", |_| {}),
+        ("menu@88", |_| {}),
+        ("menu@124", |_| {}),
+        ("menu@160", |_| {}),
+        ("menu@870", |a| {
+            let _ = a.s.apply(Command::Capture(K::Demo));
+        }),
+        ("menu@960", |_| {}),
+        ("menu@1190", |_| {}),
         ("decode", |a| a.show_tab(Tab::Decode)),
         // a test run (`python examples/demo_run.py DIR`): its verdict, its table
         ("run", |a| {
@@ -452,6 +514,21 @@ fn screens() {
                 app.t.capture.open_optional = *name == "given" || *name == "conditions";
                 let mut off = wireskein_gui::shot::Offscreen::new();
                 let (dark, bg) = (app.u.pal.dark, app.u.pal.panel);
+                // a menu or a list of the bar opened by a click on it (`@x`: where, from the left)
+                if let Some((_, x)) = name.split_once('@') {
+                    let p = egui::pos2(x.parse().unwrap(), 17.0);
+                    let press = |pressed| egui::Event::PointerButton {
+                        pos: p,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    };
+                    off.run(egui::vec2(w, hh), 1.0, dark, 2, |ui, _| app.frame(ui));
+                    off.pointer = Some(p);
+                    off.events = vec![press(true)];
+                    off.run(egui::vec2(w, hh), 1.0, dark, 1, |ui, _| app.frame(ui));
+                    off.events = vec![press(false)];
+                }
                 let out = off.run(egui::vec2(w, hh), 1.0, dark, 3, |ui, _| app.frame(ui));
                 let px = off.paint(out, w as usize, hh as usize, bg);
                 let png = wireskein_gui::png::encode(w as u32, hh as u32, &px);

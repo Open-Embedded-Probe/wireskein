@@ -90,27 +90,25 @@ impl Session {
         let rows = crate::start::device_rows(self);
         let label = rows
             .iter()
-            .find(|d| d.source == s.source)
-            .map(|d| d.label.clone())
-            .unwrap_or_else(|| s.source.clone());
+            .find(|d| d.chosen)
+            .map(|d| short_device(&d.label))
+            // two of one short name (the demo's): the address tells them apart
+            .filter(|l| rows.iter().filter(|d| short_device(&d.label) == *l).count() == 1)
+            .unwrap_or_else(|| short_device(&s.source));
         let device = Quick {
             kind: QuickKind::Device,
             name: t("quick.device").into(),
             value: if s.source.trim().is_empty() {
                 t("quick.choose").into()
             } else {
-                short_device(&label)
+                label
             },
             enabled: m.unavailable(lang).is_none(),
             choices: rows
                 .iter()
                 .map(|d| QuickChoice {
-                    detail: d.detail.clone(),
-                    ..QuickChoice::new(
-                        d.label.clone(),
-                        open && d.source == s.source,
-                        CaptureCmd::OpenDevice(d.source.clone()),
-                    )
+                    detail: d.said(lang),
+                    ..QuickChoice::new(d.label.clone(), d.chosen, CaptureCmd::OpenDevice(d.source.clone()))
                 })
                 .collect(),
             note: rows

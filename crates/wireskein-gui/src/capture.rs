@@ -336,14 +336,12 @@ fn devices(ui: &mut egui::Ui, cx: &mut Ctx, cmds: &mut Vec<K>) {
     if m.listed && m.devices.is_empty() {
         look::hint(ui, &pal, t(cx, "cap.none_found"));
     }
-    let open = m.device.as_ref().map(|d| d.source.clone());
     for d in wireskein_view::start::device_rows(cx.s) {
-        let on = open.as_deref() == Some(d.source.as_str());
         let r = look::Item {
-            on,
-            dot: Some(if on { pal.pass } else { pal.dim }),
+            on: d.chosen,
+            radio: true,
             name: &d.label,
-            detail: &d.detail,
+            detail: &d.said(cx.s.lang),
             ..Default::default()
         }
         .show(ui, &pal)

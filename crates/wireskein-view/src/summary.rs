@@ -227,6 +227,8 @@ pub enum Target {
     Loss { index: usize },
     /// a tick of the part (a line stopped there: the cursor put there)
     Tick { tick: i64 },
+    /// a section of the test run open, by its path and the capture it is on (that capture opened, the section shown)
+    Section { path: String, capture: Option<String> },
 }
 
 /// A summary row's part.
@@ -854,7 +856,15 @@ impl Summary {
             if !f.reason.is_empty() {
                 text += &format!(": {}", f.reason);
             }
-            out.push(row(Level::Fail, text));
+            // a run's result is on one of its captures: a click goes to its section
+            let go = f.capture.as_ref().map(|c| Target::Section {
+                path: f.path.clone(),
+                capture: Some(c.clone()),
+            });
+            out.push(Row {
+                go,
+                ..row(Level::Fail, text)
+            });
         }
         if v.failed_more > 0 {
             out.push(row(

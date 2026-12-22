@@ -731,6 +731,15 @@ impl Session {
                 };
                 self.select_item(item, None)?;
             }
+            Target::Section { path, capture } => {
+                let r = self.run.as_ref().ok_or("no test run open")?;
+                let i = r
+                    .sections
+                    .iter()
+                    .position(|s| s.path == path && s.file.is_some() && (capture.is_none() || s.file == capture))
+                    .ok_or("no such section on a capture")?;
+                self.apply(Command::ShowSection(i))?;
+            }
             Target::Loss { index } => {
                 let d = self.doc()?;
                 let loss = d.losses.get(index).ok_or("no such loss")?;

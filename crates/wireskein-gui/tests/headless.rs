@@ -241,6 +241,16 @@ fn a_test_run_and_a_decode_by_hand() {
     assert!(h.state().s.run.is_some(), "the folder opened as a run");
     assert!(!h.state().s.run_sections().is_empty());
     show_each(&mut h);
+    // a section that failed, from its line in the results' verdict: shown, on its capture
+    let r = h.state().s.run.clone().unwrap();
+    let sec = r.sections.iter().find(|x| x.file.is_some()).unwrap();
+    let go = wireskein_view::summary::Target::Section {
+        path: sec.path.clone(),
+        capture: sec.file.clone(),
+    };
+    h.state_mut().s.apply(Command::ShowSummaryTarget(go)).unwrap();
+    settle(&mut h);
+    assert_eq!(h.state().s.file_name(), sec.file);
     // Alt+N: the next NG section (or a message when there is none)
     h.key_press_modifiers(Modifiers::ALT, Key::N);
     h.run_steps(2);

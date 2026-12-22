@@ -22,8 +22,23 @@ pub struct DeviceRow {
     pub max_rate_hz: Option<u64>,
     /// "16 channels, up to 200 MS/s" (empty: neither known yet)
     pub detail: String,
-    /// the one the capture's form has open
+    /// the one the capture's form is for (the bar at the top names the same)
     pub chosen: bool,
+    /// it is open: its channels and rates are the form's
+    pub open: bool,
+}
+
+impl DeviceRow {
+    /// Its detail with what it is to the form said in words first ("in use"), not by a mark's colour alone.
+    pub fn said(&self, lang: crate::Lang) -> String {
+        let state = match (self.chosen, self.open) {
+            (true, true) => tr("start.in_use", lang),
+            (true, false) => tr("start.not_open", lang),
+            _ => "",
+        };
+        let parts: Vec<&str> = [state, &self.detail].into_iter().filter(|t| !t.is_empty()).collect();
+        parts.join(" · ")
+    }
 }
 
 /// The start screen.
@@ -79,13 +94,23 @@ pub fn device_label(f: &wireskein_capture::Found, lang: crate::Lang) -> String {
     got.unwrap_or_else(|| f.label.clone())
 }
 
-/// The devices seen, as a list shows them.
+/// The devices seen, as a list shows them; the one open by an address the listing does not give (typed, with
+/// options) as well, by that address, so the device in use is always in the list.
 pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
     let m = &s.capture;
     let lang = s.lang;
-    let chosen = m.device.as_ref().map(|d| d.source.as_str());
+    let set = m.settings.source.as_str();
+    let open = m.device.as_ref().map(|d| d.source.as_str()).filter(|d| *d == set);
+    let typed = open
+        .filter(|o| m.devices.iter().all(|f| f.source != *o))
+        .map(|o| wireskein_capture::Found {
+            source: o.into(),
+            label: o.into(),
+            facts: Default::default(),
+        });
     m.devices
         .iter()
+        .chain(&typed)
         .map(|f| {
             let known = m.known.get(&f.source);
             let channels = f
@@ -114,7 +139,8 @@ pub fn device_rows(s: &Session) -> Vec<DeviceRow> {
                 channels,
                 max_rate_hz,
                 detail: parts.join(if lang == crate::Lang::Ja { "、" } else { ", " }),
-                chosen: chosen == Some(f.source.as_str()),
+                chosen: set == f.source,
+                open: open == Some(f.source.as_str()),
             }
         })
         .collect()

@@ -108,7 +108,7 @@ Drag the edges between them to size them; they stay so the next time. The panels
 
 **Choosing the channels and capturing** is all there is to it. No bus or line name has to be given: the app finds them after the capture.
 
-1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already.
+1. **Device**: choose the device to use. The list gives each one's channels and highest rate (a device whose listing does not tell them, as an OEP probe, gives them from the first time it is opened). The device used last time, if connected, is chosen already. The one in use has the circle before it filled and says "in use" ("not open" until it is opened); it is the one under **Device** on the bar at the top.
 2. **Channels**: press the channels to use in the grid of `D0`, `D1`, ...; *All*, *First 8* and *None* take many at once. The first 8 are taken to begin with. Above the grid are how many are taken and the fastest rate for that many (some devices are faster with fewer). The recording's channels keep these names.
 3. **How to capture**:
    - **Rate**: *automatic* to begin with: 20 MS/s, or the most the device gives with these channels. That meets §2.3's rule (10 / T) for clocks up to 1 MHz; with a faster bus the results say the rate is too low, and which to use. You can change it by hand.

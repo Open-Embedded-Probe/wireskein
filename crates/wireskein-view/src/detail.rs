@@ -181,7 +181,7 @@ impl Session {
                 let n = d.n_own_lines();
                 out.rows.push(row(
                     t(if d.analog.is_empty() {
-                        "detail.channel"
+                        "quick.channels"
                     } else {
                         "ui.lines"
                     }),

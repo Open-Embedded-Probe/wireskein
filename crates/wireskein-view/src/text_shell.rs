@@ -114,6 +114,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("quick.length", "Length", "長さ"),
     ("quick.trigger", "Trigger", "トリガ"),
     ("quick.choose", "choose", "選ぶ"),
+    ("start.in_use", "in use", "使用中"),
+    ("start.not_open", "not open", "未接続"),
     ("quick.at_once", "At once", "すぐに始める"),
     ("quick.none", "none", "なし"),
     ("quick.until_stopped", "until stopped", "止めるまで"),

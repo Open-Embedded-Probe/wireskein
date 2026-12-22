@@ -13,6 +13,8 @@ pub struct Offscreen {
     fonts: bool,
     /// the pointer held there in the runs (points on the surface; None: no pointer)
     pub pointer: Option<egui::Pos2>,
+    /// more input for the next run (a click that opens a menu)
+    pub events: Vec<egui::Event>,
 }
 
 struct Texture {
@@ -53,6 +55,7 @@ impl Offscreen {
             ctx: egui::Context::default(),
             tex: HashMap::new(),
             pointer: None,
+            events: vec![],
             fonts: false,
         }
     }
@@ -121,9 +124,12 @@ impl Offscreen {
             Some(p) => egui::Event::PointerMoved(p),
             None => egui::Event::PointerGone,
         });
+        input.events.append(&mut self.events);
         let mut last = None;
         for pass in 0..passes.max(1) {
             let mut out = self.ctx.run_ui(input.clone(), |ui| draw(ui, pass));
+            // (what was done is done once)
+            input.events.clear();
             self.apply(&out.textures_delta);
             out.textures_delta.clear();
             last = Some(out);
