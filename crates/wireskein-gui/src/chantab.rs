@@ -3,7 +3,7 @@
 //! together by the row at the top. The buses': the buses found and what was said by hand; a row pressed goes to its
 //! bus, and what can be done with it is at the lists' right (the details of what is chosen).
 
-use crate::app::{Ctx, Tab};
+use crate::app::Ctx;
 use crate::look;
 use crate::panels::read_as;
 use crate::theme::{rgba, to_rgba};
@@ -523,9 +523,4 @@ pub fn buses(ui: &mut egui::Ui, cx: &mut Ctx) {
     if let Some((i, a)) = act {
         crate::steer::act(cx, i, a);
     }
-}
-
-/// The lists' tab a panel is (for the tools' own heads).
-pub fn is_table(tab: &Tab) -> bool {
-    matches!(tab, Tab::Channels | Tab::Buses)
 }
