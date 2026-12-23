@@ -1614,17 +1614,15 @@ fn lane_marks(
                 );
             }
             if h >= 14.0 {
-                painter.text(
-                    pos2(right - 48.0, cy),
-                    Align2::CENTER_CENTER,
-                    "⋯",
-                    FontId::proportional(crate::theme::px(13.0)),
-                    if r.hovered() || open {
-                        pal.text
-                    } else {
-                        pal.dim.gamma_multiply(0.75)
-                    },
-                );
+                // (three dots drawn: the app's fonts have no glyph of them in a row at mid height)
+                let colour = if r.hovered() || open {
+                    pal.text
+                } else {
+                    pal.dim.gamma_multiply(0.75)
+                };
+                for k in [-1.0, 0.0, 1.0] {
+                    painter.circle_filled(pos2(right - 48.0 + k * 4.0, cy), 1.1, colour);
+                }
             }
             r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(said);
         }

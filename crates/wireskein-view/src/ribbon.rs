@@ -73,14 +73,49 @@ pub enum Bottom {
 }
 
 impl Bottom {
+    /// Its tab's name: what the analysis read, then the two tables of settings, said as such (docs/design.md §6).
     pub fn text_key(&self) -> &'static str {
         match self {
             Bottom::Results => "bottom.list",
-            Bottom::Channels => "rb.channels",
-            Bottom::Buses => "bt.title",
-            Bottom::Text => "bt.text",
+            Bottom::Channels => "bottom.channels",
+            Bottom::Buses => "bottom.buses",
+            Bottom::Text => "bottom.text",
             Bottom::Tool(_) => "rb.tools",
         }
+    }
+    /// What it is, in a sentence, said under the pointer on its tab ("": a tool, named by its own panel).
+    pub fn tip_key(&self) -> &'static str {
+        match self {
+            Bottom::Results => "bottom.tip.results",
+            Bottom::Channels => "bottom.tip.channels",
+            Bottom::Buses => "bottom.tip.buses",
+            Bottom::Text => "bottom.tip.text",
+            Bottom::Tool(_) => "",
+        }
+    }
+    /// A table of settings (the channels', the buses'): its tab stands after a divider, quieter than what is
+    /// looked at.
+    pub fn settings(&self) -> bool {
+        matches!(self, Bottom::Channels | Bottom::Buses)
+    }
+}
+
+impl Session {
+    /// One quiet line for a list below that has nothing to show: what it is for and how it gets its rows. Empty:
+    /// it has something, which says it better.
+    pub fn bottom_help(&self, b: &Bottom) -> String {
+        let key = match b {
+            Bottom::Results if self.doc.is_none() => "bottom.help.results_none",
+            // (while it is being read, the status line says so)
+            Bottom::Results | Bottom::Buses if self.analysing() => return String::new(),
+            Bottom::Results if self.lists.first().is_none_or(|l| self.list_pick(l.id).is_none()) => {
+                "bottom.help.results_empty"
+            }
+            Bottom::Channels if self.chan_table().rows.is_empty() => "bottom.help.channels",
+            Bottom::Buses if self.analysis().is_none_or(|a| a.claims.is_empty()) => "bottom.help.buses",
+            _ => return String::new(),
+        };
+        tr(key, self.lang).to_string()
     }
 }
 
@@ -186,6 +221,8 @@ pub enum Field {
     // tools
     GoTo,
     // view
+    /// what else is done with the range selected: saved as a recording, opened beside, the rest cut
+    RangeMore,
     TimeBase,
     Radix,
     AnnLayers,
@@ -225,11 +262,15 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Item {
     pub kind: ItemKind,
-    /// a command's or a panel's name; a field's caption (empty: it has none of its own)
+    /// what it does, as a band says it ("Read again": a verb and its object); a field's caption (empty: it has
+    /// none of its own)
     pub label: String,
+    /// what a press does, in one sentence, with the command's key after it: said under the pointer and read out
+    /// with the label (the texts `tip.<command id>`, `tip.panel.<name>`, `tip.field.<field>`)
+    pub tip: String,
     pub enabled: bool,
-    /// why it is not enabled, in words, where that is not plain from the screen (a range that cannot be made a
-    /// recording of its own): said at the item, which is not pressed for an error. Empty: nothing to say
+    /// why it is not enabled, in words: said at the item, which is not pressed for an error. Empty only while it
+    /// is enabled
     pub why: String,
 }
 
@@ -254,6 +295,14 @@ pub struct Band {
     pub tab: RibbonTab,
     pub name: String,
     pub groups: Vec<Group>,
+    /// what is under "More" at the band's right end: the rest of the tab, in groups with captions, the items as
+    /// a band's (the same labels and sentences). A group of the band that finds no room even folded is shown there
+    /// too, by the frontend that measured it
+    pub more: Vec<Group>,
+    /// "More"
+    pub more_label: String,
+    /// what "More" is, in a sentence
+    pub more_tip: String,
 }
 
 /// How long a group stays as it is when its band has no room (docs/design.md §6): the higher, the later it
@@ -265,16 +314,14 @@ pub fn keep_of(tab: RibbonTab, id: &str) -> u8 {
     match (tab, id) {
         (Capture, "go") => 3,
         (Capture, "device" | "how" | "trigger") => 2,
-        (Capture, "optional" | "more") => 0,
         (Analysis, "results") => 3,
         (Analysis, "buses") => 2,
-        (Analysis, "judged" | "recording") => 0,
+        (Analysis, "judged") => 0,
         (Tools, "measure") => 3,
         (Tools, "find" | "marks") => 2,
-        (Tools, "compare" | "auto") => 0,
+        (Tools, "analog") => 0,
         (View, "zoom") => 3,
         (View, "range" | "values") => 2,
-        (View, "bands" | "add" | "arrange") => 0,
         _ => 1,
     }
 }
@@ -414,99 +461,118 @@ pub(crate) enum Entry {
 use Entry::{C, F, P};
 use PanelPlace::{Below, Drop, Settings};
 
+// What is on a band is what is used often, in the order of the work, three to five controls a group and four or
+// five groups a tab; the rest of the tab is under its "More" (`*_MORE`). Nothing is twice in a tab (docs/design.md
+// §6: the ribbon says what to do).
+
 const CAPTURE: &[Shape] = &[
     ("device", "quick.device", &[F(Field::Device, "")]),
-    ("lines", "rb.lines", &[F(Field::Lines, "")]),
-    ("how", "quick.how", &[F(Field::How, "")]),
+    ("lines", "rb.g.lines", &[F(Field::Lines, "")]),
+    ("how", "rb.g.how", &[F(Field::How, "")]),
     ("trigger", "quick.trigger", &[F(Field::Trigger, "")]),
-    ("optional", "rb.optional", &[F(Field::Optional, "")]),
-    (
-        "more",
-        "rb.more",
-        &[P("capture", "quick.more", Drop), P("auto", "panel.auto", Drop)],
-    ),
     ("go", "rb.go", &[F(Field::Go, ""), C("capture.repeat")]),
+];
+
+const CAPTURE_MORE: &[Shape] = &[
+    ("optional", "rb.g.optional", &[F(Field::Optional, "")]),
+    (
+        "settings",
+        "rb.g.settings",
+        &[P("capture", "quick.more", Drop), P("auto", "rb.rules", Drop)],
+    ),
 ];
 
 const ANALYSIS: &[Shape] = &[
     (
         "results",
-        "results.title",
+        "rb.g.results",
         &[F(Field::Headline, ""), P("summary", "rb.all_results", Drop)],
     ),
+    // (while a range is read alone, "Read all of it" stands in the place of "Read the selection only": `item_of`)
     (
         "buses",
-        "rb.buses",
+        "rb.g.read",
         &[
-            P("decode", "rl.add_bus", Drop),
+            P("decode", "rb.do.decode", Drop),
             C("analysis.run"),
             C("analysis.range"),
-            C("analysis.manual"),
         ],
     ),
+    (
+        "by_hand",
+        "rb.g.by_hand",
+        &[C("analysis.manual"), P("analysis", "rb.do.analysis", Settings)],
+    ),
+    ("judged", "rb.g.pass", &[P("run", "rb.do.run", Below)]),
+];
+
+const ANALYSIS_MORE: &[Shape] = &[
     (
         "reading",
         "rb.reading",
+        &[P("drafts", "panel.drafts", Below), C("analysis.use_for_capture")],
+    ),
+    ("compare", "rb.g.compare", &[P("claims", "rb.do.claims", Below)]),
+    ("recording", "detail.recording", &[P("info", "rb.do.info", Drop)]),
+    // where a CSV is written, its row interval
+    (
+        "export",
+        "rb.g.export",
         &[
-            P("analysis", "panel.analysis_settings", Settings),
-            P("drafts", "panel.drafts", Below),
-            C("analysis.use_for_capture"),
+            C("analysis.export"),
+            C("export.csv"),
+            F(Field::CsvEvery, "ui.csv_every"),
         ],
-    ),
-    (
-        "judged",
-        "rb.judged",
-        &[P("run", "panel.run", Below), P("claims", "rb.reference", Below)],
-    ),
-    (
-        "recording",
-        "detail.recording",
-        &[P("info", "panel.info", Drop), C("analysis.export")],
     ),
 ];
 
 const TOOLS: &[Shape] = &[
     (
         "measure",
-        "side.measure",
+        "rb.g.time",
         &[
-            P("stats", "panel.stats", Below),
+            P("stats", "rb.do.stats", Below),
             P("periods", "panel.periods", Below),
-            P("delays", "panel.delays", Below),
+            P("delays", "rb.do.delays", Below),
         ],
     ),
-    (
-        "analog",
-        "tools.analog",
-        &[
-            P("spectrum", "panel.spectrum", Below),
-            P("xy", "panel.xy", Below),
-            P("persist", "panel.persist", Below),
-        ],
-    ),
-    ("compare", "panel.compare", &[P("compare", "rb.compare_with", Drop)]),
     (
         "find",
         "side.find",
         &[
-            P("search", "panel.search", Drop),
-            P("pattern", "panel.pattern", Below),
-            F(Field::GoTo, "menu.goto"),
+            P("search", "rb.do.search", Drop),
+            P("pattern", "rb.do.pattern", Below),
+            F(Field::GoTo, ""),
         ],
     ),
-    // in the order of use: put one, turn the selection into one, the table, out of the way
+    // in the order of use: put one, turn the selection into one, the table
     (
         "marks",
-        "menu.marks",
+        "rb.g.mark",
         &[
             C("marker.add"),
             C("marker.from_range"),
-            P("markers", "panel.markers", Below),
-            C("marker.hide_all"),
-            C("callout.add"),
-            C("cursor.a"),
-            C("cursor.b"),
+            P("markers", "rb.do.markers", Below),
         ],
+    ),
+    // (always there: greyed, with the reason, on a recording without analog lines)
+    (
+        "analog",
+        "tools.analog",
+        &[
+            P("spectrum", "rb.do.spectrum", Below),
+            P("xy", "rb.do.xy", Below),
+            P("persist", "rb.do.persist", Below),
+        ],
+    ),
+];
+
+const TOOLS_MORE: &[Shape] = &[
+    ("compare", "rb.g.compare", &[P("compare", "rb.compare_with", Drop)]),
+    (
+        "marks_more",
+        "rb.g.mark",
+        &[C("marker.hide_all"), C("callout.add"), C("cursor.a"), C("cursor.b")],
     ),
     ("auto", "panel.auto", &[P("auto", "rb.rules", Drop)]),
 ];
@@ -514,47 +580,43 @@ const TOOLS: &[Shape] = &[
 const VIEW: &[Shape] = &[
     (
         "zoom",
-        "menu.zoom",
-        &[
-            C("view.fit"),
-            C("view.zoom_in"),
-            C("view.zoom_out"),
-            C("view.back"),
-            C("view.autoset"),
-        ],
+        "rb.g.zoom",
+        &[C("view.fit"), C("view.zoom_in"), C("view.zoom_out"), C("view.back")],
     ),
-    // in the order of what is wanted (docs/design.md §6.1): look at a part, back, keep it, beside, cut
+    // in the order of what is wanted (docs/design.md §6.1): look at a part, back; then, under the group's own
+    // "More": keep it, beside, cut
     (
         "range",
         "rb.range",
+        &[C("range.narrow"), C("range.whole"), F(Field::RangeMore, "")],
+    ),
+    ("values", "rb.g.values", &[F(Field::Radix, "rb.radix")]),
+    // the lanes: their height, and the hidden channels' lanes thin (each with its name) or left out, and all of
+    // them shown again
+    (
+        "lanes",
+        "rb.g.lanes",
         &[
-            C("range.narrow"),
-            C("range.whole"),
-            C("export.range"),
-            C("range.open_tab"),
-            C("range.crop"),
+            F(Field::LaneScale, "rb.lane_h"),
+            C("view.hidden_out"),
+            C("view.show_hidden"),
         ],
     ),
+];
+
+const VIEW_MORE: &[Shape] = &[
     ("time", "menu.time_base", &[F(Field::TimeBase, "")]),
+    // the marks where the readings took their bits, the bands, the layers under a bus
     (
-        "values",
-        "channels.values",
+        "wave",
+        "rb.g.wave",
         &[
-            F(Field::Radix, "ui.radix"),
+            C("view.read_marks"),
+            F(Field::Bands, ""),
             F(Field::AnnLayers, "ui.ann_layers"),
-            F(Field::CsvEvery, "ui.csv_every"),
         ],
     ),
-    ("lanes", "rb.lanes", &[F(Field::LaneScale, "")]),
-    // the hidden channels' lanes: thin (each with its name) or left out, and all of them shown again
-    (
-        "hidden",
-        "rb.hidden_lanes",
-        &[C("view.hidden_out"), C("view.show_hidden")],
-    ),
-    // the marks where the readings took their bits, on the clocks' lanes
-    ("reads", "rb.reads", &[C("view.read_marks")]),
-    ("bands", "bands.title", &[F(Field::Bands, "")]),
+    ("zoom_more", "rb.g.zoom", &[C("view.autoset")]),
     (
         "add",
         "menu.add",
@@ -577,6 +639,32 @@ fn shapes(tab: RibbonTab) -> &'static [Shape] {
         RibbonTab::Analysis => ANALYSIS,
         RibbonTab::Tools => TOOLS,
         RibbonTab::View => VIEW,
+    }
+}
+
+/// What is under a tab's "More".
+fn more_shapes(tab: RibbonTab) -> &'static [Shape] {
+    match tab {
+        RibbonTab::Capture => CAPTURE_MORE,
+        RibbonTab::Analysis => ANALYSIS_MORE,
+        RibbonTab::Tools => TOOLS_MORE,
+        RibbonTab::View => VIEW_MORE,
+    }
+}
+
+/// A text of the catalogue by a key made here; empty where there is none.
+fn text_of(key: &str, lang: crate::text::Lang) -> String {
+    let text = tr(key, lang);
+    if text == key { String::new() } else { text.to_string() }
+}
+
+impl Field {
+    /// Its name in ids and text keys ("lane_scale": as it is serialised).
+    pub fn id(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default()
     }
 }
 
@@ -604,7 +692,8 @@ impl Session {
     pub(crate) fn item_of(&self, e: &Entry, scope: Scope) -> Item {
         let lang = self.lang;
         let t = |k: &'static str| tr(k, lang).to_string();
-        let has_doc = self.doc.is_some();
+        let has_doc = self.doc.as_ref();
+        let capturing = self.capture.capturing();
         // what makes a range a recording of its own, where the range it would take cannot be one: why, in words
         let cut_why = |cmd: &str| -> Option<String> {
             let r = match cmd {
@@ -614,54 +703,101 @@ impl Session {
             };
             self.cut_refused(r)
         };
+        // why a command cannot be used now (None: it can)
+        let why_cmd = |cmd: &str| -> Option<String> {
+            let selected = self.selection.is_some_and(|(a, b)| a != b);
+            let ranged = || {
+                self.range_of(crate::range::RangeFrom::Auto)
+                    .is_ok_and(|r| r != self.bounds())
+            };
+            let of_doc = [
+                "view.",
+                "analysis.",
+                "marker.",
+                "callout.",
+                "cursor.",
+                "range.",
+                "export.",
+            ]
+            .iter()
+            .any(|p| cmd.starts_with(p));
+            let key = match cmd {
+                "capture.repeat" if capturing => "why.capturing",
+                "capture.repeat" if self.capture.last.is_none() => "why.no_last",
+                _ if of_doc && has_doc.is_none() => "why.no_doc",
+                "analysis.range" | "export.range" | "range.crop" | "marker.from_range" if !selected => {
+                    "why.no_selection"
+                }
+                "range.whole" if has_doc.is_some_and(|d| d.shown.is_none()) => "why.not_narrowed",
+                "view.show_hidden" if !self.layout.channels.iter().any(|c| c.hidden) => "why.nothing_hidden",
+                "range.narrow" | "range.open_tab" if !ranged() => "why.no_range",
+                _ => return cut_why(cmd),
+            };
+            Some(t(key))
+        };
         let targets = || !self.chan_targets().is_empty();
-        match *e {
-            C(cmd) => Item {
-                kind: ItemKind::Command(cmd),
-                // (a switch says what a press does now)
-                label: (cmd == "view.hidden_out" && self.layout.omit_hidden)
-                    .then(|| t("rb.hidden_thin"))
-                    .or_else(|| (cmd == "view.read_marks" && self.layout.read_marks_off).then(|| t("rb.reads_show")))
-                    .or_else(|| short_label(cmd, lang))
-                    .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
-                why: cut_why(cmd).unwrap_or_default(),
-                enabled: cut_why(cmd).is_none()
-                    && match cmd {
-                        "analysis.range" | "export.range" | "range.crop" | "marker.from_range" => {
-                            self.selection.is_some_and(|(a, b)| a != b)
-                        }
-                        "range.whole" => self.doc.as_ref().is_some_and(|d| d.shown.is_some()),
-                        "view.show_hidden" => self.layout.channels.iter().any(|c| c.hidden),
-                        "range.narrow" | "range.open_tab" => self
-                            .range_of(crate::range::RangeFrom::Auto)
-                            .is_ok_and(|r| r != self.bounds()),
-                        "capture.repeat" => self.capture.last.is_some() && !self.capture.capturing(),
-                        c if c.starts_with("view.") || c.starts_with("analysis.") => has_doc,
-                        c if c.starts_with("marker.") || c.starts_with("callout.") || c.starts_with("cursor.") => {
-                            has_doc
-                        }
-                        _ => true,
+        let analog = has_doc.is_some_and(|d| !d.analog.is_empty());
+        // (while a range is read alone, what brings the whole back stands in the place of what reads a range)
+        let e = match *e {
+            C("analysis.range") if has_doc.is_some_and(|d| d.analysis_range.is_some()) => C("analysis.whole"),
+            e => e,
+        };
+        match e {
+            C(cmd) => {
+                let why = why_cmd(cmd);
+                let key = self.key_text(cmd);
+                let said = text_of(&format!("tip.{cmd}"), lang);
+                Item {
+                    kind: ItemKind::Command(cmd),
+                    // (a switch says what a press does now)
+                    label: (cmd == "view.hidden_out" && self.layout.omit_hidden)
+                        .then(|| t("rb.hidden_thin"))
+                        .or_else(|| {
+                            (cmd == "view.read_marks" && self.layout.read_marks_off).then(|| t("rb.reads_show"))
+                        })
+                        .or_else(|| short_label(cmd, lang))
+                        .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
+                    tip: if key.is_empty() || said.is_empty() {
+                        format!("{said}{key}")
+                    } else {
+                        format!("{said} ({key})")
                     },
-            },
-            P(name, key, place) => Item {
-                kind: ItemKind::Panel { name, place },
-                label: t(key),
-                why: String::new(),
-                enabled: match (name, place) {
-                    (_, Settings) | ("capture" | "auto" | "compare" | "drafts", _) => true,
-                    _ => has_doc && (scope != Scope::Card || targets()),
-                },
-            },
-            F(f, key) => Item {
-                kind: ItemKind::Field(f),
-                why: String::new(),
-                label: if key.is_empty() { String::new() } else { t(key) },
-                enabled: match scope {
-                    Scope::Tab(RibbonTab::Capture | RibbonTab::Analysis) => true,
-                    Scope::Card => targets(),
-                    Scope::Tab(RibbonTab::Tools | RibbonTab::View) => has_doc || f == Field::Arrangement,
-                },
-            },
+                    enabled: why.is_none(),
+                    why: why.unwrap_or_default(),
+                }
+            }
+            P(name, key, place) => {
+                let why = match (name, place) {
+                    (_, Settings) | ("capture" | "auto" | "compare" | "drafts", _) => None,
+                    _ if has_doc.is_none() => Some(t("why.no_doc")),
+                    ("spectrum" | "xy" | "persist", _) if !analog => Some(t("why.no_analog")),
+                    _ if scope == Scope::Card && !targets() => Some(t("rb.no_target_hint")),
+                    _ => None,
+                };
+                Item {
+                    kind: ItemKind::Panel { name, place },
+                    label: t(key),
+                    tip: text_of(&format!("tip.panel.{name}"), lang),
+                    enabled: why.is_none(),
+                    why: why.unwrap_or_default(),
+                }
+            }
+            F(f, key) => {
+                let why = match scope {
+                    Scope::Tab(RibbonTab::Capture | RibbonTab::Analysis) => None,
+                    Scope::Card => (!targets()).then(|| t("rb.no_target_hint")),
+                    Scope::Tab(RibbonTab::Tools | RibbonTab::View) => {
+                        (has_doc.is_none() && f != Field::Arrangement).then(|| t("why.no_doc"))
+                    }
+                };
+                Item {
+                    kind: ItemKind::Field(f),
+                    label: if key.is_empty() { String::new() } else { t(key) },
+                    tip: text_of(&format!("tip.field.{}", f.id()), lang),
+                    enabled: why.is_none(),
+                    why: why.unwrap_or_default(),
+                }
+            }
         }
     }
 
@@ -669,19 +805,9 @@ impl Session {
     pub fn band(&self, tab: RibbonTab) -> Band {
         let lang = self.lang;
         let t = |k: &'static str| tr(k, lang).to_string();
-        let analog = self.doc.as_ref().is_some_and(|d| !d.analog.is_empty());
         let quick = (tab == RibbonTab::Capture).then(|| self.quick());
         let quick_value = |i: usize| quick.as_ref().and_then(|q| q.get(i)).map(|q| q.value.clone());
-        let mut groups = vec![];
-        for (id, caption, entries) in shapes(tab) {
-            // a group that has nothing to say here is left out
-            let there = match (tab, *id) {
-                (RibbonTab::Tools, "analog") => analog,
-                _ => true,
-            };
-            if !there {
-                continue;
-            }
+        let group = |(id, caption, entries): &Shape, on_band: bool| {
             let items = entries.iter().map(|e| self.item_of(e, Scope::Tab(tab))).collect();
             let value = match (tab, *id) {
                 (RibbonTab::Capture, "device") => quick_value(0),
@@ -690,7 +816,7 @@ impl Session {
                 (RibbonTab::Capture, "trigger") => quick_value(3),
                 (RibbonTab::View, "values") => Some(t(self.layout.radix.text_key())),
                 // how many are hidden, on its folded button too
-                (RibbonTab::View, "hidden") => {
+                (RibbonTab::View, "lanes") => {
                     let n = self.layout.channels.iter().filter(|c| c.hidden).count();
                     (n > 0).then(|| n.to_string())
                 }
@@ -702,18 +828,21 @@ impl Session {
                 }),
                 _ => None,
             };
-            groups.push(Group {
+            Group {
                 id,
                 caption: t(caption),
                 value: value.unwrap_or_default(),
-                keep: keep_of(tab, id),
+                keep: if on_band { keep_of(tab, id) } else { 0 },
                 items,
-            });
-        }
+            }
+        };
         Band {
             tab,
             name: t(tab.text_key()),
-            groups,
+            groups: shapes(tab).iter().map(|g| group(g, true)).collect(),
+            more: more_shapes(tab).iter().map(|g| group(g, false)).collect(),
+            more_label: t("rb.more"),
+            more_tip: t("rb.more_tip"),
         }
     }
 
@@ -750,7 +879,8 @@ mod tests {
             s2.lang = lang;
             for b in s2.ribbon() {
                 assert_ne!(b.name, b.tab.text_key(), "{:?}", b.tab);
-                for g in &b.groups {
+                assert!(!b.more.is_empty() && !b.more_label.contains('.') && !b.more_tip.contains("rb."));
+                for g in b.groups.iter().chain(&b.more) {
                     assert!(
                         !g.caption.contains('.') || g.caption.contains(' '),
                         "{}: {}",
@@ -765,20 +895,239 @@ mod tests {
                             assert!(ranged || s.command_for(id).is_some(), "{id}");
                         }
                         if !matches!(i.kind, ItemKind::Field(_)) {
-                            assert!(!i.label.is_empty());
+                            assert!(!i.label.is_empty() && !i.label.starts_with("rb."), "{:?}", i.kind);
                         }
                     }
                 }
             }
         }
-        // a group's id is said once in its band
+        // a group's id is said once in its tab, on the band or under "More"
         for t in RibbonTab::ALL {
-            let ids: Vec<_> = shapes(t).iter().map(|g| g.0).collect();
+            let ids: Vec<_> = shapes(t).iter().chain(more_shapes(t)).map(|g| g.0).collect();
             let mut d = ids.clone();
             d.sort();
             d.dedup();
             assert_eq!(d.len(), ids.len(), "{t:?}");
         }
+    }
+
+    /// A session with a recording: the demo device's, captured.
+    fn recorded() -> Session {
+        use crate::capture::{CaptureCmd, Length};
+        let mut s = Session::new();
+        s.ask_unsaved = false;
+        s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
+        s.apply(Command::Resize { width: 1000.0 }).unwrap();
+        for c in [
+            CaptureCmd::Demo,
+            CaptureCmd::SetLength(Length::Seconds(0.05)),
+            CaptureCmd::Start,
+        ] {
+            s.apply(Command::Capture(c)).unwrap();
+            s.step_capture_tasks();
+        }
+        while s.step_jobs(1 << 12) {}
+        s
+    }
+
+    /// Every item of a tab, on its band and under its "More".
+    fn items(b: &Band) -> impl Iterator<Item = &Item> {
+        b.groups.iter().chain(&b.more).flat_map(|g| &g.items)
+    }
+
+    #[test]
+    fn every_control_says_what_it_does_and_why_it_cannot_be_used() {
+        // with nothing open (most is greyed) and with a recording (most is not), in every language
+        let with_doc = recorded;
+        for lang in crate::Lang::all() {
+            for mut s in [Session::new(), with_doc()] {
+                s.lang = lang;
+                for b in s.ribbon() {
+                    for i in items(&b) {
+                        // one sentence: more than the key it is called by
+                        assert!(
+                            i.tip.chars().count() > 12 && !i.tip.starts_with("tip."),
+                            "{lang:?} {:?}: no sentence ({:?})",
+                            i.kind,
+                            i.tip
+                        );
+                        assert_eq!(i.enabled, i.why.is_empty(), "{lang:?} {:?}: {:?}", i.kind, i.why);
+                        assert!(!i.why.starts_with("why."), "{:?}", i.kind);
+                    }
+                }
+                // the choices of a group's own "More" say it too
+                let m = s.field_model(Field::RangeMore, &s.field_cx(RibbonTab::View));
+                assert_eq!(m.choices.len(), 3);
+                assert!(m.choices.iter().all(|c| c.tip.chars().count() > 12), "{:?}", m.choices);
+            }
+        }
+        // nothing open: what needs a recording says so, and what does not is there to press
+        let s = Session::new();
+        let b = s.band(RibbonTab::Tools);
+        let of = |b: &Band, k: ItemKind| items(b).find(|i| i.kind == k).cloned().unwrap();
+        let stats = of(
+            &b,
+            ItemKind::Panel {
+                name: "stats",
+                place: PanelPlace::Below,
+            },
+        );
+        assert_eq!(
+            (stats.enabled, stats.why.as_str()),
+            (false, "Usable once a recording is open or captured")
+        );
+        assert!(
+            of(
+                &b,
+                ItemKind::Panel {
+                    name: "compare",
+                    place: PanelPlace::Drop
+                }
+            )
+            .enabled
+        );
+        let b = s.band(RibbonTab::Capture);
+        assert_eq!(
+            of(&b, ItemKind::Command("capture.repeat")).why,
+            "Nothing was captured yet"
+        );
+        // a recording, no range selected, no analog line: each says its own reason
+        let s = with_doc();
+        assert!(s.doc.is_some());
+        {
+            let b = s.band(RibbonTab::Tools);
+            assert_eq!(
+                of(&b, ItemKind::Command("marker.from_range")).why,
+                "Select a range first: Shift and a drag over the waveform"
+            );
+            assert!(of(&b, ItemKind::Command("marker.add")).enabled);
+            let b = s.band(RibbonTab::View);
+            assert_eq!(of(&b, ItemKind::Command("view.show_hidden")).why, "No lane is hidden");
+            assert_eq!(
+                of(&b, ItemKind::Command("range.whole")).why,
+                "The whole recording is shown already"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tab_has_each_thing_once_and_a_band_only_what_is_used_often() {
+        for t in RibbonTab::ALL {
+            let all: Vec<&Shape> = shapes(t).iter().chain(more_shapes(t)).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            for (_, _, entries) in &all {
+                for e in entries.iter() {
+                    let key = match *e {
+                        C(id) => format!("c:{id}"),
+                        P(name, _, _) => format!("p:{name}"),
+                        F(f, _) => format!("f:{}", f.id()),
+                    };
+                    assert!(seen.insert(key.clone()), "{t:?}: {key} twice");
+                }
+            }
+            // four or five groups, each of one to five controls
+            let band = shapes(t);
+            assert!((4..=5).contains(&band.len()), "{t:?}: {} groups", band.len());
+            for (id, _, entries) in band {
+                assert!((1..=5).contains(&entries.len()), "{t:?} {id}");
+            }
+        }
+        // what a band had before "More" is all still there: on a band, under a "More", or in a group's own menu
+        let s = Session::new();
+        let mut there = std::collections::BTreeSet::new();
+        for b in s.ribbon() {
+            for i in items(&b) {
+                match i.kind {
+                    ItemKind::Command(id) => there.insert(id.to_string()),
+                    ItemKind::Panel { name, .. } => there.insert(name.to_string()),
+                    ItemKind::Field(f) => there.insert(f.id()),
+                };
+            }
+        }
+        there.extend(crate::fields::RANGE_MORE.iter().map(|c| c.to_string()));
+        for was in [
+            "capture",
+            "auto",
+            "capture.repeat",
+            "summary",
+            "decode",
+            "analysis.run",
+            "analysis.range",
+            "analysis.manual",
+            "analysis",
+            "drafts",
+            "analysis.use_for_capture",
+            "run",
+            "claims",
+            "info",
+            "analysis.export",
+            "stats",
+            "periods",
+            "delays",
+            "spectrum",
+            "xy",
+            "persist",
+            "compare",
+            "search",
+            "pattern",
+            "go_to",
+            "marker.add",
+            "marker.from_range",
+            "markers",
+            "marker.hide_all",
+            "callout.add",
+            "cursor.a",
+            "cursor.b",
+            "view.fit",
+            "view.zoom_in",
+            "view.zoom_out",
+            "view.back",
+            "view.autoset",
+            "range.narrow",
+            "range.whole",
+            "export.range",
+            "range.open_tab",
+            "range.crop",
+            "time_base",
+            "radix",
+            "ann_layers",
+            "csv_every",
+            "lane_scale",
+            "view.hidden_out",
+            "view.show_hidden",
+            "view.read_marks",
+            "bands",
+            "view.add",
+            "list.add",
+            "terminal.add",
+            "list.detach",
+            "arrangement",
+            "optional",
+            "device",
+            "lines",
+            "how",
+            "trigger",
+            "go",
+            "headline",
+        ] {
+            assert!(there.contains(was), "{was} is on no tab");
+        }
+    }
+
+    #[test]
+    fn a_range_read_alone_offers_the_whole_in_its_place() {
+        let mut s = recorded();
+        let read = |s: &Session| {
+            let b = s.band(RibbonTab::Analysis);
+            b.groups.iter().find(|g| g.id == "buses").unwrap().items[2].clone()
+        };
+        assert_eq!(read(&s).kind, ItemKind::Command("analysis.range"));
+        s.doc.as_mut().unwrap().analysis_range = Some((10, 20));
+        let it = read(&s);
+        assert_eq!(
+            (it.kind, it.label.as_str(), it.enabled),
+            (ItemKind::Command("analysis.whole"), "Read all of it", true)
+        );
     }
 
     fn rooms(open: &[f32], folded: f32, last: &[usize]) -> Vec<GroupRoom> {
@@ -824,9 +1173,9 @@ mod tests {
                 1,
                 "{t:?}: one group kept to the end"
             );
-            assert!(keeps.contains(&0), "{t:?}: a group that gives way first");
+            assert!(keeps.iter().any(|k| *k < 2), "{t:?}: a group that gives way first");
         }
-        // the View tab in a room too small by a little: how the values read stays, the bands over the wave fold
+        // the View tab in a room too small by a little: how the values read stays, the lanes' group folds
         let s = Session::new();
         let band = s.band(RibbonTab::View);
         let g: Vec<GroupRoom> = band
@@ -838,10 +1187,10 @@ mod tests {
                 keep: g.keep,
             })
             .collect();
-        let f = folds(&g, 100.0 * g.len() as f32 - 150.0, 0.0, 30.0);
+        let f = folds(&g, 100.0 * g.len() as f32 - 50.0, 0.0, 30.0);
         let of = |id: &str| f[band.groups.iter().position(|g| g.id == id).unwrap()];
         assert_eq!((of("values"), of("zoom"), of("range")), (Open, Open, Open));
-        assert_eq!((of("arrange"), of("add"), of("bands")), (Folded, Folded, Folded));
+        assert_eq!(of("lanes"), Folded);
     }
 
     #[test]

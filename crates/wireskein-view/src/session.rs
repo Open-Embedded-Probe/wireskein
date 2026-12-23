@@ -2854,6 +2854,35 @@ impl Session {
         }
     }
 
+    /// The terminal a results list reads its bus as text in (`ListModel::text`; None: the list was never switched
+    /// to text).
+    pub fn list_terminal(&self, list: ListId) -> Option<crate::terminal::TermId> {
+        self.terminals.iter().find(|t| t.of_list == Some(list)).map(|t| t.id)
+    }
+
+    /// Every list that reads as text has its terminal, showing the list's bus (made when first wanted, kept with
+    /// its filter and its hex or text while the list is a table again, gone with the list).
+    fn sync_list_terminals(&mut self) {
+        use crate::terminal::{TermId, TermSource, TerminalModel};
+        let wants: Vec<(ListId, usize)> = self.lists.iter().filter(|l| l.text).map(|l| (l.id, l.claim)).collect();
+        for (list, claim) in wants {
+            let source = Some(TermSource::Claim(claim));
+            match self.terminals.iter_mut().find(|t| t.of_list == Some(list)) {
+                Some(t) if t.source != source => {
+                    t.source = source;
+                    t.selected = None;
+                    t.invalidate();
+                }
+                Some(_) => {}
+                None => {
+                    let mut t = TerminalModel::new(TermId(self.fresh()), source);
+                    t.of_list = Some(list);
+                    self.terminals.push(t);
+                }
+            }
+        }
+    }
+
     /// The terminals a recording's analysis can show, with their titles.
     pub fn terminal_sources(&self) -> Vec<(crate::terminal::TermSource, String)> {
         self.analysis().map(crate::terminal::sources).unwrap_or_default()
@@ -4584,6 +4613,7 @@ impl Session {
                 if n == self.lists.len() {
                     return Err(format!("no list {}", id.0));
                 }
+                self.terminals.retain(|t| t.of_list != Some(id));
             }
             C::ListShow { list, claim, layer } => {
                 let ok = self.analysis().and_then(|a| a.layer(claim, layer)).is_some();
@@ -4595,6 +4625,11 @@ impl Session {
                 l.layer = layer;
                 l.hidden.clear();
                 l.invalidate();
+                self.sync_list_terminals();
+            }
+            C::ListText { list, on } => {
+                self.list_mut(list)?.text = on;
+                self.sync_list_terminals();
             }
             C::ListColumn { list, column, shown } => {
                 let l = self.list_mut(list)?;

@@ -780,6 +780,12 @@ pub enum Command {
         list: ListId,
         on: bool,
     },
+    /// a results list reads its bus as text (the bytes run together, as a terminal shows them: `ListModel::text`)
+    /// or as a table of rows
+    ListText {
+        list: ListId,
+        on: bool,
+    },
     ListRadix {
         list: ListId,
         radix: Option<Radix>,

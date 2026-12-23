@@ -1381,6 +1381,7 @@ pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str, &'sta
         .chain(crate::text_setup::TEXTS)
         .chain(crate::text_shell::TEXTS)
         .chain(crate::text_ribbon::TEXTS)
+        .chain(crate::text_tips::TEXTS)
         .chain(crate::text_range::TEXTS)
 }
 

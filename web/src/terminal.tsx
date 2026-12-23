@@ -17,7 +17,8 @@ const shown = new Set<number>();
 let picking: Promise<unknown> = Promise.resolve();
 export function termForPanel(want: number | null, source: unknown = null): Promise<number> {
   const p = picking.then(async () => {
-    const have: { id: number }[] = st()?.terminals ?? [];
+    // (a results list's text view is its list's: never a panel's)
+    const have: { id: number }[] = ((st()?.terminals ?? []) as { id: number; of_list: number | null }[]).filter((v) => v.of_list == null);
     let id: number;
     if (want !== null && have.some((v) => v.id === want) && !shown.has(want)) id = want;
     else {
@@ -38,10 +39,11 @@ export function termForPanel(want: number | null, source: unknown = null): Promi
 
 type Row = [number, string, string, number, boolean, boolean, boolean];
 
-/** `shot`: drawn for a picture (`panelshot.tsx`), the terminal not taken as shown by it. */
-export function TerminalPanel(props: { term: number; shot?: boolean }) {
+/** `shot`: drawn for a picture (`panelshot.tsx`), the terminal not taken as shown by it. `owned`: a results list's
+ * text view, drawn in the list (the bus is the list's: no choice of a source here). */
+export function TerminalPanel(props: { term: number; shot?: boolean; owned?: boolean }) {
   const id = props.term;
-  if (!props.shot) shown.add(id);
+  if (!props.shot && !props.owned) shown.add(id);
   const model = () => (st()?.terminals ?? []).find((x: { id: number }) => x.id === id);
   const sources = () => (st()?.term_sources ?? []) as { source: unknown; title: string }[];
   const [rows, setRows] = createSignal<Row[]>([]);
@@ -95,7 +97,7 @@ export function TerminalPanel(props: { term: number; shot?: boolean }) {
     });
     return () => {
       off();
-      if (!props.shot) shown.delete(id);
+      if (!props.shot && !props.owned) shown.delete(id);
     };
   });
 
@@ -123,12 +125,14 @@ export function TerminalPanel(props: { term: number; shot?: boolean }) {
   };
 
   return (
-    <div class="list term">
+    <div class="list term" data-term={id} data-term-owned={props.owned ? '' : undefined}>
       {watch()}
       <div class="bar row">
-        <select value={sourceKey(model()?.shown)} onChange={(e) => cmd({ TerminalShow: { term: id, source: JSON.parse(e.currentTarget.value) } })}>
-          <For each={sources()}>{(s) => <option value={sourceKey(s.source)} selected={sourceKey(s.source) === sourceKey(model()?.shown)}>{s.title}</option>}</For>
-        </select>
+        <Show when={!props.owned}>
+          <select data-term-source value={sourceKey(model()?.shown)} onChange={(e) => cmd({ TerminalShow: { term: id, source: JSON.parse(e.currentTarget.value) } })}>
+            <For each={sources()}>{(s) => <option value={sourceKey(s.source)} selected={sourceKey(s.source) === sourceKey(model()?.shown)}>{s.title}</option>}</For>
+          </select>
+        </Show>
         <input
           class="filter"
           placeholder={t('ui.filter')}

@@ -79,7 +79,7 @@ fn the_ribbon_shows_a_band_and_folds() {
     assert_eq!(h.state().s.doc.as_ref().unwrap().lines[0].name, "D0");
     for (name, tab) in [
         ("Analysis", RibbonTab::Analysis),
-        ("Tools", RibbonTab::Tools),
+        ("Measure", RibbonTab::Tools),
         ("View", RibbonTab::View),
         ("Capture", RibbonTab::Capture),
     ] {
@@ -89,20 +89,22 @@ fn the_ribbon_shows_a_band_and_folds() {
     }
     // folded: the tabs stay; one pressed unfolds the band at it (the waveform moves down: nothing laid over it), the
     // tab shown pressed again folds it, another is switched to
-    assert!(h.query_by_label("Capture again as last time").is_some());
+    assert!(h.query_by_label("Again, as last time").is_some());
     h.get_by_label("Fold the band").click();
     h.run_steps(2);
-    assert!(screen(&h).folded && h.query_by_label("Capture again as last time").is_none());
+    assert!(screen(&h).folded && h.query_by_label("Again, as last time").is_none());
     h.get_all_by_label("Analysis").next().unwrap().click();
     h.run_steps(2);
     assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::Analysis);
-    // (on the band, and on the line of results as ever)
-    assert_eq!(h.get_all_by_label("Analyze again").count(), 2);
+    // (on the band by what it does there, and on the line of results as ever)
+    assert_eq!(h.get_all_by_label("Read again").count(), 1);
+    assert_eq!(h.get_all_by_label("Analyze again").count(), 1);
     h.get_all_by_label("Analysis").next().unwrap().click();
     h.run_steps(2);
     assert!(screen(&h).folded && screen(&h).tab == RibbonTab::Analysis);
+    assert_eq!(h.query_all_by_label("Read again").count(), 0);
     assert_eq!(h.get_all_by_label("Analyze again").count(), 1);
-    h.get_all_by_label("Tools").next().unwrap().click();
+    h.get_all_by_label("Measure").next().unwrap().click();
     h.run_steps(2);
     assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::Tools);
     h.get_all_by_label("View").next().unwrap().click();
@@ -122,15 +124,19 @@ fn the_ribbon_shows_a_band_and_folds() {
     h.state_mut().show_tab(Tab::Stats);
     h.run_steps(2);
     assert!(h.state().shows(&Tab::Stats) && h.state().s.measures.on);
-    h.get_all_by_label("×").last().unwrap().click();
+    // (the cross of its tab under the waveform: the lowest one on the screen; the panel dropped has one as well)
+    h.get_all_by_label("×")
+        .max_by(|a, b| a.rect().center().y.total_cmp(&b.rect().center().y))
+        .unwrap()
+        .click();
     h.run_steps(2);
-    assert!(h.state().shows(&Tab::List(l)));
+    assert!(h.state().shows(&Tab::List(l)), "{:?}", h.state().t.shell.tools);
     assert!(!h.state().s.measures.on, "worked out only while the table is there");
     // the lists below fold and come back by a tab of theirs
     h.get_by_label("Fold").click();
     h.run_steps(2);
     assert!(!screen(&h).bottom_open);
-    h.get_by_label("Buses").click();
+    h.get_by_label("Bus settings (table)").click();
     h.run_steps(2);
     assert!(screen(&h).bottom_open && h.state().shows(&Tab::Buses));
     // every panel's name opens it somewhere (the automation API's names)
@@ -309,6 +315,9 @@ fn the_capture_settings_on_the_bar_are_the_side_s() {
         "D0",
         "no name given by itself"
     );
+    // (what is given: under "More" at the band's end)
+    h.get_all_by_label("More").last().unwrap().click();
+    h.run_steps(3);
     h.get_by_label("Clear what is given").click_accesskit();
     h.run_steps(2);
     assert!(h.state().s.capture.settings.buses.is_empty());

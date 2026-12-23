@@ -23,11 +23,11 @@ export type Page = (typeof PAGES)[number];
 export const KINDS = ['wave', 'list', 'summary', 'measure', 'markers', 'channels', 'claims', 'search', 'jobs', 'info', 'decode', 'keys', 'capture', 'run', 'compare', 'perf', 'stats', 'periods', 'pattern', 'terminal', 'analysis', 'delays', 'spectrum', 'xy', 'persist', 'auto', 'detail', 'tools', 'drafts'] as const;
 export type Kind = (typeof KINDS)[number];
 export const TITLE: Record<Kind, string> = {
-  wave: 'panel.wave', list: 'bottom.list', summary: 'side.results', measure: 'panel.measure', markers: 'panel.markers', channels: 'rb.channels',
-  claims: 'bt.title', search: 'side.find', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
+  wave: 'panel.wave', list: 'bottom.list', summary: 'side.results', measure: 'panel.measure', markers: 'panel.markers', channels: 'bottom.channels',
+  claims: 'bottom.buses', search: 'side.find', jobs: 'panel.jobs', info: 'panel.info', decode: 'panel.decode',
   keys: 'panel.keys', capture: 'side.capture', run: 'panel.run', compare: 'panel.compare', perf: 'panel.perf',
   stats: 'panel.stats', periods: 'panel.periods', pattern: 'panel.pattern', delays: 'panel.delays', spectrum: 'panel.spectrum', xy: 'panel.xy', persist: 'panel.persist', auto: 'panel.auto',
-  terminal: 'bt.text', analysis: 'panel.analysis_settings', detail: 'panel.detail', tools: 'side.measure', drafts: 'panel.drafts',
+  terminal: 'bottom.text', analysis: 'panel.analysis_settings', detail: 'panel.detail', tools: 'side.measure', drafts: 'panel.drafts',
 };
 
 /** Where a panel is in the fixed arrangement (the core's `ribbon::Place`, as the state gives it for every kind). */

@@ -1,9 +1,10 @@
 // The ribbon above the waveform (docs/design.md §6), drawn from what the core says is in it (`state.ribbon`: the tabs,
 // each band's groups, each group's items; `state.fields`: what each field of the band shown offers and sends), as the
 // desktop app draws it (crates/wireskein-gui ribbon.rs): the row of tabs, the band of the tab shown, a group that does not fit folded to a button of its caption and
-// its value (it opens below when pressed), those that find no room even so under "»", and the panels that drop below
-// the band from a group. Folded, a tab pressed drops the band over the waveform for the moment. On a phone's screen
-// every group is such a button and opens a sheet from below.
+// its value (it opens below when pressed), "More ▾" at the band's end (the rest of the tab, `band.more`, in groups with
+// captions; and the groups that find no room even folded), and the panels that drop below the band from a group. Every
+// control says what a press does (`item.tip`) or why it cannot be used now (`item.why`) as its title. Folded, a tab
+// pressed unfolds the band. On a phone's screen every group is such a button and opens a sheet from below.
 //
 // No width is fixed to a text: every group is measured as it would be drawn (a copy not seen), and which fold is the
 // core's to say from those widths (`fitBand`: `ribbon::folds`, the same as the desktop app's).
@@ -48,6 +49,8 @@ interface Typed {
 export interface Model {
   field: string;
   enabled: boolean;
+  /** why it is not enabled, where the field itself knows (no device is open); empty: nothing to say */
+  why: string;
   shape: 'plain' | 'list' | 'radio' | 'menu' | 'swatches';
   value: string | null;
   level: Level | null;
@@ -62,8 +65,10 @@ export interface Model {
 interface Item {
   kind: { command: string } | { panel: { name: string; place: string } } | { field: string };
   label: string;
+  /** what a press does, in one sentence (the core's `Item::tip`), the command's key after it */
+  tip: string;
   enabled: boolean;
-  /** why it is not enabled, in words (the core's: a range that cannot be made a recording); empty: nothing to say */
+  /** why it is not enabled, in words (the core's `Item::why`); empty while it is enabled */
   why: string;
 }
 export interface Group {
@@ -78,6 +83,10 @@ interface Band {
   tab: RTab;
   name: string;
   groups: Group[];
+  /** what is under "More" at the band's end: the rest of the tab, in groups with captions */
+  more: Group[];
+  more_label: string;
+  more_tip: string;
 }
 
 const bands = (): Band[] => st()?.ribbon ?? [];
@@ -211,11 +220,13 @@ function BandBody(p: { band: Band }) {
     const opens = [...meas.querySelectorAll<HTMLElement>(':scope > .rgroup')];
     const folds = [...meas.querySelectorAll<HTMLElement>(':scope > .has-pop')];
     if (opens.length !== g.length || folds.length !== g.length) return;
+    // ("More" is always at the band's end: the groups have what is left of it)
+    const more = (meas.querySelector<HTMLElement>(':scope > .rmore')?.offsetWidth ?? 60) + GAP;
     const asked = {
       groups: g.map((x, i) => ({ open: opens[i].offsetWidth, folded: folds[i].offsetWidth, keep: x.keep })),
-      room: row.clientWidth,
+      room: row.clientWidth - (phone() ? 0 : more),
       gap: GAP,
-      more: meas.querySelector<HTMLElement>(':scope > .rmore')?.offsetWidth ?? 34,
+      more: 0,
       narrow: phone(),
     };
     const key = `${p.band.tab}${JSON.stringify(asked)}`;
@@ -235,9 +246,10 @@ function BandBody(p: { band: Band }) {
     () => queueMicrotask(refit),
   );
   const over = () => p.band.groups.filter((_, i) => fit(i) === 'over');
+  const folded = () => p.band.groups.filter((_, i) => fit(i) !== 'open').length;
   return (
     <>
-      <div class="band-row" ref={row} data-band-row>
+      <div class="band-row" ref={row} data-band-row data-band-folded={phone() ? undefined : folded()}>
         <For each={p.band.groups} keyed={(g) => g.id}>
           {(g, i) => (
             <Show when={fit(i()) !== 'over'}>
@@ -247,15 +259,20 @@ function BandBody(p: { band: Band }) {
             </Show>
           )}
         </For>
-        {/* those that found no room: under one button at the end, each as it is */}
-        <Show when={over().length}>
+        {/* the rest of the tab, at the band's end: what is used less often in groups with captions, and before
+            them the groups that found no room on the band. A phone's screen has each as a button of its own */}
+        <Show when={phone()}>
+          <For each={p.band.more} keyed={(g) => g.id}>{(g) => <FoldedGroup g={g()} tab={p.band.tab} />}</For>
+        </Show>
+        <Show when={!phone() && p.band.more.length + over().length}>
           <div class={['has-pop', 'rmore-box', { open: popIsOpen('more') }]} data-pop="more">
-            <button type="button" class="rmore" data-band-more title={t('rb.more_groups')} aria-label={t('rb.more_groups')} aria-haspopup="true" aria-expanded={popIsOpen('more') ? 'true' : 'false'} onClick={() => togglePop('more')}>
-              »
+            <button type="button" class="rmore" data-band-more title={p.band.more_tip} aria-label={p.band.more_label} aria-haspopup="true" aria-expanded={popIsOpen('more') ? 'true' : 'false'} onClick={() => togglePop('more')}>
+              {p.band.more_label} <span class="tri">▾</span>
             </button>
             <Show when={popIsOpen('more')}>
               <Pop cls="group-pop more-pop">
                 <For each={over()} keyed={(g) => g.id}>{(g) => <GroupView g={g()} tab={p.band.tab} pid="more" free />}</For>
+                <For each={p.band.more} keyed={(g) => g.id}>{(g) => <GroupView g={g()} tab={p.band.tab} pid="more" free more />}</For>
               </Pop>
             </Show>
           </div>
@@ -265,7 +282,9 @@ function BandBody(p: { band: Band }) {
       <div class="band-measure" ref={meas} inert aria-hidden="true">
         <For each={p.band.groups} keyed={(g) => g.id}>{(g) => <GroupView g={g()} tab={p.band.tab} pid="" ghost />}</For>
         <For each={p.band.groups} keyed={(g) => g.id}>{(g) => <FoldedGroup g={g()} tab={p.band.tab} ghost />}</For>
-        <button type="button" class="rmore">»</button>
+        <button type="button" class="rmore">
+          {p.band.more_label} <span class="tri">▾</span>
+        </button>
       </div>
     </>
   );
@@ -305,9 +324,9 @@ function FoldedGroup(p: { g: Group; tab: RTab; ghost?: boolean }) {
 /** A group: what is in it, three rows high, and its caption under it; never narrower than its caption. `pid`: the id
  * of what it is opened in ('': the band); `free`: opened from its button, its items as they come; `ghost`: the copy
  * that is only measured. */
-function GroupView(p: { g: Group; tab: RTab; pid: string; ghost?: boolean; free?: boolean }) {
+function GroupView(p: { g: Group; tab: RTab; pid: string; ghost?: boolean; free?: boolean; more?: boolean }) {
   return (
-    <div class={['rgroup', `g-${p.g.id}`, { free: !!p.free }]} {...d(p.ghost, { 'data-group': p.g.id })}>
+    <div class={['rgroup', `g-${p.g.id}`, { free: !!p.free }]} {...d(p.ghost, p.more ? { 'data-more-group': p.g.id } : { 'data-group': p.g.id })}>
       <div class="rbody">
         <For each={p.g.items} keyed={false}>{(it) => <ItemView it={it()} pid={p.pid} ghost={p.ghost} />}</For>
       </div>
@@ -324,6 +343,9 @@ export function ItemView(p: { it: Item; pid: string; ghost?: boolean; models?: M
     const name = k().panel!.name as Kind;
     return !p.ghost && KINDS.includes(name) && (place(name).at === 'under' ? shell().tools.includes(name) && fixed() : panelShown(name));
   };
+  // what a press does, in a sentence; where it cannot be pressed, why (said in its place, not after a press)
+  const said = () => (p.it.enabled ? p.it.tip : p.it.why) || undefined;
+  const hooks = () => d(p.ghost, p.it.enabled ? {} : { 'data-why': p.it.why });
   const openPanel = (e: MouseEvent) => {
     const name = k().panel!.name as Kind;
     // one that drops, dropped already: closed
@@ -340,18 +362,30 @@ export function ItemView(p: { it: Item; pid: string; ghost?: boolean; models?: M
         <Show
           when={k().command}
           fallback={
-            <button type="button" class={['ritem', { on: panelOn() }]} disabled={!p.it.enabled} aria-pressed={panelOn() ? 'true' : 'false'} {...d(p.ghost, { 'data-open': k().panel?.name ?? '' })} onClick={openPanel}>
+            <button type="button" class={['ritem', { on: panelOn() }]} disabled={!p.it.enabled} title={said()} aria-pressed={panelOn() ? 'true' : 'false'} {...d(p.ghost, { 'data-open': k().panel?.name ?? '' })} {...hooks()} onClick={openPanel}>
               {p.it.label}
             </button>
           }
         >
-          <button type="button" class="ritem" disabled={!p.it.enabled} title={p.it.why || keyNames()[k().command!]} {...d(p.ghost, { 'data-cmd': k().command! })} onClick={() => void runId(k().command!)}>
+          <button
+            type="button"
+            class="ritem"
+            disabled={!p.it.enabled}
+            title={said() ?? keyNames()[k().command!]}
+            {...d(p.ghost, { 'data-cmd': k().command! })}
+            {...hooks()}
+            onClick={() => {
+              // (one under "More": the menu goes once it is pressed)
+              if (p.pid === 'more') setPopOpen(null);
+              void runId(k().command!);
+            }}
+          >
             {p.it.label}
           </button>
         </Show>
       }
     >
-      <Show when={p.models ? p.models.find((m) => m.field === k().field) : model(k().field!)}>{(m) => <FieldView m={m()} label={p.it.label} enabled={p.it.enabled} pid={p.pid} ghost={p.ghost} />}</Show>
+      <Show when={p.models ? p.models.find((m) => m.field === k().field) : model(k().field!)}>{(m) => <FieldView m={m()} label={p.it.label} enabled={p.it.enabled} said={(p.it.enabled && m().enabled ? p.it.tip : p.it.why || m().why || p.it.tip) || undefined} pid={p.pid} ghost={p.ghost} />}</Show>
     </Show>
   );
 }
@@ -363,7 +397,7 @@ const NO_LABEL = new Set(['shown', 'use', 'glitch']);
 
 /** A field, drawn by what the core says it is: its name, its value, the alternatives (a list that opens, a few side
  * by side, colours), the boxes, the texts typed, the buttons, what is said under it. */
-function FieldView(p: { m: Model; label: string; enabled: boolean; pid: string; ghost?: boolean }) {
+function FieldView(p: { m: Model; label: string; enabled: boolean; said?: string; pid: string; ghost?: boolean }) {
   const m = () => p.m;
   // (what it is does not change while it is there: its parts are made once and follow the state, so what is typed in
   // one or pressed stays while the state comes again)
@@ -502,19 +536,12 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; pid: string; 
           </>
         );
       case 'how':
+        // (a list: the ways side by side, each with what it is for, took the room of two groups)
         return (
           <>
-            <div class="rradios">
-              <For each={m().choices} keyed={false}>
-                {(c) => (
-                  <button type="button" class={['rradio', { on: c().on }]} role="radio" aria-checked={c().on ? 'true' : 'false'} disabled={!can()} {...d(p.ghost, { 'data-choice': c().label })} onClick={(e) => press(c(), e, true)}>
-                    <i class="ring" />
-                    <span>{c().label}</span>
-                    <span class="dim small">{c().detail}</span>
-                  </button>
-                )}
-              </For>
-            </div>
+            <Opens text={m().value ?? ''} width={420}>
+              <ChoiceRows />
+            </Opens>
             <Notes />
           </>
         );
@@ -601,9 +628,10 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; pid: string; 
               <Opens text={m().value ?? ''}>
                 <For each={m().choices} keyed={false}>
                   {(c) => (
-                    <button type="button" class="mitem" disabled={!c().enabled} {...d(p.ghost, { 'data-choice': c().label })} onClick={(e) => press(c(), e)}>
+                    // (a key beside the name; a sentence, or why it cannot be pressed, as its title)
+                    <button type="button" class="mitem" disabled={!c().enabled} title={c().tip.length > 12 ? c().tip : undefined} {...d(p.ghost, { 'data-choice': c().label })} {...d(p.ghost, 'id' in c().act ? { 'data-cmd': (c().act as { id: string }).id } : {})} onClick={(e) => press(c(), e)}>
                       <span class="grow">{c().label}</span>
-                      <Show when={c().tip}>
+                      <Show when={c().tip && c().tip.length <= 12}>
                         <span class="keys">{c().tip}</span>
                       </Show>
                     </button>
@@ -658,7 +686,7 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; pid: string; 
     </For>
   );
   return (
-    <div class={['rfield', `f-${f()}`, { tall: TALL.has(f()), off: !can() }]} {...d(p.ghost, { 'data-field': f() })}>
+    <div class={['rfield', `f-${f()}`, { tall: TALL.has(f()), off: !can() }]} title={p.said} {...d(p.ghost, { 'data-field': f() })} {...d(p.ghost, can() ? {} : { 'data-why': p.said ?? '' })}>
       <Show when={p.label && !NO_LABEL.has(f())}>
         <span class="dim rlabel">{p.label}</span>
       </Show>
@@ -710,7 +738,7 @@ function Dropped() {
 
 /** A phone's sheet from below: a group of the band opened from its button, or the panel a group dropped. */
 function Sheets(p: { band: Band | undefined }) {
-  const group = () => p.band?.groups.find((g) => g.id === shell().sheet);
+  const group = () => [...(p.band?.groups ?? []), ...(p.band?.more ?? [])].find((g) => g.id === shell().sheet);
   const kind = () => {
     const k = shell().drop;
     return k && fixed() && place(k).at === 'drop' ? k : null;

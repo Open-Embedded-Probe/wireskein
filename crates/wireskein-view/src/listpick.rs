@@ -61,6 +61,20 @@ pub struct PickSide {
     pub cmd: Command,
 }
 
+/// A side of the switch between the two ways a bus's reading is read: a table of rows, or its bytes as text.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PickMode {
+    /// "table" or "text"
+    pub id: &'static str,
+    /// "Table", "Text"
+    pub label: String,
+    /// what this way of reading is, in a sentence; where it cannot be chosen, why
+    pub tip: String,
+    pub on: bool,
+    pub enabled: bool,
+    pub cmd: Command,
+}
+
 /// What a results list offers to choose from, and what is chosen.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ListPick {
@@ -74,6 +88,14 @@ pub struct ListPick {
     pub sure: bool,
     /// the layers of the bus chosen
     pub layers: Vec<PickLayer>,
+    /// after the bus and the layer, how it is read: as a table of rows, or as text ("Text" not enabled, and saying
+    /// why, for a bus whose reading has no bytes)
+    pub modes: Vec<PickMode>,
+    /// it is read as text now (the list's choice, and a bus with bytes): the frontend draws the list's terminal
+    /// (`term`) in the place of the table; the layers do not apply then
+    pub text: bool,
+    /// the terminal the text is read in (`Session::list_terminal`)
+    pub term: Option<crate::terminal::TermId>,
     /// what is chosen, in words: "SPI 50 kHz · 4 transfers — words D4"
     pub said: String,
     /// "{n} more" with {n} to fill (the chips that found no room: `fit_chips`), and the words over the list of all
@@ -239,6 +261,32 @@ impl Session {
                 },
             })
             .collect();
+        // text: the bus's bytes run together, where its reading has any
+        let has_text = crate::terminal::sources(a)
+            .iter()
+            .any(|(s, _)| *s == crate::terminal::TermSource::Claim(now));
+        let term = self.list_terminal(id);
+        let text = m.text && has_text && term.is_some();
+        let mode = |id_: &'static str, on: bool, enabled: bool, tip: &'static str| PickMode {
+            id: id_,
+            label: tr(if id_ == "text" { "mode.text" } else { "mode.table" }, lang).to_string(),
+            tip: tr(tip, lang).to_string(),
+            on,
+            enabled,
+            cmd: Command::ListText {
+                list: id,
+                on: id_ == "text",
+            },
+        };
+        let modes = vec![
+            mode("table", !text, true, "mode.table_tip"),
+            mode(
+                "text",
+                text,
+                has_text,
+                if has_text { "mode.text_tip" } else { "mode.text_none" },
+            ),
+        ];
         let chip = buses.iter().find(|b| b.on).map(|b| b.chip.clone()).unwrap_or_default();
         let layer = layers.iter().find(|l| l.on).map(|l| l.name.clone()).unwrap_or_default();
         Some(ListPick {
@@ -247,7 +295,14 @@ impl Session {
             buses,
             sure: side,
             layers,
-            said: format!("{chip} — {layer}"),
+            said: if text {
+                format!("{chip} — {}", tr("mode.text", lang))
+            } else {
+                format!("{chip} — {layer}")
+            },
+            modes,
+            text,
+            term,
             more: tr("pick.more", lang).to_string(),
             filter_hint: tr("pick.filter", lang).to_string(),
         })

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Pictures of the built app's screen (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine), for a
 // look at what docs/design.md §6 says of it: the start, each tab of the ribbon, the band folded and unfolded by a tab, a panel
-// dropped below the band, the line of results, the lists below (the results, the channels' table with rows ticked,
-// the buses' table, a tool), the settings, the free arrangement under the ribbon, a view narrowed to a range with
+// dropped below the band, the line of results, the lists below (the results as a table and as text, the channels'
+// table with rows ticked, the buses' table, a tool, one with nothing to show), the settings, the free arrangement under the ribbon, a view narrowed to a range with
 // the markers' table (`ranges`); at a desktop's width, a narrower
-// one (groups folded, the rest under ») and a phone's (every group a button, a sheet from below). With --stretch N
+// one (groups folded; the rest of a tab under "More" at the band's end) and a phone's (every group a button, a sheet from below). With --stretch N
 // every text is N percent longer (the core's text::stretch: a language of longer words). What is wider than its
 // room, or cut without an ellipsis, is printed beside each picture's name.
 //
@@ -136,6 +136,12 @@ for (const size of sizes)
     if (want('start')) {
       const p = await open('', false);
       await shot(p, 'start');
+      // (nothing open: what cannot be used is greyed and says why; the list below says what it is for)
+      if (!phone) {
+        await tab(p, 'tools');
+        await shot(p, 'start-nothing-open-tools');
+        await tab(p, 'capture');
+      }
       await press(p, '[data-start-demo]');
       await p.waitForFunction('!!window.__wsk.state()?.quick_ready', { timeout: 30000, polling: 200 }).catch(() => console.log(`[${tag}] the demo did not open`));
       await shot(p, 'start-demo');
@@ -150,7 +156,8 @@ for (const size of sizes)
         await press(p, '[data-field-open="device"]');
         await shot(p, 'start-device-list');
         await p.keyboard.press('Escape');
-        await press(p, '[data-band="capture"] [data-open="capture"]');
+        // (the capture's settings: under "More" on the band; asked here as the palette asks)
+        await p.evaluate(() => window.__wsk.showPanel('capture'));
         await shot(p, 'start-settings-dropped');
         await press(p, '[data-drop-close]');
       }
@@ -169,7 +176,7 @@ for (const size of sizes)
         for (const name of ['capture', 'analysis', 'tools', 'view']) {
           await tab(p, name);
           await shot(p, `tab-${name}`);
-          // (a folded group, and what is under », opened)
+          // (a folded group opened, and "More": the rest of the tab)
           if (!phone && (await p.$('[data-band-row] [data-group-fold]'))) {
             await press(p, '[data-band-row] [data-group-fold]');
             await shot(p, `tab-${name}-group-open`);
@@ -247,8 +254,24 @@ for (const size of sizes)
         await press(p, '[data-pick-all]');
         await press(p, '[data-under="claims"]');
         await shot(p, 'list-buses');
-        await press(p, '[data-under="terminal"]');
-        await shot(p, 'list-text');
+        // a results list read as text: a bus with bytes chosen by its chip, then "text" (its own text view, no tab)
+        {
+          await core(p, { Screen: { Bottom: 'results' } });
+          const pick = () => p.evaluate(() => window.__wsk.state().lists?.[0]?.pick ?? null);
+          const was = (await pick())?.buses.find((b) => b.on);
+          for (const b of (await pick())?.buses ?? []) {
+            await core(p, b.cmd);
+            if ((await pick())?.modes?.[1]?.enabled) break;
+          }
+          await shot(p, 'list-results-table');
+          if ((await pick())?.modes?.[1]?.enabled) {
+            await press(p, '.upanel.front [data-pick-mode="text"]');
+            await p.waitForFunction('!!document.querySelector(".upanel.front [data-term-owned]")', { timeout: 5000 }).catch(() => console.log(`[${tag}] no text view`));
+            await shot(p, 'list-results-text');
+            await press(p, '.upanel.front [data-pick-mode="table"]');
+          }
+          if (was) await core(p, was.cmd);
+        }
         await p.evaluate(() => window.__wsk.showPanel('stats'));
         await shot(p, 'list-tool-stats');
         if (phone) {
@@ -304,7 +327,8 @@ for (const size of sizes)
       }
       if (want('free') && !phone) {
         await tab(p, 'view');
-        if (!(await p.$('[data-band="view"] [data-fixed]'))) await press(p, '[data-group-fold="arrangement"], [data-band-more]');
+        // (the arrangement: under "More" of the View tab)
+        if (!(await p.$('[data-fixed]'))) await press(p, '[data-band="view"] [data-band-more]');
         await press(p, '[data-fixed]');
         await p.waitForFunction('!!document.querySelector(".dock .canvas-box")', { timeout: 20000, polling: 200 }).catch(() => console.log(`[${tag}] no dock`));
         await p.keyboard.press('Escape');

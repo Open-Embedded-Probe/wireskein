@@ -109,6 +109,12 @@ fn the_screen_in_its_states() {
         assert_eq!(h.state().s.screen.tab, RibbonTab::Capture);
         assert!(h.state().s.chan_card().is_some());
         keep(&mut h, "04-channel-card", lang);
+        // one more with Ctrl: the same card for both
+        for c in h.state().s.label_press("D3", true, false) {
+            run(&mut h, c);
+        }
+        assert_eq!(h.state().s.chan_card().map(|c| c.keys.len()), Some(2));
+        keep(&mut h, "04b-channel-card-several", lang);
         run(&mut h, Command::Screen(ScreenCmd::Card(false)));
         keep(&mut h, "05-channel-card-closed", lang);
         // three ticked: the band and the table's bulk row change them together
@@ -503,5 +509,101 @@ fn where_the_bits_were_read_is_marked_on_the_clocks() {
         keep(&mut h, "52-read-marks-off", lang);
         switch(&mut h, "rb.reads_show");
         assert!(!h.state().s.layout.read_marks_off);
+    }
+}
+
+/// The ribbon says what to do (docs/design.md §6): at 1366 px no group of any band folds, in Japanese and in
+/// English, with nothing open and with a recording; "More" at each band's end holds the rest of the tab.
+#[test]
+fn no_group_folds_at_1366_and_more_holds_the_rest() {
+    for lang in [Lang::Ja, Lang::En] {
+        for recorded in [false, true] {
+            let mut h = if recorded {
+                captured(lang, W, H, "demo:buses?type=memory&pace=fast")
+            } else {
+                started(lang, W, H)
+            };
+            for tab in RibbonTab::ALL {
+                run(&mut h, Command::Screen(ScreenCmd::Tab(tab)));
+                h.run_steps(3);
+                let fit = h.state().t.shell.band;
+                let band = h.state().s.band(tab);
+                assert_eq!(fit.groups, band.groups.len());
+                assert_eq!(
+                    fit.folded,
+                    0,
+                    "{tab:?} ({}, recorded: {recorded}): {fit:?}",
+                    lang.code()
+                );
+                assert!(fit.used <= fit.room + 1.0, "{tab:?} ({}): {fit:?}", lang.code());
+                // every group by its caption, and "More"
+                for g in &band.groups {
+                    assert!(
+                        h.query_all_by_label_contains(g.caption.as_str()).count() >= 1,
+                        "{}",
+                        g.caption
+                    );
+                }
+                assert!(h.query_all_by_label(band.more_label.as_str()).count() >= 1, "{tab:?}");
+            }
+            if !recorded {
+                continue;
+            }
+            // "More" of the View tab opened: the rest of the tab, each by its label
+            let band = h.state().s.band(RibbonTab::View);
+            h.get_all_by_label(band.more_label.as_str()).last().unwrap().click();
+            h.run_steps(4);
+            for g in &band.more {
+                for it in &g.items {
+                    if !it.label.is_empty() && !matches!(it.kind, wireskein_view::ribbon::ItemKind::Field(_)) {
+                        assert!(
+                            h.query_all_by_label(it.label.as_str()).count() >= 1,
+                            "{}: {}",
+                            g.id,
+                            it.label
+                        );
+                    }
+                }
+            }
+            keep(&mut h, "50-view-more", lang);
+        }
+    }
+}
+
+/// A results list read as a table or as text: the switch after the layers, the list's own text view in the table's
+/// place, and the lists below named for what they are.
+#[test]
+fn a_results_list_is_read_as_a_table_or_as_text() {
+    use wireskein_view::terminal::TermSource;
+    use wireskein_view::text::tr;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let list = h.state().s.lists[0].id;
+        let sources: Vec<TermSource> = h.state().s.terminal_sources().into_iter().map(|(x, _)| x).collect();
+        let TermSource::Claim(claim) = sources[0] else {
+            panic!("a bus with bytes")
+        };
+        run(&mut h, Command::ListShow { list, claim, layer: 0 });
+        let pick = |h: &Harness<'static, App>| h.state().s.list_pick(list).expect("buses read");
+        let mode = |p: &wireskein_view::listpick::ListPick, i: usize| {
+            format!("{}: {}", tr("mode.title", lang), p.modes[i].label)
+        };
+        let p = pick(&h);
+        assert!(!p.text);
+        keep(&mut h, "51-list-table", lang);
+        h.get_by_label(mode(&p, 1).as_str()).click();
+        h.run_steps(4);
+        let p = pick(&h);
+        assert!(p.text && p.term.is_some());
+        // (the list's text view is not a tab of its own: the lists below are as they were)
+        assert!(h.query_all_by_label(tr("bottom.text", lang)).count() == 0);
+        keep(&mut h, "52-list-text", lang);
+        h.get_by_label(mode(&p, 0).as_str()).click();
+        h.run_steps(4);
+        assert!(!pick(&h).text);
+        // the lists below by their names: what was read, then the two tables of settings
+        for key in ["bottom.list", "bottom.channels", "bottom.buses", "bottom.detail"] {
+            assert!(h.query_all_by_label_contains(tr(key, lang)).count() >= 1, "{key}");
+        }
     }
 }

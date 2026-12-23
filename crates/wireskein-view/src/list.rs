@@ -44,6 +44,11 @@ pub struct ListModel {
     pub follow: bool,
     /// the radix of its values (None: the layout's)
     pub radix: Option<Radix>,
+    /// its bus is read as text (the bytes run together, in the terminal the list owns: `Session::list_terminal`)
+    /// and not as a table of rows; a bus whose reading has no bytes is shown as a table all the same
+    /// (`ListPick::text`)
+    #[serde(default)]
+    pub text: bool,
     /// the row a frontend should bring into view (an index of the rows shown), taken by it
     #[serde(skip)]
     pub scroll_to: Option<usize>,
@@ -68,6 +73,7 @@ impl ListModel {
             sort: None,
             follow: true,
             radix: None,
+            text: false,
             scroll_to: None,
             rows: None,
             rows_gen: 0,

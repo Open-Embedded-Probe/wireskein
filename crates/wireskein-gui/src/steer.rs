@@ -166,7 +166,8 @@ pub struct TermUi {
 }
 
 /// A terminal: its source, filter, following, text or hex, copy; its lines with their times, a click shows one on
-/// the waveform.
+/// the waveform. One that is a results list's text view (`TerminalModel::of_list`) shows the list's bus: it has no
+/// choice of a source.
 pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
     let pal = cx.u.pal;
     let term = TermId(id);
@@ -199,15 +200,17 @@ pub fn terminal(ui: &mut egui::Ui, cx: &mut Ctx, id: u32) {
             .find(|(s, _)| Some(*s) == shown)
             .map(|(_, t)| t.clone())
             .unwrap_or_default();
-        egui::ComboBox::from_id_salt(("term-src", id))
-            .selected_text(title)
-            .show_ui(ui, |ui| {
-                for (s, t) in &sources {
-                    if ui.selectable_label(Some(*s) == shown, t).clicked() {
-                        cmds.push(Command::TerminalShow { term, source: Some(*s) });
+        if model.of_list.is_none() {
+            egui::ComboBox::from_id_salt(("term-src", id))
+                .selected_text(title)
+                .show_ui(ui, |ui| {
+                    for (s, t) in &sources {
+                        if ui.selectable_label(Some(*s) == shown, t).clicked() {
+                            cmds.push(Command::TerminalShow { term, source: Some(*s) });
+                        }
                     }
-                }
-            });
+                });
+        }
         let r = ui.add(
             egui::TextEdit::singleline(&mut st.filter)
                 .hint_text(tr(cx, "ui.filter"))

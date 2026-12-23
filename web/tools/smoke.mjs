@@ -157,7 +157,8 @@ async function until(f, ms = 15000) {
 }
 
 // Something of the ribbon's band reached wherever the width has put its group: on the band, in the group folded to
-// a button (opened), or under » (opened). The fonts of the machine decide what folds: a runner's are wider than a
+// a button (opened), or under "More" at the band's end (opened: the rest of the tab is there, and the groups that
+// found no room on the band). The fonts of the machine decide what folds: a runner's are wider than a
 // desk's, and a group open here was a button there. Returns whether `sel` is there to press (without the band's
 // prefix: it may be in what opened).
 async function onBand(page, sel) {
@@ -1533,10 +1534,10 @@ process.on('uncaughtException', (e) => {
   check(await fitsWindow(), 'screen: nothing wider than the window (1400)');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-screen.png') });
   // a narrower window: the groups that do not fit are buttons of their caption and value (one opens below it), the
-  // rest under »
+  // rest under "More"
   await ribbonTab(page, 'capture');
   await page.setViewport({ width: 820, height: 800 });
-  const folded = await until(() => S(() => document.querySelectorAll('[data-band-row] [data-group-fold]').length + (document.querySelector('[data-band-more]') ? 1 : 0)), 5000);
+  const folded = await until(() => S(() => document.querySelectorAll('[data-band-row] [data-group-fold]').length), 5000);
   check(folded > 0 && (await S(() => document.querySelector('[data-band-row]').scrollWidth <= document.querySelector('[data-band-row]').clientWidth + 1)), `ribbon: narrower, groups folded to buttons (${folded}), the band within its room`);
   await S(() => document.querySelector('[data-band-row] [data-group-fold]')?.click());
   check(await until(() => S(() => !!document.querySelector('.group-pop [data-group]'))), 'ribbon: a folded group opens below its button');
@@ -1593,6 +1594,154 @@ process.on('uncaughtException', (e) => {
   }
   check(await fitsWindow(), 'screen: nothing wider than the window (390)');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-phone.png') });
+  await page.close();
+}
+
+// 2g. the ribbon says what to do, and the lists below say what they are (docs/design.md §6): at 1366 px no group
+// of any band folds, in Japanese and in English; every control of a band has a sentence of what a press does, and
+// one that cannot be pressed says why; "More" at the band's end holds the rest of the tab (the same kind of
+// items; one pressed there does its work and the menu goes); the Range group's own "More"; the lists below in
+// the order results, then the two tables of settings (after a divider), named by the core; a list with nothing
+// to show says what it is for; a results list read as a table or as text in its own text view (no tab, no choice
+// of a bus of its own); the button of what is chosen named for it, pressed while open
+{
+  for (const lang of ['ja', 'en']) {
+    const page = await open(`?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=${lang}`, `says-${lang}`);
+    await page.setViewport({ width: 1366, height: 768 });
+    const S = (f, ...a) => page.evaluate(f, ...a);
+    check(await until(async () => (await colours(page)) > 4), `says (${lang}): the waveform is drawn`);
+    for (const tab of ['capture', 'analysis', 'tools', 'view']) {
+      await ribbonTab(page, tab);
+      // (measured once drawn: the fit is asked of the core after the groups' widths are known)
+      const fit = await until(() => S((tab) => {
+        const row = document.querySelector(`[data-band="${tab}"] [data-band-row]`);
+        const band = window.__wsk.state().ribbon.find((b) => b.tab === tab);
+        if (!row || row.querySelectorAll('[data-group]').length + row.querySelectorAll('[data-group-fold]').length !== band.groups.length) return null;
+        return { folded: row.querySelectorAll('[data-group-fold]').length, said: row.dataset.bandFolded, groups: band.groups.length, more: !!row.querySelector('[data-band-more]'), fits: row.scrollWidth <= row.clientWidth + 1 };
+      }, tab), 5000);
+      check(!!fit && fit.folded === 0 && fit.said === '0' && fit.more && fit.fits && fit.groups >= 4 && fit.groups <= 5, `says (${lang}): at 1366 px no group of "${tab}" folds, "More" at its end (${JSON.stringify(fit)})`);
+      // every control: a sentence under the pointer; greyed, why
+      const mute = await S((tab) => {
+        const row = document.querySelector(`[data-band="${tab}"] [data-band-row]`);
+        const out = [];
+        for (const e of row.querySelectorAll('[data-group] .ritem[data-cmd], [data-group] .ritem[data-open], [data-group] [data-field]')) {
+          const name = e.dataset.cmd ?? e.dataset.open ?? e.dataset.field;
+          if ((e.getAttribute('title') ?? '').length < 8) out.push(`${name}: no sentence`);
+          const off = e.matches('button') ? e.disabled : e.classList.contains('off');
+          if (off && !(e.dataset.why ?? '').length) out.push(`${name}: greyed, no reason`);
+        }
+        return out;
+      }, tab);
+      check(mute.length === 0, `says (${lang}): every control of "${tab}" says what it does, and why it cannot be used (${mute.join('; ')})`);
+      // a button's label is not a key of the catalogue
+      const keys = await S((tab) => [...document.querySelectorAll(`[data-band="${tab}"] [data-band-row] .ritem`)].map((e) => e.textContent.trim()).filter((x) => /^(rb|tip|panel|menu)\.[a-z_.]+$/.test(x)), tab);
+      check(keys.length === 0, `says (${lang}): the labels of "${tab}" are words (${keys})`);
+    }
+    // the tabs by their names: what one wants to do
+    const names = await S(() => [...document.querySelectorAll('.ribbon [data-rtab]')].map((e) => e.textContent.trim()));
+    check(names.join() === (lang === 'ja' ? '取り込み,解析,測定,表示' : 'Capture,Analysis,Measure,View'), `says (${lang}): the tabs' names (${names})`);
+    // "More" of the View tab: the rest of the tab in groups with captions, as the core has them
+    await ribbonTab(page, 'view');
+    await S(() => document.querySelector('[data-band-more]').click());
+    const more = await until(() => S(() => {
+      const pop = document.querySelector('.more-pop');
+      if (!pop) return null;
+      const want = window.__wsk.state().ribbon.find((b) => b.tab === 'view').more;
+      const got = [...pop.querySelectorAll('[data-more-group]')];
+      return { want: want.map((g) => g.id).join(), got: got.map((e) => e.dataset.moreGroup).join(), caps: got.every((e) => (e.querySelector('.rcap')?.textContent ?? '').length > 0), said: [...pop.querySelectorAll('.ritem')].every((e) => (e.getAttribute('title') ?? '').length >= 8), inside: pop.getBoundingClientRect().right <= window.innerWidth + 1 && pop.getBoundingClientRect().bottom <= window.innerHeight + 1 };
+    }), 4000);
+    check(!!more && more.want === more.got && more.got.length > 0 && more.caps && more.said && more.inside, `says (${lang}): "More" has the rest of the tab in groups with captions, each item with its sentence (${JSON.stringify(more)})`);
+    // one pressed there does its work, and the menu goes
+    const marksOff = () => S(() => !!window.__wsk.state().layout.read_marks_off);
+    const was = await marksOff();
+    await S(() => document.querySelector('.more-pop [data-cmd="view.read_marks"]').click());
+    check(await until(async () => (await marksOff()) !== was && (await S(() => !document.querySelector('.more-pop')))), `says (${lang}): an item of "More" pressed does its work and the menu goes`);
+    if ((await marksOff()) !== was) await bandPress(page, '[data-cmd="view.read_marks"]');
+    await page.keyboard.press('Escape');
+    // nothing of a band is in its "More" as well
+    const twice = await S(() => window.__wsk.state().ribbon.map((b) => {
+      const id = (i) => JSON.stringify(i.kind);
+      const on = new Set(b.groups.flatMap((g) => g.items.map(id)));
+      return b.more.flatMap((g) => g.items.map(id)).filter((k) => on.has(k));
+    }).flat());
+    check(twice.length === 0, `says (${lang}): nothing is twice in a tab (${twice})`);
+    // the Range group's own "More": with no range selected, each greyed and saying why
+    await S(() => window.__wsk.cmd('ClearRange'));
+    check(await onBand(page, '[data-field-open="range_more"]'), `says (${lang}): the Range group has a "More" of its own`);
+    await S(() => document.querySelector('[data-field-open="range_more"]').click());
+    const rm = await until(() => S(() => {
+      const b = [...document.querySelectorAll('.field-pop [data-cmd]')];
+      return b.length ? b.map((e) => ({ cmd: e.dataset.cmd, off: e.disabled, title: e.getAttribute('title') ?? '' })) : null;
+    }), 3000);
+    check(!!rm && rm.map((x) => x.cmd).join() === 'export.range,range.open_tab,range.crop' && rm.every((x) => x.title.length >= 8) && rm.filter((x) => x.cmd !== 'range.open_tab').every((x) => x.off), `says (${lang}): save as, open in a new tab and keep only the selection are there, each with its sentence or its reason (${JSON.stringify(rm)})`);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // the lists below: results first, then the two tables of settings after a divider, named by the core
+    const tabs = await S(() => {
+      const b = window.__wsk.state().bottoms;
+      return { tabs: [...document.querySelectorAll('.under-tabs [data-under]')].map((e) => ({ k: e.dataset.under.split('-')[0], text: e.textContent.trim(), title: e.getAttribute('title') ?? '', settings: e.parentElement.classList.contains('settings') })), names: [b.results.name, b.channels.name, b.buses.name] };
+    });
+    const kinds = tabs.tabs.map((x) => x.k).join();
+    check(/^list(,list)*,channels,claims/.test(kinds) && !/terminal/.test(kinds), `lists (${lang}): what was read, then the two tables of settings (${kinds})`);
+    const named = tabs.tabs.filter((x) => ['list', 'channels', 'claims'].includes(x.k));
+    check(named.every((x) => x.title.length >= 8 && tabs.names.some((n) => x.text.startsWith(n))) && named.every((x) => x.settings === (x.k !== 'list')), `lists (${lang}): each named for what it is, with its sentence; the tables of settings marked as such (${JSON.stringify(named)})`);
+    check(tabs.names.join() === (lang === 'ja' ? '読んだ結果,チャンネルの設定（表）,バスの設定（表）' : 'Results read,Channel settings (table),Bus settings (table)'), `lists (${lang}): their names (${tabs.names})`);
+    // with rows to show, no line of help
+    await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
+    check(await until(() => S(() => !!document.querySelector('[data-upanel^="list-"].front') && !document.querySelector('[data-under-help]'))), `lists (${lang}): a list with rows says nothing more`);
+    // what is chosen: the button named for it, a sentence, pressed while open
+    const det = async () => S(() => { const b = document.querySelector('[data-detail-toggle]'); return b ? { text: b.textContent.trim(), title: b.getAttribute('title') ?? '', on: b.getAttribute('aria-pressed') === 'true', open: !!document.querySelector('.under > aside.details') } : null; });
+    const d0 = await det();
+    check(!!d0 && d0.text === (lang === 'ja' ? '選んだものの詳細' : 'Details of what is chosen') && d0.title.length >= 8 && d0.on === d0.open, `lists (${lang}): the button of what is chosen says what opens (${JSON.stringify(d0)})`);
+    await S(() => document.querySelector('[data-detail-toggle]').click());
+    check(await until(async () => { const d = await det(); return d.on !== d0.on && d.on === d.open; }), `lists (${lang}): pressed, it is shown pressed while the details are open`);
+    await S(() => document.querySelector('[data-detail-toggle]').click());
+
+    // a results list read as a table or as text
+    const pickOf = () => S(() => window.__wsk.state().lists[0]?.pick ?? null);
+    const p0 = await until(pickOf, 5000);
+    check(!!p0 && p0.modes.map((m) => m.id).join() === 'table,text' && p0.modes[0].on && !p0.text, `text (${lang}): after the bus and the layer, "table | text", a table at first (${JSON.stringify(p0?.modes?.map((m) => [m.id, m.on, m.enabled]))})`);
+    const sw = await S(() => [...document.querySelectorAll('.upanel.front [data-pick-mode]')].map((e) => ({ id: e.dataset.pickMode, title: e.getAttribute('title') ?? '', on: e.getAttribute('aria-pressed') === 'true', off: e.disabled, after: !!(document.querySelector('.upanel.front .pick-layers')?.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) })));
+    check(sw.length === 2 && sw.every((x) => x.title.length >= 8 && x.after) && sw[0].on, `text (${lang}): the switch stands after the layers, each side with its sentence (${JSON.stringify(sw)})`);
+    // a bus with bytes (a UART) chosen by its chip, then "text"
+    let withText = null;
+    for (const b of p0.buses) {
+      await S((c) => window.__wsk.cmd(c), b.cmd);
+      const p = await until(async () => { const p = await pickOf(); return p?.buses.find((x) => x.claim === b.claim)?.on ? p : null; }, 3000);
+      if (p?.modes[1].enabled) { withText = b; break; }
+      if (p) check(!p.text && (await S(() => document.querySelector('.upanel.front [data-pick-mode="text"]')?.disabled === true)), `text (${lang}): a bus without bytes cannot be read as text (${b.chip}: ${p.modes[1].tip})`);
+    }
+    if (withText) {
+      await S(() => document.querySelector('.upanel.front [data-pick-mode="text"]').click());
+      const shown = await until(() => S(() => {
+        const p = window.__wsk.state().lists[0].pick;
+        const el = document.querySelector('.upanel.front [data-term-owned]');
+        if (!p.text || !el || !el.querySelectorAll('.trow').length) return null;
+        return { term: p.term, own: el.dataset.term === String(p.term), source: !!el.querySelector('[data-term-source]'), tabs: [...document.querySelectorAll('.under-tabs [data-under^="terminal"]')].length, table: document.querySelector('.upanel.front .list-table').classList.contains('gone'), of: window.__wsk.state().terminals.find((t) => t.id === p.term)?.of_list, list: window.__wsk.state().lists[0].id, said: document.querySelector('.upanel.front [data-listpick]').dataset.pickSaid };
+      }), 6000);
+      check(!!shown && shown.own && !shown.source && shown.tabs === 0 && shown.table && shown.of === shown.list, `text (${lang}): "text" shows the bus's bytes in the list's own text view: no tab of its own, no choice of a bus (${JSON.stringify(shown)})`);
+      if (shots) await page.screenshot({ path: path.join(shots, `smoke-list-text-${lang}.png`) });
+      await S(() => document.querySelector('.upanel.front [data-pick-mode="table"]').click());
+      check(await until(() => S(() => !window.__wsk.state().lists[0].pick.text && !document.querySelector('.upanel.front [data-term-owned]') && !document.querySelector('.upanel.front .list-table').classList.contains('gone'))), `text (${lang}): "table" brings the rows back`);
+    } else {
+      check(true, `text (${lang}): this recording has no bus with bytes`);
+    }
+    if (shots) await page.screenshot({ path: path.join(shots, `smoke-says-${lang}.png`) });
+    await page.close();
+  }
+  // with nothing open: what cannot be used says why, and the list in front says what it is for
+  const page = await open('?gpu=webgl2&lang=en', 'says-empty');
+  await page.setViewport({ width: 1366, height: 768 });
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  await ribbonTab(page, 'tools');
+  const why = await until(() => S(() => { const b = document.querySelector('[data-band="tools"] [data-open="stats"]'); return b ? { off: b.disabled, why: b.dataset.why ?? '', title: b.getAttribute('title') ?? '' } : null; }), 5000);
+  check(!!why && why.off && why.why === 'Usable once a recording is open or captured' && why.title === why.why, `says: with nothing open, a tool says why it cannot be used (${JSON.stringify(why)})`);
+  await ribbonTab(page, 'capture');
+  const dev = await until(() => S(() => { const f = (k) => document.querySelector(`[data-band="capture"] [data-field="${k}"]`); return f('device') && f('lines') ? { notes: [...document.querySelectorAll('[data-band="capture"] [data-band-row] [data-group] .rnote, [data-band="capture"] [data-band-row] [data-group] .rline .dim')].map((e) => e.textContent.trim()).filter(Boolean), lines: f('lines').getAttribute('title') ?? '' } : null; }), 5000);
+  check(!!dev && dev.notes.filter((n) => /device/i.test(n)).length <= 1 && dev.lines.length >= 8, `says: that no device is open is said once on the band, the other fields say why under the pointer (${JSON.stringify(dev)})`);
+  const help = await until(() => S(() => { const h = document.querySelector('[data-under-help]'); return h ? { of: h.dataset.underHelp, text: h.textContent.trim() } : null; }), 5000);
+  check(!!help && help.text.length > 20, `lists: one with nothing to show says what it is for (${JSON.stringify(help)})`);
   await page.close();
 }
 

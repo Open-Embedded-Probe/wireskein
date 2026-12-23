@@ -333,7 +333,7 @@ fn a_hidden_channel_is_a_thin_lane_and_is_never_gone_without_a_word() {
     edit(&mut s, false);
     let lanes_item = |s: &Session| {
         let band = s.band(wireskein_view::ribbon::RibbonTab::View);
-        let g = band.groups.iter().find(|g| g.id == "hidden").unwrap();
+        let g = band.groups.iter().find(|g| g.id == "lanes").unwrap();
         g.items
             .iter()
             .find(|i| i.kind == wireskein_view::ribbon::ItemKind::Command("view.hidden_out"))
@@ -341,11 +341,11 @@ fn a_hidden_channel_is_a_thin_lane_and_is_never_gone_without_a_word() {
             .label
             .clone()
     };
-    assert_eq!(lanes_item(&s), "Leave them out");
+    assert_eq!(lanes_item(&s), "Leave hidden lanes out");
     let c = s.command_for("view.hidden_out").unwrap();
     assert_eq!(c, Command::OmitHidden(true));
     s.apply(c).unwrap();
-    assert_eq!(lanes_item(&s), "Show them thin");
+    assert_eq!(lanes_item(&s), "Show hidden lanes thin");
     assert!(!s.lanes().iter().any(is_sda) && of_i2c(&s) == 0);
     let notes = s.line_notes();
     let rows = notes.iter().find(|n| n.kind == NoteKind::Rows).unwrap();
@@ -606,17 +606,123 @@ fn where_the_bits_were_read_is_marked_on_the_clock_s_lane() {
     // turned off and on again: the View tab's switch, its words saying what a press does
     let label = |s: &Session| {
         let band = s.band(wireskein_view::ribbon::RibbonTab::View);
-        let g = band.groups.iter().find(|g| g.id == "reads").expect("the group");
+        let g = band.more.iter().find(|g| g.id == "wave").expect("the group");
         g.items[0].label.clone()
     };
-    assert_eq!(label(&s), "Hide the marks");
+    assert_eq!(label(&s), "Hide the marks where bits were read");
     s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
     assert!(s.layout.read_marks_off && s.scene(view, 7.0).unwrap().reads.is_empty());
-    assert_eq!(label(&s), "Show the marks");
+    assert_eq!(label(&s), "Show the marks where bits were read");
     s.apply(s.command_for("view.read_marks").unwrap()).unwrap();
     assert!(!s.layout.read_marks_off && !s.scene(view, 7.0).unwrap().reads.is_empty());
     s.lang = Lang::Ja;
     let sc = s.scene(view, 7.0).unwrap();
     let m = sc.reads.iter().find(|m| m.claim == i2c).unwrap();
     assert_eq!(m.marks[0].said, format!("ここで読んだ: SDA {bit}"));
+}
+
+/// After its bus and its layer, a results list is told how to read them: as a table, or as text in a terminal of
+/// its own that follows the list's bus; a bus without bytes cannot be read as text, and says so.
+#[test]
+fn a_results_list_reads_its_bus_as_a_table_or_as_text() {
+    use wireskein_view::ribbon::Bottom;
+    use wireskein_view::terminal::TermSource;
+    let mut s = demo();
+    let list = s.lists[0].id;
+    let uart = claim(&s, "uart", "TX");
+    s.apply(Command::ListShow {
+        list,
+        claim: uart,
+        layer: 0,
+    })
+    .unwrap();
+    let p = s.list_pick(list).unwrap();
+    // a table at first: both sides there, each saying what it is, no terminal yet
+    let modes: Vec<(&str, &str, bool, bool)> = p
+        .modes
+        .iter()
+        .map(|m| (m.id, m.label.as_str(), m.on, m.enabled))
+        .collect();
+    assert_eq!(modes, [("table", "Table", true, true), ("text", "Text", false, true)]);
+    assert!(p.modes.iter().all(|m| m.tip.len() > 20), "{:?}", p.modes);
+    assert!(!p.text && p.term.is_none() && s.terminals.is_empty());
+    // "Text" pressed: the list's own terminal, on the list's bus, and said in words
+    s.apply(p.modes[1].cmd.clone()).unwrap();
+    let p = s.list_pick(list).unwrap();
+    assert!(p.text && p.modes[1].on && !p.modes[0].on);
+    let term = p.term.expect("the list's terminal");
+    assert_eq!(s.list_terminal(list), Some(term));
+    let t = s.terminal(term).unwrap();
+    assert_eq!((t.of_list, t.source), (Some(list), Some(TermSource::Claim(uart))));
+    assert!(s.terminal_len(term) > 0, "the bus's bytes as lines");
+    assert!(p.said.ends_with("— Text"), "{}", p.said);
+    // its choice is the list's, kept with it
+    let kept = serde_json::to_value(s.list(list).unwrap()).unwrap();
+    assert_eq!(kept["text"], serde_json::json!(true));
+    // another bus chosen by its chip: the same terminal follows it, where its reading has bytes; where it has
+    // none, the table is shown and "Text" says why it cannot be pressed
+    let sources: Vec<TermSource> = s.terminal_sources().into_iter().map(|(x, _)| x).collect();
+    for b in p.buses.clone() {
+        s.apply(b.cmd.clone()).unwrap();
+        let q = s.list_pick(list).unwrap();
+        let has = sources.contains(&TermSource::Claim(b.claim));
+        assert_eq!((q.text, q.modes[1].enabled), (has, has), "{}", b.chip);
+        assert_eq!(s.terminals.len(), 1, "one terminal for the list, whatever the bus");
+        assert_eq!(s.terminal(term).unwrap().source, Some(TermSource::Claim(b.claim)));
+        if !has {
+            assert_eq!(q.modes[1].tip, "This bus's reading has no bytes to read as text");
+            assert!(q.modes[0].on);
+        }
+    }
+    // back to the table: the terminal is kept (its filter, its hex), not shown
+    s.apply(Command::ListShow {
+        list,
+        claim: uart,
+        layer: 0,
+    })
+    .unwrap();
+    let p = s.list_pick(list).unwrap();
+    s.apply(p.modes[0].cmd.clone()).unwrap();
+    let p = s.list_pick(list).unwrap();
+    assert!(!p.text && p.modes[0].on && s.terminals.len() == 1);
+    // a terminal opened by itself is another thing: it has no list
+    s.apply(Command::AddTerminal { source: None }).unwrap();
+    assert_eq!(s.terminals.iter().filter(|t| t.of_list.is_none()).count(), 1);
+    // a second list in text, closed: its terminal goes with it
+    s.apply(Command::AddList).unwrap();
+    let l2 = s.lists[1].id;
+    s.apply(Command::ListShow {
+        list: l2,
+        claim: uart,
+        layer: 0,
+    })
+    .unwrap();
+    s.apply(Command::ListText { list: l2, on: true }).unwrap();
+    assert!(s.list_terminal(l2).is_some());
+    s.apply(Command::CloseList(l2)).unwrap();
+    assert!(s.list_terminal(l2).is_none() && s.list_terminal(list) == Some(term));
+
+    // the lists below say what they are for only while they have nothing to show
+    assert_eq!(s.bottom_help(&Bottom::Results), "");
+    assert_eq!(s.bottom_help(&Bottom::Channels), "");
+    assert_eq!(s.bottom_help(&Bottom::Buses), "");
+    let empty = Session::new();
+    assert_eq!(
+        empty.bottom_help(&Bottom::Results),
+        "What the analysis read comes here, row by row. Open or capture a recording"
+    );
+    assert!(!empty.bottom_help(&Bottom::Buses).is_empty());
+    assert!(Bottom::Channels.settings() && Bottom::Buses.settings() && !Bottom::Results.settings());
+    for lang in Lang::all() {
+        for b in [Bottom::Results, Bottom::Channels, Bottom::Buses, Bottom::Text] {
+            let (name, tip) = (
+                wireskein_view::text::tr(b.text_key(), lang),
+                wireskein_view::text::tr(b.tip_key(), lang),
+            );
+            assert!(
+                name != b.text_key() && tip != b.tip_key() && tip.chars().count() > 12,
+                "{b:?}"
+            );
+        }
+    }
 }

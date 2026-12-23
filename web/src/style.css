@@ -468,6 +468,21 @@ table.mk-table td.mk-act button {
   overflow-x: auto;
   scrollbar-width: none;
 }
+/* the table of a list, and in its place the list's own text view while it is read as text */
+.list-table {
+  display: contents;
+}
+.list-table.gone {
+  display: none;
+}
+.list > .list.term {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.list .pick-modes {
+  margin-left: 8px;
+}
 /* what the list shows, chosen in steps (list.tsx `Pick`): the side, the buses' chips, the layers of the one chosen.
    One row; the chips take what room is left and those that do not fit go under "N more" */
 .list .pick {
@@ -1529,6 +1544,8 @@ input.mixed {
 .rfold-box,
 .rmore-box {
   flex: none;
+  /* (at the band's right end: the same place on every tab) */
+  margin-left: auto;
   display: flex;
   align-items: stretch;
 }
@@ -1552,9 +1569,12 @@ input.mixed {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* "More" at the band's end: the rest of the tab */
 .rmore {
-  padding: 0 9px;
-  font-size: 16px;
+  padding: 0 10px;
+  white-space: nowrap;
+  align-self: center;
+  min-height: 52px;
 }
 .has-pop.open > .rfold,
 .has-pop.open > .rvalue,
@@ -1581,6 +1601,23 @@ input.mixed {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+/* (as a menu: one under the other, each as wide as the menu) */
+.more-pop {
+  min-width: 15em;
+  overflow-y: auto;
+}
+.more-pop .rbody {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.more-pop .rbody > .ritem {
+  text-align: left;
+}
+.more-pop .rbody > .rfield.tall {
+  grid-row: auto;
 }
 .field-pop {
   display: flex;
@@ -2020,6 +2057,28 @@ meter.backlog {
 .under-head .toggle.on {
   color: var(--text);
   background: var(--on);
+}
+/* the two tables of settings: after a divider, quieter than what is looked at (docs/design.md §6) */
+.utab.settings.first {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.utab.settings button:first-child {
+  font-size: 12px;
+}
+.utab.settings.on button:first-child {
+  font-weight: 500;
+}
+/* a list with nothing to show: what it is for, in one quiet line */
+.under-help {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--line);
 }
 .under-body {
   flex: 1;

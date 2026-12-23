@@ -26,13 +26,24 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("range.rows_thin", "Show them thin", "細い行で出す"),
     // the View tab's group of the hidden channels' lanes
     ("rb.hidden_lanes", "Hidden lanes", "隠した行"),
-    ("rb.short.view.hidden_out", "Leave them out", "出さない"),
-    ("rb.hidden_thin", "Show them thin", "細く出す"),
-    ("rb.short.view.show_hidden", "Show them all", "すべて表示"),
+    (
+        "rb.short.view.hidden_out",
+        "Leave hidden lanes out",
+        "隠した行を出さない",
+    ),
+    ("rb.hidden_thin", "Show hidden lanes thin", "隠した行を細く出す"),
     // the View tab's group of the marks where the readings took their bits (`reads`), and a mark's words
     ("rb.reads", "Where bits were read", "読んだ位置の印"),
-    ("rb.short.view.read_marks", "Hide the marks", "印を出さない"),
-    ("rb.reads_show", "Show the marks", "印を出す"),
+    (
+        "rb.short.view.read_marks",
+        "Hide the marks where bits were read",
+        "読んだ位置の印を消す",
+    ),
+    (
+        "rb.reads_show",
+        "Show the marks where bits were read",
+        "読んだ位置の印を出す",
+    ),
     ("reads.here", "Read here: {read}", "ここで読んだ: {read}"),
     ("reads.here_bare", "Read here", "ここで読んだ"),
     // the ribbon's group
@@ -42,12 +53,20 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // (its name says what it does in a bracket: on the band that pushed a whole group out of the room)
     ("rb.short.view.autoset", "Autoset", "オートセット"),
     ("rb.short.view.back", "Previous view", "前の表示"),
-    ("rb.short.range.whole", "Whole again", "全体に戻す"),
+    ("rb.short.range.whole", "Back to all", "全体に戻す"),
     ("rb.short.export.range", "Save as…", "別名で保存…"),
     ("rb.short.range.open_tab", "In a new tab", "新しいタブで開く"),
-    ("rb.short.range.crop", "Keep only this", "ここだけ残す"),
-    ("rb.short.marker.from_range", "Mark the selection", "選択範囲に印"),
-    ("rb.short.marker.hide_all", "Hide / show", "隠す／表示"),
+    ("rb.short.range.crop", "Keep only the selection", "選択範囲だけ残す"),
+    (
+        "rb.short.marker.from_range",
+        "Selection to a marker",
+        "選択範囲をマーカーに",
+    ),
+    (
+        "rb.short.marker.hide_all",
+        "Hide or show every marker",
+        "マーカーをすべて隠す／出す",
+    ),
     ("tb.shown", "From the start of the range", "範囲の先頭から"),
     // what cannot be done
     ("msg.empty_range", "an empty range", "範囲が空です"),

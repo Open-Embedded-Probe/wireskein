@@ -8,7 +8,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.capture", "Capture", "取り込み"),
     ("rb.channels", "Channels", "チャンネル"),
     ("rb.analysis", "Analysis", "解析"),
-    ("rb.tools", "Tools", "道具"),
+    ("rb.tools", "Measure", "測定"),
     ("rb.view", "View", "表示"),
     ("rb.fold", "Fold the band", "帯をたたむ"),
     ("rb.unfold", "Keep the band open", "帯を出したままにする"),
@@ -27,13 +27,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.lines_title", "Lines the capture takes", "取り込みで使う線"),
     (
         "rb.lines_hint",
-        "A line's name, colour and trigger: the Channels table below, or the Channels tab",
-        "線ごとの名前・色・トリガは、下の「チャンネル」の表か「チャンネル」タブで決めます",
-    ),
-    (
-        "rb.optional",
-        "Optional: hints, names, pass",
-        "任意: 手がかり・名前・合否",
+        "A line's name, colour and trigger: press its name at the left of the waveform, or the channels' table below",
+        "線ごとの名前・色・トリガは、波形の左の名前を押すか、下の「チャンネルの設定（表）」で決めます",
     ),
     ("rb.buses_given", "Buses given", "バスの指定"),
     ("rb.conditions", "Pass conditions", "合否"),
@@ -126,11 +121,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.analog", "Analog", "アナログ"),
     ("rb.mixed", "(differ)", "（まちまち）"),
     // analysis
-    ("rb.all_results", "All of it…", "すべて見る…"),
-    ("rb.buses", "Buses", "バス"),
+    ("rb.all_results", "See every result…", "すべての結果を見る…"),
     ("rb.reading", "How it is read", "読み方"),
-    ("rb.judged", "Judged", "判定"),
-    ("rb.reference", "The other recording's buses", "比較対象のバス"),
     // tools
     ("rb.compare_with", "With another recording…", "別の記録と比べる…"),
     ("rb.rules", "Rules…", "ルール…"),

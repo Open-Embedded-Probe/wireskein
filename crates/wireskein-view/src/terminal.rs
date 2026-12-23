@@ -92,6 +92,10 @@ pub struct TerminalModel {
     pub hex: Option<bool>,
     /// the line chosen (an index of its lines)
     pub selected: Option<usize>,
+    /// the results list whose text view it is (`ListModel::text`): it shows that list's bus, has no choice of a
+    /// source of its own, and is not a panel of its own. None: a terminal opened by itself
+    #[serde(default)]
+    pub of_list: Option<crate::list::ListId>,
     /// the row a frontend should bring into view (an index of the rows shown), taken by it
     #[serde(skip)]
     pub scroll_to: Option<usize>,
@@ -114,6 +118,7 @@ impl TerminalModel {
             follow: true,
             hex: None,
             selected: None,
+            of_list: None,
             scroll_to: None,
             lines: None,
             rows: None,

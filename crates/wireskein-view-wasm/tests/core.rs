@@ -1020,7 +1020,7 @@ fn the_screen_of_the_design_is_in_the_state() {
         .iter()
         .map(|f| f["field"].as_str().unwrap())
         .collect();
-    assert_eq!(fields, ["device", "lines", "how", "trigger", "optional", "go"]);
+    assert_eq!(fields, ["device", "lines", "how", "trigger", "go", "optional"]);
     assert!(!s["result_line"]["headline"].as_str().unwrap().is_empty());
     assert_eq!(s["result_line"]["facts"], json!(""));
     assert!(s["chan_table"]["rows"].as_array().unwrap().is_empty());
@@ -1065,7 +1065,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     let s = state(&c);
     assert_eq!(
         s["screen"],
-        json!({"tab": "view", "folded": true, "bottom": {"tool": "stats"}, "bottom_open": true})
+        json!({"tab": "view", "folded": true, "bottom": {"tool": "stats"}, "bottom_open": true, "card": false})
     );
     assert!(s["fields"].as_array().unwrap().iter().any(|f| f["field"] == "radix"));
     // a text typed into a field is the command the core makes of it
@@ -1141,7 +1141,8 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
     let (_, j) = frame(&mut c);
     let a = &j["areas"];
     let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
-    assert_eq!(a["label_r"].as_f64().unwrap(), pl - 46.0);
+    // (the eye, the trigger's place, and the quiet mark that says the name is pressed for the settings)
+    assert_eq!(a["label_r"].as_f64().unwrap(), pl - 62.0);
     let texts = j["texts"].as_array().unwrap();
     // the names up to the marks (clip 5); a line with no trigger set has no sign of it on its label
     assert!(texts.iter().any(|t| t[2] == json!("D0") && t[6] == json!(5)));
@@ -1175,8 +1176,9 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
     );
     let r = c.pointer(1, &json!({"k": "move", "x": pl - 4.0 - 10.0, "y": y}).to_string());
     assert_eq!(r["tip"], json!("Hide D2"), "{r}");
+    // (over the name: a press there opens the channel's card, and the pointer says a press does something)
     let r = c.pointer(1, &json!({"k": "move", "x": 30.0, "y": y}).to_string());
-    assert_eq!(r, json!({"ok": true}));
+    assert_eq!(r, json!({"ok": true, "press": true}));
     // the trigger's mark pressed: the marks to choose from, each with the command it sends
     let r = press(&mut c, pl - 4.0 - 30.0, y);
     assert_eq!(r["trigger"]["line"], json!("D2"), "{r}");
@@ -1205,10 +1207,12 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
         .find(|r| r["key"] == "D3")
         .unwrap();
     assert_eq!(row["shown"], json!(false));
-    // the name pressed: neither
+    // the name pressed: neither (the channel is chosen and its card opens)
     let y = lane(&mut c, "D4");
-    assert_eq!(press(&mut c, 40.0, y), json!({"ok": true}));
+    assert_eq!(press(&mut c, 40.0, y)["ok"], json!(true));
     let s = state(&c);
+    assert_eq!(s["screen"]["card"], json!(true));
+    assert_eq!(s["chan_card"]["keys"], json!(["D4"]));
     assert_eq!(
         s["chan_table"]["rows"]
             .as_array()
@@ -1325,7 +1329,7 @@ fn a_tab_pressed_unfolds_or_folds_the_band() {
     let s = state(&c);
     assert_eq!(
         s["screen"],
-        json!({"tab": "analysis", "folded": false, "bottom": "results", "bottom_open": true})
+        json!({"tab": "analysis", "folded": false, "bottom": "results", "bottom_open": true, "card": false})
     );
 }
 

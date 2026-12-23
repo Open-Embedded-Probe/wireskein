@@ -91,8 +91,9 @@ impl Widths {
 
 /// The steps a list is chosen by, in a row: the switch between the buses read for sure and the candidates (when
 /// there are both), the buses of that side as chips (as on the line of results; those that find no room under "N
-/// more", which lists every bus and narrows them by words), the layers of the bus chosen as buttons. Each press is
-/// the command the core gives with it.
+/// more", which lists every bus and narrows them by words), the layers of the bus chosen as buttons, and then how
+/// it is read: as a table of rows, or as text (each side says what it is). Each press is the command the core gives
+/// with it.
 fn pick_ui(
     ui: &mut egui::Ui,
     pal: crate::theme::Pal,
@@ -125,8 +126,11 @@ fn pick_ui(
         if !p.sides.is_empty() {
             ui.separator();
         }
-        // the layers come after the chips: their room is kept, the chips take the rest
-        let layers_w: f32 = p.layers.iter().map(|l| text_w(ui, &layer_text(l)) + pad).sum::<f32>() + 14.0;
+        // the layers and the switch between table and text come after the chips: their room is kept, the chips take
+        // the rest
+        let layers_w: f32 = p.layers.iter().map(|l| text_w(ui, &layer_text(l)) + pad).sum::<f32>()
+            + p.modes.iter().map(|m| text_w(ui, &m.label) + pad).sum::<f32>()
+            + 28.0;
         let row = p.row();
         let widths: Vec<f32> = row
             .iter()
@@ -206,11 +210,23 @@ fn pick_ui(
                 5.0,
                 egui::text::TextFormat::simple(small, pal.dim),
             );
-            let r = ui.add(egui::Button::selectable(l.on, job));
+            // (read as text, the bus's bytes are all one: the layers wait)
+            let on = l.on && !p.text;
+            let r = ui.add_enabled(!p.text, egui::Button::selectable(on, job));
             let said = format!("{}: {} ({})", t("pick.layers"), l.name, l.count);
-            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, l.on, &said));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, !p.text, on, &said));
             if r.clicked() {
                 cmds.push(l.cmd.clone());
+            }
+        }
+        // then how it is read
+        ui.separator();
+        for m in &p.modes {
+            let r = ui.add_enabled(m.enabled, egui::Button::selectable(m.on, &m.label));
+            let said = format!("{}: {}", t("mode.title"), m.label);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, m.enabled, m.on, &said));
+            if r.on_hover_text(&m.tip).on_disabled_hover_text(&m.tip).clicked() {
+                cmds.push(m.cmd.clone());
             }
         }
     });
@@ -252,8 +268,19 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     });
     // what the list shows, chosen in steps (the core's `listpick`): confirmed or candidates (only when there are
     // both), the bus as a chip, its layer as a button. There was one drop-down of every bus and one of its layers
+    let mut text_term = None;
     if let Some(p) = cx.s.list_pick(list) {
         pick_ui(ui, pal, lang, &p, &mut st, &mut cmds);
+        text_term = p.term.filter(|_| p.text);
+    }
+    // read as text: the list's own terminal in the table's place (the same bus, no choice of a bus of its own)
+    if let Some(term) = text_term {
+        cx.t.lists.insert(list.0, st);
+        for c in cmds.drain(..) {
+            cx.run(c);
+        }
+        crate::steer::terminal(ui, cx, term.0);
+        return;
     }
     ui.horizontal_wrapped(|ui| {
         if let Some(l) = c.layers.get(model.layer) {

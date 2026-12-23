@@ -131,6 +131,9 @@ pub enum Shape {
 pub struct FieldModel {
     pub field: Field,
     pub enabled: bool,
+    /// why it is not enabled, where the field itself knows (no device is open): said under the pointer, not
+    /// written under every field (docs/design.md §6). Empty: nothing to say
+    pub why: String,
     pub shape: Shape,
     /// what it is set to now (None: nothing to say, or the rows differ)
     pub value: Option<String>,
@@ -154,6 +157,7 @@ impl FieldModel {
         FieldModel {
             field,
             enabled: true,
+            why: String::new(),
             shape: Shape::Plain,
             value: None,
             level: None,
@@ -169,7 +173,8 @@ impl FieldModel {
 }
 
 /// The commands "Go to" offers, in order.
-pub const GOTO: [&str; 11] = [
+pub const GOTO: [&str; 12] = [
+    "view.time",
     "error.next",
     "error.prev",
     "marker.next",
@@ -182,6 +187,10 @@ pub const GOTO: [&str; 11] = [
     "stats.prev_fail",
     "periods.next_outlier",
 ];
+
+/// What "More" of the View tab's *Range* group offers, in the order of what is wanted: keep the range, look at it
+/// beside, cut the rest.
+pub const RANGE_MORE: [&str; 3] = ["export.range", "range.open_tab", "range.crop"];
 
 /// The arrangements of the app's own: their names in `Act::Ui("arrange:NAME")` and their text keys.
 pub const ARRANGEMENTS: [(&str, &str); 3] = [
@@ -308,6 +317,10 @@ impl Session {
                 })
                 .collect();
         };
+        // a setting that waits for a device to be open: the reason, which its field says under the pointer
+        let open_first = t("cap.open_first");
+        let no_device =
+            |q: &Quick| (!q.enabled && q.note.as_deref() == Some(open_first.as_str())).then(|| open_first.clone());
         let b = cx.bulk.as_ref();
         let typed = |edit: &'static str, label: String, value: Option<&str>, hint: &str, enabled: bool| Typed {
             edit,
@@ -327,10 +340,12 @@ impl Session {
                 let row = rows.iter().find(|d| d.chosen);
                 let open = row.is_some_and(|d| d.open);
                 m.level = Some(if open { Level::Ok } else { Level::Dim });
+                // (that no device is open is said here, once: the fields beside it say it under the pointer only)
                 m.notes.push(match row {
                     Some(d) if !d.detail.is_empty() => d.detail.clone(),
-                    Some(_) => t(if open { "rb.connected" } else { "rb.not_connected" }),
-                    None => q.note.clone().unwrap_or_else(|| t("rb.not_connected")),
+                    Some(_) if open => t("rb.connected"),
+                    Some(_) => t("rb.device_first"),
+                    None => q.note.clone().unwrap_or_else(|| t("rb.device_first")),
                 });
                 m.actions
                     .push(Choice::cmd(t("rb.rescan"), false, Command::Capture(CaptureCmd::Refresh)).can(!capturing));
@@ -338,7 +353,10 @@ impl Session {
             Field::Lines => {
                 let Some(q) = quick(QuickKind::Channels) else { return m };
                 from_quick(&mut m, q, Shape::Radio);
-                m.notes.extend(q.note.clone());
+                match no_device(q) {
+                    Some(why) => m.why = why,
+                    None => m.notes.extend(q.note.clone()),
+                }
                 let can = m.enabled;
                 m.actions.push(
                     Choice::new(format!("{} {}", t("rb.lines"), q.value), false, Act::Ui("lines".into()))
@@ -348,18 +366,25 @@ impl Session {
             }
             Field::How => {
                 let Some(q) = quick(QuickKind::How) else { return m };
-                from_quick(&mut m, q, Shape::Radio);
-                if q.choices.is_empty() {
-                    m.notes.push(q.note.clone().unwrap_or_else(|| q.value.clone()));
+                // (a list: the ways side by side, each with what it is for, took the room of two groups)
+                from_quick(&mut m, q, Shape::List);
+                match no_device(q) {
+                    Some(why) => m.why = why,
+                    // (with no way to choose from: why, where its value does not say it already)
+                    None if q.choices.is_empty() => m.notes.extend(q.note.clone().filter(|n| *n != q.value)),
+                    None => {}
                 }
             }
             Field::Trigger => {
                 let Some(q) = quick(QuickKind::Trigger) else { return m };
                 from_quick(&mut m, q, Shape::List);
-                m.notes.push(match q.note.as_ref().filter(|_| !q.enabled) {
-                    Some(n) => n.clone(),
-                    None => t("rb.trigger_hint"),
-                });
+                match no_device(q) {
+                    Some(why) => m.why = why,
+                    None => m.notes.push(match q.note.as_ref().filter(|_| !q.enabled) {
+                        Some(n) => n.clone(),
+                        None => t("rb.trigger_hint"),
+                    }),
+                }
             }
             Field::Optional => {
                 let given = crate::plan::given(&self.capture.settings, lang);
@@ -367,11 +392,8 @@ impl Session {
                     Some(g) => m.alert = Some(g.clone()),
                     None => m.notes.push(t("rb.find_auto")),
                 }
-                m.actions.push(Choice::new(
-                    format!("{}…", t("cap.optional")),
-                    false,
-                    Act::Ui("optional".into()),
-                ));
+                m.actions
+                    .push(Choice::new(t("rb.optional_open"), false, Act::Ui("optional".into())));
                 if given.is_some() {
                     m.actions.push(Choice::cmd(
                         t("cap.forget"),
@@ -679,6 +701,24 @@ impl Session {
                 m.choices = GOTO.iter().map(|id| self.by_id(id, false)).collect();
             }
             // ---- view
+            // each with what it does in a sentence, and why it cannot be used now (the core's `Session::band`
+            // says both for a command of a band)
+            Field::RangeMore => {
+                m.shape = Shape::Menu;
+                m.value = Some(t("rb.more"));
+                m.choices = RANGE_MORE
+                    .iter()
+                    .map(|id| {
+                        let it = self.item_of(
+                            &crate::ribbon::Entry::C(id),
+                            crate::ribbon::Scope::Tab(crate::ribbon::RibbonTab::View),
+                        );
+                        let mut c = Choice::new(it.label, false, Act::Id(id)).can(it.enabled);
+                        c.tip = if it.why.is_empty() { it.tip } else { it.why };
+                        c
+                    })
+                    .collect();
+            }
             Field::TimeBase => {
                 m.shape = Shape::List;
                 let now = self.time_base;
@@ -788,11 +828,12 @@ impl Session {
         )
     }
 
-    /// Every field of a band, in the band's order (a field said once), each with its model.
+    /// Every field of a band and of its "More", in their order (a field said once), each with its model.
     pub fn field_models(&self, tab: crate::ribbon::RibbonTab) -> Vec<FieldModel> {
         let cx = self.field_cx(tab);
         let mut out: Vec<FieldModel> = vec![];
-        for g in self.band(tab).groups {
+        let band = self.band(tab);
+        for g in band.groups.into_iter().chain(band.more) {
             for it in g.items {
                 if let crate::ribbon::ItemKind::Field(f) = it.kind
                     && !out.iter().any(|m| m.field == f)

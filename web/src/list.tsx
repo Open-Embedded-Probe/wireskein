@@ -8,6 +8,7 @@ import { levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, togglePop } from './pop';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
+import { TerminalPanel } from './terminal';
 
 /** A row's height: a finger's while the screen is used by touch (touch.ts; style.css's `.lrow` the same). */
 const ROW_H = 20;
@@ -65,6 +66,12 @@ interface ListPick {
   buses: PickBus[];
   sure: boolean;
   layers: { layer: number; name: string; count: number; on: boolean; cmd: unknown }[];
+  /** how the bus is read: a table of rows, or its bytes as text (each side says what it is; "text" not enabled, and
+   * saying why, for a bus without bytes) */
+  modes: { id: 'table' | 'text'; label: string; tip: string; on: boolean; enabled: boolean; cmd: unknown }[];
+  /** read as text now, in the terminal the list owns (`term`) */
+  text: boolean;
+  term: number | null;
   said: string;
   more: string;
   filter_hint: string;
@@ -216,8 +223,19 @@ function Pick(p: { of: ListPick; id: number }) {
       <span class="rseg pick-layers" role="group" aria-label={t('pick.layers')} onKeyDown={layerKey}>
         <For each={p.of.layers} keyed={false}>
           {(l) => (
-            <button type="button" class={['rsegb', { on: l().on }]} data-pick-layer={l().layer} aria-pressed={l().on ? 'true' : 'false'} onClick={() => send(l().cmd)}>
+            // (read as text, the bus's bytes are all one: the layers wait)
+            <button type="button" class={['rsegb', { on: l().on && !p.of.text }]} data-pick-layer={l().layer} aria-pressed={l().on && !p.of.text ? 'true' : 'false'} disabled={p.of.text} onClick={() => send(l().cmd)}>
               {l().name} <span class="pick-count">{l().count}</span>
+            </button>
+          )}
+        </For>
+      </span>
+      {/* then how it is read: a table of rows, or the bus's bytes as text; each side says what it is */}
+      <span class="rseg pick-modes" role="group" aria-label={t('mode.title')}>
+        <For each={p.of.modes} keyed={false}>
+          {(m) => (
+            <button type="button" class={['rsegb', { on: m().on }]} data-pick-mode={m().id} aria-pressed={m().on ? 'true' : 'false'} disabled={!m().enabled} title={m().tip} onClick={() => send(m().cmd)}>
+              {m().label}
             </button>
           )}
         </For>
@@ -381,6 +399,11 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
     window.addEventListener('pointerup', up);
   };
   const layers = () => claims()[model()?.claim ?? 0]?.layers ?? [];
+  /** The terminal the list reads its bus as text in, while it does (`ListPick::text`). */
+  const textTerm = (): number | null => {
+    const p = pick();
+    return p?.text && p.term != null ? p.term : null;
+  };
 
   return (
     <div class="list">
@@ -389,6 +412,11 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
           stayed at its first line: its options were made anew at each state, and a select whose chosen option is
           taken away shows the first */}
       <Show when={pick()}>{(p) => <Pick of={p()} id={id} />}</Show>
+      {/* read as text: the list's own terminal in the table's place (the same bus, no choice of a bus of its own) */}
+      <Show when={textTerm()} keyed>
+        {(term: number) => <TerminalPanel term={term} owned />}
+      </Show>
+      <div class={['list-table', { gone: textTerm() !== null }]}>
       <div class="bar">
         <input
           class="filter"
@@ -459,6 +487,7 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
       <div class="lbody" ref={body} onScroll={() => ((head && (head.scrollLeft = body.scrollLeft)), requestDraw())} onClick={select} onContextMenu={menu}>
         <div ref={spacer} class="spacer" />
         <div ref={rowsEl} class="rows" />
+      </div>
       </div>
     </div>
   );

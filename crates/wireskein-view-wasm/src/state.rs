@@ -486,9 +486,33 @@ fn screen(s: &Session) -> Value {
         .iter()
         .map(|k| (k.to_string(), json!(wireskein_view::ribbon::place_of(k))))
         .collect();
+    let bottoms: serde_json::Map<String, Value> = {
+        use wireskein_view::ribbon::Bottom;
+        use wireskein_view::text::tr;
+        [
+            ("results", Bottom::Results),
+            ("channels", Bottom::Channels),
+            ("buses", Bottom::Buses),
+            ("text", Bottom::Text),
+        ]
+        .into_iter()
+        .map(|(k, b)| {
+            let said = json!({
+                "name": tr(b.text_key(), s.lang),
+                "tip": tr(b.tip_key(), s.lang),
+                "settings": b.settings(),
+                "help": s.bottom_help(&b),
+            });
+            (k.to_string(), said)
+        })
+        .collect()
+    };
     json!({
         "screen": s.screen,
         "places": places,
+        // the lists below: each one's name, what it is in a sentence, whether it is a table of settings, and the
+        // line it says while it has nothing to show (`Session::bottom_help`)
+        "bottoms": bottoms,
         "ribbon": s.ribbon(),
         // the card of the channels chosen, while it is open (`chancard`: a lane's label pressed)
         "chan_card": s.chan_card(),
@@ -558,6 +582,8 @@ pub fn state(s: &Session) -> Value {
         "hints": s.hints.iter().map(|h| json!({"label": h.label(s.lang), "hint": h})).collect::<Vec<_>>(),
         "terminals": s.terminals.iter().map(|t| json!({
             "id": t.id.0, "source": t.source, "filter": t.filter, "follow": t.follow, "hex": t.hex,
+            // the results list whose text view it is (not a panel of its own: `ListModel::text`)
+            "of_list": t.of_list.map(|l| l.0),
             "shown": s.analysis().and_then(|a| t.source_in(a)),
         })).collect::<Vec<_>>(),
         // the definitions the analysis reads (in the browser: files chosen, `AddDefinitionFiles`), each protocol

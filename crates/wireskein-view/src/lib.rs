@@ -110,6 +110,7 @@ pub mod text_setup;
 pub mod text_shell;
 pub mod text_soft;
 pub mod text_summary;
+pub mod text_tips;
 pub mod text_tools;
 pub mod text_windows;
 pub mod tiles;

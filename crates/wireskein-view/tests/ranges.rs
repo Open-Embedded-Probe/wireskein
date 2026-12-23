@@ -620,7 +620,8 @@ fn f_cut_in_place_and_brought_back() {
 /// in memory is refused in words before it is tried, and what offers it is not enabled.
 #[test]
 fn a_range_of_a_made_up_recording_is_cut_like_any_other() {
-    use wireskein_view::ribbon::{ItemKind, RibbonTab};
+    use wireskein_view::fields::Act;
+    use wireskein_view::ribbon::{Field, RibbonTab};
     let mut s = Session::new();
     s.ask_unsaved = false;
     s.apply(Command::Resize { width: 1000.0 }).unwrap();
@@ -650,14 +651,14 @@ fn a_range_of_a_made_up_recording_is_cut_like_any_other() {
     assert!(want.iter().any(|(_, e)| e.len() > 100), "the range has changes");
     s.apply(Command::SelectRange { t0: a, t1: b }).unwrap();
     let item = |s: &Session, id: &str| {
-        let band = s.band(RibbonTab::View);
-        let it = band
-            .groups
+        // (under "More" of the View tab's Range group: a choice greyed says why in the place of what it does)
+        let m = s.field_model(Field::RangeMore, &s.field_cx(RibbonTab::View));
+        let c = m
+            .choices
             .iter()
-            .flat_map(|g| &g.items)
-            .find(|i| matches!(i.kind, ItemKind::Command(c) if c == id))
+            .find(|c| matches!(&c.act, Act::Id(x) if *x == id))
             .unwrap();
-        (it.enabled, it.why.clone())
+        (c.enabled, if c.enabled { String::new() } else { c.tip.clone() })
     };
     for id in ["export.range", "range.open_tab", "range.crop"] {
         assert_eq!(item(&s, id), (true, String::new()), "{id}");

@@ -246,9 +246,16 @@ fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
         .filter(|l| !away.contains(&l.id.0))
         .map(|l| Tab::List(l.id.0))
         .collect();
+    // what was read first (the results, the text views opened beside them: one that is a list's own is drawn in
+    // its list), then the two tables of settings, then the tools opened
+    v.extend(
+        s.terminals
+            .iter()
+            .filter(|t| t.of_list.is_none())
+            .map(|t| Tab::Terminal(t.id.0)),
+    );
     v.push(Tab::Channels);
     v.push(Tab::Buses);
-    v.extend(s.terminals.iter().map(|t| Tab::Terminal(t.id.0)));
     v.extend(sh.tools.iter().cloned());
     v
 }
@@ -523,9 +530,9 @@ fn under_name(cx: &Ctx, tab: &Tab, all: &[Tab]) -> String {
     let many = |f: fn(&Tab) -> bool| all.iter().filter(|t| f(t)).count() > 1;
     let (key, f): (&str, fn(&Tab) -> bool) = match tab {
         Tab::List(_) => ("bottom.list", |t| matches!(t, Tab::List(_))),
-        Tab::Terminal(_) => ("bt.text", |t| matches!(t, Tab::Terminal(_))),
-        Tab::Channels => return tr("rb.channels", cx.s.lang).to_string(),
-        Tab::Buses => return tr("bt.title", cx.s.lang).to_string(),
+        Tab::Terminal(_) => ("bottom.text", |t| matches!(t, Tab::Terminal(_))),
+        Tab::Channels => return tr(Bottom::Channels.text_key(), cx.s.lang).to_string(),
+        Tab::Buses => return tr(Bottom::Buses.text_key(), cx.s.lang).to_string(),
         t => return tr(t.text_key(), cx.s.lang).to_string(),
     };
     if many(f) {
@@ -562,10 +569,10 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                     cx.s.screen.bottom_open = !open;
                 }
                 if has_doc {
-                    let tip = if detail { "detail.close" } else { "detail.open" };
+                    // named for what it shows, pressed while it is open
                     if ui
-                        .add(egui::Button::selectable(detail, t(cx, "panel.detail")))
-                        .on_hover_text(t(cx, tip))
+                        .add(egui::Button::selectable(detail, t(cx, "bottom.detail")))
+                        .on_hover_text(t(cx, "bottom.detail_tip"))
                         .clicked()
                     {
                         cx.t.shell.detail_open = !detail;
@@ -581,14 +588,11 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                         .id_salt("under-tabs")
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| {
-                            let mut text_drawn = false;
                             for tab in &all {
-                                // the text on a bus, where its tab stands: a terminal made at the first click
-                                if !text_drawn && !matches!(tab, Tab::List(_) | Tab::Channels | Tab::Buses) {
-                                    text_drawn = true;
-                                    if cx.s.terminals.is_empty() {
-                                        text_tab(ui, cx, has_doc);
-                                    }
+                                let b = bottom_of(tab);
+                                // (the tables of settings: after a divider, quieter than what is looked at)
+                                if *tab == Tab::Channels {
+                                    ui.separator();
                                 }
                                 let on = open && front.as_ref() == Some(tab);
                                 let mut name = under_name(cx, tab, &all);
@@ -596,9 +600,19 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                                     name = format!("{name}  {n_picked}");
                                 }
                                 let can = has_doc || !matches!(tab, Tab::List(_) | Tab::Buses);
-                                let b = egui::Button::selectable(on, name);
-                                if ui.add_enabled(can, b).clicked() {
-                                    let b = bottom_of(tab);
+                                let name = if b.settings() {
+                                    RichText::new(name).small()
+                                } else {
+                                    RichText::new(name)
+                                };
+                                let r = ui.add_enabled(can, egui::Button::selectable(on, name));
+                                let tip = b.tip_key();
+                                let r = if tip.is_empty() {
+                                    r
+                                } else {
+                                    r.on_hover_text(t(cx, tip)).on_disabled_hover_text(t(cx, tip))
+                                };
+                                if r.clicked() {
                                     cx.t.shell.under = Some(tab.clone());
                                     cx.t.shell.bottom_seen = b.clone();
                                     cx.s.screen.apply(ScreenCmd::Bottom(b));
@@ -611,9 +625,6 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                                 if goes && ui.small_button("×").on_hover_text(t(cx, "settings.close")).clicked() {
                                     close = Some(tab.clone());
                                 }
-                            }
-                            if !text_drawn && cx.s.terminals.is_empty() {
-                                text_tab(ui, cx, has_doc);
                             }
                         });
                 });
@@ -653,7 +664,18 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
         let (dx, reset) = edge(ui, ("detail-edge", salt), line, true, pal.line);
         sizes.detail = if reset { Sizes::default().detail } else { w - dx };
     }
-    let body = left.shrink2(vec2(10.0, 2.0));
+    let mut body = left.shrink2(vec2(10.0, 2.0));
+    // the one in front has nothing to show: what it is for and how it gets its rows, in one quiet line
+    let help = cx.s.bottom_help(&bottom_of(&tab));
+    if !help.is_empty() {
+        let line = Rect::from_min_max(body.min, pos2(body.right(), body.top() + 20.0));
+        part(ui, ("under-help", salt), line, |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(line), |ui| {
+                ui.add(egui::Label::new(RichText::new(&help).color(pal.dim).small()).truncate());
+            });
+        });
+        body.min.y = line.bottom() + 2.0;
+    }
     part(ui, ("under", salt, format!("{tab:?}")), body, |ui| {
         if matches!(tab, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses) {
             crate::app::panel_ui(ui, cx, &tab);
@@ -664,14 +686,6 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
                 .show(ui, |ui| crate::app::panel_ui(ui, cx, &tab));
         }
     });
-}
-
-/// "Text" on the head while there is no terminal: one is made at the click.
-fn text_tab(ui: &mut egui::Ui, cx: &mut Ctx, can: bool) {
-    let b = egui::Button::selectable(false, t(cx, "bt.text"));
-    if ui.add_enabled(can, b).clicked() {
-        crate::steer::add_terminal(cx, None);
-    }
 }
 
 /// What a panel closed leaves off (the measurements follow the view only while their panel is there).

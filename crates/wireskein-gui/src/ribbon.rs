@@ -1,8 +1,10 @@
 //! The ribbon above the waveform (docs/design.md §6), drawn from what the core says is in it
 //! (`wireskein_view::ribbon`: the tabs, each band's groups, each group's items): the row of tabs, the band of the
 //! tab shown, a group that does not fit
-//! folded to a button of its caption and its value (it opens below when pressed), and the panels that drop below
-//! the band from a group ([`dropped`]). Folded, a tab pressed unfolds the band. A channel's settings are not a tab's:
+//! folded to a button of its caption and its value (it opens below when pressed), "More ▼" at the band's end (the
+//! rest of the tab: `Band::more`, and the groups that find no room even folded), and the panels that drop below
+//! the band from a group ([`dropped`]). Every control says what a press does under the pointer (`Item::tip`), and
+//! one that cannot be used now says why (`Item::why`). Folded, a tab pressed unfolds the band. A channel's settings are not a tab's:
 //! they are the card at its lane's label (`crate::chancard`), whose rows are drawn by this module's `item_ui`.
 //!
 //! No width is fixed to a text: a group is as wide as what is in it, measured as it is drawn, and the groups that
@@ -127,8 +129,21 @@ fn folded_width(ui: &egui::Ui, g: &Group) -> f32 {
     w(&g.caption, egui::TextStyle::Small).max(w(&g.value, egui::TextStyle::Body)) + 30.0
 }
 
-/// The room the button at the band's end takes.
-const MORE_W: f32 = 34.0;
+/// "More ▼" at the band's end, as it is written.
+fn more_text(band: &wireskein_view::ribbon::Band) -> String {
+    format!("{} ▼", band.more_label)
+}
+
+/// The room "More ▼" takes.
+fn more_width(ui: &egui::Ui, band: &wireskein_view::ribbon::Band) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(more_text(band), font, egui::Color32::WHITE)
+        .size()
+        .x
+        + 2.0 * ui.spacing().button_padding.x
+        + 4.0
+}
 
 /// How each group is shown so that the band fits `room` (the core's `ribbon::folds`: the same on the web), from
 /// each group's width as it was drawn last and its width folded.
@@ -142,7 +157,8 @@ fn folds(groups: &[Group], known: &HashMap<String, f32>, fold_w: &[f32], room: f
             keep: g.keep,
         })
         .collect();
-    wireskein_view::ribbon::folds(&rooms, room, GAP, MORE_W)
+    // ("More" is always at the band's end: `room` is what is left of it)
+    wireskein_view::ribbon::folds(&rooms, room, GAP, 0.0)
 }
 
 /// The band of the tab shown: its groups left to right, those that do not fit folded.
@@ -154,7 +170,9 @@ fn band_ui(ui: &mut egui::Ui, cx: &mut Ctx, salt: u64) {
     // each group's width as it was drawn last (by the language: another's texts are other widths)
     let key = egui::Id::unique(("ribbon-widths", salt, tab, cx.s.lang.code()));
     let mut known: HashMap<String, f32> = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-    let room = ui.available_width();
+    let more_w = more_width(ui, &band);
+    let whole = ui.available_width();
+    let room = whole - more_w - GAP;
     let fold_w: Vec<f32> = band.groups.iter().map(|g| folded_width(ui, g)).collect();
     let fits = folds(&band.groups, &known, &fold_w, room);
     let left = ui.cursor().left();
@@ -195,18 +213,23 @@ fn band_ui(ui: &mut egui::Ui, cx: &mut Ctx, salt: u64) {
         };
         known.insert(g.id.to_string(), w);
     }
-    // those that found no room: under one button at the end, each opening as a folded one does
-    if fits.contains(&Fit::Over) {
-        if drawn > 0 {
+    // the rest of the tab, at the band's end: the groups that found no room on the band, each opening as a folded
+    // one does, then what is used less often, in groups with captions, as a menu
+    if !band.more.is_empty() || fits.contains(&Fit::Over) {
+        // (at the band's right end: the same place on every tab)
+        let gap = ui.available_width() - more_w;
+        if gap > 0.0 {
+            ui.add_space(gap);
+        } else if drawn > 0 {
             rule(ui);
         }
         let r = ui.add(
-            egui::Button::new(RichText::new("»").strong())
+            egui::Button::new(more_text(&band))
                 .stroke(Stroke::new(1.0, pal.line))
-                .min_size(vec2(MORE_W - 8.0, ROW_H * 2.0)),
+                .min_size(vec2(more_w - 4.0, ROW_H * 2.0)),
         );
-        crate::panels::read_as(ui, &r, t(cx, "rb.more_groups"));
-        let r = r.on_hover_text(t(cx, "rb.more_groups"));
+        crate::panels::read_as(ui, &r, &band.more_label);
+        let r = r.on_hover_text(&band.more_tip);
         egui::Popup::menu(&r)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -219,10 +242,24 @@ fn band_ui(ui: &mut egui::Ui, cx: &mut Ctx, salt: u64) {
                         ui.horizontal_top(|ui| group_ui(ui, cx, &m, g, 1));
                     });
                 }
+                for (i, g) in band.more.iter().enumerate() {
+                    if i > 0 || fits.contains(&Fit::Over) {
+                        ui.separator();
+                    }
+                    ui.label(RichText::new(&g.caption).color(pal.dim).small());
+                    ui.push_id(("more", g.id), |ui| {
+                        for it in &g.items {
+                            // (a command or a panel pressed: the menu goes; a field stays to be set)
+                            if ui.horizontal(|ui| item_ui(ui, cx, &m, it)).inner {
+                                ui.close();
+                            }
+                        }
+                    });
+                }
             });
     }
     cx.t.shell.band = crate::shell::BandFit {
-        room,
+        room: whole,
         used: ui.min_rect().right() - left,
         groups: fits.len(),
         folded: fits.iter().filter(|f| **f != Fit::Open).count(),
@@ -323,47 +360,53 @@ fn body_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, tab: RibbonTab, g: &Grou
     }
 }
 
-/// An item: a command's button, a panel's, or a field by what it is.
-pub(crate) fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) {
+/// What an item says under the pointer: what a press does, and, while it cannot be pressed, why.
+fn said(r: egui::Response, it: &Item) -> egui::Response {
+    let r = if it.tip.is_empty() { r } else { r.on_hover_text(&it.tip) };
+    if it.why.is_empty() {
+        r
+    } else {
+        r.on_disabled_hover_text(&it.why)
+    }
+}
+
+/// An item: a command's button, a panel's, or a field by what it is. Whether a command was run or a panel opened
+/// by it (a menu it is in closes then).
+pub(crate) fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) -> bool {
     match it.kind {
         ItemKind::Command(id) => {
-            let key =
-                cx.s.keymap
-                    .keys_of(id)
-                    .first()
-                    .map(|k| k.to_string())
-                    .unwrap_or_default();
             let b = egui::Button::new(&it.label);
-            let r = ui.add_enabled(it.enabled, b);
-            let r = if key.is_empty() { r } else { r.on_hover_text(key) };
-            // (why it cannot be pressed, where the core says it)
-            let r = if it.why.is_empty() {
-                r
-            } else {
-                r.on_disabled_hover_text(&it.why)
-            };
+            let r = said(ui.add_enabled(it.enabled, b), it);
             if r.clicked()
                 && let Some(c) = cx.s.command_for(id)
             {
                 cx.run(c);
+                return true;
             }
         }
         ItemKind::Panel { name, place: at } => {
-            let Some(tab) = Tab::from_api_name(name) else { return };
+            let Some(tab) = Tab::from_api_name(name) else {
+                return false;
+            };
             let on = match at {
                 PanelPlace::Drop => cx.t.shell.drop.as_ref() == Some(&tab),
                 PanelPlace::Below => cx.t.shell.tools.contains(&tab),
                 PanelPlace::Settings => false,
             };
-            let r = ui.add_enabled(it.enabled, egui::Button::selectable(on, &it.label));
+            let r = said(ui.add_enabled(it.enabled, egui::Button::selectable(on, &it.label)), it);
             if r.clicked() {
                 open_panel(cx, tab, r.rect.left());
+                return true;
             }
         }
         ItemKind::Field(f) => {
-            ui.add_enabled_ui(it.enabled, |ui| field_ui(ui, cx, m, f, &it.label));
+            let r = ui
+                .add_enabled_ui(it.enabled, |ui| field_ui(ui, cx, m, f, &it.label, &it.tip))
+                .response;
+            said(r, it);
         }
     }
+    false
 }
 
 /// A panel opened from a group: dropped below the band at the group's place (again: closed), or among the lists.
@@ -521,14 +564,26 @@ fn quick_combo(ui: &mut egui::Ui, cx: &mut Ctx, q: &Quick) {
     }
 }
 
-fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) {
+fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str, tip: &str) {
     let pal = cx.u.pal;
     let quick = |k: QuickKind| m.quick.iter().find(|q| q.kind == k);
     let capturing = cx.s.capture.capturing();
     let dim = |text: &str| RichText::new(text).color(pal.dim);
     if !label.is_empty() && !matches!(f, Field::Shown | Field::Use | Field::Glitch) {
-        ui.label(dim(label));
+        let r = ui.label(dim(label));
+        if !tip.is_empty() {
+            r.on_hover_text(tip);
+        }
     }
+    // what a field's own button says under the pointer: what the field is for; greyed, why
+    let hover = |r: egui::Response, why: &str| {
+        let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+        if why.is_empty() {
+            r
+        } else {
+            r.on_disabled_hover_text(why)
+        }
+    };
     let b = m.bulk.as_ref();
     match f {
         // ---- capture
@@ -553,9 +608,11 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         Field::Lines => {
             let Some(q) = quick(QuickKind::Channels) else { return };
             ui.vertical(|ui| {
+                let fm = cx.s.field_model(f, m);
                 ui.add_enabled_ui(q.enabled && !capturing, |ui| {
                     let r = ui.button(format!("{} {} ▼", t(cx, "rb.lines"), q.value));
                     crate::panels::read_as(ui, &r, format!("{} {}", q.name, q.value));
+                    let r = hover(r, &fm.why);
                     let mut cmds = vec![];
                     egui::Popup::menu(&r)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -577,43 +634,35 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
                         run_cap(cx, c);
                     }
                 });
-                if let Some(n) = &q.note {
+                // (that no device is open is said at the device, once; here under the pointer)
+                if let Some(n) = fm.notes.first() {
                     ui.label(dim(n).small());
                 }
             });
         }
+        // how it is taken: the way set as a list's value, the ways with what each is for in the list (side by side
+        // with what they say they took the room of two groups: the band folded one at 1366 px)
         Field::How => {
             let Some(q) = quick(QuickKind::How) else { return };
-            ui.add_enabled_ui(q.enabled && !capturing, |ui| {
-                let mut picked = None;
-                for col in q.choices.chunks(3) {
-                    ui.vertical(|ui| {
-                        for c in col {
-                            ui.horizontal(|ui| {
-                                if ui.radio(c.on, &c.label).clicked() {
-                                    picked = Some(c.cmd.clone());
-                                }
-                                ui.label(dim(&c.detail).small());
-                            });
-                        }
-                    });
-                }
-                if q.choices.is_empty() {
-                    ui.label(dim(q.note.as_deref().unwrap_or(&q.value)));
-                }
-                if let Some(c) = picked {
-                    run_cap(cx, c);
+            let fm = cx.s.field_model(f, m);
+            ui.vertical(|ui| {
+                let r = ui.add_enabled_ui(q.enabled && !capturing && !q.choices.is_empty(), |ui| {
+                    quick_combo(ui, cx, q)
+                });
+                hover(r.response, &fm.why);
+                if let Some(n) = fm.notes.first() {
+                    ui.label(dim(n).small());
                 }
             });
         }
         Field::Trigger => {
             let Some(q) = quick(QuickKind::Trigger) else { return };
+            let fm = cx.s.field_model(f, m);
             ui.vertical(|ui| {
-                ui.add_enabled_ui(q.enabled && !capturing, |ui| quick_combo(ui, cx, q));
-                if let Some(n) = q.note.as_ref().filter(|_| !q.enabled) {
+                let r = ui.add_enabled_ui(q.enabled && !capturing, |ui| quick_combo(ui, cx, q));
+                hover(r.response, &fm.why);
+                if let Some(n) = fm.notes.first() {
                     ui.label(dim(n).small());
-                } else {
-                    ui.label(dim(t(cx, "rb.trigger_hint")).small());
                 }
             });
         }
@@ -894,7 +943,7 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         // ---- tools
         Field::GoTo => {
             let fm = cx.s.field_model(f, m);
-            ui.menu_button(format!("{} ▼", t(cx, "menu.goto")), |ui| {
+            let r = ui.menu_button(format!("{} ▼", t(cx, "menu.goto")), |ui| {
                 for c in &fm.choices {
                     if ui.button(&c.label).clicked() {
                         run_act(cx, &c.act, 0.0);
@@ -902,8 +951,25 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
                     }
                 }
             });
+            hover(r.response, "");
         }
         // ---- view
+        // what else is done with the range: each says what it does, or why it cannot be used now
+        Field::RangeMore => {
+            let fm = cx.s.field_model(f, m);
+            let name = format!("{} ▼", fm.value.clone().unwrap_or_default());
+            let r = ui.menu_button(name, |ui| {
+                for c in &fm.choices {
+                    let r = ui.add_enabled(c.enabled, egui::Button::new(&c.label));
+                    let r = r.on_hover_text(&c.tip).on_disabled_hover_text(&c.tip);
+                    if r.clicked() {
+                        run_act(cx, &c.act, 0.0);
+                        ui.close();
+                    }
+                }
+            });
+            hover(r.response, "");
+        }
         Field::TimeBase => {
             let fm = cx.s.field_model(f, m);
             choice_combo(ui, cx, "rb-timebase", &fm, t(cx, "menu.time_base"));
@@ -933,7 +999,7 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
         }
         Field::Bands => {
             let fm = cx.s.field_model(f, m);
-            ui.menu_button(format!("{} ▼", t(cx, "bands.title")), |ui| {
+            let r = ui.menu_button(format!("{} ▼", t(cx, "bands.title")), |ui| {
                 for c in &fm.checks {
                     let mut on = c.on.unwrap_or(false);
                     if ui.checkbox(&mut on, &c.label).clicked() {
@@ -941,6 +1007,7 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
                     }
                 }
             });
+            hover(r.response, "");
         }
         Field::Arrangement => {
             ui.vertical(|ui| {

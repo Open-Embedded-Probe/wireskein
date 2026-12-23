@@ -19,7 +19,7 @@ import { Settings } from './prefs';
 import { ChanCard } from './chancard';
 import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
-import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTerminal, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
+import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
 import { sideScroll, watchTouch } from './touch';
 import { WavePanel } from './wave';
@@ -114,8 +114,18 @@ const detailWanted = () => {
 function Under() {
   const has = () => !!st()?.doc;
   const lists = () => ((st()?.lists ?? []) as { id: number }[]).filter((l) => !away().includes(l.id)).map((l) => l.id);
-  const terms = () => ((st()?.terminals ?? []) as { id: number }[]).map((x) => x.id);
-  const all = () => [...lists().map((l) => `list-${l}`), 'channels', 'claims', ...terms().map((x) => `terminal-${x}`), ...shell().tools, ...(phone() && has() ? ['detail'] : [])];
+  // (a terminal that is a results list's text view is drawn in its list, not as a panel of its own)
+  const terms = () => ((st()?.terminals ?? []) as { id: number; of_list: number | null }[]).filter((x) => x.of_list == null).map((x) => x.id);
+  // what was read first (the results, the text views opened beside them), then the two tables of settings, then the
+  // tools opened
+  const all = () => [...lists().map((l) => `list-${l}`), ...terms().map((x) => `terminal-${x}`), 'channels', 'claims', ...shell().tools, ...(phone() && has() ? ['detail'] : [])];
+  /** What the core says of a list below (`state.bottoms`): its name, what it is, whether it is a table of settings,
+   * and the line it says while it has nothing to show. */
+  const said = (k: string): { name: string; tip: string; settings: boolean; help: string } | undefined => {
+    const kind = k.split('-')[0];
+    const key = kind === 'list' ? 'results' : kind === 'claims' ? 'buses' : kind === 'terminal' ? 'text' : kind;
+    return st()?.bottoms?.[key];
+  };
   // the one in front: the core's (`screen.bottom`), among several lists or texts the one pressed last
   const front = () => {
     const [a, u, b] = [all(), shell().under, coreScreen().bottom];
@@ -134,7 +144,6 @@ function Under() {
       if (k && KINDS.includes(k) && place(k).at === 'under' && k !== 'channels' && k !== 'claims' && !shell().tools.includes(k)) change((s) => (s.tools = [...s.tools, k]));
     },
   );
-  const heads = () => (terms().length ? all() : [...all().slice(0, lists().length + 2), 'terminal', ...all().slice(lists().length + 2)]);
   const open = () => coreScreen().bottom_open;
   const isTool = () => !/^(list|terminal|detail|channels|claims)/.test(front() ?? '');
   const share = () => (isTool() ? sizes().tool : sizes().list);
@@ -142,7 +151,7 @@ function Under() {
     const [kind, id] = k.split('-');
     const n = kind === 'list' ? lists() : kind === 'terminal' ? terms() : [];
     const picked = kind === 'channels' ? ((st()?.picked ?? []) as string[]).length : 0;
-    return `${t(TITLE[kind as Kind])}${n.length > 1 ? ` ${n.indexOf(Number(id)) + 1}` : ''}${picked ? `  ${picked}` : ''}`;
+    return `${said(k)?.name ?? t(TITLE[kind as Kind])}${n.length > 1 ? ` ${n.indexOf(Number(id)) + 1}` : ''}${picked ? `  ${picked}` : ''}`;
   };
   const press = (k: string) => {
     change((s) => (s.under = k));
@@ -234,31 +243,35 @@ function Under() {
         <div class="left">
           <div class="under-head">
             <div class="under-tabs" role="tablist" ref={sideScroll}>
-              <For each={heads()} keyed={(k) => k}>
+              <For each={all()} keyed={(k) => k}>
                 {(k) => (
-                  // the text on a bus, where its tab stands: a terminal made at the first press
-                  <Show when={k() !== 'terminal'} fallback={<TextTab can={has()} />}>
-                    <span class={['utab', { on: open() && front() === k() }]}>
-                      <button type="button" role="tab" aria-selected={open() && front() === k() ? 'true' : 'false'} data-under={k()} disabled={!can(k())} onClick={() => press(k())}>
-                        {k() === 'detail' ? t('bottom.detail_of') : nameOf(k())}
-                      </button>
-                      <Show when={goes(k())}>
-                        <button type="button" class="quiet" data-under-close={k()} title={t('settings.close')} aria-label={`${t('settings.close')} ${nameOf(k())}`} onClick={() => close(k())}>×</button>
-                      </Show>
-                    </span>
-                  </Show>
+                  // (a table of settings: after a divider, quieter than what is looked at)
+                  <span class={['utab', { on: open() && front() === k(), settings: !!said(k())?.settings, first: k() === 'channels' }]}>
+                    <button type="button" role="tab" aria-selected={open() && front() === k() ? 'true' : 'false'} data-under={k()} title={said(k())?.tip || undefined} disabled={!can(k())} onClick={() => press(k())}>
+                      {k() === 'detail' ? t('bottom.detail_of') : nameOf(k())}
+                    </button>
+                    <Show when={goes(k())}>
+                      <button type="button" class="quiet" data-under-close={k()} title={t('settings.close')} aria-label={`${t('settings.close')} ${nameOf(k())}`} onClick={() => close(k())}>×</button>
+                    </Show>
+                  </span>
                 )}
               </For>
             </div>
             <Show when={!phone() && has()}>
-              <button type="button" class={['toggle', { on: details() }]} data-detail-toggle aria-pressed={details() ? 'true' : 'false'} title={t(details() ? 'detail.close' : 'detail.open')} onClick={toggleDetail}>
-                {t('panel.detail')}
+              <button type="button" class={['toggle', { on: details() }]} data-detail-toggle aria-pressed={details() ? 'true' : 'false'} title={t('bottom.detail_tip')} onClick={toggleDetail}>
+                {t('bottom.detail')}
               </button>
             </Show>
             <button type="button" data-under-toggle aria-expanded={open() ? 'true' : 'false'} onClick={() => void screenCmd({ BottomOpen: !open() })}>
               {t(open() ? 'bottom.fold' : 'bottom.unfold')} {open() ? '▼' : '▲'}
             </button>
           </div>
+          {/* the one in front has nothing to show: what it is for and how it gets its rows, in one quiet line */}
+          <Show when={open() && said(front() ?? '')?.help}>
+            <div class="under-help dim" data-under-help={front()}>
+              {said(front() ?? '')!.help}
+            </div>
+          </Show>
           <div class="under-body">
             <For each={all()} keyed={(k) => k}>
               {(k0) => {
@@ -284,17 +297,6 @@ function Under() {
         </Show>
       </section>
     </>
-  );
-}
-
-/** "Text" while there is no terminal: one made of the first source at a press. */
-function TextTab(p: { can: boolean }) {
-  return (
-    <span class="utab">
-      <button type="button" role="tab" aria-selected="false" data-under="terminal" disabled={!p.can} onClick={() => void openTerminal(null)}>
-        {t(TITLE.terminal)}
-      </button>
-    </span>
   );
 }
 
