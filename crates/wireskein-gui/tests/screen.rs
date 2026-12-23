@@ -236,3 +236,51 @@ fn a_capture_running_is_on_the_line_of_results() {
         assert!(h.state().s.analysis().is_some(), "what was taken is read");
     }
 }
+
+/// Ranges and markers (docs/design.md §6.1): the view narrowed said on the line of results and on the overview,
+/// the "Range" group of the View tab, the markers' table among the lists below, markers hidden said with their
+/// count.
+#[test]
+fn ranges_and_markers_on_the_screen() {
+    use wireskein_view::range::RangeFrom;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let n = h.state().s.doc.as_ref().unwrap().n_ticks;
+        for (k, name) in [(2, "start"), (5, "ack")] {
+            run(
+                &mut h,
+                Command::AddMarker {
+                    t: Some(n * k / 8),
+                    name: Some(name.into()),
+                },
+            );
+        }
+        run(
+            &mut h,
+            Command::AddSpanMarker {
+                t0: n * 3 / 8,
+                t1: n / 2,
+                name: Some("scene".into()),
+            },
+        );
+        run(&mut h, Command::Screen(ScreenCmd::Tab(RibbonTab::View)));
+        h.state_mut().show_tab(wireskein_gui::app::Tab::Markers);
+        h.run_steps(3);
+        keep(&mut h, "30-markers-table", lang);
+        // narrowed to the span marker's range: said in words with the way back, the overview of the range only
+        run(&mut h, Command::Narrow(RangeFrom::Ticks(n / 4, n * 3 / 4)));
+        settle(&mut h);
+        let said = h.state().s.shown_text().expect("narrowed");
+        let _ = h.get_all_by_label(said.as_str()).next().expect("said on the screen");
+        keep(&mut h, "31-narrowed", lang);
+        // one marker hidden, then all: the count is said
+        let id = h.state().s.marker_rows()[1].id;
+        run(&mut h, Command::HideMarker { id, hidden: true });
+        keep(&mut h, "32-marker-hidden", lang);
+        run(&mut h, Command::HideMarkers(true));
+        keep(&mut h, "33-markers-all-hidden", lang);
+        run(&mut h, Command::ShowWhole);
+        settle(&mut h);
+        assert!(h.state().s.shown_text().is_none());
+    }
+}

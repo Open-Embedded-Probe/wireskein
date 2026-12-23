@@ -19,6 +19,14 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("range.hidden", "{n} markers hidden", "マーカー {n} 個を非表示"),
     // the ribbon's group
     ("rb.range", "Range", "範囲"),
+    // the commands' names under that caption (`ribbon::short_label`)
+    ("rb.short.range.narrow", "Narrow", "絞る"),
+    ("rb.short.range.whole", "Whole again", "全体に戻す"),
+    ("rb.short.export.range", "Save as…", "別名で保存…"),
+    ("rb.short.range.open_tab", "In a new tab", "新しいタブで開く"),
+    ("rb.short.range.crop", "Keep only this", "ここだけ残す"),
+    ("rb.short.marker.from_range", "Mark the selection", "選択範囲に印"),
+    ("rb.short.marker.hide_all", "Hide / show", "隠す／表示"),
     ("tb.shown", "From the start of the range", "範囲の先頭から"),
     // what cannot be done
     ("msg.empty_range", "an empty range", "範囲が空です"),

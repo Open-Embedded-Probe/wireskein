@@ -562,6 +562,14 @@ const VIEW: &[Shape] = &[
     ("arrange", "menu.arrange", &[F(Field::Arrangement, "")]),
 ];
 
+/// A command's name as a group that says what it is about shows it ("Narrow" under "Range"), where the
+/// catalogue's name is a sentence of its own ("Narrow to the range"): the text `rb.short.<id>`, when there is one.
+fn short_label(cmd: &str, lang: crate::text::Lang) -> Option<String> {
+    let key = format!("rb.short.{cmd}");
+    let text = tr(&key, lang);
+    (text != key).then(|| text.to_string())
+}
+
 fn shapes(tab: RibbonTab) -> &'static [Shape] {
     match tab {
         RibbonTab::Capture => CAPTURE,
@@ -623,7 +631,8 @@ impl Session {
                 .map(|e| match *e {
                     C(cmd) => Item {
                         kind: ItemKind::Command(cmd),
-                        label: info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string(),
+                        label: short_label(cmd, lang)
+                            .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
                         enabled: match cmd {
                             "analysis.range" | "export.range" | "range.crop" | "marker.from_range" => {
                                 self.selection.is_some_and(|(a, b)| a != b)

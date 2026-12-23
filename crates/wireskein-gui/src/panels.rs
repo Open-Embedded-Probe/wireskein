@@ -706,7 +706,8 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                 ui.label("");
                 ui.end_row();
                 for m in &rows {
-                    ui.push_id(m.id.0, |ui| {
+                    // (each a cell of the grid: no scope around the row)
+                    {
                         let color = colors.iter().find(|c| c.0 == m.id).and_then(|c| c.1);
                         let mut c = color.map(rgba).unwrap_or(pal.marker);
                         if ui.color_edit_button_srgba(&mut c).changed() {
@@ -716,7 +717,9 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                             });
                         }
                         let mut name = m.name.clone();
-                        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0));
+                        // (a cell of a grid gives a field no width of its own)
+                        let h = ui.spacing().interact_size.y;
+                        let r = ui.add_sized([130.0, h], egui::TextEdit::singleline(&mut name));
                         read_as(ui, &r, format!("{} {}", tr(cx, "mk.name"), m.name));
                         if r.changed() {
                             cmds.push(Command::RenameMarker { id: m.id, name });
@@ -745,10 +748,9 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                             ui.label(len.color(pal.dim)).on_hover_text(tr(cx, "mk.to_next"));
                         }
                         let mut note = m.note.clone();
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut note)
-                                .hint_text(tr(cx, "ui.note"))
-                                .desired_width(180.0),
+                        let r = ui.add_sized(
+                            [200.0, h],
+                            egui::TextEdit::singleline(&mut note).hint_text(tr(cx, "ui.note")),
                         );
                         read_as(ui, &r, format!("{} {}", tr(cx, "mk.note"), m.name));
                         if r.changed() {
@@ -810,7 +812,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
                                 cmds.push(Command::RemoveMarker(m.id));
                             }
                         });
-                    });
+                    }
                     ui.end_row();
                 }
             });
