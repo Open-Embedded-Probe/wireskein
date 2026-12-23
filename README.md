@@ -324,8 +324,8 @@ The same GUI core in the browser: `crates/wireskein-view-wasm` wraps it with was
 Worker (jobs stepped between frames, frames first; made-up lines' summaries in workers of their own, analyze and
 decode in another), and the page (Solid, dockview,
 WebGPU or WebGL2) only draws the frames the core makes and sends it commands. Its screen is laid out as the desktop
-app's (the same bar on the left, sides, details, bar at the top, menus and settings; on a phone's screen the bar at the
-foot and a side as a sheet), with its elements where a browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
+app's (the same ribbon, line of results, lists below the waveform, line at the top, menus and settings; on a phone's
+screen each group of the ribbon is a button that opens a sheet from the foot), with its elements where a browser allows them: channel layout, markers, time bases, cursors and measurements, a decode by hand, results lists,
 the buses found and their confidence, a second recording compared under the main one, the measurements table, every
 period with its histogram, the pattern search, a span typed in a view's bar, several recordings as tabs (a core worker
 each), a claim corrected and read again with its hints, terminals of the text read on a bus, the analysis exported
