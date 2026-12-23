@@ -386,6 +386,7 @@ Marker:
 | `by` | string (optional) | Who placed it (`"viewer"`, a tool name, `"probe-log"` for lines on the probe's clock, etc.) |
 | `uncertainty_ticks` | number (optional) | Uncertainty of `t` (and `end`), ±ticks |
 | `time` | string (optional) | When it was placed (ISO 8601, with time zone offset) |
+| `hidden` | boolean (optional) | `true`: a marker hidden in a viewer (not drawn, still listed). Absent: not hidden. A reader that does not know it may pass over it |
 | `part` | integer (optional) | The part (§3.4, from 0) whose ticks these are. Absent: part 0. In a file of two parts or more, writers always give it |
 
 - `t` and `end` are ticks of the `part` (from that part's tick 0). A viewer draws the marker while it shows that part.
@@ -530,6 +531,7 @@ A UTF-8 JSON object.
 
 - WireSkein's GUI writes it with the markers (§5.2; the same rewrite of the file) once a range was set, each part's as it was set there (an empty `ranges` once they are all let go), and reads it when a part is opened (its first analysis reads that range).
 - `convert` of a part or an excerpt cuts the ranges as markers' spans (§5.4).
+- **The range shown (a narrowed view).** An element of `ranges` with `"shown": true` is the range a viewer shows of that part (*Narrow*: the waveform, the overview, the lists and the analysis are of that range only; the recording's data does not change). At most one a part, and it may stand beside the part's analysis range (an element without `shown`). A part with no analysis range has its shown range analyzed alone. A writer puts the analysis range first when a part has both (a reader that does not know `shown` takes the part's first element as the range to analyze, so it analyzes the same range in either case). The element is removed when the view is not narrowed any more.
 
 ### 5.10 Callouts over the waves (`view/callouts.json`)
 

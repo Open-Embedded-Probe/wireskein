@@ -197,6 +197,20 @@ WireSkein does not fill in with a guess: the line of results (in a colour that s
 
 *Save* (Ctrl+S) saves it as `.wireskein`. A capture kept in memory is named after its device and its number in the app (`demo-buses-1.wireskein`), and asks where on its first save. Closing an unsaved recording asks whether to save it. Markers, notes, analysis hints and the channel layout go in the recording's file, so whoever opens it sees it the same way.
 
+### 6.5 Tidying a long recording
+
+A long capture taken without a trigger has long quiet stretches around what you want to see. For each thing you may want, the shortest way is below. None of them changes the original file.
+
+- **A. Tidy away the quiet before and after.** When the quiet before and after is half of the recording or more, the line of results over the waveform offers *Narrow to the active part*. Press it: the waveform, the overview, the lists and the analysis are of the active part only, and the same line says "Showing 12.3 s – 12.9 s of 40 s". *Show all* (`Alt+Shift+R`) brings everything back at any time. To choose the range yourself, drag over the waveform with Shift held, then `Alt+R` (the *View* tab → *Range* → *Narrow*). With no range selected it narrows to what the view shows. Times stay as they are; to have the range start at 0, choose *Start of the range* as the time base in the *View* tab. *Save* (Ctrl+S) puts the range into the recording, which then opens narrowed the next time (all of the recording is still there).
+- **B. Mark a place to come back to.** `M` over the waveform puts a marker. `[` and `]` go to the marker before and after. The *Markers* table among the lists below takes a name and a note, and a press on a row goes there. When the marks are in the way, `Alt+H` hides them all, or a row hides its own (nothing is removed; the line of results says how many are hidden).
+- **C. Measure or analyze one stretch only.** Select a range, then *Analyze the selection only* in the *Analysis* tab. The line of results says "Analyzed 12.3 s – 12.5 s only", and *Analyze all* goes back. With a span marker, *Analyze* in its row of the markers' table does the same. Set a measuring tool's scope to *Selection*.
+- **D. Hand over or keep only what matters.** Select a range, then *Range* → *Save as…*: a `.wireskein` of that range alone. The recording open does not change.
+- **E. Look into a part beside the original.** Select a range, then *Range* → *Open in a new tab*: a recording of that range alone opens in the next tab, and the original's tab stays.
+- **F. Throw away what is not needed.** Select a range, then *Range* → *Keep only the selection* (the menu also has *Delete before*, *Delete after* and *Keep only what the view shows*). The recording open becomes that range. `Ctrl+Z` brings it back. The original file does not change, and a save asks where.
+- **G. Split a long recording into its scenes.** Put a marker where each scene starts (span markers too), then *Save a file per marker…* in the markers' table and choose a folder: a file per marker (named after the marker; a point marker reaches to the next marker).
+
+The selection and the markers turn into each other: `Alt+M` with a range selected makes a span marker; *Select* in the markers' table selects that marker's range (choose the first, then *Select* on a second with Shift: the stretch between the two). While you drag a range, its ends snap to a marker nearby.
+
 ## 7. Next steps
 
 - **The command line and CI**: `wireskein-rs capture` and `wireskein-rs analyze` run the same capture and analysis automatically, and a preset made in the app works there as it is (export it from *Presets*, then `wireskein-rs capture --preset FILE -o OUT.wireskein`: the buses given and the pass conditions too, exit 1 when they fail). In a test, only the captures of an NG need be kept. → [Advanced guide](guide-advanced.md)
