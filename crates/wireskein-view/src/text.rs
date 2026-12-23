@@ -809,7 +809,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     // capture
     ("cap.devices", "Devices", "デバイス"),
     ("ui.lanes", "Lanes", "行の高さ"),
-    ("ui.lanes_fit", "Fit", "自動"),
+    ("ui.lanes_fit", "Auto", "自動"),
     ("ui.capture_button", "● Capture", "● 取り込み"),
     ("cap.refresh", "List again", "再検索"),
     ("cap.listing", "Looking for devices…", "デバイスを検索中…"),

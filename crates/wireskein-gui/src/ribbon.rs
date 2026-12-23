@@ -952,19 +952,9 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             }
         }
         Field::LaneScale => {
-            let fm = cx.s.field_model(f, m);
-            ui.vertical(|ui| {
-                for c in &fm.choices {
-                    if ui.add(egui::Button::selectable(c.on, &c.label)).clicked() {
-                        run_act(cx, &c.act, 0.0);
-                    }
-                }
-                for c in &fm.actions {
-                    if ui.button(&c.label).clicked() {
-                        run_act(cx, &c.act, 0.0);
-                    }
-                }
-            });
+            for c in lane_height_ui(ui, cx.s, "band") {
+                cx.run(c);
+            }
         }
         Field::Bands => {
             let fm = cx.s.field_model(f, m);
@@ -994,6 +984,59 @@ fn field_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, f: Field, label: &str) 
             });
         }
     }
+}
+
+/// The lanes' height (the core's `Session::lane_height`): lower, the scale now in a field of a width of its own
+/// (typed: set by hand), taller, and "Auto" shown pressed while the lanes are fitted to the view. The field is there
+/// fitted or not, so what stands beside it does not move. `salt`: where it is drawn ("bar", "band"). The commands
+/// its presses send.
+pub(crate) fn lane_height_ui(ui: &mut egui::Ui, s: &wireskein_view::Session, salt: &str) -> Vec<Command> {
+    let fm = s.lane_height();
+    let mut cmds = vec![];
+    let act = |c: &Choice, cmds: &mut Vec<Command>| match &c.act {
+        Act::Cmds(v) => cmds.extend(v.iter().cloned()),
+        Act::Id(id) => cmds.extend(s.command_for(id)),
+        _ => {}
+    };
+    let step = |ui: &mut egui::Ui, c: &Choice, cmds: &mut Vec<Command>| {
+        let r = ui.add(egui::Button::new(&c.label).small());
+        crate::panels::read_as(ui, &r, &c.tip);
+        if r.on_hover_text(&c.tip).clicked() {
+            act(c, cmds);
+        }
+    };
+    ui.spacing_mut().item_spacing.x = 3.0;
+    if let Some(c) = fm.actions.first() {
+        step(ui, c, &mut cmds);
+    }
+    if let Some(ty) = fm.typed.first() {
+        let id = egui::Id::unique(("lane-height", salt));
+        let shown = ty.value.clone().unwrap_or_default();
+        let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| shown.clone());
+        ui.label(RichText::new(ty.suffix).weak());
+        let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(34.0));
+        crate::panels::read_as(ui, &r, &ty.label);
+        if r.changed() {
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+        }
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            if text.trim() != shown {
+                cmds.extend(s.typed_command(ty.edit, &text));
+            }
+        }
+    }
+    if let Some(c) = fm.actions.get(1) {
+        step(ui, c, &mut cmds);
+    }
+    for c in &fm.choices {
+        let r = ui.add(egui::Button::selectable(c.on, &c.label).small());
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, c.on, &c.label));
+        if r.on_hover_text(&c.tip).clicked() {
+            act(c, &mut cmds);
+        }
+    }
+    cmds
 }
 
 /// The arrangements to choose from: the app's, those kept, the one there is kept by a name.

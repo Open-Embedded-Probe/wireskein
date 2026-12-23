@@ -492,6 +492,8 @@ fn screen(s: &Session) -> Value {
         "ribbon": s.ribbon(),
         "ribbon_marked": s.ribbon_marked().map(|(tab, text)| json!({"tab": tab, "text": text})),
         "fields": s.field_models(s.screen.tab),
+        // the lanes' height as the line over a waveform shows it (the "View" tab's field: one model)
+        "lane_height": s.lane_height(),
         "result_line": s.result_line(),
         "lane_marks": if recorded { s.lane_marks(&table) } else { vec![] },
         "chan_bulk": s.chan_bulk(),
@@ -533,6 +535,8 @@ pub fn state(s: &Session) -> Value {
         "layout": s.layout,
         "views": s.views.iter().map(|v| json!({
             "id": v.id.0, "linked": v.linked, "follow": v.follow, "back": v.back.len(), "focus": v.id == s.focus,
+            // the ticks at its edges (what a zoom kept in place is read from them)
+            "t0": v.vp.t0, "t1": v.vp.t1(),
         })).collect::<Vec<_>>(),
         "time_base": time_base(s.time_base),
         "markers": markers(s),

@@ -1044,7 +1044,20 @@ impl Session {
     /// The command a key calls, in the session's context.
     pub fn command_for_key(&self, k: &command::KeyChord) -> Option<Command> {
         let id = self.keymap.lookup(k)?;
-        self.command_for(&id.0)
+        let c = self.command_for(&id.0)?;
+        // the zoom by its key, the pointer over the waveform: about the pointer, as the wheel's (`ZoomAt`). A
+        // button's (`ZoomIn` / `ZoomOut` as they are) keeps the view's left edge (docs/design.md §6)
+        let factor = match c {
+            Command::ZoomIn => 2.0,
+            Command::ZoomOut => 0.5,
+            _ => return Some(c),
+        };
+        let v = self.view().vp;
+        let x = self.hover.map(|h| v.x_of(h.0)).filter(|x| (0.0..=v.width).contains(x));
+        Some(match x {
+            Some(x) => Command::ZoomAt { x, factor },
+            None => c,
+        })
     }
 
     /// The tick a command at "here" means: the pointer, else the focused view's centre.
@@ -3808,13 +3821,10 @@ impl Session {
 
             C::ZoomIn | C::ZoomOut => {
                 let v = self.view().vp;
+                // about the view's left edge: what was at the left stays there, whatever the pointer was over
+                // last (the pointer's place is `ZoomAt`'s: the wheel, a pinch, the key over the waveform)
                 let f = if matches!(cmd, C::ZoomIn) { 2.0 } else { 0.5 };
-                let x = self
-                    .hover
-                    .map(|h| v.x_of(h.0))
-                    .filter(|x| (0.0..=v.width).contains(x))
-                    .unwrap_or(v.width / 2.0);
-                self.set_view(v.zoomed(f, x), false);
+                self.set_view(v.zoomed(f, 0.0), false);
             }
             C::ZoomAt { x, factor } => {
                 let v = self.view().vp;

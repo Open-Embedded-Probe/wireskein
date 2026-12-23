@@ -7,6 +7,7 @@ import { For, Show, createSignal, onSettled } from 'solid-js';
 import { addWave, cmd, dark, perf, pointer, requestDraw, runId, setLastError, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, LanesMore, Text } from './protocol';
+import { LaneHeight } from './laneheight';
 import { showMenu } from './menu';
 import { download } from './files';
 import { screenshot } from './shot';
@@ -370,16 +371,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           {t('ui.linked')}
         </label>
         <button title={t('view.back')} disabled={!view()?.back} onClick={() => cmd({ FocusView: id }).then(() => cmd('ViewBack'))}>↶</button>
-        <button title={t('view.zoom_out')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomOut'))}>−</button>
-        <button title={t('view.zoom_in')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomIn'))}>+</button>
+        <button data-zoom="out" title={t('view.zoom_out')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomOut'))}>−</button>
+        <button data-zoom="in" title={t('view.zoom_in')} onClick={() => cmd({ FocusView: id }).then(() => cmd('ZoomIn'))}>+</button>
         <button title={t('view.fit')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Fit'))}>⤢</button>
         <span class="dim small">{t('ui.lanes')}</span>
-        <button title={t('view.lanes_shorter')} onClick={() => runIdHere('view.lanes_shorter')}>−</button>
-        <button title={t('view.lanes_taller')} onClick={() => runIdHere('view.lanes_taller')}>+</button>
-        <Show when={st()?.layout?.lane_scale != null}>
-          <span class="dim small">×{Number(st()?.layout?.lane_scale).toFixed(2)}</span>
-          <button title={t('view.lanes_fit')} onClick={() => runIdHere('view.lanes_fit')}>{t('ui.lanes_fit')}</button>
-        </Show>
+        <LaneHeight />
         <Show when={(st()?.doc?.analog ?? []).length > 0 || (st()?.doc?.lines ?? []).length > 0}>
           <button data-autoset title={t('view.autoset')} onClick={() => cmd({ FocusView: id }).then(() => cmd('Autoset'))}>
             ≈

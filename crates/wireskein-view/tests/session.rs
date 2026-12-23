@@ -2418,3 +2418,38 @@ fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
     let v = serde_json::to_value(&s.layout).unwrap();
     assert!(v["channels"][1].get("glitch_s").is_none());
 }
+
+#[test]
+fn a_button_zooms_about_the_left_edge_and_a_key_about_the_pointer() {
+    let mut s = open(clock_and_glitch());
+    s.apply(Command::ShowRange {
+        t0: 4000.0,
+        t1: 6000.0,
+    }).unwrap();
+    let left = s.view().vp.t0;
+    let tpp = s.view().vp.tpp;
+    // the pointer was over the waveform last (nothing took it away): a button's zoom keeps the left edge all the same
+    s.apply(Command::Hover {
+        t: 5500.0,
+        line: Some(0),
+    })
+    .unwrap();
+    s.apply(Command::ZoomIn).unwrap();
+    assert!((s.view().vp.t0 - left).abs() < 1e-6, "{} {left}", s.view().vp.t0);
+    assert!((s.view().vp.tpp - tpp / 2.0).abs() < 1e-9);
+    s.apply(Command::ZoomOut).unwrap();
+    assert!((s.view().vp.t0 - left).abs() < 1e-6 && (s.view().vp.tpp - tpp).abs() < 1e-9);
+    // by its id (the ribbon, the menus, the palette): the same command
+    assert_eq!(s.command_for("view.zoom_in"), Some(Command::ZoomIn));
+    // by its key with the pointer over the waveform: about the pointer, as the wheel's
+    let key = wireskein_view::KeyChord::parse("=").unwrap();
+    let x = s.view().vp.x_of(5500.0);
+    assert_eq!(s.command_for_key(&key), Some(Command::ZoomAt { x, factor: 2.0 }));
+    s.apply(s.command_for_key(&key).unwrap()).unwrap();
+    assert!((s.view().vp.x_of(5500.0) - x).abs() < 0.01);
+    // the pointer gone from the waveform: the key's zoom is the button's
+    s.apply(Command::HoverEnd).unwrap();
+    assert_eq!(s.command_for_key(&key), Some(Command::ZoomIn));
+    let key = wireskein_view::KeyChord::parse("-").unwrap();
+    assert_eq!(s.command_for_key(&key), Some(Command::ZoomOut));
+}

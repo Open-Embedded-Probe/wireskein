@@ -252,6 +252,16 @@ impl Session {
             "Digitise" => edit(ChanEdit::Digitise(s)),
             "Height" => edit(ChanEdit::Height(text.trim().parse::<f32>().ok()?.clamp(8.0, 600.0))),
             "Color" => edit(ChanEdit::Color(crate::layout::Rgba::from_hex(text.trim())?)),
+            // (typed as it is shown: "1.5", "×1.5", "1.5 ×")
+            "LaneScale" => Command::SetLaneScale {
+                scale: Some(
+                    text.trim()
+                        .trim_matches(|c: char| c == '×' || c == 'x' || c.is_whitespace())
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|k| k.is_finite() && *k > 0.0)?,
+                ),
+            },
             "CsvEvery" => Command::SetCsvEvery { every: s },
             "AnnLayers" => Command::SetAnnLayers(text.trim().parse::<usize>().ok()?.min(8)),
             _ => return None,
@@ -702,15 +712,27 @@ impl Session {
                 m.typed
                     .push(typed("CsvEvery", t("ui.csv_every"), Some(&cur), "1 ms", true));
             }
+            // lower, the scale now (typed: set by hand), taller, and "Auto" shown pressed while the lanes are
+            // fitted to the view's height: the field stays where it is and says the scale the fitting came to,
+            // so nothing beside it moves when "Auto" is chosen (docs/design.md §6)
             Field::LaneScale => {
-                m.choices.push(Choice::cmd(
-                    t("rb.lanes_fit"),
-                    self.layout.lane_scale.is_none(),
-                    Command::SetLaneScale { scale: None },
-                ));
-                for id in ["view.lanes_taller", "view.lanes_shorter"] {
-                    m.actions.push(self.by_id(id, false));
+                use crate::layout::{LANE_MAX, LANE_MIN};
+                let auto = self.layout.lane_scale.is_none();
+                let now = format!("{:.2}", self.layout.scale());
+                let mut ty = typed("LaneScale", t("ui.lanes"), Some(&now), &now, true);
+                ty.number = Some((LANE_MIN, LANE_MAX));
+                ty.suffix = "×";
+                m.typed.push(ty);
+                m.value = Some(now);
+                for (glyph, id) in [("−", "view.lanes_shorter"), ("+", "view.lanes_taller")] {
+                    let key = self.key_text(id);
+                    let tip = format!("{} {key}", self.cmd_label(id));
+                    m.actions.push(Choice::new(glyph, false, Act::Id(id)).tip(tip.trim()));
                 }
+                m.choices.push(
+                    Choice::cmd(t("ui.lanes_fit"), auto, Command::SetLaneScale { scale: None })
+                        .tip(t("tip.lanes_auto")),
+                );
             }
             Field::Bands => {
                 m.shape = Shape::Menu;
@@ -742,6 +764,19 @@ impl Session {
             }
         }
         m
+    }
+
+    /// The lanes' height as the line over a waveform and the "View" tab show it (`Field::LaneScale`): one model
+    /// for both.
+    pub fn lane_height(&self) -> FieldModel {
+        self.field_model(
+            Field::LaneScale,
+            &FieldCx {
+                quick: vec![],
+                table: None,
+                bulk: None,
+            },
+        )
     }
 
     /// Every field of a band, in the band's order (a field said once), each with its model.
@@ -816,6 +851,28 @@ mod tests {
         assert_eq!(m.choices.len(), GOTO.len());
         let m = s.field_model(Field::Bands, &cx);
         assert_eq!(m.checks.len(), 3);
+        // the lanes' height: the field is there fitted or not, with the scale now; "Auto" is on while fitted, and
+        // a scale typed or a step leaves it
+        let m = s.lane_height();
+        assert_eq!(m.typed[0].value.as_deref(), Some("1.00"));
+        assert!(m.choices[0].on && m.actions.len() == 2);
+        s.layout.fit_scale = 1.75;
+        let m = s.lane_height();
+        assert_eq!(m.typed[0].value.as_deref(), Some("1.75"));
+        assert!(m.choices[0].on);
+        s.apply(s.typed_command("LaneScale", "×2").unwrap()).unwrap();
+        let m = s.lane_height();
+        assert_eq!((m.typed[0].value.as_deref(), m.choices[0].on), (Some("2.00"), false));
+        assert_eq!(m.typed.len(), 1);
+        let Act::Cmds(c) = m.choices[0].act.clone() else { panic!() };
+        s.apply(c[0].clone()).unwrap();
+        let m = s.lane_height();
+        assert_eq!((m.typed[0].value.as_deref(), m.choices[0].on), (Some("1.75"), true));
+        // a step from the fitted scale leaves "Auto" at the scale next to it
+        s.apply(s.command_for("view.lanes_taller").unwrap()).unwrap();
+        assert!(!s.lane_height().choices[0].on && s.layout.lane_scale == Some(1.75 * 1.25));
+        s.apply(Command::SetLaneScale { scale: None }).unwrap();
+        assert_eq!(s.typed_command("LaneScale", "tall"), None);
         // a number typed where one is wanted, and what is no number
         assert_eq!(s.typed_command("AnnLayers", "5"), Some(Command::SetAnnLayers(5)));
         assert_eq!(s.typed_command("AnnLayers", "many"), None);

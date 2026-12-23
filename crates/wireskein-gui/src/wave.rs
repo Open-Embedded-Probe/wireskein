@@ -417,26 +417,10 @@ fn bar(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             cmds.push(Command::ViewBack);
         }
         ui.separator();
-        // the lanes' height: lower, taller, fitted to the view (its scale shown while set by hand)
-        let fitted = s.layout.lane_scale.is_none();
+        // the lanes' height: lower, the scale now, taller, "Auto" (pressed while fitted to the view): the field is
+        // there fitted or not, so the line does not change its width (`ribbon::lane_height_ui`, the band's too)
         ui.label(egui::RichText::new(tr("ui.lanes")).color(cx.u.pal.dim));
-        for (glyph, id) in [("−", "view.lanes_shorter"), ("+", "view.lanes_taller")] {
-            if ui.small_button(glyph).on_hover_text(key(id)).clicked()
-                && let Some(c) = s.command_for(id)
-            {
-                cmds.push(c);
-            }
-        }
-        if ui
-            .add(egui::Button::selectable(fitted, tr("ui.lanes_fit")).small())
-            .on_hover_text(key("view.lanes_fit"))
-            .clicked()
-        {
-            cmds.push(Command::SetLaneScale { scale: None });
-        }
-        if let Some(k) = s.layout.lane_scale {
-            ui.label(egui::RichText::new(format!("×{k:.2}")).color(cx.u.pal.dim).small());
-        }
+        cmds.extend(crate::ribbon::lane_height_ui(ui, s, "bar"));
         ui.separator();
         let tb = s.time_base;
         let name = |b: TimeBase| match b {

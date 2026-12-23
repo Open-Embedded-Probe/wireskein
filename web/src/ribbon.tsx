@@ -13,6 +13,7 @@ import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'so
 import { cmd, fitBand, runId, st, t, typed, type Fit } from './core';
 import { arrange, deleteSaved, keepArrangement, layoutNames } from './dock';
 import { PANELS, type Single } from './kinds';
+import { LaneHeight } from './laneheight';
 import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { ChannelGrid } from './start';
@@ -564,6 +565,8 @@ function FieldView(p: { m: Model; label: string; enabled: boolean; pid: string; 
             </div>
           </>
         );
+      case 'lane_scale':
+        return <LaneHeight ghost={p.ghost} />;
       case 'headline':
         return (
           <div class="rheadline" data-level={m().level ?? 'dim'}>

@@ -1503,6 +1503,28 @@ input.mixed {
 .rtyped input.num {
   width: 5.5em;
 }
+/* the lanes' height (laneheight.tsx): − value + Auto; the value's field has a width of its own, so the row is as
+   wide fitted as set by hand */
+.lane-height {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.lane-height .lh-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.lane-height input.num {
+  width: 5ch;
+  box-sizing: content-box;
+  text-align: center;
+  padding: 2px 3px;
+}
+.lane-height .lh-auto.on {
+  background: var(--on);
+}
 /* a group folded: its caption and its value now */
 .rfold-box,
 .rmore-box {
@@ -2302,18 +2324,19 @@ p {
   height: auto;
   background: none;
 }
-.folded {
+/* (a part folded in a panel: look.tsx's `Folded`; the ribbon's own `folded` is not this) */
+details.folded {
   margin-top: 12px;
   border-top: 1px solid var(--line);
 }
-.folded > summary {
+details.folded > summary {
   padding: 7px 0;
   cursor: pointer;
 }
-.folded .what {
+details.folded .what {
   margin-left: 8px;
 }
-.folded > .in {
+details.folded > .in {
   padding: 0 0 6px 4px;
 }
 /* a field: its name, and the field in the rest */

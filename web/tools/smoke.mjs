@@ -1230,8 +1230,15 @@ process.on('uncaughtException', (e) => {
   await S(() => window.__wsk.cmd({ SetRadix: 'Hex' }));
   // folded: only the tabs; a tab pressed unfolds the band at it (the waveform moves down: the band is not laid over
   // it), the tab shown pressed again folds it, another tab is switched to with the band open
+  const tabsTop = () => S(() => ({ tabs: document.querySelector('.rtabs').getBoundingClientRect().top, top: document.querySelector('.top').getBoundingClientRect().bottom }));
+  const openTop = await tabsTop();
   await press('[data-ribbon-fold]');
   check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: folded to its tabs');
+  {
+    // the tabs' row stands where it stood: nothing over it moves with the band
+    const foldTop = await tabsTop();
+    check(Math.abs(foldTop.tabs - openTop.tabs) < 0.5 && Math.abs(foldTop.top - openTop.top) < 0.5, `ribbon: the tabs' row at the same place folded and open (${JSON.stringify(openTop)} / ${JSON.stringify(foldTop)})`);
+  }
   {
     const top = () => S(() => document.querySelector('.canvas-box').getBoundingClientRect().top);
     const foldedTop = await top();
@@ -1250,6 +1257,49 @@ process.on('uncaughtException', (e) => {
   }
   await press('[data-ribbon-fold]');
   check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('.band')))), 'ribbon: open again');
+  // a zoom by a button keeps the view's left edge (docs/design.md §6): the tick at the left is the same after "+"
+  // on the line over the waveform, and after "Zoom in" on the "View" tab, whatever the pointer was over last
+  {
+    const view = () => S(() => { const v = window.__wsk.state().views.find((v) => v.focus) ?? window.__wsk.state().views[0]; return { t0: v.t0, span: v.t1 - v.t0 }; });
+    await S(() => window.__wsk.cmd('Fit'));
+    await S(() => window.__wsk.cmd({ ZoomAt: { x: 300, factor: 4 } }));
+    const box = await S(() => { const r = document.querySelector('.canvas-box').getBoundingClientRect(); return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }; });
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.move(box.x + 3, box.y);
+    const v0 = await view();
+    await S(() => document.querySelector('.wave .bar [data-zoom="in"]').click());
+    check(await until(async () => { const v = await view(); return Math.abs(v.span - v0.span / 2) < v0.span * 0.01 && Math.abs(v.t0 - v0.t0) < v0.span * 0.002; }, 4000), `zoom: "+" on the line over the waveform keeps the left edge (${JSON.stringify(v0)} -> ${JSON.stringify(await view())})`);
+    await S(() => document.querySelector('.wave .bar [data-zoom="out"]').click());
+    check(await until(async () => { const v = await view(); return Math.abs(v.span - v0.span) < v0.span * 0.01 && Math.abs(v.t0 - v0.t0) < v0.span * 0.002; }, 4000), `zoom: "−" too (${JSON.stringify(await view())})`);
+    await ribbonTab(page, 'view');
+    check(await bandPress(page, '[data-cmd="view.zoom_in"]'), 'zoom: "Zoom in" on the View tab');
+    check(await until(async () => { const v = await view(); return Math.abs(v.span - v0.span / 2) < v0.span * 0.01 && Math.abs(v.t0 - v0.t0) < v0.span * 0.002; }, 4000), `zoom: the View tab's button keeps the left edge (${JSON.stringify(await view())})`);
+    await page.keyboard.press('Escape');
+    await S(() => window.__wsk.cmd('Fit'));
+  }
+  // the lanes' height (docs/design.md §6): "Auto" leaves the field where it is, with the scale it came to, and the
+  // line over the waveform as wide as it was; a value typed or a step leaves "Auto"
+  {
+    const lh = () => S(() => { const g = document.querySelector('.wave .bar [data-lane-height]'); const b = document.querySelector('.wave .bar'); return g && { mode: g.dataset.laneHeight, value: g.querySelector('[data-lanes="value"]')?.value ?? null, w: g.getBoundingClientRect().width, right: [...b.children].filter((e) => !e.classList.contains('grow')).map((e) => Math.round(e.getBoundingClientRect().left)).join(), scale: window.__wsk.state().layout.lane_scale ?? null }; });
+    await S(() => window.__wsk.cmd({ SetLaneScale: { scale: null } }));
+    check(await until(async () => (await lh())?.mode === 'auto'), 'lanes: fitted to the view at first ("Auto" pressed)');
+    const auto = await lh();
+    check(!!auto.value && auto.scale === null && (await S(() => document.querySelector('.wave .bar [data-lanes="auto"]').getAttribute('aria-pressed'))) === 'true', `lanes: fitted, the field is there with the scale it came to (${JSON.stringify(auto)})`);
+    await S(() => document.querySelector('.wave .bar [data-lanes="taller"]').click());
+    check(await until(async () => { const l = await lh(); return l.mode === 'hand' && l.scale !== null; }), 'lanes: a step leaves "Auto"');
+    const hand = await lh();
+    check(Math.abs(hand.w - auto.w) < 1 && hand.right === auto.right, `lanes: the line over the waveform is as wide set by hand as fitted (${JSON.stringify(auto)} / ${JSON.stringify(hand)})`);
+    await S(() => { const i = document.querySelector('.wave .bar [data-lanes="value"]'); i.value = '1.5'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+    check(await until(async () => (await lh()).scale === 1.5), `lanes: a value typed is the scale (${JSON.stringify(await lh())})`);
+    await S(() => document.querySelector('.wave .bar [data-lanes="auto"]').click());
+    check(await until(async () => { const l = await lh(); return l.mode === 'auto' && l.scale === null && !!l.value; }), 'lanes: "Auto" again, the field still there');
+    const again = await lh();
+    check(Math.abs(again.w - auto.w) < 1 && again.right === auto.right, `lanes: and nothing beside it moved (${JSON.stringify(again)})`);
+    // the "View" tab's is the same control
+    await ribbonTab(page, 'view');
+    check(await onBand(page, '[data-field="lane_scale"] [data-lanes="auto"][aria-pressed="true"]'), 'lanes: the same control on the View tab, "Auto" pressed');
+    await page.keyboard.press('Escape');
+  }
   // the line of results: the headline, the buses as chips, Add a bus and Analyze again
   await until(() => S(() => !window.__wsk.state().busy && document.querySelectorAll('[data-line-bus]').length > 0));
   const line = await S(() => ({ head: document.querySelector('[data-result-line] [data-headline]')?.textContent.trim() ?? '', buses: document.querySelectorAll('[data-line-bus]').length, add: !!document.querySelector('[data-line-add]'), again: !!document.querySelector('[data-line-again]') }));

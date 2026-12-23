@@ -119,7 +119,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.rules", "Rules…", "ルール…"),
     // view
     ("rb.lanes", "Lanes' height", "行の高さ"),
-    ("rb.lanes_fit", "Fit", "合わせる"),
+    (
+        "tip.lanes_auto",
+        "The lanes' height follows the window's: as tall as fits. A value typed or − / + leaves it",
+        "行の高さを窓の高さに合わせて自動で決めます。値を入れるか − / + を押すと自動をやめます",
+    ),
     ("rb.taller", "Taller", "高く"),
     ("rb.lower", "Lower", "低く"),
     // the start
