@@ -129,6 +129,11 @@ pub struct Screen {
     pub bottom: Bottom,
     /// the lists below shown (false: folded to their head)
     pub bottom_open: bool,
+    /// the tools opened among the lists below, by their panels' names ("stats", "periods"), in the order they were
+    /// opened: one is there from the press of its button (`ScreenCmd::Bottom` of a tool) until it is closed
+    /// (`ScreenCmd::CloseTool`), and nothing else brings it back. Every frontend draws these tabs and no others, so
+    /// one closed stays closed whatever the frontend does next (a tab of the app changed, its panels made again)
+    pub tools: Vec<String>,
     /// the card of the channels chosen open at their lane's label (`Session::chan_card`); not kept from one run
     /// to the next
     #[serde(skip_deserializing)]
@@ -142,6 +147,7 @@ impl Default for Screen {
             folded: false,
             bottom: Bottom::Results,
             bottom_open: true,
+            tools: vec![],
             card: false,
         }
     }
@@ -157,9 +163,11 @@ pub enum ScreenCmd {
     Press(RibbonTab),
     /// a tab shown with its band open (a panel dropped from one of its groups asked for)
     Show(RibbonTab),
-    /// one of the lists below brought to the front (and unfolded)
+    /// one of the lists below brought to the front (and unfolded); a tool is opened by it (`Screen::tools`)
     Bottom(Bottom),
     BottomOpen(bool),
+    /// a tool's tab closed (its panel's name): gone from `Screen::tools`; where it was in front, the results are
+    CloseTool(String),
     /// the card of the channels chosen opened at their lane's label, or closed
     Card(bool),
 }
@@ -180,10 +188,25 @@ impl Screen {
             }
             ScreenCmd::Show(t) => (self.tab, self.folded) = (t, false),
             ScreenCmd::Bottom(b) => {
+                // (a name that is no tool's - what is chosen as a phone shows it among the lists, a panel that
+                // drops from the band - opens no tab)
+                if let Bottom::Tool(name) = &b
+                    && place_of(name) == Place::Under
+                    && bottom_of(name) == b
+                    && !self.tools.contains(name)
+                {
+                    self.tools.push(name.clone());
+                }
                 self.bottom = b;
                 self.bottom_open = true;
             }
             ScreenCmd::BottomOpen(o) => self.bottom_open = o,
+            ScreenCmd::CloseTool(name) => {
+                self.tools.retain(|t| *t != name);
+                if self.bottom == Bottom::Tool(name) {
+                    self.bottom = Bottom::Results;
+                }
+            }
             ScreenCmd::Card(o) => self.card = o,
         }
     }
@@ -1268,6 +1291,65 @@ mod tests {
         );
     }
 
+    /// A tool below is there from the press of its button until it is closed: closed, nothing but its button brings
+    /// it back, and the one in front after it is the results.
+    #[test]
+    fn a_tool_closed_stays_closed_until_it_is_asked_for() {
+        let mut s = Session::new();
+        let tool = |n: &str| Bottom::Tool(n.to_string());
+        let screen = |s: &mut Session, c: ScreenCmd| s.apply(Command::Screen(c)).unwrap();
+        for n in ["periods", "stats", "periods"] {
+            screen(&mut s, ScreenCmd::Bottom(tool(n)));
+        }
+        assert_eq!(s.screen.tools, ["periods", "stats"], "each once, in the order opened");
+        assert_eq!(s.screen.bottom, tool("periods"));
+        // the one in front closed: gone, the results in front
+        screen(&mut s, ScreenCmd::CloseTool("periods".into()));
+        assert_eq!(
+            (s.screen.tools.clone(), s.screen.bottom.clone()),
+            (vec!["stats".to_string()], Bottom::Results)
+        );
+        // whatever else the screen does, it does not come back
+        for c in [
+            ScreenCmd::Bottom(Bottom::Channels),
+            ScreenCmd::Bottom(Bottom::Results),
+            ScreenCmd::BottomOpen(false),
+            ScreenCmd::BottomOpen(true),
+            ScreenCmd::Tab(RibbonTab::Tools),
+            ScreenCmd::Press(RibbonTab::View),
+            ScreenCmd::Bottom(tool("stats")),
+            ScreenCmd::Card(false),
+        ] {
+            screen(&mut s, c);
+            assert_eq!(s.screen.tools, ["stats"]);
+        }
+        // one behind closed: the one in front stays in front
+        screen(&mut s, ScreenCmd::Bottom(tool("delays")));
+        screen(&mut s, ScreenCmd::CloseTool("stats".into()));
+        assert_eq!(
+            (s.screen.tools.clone(), s.screen.bottom.clone()),
+            (vec!["delays".to_string()], tool("delays"))
+        );
+        // its button again: back, at the end
+        screen(&mut s, ScreenCmd::Bottom(tool("stats")));
+        assert_eq!(s.screen.tools, ["delays", "stats"]);
+        // a name that is no tool's opens no tab: a panel that drops from the band, a table that is always there,
+        // what is chosen (a phone shows it among the lists)
+        for n in ["capture", "summary", "channels", "list", "terminal-1", "detail"] {
+            screen(&mut s, ScreenCmd::Bottom(tool(n)));
+        }
+        assert_eq!(s.screen.tools, ["delays", "stats"]);
+        // as JSON, and a screen kept before there were tools in it
+        let j = serde_json::to_string(&Command::Screen(ScreenCmd::CloseTool("stats".into()))).unwrap();
+        assert_eq!(j, r#"{"Screen":{"CloseTool":"stats"}}"#);
+        assert_eq!(
+            serde_json::to_value(&s.screen).unwrap()["tools"],
+            serde_json::json!(["delays", "stats"])
+        );
+        let old: Screen = serde_json::from_str(r#"{"tab":"view","bottom":"results"}"#).unwrap();
+        assert!(old.tools.is_empty());
+    }
+
     #[test]
     fn the_screen_s_state_is_changed_by_commands() {
         let mut s = Session::new();
@@ -1285,6 +1367,7 @@ mod tests {
                 folded: true,
                 bottom: Bottom::Tool("stats".into()),
                 bottom_open: true,
+                tools: vec!["stats".into()],
                 card: false
             }
         );

@@ -9,7 +9,7 @@ import { openRunCapture, pickReference, runProgress } from './files';
 import { capture } from './capture';
 import { SetupPanel, fmtRate } from './start';
 import { Acts, Hint, Item, Said, Title, levelDot, type Level } from './look';
-import { openTerminal, setUnfoldOptional, shell, showPanel, type Kind } from './screen';
+import { openTerminal, openTools, setUnfoldOptional, showPanel, type Kind } from './screen';
 import { gpuInfo } from './gpu';
 import { pickDefinitions, removeDefinitions } from './defs';
 import { draftText, putDraft, removeDraft } from './drafts';
@@ -1167,7 +1167,7 @@ export function ToolsPanel() {
             <h4>{t(head)}</h4>
             <Show when={!none(head)} fallback={<Hint>{t('tools.no_analog')}</Hint>}>
               <For each={tools}>
-                {([k, about]) => <Item data={{ 'data-tool': k }} name={t(`panel.${k}`)} detail={t(about)} on={shell().tools.includes(k)} onClick={() => showPanel(k)} />}
+                {([k, about]) => <Item data={{ 'data-tool': k }} name={t(`panel.${k}`)} detail={t(about)} on={openTools().includes(k)} onClick={() => showPanel(k)} />}
               </For>
             </Show>
           </>

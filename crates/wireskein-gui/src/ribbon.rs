@@ -390,7 +390,7 @@ pub(crate) fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) ->
             };
             let on = match at {
                 PanelPlace::Drop => cx.t.shell.drop.as_ref() == Some(&tab),
-                PanelPlace::Below => cx.t.shell.tools.contains(&tab),
+                PanelPlace::Below => crate::shell::tools_open(cx.s).contains(&tab),
                 PanelPlace::Settings => false,
             };
             let r = said(ui.add_enabled(it.enabled, egui::Button::selectable(on, &it.label)), it);

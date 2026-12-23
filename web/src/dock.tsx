@@ -14,7 +14,7 @@ import { ListPanel, listForPanel, listShown } from './list';
 import { TerminalPanel, termForPanel } from './terminal';
 import { cmd, dark, st, t } from './core';
 import { PANELS, type Single } from './kinds';
-import { KINDS, TITLE, coreScreen, fixed, fixedAgain, fixedKept, keep, keptDock, preset, setDock, setDockFront, setFixed, shell, sizes, type Kind } from './screen';
+import { KINDS, TITLE, coreScreen, fixed, fixedAgain, fixedKept, keep, keptDock, openTools, preset, setDock, setDockFront, setFixed, shell, sizes, type Kind } from './screen';
 import dockviewCss from 'virtual:dockview-css';
 import { watchTouch } from './touch';
 
@@ -137,7 +137,7 @@ function asFixed() {
   for (const l of lists.slice(1)) addPanel('list', { list: l }, { referenceGroup: under.group });
   for (const k of ['channels', 'claims'] as const) addPanel(k, {}, { referenceGroup: under.group });
   for (const x of ids('terminals')) addPanel('terminal', { term: x }, { referenceGroup: under.group });
-  for (const k of sh.tools) addPanel(k, {}, { referenceGroup: under.group });
+  for (const k of openTools()) addPanel(k, {}, { referenceGroup: under.group });
   let last = first;
   for (const v of views.slice(1)) last = addPanel('wave', { view: v }, { referencePanel: last.id, direction: 'below' })!;
   side.group.api.setSize({ width: Math.min(SIDE_W, w * 0.5) });

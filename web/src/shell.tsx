@@ -19,7 +19,7 @@ import { Settings } from './prefs';
 import { ChanCard } from './chancard';
 import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
-import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
+import { SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTools, phone, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
 import { TerminalPanel } from './terminal';
 import { sideScroll, watchTouch } from './touch';
 import { WavePanel } from './wave';
@@ -117,8 +117,8 @@ function Under() {
   // (a terminal that is a results list's text view is drawn in its list, not as a panel of its own)
   const terms = () => ((st()?.terminals ?? []) as { id: number; of_list: number | null }[]).filter((x) => x.of_list == null).map((x) => x.id);
   // what was read first (the results, the text views opened beside them), then the two tables of settings, then the
-  // tools opened
-  const all = () => [...lists().map((l) => `list-${l}`), ...terms().map((x) => `terminal-${x}`), 'channels', 'claims', ...shell().tools, ...(phone() && has() ? ['detail'] : [])];
+  // tools opened: the core's (`screen.tools`), so one closed is there again only when its button is pressed
+  const all = () => [...lists().map((l) => `list-${l}`), ...terms().map((x) => `terminal-${x}`), 'channels', 'claims', ...openTools(), ...(phone() && has() ? ['detail'] : [])];
   /** What the core says of a list below (`state.bottoms`): its name, what it is, whether it is a table of settings,
    * and the line it says while it has nothing to show. */
   const said = (k: string): { name: string; tip: string; settings: boolean; help: string } | undefined => {
@@ -135,18 +135,9 @@ function Under() {
     if (!has() && !(want && a.includes(want) && !/^(list-|claims)/.test(want))) return 'channels';
     return want && a.includes(want) ? want : a[0];
   };
-  // a tool brought to the front by a command (the palette, the automation API): among those opened
-  createEffect(
-    () => JSON.stringify(coreScreen().bottom),
-    (j) => {
-      const b = JSON.parse(j);
-      const k = typeof b === 'object' ? (b.tool as Kind) : null;
-      if (k && KINDS.includes(k) && place(k).at === 'under' && k !== 'channels' && k !== 'claims' && !shell().tools.includes(k)) change((s) => (s.tools = [...s.tools, k]));
-    },
-  );
   const open = () => coreScreen().bottom_open;
-  const isTool = () => !/^(list|terminal|detail|channels|claims)/.test(front() ?? '');
-  const share = () => (isTool() ? sizes().tool : sizes().list);
+  // one height whatever is in front (`Sizes`): a tab opened or changed never moves the waveform
+  const share = () => sizes().list;
   const nameOf = (k: string) => {
     const [kind, id] = k.split('-');
     const n = kind === 'list' ? lists() : kind === 'terminal' ? terms() : [];
@@ -162,10 +153,8 @@ function Under() {
     const [kind, id] = k.split('-');
     if (kind === 'list') void cmd({ CloseList: Number(id) });
     else if (kind === 'terminal') void cmd({ CloseTerminal: Number(id) });
-    else {
-      change((s) => (s.tools = s.tools.filter((x) => x !== k)));
-      if (front() === k) void screenCmd({ Bottom: 'results' });
-    }
+    // (a tool: closed in the core, which brings the results to the front where it was in front)
+    else void screenCmd({ CloseTool: k });
   };
   const goes = (k: string) => (k.startsWith('list-') ? lists().length > 1 : !['detail', 'channels', 'claims'].includes(k));
   const can = (k: string) => has() || !/^(list-|claims)/.test(k);
@@ -234,9 +223,9 @@ function Under() {
           begin={() => document.querySelector<HTMLElement>('.under')?.offsetHeight ?? 0}
           to={(h, d) => {
             const mid = document.querySelector<HTMLElement>('.mid')?.offsetHeight ?? 1;
-            setSizes({ [isTool() ? 'tool' : 'list']: (h - d) / mid });
+            setSizes({ list: (h - d) / mid });
           }}
-          reset={() => setSizes(isTool() ? { tool: SIZES.tool } : { list: SIZES.list })}
+          reset={() => setSizes({ list: SIZES.list })}
         />
       </Show>
       <section class={['under', { shut: !open() }]} style={{ '--h': `${share() * 100}%` }} data-under-front={front()}>

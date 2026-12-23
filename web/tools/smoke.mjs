@@ -1878,6 +1878,43 @@ process.on('uncaughtException', (e) => {
   await until(() => S(() => !!document.querySelector('button[data-pattern-next]')));
   await S(() => document.querySelector('button[data-pattern-next]').click());
   check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.pattern?.cur))), 'tools: the next hit shown');
+  // the tools' tabs below: one height whichever is in front, and one closed stays closed until it is asked for again
+  {
+    const underH = () => S(() => Math.round(document.querySelector('section.under')?.getBoundingClientRect().height ?? 0));
+    const tabsNow = () => S(() => [...document.querySelectorAll('.under-tabs [data-under]')].map((e) => e.dataset.under));
+    const front = (k) => until(() => S((q) => document.querySelector('section.under')?.dataset.underFront === q, k));
+    const hs = [];
+    for (const k of ['results', 'stats', 'periods', 'pattern', 'channels', 'claims', 'periods']) {
+      if (k === 'results') await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
+      else await S((q) => document.querySelector(`.under-tabs [data-under="${q}"]`)?.click(), k);
+      if (k === 'results') await until(() => S(() => !!document.querySelector('[data-upanel^="list-"].front')));
+      else await front(k);
+      await new Promise((r) => setTimeout(r, 120));
+      hs.push(await underH());
+    }
+    check(hs[0] > 40 && hs.every((h) => Math.abs(h - hs[0]) <= 1), `below: one height whichever tab is in front (${hs.join(', ')})`);
+    // periods is in front: closed, the lists come forward and the height stays
+    await S(() => document.querySelector('[data-under-close="periods"]')?.click());
+    check(await until(async () => !(await tabsNow()).includes('periods') && !(await S(() => window.__wsk.state().screen.tools)).includes('periods')), 'below: a tool closed is gone from the tabs and from the state');
+    const afterClose = await S(() => window.__wsk.state().screen.bottom);
+    check(afterClose === 'results', `below: the results come forward in its place (${JSON.stringify(afterClose)})`);
+    // other tabs pressed, the area folded and opened, the fixed arrangement left and come back to: still closed
+    for (const k of ['stats', 'channels', 'pattern']) {
+      await S((q) => document.querySelector(`.under-tabs [data-under="${q}"]`)?.click(), k);
+      await front(k);
+    }
+    await S(() => document.querySelector('[data-under-toggle]')?.click());
+    await until(() => S(() => !!document.querySelector('section.under.shut')));
+    await S(() => document.querySelector('[data-under-toggle]')?.click());
+    await until(() => S(() => !document.querySelector('section.under.shut') && !!document.querySelector('section.under')));
+    await new Promise((r) => setTimeout(r, 200));
+    const still = await tabsNow();
+    check(!still.includes('periods') && still.includes('stats') && still.includes('pattern'), `below: it stays closed, the others stay (${still})`);
+    check(Math.abs((await underH()) - hs[0]) <= 1, `below: the height as it was (${await underH()} / ${hs[0]})`);
+    // asked for again: back, in front, the same height
+    await S(() => window.__wsk.showPanel('periods'));
+    check((await front('periods')) && (await tabsNow()).includes('periods') && Math.abs((await underH()) - hs[0]) <= 1, 'below: asked for again it is back, the height the same');
+  }
   // a span typed in the view's bar: a quarter of the recording to a half of it (in seconds), Enter
   const before = await S(() => window.__wsk.state().tools.spans[0].text);
   const span = await S(() => {

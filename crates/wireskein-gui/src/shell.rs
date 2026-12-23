@@ -73,8 +73,8 @@ pub fn place(t: &Tab) -> Place {
 pub struct Shell {
     /// the settings shown in place of the rest
     pub settings: Option<crate::prefs::Page>,
-    /// the tools opened under the waveform, and the panel of those there in front (None: the first list)
-    pub tools: Vec<Tab>,
+    /// the panel in front under the waveform among several of a kind (None: the first list). The tools opened
+    /// there are the session's (`Screen::tools`, `tools_open`): one closed stays closed until asked for again
     pub under: Option<Tab>,
     /// the session's list in front as last seen here (another: changed by a command, followed)
     pub bottom_seen: Bottom,
@@ -108,7 +108,6 @@ impl Default for Shell {
     fn default() -> Self {
         Shell {
             settings: None,
-            tools: vec![],
             under: None,
             bottom_seen: Bottom::Results,
             drop: None,
@@ -122,16 +121,17 @@ impl Default for Shell {
     }
 }
 
-/// How large the parts are, in points; what is under the waveform as shares of the height (a list's and a tool's of
-/// their own: a table and its picture want more than a list). `side`: the arrangement before this one's, kept for
-/// the free arrangement made from this one.
+/// How large the parts are, in points; what is under the waveform as a share of the height - one share whatever is
+/// in front there (a list, a table, a tool), so a tab opened or changed never moves the waveform: the height is the
+/// one set by a drag of the edge, or the first, and what is in front scrolls inside it (a tool had a share of its
+/// own, taller: every tool opened or left made the waveform jump; one kept by that version is read and let go).
+/// `side`: the arrangement before this one's, kept for the free arrangement made from this one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sizes {
     pub side: f32,
     pub detail: f32,
     pub list: f32,
-    pub tool: f32,
 }
 
 impl Default for Sizes {
@@ -140,7 +140,6 @@ impl Default for Sizes {
             side: 334.0,
             detail: 300.0,
             list: 0.31,
-            tool: 0.48,
         }
     }
 }
@@ -181,10 +180,7 @@ pub fn show_in(cx: &mut Ctx, dock: &mut DockState<Tab>, tab: Tab) {
             sh.drop = Some(tab);
         }
         Place::Under => {
-            if !matches!(tab, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses) && !sh.tools.contains(&tab)
-            {
-                sh.tools.push(tab.clone());
-            }
+            // (a tool is opened by the session: `ScreenCmd::Bottom` of it)
             let b = bottom_of(&tab);
             sh.under = Some(tab);
             sh.bottom_seen = b.clone();
@@ -237,6 +233,18 @@ fn dock_show(dock: &mut DockState<Tab>, tab: Tab) {
     }
 }
 
+/// The tools opened under the waveform (the session's `Screen::tools`), those this app has a panel for.
+pub fn tools_open(s: &Session) -> Vec<Tab> {
+    s.screen
+        .tools
+        .iter()
+        .filter_map(|n| Tab::from_api_name(n))
+        .filter(|t| {
+            place(t) == Place::Under && !matches!(t, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses)
+        })
+        .collect()
+}
+
 /// The panels under the waveform: the lists (not those in windows of their own), the channels' and the buses'
 /// tables, the terminals, the tools opened.
 fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
@@ -256,7 +264,8 @@ fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
     );
     v.push(Tab::Channels);
     v.push(Tab::Buses);
-    v.extend(sh.tools.iter().cloned());
+    let _ = sh;
+    v.extend(tools_open(s));
     v
 }
 
@@ -443,13 +452,7 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
         let b = cx.s.screen.bottom.clone();
         let all = under_tabs(cx.s, &cx.t.shell, &cx.t.os_lists);
         cx.t.shell.under = match &b {
-            Bottom::Tool(name) => Tab::from_api_name(name)
-                .filter(|t| place(t) == Place::Under)
-                .inspect(|t| {
-                    if !cx.t.shell.tools.contains(t) {
-                        cx.t.shell.tools.push(t.clone());
-                    }
-                }),
+            Bottom::Tool(name) => Tab::from_api_name(name).filter(|t| all.contains(t)),
             b => all.into_iter().find(|t| bottom_of(t) == *b),
         };
         cx.t.shell.bottom_seen = b;
@@ -470,11 +473,9 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
     let front = under_front(cx.s, &cx.t.shell, &away);
     let mut waves = mid;
     {
-        let tool =
-            matches!(&front, Some(t) if !matches!(t, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses));
-        let share = if tool { sizes.tool } else { sizes.list };
+        // one height whatever is in front (`Sizes`)
         let h = if cx.s.screen.bottom_open {
-            (mid.height() * share).clamp(110.0, (mid.height() - WAVE_MIN).max(110.0))
+            (mid.height() * sizes.list).clamp(110.0, (mid.height() - WAVE_MIN).max(110.0))
         } else {
             HEAD_H
         };
@@ -489,11 +490,7 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
             let to = |def: f32| if reset { def } else { to };
             // (moved only by a drag: a window made smaller leaves the share as it was)
             if d != 0.0 || reset {
-                if tool {
-                    sizes.tool = to(def.tool);
-                } else {
-                    sizes.list = to(def.list);
-                }
+                sizes.list = to(def.list);
             }
         } else {
             ui.painter()
@@ -642,7 +639,10 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &m
         }
         Some(tab) => {
             closed(cx, &tab);
-            cx.t.shell.tools.retain(|t| *t != tab);
+            // (closed in the session: the results come to the front where it was in front)
+            if let Some(name) = tab.api_name() {
+                cx.run(Command::Screen(ScreenCmd::CloseTool(name)));
+            }
         }
         None => {}
     }

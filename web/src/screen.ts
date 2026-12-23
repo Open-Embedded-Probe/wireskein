@@ -2,8 +2,9 @@
 // app's (crates/wireskein-gui shell.rs). The ribbon's tab, whether its band is folded, which of the lists below is in
 // front and whether they are folded are the core's (`state.screen`, changed by `Screen` commands: the same on the
 // desktop); where a panel is, too (`state.places`: the core's `ribbon::place_of`). A tab's `Shell` keeps what is this
-// frontend's alone: the settings open, the tools opened below, the panel dropped below the band, the band dropped for
-// the moment, the sheet open on a phone. How large the parts are, the theme, the language and whether the
+// frontend's alone: the settings open, the panel dropped below the band, the band dropped for the moment, the sheet
+// open on a phone. The tools opened below are the core's too (`state.screen.tools`): one closed stays closed until
+// its button is pressed again, whatever this page does meanwhile. How large the parts are, the theme, the language and whether the
 // arrangement is fixed are every tab's, kept in this browser. `showPanel` brings any panel forward wherever it
 // belongs, in the fixed arrangement or in the dock of the user's own (dock.tsx, `setDock`).
 
@@ -47,13 +48,17 @@ export interface CoreScreen {
   folded: boolean;
   bottom: Bottom;
   bottom_open: boolean;
+  /** the tools opened among the lists below, by their panels' names, in the order opened (`Screen::tools`) */
+  tools: string[];
   /** the card of the channels chosen is open at their lane's label (`chancard`) */
   card: boolean;
 }
-const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true, card: false };
+const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true, tools: [], card: false };
 export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
 /** A change of the core's part (`Command::Screen`). */
-export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { Card: boolean }) => cmd({ Screen: c } as never);
+export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { CloseTool: string } | { Card: boolean }) => cmd({ Screen: c } as never);
+/** The tools opened among the lists below (the core's `screen.tools`), those this page has a panel for. */
+export const openTools = (): Kind[] => (coreScreen().tools ?? []).filter((k): k is Kind => KINDS.includes(k as Kind) && place(k as Kind).at === 'under' && k !== 'channels' && k !== 'claims' && k !== 'list' && k !== 'terminal');
 /** The list below a panel there is, as the core names it (`ribbon::bottom_of`). */
 export const bottomOf = (k: string): Bottom =>
   k.startsWith('list') ? 'results' : k === 'channels' ? 'channels' : k === 'claims' ? 'buses' : k.startsWith('terminal') ? 'text' : { tool: k };
@@ -62,7 +67,6 @@ export const bottomOf = (k: string): Bottom =>
  * panel's kind; null: the first there is. */
 export interface Shell {
   settings: Page | null;
-  tools: Kind[];
   under: string | null;
   /** the panel dropped below the band from a group, over the waveform, until closed; where along the band */
   drop: Kind | null;
@@ -75,15 +79,17 @@ export interface Shell {
   /** a phone's sheet from below: the group of the band opened from its button (its id) */
   sheet: string | null;
 }
-const newShell = (): Shell => ({ settings: null, tools: [], under: null, drop: null, drop_x: 0, detail_open: true, detail_always: false, jobs: false, sheet: null });
+const newShell = (): Shell => ({ settings: null, under: null, drop: null, drop_x: 0, detail_open: true, detail_always: false, jobs: false, sheet: null });
 
-/** How large the parts are: CSS px, and shares of the height for what is under the waveform (a list's and a tool's). */
+/** How large the parts are: CSS px, and the share of the height for what is under the waveform - one share whatever
+ * is in front there (a list, a table, a tool), so opening or changing a tab never moves the waveform: the height is
+ * the one set by a drag of the edge, or the first, and what is in front scrolls inside it. (A tool had a share of
+ * its own, taller: every tool opened or left made the waveform jump.) */
 export interface Sizes {
   detail: number;
   list: number;
-  tool: number;
 }
-export const SIZES: Sizes = { detail: 300, list: 0.31, tool: 0.48 };
+export const SIZES: Sizes = { detail: 300, list: 0.31 };
 
 export type Theme = 'dark' | 'light' | 'system';
 
@@ -123,7 +129,6 @@ const num = (v: unknown, def: number, lo: number, hi: number) => (typeof v === '
 const sizesOf = (v: Partial<Sizes> | undefined): Sizes => ({
   detail: num(v?.detail, SIZES.detail, 230, 640),
   list: num(v?.list, SIZES.list, 0.1, 0.85),
-  tool: num(v?.tool, SIZES.tool, 0.1, 0.85),
 });
 const [sizesNow, setSizesNow] = createSignal<Sizes>(sizesOf(kept.sizes));
 export const sizes = sizesNow;
@@ -236,10 +241,8 @@ export function showPanel(k: Kind | string, x?: number) {
       case 'under':
         if (kind === 'list') s.under = null;
         else if (kind === 'terminal') s.under = (st()?.terminals ?? []).length ? `terminal-${st().terminals[0].id}` : null;
-        else {
-          if (kind !== 'channels' && kind !== 'claims' && !s.tools.includes(kind)) s.tools = [...s.tools, kind];
-          s.under = kind;
-        }
+        // (a tool is opened by the core: `Screen: { Bottom: { tool } }` below)
+        else s.under = kind;
         s.sheet = null;
         break;
       case 'detail':
@@ -272,7 +275,7 @@ export function panelShown(kind: Kind): boolean {
     case 'drop':
       return s.drop === kind && c.tab === p.of && !c.folded;
     case 'under':
-      return c.bottom_open && s.tools.includes(kind) && s.under === kind;
+      return c.bottom_open && openTools().includes(kind) && typeof c.bottom === 'object' && c.bottom.tool === kind;
     case 'jobs':
       return s.jobs;
     default:
@@ -349,6 +352,7 @@ export async function resetScreen() {
     const settings = s.settings;
     Object.assign(s, newShell(), { settings });
   });
+  for (const k of [...openTools()]) await screenCmd({ CloseTool: k });
   await screenCmd({ Fold: false });
   await screenCmd({ Bottom: 'results' });
   await preset('standard');

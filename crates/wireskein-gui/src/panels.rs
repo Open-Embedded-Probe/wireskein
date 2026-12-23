@@ -1430,7 +1430,7 @@ fn tools_list(ui: &mut egui::Ui, cx: &mut Ctx) {
         }
         for (tab, about) in tools {
             let r = crate::look::Item {
-                on: cx.t.shell.tools.contains(tab),
+                on: crate::shell::tools_open(cx.s).contains(tab),
                 name: tr(cx, tab.text_key()),
                 detail: tr(cx, about),
                 ..Default::default()

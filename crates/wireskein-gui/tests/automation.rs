@@ -183,8 +183,12 @@ fn the_automation_api_end_to_end() {
     // what the API did is the app's: the delays' panel brought forward, the tabs
     h.run_steps(2);
     let app = h.state();
-    let first = app.tabs[0].parked.as_ref().map_or(&app.t, |p| &p.ui);
-    assert!(first.shell.tools.contains(&Tab::Delays), "{:?}", first.shell);
+    let first = app.tabs[0].parked.as_ref().map_or(&app.s, |p| &p.s);
+    assert!(
+        wireskein_gui::shell::tools_open(first).contains(&Tab::Delays),
+        "{:?}",
+        first.screen
+    );
     assert_eq!(app.tabs.len(), 2);
     // stopped: the file taken away
     h.state_mut().set_remote(&egui::Context::default(), false);

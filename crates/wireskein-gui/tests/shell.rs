@@ -67,6 +67,67 @@ fn captured(lang: Lang, w: f32, hh: f32) -> Harness<'static, App> {
     h
 }
 
+/// A tool opened below, another brought to the front, a table pressed, a tool closed: the waveform never moves (one
+/// height whatever is in front), and a tool closed is there again only when it is asked for.
+#[test]
+fn a_tool_below_keeps_the_height_and_stays_closed() {
+    use wireskein_gui::shell::tools_open;
+    let mut h = captured(Lang::En, 1366.0, 768.0);
+    let wave = |h: &Harness<'static, App>| {
+        let v = h.state().s.views[0].id.0;
+        h.state().t.wave_rects[&v]
+    };
+    let before = wave(&h);
+    assert!(before.height() > 200.0, "{before:?}");
+    for tab in [Tab::Periods, Tab::Stats, Tab::Delays] {
+        h.state_mut().show_tab(tab.clone());
+        h.run_steps(3);
+        assert!(h.state().shows(&tab));
+        assert_eq!(wave(&h), before, "{tab:?} opened");
+    }
+    assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Stats, Tab::Delays]);
+    for name in ["Bus settings (table)", "Channel settings (table)", "Results read"] {
+        h.get_by_label(name).click();
+        h.run_steps(3);
+        assert_eq!(wave(&h), before, "{name} pressed");
+    }
+    // a tool behind brought to the front and closed by its cross (the lowest one at its right)
+    h.state_mut().show_tab(Tab::Stats);
+    h.run_steps(3);
+    h.state_mut()
+        .s
+        .apply(Command::Screen(wireskein_view::ribbon::ScreenCmd::CloseTool(
+            "stats".into(),
+        )))
+        .unwrap();
+    h.run_steps(3);
+    assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Delays]);
+    assert_eq!(wave(&h), before, "a tool closed");
+    let l = h.state().s.lists[0].id.0;
+    assert!(h.state().shows(&Tab::List(l)), "the results in front after it");
+    // whatever is pressed next, it does not come back
+    for name in [
+        "Bus settings (table)",
+        "Results read",
+        "Analysis",
+        "Measure",
+        "Fold",
+        "Results read",
+    ] {
+        h.get_all_by_label(name).next().unwrap().click();
+        h.run_steps(3);
+        assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Delays], "{name}");
+    }
+    assert!(!h.state().shows(&Tab::Stats));
+    assert_eq!(wave(&h), before);
+    // asked for again: back, at the end
+    h.state_mut().show_tab(Tab::Stats);
+    h.run_steps(3);
+    assert_eq!(tools_open(&h.state().s), [Tab::Periods, Tab::Delays, Tab::Stats]);
+    assert!(h.state().shows(&Tab::Stats));
+    assert_eq!(wave(&h), before);
+}
+
 #[test]
 fn the_ribbon_shows_a_band_and_folds() {
     let mut h = captured(Lang::En, 1366.0, 768.0);
@@ -130,7 +191,7 @@ fn the_ribbon_shows_a_band_and_folds() {
         .unwrap()
         .click();
     h.run_steps(2);
-    assert!(h.state().shows(&Tab::List(l)), "{:?}", h.state().t.shell.tools);
+    assert!(h.state().shows(&Tab::List(l)), "{:?}", h.state().s.screen);
     assert!(!h.state().s.measures.on, "worked out only while the table is there");
     // the lists below fold and come back by a tab of theirs
     h.get_by_label("Fold").click();

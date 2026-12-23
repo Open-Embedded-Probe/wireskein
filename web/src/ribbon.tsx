@@ -18,7 +18,7 @@ import { Hint, Item as Row, levelDot, type Level } from './look';
 import { Pop, closePop, popIsOpen, popOpen, setPopOpen, togglePop } from './pop';
 import { ChannelGrid } from './start';
 import { sideScroll } from './touch';
-import { KINDS, TITLE, change, coreScreen, fixed, keyNames, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
+import { KINDS, TITLE, change, coreScreen, fixed, keyNames, openTools, panelShown, phone, place, resetScreen, screenCmd, setFixed, setUnfoldOptional, shell, showPanel, type Kind, type RTab } from './screen';
 
 type Act = { cmds: unknown[] } | { id: string } | { panel: string } | { ui: string };
 interface Choice {
@@ -341,7 +341,7 @@ export function ItemView(p: { it: Item; pid: string; ghost?: boolean; models?: M
   const k = () => p.it.kind as { command?: string; panel?: { name: string; place: string }; field?: string };
   const panelOn = () => {
     const name = k().panel!.name as Kind;
-    return !p.ghost && KINDS.includes(name) && (place(name).at === 'under' ? shell().tools.includes(name) && fixed() : panelShown(name));
+    return !p.ghost && KINDS.includes(name) && (place(name).at === 'under' ? openTools().includes(name) && fixed() : panelShown(name));
   };
   // what a press does, in a sentence; where it cannot be pressed, why (said in its place, not after a press)
   const said = () => (p.it.enabled ? p.it.tip : p.it.why) || undefined;
