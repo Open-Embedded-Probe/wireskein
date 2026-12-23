@@ -297,6 +297,9 @@ pub struct Session {
     /// the channels picked, in the order they were picked (`Command::PickChannels`): moved, grouped and dragged
     /// together
     pub picked: Vec<String>,
+    /// the channels' table's order and the words its rows are narrowed to (`Command::SortChannels`,
+    /// `FilterChannels`): the table's alone, not kept in a file
+    pub chan_view: crate::chantable::ChanView,
     /// what the screen shows beyond the recording: the ribbon's tab, the band folded, the list below in front
     /// (`Command::Screen`, `ribbon`)
     pub screen: crate::ribbon::Screen,
@@ -405,6 +408,7 @@ impl Session {
             persist: Default::default(),
             persist_cache: Default::default(),
             picked: vec![],
+            chan_view: Default::default(),
             screen: Default::default(),
             pattern: Default::default(),
             delays: Default::default(),
@@ -4457,6 +4461,13 @@ impl Session {
                 }
                 self.layout.move_rows_before(&rows, before.as_ref());
             }
+            C::SortChannels { col, desc } => {
+                if col.is_some_and(|c| !c.sortable()) {
+                    return Err("this column has no order".into());
+                }
+                self.chan_view.sort = col.map(|c| (c, desc));
+            }
+            C::FilterChannels(words) => self.chan_view.filter = words,
             C::PickChannels { mut keys } => {
                 let mut seen = std::collections::HashSet::new();
                 keys.retain(|k| seen.insert(k.clone()));

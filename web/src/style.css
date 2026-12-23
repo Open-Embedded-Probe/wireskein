@@ -1652,9 +1652,19 @@ meter.backlog {
   text-align: left;
   font-weight: 600;
 }
-.ctable tr.sections th {
-  padding-bottom: 0;
+/* what a run of columns is about, before the name of its first (the head is one row) */
+.ctable th .sect {
+  margin-right: 6px;
   font-weight: normal;
+}
+.ctable th button.sort {
+  padding: 0 2px;
+  font-weight: 600;
+}
+.cfilter {
+  width: 9em;
+  min-width: 5em;
+  flex: 0 1 auto;
 }
 .ctable td {
   padding: 2px 14px 2px 2px;

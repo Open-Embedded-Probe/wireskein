@@ -10,7 +10,7 @@ use crate::theme::{rgba, to_rgba};
 use eframe::egui::{self, RichText};
 use wireskein_view::bustable::{BusFrom, BusTool};
 use wireskein_view::capture::TrigMark;
-use wireskein_view::chantable::{ChanEdit, ChanRow, ChanTable, Col, Section};
+use wireskein_view::chantable::{ChanEdit, ChanRow, ChanTable, Col};
 use wireskein_view::command::Command;
 use wireskein_view::detail::Subject;
 use wireskein_view::plan::fill;
@@ -102,16 +102,35 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
     let mut pick: Option<Vec<String>> = None;
     let mut choose: Option<String> = None;
     let capturing = cx.s.capture.capturing();
+    // one row over the table: the words its rows are narrowed to, what it says, how several are ticked
+    let mut sort: Option<Command> = None;
+    let mut filter: Option<String> = None;
     ui.horizontal(|ui| {
+        let mut words = table.filter.clone();
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut words)
+                    .hint_text(t(cx, "ct.filter"))
+                    .desired_width(130.0),
+            )
+            .on_hover_text(t(cx, "ct.filter_tip"));
+        read_as(ui, &r, t(cx, "ct.filter"));
+        if r.changed() {
+            filter = Some(words);
+        }
         ui.label(RichText::new(&table.note).color(pal.dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             look::hint(ui, &pal, t(cx, "ct.many_hint"));
         });
     });
+    if let Some(words) = filter {
+        cx.run(Command::FilterChannels(words));
+    }
     if table.rows.is_empty() {
         return;
     }
     let ticked: Vec<String> = table.rows.iter().filter(|r| r.picked).map(|r| r.key.clone()).collect();
+    let shown: Vec<&ChanRow> = table.shown_rows().collect();
     egui::ScrollArea::both()
         .id_salt("chan-table")
         .auto_shrink([false, false])
@@ -121,32 +140,45 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                 .spacing([14.0, 3.0])
                 .min_row_height(22.0)
                 .show(ui, |ui| {
-                    // what each run of columns is about
-                    ui.label("");
-                    let mut last: Option<Section> = None;
-                    for c in &table.cols {
-                        if last != Some(c.section) {
-                            ui.label(RichText::new(t(cx, c.section.text_key())).color(pal.dim).small());
-                            last = Some(c.section);
-                        } else {
-                            ui.label("");
-                        }
-                    }
-                    ui.end_row();
-                    // the head: every row ticked or none
-                    let all = ticked.len() == table.rows.len();
+                    // the head, one row (the rows have the room): every row shown ticked or none; each column's
+                    // name, pressed for the table in its order; what a run of columns is about before its first
+                    let all = !shown.is_empty() && shown.iter().all(|r| r.picked);
                     let mut on = all;
-                    let r = ui.add(egui::Checkbox::without_text(&mut on).indeterminate(!all && !ticked.is_empty()));
+                    let some = shown.iter().any(|r| r.picked);
+                    let r = ui.add(egui::Checkbox::without_text(&mut on).indeterminate(!all && some));
                     read_as(ui, &r, t(cx, "ct.pick_all"));
                     if r.changed() {
                         pick = Some(if on {
-                            table.rows.iter().map(|r| r.key.clone()).collect()
+                            shown.iter().map(|r| r.key.clone()).collect()
                         } else {
                             vec![]
                         });
                     }
                     for c in &table.cols {
-                        ui.label(RichText::new(&c.title).strong());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            if c.first {
+                                ui.label(RichText::new(&c.section_title).color(pal.dim).small());
+                            }
+                            let title = match c.sorted {
+                                Some(false) => format!("{} ▲", c.title),
+                                Some(true) => format!("{} ▼", c.title),
+                                None => c.title.clone(),
+                            };
+                            match &c.sort_next {
+                                Some(cmd) => {
+                                    let r = ui
+                                        .add(egui::Button::new(RichText::new(title).strong()).frame(false))
+                                        .on_hover_text(&c.sort_said);
+                                    if r.clicked() {
+                                        sort = Some(cmd.clone());
+                                    }
+                                }
+                                None => {
+                                    ui.label(RichText::new(title).strong());
+                                }
+                            }
+                        });
                     }
                     ui.end_row();
                     // the rows ticked, changed together
@@ -246,18 +278,18 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
                         }
                         ui.end_row();
                     }
-                    for (i, row) in table.rows.iter().enumerate() {
+                    for (i, row) in shown.iter().copied().enumerate() {
                         let mut on = row.picked;
                         let r = ui.checkbox(&mut on, "");
                         read_as(ui, &r, fill(t(cx, "ct.pick"), &[("line", row.name.clone())]));
                         if r.changed() {
                             // with Shift: every row from the one ticked last to this one
-                            let from = ticked.last().and_then(|k| table.rows.iter().position(|r| r.key == *k));
+                            let from = ticked.last().and_then(|k| shown.iter().position(|r| r.key == *k));
                             let mut keys = ticked.clone();
                             match (ui.input(|i| i.modifiers.shift), from) {
                                 (true, Some(a)) if on => {
                                     let (lo, hi) = (a.min(i), a.max(i));
-                                    for r in &table.rows[lo..=hi] {
+                                    for r in &shown[lo..=hi] {
                                         if !keys.contains(&r.key) {
                                             keys.push(r.key.clone());
                                         }
@@ -277,6 +309,9 @@ pub fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             ui.add_space(6.0);
             crate::panels::channels_more(ui, cx);
         });
+    if let Some(cmd) = sort {
+        cx.run(cmd);
+    }
     if let Some(keys) = pick {
         cx.run(Command::PickChannels { keys });
     }

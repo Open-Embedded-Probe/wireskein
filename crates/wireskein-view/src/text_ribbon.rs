@@ -179,6 +179,15 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("ct.glitch", "Hide short pulses", "短いパルスを隠す"),
     ("ct.digitised", "Digital at", "デジタル化のしきい値"),
     ("ct.count", "{n} channels", "{n} 本"),
+    ("ct.count_of", "{n} of {m} channels", "{m} 本中 {n} 本"),
+    (
+        "ct.filter_tip",
+        "Rows with these words in a name, a role or a group",
+        "名前・役割・グループにこの言葉がある行だけ",
+    ),
+    ("ct.sort", "Sort by {col}", "{col} で並べ替え"),
+    ("ct.sort_desc", "Sort by {col}, the other way", "{col} で逆順に並べ替え"),
+    ("ct.sort_off", "Back to the lanes' order", "行の並び順に戻す"),
     (
         "ct.ticked",
         "{n} ticked: the row at the top changes them all",

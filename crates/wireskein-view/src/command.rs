@@ -700,6 +700,15 @@ pub enum Command {
     PickChannels {
         keys: Vec<String>,
     },
+    /// the channels' table in the order of a column (None: the lanes' order), from the largest when `desc`; the
+    /// table alone: the lanes stay as they are (`Session::chan_view`)
+    SortChannels {
+        col: Option<crate::chantable::Col>,
+        #[serde(default)]
+        desc: bool,
+    },
+    /// the channels' table's rows that have these words (in a name, a role, a group; empty: all)
+    FilterChannels(String),
     /// one change of a column of the channels' table to each of `keys` (empty: the channels chosen,
     /// `Session::chan_targets`): the rows ticked changed together (`chantable`)
     EditChannels {

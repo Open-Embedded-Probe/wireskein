@@ -22,7 +22,7 @@ use crate::text::tr;
 use serde::{Deserialize, Serialize};
 
 /// A column of the table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Col {
     Name,
@@ -100,6 +100,10 @@ impl Col {
             Col::Digitised => "ct.digitised",
         }
     }
+    /// The table can be put in its order (a colour has none; the threshold is one for all the lines).
+    pub fn sortable(self) -> bool {
+        !matches!(self, Col::Color | Col::Threshold)
+    }
     pub fn section(self) -> Section {
         match self {
             Col::Name | Col::Color | Col::Shown | Col::Role | Col::Group | Col::Height => Section::Look,
@@ -118,6 +122,135 @@ pub struct ColInfo {
     pub section: Section,
     /// what the columns of its section are about ("Look and role")
     pub section_title: String,
+    /// the first column of its section: the section is said there (the head is one row: the rows have the room)
+    pub first: bool,
+    /// the table can be put in its order
+    pub sortable: bool,
+    /// the table is in its order now: from the smallest (false) or the largest (true)
+    pub sorted: Option<bool>,
+    /// what a press on its head sends: its order, the other way, then the lanes' order again (None: no order)
+    pub sort_next: Option<crate::command::Command>,
+    /// what that press does, in words ("Sort by Name")
+    pub sort_said: String,
+}
+
+/// The channels' table's order and the words its rows are narrowed to (`Command::SortChannels`,
+/// `FilterChannels`). The table's alone: the lanes, "the next channel" and what is ticked stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ChanView {
+    /// the column and whether from the largest (None: the lanes' order)
+    pub sort: Option<(Col, bool)>,
+    pub filter: String,
+}
+
+/// Two texts compared as they are read: without case, a run of digits as its number ("D2" before "D10").
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let num = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
+                        s.push(c);
+                        it.next();
+                    }
+                    s.trim_start_matches('0').to_string()
+                };
+                let (m, n) = (num(&mut x), num(&mut y));
+                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(p), Some(q)) => {
+                let o = p.to_lowercase().cmp(q.to_lowercase());
+                if o != Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+impl ChanView {
+    /// The rows shown, in the order shown: indices into `rows` (the lanes' order). The rows without what the
+    /// column is about (no role, no group) come last either way.
+    pub fn order(&self, rows: &[ChanRow]) -> Vec<usize> {
+        use std::cmp::Ordering;
+        let words: Vec<String> = self.filter.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let has = |r: &ChanRow| {
+            words.iter().all(|w| {
+                [&r.key, &r.name, &r.named, &r.role, &r.group]
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(w))
+            })
+        };
+        let mut out: Vec<usize> = (0..rows.len()).filter(|i| has(&rows[*i])).collect();
+        let Some((col, desc)) = self.sort else { return out };
+        let text = |r: &ChanRow| match col {
+            Col::Name => r.name.clone(),
+            Col::Role => r.role.clone(),
+            Col::Group => r.group.clone(),
+            Col::Glitch => r.glitch.clone(),
+            Col::Range => r.range.clone(),
+            Col::Probe => r.probe.clone(),
+            Col::Offset => r.offset.clone(),
+            Col::Unit => r.unit.clone(),
+            Col::Digitised => r.digitised.clone(),
+            _ => String::new(),
+        };
+        // (a number: the ticked and the set first when from the smallest, as a list of what is on reads)
+        let number = |r: &ChanRow| match col {
+            Col::Shown => Some(!r.shown as u8 as f32),
+            Col::Use => Some(!r.used as u8 as f32),
+            Col::Height => Some(r.height),
+            Col::Trigger => Some(match r.trigger {
+                TrigMark::None => 9.0,
+                m => TrigMark::ALL.iter().position(|x| *x == m).unwrap_or(0) as f32,
+            }),
+            _ => None,
+        };
+        out.sort_by(|a, b| {
+            let (a, b) = (&rows[*a], &rows[*b]);
+            let o = match (number(a), number(b)) {
+                (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                _ => {
+                    let (x, y) = (text(a), text(b));
+                    match (x.is_empty(), y.is_empty()) {
+                        (true, true) => Ordering::Equal,
+                        // (the empty last, whichever way)
+                        (true, false) => return Ordering::Greater,
+                        (false, true) => return Ordering::Less,
+                        _ => natural_cmp(&x, &y),
+                    }
+                }
+            };
+            if desc { o.reverse() } else { o }
+        });
+        out
+    }
+
+    /// What a press on a column's head sends: its order, the other way, then the lanes' order again.
+    pub fn next(&self, col: Col) -> Option<crate::command::Command> {
+        col.sortable().then(|| match self.sort {
+            Some((c, false)) if c == col => Command::SortChannels {
+                col: Some(col),
+                desc: true,
+            },
+            Some((c, true)) if c == col => Command::SortChannels { col: None, desc: false },
+            _ => Command::SortChannels {
+                col: Some(col),
+                desc: false,
+            },
+        })
+    }
 }
 
 /// A trigger's mark in words, for a frontend that lists them: its glyph, its name.
@@ -207,6 +340,11 @@ pub struct Bulk {
 pub struct ChanTable {
     pub cols: Vec<ColInfo>,
     pub rows: Vec<ChanRow>,
+    /// the rows shown, in the order shown: indices into `rows` (`ChanView::order`: the column sorted by, the
+    /// words they are narrowed to). `rows` itself stays every channel in the lanes' order
+    pub view: Vec<usize>,
+    /// the words the rows are narrowed to (`Command::FilterChannels`)
+    pub filter: String,
     /// the rows ticked together (None: none is)
     pub bulk: Option<Bulk>,
     /// the marks a line's trigger can be given (empty: the device has none, or none is open)
@@ -280,6 +418,11 @@ impl Bulk {
 }
 
 impl ChanTable {
+    /// The rows shown, in the order shown (`view`).
+    pub fn shown_rows(&self) -> impl Iterator<Item = &ChanRow> {
+        self.view.iter().filter_map(|i| self.rows.get(*i))
+    }
+
     /// A row's lane has the trigger's mark on its label: the device open has triggers and that line, or the mark
     /// is set (a line the device no longer has: seen, so that it can be taken off).
     pub fn trigger_shown(&self, row: &ChanRow) -> bool {
@@ -510,8 +653,25 @@ impl Session {
                 title: t(c.text_key()).to_string(),
                 section: c.section(),
                 section_title: t(c.section().text_key()).to_string(),
+                first: false,
+                sortable: c.sortable(),
+                sorted: self.chan_view.sort.filter(|(x, _)| *x == c).map(|(_, desc)| desc),
+                sort_next: self.chan_view.next(c),
+                sort_said: fill(
+                    t(match self.chan_view.sort {
+                        Some((x, false)) if x == c => "ct.sort_desc",
+                        Some((x, true)) if x == c => "ct.sort_off",
+                        _ => "ct.sort",
+                    }),
+                    &[("col", t(c.text_key()).to_string())],
+                ),
             })
             .collect();
+        let mut cols: Vec<ColInfo> = cols;
+        for i in 0..cols.len() {
+            cols[i].first = i == 0 || cols[i - 1].section != cols[i].section;
+        }
+        let view = self.chan_view.order(&rows);
         let ticked: Vec<&ChanRow> = rows.iter().filter(|r| r.picked).collect();
         let bulk = (!ticked.is_empty()).then(|| Bulk::of(&ticked));
         let open = self.capture.device.as_ref().is_some_and(|d| d.source == set.source);
@@ -534,12 +694,16 @@ impl Session {
             )
         } else if let Some(b) = &bulk {
             fill(t("ct.ticked"), &[("n", b.n.to_string())])
+        } else if view.len() != n {
+            fill(t("ct.count_of"), &[("n", view.len().to_string()), ("m", n.to_string())])
         } else {
             fill(t("ct.count"), &[("n", n.to_string())])
         };
         ChanTable {
             cols,
             rows,
+            view,
+            filter: self.chan_view.filter.clone(),
             bulk,
             marks: self.capture.trigger_marks(lang),
             mark_texts: TrigMark::ALL
@@ -759,6 +923,88 @@ mod tests {
         assert_eq!(t.marks, TrigMark::ALL);
         // how a line looks: once there is a recording
         assert!(edit(&mut s, &["D1"], ChanEdit::Height(40.0)).is_err());
+    }
+
+    #[test]
+    fn the_table_is_sorted_and_narrowed_and_the_lanes_stay() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(natural_cmp("D2", "D10"), Less);
+        assert_eq!(natural_cmp("d10", "D9"), Greater);
+        assert_eq!(natural_cmp("D02", "D2"), Equal);
+        assert_eq!(natural_cmp("SCL", "sda"), Less);
+        let mut s = session();
+        cap(&mut s, CaptureCmd::Demo);
+        let names = |s: &Session| -> Vec<String> { s.chan_table().shown_rows().map(|r| r.name.clone()).collect() };
+        let t = s.chan_table();
+        assert_eq!(t.view, (0..16).collect::<Vec<_>>());
+        // the head is one row: the section is said at its first column
+        let firsts: Vec<Col> = t.cols.iter().filter(|c| c.first).map(|c| c.col).collect();
+        assert_eq!(firsts, [Col::Name, Col::Use, Col::Glitch]);
+        // a press on a head: its order, the other way, the lanes' order again
+        let name = t.cols.iter().find(|c| c.col == Col::Name).unwrap();
+        assert_eq!((name.sorted, name.sort_said.as_str()), (None, "Sort by Name"));
+        edit(&mut s, &["D1"], ChanEdit::Name("SCL".into())).unwrap();
+        edit(&mut s, &["D0"], ChanEdit::Name("tx".into())).unwrap();
+        s.apply(name.sort_next.clone().unwrap()).unwrap();
+        assert_eq!(names(&s)[..3], ["D2", "D3", "D4"]);
+        assert_eq!(names(&s)[13..], ["D15", "SCL", "tx"]);
+        let name = s.chan_table().cols.into_iter().find(|c| c.col == Col::Name).unwrap();
+        assert_eq!(name.sorted, Some(false));
+        s.apply(name.sort_next.unwrap()).unwrap();
+        assert_eq!(names(&s)[..3], ["tx", "SCL", "D15"]);
+        let name = s.chan_table().cols.into_iter().find(|c| c.col == Col::Name).unwrap();
+        assert_eq!(
+            (name.sorted, name.sort_said.as_str()),
+            (Some(true), "Back to the lanes' order")
+        );
+        s.apply(name.sort_next.unwrap()).unwrap();
+        assert_eq!(names(&s)[..2], ["tx", "SCL"]);
+        assert_eq!(s.chan_view.sort, None);
+        // what is used first; the line with the trigger first; a colour has no order
+        s.apply(Command::SortChannels {
+            col: Some(Col::Use),
+            desc: true,
+        })
+        .unwrap();
+        assert_eq!(names(&s)[..2], ["D8", "D9"]);
+        edit(&mut s, &["D5"], ChanEdit::Trigger(TrigMark::Rise)).unwrap();
+        s.apply(Command::SortChannels {
+            col: Some(Col::Trigger),
+            desc: false,
+        })
+        .unwrap();
+        assert_eq!(names(&s)[..2], ["D5", "tx"]);
+        assert!(
+            s.apply(Command::SortChannels {
+                col: Some(Col::Color),
+                desc: false
+            })
+            .is_err()
+        );
+        let t = s.chan_table();
+        assert!(t.cols.iter().all(|c| c.sortable == c.sort_next.is_some()));
+        // narrowed to words: in a name or its line; every word; the rows themselves all there, in the lanes' order
+        s.apply(Command::SortChannels { col: None, desc: false }).unwrap();
+        s.apply(Command::FilterChannels("scl".into())).unwrap();
+        let t = s.chan_table();
+        assert_eq!(
+            (t.view.clone(), t.rows.len(), t.note.as_str()),
+            (
+                vec![1],
+                16,
+                "8 lines taken: names and the trigger can be set before capturing"
+            )
+        );
+        s.apply(Command::FilterChannels("d1".into())).unwrap();
+        assert_eq!(names(&s), ["SCL", "D10", "D11", "D12", "D13", "D14", "D15"]);
+        s.apply(Command::FilterChannels("d1 5".into())).unwrap();
+        assert_eq!(names(&s), ["D15"]);
+        s.apply(Command::FilterChannels("nothing".into())).unwrap();
+        assert!(s.chan_table().view.is_empty());
+        // (the lanes' marks and the next channel are of every row)
+        assert_eq!(s.chan_table().step_from(&[], true), Some("D0"));
+        s.apply(Command::FilterChannels(String::new())).unwrap();
+        assert_eq!(s.chan_table().view.len(), 16);
     }
 
     #[test]

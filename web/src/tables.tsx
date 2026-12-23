@@ -1,11 +1,11 @@
 // The two tables among the lists below (docs/design.md §6), drawn from the core's models as the desktop app draws
-// them (crates/wireskein-gui chantab.rs): the channels' table (`state.chan_table`: a row a line, the columns under what
-// they are about; the rows ticked are changed together by the row at the top, `EditChannels` with their keys; before
+// them (crates/wireskein-gui chantab.rs): the channels' table (`state.chan_table`: a row a line, its head one row: what a run of columns
+// is about said before its first, a column's name pressed for the table in its order, the rows narrowed to words; the rows ticked are changed together by the row at the top, `EditChannels` with their keys; before
 // a recording the device's lines, their names and the trigger) and the buses' table (`state.bus_table`: the buses
 // found and what was said by hand, what can be done with each beside it). No column has a width of its own: each is
 // as wide as what is in it, and the table scrolls sideways where the window is narrower.
 
-import { For, Show, createMemo } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { cmd, st, t } from './core';
 import { Hint, levelDot, type Level } from './look';
 import { showMenu } from './menu';
@@ -19,6 +19,13 @@ interface ColInfo {
   title: string;
   section: string;
   section_title: string;
+  /** the first column of its section: the section is said there */
+  first: boolean;
+  /** the table is in its order: from the smallest (false) or the largest (true) */
+  sorted: boolean | null;
+  /** what a press on its head sends (null: it has no order) and what that does, in words */
+  sort_next: unknown | null;
+  sort_said: string;
 }
 interface ChanRow {
   key: string;
@@ -70,6 +77,9 @@ interface Bulk {
 interface ChanTable {
   cols: ColInfo[];
   rows: ChanRow[];
+  /** the rows shown, in the order shown: indices into `rows` (the core's `ChanView::order`) */
+  view: number[];
+  filter: string;
   bulk: Bulk | null;
   marks: Mark[];
   mark_texts: { mark: Mark; glyph: string; name: string }[];
@@ -83,8 +93,23 @@ const TEXT: Partial<Record<ColKey, string>> = { name: 'Name', group: 'Group', gl
 /** The channels' table. */
 export function ChanTablePanel() {
   const table = (): ChanTable | null => st()?.chan_table ?? null;
-  const rows = () => table()?.rows ?? [];
-  const ticked = () => rows().filter((r) => r.picked).map((r) => r.key);
+  // the rows shown, in the order shown (the core's: the column sorted by, the words they are narrowed to)
+  const rows = () => {
+    const tb = table();
+    return tb ? tb.view.map((i) => tb.rows[i]).filter(Boolean) : [];
+  };
+  const ticked = () => (table()?.rows ?? []).filter((r) => r.picked).map((r) => r.key);
+  // the words typed: the core's, taken again when they change there while nothing is being typed here
+  const [words, setWords] = createSignal(table()?.filter ?? '');
+  let wordsBox: HTMLInputElement | undefined;
+  createEffect(() => {
+    const f = table()?.filter ?? '';
+    if (document.activeElement !== wordsBox) setWords(f);
+  });
+  const narrow = (v: string) => {
+    setWords(v);
+    void cmd({ FilterChannels: v } as never);
+  };
   const capturing = () => !!st()?.setup?.capturing;
   const edit = (keys: string[], e: unknown) => void cmd({ EditChannels: { keys, edit: e } } as never);
   // what was asked last and the state has not shown yet: a second tick before it comes adds to that, not to the
@@ -247,36 +272,50 @@ export function ChanTablePanel() {
   // the columns there are, by their names: the same list while they are the same
   const colKey = createMemo(() => (table()?.cols ?? []).map((c) => c.col).join(' '));
   const cols = createMemo(() => colKey().split(' ').filter(Boolean) as ColKey[]);
-  // what each run of columns is about: said over the first of them
-  const sections = () => {
-    const out: { title: string; span: number }[] = [];
-    let last = '';
-    for (const c of table()?.cols ?? []) {
-      if (c.section === last) out[out.length - 1].span++;
-      else out.push({ title: c.section_title, span: 1 });
-      last = c.section;
-    }
-    return out;
-  };
   return (
     <div class="tablepanel" data-chan-table>
+      {/* one row over the table: the words its rows are narrowed to, what it says, how several are ticked */}
       <div class="row">
+        <input
+          ref={wordsBox}
+          class="cfilter"
+          type="search"
+          data-chan-filter
+          value={words()}
+          placeholder={t('ct.filter')}
+          title={t('ct.filter_tip')}
+          aria-label={t('ct.filter')}
+          onInput={(e) => !e.isComposing && narrow(e.currentTarget.value)}
+          onCompositionEnd={(e) => narrow(e.currentTarget.value)}
+        />
         <span class="dim grow" data-chan-note>{table()?.note}</span>
         <Hint>{t('ct.many_hint')}</Hint>
       </div>
-      <Show when={rows().length}>
+      <Show when={(table()?.rows ?? []).length}>
         <div class="tscroll">
           <table class="ctable">
             <thead>
-              <tr class="sections">
-                <th />
-                <For each={sections()} keyed={false}>{(s) => <th colspan={s().span} class="dim small">{s().title}</th>}</For>
-              </tr>
+              {/* the head, one row (the rows have the room): what a run of columns is about before its first,
+                  a column's name pressed for the table in its order */}
               <tr>
                 <th>
-                  <Box on={ticked().length === rows().length ? true : ticked().length ? null : false} said={t('ct.pick_all')} can data={{ 'data-pick-all': '' }} send={(on) => pick(on ? rows().map((r) => r.key) : [])} />
+                  <Box on={rows().length && rows().every((r) => r.picked) ? true : rows().some((r) => r.picked) ? null : false} said={t('ct.pick_all')} can data={{ 'data-pick-all': '' }} send={(on) => pick(on ? rows().map((r) => r.key) : [])} />
                 </th>
-                <For each={cols()}>{(c) => <th data-col={c}>{title(c)}</th>}</For>
+                <For each={cols()}>
+                  {(c) => (
+                    <th data-col={c} class={{ first: !!info(c)?.first }} aria-sort={info(c)?.sorted == null ? undefined : info(c)!.sorted ? 'descending' : 'ascending'}>
+                      <Show when={info(c)?.first}>
+                        <span class="dim small sect" data-section={info(c)!.section}>{info(c)!.section_title}</span>
+                      </Show>
+                      <Show when={info(c)?.sort_next} fallback={title(c)}>
+                        <button type="button" class="quiet sort" data-sort={c} title={info(c)!.sort_said} onClick={() => void cmd(info(c)!.sort_next as never)}>
+                          {title(c)}
+                          {info(c)!.sorted == null ? '' : info(c)!.sorted ? ' ▼' : ' ▲'}
+                        </button>
+                      </Show>
+                    </th>
+                  )}
+                </For>
               </tr>
             </thead>
             <tbody>

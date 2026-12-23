@@ -1199,6 +1199,33 @@ function check(ok, what) {
   await until(() => S(() => window.__wsk.state().picked.length > 2));
   await press('[data-pick-all]');
   check(await until(() => S(() => window.__wsk.state().picked.length === 0 && !document.querySelector('tr.bulk'))), 'table: all ticked by the head, none again');
+  // the head is one row (what a run of columns is about before its first); a column's name pressed puts the table
+  // in its order (the core's `ChanView`: the lanes stay), again the other way, again back; the rows narrowed to words
+  {
+    const order = () => S(() => [...document.querySelectorAll('[data-upanel="channels"].front [data-chan-row]')].map((e) => e.dataset.chanRow));
+    const lanes = await order();
+    check((await S(() => document.querySelectorAll('[data-chan-table] thead tr').length)) === 1 && (await S(() => document.querySelectorAll('[data-chan-table] thead [data-section]').length)) >= 2, 'table: its head one row, the sections said in it');
+    await press('[data-sort="name"]');
+    check(await until(() => S(() => window.__wsk.state().chan_table.cols[0].sorted === false && document.querySelector('th[data-col="name"]')?.getAttribute('aria-sort') === 'ascending')), 'table: sorted by the name');
+    await press('[data-sort="name"]');
+    check(await until(async () => (await S(() => window.__wsk.state().chan_table.cols[0].sorted === true)) && (await order())[0] !== lanes[0]), `table: the other way (${(await order()).slice(0, 3)})`);
+    await press('[data-sort="name"]');
+    check(await until(async () => (await order()).join() === lanes.join()), 'table: the lanes\' order again');
+    const laneKeys = await S(() => window.__wsk.state().lane_marks.map((m) => m.key));
+    await S((w) => {
+      const e = document.querySelector('[data-chan-filter]');
+      e.value = w;
+      e.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    }, lanes[1]);
+    check(await until(async () => (await order()).length >= 1 && (await order()).length < lanes.length && (await order()).includes(lanes[1])), `table: narrowed to "${lanes[1]}" (${await order()})`);
+    check((await S(() => window.__wsk.state().lane_marks.map((m) => m.key))).join() === laneKeys.join(), 'table: narrowed, the lanes as they were');
+    await S(() => {
+      const e = document.querySelector('[data-chan-filter]');
+      e.value = '';
+      e.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    });
+    check(await until(async () => (await order()).length === lanes.length), 'table: every row again');
+  }
   // a lane's eye hides it (the first lane's, at the label's right end)
   {
     const a = await S(() => window.__wsk.areas(1));
