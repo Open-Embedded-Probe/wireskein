@@ -982,6 +982,70 @@ fn an_instant_drawn_as_its_mark_with_its_name_beside_it() {
     assert!(x - maxw / 2.0 > j["areas"]["plot_l"].as_f64().unwrap(), "{x}");
 }
 
+/// A capture started on the web is said before it is run: the command that starts it leaves it held, the state
+/// says "capturing" (the line of results, the Capture field, the waveform's middle), and only `run_capture` does
+/// the work (the worker calls it once that state has gone to the screen). It ran inside the command, and the
+/// screen stood still until the recording was there.
+#[test]
+fn a_capture_is_said_before_it_is_run() {
+    let mut c = Core::new();
+    c.s.ask_unsaved = false;
+    assert_eq!(c.apply_json(&json!({"Capture": "Demo"}).to_string())["ok"], json!(true));
+    assert!(!c.capture_held() && !c.busy());
+    assert_eq!(
+        c.apply_json(&json!({"Capture": "Start"}).to_string())["ok"],
+        json!(true)
+    );
+    // held, not run: the state says it captures, nothing is read yet
+    assert!(c.capture_held() && c.busy());
+    let s = state(&c);
+    assert_eq!(s["setup"]["capturing"], json!(true));
+    assert_eq!(
+        s["result_line"]["live"]["state"],
+        json!("Capturing"),
+        "{}",
+        s["result_line"]
+    );
+    assert!(
+        s["wave_note"].as_str().unwrap().starts_with("Capturing from "),
+        "{}",
+        s["wave_note"]
+    );
+    assert_eq!(s["doc"]["changes"], json!(0));
+    let go = s["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["field"] == json!("go"))
+        .unwrap();
+    assert_eq!(go["value"], json!("Stop"), "{go}");
+    // another command meanwhile does not run it
+    c.apply_json(&json!({"Resize": {"width": 900.0}}).to_string());
+    assert!(c.capture_held());
+    // run: the recording, being read
+    assert!(c.run_capture());
+    assert!(!c.capture_held());
+    let s = state(&c);
+    assert_eq!(s["setup"]["capturing"], json!(false));
+    assert_eq!(s["result_line"]["live"], json!(null));
+    assert_eq!(s["result_line"]["working"], json!(true));
+    assert_eq!(s["wave_note"], json!(null));
+    assert!(s["doc"]["changes"].as_u64().unwrap() > 0);
+    let wireskein_view::document::Source::Bytes { name, bytes } = c.s.doc.as_ref().unwrap().source.clone() else {
+        panic!("the web's capture is a file's bytes, for the engine")
+    };
+    settle(&mut c, Some((&name, &bytes)));
+    let s = state(&c);
+    assert_eq!(s["result_line"]["working"], json!(false));
+    assert_eq!(s["result_line"]["headline"], json!("4 buses read"));
+    // stopped while held: it ends without a recording of its own, and nothing is left held
+    c.apply_json(&json!({"Capture": "Start"}).to_string());
+    assert!(c.capture_held());
+    c.apply_json(&json!({"Capture": "Stop"}).to_string());
+    c.run_capture();
+    assert!(!c.capture_held() && !c.s.capture.capturing());
+}
+
 /// The demo's scene captured (taken at once, as the web's capture is), not yet read.
 fn demo_captured() -> Core {
     use wireskein_view::capture::{CaptureCmd as K, Length};

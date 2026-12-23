@@ -123,23 +123,42 @@ impl Device for Now {
             }
         };
         let n = req.samples;
-        let mut channels = vec![];
-        for (name, id) in &req.channels {
+        let mut ids = vec![];
+        for (_, id) in &req.channels {
             let k: u32 = id[1..]
                 .parse()
                 .map_err(|_| Error::Value(format!("demo: no line {id}")))?;
-            let mut bits = vec![0u8; (n as usize).div_ceil(8)];
-            for i in 0..n {
-                if (value(first + i) >> k) & 1 == 1 {
-                    bits[(i / 8) as usize] |= 1 << (i % 8);
+            ids.push(k);
+        }
+        // the lines' bits, a run of the scene at a time (a level set over a whole run at once: 8 lines of 10^7
+        // samples in a few ms, where a look at the scene for every sample of every line held a browser for seconds)
+        let mut all: Vec<Vec<u8>> = ids.iter().map(|_| vec![0u8; (n as usize).div_ceil(8)]).collect();
+        match &scene {
+            Some(s) => s.each_run(first, n, |at, len, v| {
+                for (bits, k) in all.iter_mut().zip(&ids) {
+                    if (v >> k) & 1 == 1 {
+                        set_bits(bits, at, at + len);
+                    }
+                }
+            }),
+            None => {
+                for (bits, k) in all.iter_mut().zip(&ids) {
+                    for i in 0..n {
+                        if (value(first + i) >> k) & 1 == 1 {
+                            bits[(i / 8) as usize] |= 1 << (i % 8);
+                        }
+                    }
                 }
             }
+        }
+        let mut channels = vec![];
+        for (((name, _), bits), k) in req.channels.iter().zip(all).zip(&ids) {
             channels.push(Chan::Bits {
                 name: name.clone(),
                 data: Data::Mem(bits),
                 n,
                 step: 1,
-                pin: k as u16,
+                pin: *k as u16,
             });
         }
         let mut meta = Map::new();
@@ -162,10 +181,61 @@ impl Device for Now {
     }
 }
 
+/// Bits [from, to) of `bits` set (bit i: byte i / 8, bit i % 8).
+fn set_bits(bits: &mut [u8], from: u64, to: u64) {
+    if from >= to {
+        return;
+    }
+    let (a, b) = ((from / 8) as usize, ((to - 1) / 8) as usize);
+    let head = 0xFFu8 << (from % 8);
+    let tail = 0xFFu8 >> (7 - (to - 1) % 8);
+    if a == b {
+        bits[a] |= head & tail;
+        return;
+    }
+    bits[a] |= head;
+    bits[a + 1..b].fill(0xFF);
+    bits[b] |= tail;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::driver::Driver;
+
+    /// Every sample of every line is the scene's, over more than a period and from a start inside one (the bits
+    /// are set a run at a time).
+    #[test]
+    fn every_sample_is_the_scene_s() {
+        let mut d = DemoNow.open("buses", &Open::new("test")).unwrap();
+        let chans: Vec<(String, String)> = (0..8).map(|k| (format!("L{k}"), format!("D{k}"))).collect();
+        let mut req = Request::new(chans, 1_000_000, 12_345);
+        // from CS's fall (3 ms into the scene), 7 samples before it kept
+        req.trigger = Some(("L6".into(), "fall".into()));
+        req.pretrigger = Some(7);
+        let a = d.capture(&req, &Ctl::new()).unwrap();
+        let s = Scene::at(1_000_000);
+        for (k, c) in a.channels.iter().enumerate() {
+            let Chan::Bits {
+                data: Data::Mem(b), n, ..
+            } = c
+            else {
+                panic!()
+            };
+            assert_eq!(*n, 12_345);
+            for i in 0..12_345u64 {
+                let got = ((b[(i / 8) as usize] >> (i % 8)) & 1) as u32;
+                assert_eq!(got, (s.value(3000 - 7 + i) >> k) & 1, "line {k} sample {i}");
+            }
+            // (nothing set past the last sample)
+            assert_eq!(b[12_345 / 8] >> (12_345 % 8), 0);
+        }
+        let mut bits = [0u8; 4];
+        set_bits(&mut bits, 3, 3);
+        set_bits(&mut bits, 6, 18);
+        set_bits(&mut bits, 24, 25);
+        assert_eq!(bits, [0b1100_0000, 0xFF, 0b0000_0011, 0b0000_0001]);
+    }
 
     #[test]
     fn its_buses_are_the_demo_s_taken_at_once() {

@@ -119,6 +119,14 @@ impl WebCore {
     pub fn step(&mut self, n: usize) -> bool {
         self.core.step(n)
     }
+    /// Whether a capture waits to be run (`run_capture`): the session says it runs already.
+    pub fn capture_held(&mut self) -> bool {
+        self.core.capture_held()
+    }
+    /// The capture held run to its end (it blocks) and its recording opened (true then).
+    pub fn run_capture(&mut self) -> bool {
+        self.core.run_capture()
+    }
     pub fn busy(&self) -> bool {
         self.core.busy()
     }

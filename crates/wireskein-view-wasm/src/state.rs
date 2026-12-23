@@ -520,6 +520,8 @@ fn screen(s: &Session) -> Value {
         // the lanes' height as the line over a waveform shows it (the "View" tab's field: one model)
         "lane_height": s.lane_height(),
         "result_line": s.result_line(),
+        // what stands in the waveform's middle while a capture has given no sample yet (null: nothing)
+        "wave_note": s.wave_note(),
         "lane_marks": if recorded { s.lane_marks(&table) } else { vec![] },
         "chan_bulk": s.chan_bulk(),
         // the rows ticked in the table are changed together (`Command::EditChannels` with their keys)

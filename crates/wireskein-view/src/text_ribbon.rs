@@ -168,6 +168,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rl.add_bus", "Add a bus", "バスを足す"),
     ("rl.channels", "{n} channels", "{n} チャンネル"),
     ("rl.waiting", "Waiting for the trigger", "トリガ待ち"),
+    (
+        "wave.note_capturing",
+        "Capturing from {device}… The waveform appears here as soon as samples arrive.",
+        "{device} から取り込み中… サンプルが届くと、ここに波形が出ます。",
+    ),
+    (
+        "wave.note_waiting",
+        "Waiting for the trigger on {device}… The waveform appears here once it comes.",
+        "{device} でトリガを待っています… トリガが来ると、ここに波形が出ます。",
+    ),
     ("rl.taken", "taken", "受けた量"),
     ("rl.backlog", "backlog", "遅れ"),
     ("rl.lost", "{n} lost", "欠落 {n}"),

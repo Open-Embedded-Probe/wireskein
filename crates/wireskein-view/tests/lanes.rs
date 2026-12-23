@@ -447,7 +447,11 @@ fn a_results_list_keeps_the_candidates_on_a_side_of_their_own() {
     assert!(q.buses[q.row()[0]].on && !q.buses[q.row()[0]].sure);
     // the candidate's chip says why it is one
     let line = s.result_line();
-    let cand = line.buses.iter().find(|b| b.claim == q.buses[q.row()[0]].claim).unwrap();
+    let cand = line
+        .buses
+        .iter()
+        .find(|b| b.claim == q.buses[q.row()[0]].claim)
+        .unwrap();
     assert!(cand.tip.contains("0.85"), "{}", cand.tip);
 }
 

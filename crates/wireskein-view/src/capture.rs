@@ -1434,6 +1434,11 @@ impl CaptureModel {
         self.next
     }
 
+    /// The kind of the next task queued (None: none).
+    pub fn next_task(&self) -> Option<TaskKind> {
+        self.pending.front().map(|t| t.kind())
+    }
+
     /// The next task, for the frontend's thread.
     pub fn take_task(&mut self) -> Option<CaptureTask> {
         let t = self.pending.pop_front()?;

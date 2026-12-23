@@ -201,7 +201,11 @@ pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
     if let (Some(fit), Some(framed)) = (n("fit"), n("framed"))
         && framed > 0
     {
-        let k = if fit == framed { "unsure.frames_all" } else { "unsure.frames_some" };
+        let k = if fit == framed {
+            "unsure.frames_all"
+        } else {
+            "unsure.frames_some"
+        };
         out.push(fill(t(k), &[("fit", fit.to_string()), ("n", framed.to_string())]));
     }
     // which bar it is under: the score's or the margin's (the engine's own rule asked with the other at its best)
@@ -398,7 +402,10 @@ mod tests {
         let w = why_unsure(&claim("likely", 0.95, 0.08), Lang::En).unwrap();
         assert!(w.contains("Another reading") && !w.contains("of 1;"), "{w}");
         let ja = why_unsure(&claim("likely", 0.8, 0.5), Lang::Ja).unwrap();
-        assert!(ja.contains("80 件はすべて") && ja.contains("0.80") && ja.contains("バスを足す"), "{ja}");
+        assert!(
+            ja.contains("80 件はすべて") && ja.contains("0.80") && ja.contains("バスを足す"),
+            "{ja}"
+        );
         // the bus's chip and its layer's tip carry it
         let c = claim("likely", 0.8, 0.5);
         let row = crate::results::bus_row(0, &c, Some(1e6), Lang::En);

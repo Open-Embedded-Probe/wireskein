@@ -335,6 +335,24 @@ table.mk-table td.mk-act button {
   left: 0;
   top: 0;
 }
+/* a capture running with no sample yet (the core's `wave_note`): in the waveform's middle, over nothing drawn */
+.canvas-box .wave-note {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(80%, 560px);
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  pointer-events: none;
+}
 /* lanes out of sight above or below (the core's `lanes_more`): said over the labels' column at its top and foot,
    a press scrolls a view's height; a thin bar at the right for where the view is among all its lanes */
 .canvas-box .lanes-more {

@@ -1135,8 +1135,42 @@ process.on('uncaughtException', (e) => {
     await page.evaluate((k) => document.querySelector(`[data-condition="${k}"]`).click(), key);
   }
   check(await until(() => page.evaluate(() => Object.values(window.__wsk.state()?.setup?.conditions ?? {}).filter(Boolean).length === 3)), 'start: the pass conditions ticked');
+  // the press of Capture is answered before its work begins (the page looked hung: the capture ran inside the
+  // command): every change of the page is looked at from here on, and the capturing state (the line of results
+  // live, "Stop" on the button at the top, the note in the waveform's middle) is there before the recording is;
+  // after it, the line says the recording is being read, with its moving mark, until the buses are there
+  await page.evaluate(() => {
+    const seen = (window.__capSeen = { order: [] });
+    const look = () => {
+      const mark = (k, on) => {
+        if (on && !(k in seen)) {
+          seen[k] = performance.now();
+          seen.order.push(k);
+        }
+      };
+      const st = window.__wsk.state();
+      mark('live', !!document.querySelector('[data-result-line="live"] [data-live-state]')?.textContent.trim());
+      mark('spin', !!document.querySelector('[data-result-line="live"] .spin'));
+      mark('stop', !!document.querySelector('.top [data-capture].stop'));
+      mark('note', !!document.querySelector('[data-wave-note]')?.textContent.trim());
+      mark('recorded', !st?.setup?.capturing && (st?.doc?.changes ?? 0) > 0);
+      mark('working', !!document.querySelector('[data-result-line] [data-headline][data-working] .spin'));
+      mark('buses', document.querySelectorAll('[data-result-line] [data-line-bus]').length > 0);
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    seen.pressed = performance.now();
+  });
   await page.evaluate(() => document.querySelector('.top [data-capture]').click());
-  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.doc)), 'start: captured and opened');
+  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.doc && !window.__wsk.state()?.setup?.capturing && window.__wsk.state().doc.changes > 0)), 'start: captured and opened');
+  {
+    await until(() => page.evaluate(() => 'buses' in window.__capSeen), 60000);
+    const seen = await page.evaluate(() => window.__capSeen);
+    const at = (k) => seen.order.indexOf(k);
+    const before = (a, b) => at(a) >= 0 && at(b) >= 0 && at(a) < at(b);
+    check(before('live', 'recorded') && before('stop', 'recorded') && before('note', 'recorded') && at('spin') >= 0, `capture: a capturing state on the screen before the recording (the line live with its moving mark, Stop at the top, the note in the waveform's middle: ${seen.order.join(' > ')}; live ${Math.round((seen.live ?? NaN) - seen.pressed)} ms after the press, recorded ${Math.round((seen.recorded ?? NaN) - seen.pressed)} ms)`);
+    check(before('working', 'buses'), `capture: the line says the recording is being read, with its moving mark, until the buses are there (${seen.order.join(' > ')})`);
+    check(await page.evaluate(() => !document.querySelector('[data-wave-note]') && !document.querySelector('[data-result-line="live"]') && !!document.querySelector('.top [data-capture].go')), 'capture: once done, the note gone, the line the results\', Capture a button again');
+  }
   const named = await page.evaluate(() => window.__wsk.state()?.doc?.title);
   check(/^demo-buses-\d+\.wireskein$/.test(named ?? ''), `start: named as the desktop names it (${named})`);
   const verdict = await until(() => page.evaluate(() => {

@@ -464,6 +464,16 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
         <Show when={st() && !doc()}>
           <StartScreen />
         </Show>
+        {/* a capture running with no sample yet (the core's `wave_note`): said in the waveform's middle, with the
+            mark that moves */}
+        <Show when={st()?.wave_note}>
+          {(n) => (
+            <div class="wave-note" data-wave-note role="status">
+              <i class="spin" aria-hidden="true" />
+              <span>{n()}</span>
+            </div>
+          )}
+        </Show>
       </div>
     </div>
   );

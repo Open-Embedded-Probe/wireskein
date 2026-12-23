@@ -142,7 +142,12 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
         }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let room = ui.available_width();
-            look::dot(ui, pal.level(line.level));
+            // being read: the mark that moves in the dot's place
+            if line.working {
+                ui.add(egui::Spinner::new().size(12.0));
+            } else {
+                look::dot(ui, pal.level(line.level));
+            }
             let quiet = matches!(line.level, Level::Ok | Level::Dim | Level::Note);
             let head = RichText::new(&line.headline).strong();
             let head = if quiet { head } else { head.color(pal.level(line.level)) };

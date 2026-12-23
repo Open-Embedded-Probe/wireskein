@@ -72,6 +72,7 @@ function refEngineFor(gen: number): Worker {
 
 const timings: Record<string, number | null> = {
   openMs: null,
+  captureMs: null,
   analysisMs: null,
   analysisTakeMs: null,
   engineMem: null,
@@ -180,8 +181,47 @@ function deliveries() {
   if (any) opened();
 }
 
+// A capture started: the core holds it (its session says "capturing" from the command on) and it is run here only
+// once the state that says so has gone to the screen (with a frame's answer, or a state asked for), so the press
+// is answered at once: the Capture buttons turn to "Stop" and the line of results says what runs before the work
+// begins. A capture run inside the command that started it left the screen as it was until the recording was there.
+// With no frame asked for (a tab behind), after a while all the same.
+let captureWaits = false;
+let captureTimer: ReturnType<typeof setTimeout> | null = null;
+const CAPTURE_UNSEEN_MS = 300;
+function wantCapture() {
+  if (captureWaits || !readyDone || !core.capture_held()) return;
+  captureWaits = true;
+  stateDirty = true;
+  post({ t: 'changed' });
+  captureTimer = setTimeout(runCapture, CAPTURE_UNSEEN_MS);
+}
+/** The state that says "capturing" was sent: the capture next (after the answer, in a turn of its own). */
+function captureShown() {
+  if (!captureWaits) return;
+  if (captureTimer !== null) clearTimeout(captureTimer);
+  captureTimer = setTimeout(runCapture, 0);
+}
+function runCapture() {
+  captureTimer = null;
+  if (!captureWaits) return;
+  captureWaits = false;
+  const t0 = performance.now();
+  core.run_capture();
+  timings.captureMs = performance.now() - t0;
+  stateDirty = true;
+  // its recording open: the engine takes its bytes, the analysis goes out
+  opened();
+  cancelled();
+  post({ t: 'changed' });
+  schedule();
+  // (another one queued meanwhile: a repeat)
+  wantCapture();
+}
+
 function pump() {
   if (!readyDone) return;
+  wantCapture();
   deliveries();
   for (;;) {
     const r = core.take_remote();
@@ -327,12 +367,14 @@ function frame(req: FrameRequest) {
   // frame, a job's step or block, an answer from a worker; else every 8th frame (what a frame alone changes: the
   // time under a still pointer while the view moves)
   let state: string | null = null;
+  let shown = false;
   if (stateDirty || ++framesSinceState >= 8) {
     stateDirty = false;
     framesSinceState = 0;
     const st = core.state();
     state = st !== lastState ? st : null;
     lastState = st;
+    shown = true;
   }
   const te = performance.now();
   const reply: FrameReply = {
@@ -347,6 +389,7 @@ function frame(req: FrameRequest) {
     timings,
   };
   post(reply, tr);
+  if (shown) captureShown();
 }
 
 function handle(m: ToCore) {
@@ -465,11 +508,14 @@ function handle(m: ToCore) {
       break;
     }
     case 'state':
+      // (a capture started by the command before is held by now: this state says "capturing")
+      wantCapture();
       if (m.take) {
         // the screen keeps this one: what the frames tell next is told against it
         lastState = core.state();
         reply(JSON.parse(lastState));
       } else reply(JSON.parse(core.state()));
+      captureShown();
       break;
     case 'delayRows':
       reply(JSON.parse(core.delay_rows(m.first, m.count)));
@@ -514,6 +560,7 @@ function handle(m: ToCore) {
   }
   opened();
   cancelled();
+  wantCapture();
   schedule();
 }
 

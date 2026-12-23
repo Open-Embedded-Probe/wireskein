@@ -91,6 +91,9 @@ pub struct ResultLine {
     /// back, the analysis of a range only, the active part offered, markers hidden. Never left out for room
     pub notes: Vec<crate::range::LineNote>,
     pub live: Option<Live>,
+    /// the recording is being read (its analysis queued or running): the headline says so, and a frontend draws
+    /// its moving mark beside it, so the time between a capture's end and its results is never a still screen
+    pub working: bool,
 }
 
 /// The widths of the line's parts, as the frontend that draws it measured them (each with what is around it).
@@ -190,6 +193,30 @@ fn bytes_text(n: u64) -> String {
 }
 
 impl Session {
+    /// What stands in the middle of the waveform while there is nothing to draw there yet: a capture started whose
+    /// recording has no sample so far (a device that gives its samples at the end, a trigger waited for) says that
+    /// it runs, with its device's name. None once a sample is there, or with no capture running.
+    pub fn wave_note(&self) -> Option<String> {
+        let m = &self.capture;
+        let run = m.run.as_ref().filter(|_| m.capturing())?;
+        // (its growing recording is as long as what was asked from the start: what it took so far is the build's)
+        if m.live.as_ref().is_some_and(|l| l.run == run.id && l.build.n_ticks > 0) {
+            return None;
+        }
+        let lang = self.lang;
+        let device = crate::start::device_rows(self)
+            .into_iter()
+            .find(|d| d.source == run.settings.source)
+            .map(|d| d.label)
+            .unwrap_or_else(|| run.settings.source.clone());
+        let k = if m.can_force() {
+            "wave.note_waiting"
+        } else {
+            "wave.note_capturing"
+        };
+        Some(fill(tr(k, lang), &[("device", device)]))
+    }
+
     /// The line of results as it stands.
     pub fn result_line(&self) -> ResultLine {
         let lang = self.lang;
@@ -262,6 +289,7 @@ impl Session {
             problems,
             facts,
             notes: self.line_notes(),
+            working: live.is_none() && self.analysing(),
             live,
         }
     }

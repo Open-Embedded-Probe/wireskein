@@ -1085,6 +1085,20 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
             pal.dim,
         );
     }
+    // a capture running with no sample yet: said in the waveform's middle, with the mark that moves
+    if let Some(note) = cx.s.wave_note() {
+        let font = FontId::proportional(crate::theme::px(13.0));
+        let g = painter.layout(note, font, pal.text, (plot.width() - 80.0).max(120.0));
+        let size = egui::vec2(g.size().x + 46.0, g.size().y + 20.0);
+        let b = Rect::from_center_size(plot.center(), size);
+        painter.rect(b, 8.0, pal.panel, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+        egui::Spinner::new().paint_at(
+            ui,
+            Rect::from_center_size(pos2(b.left() + 18.0, b.center().y), egui::vec2(14.0, 14.0)),
+        );
+        painter.galley(pos2(b.left() + 34.0, b.top() + 10.0), g, pal.text);
+        ui.ctx().request_repaint();
+    }
     // the claim of an annotation band right-clicked: its acts head the menu
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()

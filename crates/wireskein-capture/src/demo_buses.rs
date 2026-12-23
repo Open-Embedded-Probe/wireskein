@@ -169,6 +169,26 @@ impl Scene {
         self.runs[self.run_of(i)].1
     }
 
+    /// Samples [first, first + n) a run at a time: `f(at, len, value)`, `at` counted from `first`.
+    pub fn each_run(&self, first: u64, n: u64, mut f: impl FnMut(u64, u64, u32)) {
+        let mut r = self.run_of(first);
+        let mut pos = first % self.period;
+        let mut at = 0;
+        while at < n {
+            let end = self.runs.get(r + 1).map_or(self.period, |x| x.0);
+            let k = (end - pos).min(n - at);
+            f(at, k, self.runs[r].1);
+            at += k;
+            pos += k;
+            if pos >= self.period {
+                pos = 0;
+                r = 0;
+            } else {
+                r += 1;
+            }
+        }
+    }
+
     /// Samples [first, first + n) packed in `b` bytes each.
     pub fn bytes(&self, first: u64, n: usize, b: usize) -> Vec<u8> {
         let mut out = Vec::with_capacity(n * b);

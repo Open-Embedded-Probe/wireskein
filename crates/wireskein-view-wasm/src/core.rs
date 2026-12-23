@@ -89,6 +89,9 @@ pub struct Core {
     /// screen's)
     api_wait: Option<Reply>,
     api_deliveries: Vec<Delivery>,
+    /// a capture taken (the session says it runs) and not run yet: the frontend shows that it captures, then has it
+    /// run (`run_capture`)
+    capture: Option<wireskein_view::capture::CaptureTask>,
 }
 
 impl Default for Core {
@@ -119,7 +122,30 @@ impl Core {
             watch: Watch::new(),
             api_wait: None,
             api_deliveries: vec![],
+            capture: None,
         }
+    }
+
+    /// Whether a capture waits to be run (`run_capture`). What a device does at once (a listing, the demo opened)
+    /// is done here in place; a capture is only taken: the web has no thread for it, and a capture run inside the
+    /// command that started it left the screen as it was until the recording was there (it looked hung).
+    pub fn capture_held(&mut self) -> bool {
+        if self.capture.is_none() {
+            self.capture = self.s.step_device_tasks();
+        }
+        self.capture.is_some()
+    }
+
+    /// The capture held run to its end and given back to the session (true: its recording was opened). The
+    /// frontend calls it once the state that says "capturing" has gone to the screen.
+    pub fn run_capture(&mut self) -> bool {
+        let Some(mut t) = self.capture.take() else {
+            return false;
+        };
+        t.run();
+        let opened = self.s.finish_capture_task(t);
+        self.capture_held();
+        opened
     }
 
     /// A command applied. An undo or redo that changed the keys bound gives them (`"keymap"`): the frontend hands
@@ -127,9 +153,9 @@ impl Core {
     pub fn apply(&mut self, cmd: Command) -> Value {
         let keys = matches!(cmd, Command::Undo | Command::Redo).then(|| self.s.keymap.clone());
         let r = self.s.apply(cmd);
-        // a device's work (a listing, the demo opened, a capture) done in place: the web has no thread for it, and
-        // its demo device makes its samples at once
-        self.s.step_capture_tasks();
+        // a device's work at once (a listing, the demo opened) done in place; a capture is taken and held for
+        // `run_capture`
+        self.capture_held();
         let mut v = self.outcome(r);
         if keys.is_some_and(|k| k != self.s.keymap) {
             v["keymap"] = serde_json::to_value(&self.s.keymap).unwrap_or_default();
@@ -435,7 +461,7 @@ impl Core {
 
     /// Jobs queued or out.
     pub fn busy(&self) -> bool {
-        self.s.busy()
+        self.s.busy() || self.capture.is_some()
     }
 
     /// The frame of wave view `view` over a panel `w` x `h` CSS px (`char_px`: a character's width in the
@@ -692,12 +718,12 @@ impl Core {
         while let Some(d) = self.s.take_delivery() {
             self.api_deliveries.push(d);
         }
-        if (busy || self.s.busy()) && !now {
+        if (busy || self.busy()) && !now {
             return None;
         }
         let mut r = self.api_wait.take()?;
         wireskein_view::remote::finish_wait(&self.s, &mut r, std::mem::take(&mut self.api_deliveries));
-        if now && self.s.busy() {
+        if now && self.busy() {
             r.body["timeout"] = json!(true);
         }
         Some(json!({"status": r.status, "body": r.body}))

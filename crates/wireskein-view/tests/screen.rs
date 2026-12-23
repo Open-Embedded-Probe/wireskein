@@ -108,9 +108,76 @@ fn the_demo_as_it_is_first_tried_reads_every_bus_for_sure() {
             assert_eq!((b.level, &b.warn), (Level::Ok, &None), "{b:?}");
             assert_eq!(b.tip, b.lines, "nothing to explain");
         }
-        let want = if lang == Lang::En { "4 buses read" } else { "4 個のバスを読めました" };
+        let want = if lang == Lang::En {
+            "4 buses read"
+        } else {
+            "4 個のバスを読めました"
+        };
         assert_eq!(l.headline, want);
     }
+}
+
+/// From the press of Capture to the results, the screen always says what runs (docs/design.md §6): the line of
+/// results is the capture's from the command on (before any of its work), the waveform's middle says so while no
+/// sample is there, the Capture button is "Stop"; once the recording is there the line says it is being read, with
+/// its moving mark, until the buses are found.
+#[test]
+fn from_the_press_to_the_results_the_screen_says_what_runs() {
+    use wireskein_view::ribbon::Field;
+    let go = |s: &Session| {
+        let m = s.field_models(s.screen.tab).into_iter().find(|m| m.field == Field::Go);
+        m.and_then(|m| m.actions.first().map(|a| a.label.clone()))
+            .unwrap_or_default()
+    };
+    let mut s = session();
+    cap(&mut s, K::Demo);
+    s.step_capture_tasks();
+    assert!(s.result_line().live.is_none() && s.wave_note().is_none() && !s.result_line().working);
+    assert_eq!(go(&s), "● Capture");
+
+    // the command alone, none of its work done: it is said already
+    cap(&mut s, K::Start);
+    assert!(s.capture.capturing());
+    let l = s.result_line();
+    assert_eq!(l.live.as_ref().map(|x| x.state.as_str()), Some("Waiting"), "{l:?}");
+    assert_eq!(go(&s), "■ Stop");
+    let note = s.wave_note().expect("no sample yet: said in the waveform's middle");
+    assert!(note.starts_with("Capturing from ") && note.contains("demo"), "{note}");
+    assert!(
+        s.doc.as_ref().is_some_and(|d| d.total_edges == 0),
+        "its growing recording, empty"
+    );
+
+    // taken to be run (a frontend without threads shows this state, then runs it): "Capturing"
+    let mut task = s.step_device_tasks().expect("the capture, taken and not run");
+    let live = s.result_line().live.expect("capturing");
+    assert_eq!(live.state, "Capturing");
+    assert!(live.rate.ends_with("S/s") && live.elapsed.ends_with(" s"), "{live:?}");
+    assert!(s.wave_note().is_some() && s.capture.capturing());
+    assert!(s.step_device_tasks().is_none(), "one capture at a time");
+
+    // run and given back: the recording is there, and it is being read
+    task.run();
+    assert!(s.finish_capture_task(task));
+    let l = s.result_line();
+    assert!(l.live.is_none() && s.wave_note().is_none() && !s.capture.capturing());
+    assert!(l.working && l.headline == "Analyzing…", "{l:?}");
+    assert_eq!(go(&s), "● Capture");
+    assert!(s.doc.as_ref().is_some_and(|d| d.total_edges > 0));
+
+    // read: the results, nothing moving
+    read(&mut s);
+    let l = s.result_line();
+    assert!(!l.working && l.headline == "4 buses read", "{l:?}");
+
+    // in Japanese; a trigger waited for says that
+    s.apply(Command::SetLang(Lang::Ja)).unwrap();
+    cap(&mut s, K::Start);
+    assert!(s.wave_note().unwrap().contains("取り込み中"));
+    assert_eq!(s.result_line().live.unwrap().state, "待機中");
+    let t = s.step_device_tasks().unwrap();
+    assert_eq!(s.result_line().live.unwrap().state, "取り込み中");
+    drop(t);
 }
 
 #[test]

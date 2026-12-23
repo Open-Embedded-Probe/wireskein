@@ -54,6 +54,8 @@ interface Line {
   problems: Problem[];
   facts: string;
   live: Live | null;
+  /** the recording is being read (its analysis runs): the moving mark in the dot's place */
+  working: boolean;
 }
 
 const line = (): Line | null => st()?.result_line ?? null;
@@ -195,8 +197,10 @@ function Found(p: { l: Line }) {
   return (
     <>
       <div class="rl-found" ref={bar} style={{ '--head': fit()?.head_cut != null ? `${fit()!.head_cut}px` : undefined }}>
-        <span class={['rl-head', { loud: !quiet(), cut: fit()?.head_cut != null }]} data-headline={p.l.level}>
-          <i class={`dot ${levelDot(p.l.level)}`} />
+        <span class={['rl-head', { loud: !quiet(), cut: fit()?.head_cut != null }]} data-headline={p.l.level} data-working={p.l.working ? '' : undefined}>
+          <Show when={p.l.working} fallback={<i class={`dot ${levelDot(p.l.level)}`} />}>
+            <i class="spin" aria-hidden="true" />
+          </Show>
           <b class="rl-headline" title={p.l.headline}>{p.l.headline}</b>
         </span>
         <Show when={has()}>
