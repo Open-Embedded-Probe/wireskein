@@ -297,10 +297,18 @@ jobs:
           chrome=/usr/bin/google-chrome
           if [ -x "$chrome" ]; then
             "$chrome" --version
-            node tools/smoke.mjs --chrome "$chrome"
+            node tools/smoke.mjs --chrome "$chrome" --shot smoke-shots
           else
             echo "no Chrome at $chrome: the smoke test skipped"
           fi
+
+      # what a failed check saw (smoke.mjs's fail-*.png, with the pictures it takes on its way)
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: web-smoke-shots
+          path: web/smoke-shots
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         with:

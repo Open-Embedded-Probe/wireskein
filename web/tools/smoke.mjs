@@ -185,10 +185,32 @@ async function openMenu(page, key) {
   }, key);
   return until(() => page.evaluate((k) => document.querySelector(`.menu-pop [data-menu="${k}"]`)?.getAttribute('aria-expanded') === 'true', key));
 }
+// (with --shot: what a check that failed, or an error that ended the run, saw: every page open then, as
+// fail-<n>-<page>.png, so that a failure on another machine is looked at, not guessed at)
+const snaps = [];
+let failures = 0;
+async function snap(why) {
+  if (!shots || !browser) return;
+  const n = ++failures;
+  fs.mkdirSync(shots, { recursive: true });
+  const pages = await browser.pages().catch(() => []);
+  for (let i = 0; i < pages.length; i++)
+    await pages[i].screenshot({ path: path.join(shots, `fail-${n}-${i}.png`) }).then(
+      () => console.log(`     (fail-${n}-${i}.png: ${why.slice(0, 80)})`),
+      () => {},
+    );
+}
 function check(ok, what) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
-  if (!ok) problems.push(what);
+  if (!ok) {
+    problems.push(what);
+    snaps.push(snap(what));
+  }
 }
+process.on('uncaughtException', (e) => {
+  console.error(e);
+  void snap(String(e?.message ?? e)).finally(() => process.exit(1));
+});
 
 // 1. a made-up recording, worked a little
 {
@@ -1026,7 +1048,10 @@ function check(ok, what) {
   // (the panel dropped below the band may lie over the list's rows: closed first)
   await page.evaluate(() => document.querySelector('[data-drop-close]')?.click());
   await until(() => page.evaluate(() => !document.querySelector('.rdrop')), 3000);
-  const row = await until(() => page.$('.lrow'));
+  // (and the list in front: the lists below lie one over the other, and the terminal opened a moment ago is over
+  // the results' rows until the list asked for has come forward)
+  await until(() => page.evaluate(() => !!document.querySelector('[data-upanel^="list-"].front .lrow')));
+  const row = await until(() => page.$('[data-upanel^="list-"].front .lrow'));
   if (row) await row.click({ button: 'right' });
   check(await until(() => page.evaluate(() => [...document.querySelectorAll('.menu button')].some((b) => b.textContent === 'Not this'))), "steer: a list row's menu has Not this");
   await page.keyboard.press('Escape');
@@ -2497,6 +2522,7 @@ if (python) {
   fs.rmSync(tmp, { recursive: true, force: true });
 } else console.log('(no Python with wireskein: --python PATH or WIRESKEIN_PYTHON; served by wireskein gui not tried)');
 
+await Promise.allSettled(snaps);
 await kill();
 if (problems.length) {
   console.log(`\n${problems.length} problem(s):\n${problems.join('\n')}`);
