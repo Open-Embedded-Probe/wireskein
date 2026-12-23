@@ -1148,10 +1148,19 @@ function check(ok, what) {
   const summary = await S(() => document.querySelector('.top [data-capture-summary]')?.getAttribute('aria-label') ?? '');
   check(/^Capture: /.test(summary), `screen: what the next capture takes, on the line at the top (${summary})`);
   await press('[data-rtab="view"]');
-  check(await until(async () => (await screen()).tab === 'view' && (await S(() => !!document.querySelector('[data-band="view"] [data-field="radix"]')))), 'ribbon: a tab pressed shows its band');
-  // a field of the band sends the core's command: the radix
-  await S(() => [...document.querySelectorAll('[data-band="view"] [data-field="radix"] [data-choice]')].find((b) => !b.classList.contains('on'))?.click());
-  await S(() => document.querySelector('[data-band="view"] [data-field-open="radix"]')?.click());
+  check(await until(async () => (await screen()).tab === 'view' && (await S(() => !!document.querySelector('[data-band="view"] [data-group], [data-band="view"] [data-group-fold]')))), 'ribbon: a tab pressed shows its band');
+  // a field of the band sends the core's command: the radix (its group may be folded to a button at this width:
+  // then the one that opens with the field in it)
+  if (!(await S(() => !!document.querySelector('[data-band="view"] [data-field="radix"]')))) {
+    const folds = await S(() => [...document.querySelectorAll('[data-band="view"] [data-band-row] [data-group-fold]')].map((e) => e.dataset.groupFold));
+    for (const f of folds) {
+      await S((f) => document.querySelector(`[data-band-row] [data-group-fold="${f}"]`).click(), f);
+      if (await until(() => S(() => !!document.querySelector('.group-pop [data-field="radix"]')), 1500)) break;
+      await page.keyboard.press('Escape');
+    }
+  }
+  await S(() => [...document.querySelectorAll('[data-field="radix"] [data-choice]')].find((b) => !b.classList.contains('on'))?.click());
+  await S(() => document.querySelector('[data-field-open="radix"]')?.click());
   await until(() => S(() => !!document.querySelector('.field-pop [data-choice]') || window.__wsk.state().layout.radix !== 'Hex'), 3000);
   await S(() => [...document.querySelectorAll('.field-pop [data-choice]')].find((b) => b.getAttribute('aria-pressed') !== 'true')?.click());
   check(await until(() => S(() => window.__wsk.state().layout.radix !== 'Hex')), 'ribbon: a field\'s choice is the core\'s command (the radix)');
