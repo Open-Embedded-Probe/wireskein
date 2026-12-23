@@ -1195,7 +1195,7 @@ function check(ok, what) {
   }
   // the buses' table; the lists folded to their head and open again
   await press('[data-under="claims"]');
-  check(await until(() => S(() => document.querySelectorAll('[data-upanel="claims"].front [data-bus-table] tr[data-bus-row]').length > 0)), 'lists: the buses\' table in front');
+  check(await until(() => S(() => document.querySelectorAll('[data-upanel="claims"].front [data-bus-table] tr[data-bus-at]').length > 0)), 'lists: the buses\' table in front');
   await press('[data-under-toggle]');
   check(await until(async () => !(await screen()).bottom_open && (await S(() => !!document.querySelector('.under.shut')))), 'lists: folded to their head');
   await press('[data-under-toggle]');

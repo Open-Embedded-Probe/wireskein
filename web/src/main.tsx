@@ -14,7 +14,7 @@ import { render } from '@solidjs/web';
 import { activeKey, anyUnsaved, beepsPlayed, closeTab, cmd, dark, detachTab, setNotice, onFrame, keysChanged, keysList, moveTab, newTab, notice, openBytes, perf, probeServer, ready, renameTab, renaming, requestDraw, served, setOutcomeHandler, setRenaming, st, stepTab, switchTab, t, tabsShown, key as sendKey } from './core';
 import { focusSpanField } from './tools';
 import { arrange, openedFixed } from './dock';
-import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
+import { bringsResults, change, coreScreen, detachList, fixed, keptLang, openTerminal, phone, screenCmd, setFixed, setKeyNames, setTheme, showPanel, showSettings, startTheme, theme } from './screen';
 import { Screen, StatusBar } from './shell';
 import { TopBar } from './topbar';
 import { Palette, setPaletteOpen } from './menu';
@@ -403,7 +403,7 @@ function App() {
     },
   );
   return (
-    <div class="app">
+    <div class={['app', { phone: phone() }]}>
       <TopBar>
         <TabBar />
       </TopBar>

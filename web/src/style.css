@@ -2285,7 +2285,7 @@ a {
 .phone .rfoldall .word,
 .phone .mbutton .word,
 .phone .gear .word,
-.phone .csum {
+.app.phone .top-right > .csum {
   display: none;
 }
 .phone .under-head,

@@ -373,7 +373,7 @@ export function BusTablePanel() {
             <tbody>
               <For each={table()!.rows} keyed={false}>
                 {(r) => (
-                  <tr class={{ on: r().chosen }} data-bus-row={claim(r()) ?? undefined} data-bus-hint={'hint' in r().from ? (r().from as { hint: number }).hint : undefined} onContextMenu={(e) => menu(e, r())}>
+                  <tr class={{ on: r().chosen }} data-bus-at={claim(r()) ?? undefined} data-bus-hint={'hint' in r().from ? (r().from as { hint: number }).hint : undefined} onContextMenu={(e) => menu(e, r())}>
                     <td>
                       <span class="row tight">
                         <i class={`dot ${levelDot(r().level)}`} />

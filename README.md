@@ -334,7 +334,7 @@ list as CSV / JSON, the selected range as a .wireskein with its markers, the vie
 file picker, a drop on the window or a URL; nothing reads a path. Served by `wireskein gui` it saves a recording back
 in place and opens test runs (above); from a static host a save is a download and runs stay in the desktop app.
 Capturing from a device is in the desktop app; here the demo device, made in the page, shows how it goes.
-`node tools/smoke.mjs` checks the built app in a headless Chrome. The built files are not in git.
+`node tools/smoke.mjs` checks the built app in a headless Chrome. `node tools/shots.mjs OUT` takes pictures of the screen's states at three widths (`--stretch 50`: every text half as long again) and prints what is wider than its room. The built files are not in git.
 
 ## WireSkein files (.wireskein) and conversion
 
