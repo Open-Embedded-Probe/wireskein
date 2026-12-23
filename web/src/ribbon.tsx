@@ -122,26 +122,17 @@ async function runAct(act: Act, el?: HTMLElement) {
 export function Ribbon() {
   const sc = coreScreen;
   const band = () => bands().find((b) => b.tab === sc().tab);
-  const open = () => !sc().folded || shell().popped;
+  const open = () => !sc().folded;
+  // a tab's name pressed (the core's `ScreenCmd::Press`): folded, the band unfolds at it (what is under it moves
+  // down: never laid over the waveform); the one shown pressed again folds it; another is switched to
   const press = (tab: RTab) => {
-    const now = sc().tab;
-    if (sc().folded) change((s) => (s.popped = !(s.popped && tab === now)));
-    if (tab !== now) {
-      change((s) => (s.drop = null));
-      void screenCmd({ Tab: tab });
-    }
+    if (tab !== sc().tab) change((s) => (s.drop = null));
+    void screenCmd({ Press: tab });
     setPopOpen(null);
   };
   let root!: HTMLDivElement;
   onSettled(() => {
-    // the band dropped for the moment goes at a press outside it; a panel dropped, at Escape
-    const away = (e: Event) => {
-      const s = shell();
-      if (!s.popped || s.drop) return;
-      const el = e.target as HTMLElement;
-      if (root.contains(el) || el.closest?.('.pop, .sheet, .menu, .modal')) return;
-      change((x) => (x.popped = false));
-    };
+    // a panel dropped goes at Escape
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || popOpen() || shell().settings) return;
       const s = shell();
@@ -150,10 +141,8 @@ export function Ribbon() {
       else return;
       e.preventDefault();
     };
-    window.addEventListener('pointerdown', away, true);
     window.addEventListener('keydown', esc);
     return () => {
-      window.removeEventListener('pointerdown', away, true);
       window.removeEventListener('keydown', esc);
     };
   });
@@ -193,16 +182,13 @@ export function Ribbon() {
           data-ribbon-fold
           aria-label={t(sc().folded ? 'rb.unfold' : 'rb.fold')}
           aria-expanded={sc().folded ? 'false' : 'true'}
-          onClick={() => {
-            change((s) => (s.popped = false));
-            void screenCmd({ Fold: !sc().folded });
-          }}
+          onClick={() => void screenCmd({ Fold: !sc().folded })}
         >
           <span class="word">{t(sc().folded ? 'rb.unfold' : 'rb.fold')}</span> {sc().folded ? '▼' : '▲'}
         </button>
       </div>
       <Show when={open() && band()}>
-        <div class={['band-wrap', { popped: sc().folded }]}>
+        <div class="band-wrap">
           <div class="band" data-band={sc().tab} role="tabpanel" aria-label={band()!.name}>
             <BandBody band={band()!} />
           </div>

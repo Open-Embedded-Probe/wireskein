@@ -21,7 +21,7 @@ use wireskein_view::fields::{Act, Choice, FieldCx, FieldModel};
 use wireskein_view::layout::PALETTE;
 use wireskein_view::plan::fill;
 use wireskein_view::quick::{Quick, QuickKind};
-use wireskein_view::ribbon::{Field, Fit, Group, GroupRoom, Item, ItemKind, PanelPlace, RibbonTab};
+use wireskein_view::ribbon::{Field, Fit, Group, GroupRoom, Item, ItemKind, PanelPlace, RibbonTab, ScreenCmd};
 use wireskein_view::text::tr;
 
 /// The row of tabs.
@@ -53,55 +53,27 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) -> f32 {
     tabs_row(&mut child, cx);
     ui.painter()
         .hline(tabs.x_range(), tabs.bottom(), Stroke::new(1.0, pal.line));
-    let open = !folded || cx.t.shell.popped;
-    if !open {
+    // folded: the tabs' row alone (a tab pressed unfolds the band: `ScreenCmd::Press`; it is never laid over what
+    // is under it)
+    if folded {
         return tabs.bottom() + 1.0;
     }
     let band = Rect::from_min_max(
         pos2(area.left(), tabs.bottom() + 1.0),
         pos2(area.right(), tabs.bottom() + 1.0 + BAND_H),
     );
-    if !folded {
-        ui.painter().rect_filled(band, 0.0, pal.panel);
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(egui::Id::unique(("ribbon-band", salt)))
-                .max_rect(band.shrink2(vec2(8.0, 4.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Min)),
-        );
-        child.set_clip_rect(band.intersect(ui.clip_rect()));
-        band_ui(&mut child, cx, salt);
-        ui.painter()
-            .hline(band.x_range(), band.bottom(), Stroke::new(1.0, pal.line));
-        return band.bottom() + 1.0;
-    }
-    // folded and dropped for the moment: over what is under it, gone at a click outside it
-    let r = egui::Area::new(egui::Id::unique(("ribbon-popped", salt)))
-        .order(egui::Order::Middle)
-        .fixed_pos(band.min)
-        .show(ui.ctx(), |ui| {
-            egui::Frame::NONE
-                .fill(pal.panel)
-                .stroke(Stroke::new(1.0, pal.line))
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.set_width(band.width() - 16.0);
-                    ui.set_height(BAND_H - 8.0);
-                    ui.horizontal_top(|ui| band_ui(ui, cx, salt));
-                });
-        })
-        .response;
-    let outside = ui.input(|i| {
-        i.pointer.any_pressed()
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !r.rect.contains(p) && !tabs.contains(p))
-    });
-    let drop_open = cx.t.shell.drop.is_some();
-    if outside && !egui::Popup::is_any_open(ui.ctx()) && !drop_open {
-        cx.t.shell.popped = false;
-    }
-    tabs.bottom() + 1.0
+    ui.painter().rect_filled(band, 0.0, pal.panel);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(egui::Id::unique(("ribbon-band", salt)))
+            .max_rect(band.shrink2(vec2(8.0, 4.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    child.set_clip_rect(band.intersect(ui.clip_rect()));
+    band_ui(&mut child, cx, salt);
+    ui.painter()
+        .hline(band.x_range(), band.bottom(), Stroke::new(1.0, pal.line));
+    band.bottom() + 1.0
 }
 
 /// The tabs, and at the right the band folded or kept open.
@@ -110,9 +82,8 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
     let folded = cx.s.screen.folded;
     let now = cx.s.screen.tab;
     let marked = cx.s.ribbon_marked();
-    let band_open = !folded || cx.t.shell.popped;
     for tab in RibbonTab::ALL {
-        let on = tab == now && band_open;
+        let on = tab == now && !folded;
         let name = t(cx, tab.text_key());
         let mut job = egui::text::LayoutJob::default();
         let font = egui::TextStyle::Body.resolve(ui.style());
@@ -135,13 +106,12 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
         };
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &said));
         if r.clicked() {
-            if folded {
-                cx.t.shell.popped = !(cx.t.shell.popped && tab == now);
-            }
+            // folded: unfolded at this tab; the one shown pressed again: folded; another: switched to
             if tab != now {
-                cx.s.screen.tab = tab;
                 cx.t.shell.drop = None;
             }
+            cx.s.screen.apply(ScreenCmd::Press(tab));
+            cx.u.keep = true;
         }
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -154,7 +124,6 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
         crate::panels::read_as(ui, &r, t(cx, key));
         if r.clicked() {
             cx.s.screen.folded = !folded;
-            cx.t.shell.popped = false;
             cx.u.keep = true;
         }
     });
@@ -1105,7 +1074,7 @@ pub fn dropped(ui: &mut egui::Ui, cx: &mut Ctx, below: Rect, salt: u64) {
         cx.t.shell.drop = None;
         return;
     };
-    if rt != cx.s.screen.tab || (cx.s.screen.folded && !cx.t.shell.popped) {
+    if rt != cx.s.screen.tab || cx.s.screen.folded {
         return;
     }
     let pal = cx.u.pal;

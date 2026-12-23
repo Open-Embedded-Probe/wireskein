@@ -177,6 +177,13 @@ async function onBand(page, sel) {
   return false;
 }
 const bandPress = async (page, sel) => (await onBand(page, sel)) && page.evaluate((sel) => (document.querySelector(`.group-pop ${sel}`) ?? document.querySelector(`[data-band-row] ${sel}`)).click(), sel);
+/** A tab of the ribbon shown with its band open: its name pressed only when it is not the one open already (the
+ * tab shown pressed again folds the band), then the core's state waited for. */
+async function ribbonTab(page, name) {
+  const at = () => page.evaluate((n) => { const c = window.__wsk.state().screen; return c.tab === n && !c.folded; }, name);
+  if (!(await at())) await page.evaluate((n) => document.querySelector(`[data-rtab="${n}"]`)?.click(), name);
+  return until(at, 5000);
+}
 /** A menu of the line at the top opened: "Menu", then the one of this key ("menu.view") unfolded in it. */
 async function openMenu(page, key) {
   await page.evaluate(() => document.querySelector('.menu-pop') ?? document.querySelector('.top [data-menu="all"]').click());
@@ -1167,7 +1174,7 @@ process.on('uncaughtException', (e) => {
   check(await until(async () => (await colours(page)) > 4), 'arrange: its waveform drawn');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-dock.png') });
   check(await S(() => !!document.querySelector('.under-cover > .ribbon') && !document.querySelector('.rline-bar')), 'arrange: the ribbon over the dock');
-  await S(() => document.querySelector('[data-rtab="tools"]').click());
+  await ribbonTab(page, 'tools');
   await bandPress(page, '[data-open="search"]');
   check(await until(async () => (await tabs()).length === 6 && (await S(() => !!document.querySelector('.dock [data-search], .dock input')))), `arrange: a panel the band asks for is the dock's (${await tabs()})`);
   await S(() => window.__wsk.showPanel('channels'));
@@ -1179,7 +1186,7 @@ process.on('uncaughtException', (e) => {
   await pick('.pop [data-fixed]');
   check(await until(() => S(() => !document.querySelector('.dock') && !!document.querySelector('.arranged .canvas-box'))), 'arrange: fixed again');
   check(await until(async () => (await colours(page)) > 4), 'arrange: the waveform drawn again');
-  await S(() => document.querySelector('[data-rtab="tools"]').click());
+  await ribbonTab(page, 'tools');
   await bandPress(page, '[data-open="search"]');
   check(await until(() => S(() => !!document.querySelector('.rdrop[data-drop="search"] [data-panel="search"]'))), 'arrange: Find dropped below the band');
   await bandPress(page, '[data-open="search"]');
@@ -1187,7 +1194,7 @@ process.on('uncaughtException', (e) => {
   await page.close();
 }
 
-// 2e. the screen of docs/design.md §6: the ribbon's tabs and its band (folded: a tab drops it for the moment), the
+// 2e. the screen of docs/design.md §6: the ribbon's tabs and its band (folded: a tab unfolds it), the
 // line of results, the lists below (the channels' table with its rows ticked and changed together, the buses' table,
 // folded), a lane's eye, a window too narrow for the band (groups folded to buttons, the rest under »), and a
 // phone's width (every group a button that opens a sheet from below); nothing wider than the window
@@ -1221,16 +1228,26 @@ process.on('uncaughtException', (e) => {
   await S(() => [...document.querySelectorAll('.field-pop [data-choice]')].find((b) => b.getAttribute('aria-pressed') !== 'true')?.click());
   check(await until(() => S(() => window.__wsk.state().layout.radix !== 'Hex')), 'ribbon: a field\'s choice is the core\'s command (the radix)');
   await S(() => window.__wsk.cmd({ SetRadix: 'Hex' }));
-  // folded: only the tabs; a tab drops the band over the waveform for the moment, a press elsewhere takes it away
+  // folded: only the tabs; a tab pressed unfolds the band at it (the waveform moves down: the band is not laid over
+  // it), the tab shown pressed again folds it, another tab is switched to with the band open
   await press('[data-ribbon-fold]');
   check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: folded to its tabs');
-  await press('[data-rtab="tools"]');
-  check(await until(() => S(() => !!document.querySelector('.band-wrap.popped [data-band="tools"]'))), 'ribbon: folded, a tab drops its band for the moment');
   {
-    const r = await (await page.$('.canvas-box')).boundingBox();
-    await page.mouse.click(r.x + r.width * 0.7, r.y + r.height * 0.8);
+    const top = () => S(() => document.querySelector('.canvas-box').getBoundingClientRect().top);
+    const foldedTop = await top();
+    await press('[data-rtab="tools"]');
+    check(await until(async () => { const c = await screen(); return !c.folded && c.tab === 'tools' && (await S(() => !!document.querySelector('[data-band="tools"]'))); }), 'ribbon: folded, a tab pressed unfolds the band at it');
+    const band = await S(() => { const b = document.querySelector('.band').getBoundingClientRect(); return { bottom: b.bottom, wave: document.querySelector('.canvas-box').getBoundingClientRect().top }; });
+    check(band.wave >= band.bottom - 1 && band.wave > foldedTop, `ribbon: the band unfolded pushes the waveform down, not over it (${JSON.stringify(band)}, folded ${foldedTop})`);
+    await press('[data-rtab="view"]');
+    check(await until(async () => { const c = await screen(); return !c.folded && c.tab === 'view' && (await S(() => !!document.querySelector('[data-band="view"]'))); }), 'ribbon: open, another tab is switched to');
+    await press('[data-rtab="view"]');
+    check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: the tab shown pressed again folds the band');
+    await press('[data-rtab="view"]');
+    check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('[data-band="view"]'))), 'ribbon: and unfolds it again');
+    await press('[data-ribbon-fold]');
+    check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: folded by its button');
   }
-  check(await until(() => S(() => !document.querySelector('.band'))), 'ribbon: a press elsewhere takes the band away');
   await press('[data-ribbon-fold]');
   check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('.band')))), 'ribbon: open again');
   // the line of results: the headline, the buses as chips, Add a bus and Analyze again
@@ -1307,7 +1324,7 @@ process.on('uncaughtException', (e) => {
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-screen.png') });
   // a narrower window: the groups that do not fit are buttons of their caption and value (one opens below it), the
   // rest under »
-  await press('[data-rtab="capture"]');
+  await ribbonTab(page, 'capture');
   await page.setViewport({ width: 820, height: 800 });
   const folded = await until(() => S(() => document.querySelectorAll('[data-band-row] [data-group-fold]').length + (document.querySelector('[data-band-more]') ? 1 : 0)), 5000);
   check(folded > 0 && (await S(() => document.querySelector('[data-band-row]').scrollWidth <= document.querySelector('[data-band-row]').clientWidth + 1)), `ribbon: narrower, groups folded to buttons (${folded}), the band within its room`);
@@ -1336,7 +1353,7 @@ process.on('uncaughtException', (e) => {
       return { q, over: e.scrollWidth > e.clientWidth + 1, more: e.dataset.more ?? '', seen: !sel || (sel.left >= b.left - 1 && sel.right <= b.right + 1) };
     }));
     for (const r of rows) check((r.over ? r.more !== '' : r.more === '') && r.seen, `phone: ${r.q} ${r.over ? `says there is more (${r.more})` : 'fits'}, the tab chosen in view`);
-    await S(() => document.querySelector('[data-rtab="view"]').click());
+    await ribbonTab(page, 'view');
     check(await until(() => S(() => {
       const e = document.querySelector('.rtabs-in');
       const [r, b] = [document.querySelector('[data-rtab="view"]').getBoundingClientRect(), e.getBoundingClientRect()];

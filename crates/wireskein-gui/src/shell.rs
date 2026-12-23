@@ -82,8 +82,6 @@ pub struct Shell {
     pub drop: Option<Tab>,
     /// where along the band the group it dropped from is
     pub drop_x: f32,
-    /// the band, folded, dropped for the moment by a tab pressed
-    pub popped: bool,
     /// what is chosen shown at the right of the lists (a result row, a marker, a range, a bus), and for the
     /// recording and a channel too (the pulse at the pointer, the cursors)
     pub detail_open: bool,
@@ -112,7 +110,6 @@ impl Default for Shell {
             bottom_seen: Bottom::Results,
             drop: None,
             drop_x: 0.0,
-            popped: false,
             detail_open: true,
             detail_always: false,
             jobs: false,
@@ -175,8 +172,8 @@ pub fn show_in(cx: &mut Ctx, dock: &mut DockState<Tab>, tab: Tab) {
     match place(&tab) {
         Place::Middle | Place::Settings(_) => {}
         Place::Drop(rt) => {
-            cx.s.screen.tab = rt;
-            sh.popped = cx.s.screen.folded;
+            // (a band folded is unfolded for it: nothing drops from a band that is not there)
+            cx.s.screen.apply(ScreenCmd::Show(rt));
             sh.drop = Some(tab);
         }
         Place::Under => {
@@ -211,7 +208,7 @@ pub fn shown(s: &Session, sh: &Shell, fixed: bool, dock: &DockState<Tab>, tab: &
     }
     match place(tab) {
         Place::Middle => matches!(tab, Tab::Wave(v) if s.views.iter().any(|x| x.id.0 == *v)),
-        Place::Drop(rt) => sh.drop.as_ref() == Some(tab) && s.screen.tab == rt && (!s.screen.folded || sh.popped),
+        Place::Drop(rt) => sh.drop.as_ref() == Some(tab) && s.screen.tab == rt && !s.screen.folded,
         Place::Under => s.screen.bottom_open && under_front(s, sh, &[]).as_ref() == Some(tab),
         Place::Detail => sh.detail_open && s.screen.bottom_open && detail_wanted(s, sh),
         Place::Jobs => sh.jobs,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pictures of the built app's screen (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine), for a
-// look at what docs/design.md §6 says of it: the start, each tab of the ribbon, the band folded and dropped, a panel
+// look at what docs/design.md §6 says of it: the start, each tab of the ribbon, the band folded and unfolded by a tab, a panel
 // dropped below the band, the line of results, the lists below (the results, the channels' table with rows ticked,
 // the buses' table, a tool), the settings, the free arrangement under the ribbon, a view narrowed to a range with
 // the markers' table (`ranges`); at a desktop's width, a narrower
@@ -92,6 +92,13 @@ for (const size of sizes)
         e.click();
       }, sel);
     const core = (p, c) => p.evaluate((c) => window.__wsk.cmd(c), c);
+    // a tab of the ribbon shown with its band open: its name pressed only when it is not the one open already (the
+    // tab shown pressed again folds the band), then waited for
+    const tab = async (p, name) => {
+      const at = () => p.evaluate((n) => { const c = window.__wsk.state().screen; return c.tab === n && !c.folded; }, name);
+      if (!(await at())) await press(p, `[data-rtab="${name}"]`);
+      for (let i = 0; i < 50 && !(await at()); i++) await pause(100);
+    };
     const shot = async (p, n) => {
       await pause(600);
       // what sticks out of its room, or is cut without an ellipsis
@@ -155,54 +162,54 @@ for (const size of sizes)
       await p.browserContext().close();
     }
 
-    // a recording: each tab of the ribbon, the band folded and dropped, the menus, what drops below the band
+    // a recording: each tab of the ribbon, the band folded and unfolded by a tab, the menus, what drops below the band
     if (want('tabs') || want('lists') || want('settings') || want('free')) {
       const p = await open('&file=files/examples/mixed-1.wireskein', true);
       if (want('tabs')) {
-        for (const tab of ['capture', 'channels', 'analysis', 'tools', 'view']) {
-          await press(p, `[data-rtab="${tab}"]`);
-          await shot(p, `tab-${tab}`);
+        for (const name of ['capture', 'channels', 'analysis', 'tools', 'view']) {
+          await tab(p, name);
+          await shot(p, `tab-${name}`);
           // (a folded group, and what is under », opened)
           if (!phone && (await p.$('[data-band-row] [data-group-fold]'))) {
             await press(p, '[data-band-row] [data-group-fold]');
-            await shot(p, `tab-${tab}-group-open`);
+            await shot(p, `tab-${name}-group-open`);
             await p.keyboard.press('Escape');
           }
           if (!phone && (await p.$('[data-band-more]'))) {
             await press(p, '[data-band-more]');
-            await shot(p, `tab-${tab}-more`);
+            await shot(p, `tab-${name}-more`);
             await p.keyboard.press('Escape');
           }
         }
         // a channel chosen: the Channels tab marked (not switched to), then its band about the channel
-        await press(p, '[data-rtab="view"]');
+        await tab(p, 'view');
         await press(p, '[data-under="channels"]');
         await press(p, '[data-choose]');
         await shot(p, 'channel-chosen-tab-marked');
-        await press(p, '[data-rtab="channels"]');
+        await tab(p, 'channels');
         await shot(p, 'tab-channels-one');
         if (phone) {
           await press(p, '[data-group-fold="basic"]');
           await shot(p, 'sheet-basic');
           await press(p, '[data-sheet-close]');
         }
-        await press(p, '[data-rtab="analysis"]');
+        await tab(p, 'analysis');
         // (all of the results: asked as a key or the palette asks, wherever its button is folded to)
         await p.evaluate(() => window.__wsk.showPanel('summary'));
         await shot(p, 'dropped-results');
         await press(p, '[data-drop-close]');
         await press(p, '[data-ribbon-fold]');
         await shot(p, 'ribbon-folded');
-        await press(p, '[data-rtab="tools"]');
-        await shot(p, 'ribbon-folded-band-dropped');
-        await press(p, '[data-ribbon-fold]');
+        // (a tab pressed unfolds the band: the waveform moves down, nothing is laid over it)
+        await tab(p, 'tools');
+        await shot(p, 'ribbon-unfolded-by-tab');
         await press(p, '.top [data-menu="all"]');
         await press(p, '.menu-pop [data-menu="menu.view"]');
         await shot(p, 'menu');
         await p.keyboard.press('Escape');
       }
       if (want('lists')) {
-        await press(p, '[data-rtab="analysis"]');
+        await tab(p, 'analysis');
         await core(p, { Screen: { Bottom: 'results' } });
         await press(p, '[data-line-bus]');
         await shot(p, 'list-results-bus-chosen');
@@ -210,7 +217,7 @@ for (const size of sizes)
         await shot(p, 'list-channels');
         for (const k of await p.evaluate(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 3).map((e) => e.dataset.chanRow))) await press(p, `[data-pick="${k}"]`);
         await shot(p, 'list-channels-ticked');
-        await press(p, '[data-rtab="channels"]');
+        await tab(p, 'channels');
         await shot(p, 'tab-channels-several');
         await press(p, '[data-pick-all]');
         await press(p, '[data-pick-all]');
@@ -238,7 +245,7 @@ for (const size of sizes)
         await press(p, '.top [data-open-settings]');
       }
       if (want('free') && !phone) {
-        await press(p, '[data-rtab="view"]');
+        await tab(p, 'view');
         if (!(await p.$('[data-band="view"] [data-fixed]'))) await press(p, '[data-group-fold="arrangement"], [data-band-more]');
         await press(p, '[data-fixed]');
         await p.waitForFunction('!!document.querySelector(".dock .canvas-box")', { timeout: 20000, polling: 200 }).catch(() => console.log(`[${tag}] no dock`));
@@ -259,7 +266,7 @@ for (const size of sizes)
       await shot(p, 'markers-table');
       await core(p, { Narrow: { Marker: 1 } });
       await shot(p, 'range-narrowed');
-      await press(p, '[data-rtab="view"]');
+      await tab(p, 'view');
       await shot(p, 'range-narrowed-view-tab');
       await core(p, 'ShowWhole');
       await core(p, { HideMarker: { id: 2, hidden: true } });

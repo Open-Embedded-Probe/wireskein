@@ -51,7 +51,7 @@ export interface CoreScreen {
 const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true };
 export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
 /** A change of the core's part (`Command::Screen`). */
-export const screenCmd = (c: { Tab: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean }) => cmd({ Screen: c } as never);
+export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean }) => cmd({ Screen: c } as never);
 /** The list below a panel there is, as the core names it (`ribbon::bottom_of`). */
 export const bottomOf = (k: string): Bottom =>
   k.startsWith('list') ? 'results' : k === 'channels' ? 'channels' : k === 'claims' ? 'buses' : k.startsWith('terminal') ? 'text' : { tool: k };
@@ -66,7 +66,6 @@ export interface Shell {
   drop: Kind | null;
   drop_x: number;
   /** the band, folded, dropped for the moment by a tab pressed */
-  popped: boolean;
   /** what is chosen shown at the right of the lists; `detail_always`: for the recording and a channel too */
   detail_open: boolean;
   detail_always: boolean;
@@ -74,7 +73,7 @@ export interface Shell {
   /** a phone's sheet from below: the group of the band opened from its button (its id) */
   sheet: string | null;
 }
-const newShell = (): Shell => ({ settings: null, tools: [], under: null, drop: null, drop_x: 0, popped: false, detail_open: true, detail_always: false, jobs: false, sheet: null });
+const newShell = (): Shell => ({ settings: null, tools: [], under: null, drop: null, drop_x: 0, detail_open: true, detail_always: false, jobs: false, sheet: null });
 
 /** How large the parts are: CSS px, and shares of the height for what is under the waveform (a list's and a tool's). */
 export interface Sizes {
@@ -224,12 +223,11 @@ export function showPanel(k: Kind | string, x?: number) {
     change((s) => (s.settings = null));
     return dock?.show(kind);
   }
-  const folded = coreScreen().folded;
   change((s) => {
     s.settings = null;
     switch (p.at) {
       case 'drop':
-        [s.drop, s.popped] = [kind, folded];
+        s.drop = kind;
         if (x !== undefined) s.drop_x = x;
         s.sheet = null;
         break;
@@ -251,7 +249,8 @@ export function showPanel(k: Kind | string, x?: number) {
         break;
     }
   });
-  if (p.at === 'drop' && coreScreen().tab !== p.of) void screenCmd({ Tab: p.of });
+  // (a band folded is unfolded for it: nothing drops from a band that is not there)
+  if (p.at === 'drop' && (coreScreen().tab !== p.of || coreScreen().folded)) void screenCmd({ Show: p.of as RTab });
   if (p.at === 'under' || p.at === 'detail') {
     // (on a phone's screen what is chosen is one of the lists)
     if (p.at === 'under' || window.innerWidth < NARROW) void screenCmd({ Bottom: bottomOf(p.at === 'detail' ? 'detail' : kind) });
@@ -269,7 +268,7 @@ export function panelShown(kind: Kind): boolean {
   const c = coreScreen();
   switch (p.at) {
     case 'drop':
-      return s.drop === kind && c.tab === p.of && (!c.folded || s.popped);
+      return s.drop === kind && c.tab === p.of && !c.folded;
     case 'under':
       return c.bottom_open && s.tools.includes(kind) && s.under === kind;
     case 'jobs':

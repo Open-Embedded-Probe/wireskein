@@ -89,19 +89,30 @@ fn the_ribbon_shows_a_band_and_folds() {
         h.run_steps(2);
         assert_eq!(screen(&h).tab, tab, "{name}");
     }
-    // folded: the tabs stay; one pressed drops its band for the moment, a press elsewhere lets it go
+    // folded: the tabs stay; one pressed unfolds the band at it (the waveform moves down: nothing laid over it), the
+    // tab shown pressed again folds it, another is switched to
     assert!(h.query_by_label("Capture again as last time").is_some());
     h.get_by_label("Fold the band").click();
     h.run_steps(2);
     assert!(screen(&h).folded && h.query_by_label("Capture again as last time").is_none());
     h.get_all_by_label("Analysis").next().unwrap().click();
     h.run_steps(2);
-    assert!(h.state().t.shell.popped && screen(&h).folded);
+    assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::Analysis);
     // (on the band, and on the line of results as ever)
     assert_eq!(h.get_all_by_label("Analyze again").count(), 2);
     h.get_all_by_label("Analysis").next().unwrap().click();
     h.run_steps(2);
-    assert!(!h.state().t.shell.popped);
+    assert!(screen(&h).folded && screen(&h).tab == RibbonTab::Analysis);
+    assert_eq!(h.get_all_by_label("Analyze again").count(), 1);
+    h.get_all_by_label("Tools").next().unwrap().click();
+    h.run_steps(2);
+    assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::Tools);
+    h.get_all_by_label("View").next().unwrap().click();
+    h.run_steps(2);
+    assert!(!screen(&h).folded && screen(&h).tab == RibbonTab::View);
+    h.get_by_label("Fold the band").click();
+    h.run_steps(2);
+    assert!(screen(&h).folded);
     h.get_by_label("Keep the band open").click();
     h.run_steps(2);
     assert!(!screen(&h).folded);

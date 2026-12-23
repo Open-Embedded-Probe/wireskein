@@ -91,7 +91,7 @@ impl Bottom {
 #[serde(default)]
 pub struct Screen {
     pub tab: RibbonTab,
-    /// the band folded away (a tab pressed drops it for the moment: that is the frontend's)
+    /// the band folded away: only the tabs' row is left; a tab pressed unfolds it (`ScreenCmd::Press`)
     pub folded: bool,
     pub bottom: Bottom,
     /// the lists below shown (false: folded to their head)
@@ -114,6 +114,11 @@ impl Default for Screen {
 pub enum ScreenCmd {
     Tab(RibbonTab),
     Fold(bool),
+    /// a tab's name pressed: the band folded is unfolded at that tab (what is under it moves down: the band is
+    /// never laid over the waveform); open, the tab now shown pressed again folds it, another one is switched to
+    Press(RibbonTab),
+    /// a tab shown with its band open (a panel dropped from one of its groups asked for)
+    Show(RibbonTab),
     /// one of the lists below brought to the front (and unfolded)
     Bottom(Bottom),
     BottomOpen(bool),
@@ -124,6 +129,16 @@ impl Screen {
         match c {
             ScreenCmd::Tab(t) => self.tab = t,
             ScreenCmd::Fold(f) => self.folded = f,
+            ScreenCmd::Press(t) => {
+                if self.folded {
+                    (self.tab, self.folded) = (t, false);
+                } else if self.tab == t {
+                    self.folded = true;
+                } else {
+                    self.tab = t;
+                }
+            }
+            ScreenCmd::Show(t) => (self.tab, self.folded) = (t, false),
             ScreenCmd::Bottom(b) => {
                 self.bottom = b;
                 self.bottom_open = true;
@@ -958,6 +973,19 @@ mod tests {
             }
         );
         // as JSON: the names a frontend of another language writes
+        // a tab's name pressed: folded, the band unfolds at it; open, the one shown folds it, another is switched to
+        let press = |s: &mut Session, t| s.apply(Command::Screen(ScreenCmd::Press(t))).unwrap();
+        press(&mut s, RibbonTab::Analysis);
+        assert_eq!((s.screen.tab, s.screen.folded), (RibbonTab::Analysis, false));
+        press(&mut s, RibbonTab::Tools);
+        assert_eq!((s.screen.tab, s.screen.folded), (RibbonTab::Tools, false));
+        press(&mut s, RibbonTab::Tools);
+        assert_eq!((s.screen.tab, s.screen.folded), (RibbonTab::Tools, true));
+        press(&mut s, RibbonTab::Tools);
+        assert_eq!((s.screen.tab, s.screen.folded), (RibbonTab::Tools, false));
+        s.apply(Command::Screen(ScreenCmd::Fold(true))).unwrap();
+        s.apply(Command::Screen(ScreenCmd::Show(RibbonTab::View))).unwrap();
+        assert_eq!((s.screen.tab, s.screen.folded), (RibbonTab::View, false));
         let j = serde_json::to_string(&Command::Screen(ScreenCmd::Tab(RibbonTab::Channels))).unwrap();
         assert_eq!(j, r#"{"Screen":{"Tab":"channels"}}"#);
         assert_eq!(

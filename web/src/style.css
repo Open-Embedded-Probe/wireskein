@@ -1130,16 +1130,6 @@ aside.details {
   position: relative;
   border-top: 1px solid var(--line);
 }
-/* the band of a folded ribbon, dropped over the waveform for the moment */
-.band-wrap.popped {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  background: var(--panel);
-  border-bottom: 1px solid var(--edge);
-  box-shadow: 0 8px 24px #0006;
-}
 .band {
   position: relative;
   padding: 5px 8px 3px;
