@@ -686,7 +686,7 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
             cmds.push(Command::SaveMarkers);
         }
         // how they are used: said under the pointer, and opened by a press (not a line over the table always)
-        let id = egui::Id::new("markers-help");
+        let id = egui::Id::unique("markers-help");
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         let r = ui.selectable_label(open, "?").on_hover_text(tr(cx, "ui.marker_hint"));
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, tr(cx, "mk.help")));
