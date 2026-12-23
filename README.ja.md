@@ -243,6 +243,8 @@ wireskein-gui --synth 1e8 --bench out.txt   # そのベンチ: ズームと掃�
 
 ## web アプリ（web/、開発中）
 
+最新のリリースのものは GitHub Pages にあり、インストールなしで使えます: <https://open-embedded-probe.github.io/wireskein/>（記録はページの中で開き、ブラウザの外には送りません）。試すための記録が 2 つあります: [I2C と SPI](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-1.wireskein)、[別の組み合わせ](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein)（生成したもの。`tests/data/examples`）。サイトはリリースのとき（ベータを除く）と、「Build」ワークフローを `pages` にチェックを入れて手動で起動したとき（ビルドをブラウザで確かめる用。サイトがそのビルドに置き換わります）に配信されます。
+
 各リリースには、ビルド済みのものが `wireskein-web-VERSION.zip`（と `.sha256`）としてアプリのアーカイブと並べて置かれています。展開して配信してください（展開したフォルダで `node tools/serve.mjs` を実行し（Node.js 22.12 以降）、http://127.0.0.1:8080/ を開きます。または `dist/` を任意の静的 web サーバに置きます。ページは http(s) で開く必要があり、ディスク上のファイルとしては開けません）。ソースからビルドするには次のようにします。
 
 ```sh

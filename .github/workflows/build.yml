@@ -3,6 +3,9 @@
 #   - the apps (the Rust CLI wireskein-rs and the desktop app wireskein-gui) per target, each file with its sha256:
 #     the portable archive and the installers (.deb and .AppImage, .dmg, .msi; packaging/package.py)
 #   - the web app (web/dist, built once for every browser; the release zips it)
+# With `pages`, that same web/dist is put on GitHub Pages too (the site's root is the app; the latest only; a few
+# small recordings beside it as examples/): the release asks for it, and a run by hand may (off unless asked), to
+# look at a build in a browser. The repository's Pages source is "GitHub Actions"; no branch is kept for it.
 # The targets are ch32rv's, on GitHub's hosted runners; macOS is Apple Silicon only (Intel Macs are not supported).
 # Called by the release workflow on its tag; run by hand to check the builds (the artifacts only).
 name: Build
@@ -14,11 +17,19 @@ on:
         description: "The commit or tag to build"
         type: string
         required: true
+      pages:
+        description: "Put the web app on GitHub Pages"
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ref:
         description: "The commit or tag to build (empty: this branch)"
         default: ""
+      pages:
+        description: "Put the web app on GitHub Pages (the site is replaced by this build)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -296,3 +307,53 @@ jobs:
           name: web
           path: web/dist
           if-no-files-found: error
+
+  pages:
+    # the web job's web/dist as it is (not built again: the wheels', the release's zip and the site are one build)
+    # on GitHub Pages, when asked for. The site is served under /<repository>/: the app's own files are asked for
+    # by relative paths (vite's base "./"), and so is a recording named in ?file=
+    needs: web
+    if: ${{ inputs.pages }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # one deployment at a time; one under way is finished, not cancelled
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Take the web app
+        uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: site
+
+      # recordings to open from a link (?file=examples/mixed-1.wireskein): the generated ones of tests/data/examples
+      # (made by this project's own generator; the real captures there are not put on the site)
+      - name: Examples
+        run: |
+          mkdir -p site/examples
+          cp tests/data/examples/mixed-0.wireskein tests/data/examples/mixed-1.wireskein site/examples/
+          test -f site/index.html
+          ls -lR site | head -40
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v5

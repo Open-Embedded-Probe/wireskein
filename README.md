@@ -309,7 +309,14 @@ captures (an OEP probe's lease included). The waveform is drawn while it capture
 
 ## The web app (web/, in development)
 
-Each release has it built as `wireskein-web-VERSION.zip` (with its `.sha256`), beside the app's archives: unzip it
+The latest release's is on GitHub Pages, nothing to install: <https://open-embedded-probe.github.io/wireskein/> (recordings are opened in the page and
+stay in the browser; nothing is uploaded). Two recordings to try it with:
+[an I2C and an SPI](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-1.wireskein) and
+[another mix](https://open-embedded-probe.github.io/wireskein/?file=examples/mixed-0.wireskein) (generated ones, `tests/data/examples`). The site is put
+there by the release (not by a beta), and by the *Build* workflow started by hand with `pages` ticked (to look at a
+build in a browser: the site is replaced by it).
+
+Each release also has it built as `wireskein-web-VERSION.zip` (with its `.sha256`), beside the app's archives: unzip it
 and serve it (`node tools/serve.mjs` in the folder, Node.js 22.12 or later, then http://127.0.0.1:8080/; or put its
 `dist/` on any static web server: the page needs http(s), not a file opened from disk). To build it from source:
 

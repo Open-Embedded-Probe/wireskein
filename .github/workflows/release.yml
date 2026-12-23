@@ -3,7 +3,8 @@ name: Release
 # One release for everything (bench/notes/2026-11-24-rust-plan.ja.md §51): the version bumped and tagged (prepare),
 # then built from that tag (build.yml: the wheels with the Rust core built in and the sdist, the app's installers and
 # portable archives, the web app), the GitHub release with the app's files and the web app's zip, and PyPI with the
-# wheels and the sdist.
+# wheels and the sdist. The same web app goes on GitHub Pages (build.yml's `pages`: the latest only), for a release
+# that is not a pre-release (a beta leaves the site as it is).
 # An app unchanged since the last release is released again under the new version.
 
 on:
@@ -79,8 +80,15 @@ jobs:
   build:
     needs: prepare
     uses: ./.github/workflows/build.yml
+    # (what build.yml's jobs may ask for at most: only its pages job asks for the two of Pages)
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     with:
       ref: "v${{ needs.prepare.outputs.version }}"
+      # not for a pre-release (X.Y.ZbN, as the release's `prerelease` below reads the version)
+      pages: ${{ !(contains(needs.prepare.outputs.version, 'a') || contains(needs.prepare.outputs.version, 'b') || contains(needs.prepare.outputs.version, 'rc')) }}
 
   create_github_release:
     runs-on: ubuntu-latest
