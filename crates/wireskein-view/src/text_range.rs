@@ -44,6 +44,16 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "絞る先の動きがありません",
     ),
     (
+        "msg.cut_made_up_many",
+        "this range of a made-up recording has too many changes to make a recording of (select a shorter one)",
+        "合成の記録のこの範囲は変化が多すぎて、記録として切り出せません（短い範囲を選んでください）",
+    ),
+    (
+        "msg.cut_made_up_wait",
+        "the made-up recording's summary is still being built up to this range: try again in a moment",
+        "合成の記録の要約をこの範囲までまだ作っています。少し待ってからもう一度",
+    ),
+    (
         "msg.outside_shown",
         "outside the range shown (show the whole recording first)",
         "表示している範囲の外です（先に「全体に戻す」）",

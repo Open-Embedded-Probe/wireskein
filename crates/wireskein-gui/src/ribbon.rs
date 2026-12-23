@@ -392,6 +392,12 @@ fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) {
             let b = egui::Button::new(&it.label);
             let r = ui.add_enabled(it.enabled, b);
             let r = if key.is_empty() { r } else { r.on_hover_text(key) };
+            // (why it cannot be pressed, where the core says it)
+            let r = if it.why.is_empty() {
+                r
+            } else {
+                r.on_disabled_hover_text(&it.why)
+            };
             if r.clicked()
                 && let Some(c) = cx.s.command_for(id)
             {

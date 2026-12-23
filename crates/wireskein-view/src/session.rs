@@ -2105,7 +2105,7 @@ impl Session {
         use wireskein_io::j::J;
         use wireskein_io::markers::{MARKERS, VIEW_ANALYSIS, VIEW_CALLOUTS, VIEW_HINTS, VIEW_LAYOUT, VIEW_MEASURES};
         let d = self.doc()?;
-        let cap = crate::export::range_capture(d, a, b).ok_or("a recording of reduced lines only cannot be cut")?;
+        let cap = crate::export::range_capture(d, a, b).map_err(|k| crate::text::tr(k, self.lang))?;
         let title = self.range_title(a, b);
         let carried = crate::export::carried_range(d, a, b)?;
         let parse = |data: &[u8]| J::parse(&String::from_utf8_lossy(data));

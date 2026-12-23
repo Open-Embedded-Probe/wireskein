@@ -207,6 +207,9 @@ pub struct Item {
     /// a command's or a panel's name; a field's caption (empty: it has none of its own)
     pub label: String,
     pub enabled: bool,
+    /// why it is not enabled, in words, where that is not plain from the screen (a range that cannot be made a
+    /// recording of its own): said at the item, which is not pressed for an error. Empty: nothing to say
+    pub why: String,
 }
 
 /// A group of a band: its caption under it, its items.
@@ -632,6 +635,15 @@ impl Session {
         let analog_target = targets.iter().any(|k| self.layout.style(k).is_some_and(|c| c.analog));
         let quick = (tab == RibbonTab::Capture).then(|| self.quick());
         let quick_value = |i: usize| quick.as_ref().and_then(|q| q.get(i)).map(|q| q.value.clone());
+        // what makes a range a recording of its own, where the range it would take cannot be one: why, in words
+        let cut_why = |cmd: &str| -> Option<String> {
+            let r = match cmd {
+                "export.range" | "range.crop" => self.selection.filter(|(a, b)| a != b)?,
+                "range.open_tab" => self.range_of(crate::range::RangeFrom::Auto).ok()?,
+                _ => return None,
+            };
+            self.cut_refused(r)
+        };
         let mut groups = vec![];
         for (id, caption, entries) in shapes(tab) {
             // a group that has nothing to say here is left out
@@ -651,25 +663,31 @@ impl Session {
                         kind: ItemKind::Command(cmd),
                         label: short_label(cmd, lang)
                             .unwrap_or_else(|| info(cmd).map(|c| c.label(lang)).unwrap_or(cmd).to_string()),
-                        enabled: match cmd {
-                            "analysis.range" | "export.range" | "range.crop" | "marker.from_range" => {
-                                self.selection.is_some_and(|(a, b)| a != b)
-                            }
-                            "range.whole" => self.doc.as_ref().is_some_and(|d| d.shown.is_some()),
-                            "range.narrow" | "range.open_tab" => self
-                                .range_of(crate::range::RangeFrom::Auto)
-                                .is_ok_and(|r| r != self.bounds()),
-                            "capture.repeat" => self.capture.last.is_some() && !self.capture.capturing(),
-                            c if c.starts_with("view.") || c.starts_with("analysis.") => has_doc,
-                            c if c.starts_with("marker.") || c.starts_with("callout.") || c.starts_with("cursor.") => {
-                                has_doc
-                            }
-                            _ => true,
-                        },
+                        why: cut_why(cmd).unwrap_or_default(),
+                        enabled: cut_why(cmd).is_none()
+                            && match cmd {
+                                "analysis.range" | "export.range" | "range.crop" | "marker.from_range" => {
+                                    self.selection.is_some_and(|(a, b)| a != b)
+                                }
+                                "range.whole" => self.doc.as_ref().is_some_and(|d| d.shown.is_some()),
+                                "range.narrow" | "range.open_tab" => self
+                                    .range_of(crate::range::RangeFrom::Auto)
+                                    .is_ok_and(|r| r != self.bounds()),
+                                "capture.repeat" => self.capture.last.is_some() && !self.capture.capturing(),
+                                c if c.starts_with("view.") || c.starts_with("analysis.") => has_doc,
+                                c if c.starts_with("marker.")
+                                    || c.starts_with("callout.")
+                                    || c.starts_with("cursor.") =>
+                                {
+                                    has_doc
+                                }
+                                _ => true,
+                            },
                     },
                     P(name, key, place) => Item {
                         kind: ItemKind::Panel { name, place },
                         label: t(key),
+                        why: String::new(),
                         enabled: match (name, place) {
                             (_, Settings) | ("capture" | "auto" | "compare" | "drafts", _) => true,
                             _ => has_doc && (!on_target || !targets.is_empty()),
@@ -677,6 +695,7 @@ impl Session {
                     },
                     F(f, key) => Item {
                         kind: ItemKind::Field(f),
+                        why: String::new(),
                         label: if key.is_empty() { String::new() } else { t(key) },
                         enabled: match tab {
                             RibbonTab::Capture | RibbonTab::Analysis => true,

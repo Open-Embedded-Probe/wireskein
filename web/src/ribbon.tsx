@@ -63,6 +63,8 @@ interface Item {
   kind: { command: string } | { panel: { name: string; place: string } } | { field: string };
   label: string;
   enabled: boolean;
+  /** why it is not enabled, in words (the core's: a range that cannot be made a recording); empty: nothing to say */
+  why: string;
 }
 interface Group {
   id: string;
@@ -378,7 +380,7 @@ function ItemView(p: { it: Item; pid: string; ghost?: boolean }) {
             </button>
           }
         >
-          <button type="button" class="ritem" disabled={!p.it.enabled} title={keyNames()[k().command!]} {...d(p.ghost, { 'data-cmd': k().command! })} onClick={() => void runId(k().command!)}>
+          <button type="button" class="ritem" disabled={!p.it.enabled} title={p.it.why || keyNames()[k().command!]} {...d(p.ghost, { 'data-cmd': k().command! })} onClick={() => void runId(k().command!)}>
             {p.it.label}
           </button>
         </Show>

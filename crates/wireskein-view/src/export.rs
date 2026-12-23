@@ -280,40 +280,96 @@ pub fn table_json(a: &Analysis, list: &ListModel, rows: &[usize], axis: &TimeAxi
     serde_json::to_string_pretty(&doc).unwrap_or_default()
 }
 
-/// The part's ticks [a, b] as a capture of one part (its lines cut, moved to start at 0; analog channels and the
-/// derived lines left out). None for a made-up recording.
-pub fn range_capture(doc: &Document, a: Tick, b: Tick) -> Option<wireskein_io::Capture> {
-    if doc.io_lines.is_empty() && !doc.lines.is_empty() {
+/// The most changes a range of a made-up recording is made into lines in memory (its lines are made on the fly,
+/// up to 1e9 changes with none kept: a range of them is a recording like any other, the whole is not).
+pub const MADE_UP_CUT_MAX: u64 = 8_000_000;
+
+/// Whether the recording's lines are made on the fly (a made-up recording: `Document::synth`), none in memory.
+fn made_up(doc: &Document) -> bool {
+    doc.io_lines.is_empty() && !doc.lines.is_empty()
+}
+
+/// Why the part's ticks [a, b] cannot be made a recording of their own, as a text key, before it is tried (what
+/// offers the cut says so, and is not pressed for an error): a range of a made-up recording with about more
+/// changes than are held in memory. None: it can.
+pub fn cut_refused(doc: &Document, a: Tick, b: Tick) -> Option<&'static str> {
+    if !made_up(doc) {
         return None;
     }
+    let span = (a.max(b).min(doc.n_ticks) - a.min(b).max(0)).max(0) as f64 / doc.n_ticks.max(1) as f64;
+    let about: f64 = doc.lines.iter().map(|l| l.src.approx_edges() as f64 * span).sum();
+    (about > MADE_UP_CUT_MAX as f64).then_some("msg.cut_made_up_many")
+}
+
+/// The lines of a made-up recording over [a, b), made into changes in memory (moved to start at 0). Err: a text
+/// key (too many changes; its summary not built up to the range yet: the level at its start is read from it).
+fn made_up_lines(doc: &Document, a: Tick, b: Tick) -> Result<Vec<wireskein_io::Line>, &'static str> {
+    let mut left = MADE_UP_CUT_MAX as usize;
+    let mut out = vec![];
+    for l in &doc.lines {
+        if l.src.level_before(a + 1).is_none() && l.lod().built_until < (a + 1).min(doc.n_ticks) {
+            return Err("msg.cut_made_up_wait");
+        }
+        let initial = crate::measure::level_before(l, a + 1);
+        let mut edges = vec![];
+        if !l.src.edges_in(a + 1, b, left, &mut edges) {
+            return Err("msg.cut_made_up_many");
+        }
+        left -= edges.len();
+        for e in &mut edges {
+            *e -= a;
+        }
+        out.push(wireskein_io::Line {
+            name: l.name.clone(),
+            initial,
+            edges,
+            step: 1,
+            phase: 0,
+            reduction: None,
+            acquisition: Default::default(),
+        });
+    }
+    Ok(out)
+}
+
+/// The part's ticks [a, b] as a capture of one part (its lines cut, moved to start at 0; analog channels and the
+/// derived lines left out). A made-up recording's lines are made into changes for the range (`made_up_lines`).
+/// Err: why not, as a text key (`cut_refused` says it beforehand where it can be told without the work).
+pub fn range_capture(doc: &Document, a: Tick, b: Tick) -> Result<wireskein_io::Capture, &'static str> {
     let (a, b) = (a.clamp(0, doc.n_ticks), b.clamp(0, doc.n_ticks));
     let (a, b) = (a.min(b), a.max(b));
+    if let Some(why) = cut_refused(doc, a, b) {
+        return Err(why);
+    }
     // the derived lines left out: not part of the recording (their definitions go with the layout)
     let own = doc.io_lines.len().saturating_sub(doc.derived.len());
-    let lines = doc
-        .io_lines
-        .iter()
-        .take(own)
-        .map(|l| {
-            let lvl = l.initial ^ (l.edges.partition_point(|&e| e <= a) & 1) as u8;
-            let edges: Vec<i64> = l
-                .edges
-                .iter()
-                .copied()
-                .filter(|&e| e > a && e < b)
-                .map(|e| e - a)
-                .collect();
-            wireskein_io::Line {
-                name: l.name.clone(),
-                initial: lvl,
-                edges,
-                step: 1,
-                phase: 0,
-                reduction: None,
-                acquisition: l.acquisition.clone(),
-            }
-        })
-        .collect();
+    let lines = if made_up(doc) {
+        made_up_lines(doc, a, b)?
+    } else {
+        doc.io_lines
+            .iter()
+            .take(own)
+            .map(|l| {
+                let lvl = l.initial ^ (l.edges.partition_point(|&e| e <= a) & 1) as u8;
+                let edges: Vec<i64> = l
+                    .edges
+                    .iter()
+                    .copied()
+                    .filter(|&e| e > a && e < b)
+                    .map(|e| e - a)
+                    .collect();
+                wireskein_io::Line {
+                    name: l.name.clone(),
+                    initial: lvl,
+                    edges,
+                    step: 1,
+                    phase: 0,
+                    reduction: None,
+                    acquisition: l.acquisition.clone(),
+                }
+            })
+            .collect()
+    };
     let mut meta = doc.meta.clone();
     if let Some(t) = meta.get("trigger_tick").and_then(|v| v.as_i64()) {
         if (a..=b).contains(&t) {
@@ -333,7 +389,7 @@ pub fn range_capture(doc: &Document, a: Tick, b: Tick) -> Option<wireskein_io::C
         analog: vec![],
         skipped: vec![],
     };
-    Some(wireskein_io::Capture {
+    Ok(wireskein_io::Capture {
         kind: wireskein_io::Kind::WireSkein,
         tick_hz: doc.tick_hz_exact,
         id: None,
@@ -426,7 +482,7 @@ fn carried_range_of(
 /// carries of that range (`carried_range`).
 #[cfg(feature = "native")]
 pub fn write_range(doc: &Document, a: Tick, b: Tick, path: &std::path::Path) -> Result<(), String> {
-    let cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
+    let cap = range_capture(doc, a, b).map_err(|k| crate::text::tr(k, crate::text::Lang::En))?;
     wireskein_io::write::write(path, &cap, &carried_range(doc, a, b)?)
 }
 
@@ -450,7 +506,7 @@ fn range_bytes_of(
     id: Option<String>,
     extras: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<u8>, String> {
-    let mut cap = range_capture(doc, a, b).ok_or("a made-up recording is not written")?;
+    let mut cap = range_capture(doc, a, b).map_err(|k| crate::text::tr(k, crate::text::Lang::En))?;
     cap.id = id;
     let extras = carried_range_of(doc, extras, a, b)?;
     let mut out = std::io::Cursor::new(Vec::new());

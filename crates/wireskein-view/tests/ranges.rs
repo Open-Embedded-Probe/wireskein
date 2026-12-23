@@ -587,6 +587,94 @@ fn f_cut_in_place_and_brought_back() {
     assert!(s.edits.undo.iter().all(|e| e.what != "edit.what.cut"));
 }
 
+/// A made-up recording (its lines made on the fly, none in memory): a range of it is a recording like any other
+/// (opened in a tab, saved, cut to), its changes those the lines make there; a range of more changes than are held
+/// in memory is refused in words before it is tried, and what offers it is not enabled.
+#[test]
+fn a_range_of_a_made_up_recording_is_cut_like_any_other() {
+    use wireskein_view::ribbon::{ItemKind, RibbonTab};
+    let mut s = Session::new();
+    s.ask_unsaved = false;
+    s.apply(Command::Resize { width: 1000.0 }).unwrap();
+    s.apply(Command::OpenSynth {
+        changes: 20_000,
+        lines: 3,
+    })
+    .unwrap();
+    let mut s = ready(s);
+    let n = s.doc.as_ref().unwrap().n_ticks;
+    let (a, b) = (n / 4 + 3, n / 2);
+    // what its lines make over the range, by the lines themselves
+    let want: Vec<(u8, Vec<Tick>)> = s
+        .doc
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| {
+            let mut before = vec![];
+            assert!(l.src.edges_in(0, a + 1, usize::MAX, &mut before));
+            let mut e = vec![];
+            assert!(l.src.edges_in(a + 1, b, usize::MAX, &mut e));
+            ((before.len() & 1) as u8, e.iter().map(|t| t - a).collect())
+        })
+        .collect();
+    assert!(want.iter().any(|(_, e)| e.len() > 100), "the range has changes");
+    s.apply(Command::SelectRange { t0: a, t1: b }).unwrap();
+    let item = |s: &Session, id: &str| {
+        let band = s.band(RibbonTab::View);
+        let it = band
+            .groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .find(|i| matches!(i.kind, ItemKind::Command(c) if c == id))
+            .unwrap();
+        (it.enabled, it.why.clone())
+    };
+    for id in ["export.range", "range.open_tab", "range.crop"] {
+        assert_eq!(item(&s, id), (true, String::new()), "{id}");
+    }
+    // in a new tab: the bytes of a recording of the range
+    assert_eq!(
+        s.apply(Command::OpenRangeTab(RangeFrom::Auto)).unwrap(),
+        Outcome::Ui(UiAction::OpenRangeTab)
+    );
+    let d = s.doc.as_ref().unwrap();
+    let bytes = wireskein_view::export::range_bytes_own(d, a, b, Some("0".repeat(32))).unwrap();
+    let cap = wireskein_io::read_bytes(&bytes).unwrap();
+    assert_eq!(cap.parts[0].ticks, b - a);
+    let got: Vec<(u8, Vec<Tick>)> = cap.parts[0]
+        .lines
+        .iter()
+        .map(|l| (l.initial, l.edges.clone()))
+        .collect();
+    assert_eq!(got, want);
+    // cut to it in place: a recording in memory, and back
+    by_id(&mut s, "range.crop");
+    let d = s.doc.as_ref().unwrap();
+    assert!(matches!(d.source, Source::Memory(_)));
+    assert_eq!((d.n_ticks, d.lines.len()), (b - a, 3));
+    s.apply(Command::Undo).unwrap();
+    assert!(matches!(s.doc.as_ref().unwrap().source, Source::Synth { .. }));
+    // more changes than are held in memory: not offered, with the reason in words; asked for anyway, refused so
+    s.apply(Command::OpenSynth {
+        changes: 100_000_000,
+        lines: 2,
+    })
+    .unwrap();
+    let n = s.doc.as_ref().unwrap().n_ticks;
+    s.apply(Command::SelectRange { t0: 0, t1: n }).unwrap();
+    let why = s.cut_refused((0, n)).expect("refused");
+    assert!(why.contains("too many changes"), "{why}");
+    assert_eq!(item(&s, "export.range"), (false, why.clone()));
+    assert_eq!(item(&s, "range.crop"), (false, why.clone()));
+    assert_eq!(s.apply(Command::OpenRangeTab(RangeFrom::Selection)), Err(why.clone()));
+    assert_eq!(s.apply(Command::CropToRange), Err(why));
+    // a short range of it: offered
+    s.apply(Command::SelectRange { t0: 0, t1: n / 1000 }).unwrap();
+    assert_eq!(item(&s, "export.range"), (true, String::new()));
+}
+
 /// F, of a file: its markers not yet written back are asked about before the cut; the file is not touched.
 #[test]
 fn f_a_files_unsaved_markers_asked_about_before_a_cut() {

@@ -473,6 +473,13 @@ impl Session {
         )
     }
 
+    /// Why this range cannot be made a recording of its own (saved, opened in a tab, cut to), in words, before it
+    /// is tried (`export::cut_refused`); None: it can, or there is no recording.
+    pub fn cut_refused(&self, r: (Tick, Tick)) -> Option<String> {
+        let d = self.doc.as_ref()?;
+        crate::export::cut_refused(d, r.0, r.1).map(|k| tr(k, self.lang).to_string())
+    }
+
     /// The commands of ranges and markers that are not a few lines (`Session::apply_inner` hands them here).
     pub(crate) fn apply_range(&mut self, cmd: Command) -> Result<crate::session::Outcome, String> {
         use crate::session::Outcome;
@@ -502,10 +509,9 @@ impl Session {
             }
             C::OpenRangeTab(from) => {
                 let r = self.range_of(from)?;
-                // (a made-up recording has no lines to cut: said now, not in the new tab)
-                let d = self.doc()?;
-                if crate::export::range_capture(d, r.0, r.1).is_none() {
-                    return Err("a recording of reduced lines only cannot be cut".into());
+                // (what cannot be cut is said now, not in the new tab)
+                if let Some(why) = self.cut_refused(r) {
+                    return Err(why);
                 }
                 self.tab_range = Some(r);
                 return Ok(Outcome::Ui(crate::command::UiAction::OpenRangeTab));
