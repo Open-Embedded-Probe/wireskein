@@ -2068,6 +2068,7 @@ function check(ok, what) {
   await S((a, b) => window.__wsk.cmd({ AddMarker: { t: a, name: 'first' } }).then(() => window.__wsk.cmd({ AddMarker: { t: b, name: 'second' } })), a, b);
   await S(() => window.__wsk.showPanel('markers'));
   check(await until(() => S(() => document.querySelectorAll('[data-markers-table] tr[data-marker-row]').length === 2)), 'ranges: the markers in the table');
+  check(await S(() => document.querySelector('[data-markers-help]')?.getAttribute('aria-expanded') === 'false'), 'ranges: how markers are used is behind a button (no lines of words over the table)');
   const first = await S(() => window.__wsk.state().markers.find((m) => m.name === 'first'));
   check(first && first.t === a && first.end === b && !first.span && first.length, `ranges: a point's stretch reaches to the next marker (${JSON.stringify(first)})`);
   // A / C. the row's "Narrow": the view, the overview and the lists of that stretch only; the recording as it is

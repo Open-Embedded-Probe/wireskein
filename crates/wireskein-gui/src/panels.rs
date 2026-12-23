@@ -685,8 +685,20 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
         {
             cmds.push(Command::SaveMarkers);
         }
+        // how they are used: said under the pointer, and opened by a press (not a line over the table always)
+        let id = ui.id().with("markers-help");
+        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let r = ui.selectable_label(open, "?").on_hover_text(tr(cx, "ui.marker_hint"));
+        r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, tr(cx, "mk.help")));
+        if r.clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(id, open));
+        }
+        if open {
+            ui.end_row();
+            ui.label(RichText::new(tr(cx, "ui.marker_hint")).color(pal.dim).small());
+        }
     });
-    ui.label(RichText::new(tr(cx, "ui.marker_hint")).color(pal.dim).small());
     ui.separator();
     // the table: name, time, length (a point's reaches to the next marker), note, and what a row does in the
     // order of use (docs/design.md §6.1): go there (its time), select, narrow, analyze, save as, a new tab, hide

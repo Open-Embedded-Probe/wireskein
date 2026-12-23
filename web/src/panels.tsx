@@ -124,6 +124,7 @@ interface MarkerRow {
 
 export function MarkersPanel() {
   const sel = () => st()?.measure?.selection;
+  const [help, setHelp] = createSignal(false);
   return (
     <Show when={st()?.doc} fallback={<None />}>
       <div class="row wrap">
@@ -144,9 +145,23 @@ export function MarkersPanel() {
         <Show when={st()?.unsaved?.markers || st()?.unsaved?.notes}>
           <button title={t('web.markers_kept')} onClick={() => runId('marker.save')}>{t('marker.save')}</button>
         </Show>
+        {/* how they are used and how they are kept: said under the pointer, opened by a press (not lines over
+            the table always: its rows have the room) */}
+        <button
+          class="help"
+          data-markers-help
+          title={`${t('ui.marker_hint')}\n${t('web.markers_kept')}`}
+          aria-label={t('mk.help')}
+          aria-expanded={help()}
+          onClick={() => setHelp(!help())}
+        >
+          ?
+        </button>
       </div>
-      <Dim>{t('ui.marker_hint')}</Dim>
-      <Dim>{t('web.markers_kept')}</Dim>
+      <Show when={help()}>
+        <Dim>{t('ui.marker_hint')}</Dim>
+        <Dim>{t('web.markers_kept')}</Dim>
+      </Show>
       {/* the table: name, time, length (a point's reaches to the next marker), note, and what a row does in the
           order of use (docs/design.md §6.1): go there (its time), select, narrow, analyze, save as, a new tab, hide */}
       <div class="mk-scroll">

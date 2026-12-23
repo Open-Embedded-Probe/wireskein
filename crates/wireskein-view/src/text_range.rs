@@ -68,6 +68,8 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "マーカーの表示切り替え",
     ),
     // the markers' table
+    // the button that opens a table's words of use (they are not put over the table: its rows have the room)
+    ("mk.help", "How markers are used", "マーカーの使い方"),
     ("mk.name", "Name", "名前"),
     ("mk.at", "Time", "時刻"),
     ("mk.length", "Length", "長さ"),
