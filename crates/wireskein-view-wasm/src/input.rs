@@ -209,6 +209,10 @@ impl WaveInput {
                             && crate::paint::label_part(x, a.plot_l, l.height) == crate::paint::LabelPart::Name
                     });
                 }
+                // the overview under the pointer: what it shows, said
+                if ev.k == "move" && a.on_overview(x, y) && y < a.mm_b && self.drag.is_none() {
+                    asked.tip = Some(s.overview_tip());
+                }
                 if ev.k == "down" {
                     if s.focus != view {
                         cmds.push(Command::FocusView(view));

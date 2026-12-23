@@ -22,13 +22,17 @@ fn line(name: &str, edges: Vec<Tick>) -> wireskein_io::Line {
 
 fn capture() -> wireskein_io::Capture {
     let clk: Vec<Tick> = (1..1000).map(|k| k * 10).collect();
+    capture_of(10_000, vec![line("clk", clk), line("g", vec![3000, 3100, 5000, 5002])])
+}
+
+fn capture_of(ticks: Tick, lines: Vec<wireskein_io::Line>) -> wireskein_io::Capture {
     let part = wireskein_io::Part {
         part: 0,
         parts: None,
-        ticks: 10_000,
+        ticks,
         tick0: Some(0),
         meta: Default::default(),
-        lines: vec![line("clk", clk), line("g", vec![3000, 3100, 5000, 5002])],
+        lines,
         events: vec![],
         analog: vec![],
         skipped: vec![],
@@ -585,6 +589,109 @@ fn the_waveform_s_menu_puts_things_where_it_was_opened() {
     assert_eq!(
         s.wave_menu(None).items.iter().find(|i| i.id == "cursor.a").unwrap().cmd,
         Some(Command::CursorHere(Cursor::A))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The overview's activity is where the lines change: a line held high adds nothing, two bursts are two hills with
+/// nothing between, a clock that never stops is a floor under them (not a wall over them), a single change of a
+/// quiet line is one low pixel (not a plateau), and a recording where nothing changes is an empty strip.
+#[cfg(feature = "native")]
+#[test]
+fn the_overview_s_activity_is_where_the_lines_change() {
+    let dir = std::env::temp_dir().join(format!("wireskein-view-overview-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    const N: Tick = 1_000_000;
+    const W: usize = 1000; // 1000 ticks a pixel
+    let open = |name: &str, lines: Vec<wireskein_io::Line>| {
+        let path = dir.join(name);
+        wireskein_io::write::write(&path, &capture_of(N, lines), &[]).unwrap();
+        let mut s = open_path(&path);
+        // (the summaries built, as the app's jobs build them)
+        while s.step_jobs(1 << 12) {}
+        s
+    };
+    let high = || wireskein_io::Line {
+        initial: 1,
+        ..line("high", vec![])
+    };
+    // two bursts of a data line: ticks 100_000..150_000 and 600_000..650_000, a change every 100 ticks
+    let bursts: Vec<Tick> = (0..500)
+        .map(|k| 100_000 + k * 100)
+        .chain((0..500).map(|k| 600_000 + k * 100))
+        .collect();
+    let hills = |d: &[f32]| {
+        // the runs of pixels above nothing
+        let mut runs = vec![];
+        let mut from = None;
+        for (x, &v) in d.iter().enumerate() {
+            match (v > 0.0, from) {
+                (true, None) => from = Some(x),
+                (false, Some(a)) => {
+                    runs.push((a, x));
+                    from = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(a) = from {
+            runs.push((a, d.len()));
+        }
+        runs
+    };
+
+    // nothing changes: an empty strip
+    let s = open("still.wireskein", vec![high(), line("low", vec![])]);
+    let o = s.overview(W).unwrap();
+    assert_eq!(o.density.len(), W);
+    assert!(o.density.iter().all(|&v| v == 0.0), "a strip of nothing");
+
+    // two bursts: two hills where they are, nothing elsewhere
+    let s = open("bursts.wireskein", vec![line("d", bursts.clone())]);
+    let alone = s.overview(W).unwrap().density;
+    assert_eq!(hills(&alone), [(100, 150), (600, 650)]);
+    assert!(alone[100..150].iter().all(|&v| v > 0.9), "{:?}", &alone[100..104]);
+
+    // a line held high beside it: the same strip, pixel for pixel
+    let s = open(
+        "with-high.wireskein",
+        vec![high(), line("d", bursts.clone()), line("low", vec![])],
+    );
+    assert_eq!(s.overview(W).unwrap().density, alone);
+
+    // a clock that never stops (a change every 2 ticks: 500 a pixel, 100 times the data's) beside it: a floor
+    // everywhere, the two hills clear above it
+    let clock: Vec<Tick> = (1..N / 2).map(|k| k * 2).collect();
+    let s = open(
+        "with-clock.wireskein",
+        vec![line("clk", clock), line("d", bursts.clone())],
+    );
+    let d = s.overview(W).unwrap().density;
+    let floor = d[300];
+    assert!(d.iter().all(|&v| v >= floor - 1e-3), "the clock is everywhere");
+    assert!((0.3..0.7).contains(&floor), "{floor}");
+    for x in (0..W).filter(|x| !(100..150).contains(x) && !(600..650).contains(x)) {
+        assert!((d[x] - floor).abs() < 0.02, "{x}: {}", d[x]);
+    }
+    assert!(
+        d[100..150].iter().chain(&d[600..650]).all(|&v| v > floor + 0.3),
+        "{:?}",
+        &d[100..104]
+    );
+
+    // a quiet line's single change beside the bursts: one pixel, as low as a pixel is drawn, not a plateau
+    let s = open(
+        "with-one.wireskein",
+        vec![line("d", bursts), line("once", vec![400_500])],
+    );
+    let d = s.overview(W).unwrap().density;
+    assert_eq!(hills(&d), [(100, 150), (400, 401), (600, 650)]);
+    // (one change against ten a pixel: seen, and clearly lower)
+    assert!(
+        d[400] >= wireskein_view::overview::LEAST && d[400] < 0.5 * d[100],
+        "{} {}",
+        d[400],
+        d[100]
     );
     std::fs::remove_dir_all(&dir).ok();
 }

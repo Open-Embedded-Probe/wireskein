@@ -6,6 +6,17 @@
 
 /// (key, English, Japanese).
 pub const TEXTS: &[(&str, &str, &str)] = &[
+    // the overview above the ruler, under the pointer
+    (
+        "tip.overview",
+        "The whole recording. The brighter and taller, the more changes there. The frame is what you are looking at now: drag it to move.",
+        "記録の全体。明るい／高い所ほど変化が多い。枠が今見ている範囲で、ドラッグで動かせます。",
+    ),
+    (
+        "tip.overview_shown",
+        "The whole of the range shown. The brighter and taller, the more changes there. The frame is what you are looking at now: drag it to move.",
+        "表示している範囲の全体。明るい／高い所ほど変化が多い。枠が今見ている範囲で、ドラッグで動かせます。",
+    ),
     // captions: what a group is for
     ("rb.g.lines", "Lines used", "使う線"),
     ("rb.g.how", "Rate and length", "レートと長さ"),

@@ -253,7 +253,8 @@ fn overview_mesh(s: &Session, mm: Rect, strip: Rect, pal: &Pal) -> (Mesh, Vec<(f
                     x + 1.0,
                     mm.bottom() - 2.0 - dn * h,
                     mm.bottom() - 2.0,
-                    pal.analog.gamma_multiply(0.5),
+                    // (the busier, the taller and the brighter)
+                    pal.analog.gamma_multiply(0.3 + 0.6 * dn),
                 );
             }
         }
@@ -595,6 +596,10 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
                 pal.text,
             );
         }
+    }
+    // what the overview shows, said under the pointer
+    if resp.hover_pos().is_some_and(|p| mm.contains(p)) && !resp.dragged() {
+        resp.clone().on_hover_text_at_pointer(cx.s.overview_tip());
     }
     let fit = cx.s.overview_fit(mm.width());
     for v in &cx.s.views {

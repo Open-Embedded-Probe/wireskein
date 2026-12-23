@@ -381,13 +381,14 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
                 p.rect(xx, a.mm_t + 2.0, xx + 1.0, a.mm_b - 2.0, theme(pal::UNREAD), 0.3);
             }
             if dn > 0.0 {
+                // (the busier, the taller and the brighter)
                 p.rect(
                     xx,
                     a.mm_b - 2.0 - dn * h,
                     xx + 1.0,
                     a.mm_b - 2.0,
                     theme(pal::ANALOG),
-                    0.5,
+                    0.3 + 0.6 * dn,
                 );
             }
         }

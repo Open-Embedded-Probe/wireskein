@@ -1,5 +1,5 @@
-//! The overview (minimap): the whole part at a glance, at a width the frontend gives. Its activity (changes a
-//! pixel over every line), where items failed a check, were doubtful or went unread, where the search hit, the
+//! The overview (minimap): the whole part at a glance, at a width the frontend gives. Its activity (how busy the
+//! lines are a pixel: `busy`), where items failed a check, were doubtful or went unread, where the search hit, the
 //! markers, the selection and the views' windows; and, along the whole recording, its parts, the gaps between them
 //! and the data lost ([`PartStrip`]).
 //!
@@ -63,7 +63,8 @@ impl Mark {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overview {
     pub width: usize,
-    /// changes a pixel over every line, 0 to 1 (the square root of the share of the busiest pixel)
+    /// how busy each pixel is, 0 to 1 (`busy`: every line's changes there on its own logarithmic scale, summed, as
+    /// a share of the busiest pixel; 0 where no line changes)
     pub density: Vec<f32>,
     /// pixels not summarised yet (the summaries are still being built)
     pub unknown: Vec<bool>,
@@ -104,10 +105,9 @@ impl RefOverview {
                 tpp: fit.tpp / r.scale,
                 width: (p1 - p0) as f32,
             };
-            let (acc, unk) = activity_in(&r.doc, &vp, p1 - p0);
-            let max = acc.iter().copied().max().unwrap_or(0).max(1) as f32;
-            for (k, (&c, &u)) in acc.iter().zip(&unk).enumerate() {
-                density[p0 + k] = if c == 0 { 0.0 } else { (c as f32 / max).sqrt().max(0.08) };
+            let (counts, unk) = line_counts(&r.doc, &vp, p1 - p0);
+            for (k, (&c, &u)) in busy(&counts, p1 - p0).iter().zip(&unk).enumerate() {
+                density[p0 + k] = c;
                 unknown[p0 + k] = u;
             }
         }
@@ -120,31 +120,105 @@ impl RefOverview {
     }
 }
 
-/// The activity of a part across `width` pixels: changes a pixel, and which pixels are not summarised yet.
+/// The changes of each line a pixel across the `width` pixels of `fit` (a line of the part each, in their order), and
+/// which pixels are not summarised yet.
+///
+/// The counts are where the changes are: a line held in memory counts them itself (`EdgeSource::columns_direct`: two
+/// searches a pixel), another is read through its summary with its changes one by one when they are few. (The
+/// waveform's reading of a summary coarser than a pixel says "it changes somewhere in here" on every pixel of the
+/// bucket: right for a lane, wrong here, where a line of a few changes became a plateau across the strip.)
+pub fn line_counts(doc: &Document, fit: &Viewport, width: usize) -> (Vec<Vec<u32>>, Vec<bool>) {
+    let fit = Viewport {
+        width: width as f32,
+        ..*fit
+    };
+    let mut unknown = vec![false; width];
+    let mut lv = LineView::default();
+    let mut out = Vec::with_capacity(doc.lines.len());
+    for l in &doc.lines {
+        let mut acc = vec![0u32; width];
+        lv.cols.clear();
+        if l.src.columns_direct(&fit, &mut lv.cols) {
+            for (x, c) in lv.cols.iter().enumerate().take(width) {
+                acc[x] = c.count;
+            }
+            out.push(acc);
+            continue;
+        }
+        // (a summary whose buckets are wider than a pixel has about `PER_BUCKET` changes a bucket: fewer than
+        // this in all, read one by one)
+        read_view(l.src.as_ref(), &l.lod(), &fit, width * 64, &mut lv);
+        if lv.exact {
+            for &e in &lv.edges {
+                let x = fit.x_of(e as f64);
+                if x >= 0.0 && (x as usize) < width {
+                    acc[x as usize] += 1;
+                }
+            }
+        } else {
+            for (x, c) in lv.cols.iter().enumerate().take(width) {
+                acc[x] = c.count;
+                unknown[x] |= !c.known;
+            }
+        }
+        out.push(acc);
+    }
+    (out, unknown)
+}
+
+/// The least a pixel with any change is drawn as (of the strip's height): one change is seen.
+pub const LEAST: f32 = 0.08;
+
+/// The changes a pixel at which a line counts as at its busiest, whatever more it has elsewhere (`busy`).
+pub const FULL: u32 = 15;
+
+/// How busy each pixel is, 0 to 1, from the lines' changes a pixel (`line_counts`).
+///
+/// A line gives each pixel the logarithm of its changes there, as a share of the logarithm of its own busiest
+/// pixel (of `FULL` changes when its busiest has fewer): 0 where it does not change, 1 where it is at its busiest.
+/// The pixel's value is the lines' sum, as a share of the busiest pixel's. So:
+/// - a line that never changes (held high or low) gives nothing, anywhere;
+/// - more changes are taller, up to a line's own most: a clock that never stops gives the same everywhere, a
+///   floor under the hills of the lines that come and go, not a wall that hides them (its thousand changes a pixel
+///   count as one line at its busiest, not as a thousand times a data line's);
+/// - a single change of a quiet line is seen (`LEAST`) and is lower than a burst, and nothing changing is 0: an
+///   empty strip.
+pub fn busy(counts: &[Vec<u32>], width: usize) -> Vec<f32> {
+    let mut sum = vec![0f32; width];
+    for c in counts {
+        let most = c.iter().copied().max().unwrap_or(0);
+        if most == 0 {
+            continue;
+        }
+        let top = (most.max(FULL) as f32).ln_1p();
+        for (s, &n) in sum.iter_mut().zip(c) {
+            if n > 0 {
+                *s += (n as f32).ln_1p() / top;
+            }
+        }
+    }
+    let max = sum.iter().copied().fold(0.0, f32::max);
+    if max <= 0.0 {
+        return sum;
+    }
+    sum.iter()
+        .map(|&v| if v <= 0.0 { 0.0 } else { (v / max).max(LEAST) })
+        .collect()
+}
+
+/// The activity of a part across `width` pixels: changes a pixel over its lines, and which pixels are not
+/// summarised yet.
 pub fn activity(doc: &Document, width: usize) -> (Vec<u64>, Vec<bool>) {
     activity_in(doc, &Viewport::fit(doc.n_ticks, width as f32), width)
 }
 
 /// The activity of a part across the `width` pixels of `fit`.
 pub fn activity_in(doc: &Document, fit: &Viewport, width: usize) -> (Vec<u64>, Vec<bool>) {
-    let fit = *fit;
+    let (counts, unknown) = line_counts(doc, fit, width);
     let mut acc = vec![0u64; width];
-    let mut unknown = vec![false; width];
-    let mut lv = LineView::default();
-    for l in &doc.lines {
-        read_view(l.src.as_ref(), &l.lod(), &fit, 0, &mut lv);
-        if lv.exact {
-            for &e in &lv.edges {
-                let x = fit.x_of(e as f64) as usize;
-                if x < width {
-                    acc[x] += 1;
-                }
-            }
-            continue;
-        }
-        for (x, c) in lv.cols.iter().enumerate().take(width) {
-            acc[x] += c.count as u64;
-            unknown[x] |= !c.known;
+    for c in &counts {
+        for (a, &n) in acc.iter_mut().zip(c) {
+            *a += n as u64;
         }
     }
     (acc, unknown)
@@ -229,12 +303,8 @@ impl Overview {
     ) -> Overview {
         let width = width.max(1);
         let fit = Viewport::fit_in(bounds.0, bounds.1, width as f32);
-        let (acc, unknown) = activity_in(doc, &fit, width);
-        let max = acc.iter().copied().max().unwrap_or(0).max(1) as f32;
-        let density = acc
-            .iter()
-            .map(|&c| if c == 0 { 0.0 } else { (c as f32 / max).sqrt().max(0.08) })
-            .collect();
+        let (counts, unknown) = line_counts(doc, &fit, width);
+        let density = busy(&counts, width);
         Overview {
             width,
             density,

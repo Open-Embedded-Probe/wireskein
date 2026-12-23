@@ -351,6 +351,17 @@ impl Session {
     }
 
     /// The range shown in words ("Showing 12.3 s – 12.9 s of 40 s"), for the overview; None: all is shown.
+    /// What the overview above the ruler is, in a sentence (its tip under the pointer): what its height and
+    /// brightness mean, and what the frame is.
+    pub fn overview_tip(&self) -> String {
+        let key = if self.shown_text().is_some() {
+            "tip.overview_shown"
+        } else {
+            "tip.overview"
+        };
+        crate::text::tr(key, self.lang).to_string()
+    }
+
     pub fn shown_text(&self) -> Option<String> {
         self.line_notes()
             .into_iter()

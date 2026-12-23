@@ -1878,6 +1878,17 @@ process.on('uncaughtException', (e) => {
   await until(() => S(() => !!document.querySelector('button[data-pattern-next]')));
   await S(() => document.querySelector('button[data-pattern-next]').click());
   check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.pattern?.cur))), 'tools: the next hit shown');
+  // the overview above the ruler says what it is under the pointer (the core's words, the canvas's title)
+  {
+    const a = await S(() => window.__wsk.areas(1));
+    const r = await (await page.$('.canvas-box')).boundingBox();
+    await page.mouse.move(r.x + a.plot_l + (r.width - a.plot_l) * 0.5, r.y + (a.mm_t + a.mm_b) / 2);
+    await page.mouse.move(r.x + a.plot_l + (r.width - a.plot_l) * 0.5 + 3, r.y + (a.mm_t + a.mm_b) / 2);
+    const tip = await until(() => S(() => { const t = document.querySelector('.canvas-box')?.title ?? ''; return /whole recording/i.test(t) && t; }));
+    check(!!tip && /changes/.test(tip) && /frame/.test(tip), `overview: under the pointer it says what it shows (${tip})`);
+    await page.mouse.move(r.x + a.plot_l + 40, r.y + a.lanes_top + 30);
+    check(await until(() => S(() => !/whole recording/i.test(document.querySelector('.canvas-box')?.title ?? ''))), 'overview: its tip gone over the lanes');
+  }
   // the waveform's menu puts things where it was opened: a right click a fifth along the plot, "Cursor A here"
   // chosen from the menu (the pointer is on the menu by then, off the waveform); cursor B at seven tenths
   {
