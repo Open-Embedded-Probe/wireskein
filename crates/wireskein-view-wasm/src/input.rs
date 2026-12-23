@@ -109,6 +109,9 @@ pub struct Asked {
     /// a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels and its
     /// text
     pub edit_callout: Option<(CalloutId, [f32; 4], String)>,
+    /// the trigger's mark on a channel's label pressed: the channel's key, and where (the marks to choose from
+    /// open there)
+    pub trigger: Option<(String, f32, f32)>,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -341,7 +344,7 @@ impl WaveInput {
                                         _ => None,
                                     });
                             } else if b == 0 {
-                                self.click(s, view, &a, x, y, false, ev.ctrl, &mut cmds);
+                                self.click(s, view, &a, x, y, false, ev.ctrl, &mut cmds, &mut asked);
                             }
                         }
                     }
@@ -368,7 +371,7 @@ impl WaveInput {
                             asked.edit_callout = Some((id, b, text));
                         }
                     }
-                    _ => self.click(s, view, &a, x, y, true, false, &mut cmds),
+                    _ => self.click(s, view, &a, x, y, true, false, &mut cmds, &mut asked),
                 }
             }
             "long" => {
@@ -456,6 +459,7 @@ impl WaveInput {
         double: bool,
         ctrl: bool,
         cmds: &mut Vec<Command>,
+        asked: &mut Asked,
     ) {
         let Some(vp) = s.view_by(view).map(|v| v.vp) else {
             return;
@@ -487,6 +491,31 @@ impl WaveInput {
             }
         } else if x < a.plot_l && y >= a.lanes_top {
             let lane = s.lane_at(lane_y).map(|l| l.0);
+            // a channel's marks at the right of its label: the eye hides the lane, the trigger's mark opens
+            // the marks to choose from (where the device open has the line: `ChanTable::trigger_shown`)
+            let part = lane.as_ref().and_then(|l| {
+                let key = crate::paint::channel_key(s, &l.kind)?;
+                Some((crate::paint::label_part(x, a.plot_l, l.height), key.clone()))
+            });
+            match part {
+                Some((crate::paint::LabelPart::Eye, key)) if !double => {
+                    cmds.push(Command::EditChannels {
+                        keys: vec![key],
+                        edit: wireskein_view::chantable::ChanEdit::Shown(false),
+                    });
+                    return;
+                }
+                Some((crate::paint::LabelPart::Trigger, key)) => {
+                    let table = s.chan_table();
+                    if table.rows.iter().any(|r| r.key == key && table.trigger_shown(r)) {
+                        if !double {
+                            asked.trigger = Some((key, x, y));
+                        }
+                        return;
+                    }
+                }
+                _ => {}
+            }
             if ctrl && let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(s, &l.kind)) {
                 // Ctrl+click on a channel's name: picked, or let go
                 let mut keys = s.picked.clone();

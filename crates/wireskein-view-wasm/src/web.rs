@@ -100,6 +100,14 @@ impl WebCore {
     pub fn run_id(&mut self, id: &str) -> String {
         self.core.run_id(id).to_string()
     }
+    /// A text typed into a field of the ribbon (`Core::typed`).
+    pub fn typed(&mut self, edit: &str, text: &str) -> String {
+        self.core.typed(edit, text).to_string()
+    }
+    /// How what was measured fits its room (JSON, `Core::fit`).
+    pub fn fit(&self, asked: &str) -> String {
+        self.core.fit(asked).to_string()
+    }
     pub fn key(&mut self, ctrl: bool, shift: bool, alt: bool, key: &str) -> String {
         self.core.key(ctrl, shift, alt, key).to_string()
     }

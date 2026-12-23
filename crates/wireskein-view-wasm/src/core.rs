@@ -236,6 +236,53 @@ impl Core {
         }
     }
 
+    /// A text typed into a field of the ribbon (`fields::Typed::edit`), sent as the command it makes
+    /// (`Session::typed_command`); nothing to send (no number where one is wanted): said, nothing applied.
+    pub fn typed(&mut self, edit: &str, text: &str) -> Value {
+        match self.s.typed_command(edit, text) {
+            Some(c) => self.apply(c),
+            None => json!({"ok": false, "error": format!("{edit}: {text}")}),
+        }
+    }
+
+    /// How what was measured fits its room, as the core decides it for every frontend (JSON):
+    /// `{"band": {"groups": [{"open", "folded", "last"}], "room", "gap", "more"}}` gives how each group of a band
+    /// is shown (`ribbon::folds`: `["open", "folded", "over"]`), with `"narrow": true` every group folded
+    /// (`ribbon::folds_narrow`); `{"line": {"total", "head", "fixed", "facts", "problems", "buses"}}` what the line
+    /// of results shows (`results::fit_line`).
+    pub fn fit(&self, asked: &str) -> Value {
+        use wireskein_view::ribbon::{GroupRoom, folds, folds_narrow};
+        #[derive(serde::Deserialize)]
+        struct BandRoom {
+            groups: Vec<GroupRoom>,
+            #[serde(default)]
+            room: f32,
+            #[serde(default)]
+            gap: f32,
+            #[serde(default)]
+            more: f32,
+            #[serde(default)]
+            narrow: bool,
+        }
+        #[derive(serde::Deserialize)]
+        struct Asked {
+            band: Option<BandRoom>,
+            line: Option<wireskein_view::results::LineRoom>,
+        }
+        let a: Asked = match serde_json::from_str(asked) {
+            Ok(a) => a,
+            Err(e) => return json!({"ok": false, "error": e.to_string()}),
+        };
+        let band = a.band.map(|b| {
+            if b.narrow {
+                folds_narrow(b.groups.len())
+            } else {
+                folds(&b.groups, b.room, b.gap, b.more)
+            }
+        });
+        json!({"ok": true, "band": band, "line": a.line.map(|l| wireskein_view::results::fit_line(&l))})
+    }
+
     /// A key: the command bound to it applied (`"bound": false` when none is).
     pub fn key(&mut self, ctrl: bool, shift: bool, alt: bool, key: &str) -> Value {
         let mut k = KeyChord::new(key);
@@ -449,6 +496,26 @@ impl Core {
         }
         if let Some((id, b, text)) = asked.edit_callout {
             return json!({"ok": true, "edit_callout": {"id": id.0, "box": b, "text": text}});
+        }
+        if let Some((key, x, y)) = asked.trigger {
+            // the marks the line's trigger can be given, each with what choosing it sends
+            let table = self.s.chan_table();
+            let now = table.rows.iter().find(|r| r.key == key).map(|r| r.trigger);
+            let marks: Vec<Value> = table
+                .marks
+                .iter()
+                .map(|m| {
+                    json!({
+                        "label": format!("{}  {}", m.glyph(), wireskein_view::text::tr(m.text_key(), self.s.lang)),
+                        "on": now == Some(*m),
+                        "cmd": Command::EditChannels {
+                            keys: vec![key.clone()],
+                            edit: wireskein_view::chantable::ChanEdit::Trigger(*m),
+                        },
+                    })
+                })
+                .collect();
+            return json!({"ok": true, "trigger": {"at": [x, y], "line": key, "marks": marks}});
         }
         match asked.menu {
             Some((x, y)) => {

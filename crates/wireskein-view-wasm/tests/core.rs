@@ -981,3 +981,222 @@ fn an_instant_drawn_as_its_mark_with_its_name_beside_it() {
     assert!(maxw >= 5.0 * 6.6 * 1.3, "{maxw}");
     assert!(x - maxw / 2.0 > j["areas"]["plot_l"].as_f64().unwrap(), "{x}");
 }
+
+/// The demo's scene captured (taken at once, as the web's capture is), not yet read.
+fn demo_captured() -> Core {
+    use wireskein_view::capture::{CaptureCmd as K, Length};
+    use wireskein_view::command::Command;
+    let mut c = Core::new();
+    c.s.ask_unsaved = false;
+    for k in [K::Demo, K::SetLength(Length::Seconds(0.02))] {
+        c.s.apply(Command::Capture(k)).unwrap();
+        c.s.step_capture_tasks();
+    }
+    c.s.apply(Command::Capture(K::Start)).unwrap();
+    assert!(c.s.step_capture_tasks());
+    assert!(c.s.doc.is_some(), "{:?}", c.s.last_error);
+    c
+}
+
+#[test]
+fn the_screen_of_the_design_is_in_the_state() {
+    // nothing open: the five tabs with their bands, the Capture tab shown with its fields, the line and the tables
+    let mut c = Core::new();
+    let s = state(&c);
+    let tabs: Vec<&str> = s["ribbon"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["tab"].as_str().unwrap())
+        .collect();
+    assert_eq!(tabs, ["capture", "channels", "analysis", "tools", "view"]);
+    assert_eq!(
+        s["screen"],
+        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true})
+    );
+    assert_eq!(s["ribbon_marked"], Value::Null);
+    let fields: Vec<&str> = s["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(fields, ["device", "lines", "how", "trigger", "optional", "go"]);
+    assert!(!s["result_line"]["headline"].as_str().unwrap().is_empty());
+    assert_eq!(s["result_line"]["facts"], json!(""));
+    assert!(s["chan_table"]["rows"].as_array().unwrap().is_empty());
+    assert!(s["bus_table"]["note"].is_string());
+    assert!(s["lane_marks"].as_array().unwrap().is_empty());
+    assert!(s["capture_summary"]["said"].as_str().unwrap().starts_with("Capture: "));
+    // where each panel is, what the start says, the groups that fold last, the words of the tables' marks and tools
+    assert_eq!(s["places"]["capture"], json!({"at": "drop", "of": "capture"}));
+    assert_eq!(s["places"]["stats"], json!({"at": "under"}));
+    assert_eq!(s["places"]["keys"], json!({"at": "settings", "of": "keys"}));
+    assert_eq!(s["places"]["wave"], json!({"at": "middle"}));
+    assert!(s["start_said"].as_str().unwrap().contains("Device"));
+    let last: Vec<&str> = s["ribbon"][0]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["last"] == json!(true))
+        .map(|g| g["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(last, ["go"]);
+    assert_eq!(
+        s["chan_table"]["mark_texts"][1],
+        json!({"mark": "rise", "glyph": "↑", "name": "Rising edge"})
+    );
+    assert!(
+        s["bus_table"]["tool_names"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["in_list", "In the list"]))
+            || s["bus_table"]["tool_names"][0][0] == json!("in_list")
+    );
+    // (what was there before is still there)
+    assert!(s["quick"].is_array() && s["results"].is_object() && s.get("detail").is_some());
+
+    // the screen's state changed by a command, as the desktop app's: the fields are those of the tab shown
+    assert_eq!(c.apply_json(r#"{"Screen":{"Tab":"view"}}"#)["ok"], json!(true));
+    assert_eq!(c.apply_json(r#"{"Screen":{"Fold":true}}"#)["ok"], json!(true));
+    assert_eq!(
+        c.apply_json(r#"{"Screen":{"Bottom":{"tool":"stats"}}}"#)["ok"],
+        json!(true)
+    );
+    let s = state(&c);
+    assert_eq!(
+        s["screen"],
+        json!({"tab": "view", "folded": true, "bottom": {"tool": "stats"}, "bottom_open": true})
+    );
+    assert!(s["fields"].as_array().unwrap().iter().any(|f| f["field"] == "radix"));
+    // a text typed into a field is the command the core makes of it
+    assert_eq!(c.typed("AnnLayers", "5")["ok"], json!(true));
+    assert_eq!(c.s.layout.ann_layers, 5);
+    assert_eq!(c.typed("AnnLayers", "many")["ok"], json!(false));
+
+    // captured: the channels' rows with the device's lines, each lane's marks, the recording's facts
+    let mut c = demo_captured();
+    let s = state(&c);
+    let rows = s["chan_table"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(rows[0]["key"], json!("D0"));
+    let marks = s["lane_marks"].as_array().unwrap();
+    assert_eq!(marks.len(), 8);
+    assert_eq!(marks[1]["key"], json!("D1"));
+    // (the device open has the line: its trigger's mark is on the label, none set)
+    assert_eq!(marks[1]["trigger"], json!("none"));
+    assert_eq!(marks[1]["glyph"], json!("T"));
+    assert_eq!(marks[1]["hide"], json!("Hide D1"));
+    assert!(s["result_line"]["facts"].as_str().unwrap().contains("8 channels"));
+    // a channel chosen marks the Channels tab, and does not switch to it
+    c.apply_json(r#"{"Choose":{"Channel":"D1"}}"#);
+    let s = state(&c);
+    assert_eq!(s["ribbon_marked"], json!({"tab": "channels", "text": "D1"}));
+    assert_eq!(s["screen"]["tab"], json!("capture"));
+    assert_eq!(s["chan_bulk"]["keys"], json!(["D1"]));
+    c.apply_json(r#"{"Screen":{"Tab":"channels"}}"#);
+    let s = state(&c);
+    let target = &s["fields"][0];
+    assert_eq!(target["field"], json!("target"));
+    assert_eq!(target["names"][0]["name"], json!("D1"));
+    // "the next channel" is a command the core made
+    let next = &target["actions"][1]["act"]["cmds"][0];
+    assert_eq!(next, &json!({"PickChannels": {"keys": ["D2"]}}));
+}
+
+#[test]
+fn what_fits_a_room_is_the_core_s_to_say() {
+    let c = Core::new();
+    let groups = json!([
+        {"open": 100, "folded": 60}, {"open": 200, "folded": 60}, {"open": 150, "folded": 60},
+        {"open": 80, "folded": 60, "last": true}
+    ]);
+    let ask = |room: f32| {
+        c.fit(&json!({"band": {"groups": groups, "room": room, "gap": 10, "more": 30}}).to_string())["band"].clone()
+    };
+    assert_eq!(ask(600.0), json!(["open", "open", "open", "open"]));
+    assert_eq!(ask(400.0), json!(["open", "folded", "folded", "open"]));
+    assert_eq!(ask(250.0), json!(["folded", "folded", "over", "folded"]));
+    // a phone's width: every group a button that opens a sheet
+    let narrow = c.fit(&json!({"band": {"groups": groups, "narrow": true}}).to_string());
+    assert_eq!(narrow["band"], json!(["folded", "folded", "folded", "folded"]));
+    // the line of results: the facts go first, then the buses, the problems last
+    let line = c.fit(
+        &json!({"line": {"total": 520, "head": 200, "fixed": 150, "facts": 180, "problems": [90, 90],
+            "buses": [100, 100, 100]}})
+        .to_string(),
+    );
+    assert_eq!(
+        line["line"],
+        json!({"facts": false, "head_cut": null, "problems": [0], "buses": [], "hidden": 4})
+    );
+    assert_eq!(c.fit("nonsense")["ok"], json!(false));
+}
+
+#[test]
+fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
+    let mut c = demo_captured();
+    let (_, j) = frame(&mut c);
+    let a = &j["areas"];
+    let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
+    assert_eq!(a["label_r"].as_f64().unwrap(), pl - 46.0);
+    let texts = j["texts"].as_array().unwrap();
+    // the names up to the marks (clip 5), a "T" where a trigger can be set
+    assert!(texts.iter().any(|t| t[2] == json!("D0") && t[6] == json!(5)));
+    assert_eq!(texts.iter().filter(|t| t[2] == json!("T")).count(), 8);
+    let lane = |c: &mut Core, key: &str| {
+        let scene = c.s.scene(wireskein_view::command::ViewId(1), 6.6).unwrap();
+        let l = scene
+            .lanes
+            .iter()
+            .find(|l| l.lane.label == key)
+            .unwrap_or_else(|| panic!("{key}"));
+        lt + (l.y + l.lane.height / 2.0) as f64
+    };
+    let press = |c: &mut Core, x: f64, y: f64| {
+        c.pointer(1, &json!({"k": "down", "x": x, "y": y, "b": 0, "t": 0.0}).to_string());
+        c.pointer(1, &json!({"k": "up", "x": x, "y": y, "b": 0, "t": 30.0}).to_string())
+    };
+    // the trigger's mark pressed: the marks to choose from, each with the command it sends
+    let y = lane(&mut c, "D2");
+    let r = press(&mut c, pl - 4.0 - 30.0, y);
+    assert_eq!(r["trigger"]["line"], json!("D2"), "{r}");
+    let marks = r["trigger"]["marks"].as_array().unwrap();
+    assert!(marks.len() >= 3, "{marks:?}");
+    assert_eq!(marks[0]["on"], json!(true));
+    let rise = marks
+        .iter()
+        .find(|m| m["label"].as_str().unwrap().starts_with('↑'))
+        .unwrap();
+    assert_eq!(c.apply_json(&rise["cmd"].to_string())["ok"], json!(true));
+    let s = state(&c);
+    assert_eq!(s["lane_marks"][2]["trigger"], json!("rise"));
+    assert_eq!(s["lane_marks"][2]["glyph"], json!("↑"));
+    let (_, j) = frame(&mut c);
+    assert!(j["texts"].as_array().unwrap().iter().any(|t| t[2] == json!("↑")));
+    // the eye pressed: the lane hidden, its row of the table says so (and shows it again)
+    let y = lane(&mut c, "D3");
+    let r = press(&mut c, pl - 4.0 - 10.0, y);
+    assert_eq!(r, json!({"ok": true}));
+    let s = state(&c);
+    let row = s["chan_table"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "D3")
+        .unwrap();
+    assert_eq!(row["shown"], json!(false));
+    // the name pressed: neither
+    let y = lane(&mut c, "D4");
+    assert_eq!(press(&mut c, 40.0, y), json!({"ok": true}));
+    let s = state(&c);
+    assert_eq!(
+        s["chan_table"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["shown"] == false)
+            .count(),
+        1
+    );
+}

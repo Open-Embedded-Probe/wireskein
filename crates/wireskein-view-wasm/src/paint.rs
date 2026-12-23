@@ -84,8 +84,38 @@ fn run_color(s: RunStatus) -> f32 {
 /// About a character's width in the monospace font of 10.5 px the time under the pointer is written in.
 pub const TIME_CHAR_PX: f32 = 6.4;
 
-/// The width of the lanes' labels on the left.
-pub const LABEL_W: f32 = 150.0;
+/// The width of the lanes' labels on the left (as the desktop app's).
+pub const LABEL_W: f32 = 196.0;
+/// The room at the right of a channel's label for its trigger's mark and its eye, each `MARK_W` wide.
+pub const MARKS_W: f32 = 44.0;
+pub const MARK_W: f32 = 20.0;
+/// The room at the left of a channel's name for its grip.
+pub const GRIP_W: f32 = 12.0;
+/// A lane lower than this has no marks on its label.
+pub const MARKS_MIN_H: f32 = 14.0;
+
+/// What of a channel's label is at x (`plot_l`: where the plot begins).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelPart {
+    /// the eye that hides the lane
+    Eye,
+    /// the trigger's mark of its line
+    Trigger,
+    /// its grip, its name, its role
+    Name,
+}
+
+/// The part of a channel's label at x, in a lane `h` high.
+pub fn label_part(x: f32, plot_l: f32, h: f32) -> LabelPart {
+    let right = plot_l - 4.0;
+    if h < MARKS_MIN_H || x < right - MARK_W * 2.0 {
+        LabelPart::Name
+    } else if x >= right - MARK_W {
+        LabelPart::Eye
+    } else {
+        LabelPart::Trigger
+    }
+}
 pub const MINIMAP_H: f32 = 30.0;
 pub const STRIP_H: f32 = 6.0;
 pub const RULER_H: f32 = 22.0;
@@ -100,6 +130,8 @@ pub struct Areas {
     pub w: f32,
     pub h: f32,
     pub plot_l: f32,
+    /// where a channel's name ends on its label: its marks (the trigger's, the eye) are from there to the plot
+    pub label_r: f32,
     /// the overview's top and bottom (the strip below it to `strip_b`)
     pub mm_t: f32,
     pub mm_b: f32,
@@ -125,6 +157,7 @@ impl Areas {
             w,
             h,
             plot_l: LABEL_W.min(w * 0.4),
+            label_r: LABEL_W.min(w * 0.4) - 2.0 - MARKS_W,
             mm_t: 0.0,
             mm_b,
             strip_b: MINIMAP_H,
@@ -150,7 +183,7 @@ impl Areas {
 
 /// A text: where (its anchor), what (lines apart by "\n"), its colour code, its anchor (`align`: 0 left, 1 centre,
 /// 2 right, plus 3 x 0 top / 1 middle / 2 bottom, plus `AFTER`: x from the previous text's right end), its font (px; below 0 monospace), its clip (0 the panel, 1 the
-/// plot's lanes, 2 the labels, 3 a tip kept inside the panel, 4 the plot from the ruler down), the widest it may be
+/// plot's lanes, 2 the labels, 3 a tip kept inside the panel, 4 the plot from the ruler down, 5 the labels up to a channel's marks), the widest it may be
 /// (0: any; wider is not drawn), its ground (a colour code: a box behind it).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Text(
@@ -852,6 +885,16 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     p
 }
 
+/// The channel a lane is of (its key).
+pub fn channel_key<'a>(s: &'a Session, k: &LaneKind) -> Option<&'a String> {
+    let d = s.doc.as_ref()?;
+    match k {
+        LaneKind::Digital(i) => d.lines.get(*i).map(|l| &l.name),
+        LaneKind::Analog(i) => d.analog.get(*i).map(|l| &l.name),
+        _ => None,
+    }
+}
+
 /// Whether a lane is a channel picked (`Session::picked`).
 fn is_picked(s: &Session, k: &LaneKind) -> bool {
     let Some(d) = s.doc.as_ref() else { return false };
@@ -871,6 +914,8 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
     let label_clip = [0.0, a.lanes_top, plot_l - 2.0, a.h];
     let plot_clip = [plot_l, a.lanes_top, w, a.h];
     let lanes_clip = [0.0, a.lanes_top, w, a.h];
+    // each channel's label marks (the trigger's, a warning in words: the core's, as the desktop app draws them)
+    let marks = s.lane_marks(&s.chan_table());
     for (li, l) in scene.lanes.iter().enumerate() {
         let y0 = base_y + l.y;
         let h = l.lane.height;
@@ -956,18 +1001,82 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                 } else {
                     pal::TEXT
                 };
-                p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
-                // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
-                if !l.lane.tag.is_empty() {
-                    p.text(
-                        4.0,
-                        cy,
-                        l.lane.tag.clone(),
-                        theme(pal::DIM),
-                        AFTER + LEFT + MIDDLE,
-                        11.0,
-                        2,
-                    );
+                // a channel's: its grip before the name, its marks after it (docs/design.md §6)
+                let mark = channel_key(s, &l.lane.kind).and_then(|k| marks.iter().find(|m| m.key == *k));
+                if mark.is_none() {
+                    p.text(10.0, cy, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 2);
+                    if !l.lane.tag.is_empty() {
+                        p.text(
+                            4.0,
+                            cy,
+                            l.lane.tag.clone(),
+                            theme(pal::DIM),
+                            AFTER + LEFT + MIDDLE,
+                            11.0,
+                            2,
+                        );
+                    }
+                }
+                if let Some(mark) = mark {
+                    p.with_clip(label_clip, |p| {
+                        for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
+                            p.rect(10.0 + dx, cy + dy - 1.0, 12.0 + dx, cy + dy + 1.0, theme(pal::DIM), 0.7);
+                        }
+                    });
+                    let x = 10.0 + GRIP_W;
+                    // with a warning and room for two rows, the warning under the name; without the room, in the
+                    // role's place
+                    let two = mark.warn.is_some() && h >= 34.0;
+                    let y = if two { cy - 7.0 } else { cy };
+                    p.text(x, y, l.lane.label.clone(), theme(col), LEFT + MIDDLE, 12.5, 5);
+                    // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
+                    if !l.lane.tag.is_empty() && (two || mark.warn.is_none()) {
+                        p.text(
+                            4.0,
+                            y,
+                            l.lane.tag.clone(),
+                            theme(pal::DIM),
+                            AFTER + LEFT + MIDDLE,
+                            11.0,
+                            5,
+                        );
+                    }
+                    if let Some(w) = &mark.warn {
+                        if two {
+                            p.text(x, cy + 8.0, w.clone(), theme(pal::OK + 2), LEFT + MIDDLE, 11.0, 5);
+                        } else {
+                            p.text(5.0, y, w.clone(), theme(pal::OK + 2), AFTER + LEFT + MIDDLE, 11.0, 5);
+                        }
+                    }
+                    if h >= MARKS_MIN_H {
+                        let right = plot_l - 4.0;
+                        p.with_clip(label_clip, |p| {
+                            // the eye: the lane hidden (shown again in the channels' table)
+                            let (ex, d) = (right - MARK_W / 2.0, theme(pal::DIM));
+                            p.seg(ex - 6.0, cy, ex, cy - 3.6, d, 1.0, 1.2);
+                            p.seg(ex, cy - 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                            p.seg(ex - 6.0, cy, ex, cy + 3.6, d, 1.0, 1.2);
+                            p.seg(ex, cy + 3.6, ex + 6.0, cy, d, 1.0, 1.2);
+                            p.rect(ex - 1.5, cy - 1.5, ex + 1.5, cy + 1.5, d, 1.0);
+                            // the trigger's mark, where the device open has the line
+                            if let Some(t) = mark.trigger {
+                                let tx = right - MARK_W * 1.5;
+                                let on = t != wireskein_view::capture::TrigMark::None;
+                                if on {
+                                    p.rect(tx - 9.0, cy - 9.0, tx + 9.0, cy + 9.0, theme(pal::OK + 2), 0.25);
+                                }
+                                p.text(
+                                    tx,
+                                    cy,
+                                    mark.glyph,
+                                    theme(if on { pal::OK + 2 } else { pal::DIM }),
+                                    CENTER + MIDDLE,
+                                    11.5,
+                                    2,
+                                );
+                            }
+                        });
+                    }
                 }
             }
         }

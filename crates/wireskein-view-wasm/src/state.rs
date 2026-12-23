@@ -469,9 +469,49 @@ fn tags(s: &Session) -> Value {
         .into()
 }
 
+/// The screen as docs/design.md §6 has it, for the web to draw as the desktop app does: the ribbon's tabs and
+/// bands, the tab a selection marks, the fields of the band shown (`fields`: what each offers and sends), the
+/// line of results, the channels' and the buses' tables, each lane's label marks, where each panel is, and the
+/// top line's summary of the next capture.
+/// The panels a browser has, by the names the automation API has for them.
+const PANELS: &[&str] = &[
+    "wave", "list", "summary", "measure", "markers", "channels", "claims", "search", "jobs", "info", "decode", "keys",
+    "capture", "run", "compare", "perf", "stats", "periods", "pattern", "terminal", "analysis", "delays", "spectrum",
+    "xy", "persist", "auto", "detail", "tools", "drafts",
+];
+
+fn screen(s: &Session) -> Value {
+    let table = s.chan_table();
+    let (parts, said) = s.capture_summary();
+    let recorded = s.doc.is_some();
+    // where each panel is in the fixed arrangement, by the names this frontend has for them
+    let places: serde_json::Map<String, Value> = PANELS
+        .iter()
+        .map(|k| (k.to_string(), json!(wireskein_view::ribbon::place_of(k))))
+        .collect();
+    json!({
+        "screen": s.screen,
+        "places": places,
+        "ribbon": s.ribbon(),
+        "ribbon_marked": s.ribbon_marked().map(|(tab, text)| json!({"tab": tab, "text": text})),
+        "fields": s.field_models(s.screen.tab),
+        "result_line": s.result_line(),
+        "lane_marks": if recorded { s.lane_marks(&table) } else { vec![] },
+        "chan_bulk": s.chan_bulk(),
+        // the rows ticked in the table are changed together (`Command::EditChannels` with their keys)
+        "chan_table": table,
+        "bus_table": s.bus_table(),
+        "capture_summary": {"parts": parts, "said": said},
+        // what the start screen says under its "Capture"
+        "start_said": s.start_said(),
+        // the first key of "Capture" and "Stop", for the buttons of the top line
+        "capture_keys": {"start": s.key_text("capture.start"), "stop": s.key_text("capture.stop")},
+    })
+}
+
 /// The state the panels show.
 pub fn state(s: &Session) -> Value {
-    json!({
+    let mut out = json!({
         // the core this was built with
         "version": env!("CARGO_PKG_VERSION"),
         "summary": summary(s),
@@ -577,5 +617,10 @@ pub fn state(s: &Session) -> Value {
                 },
             })
         }),
-    })
+    });
+    // (a JSON object's fields: the screen's beside the panels')
+    if let (Some(o), Value::Object(more)) = (out.as_object_mut(), screen(s)) {
+        o.extend(more);
+    }
+    out
 }
