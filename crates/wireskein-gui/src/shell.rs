@@ -87,6 +87,9 @@ pub struct Shell {
     pub detail_open: bool,
     pub detail_always: bool,
     pub jobs: bool,
+    /// where the card of the channels chosen stands (the top of the first one's label, where the plot begins) and
+    /// the panel it is kept in: said by the waveform as it draws its labels, taken by `screen`
+    pub card_at: Option<(egui::Pos2, Rect)>,
     /// the band as it was drawn last: the room it had, what its groups took, and those folded (the tests': a
     /// group that does not fit folds, none is cut)
     pub band: BandFit,
@@ -113,6 +116,7 @@ impl Default for Shell {
             detail_open: true,
             detail_always: false,
             jobs: false,
+            card_at: None,
             band: BandFit::default(),
         }
     }
@@ -409,6 +413,17 @@ pub fn screen(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut DockState<Tab>, salt: 
         }
     }
     jobs_window(ui.ctx(), cx, salt);
+    // the card of the channels chosen, at the label the waveform said (no waveform drawn: in the middle's corner)
+    if cx.s.screen.card {
+        let (at, bounds) =
+            cx.t.shell
+                .card_at
+                .take()
+                .unwrap_or((full.min + egui::vec2(210.0, 160.0), full));
+        crate::chancard::show(ui.ctx(), cx, at, bounds, salt);
+    } else {
+        cx.t.shell.card_at = None;
+    }
 }
 
 /// The fixed arrangement: the ribbon, the line of results, the waveforms, what is under them.

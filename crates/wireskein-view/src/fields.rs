@@ -205,8 +205,7 @@ fn edit(e: ChanEdit) -> Command {
 }
 
 impl Session {
-    /// What a band's fields share (`tab`: the band's; the capture's settings and the channels' table are worked out
-    /// only for the band that shows them).
+    /// What a band's fields share (the capture's settings are worked out only for the band that shows them).
     pub fn field_cx(&self, tab: crate::ribbon::RibbonTab) -> FieldCx {
         use crate::ribbon::RibbonTab;
         FieldCx {
@@ -215,8 +214,18 @@ impl Session {
             } else {
                 vec![]
             },
-            table: (tab == RibbonTab::Channels).then(|| self.chan_table()),
-            bulk: (tab == RibbonTab::Channels).then(|| self.chan_bulk()).flatten(),
+            table: None,
+            bulk: None,
+        }
+    }
+
+    /// What the fields of the card of the channels chosen share (`chancard`): the channels' table and the bulk row
+    /// of those chosen.
+    pub fn card_cx(&self) -> FieldCx {
+        FieldCx {
+            quick: vec![],
+            table: Some(self.chan_table()),
+            bulk: self.chan_bulk(),
         }
     }
 
@@ -864,7 +873,9 @@ mod tests {
         let m = s.lane_height();
         assert_eq!((m.typed[0].value.as_deref(), m.choices[0].on), (Some("2.00"), false));
         assert_eq!(m.typed.len(), 1);
-        let Act::Cmds(c) = m.choices[0].act.clone() else { panic!() };
+        let Act::Cmds(c) = m.choices[0].act.clone() else {
+            panic!()
+        };
         s.apply(c[0].clone()).unwrap();
         let m = s.lane_height();
         assert_eq!((m.typed[0].value.as_deref(), m.choices[0].on), (Some("1.75"), true));

@@ -16,6 +16,7 @@ import { PANELS, type Single } from './kinds';
 import { ListPanel } from './list';
 import { JobsPanel } from './panels';
 import { Settings } from './prefs';
+import { ChanCard } from './chancard';
 import { ResultLine } from './resultline';
 import { Ribbon } from './ribbon';
 import { KINDS, SIZES, TITLE, bottomOf, change, coreScreen, dev, fixed, onDetachList, openTerminal, phone, place, screenCmd, setSizes, shell, showPanel, sizes, type Kind } from './screen';
@@ -34,6 +35,9 @@ export function Screen() {
           <Arranged />
         </Show>
       </div>
+      <Show when={!covered()}>
+        <ChanCard />
+      </Show>
       <Show when={covered()}>
         <Settings />
       </Show>

@@ -1206,7 +1206,7 @@ process.on('uncaughtException', (e) => {
   const fitsWindow = () => S(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('.top, .ribbon, .rline-bar, .under-head, .status')].every((e) => e.getBoundingClientRect().right <= window.innerWidth + 1));
   check(await until(async () => (await colours(page)) > 4), 'screen: the waveform is drawn');
   const tabs = await S(() => [...document.querySelectorAll('.ribbon [data-rtab]')].map((e) => e.dataset.rtab));
-  check(tabs.join() === 'capture,channels,analysis,tools,view', `screen: the ribbon's five tabs (${tabs})`);
+  check(tabs.join() === 'capture,analysis,tools,view', `screen: the ribbon's four tabs, none of them a channel's (${tabs})`);
   check(await S(() => !document.querySelector('.rail') && !document.querySelector('aside.side') && !!document.querySelector('.top [data-menu="all"]') && !!document.querySelector('.top nav.tabs') && !!document.querySelector('.top [data-capture]')), 'screen: no bar at the left; Menu, the recordings and Capture on the line at the top');
   const summary = await S(() => document.querySelector('.top [data-capture-summary]')?.getAttribute('aria-label') ?? '');
   check(/^Capture: /.test(summary), `screen: what the next capture takes, on the line at the top (${summary})`);
@@ -1348,12 +1348,12 @@ process.on('uncaughtException', (e) => {
     const bar = await S(() => { const b = document.querySelector('.upanel.front .lbody'); return b ? { bar: parseFloat(getComputedStyle(b, '::-webkit-scrollbar').width) || 0, thin: getComputedStyle(b).scrollbarWidth, more: b.scrollHeight > b.clientHeight + 1 } : null; });
     check(!!bar && (bar.bar > 0 || bar.thin === 'thin'), `lists: a table below has a scroll bar of its own, in sight while there is more (${JSON.stringify(bar)})`);
   }
-  // the lists below: the channels' table, two rows ticked changed together, the tab of the ribbon marked
+  // the lists below: the channels' table, two rows ticked changed together
   await press('[data-under="channels"]');
   check(await until(async () => (await screen()).bottom === 'channels' && (await S(() => document.querySelectorAll('[data-upanel="channels"].front [data-chan-row]').length > 1))), 'lists: the channels\' table in front');
   const keys = await S(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 2).map((e) => e.dataset.chanRow));
   for (const k of keys) await S((k) => document.querySelector(`[data-pick="${k}"]`).click(), k);
-  check(await until(() => S(() => document.querySelector('tr.bulk')?.dataset.bulk === '2' && !!document.querySelector('[data-rtab="channels"] [data-rmark]'))), 'table: two rows ticked, the row that changes them together, the Channels tab marked');
+  check(await until(() => S(() => document.querySelector('tr.bulk')?.dataset.bulk === '2')), 'table: two rows ticked, the row that changes them together');
   await S(() => document.querySelector('tr.bulk td[data-col="shown"] input').click());
   const hidden = (ks) => S((ks) => ks.map((k) => !!window.__wsk.state().layout.channels.find((c) => c.key === k)?.hidden), ks);
   check(await until(async () => (await hidden(keys)).every(Boolean)), `table: both hidden by the row at the top (${await hidden(keys)})`);
@@ -1412,6 +1412,68 @@ process.on('uncaughtException', (e) => {
     check(await until(async () => { const h = await isHidden(); return !h.layout && !h.mark; }, 4000), 'label: the thin lane\'s eye shows it again');
     await S(() => { const s = window.__wsk.state(); const keys = s.layout.channels.filter((c) => c.hidden).map((c) => c.key); return keys.length ? window.__wsk.cmd({ EditChannels: { keys, edit: { Shown: true } } }) : null; });
     check((await S(() => window.__wsk.state().lane_marks?.length ?? 0)) > 0, 'label: each lane\'s marks in the state');
+  }
+  // a channel's name pressed on its lane's label (docs/design.md §6): the channel chosen and its card open at the
+  // label, over the waveform at the right of the labels; an edit on the card is the channel's; Escape and a press
+  // outside close it; with several chosen (Ctrl and a press) one card goes to all; its foot opens the table below
+  {
+    const a = await S(() => window.__wsk.areas(1));
+    const r = await (await page.$('.canvas-box')).boundingBox();
+    const first = await S(() => window.__wsk.state().lane_marks[0].key);
+    const card = () => S(() => { const e = document.querySelector('[data-chan-card]'); const b = e?.getBoundingClientRect(); return e ? { keys: e.dataset.chanCard, title: e.querySelector('[data-card-title]')?.dataset.cardTitle ?? '', rows: [...e.querySelectorAll('[data-card-row]')].map((x) => x.dataset.cardRow), left: b.left, top: b.top, bottom: b.bottom, core: window.__wsk.state().screen.card } : null; });
+    const gone = () => until(() => S(() => !document.querySelector('[data-chan-card]') && !window.__wsk.state().screen.card), 4000);
+    const style = (k) => S((k) => window.__wsk.state().layout.channels.find((c) => c.key === k) ?? null, k);
+    await S(() => window.__wsk.cmd({ SetLaneScale: { scale: null } }));
+    await page.mouse.click(r.x + 40, r.y + a.lanes_top + 9);
+    check(await until(async () => (await card())?.keys === first, 5000), `card: a name pressed opens the channel's card (${JSON.stringify(await card())}, wanted ${first})`);
+    const c1 = await card();
+    check(!!c1 && c1.core && c1.left >= r.x + a.plot_l - 1 && c1.top >= r.y && c1.bottom <= (await S(() => window.innerHeight)) + 1, `card: at the label, over the waveform at the right of the labels' column, inside the window (${JSON.stringify(c1)}, plot from ${r.x + a.plot_l})`);
+    check(['basic', 'arrange', 'role', 'capture', 'filter', 'tools'].every((x) => c1?.rows.includes(x)), `card: a row for everything that is set of a channel (${c1?.rows})`);
+    check(await S(() => [...document.querySelectorAll('[data-chan-card] [data-card-row]')].every((e) => e.querySelector('.card-cap')?.textContent.trim())), 'card: every row has its caption');
+    // an edit on the card: the name typed, the lane hidden and shown again
+    await S(() => { const i = document.querySelector('[data-chan-card] [data-typed="Name"]'); i.value = 'CARD'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+    check(await until(async () => (await style(first))?.label === 'CARD', 4000), `card: a name typed on it is the channel's (${JSON.stringify(await style(first))})`);
+    check(await until(async () => (await card())?.title === 'CARD', 4000), 'card: and its head says the new name');
+    await S(() => { const i = document.querySelector('[data-chan-card] [data-typed="Name"]'); i.value = ''; i.dispatchEvent(new Event('change', { bubbles: true })); });
+    await S(() => document.querySelector('[data-chan-card] [data-check="shown"]').click());
+    check(await until(async () => (await style(first))?.hidden === true, 4000), 'card: "Shown" unticked hides the lane');
+    check(!!(await card()), 'card: it stays open while it is edited');
+    await S(() => document.querySelector('[data-chan-card] [data-check="shown"]').click());
+    check(await until(async () => !(await style(first))?.hidden, 4000), 'card: and ticked shows it again');
+    // the channel after, by its head: the card follows (and says where that lane is)
+    await S(() => document.querySelector('[data-chan-card] [data-card-act="next"]').click());
+    check(await until(async () => { const c = await card(); return c && c.keys !== first && !c.keys.includes(' '); }, 4000), `card: ▶ goes to the channel after (${(await card())?.keys})`);
+    const second = (await card()).keys;
+    await until(() => S(() => !!window.__wsk.card(1)), 3000);
+    const at2 = await S(() => window.__wsk.card(1));
+    // Escape closes it
+    await page.keyboard.press('Escape');
+    check(await gone(), 'card: Escape closes it');
+    check((await S(() => window.__wsk.state().chan_bulk?.keys?.join())) === second, 'card: the channel stays chosen');
+    // a press outside it closes it (on the waveform)
+    await page.mouse.click(r.x + 40, r.y + a.lanes_top + 9);
+    await until(async () => (await card())?.keys === first, 4000);
+    await page.mouse.click(r.x + r.width - 30, r.y + a.lanes_top + 9);
+    check(await gone(), 'card: a press outside closes it');
+    // several: Ctrl and a press on another name; one card for both, a change goes to each
+    if (at2) {
+      await page.mouse.click(r.x + 40, r.y + a.lanes_top + 9);
+      await until(async () => (await card())?.keys === first, 4000);
+      await page.keyboard.down('Control');
+      await page.mouse.click(r.x + 40, r.y + at2[1] + Math.min(9, at2[2] / 2));
+      await page.keyboard.up('Control');
+      check(await until(async () => (await card())?.keys === `${first} ${second}`, 4000), `card: Ctrl and a press on another name, one card for both (${(await card())?.keys})`);
+      check(/2/.test((await card())?.title ?? ''), `card: its head says how many (${(await card())?.title})`);
+      await S(() => document.querySelector('[data-chan-card] [data-check="shown"]').click());
+      check(await until(async () => (await style(first))?.hidden === true && (await style(second))?.hidden === true, 4000), 'card: a change goes to every channel chosen');
+      await S(() => document.querySelector('[data-chan-card] [data-check="shown"]').click());
+      await until(async () => !(await style(first))?.hidden && !(await style(second))?.hidden, 4000);
+    } else check(false, 'card: where the second lane is (the frame says no card)');
+    // its foot: the channels' table below, the card closed
+    await S(() => document.querySelector('[data-chan-card] [data-card-table]')?.click());
+    check((await gone()) && (await until(async () => (await screen()).bottom === 'channels' && (await screen()).bottom_open)), 'card: its foot opens the channels\' table below');
+    await S(() => window.__wsk.cmd({ PickChannels: { keys: [] } }));
+    await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
   }
   // more lanes than the view holds (made taller for it): "▼ N more" at the foot of the labels, a press scrolls a
   // view's height and "▲ N more" is at their top; a bar at the right says where the view is

@@ -1,8 +1,9 @@
 //! The ribbon above the waveform (docs/design.md §6), drawn from what the core says is in it
-//! (`wireskein_view::ribbon`: the tabs, each band's groups, each group's items): the row of tabs (the one a
-//! selection belongs to marked, never switched to by itself), the band of the tab shown, a group that does not fit
+//! (`wireskein_view::ribbon`: the tabs, each band's groups, each group's items): the row of tabs, the band of the
+//! tab shown, a group that does not fit
 //! folded to a button of its caption and its value (it opens below when pressed), and the panels that drop below
-//! the band from a group ([`dropped`]). Folded, a tab pressed drops the band over the waveform for the moment.
+//! the band from a group ([`dropped`]). Folded, a tab pressed unfolds the band. A channel's settings are not a tab's:
+//! they are the card at its lane's label (`crate::chancard`), whose rows are drawn by this module's `item_ui`.
 //!
 //! No width is fixed to a text: a group is as wide as what is in it, measured as it is drawn, and the groups that
 //! do not fit the window fold from the right.
@@ -81,30 +82,15 @@ fn tabs_row(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
     let folded = cx.s.screen.folded;
     let now = cx.s.screen.tab;
-    let marked = cx.s.ribbon_marked();
     for tab in RibbonTab::ALL {
         let on = tab == now && !folded;
         let name = t(cx, tab.text_key());
         let mut job = egui::text::LayoutJob::default();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let ink = if tab == now { pal.text } else { pal.dim };
-        job.append(name, 0.0, egui::text::TextFormat::simple(font.clone(), ink));
-        // what is chosen belongs here: said on the tab, which is not switched to
-        let mark = marked.as_ref().filter(|(m, _)| *m == tab).map(|(_, text)| text.clone());
-        if let Some(m) = &mark {
-            job.append(
-                "●",
-                8.0,
-                egui::text::TextFormat::simple(egui::FontId::proportional(9.0), pal.accent),
-            );
-            job.append(m, 4.0, egui::text::TextFormat::simple(font, pal.text));
-        }
+        job.append(name, 0.0, egui::text::TextFormat::simple(font, ink));
         let r = ui.add(egui::Button::selectable(on, job));
-        let said = match &mark {
-            Some(m) => format!("{name} {m}"),
-            None => name.to_string(),
-        };
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &said));
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
         if r.clicked() {
             // folded: unfolded at this tab; the one shown pressed again: folded; another: switched to
             if tab != now {
@@ -333,23 +319,12 @@ fn body_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, tab: RibbonTab, g: &Grou
                 }
             });
         }
-        (RibbonTab::Channels, _) if g.id != "target" && m.bulk.is_none() => {
-            // nothing chosen: said once, in the first group's place
-            if g.id == "basic" {
-                ui.vertical(|ui| {
-                    ui.label(t(cx, "rb.no_target"));
-                    look::hint(ui, &cx.u.pal, t(cx, "rb.no_target_hint"));
-                });
-            } else {
-                ui.add_enabled_ui(false, |ui| columns(ui, cx, m, &g.items));
-            }
-        }
         _ => columns(ui, cx, m, &g.items),
     }
 }
 
 /// An item: a command's button, a panel's, or a field by what it is.
-fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) {
+pub(crate) fn item_ui(ui: &mut egui::Ui, cx: &mut Ctx, m: &Models, it: &Item) {
     match it.kind {
         ItemKind::Command(id) => {
             let key =

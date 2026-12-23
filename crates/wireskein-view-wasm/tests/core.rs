@@ -1009,12 +1009,11 @@ fn the_screen_of_the_design_is_in_the_state() {
         .iter()
         .map(|b| b["tab"].as_str().unwrap())
         .collect();
-    assert_eq!(tabs, ["capture", "channels", "analysis", "tools", "view"]);
+    assert_eq!(tabs, ["capture", "analysis", "tools", "view"]);
     assert_eq!(
         s["screen"],
-        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true})
+        json!({"tab": "capture", "folded": false, "bottom": "results", "bottom_open": true, "card": false})
     );
-    assert_eq!(s["ribbon_marked"], Value::Null);
     let fields: Vec<&str> = s["fields"]
         .as_array()
         .unwrap()
@@ -1088,15 +1087,18 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert_eq!(marks[1]["glyph"], json!(""));
     assert_eq!(marks[1]["hide"], json!("Hide D1"));
     assert!(s["result_line"]["facts"].as_str().unwrap().contains("8 channels"));
-    // a channel chosen marks the Channels tab, and does not switch to it
+    // a channel chosen: the tab shown stays, and its settings are the card's once it is opened at the label
     c.apply_json(r#"{"Choose":{"Channel":"D1"}}"#);
     let s = state(&c);
-    assert_eq!(s["ribbon_marked"], json!({"tab": "channels", "text": "D1"}));
     assert_eq!(s["screen"]["tab"], json!("capture"));
     assert_eq!(s["chan_bulk"]["keys"], json!(["D1"]));
-    c.apply_json(r#"{"Screen":{"Tab":"channels"}}"#);
+    assert_eq!(s["chan_card"], Value::Null);
+    c.apply_json(r#"{"Screen":{"Card":true}}"#);
     let s = state(&c);
-    let target = &s["fields"][0];
+    assert_eq!(s["screen"]["card"], json!(true));
+    assert_eq!(s["chan_card"]["keys"], json!(["D1"]));
+    assert_eq!(s["chan_card"]["rows"][0]["id"], json!("basic"));
+    let target = &s["chan_card"]["head"];
     assert_eq!(target["field"], json!("target"));
     assert_eq!(target["names"][0]["name"], json!("D1"));
     // "the next channel" is a command the core made

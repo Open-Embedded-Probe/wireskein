@@ -7,6 +7,7 @@ import { For, Show, createSignal, onSettled } from 'solid-js';
 import { addWave, cmd, dark, perf, pointer, requestDraw, runId, setLastError, st, stateNow, t } from './core';
 import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } from './gpu';
 import type { FrameJson, LanesMore, Text } from './protocol';
+import { setCardAt } from './chancard';
 import { LaneHeight } from './laneheight';
 import { showMenu } from './menu';
 import { download } from './files';
@@ -189,6 +190,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
           const dpr = window.devicePixelRatio || 1;
           c.setTransform(dpr, 0, 0, dpr, 0, 0);
           drawTexts(c, fj, size.w, size.h);
+          // where the card of the channels chosen stands (the first one's lane, where the plot begins), in the window
+          if (fj.open && fj.card) {
+            const r = box.getBoundingClientRect();
+            setCardAt({ x: Math.round(r.left + fj.card[0] + 6), y: Math.round(r.top + Math.max(fj.areas.lanes_top, fj.card[1])) });
+          }
           setMore(fj.open && fj.more ? { m: fj.more, top: fj.areas.lanes_top, left: fj.areas.plot_l, room: fj.room ?? 0 } : null);
           perf.last.shapes = n;
           perf.last.draw = performance.now() - t0;
@@ -284,6 +290,9 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     void pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp }).then((o) => {
       const tip = o?.tip ?? '';
       if (box.title !== tip) box.title = tip;
+      // a channel's name under the pointer: a press opens its settings (the card at the label)
+      const cur = o?.press ? 'pointer' : '';
+      if (box.style.cursor !== cur) box.style.cursor = cur;
     });
   };
   const onUp = async (e: PointerEvent) => {

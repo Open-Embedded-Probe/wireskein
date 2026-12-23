@@ -102,13 +102,15 @@ fn the_screen_in_its_states() {
         // read
         let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
         keep(&mut h, "03-read", lang);
-        // one channel chosen: the Channels tab marked, not switched to
-        run(&mut h, Command::Choose(Subject::Channel("D1".into())));
+        // one channel's name pressed on its label: chosen, its card open at the label; the tab shown stays
+        for c in h.state().s.label_press("D1", false, false) {
+            run(&mut h, c);
+        }
         assert_eq!(h.state().s.screen.tab, RibbonTab::Capture);
-        assert_eq!(h.state().s.ribbon_marked().map(|m| m.0), Some(RibbonTab::Channels));
-        keep(&mut h, "04-channel-marked", lang);
-        run(&mut h, Command::Screen(ScreenCmd::Tab(RibbonTab::Channels)));
-        keep(&mut h, "05-channel", lang);
+        assert!(h.state().s.chan_card().is_some());
+        keep(&mut h, "04-channel-card", lang);
+        run(&mut h, Command::Screen(ScreenCmd::Card(false)));
+        keep(&mut h, "05-channel-card-closed", lang);
         // three ticked: the band and the table's bulk row change them together
         run(
             &mut h,

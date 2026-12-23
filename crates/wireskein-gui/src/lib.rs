@@ -21,6 +21,7 @@ pub mod assoc;
 pub mod auto;
 pub mod bench;
 pub mod capture;
+pub mod chancard;
 pub mod chantab;
 pub mod config;
 pub mod detail;

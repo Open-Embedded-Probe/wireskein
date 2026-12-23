@@ -6,8 +6,8 @@
 //! them all.
 //!
 //! Nothing is kept here: a row reads the layout (how a channel is shown), the analysis (the role), the capture's
-//! settings (taken, threshold, trigger), and a change is the command that part already has. The ribbon's "Channels"
-//! tab shows the same bulk row for the channels chosen (`Session::chan_targets`), and a lane's label the same
+//! settings (taken, threshold, trigger), and a change is the command that part already has. The channels' (`chancard`)
+//! card shows the same bulk row for the channels chosen (`Session::chan_targets`), and a lane's label the same
 //! trigger mark: one thing edited from three places.
 //!
 //! Before anything is captured (no recording open) the rows are the device's lines, as the next capture will take
@@ -727,7 +727,7 @@ impl Session {
         }
     }
 
-    /// The bulk row of the channels the "Channels" tab is about (`chan_targets`); None: none chosen.
+    /// The bulk row of the channels chosen (`chan_targets`: their card's, `chancard`); None: none chosen.
     pub fn chan_bulk(&self) -> Option<Bulk> {
         let targets = self.chan_targets();
         if targets.is_empty() {
@@ -1055,15 +1055,6 @@ mod tests {
             keys: vec!["D3".into(), "D4".into(), "D6".into()],
         })
         .unwrap();
-        assert_eq!(
-            s.ribbon_marked(),
-            Some((crate::ribbon::RibbonTab::Channels, "3".into()))
-        );
-        assert_eq!(
-            s.screen.tab,
-            crate::ribbon::RibbonTab::Capture,
-            "marked, not switched to"
-        );
         let b = s.chan_table().bulk.unwrap();
         assert_eq!((b.n, b.shown, b.color), (3, Some(true), None));
         // one change to them all (no keys: the channels chosen)
@@ -1101,7 +1092,7 @@ mod tests {
         s.apply(Command::Choose(crate::detail::Subject::Channel("D0".into())))
             .unwrap();
         assert_eq!(s.chan_targets(), ["D0"]);
-        assert_eq!(s.band(crate::ribbon::RibbonTab::Channels).mark.as_deref(), Some("TX"));
+        assert_eq!(s.chan_target_text(), "TX");
         assert!(edit(&mut s, &["nope"], ChanEdit::Shown(true)).is_err());
     }
 }

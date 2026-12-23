@@ -86,8 +86,11 @@ pub const TIME_CHAR_PX: f32 = 6.4;
 
 /// The width of the lanes' labels on the left (as the desktop app's).
 pub const LABEL_W: f32 = 196.0;
-/// The room at the right of a channel's label for its trigger's mark and its eye, each `MARK_W` wide.
-pub const MARKS_W: f32 = 44.0;
+/// The room at the right of a channel's label for the mark that its settings open (`MORE_X` from the plot), its
+/// trigger's mark and its eye (each `MARK_W` wide).
+pub const MARKS_W: f32 = 60.0;
+/// Where the mark that a channel's settings open stands, left of where the plot begins.
+pub const MORE_X: f32 = 52.0;
 pub const MARK_W: f32 = 20.0;
 /// The room at the left of a channel's name for its grip.
 pub const GRIP_W: f32 = 12.0;
@@ -921,6 +924,8 @@ fn is_picked(s: &Session, k: &LaneKind) -> bool {
 
 /// The lanes: labels, digital lines, analog, buses, annotations.
 fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) {
+    // the channels whose card is open: their labels are shown pressed
+    let card = if s.screen.card { s.chan_targets() } else { vec![] };
     let scroll_y = ptr.scroll_y;
     let (w, plot_l) = (a.w, a.plot_l);
     let base_y = a.lanes_top - scroll_y;
@@ -1035,6 +1040,24 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView
                     }
                 }
                 if let Some(mark) = mark {
+                    // its name is pressed for its settings (the card at the label, `chancard`): shown under the
+                    // pointer and while its card is open, and by a quiet mark that is always there (a touch screen
+                    // has no pointer to rest)
+                    let name_r = plot_l - 4.0 - if h >= MARKS_MIN_H { MARK_W * 2.0 } else { 0.0 };
+                    let over = ptr
+                        .at
+                        .is_some_and(|(px, py)| px >= 10.0 + GRIP_W && px < name_r && py >= top && py < bot);
+                    let open = card.contains(&mark.key);
+                    p.with_clip(label_clip, |p| {
+                        if over || open {
+                            let a = if open { 0.16 } else { 0.10 };
+                            p.rect(8.0 + GRIP_W, top + 1.0, name_r + 2.0, bot - 1.0, theme(pal::ACCENT), a);
+                        }
+                    });
+                    if h >= MARKS_MIN_H {
+                        let c = if over || open { pal::TEXT } else { pal::DIM };
+                        p.text(plot_l - MORE_X, cy, "⋯", theme(c), CENTER + MIDDLE, 13.0, 2);
+                    }
                     p.with_clip(label_clip, |p| {
                         for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
                             p.rect(10.0 + dx, cy + dy - 1.0, 12.0 + dx, cy + dy + 1.0, theme(pal::DIM), 0.7);

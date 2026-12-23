@@ -114,6 +114,8 @@ pub struct Asked {
     pub trigger: Option<(String, f32, f32)>,
     /// what is under the pointer, in words, where a sign alone stands for it (a label's trigger mark, its eye)
     pub tip: Option<String>,
+    /// the pointer is over a channel's name: a press chooses it and opens its card (the pointer shows it)
+    pub press: bool,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -196,6 +198,12 @@ impl WaveInput {
                             crate::paint::LabelPart::Trigger => mark.trigger.map(|_| mark.said),
                             crate::paint::LabelPart::Name => None,
                         }
+                    });
+                    // a channel's name under the pointer: a press opens its settings
+                    asked.press = s.lane_at(lane_y(y)).is_some_and(|(l, _)| {
+                        crate::paint::channel_key(s, &l.kind).is_some()
+                            && x >= 10.0 + crate::paint::GRIP_W
+                            && crate::paint::label_part(x, a.plot_l, l.height) == crate::paint::LabelPart::Name
                     });
                 }
                 if ev.k == "down" {
@@ -360,7 +368,7 @@ impl WaveInput {
                                         _ => None,
                                     });
                             } else if b == 0 {
-                                self.click(s, view, &a, x, y, false, ev.ctrl, &mut cmds, &mut asked);
+                                self.click(s, view, &a, x, y, false, (ev.ctrl, ev.shift), &mut cmds, &mut asked);
                             }
                         }
                     }
@@ -387,7 +395,7 @@ impl WaveInput {
                             asked.edit_callout = Some((id, b, text));
                         }
                     }
-                    _ => self.click(s, view, &a, x, y, true, false, &mut cmds, &mut asked),
+                    _ => self.click(s, view, &a, x, y, true, (false, false), &mut cmds, &mut asked),
                 }
             }
             "long" => {
@@ -473,7 +481,7 @@ impl WaveInput {
         x: f32,
         y: f32,
         double: bool,
-        ctrl: bool,
+        (ctrl, shift): (bool, bool),
         cmds: &mut Vec<Command>,
         asked: &mut Asked,
     ) {
@@ -534,15 +542,12 @@ impl WaveInput {
                 }
                 _ => {}
             }
-            if ctrl && let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(s, &l.kind)) {
-                // Ctrl+click on a channel's name: picked, or let go
-                let mut keys = s.picked.clone();
-                if let Some(i) = keys.iter().position(|p| *p == k) {
-                    keys.remove(i);
-                } else {
-                    keys.push(k);
+            if let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(s, &l.kind)) {
+                // a channel's name pressed: chosen, and its card opened at the label (Ctrl: one more beside those
+                // chosen, or let go; Shift: all from the one chosen last to this one) - the core's `label_press`
+                if !double {
+                    cmds.extend(s.label_press(&k, ctrl, shift));
                 }
-                cmds.push(Command::PickChannels { keys });
             } else if let Some(lane) = lane
                 && let LaneKind::Group(id) = lane.kind
             {

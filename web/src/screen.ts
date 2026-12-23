@@ -11,7 +11,7 @@ import { createSignal } from 'solid-js';
 import { activeKey, cmd, setDark, st, stateNow, tabKeyAt } from './core';
 
 /** The ribbon's tabs (the core's `ribbon::RibbonTab`). */
-export const RTABS = ['capture', 'channels', 'analysis', 'tools', 'view'] as const;
+export const RTABS = ['capture', 'analysis', 'tools', 'view'] as const;
 export type RTab = (typeof RTABS)[number];
 
 /** The settings' pages that mean something in a browser (the desktop app has the sigrok-cli programs, the automation
@@ -47,11 +47,13 @@ export interface CoreScreen {
   folded: boolean;
   bottom: Bottom;
   bottom_open: boolean;
+  /** the card of the channels chosen is open at their lane's label (`chancard`) */
+  card: boolean;
 }
-const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true };
+const FIRST: CoreScreen = { tab: 'capture', folded: false, bottom: 'results', bottom_open: true, card: false };
 export const coreScreen = (): CoreScreen => (st()?.screen as CoreScreen | undefined) ?? FIRST;
 /** A change of the core's part (`Command::Screen`). */
-export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean }) => cmd({ Screen: c } as never);
+export const screenCmd = (c: { Tab: RTab } | { Press: RTab } | { Show: RTab } | { Fold: boolean } | { Bottom: Bottom } | { BottomOpen: boolean } | { Card: boolean }) => cmd({ Screen: c } as never);
 /** The list below a panel there is, as the core names it (`ribbon::bottom_of`). */
 export const bottomOf = (k: string): Bottom =>
   k.startsWith('list') ? 'results' : k === 'channels' ? 'channels' : k === 'claims' ? 'buses' : k.startsWith('terminal') ? 'text' : { tool: k };

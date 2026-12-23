@@ -490,7 +490,8 @@ fn screen(s: &Session) -> Value {
         "screen": s.screen,
         "places": places,
         "ribbon": s.ribbon(),
-        "ribbon_marked": s.ribbon_marked().map(|(tab, text)| json!({"tab": tab, "text": text})),
+        // the card of the channels chosen, while it is open (`chancard`: a lane's label pressed)
+        "chan_card": s.chan_card(),
         "fields": s.field_models(s.screen.tab),
         // the lanes' height as the line over a waveform shows it (the "View" tab's field: one model)
         "lane_height": s.lane_height(),

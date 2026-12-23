@@ -242,7 +242,7 @@ fn the_ribbon_the_tables_and_the_line_of_results_follow_what_is_read() {
     let s = session();
     let bands = s.ribbon();
     assert_eq!(bands.iter().map(|b| b.tab).collect::<Vec<_>>(), RibbonTab::ALL.to_vec());
-    assert!(bands.iter().all(|b| !b.groups.is_empty() && b.mark.is_none()));
+    assert!(bands.iter().all(|b| !b.groups.is_empty()));
     let line = s.result_line();
     assert!(line.facts.is_empty() && line.buses.is_empty() && line.live.is_none());
     assert!(!line.headline.is_empty());
@@ -273,26 +273,29 @@ fn the_ribbon_the_tables_and_the_line_of_results_follow_what_is_read() {
     assert_eq!(table.rows[1].role, "I2C SCL");
     assert!(table.rows.iter().all(|r| r.look && r.shown && !r.picked));
 
-    // a channel chosen: the Channels tab is marked with its name, the tab shown stays
+    // a channel chosen: the tab shown stays, and its settings are its card's once that is opened
     s.apply(Command::Choose(Subject::Channel("D1".into()))).unwrap();
     assert_eq!(s.screen.tab, RibbonTab::Capture);
-    assert_eq!(s.ribbon_marked(), Some((RibbonTab::Channels, "D1".into())));
     assert_eq!(s.chan_targets(), ["D1"]);
-    let band = s.band(RibbonTab::Channels);
-    assert_eq!(band.groups[0].id, "target");
+    assert!(s.chan_card().is_none());
+    s.apply(Command::Screen(ScreenCmd::Card(true))).unwrap();
+    let card = s.chan_card().unwrap();
+    assert_eq!(card.title, "D1");
     assert!(
-        band.groups
+        card.rows
             .iter()
             .flat_map(|g| &g.items)
             .any(|i| matches!(i.kind, ItemKind::Field(_)))
     );
+    // no tab of the ribbon is a channel's
+    assert_eq!(s.ribbon().len(), 4);
 
     // several ticked: one change goes to them all, and is undone as one
     s.apply(Command::PickChannels {
         keys: vec!["D3".into(), "D4".into(), "D5".into()],
     })
     .unwrap();
-    assert_eq!(s.ribbon_marked().map(|m| m.1), Some("3".to_string()));
+    assert!(s.chan_card().unwrap().title.contains('3'));
     let bulk = s.chan_bulk().unwrap();
     assert_eq!((bulk.n, bulk.shown, bulk.height.is_some()), (3, Some(true), true));
     assert!(bulk.role.is_none(), "the roles differ: nothing said for them all");

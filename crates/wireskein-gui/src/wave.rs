@@ -26,8 +26,8 @@ use wireskein_view::time::TimeBase;
 use wireskein_view::{Session, Tick};
 
 pub const LABEL_W: f32 = 196.0;
-/// The room at the right of a channel's label for its trigger's mark and its eye.
-const MARKS_W: f32 = 44.0;
+/// The room at the right of a channel's label for the mark that its settings open, its trigger's mark and its eye.
+const MARKS_W: f32 = 60.0;
 /// The room at the left of a channel's name for its grip.
 const GRIP_W: f32 = 12.0;
 pub const MINIMAP_H: f32 = 34.0;
@@ -1577,17 +1577,61 @@ fn lane_marks(
     let base_y = plot.top() - st.scroll_y;
     let mut edits: Vec<(String, ChanEdit)> = vec![];
     let right = plot.left() - 4.0;
+    let card_keys = if cx.s.screen.card { cx.s.chan_targets() } else { vec![] };
+    let card_of = card_keys.first().cloned();
     for l in &scene.lanes {
         let Some(RowKey::Channel(key)) = row_key(cx.s, &l.lane.kind) else {
             continue;
         };
         let (y0, h) = (base_y + l.y, l.lane.height);
         let cy = y0 + h / 2.0;
+        // where the card of the channels chosen stands: at the first one's label, where the plot begins (the
+        // focused view's; a lane out of sight: the card is kept inside the panel)
+        if card_of.as_deref() == Some(key.as_str()) && view == cx.s.focus {
+            cx.t.shell.card_at = Some((
+                pos2(plot.left() + 6.0, y0),
+                Rect::from_min_max(lanes_rect.min, rect.max),
+            ));
+        }
+        let id = ui.scope_id().with(("lane-mark", view, &key));
+        // the name: a press chooses the channel and opens its card (the click is the panel's, `clicks`); that it
+        // can be pressed is shown under the pointer, and by a quiet mark that is always there (a touch screen has
+        // no pointer to rest)
+        let name = Rect::from_min_max(
+            pos2(rect.left() + 10.0 + GRIP_W, y0.max(lanes_rect.top())),
+            pos2(right - if h < 14.0 { 0.0 } else { 40.0 }, (y0 + h).min(rect.bottom())),
+        );
+        if name.is_positive() {
+            let r = ui.interact(name.intersect(clip), id.with("name"), Sense::hover());
+            let said = fill(cx.s.tr("card.open"), &[("name", l.lane.label.clone())]);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+            let open = card_keys.contains(&key);
+            if r.hovered() || open {
+                painter.rect_filled(
+                    name.expand2(egui::vec2(2.0, -1.0)),
+                    3.0,
+                    pal.accent.gamma_multiply(if open { 0.16 } else { 0.10 }),
+                );
+            }
+            if h >= 14.0 {
+                painter.text(
+                    pos2(right - 48.0, cy),
+                    Align2::CENTER_CENTER,
+                    "⋯",
+                    FontId::proportional(crate::theme::px(13.0)),
+                    if r.hovered() || open {
+                        pal.text
+                    } else {
+                        pal.dim.gamma_multiply(0.75)
+                    },
+                );
+            }
+            r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(said);
+        }
         if h < 14.0 || cy - 9.0 < lanes_rect.top() || cy + 9.0 > rect.bottom() {
             continue;
         }
         let row = table.rows.iter().find(|r| r.key == key);
-        let id = ui.scope_id().with(("lane-mark", view, &key));
         // the grip: what a drag there does
         let grip = Rect::from_min_max(
             pos2(rect.left() + 6.0, cy - 8.0),
@@ -2188,16 +2232,13 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
             }
         } else if p.x < a.plot_l && p.y >= a.lanes_top {
             let lane = cx.s.lane_at(p.y - a.lanes_top + st.scroll_y).map(|l| l.0);
-            let ctrl = ui.input(|i| i.modifiers.command);
-            if ctrl && let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(cx.s, &l.kind)) {
-                // Ctrl+click on a channel's name: picked, or let go
-                let mut keys = cx.s.picked.clone();
-                if let Some(i) = keys.iter().position(|x| *x == k) {
-                    keys.remove(i);
-                } else {
-                    keys.push(k);
+            let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+            if let Some(RowKey::Channel(k)) = lane.as_ref().and_then(|l| row_key(cx.s, &l.kind)) {
+                // a channel's name pressed: chosen, and its card opened at the label (Ctrl: one more beside those
+                // chosen, or let go; Shift: all from the one chosen last to this one) - the core's `label_press`
+                for c in cx.s.label_press(&k, ctrl, shift) {
+                    cx.run(c);
                 }
-                cx.run(Command::PickChannels { keys });
             } else if let Some(lane) = &lane
                 && let LaneKind::Group(id) = lane.kind
             {
@@ -2207,22 +2248,9 @@ fn input(ui: &egui::Ui, cx: &mut Ctx, view: ViewId, resp: &egui::Response, st: &
                     collapsed: !collapsed,
                 });
             } else if let Some(lane) = lane {
-                // a name clicked: the channel or the bus chosen, its details shown
-                let what = match &lane.kind {
-                    LaneKind::Ann { claim, .. } => Some(Subject::Bus(*claim)),
-                    k => match row_key(cx.s, k) {
-                        Some(RowKey::Channel(k)) => Some(Subject::Channel(k)),
-                        _ => None,
-                    },
-                };
-                match what {
-                    Some(Subject::Channel(k)) => {
-                        cx.run(Command::PickChannels { keys: vec![k] });
-                    }
-                    Some(w) => {
-                        cx.run(Command::Choose(w));
-                    }
-                    None => {}
+                // a bus's name clicked: chosen, its details shown
+                if let LaneKind::Ann { claim, .. } = &lane.kind {
+                    cx.run(Command::Choose(Subject::Bus(*claim)));
                 }
             }
         } else if in_plot(p)

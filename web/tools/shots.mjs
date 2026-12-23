@@ -166,7 +166,7 @@ for (const size of sizes)
     if (want('tabs') || want('lists') || want('lanes') || want('settings') || want('free')) {
       const p = await open('&file=files/examples/mixed-1.wireskein', true);
       if (want('tabs')) {
-        for (const name of ['capture', 'channels', 'analysis', 'tools', 'view']) {
+        for (const name of ['capture', 'analysis', 'tools', 'view']) {
           await tab(p, name);
           await shot(p, `tab-${name}`);
           // (a folded group, and what is under », opened)
@@ -181,18 +181,21 @@ for (const size of sizes)
             await p.keyboard.press('Escape');
           }
         }
-        // a channel chosen: the Channels tab marked (not switched to), then its band about the channel
+        // a channel's name pressed on its label: its card at the label (a phone: a sheet from below); then several
         await tab(p, 'view');
-        await press(p, '[data-under="channels"]');
-        await press(p, '[data-choose]');
-        await shot(p, 'channel-chosen-tab-marked');
-        await tab(p, 'channels');
-        await shot(p, 'tab-channels-one');
-        if (phone) {
-          await press(p, '[data-group-fold="basic"]');
-          await shot(p, 'sheet-basic');
-          await press(p, '[data-sheet-close]');
-        }
+        const label = async (ctrl) => {
+          const at = await p.evaluate(() => { const a = window.__wsk.areas(1); const r = document.querySelector('.canvas-box').getBoundingClientRect(); return [r.left + 40, r.top + a.lanes_top + 9]; });
+          if (ctrl) await p.keyboard.down('Control');
+          await p.mouse.click(at[0], at[1]);
+          if (ctrl) await p.keyboard.up('Control');
+          await p.waitForFunction('!!document.querySelector("[data-chan-card]")', { timeout: 5000 }).catch(() => console.log(`[${tag}] no card`));
+        };
+        await label(false);
+        await shot(p, 'channel-card-one');
+        await p.evaluate(() => { const s = window.__wsk.state(); const keys = s.lane_marks.slice(0, 3).map((m) => m.key); return window.__wsk.cmd({ PickChannels: { keys } }).then(() => window.__wsk.cmd({ Screen: { Card: true } })); });
+        await p.waitForFunction('(document.querySelector("[data-chan-card]")?.dataset.chanCard ?? "").includes(" ")', { timeout: 5000 }).catch(() => {});
+        await shot(p, 'channel-card-several');
+        await p.evaluate(() => window.__wsk.cmd({ Screen: { Card: false } }).then(() => window.__wsk.cmd({ PickChannels: { keys: [] } })));
         await tab(p, 'analysis');
         // (all of the results: asked as a key or the palette asks, wherever its button is folded to)
         await p.evaluate(() => window.__wsk.showPanel('summary'));
@@ -240,8 +243,6 @@ for (const size of sizes)
         await shot(p, 'list-channels');
         for (const k of await p.evaluate(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 3).map((e) => e.dataset.chanRow))) await press(p, `[data-pick="${k}"]`);
         await shot(p, 'list-channels-ticked');
-        await tab(p, 'channels');
-        await shot(p, 'tab-channels-several');
         await press(p, '[data-pick-all]');
         await press(p, '[data-pick-all]');
         await press(p, '[data-under="claims"]');

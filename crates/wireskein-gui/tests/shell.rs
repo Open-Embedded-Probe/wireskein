@@ -77,9 +77,7 @@ fn the_ribbon_shows_a_band_and_folds() {
     assert!(h.state().shows(&Tab::List(l)) && screen(&h).bottom_open);
     assert_eq!(screen(&h).tab, RibbonTab::Capture);
     assert_eq!(h.state().s.doc.as_ref().unwrap().lines[0].name, "D0");
-    // (the first of a name: the ribbon's tab; the lists below have a "Channels" too)
     for (name, tab) in [
-        ("Channels", RibbonTab::Channels),
         ("Analysis", RibbonTab::Analysis),
         ("Tools", RibbonTab::Tools),
         ("View", RibbonTab::View),

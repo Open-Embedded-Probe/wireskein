@@ -491,6 +491,16 @@ impl Core {
                 json!({"id": c.id, "box": [c.bx[0] + ox, c.bx[1] + oy, c.bx[2] + ox, c.bx[3] + oy]})
             })
             .collect();
+        let card_at = (self.s.screen.card && self.s.focus == id)
+            .then(|| self.s.chan_targets().into_iter().next())
+            .flatten()
+            .and_then(|k| {
+                let l = scene
+                    .lanes
+                    .iter()
+                    .find(|l| crate::paint::channel_key(&self.s, &l.lane.kind) == Some(&k))?;
+                Some([a.plot_l, a.lanes_top - ptr.scroll_y + l.y, l.lane.height])
+            });
         // where the readings took their bits, as drawn (`reads`): each clock's marks, on the canvas (the first one's
         // x, the lane's middle), with what the first says under the pointer
         let reads: Vec<_> = scene
@@ -519,6 +529,9 @@ impl Core {
             // what of the lanes is out of sight, and where the view is among them (`Session::lanes_more`)
             "more": self.s.lanes_more(id, h - a.lanes_top),
             "room": h - a.lanes_top,
+            // where the card of the channels chosen stands: the top of the first one's lane, where the plot begins
+            // (null: no card open, or its lane is not among this view's)
+            "card": card_at,
             "moving": self.waves.get(&view).is_some_and(|w| w.vel != 0.0),
         })
         .to_string();
@@ -570,6 +583,7 @@ impl Core {
             }
             None => match asked.tip {
                 Some(tip) => json!({"ok": true, "tip": tip}),
+                None if asked.press => json!({"ok": true, "press": true}),
                 None => json!({"ok": true}),
             },
         }

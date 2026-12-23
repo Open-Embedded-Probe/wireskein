@@ -52,12 +52,36 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ),
     ("rb.position", "Position", "位置"),
     // channels
-    ("rb.target", "Chosen (the lines picked)", "対象（選んでいる線）"),
+    // the card of the channels chosen (`chancard`)
+    ("card.look", "Name and look", "名前と見た目"),
+    ("card.place", "Height and place", "高さと並び"),
+    ("card.short", "Short pulses", "短いパルス"),
+    (
+        "card.measure",
+        "Measure this channel (opens below)",
+        "このチャンネルを測る（下に開く）",
+    ),
+    (
+        "card.table",
+        "All the channels in a table…",
+        "すべてのチャンネルを表で…",
+    ),
+    (
+        "card.table_tip",
+        "Opens the channels' table below: every channel's settings at once",
+        "下の「チャンネルの設定（表）」を開きます。全チャンネルの設定を一度に見て変えられます",
+    ),
+    (
+        "card.open",
+        "{name}: press for this channel's settings",
+        "{name}: 押すとこのチャンネルの設定が開きます",
+    ),
+    ("card.title", "Settings of {name}", "{name} の設定"),
     ("rb.no_target", "No channel chosen", "チャンネルを選んでいません"),
     (
         "rb.no_target_hint",
-        "Press a lane's label, or tick rows of the Channels table below",
-        "波形の行ラベルを押すか、下の「チャンネル」の表でチェックを付けます",
+        "Press a channel's name at the left of the waveform, or tick rows of the channels' table below",
+        "波形の左の名前を押すか、下の「チャンネルの設定（表）」でチェックを付けます",
     ),
     ("rb.n_channels", "{n} channels", "{n} 本"),
     (
@@ -68,9 +92,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.unchoose", "Let go", "選択を外す"),
     ("rb.prev", "The channel before", "前のチャンネル"),
     ("rb.next", "The channel after", "次のチャンネル"),
-    ("rb.basic", "Basics", "基本"),
     ("rb.each_name", "named one at a time", "1 本ずつ決めます"),
-    ("rb.arrange", "Height and order", "高さ・並び"),
     ("rb.order", "Order", "順番"),
     ("rb.up", "Up", "上へ"),
     ("rb.down", "Down", "下へ"),
@@ -102,11 +124,6 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.hide_short", "Hide short pulses", "短いパルスを隠す"),
     ("rb.shorter", "and shorter", "より短い"),
     ("rb.analog", "Analog", "アナログ"),
-    (
-        "rb.with_these",
-        "With these channels (opens below)",
-        "このチャンネルで（下に開く）",
-    ),
     ("rb.mixed", "(differ)", "（まちまち）"),
     // analysis
     ("rb.all_results", "All of it…", "すべて見る…"),

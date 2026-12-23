@@ -2422,10 +2422,7 @@ fn a_glitch_filter_hides_short_pulses_on_the_waveform_only() {
 #[test]
 fn a_button_zooms_about_the_left_edge_and_a_key_about_the_pointer() {
     let mut s = open(clock_and_glitch());
-    s.apply(Command::ShowRange {
-        t0: 4000.0,
-        t1: 6000.0,
-    }).unwrap();
+    s.apply(Command::ShowRange { t0: 4000.0, t1: 6000.0 }).unwrap();
     let left = s.view().vp.t0;
     let tpp = s.view().vp.tpp;
     // the pointer was over the waveform last (nothing took it away): a button's zoom keeps the left edge all the same

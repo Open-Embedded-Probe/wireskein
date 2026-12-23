@@ -1,7 +1,6 @@
 // The ribbon above the waveform (docs/design.md §6), drawn from what the core says is in it (`state.ribbon`: the tabs,
 // each band's groups, each group's items; `state.fields`: what each field of the band shown offers and sends), as the
-// desktop app draws it (crates/wireskein-gui ribbon.rs): the row of tabs (the one a selection belongs to marked, never
-// switched to by itself), the band of the tab shown, a group that does not fit folded to a button of its caption and
+// desktop app draws it (crates/wireskein-gui ribbon.rs): the row of tabs, the band of the tab shown, a group that does not fit folded to a button of its caption and
 // its value (it opens below when pressed), those that find no room even so under "»", and the panels that drop below
 // the band from a group. Folded, a tab pressed drops the band over the waveform for the moment. On a phone's screen
 // every group is such a button and opens a sheet from below.
@@ -46,7 +45,7 @@ interface Typed {
   suffix: string;
 }
 /** A field as the core has it (`fields::FieldModel`). */
-interface Model {
+export interface Model {
   field: string;
   enabled: boolean;
   shape: 'plain' | 'list' | 'radio' | 'menu' | 'swatches';
@@ -67,7 +66,7 @@ interface Item {
   /** why it is not enabled, in words (the core's: a range that cannot be made a recording); empty: nothing to say */
   why: string;
 }
-interface Group {
+export interface Group {
   id: string;
   caption: string;
   value: string;
@@ -78,7 +77,6 @@ interface Group {
 interface Band {
   tab: RTab;
   name: string;
-  mark: string | null;
   groups: Group[];
 }
 
@@ -161,17 +159,9 @@ export function Ribbon() {
                   class={['rtab', { on: on(), now: b().tab === sc().tab }]}
                   data-rtab={b().tab}
                   aria-selected={on() ? 'true' : 'false'}
-                  aria-label={b().mark ? `${b().name} ${b().mark}` : b().name}
                   onClick={() => press(b().tab)}
                 >
                   {b().name}
-                  {/* what is chosen belongs here: said on the tab, which is not switched to */}
-                  <Show when={b().mark}>
-                    <span class="rmark" data-rmark>
-                      <i class="dot v-accent" />
-                      {b().mark}
-                    </span>
-                  </Show>
                 </button>
               );
             }}
@@ -316,32 +306,19 @@ function FoldedGroup(p: { g: Group; tab: RTab; ghost?: boolean }) {
  * of what it is opened in ('': the band); `free`: opened from its button, its items as they come; `ghost`: the copy
  * that is only measured. */
 function GroupView(p: { g: Group; tab: RTab; pid: string; ghost?: boolean; free?: boolean }) {
-  // nothing chosen: said once, in the first group's place, the rest greyed
-  const none = () => p.tab === 'channels' && p.g.id !== 'target' && !st()?.chan_bulk;
   return (
     <div class={['rgroup', `g-${p.g.id}`, { free: !!p.free }]} {...d(p.ghost, { 'data-group': p.g.id })}>
-      <Show
-        when={!(none() && p.g.id === 'basic')}
-        fallback={
-          <div class="rbody one">
-            <div>
-              <div>{t('rb.no_target')}</div>
-              <Hint>{t('rb.no_target_hint')}</Hint>
-            </div>
-          </div>
-        }
-      >
-        <div class={['rbody', { off: none() }]} inert={none()}>
-          <For each={p.g.items} keyed={false}>{(it) => <ItemView it={it()} pid={p.pid} ghost={p.ghost} />}</For>
-        </div>
-      </Show>
+      <div class="rbody">
+        <For each={p.g.items} keyed={false}>{(it) => <ItemView it={it()} pid={p.pid} ghost={p.ghost} />}</For>
+      </div>
       <div class="rcap">{p.g.caption}</div>
     </div>
   );
 }
 
-/** An item: a command's button, a panel's, or a field by what it is. */
-function ItemView(p: { it: Item; pid: string; ghost?: boolean }) {
+/** An item: a command's button, a panel's, or a field by what it is. `models`: the fields' models where they are
+ * not the band's (the card of the channels chosen: chancard.tsx); `onPanel`: a panel was opened from it. */
+export function ItemView(p: { it: Item; pid: string; ghost?: boolean; models?: Model[]; onPanel?: () => void }) {
   const k = () => p.it.kind as { command?: string; panel?: { name: string; place: string }; field?: string };
   const panelOn = () => {
     const name = k().panel!.name as Kind;
@@ -354,6 +331,7 @@ function ItemView(p: { it: Item; pid: string; ghost?: boolean }) {
     setPopOpen(null);
     change((s) => (s.sheet = null));
     showPanel(name, (e.currentTarget as HTMLElement).getBoundingClientRect().left);
+    p.onPanel?.();
   };
   return (
     <Show
@@ -373,7 +351,7 @@ function ItemView(p: { it: Item; pid: string; ghost?: boolean }) {
         </Show>
       }
     >
-      <Show when={model(k().field!)}>{(m) => <FieldView m={m()} label={p.it.label} enabled={p.it.enabled} pid={p.pid} ghost={p.ghost} />}</Show>
+      <Show when={p.models ? p.models.find((m) => m.field === k().field) : model(k().field!)}>{(m) => <FieldView m={m()} label={p.it.label} enabled={p.it.enabled} pid={p.pid} ghost={p.ghost} />}</Show>
     </Show>
   );
 }

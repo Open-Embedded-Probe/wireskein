@@ -1618,6 +1618,76 @@ input.mixed {
   overflow: auto;
   padding: 8px 12px 14px;
 }
+/* ---- the card of the channels chosen (chancard.tsx): at the label pressed, over the waveform; rows with a caption
+   each. No width is a text's: a row's items wrap ---- */
+.chan-card {
+  position: fixed;
+  z-index: 30;
+  width: min(400px, calc(100vw - 8px));
+  max-height: min(78vh, calc(100vh - 56px));
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 10px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0006;
+}
+.card-head {
+  align-items: center;
+  gap: 4px;
+}
+.card-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 15px;
+  min-width: 0;
+}
+.card-note {
+  margin: 1px 0 2px;
+}
+.card-rows {
+  min-height: 0;
+  overflow: auto;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.card-row {
+  display: grid;
+  grid-template-columns: minmax(64px, 30%) 1fr;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.card-cap {
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+}
+.card-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.card-items .rfield {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.card-table {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+button.link {
+  border: none;
+  background: none;
+  padding: 2px 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 /* a phone's sheet from below: a group of the band, or the panel a group asks for */
 .sheet-back {
   position: fixed;

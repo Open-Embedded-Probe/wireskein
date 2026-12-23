@@ -43,6 +43,7 @@ pub mod bustable;
 pub mod busval;
 pub mod callouts;
 pub mod capture;
+pub mod chancard;
 pub mod chantable;
 pub mod command;
 pub mod compare;
