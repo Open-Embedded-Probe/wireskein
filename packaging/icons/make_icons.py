@@ -1,5 +1,8 @@
 """The app's icon, drawn here (no image tool needed): three logic traces on a dark rounded square. Writes
-wireskein-{32,64,128,256,512}.png and wireskein.ico (the 256 one as PNG inside) beside this file.
+wireskein-{32,64,128,256,512}.png and wireskein.ico (the 256 one as PNG inside) beside this file, and the web app's
+icons from the same drawing into web/public (favicon.ico: 16, 32 and 48 as PNGs inside; favicon-32.png;
+icon-192.png; apple-touch-icon.png: 180), which web/index.html and web/public/popout.html name. Both sets are in
+git: run this after a change to the drawing, so they stay the same picture.
 
     python3 packaging/icons/make_icons.py
 """
@@ -85,11 +88,16 @@ def png(size: int, rows: bytes) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
 
 
-def ico(png256: bytes) -> bytes:
-    """An .ico holding one 256 x 256 PNG (Windows Vista and later read it)."""
-    header = struct.pack("<HHH", 0, 1, 1)
-    entry = struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png256), 6 + 16)
-    return header + entry + png256
+def ico(pngs: dict[int, bytes]) -> bytes:
+    """An .ico holding each size's PNG (Windows Vista and later, and the browsers, read PNGs inside)."""
+    header = struct.pack("<HHH", 0, 1, len(pngs))
+    at = 6 + 16 * len(pngs)
+    entries, body = b"", b""
+    for size, data in sorted(pngs.items()):
+        # (a width or height of 256 is written 0)
+        entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), at + len(body))
+        body += data
+    return header + entries + body
 
 
 def main():
@@ -98,7 +106,14 @@ def main():
         data = png(size, draw(size))
         (HERE / f"wireskein-{size}.png").write_bytes(data)
         big[size] = data
-    (HERE / "wireskein.ico").write_bytes(ico(big[256]))
+    (HERE / "wireskein.ico").write_bytes(ico({256: big[256]}))
+    # the web app's (vite copies web/public to the root of web/dist as it is)
+    web = HERE.parent.parent / "web" / "public"
+    small = {size: png(size, draw(size)) for size in (16, 48, 180, 192)}
+    (web / "favicon.ico").write_bytes(ico({16: small[16], 32: big[32], 48: small[48]}))
+    (web / "favicon-32.png").write_bytes(big[32])
+    (web / "icon-192.png").write_bytes(small[192])
+    (web / "apple-touch-icon.png").write_bytes(small[180])
 
 
 if __name__ == "__main__":
