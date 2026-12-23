@@ -35,12 +35,10 @@ jobs:
 
   rust-os:
     # the parts of the Rust core that differ by OS (the OEP client's host clock, serial ports, DNS-SD, kept sessions;
-    # the capture's thread priority; files): their tests on macOS and Windows, as on Linux in the job above
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # the capture's thread priority; files): their tests on Windows, as on Linux in the job above. macOS has the same
+    # in a workflow of its own (test-macos.yml), run only when these crates change: its runners are often short, and
+    # a job that waits for one fails the whole run
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7

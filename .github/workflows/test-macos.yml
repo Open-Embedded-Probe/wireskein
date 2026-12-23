@@ -1,0 +1,43 @@
+name: Test (macOS)
+
+# The parts of the Rust core that differ by OS, on macOS: the same clippy and tests as Test's job `rust-os` has on
+# Windows. Apart from Test because macOS runners are often short (a job that waits too long for one fails): run only
+# when a crate with code that differs by OS changes, or by hand. Build's macOS jobs catch the rest at a release.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/wireskein-oep/**"
+      - "crates/wireskein-capture/**"
+      - "crates/wireskein-io/**"
+      - "crates/wireskein-sources/**"
+      - "crates/wireskein-cli/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/test-macos.yml"
+  pull_request:
+    paths:
+      - "crates/wireskein-oep/**"
+      - "crates/wireskein-capture/**"
+      - "crates/wireskein-io/**"
+      - "crates/wireskein-sources/**"
+      - "crates/wireskein-cli/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/test-macos.yml"
+  workflow_dispatch:
+
+jobs:
+  rust-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: clippy / test
+        run: |
+          rustup component add clippy
+          cargo clippy -p wireskein-oep -p wireskein-capture -p wireskein-io -p wireskein-sources -p wireskein-cli --all-targets --locked -- -D warnings
+          cargo test -p wireskein-oep -p wireskein-capture -p wireskein-io --locked
