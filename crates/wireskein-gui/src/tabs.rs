@@ -47,6 +47,9 @@ pub struct TabUi {
     pub tools: crate::tools::ToolsUi,
     pub terms: std::collections::HashMap<u32, crate::steer::TermUi>,
     pub menu_claim: Option<usize>,
+    /// where on the waveform the menu was opened (`Session::place_at`): its entries that mean "here" are made
+    /// with it (`Session::wave_menu`), wherever the pointer is when one is chosen
+    pub menu_at: Option<wireskein_view::wavemenu::At>,
     pub unsaved_path: Option<String>,
     pub after_confirm: Option<String>,
     pub disk_checked: Option<std::time::Instant>,

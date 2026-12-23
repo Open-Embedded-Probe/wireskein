@@ -151,6 +151,22 @@ fn the_pointer_as_commands() {
     c.pointer(1, &ev("down", pl + 50.0, lt + 10.0, json!({"b": 2})));
     let r = c.pointer(1, &ev("up", pl + 50.0, lt + 10.0, json!({"b": 2})));
     assert_eq!(r["menu"], json!([pl + 50.0, lt + 10.0]));
+    // its entries carry the place: "Cursor A here" sent after the pointer left puts the cursor there
+    let want = c.s.view().vp.t_of(50.0);
+    assert!((r["at"]["t"].as_f64().unwrap() - want).abs() < 1e-6, "{}", r["at"]);
+    let item = |id: &str| {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == id)
+            .cloned()
+            .expect("the entry")
+    };
+    c.pointer(1, r#"{"k": "leave", "x": 0, "y": 0}"#);
+    assert!(c.s.hover.is_none());
+    assert_eq!(c.apply_json(&item("cursor.a")["cmd"].to_string())["ok"], json!(true));
+    assert_eq!(c.s.cursors[0], Some(want.round() as i64));
     c.pointer(1, &ev("down", pl + 10.0, 10.0, json!({"b": 0})));
     c.pointer(1, &ev("up", pl + 10.0, 10.0, json!({"b": 0})));
     assert!(c.s.view().vp.t0 < vp2.t0, "the overview's click went back to the start");
@@ -223,6 +239,17 @@ fn a_finger_held_still_asks_for_the_menu_or_selects_a_range() {
     c.pointer(1, &ev(json!({"k": "long", "x": pl + 300.0, "y": lt + 10.0})));
     let o = c.pointer(1, &ev(json!({"k": "up", "x": pl + 300.0, "y": lt + 10.0, "b": 0})));
     assert!(o["menu"].is_array(), "{o}");
+    // (the menu of a finger held still has its place as a right click's has)
+    assert!(
+        (o["at"]["t"].as_f64().unwrap() - c.s.view().vp.t_of(300.0)).abs() < 1e-6,
+        "{o}"
+    );
+    assert!(
+        o["items"].as_array().is_some_and(|i| i
+            .iter()
+            .any(|x| x["id"] == "marker.add" && x["cmd"]["AddMarker"]["t"].is_i64())),
+        "{o}"
+    );
     assert_eq!(c.s.view().vp.t0, vp0.t0);
     // held, then dragged: a range selected from where it was pressed, the view not zoomed to it, no menu
     c.pointer(1, &ev(json!({"k": "down", "x": pl + 200.0, "y": lt + 10.0, "b": 0})));

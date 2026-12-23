@@ -495,3 +495,96 @@ fn a_callouts_box_resized_and_its_arrows_to_the_picked_lines() {
     s.apply(Command::RemoveCalloutArrow { id: c.id, k: 0 }).unwrap();
     assert!(s.apply(Command::RemoveCalloutArrow { id: c.id, k: 0 }).is_err());
 }
+
+/// The waveform's menu carries its place: "Cursor A here", a marker and a callout chosen from it go where it was
+/// opened (and on the line under it), wherever the pointer is by then (on the menu: the session has been told it
+/// left the waveform, or it is over another place).
+#[cfg(feature = "native")]
+#[test]
+fn the_waveform_s_menu_puts_things_where_it_was_opened() {
+    use wireskein_view::command::Cursor;
+    let dir = std::env::temp_dir().join(format!("wireskein-view-wavemenu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.wireskein");
+    wireskein_io::write::write(&path, &capture(), &[]).unwrap();
+    let mut s = open_path(&path);
+    let g = s.doc.as_ref().unwrap().line_index("g").unwrap();
+    let vp = s.view_by(V).unwrap().vp;
+    // a point a fifth along the plot, on g's lane
+    let x = vp.width * 0.2;
+    let y = (0..2000)
+        .map(|k| k as f32)
+        .find(|y| s.lane_at(*y).is_some_and(|(_, l)| l == Some(g)))
+        .expect("g's lane");
+    let want = vp.t_of(x).round() as Tick;
+    let middle = vp.t_of(vp.width / 2.0).round() as Tick;
+    assert!((want - middle).abs() > 1000, "{want} {middle}");
+
+    for hover in [None, Some(9000.0)] {
+        // the pointer has left the waveform, or rests somewhere else
+        match hover {
+            None => s.apply(Command::HoverEnd).unwrap(),
+            Some(t) => s.apply(Command::Hover { t, line: Some(0) }).unwrap(),
+        };
+        let at = s.place_at(V, x, y).expect("over the plot");
+        assert_eq!((at.t.round() as Tick, at.line), (want, Some(g)));
+        let menu = s.wave_menu(Some(at));
+        assert_eq!(menu.at, Some(at));
+        let cmd = |id: &str| {
+            let it = menu.items.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("{id}"));
+            it.cmd.clone().unwrap_or_else(|| panic!("{id} has nothing to do"))
+        };
+        let (a, b, m, c) = (cmd("cursor.a"), cmd("cursor.b"), cmd("marker.add"), cmd("callout.add"));
+        s.apply(Command::ClearCursors).unwrap();
+        s.apply(a).unwrap();
+        assert_eq!(s.cursors[Cursor::A as usize], Some(want), "cursor A, hover {hover:?}");
+        s.apply(b).unwrap();
+        assert_eq!(s.cursors[Cursor::B as usize], Some(want));
+        let n = s.doc.as_ref().unwrap().markers.iter().count();
+        s.apply(m).unwrap();
+        let d = s.doc.as_ref().unwrap();
+        assert_eq!(d.markers.iter().count(), n + 1);
+        assert_eq!(d.markers.iter().last().unwrap().t, want, "the marker, hover {hover:?}");
+        s.apply(c).unwrap();
+        let d = s.doc.as_ref().unwrap();
+        let co = d.callouts.iter().last().unwrap();
+        assert_eq!(
+            (co.t, co.line.as_deref()),
+            (want, Some("g")),
+            "the callout, hover {hover:?}"
+        );
+    }
+
+    // every entry has a label; one that is not about a place is the catalogue's command
+    let menu = s.wave_menu(s.place_at(V, x, y));
+    assert!(menu.items.iter().all(|i| !i.label.is_empty()));
+    let fit = menu.items.iter().find(|i| i.id == "view.fit").unwrap();
+    assert_eq!(fit.cmd, s.command_for("view.fit"));
+    // a range selected: the entries about it
+    assert!(
+        !menu
+            .items
+            .iter()
+            .any(|i| i.id == "callout.add_range" || i.id == "ui.span_marker")
+    );
+    s.apply(Command::SelectRange { t0: 2000, t1: 4000 }).unwrap();
+    let menu = s.wave_menu(s.place_at(V, x, y));
+    assert!(menu.items.iter().any(|i| i.id == "callout.add_range"));
+    let span = menu.items.iter().find(|i| i.id == "ui.span_marker").unwrap();
+    assert_eq!(
+        span.cmd,
+        Some(Command::AddSpanMarker {
+            t0: 2000,
+            t1: 4000,
+            name: None
+        })
+    );
+    // opened outside the plot (a label): no place; "here" is what the keys mean (the pointer, else the middle)
+    assert_eq!(s.place_at(V, -20.0, y), None);
+    s.apply(Command::HoverEnd).unwrap();
+    assert_eq!(
+        s.wave_menu(None).items.iter().find(|i| i.id == "cursor.a").unwrap().cmd,
+        Some(Command::CursorHere(Cursor::A))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

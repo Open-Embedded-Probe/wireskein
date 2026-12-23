@@ -9,7 +9,7 @@ import { DARK, LIGHT, cssColor, makeRenderer, paletteFloats, type Renderer } fro
 import type { FrameJson, LanesMore, Text } from './protocol';
 import { setCardAt } from './chancard';
 import { LaneHeight } from './laneheight';
-import { showMenu } from './menu';
+import { showMenu, type MenuItem } from './menu';
 import { download } from './files';
 import { screenshot } from './shot';
 import { SpanField } from './tools';
@@ -299,7 +299,7 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     if (touch(e, 'up')) return;
     const p = pos(e);
     const o = await pointer(id, { k: 'up', ...p, b: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, t: e.timeStamp });
-    if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null);
+    if (o.menu) waveMenu(e.clientX, e.clientY, o.claim ?? null, o.items ?? []);
     // the trigger's mark on a label pressed: the marks the device has, to choose from
     if (o.trigger)
       showMenu(
@@ -314,11 +314,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     pointer(id, { k: 'wheel', ...pos(e), dx: e.deltaX * k, dy: e.deltaY * k, shift: e.shiftKey, alt: e.altKey });
   };
 
-  function waveMenu(x: number, y: number, claim: { index: number; title: string } | null) {
-    const ids = ['cursor.a', 'cursor.b', 'cursor.clear', 'marker.add', 'callout.add', ...(st()?.measure?.selection ? ['callout.add_range'] : []), 'view.zoom_range', 'range.clear', 'range.crop', 'range.delete_before', 'range.delete_after', 'range.crop_view', 'analysis.range', 'export.range', 'export.csv', 'export.png', 'view.fit', 'view.add'];
-    const items: { label: string; run: () => void }[] = ids.map((i) => ({ label: t(i), run: () => void runIdHere(i) }));
-    const sel = st()?.measure?.selection;
-    if (sel) items.push({ label: t('ui.span_marker'), run: () => spanMarker() });
+  // the menu's entries are the core's, made for the place the menu was opened at (`Session::wave_menu`): one that
+  // means "here" (a cursor, a marker, a callout) has that place in its command. The pointer is on the menu by the
+  // time one is chosen, and the session has been told it left the waveform.
+  function waveMenu(x: number, y: number, claim: { index: number; title: string } | null, core: { id: string; label: string; cmd: unknown }[]) {
+    const items: MenuItem[] = core.map((it) => ({ label: it.label, id: it.id, off: it.cmd == null, run: () => void runHere(it.id, it.cmd) }));
     // the tools' findings as bands on the waveform, each kind on or off
     const bands = st()?.tools?.bands;
     if (bands)
@@ -327,14 +327,12 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
     // an annotation band right-clicked: what is said of its claim first
     showMenu(x, y, claim ? [...claimMenuItems(claim.index, claim.title), ...items] : items);
   }
-  const runIdHere = async (i: string) => {
+  const runHere = async (i: string, c: unknown) => {
     if (!view()?.focus) await cmd({ FocusView: id });
     if (i === 'export.png') return exportPng.get(id)?.();
-    runId(i);
-  };
-  const spanMarker = () => {
-    const sel = st()?.measure?.selection;
-    if (sel) cmd({ AddSpanMarker: { t0: sel.t0, t1: sel.t1, name: null } });
+    // (a command that is the frontend's to do, a file to save or a dialog, goes the way its id does)
+    if (c && typeof c === 'object' && 'Ui' in c) return void runId(i);
+    void cmd(c as never);
   };
 
   // a callout's text edited in place: a box over its box (a double click on it); Ctrl+Enter or a click elsewhere

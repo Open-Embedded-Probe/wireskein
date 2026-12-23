@@ -1878,6 +1878,43 @@ process.on('uncaughtException', (e) => {
   await until(() => S(() => !!document.querySelector('button[data-pattern-next]')));
   await S(() => document.querySelector('button[data-pattern-next]').click());
   check(await until(() => S(() => Number.isInteger(window.__wsk.state()?.tools?.pattern?.cur))), 'tools: the next hit shown');
+  // the waveform's menu puts things where it was opened: a right click a fifth along the plot, "Cursor A here"
+  // chosen from the menu (the pointer is on the menu by then, off the waveform); cursor B at seven tenths
+  {
+    const a = await S(() => window.__wsk.areas(1));
+    const r = await (await page.$('.canvas-box')).boundingBox();
+    const width = r.width - a.plot_l;
+    const got = {};
+    for (const [item, which, f] of [['cursor.a', 0, 0.2], ['cursor.b', 1, 0.7]]) {
+      await S(() => window.__wsk.cmd('ClearCursors'));
+      await until(() => S(() => (window.__wsk.state().measure.cursors ?? []).every((c) => c == null)));
+      const v = await S(() => window.__wsk.state().views[0]);
+      await page.mouse.click(r.x + a.plot_l + width * f, r.y + a.lanes_top + 30, { button: 'right' });
+      const has = await until(() => S((q) => !!document.querySelector(`.menu button[data-item="${q}"]`), item));
+      // (the pointer moved onto the entry, as a hand does, then pressed)
+      const b = has ? await (await page.$(`.menu button[data-item="${item}"]`)).boundingBox() : null;
+      if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+      if (b) await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      const t = await until(() => S((k) => window.__wsk.state().measure.cursor_ticks?.[k] ?? null, which));
+      const want = v.t0 + (v.t1 - v.t0) * f;
+      const px = typeof t === 'number' ? (Math.abs(t - want) / (v.t1 - v.t0)) * width : null;
+      got[item] = { t, want: Math.round(want), middle: Math.round((v.t0 + v.t1) / 2), px };
+    }
+    check(
+      Object.values(got).every((g) => g.px !== null && g.px <= 12),
+      `menu: "Cursor A here" and "Cursor B here" put them where the right click was, not at the middle (${JSON.stringify(got)})`,
+    );
+    const menu = await (async () => {
+      await page.mouse.click(r.x + a.plot_l + width * 0.4, r.y + a.lanes_top + 30, { button: 'right' });
+      await until(() => S(() => !!document.querySelector('.menu button[data-item]')));
+      const ids = await S(() => [...document.querySelectorAll('.menu button[data-item]')].map((b) => b.dataset.item));
+      await page.keyboard.press('Escape');
+      await until(() => S(() => !document.querySelector('.menu')));
+      return ids;
+    })();
+    check(['cursor.a', 'cursor.b', 'marker.add', 'callout.add', 'view.fit'].every((i) => menu.includes(i)), `menu: its entries are the core's (${menu})`);
+    await S(() => window.__wsk.cmd('ClearCursors'));
+  }
   // the tools' tabs below: one height whichever is in front, and one closed stays closed until it is asked for again
   {
     const underH = () => S(() => Math.round(document.querySelector('section.under')?.getBoundingClientRect().height ?? 0));

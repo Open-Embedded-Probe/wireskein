@@ -1099,10 +1099,14 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
         painter.galley(pos2(b.left() + 34.0, b.top() + 10.0), g, pal.text);
         ui.ctx().request_repaint();
     }
-    // the claim of an annotation band right-clicked: its acts head the menu
+    // the claim of an annotation band right-clicked: its acts head the menu; and the place of the click, for the
+    // entries that mean "here"
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
+        cx.t.menu_at = (p.y >= lanes_top)
+            .then(|| cx.s.place_at(view, p.x - plot_l, p.y - lanes_top + st.scroll_y))
+            .flatten();
         cx.t.menu_claim = if p.y >= lanes_top {
             cx.s.lane_at(p.y - lanes_top + st.scroll_y)
                 .and_then(|(lane, _)| match lane.kind {
@@ -2324,45 +2328,19 @@ fn picked(s: &Session, k: &LaneKind) -> bool {
 
 fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
     let s = &*cx.s;
-    let label = |id: &str| {
-        let c = wireskein_view::command::info(id);
-        let keys = s.keymap.keys_of(id);
-        let name = c.map(|c| c.label(s.lang)).unwrap_or(id);
-        match keys.first() {
-            Some(k) => format!("{name}  ({k})"),
-            None => name.to_string(),
-        }
-    };
-    let items: Vec<(String, &str)> = [
-        "cursor.a",
-        "cursor.b",
-        "cursor.clear",
-        "marker.add",
-        "callout.add",
-        "view.zoom_range",
-        "range.clear",
-        "marker.from_range",
-        "range.narrow",
-        "range.whole",
-        "analysis.range",
-        "export.range",
-        "range.open_tab",
-        "range.crop",
-        "range.delete_before",
-        "range.delete_after",
-        "range.crop_view",
-        "export.csv",
-        "export.png",
-        "view.fit",
-        "view.add",
-    ]
-    .iter()
-    .copied()
-    .chain(s.selection.map(|_| "callout.add_range"))
-    .map(|id| (label(id), id))
-    .collect();
-    let span = s.selection;
-    let span_label = s.tr("ui.span_marker").to_string();
+    // the core's entries, made for the place the menu was opened at (`wavemenu`)
+    let items: Vec<(String, &'static str, Option<Command>)> = s
+        .wave_menu(cx.t.menu_at)
+        .items
+        .into_iter()
+        .map(|it| {
+            let label = match &it.keys {
+                Some(k) => format!("{}  ({k})", it.label),
+                None => it.label,
+            };
+            (label, it.id, it.cmd)
+        })
+        .collect();
     let lang = s.lang;
     let claim =
         cx.t.menu_claim
@@ -2375,17 +2353,11 @@ fn context_menu(resp: &egui::Response, cx: &mut Ctx, view: ViewId) {
         {
             act = Some((*i, a));
         }
-        for (l, id) in &items {
-            if ui.button(l).clicked() {
-                picked = cx.s.command_for(id);
+        for (l, _, c) in &items {
+            if ui.add_enabled(c.is_some(), egui::Button::new(l)).clicked() {
+                picked = c.clone();
                 ui.close();
             }
-        }
-        if let Some((t0, t1)) = span
-            && ui.button(&span_label).clicked()
-        {
-            picked = Some(Command::AddSpanMarker { t0, t1, name: None });
-            ui.close();
         }
     });
     if let Some(c) = picked {

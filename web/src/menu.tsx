@@ -8,6 +8,10 @@ import { palette, runId, t } from './core';
 export interface MenuItem {
   label: string;
   run: () => void;
+  /** what it is (a catalogue id): `data-item` on its button */
+  id?: string;
+  /** nothing to do here now */
+  off?: boolean;
 }
 
 let closeMenu: (() => void) | null = null;
@@ -24,6 +28,8 @@ export function showMenu(x: number, y: number, items: MenuItem[]) {
       <For each={items}>
         {(it) => (
           <button
+            data-item={it.id}
+            disabled={it.off}
             onClick={() => {
               close();
               it.run();

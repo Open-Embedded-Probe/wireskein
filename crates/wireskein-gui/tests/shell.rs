@@ -578,3 +578,40 @@ fn a_range_is_narrowed_to_said_in_words_and_opened_in_a_tab() {
     let _ = h.get_by_label("1 markers hidden");
     let _ = h.get_by_label("Show scene");
 }
+
+/// "Cursor A here" of the waveform's menu puts the cursor where the right click was, not where the pointer is when
+/// the entry is pressed (on the menu) and not at the view's middle.
+#[test]
+fn the_waveform_s_menu_puts_a_cursor_where_it_was_opened() {
+    let mut h = captured(Lang::En, 1366.0, 768.0);
+    let v = h.state().s.views[0].id;
+    let r = h.state().t.wave_rects[&v.0];
+    let vp = h.state().s.view_by(v).unwrap().vp;
+    // the plot is the view's width at the right of the waveform's rect; a point a fifth along it, low in the lanes
+    let plot_l = r.right() - vp.width;
+    let p = egui::pos2(plot_l + vp.width * 0.2, r.bottom() - 30.0);
+    let want = vp.t_of(vp.width * 0.2).round() as i64;
+    let middle = vp.t_of(vp.width * 0.5).round() as i64;
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run_steps(3);
+    let at = h.state().t.menu_at.expect("the menu's place kept");
+    assert_eq!(at.t.round() as i64, want);
+    // (the press moves the pointer onto the entry: the session's hover is no longer the place)
+    h.get_by_label_contains("Cursor A here").click();
+    h.run_steps(3);
+    let a = h.state().s.cursors[0].expect("cursor A put");
+    let px = |t: i64| (vp.x_of(t as f64) - vp.x_of(want as f64)).abs();
+    assert!(
+        px(a) <= 1.5,
+        "cursor A at {a}, the click at {want} (the middle {middle})"
+    );
+}

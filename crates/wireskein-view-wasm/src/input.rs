@@ -106,6 +106,9 @@ pub struct Asked {
     pub menu: Option<(f32, f32)>,
     /// the claim of the annotation band under it (its acts head the menu: "not this", ...)
     pub menu_claim: Option<usize>,
+    /// where on the waveform it is (the tick and the line under it; None outside the plot): the menu's entries
+    /// that mean "here" are made with it (`Session::wave_menu`)
+    pub menu_at: Option<wireskein_view::wavemenu::At>,
     /// a callout's text to edit in place (a double click on its box): its id, its box in the panel's pixels and its
     /// text
     pub edit_callout: Option<(CalloutId, [f32; 4], String)>,
@@ -360,6 +363,9 @@ impl WaveInput {
                         if let Some((_, _, b, _)) = pressed {
                             if b == 2 || long {
                                 asked.menu = Some((x, y));
+                                asked.menu_at = (y >= a.lanes_top)
+                                    .then(|| s.place_at(view, x - a.plot_l, y - a.lanes_top + self.ptr.scroll_y))
+                                    .flatten();
                                 asked.menu_claim = (y >= a.lanes_top)
                                     .then(|| s.lane_at(y - a.lanes_top + self.ptr.scroll_y))
                                     .flatten()

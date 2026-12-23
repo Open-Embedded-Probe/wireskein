@@ -565,7 +565,7 @@ impl Core {
     }
 
     /// A pointer event of wave view `view` (JSON, `input::PointerEvent`): its commands applied; what it asks of the
-    /// frontend (`{"menu": [x, y]}`; `{"tip": "..."}`: what is under the pointer, said).
+    /// frontend (`{"menu": [x, y], "at": {"t", "line"}, "items": [{"id", "label", "keys", "cmd"}]}`; `{"tip": "..."}`: what is under the pointer, said).
     pub fn pointer(&mut self, view: u32, ev: &str) -> Value {
         let ev: PointerEvent = match serde_json::from_str(ev) {
             Ok(e) => e,
@@ -605,7 +605,9 @@ impl Core {
                 let claim = asked
                     .menu_claim
                     .and_then(|i| Some(json!({"index": i, "title": self.s.analysis()?.claims.get(i)?.title()})));
-                json!({"ok": true, "menu": [x, y], "claim": claim})
+                // its entries, made for the place it was opened at (`wavemenu`): the frontend sends an entry's `cmd`
+                let menu = self.s.wave_menu(asked.menu_at);
+                json!({"ok": true, "menu": [x, y], "claim": claim, "at": menu.at, "items": menu.items})
             }
             None => match asked.tip {
                 Some(tip) => json!({"ok": true, "tip": tip}),

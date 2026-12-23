@@ -155,6 +155,8 @@ fn measure(s: &Session) -> Value {
     json!({
         "pointer": pointer,
         "cursors": s.cursors.iter().map(|c| c.map(|t| axis.label(t as f64))).collect::<Vec<_>>(),
+        // (their ticks: where they are, for a check of it)
+        "cursor_ticks": s.cursors,
         "pair": pair,
         "ref_pair": ref_pair,
         "selection": s.selection.map(|(a, b)| json!({
