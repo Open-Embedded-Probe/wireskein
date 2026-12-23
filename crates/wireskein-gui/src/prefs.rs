@@ -82,6 +82,10 @@ pub enum Ask {
     /// the automation API served or not
     Serve(bool),
     Synth(u64),
+    /// an arrangement by its name (`App::arrange`)
+    Arrange(String),
+    /// the arrangement there is kept by a name
+    KeepLayout,
 }
 
 /// What the settings keep while they are open.

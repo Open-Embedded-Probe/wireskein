@@ -1,11 +1,9 @@
 //! What the sides, the details and the settings are drawn with, so that the same thing looks the same everywhere: a
 //! side's title, a section's head, a row of a name and its value, a line with a dot, an item of a list (its name, a
-//! dimmer line under it, a value at its end), a folded part with what is in it said on its head, and the icons of
-//! the bar on the left.
+//! dimmer line under it, a value at its end), a folded part with what is in it said on its head.
 
-use crate::shell::Side;
 use crate::theme::Pal;
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, FontId, Rect, Response, RichText, Sense, pos2, vec2};
 
 /// A side's (or the details') title.
 pub fn title(ui: &mut egui::Ui, text: &str) {
@@ -195,85 +193,4 @@ pub fn go_button<'a>(text: &str, pal: &Pal) -> egui::Button<'a> {
 /// The red one that stops what the green one started.
 pub fn stop_button<'a>(text: &str, pal: &Pal) -> egui::Button<'a> {
     egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(pal.fail.gamma_multiply(0.85))
-}
-
-/// An icon of the bar on the left (None: the settings'), drawn in a square of 24 units.
-pub fn icon(p: &egui::Painter, r: Rect, side: Option<Side>, c: Color32) {
-    let k = r.width() / 24.0;
-    let at = |x: f32, y: f32| pos2(r.left() + x * k, r.top() + y * k);
-    let st = Stroke::new(1.7 * k.max(0.8), c);
-    let line = |v: &[(f32, f32)]| {
-        let pts: Vec<Pos2> = v.iter().map(|(x, y)| at(*x, *y)).collect();
-        p.add(Shape::line(pts, st));
-    };
-    match side {
-        // a record button
-        Some(Side::Capture) => {
-            p.circle_stroke(at(12.0, 12.0), 8.0 * k, st);
-            p.circle_filled(at(12.0, 12.0), 3.6 * k, c);
-        }
-        // a tick
-        Some(Side::Results) => line(&[(4.0, 12.0), (9.0, 17.0), (20.0, 6.0)]),
-        // a square wave
-        Some(Side::Channels) => line(&[
-            (2.0, 16.0),
-            (6.0, 16.0),
-            (6.0, 8.0),
-            (11.0, 8.0),
-            (11.0, 16.0),
-            (16.0, 16.0),
-            (16.0, 8.0),
-            (22.0, 8.0),
-        ]),
-        // a glass
-        Some(Side::Find) => {
-            p.circle_stroke(at(10.5, 10.5), 6.0 * k, st);
-            line(&[(15.0, 15.0), (21.0, 21.0)]);
-        }
-        // a ruler
-        Some(Side::Measure) => {
-            line(&[(3.0, 17.0), (17.0, 3.0), (21.0, 7.0), (7.0, 21.0), (3.0, 17.0)]);
-            line(&[(8.0, 12.0), (10.0, 14.0)]);
-            line(&[(11.0, 9.0), (13.0, 11.0)]);
-            line(&[(14.0, 6.0), (16.0, 8.0)]);
-        }
-        // a wheel
-        None => {
-            p.circle_stroke(at(12.0, 12.0), 5.4 * k, st);
-            p.circle_filled(at(12.0, 12.0), 1.8 * k, c);
-            for i in 0..8 {
-                let a = std::f32::consts::TAU * i as f32 / 8.0;
-                let v = vec2(a.cos(), a.sin());
-                p.line_segment([at(12.0, 12.0) + v * 5.8 * k, at(12.0, 12.0) + v * 9.0 * k], st);
-            }
-        }
-    }
-}
-
-/// An item of the bar on the left: its icon over its word.
-pub fn rail_button(ui: &mut egui::Ui, pal: &Pal, side: Option<Side>, text: &str, on: bool) -> Response {
-    let font = FontId::proportional(crate::theme::TEXT_SMALL);
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, text));
-    let c = if on || r.hovered() { pal.text } else { pal.dim };
-    let p = ui.painter();
-    if on {
-        p.rect_filled(rect, 6.0, pal.on);
-    } else if r.hovered() || r.has_focus() {
-        p.rect_filled(rect, 6.0, pal.raise);
-    }
-    icon(
-        p,
-        Rect::from_center_size(pos2(rect.center().x, rect.top() + 18.0), vec2(21.0, 21.0)),
-        side,
-        c,
-    );
-    p.text(
-        pos2(rect.center().x, rect.bottom() - 11.0),
-        Align2::CENTER_CENTER,
-        text,
-        font,
-        c,
-    );
-    r
 }

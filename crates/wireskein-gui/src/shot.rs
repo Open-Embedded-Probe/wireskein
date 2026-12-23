@@ -412,6 +412,22 @@ impl crate::App {
         r
     }
 
+    /// The whole window drawn away from it at `w` × `h` points and `ppp` pixels a point, as RGBA pixels with their
+    /// width and height (the tests' pictures of the screen): `passes` frames run, the last one painted. `work`: the
+    /// work behind done before each as in the window (`frame`); without it only drawn, so that a state that passes
+    /// (a capture just begun) stays to be pictured.
+    pub fn window_image(&mut self, (w, h): (f32, f32), ppp: f32, passes: usize, work: bool) -> (Vec<u8>, u32, u32) {
+        let mut off = self.offscreen.take().unwrap_or_default();
+        let (dark, bg) = (self.u.pal.dark, self.u.pal.bg);
+        let out = off.run(egui::vec2(w, h), ppp, dark, passes.max(2), |ui, _| {
+            if work { self.frame(ui) } else { self.draw(ui) }
+        });
+        let (sw, sh) = ((w * ppp).round() as usize, (h * ppp).round() as usize);
+        let px = off.paint(out, sw, sh, bg);
+        self.offscreen = Some(off);
+        (px, sw as u32, sh as u32)
+    }
+
     /// A panel of the tab in front drawn on its own (`panel_image_at`; the tests' pictures).
     pub fn panel_image(&mut self, tab: &crate::app::Tab, size: (f32, f32), ppp: f32) -> (Vec<u8>, u32, u32) {
         self.panel_image_at(self.active_tab(), tab, size, ppp)

@@ -322,8 +322,8 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     settle(&mut h);
     assert_eq!(h.state().s.measures.setup.custom.len(), 1);
     assert_eq!(h.state().t.tools.custom.name, "bad");
-    // edited from its row: the form takes its definition (the first "Edit" is the menu bar's)
-    h.get_all_by_label("Edit").nth(1).unwrap().click_accesskit();
+    // edited from its row: the form takes its definition (the menu bar's "Edit" is under "Menu", not there until it is opened)
+    h.get_all_by_label("Edit").next().unwrap().click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().t.tools.custom.expr, "edges(D0) / edges(D0)");
     // on each cycle of D0, drawn in both languages
@@ -379,7 +379,7 @@ fn items_of_one_s_own_kept_from_the_form_edited_from_their_row() {
     assert!(why.starts_with("wireskein-no-such-program"), "{why}");
     h.get_by_label("Remove the item hi").click();
     settle(&mut h);
-    h.get_all_by_label("Edit").nth(1).unwrap().click_accesskit();
+    h.get_all_by_label("Edit").next().unwrap().click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().t.tools.custom.provider, "python");
 }
@@ -639,9 +639,9 @@ fn the_automation_panel_adds_rules_and_the_app_runs_them_on_its_captures() {
     press(&mut h, "again");
     h.run_steps(2);
     assert!(h.state().s.auto.rules[1].enabled);
-    h.get_all_by_label("Edit").nth(2).unwrap().scroll_to_me();
+    h.get_all_by_label("Edit").nth(1).unwrap().scroll_to_me();
     h.run_steps(30);
-    h.get_all_by_label("Edit").nth(2).unwrap().click();
+    h.get_all_by_label("Edit").nth(1).unwrap().click();
     h.run_steps(2);
     assert_eq!(h.state().t.tools.auto.editing, Some(1));
     assert_eq!(h.state().t.tools.auto.times, "1");
@@ -752,6 +752,8 @@ fn a_finger_held_still_then_dragged_selects_a_range_and_held_on_opens_the_menu()
     );
     // a finger that moves at once pans the view, nothing selected
     h.state_mut().s.apply(Command::ClearRange).unwrap();
+    // (drawn once without the range: its details at the lists' right go, and the press comes on the screen as it is)
+    h.run_steps(1);
     finger(&mut h, p, egui::TouchPhase::Start);
     for k in 1..=4 {
         finger(&mut h, p + egui::vec2(-50.0 * k as f32, 0.0), egui::TouchPhase::Move);
@@ -787,11 +789,16 @@ fn the_edit_menu_undoes_and_redoes_by_name() {
     h.run_steps(2);
     let markers = |h: &Harness<'static, App>| h.state().s.doc.as_ref().unwrap().markers.iter().count();
     // nothing to undo: the menu's item there, off
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
     h.get_by_label("Edit").click();
     h.run_steps(2);
     assert!(h.get_by_label_contains("Undo").accesskit_node().is_disabled());
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Edit").is_none(), "the menus closed");
     h.state_mut()
         .s
         .apply(Command::AddMarker {
@@ -802,11 +809,15 @@ fn the_edit_menu_undoes_and_redoes_by_name() {
     h.run_steps(2);
     assert_eq!(markers(&h), 1);
     // the menu names what it undoes, and does again
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
     h.get_by_label("Edit").click();
     h.run_steps(2);
     h.get_by_label_contains("Undo: Add a marker").click();
     h.run_steps(2);
     assert_eq!(markers(&h), 0);
+    h.get_by_label("Menu").click();
+    h.run_steps(2);
     h.get_by_label("Edit").click();
     h.run_steps(2);
     h.get_by_label_contains("Redo: Add a marker").click();

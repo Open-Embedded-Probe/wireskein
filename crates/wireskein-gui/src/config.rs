@@ -71,28 +71,48 @@ pub struct Config {
     pub dev: bool,
 }
 
-/// What the fixed arrangement shows, as kept (the tools opened and the settings are the run's own).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// What the fixed arrangement shows, as kept (the tools opened and the settings are the run's own): the ribbon's
+/// tab and whether its band and the lists below are folded. `side`: what a version before this arrangement kept (the
+/// item of its bar on the left), read and let go.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShellKept {
     pub side: crate::shell::Side,
     pub detail_open: bool,
+    pub tab: wireskein_view::ribbon::RibbonTab,
+    pub folded: bool,
+    pub bottom_open: bool,
 }
 
-impl ShellKept {
-    pub fn of(s: &crate::shell::Shell) -> ShellKept {
+impl Default for ShellKept {
+    fn default() -> Self {
         ShellKept {
-            side: s.side,
-            detail_open: s.detail_open,
+            side: Default::default(),
+            detail_open: true,
+            tab: Default::default(),
+            folded: false,
+            bottom_open: true,
         }
     }
 }
 
-impl From<ShellKept> for crate::shell::Shell {
-    fn from(k: ShellKept) -> Self {
+impl ShellKept {
+    pub fn of(s: &crate::shell::Shell, screen: &wireskein_view::ribbon::Screen) -> ShellKept {
+        ShellKept {
+            side: Default::default(),
+            detail_open: s.detail_open,
+            tab: screen.tab,
+            folded: screen.folded,
+            bottom_open: screen.bottom_open,
+        }
+    }
+    /// Put in place: the shell's part given back, the session's set.
+    pub fn put(&self, screen: &mut wireskein_view::ribbon::Screen) -> crate::shell::Shell {
+        screen.tab = self.tab;
+        screen.folded = self.folded;
+        screen.bottom_open = self.bottom_open;
         crate::shell::Shell {
-            side: k.side,
-            detail_open: k.detail_open,
+            detail_open: self.detail_open,
             ..Default::default()
         }
     }

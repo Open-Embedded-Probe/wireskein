@@ -1,0 +1,238 @@
+//! The screen as design §6 has it, without a window: the top line, the ribbon and its bands, the line of results, the
+//! lanes' labels, and the lists below. With WIRESKEIN_PICTURES set to a directory, the screen in each state is
+//! written there as PNG to look at.
+
+use eframe::egui::{self};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use wireskein_gui::App;
+use wireskein_gui::args::Args;
+use wireskein_view::Lang;
+use wireskein_view::capture::{CaptureCmd as K, Length};
+use wireskein_view::command::Command;
+use wireskein_view::detail::Subject;
+use wireskein_view::ribbon::{RibbonTab, ScreenCmd};
+
+const W: f32 = 1366.0;
+const H: f32 = 768.0;
+
+fn args(lang: Lang) -> Args {
+    Args {
+        lines: 8,
+        size: (W, H),
+        no_config: true,
+        lang: Some(lang.code().into()),
+        ..Default::default()
+    }
+}
+
+fn harness(app: App, w: f32, h: f32) -> Harness<'static, App> {
+    Harness::builder()
+        .with_size(egui::vec2(w, h))
+        .with_max_steps(10_000)
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app)
+}
+
+fn settle(h: &mut Harness<'static, App>) {
+    for _ in 0..600 {
+        h.step();
+        if !h.state().s.busy() {
+            break;
+        }
+    }
+    h.run_steps(3);
+}
+
+fn run(h: &mut Harness<'static, App>, c: Command) {
+    h.state_mut().s.apply(c).unwrap();
+    h.run_steps(3);
+}
+
+/// The screen written to WIRESKEIN_PICTURES when it is set.
+fn keep(h: &mut Harness<'static, App>, name: &str, lang: Lang) {
+    keep_as(h, name, lang, true)
+}
+
+/// `work`: with the work behind the window going on (else as it stands: a state that passes).
+fn keep_as(h: &mut Harness<'static, App>, name: &str, lang: Lang, work: bool) {
+    if let Some(dir) = std::env::var_os("WIRESKEIN_PICTURES") {
+        let size = h.ctx.content_rect().size();
+        let (px, w, hh) = h.state_mut().window_image((size.x, size.y), 1.0, 5, work);
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = format!("{name}-{}.png", lang.code());
+        std::fs::write(dir.join(file), wireskein_gui::png::encode(w, hh, &px)).unwrap();
+    }
+}
+
+fn started(lang: Lang, w: f32, hh: f32) -> Harness<'static, App> {
+    let mut h = harness(App::headless(args(lang)), w, hh);
+    h.state_mut().s.ask_unsaved = false;
+    h.run_steps(3);
+    h
+}
+
+/// The demo opened as the device and captured by the top line's button.
+fn captured(lang: Lang, w: f32, hh: f32, source: &str) -> Harness<'static, App> {
+    let mut h = started(lang, w, hh);
+    run(&mut h, Command::Capture(K::OpenDevice(source.into())));
+    run(&mut h, Command::Capture(K::SetLength(Length::Seconds(0.02))));
+    let go = wireskein_view::text::tr("quick.capture", lang);
+    h.get_all_by_label_contains(go).next().unwrap().click();
+    h.run_steps(4);
+    settle(&mut h);
+    assert!(h.state().s.analysis().is_some(), "{:?}", h.state().s.last_error);
+    h
+}
+
+#[test]
+fn the_screen_in_its_states() {
+    for lang in [Lang::Ja, Lang::En] {
+        // the start: nothing open, no device
+        let mut h = started(lang, W, H);
+        keep(&mut h, "01-start", lang);
+        // a device connected: one press from here
+        run(
+            &mut h,
+            Command::Capture(K::OpenDevice("demo:buses?type=memory&pace=fast".into())),
+        );
+        keep(&mut h, "02-start-device", lang);
+        drop(h);
+        // read
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        keep(&mut h, "03-read", lang);
+        // one channel chosen: the Channels tab marked, not switched to
+        run(&mut h, Command::Choose(Subject::Channel("D1".into())));
+        assert_eq!(h.state().s.screen.tab, RibbonTab::Capture);
+        assert_eq!(h.state().s.ribbon_marked().map(|m| m.0), Some(RibbonTab::Channels));
+        keep(&mut h, "04-channel-marked", lang);
+        run(&mut h, Command::Screen(ScreenCmd::Tab(RibbonTab::Channels)));
+        keep(&mut h, "05-channel", lang);
+        // three ticked: the band and the table's bulk row change them together
+        run(
+            &mut h,
+            Command::PickChannels {
+                keys: vec!["D0".into(), "D1".into(), "D2".into()],
+            },
+        );
+        h.state_mut().show_tab(wireskein_gui::app::Tab::Channels);
+        h.run_steps(3);
+        keep(&mut h, "06-three", lang);
+        for (tab, name) in [
+            (RibbonTab::Capture, "07-capture"),
+            (RibbonTab::Analysis, "08-analysis"),
+            (RibbonTab::Tools, "09-tools"),
+            (RibbonTab::View, "10-view"),
+        ] {
+            run(&mut h, Command::Screen(ScreenCmd::Tab(tab)));
+            keep(&mut h, name, lang);
+        }
+        h.state_mut().show_tab(wireskein_gui::app::Tab::Buses);
+        h.run_steps(3);
+        keep(&mut h, "11-buses", lang);
+        // folded
+        run(&mut h, Command::Screen(ScreenCmd::Fold(true)));
+        keep(&mut h, "12-folded", lang);
+        run(&mut h, Command::Screen(ScreenCmd::BottomOpen(false)));
+        keep(&mut h, "13-folded-both", lang);
+        // narrow: groups fold to a button each
+        let mut h = captured(lang, 900.0, 700.0, "demo:buses?type=memory&pace=fast");
+        keep(&mut h, "14-narrow", lang);
+        // a loss
+        let mut h = captured(lang, W, H, "demo:counter?lines=8&chunk=4096&drop=3&pace=fast");
+        keep(&mut h, "15-loss", lang);
+    }
+}
+
+#[test]
+fn the_panels_dropped_and_a_capture_running() {
+    use wireskein_gui::app::Tab;
+    for lang in [Lang::Ja, Lang::En] {
+        // the capture's settings in full, dropped below the band, before a recording
+        let mut h = started(lang, W, H);
+        run(&mut h, Command::Capture(K::OpenDevice("demo:buses?type=memory".into())));
+        h.state_mut().show_tab(Tab::Capture);
+        h.run_steps(3);
+        assert!(h.state().shows(&Tab::Capture));
+        keep(&mut h, "20-capture-panel", lang);
+        // a capture running: the line of results is its progress, with Stop
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        // (slow and short: 1 MS/s for 50 ms)
+        run(&mut h, Command::Capture(K::SetRate(1_000_000)));
+        run(&mut h, Command::Capture(K::SetLength(Length::Seconds(0.05))));
+        // (and a trigger on a line)
+        let line = h.state().s.capture.settings.lines[7].id.clone();
+        run(
+            &mut h,
+            Command::Capture(K::SetTriggerMark {
+                line,
+                mark: wireskein_view::capture::TrigMark::Rise,
+            }),
+        );
+        keep(&mut h, "20b-trigger-set", lang);
+        let go = wireskein_view::text::tr("quick.capture", lang);
+        h.get_all_by_label_contains(go).next().unwrap().click();
+        // (queued at once; a memory of the demo is read in a moment)
+        h.step();
+        assert!(h.state().s.capture.capturing(), "{:?}", h.state().s.last_error);
+        eprintln!("DBG keep");
+        keep(&mut h, "21-capturing", lang);
+        eprintln!("DBG kept");
+        let stop = wireskein_view::text::tr("quick.stop", lang);
+        assert!(
+            h.query_all_by_label_contains(stop).count() >= 2,
+            "Stop on the top line and on the line of results"
+        );
+        h.run_steps(4);
+        settle(&mut h);
+        assert!(!h.state().s.capture.capturing() && h.state().s.analysis().is_some());
+        keep(&mut h, "22-read-triggered", lang);
+        // the results in full and a bus's details
+        h.state_mut().show_tab(Tab::Summary);
+        h.run_steps(3);
+        keep(&mut h, "23-summary", lang);
+        if h.state().s.analysis().is_some_and(|a| !a.claims.is_empty()) {
+            run(&mut h, Command::Choose(Subject::Bus(0)));
+            keep(&mut h, "24-bus-detail", lang);
+        }
+        // a range chosen: what it holds at the lists' right
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        run(&mut h, Command::SelectRange { t0: 2_000, t1: 9_000 });
+        assert_eq!(h.state().s.subject(), Subject::Range);
+        keep(&mut h, "25-range", lang);
+        // free: the ribbon over the dock
+        h.state_mut().set_fixed(false);
+        h.run_steps(3);
+        keep(&mut h, "26-free", lang);
+    }
+}
+
+/// A capture running: the line of results is how it goes, with Stop, as the top line has it.
+#[test]
+fn a_capture_running_is_on_the_line_of_results() {
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = started(lang, W, H);
+        run(
+            &mut h,
+            Command::Capture(K::OpenDevice("demo:buses?type=memory&pace=fast".into())),
+        );
+        run(&mut h, Command::Capture(K::SetLength(Length::Seconds(0.02))));
+        let go = wireskein_view::text::tr("quick.capture", lang);
+        h.get_all_by_label_contains(go).next().unwrap().click();
+        // (the frame of the press: begun, and nothing of it done yet; the harness does a capture within a frame)
+        h.step();
+        assert!(h.state().s.capture.capturing(), "{:?}", h.state().s.last_error);
+        let line = h.state().s.result_line();
+        let live = line.live.expect("the line is the capture's while it runs");
+        assert!(!live.state.is_empty() && !live.stopping);
+        keep_as(&mut h, "21-capturing", lang, false);
+        h.run_steps(4);
+        settle(&mut h);
+        assert!(!h.state().s.capture.capturing());
+        assert!(h.state().s.result_line().live.is_none());
+        assert!(h.state().s.analysis().is_some(), "what was taken is read");
+    }
+}

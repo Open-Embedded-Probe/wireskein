@@ -1,6 +1,7 @@
-//! The bar at the top: the menus, and at the right the capture settings changed most (the core's `quick`: the
-//! device, the channels, the rate, the length, the trigger, each a list that opens) beside "Capture" (while it
-//! captures, "Stop"). A command is in one menu, under a small head of what it is for; the palette has them all.
+//! The top line: the menus under one button (Menu), the recordings' tabs, and at the right the capture's summary (the
+//! device, the lines, how, the trigger: what the next capture takes; a press opens the ribbon's Capture tab, where
+//! they are set), "Capture" (while it captures, "Stop") and the settings. A command is in one menu, under a small
+//! head of what it is for; the palette has them all.
 
 use crate::app::{App, Ctx, Tab};
 use crate::look;
@@ -12,7 +13,7 @@ use wireskein_view::bands::BandKind;
 use wireskein_view::capture::CaptureCmd;
 use wireskein_view::command::{Command, info};
 use wireskein_view::layout::Radix;
-use wireskein_view::quick::{Quick, QuickKind};
+use wireskein_view::quick::QuickKind;
 use wireskein_view::text::tr;
 use wireskein_view::time::TimeBase;
 
@@ -88,216 +89,229 @@ impl App {
         let fixed = self.u.fixed;
         let recent = self.u.recent.clone();
         let steps = (!self.s.edits.undo.is_empty(), !self.s.edits.redo.is_empty());
-        let mut m = Menu {
-            s: &self.s,
-            pal,
-            out: &mut out,
-        };
+        let mut gear = false;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            ui.menu_button(m.t("menu.file"), |ui| {
-                ui.set_min_width(260.0);
-                m.items(ui, &["app.open", "app.open_run"]);
-                ui.menu_button(m.t("ui.recent"), |ui| {
-                    for p in &recent {
-                        if ui.button(p).clicked() {
-                            m.out.open = Some(p.clone());
-                            ui.close();
+            let mut m = Menu {
+                s: &self.s,
+                pal,
+                out: &mut out,
+            };
+            let menu = ui.menu_button(tr("rb.menu", self.s.lang), |ui| {
+                ui.menu_button(m.t("menu.file"), |ui| {
+                    ui.set_min_width(260.0);
+                    m.items(ui, &["app.open", "app.open_run"]);
+                    ui.menu_button(m.t("ui.recent"), |ui| {
+                        for p in &recent {
+                            if ui.button(p).clicked() {
+                                m.out.open = Some(p.clone());
+                                ui.close();
+                            }
                         }
+                        if recent.is_empty() {
+                            look::hint(ui, &pal, m.t("start.no_recent"));
+                        }
+                    });
+                    ui.separator();
+                    m.items(ui, &["app.save", "file.reload", "file.close"]);
+                    if m.s.doc.as_ref().is_some_and(|d| d.parts.len() > 1) {
+                        m.items(ui, &["file.prev_part", "file.next_part"]);
                     }
-                    if recent.is_empty() {
-                        look::hint(ui, &pal, m.t("start.no_recent"));
-                    }
+                    ui.separator();
+                    ui.menu_button(m.t("menu.export"), |ui| {
+                        m.items(
+                            ui,
+                            &[
+                                "export.range",
+                                "export.csv",
+                                "export.png",
+                                "list.export_csv",
+                                "list.export_json",
+                                "analysis.export",
+                                "analysis.save_annotations",
+                            ],
+                        );
+                    });
                 });
-                ui.separator();
-                m.items(ui, &["app.save", "file.reload", "file.close"]);
-                if m.s.doc.as_ref().is_some_and(|d| d.parts.len() > 1) {
-                    m.items(ui, &["file.prev_part", "file.next_part"]);
-                }
-                ui.separator();
-                ui.menu_button(m.t("menu.export"), |ui| {
+                ui.menu_button(m.t("menu.edit"), |ui| {
+                    ui.set_min_width(260.0);
+                    // the last edit undone / done again, named by what it was
+                    for (id, can) in [("edit.undo", steps.0), ("edit.redo", steps.1)] {
+                        let name = m.s.edit_label(id == "edit.undo");
+                        m.named(ui, id, &name, can);
+                    }
+                    ui.separator();
+                    m.head(ui, "menu.marks");
+                    m.items(
+                        ui,
+                        &["marker.add", "callout.add", "cursor.a", "cursor.b", "cursor.clear"],
+                    );
+                    ui.separator();
+                    m.head(ui, "menu.cut");
+                    let range = m.s.selection.is_some();
+                    m.item_if(ui, "range.crop", range);
+                    m.items(ui, &["range.crop_view", "range.delete_before", "range.delete_after"]);
+                    m.item_if(ui, "range.clear", range);
+                });
+                ui.menu_button(m.t("menu.view"), |ui| {
+                    ui.set_min_width(260.0);
+                    m.head(ui, "menu.zoom");
                     m.items(
                         ui,
                         &[
-                            "export.range",
-                            "export.csv",
-                            "export.png",
-                            "list.export_csv",
-                            "list.export_json",
-                            "analysis.export",
-                            "analysis.save_annotations",
+                            "view.fit",
+                            "view.zoom_in",
+                            "view.zoom_out",
+                            "view.back",
+                            "view.time",
+                            "view.autoset",
                         ],
                     );
-                });
-            });
-            ui.menu_button(m.t("menu.edit"), |ui| {
-                ui.set_min_width(260.0);
-                // the last edit undone / done again, named by what it was
-                for (id, can) in [("edit.undo", steps.0), ("edit.redo", steps.1)] {
-                    let name = m.s.edit_label(id == "edit.undo");
-                    m.named(ui, id, &name, can);
-                }
-                ui.separator();
-                m.head(ui, "menu.marks");
-                m.items(
-                    ui,
-                    &["marker.add", "callout.add", "cursor.a", "cursor.b", "cursor.clear"],
-                );
-                ui.separator();
-                m.head(ui, "menu.cut");
-                let range = m.s.selection.is_some();
-                m.item_if(ui, "range.crop", range);
-                m.items(ui, &["range.crop_view", "range.delete_before", "range.delete_after"]);
-                m.item_if(ui, "range.clear", range);
-            });
-            ui.menu_button(m.t("menu.view"), |ui| {
-                ui.set_min_width(260.0);
-                m.head(ui, "menu.zoom");
-                m.items(
-                    ui,
-                    &[
-                        "view.fit",
-                        "view.zoom_in",
-                        "view.zoom_out",
-                        "view.back",
-                        "view.time",
-                        "view.autoset",
-                    ],
-                );
-                ui.separator();
-                ui.menu_button(m.t("menu.time_base"), |ui| {
-                    let now = m.s.time_base;
-                    for (id, on) in [
-                        ("time.start", now == TimeBase::Start),
-                        ("time.trigger", now == TimeBase::Trigger),
-                        ("time.marker", matches!(now, TimeBase::Marker(_))),
-                        ("time.clock", now == TimeBase::Clock),
-                        ("time.wall", now == TimeBase::Wall),
-                    ] {
-                        let name = info(id).map(|c| c.label(m.s.lang)).unwrap_or(id);
-                        if ui.radio(on, name).clicked() {
-                            m.out.ids.push(id.into());
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button(m.t("menu.radix"), |ui| {
-                    for r in Radix::ALL {
-                        if ui.radio(m.s.layout.radix == r, m.t(r.text_key())).clicked() {
-                            m.out.cmds.push(Command::SetRadix(r));
-                            ui.close();
-                        }
-                    }
-                });
-                // the tools' findings as bands on the waveform, each kind on or off
-                ui.menu_button(m.t("bands.title"), |ui| {
-                    for k in BandKind::ALL {
-                        let mut on = m.s.bands.get(k);
-                        if ui.checkbox(&mut on, m.t(k.text_key())).clicked() {
-                            m.out.cmds.push(Command::SetBands { kind: k, on });
-                        }
-                    }
-                });
-                ui.separator();
-                m.head(ui, "menu.add");
-                m.items(ui, &["view.add", "list.add", "list.detach", "terminal.add"]);
-                ui.separator();
-                ui.menu_button(m.t("menu.arrange"), |ui| {
-                    for (k, name) in [
-                        ("standard", "layout.standard"),
-                        ("list", "arrange.list"),
-                        ("two", "layout.two"),
-                    ] {
-                        if ui.button(m.t(name)).clicked() {
-                            m.out.arrange = Some(k.into());
-                            ui.close();
-                        }
-                    }
-                    for name in &kept {
-                        if ui.button(format!("★ {name}")).clicked() {
-                            m.out.arrange = Some(format!("kept:{name}"));
-                            ui.close();
-                        }
-                    }
-                    if ui.button(m.t("ui.keep_layout")).clicked() {
-                        m.out.keep = true;
-                        ui.close();
-                    }
                     ui.separator();
-                    let mut on = fixed;
-                    if ui
-                        .checkbox(&mut on, m.t("arrange.fixed"))
-                        .on_hover_text(m.t("arrange.fixed_tip"))
-                        .clicked()
-                    {
-                        m.out.asks.push(Ask::Fixed(on));
-                        ui.close();
-                    }
-                    if ui.button(m.t("arrange.reset")).clicked() {
-                        m.out.asks.push(Ask::Reset);
-                        ui.close();
-                    }
-                });
-            });
-            ui.menu_button(m.t("menu.tools"), |ui| {
-                ui.set_min_width(280.0);
-                m.head(ui, "menu.reading");
-                m.items(ui, &["analysis.run", "analysis.manual"]);
-                m.item_if(ui, "analysis.range", m.s.selection.is_some());
-                m.panel(ui, Tab::AnalysisSettings);
-                m.panel(ui, Tab::Drafts);
-                m.item(ui, "analysis.use_for_capture");
-                ui.separator();
-                m.head(ui, "menu.measure");
-                for t in [Tab::Stats, Tab::Periods, Tab::Delays] {
-                    m.panel(ui, t);
-                }
-                let analog = m.s.doc.as_ref().is_some_and(|d| !d.analog.is_empty());
-                ui.add_enabled_ui(analog, |ui| {
-                    ui.menu_button(m.t("tools.analog"), |ui| {
-                        for t in [Tab::Spectrum, Tab::Xy, Tab::Persist] {
-                            m.panel(ui, t);
+                    ui.menu_button(m.t("menu.time_base"), |ui| {
+                        let now = m.s.time_base;
+                        for (id, on) in [
+                            ("time.start", now == TimeBase::Start),
+                            ("time.trigger", now == TimeBase::Trigger),
+                            ("time.marker", matches!(now, TimeBase::Marker(_))),
+                            ("time.clock", now == TimeBase::Clock),
+                            ("time.wall", now == TimeBase::Wall),
+                        ] {
+                            let name = info(id).map(|c| c.label(m.s.lang)).unwrap_or(id);
+                            if ui.radio(on, name).clicked() {
+                                m.out.ids.push(id.into());
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button(m.t("menu.radix"), |ui| {
+                        for r in Radix::ALL {
+                            if ui.radio(m.s.layout.radix == r, m.t(r.text_key())).clicked() {
+                                m.out.cmds.push(Command::SetRadix(r));
+                                ui.close();
+                            }
+                        }
+                    });
+                    // the tools' findings as bands on the waveform, each kind on or off
+                    ui.menu_button(m.t("bands.title"), |ui| {
+                        for k in BandKind::ALL {
+                            let mut on = m.s.bands.get(k);
+                            if ui.checkbox(&mut on, m.t(k.text_key())).clicked() {
+                                m.out.cmds.push(Command::SetBands { kind: k, on });
+                            }
+                        }
+                    });
+                    ui.separator();
+                    m.head(ui, "menu.add");
+                    m.items(ui, &["view.add", "list.add", "list.detach", "terminal.add"]);
+                    ui.separator();
+                    ui.menu_button(m.t("menu.arrange"), |ui| {
+                        for (k, name) in [
+                            ("standard", "layout.standard"),
+                            ("list", "arrange.list"),
+                            ("two", "layout.two"),
+                        ] {
+                            if ui.button(m.t(name)).clicked() {
+                                m.out.arrange = Some(k.into());
+                                ui.close();
+                            }
+                        }
+                        for name in &kept {
+                            if ui.button(format!("★ {name}")).clicked() {
+                                m.out.arrange = Some(format!("kept:{name}"));
+                                ui.close();
+                            }
+                        }
+                        if ui.button(m.t("ui.keep_layout")).clicked() {
+                            m.out.keep = true;
+                            ui.close();
+                        }
+                        ui.separator();
+                        let mut on = fixed;
+                        if ui
+                            .checkbox(&mut on, m.t("arrange.fixed"))
+                            .on_hover_text(m.t("arrange.fixed_tip"))
+                            .clicked()
+                        {
+                            m.out.asks.push(Ask::Fixed(on));
+                            ui.close();
+                        }
+                        if ui.button(m.t("arrange.reset")).clicked() {
+                            m.out.asks.push(Ask::Reset);
+                            ui.close();
                         }
                     });
                 });
-                m.panel(ui, Tab::Compare);
-                ui.separator();
-                m.head(ui, "menu.find");
-                m.items(ui, &["search.focus", "pattern.show"]);
-                ui.menu_button(m.t("menu.goto"), |ui| {
-                    m.items(
-                        ui,
-                        &[
-                            "error.next",
-                            "error.prev",
-                            "marker.next",
-                            "marker.prev",
-                            "pattern.next",
-                            "pattern.prev",
-                            "run.next_ng",
-                            "run.prev_ng",
-                            "stats.next_fail",
-                            "stats.prev_fail",
-                            "periods.next_outlier",
-                        ],
-                    );
+                ui.menu_button(m.t("menu.tools"), |ui| {
+                    ui.set_min_width(280.0);
+                    m.head(ui, "menu.reading");
+                    m.items(ui, &["analysis.run", "analysis.manual"]);
+                    m.item_if(ui, "analysis.range", m.s.selection.is_some());
+                    m.panel(ui, Tab::AnalysisSettings);
+                    m.panel(ui, Tab::Drafts);
+                    m.item(ui, "analysis.use_for_capture");
+                    ui.separator();
+                    m.head(ui, "menu.measure");
+                    for t in [Tab::Stats, Tab::Periods, Tab::Delays] {
+                        m.panel(ui, t);
+                    }
+                    let analog = m.s.doc.as_ref().is_some_and(|d| !d.analog.is_empty());
+                    ui.add_enabled_ui(analog, |ui| {
+                        ui.menu_button(m.t("tools.analog"), |ui| {
+                            for t in [Tab::Spectrum, Tab::Xy, Tab::Persist] {
+                                m.panel(ui, t);
+                            }
+                        });
+                    });
+                    m.panel(ui, Tab::Compare);
+                    ui.separator();
+                    m.head(ui, "menu.find");
+                    m.items(ui, &["search.focus", "pattern.show"]);
+                    ui.menu_button(m.t("menu.goto"), |ui| {
+                        m.items(
+                            ui,
+                            &[
+                                "error.next",
+                                "error.prev",
+                                "marker.next",
+                                "marker.prev",
+                                "pattern.next",
+                                "pattern.prev",
+                                "run.next_ng",
+                                "run.prev_ng",
+                                "stats.next_fail",
+                                "stats.prev_fail",
+                                "periods.next_outlier",
+                            ],
+                        );
+                    });
+                    ui.separator();
+                    m.panel(ui, Tab::Auto);
                 });
-                ui.separator();
-                m.panel(ui, Tab::Auto);
+                ui.menu_button(m.t("menu.help"), |ui| {
+                    m.items(ui, &["app.palette", "app.keys", "app.settings"]);
+                    ui.separator();
+                    if ui.button(m.t("menu.about")).clicked() {
+                        m.out.settings = Some(crate::prefs::Page::About);
+                        ui.close();
+                    }
+                });
             });
-            ui.menu_button(m.t("menu.help"), |ui| {
-                m.items(ui, &["app.palette", "app.keys", "app.settings"]);
-                ui.separator();
-                if ui.button(m.t("menu.about")).clicked() {
-                    m.out.settings = Some(crate::prefs::Page::About);
-                    ui.close();
-                }
-            });
-            // the capture's settings at the right
+            crate::panels::read_as(ui, &menu.response, tr("rb.menu", self.s.lang));
+            // at the right the settings, "Capture" and its summary; the recordings' tabs in what is left
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                capture(ui, m.s, &pal, m.out)
+                let r = ui.button(tr("side.settings", self.s.lang)).on_hover_text("Ctrl+,");
+                crate::panels::read_as(ui, &r, tr("side.settings", self.s.lang));
+                gear = r.clicked();
+                capture(ui, &self.s, &pal, &mut out);
+                ui.add_space(6.0);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.tab_bar(ui));
             });
         });
+        if gear {
+            let on = self.t.shell.settings.is_some();
+            self.t.shell.settings = (!on).then_some(self.u.settings_page);
+        }
         self.top_done(out);
     }
 
@@ -349,8 +363,8 @@ pub(crate) fn capture_bar(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut egui_dock:
     }
 }
 
-/// "Capture" (or "Stop"), and the settings before it, drawn from the right; what does not fit a narrow window is
-/// left to the side: first the settings' names, then the settings.
+/// "Capture" (or "Stop"), and before it the capture's summary, drawn from the right: as many of its parts as the
+/// line has room for (the device first), none in a narrow window. A press on the summary opens the Capture tab.
 fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
     let t = |k: &'static str| tr(k, s.lang);
     let key = |id: &str| s.keymap.keys_of(id).first().map(|k| k.to_string()).unwrap_or_default();
@@ -375,101 +389,46 @@ fn capture(ui: &mut egui::Ui, s: &Session, pal: &Pal, out: &mut Chosen) {
         }
     }
     ui.add_space(4.0);
-    let room = ui.available_width();
     let quick = s.quick();
     let font = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let width = |names: bool| -> f32 {
-        quick
-            .iter()
-            .map(|q| {
-                let w = |t: &str, f: &egui::FontId| {
-                    ui.painter().layout_no_wrap(t.to_string(), f.clone(), pal.text).size().x
-                };
-                w(&q.value, &font) + if names { w(&q.name, &small) + 6.0 } else { 0.0 } + 36.0
-            })
-            .sum()
+    let width = |text: &str, f: &egui::FontId| {
+        ui.painter()
+            .layout_no_wrap(text.to_string(), f.clone(), pal.text)
+            .size()
+            .x
     };
-    let names = width(true) < room;
-    if !names && width(false) > room {
+    // (a third of the line at most: the recordings' tabs keep the rest)
+    let room = (ui.available_width() * 0.6).min(ui.available_width() - 160.0);
+    let head = t("rb.summary");
+    let mut parts: Vec<String> = quick
+        .iter()
+        .map(|q| match q.kind {
+            QuickKind::Device | QuickKind::How => q.value.clone(),
+            _ => format!("{} {}", q.name, q.value),
+        })
+        .collect();
+    let said = |parts: &[String]| parts.join(" · ");
+    while !parts.is_empty() && width(head, &small) + width(&said(&parts), &font) + 40.0 > room {
+        parts.pop();
+    }
+    if parts.is_empty() {
         return;
     }
-    ui.add_enabled_ui(!s.capture.capturing(), |ui| {
-        for q in quick.iter().rev() {
-            setting(ui, s, pal, q, names, out);
-        }
-    });
-}
-
-/// A setting of the bar: its value, a list under it that opens, the way to all of them at its foot.
-fn setting(ui: &mut egui::Ui, s: &Session, pal: &Pal, q: &Quick, names: bool, out: &mut Chosen) {
-    let t = |k: &'static str| tr(k, s.lang);
     let mut text = egui::text::LayoutJob::default();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    if names {
-        let small = egui::TextStyle::Small.resolve(ui.style());
-        text.append(&q.name, 0.0, egui::text::TextFormat::simple(small, pal.dim));
+    text.append(head, 0.0, egui::text::TextFormat::simple(small, pal.dim));
+    text.append(&said(&parts), 8.0, egui::text::TextFormat::simple(font, pal.text));
+    let b = egui::Button::new(text)
+        .stroke(egui::Stroke::new(1.0, pal.line))
+        .corner_radius(12.0);
+    let r = ui.add(b).on_hover_text(t("rb.summary_tip"));
+    let all: Vec<String> = quick.iter().map(|q| format!("{} {}", q.name, q.value)).collect();
+    crate::panels::read_as(ui, &r, format!("{}: {}", head, all.join(", ")));
+    if r.clicked() {
+        out.cmds.push(Command::Screen(wireskein_view::ribbon::ScreenCmd::Tab(
+            wireskein_view::ribbon::RibbonTab::Capture,
+        )));
+        out.cmds
+            .push(Command::Screen(wireskein_view::ribbon::ScreenCmd::Fold(false)));
     }
-    let gap = if names { 6.0 } else { 0.0 };
-    let c = if q.enabled { pal.text } else { pal.dim };
-    text.append(&q.value, gap, egui::text::TextFormat::simple(font, c));
-    let small = egui::FontId::proportional(9.0);
-    text.append("▼", 6.0, egui::text::TextFormat::simple(small, pal.dim));
-    let b = egui::Button::new(text).stroke(egui::Stroke::new(1.0, pal.line));
-    let r = ui.add_enabled(q.enabled, b);
-    crate::panels::read_as(ui, &r, format!("{} {}", q.name, q.value));
-    let r = r.on_disabled_hover_text(format!("{}: {}", q.name, q.note.clone().unwrap_or_default()));
-    let r = if names { r } else { r.on_hover_text(&q.name) };
-    // (the devices are looked for as the list opens)
-    if r.clicked() && q.kind == QuickKind::Device && !s.capture.capturing() {
-        out.cmds.push(Command::Capture(CaptureCmd::Refresh));
-    }
-    // a channel after another taken without the list closing; elsewhere a choice closes it
-    // (eight channels across)
-    let width = match q.kind {
-        QuickKind::Channels => 312.0,
-        QuickKind::How => 380.0,
-        _ => 250.0,
-    };
-    let behave = if q.kind == QuickKind::Channels {
-        egui::PopupCloseBehavior::CloseOnClickOutside
-    } else {
-        egui::PopupCloseBehavior::CloseOnClick
-    };
-    egui::Popup::menu(&r).close_behavior(behave).width(width).show(|ui| {
-        ui.set_width(width);
-        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-            if q.kind == QuickKind::Channels {
-                let mut cmds = vec![];
-                crate::capture::channels(ui, s, pal, &mut cmds);
-                out.cmds.extend(cmds.into_iter().map(Command::Capture));
-            } else {
-                for c in &q.choices {
-                    let r = look::Item {
-                        on: c.on,
-                        radio: true,
-                        name: &c.label,
-                        detail: &c.detail,
-                        ..Default::default()
-                    }
-                    .show(ui, pal);
-                    if r.clicked() {
-                        out.cmds.push(Command::Capture(c.cmd.clone()));
-                        if q.kind == QuickKind::Device {
-                            // its settings are on the bar now: F5 starts
-                            out.cmds.push(Command::Capture(CaptureCmd::Shown));
-                        }
-                    }
-                }
-                if let Some(n) = &q.note {
-                    look::hint(ui, pal, n);
-                }
-            }
-        });
-        ui.separator();
-        if ui.link(t("quick.more")).clicked() {
-            out.panels.push(Tab::Capture);
-            ui.close();
-        }
-    });
 }

@@ -1,6 +1,6 @@
-//! The window's structure without a window: the bar on the left and its sides, what is under the waveform, the
-//! details of what is chosen, the settings, the bar's capture settings, and the arrangement made free and fixed
-//! again (what a version before kept, too).
+//! The window's structure without a window: the ribbon and its bands, what is under the waveform, the details of
+//! what is chosen, the settings, the capture's settings on the band, and the arrangement made free and fixed again
+//! (what a version before kept, too). The screen's pictures: tests/screen.rs.
 
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
@@ -10,11 +10,11 @@ use wireskein_gui::app::Tab;
 use wireskein_gui::args::Args;
 use wireskein_gui::config::Config;
 use wireskein_gui::prefs::{Ask, Page, Theme};
-use wireskein_gui::shell::Side;
 use wireskein_view::Lang;
 use wireskein_view::capture::{CaptureCmd as K, Length};
 use wireskein_view::command::{Command, UiAction};
 use wireskein_view::detail::Subject;
+use wireskein_view::ribbon::RibbonTab;
 
 fn args() -> Args {
     Args {
@@ -68,52 +68,84 @@ fn captured(lang: Lang, w: f32, hh: f32) -> Harness<'static, App> {
 }
 
 #[test]
-fn the_bar_on_the_left_shows_a_side_and_folds_it() {
+fn the_ribbon_shows_a_band_and_folds() {
     let mut h = captured(Lang::En, 1366.0, 768.0);
-    let sh = |h: &Harness<'static, App>| h.state().t.shell.clone();
-    // a recording captured: the results in front, its channels by the device's names
-    assert!(sh(&h).side_open && sh(&h).side == Side::Results);
+    let screen = |h: &Harness<'static, App>| h.state().s.screen.clone();
+    // a recording captured: its results' list in front below, the band where it was; its channels by the device's
+    // names
+    let l = h.state().s.lists[0].id.0;
+    assert!(h.state().shows(&Tab::List(l)) && screen(&h).bottom_open);
+    assert_eq!(screen(&h).tab, RibbonTab::Capture);
     assert_eq!(h.state().s.doc.as_ref().unwrap().lines[0].name, "D0");
+    // (the first of a name: the ribbon's tab; the lists below have a "Channels" too)
     for (name, tab) in [
-        ("Find", Tab::Search),
-        ("Measure", Tab::Tools),
-        ("Channels", Tab::Channels),
-        ("Results", Tab::Summary),
+        ("Channels", RibbonTab::Channels),
+        ("Analysis", RibbonTab::Analysis),
+        ("Tools", RibbonTab::Tools),
+        ("View", RibbonTab::View),
+        ("Capture", RibbonTab::Capture),
     ] {
         h.get_all_by_label(name).next().unwrap().click();
         h.run_steps(2);
-        assert!(h.state().shows(&tab), "{name}");
+        assert_eq!(screen(&h).tab, tab, "{name}");
     }
-    // the item shown pressed again: its side folded away
-    h.get_all_by_label("Results").next().unwrap().click();
+    // folded: the tabs stay; one pressed drops its band for the moment, a press elsewhere lets it go
+    assert!(h.query_by_label("Capture again as last time").is_some());
+    h.get_by_label("Fold the band").click();
     h.run_steps(2);
-    assert!(!sh(&h).side_open);
-    // a page in the side, and the way back
+    assert!(screen(&h).folded && h.query_by_label("Capture again as last time").is_none());
+    h.get_all_by_label("Analysis").next().unwrap().click();
+    h.run_steps(2);
+    assert!(h.state().t.shell.popped && screen(&h).folded);
+    // (on the band, and on the line of results as ever)
+    assert_eq!(h.get_all_by_label("Analyze again").count(), 2);
+    h.get_all_by_label("Analysis").next().unwrap().click();
+    h.run_steps(2);
+    assert!(!h.state().t.shell.popped);
+    h.get_by_label("Keep the band open").click();
+    h.run_steps(2);
+    assert!(!screen(&h).folded);
+    // a panel of the band drops below it and goes with its cross; a tool opens under the waveform, is closed, and
+    // the list is there again
     h.state_mut().show_tab(Tab::Compare);
     h.run_steps(2);
-    assert_eq!(sh(&h).side, Side::Measure);
-    assert!(h.state().shows(&Tab::Compare) && !h.state().shows(&Tab::Tools));
-    h.get_by_label("‹ Measure").click();
-    h.run_steps(2);
-    assert!(h.state().shows(&Tab::Tools));
-    // a tool opens under the waveform, is closed, and the list is there again
-    h.get_by_label_contains("Measurements · ").click();
+    assert!(h.state().shows(&Tab::Compare) && screen(&h).tab == RibbonTab::Tools);
+    h.state_mut().show_tab(Tab::Stats);
     h.run_steps(2);
     assert!(h.state().shows(&Tab::Stats) && h.state().s.measures.on);
     h.get_all_by_label("×").last().unwrap().click();
     h.run_steps(2);
-    let l = h.state().s.lists[0].id.0;
     assert!(h.state().shows(&Tab::List(l)));
     assert!(!h.state().s.measures.on, "worked out only while the table is there");
+    // the lists below fold and come back by a tab of theirs
+    h.get_by_label("Fold").click();
+    h.run_steps(2);
+    assert!(!screen(&h).bottom_open);
+    h.get_by_label("Buses").click();
+    h.run_steps(2);
+    assert!(screen(&h).bottom_open && h.state().shows(&Tab::Buses));
     // every panel's name opens it somewhere (the automation API's names)
     for t in Tab::SINGLE {
         h.state_mut().show_tab(t.clone());
         h.run_steps(2);
-        let sh = sh(&h);
-        let there = h.state().shows(&t) || matches!(t, Tab::Buses) && sh.side == Side::Results || sh.settings.is_some();
+        let there = h.state().shows(&t) || h.state().t.shell.settings.is_some();
         assert!(there, "{t:?}");
         assert_eq!(Tab::from_api_name(&t.api_name().unwrap()), Some(t));
     }
+}
+
+/// No pane at either side: the waveform is as wide as the window, with the ribbon over it and the lists under it.
+#[test]
+fn the_waveform_takes_the_window_s_width() {
+    let mut h = captured(Lang::En, 1366.0, 768.0);
+    h.run_steps(2);
+    let r = *h.state().t.wave_rects.values().next().unwrap();
+    assert!(r.left() < 10.0 && r.right() > 1356.0, "{r:?}");
+    let top = r.top();
+    h.get_by_label("Fold the band").click();
+    h.run_steps(3);
+    let r = *h.state().t.wave_rects.values().next().unwrap();
+    assert!(r.top() < top - 80.0, "the band's room given to the waveform: {r:?}");
 }
 
 #[test]
@@ -167,6 +199,9 @@ fn one_thing_is_chosen_and_the_details_show_it() {
 fn set_conditions_leads_to_them_in_the_capture_settings() {
     let mut h = captured(Lang::En, 1366.0, 1000.0);
     assert!(h.query_by_label("Pass conditions").is_none());
+    // (the results in full: dropped from the Analysis band)
+    h.state_mut().show_tab(Tab::Summary);
+    h.run_steps(3);
     h.get_by_label("Set conditions").click_accesskit();
     h.run_steps(20);
     assert!(h.state().shows(&Tab::Capture));
@@ -178,8 +213,9 @@ fn set_conditions_leads_to_them_in_the_capture_settings() {
     h.get_by_label("● Capture").click();
     h.run_steps(4);
     settle(&mut h);
-    assert!(h.state().shows(&Tab::Summary));
-    let _ = h.get_by_label_contains("Pass (1 checks)");
+    h.state_mut().show_tab(Tab::Summary);
+    h.run_steps(3);
+    assert!(h.get_all_by_label_contains("Pass (1 checks)").count() >= 1);
     assert!(h.query_by_label("Set conditions").is_none());
 }
 
@@ -332,8 +368,7 @@ fn the_arrangement_made_free_begins_as_it_is_and_is_fixed_again() {
     for t in [Tab::Summary, Tab::Detail, Tab::Wave(1), Tab::List(1), Tab::Capture] {
         assert!(app.dock.find_tab(&t).is_some(), "{t:?}");
     }
-    assert!(app.shows(&Tab::Summary));
-    // the bar on the left brings its panel forward in the dock; one closed comes back
+    // a command brings its panel forward in the dock; one closed comes back
     let i = h.state().dock.find_tab(&Tab::Search).unwrap();
     h.state_mut().dock.remove_tab(i);
     h.state_mut().u.actions.push(UiAction::FocusSearch);
@@ -396,144 +431,4 @@ fn an_arrangement_of_a_version_before_is_kept_by_a_name() {
     c.dock = Some(serde_json::json!({}));
     c.arrangement_carried(Lang::Ja);
     assert!(c.dock.is_some() && c.layouts.len() == 2);
-}
-
-/// Pictures of the screens, to look at (`WIRESKEIN_SHOTS=DIR cargo test ... -- --ignored screens`; `WIRESKEIN_SHOTS_ONLY`: those whose
-/// names hold one of these words): drawn on the
-/// CPU, no window.
-#[test]
-#[ignore = "pictures to look at"]
-fn screens() {
-    let Some(dir) = std::env::var_os("WIRESKEIN_SHOTS").map(std::path::PathBuf::from) else {
-        return;
-    };
-    let only = std::env::var("WIRESKEIN_SHOTS_ONLY").unwrap_or_default();
-    type Do = fn(&mut App);
-    let states: &[(&str, Do)] = &[
-        ("results", |a| {
-            let _ =
-                a.s.apply(Command::ShowSummaryTarget(wireskein_view::summary::Target::Bus {
-                    claim: 0,
-                }));
-        }),
-        ("channels", |a| {
-            a.show_tab(Tab::Channels);
-            let _ = a.s.apply(Command::Choose(Subject::Channel("D3".into())));
-        }),
-        ("find", |a| {
-            let _ = a.s.apply(Command::AddMarker {
-                t: Some(3000),
-                name: Some("boot".into()),
-            });
-            a.show_tab(Tab::Search)
-        }),
-        ("measure", |a| {
-            a.show_tab(Tab::Tools);
-            a.show_tab(Tab::Stats);
-        }),
-        ("capture", |a| a.show_tab(Tab::Capture)),
-        ("given", |a| {
-            let mut f = a.s.capture.settings.clone();
-            f.buses = wireskein_view::plan::demo_buses();
-            let _ = a.s.apply(Command::Capture(K::Set(f)));
-            let _ = a.s.apply(Command::Capture(K::NameByRoles));
-            a.t.capture.open_optional = true;
-            a.show_tab(Tab::Capture)
-        }),
-        ("light", |a| {
-            a.set_theme(&egui::Context::default(), Theme::Light);
-            let _ =
-                a.s.apply(Command::ShowSummaryTarget(wireskein_view::summary::Target::Bus {
-                    claim: 0,
-                }));
-        }),
-        ("lightcapture", |a| {
-            a.show_tab(Tab::Capture);
-        }),
-        ("start", |a| {
-            a.set_theme(&egui::Context::default(), Theme::Dark);
-            a.new_tab();
-        }),
-        ("startcapture", |a| {
-            let _ = a.s.apply(Command::Capture(K::Demo));
-            a.show_tab(Tab::Capture);
-        }),
-        ("menu@36", |_| {}),
-        ("menu@88", |_| {}),
-        ("menu@124", |_| {}),
-        ("menu@160", |_| {}),
-        ("menu@870", |a| {
-            let _ = a.s.apply(Command::Capture(K::Demo));
-        }),
-        ("menu@960", |_| {}),
-        ("menu@1190", |_| {}),
-        ("decode", |a| a.show_tab(Tab::Decode)),
-        // a test run (`python examples/demo_run.py DIR`): its verdict, its table
-        ("run", |a| {
-            if let Ok(p) = std::env::var("WIRESKEIN_SHOTS_RUN") {
-                a.open_path(&p);
-                a.show_tab(Tab::Run);
-            }
-        }),
-        ("markers", |a| a.show_tab(Tab::Markers)),
-        ("compare", |a| a.show_tab(Tab::Compare)),
-        ("auto", |a| a.show_tab(Tab::Auto)),
-        ("analyzed", |a| a.show_tab(Tab::AnalysisSettings)),
-        ("drafts", |a| a.show_tab(Tab::Drafts)),
-        ("pattern", |a| a.show_tab(Tab::Pattern)),
-        ("periods", |a| a.show_tab(Tab::Periods)),
-        ("free", |a| a.set_fixed(false)),
-        ("settings", |a| a.t.shell.settings = Some(Page::General)),
-        ("devices", |a| a.t.shell.settings = Some(Page::Devices)),
-        ("analysis", |a| a.t.shell.settings = Some(Page::Analysis)),
-        ("keys", |a| a.t.shell.settings = Some(Page::Keys)),
-        ("files", |a| a.t.shell.settings = Some(Page::Files)),
-        ("developer", |a| a.t.shell.settings = Some(Page::Developer)),
-        ("about", |a| a.t.shell.settings = Some(Page::About)),
-    ];
-    for (w, hh) in [(1366.0, 768.0), (1920.0, 1080.0)] {
-        for (lang, l) in [(Lang::Ja, "ja"), (Lang::En, "en")] {
-            let mut h: Option<Harness<'static, App>> = None;
-            for (name, set) in states {
-                let file = format!("{name}-{w}-{l}");
-                if !only.is_empty() && !only.split(',').any(|o| file.contains(o)) {
-                    continue;
-                }
-                // one capture for them all, the screen as it is after it for each
-                let h = h.get_or_insert_with(|| captured(lang, w, hh));
-                let app = h.state_mut();
-                app.set_fixed(true);
-                app.t.shell = wireskein_gui::shell::Shell {
-                    side_open: true,
-                    ..Default::default()
-                };
-                set(app);
-                settle(h);
-                let app = h.state_mut();
-                // (a context of its own: what was unfolded is unfolded in it again)
-                app.t.capture.open_optional = *name == "given" || *name == "conditions";
-                let mut off = wireskein_gui::shot::Offscreen::new();
-                let (dark, bg) = (app.u.pal.dark, app.u.pal.panel);
-                // a menu or a list of the bar opened by a click on it (`@x`: where, from the left)
-                if let Some((_, x)) = name.split_once('@') {
-                    let p = egui::pos2(x.parse().unwrap(), 17.0);
-                    let press = |pressed| egui::Event::PointerButton {
-                        pos: p,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    };
-                    off.run(egui::vec2(w, hh), 1.0, dark, 2, |ui, _| app.frame(ui));
-                    off.pointer = Some(p);
-                    off.events = vec![press(true)];
-                    off.run(egui::vec2(w, hh), 1.0, dark, 1, |ui, _| app.frame(ui));
-                    off.events = vec![press(false)];
-                }
-                let out = off.run(egui::vec2(w, hh), 1.0, dark, 3, |ui, _| app.frame(ui));
-                let px = off.paint(out, w as usize, hh as usize, bg);
-                let png = wireskein_gui::png::encode(w as u32, hh as u32, &px);
-                std::fs::write(dir.join(format!("{file}.png")), png).unwrap();
-            }
-        }
-    }
 }

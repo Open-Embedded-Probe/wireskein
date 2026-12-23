@@ -268,6 +268,8 @@ pub struct Ui {
     /// the arrangement fixed (`shell`): no panel is moved by a drag; off, the dock's
     pub fixed: bool,
     pub sizes: crate::shell::Sizes,
+    /// the arrangements kept by a name (the settings': `Config::layouts`), for the menus that offer them
+    pub kept_layouts: Vec<String>,
     /// the theme chosen, and the settings' page shown last
     pub theme: crate::prefs::Theme,
     pub settings_page: crate::prefs::Page,
@@ -756,12 +758,18 @@ impl App {
         config.arrangement_carried(s.lang);
         let mut sizes = config.sizes;
         let mut fixed = config.fixed.unwrap_or(true);
-        let mut shell = config.shell.clone().map(Shell::from).unwrap_or_default();
+        // (the ribbon's tab is not carried over a start: it begins on "Capture")
+        let kept_shell = |k: &crate::config::ShellKept, s: &mut Session| {
+            let sh = k.put(&mut s.screen);
+            s.screen.tab = Default::default();
+            sh
+        };
+        let mut shell = config.shell.clone().map(|k| kept_shell(&k, &mut s)).unwrap_or_default();
         let mut dock = None;
         match args.layout.as_deref() {
             Some(n) if config.layouts.contains_key(n) => match kept_arrangement(&config.layouts[n]) {
                 Some(Kept::Dock(d)) => (dock, fixed) = (Some(*d), false),
-                Some(Kept::Fixed(k, z)) => (shell, sizes, fixed) = (k.into(), z, true),
+                Some(Kept::Fixed(k, z)) => (shell, sizes, fixed) = (k.put(&mut s.screen), z, true),
                 None => {}
             },
             Some(n) => preset(n, &mut s, &mut sizes),
@@ -796,6 +804,7 @@ impl App {
                 .and_then(|p| p.parent().map(|d| d.join(wireskein_sources::sigrok::FILE))),
             fixed,
             sizes,
+            kept_layouts: vec![],
             theme,
             settings_page: Default::default(),
             prefs: Default::default(),
@@ -1056,7 +1065,7 @@ impl App {
         self.config.dev = self.u.dev;
         self.config.fixed = Some(self.u.fixed);
         self.config.sizes = self.u.sizes;
-        self.config.shell = Some(crate::config::ShellKept::of(&self.t.shell));
+        self.config.shell = Some(crate::config::ShellKept::of(&self.t.shell, &self.s.screen));
         self.config.keymap = Some(self.s.keymap.clone());
         self.config.snap = self.s.snap;
         self.config.auto_reload = self.s.auto_reload;
@@ -1316,7 +1325,7 @@ impl App {
                     self.u.fixed = false;
                 }
                 Some(Kept::Fixed(k, z)) => {
-                    self.t.shell = k.into();
+                    self.t.shell = k.put(&mut self.s.screen);
                     self.u.sizes = z;
                     self.u.fixed = true;
                 }
@@ -1330,7 +1339,7 @@ impl App {
     pub(crate) fn keep_arrangement(&mut self) {
         let v = if self.u.fixed {
             serde_json::to_value(crate::config::FixedKept {
-                fixed: crate::config::ShellKept::of(&self.t.shell),
+                fixed: crate::config::ShellKept::of(&self.t.shell, &self.s.screen),
                 sizes: self.u.sizes,
             })
         } else {
@@ -1361,10 +1370,10 @@ impl App {
                     let sh = &mut self.t.shell;
                     let settings = sh.settings;
                     *sh = Shell {
-                        side_open: true,
                         settings,
                         ..Default::default()
                     };
+                    self.s.screen = Default::default();
                     let _ = had;
                     self.config_dirty = true;
                 }
@@ -1373,6 +1382,8 @@ impl App {
                     self.config.listen = on;
                     self.config_dirty = true;
                 }
+                Ask::Arrange(name) => self.arrange(&name),
+                Ask::KeepLayout => self.keep_arrangement(),
                 Ask::Synth(n) => {
                     self.t.shell.settings = None;
                     self.open_with(Command::OpenSynth { changes: n, lines: 16 }, None);
@@ -1618,6 +1629,7 @@ impl App {
         self.shot(&ctx);
 
         self.watch_disk(&ctx);
+        self.u.kept_layouts = self.config.layouts.keys().cloned().collect();
         let t_bars = Instant::now();
         egui::Panel::top("bar")
             .frame(
@@ -1626,7 +1638,6 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(8, 5)),
             )
             .show(ui, |ui| self.top_bar(ui));
-        egui::Panel::top("tabs").show(ui, |ui| self.tab_bar(ui));
         if self.t.disk_changed {
             egui::Panel::top("disk").show(ui, |ui| self.disk_bar(ui));
         }

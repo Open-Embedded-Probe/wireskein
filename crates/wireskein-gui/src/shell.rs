@@ -1,22 +1,28 @@
-//! The window's structure: the bar on the left (Capture, Results, Channels, Find, Measure; Settings at its foot),
-//! one side beside it, the waveform in the middle, the results list, the text and the tools opened under it, and the
-//! details of what is chosen (a column at the right of a wide window, else at the right of what is under the
-//! waveform). It is fixed: nothing moves by a drag that missed. With "Fixed arrangement" off (`Ui::fixed`) the same
-//! panels are the dock's, dragged, split and put in windows as wanted; the bar on the left then brings them forward.
+//! The window's structure (docs/design.md §6): the ribbon above (`ribbon`: Capture, Channels, Analysis, Tools, View;
+//! what the core's `wireskein_view::ribbon` says is in each), the line of results (`resultline`), the waveform, and
+//! below it the lists (the results lists, the channels' table, the buses' table, the text, the tools opened), with
+//! what is chosen at their right. No panes at the sides. It is fixed: nothing moves by a drag that missed. With
+//! "Fixed arrangement" off (`Ui::fixed`) the same panels are the dock's, dragged, split and put in windows as
+//! wanted.
 //!
-//! `show_in` brings any panel forward wherever it belongs, `shown` says whether it is; what a tab's screen shows is
-//! its [`Shell`] (a tab's own), how large the parts are is every tab's ([`Sizes`], kept in the settings).
+//! `show_in` brings any panel forward wherever it belongs, `shown` says whether it is. A panel that is no list
+//! (the capture's every setting, "Add a bus", the search, the markers) drops below the band from its group, over
+//! the waveform, until closed ([`Place::Drop`]). What a tab's screen shows is its [`Shell`] and its session's
+//! `screen` (the ribbon's tab, the band folded, the lists folded: the core's, the same on the web); how large the
+//! parts are is every tab's ([`Sizes`], kept in the settings).
 
 use crate::app::{Ctx, Tab, Viewer};
-use crate::look;
 use eframe::egui::{self, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
 use egui_dock::{DockArea, DockState, NodeIndex, Style};
 use serde::{Deserialize, Serialize};
 use wireskein_view::Session;
 use wireskein_view::command::Command;
+use wireskein_view::detail::Subject;
+use wireskein_view::ribbon::{Bottom, RibbonTab, ScreenCmd};
 use wireskein_view::text::tr;
 
-/// An item of the bar on the left.
+/// An item of the bar on the left of the arrangement before this one: read from what was kept then
+/// (`config::ShellKept`), and the names the free arrangement's side leaf was made of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
     Capture,
@@ -27,41 +33,16 @@ pub enum Side {
     Measure,
 }
 
-impl Side {
-    pub const ALL: [Side; 5] = [Side::Capture, Side::Results, Side::Channels, Side::Find, Side::Measure];
-    pub fn text_key(self) -> &'static str {
-        match self {
-            Side::Capture => "side.capture",
-            Side::Results => "side.results",
-            Side::Channels => "side.channels",
-            Side::Find => "side.find",
-            Side::Measure => "side.measure",
-        }
-    }
-    /// The panel it shows.
-    pub fn tab(self) -> Tab {
-        match self {
-            Side::Capture => Tab::Capture,
-            Side::Results => Tab::Summary,
-            Side::Channels => Tab::Channels,
-            Side::Find => Tab::Search,
-            Side::Measure => Tab::Tools,
-        }
-    }
-}
-
 /// Where a panel is in the fixed arrangement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     /// the waveform's
     Middle,
-    /// what an item of the bar on the left shows
-    Side(Side),
-    /// in the side in place of what the item shows, with a way back
-    Page(Side),
-    /// under the waveform
+    /// dropped below the band of a tab of the ribbon, from its group, until closed
+    Drop(RibbonTab),
+    /// among the lists under the waveform
     Under,
-    /// the details of what is chosen
+    /// what is chosen, at the right of the lists
     Detail,
     Settings(crate::prefs::Page),
     /// a window over the rest, opened from the status line
@@ -71,21 +52,17 @@ pub enum Place {
 pub fn place(t: &Tab) -> Place {
     match t {
         Tab::Wave(_) => Place::Middle,
-        Tab::Capture => Place::Side(Side::Capture),
-        Tab::Summary | Tab::Buses => Place::Side(Side::Results),
-        Tab::Channels => Place::Side(Side::Channels),
-        Tab::Search => Place::Side(Side::Find),
-        Tab::Tools => Place::Side(Side::Measure),
-        Tab::Auto => Place::Page(Side::Capture),
-        Tab::Decode | Tab::AnalysisSettings => Place::Page(Side::Results),
-        Tab::Markers => Place::Page(Side::Find),
-        Tab::Compare => Place::Page(Side::Measure),
-        Tab::Measure | Tab::Recording | Tab::Detail => Place::Detail,
+        Tab::Capture | Tab::Auto => Place::Drop(RibbonTab::Capture),
+        Tab::Summary | Tab::Decode | Tab::AnalysisSettings | Tab::Recording => Place::Drop(RibbonTab::Analysis),
+        Tab::Search | Tab::Markers | Tab::Compare | Tab::Tools => Place::Drop(RibbonTab::Tools),
+        Tab::Measure | Tab::Detail => Place::Detail,
         Tab::Keys => Place::Settings(crate::prefs::Page::Keys),
         Tab::Perf => Place::Settings(crate::prefs::Page::Developer),
         Tab::Jobs => Place::Jobs,
         Tab::List(_)
         | Tab::Terminal(_)
+        | Tab::Channels
+        | Tab::Buses
         | Tab::Run
         | Tab::Stats
         | Tab::Periods
@@ -98,41 +75,62 @@ pub fn place(t: &Tab) -> Place {
     }
 }
 
-/// What a tab's screen shows in the fixed arrangement.
+/// What a tab's screen shows in the fixed arrangement, beyond its session's `screen`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shell {
-    pub side: Side,
-    pub side_open: bool,
-    /// a panel in the side in place of the item's own (`Place::Page`)
-    pub page: Option<Tab>,
     /// the settings shown in place of the rest
     pub settings: Option<crate::prefs::Page>,
     /// the tools opened under the waveform, and the panel of those there in front (None: the first list)
     pub tools: Vec<Tab>,
     pub under: Option<Tab>,
-    pub under_open: bool,
+    /// the session's list in front as last seen here (another: changed by a command, followed)
+    pub bottom_seen: Bottom,
+    /// the panel dropped below the band (`Place::Drop`)
+    pub drop: Option<Tab>,
+    /// where along the band the group it dropped from is
+    pub drop_x: f32,
+    /// the band, folded, dropped for the moment by a tab pressed
+    pub popped: bool,
+    /// what is chosen shown at the right of the lists (a result row, a marker, a range, a bus), and for the
+    /// recording and a channel too (the pulse at the pointer, the cursors)
     pub detail_open: bool,
+    pub detail_always: bool,
     pub jobs: bool,
+    /// the band as it was drawn last: the room it had, what its groups took, and those folded (the tests': a
+    /// group that does not fit folds, none is cut)
+    pub band: BandFit,
+}
+
+/// How the band's groups fitted its room when it was drawn last.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BandFit {
+    pub room: f32,
+    pub used: f32,
+    pub groups: usize,
+    pub folded: usize,
 }
 
 impl Default for Shell {
     fn default() -> Self {
         Shell {
-            side: Side::Results,
-            side_open: false,
-            page: None,
             settings: None,
             tools: vec![],
             under: None,
-            under_open: true,
+            bottom_seen: Bottom::Results,
+            drop: None,
+            drop_x: 0.0,
+            popped: false,
             detail_open: true,
+            detail_always: false,
             jobs: false,
+            band: BandFit::default(),
         }
     }
 }
 
 /// How large the parts are, in points; what is under the waveform as shares of the height (a list's and a tool's of
-/// their own: a table and its picture want more than a list).
+/// their own: a table and its picture want more than a list). `side`: the arrangement before this one's, kept for
+/// the free arrangement made from this one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sizes {
@@ -153,16 +151,24 @@ impl Default for Sizes {
     }
 }
 
-pub const RAIL_W: f32 = 74.0;
 /// The least the waveform keeps.
-const WAVE_MIN: f32 = 260.0;
-/// The details are a column of their own from this width of the window on.
-pub const WIDE: f32 = 1500.0;
+const WAVE_MIN: f32 = 120.0;
 /// The head of what is under the waveform.
 const HEAD_H: f32 = 32.0;
 
 fn t<'k>(cx: &Ctx, k: &'k str) -> &'k str {
     tr(k, cx.s.lang)
+}
+
+/// The list below a panel is, as the session names it.
+pub fn bottom_of(tab: &Tab) -> Bottom {
+    match tab {
+        Tab::List(_) => Bottom::Results,
+        Tab::Channels => Bottom::Channels,
+        Tab::Buses => Bottom::Buses,
+        Tab::Terminal(_) => Bottom::Text,
+        t => Bottom::Tool(t.api_name().unwrap_or_default()),
+    }
 }
 
 /// A panel brought forward, where it belongs in the arrangement there is.
@@ -178,25 +184,25 @@ pub fn show_in(cx: &mut Ctx, dock: &mut DockState<Tab>, tab: Tab) {
     }
     match place(&tab) {
         Place::Middle | Place::Settings(_) => {}
-        Place::Side(s) => {
-            (sh.side, sh.side_open, sh.page) = (s, true, None);
-        }
-        Place::Page(s) => {
-            (sh.side, sh.side_open, sh.page) = (s, true, Some(tab));
+        Place::Drop(rt) => {
+            cx.s.screen.tab = rt;
+            sh.popped = cx.s.screen.folded;
+            sh.drop = Some(tab);
         }
         Place::Under => {
-            if !matches!(tab, Tab::List(_) | Tab::Terminal(_)) && !sh.tools.contains(&tab) {
+            if !matches!(tab, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses) && !sh.tools.contains(&tab)
+            {
                 sh.tools.push(tab.clone());
             }
+            let b = bottom_of(&tab);
             sh.under = Some(tab);
-            sh.under_open = true;
+            sh.bottom_seen = b.clone();
+            cx.s.screen.apply(ScreenCmd::Bottom(b));
         }
         Place::Detail => {
             sh.detail_open = true;
-            sh.under_open = true;
-            if tab == Tab::Recording {
-                cx.run(Command::Choose(wireskein_view::detail::Subject::Recording));
-            }
+            sh.detail_always = true;
+            cx.s.screen.bottom_open = true;
         }
         Place::Jobs => sh.jobs = true,
     }
@@ -215,13 +221,21 @@ pub fn shown(s: &Session, sh: &Shell, fixed: bool, dock: &DockState<Tab>, tab: &
     }
     match place(tab) {
         Place::Middle => matches!(tab, Tab::Wave(v) if s.views.iter().any(|x| x.id.0 == *v)),
-        Place::Side(x) => sh.side_open && sh.side == x && sh.page.is_none(),
-        Place::Page(_) => sh.side_open && sh.page.as_ref() == Some(tab),
-        Place::Under => sh.under_open && under_front(s, sh, &[]).as_ref() == Some(tab),
-        Place::Detail => sh.detail_open,
+        Place::Drop(rt) => sh.drop.as_ref() == Some(tab) && s.screen.tab == rt && (!s.screen.folded || sh.popped),
+        Place::Under => s.screen.bottom_open && under_front(s, sh, &[]).as_ref() == Some(tab),
+        Place::Detail => sh.detail_open && s.screen.bottom_open && detail_wanted(s, sh),
         Place::Jobs => sh.jobs,
         Place::Settings(_) => false,
     }
+}
+
+/// What is chosen is shown at the right of the lists: a result row, a marker, a range or a bus by itself; the
+/// recording and a channel (whose settings are the ribbon's) only when asked for.
+fn detail_wanted(s: &Session, sh: &Shell) -> bool {
+    if s.doc.is_none() || !sh.detail_open {
+        return false;
+    }
+    sh.detail_always || !matches!(s.subject(), Subject::Recording | Subject::Channel(_))
 }
 
 fn dock_show(dock: &mut DockState<Tab>, tab: Tab) {
@@ -232,7 +246,8 @@ fn dock_show(dock: &mut DockState<Tab>, tab: Tab) {
     }
 }
 
-/// The panels under the waveform: the lists (not those in windows of their own), the terminals, the tools opened.
+/// The panels under the waveform: the lists (not those in windows of their own), the channels' and the buses'
+/// tables, the terminals, the tools opened.
 fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
     let mut v: Vec<Tab> = s
         .lists
@@ -240,6 +255,8 @@ fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
         .filter(|l| !away.contains(&l.id.0))
         .map(|l| Tab::List(l.id.0))
         .collect();
+    v.push(Tab::Channels);
+    v.push(Tab::Buses);
     v.extend(s.terminals.iter().map(|t| Tab::Terminal(t.id.0)));
     v.extend(sh.tools.iter().cloned());
     v
@@ -247,27 +264,34 @@ fn under_tabs(s: &Session, sh: &Shell, away: &[u32]) -> Vec<Tab> {
 
 fn under_front(s: &Session, sh: &Shell, away: &[u32]) -> Option<Tab> {
     let all = under_tabs(s, sh, away);
-    sh.under
-        .clone()
-        .filter(|t| all.contains(t))
-        .or_else(|| all.first().cloned())
+    // with nothing open the channels' table (the device's lines) is what there is to see
+    let first = if s.doc.is_none() {
+        Some(Tab::Channels)
+    } else {
+        all.first().cloned()
+    };
+    sh.under.clone().filter(|t| all.contains(t)).or(first)
 }
 
-/// The dock that shows what the fixed arrangement does: the side's panels in one leaf, the waveforms, what is under
-/// them, the details.
+/// The dock that shows what the fixed arrangement does: the panels that drop from the band in one leaf at the
+/// left, the waveforms, what is under them, the details.
 pub fn to_dock(s: &Session, sh: &Shell, sizes: &Sizes, width: f32) -> DockState<Tab> {
     let mut waves = s.views.iter().map(|v| Tab::Wave(v.id.0));
     let mut d = DockState::new(vec![waves.next().unwrap_or(Tab::Wave(1))]);
-    let w = (width - RAIL_W).max(600.0);
+    let w = width.max(600.0);
     let m = d.main_surface_mut();
     let [mid, _] = m.split_right(
         NodeIndex::root(),
         (1.0 - sizes.detail / w).clamp(0.5, 0.9),
         vec![Tab::Detail],
     );
-    let mut side: Vec<Tab> = Side::ALL.iter().map(|x| x.tab()).collect();
-    side.extend(sh.page.clone());
-    let front = sh.page.clone().unwrap_or(sh.side.tab());
+    let mut side = vec![Tab::Capture, Tab::Summary, Tab::Search, Tab::Tools];
+    side.extend(sh.drop.clone().filter(|t| !side.contains(t)));
+    let front = sh.drop.clone().unwrap_or(match s.screen.tab {
+        RibbonTab::Capture => Tab::Capture,
+        RibbonTab::Tools => Tab::Tools,
+        _ => Tab::Summary,
+    });
     let [mid, _] = m.split_left(mid, (sizes.side / (w - sizes.detail)).clamp(0.1, 0.5), side);
     let under = under_tabs(s, sh, &[]);
     let under_at = under_front(s, sh, &[]);
@@ -365,16 +389,14 @@ pub fn screen(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut DockState<Tab>, salt: 
     let full = ui.available_rect_before_wrap();
     let pal = cx.u.pal;
     ui.painter().rect_filled(full, 0.0, pal.panel);
-    let rail = Rect::from_min_max(full.min, pos2(full.left() + RAIL_W, full.bottom()));
-    part(ui, ("rail", salt), rail, |ui| self::rail(ui, cx, dock));
-    ui.painter()
-        .vline(rail.right(), rail.y_range(), Stroke::new(1.0, pal.line));
-    let rest = Rect::from_min_max(pos2(rail.right() + 1.0, full.top()), full.max);
     if cx.t.shell.settings.is_some() {
-        part(ui, ("settings", salt), rest, |ui| crate::prefs::show(ui, cx));
+        part(ui, ("settings", salt), full, |ui| crate::prefs::show(ui, cx));
     } else if cx.u.fixed {
-        arranged(ui, cx, rest, full.width(), salt);
+        arranged(ui, cx, full, salt);
     } else {
+        // the ribbon over the dock: every action is where it is in the fixed arrangement
+        let top = crate::ribbon::show(ui, cx, full, salt);
+        let rest = Rect::from_min_max(pos2(full.left(), top), full.max);
         let mut added = vec![];
         part(ui, ("free", salt), rest, |ui| {
             let mut v = Viewer {
@@ -394,88 +416,64 @@ pub fn screen(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut DockState<Tab>, salt: 
         for t in added {
             show_in(cx, dock, t);
         }
+        // a panel the ribbon asked for: the dock's
+        if let Some(t) = cx.t.shell.drop.take() {
+            dock_show(dock, t);
+        }
     }
     jobs_window(ui.ctx(), cx, salt);
 }
 
-/// The bar on the left. In the fixed arrangement the item shown pressed again folds its side away.
-fn rail(ui: &mut egui::Ui, cx: &mut Ctx, dock: &mut DockState<Tab>) {
+/// The fixed arrangement: the ribbon, the line of results, the waveforms, what is under them.
+fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, salt: u64) {
     let pal = cx.u.pal;
-    let fixed = cx.u.fixed;
-    ui.spacing_mut().item_spacing.y = 3.0;
-    let r = ui.max_rect().shrink2(vec2(5.0, 6.0));
-    ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-        for side in Side::ALL {
-            let on = shown(cx.s, &cx.t.shell, fixed, dock, &side.tab())
-                || fixed && cx.t.shell.settings.is_none() && cx.t.shell.side_open && cx.t.shell.side == side;
-            if look::rail_button(ui, &pal, Some(side), t(cx, side.text_key()), on).clicked() {
-                if on && fixed && cx.t.shell.page.is_none() {
-                    cx.t.shell.side_open = false;
-                } else {
-                    show_in(cx, dock, side.tab());
-                }
-            }
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            let on = cx.t.shell.settings.is_some();
-            let r = look::rail_button(ui, &pal, None, t(cx, "side.settings"), on);
-            if r.on_hover_text("Ctrl+,").clicked() {
-                cx.t.shell.settings = (!on).then_some(cx.u.settings_page);
-            }
-        });
-    });
-}
-
-/// The fixed arrangement: the side, the waveforms, what is under them, the details.
-fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, window_w: f32, salt: u64) {
-    let pal = cx.u.pal;
-    // with nothing open only the start screen (and the side, once asked for)
     let open = cx.s.doc.is_some();
     let mut sizes = cx.u.sizes;
-    let wide = window_w >= WIDE;
-    let mut x0 = area.left();
-    let mut x1 = area.right();
-
-    if cx.t.shell.side_open {
-        let w = sizes.side.clamp(240.0, (area.width() - WAVE_MIN).clamp(240.0, 760.0));
-        let r = Rect::from_min_max(area.min, pos2(x0 + w, area.bottom()));
-        part(ui, ("side", salt), r, |ui| side(ui, cx));
-        x0 = r.right() + 1.0;
-        let line = Rect::from_min_max(pos2(r.right(), r.top()), pos2(x0, r.bottom()));
-        let (d, reset) = edge(ui, ("side-edge", salt), line, true, pal.line);
-        sizes.side = if reset { Sizes::default().side } else { w + d };
+    // a list brought to the front by a command (the palette, the automation API): followed
+    if cx.s.screen.bottom != cx.t.shell.bottom_seen {
+        let b = cx.s.screen.bottom.clone();
+        let all = under_tabs(cx.s, &cx.t.shell, &cx.t.os_lists);
+        cx.t.shell.under = match &b {
+            Bottom::Tool(name) => Tab::from_api_name(name)
+                .filter(|t| place(t) == Place::Under)
+                .inspect(|t| {
+                    if !cx.t.shell.tools.contains(t) {
+                        cx.t.shell.tools.push(t.clone());
+                    }
+                }),
+            b => all.into_iter().find(|t| bottom_of(t) == *b),
+        };
+        cx.t.shell.bottom_seen = b;
     }
-    let column = wide && open && cx.t.shell.detail_open;
-    if column {
-        let w = sizes.detail.clamp(230.0, (x1 - x0 - WAVE_MIN).clamp(230.0, 640.0));
-        let r = Rect::from_min_max(pos2(x1 - w, area.top()), area.max);
-        part(ui, ("detail", salt), r, |ui| {
-            padded(ui, "detail-scroll", |ui| crate::detail::show(ui, cx))
-        });
-        x1 = r.left() - 1.0;
-        let line = Rect::from_min_max(pos2(x1, r.top()), pos2(r.left(), r.bottom()));
-        let (d, reset) = edge(ui, ("detail-edge", salt), line, true, pal.line);
-        sizes.detail = if reset { Sizes::default().detail } else { w - d };
-    }
+    let top = crate::ribbon::show(ui, cx, area, salt);
+    let line = Rect::from_min_max(
+        pos2(area.left(), top),
+        pos2(area.right(), top + crate::resultline::HEIGHT),
+    );
+    part(ui, ("result-line", salt), line, |ui| {
+        crate::resultline::show(ui, cx, line)
+    });
+    ui.painter()
+        .hline(line.x_range(), line.bottom(), Stroke::new(1.0, pal.line));
+    let mid = Rect::from_min_max(pos2(area.left(), line.bottom() + 1.0), area.max);
 
-    let mid = Rect::from_min_max(pos2(x0, area.top()), pos2(x1, area.bottom()));
     let away = cx.t.os_lists.clone();
     let front = under_front(cx.s, &cx.t.shell, &away);
     let mut waves = mid;
-    // (with nothing open, a tool asked for all the same: a definition written before there is a recording)
-    if open || !cx.t.shell.tools.is_empty() {
-        let tool = matches!(&front, Some(t) if !matches!(t, Tab::List(_) | Tab::Terminal(_)));
+    {
+        let tool =
+            matches!(&front, Some(t) if !matches!(t, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses));
         let share = if tool { sizes.tool } else { sizes.list };
-        let h = if cx.t.shell.under_open {
-            (mid.height() * share).clamp(110.0, (mid.height() - 160.0).max(110.0))
+        let h = if cx.s.screen.bottom_open {
+            (mid.height() * share).clamp(110.0, (mid.height() - WAVE_MIN).max(110.0))
         } else {
             HEAD_H
         };
         let r = Rect::from_min_max(pos2(mid.left(), mid.bottom() - h), mid.max);
         waves.max.y = r.top() - 1.0;
-        under(ui, cx, r, front, !wide, &mut sizes, salt);
+        under(ui, cx, r, front, &mut sizes, salt);
         let line = Rect::from_min_max(pos2(mid.left(), waves.max.y), pos2(mid.right(), r.top()));
-        if cx.t.shell.under_open {
+        if cx.s.screen.bottom_open {
             let (d, reset) = edge(ui, ("under-edge", salt), line, false, pal.line);
             let def = Sizes::default();
             let to = ((h - d) / mid.height().max(1.0)).clamp(0.1, 0.85);
@@ -495,7 +493,7 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, window_w: f32, salt: u6
     }
     cx.u.sizes = sizes;
 
-    // the waveforms, one under the other
+    // the waveforms, one under the other (with nothing open: the start)
     let views: Vec<_> = cx.s.views.iter().map(|v| v.id).collect();
     let n = if open { views.len() } else { 1 };
     let h = waves.height() / n.max(1) as f32;
@@ -509,28 +507,12 @@ fn arranged(ui: &mut egui::Ui, cx: &mut Ctx, area: Rect, window_w: f32, salt: u6
             ui.painter().hline(r.x_range(), top, Stroke::new(1.0, pal.line));
         }
         part(ui, ("wave", salt, v.0), r, |ui| {
-            let r = r.shrink2(vec2(6.0, 3.0));
+            let r = r.shrink2(vec2(0.0, 2.0));
             ui.scope_builder(UiBuilder::new().max_rect(r), |ui| crate::wave::show(ui, cx, v));
         });
     }
-}
-
-/// The side's content: its title, or the way back from a page, and the panel.
-fn side(ui: &mut egui::Ui, cx: &mut Ctx) {
-    let side = cx.t.shell.side;
-    let page = cx.t.shell.page.clone();
-    let tab = page.clone().unwrap_or(side.tab());
-    padded(ui, &format!("side-{tab:?}"), |ui| {
-        if page.is_some() {
-            let back = format!("‹ {}", t(cx, side.text_key()));
-            if ui.link(back).on_hover_text(t(cx, "side.back")).clicked() {
-                cx.t.shell.page = None;
-            }
-            look::title(ui, t(cx, tab.text_key()));
-            ui.add_space(4.0);
-        }
-        crate::app::panel_ui(ui, cx, &tab);
-    });
+    // a panel dropped below the band, over the waveform
+    crate::ribbon::dropped(ui, cx, Rect::from_min_max(pos2(area.left(), top), area.max), salt);
 }
 
 /// A panel's name on the head of what is under the waveform.
@@ -539,7 +521,9 @@ fn under_name(cx: &Ctx, tab: &Tab, all: &[Tab]) -> String {
     let many = |f: fn(&Tab) -> bool| all.iter().filter(|t| f(t)).count() > 1;
     let (key, f): (&str, fn(&Tab) -> bool) = match tab {
         Tab::List(_) => ("bottom.list", |t| matches!(t, Tab::List(_))),
-        Tab::Terminal(_) => ("bottom.text", |t| matches!(t, Tab::Terminal(_))),
+        Tab::Terminal(_) => ("bt.text", |t| matches!(t, Tab::Terminal(_))),
+        Tab::Channels => return tr("rb.channels", cx.s.lang).to_string(),
+        Tab::Buses => return tr("bt.title", cx.s.lang).to_string(),
         t => return tr(t.text_key(), cx.s.lang).to_string(),
     };
     if many(f) {
@@ -549,50 +533,44 @@ fn under_name(cx: &Ctx, tab: &Tab, all: &[Tab]) -> String {
     }
 }
 
-/// What is under the waveform: its head (each panel there, its × where it can go), the panel in front, and in a
-/// narrower window the details at its right.
-fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, detail: bool, sizes: &mut Sizes, salt: u64) {
+/// What is under the waveform: its head (each list and tool there, its × where it can go), the one in front, and
+/// what is chosen at its right.
+fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, sizes: &mut Sizes, salt: u64) {
     let pal = cx.u.pal;
     let away = cx.t.os_lists.clone();
     let all = under_tabs(cx.s, &cx.t.shell, &away);
-    let detail = detail && cx.t.shell.detail_open && cx.t.shell.under_open;
-    let mut left = r;
-    if detail {
-        let w = sizes.detail.clamp(230.0, (r.width() * 0.5).clamp(230.0, 640.0));
-        let d = Rect::from_min_max(pos2(r.right() - w, r.top()), r.max);
-        part(ui, ("detail", salt), d, |ui| {
-            padded(ui, "detail-scroll", |ui| crate::detail::show(ui, cx))
-        });
-        left.max.x = d.left() - 1.0;
-        let line = Rect::from_min_max(pos2(left.right(), r.top()), pos2(d.left(), r.bottom()));
-        let (dx, reset) = edge(ui, ("detail-edge", salt), line, true, pal.line);
-        sizes.detail = if reset { Sizes::default().detail } else { w - dx };
-    }
-    let head = Rect::from_min_max(left.min, pos2(left.right(), left.top() + HEAD_H));
-    let open = cx.t.shell.under_open;
+    let open = cx.s.screen.bottom_open;
+    let detail = open && detail_wanted(cx.s, &cx.t.shell);
+    let head = Rect::from_min_max(r.min, pos2(r.right(), r.top() + HEAD_H));
     let mut close: Option<Tab> = None;
+    let has_doc = cx.s.doc.is_some();
+    let n_picked = cx.s.picked.len();
     part(ui, ("under-head", salt), head, |ui| {
         ui.scope_builder(UiBuilder::new().max_rect(head.shrink2(vec2(8.0, 4.0))), |ui| {
             // the buttons at the right first: the panels' names take what is left, scrolled when there are many
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (mark, tip) = if open {
-                    ("▼", "bottom.hide")
+                    ("▼", "bottom.fold")
                 } else {
-                    ("▲", "bottom.show")
+                    ("▲", "bottom.unfold")
                 };
-                if ui.small_button(mark).on_hover_text(t(cx, tip)).clicked() {
-                    cx.t.shell.under_open = !open;
+                let r = ui.button(format!("{} {mark}", t(cx, tip)));
+                crate::panels::read_as(ui, &r, t(cx, tip));
+                if r.clicked() {
+                    cx.s.screen.bottom_open = !open;
                 }
-                let on = cx.t.shell.detail_open;
-                let tip = if on { "detail.close" } else { "detail.open" };
-                if ui
-                    .add(egui::Button::selectable(on, t(cx, "panel.detail")))
-                    .on_hover_text(t(cx, tip))
-                    .clicked()
-                {
-                    cx.t.shell.detail_open = !on;
-                    if !on {
-                        cx.t.shell.under_open = true;
+                if has_doc {
+                    let tip = if detail { "detail.close" } else { "detail.open" };
+                    if ui
+                        .add(egui::Button::selectable(detail, t(cx, "panel.detail")))
+                        .on_hover_text(t(cx, tip))
+                        .clicked()
+                    {
+                        cx.t.shell.detail_open = !detail;
+                        cx.t.shell.detail_always = !detail;
+                        if !detail {
+                            cx.s.screen.bottom_open = true;
+                        }
                     }
                 }
                 ui.add_space(6.0);
@@ -601,26 +579,39 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, detail: b
                         .id_salt("under-tabs")
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| {
+                            let mut text_drawn = false;
                             for tab in &all {
+                                // the text on a bus, where its tab stands: a terminal made at the first click
+                                if !text_drawn && !matches!(tab, Tab::List(_) | Tab::Channels | Tab::Buses) {
+                                    text_drawn = true;
+                                    if cx.s.terminals.is_empty() {
+                                        text_tab(ui, cx, has_doc);
+                                    }
+                                }
                                 let on = open && front.as_ref() == Some(tab);
-                                let name = under_name(cx, tab, &all);
-                                if ui.add(egui::Button::selectable(on, name)).clicked() {
+                                let mut name = under_name(cx, tab, &all);
+                                if *tab == Tab::Channels && n_picked > 0 {
+                                    name = format!("{name}  {n_picked}");
+                                }
+                                let can = has_doc || !matches!(tab, Tab::List(_) | Tab::Buses);
+                                let b = egui::Button::selectable(on, name);
+                                if ui.add_enabled(can, b).clicked() {
+                                    let b = bottom_of(tab);
                                     cx.t.shell.under = Some(tab.clone());
-                                    cx.t.shell.under_open = true;
+                                    cx.t.shell.bottom_seen = b.clone();
+                                    cx.s.screen.apply(ScreenCmd::Bottom(b));
                                 }
                                 let goes = match tab {
                                     Tab::List(_) => cx.s.lists.len() > 1,
+                                    Tab::Channels | Tab::Buses => false,
                                     _ => true,
                                 };
                                 if goes && ui.small_button("×").on_hover_text(t(cx, "settings.close")).clicked() {
                                     close = Some(tab.clone());
                                 }
                             }
-                            // the text on a bus: a terminal made at the first click
-                            if cx.s.terminals.is_empty()
-                                && ui.add(egui::Button::selectable(false, t(cx, "bottom.text"))).clicked()
-                            {
-                                crate::steer::add_terminal(cx, None);
+                            if !text_drawn && cx.s.terminals.is_empty() {
+                                text_tab(ui, cx, has_doc);
                             }
                         });
                 });
@@ -643,14 +634,26 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, detail: b
         None => {}
     }
     let Some(tab) = front.filter(|_| open) else { return };
-    let body = Rect::from_min_max(pos2(left.left(), head.bottom()), left.max).shrink2(vec2(10.0, 2.0));
     ui.painter().hline(
-        left.x_range(),
+        r.x_range(),
         head.bottom(),
         Stroke::new(1.0, pal.line.gamma_multiply(0.6)),
     );
+    let mut left = Rect::from_min_max(pos2(r.left(), head.bottom() + 1.0), r.max);
+    if detail {
+        let w = sizes.detail.clamp(230.0, (r.width() * 0.5).clamp(230.0, 640.0));
+        let d = Rect::from_min_max(pos2(left.right() - w, left.top()), left.max);
+        part(ui, ("detail", salt), d, |ui| {
+            padded(ui, "detail-scroll", |ui| crate::detail::show(ui, cx))
+        });
+        left.max.x = d.left() - 1.0;
+        let line = Rect::from_min_max(pos2(left.right(), left.top()), pos2(d.left(), left.bottom()));
+        let (dx, reset) = edge(ui, ("detail-edge", salt), line, true, pal.line);
+        sizes.detail = if reset { Sizes::default().detail } else { w - dx };
+    }
+    let body = left.shrink2(vec2(10.0, 2.0));
     part(ui, ("under", salt, format!("{tab:?}")), body, |ui| {
-        if matches!(tab, Tab::List(_) | Tab::Terminal(_)) {
+        if matches!(tab, Tab::List(_) | Tab::Terminal(_) | Tab::Channels | Tab::Buses) {
             crate::app::panel_ui(ui, cx, &tab);
         } else {
             egui::ScrollArea::vertical()
@@ -659,6 +662,14 @@ fn under(ui: &mut egui::Ui, cx: &mut Ctx, r: Rect, front: Option<Tab>, detail: b
                 .show(ui, |ui| crate::app::panel_ui(ui, cx, &tab));
         }
     });
+}
+
+/// "Text" on the head while there is no terminal: one is made at the click.
+fn text_tab(ui: &mut egui::Ui, cx: &mut Ctx, can: bool) {
+    let b = egui::Button::selectable(false, t(cx, "bt.text"));
+    if ui.add_enabled(can, b).clicked() {
+        crate::steer::add_terminal(cx, None);
+    }
 }
 
 /// What a panel closed leaves off (the measurements follow the view only while their panel is there).
@@ -681,7 +692,7 @@ fn jobs_window(ctx: &egui::Context, cx: &mut Ctx, salt: u64) {
         .default_width(420.0)
         .max_height(360.0)
         .vscroll(true)
-        .anchor(egui::Align2::LEFT_BOTTOM, [RAIL_W + 8.0, -34.0])
+        .anchor(egui::Align2::LEFT_BOTTOM, [8.0, -34.0])
         .show(ctx, |ui| crate::app::panel_ui(ui, cx, &Tab::Jobs));
     if !open {
         cx.t.shell.jobs = false;

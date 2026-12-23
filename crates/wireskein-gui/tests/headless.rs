@@ -942,7 +942,7 @@ fn the_reference_analysis_and_its_lines_paired_in_the_panels() {
     // its claims under its name, beside the main one's
     h.get_by_label("The compared recording's analysis · theirs.wireskein");
     assert_eq!(h.query_all_by_label(&first).count(), 1);
-    let _ = h.get_by_label_contains("I2C · ");
+    assert!(h.query_all_by_label("I2C").count() >= 1, "a row of the buses' table");
     // hidden on the waveform by its own checkbox (the last "On the waveform" is the reference's)
     let on_wave = wireskein_view::text::tr("ui.on_wave", Lang::En);
     h.query_all_by_label(on_wave).last().unwrap().click();
@@ -1538,8 +1538,12 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
         settle(h);
     };
     capture(&mut h, 10_000_000);
-    // in front once the capture opened, filled once analysed
-    assert!(in_front(&h, Tab::Summary), "the summary brought forward");
+    // the results' list in front once the capture is read; the results in full dropped from the Analysis band
+    let l = h.state().s.lists[0].id.0;
+    assert!(in_front(&h, Tab::List(l)), "the results' list brought forward");
+    h.state_mut().show_tab(Tab::Summary);
+    h.run_steps(3);
+    assert!(in_front(&h, Tab::Summary));
     assert!(h.state().s.analysis().is_some_and(|a| a.claims.len() == 4));
     // a line a bus: its name, its channels by the device's names, how many it read (the words are the core's)
     for bus in ["UART · D0 · 115", "I2C · D1 D2", "SPI · D3"] {
@@ -1580,9 +1584,11 @@ fn the_summary_comes_forward_after_a_capture_its_rows_lead_there_and_save_asks_w
     h.state_mut().s.apply(Command::SetLang(Lang::En)).unwrap();
     h.state_mut().s.ask_unsaved = false;
     capture(&mut h, 250_000);
+    // (said first, and with the rate it needs: on the line of results, and in the results in full)
+    assert!(h.query_all_by_label_contains("is too low for D3").count() >= 1);
+    front(&mut h, Tab::Summary);
     assert!(in_front(&h, Tab::Summary));
-    // (said first, and with the rate it needs)
-    assert_eq!(h.query_all_by_label_contains("is too low for D3").count(), 2);
+    assert!(h.query_all_by_label_contains("is too low for D3").count() >= 3);
     let l = h.state().s.lists[0].id.0;
     front(&mut h, Tab::List(l));
     assert!(!in_front(&h, Tab::Capture));

@@ -320,6 +320,8 @@ fn the_mask_s_polygons_edited_by_the_pointer_on_the_grid() {
             .apply(Command::Persist(PersistCmd::Mask(MaskCmd::AddPolygon(b))))
             .unwrap();
     }
+    // (the band folded: its room given to what is under the waveform)
+    h.state_mut().s.screen.folded = true;
     settle(&mut h);
     let r = h.state().t.tools.persist_grid.expect("the grid drawn");
     assert!(r.width() > 200.0 && r.bottom() < 1400.0, "{r:?}");

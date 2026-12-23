@@ -195,11 +195,17 @@ pub fn buses(ui: &mut egui::Ui, cx: &mut Ctx, r: &Results, cmds: &mut Vec<Comman
 /// they have it. The details begin with the recording.
 pub fn bring_forward(cx: &mut Ctx, dock: &mut DockState<Tab>) {
     let now = summary::opened_key(cx.s);
-    if summary::opened_anew(&cx.t.summary_seen, &now) && (cx.u.fixed || dock.find_tab(&Tab::Summary).is_some()) {
-        crate::shell::show_in(cx, dock, Tab::Summary);
-        // the list under the waveform in front of a tool opened for the recording before
-        cx.t.shell.under = None;
-        cx.t.shell.under_open = true;
+    if summary::opened_anew(&cx.t.summary_seen, &now) {
+        if cx.u.fixed {
+            // the line of results says how it went; the list under the waveform in front of a tool opened for the
+            // recording before
+            cx.t.shell.under = None;
+            // (the lists folded stay folded: the line of results is there)
+            cx.t.shell.bottom_seen = wireskein_view::ribbon::Bottom::Results;
+            cx.s.screen.bottom = wireskein_view::ribbon::Bottom::Results;
+        } else if dock.find_tab(&Tab::Summary).is_some() {
+            crate::shell::show_in(cx, dock, Tab::Summary);
+        }
     }
     cx.t.summary_seen = now;
 }

@@ -25,7 +25,11 @@ use wireskein_view::shapes::Seg;
 use wireskein_view::time::TimeBase;
 use wireskein_view::{Session, Tick};
 
-pub const LABEL_W: f32 = 170.0;
+pub const LABEL_W: f32 = 196.0;
+/// The room at the right of a channel's label for its trigger's mark and its eye.
+const MARKS_W: f32 = 44.0;
+/// The room at the left of a channel's name for its grip.
+const GRIP_W: f32 = 12.0;
 pub const MINIMAP_H: f32 = 34.0;
 const STRIP_H: f32 = 6.0;
 pub const RULER_H: f32 = 26.0;
@@ -765,6 +769,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, view: ViewId) {
     // ---------------------------------------------------------------- lanes
     let t_lanes = Instant::now();
     let shapes = draw_lanes(&painter, cx, &scene, &st, rect, plot, lanes_rect, char_px);
+    lane_marks(ui, cx, view, &scene, &st, rect, plot, lanes_rect);
     let _ = t_lanes;
 
     // the selection being dragged
@@ -1126,6 +1131,8 @@ fn draw_lanes(
     let s = &*cx.s;
     let analysis = s.analysis();
     let subject = s.subject();
+    // what is to be looked at on a line, in words, in its label
+    let warnings = s.line_warnings();
     for (li, l) in scene.lanes.iter().enumerate() {
         let y0 = base_y + l.y;
         let h = l.lane.height;
@@ -1259,8 +1266,36 @@ fn draw_lanes(
                     .row_drag
                     .as_ref()
                     .is_some_and(|(k, _)| row_key(s, &l.lane.kind).as_ref() == Some(k));
-                let named = label_painter.text(
-                    pos2(rect.left() + 10.0, lr.center().y),
+                // a channel's: its grip before the name, room for its marks after it
+                let channel = match row_key(s, &l.lane.kind) {
+                    Some(RowKey::Channel(k)) => Some(k),
+                    _ => None,
+                };
+                let (lp, x) = match &channel {
+                    Some(_) => {
+                        let grip = if dragging {
+                            pal.accent
+                        } else {
+                            pal.dim.gamma_multiply(0.7)
+                        };
+                        for (dx, dy) in [(0.0, -4.0), (0.0, 0.0), (0.0, 4.0), (4.0, -4.0), (4.0, 0.0), (4.0, 4.0)] {
+                            label_painter.circle_filled(pos2(rect.left() + 11.0 + dx, lr.center().y + dy), 1.0, grip);
+                        }
+                        let clip = Rect::from_min_max(lanes_rect.min, pos2(plot_l - 2.0 - MARKS_W, rect.bottom()));
+                        (painter.with_clip_rect(clip), rect.left() + 10.0 + GRIP_W)
+                    }
+                    None => (label_painter.clone(), rect.left() + 10.0),
+                };
+                let warn = channel
+                    .as_ref()
+                    .and_then(|k| warnings.iter().find(|(line, _)| line == k))
+                    .map(|(_, w)| format!("⚠ {w}"));
+                // with a warning and room for two rows, the warning under the name; without the room, in the
+                // role's place
+                let two = warn.is_some() && h >= 34.0;
+                let y = if two { lr.center().y - 7.0 } else { lr.center().y };
+                let named = lp.text(
+                    pos2(x, y),
                     Align2::LEFT_CENTER,
                     &l.lane.label,
                     FontId::proportional(crate::theme::px(12.5)),
@@ -1271,13 +1306,27 @@ fn draw_lanes(
                     },
                 );
                 // the roles the analysis gave its line, dimmer, after its name ("(I2C SCL)")
-                if !l.lane.tag.is_empty() {
-                    label_painter.text(
-                        pos2(named.right() + 4.0, lr.center().y),
+                if !l.lane.tag.is_empty() && (two || warn.is_none()) {
+                    lp.text(
+                        pos2(named.right() + 4.0, y),
                         Align2::LEFT_CENTER,
                         &l.lane.tag,
                         FontId::proportional(crate::theme::px(11.0)),
                         pal.dim,
+                    );
+                }
+                if let Some(w) = warn {
+                    let at = if two {
+                        pos2(x, lr.center().y + 8.0)
+                    } else {
+                        pos2(named.right() + 5.0, y)
+                    };
+                    lp.text(
+                        at,
+                        Align2::LEFT_CENTER,
+                        w,
+                        FontId::proportional(crate::theme::px(11.0)),
+                        pal.alert,
                     );
                 }
             }
@@ -1480,6 +1529,122 @@ fn draw_lanes(
         }
     }
     n_shapes
+}
+
+/// What a channel's lane has at the right of its label: the trigger's mark on its line (pressed: the marks to choose
+/// from; shown when the device open has the line) and the eye that hides it; its grip said under the pointer.
+#[allow(clippy::too_many_arguments)]
+fn lane_marks(
+    ui: &mut egui::Ui,
+    cx: &mut Ctx,
+    view: ViewId,
+    scene: &Scene,
+    st: &WaveUi,
+    rect: Rect,
+    plot: Rect,
+    lanes_rect: Rect,
+) {
+    use wireskein_view::capture::TrigMark;
+    use wireskein_view::chantable::ChanEdit;
+    use wireskein_view::plan::fill;
+    let pal = cx.u.pal;
+    let table = cx.s.chan_table();
+    let clip = Rect::from_min_max(lanes_rect.min, pos2(plot.left() - 2.0, rect.bottom()));
+    let painter = ui.painter().with_clip_rect(clip);
+    let base_y = plot.top() - st.scroll_y;
+    let mut edits: Vec<(String, ChanEdit)> = vec![];
+    let right = plot.left() - 4.0;
+    for l in &scene.lanes {
+        let Some(RowKey::Channel(key)) = row_key(cx.s, &l.lane.kind) else {
+            continue;
+        };
+        let (y0, h) = (base_y + l.y, l.lane.height);
+        let cy = y0 + h / 2.0;
+        if h < 14.0 || cy - 9.0 < lanes_rect.top() || cy + 9.0 > rect.bottom() {
+            continue;
+        }
+        let row = table.rows.iter().find(|r| r.key == key);
+        let id = ui.scope_id().with(("lane-mark", view, &key));
+        // the grip: what a drag there does
+        let grip = Rect::from_min_max(
+            pos2(rect.left() + 6.0, cy - 8.0),
+            pos2(rect.left() + 10.0 + GRIP_W, cy + 8.0),
+        );
+        ui.interact(grip.intersect(clip), id.with("grip"), Sense::hover())
+            .on_hover_text(cx.s.tr("ll.drag"));
+        // the eye: the lane hidden (shown again in the channels' table)
+        let eye = Rect::from_center_size(pos2(right - 9.0, cy), egui::vec2(18.0, 18.0));
+        let r = ui.interact(eye.intersect(clip), id.with("eye"), Sense::click());
+        let said = fill(cx.s.tr("ll.hide"), &[("line", l.lane.label.clone())]);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+        let c = if r.hovered() { pal.text } else { pal.dim };
+        if r.hovered() {
+            painter.rect_filled(eye, 3.0, pal.lane_alt);
+        }
+        painter.add(egui::epaint::EllipseShape::stroke(
+            eye.center(),
+            egui::vec2(6.0, 3.6),
+            Stroke::new(1.2, c),
+        ));
+        painter.circle_filled(eye.center(), 1.8, c);
+        if r.on_hover_text(said.clone()).clicked() {
+            edits.push((key.clone(), ChanEdit::Shown(false)));
+        }
+        // the trigger's mark, where the device open has the line
+        let Some(row) = row else { continue };
+        let on = row.trigger != TrigMark::None;
+        if table.marks.is_empty() || (row.line.is_none() && !on) {
+            continue;
+        }
+        let tr = Rect::from_center_size(pos2(right - 29.0, cy), egui::vec2(18.0, 18.0));
+        let r = ui.interact(tr.intersect(clip), id.with("trig"), Sense::click());
+        let said = fill(
+            cx.s.tr("trig.mark"),
+            &[
+                ("line", l.lane.label.clone()),
+                ("mark", cx.s.tr(row.trigger.text_key()).to_string()),
+            ],
+        );
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+        if r.hovered() || on {
+            painter.rect_filled(
+                tr,
+                3.0,
+                if on {
+                    pal.alert.gamma_multiply(0.25)
+                } else {
+                    pal.lane_alt
+                },
+            );
+        }
+        painter.text(
+            tr.center(),
+            Align2::CENTER_CENTER,
+            if on { row.trigger.glyph() } else { "T" },
+            FontId::proportional(crate::theme::px(11.5)),
+            if on {
+                pal.alert
+            } else if r.hovered() {
+                pal.text
+            } else {
+                pal.dim.gamma_multiply(0.8)
+            },
+        );
+        let now = row.trigger;
+        egui::Popup::menu(&r).show(|ui| {
+            for m in &table.marks {
+                let label = format!("{}  {}", m.glyph(), cx.s.tr(m.text_key()));
+                if ui.selectable_label(now == *m, label).clicked() {
+                    edits.push((key.clone(), ChanEdit::Trigger(*m)));
+                    ui.close();
+                }
+            }
+        });
+        r.on_hover_text(said);
+    }
+    for (key, edit) in edits {
+        cx.run(Command::EditChannels { keys: vec![key], edit });
+    }
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {

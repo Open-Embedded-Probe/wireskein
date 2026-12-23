@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use wireskein_view::analysis::Verdict;
 use wireskein_view::command::{Command, CommandId};
 use wireskein_view::job::JobState;
-use wireskein_view::layout::{Radix, RowKey};
+use wireskein_view::layout::Radix;
 use wireskein_view::protocols::{self, ManualBus, SettingKind};
 use wireskein_view::run::{RunColumn, RunStatus};
 use wireskein_view::time::{TimeBase, fmt_freq};
@@ -45,92 +45,115 @@ pub fn nothing_open(ui: &mut egui::Ui, cx: &mut Ctx) {
         .request_repaint_after(std::time::Duration::from_secs_f64(wireskein_view::capture::RELIST_S));
     let v = wireskein_view::start::start_view(cx.s, &cx.u.recent);
     let pal = cx.u.pal;
+    let key = |cx: &Ctx, id: &str| {
+        cx.s.keymap
+            .keys_of(id)
+            .first()
+            .map(|k| k.to_string())
+            .unwrap_or_default()
+    };
     egui::ScrollArea::vertical().id_salt("start").show(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space(32.0);
+            ui.set_max_width(520.0);
+            ui.add_space(14.0);
             ui.heading(tr(cx, "start.title"));
-            ui.add_space(12.0);
-            let big = |ui: &mut egui::Ui, text: String| {
-                ui.add_sized([280.0, 34.0], egui::Button::new(RichText::new(text).size(16.0)))
+            ui.add_space(8.0);
+            // one press from the start to a capture, with what the band above shows
+            let capturing = cx.s.capture.capturing();
+            let go = format!("● {}  {}", tr(cx, "quick.capture"), key(cx, "capture.start"));
+            let b = crate::look::go_button(&go, &pal).min_size(egui::vec2(ui.available_width(), 46.0));
+            let r = ui.add_enabled(!capturing, b);
+            read_as(
+                ui,
+                &r,
+                format!("{} ({})", tr(cx, "start.new"), key(cx, "capture.start")),
+            );
+            if r.clicked() {
+                crate::ribbon::capture_now(cx);
+            }
+            let q = cx.s.quick();
+            let with: Vec<String> = q
+                .iter()
+                .map(|q| match q.kind {
+                    wireskein_view::quick::QuickKind::Device | wireskein_view::quick::QuickKind::How => q.value.clone(),
+                    _ => format!("{} {}", q.name, q.value),
+                })
+                .collect();
+            let said = if cx.s.quick_ready() {
+                wireskein_view::plan::fill(tr(cx, "start.with"), &[("what", with.join(" · "))])
+            } else {
+                tr(cx, "start.choose_device").to_string()
             };
-            let new = format!("● {}  (F5)", tr(cx, "start.new"));
-            if big(ui, new).clicked() {
-                cx.run(Command::NewCapture {
-                    source: None,
-                    preset: None,
-                });
-            }
-            let open = format!("{}  (Ctrl+O)", tr(cx, "start.open"));
-            if big(ui, open).clicked()
-                && let Some(c) = cx.s.command_for("app.open")
-            {
-                cx.run(c);
-            }
-            if big(ui, tr(cx, "start.demo").to_string())
-                .on_hover_text(tr(cx, "start.demo_hint"))
-                .clicked()
-            {
-                cx.run(Command::Capture(wireskein_view::capture::CaptureCmd::Demo));
-            }
+            ui.add(egui::Label::new(RichText::new(said).color(pal.dim)).wrap());
             if let Some(why) = &v.unavailable {
                 ui.label(RichText::new(why).color(pal.dim).small());
             }
-        });
-        ui.add_space(16.0);
-        ui.columns(3, |c| {
-            // the devices connected
-            c[0].horizontal(|ui| {
-                ui.strong(tr(cx, "start.devices"));
-                if v.listing {
-                    ui.spinner();
+            ui.add_space(6.0);
+            ui.columns(2, |c| {
+                let open = format!("{}  {}", tr(cx, "start.open"), key(cx, "app.open"));
+                let b = egui::Button::new(open).min_size(egui::vec2(c[0].available_width(), 30.0));
+                if c[0].add(b).clicked()
+                    && let Some(cmd) = cx.s.command_for("app.open")
+                {
+                    cx.run(cmd);
+                }
+                let b = egui::Button::new(tr(cx, "start.demo")).min_size(egui::vec2(c[1].available_width(), 30.0));
+                if c[1].add(b).on_hover_text(tr(cx, "start.demo_hint")).clicked() {
+                    cx.run(Command::Capture(wireskein_view::capture::CaptureCmd::Demo));
                 }
             });
-            if v.devices.is_empty() {
-                c[0].label(RichText::new(tr(cx, "start.no_devices")).color(pal.dim));
-            }
-            for d in &v.devices {
-                let text = if d.detail.is_empty() {
-                    d.label.clone()
-                } else {
-                    format!("{}\n{}", d.label, d.detail)
-                };
-                if c[0].button(text).on_hover_text(&d.source).clicked() {
-                    cx.run(Command::NewCapture {
-                        source: Some(d.source.clone()),
-                        preset: None,
-                    });
+            ui.add_space(10.0);
+            ui.columns(3, |c| {
+                // the files opened lately
+                c[0].strong(tr(cx, "start.recent"));
+                if v.recent.is_empty() {
+                    c[0].label(RichText::new(tr(cx, "start.no_recent")).color(pal.dim));
                 }
-            }
-            for (kind, e) in &v.failures {
-                c[0].label(RichText::new(format!("{kind}: {e}")).color(pal.dim).small());
-            }
-            // the files opened lately
-            c[1].strong(tr(cx, "start.recent"));
-            if v.recent.is_empty() {
-                c[1].label(RichText::new(tr(cx, "start.no_recent")).color(pal.dim));
-            }
-            for p in v.recent.iter().take(8) {
-                let name = std::path::Path::new(p)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or(p.clone());
-                if c[1].link(name).on_hover_text(p).clicked() {
-                    cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+                for p in v.recent.iter().take(8) {
+                    let name = std::path::Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or(p.clone());
+                    if c[0].link(name).on_hover_text(p).clicked() {
+                        cx.t.prompt = Some(crate::app::Prompt::Open { path: p.clone() });
+                    }
                 }
-            }
-            // the presets kept
-            c[2].strong(tr(cx, "start.presets"));
-            if v.presets.is_empty() {
-                c[2].label(RichText::new(tr(cx, "start.no_presets")).color(pal.dim));
-            }
-            for name in &v.presets {
-                if c[2].link(name).clicked() {
-                    cx.run(Command::NewCapture {
-                        source: None,
-                        preset: Some(name.clone()),
-                    });
+                // the devices connected
+                c[1].horizontal(|ui| {
+                    ui.strong(tr(cx, "start.devices"));
+                    if v.listing {
+                        ui.spinner();
+                    }
+                });
+                if v.devices.is_empty() {
+                    c[1].label(RichText::new(tr(cx, "start.no_devices")).color(pal.dim));
                 }
-            }
+                for d in &v.devices {
+                    let r = c[1].link(&d.label).on_hover_text(format!("{}\n{}", d.detail, d.source));
+                    if r.clicked() {
+                        cx.run(Command::NewCapture {
+                            source: Some(d.source.clone()),
+                            preset: None,
+                        });
+                    }
+                }
+                for (kind, e) in &v.failures {
+                    c[1].label(RichText::new(format!("{kind}: {e}")).color(pal.dim).small());
+                }
+                // the presets kept
+                c[2].strong(tr(cx, "start.presets"));
+                if v.presets.is_empty() {
+                    c[2].label(RichText::new(tr(cx, "start.no_presets")).color(pal.dim));
+                }
+                for name in &v.presets {
+                    if c[2].link(name).clicked() {
+                        cx.run(Command::NewCapture {
+                            source: None,
+                            preset: Some(name.clone()),
+                        });
+                    }
+                }
+            });
         });
     });
 }
@@ -284,8 +307,8 @@ pub fn measure(ui: &mut egui::Ui, cx: &mut Ctx) {
 pub fn panel(ui: &mut egui::Ui, cx: &mut Ctx, tab: &Tab) {
     match tab {
         Tab::Markers => markers(ui, cx),
-        Tab::Channels => channels(ui, cx),
-        Tab::Buses => buses(ui, cx),
+        Tab::Channels => crate::chantab::channels(ui, cx),
+        Tab::Buses => crate::chantab::buses(ui, cx),
         Tab::Search => search(ui, cx),
         Tab::Jobs => jobs(ui, cx),
         Tab::Recording => recording(ui, cx),
@@ -872,160 +895,30 @@ fn markers(ui: &mut egui::Ui, cx: &mut Ctx) {
 /// "Channels": a row for each, in the waveform's order - shown or not, its colour, its name with the role found -
 /// dragged by its handle to its place; a click chooses it (its details: its name, colour, scale), Ctrl+click several,
 /// moved, grouped or read as a bus together. Under them how the decoded values are shown.
-fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
-    use crate::look;
-    let pal = cx.u.pal;
-    look::title(ui, tr(cx, "side.channels"));
+/// What the channels' table has no column for, under it: the value lanes made of several lines (their radix),
+/// the groups (folded or not), a math line added.
+pub(crate) fn channels_more(ui: &mut egui::Ui, cx: &mut Ctx) {
     if cx.s.doc.is_none() {
-        look::hint(ui, &pal, tr(cx, "doc.none"));
         return;
     }
     let mut cmds = vec![];
     let layout = cx.s.layout.clone();
-    let picked = cx.s.picked.clone();
-    look::hint(ui, &pal, tr(cx, "channels.hint"));
-    ui.add_space(4.0);
-    // a row dragged by its handle and dropped on another: before it (the upper half) or after it (the lower);
-    // a picked line takes the other picked lines with it
-    let mut drop: Option<(RowKey, Option<RowKey>)> = None;
-    let chosen = cx.s.subject();
-    for (i, row) in layout.order.iter().enumerate() {
-        let line = ui.push_id(i, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                let handle = ui
-                    .add(egui::Label::new(RichText::new("↕").color(pal.dim)).sense(egui::Sense::drag()))
-                    .on_hover_text(tr(cx, "ui.drag_row"));
-                handle.dnd_set_drag_payload(row.clone());
-                match row {
-                    RowKey::Channel(k) => {
-                        let Some(c) = layout.style(k) else { return };
-                        let mut shown = !c.hidden;
-                        let r = ui.checkbox(&mut shown, "").on_hover_text(tr(cx, "ui.shown"));
-                        read_as(ui, &r, format!("{} {k}", tr(cx, "ui.shown")));
-                        if r.changed() {
-                            cmds.push(Command::HideChannel {
-                                key: k.clone(),
-                                hidden: !shown,
-                            });
-                        }
-                        let name = c.shown_name();
-                        let roles =
-                            cx.s.analysis()
-                                .map(|a| wireskein_view::lane_info::roles_of(a, k))
-                                .unwrap_or_default();
-                        let tag = wireskein_view::lane_info::tag(&roles, name);
-                        let on = chosen == wireskein_view::detail::Subject::Channel(k.clone());
-                        let r = look::Item {
-                            on: on || picked.len() > 1 && picked.contains(k),
-                            dot: Some(rgba(c.color)),
-                            bar: true,
-                            name,
-                            value: tag.trim_matches(['(', ')']),
-                            ..Default::default()
-                        }
-                        .show(ui, &pal);
-                        if r.clicked() {
-                            let mut keys = vec![];
-                            if ui.input(|i| i.modifiers.command) {
-                                keys = picked.clone();
-                                keys.retain(|x| x != k);
-                                if !picked.contains(k) {
-                                    keys.push(k.clone());
-                                }
-                            } else {
-                                keys.push(k.clone());
-                            }
-                            cmds.push(Command::PickChannels { keys });
+    for b in &layout.buses {
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(format!("▣ {} [{}]", b.name, b.lines.join(" "))).truncate());
+            let r = egui::ComboBox::from_id_salt(("bus-radix", b.id.0))
+                .selected_text(tr(cx, b.radix.text_key()))
+                .width(60.0)
+                .show_ui(ui, |ui| {
+                    for r in Radix::ALL {
+                        if ui.selectable_label(b.radix == r, tr(cx, r.text_key())).clicked() {
+                            cmds.push(Command::SetBusRadix { id: b.id, radix: r });
                         }
                     }
-                    RowKey::Bus(id) => {
-                        let Some(b) = layout.bus(*id) else { return };
-                        ui.add(egui::Label::new(format!("▣ {} [{}]", b.name, b.lines.join(" "))).truncate());
-                        let r = egui::ComboBox::from_id_salt(("bus-radix", id.0))
-                            .selected_text(tr(cx, b.radix.text_key()))
-                            .width(60.0)
-                            .show_ui(ui, |ui| {
-                                for r in Radix::ALL {
-                                    if ui.selectable_label(b.radix == r, tr(cx, r.text_key())).clicked() {
-                                        cmds.push(Command::SetBusRadix { id: *id, radix: r });
-                                    }
-                                }
-                            });
-                        read_as(ui, &r.response, tr(cx, "ui.radix"));
-                        if ui.small_button("×").on_hover_text(tr(cx, "ui.remove")).clicked() {
-                            cmds.push(Command::RemoveBus(*id));
-                        }
-                    }
-                }
-            })
-            .response
-        });
-        let r = line.inner;
-        if let (Some(_), Some(p)) = (r.dnd_hover_payload::<RowKey>(), ui.ctx().pointer_interact_pos()) {
-            let upper = p.y < r.rect.center().y;
-            let y = if upper { r.rect.top() } else { r.rect.bottom() };
-            ui.painter()
-                .hline(r.rect.x_range(), y, egui::Stroke::new(2.0, pal.accent));
-            if let Some(dragged) = r.dnd_release_payload::<RowKey>() {
-                let before = if upper {
-                    Some(row.clone())
-                } else {
-                    layout.order.get(i + 1).cloned()
-                };
-                drop = Some(((*dragged).clone(), before));
-            }
-        }
-    }
-    if let Some((dragged, before)) = drop {
-        let rows = match &dragged {
-            RowKey::Channel(k) if picked.contains(k) => picked.iter().map(|k| RowKey::Channel(k.clone())).collect(),
-            _ => vec![dragged],
-        };
-        cmds.push(Command::MoveRowsBefore { rows, before });
-    }
-    if !picked.is_empty() {
-        look::section(ui, &pal, tr(cx, "ui.picked"));
-        ui.label(picked.join(", "));
-        ui.horizontal_wrapped(|ui| {
-            // the picked lines moved together, a place at a time
-            for (up, glyph, tip) in [(true, "▲", "ui.picked_up"), (false, "▼", "ui.picked_down")] {
-                let r = ui.button(glyph).on_hover_text(tr(cx, tip));
-                read_as(ui, &r, tr(cx, tip));
-                if r.clicked() {
-                    cmds.push(Command::MoveChannels {
-                        keys: picked.clone(),
-                        up,
-                    });
-                }
-            }
-            if ui.button(tr(cx, "ui.make_group")).clicked() {
-                cmds.push(Command::AddGroup {
-                    name: format!("{} {}", tr(cx, "ui.group"), layout.groups.len() + 1),
-                    members: picked.clone(),
                 });
-            }
-            if ui
-                .button(tr(cx, "ui.make_bus"))
-                .on_hover_text(tr(cx, "channels.make_bus_tip"))
-                .clicked()
-            {
-                cmds.push(Command::AddBus {
-                    name: format!("{} {}", tr(cx, "ui.bus"), layout.buses.len() + 1),
-                    lines: picked.clone(),
-                    radix: layout.radix,
-                });
-            }
-            // the picked lines are one bus: a hint, the part read again
-            if picked.len() > 1
-                && ui
-                    .button(tr(cx, "ui.one_bus"))
-                    .on_hover_text(tr(cx, "ui.one_bus_tip"))
-                    .clicked()
-            {
-                let mut lines = picked.clone();
-                lines.sort();
-                cmds.push(Command::AddHint(wireskein_view::hints::Hint::Group { lines }));
+            read_as(ui, &r.response, tr(cx, "ui.radix"));
+            if ui.small_button("×").on_hover_text(tr(cx, "ui.remove")).clicked() {
+                cmds.push(Command::RemoveBus(b.id));
             }
         });
     }
@@ -1090,54 +983,6 @@ fn channels(ui: &mut egui::Ui, cx: &mut Ctx) {
             }
         });
     }
-    look::section(ui, &pal, tr(cx, "channels.values"));
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.ann_layers"));
-        let mut n = layout.ann_layers;
-        let r = ui.add(egui::DragValue::new(&mut n).range(0..=8));
-        read_as(ui, &r, tr(cx, "ui.ann_layers"));
-        if r.changed() {
-            cmds.push(Command::SetAnnLayers(n));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.radix"));
-        let r = egui::ComboBox::from_id_salt("values-radix")
-            .selected_text(tr(cx, layout.radix.text_key()))
-            .width(80.0)
-            .show_ui(ui, |ui| {
-                for r in Radix::ALL {
-                    if ui.selectable_label(layout.radix == r, tr(cx, r.text_key())).clicked() {
-                        cmds.push(Command::SetRadix(r));
-                    }
-                }
-            });
-        read_as(ui, &r.response, tr(cx, "ui.radix"));
-    });
-    // the lines as CSV at a row every so often: typed, sent when the field is left
-    ui.horizontal(|ui| {
-        ui.label(tr(cx, "ui.csv_every"));
-        let gid = egui::Id::unique("csv-every");
-        let cur = cx.s.csv_every.map(wireskein_view::time::fmt_time).unwrap_or_default();
-        let mut text: String = ui.data(|d| d.get_temp(gid)).unwrap_or_else(|| cur.clone());
-        let r = ui
-            .add(
-                egui::TextEdit::singleline(&mut text)
-                    .hint_text("1 ms")
-                    .desired_width(72.0),
-            )
-            .on_hover_text(tr(cx, "ui.csv_every_hint"));
-        read_as(ui, &r, tr(cx, "ui.csv_every"));
-        if r.changed() {
-            ui.data_mut(|d| d.insert_temp(gid, text.clone()));
-        }
-        if r.lost_focus() {
-            ui.data_mut(|d| d.remove::<String>(gid));
-            if text.trim() != cur {
-                cmds.push(Command::SetCsvEvery { every: text });
-            }
-        }
-    });
     for c in cmds {
         cx.run(c);
     }
@@ -1299,19 +1144,6 @@ pub(crate) fn channel_fields(ui: &mut egui::Ui, cx: &mut Ctx, k: &str) {
 }
 
 /// The buses found alone (a dock's "Buses found", the automation API's `panel=claims`): as in the results.
-fn buses(ui: &mut egui::Ui, cx: &mut Ctx) {
-    if cx.s.doc.is_none() {
-        ui.label(tr(cx, "doc.none"));
-        return;
-    }
-    let r = wireskein_view::results::Results::of(cx.s);
-    let mut cmds = vec![];
-    crate::summary::buses(ui, cx, &r, &mut cmds);
-    for c in cmds {
-        cx.run(c);
-    }
-}
-
 /// The compared recording's claims (its analysis, a job of its own): read only, but shown on the waveform or not.
 pub(crate) fn reference_claims(ui: &mut egui::Ui, cx: &mut Ctx) {
     let pal = cx.u.pal;
