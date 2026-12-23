@@ -6,7 +6,8 @@
 // the waveform tools (the measurements table, every period, a pattern, a span typed) and the tabs (a second
 // recording in a tab of its own, switched, a tab closed through the question about a marker not saved), a
 // measurement's limit with its failures gone through, the delay between two lines with a limit, a pattern in two
-// stages, a tab renamed and dragged, times
+// stages, a tab renamed and dragged, the screen of docs/design.md §6 (the ribbon, the line of results, the lists
+// below, a narrow window and a phone's width), times
 // the core worker's longest job step on a made-up 1e8, and fails on any error in the page's console, a page error,
 // or a waveform that did not draw. With a Python that has wireskein, the app served by `wireskein gui` too: a marker
 // and a note saved back into a temporary copy of a recording (read back with Python), a run opened with the
@@ -152,6 +153,16 @@ async function until(f, ms = 15000) {
     await pause(200);
   }
 }
+/** A menu of the line at the top opened: "Menu", then the one of this key ("menu.view") unfolded in it. */
+async function openMenu(page, key) {
+  await page.evaluate(() => document.querySelector('.menu-pop') ?? document.querySelector('.top [data-menu="all"]').click());
+  await until(() => page.evaluate(() => !!document.querySelector('.menu-pop')));
+  await page.evaluate((k) => {
+    const b = document.querySelector(`.menu-pop [data-menu="${k}"]`);
+    if (b?.getAttribute('aria-expanded') !== 'true') b?.click();
+  }, key);
+  return until(() => page.evaluate((k) => document.querySelector(`.menu-pop [data-menu="${k}"]`)?.getAttribute('aria-expanded') === 'true', key));
+}
 function check(ok, what) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) problems.push(what);
@@ -261,7 +272,7 @@ function check(ok, what) {
   // they were
   const sizes = () =>
     page.evaluate(() => {
-      const b = [...document.querySelectorAll('.side button:not(.item), .under-body button')].find((x) => x.offsetParent);
+      const b = [...document.querySelectorAll('.under-head button, .under-body button')].find((x) => x.offsetParent);
       const row = [...document.querySelectorAll('.lrow')].find((x) => x.offsetParent);
       return {
         touch: 'touch' in document.documentElement.dataset,
@@ -298,10 +309,10 @@ function check(ok, what) {
   await pause(200);
   await page.keyboard.press('Enter');
   // Japanese, from the core's catalogue
-  await page.evaluate(() => document.querySelector('.rail [data-side="settings"]').click());
-  check(await until(() => page.evaluate(() => !!document.querySelector('.settings [data-page="keys"]'))), 'settings: opened by the bar on the left');
+  await page.evaluate(() => document.querySelector('.top [data-open-settings]').click());
+  check(await until(() => page.evaluate(() => !!document.querySelector('.settings [data-page="keys"]'))), 'settings: opened from the line at the top');
   await page.select('select[data-lang]', 'ja');
-  const tabText = () => page.evaluate(() => [...document.querySelectorAll('.rail button, .under-tabs button')].map((t) => t.textContent).join('|'));
+  const tabText = () => page.evaluate(() => [...document.querySelectorAll('.rtab, .top [data-open-settings], .under-tabs button')].map((t) => t.textContent).join('|'));
   await until(async () => (await tabText()).includes('設定'));
   const tabs = await tabText();
   check(tabs.includes('取り込み') && tabs.includes('設定'), `synth: the screen in Japanese (${tabs})`);
@@ -317,7 +328,8 @@ function check(ok, what) {
   // a digital line made from the analog one by a threshold with hysteresis, typed in the channels panel: its row and
   // lane, kept in the layout; let go again
   await page.evaluate(() => window.__wsk.showPanel('channels'));
-  // (a channel's fields are in its details: it is chosen in the side)
+  // (a channel's fields are in its details, shown for a channel when asked for: it is chosen under the table)
+  await page.evaluate(() => window.__wsk.showPanel('detail'));
   const chooseChannel = (k) =>
     until(() =>
       page.evaluate((k) => {
@@ -934,10 +946,15 @@ function check(ok, what) {
   const page = await open('?file=files/uart_truth/uart_C_baud_offset.wireskein&gpu=webgl2&lang=en', 'steer');
   const nClaims = () => page.evaluate(() => window.__wsk.state()?.claims?.claims?.length ?? -1);
   check((await until(async () => (await nClaims()) > 0)) > 0, 'steer: the UART is read');
-  // the summary of the results brought forward on opening: its document, the bus a row; clicked, its first item
-  // chosen
+  // the line of results says how it went on opening: its headline, the bus a chip; all of it dropped below the
+  // band when asked for: its document, the bus a row; clicked, its first item chosen
+  const chips = await until(() => page.evaluate(() => document.querySelectorAll('[data-result-line] [data-line-bus]').length));
+  check(chips > 0 && (await page.evaluate(() => !!document.querySelector('[data-result-line] [data-headline]')?.textContent.trim())), `line: its headline, the bus a chip (${chips})`);
+  check(await page.evaluate(() => !document.querySelector('.summary') && window.__wsk.state().screen.bottom === 'results'), 'line: the results\' list below in front, nothing dropped by itself');
+  await page.evaluate(() => window.__wsk.showPanel('summary'));
+  check(await until(() => page.evaluate(() => !!document.querySelector('.rdrop[data-drop="summary"]') && window.__wsk.state().screen.tab === 'analysis')), 'summary: dropped below the Analysis tab\'s band');
   const busRows = await until(() => page.evaluate(() => document.querySelectorAll('.summary [data-bus-row]').length));
-  check(busRows > 0, `summary: in front, the bus a row (${busRows})`);
+  check(busRows > 0, `summary: the bus a row (${busRows})`);
   check(await page.evaluate(() => window.__wsk.state()?.summary?.doc?.format === 'wireskein-summary/1'), 'summary: its document');
   check(
     await page.evaluate(() => !!document.querySelector('.summary .headline')?.textContent && document.querySelectorAll('.summary .summary-row[data-section="recording"]').length > 0),
@@ -1011,8 +1028,14 @@ function check(ok, what) {
 {
   const page = await open('?gpu=webgl2&lang=en', 'start', null, false);
   check(await until(() => page.evaluate(() => !!document.querySelector('[data-start] button[data-start-demo]'))), 'start: the start screen');
+  check(await page.evaluate(() => !!document.querySelector('[data-start] [data-start-new]') && !!document.querySelector('[data-start-said]')?.textContent.trim()), 'start: one Capture, what it needs first said under it');
   await page.evaluate(() => document.querySelector('button[data-start-demo]').click());
-  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.setup?.device && !!document.querySelector('[data-setup] [data-setup-how]'))), 'start: the demo open in the capture side');
+  check(await until(() => page.evaluate(() => !!window.__wsk.state()?.setup?.device && window.__wsk.state()?.quick_ready)), 'start: the demo open, ready to capture');
+  const said = await page.evaluate(() => [document.querySelector('[data-start-said]')?.textContent ?? '', document.querySelector('[data-band="capture"] [data-field="device"]')?.textContent ?? '']);
+  check(/demo/i.test(said[0]) && /demo/i.test(said[1]), `start: what it captures with said under Capture and on the band (${said[0]})`);
+  // the capture's settings in full, dropped below the band from "More"
+  await page.evaluate(() => document.querySelector('[data-band="capture"] [data-open="capture"]')?.click());
+  check(await until(() => page.evaluate(() => !!document.querySelector('.rdrop[data-drop="capture"] [data-setup] [data-setup-how]'))), 'start: the settings in full dropped below the band');
   // nothing is asked for first: no bus given, the channels by the device's own names, the optional part folded
   check(await page.evaluate(() => !document.querySelector('[data-setup] [data-plan-bus]') && !document.querySelector('[data-folded="optional"]').open && window.__wsk.state().setup.lines.every((l) => l.name === l.id)), 'start: no bus and no name given at first');
   const rate = await page.evaluate(() => window.__wsk.state()?.setup?.rate_hz);
@@ -1047,8 +1070,8 @@ function check(ok, what) {
 }
 
 // 2d. the panels moved freely ("Fixed arrangement" off): an arrangement kept by the app before this screen opens as it
-// was, one that cannot be read gives the dock as the screen is, and back to the fixed one; the side by the bar on the
-// left, pressed again: folded
+// was, the ribbon over it (a panel a group asks for is the dock's), one that cannot be read gives the dock as the
+// screen is, and back to the fixed one; a panel dropped below the band, its item pressed again: gone
 {
   const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'arrange');
   const S = (f, ...a) => page.evaluate(f, ...a);
@@ -1066,9 +1089,9 @@ function check(ok, what) {
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true', { timeout: timeoutS * 1000, polling: 200 });
   const pick = async (sel) => {
-    await S(() => document.querySelector('.pop') ?? document.querySelector('[data-menu="menu.view"]').click());
-    await until(() => S(() => !!document.querySelector('.pop')));
-    if (!(await S((q) => !!document.querySelector(q), sel))) await S(() => [...document.querySelectorAll('.pop .mitem[aria-expanded]')].pop().click());
+    await openMenu(page, 'menu.view');
+    // (the arrangements: the last menu within View)
+    if (!(await S((q) => !!document.querySelector(q), sel))) await S(() => [...document.querySelectorAll('.menu-pop .mitem.deep[aria-expanded]')].pop().click());
     return until(() => S((q) => (document.querySelector(q)?.click(), !!document.querySelector(q) || !document.querySelector('.pop')), sel));
   };
   const tabs = () => S(() => [...document.querySelectorAll('.dock .dv-default-tab')].map((e) => e.textContent));
@@ -1077,8 +1100,13 @@ function check(ok, what) {
   check(!!t0, `arrange: one kept before opens in the dock (${t0 || (await tabs())})`);
   check(await until(async () => (await colours(page)) > 4), 'arrange: its waveform drawn');
   if (shots) await page.screenshot({ path: path.join(shots, 'smoke-dock.png') });
-  await S(() => document.querySelector('.rail [data-side="channels"]').click());
-  check(await until(() => S(() => !!document.querySelector('.dock .channels .crow'))), 'arrange: a side by the bar on the left, a panel of the dock');
+  check(await S(() => !!document.querySelector('.under-cover > .ribbon') && !document.querySelector('.rline-bar')), 'arrange: the ribbon over the dock');
+  await S(() => document.querySelector('[data-rtab="tools"]').click());
+  await until(() => S(() => !!document.querySelector('[data-band="tools"] [data-open="search"]')));
+  await S(() => document.querySelector('[data-band="tools"] [data-open="search"]').click());
+  check(await until(async () => (await tabs()).length === 6 && (await S(() => !!document.querySelector('.dock [data-search], .dock input')))), `arrange: a panel the band asks for is the dock's (${await tabs()})`);
+  await S(() => window.__wsk.showPanel('channels'));
+  check(await until(() => S(() => !!document.querySelector('.dock [data-chan-table] tr[data-chan-row]') && !!document.querySelector('.dock .channels .crow'))), 'arrange: the channels\' table a panel of the dock');
   for (const k of ['gone', 'broken']) {
     await pick(`[data-arrange="${k}"]`);
     check(await until(async () => (await tabs()).length >= 4 && (await S(() => !!document.querySelector('.dock .canvas-box')))), `arrange: "${k}" leaves a dock that works (${await tabs()})`);
@@ -1086,10 +1114,120 @@ function check(ok, what) {
   await pick('.pop [data-fixed]');
   check(await until(() => S(() => !document.querySelector('.dock') && !!document.querySelector('.arranged .canvas-box'))), 'arrange: fixed again');
   check(await until(async () => (await colours(page)) > 4), 'arrange: the waveform drawn again');
-  await S(() => document.querySelector('.rail [data-side="find"]').click());
-  check(await until(() => S(() => !!document.querySelector('aside.side [data-panel="search"]') || document.querySelector('aside.side .pad')?.dataset.panel === 'search')), 'arrange: Find beside the bar');
-  await S(() => document.querySelector('.rail [data-side="find"]').click());
-  check(await until(() => S(() => !document.querySelector('aside.side'))), 'arrange: pressed again, its side folded away');
+  await S(() => document.querySelector('[data-rtab="tools"]').click());
+  await until(() => S(() => !!document.querySelector('[data-band="tools"] [data-open="search"]')));
+  await S(() => document.querySelector('[data-band="tools"] [data-open="search"]').click());
+  check(await until(() => S(() => !!document.querySelector('.rdrop[data-drop="search"] [data-panel="search"]'))), 'arrange: Find dropped below the band');
+  await S(() => document.querySelector('[data-band="tools"] [data-open="search"]').click());
+  check(await until(() => S(() => !document.querySelector('.rdrop'))), 'arrange: pressed again, gone');
+  await page.close();
+}
+
+// 2e. the screen of docs/design.md §6: the ribbon's tabs and its band (folded: a tab drops it for the moment), the
+// line of results, the lists below (the channels' table with its rows ticked and changed together, the buses' table,
+// folded), a lane's eye, a window too narrow for the band (groups folded to buttons, the rest under »), and a
+// phone's width (every group a button that opens a sheet from below); nothing wider than the window
+{
+  const page = await open('?file=files/examples/mixed-1.wireskein&gpu=webgl2&lang=en', 'screen');
+  const S = (f, ...a) => page.evaluate(f, ...a);
+  const screen = () => S(() => window.__wsk.state().screen);
+  const press = (sel) => S((q) => (document.querySelector(q)?.click(), !!document.querySelector(q)), sel);
+  const fitsWindow = () => S(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll('.top, .ribbon, .rline-bar, .under-head, .status')].every((e) => e.getBoundingClientRect().right <= window.innerWidth + 1));
+  check(await until(async () => (await colours(page)) > 4), 'screen: the waveform is drawn');
+  const tabs = await S(() => [...document.querySelectorAll('.ribbon [data-rtab]')].map((e) => e.dataset.rtab));
+  check(tabs.join() === 'capture,channels,analysis,tools,view', `screen: the ribbon's five tabs (${tabs})`);
+  check(await S(() => !document.querySelector('.rail') && !document.querySelector('aside.side') && !!document.querySelector('.top [data-menu="all"]') && !!document.querySelector('.top nav.tabs') && !!document.querySelector('.top [data-capture]')), 'screen: no bar at the left; Menu, the recordings and Capture on the line at the top');
+  const summary = await S(() => document.querySelector('.top [data-capture-summary]')?.getAttribute('aria-label') ?? '');
+  check(/^Capture: /.test(summary), `screen: what the next capture takes, on the line at the top (${summary})`);
+  await press('[data-rtab="view"]');
+  check(await until(async () => (await screen()).tab === 'view' && (await S(() => !!document.querySelector('[data-band="view"] [data-field="radix"]')))), 'ribbon: a tab pressed shows its band');
+  // a field of the band sends the core's command: the radix
+  await S(() => [...document.querySelectorAll('[data-band="view"] [data-field="radix"] [data-choice]')].find((b) => !b.classList.contains('on'))?.click());
+  await S(() => document.querySelector('[data-band="view"] [data-field-open="radix"]')?.click());
+  await until(() => S(() => !!document.querySelector('.field-pop [data-choice]') || window.__wsk.state().layout.radix !== 'Hex'), 3000);
+  await S(() => [...document.querySelectorAll('.field-pop [data-choice]')].find((b) => b.getAttribute('aria-pressed') !== 'true')?.click());
+  check(await until(() => S(() => window.__wsk.state().layout.radix !== 'Hex')), 'ribbon: a field\'s choice is the core\'s command (the radix)');
+  await S(() => window.__wsk.cmd({ SetRadix: 'Hex' }));
+  // folded: only the tabs; a tab drops the band over the waveform for the moment, a press elsewhere takes it away
+  await press('[data-ribbon-fold]');
+  check(await until(async () => (await screen()).folded && (await S(() => !document.querySelector('.band')))), 'ribbon: folded to its tabs');
+  await press('[data-rtab="tools"]');
+  check(await until(() => S(() => !!document.querySelector('.band-wrap.popped [data-band="tools"]'))), 'ribbon: folded, a tab drops its band for the moment');
+  {
+    const r = await (await page.$('.canvas-box')).boundingBox();
+    await page.mouse.click(r.x + r.width * 0.7, r.y + r.height * 0.8);
+  }
+  check(await until(() => S(() => !document.querySelector('.band'))), 'ribbon: a press elsewhere takes the band away');
+  await press('[data-ribbon-fold]');
+  check(await until(async () => !(await screen()).folded && (await S(() => !!document.querySelector('.band')))), 'ribbon: open again');
+  // the line of results: the headline, the buses as chips, Add a bus and Analyze again
+  await until(() => S(() => !window.__wsk.state().busy && document.querySelectorAll('[data-line-bus]').length > 0));
+  const line = await S(() => ({ head: document.querySelector('[data-result-line] [data-headline]')?.textContent.trim() ?? '', buses: document.querySelectorAll('[data-line-bus]').length, add: !!document.querySelector('[data-line-add]'), again: !!document.querySelector('[data-line-again]') }));
+  check(!!line.head && line.buses > 0 && line.add && line.again, `line: the headline, the buses, Add a bus, Analyze again (${JSON.stringify(line)})`);
+  await press('[data-line-bus]');
+  check(await until(() => S(() => { const s = window.__wsk.state().detail?.subject; return !!s && typeof s === 'object' && ('Bus' in s || 'Item' in s); })), 'line: a bus pressed is chosen');
+  check(await until(() => S(() => !!document.querySelector('.under > aside.details .detail'))), 'lists: what is chosen at their right');
+  // the lists below: the channels' table, two rows ticked changed together, the tab of the ribbon marked
+  await press('[data-under="channels"]');
+  check(await until(async () => (await screen()).bottom === 'channels' && (await S(() => document.querySelectorAll('[data-upanel="channels"].front [data-chan-row]').length > 1))), 'lists: the channels\' table in front');
+  const keys = await S(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 2).map((e) => e.dataset.chanRow));
+  for (const k of keys) await S((k) => document.querySelector(`[data-pick="${k}"]`).click(), k);
+  check(await until(() => S(() => document.querySelector('tr.bulk')?.dataset.bulk === '2' && !!document.querySelector('[data-rtab="channels"] [data-rmark]'))), 'table: two rows ticked, the row that changes them together, the Channels tab marked');
+  await S(() => document.querySelector('tr.bulk td[data-col="shown"] input').click());
+  const hidden = (ks) => S((ks) => ks.map((k) => !!window.__wsk.state().layout.channels.find((c) => c.key === k)?.hidden), ks);
+  check(await until(async () => (await hidden(keys)).every(Boolean)), `table: both hidden by the row at the top (${await hidden(keys)})`);
+  await S(() => document.querySelector('tr.bulk td[data-col="shown"] input').click());
+  check(await until(async () => (await hidden(keys)).every((h) => !h)), 'table: both shown again');
+  await press('[data-pick-all]');
+  await until(() => S(() => window.__wsk.state().picked.length > 2));
+  await press('[data-pick-all]');
+  check(await until(() => S(() => window.__wsk.state().picked.length === 0 && !document.querySelector('tr.bulk'))), 'table: all ticked by the head, none again');
+  // a lane's eye hides it (the first lane's, at the label's right end)
+  {
+    const a = await S(() => window.__wsk.areas(1));
+    const r = await (await page.$('.canvas-box')).boundingBox();
+    const n0 = await S(() => window.__wsk.state().layout.channels.filter((c) => c.hidden).length);
+    await page.mouse.click(r.x + a.plot_l - 12, r.y + a.lanes_top + 10);
+    const hid = await until(() => S((n0) => window.__wsk.state().layout.channels.filter((c) => c.hidden).length === n0 + 1, n0), 4000);
+    check(hid && a.label_r < a.plot_l, `label: the eye hides its lane (label_r ${a.label_r}, plot_l ${a.plot_l})`);
+    await S(() => { const s = window.__wsk.state(); return window.__wsk.cmd({ EditChannels: { keys: s.layout.channels.filter((c) => c.hidden).map((c) => c.key), edit: { Shown: true } } }); });
+    check((await S(() => window.__wsk.state().lane_marks?.length ?? 0)) > 0, 'label: each lane\'s marks in the state');
+  }
+  // the buses' table; the lists folded to their head and open again
+  await press('[data-under="claims"]');
+  check(await until(() => S(() => document.querySelectorAll('[data-upanel="claims"].front [data-bus-table] tr[data-bus-row]').length > 0)), 'lists: the buses\' table in front');
+  await press('[data-under-toggle]');
+  check(await until(async () => !(await screen()).bottom_open && (await S(() => !!document.querySelector('.under.shut')))), 'lists: folded to their head');
+  await press('[data-under-toggle]');
+  check(await until(async () => (await screen()).bottom_open), 'lists: open again');
+  // a command brings a list forward here as on the desktop
+  await S(() => window.__wsk.cmd({ Screen: { Bottom: 'results' } }));
+  check(await until(() => S(() => !!document.querySelector('[data-upanel^="list-"].front'))), 'lists: one brought forward by a command');
+  check(await fitsWindow(), 'screen: nothing wider than the window (1400)');
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-screen.png') });
+  // a narrower window: the groups that do not fit are buttons of their caption and value (one opens below it), the
+  // rest under »
+  await press('[data-rtab="capture"]');
+  await page.setViewport({ width: 820, height: 800 });
+  const folded = await until(() => S(() => document.querySelectorAll('[data-band-row] [data-group-fold]').length + (document.querySelector('[data-band-more]') ? 1 : 0)), 5000);
+  check(folded > 0 && (await S(() => document.querySelector('[data-band-row]').scrollWidth <= document.querySelector('[data-band-row]').clientWidth + 1)), `ribbon: narrower, groups folded to buttons (${folded}), the band within its room`);
+  await S(() => document.querySelector('[data-band-row] [data-group-fold]')?.click());
+  check(await until(() => S(() => !!document.querySelector('.group-pop [data-group]'))), 'ribbon: a folded group opens below its button');
+  await page.keyboard.press('Escape');
+  check(await until(() => S(() => !document.querySelector('.group-pop'))), 'ribbon: closed by Escape');
+  check(await fitsWindow(), 'screen: nothing wider than the window (820)');
+  // a phone's width: every group a button, a sheet from below; the lists foldable; what is chosen one of them
+  await page.setViewport({ width: 390, height: 800 });
+  check(await until(() => S(() => !!document.querySelector('.screen.phone') && !document.querySelector('[data-band-row] > [data-group]') && document.querySelectorAll('[data-band-row] [data-group-fold]').length >= 4), 5000), 'phone: every group of the band a button');
+  const tall = await S(() => Math.min(...[...document.querySelectorAll('[data-band-row] [data-group-fold], .ribbon [data-rtab], .under-tabs button, .top [data-capture]')].map((e) => e.getBoundingClientRect().height)));
+  check(tall >= 40, `phone: what is pressed a finger's size (${tall} px at least)`);
+  await S(() => document.querySelector('[data-group-fold="how"]').click());
+  check(await until(() => S(() => !!document.querySelector('.sheet[data-sheet="how"] [data-field="how"]'))), 'phone: a group opens as a sheet from below');
+  await press('[data-sheet-close]');
+  check(await until(() => S(() => !document.querySelector('.sheet'))), 'phone: the sheet closed');
+  check(await S(() => !!document.querySelector('[data-under="detail"]') && !document.querySelector('.under > aside.details')), 'phone: what is chosen one of the lists');
+  check(await fitsWindow(), 'screen: nothing wider than the window (390)');
+  if (shots) await page.screenshot({ path: path.join(shots, 'smoke-phone.png') });
   await page.close();
 }
 
@@ -1664,7 +1802,7 @@ function check(ok, what) {
   const nm = await S(() => window.__wsk.state().markers.length);
   // (in the Edit menu)
   const inEdit = async (sel) => {
-    await S(() => document.querySelector('.pop') ?? document.querySelector('[data-menu="menu.edit"]').click());
+    await openMenu(page, 'menu.edit');
     return until(() => S((q) => document.querySelector(`${q}:not([disabled]) .grow`)?.textContent?.trim(), sel));
   };
   const undoText = await inEdit('button[data-undo]');
@@ -1722,7 +1860,7 @@ function check(ok, what) {
   const dir = tempDir('wsk-defs-');
   const sht = fs.readFileSync(path.join(here, '..', '..', 'src', 'wireskein', 'decl', 'devices', 'i2c', 'sensirion', 'sht30.toml'), 'utf8');
   fs.writeFileSync(path.join(dir, 'acme30.toml'), sht.replace('"SHT30"', '"ACME30"'));
-  await S(() => document.querySelector('.rail [data-side="settings"]').click());
+  await S(() => document.querySelector('.top [data-open-settings]').click());
   await until(() => S(() => (document.querySelector('.settings [data-page="analysis"]')?.click(), !!document.querySelector('button[data-def-files]'))));
   const [chooser] = await Promise.all([page.waitForFileChooser(), S(() => document.querySelector('button[data-def-files]').click())]);
   await chooser.accept([path.join(dir, 'acme30.toml')]);
@@ -1944,7 +2082,7 @@ if (python) {
   const at = (p) => `${u.origin}${p}${p.includes('?') ? '&' : '?'}token=${token}&gpu=webgl2&lang=en`;
   /** Saved by the File menu. */
   const save = async (page) => {
-    await page.evaluate(() => document.querySelector('[data-menu="menu.file"]').click());
+    await openMenu(page, 'menu.file');
     await until(() => page.evaluate(() => !!document.querySelector('.pop button[data-save]:not([disabled])')));
     await page.evaluate(() => document.querySelector('.pop button[data-save]')?.click());
   };

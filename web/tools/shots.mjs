@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+// Pictures of the built app's screen (dist/) in a headless Chrome (puppeteer-core, the Chrome on the machine), for a
+// look at what docs/design.md §6 says of it: the start, each tab of the ribbon, the band folded and dropped, a panel
+// dropped below the band, the line of results, the lists below (the results, the channels' table with rows ticked,
+// the buses' table, a tool), the settings, the free arrangement under the ribbon; at a desktop's width, a narrower
+// one (groups folded, the rest under ») and a phone's (every group a button, a sheet from below). With --stretch N
+// every text is N percent longer (the core's text::stretch: a language of longer words). What is wider than its
+// room, or cut without an ellipsis, is printed beside each picture's name.
+//
+//   node tools/shots.mjs OUT [--sizes 1366,900,390] [--langs en,ja] [--stretch 50] [--only start,tabs,...]
+//                            [--light] [--chrome PATH]
+//
+// WebGL2 (?gpu=webgl2): headless Chrome leaves WebGPU canvases out of its screenshots.
+
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+let out = null;
+let sizes = [1366, 900, 390];
+let langs = ['en', 'ja'];
+let stretch = 0;
+let only = null;
+let light = false;
+let chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--sizes') sizes = args[++i].split(',').map(Number);
+  else if (a === '--langs') langs = args[++i].split(',');
+  else if (a === '--stretch') stretch = Number(args[++i]);
+  else if (a === '--only') only = args[++i].split(',');
+  else if (a === '--light') light = true;
+  else if (a === '--chrome') chrome = args[++i];
+  else if (!out) out = a;
+  else {
+    console.error(`unknown argument ${a}`);
+    process.exit(2);
+  }
+}
+if (!out) {
+  console.error('usage: node tools/shots.mjs OUT [--sizes 1366,900,390] [--langs en,ja] [--stretch 50] [--only ...] [--light]');
+  process.exit(2);
+}
+if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
+  console.error('no dist/: build the app first (./build.sh)');
+  process.exit(2);
+}
+fs.mkdirSync(out, { recursive: true });
+const want = (n) => !only || only.includes(n);
+
+const port = 19000 + Math.floor(Math.random() * 900);
+const server = spawn(process.execPath, [path.join(here, 'serve.mjs'), '--port', String(port), '--files', path.join(here, '..', '..', 'tests', 'data')], { stdio: ['ignore', 'pipe', 'inherit'] });
+let browser = null;
+const end = (code) => {
+  server.kill();
+  void browser?.close().finally(() => process.exit(code));
+  if (!browser) process.exit(code);
+};
+process.on('SIGINT', () => end(130));
+process.on('SIGTERM', () => end(143));
+await new Promise((r) => server.stdout.once('data', r));
+browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run'] });
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+let found = 0;
+
+for (const size of sizes)
+  for (const lang of langs) {
+    const phone = size < 760;
+    const tag = `${size}-${lang}${stretch ? `-x${stretch}` : ''}${light ? '-light' : ''}`;
+    /** A page of the app in a context of its own (nothing kept from the one before). */
+    const open = async (q, ready) => {
+      const c = await browser.createBrowserContext();
+      const p = await c.newPage();
+      await p.setViewport(phone ? { width: size, height: 844, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { width: size, height: size >= 1600 ? 1080 : 768 });
+      p.on('console', (m) => ['error', 'warn', 'warning'].includes(m.type()) && console.log(`[${tag}] ${m.type()} ${m.text().slice(0, 300)}`));
+      p.on('pageerror', (e) => console.log(`[${tag}] PAGE ERROR ${(e.stack ?? e.message).slice(0, 600)}`));
+      await p.goto(`http://127.0.0.1:${port}/?gpu=webgl2&lang=${lang}${stretch ? `&stretch=${stretch}` : ''}${light ? '&light=1' : ''}${q}`, { waitUntil: 'load' });
+      if (ready) await p.waitForFunction('window.__ready === true && !window.__wsk.state()?.busy', { timeout: 120000, polling: 200 }).catch(() => console.log(`[${tag}] not ready: ${q}`));
+      else await p.waitForFunction('!!window.__wsk?.state?.()', { timeout: 60000, polling: 200 });
+      await pause(700);
+      return p;
+    };
+    const press = (p, sel) =>
+      p.evaluate((s) => {
+        const e = document.querySelector(s);
+        if (!e) return console.warn(`none: ${s}`);
+        e.click();
+      }, sel);
+    const core = (p, c) => p.evaluate((c) => window.__wsk.cmd(c), c);
+    const shot = async (p, n) => {
+      await pause(600);
+      // what sticks out of its room, or is cut without an ellipsis
+      const over = await p.evaluate(() => {
+        const r = [];
+        if (document.documentElement.scrollWidth > innerWidth) r.push(`page wider than the window: ${document.documentElement.scrollWidth}`);
+        for (const e of document.querySelectorAll('.top, .ribbon, .band-row, .rline-bar, .under-head, .status, .rdrop, .sheet, .pop, .prefs, aside.details, .start')) {
+          const b = e.getBoundingClientRect();
+          if (b.right > innerWidth + 1 || b.left < -1) r.push(`${e.className}: out of the window (${Math.round(b.left)}..${Math.round(b.right)})`);
+        }
+        for (const e of document.querySelectorAll('.band-row, .rdrop-body, .sheet-body, .pop, .prefs, aside.details')) if (e.scrollWidth > e.clientWidth + 1) r.push(`${e.className}: ${e.scrollWidth} > ${e.clientWidth}`);
+        for (const e of document.querySelectorAll('.top button, .ribbon button, .rline-bar button, .under-head button, .rcap, .rlabel, .sheet button, .start button, h3, h4, label')) {
+          const s = getComputedStyle(e);
+          if (e.offsetParent && !e.closest('[inert]') && e.clientWidth && e.scrollWidth > e.clientWidth + 2 && s.display !== 'inline' && s.textOverflow !== 'ellipsis' && ![...e.children].some((c) => getComputedStyle(c).textOverflow === 'ellipsis' || getComputedStyle(c).overflow === 'hidden'))
+            r.push(`cut: ${e.className} "${e.textContent.trim().slice(0, 40)}"`);
+        }
+        // the band: one group over another, or a group cut at the band's end
+        const g = [...document.querySelectorAll('[data-band-row] > *')].map((e) => e.getBoundingClientRect());
+        const row = document.querySelector('[data-band-row]')?.getBoundingClientRect();
+        if (row && !document.querySelector('.ribbon.narrow')) {
+          for (let i = 1; i < g.length; i++) if (g[i].left < g[i - 1].right - 1) r.push(`band: group ${i} over the one before`);
+          if (g.length && g[g.length - 1].right > row.right + 1) r.push('band: the last group past its end');
+        }
+        return [...new Set(r)].slice(0, 10);
+      });
+      if (over.length) {
+        found += over.length;
+        console.log(`[${n} ${tag}] ${over.join(' | ')}`);
+      }
+      await p.screenshot({ path: path.join(out, `${n}-${tag}.png`) });
+    };
+
+    // the start: one Capture; the demo open: what it captures with said, the band of Capture, the device's lines in
+    // the table below; a group opened (a list on a desktop, a sheet on a phone); a capture made
+    if (want('start')) {
+      const p = await open('', false);
+      await shot(p, 'start');
+      await press(p, '[data-start-demo]');
+      await p.waitForFunction('!!window.__wsk.state()?.quick_ready', { timeout: 30000, polling: 200 }).catch(() => console.log(`[${tag}] the demo did not open`));
+      await shot(p, 'start-demo');
+      if (phone) {
+        await press(p, '[data-group-fold="how"]');
+        await shot(p, 'start-sheet-how');
+        await press(p, '[data-sheet-close]');
+        await press(p, '[data-group-fold="lines"]');
+        await shot(p, 'start-sheet-lines');
+        await press(p, '[data-sheet-close]');
+      } else {
+        await press(p, '[data-field-open="device"]');
+        await shot(p, 'start-device-list');
+        await p.keyboard.press('Escape');
+        await press(p, '[data-band="capture"] [data-open="capture"]');
+        await shot(p, 'start-settings-dropped');
+        await press(p, '[data-drop-close]');
+      }
+      await press(p, '[data-under="channels"]');
+      await shot(p, 'start-lines-table');
+      await press(p, '.top [data-capture]');
+      await p.waitForFunction('!!window.__wsk.state()?.doc && !window.__wsk.state()?.busy', { timeout: 90000, polling: 200 }).catch(() => console.log(`[${tag}] not captured`));
+      await shot(p, 'captured');
+      await p.browserContext().close();
+    }
+
+    // a recording: each tab of the ribbon, the band folded and dropped, the menus, what drops below the band
+    if (want('tabs') || want('lists') || want('settings') || want('free')) {
+      const p = await open('&file=files/examples/mixed-1.wireskein', true);
+      if (want('tabs')) {
+        for (const tab of ['capture', 'channels', 'analysis', 'tools', 'view']) {
+          await press(p, `[data-rtab="${tab}"]`);
+          await shot(p, `tab-${tab}`);
+          // (a folded group, and what is under », opened)
+          if (!phone && (await p.$('[data-band-row] [data-group-fold]'))) {
+            await press(p, '[data-band-row] [data-group-fold]');
+            await shot(p, `tab-${tab}-group-open`);
+            await p.keyboard.press('Escape');
+          }
+          if (!phone && (await p.$('[data-band-more]'))) {
+            await press(p, '[data-band-more]');
+            await shot(p, `tab-${tab}-more`);
+            await p.keyboard.press('Escape');
+          }
+        }
+        // a channel chosen: the Channels tab marked (not switched to), then its band about the channel
+        await press(p, '[data-rtab="view"]');
+        await press(p, '[data-under="channels"]');
+        await press(p, '[data-choose]');
+        await shot(p, 'channel-chosen-tab-marked');
+        await press(p, '[data-rtab="channels"]');
+        await shot(p, 'tab-channels-one');
+        if (phone) {
+          await press(p, '[data-group-fold="basic"]');
+          await shot(p, 'sheet-basic');
+          await press(p, '[data-sheet-close]');
+        }
+        await press(p, '[data-rtab="analysis"]');
+        // (all of the results: asked as a key or the palette asks, wherever its button is folded to)
+        await p.evaluate(() => window.__wsk.showPanel('summary'));
+        await shot(p, 'dropped-results');
+        await press(p, '[data-drop-close]');
+        await press(p, '[data-ribbon-fold]');
+        await shot(p, 'ribbon-folded');
+        await press(p, '[data-rtab="tools"]');
+        await shot(p, 'ribbon-folded-band-dropped');
+        await press(p, '[data-ribbon-fold]');
+        await press(p, '.top [data-menu="all"]');
+        await press(p, '.menu-pop [data-menu="menu.view"]');
+        await shot(p, 'menu');
+        await p.keyboard.press('Escape');
+      }
+      if (want('lists')) {
+        await press(p, '[data-rtab="analysis"]');
+        await core(p, { Screen: { Bottom: 'results' } });
+        await press(p, '[data-line-bus]');
+        await shot(p, 'list-results-bus-chosen');
+        await press(p, '[data-under="channels"]');
+        await shot(p, 'list-channels');
+        for (const k of await p.evaluate(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 3).map((e) => e.dataset.chanRow))) await press(p, `[data-pick="${k}"]`);
+        await shot(p, 'list-channels-ticked');
+        await press(p, '[data-rtab="channels"]');
+        await shot(p, 'tab-channels-several');
+        await press(p, '[data-pick-all]');
+        await press(p, '[data-pick-all]');
+        await press(p, '[data-under="claims"]');
+        await shot(p, 'list-buses');
+        await press(p, '[data-under="terminal"]');
+        await shot(p, 'list-text');
+        await p.evaluate(() => window.__wsk.showPanel('stats'));
+        await shot(p, 'list-tool-stats');
+        if (phone) {
+          await press(p, '[data-under="detail"]');
+          await shot(p, 'list-chosen');
+        }
+        await press(p, '[data-under-toggle]');
+        await shot(p, 'lists-folded');
+        await press(p, '[data-under-toggle]');
+      }
+      if (want('settings')) {
+        await press(p, '.top [data-open-settings]');
+        await shot(p, 'settings');
+        for (const k of ['analysis', 'keys', 'about']) {
+          await press(p, `[data-page="${k}"]`);
+          await shot(p, `settings-${k}`);
+        }
+        await press(p, '.top [data-open-settings]');
+      }
+      if (want('free') && !phone) {
+        await press(p, '[data-rtab="view"]');
+        if (!(await p.$('[data-band="view"] [data-fixed]'))) await press(p, '[data-group-fold="arrangement"], [data-band-more]');
+        await press(p, '[data-fixed]');
+        await p.waitForFunction('!!document.querySelector(".dock .canvas-box")', { timeout: 20000, polling: 200 }).catch(() => console.log(`[${tag}] no dock`));
+        await p.keyboard.press('Escape');
+        await shot(p, 'free');
+      }
+      await p.browserContext().close();
+    }
+
+    // a capture running: the line of results says how it goes (the demo is made at once: a picture only where it
+    // is still running when taken), and a recording with losses: the problems on the line
+    if (want('problems')) {
+      const p = await open('&file=files/uart_truth/uart_C_baud_offset.wireskein', true);
+      await shot(p, 'line-uart');
+      await p.browserContext().close();
+    }
+  }
+await browser.close();
+server.kill();
+console.log(found ? `${found} things to look at (printed above)` : 'nothing out of its room');
+process.exit(0);
