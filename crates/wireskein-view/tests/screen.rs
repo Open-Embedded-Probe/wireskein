@@ -227,3 +227,122 @@ fn the_bar_s_settings_are_the_form_s() {
     cap(&mut s, K::SetLength(Length::Samples(2000)));
     assert_eq!(q(&s, QuickKind::How).value, "by hand · 1 MS/s · 2 ms");
 }
+
+/// The new screen's parts on the demo's scene, as a frontend takes them: the ribbon's bands, the tab what is chosen
+/// marks, the line of results, the channels' table changed for several rows at once, the buses' table; and the
+/// screen's state changed by commands as they are sent as JSON.
+#[test]
+fn the_ribbon_the_tables_and_the_line_of_results_follow_what_is_read() {
+    use wireskein_view::bustable::BusFrom;
+    use wireskein_view::capture::TrigMark;
+    use wireskein_view::chantable::ChanEdit;
+    use wireskein_view::ribbon::{Bottom, ItemKind, RibbonTab, ScreenCmd};
+
+    // nothing open: every band is there, the line says so, the tables say why they are empty
+    let s = session();
+    let bands = s.ribbon();
+    assert_eq!(bands.iter().map(|b| b.tab).collect::<Vec<_>>(), RibbonTab::ALL.to_vec());
+    assert!(bands.iter().all(|b| !b.groups.is_empty() && b.mark.is_none()));
+    let line = s.result_line();
+    assert!(line.facts.is_empty() && line.buses.is_empty() && line.live.is_none());
+    assert!(!line.headline.is_empty());
+    assert!(s.chan_table().rows.is_empty() && !s.chan_table().note.is_empty());
+    assert!(s.bus_table().rows.is_empty() && s.bus_table().note.is_some());
+
+    // read: the buses as chips of the line and as rows of their table, the recording's facts
+    let mut s = captured(|_| {});
+    read(&mut s);
+    let line = s.result_line();
+    assert_eq!(line.buses.len(), 4);
+    assert!(
+        line.facts.contains("100.0000 ms") && line.facts.contains("8 channels"),
+        "{}",
+        line.facts
+    );
+    let buses = s.bus_table();
+    assert_eq!(buses.rows.len(), 4);
+    assert!(
+        buses
+            .rows
+            .iter()
+            .all(|r| matches!(r.from, BusFrom::Claim(_)) && !r.roles.is_empty())
+    );
+    let table = s.chan_table();
+    assert!(!table.before_capture);
+    assert_eq!(table.rows.len(), 8);
+    assert_eq!(table.rows[1].role, "I2C SCL");
+    assert!(table.rows.iter().all(|r| r.look && r.shown && !r.picked));
+
+    // a channel chosen: the Channels tab is marked with its name, the tab shown stays
+    s.apply(Command::Choose(Subject::Channel("D1".into()))).unwrap();
+    assert_eq!(s.screen.tab, RibbonTab::Capture);
+    assert_eq!(s.ribbon_marked(), Some((RibbonTab::Channels, "D1".into())));
+    assert_eq!(s.chan_targets(), ["D1"]);
+    let band = s.band(RibbonTab::Channels);
+    assert_eq!(band.groups[0].id, "target");
+    assert!(
+        band.groups
+            .iter()
+            .flat_map(|g| &g.items)
+            .any(|i| matches!(i.kind, ItemKind::Field(_)))
+    );
+
+    // several ticked: one change goes to them all, and is undone as one
+    s.apply(Command::PickChannels {
+        keys: vec!["D3".into(), "D4".into(), "D5".into()],
+    })
+    .unwrap();
+    assert_eq!(s.ribbon_marked().map(|m| m.1), Some("3".to_string()));
+    let bulk = s.chan_bulk().unwrap();
+    assert_eq!((bulk.n, bulk.shown, bulk.height.is_some()), (3, Some(true), true));
+    assert!(bulk.role.is_none(), "the roles differ: nothing said for them all");
+    s.apply(Command::EditChannels {
+        keys: vec![],
+        edit: ChanEdit::Height(40.0),
+    })
+    .unwrap();
+    s.apply(Command::EditChannels {
+        keys: vec![],
+        edit: ChanEdit::Shown(false),
+    })
+    .unwrap();
+    let rows = s.chan_table().rows;
+    let of = |k: &str| rows.iter().find(|r| r.key == k).unwrap();
+    assert!(["D3", "D4", "D5"].iter().all(|k| of(k).height == 40.0 && !of(k).shown));
+    assert!(of("D2").shown && of("D2").height != 40.0);
+    s.apply(Command::Undo).unwrap();
+    assert!(s.chan_table().rows.iter().all(|r| r.shown));
+    // the trigger is the device's one: a mark on a line takes it from the other
+    for (line, mark) in [("D3", TrigMark::Rise), ("D5", TrigMark::Fall)] {
+        s.apply(Command::EditChannels {
+            keys: vec![line.into()],
+            edit: ChanEdit::Trigger(mark),
+        })
+        .unwrap();
+    }
+    let rows = s.chan_table().rows;
+    let marks: Vec<_> = rows
+        .iter()
+        .filter(|r| r.trigger != TrigMark::None)
+        .map(|r| (r.key.as_str(), r.trigger))
+        .collect();
+    assert_eq!(marks, [("D5", TrigMark::Fall)]);
+    assert_eq!(s.capture.trigger_mark("D5"), TrigMark::Fall);
+
+    // the screen's state by commands, as JSON carries them (the web's and the automation API's way)
+    for (c, want) in [
+        (ScreenCmd::Tab(RibbonTab::Analysis), "analysis"),
+        (ScreenCmd::Fold(true), "analysis"),
+        (ScreenCmd::Bottom(Bottom::Channels), "analysis"),
+        (ScreenCmd::BottomOpen(false), "analysis"),
+    ] {
+        let json = serde_json::to_string(&Command::Screen(c)).unwrap();
+        let back: Command = serde_json::from_str(&json).unwrap();
+        s.apply(back).unwrap();
+        assert_eq!(s.screen.tab.id(), want, "{json}");
+    }
+    assert!(s.screen.folded && !s.screen.bottom_open && s.screen.bottom == Bottom::Channels);
+    // a list asked for comes with the lists unfolded
+    s.apply(Command::Screen(ScreenCmd::Bottom(Bottom::Buses))).unwrap();
+    assert!(s.screen.bottom_open);
+}

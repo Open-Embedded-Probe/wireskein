@@ -95,12 +95,46 @@ impl Lang {
 
     /// The one of two strings written side by side, or this language's own under `key`; English when it has none.
     pub fn pick(self, key: &str, en: &'static str, ja: &'static str) -> &'static str {
-        match self {
+        let s = match self {
             Lang::En => en,
             Lang::Ja => ja,
             _ => catalogue(self).get(key).copied().unwrap_or(en),
+        };
+        match STRETCH.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => s,
+            by => stretched(s, by),
         }
     }
+}
+
+static STRETCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Every string made longer by `percent` of its length from here on, in the whole process (0: as written): what a
+/// screen is tried with for a language whose texts are longer than the two written here (a test of its own
+/// process; what is in braces stays as it is).
+pub fn stretch(percent: u32) {
+    STRETCH.store(percent, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `s` with `percent` of its letters said once more after it, kept for the process.
+fn stretched(s: &'static str, percent: u32) -> &'static str {
+    // by the string's place, its length and the percent
+    type Made = HashMap<(usize, usize, u32), &'static str>;
+    static MADE: OnceLock<std::sync::Mutex<Made>> = OnceLock::new();
+    let mut made = MADE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    made.entry((s.as_ptr() as usize, s.len(), percent)).or_insert_with(|| {
+        let letters: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
+        let more = (s.chars().count() * percent as usize).div_ceil(100);
+        if letters.is_empty() || more == 0 {
+            return s;
+        }
+        let mut out = String::from(s);
+        out.extend(letters.iter().cycle().take(more));
+        Box::leak(out.into_boxed_str())
+    })
 }
 
 impl Serialize for Lang {

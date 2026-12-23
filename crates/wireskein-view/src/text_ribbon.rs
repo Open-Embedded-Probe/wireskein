@@ -13,6 +13,7 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.fold", "Fold the band", "帯をたたむ"),
     ("rb.unfold", "Keep the band open", "帯を出したままにする"),
     ("rb.menu", "Menu", "メニュー"),
+    ("rb.more_groups", "More of this band", "この帯のほかの項目"),
     ("rb.summary", "Capture", "取り込み"),
     (
         "rb.summary_tip",
@@ -121,6 +122,17 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("rb.lanes_fit", "Fit", "合わせる"),
     ("rb.taller", "Taller", "高く"),
     ("rb.lower", "Lower", "低く"),
+    // the start
+    (
+        "start.with",
+        "Captures with {what}. Change it on the band above; names and the trigger of each line in the table below",
+        "{what} で取り込みます。変えるのは上の帯、線ごとの名前とトリガは下の表",
+    ),
+    (
+        "start.choose_device",
+        "Choose a device under Device on the band above, or try the demo",
+        "上の帯の「デバイス」で機材を選ぶか、デモを試してください",
+    ),
     // the trigger's mark
     ("trig.none", "No trigger on this line", "この線にトリガなし"),
     ("trig.rise", "Rising edge", "立ち上がり"),
