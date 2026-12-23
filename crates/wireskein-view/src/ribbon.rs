@@ -218,6 +218,8 @@ pub struct Group {
     /// what it is set to now, in a few words: with the caption, what it folds to when the band has no room for it
     /// (empty: the caption alone)
     pub value: String,
+    /// folded after the others when the band has no room (`Group::folds_last`)
+    pub last: bool,
     pub items: Vec<Item>,
 }
 
@@ -229,6 +231,136 @@ pub struct Band {
     /// what is chosen belongs to this tab (a lane: "Channels"), in a few words ("D1", "3"); None: not marked
     pub mark: Option<String>,
     pub groups: Vec<Group>,
+}
+
+impl Group {
+    /// It is folded after the others when the band has no room: "Capture" itself, and what is chosen.
+    pub fn folds_last(&self) -> bool {
+        self.last
+    }
+}
+
+/// How a group is shown in the band's room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// as it is
+    Open,
+    /// a button of its caption and its value, that opens it
+    Folded,
+    /// under the button at the band's end ("»"), with the others that found no room even folded
+    Over,
+}
+
+/// The room a group takes, as the frontend that draws it measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct GroupRoom {
+    /// as it is
+    pub open: f32,
+    /// as a button of its caption and its value
+    pub folded: f32,
+    /// folded after the others (`Group::folds_last`)
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// How each group is shown so that the band fits `room`: folded from the right, those that fold last after the
+/// others; when all folded are still too many, those at the right go under the button at the end (`more`: the
+/// room it takes). `gap`: what is between two groups. No width is the core's: a frontend measures its own.
+pub fn folds(groups: &[GroupRoom], room: f32, gap: f32, more: f32) -> Vec<Fit> {
+    let n = groups.len();
+    let mut out = vec![Fit::Open; n];
+    let mut total: f32 = groups.iter().map(|g| g.open + gap).sum();
+    let order = || {
+        (0..n)
+            .rev()
+            .filter(|i| !groups[*i].last)
+            .chain((0..n).rev().filter(|i| groups[*i].last))
+    };
+    for i in order() {
+        if total <= room {
+            break;
+        }
+        if groups[i].folded < groups[i].open {
+            total -= groups[i].open - groups[i].folded;
+            out[i] = Fit::Folded;
+        }
+    }
+    if total > room {
+        total += more + gap;
+        for i in order() {
+            if total <= room {
+                break;
+            }
+            total -= gap
+                + if out[i] == Fit::Folded {
+                    groups[i].folded
+                } else {
+                    groups[i].open
+                };
+            out[i] = Fit::Over;
+        }
+    }
+    // what was folded on the way and fits in the room left after all: unfolded again, from the left
+    for i in 0..n {
+        if out[i] == Fit::Folded && total + groups[i].open - groups[i].folded <= room {
+            total += groups[i].open - groups[i].folded;
+            out[i] = Fit::Open;
+        }
+    }
+    out
+}
+
+/// A screen as narrow as a phone's: every group a button of its caption and its value, that opens a sheet from
+/// below (docs/design.md §6).
+pub fn folds_narrow(n: usize) -> Vec<Fit> {
+    vec![Fit::Folded; n]
+}
+
+/// Where a panel is in the fixed arrangement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case", tag = "at", content = "of")]
+pub enum Place {
+    /// the waveform's
+    Middle,
+    /// dropped below the band of a tab of the ribbon, from its group, until closed
+    Drop(RibbonTab),
+    /// among the lists under the waveform
+    Under,
+    /// what is chosen, at the right of the lists
+    Detail,
+    /// a page of the settings, by its name ("keys", "dev")
+    Settings(&'static str),
+    /// a window over the rest, opened from the status line
+    Jobs,
+}
+
+/// Where the panel of this name (as the automation API names them: "capture", "stats", "terminal-1", "list",
+/// "wave") is in the fixed arrangement. A name not known: among the lists below, where a tool goes.
+pub fn place_of(name: &str) -> Place {
+    match name {
+        "wave" => Place::Middle,
+        "capture" | "auto" => Place::Drop(RibbonTab::Capture),
+        "summary" | "decode" | "analysis" | "info" => Place::Drop(RibbonTab::Analysis),
+        "search" | "markers" | "compare" | "tools" => Place::Drop(RibbonTab::Tools),
+        "measure" | "detail" => Place::Detail,
+        "keys" => Place::Settings("keys"),
+        "perf" => Place::Settings("dev"),
+        "jobs" => Place::Jobs,
+        _ => Place::Under,
+    }
+}
+
+/// The list below a panel there is, as the screen names it (`Screen::bottom`).
+pub fn bottom_of(name: &str) -> Bottom {
+    match name {
+        "list" => Bottom::Results,
+        "channels" => Bottom::Channels,
+        "claims" | "buses" => Bottom::Buses,
+        n if n == "terminal" || n.starts_with("terminal-") => Bottom::Text,
+        n if n.starts_with("list-") => Bottom::Results,
+        n => Bottom::Tool(n.to_string()),
+    }
 }
 
 /// The static shape of a group: id, caption's key, items.
@@ -514,6 +646,7 @@ impl Session {
                 id,
                 caption: t(caption),
                 value: value.unwrap_or_default(),
+                last: matches!(*id, "go" | "target"),
                 items,
             });
         }
@@ -585,6 +718,92 @@ mod tests {
             d.dedup();
             assert_eq!(d.len(), ids.len(), "{t:?}");
         }
+    }
+
+    fn rooms(open: &[f32], folded: f32, last: &[usize]) -> Vec<GroupRoom> {
+        open.iter()
+            .enumerate()
+            .map(|(i, o)| GroupRoom {
+                open: *o,
+                folded,
+                last: last.contains(&i),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_groups_fold_from_the_right_and_then_go_under_the_end() {
+        use Fit::{Folded, Open, Over};
+        // room for all: none folded
+        let g = rooms(&[100.0, 200.0, 150.0, 80.0], 60.0, &[3]);
+        assert_eq!(folds(&g, 600.0, 10.0, 30.0), vec![Open; 4]);
+        // not for all: from the right, the one that folds last kept open
+        assert_eq!(folds(&g, 500.0, 10.0, 30.0), vec![Open, Open, Folded, Open]);
+        assert_eq!(folds(&g, 400.0, 10.0, 30.0), vec![Open, Folded, Folded, Open]);
+        // what was folded on the way and fits after all is unfolded again, from the left
+        assert_eq!(folds(&g, 380.0, 10.0, 30.0), vec![Open, Folded, Folded, Open]);
+        assert_eq!(folds(&g, 345.0, 10.0, 30.0), vec![Open, Folded, Folded, Open]);
+        assert_eq!(folds(&g, 330.0, 10.0, 30.0), vec![Folded, Folded, Folded, Open]);
+        // the one kept for last folds when the others are not enough
+        assert_eq!(folds(&g, 290.0, 10.0, 30.0), vec![Folded, Folded, Folded, Folded]);
+        // all folded are still too many: those at the right under the button at the end, the last one last
+        assert_eq!(folds(&g, 250.0, 10.0, 30.0), vec![Folded, Folded, Over, Folded]);
+        assert_eq!(folds(&g, 110.0, 10.0, 30.0), vec![Over, Over, Over, Folded]);
+        assert_eq!(folds(&g, 20.0, 10.0, 30.0), vec![Over; 4]);
+        // a group no narrower folded than open is not folded
+        let g = rooms(&[50.0, 200.0], 60.0, &[]);
+        assert_eq!(folds(&g, 200.0, 10.0, 30.0), vec![Open, Folded]);
+        assert_eq!(folds_narrow(3), vec![Folded; 3]);
+        // every band's groups, whatever their widths: none is lost, and what is shown fits when anything can
+        for room in [0.0_f32, 90.0, 333.0, 1000.0] {
+            let g = rooms(&[120.0, 90.0, 300.0, 40.0, 220.0], 70.0, &[0]);
+            let f = folds(&g, room, 17.0, 34.0);
+            assert_eq!(f.len(), g.len());
+            let used: f32 = g
+                .iter()
+                .zip(&f)
+                .map(|(g, f)| match f {
+                    Open => g.open + 17.0,
+                    Folded => g.folded + 17.0,
+                    Over => 0.0,
+                })
+                .sum::<f32>()
+                + if f.contains(&Over) { 34.0 + 17.0 } else { 0.0 };
+            assert!(used <= room || f.iter().all(|x| *x == Over), "{room}: {f:?} {used}");
+        }
+    }
+
+    #[test]
+    fn a_panel_has_one_place() {
+        assert_eq!(place_of("capture"), Place::Drop(RibbonTab::Capture));
+        assert_eq!(place_of("decode"), Place::Drop(RibbonTab::Analysis));
+        assert_eq!(place_of("search"), Place::Drop(RibbonTab::Tools));
+        assert_eq!(place_of("stats"), Place::Under);
+        assert_eq!(place_of("terminal-3"), Place::Under);
+        assert_eq!(place_of("detail"), Place::Detail);
+        assert_eq!(place_of("keys"), Place::Settings("keys"));
+        assert_eq!(place_of("jobs"), Place::Jobs);
+        // every panel an item of a band opens is where the item says it is
+        for tab in RibbonTab::ALL {
+            for (_, _, entries) in shapes(tab) {
+                for e in entries.iter() {
+                    if let P(name, _, at) = *e {
+                        match (at, place_of(name)) {
+                            (Drop, Place::Drop(_)) | (Below, Place::Under) | (Settings, _) => {}
+                            x => panic!("{name}: {x:?}"),
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(bottom_of("channels"), Bottom::Channels);
+        assert_eq!(bottom_of("claims"), Bottom::Buses);
+        assert_eq!(bottom_of("terminal-2"), Bottom::Text);
+        assert_eq!(bottom_of("xy"), Bottom::Tool("xy".into()));
+        assert_eq!(
+            serde_json::to_string(&place_of("auto")).unwrap(),
+            r#"{"at":"drop","of":"capture"}"#
+        );
     }
 
     #[test]

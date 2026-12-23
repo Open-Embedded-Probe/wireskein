@@ -81,6 +81,16 @@ pub enum BusTool {
 }
 
 impl BusTool {
+    pub const ALL: [BusTool; 8] = [
+        BusTool::InList,
+        BusTool::AsText,
+        BusTool::NameLines,
+        BusTool::AsGroup,
+        BusTool::Correct,
+        BusTool::NotThis,
+        BusTool::OneBus,
+        BusTool::Remove,
+    ];
     pub fn text_key(self) -> &'static str {
         match self {
             BusTool::InList => "detail.in_list",
@@ -128,6 +138,8 @@ pub struct BusTable {
     pub rows: Vec<BusRow>,
     /// in place of the rows, why there are none (being analyzed, none found, nothing open)
     pub note: Option<String>,
+    /// what can be done with a row, in words (a frontend's buttons beside it)
+    pub tool_names: Vec<(BusTool, String)>,
 }
 
 /// A claim's settings in a line: its params that are plain values, the baud left out (it is the speed).
@@ -238,7 +250,16 @@ impl Session {
                     .unwrap_or_else(|| t("bt.none").to_string())
             }
         });
-        BusTable { cols, rows, note }
+        let tool_names = BusTool::ALL
+            .into_iter()
+            .map(|x| (x, t(x.text_key()).to_string()))
+            .collect();
+        BusTable {
+            cols,
+            rows,
+            note,
+            tool_names,
+        }
     }
 }
 

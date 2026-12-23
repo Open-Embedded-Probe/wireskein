@@ -61,6 +61,7 @@ pub mod drafts_process;
 pub mod events;
 pub mod export;
 pub mod ext;
+pub mod fields;
 pub mod hints;
 pub mod job;
 pub mod lane_info;

@@ -116,6 +116,16 @@ pub struct ColInfo {
     pub col: Col,
     pub title: String,
     pub section: Section,
+    /// what the columns of its section are about ("Look and role")
+    pub section_title: String,
+}
+
+/// A trigger's mark in words, for a frontend that lists them: its glyph, its name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MarkText {
+    pub mark: TrigMark,
+    pub glyph: &'static str,
+    pub name: String,
 }
 
 /// A channel's row.
@@ -201,6 +211,8 @@ pub struct ChanTable {
     pub bulk: Option<Bulk>,
     /// the marks a line's trigger can be given (empty: the device has none, or none is open)
     pub marks: Vec<TrigMark>,
+    /// every mark there is, in words (one set stays said where the device as it is set has none of its kind)
+    pub mark_texts: Vec<MarkText>,
     /// the threshold, the device's one for all its lines ("1.65 V", "fixed by the device", "—")
     pub threshold: String,
     /// it can be set (`CaptureCmd::SetThreshold`)
@@ -267,6 +279,48 @@ impl Bulk {
     }
 }
 
+impl ChanTable {
+    /// A row's lane has the trigger's mark on its label: the device open has triggers and that line, or the mark
+    /// is set (a line the device no longer has: seen, so that it can be taken off).
+    pub fn trigger_shown(&self, row: &ChanRow) -> bool {
+        !self.marks.is_empty() && (row.line.is_some() || row.trigger != TrigMark::None)
+    }
+
+    /// The row after (`forward`) or before the last of `targets` in the lanes' order, round the ends; with none
+    /// chosen the first, or the last. None: no rows.
+    pub fn step_from(&self, targets: &[String], forward: bool) -> Option<&str> {
+        let n = self.rows.len() as i64;
+        if n == 0 {
+            return None;
+        }
+        let at = targets.last().and_then(|k| self.rows.iter().position(|r| r.key == *k));
+        let to = match at {
+            Some(i) => (i as i64 + if forward { 1 } else { -1 }).rem_euclid(n),
+            None if forward => 0,
+            None => n - 1,
+        };
+        Some(&self.rows[to as usize].key)
+    }
+}
+
+/// What a channel's lane says on its label beyond its name and role (docs/design.md §6): the trigger's mark of its
+/// line (where the device open has it) and what is to be looked at, in words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LaneMark {
+    /// the channel's key
+    pub key: String,
+    /// the mark set (None: the label has no trigger mark: the device open has no such line, or no triggers)
+    pub trigger: Option<TrigMark>,
+    /// as it is written on the label: the mark's glyph, "T" while none is set
+    pub glyph: &'static str,
+    /// as it is read out: "Trigger of D1: rising edge"
+    pub said: String,
+    /// "⚠ rate too low?" (None: nothing)
+    pub warn: Option<String>,
+    /// what the eye is read out as: "Hide D1"
+    pub hide: String,
+}
+
 impl Session {
     /// What is to be looked at on each line, in words, as the reading's quality has it: a clock too fast for the
     /// rate, a line noisy, stopped or oscillating. (line, words), a line once, the first found.
@@ -290,6 +344,37 @@ impl Session {
             add(&n.line, "ll.noisy");
         }
         out
+    }
+
+    /// Each shown channel's label marks, from the table as it stands (`table`: `Session::chan_table`).
+    pub fn lane_marks(&self, table: &ChanTable) -> Vec<LaneMark> {
+        let lang = self.lang;
+        table
+            .rows
+            .iter()
+            .filter(|r| r.look)
+            .map(|r| {
+                let shown = table.trigger_shown(r);
+                LaneMark {
+                    key: r.key.clone(),
+                    trigger: shown.then_some(r.trigger),
+                    glyph: if r.trigger == TrigMark::None {
+                        "T"
+                    } else {
+                        r.trigger.glyph()
+                    },
+                    said: fill(
+                        tr("trig.mark", lang),
+                        &[
+                            ("line", r.name.clone()),
+                            ("mark", tr(r.trigger.text_key(), lang).to_string()),
+                        ],
+                    ),
+                    warn: r.warn.as_ref().map(|w| format!("⚠ {w}")),
+                    hide: fill(tr("ll.hide", lang), &[("line", r.name.clone())]),
+                }
+            })
+            .collect()
     }
 
     /// The channels' table as it stands.
@@ -419,6 +504,7 @@ impl Session {
                 col: c,
                 title: t(c.text_key()).to_string(),
                 section: c.section(),
+                section_title: t(c.section().text_key()).to_string(),
             })
             .collect();
         let ticked: Vec<&ChanRow> = rows.iter().filter(|r| r.picked).collect();
@@ -451,6 +537,14 @@ impl Session {
             rows,
             bulk,
             marks: self.capture.trigger_marks(lang),
+            mark_texts: TrigMark::ALL
+                .into_iter()
+                .map(|mark| MarkText {
+                    mark,
+                    glyph: mark.glyph(),
+                    name: t(mark.text_key()).to_string(),
+                })
+                .collect(),
             threshold,
             threshold_set: open && !fixed,
             before_capture,

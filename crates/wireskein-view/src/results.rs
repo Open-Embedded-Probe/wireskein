@@ -86,6 +86,88 @@ pub struct ResultLine {
     pub live: Option<Live>,
 }
 
+/// The widths of the line's parts, as the frontend that draws it measured them (each with what is around it).
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct LineRoom {
+    /// the whole line
+    pub total: f32,
+    /// the mark and the headline
+    pub head: f32,
+    /// what is always there after the headline: "Add a bus", "Analyze again", and the count of what is left out
+    pub fixed: f32,
+    /// the recording's facts at the right (0: there are none)
+    pub facts: f32,
+    /// each problem's chip, each bus's
+    pub problems: Vec<f32>,
+    pub buses: Vec<f32>,
+}
+
+/// What of the line is shown in its room.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LineFit {
+    /// the recording's facts
+    pub facts: bool,
+    /// the headline cut short to this width (None: whole)
+    pub head_cut: Option<f32>,
+    /// the problems and the buses shown, by their indices; how many of both are left out (counted on the line)
+    pub problems: Vec<usize>,
+    pub buses: Vec<usize>,
+    pub hidden: usize,
+}
+
+/// The least a headline cut short keeps.
+const HEAD_MIN: f32 = 60.0;
+
+/// The chips that fit `left`: the problems first (they are what is to be seen), then the buses, each in its
+/// order; what does not fit is counted.
+pub fn fit_chips(mut left: f32, problems: &[f32], buses: &[f32]) -> (Vec<usize>, Vec<usize>, usize) {
+    let mut hidden = 0;
+    let mut take = |ws: &[f32]| {
+        let mut shown = vec![];
+        for (i, w) in ws.iter().enumerate() {
+            if left >= *w {
+                left -= *w;
+                shown.push(i);
+            } else {
+                hidden += 1;
+            }
+        }
+        shown
+    };
+    let p = take(problems);
+    let b = take(buses);
+    (p, b, hidden)
+}
+
+/// What the line shows in its room, and what it leaves out first: the recording's facts, then the buses, then the
+/// problems; the headline alone is cut short, and only when the line cannot hold it with the two actions.
+pub fn fit_line(r: &LineRoom) -> LineFit {
+    let facts = r.facts > 0.0 && r.total >= r.head + r.fixed + r.facts;
+    let room = r.total - if facts { r.facts } else { 0.0 };
+    let head_room = (room - r.fixed).max(HEAD_MIN);
+    let head_cut = (r.head > head_room).then_some(head_room);
+    let left = room - r.head.min(head_room) - r.fixed;
+    let (problems, buses, hidden) = fit_chips(left, &r.problems, &r.buses);
+    LineFit {
+        facts,
+        head_cut,
+        problems,
+        buses,
+        hidden,
+    }
+}
+
+impl BusRow {
+    /// As a chip of the line: "SPI 7.69 MHz · 8 transfers".
+    pub fn chip(&self) -> String {
+        match self.lines.rsplit_once(" · ").map(|(_, s)| s) {
+            Some(s) => format!("{} {s} · {}", self.name, self.value),
+            None => format!("{} {}", self.name, self.value),
+        }
+    }
+}
+
 fn bytes_text(n: u64) -> String {
     const K: f64 = 1024.0;
     let v = n as f64;
@@ -356,5 +438,51 @@ impl Results {
             }
         }
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_leaves_out_the_facts_then_the_buses_then_the_problems() {
+        let room = |total: f32| LineRoom {
+            total,
+            head: 200.0,
+            fixed: 150.0,
+            facts: 180.0,
+            problems: vec![90.0, 90.0],
+            buses: vec![100.0, 100.0, 100.0],
+        };
+        // room for all
+        let f = fit_line(&room(1100.0));
+        assert!(f.facts && f.head_cut.is_none());
+        assert_eq!((f.problems.len(), f.buses.len(), f.hidden), (2, 3, 0));
+        // less: the buses from the last, the problems kept
+        let f = fit_line(&room(830.0));
+        assert!(f.facts);
+        assert_eq!(
+            (f.problems.clone(), f.buses.clone(), f.hidden),
+            (vec![0, 1], vec![0], 2)
+        );
+        // the facts stay while the headline and the actions fit with them; the chips go first
+        let f = fit_line(&room(540.0));
+        assert!(f.facts);
+        assert_eq!((f.problems.len(), f.buses.len(), f.hidden), (0, 0, 5));
+        // no room for the facts: they go, and what they took is the chips'
+        let f = fit_line(&room(520.0));
+        assert!(!f.facts && f.head_cut.is_none());
+        assert_eq!((f.problems.clone(), f.buses.len(), f.hidden), (vec![0], 0, 4));
+        // the headline is cut only when it cannot stand with the actions, never under a least
+        let f = fit_line(&room(300.0));
+        assert_eq!(f.head_cut, Some(150.0));
+        assert_eq!(fit_line(&room(100.0)).head_cut, Some(HEAD_MIN));
+        // a chip too wide is passed over, a narrower one after it still shown
+        assert_eq!(fit_chips(100.0, &[120.0, 60.0], &[50.0]), (vec![1], vec![], 2));
+        // no recording: no facts whatever the room
+        let mut r = room(2000.0);
+        r.facts = 0.0;
+        assert!(!fit_line(&r).facts);
     }
 }

@@ -70,6 +70,31 @@ fn edge_mark(kind: &str) -> Option<&'static str> {
 }
 
 impl Session {
+    /// What the next capture takes, as the top line says it in a few words: a part a setting (the device, the
+    /// lines, how, the trigger), left out from the last when the line has no room; and the whole as it is read out.
+    pub fn capture_summary(&self) -> (Vec<String>, String) {
+        let quick = self.quick();
+        let parts = quick
+            .iter()
+            .map(|q| match q.kind {
+                QuickKind::Device | QuickKind::How => q.value.clone(),
+                _ => format!("{} {}", q.name, q.value),
+            })
+            .collect();
+        let all: Vec<String> = quick.iter().map(|q| format!("{} {}", q.name, q.value)).collect();
+        (parts, format!("{}: {}", tr("rb.summary", self.lang), all.join(", ")))
+    }
+
+    /// What the start screen says under its "Capture": what a press captures with, or what to do first.
+    pub fn start_said(&self) -> String {
+        if self.quick_ready() {
+            let (with, _) = self.capture_summary();
+            fill(tr("start.with", self.lang), &[("what", with.join(" · "))])
+        } else {
+            tr("start.choose_device", self.lang).to_string()
+        }
+    }
+
     /// The settings on the bar, in order.
     pub fn quick(&self) -> Vec<Quick> {
         let lang = self.lang;
