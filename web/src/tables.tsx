@@ -102,10 +102,10 @@ export function ChanTablePanel() {
   // the words typed: the core's, taken again when they change there while nothing is being typed here
   const [words, setWords] = createSignal(table()?.filter ?? '');
   let wordsBox: HTMLInputElement | undefined;
-  createEffect(() => {
-    const f = table()?.filter ?? '';
-    if (document.activeElement !== wordsBox) setWords(f);
-  });
+  createEffect(
+    () => table()?.filter ?? '',
+    (f) => void (document.activeElement !== wordsBox && setWords(f)),
+  );
   const narrow = (v: string) => {
     setWords(v);
     void cmd({ FilterChannels: v } as never);

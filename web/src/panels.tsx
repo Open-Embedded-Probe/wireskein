@@ -152,7 +152,7 @@ export function MarkersPanel() {
           data-markers-help
           title={`${t('ui.marker_hint')}\n${t('web.markers_kept')}`}
           aria-label={t('mk.help')}
-          aria-expanded={help()}
+          aria-expanded={help() ? 'true' : 'false'}
           onClick={() => setHelp(!help())}
         >
           ?
