@@ -194,7 +194,7 @@ export function AutoPanel() {
             <td>{t('auto.event')}</td>
             <td>
               <select data-auto-event value={on()} onChange={(e) => setOn(e.currentTarget.value)}>
-                <For each={a()?.events ?? []}>{(e: { key: string; label: string }) => <option value={e.key}>{e.label}</option>}</For>
+                <For each={a()?.events ?? []}>{(e: { key: string; label: string }) => <option value={e.key} selected={e.key === on()}>{e.label}</option>}</For>
               </select>
             </td>
           </tr>
@@ -245,7 +245,7 @@ export function AutoPanel() {
                 </Show>
                 <Show when={kind() === 'command'}>
                   <select data-auto-command value={command()} onChange={(e) => setCommand(e.currentTarget.value)}>
-                    <For each={a()?.commands ?? []}>{(c: { id: string; label: string }) => <option value={c.id}>{c.label}</option>}</For>
+                    <For each={a()?.commands ?? []}>{(c: { id: string; label: string }) => <option value={c.id} selected={c.id === command()}>{c.label}</option>}</For>
                   </select>
                 </Show>
                 <button data-auto-add-action onClick={addAction}>{t('auto.add_action')}</button>

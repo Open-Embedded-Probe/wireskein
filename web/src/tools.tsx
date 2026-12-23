@@ -67,7 +67,7 @@ function BusRow(p: { stage: number | null; now: { source: unknown; cmp: Record<s
         <span title={t('busval.sources_hint')}>{t('busval.bus')}</span>
         <select ref={sel} value={busKey(p.now?.source)} onChange={() => (text.value.trim() || sel.value === 'null') && send()}>
           <option value="null">{t('busval.none')}</option>
-          <For each={buses()}>{(b) => <option value={busKey(b.source)}>{b.label}</option>}</For>
+          <For each={buses()}>{(b) => <option value={busKey(b.source)} selected={busKey(b.source) === busKey(p.now?.source)}>{b.label}</option>}</For>
         </select>
         <input
           ref={text}

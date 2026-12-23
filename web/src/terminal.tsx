@@ -127,7 +127,7 @@ export function TerminalPanel(props: { term: number; shot?: boolean }) {
       {watch()}
       <div class="bar row">
         <select value={sourceKey(model()?.shown)} onChange={(e) => cmd({ TerminalShow: { term: id, source: JSON.parse(e.currentTarget.value) } })}>
-          <For each={sources()}>{(s) => <option value={sourceKey(s.source)}>{s.title}</option>}</For>
+          <For each={sources()}>{(s) => <option value={sourceKey(s.source)} selected={sourceKey(s.source) === sourceKey(model()?.shown)}>{s.title}</option>}</For>
         </select>
         <input
           class="filter"

@@ -249,7 +249,8 @@ impl Core {
     /// `{"band": {"groups": [{"open", "folded", "keep"}], "room", "gap", "more"}}` gives how each group of a band
     /// is shown (`ribbon::folds`: `["open", "folded", "over"]`), with `"narrow": true` every group folded
     /// (`ribbon::folds_narrow`); `{"line": {"total", "head", "fixed", "facts", "problems", "buses"}}` what the line
-    /// of results shows (`results::fit_line`).
+    /// of results shows (`results::fit_line`); `{"chips": {"room", "chips", "more", "on"}}` the buses' chips a
+    /// results list shows in its row and how many go under "N more" (`listpick::fit_chips`: `{"shown", "more"}`).
     pub fn fit(&self, asked: &str) -> Value {
         use wireskein_view::ribbon::{GroupRoom, folds, folds_narrow};
         #[derive(serde::Deserialize)]
@@ -265,9 +266,21 @@ impl Core {
             narrow: bool,
         }
         #[derive(serde::Deserialize)]
+        struct ChipsRoom {
+            #[serde(default)]
+            room: f32,
+            #[serde(default)]
+            chips: Vec<f32>,
+            #[serde(default)]
+            more: f32,
+            #[serde(default)]
+            on: Option<usize>,
+        }
+        #[derive(serde::Deserialize)]
         struct Asked {
             band: Option<BandRoom>,
             line: Option<wireskein_view::results::LineRoom>,
+            chips: Option<ChipsRoom>,
         }
         let a: Asked = match serde_json::from_str(asked) {
             Ok(a) => a,
@@ -280,7 +293,16 @@ impl Core {
                 folds(&b.groups, b.room, b.gap, b.more)
             }
         });
-        json!({"ok": true, "band": band, "line": a.line.map(|l| wireskein_view::results::fit_line(&l))})
+        let chips = a.chips.map(|c| {
+            let (shown, more) = wireskein_view::listpick::fit_chips(c.room, &c.chips, c.more, c.on);
+            json!({"shown": shown, "more": more})
+        });
+        json!({
+            "ok": true,
+            "band": band,
+            "line": a.line.map(|l| wireskein_view::results::fit_line(&l)),
+            "chips": chips,
+        })
     }
 
     /// A key: the command bound to it applied (`"bound": false` when none is).

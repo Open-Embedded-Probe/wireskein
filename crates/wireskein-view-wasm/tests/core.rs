@@ -1403,3 +1403,76 @@ fn ranges_and_markers_in_the_state() {
         "{name}"
     );
 }
+
+/// What a results list shows is chosen in steps the state carries (`lists[].pick`, the core's `listpick`): the
+/// buses as chips, the layers of the one chosen, the switch when there are candidates, each with its command; and
+/// the chips a row has room for are the core's to say (`fit`'s `chips`).
+#[test]
+fn a_results_list_s_buses_and_layers_in_the_state() {
+    let name = "mixed-1.wireskein";
+    let bytes = data("examples/mixed-1.wireskein");
+    let mut c = Core::new();
+    assert_eq!(c.open_bytes(name, bytes.clone(), 0)["ok"], json!(true));
+    // before the analysis there is nothing to choose
+    assert_eq!(state(&c)["lists"][0]["pick"], json!(null));
+    settle(&mut c, Some((name, &bytes)));
+    let pick = |c: &Core| state(c)["lists"][0]["pick"].clone();
+    let p = pick(&c);
+    let buses = p["buses"].as_array().unwrap().clone();
+    assert_eq!(buses.len(), 2, "{p}");
+    // (no candidate beside the two: no switch)
+    assert_eq!(p["sides"], json!([]));
+    let on: Vec<&Value> = buses.iter().filter(|b| b["on"] == true).collect();
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0]["claim"], state(&c)["lists"][0]["claim"]);
+    assert!(
+        p["said"].as_str().unwrap().starts_with(on[0]["chip"].as_str().unwrap()),
+        "{p}"
+    );
+    // another bus's chip: its command is the press
+    let other = buses.iter().find(|b| b["on"] != true && b["sure"] == true).unwrap();
+    assert_eq!(c.apply_json(&other["cmd"].to_string())["ok"], json!(true));
+    let p = pick(&c);
+    assert_eq!(state(&c)["lists"][0]["claim"], other["claim"]);
+    let now = p["buses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["on"] == true)
+        .unwrap()
+        .clone();
+    assert_eq!(now["claim"], other["claim"]);
+    // a layer's button, and the words of what is chosen
+    let layers = p["layers"].as_array().unwrap().clone();
+    assert!(
+        layers.len() >= 2 && layers.iter().filter(|l| l["on"] == true).count() == 1,
+        "{p}"
+    );
+    let l = layers.iter().find(|l| l["on"] != true).unwrap();
+    assert_eq!(c.apply_json(&l["cmd"].to_string())["ok"], json!(true));
+    let p = pick(&c);
+    assert_eq!(state(&c)["lists"][0]["layer"], l["layer"]);
+    assert_eq!(
+        p["said"],
+        json!(format!(
+            "{} — {}",
+            now["chip"].as_str().unwrap(),
+            l["name"].as_str().unwrap()
+        ))
+    );
+    // "next layer" is a command of the catalogue
+    assert_eq!(c.run_id("list.layer_next")["ok"], json!(true));
+    assert_ne!(state(&c)["lists"][0]["layer"], l["layer"]);
+    // the switch, when the analysis has candidates beside what it is sure of
+    if let Some(side) = p["sides"].as_array().unwrap().iter().find(|s| s["on"] != true) {
+        assert_eq!(c.apply_json(&side["cmd"].to_string())["ok"], json!(true));
+        assert_eq!(pick(&c)["sure"], side["sure"]);
+    }
+    // the chips a row holds: those that fit beside "N more", the one chosen always
+    let fit =
+        c.fit(&json!({"chips": {"room": 300, "chips": [100, 100, 100, 100, 100], "more": 60, "on": 4}}).to_string());
+    assert_eq!(fit["chips"], json!({"shown": [0, 4], "more": 3}));
+    let fit =
+        c.fit(&json!({"chips": {"room": 500, "chips": [100, 100, 100, 100, 100], "more": 60, "on": null}}).to_string());
+    assert_eq!(fit["chips"], json!({"shown": [0, 1, 2, 3, 4], "more": 0}));
+}

@@ -385,6 +385,10 @@ export interface LineFit {
 }
 export const fitLine = (line: { total: number; head: number; fixed: number; facts: number; problems: number[]; buses: number[] }) =>
   request<{ line: LineFit | null }>({ t: 'fit', asked: { line } }).then((r) => r.line);
+/** The buses' chips a results list shows in its row, by their indices among those measured, and how many go under
+ * "N more" (the core's `listpick::fit_chips`): the one chosen (`on`) is always among those shown. */
+export const fitChips = (chips: { room: number; chips: number[]; more: number; on: number | null }) =>
+  request<{ chips: { shown: number[]; more: number } | null }>({ t: 'fit', asked: { chips } }).then((r) => r.chips);
 export const key = (ctrl: boolean, shift: boolean, alt: boolean, k: string) =>
   request<Outcome>({ t: 'key', ctrl, shift, alt, key: k }).then((o) => (o.bound ? took(o) : o));
 /** A recording's bytes opened, in a tab of its own (the one in front when it holds none; `inPlace`: in the one in

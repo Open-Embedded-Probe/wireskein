@@ -1257,6 +1257,45 @@ process.on('uncaughtException', (e) => {
   await press('[data-line-bus]');
   check(await until(() => S(() => { const s = window.__wsk.state().detail?.subject; return !!s && typeof s === 'object' && ('Bus' in s || 'Item' in s); })), 'line: a bus pressed is chosen');
   check(await until(() => S(() => !!document.querySelector('.under > aside.details .detail'))), 'lists: what is chosen at their right');
+  // what the results list shows is chosen in steps: the buses as chips, the layers of the one chosen as buttons
+  // (there was one drop-down of every bus × layer, which showed its first entry whatever was chosen). What is
+  // pressed in is what the state says is shown, after every press
+  {
+    const pk = () => S(() => {
+      const l = window.__wsk.state().lists?.[0];
+      const box = document.querySelector('.upanel.front [data-listpick]');
+      if (!l?.pick || !box) return null;
+      const on = (q, k) => [...box.querySelectorAll(q)].filter((e) => e.getAttribute('aria-pressed') === 'true' && e.classList.contains('on')).map((e) => Number(e.dataset[k]));
+      return { claim: l.claim, layer: l.layer, said: l.pick.said, dom: box.dataset.pickSaid, bus: on('[data-pick-bus]', 'pickBus'), lay: on('[data-pick-layer]', 'pickLayer'), sure: l.pick.buses.filter((b) => b.sure).map((b) => b.claim), layers: l.pick.layers.length, chips: box.querySelectorAll('[data-pick-bus]').length, old: !!document.querySelector('.list .bar select[data-list-show]') };
+    });
+    const agrees = (p) => !!p && p.bus.join() === String(p.claim) && p.lay.join() === String(p.layer) && p.dom === p.said && p.said.length > 3;
+    const p0 = await until(async () => { const p = await pk(); return p && agrees(p) ? p : null; }, 5000);
+    check(!!p0 && p0.chips > 0 && p0.layers >= 1 && !p0.old, `pick: the buses as chips and the layers as buttons, the ones chosen pressed in and in words (${JSON.stringify(p0 ?? (await pk()))})`);
+    const other = p0?.sure.find((c) => c !== p0.claim);
+    if (p0 && other !== undefined && (await S((c) => !!document.querySelector(`.upanel.front [data-pick-bus="${c}"]`), other))) {
+      await press(`.upanel.front [data-pick-bus="${other}"]`);
+      const p1 = await until(async () => { const p = await pk(); return p && p.claim === other ? p : null; }, 5000);
+      // (the fault this replaces: the list changed and the drop-down still showed its first entry)
+      check(!!p1 && (await until(async () => agrees(await pk()), 3000)), `pick: another bus's chip pressed, the list shows it and its chip is the one pressed in (${JSON.stringify(await pk())})`);
+      // the line of results' chip of the first bus chooses it here as well
+      await press(`[data-line-bus="${p0.claim}"]`);
+      check(await until(async () => { const p = await pk(); return !!p && p.claim === p0.claim && agrees(p); }, 5000), `pick: a chip of the line of results chooses the same bus here (${JSON.stringify(await pk())})`);
+    }
+    const p2 = await pk();
+    if (p2 && p2.layers > 1) {
+      const to = p2.layer === 1 ? 0 : 1;
+      await press(`.upanel.front [data-pick-layer="${to}"]`);
+      check(await until(async () => { const p = await pk(); return !!p && p.layer === to && agrees(p); }, 5000), `pick: a layer's button pressed, the list shows it (${JSON.stringify(await pk())})`);
+      // Right on the layers moves to the next one (around at the end)
+      await S((to) => document.querySelector(`.upanel.front [data-pick-layer="${to}"]`).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })), to);
+      check(await until(async () => { const p = await pk(); return !!p && p.layer === (to + 1) % p2.layers && agrees(p); }, 5000), `pick: Right moves to the next layer (${JSON.stringify(await pk())})`);
+      await S(() => window.__wsk.cmd({ ListShow: { list: window.__wsk.state().lists[0].id, claim: window.__wsk.state().lists[0].claim, layer: 0 } }));
+    }
+    // the table below says there is more of it: its scroll bar has a width of its own (not one laid over the rows
+    // that shows only while they move)
+    const bar = await S(() => { const b = document.querySelector('.upanel.front .lbody'); return b ? { bar: b.offsetWidth - b.clientWidth, more: b.scrollHeight > b.clientHeight + 1 } : null; });
+    check(!!bar && (!bar.more || bar.bar > 0), `lists: a table with more rows than its room shows a scroll bar (${JSON.stringify(bar)})`);
+  }
   // the lists below: the channels' table, two rows ticked changed together, the tab of the ribbon marked
   await press('[data-under="channels"]');
   check(await until(async () => (await screen()).bottom === 'channels' && (await S(() => document.querySelectorAll('[data-upanel="channels"].front [data-chan-row]').length > 1))), 'lists: the channels\' table in front');
@@ -1373,6 +1412,26 @@ process.on('uncaughtException', (e) => {
   await press('[data-sheet-close]');
   check(await until(() => S(() => !document.querySelector('.sheet'))), 'phone: the sheet closed');
   check(await S(() => !!document.querySelector('[data-under="detail"]') && !document.querySelector('.under > aside.details')), 'phone: what is chosen one of the lists');
+  // the buses' chips that find no room are under "N more" (the one chosen stays in the row): it lists every bus,
+  // narrowed by words typed, and one pressed there is shown
+  {
+    await press('[data-under="results"]');
+    const narrow = await until(() => S(() => { const box = document.querySelector('.upanel.front [data-listpick]'); const m = box?.querySelector('[data-pick-more]'); return m ? { more: m.textContent.trim(), on: box.querySelectorAll('[data-pick-bus].on').length, wide: box.scrollWidth <= box.clientWidth + 1 } : null; }), 5000);
+    check(!!narrow && /\d/.test(narrow.more) && narrow.on === 1, `pick: narrow, the chips with no room are under "N more", the one chosen stays (${JSON.stringify(narrow)})`);
+    if (narrow) {
+      await press('.upanel.front [data-pick-more]');
+      const all = await until(() => S(() => (document.querySelector('[data-pick-filter]') ? document.querySelectorAll('[data-pick-any]').length : 0)), 5000);
+      const buses = await S(() => window.__wsk.state().lists[0].pick.buses.map((b) => ({ claim: b.claim, chip: b.chip, on: b.on })));
+      check(all === buses.length, `pick: "N more" lists every bus (${all} of ${buses.length})`);
+      const want = buses.find((b) => !b.on) ?? buses[0];
+      const word = want.chip.split(' ')[0];
+      await S((w) => { const e = document.querySelector('[data-pick-filter]'); e.value = w; e.dispatchEvent(new Event('input', { bubbles: true })); }, word);
+      const hits = buses.filter((b) => b.chip.toLowerCase().includes(word.toLowerCase())).length;
+      check(await until(() => S((n) => document.querySelectorAll('[data-pick-any]').length === n, hits), 3000), `pick: narrowed by the words typed ("${word}": ${hits})`);
+      await press(`[data-pick-any="${want.claim}"]`);
+      check(await until(() => S((c) => window.__wsk.state().lists[0].claim === c && !document.querySelector('[data-pick-filter]') && document.querySelector('.upanel.front [data-pick-bus].on')?.dataset.pickBus === String(c), want.claim), 5000), 'pick: one pressed there is shown, its chip in the row');
+    }
+  }
   // the rows of tabs that do not fit scroll sideways and say so (the edge with more past it fades), the tab chosen
   // in view
   {

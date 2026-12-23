@@ -3,7 +3,9 @@
 // the waveform as the core's commands. Past ~8 million px the scroll is scaled (a browser's element height limit).
 
 import { For, Show, createEffect, createSignal, onSettled } from 'solid-js';
-import { addList, cmd, requestDraw, st, stateNow, t, texts } from './core';
+import { addList, cmd, fitChips, requestDraw, st, stateNow, t, texts } from './core';
+import { levelDot, type Level } from './look';
+import { Pop, closePop, popIsOpen, togglePop } from './pop';
 import { showMenu } from './menu';
 import { claimMenuItems } from './panels';
 
@@ -47,11 +49,196 @@ const MOST_W = 420;
 const colName = (c: string) =>
   c === '#' ? t('col.index') : c === 'time' ? t('col.time') : c === 'duration' ? t('col.duration') : (texts()['field.' + c] ?? c);
 
+/** What a results list offers to choose from and what is chosen (the core's `listpick::ListPick`). */
+interface PickBus {
+  claim: number;
+  chip: string;
+  lines: string;
+  level: Level;
+  warn: string | null;
+  sure: boolean;
+  on: boolean;
+  cmd: unknown;
+}
+interface ListPick {
+  sides: { label: string; sure: boolean; on: boolean; cmd: unknown }[];
+  buses: PickBus[];
+  sure: boolean;
+  layers: { layer: number; name: string; count: number; on: boolean; cmd: unknown }[];
+  said: string;
+  more: string;
+  filter_hint: string;
+}
+
+/** The steps a list is chosen by: the switch between the buses read for sure and the candidates (when there are
+ * both), the buses of that side as chips (as on the line of results; those that find no room under "N more", which
+ * lists every bus and narrows them by words), the layers of the bus chosen as buttons (Left and Right move among
+ * them). Each press is the command the core gives with it. */
+function Pick(p: { of: ListPick; id: number }) {
+  const row = () => p.of.buses.filter((b) => b.sure === p.of.sure);
+  const [fit, setFit] = createSignal<{ shown: number[]; more: number } | null>(null);
+  const [words, setWords] = createSignal('');
+  let box!: HTMLDivElement;
+  let chips!: HTMLDivElement;
+  let meas!: HTMLDivElement;
+  let last = '';
+  const pid = () => `pick:${p.id}`;
+  const refit = () => {
+    if (!chips?.isConnected || !meas) return;
+    const w = [...meas.querySelectorAll<HTMLElement>('.pick-bus')].map((e) => e.offsetWidth + 4);
+    const on = row().findIndex((b) => b.on);
+    const asked = { room: chips.clientWidth, chips: w, more: (meas.querySelector<HTMLElement>('.pick-more')?.offsetWidth ?? 0) + 4, on: on < 0 ? null : on };
+    const key = JSON.stringify(asked);
+    if (key === last) return;
+    last = key;
+    void fitChips(asked).then((f) => key === last && setFit(f));
+  };
+  onSettled(() => {
+    const ro = new ResizeObserver(refit);
+    ro.observe(chips);
+    ro.observe(meas);
+    return () => ro.disconnect();
+  });
+  createEffect(
+    () => JSON.stringify(row().map((b) => [b.chip, b.on, b.warn])),
+    () => queueMicrotask(refit),
+  );
+  const shown = () => {
+    const r = row();
+    const f = fit();
+    return f ? f.shown.map((i) => r[i]).filter(Boolean) : r;
+  };
+  const send = (c: unknown) => void cmd(c as never);
+  // every bus, narrowed by the words typed (each word in its chip or its lines, whatever the case: the core's
+  // `ListPick::matching`)
+  const matching = () => {
+    const ws = words().toLowerCase().split(/\s+/).filter(Boolean);
+    return p.of.buses.filter((b) => ws.every((w) => `${b.chip} ${b.lines}`.toLowerCase().includes(w)));
+  };
+  const Chip = (q: { b: PickBus; ghost?: boolean }) => (
+    <button
+      type="button"
+      class={['chip', 'pick-bus', { on: q.b.on }]}
+      data-pick-bus={q.ghost ? undefined : q.b.claim}
+      data-level={q.b.level}
+      aria-pressed={q.b.on ? 'true' : 'false'}
+      title={q.b.warn ? `${q.b.lines} · ${q.b.warn}` : q.b.lines}
+      onClick={() => send(q.b.cmd)}
+    >
+      <Show when={q.b.warn}>
+        <span class="pick-warn">⚠ </span>
+      </Show>
+      {q.b.chip}
+    </button>
+  );
+  // Left and Right among the layers' buttons: the one before or after shown, the focus with it
+  const layerKey = (e: KeyboardEvent) => {
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!d) return;
+    const ls = p.of.layers;
+    const at = ls.findIndex((l) => l.on);
+    const to = ls[(at + d + ls.length) % ls.length];
+    if (!to) return;
+    e.preventDefault();
+    send(to.cmd);
+    queueMicrotask(() => box.querySelector<HTMLElement>(`[data-pick-layer="${to.layer}"]`)?.focus());
+  };
+  return (
+    <div class="pick" ref={box} data-listpick={p.id} data-pick-said={p.of.said} aria-label={p.of.said}>
+      <Show when={p.of.sides.length}>
+        <span class="rseg pick-sides" role="group">
+          <For each={p.of.sides} keyed={false}>
+            {(s) => (
+              <button type="button" class={['rsegb', { on: s().on }]} data-pick-side={s().sure ? 'sure' : 'candidates'} aria-pressed={s().on ? 'true' : 'false'} onClick={() => send(s().cmd)}>
+                {s().label}
+              </button>
+            )}
+          </For>
+        </span>
+      </Show>
+      <div class="pick-buses" ref={chips} role="group" aria-label={t('pick.buses')}>
+        <For each={shown()} keyed={false}>{(b) => <Chip b={b()} />}</For>
+        <Show when={(fit()?.more ?? 0) > 0}>
+          <span class={['has-pop', { open: popIsOpen(pid()) }]} data-pop={pid()}>
+            <button
+              type="button"
+              class="small pick-more"
+              data-pick-more
+              aria-haspopup="true"
+              aria-expanded={popIsOpen(pid()) ? 'true' : 'false'}
+              onClick={() => {
+                setWords('');
+                togglePop(pid());
+              }}
+            >
+              {p.of.more.replace('{n}', String(fit()!.more))} <span class="tri">▼</span>
+            </button>
+            <Show when={popIsOpen(pid())}>
+              <Pop cls="pick-pop" width={420}>
+                <input
+                  class="pick-filter"
+                  data-pick-filter
+                  placeholder={p.of.filter_hint}
+                  aria-label={p.of.filter_hint}
+                  value={words()}
+                  ref={(el: HTMLInputElement) => queueMicrotask(() => el.focus())}
+                  onInput={(e) => setWords(e.currentTarget.value)}
+                />
+                <div class="pick-all" role="listbox" aria-label={t('pick.all')}>
+                  <For each={matching()} keyed={false}>
+                    {(b) => (
+                      <button
+                        type="button"
+                        role="option"
+                        class={['mitem', { on: b().on }]}
+                        data-pick-any={b().claim}
+                        aria-selected={b().on ? 'true' : 'false'}
+                        onClick={() => {
+                          send(b().cmd);
+                          closePop();
+                        }}
+                      >
+                        <i class={`dot ${levelDot(b().level)}`} />
+                        <span class="pick-any-name">{b().chip}</span>
+                        <span class="dim small">{b().warn ? `${b().lines} · ⚠ ${b().warn}` : b().lines}</span>
+                      </button>
+                    )}
+                  </For>
+                  <Show when={!matching().length}>
+                    <div class="dim small pick-none">{t('pick.none')}</div>
+                  </Show>
+                </div>
+              </Pop>
+            </Show>
+          </span>
+        </Show>
+      </div>
+      <span class="rseg pick-layers" role="group" aria-label={t('pick.layers')} onKeyDown={layerKey}>
+        <For each={p.of.layers} keyed={false}>
+          {(l) => (
+            <button type="button" class={['rsegb', { on: l().on }]} data-pick-layer={l().layer} aria-pressed={l().on ? 'true' : 'false'} onClick={() => send(l().cmd)}>
+              {l().name} <span class="pick-count">{l().count}</span>
+            </button>
+          )}
+        </For>
+      </span>
+      {/* every chip of the side as it would be drawn, and "N more": not seen, only measured */}
+      <div class="pick-measure" ref={meas} inert aria-hidden="true">
+        <For each={row()} keyed={false}>{(b) => <Chip b={b()} ghost />}</For>
+        <button type="button" class="small pick-more">
+          {p.of.more.replace('{n}', '99')} <span class="tri">▼</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function ListPanel(props: { list: number; onDetach?: () => void }) {
   const id = props.list;
   shown.add(id);
   const model = () => (st()?.lists ?? []).find((l: { id: number }) => l.id === id);
   const claims = () => st()?.claims?.claims ?? [];
+  const pick = () => (model()?.pick ?? null) as ListPick | null;
   const [len, setLen] = createSignal(0);
   const [widths, setWidths] = createSignal<Record<string, number>>({});
   const [showCols, setShowCols] = createSignal(false);
@@ -197,20 +384,12 @@ export function ListPanel(props: { list: number; onDetach?: () => void }) {
 
   return (
     <div class="list">
+      {/* what the list shows, chosen in steps: confirmed or candidates (only when there are both), the bus as a chip,
+          its layer as a button (the core's `listpick`). There was one drop-down of every bus × layer, whose text
+          stayed at its first line: its options were made anew at each state, and a select whose chosen option is
+          taken away shows the first */}
+      <Show when={pick()}>{(p) => <Pick of={p()} id={id} />}</Show>
       <div class="bar">
-        <select
-          value={`${model()?.claim ?? 0}/${model()?.layer ?? 0}`}
-          onChange={(e) => {
-            const [c, l] = e.currentTarget.value.split('/').map(Number);
-            cmd({ ListShow: { list: id, claim: c, layer: l } });
-          }}
-        >
-          <For each={claims()}>
-            {(c: { title: string; layers: { name: string; len: number }[] }, ci) => (
-              <For each={c.layers}>{(l, li) => <option value={`${ci()}/${li()}`}>{`${c.title} · ${l.name} (${l.len})`}</option>}</For>
-            )}
-          </For>
-        </select>
         <input
           class="filter"
           placeholder={t('ui.filter')}

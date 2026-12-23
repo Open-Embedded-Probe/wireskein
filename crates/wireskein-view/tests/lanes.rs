@@ -415,3 +415,107 @@ fn lanes_out_of_sight_are_counted_above_and_below() {
     s.lang = Lang::Ja;
     assert_eq!(s.lanes_more(view, room).above_text, format!("▲ ほか {} 行", m3.above));
 }
+
+/// A results list is told what to show in steps: the buses as the line of results' chips, the layers of the one
+/// chosen, and what is chosen in words; a press is `ListShow`, and a chip of the line of results chooses the same
+/// bus.
+#[test]
+fn a_results_list_is_chosen_by_its_bus_then_its_layer() {
+    let mut s = demo();
+    let list = s.lists[0].id;
+    let p = s.list_pick(list).expect("buses read");
+    // every bus with a layer, in the analysis's order, each as the line of results writes it
+    let line = s.result_line();
+    let chips: Vec<String> = line.buses.iter().map(|b| b.chip()).collect();
+    assert_eq!(p.buses.iter().map(|b| b.chip.clone()).collect::<Vec<_>>(), chips);
+    assert!(p.buses.len() >= 3, "{:?}", chips);
+    // one is chosen (the list's), and so is one of its layers; both in words
+    let on: Vec<&wireskein_view::listpick::PickBus> = p.buses.iter().filter(|b| b.on).collect();
+    assert_eq!(on.len(), 1);
+    assert_eq!(on[0].claim, s.list(list).unwrap().claim);
+    assert_eq!(p.layers.iter().filter(|l| l.on).count(), 1);
+    let layer = p.layers.iter().find(|l| l.on).unwrap();
+    assert_eq!(p.said, format!("{} — {}", on[0].chip, layer.name));
+    assert!((2..=5).contains(&p.layers.len()), "{:?}", p.layers);
+    // the demo's buses are all read for sure: no switch, the row is all of them
+    // the demo has a candidate beside the buses read for sure: a switch between the two, each side with its count;
+    // the row is the side of the bus chosen
+    let sides: Vec<(&str, bool, bool)> = p.sides.iter().map(|x| (x.label.as_str(), x.sure, x.on)).collect();
+    assert_eq!(sides, [("Confirmed 3", true, true), ("Candidates 1", false, false)]);
+    assert!(p.sure);
+    assert_eq!(p.row().len(), 3);
+    assert!(p.row().iter().all(|i| p.buses[*i].sure));
+    // the other side pressed: its first bus is shown, and the row is the candidates
+    let before = (s.list(list).unwrap().claim, s.list(list).unwrap().layer);
+    s.apply(p.sides[1].cmd.clone()).unwrap();
+    let q = s.list_pick(list).unwrap();
+    assert!(!q.sure && q.sides[1].on && !q.sides[0].on);
+    assert_eq!(q.row().len(), 1);
+    assert!(q.buses[q.row()[0]].on && !q.buses[q.row()[0]].sure);
+    s.apply(Command::ListShow {
+        list,
+        claim: before.0,
+        layer: before.1,
+    })
+    .unwrap();
+    let p = s.list_pick(list).unwrap();
+    // an SPI bus's two layers of words are told apart by their lines
+    let spi = claim(&s, "spi", "MOSI");
+    let uart = claim(&s, "uart", "TX");
+    let pick = |s: &Session| s.list_pick(list).unwrap();
+    let bus = |p: &wireskein_view::listpick::ListPick, c: usize| p.buses.iter().find(|b| b.claim == c).unwrap().clone();
+    s.apply(bus(&p, spi).cmd).unwrap();
+    let p = pick(&s);
+    assert!(bus(&p, spi).on && !bus(&p, uart).on);
+    let names: Vec<&str> = p.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["transfers", "words MOSI", "words MISO", "frames"]);
+    assert!(p.layers[0].on);
+    // a layer pressed: the list shows it, with its rows' count on the button
+    s.apply(p.layers[1].cmd.clone()).unwrap();
+    let p = pick(&s);
+    assert!(p.layers[1].on && !p.layers[0].on);
+    assert_eq!((s.list(list).unwrap().claim, s.list(list).unwrap().layer), (spi, 1));
+    assert_eq!(p.layers[1].count, s.list_len(list));
+    assert!(p.said.ends_with("— words MOSI"), "{}", p.said);
+    // "next layer" and "previous layer" go around
+    s.apply(s.command_for("list.layer_next").unwrap()).unwrap();
+    assert_eq!(s.list(list).unwrap().layer, 2);
+    for _ in 0..2 {
+        s.apply(s.command_for("list.layer_next").unwrap()).unwrap();
+    }
+    assert_eq!(s.list(list).unwrap().layer, 0);
+    s.apply(s.command_for("list.layer_prev").unwrap()).unwrap();
+    assert_eq!(s.list(list).unwrap().layer, 3);
+    // another bus pressed while "frames" is shown: its layer of that name when it has one, else its first
+    let i2c = claim(&s, "i2c", "SDA");
+    let p = pick(&s);
+    assert_eq!(
+        bus(&p, i2c).cmd,
+        Command::ListShow {
+            list,
+            claim: i2c,
+            layer: 3
+        }
+    );
+    s.apply(bus(&p, uart).cmd).unwrap();
+    assert_eq!((s.list(list).unwrap().claim, s.list(list).unwrap().layer), (uart, 0));
+    // a chip of the line of results chooses the same bus here
+    s.apply(Command::ShowSummaryTarget(wireskein_view::summary::Target::Bus {
+        claim: i2c,
+    }))
+    .unwrap();
+    let p = pick(&s);
+    assert!(bus(&p, i2c).on && p.layers[0].on);
+    // every bus is found by words of its chip or its lines, whatever the case
+    let found = |w: &str| p.matching(w).iter().map(|i| p.buses[*i].claim).collect::<Vec<_>>();
+    assert_eq!(found("spi"), [spi]);
+    assert_eq!(found("  "), p.buses.iter().map(|b| b.claim).collect::<Vec<_>>());
+    assert!(found("uart tx").contains(&uart) && !found("uart tx").contains(&spi));
+    assert!(found("no such bus").is_empty());
+    assert_eq!(p.more_text(3), "3 more");
+    // in Japanese
+    s.lang = Lang::Ja;
+    let p = pick(&s);
+    assert_eq!(p.more_text(3), "ほか 3 件");
+    assert!(p.layers.iter().any(|l| l.name == "トランザクション"), "{:?}", p.layers);
+}

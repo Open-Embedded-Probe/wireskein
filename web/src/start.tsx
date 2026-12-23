@@ -318,7 +318,7 @@ function ByHand() {
       <label class="field">
         <span>{t('cap.mode')}</span>
         <select data-setup-mode value={s().mode} onChange={(e) => C({ SetMode: e.currentTarget.value })}>
-          <For each={s().modes}>{(m) => <option value={m.mode}>{m.name}</option>}</For>
+          <For each={s().modes}>{(m) => <option value={m.mode} selected={m.mode === s().mode}>{m.name}</option>}</For>
         </select>
       </label>
       <label class="field">

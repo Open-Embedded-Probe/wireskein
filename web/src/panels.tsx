@@ -1349,7 +1349,7 @@ export function DecodePanel() {
             <td>{t('ui.protocol')}</td>
             <td>
               <select value={proto()?.name} onChange={(e) => setF({ protocol: e.currentTarget.value, set: 0, pins: {}, settings: {} })}>
-                <For each={ps() ?? []}>{(p) => <option value={p.name}>{p.name}</option>}</For>
+                <For each={ps() ?? []}>{(p) => <option value={p.name} selected={p.name === proto()?.name}>{p.name}</option>}</For>
               </select>
             </td>
           </tr>

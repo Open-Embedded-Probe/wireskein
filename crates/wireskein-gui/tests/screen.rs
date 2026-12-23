@@ -380,3 +380,71 @@ fn hidden_lanes_are_thin_and_lanes_out_of_sight_are_said() {
         keep(&mut h, "43-lanes-more-above", lang);
     }
 }
+
+/// The results list is told what to show in steps: the buses as chips, the layers of the one chosen as buttons,
+/// confirmed or candidates as a switch; in a narrow window the chips that find no room are under "N more".
+#[test]
+fn a_results_list_is_chosen_by_chips_and_layer_buttons() {
+    use wireskein_view::text::tr;
+    for lang in [Lang::Ja, Lang::En] {
+        let mut h = captured(lang, W, H, "demo:buses?type=memory&pace=fast");
+        let list = h.state().s.lists[0].id;
+        let pick = |h: &Harness<'static, App>| h.state().s.list_pick(list).expect("buses read");
+        let shows = |h: &Harness<'static, App>| {
+            let m = h.state().s.list(list).unwrap();
+            (m.claim, m.layer)
+        };
+        let bus_label = |chip: &str| format!("{}: {chip}", tr("pick.buses", lang));
+        let p = pick(&h);
+        keep(&mut h, "44-list-pick", lang);
+        // a chip of another bus: the list shows it, and the chip is the one chosen
+        let other = p.buses.iter().find(|b| !b.on && b.sure).unwrap().clone();
+        h.get_by_label(bus_label(&other.chip).as_str()).click();
+        h.run_steps(3);
+        assert_eq!(shows(&h).0, other.claim);
+        let p = pick(&h);
+        assert!(p.buses.iter().find(|b| b.claim == other.claim).unwrap().on);
+        // a layer's button
+        let l = p.layers.iter().find(|l| !l.on).unwrap().clone();
+        let layer_label = format!("{}: {} ({})", tr("pick.layers", lang), l.name, l.count);
+        h.get_by_label(layer_label.as_str()).click();
+        h.run_steps(3);
+        assert_eq!(shows(&h), (other.claim, l.layer));
+        keep(&mut h, "45-list-pick-layer", lang);
+        // the switch: the candidates' side, then back
+        let p = pick(&h);
+        let cand = p
+            .sides
+            .iter()
+            .find(|x| !x.sure)
+            .expect("the demo has a candidate")
+            .clone();
+        h.get_by_label(cand.label.as_str()).click();
+        h.run_steps(3);
+        let p = pick(&h);
+        assert!(!p.sure && !p.buses.iter().find(|b| b.on).unwrap().sure);
+        keep(&mut h, "46-list-pick-candidates", lang);
+        let sure = p.sides.iter().find(|x| x.sure).unwrap().clone();
+        h.get_by_label(sure.label.as_str()).click();
+        h.run_steps(3);
+        assert!(pick(&h).sure);
+
+        // a narrow window: the chips that find no room are under "N more", the one chosen stays
+        let mut h = captured(lang, 620.0, H, "demo:buses?type=memory&pace=fast");
+        let p = pick(&h);
+        let last = p.buses.iter().rfind(|b| b.sure).unwrap().clone();
+        run(&mut h, last.cmd.clone());
+        h.run_steps(3);
+        let _ = h.get_by_label(bus_label(&last.chip).as_str());
+        keep(&mut h, "47-list-pick-narrow", lang);
+        let more = (1..p.buses.len())
+            .map(|n| format!("{} ▼", p.more_text(n)))
+            .find(|t| h.query_by_label(t.as_str()).is_some())
+            .expect("some chips under \"N more\"");
+        h.get_by_label(more.as_str()).click();
+        h.run_steps(3);
+        // every bus is listed there, under a field that narrows them by words
+        let _ = h.get_by_label(p.filter_hint.as_str());
+        keep(&mut h, "48-list-pick-more", lang);
+    }
+}

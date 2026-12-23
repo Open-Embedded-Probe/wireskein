@@ -1449,6 +1449,18 @@ pub const CATALOGUE: &[CommandInfo] = &[
     c("range.clear", "Clear the selection", "選択を解除", None),
     c("list.add", "Another results list", "結果一覧を追加", None),
     c(
+        "list.layer_next",
+        "Results list: the bus's next layer",
+        "結果一覧: バスの次の層",
+        None,
+    ),
+    c(
+        "list.layer_prev",
+        "Results list: the bus's previous layer",
+        "結果一覧: バスの前の層",
+        None,
+    ),
+    c(
         "list.detach",
         "Results list in a window of its own",
         "結果一覧を別ウィンドウで開く",

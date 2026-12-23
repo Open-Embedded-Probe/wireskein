@@ -1254,6 +1254,8 @@ impl Session {
             },
             "range.clear" => Command::ClearRange,
             "list.add" => Command::AddList,
+            "list.layer_next" => self.list_layer_step(list?, 1)?,
+            "list.layer_prev" => self.list_layer_step(list?, -1)?,
             "list.detach" => Command::Ui(UiAction::DetachList),
             "list.export_csv" => Command::ExportTable {
                 list: list?,

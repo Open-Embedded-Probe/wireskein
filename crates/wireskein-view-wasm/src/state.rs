@@ -263,6 +263,9 @@ fn lists(s: &Session) -> Value {
                 "radix": l.radix,
                 "columns": s.list_columns(l.id),
                 "all_columns": s.analysis().and_then(|a| l.layer(a)).map(|y| y.columns.clone()).unwrap_or_default(),
+                // what it offers to choose from and what is chosen (`listpick`: the buses as chips, the layers
+                // of the one chosen, confirmed or candidates)
+                "pick": s.list_pick(l.id),
             })
         })
         .collect()

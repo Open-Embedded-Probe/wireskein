@@ -9,6 +9,7 @@ use wireskein_view::ann::Status;
 use wireskein_view::command::{Command, TableFormat};
 use wireskein_view::layout::Radix;
 use wireskein_view::list::ListId;
+use wireskein_view::listpick::ListPick;
 use wireskein_view::search::ItemRef;
 use wireskein_view::session::RowView;
 
@@ -16,6 +17,8 @@ use wireskein_view::session::RowView;
 #[derive(Default)]
 pub struct ListUi {
     filter: String,
+    /// the words typed over the list of every bus (under "N more")
+    pick_words: String,
     /// what the columns' widths were last fitted to (the claim, the layer, the headings, the radix, rows or none);
     /// fitted anew only when it changes
     fitted: Option<FitKey>,
@@ -86,6 +89,133 @@ impl Widths {
     }
 }
 
+/// The steps a list is chosen by, in a row: the switch between the buses read for sure and the candidates (when
+/// there are both), the buses of that side as chips (as on the line of results; those that find no room under "N
+/// more", which lists every bus and narrows them by words), the layers of the bus chosen as buttons. Each press is
+/// the command the core gives with it.
+fn pick_ui(
+    ui: &mut egui::Ui,
+    pal: crate::theme::Pal,
+    lang: wireskein_view::text::Lang,
+    p: &ListPick,
+    st: &mut ListUi,
+    cmds: &mut Vec<Command>,
+) {
+    let t = |k: &'static str| wireskein_view::text::tr(k, lang);
+    let text_w = |ui: &egui::Ui, text: &str| {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        ui.painter()
+            .layout_no_wrap(text.to_string(), font, Color32::WHITE)
+            .size()
+            .x
+    };
+    let pad = ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x;
+    let chip_text = |b: &wireskein_view::listpick::PickBus| match &b.warn {
+        Some(_) => format!("⚠ {}", b.chip),
+        None => b.chip.clone(),
+    };
+    let layer_text = |l: &wireskein_view::listpick::PickLayer| format!("{} {}", l.name, l.count);
+    ui.horizontal_wrapped(|ui| {
+        for s in &p.sides {
+            let r = ui.add(egui::Button::selectable(s.on, &s.label));
+            if r.clicked() {
+                cmds.push(s.cmd.clone());
+            }
+        }
+        if !p.sides.is_empty() {
+            ui.separator();
+        }
+        // the layers come after the chips: their room is kept, the chips take the rest
+        let layers_w: f32 = p.layers.iter().map(|l| text_w(ui, &layer_text(l)) + pad).sum::<f32>() + 14.0;
+        let row = p.row();
+        let widths: Vec<f32> = row
+            .iter()
+            .map(|i| text_w(ui, &chip_text(&p.buses[*i])) + pad + 6.0)
+            .collect();
+        let more_w = text_w(ui, &format!("{} ▼", p.more_text(99))) + pad;
+        let on = row.iter().position(|i| p.buses[*i].on);
+        // (a row with no room for the chip chosen, "N more" and the layers: the layers on a row of their own)
+        let least = on.map(|k| widths[k]).unwrap_or(0.0) + if row.len() > 1 { more_w } else { 0.0 };
+        let below = ui.available_width() - layers_w < least;
+        let room = (ui.available_width() - if below { 0.0 } else { layers_w }).max(0.0);
+        let (shown, more) = wireskein_view::listpick::fit_chips(room, &widths, more_w, on);
+        for b in shown.iter().map(|k| &p.buses[row[*k]]) {
+            let text = RichText::new(chip_text(b));
+            let c = egui::Button::new(if b.on { text.strong().color(pal.text) } else { text })
+                .fill(if b.on { pal.on } else { Color32::TRANSPARENT })
+                .stroke(egui::Stroke::new(1.0, if b.on { pal.accent } else { pal.line }))
+                .corner_radius(10.0);
+            let r = ui.add(c);
+            let said = format!("{}: {}", t("pick.buses"), b.chip);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, b.on, &said));
+            let tip = match &b.warn {
+                Some(w) => format!("{} · {w}", b.lines),
+                None => b.lines.clone(),
+            };
+            if r.on_hover_text(tip).clicked() {
+                cmds.push(b.cmd.clone());
+            }
+        }
+        if more > 0 {
+            let r = ui.button(format!("{} ▼", p.more_text(more)));
+            if r.clicked() {
+                st.pick_words.clear();
+            }
+            egui::Popup::menu(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(320.0);
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut st.pick_words)
+                            .hint_text(&p.filter_hint)
+                            .desired_width(f32::INFINITY),
+                    );
+                    crate::panels::read_as(ui, &edit, p.filter_hint.clone());
+                    let found = p.matching(&st.pick_words);
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for b in found.iter().map(|i| &p.buses[*i]) {
+                            let mut job = egui::text::LayoutJob::default();
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let small = egui::TextStyle::Small.resolve(ui.style());
+                            job.append(&chip_text(b), 0.0, egui::text::TextFormat::simple(font, pal.text));
+                            job.append(&b.lines, 10.0, egui::text::TextFormat::simple(small, pal.dim));
+                            if ui.selectable_label(b.on, job).clicked() {
+                                cmds.push(b.cmd.clone());
+                                ui.close();
+                            }
+                        }
+                        if found.is_empty() {
+                            ui.label(RichText::new(t("pick.none")).color(pal.dim).small());
+                        }
+                    });
+                });
+        }
+        if below {
+            ui.end_row();
+        } else {
+            ui.separator();
+        }
+        for l in &p.layers {
+            let mut job = egui::text::LayoutJob::default();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let small = egui::TextStyle::Small.resolve(ui.style());
+            let ink = if l.on { pal.text } else { ui.visuals().text_color() };
+            job.append(&l.name, 0.0, egui::text::TextFormat::simple(font, ink));
+            job.append(
+                &l.count.to_string(),
+                5.0,
+                egui::text::TextFormat::simple(small, pal.dim),
+            );
+            let r = ui.add(egui::Button::selectable(l.on, job));
+            let said = format!("{}: {} ({})", t("pick.layers"), l.name, l.count);
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, l.on, &said));
+            if r.clicked() {
+                cmds.push(l.cmd.clone());
+            }
+        }
+    });
+}
+
 pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
     let pal = cx.u.pal;
     let lang = cx.s.lang;
@@ -120,43 +250,13 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Ctx, list: ListId) {
         filter: model.filter.clone(),
         ..ListUi::default()
     });
+    // what the list shows, chosen in steps (the core's `listpick`): confirmed or candidates (only when there are
+    // both), the bus as a chip, its layer as a button. There was one drop-down of every bus and one of its layers
+    if let Some(p) = cx.s.list_pick(list) {
+        pick_ui(ui, pal, lang, &p, &mut st, &mut cmds);
+    }
     ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt(("claim", list.0))
-            .width(84.0)
-            .selected_text(format!(
-                "{} · {}",
-                wireskein_view::lane_info::protocol_name(&c.protocol),
-                t(c.verdict.text_key())
-            ))
-            .show_ui(ui, |ui| {
-                for (i, c) in a.claims.iter().enumerate() {
-                    let label = format!("{} · {}", c.title(), t(c.verdict.text_key()));
-                    if ui.selectable_label(claim == i, label).clicked() {
-                        cmds.push(Command::ListShow {
-                            list,
-                            claim: i,
-                            layer: 0,
-                        });
-                    }
-                }
-            });
         if let Some(l) = c.layers.get(model.layer) {
-            egui::ComboBox::from_id_salt(("layer", list.0))
-                .width(76.0)
-                .selected_text(wireskein_view::lane_info::layer_name(&l.name, lang))
-                .show_ui(ui, |ui| {
-                    for (i, l) in c.layers.iter().enumerate() {
-                        if ui
-                            .selectable_label(
-                                model.layer == i,
-                                format!("{} ({})", wireskein_view::lane_info::layer_name(&l.name, lang), l.len()),
-                            )
-                            .clicked()
-                        {
-                            cmds.push(Command::ListShow { list, claim, layer: i });
-                        }
-                    }
-                });
             ui.menu_button(t("ui.columns"), |ui| {
                 for col in &l.columns {
                     let mut on = !model.hidden.contains(col);

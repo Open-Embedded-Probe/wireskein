@@ -213,6 +213,29 @@ for (const size of sizes)
         await core(p, { Screen: { Bottom: 'results' } });
         await press(p, '[data-line-bus]');
         await shot(p, 'list-results-bus-chosen');
+        // what the list shows, chosen in steps: another bus's chip, a layer's button, the candidates' side, and
+        // (where the chips find no room) every bus under "N more"
+        {
+          const pick = () => p.evaluate(() => window.__wsk.state().lists?.[0]?.pick ?? null);
+          const pk = await pick();
+          const other = pk?.buses.find((b) => b.sure && !b.on);
+          if (other) await core(p, other.cmd);
+          const layer = (await pick())?.layers.find((l) => !l.on);
+          if (layer) await core(p, layer.cmd);
+          await shot(p, 'list-pick-bus-layer');
+          const side = (await pick())?.sides.find((s) => !s.on);
+          if (side) {
+            await core(p, side.cmd);
+            await shot(p, 'list-pick-candidates');
+            const back = (await pick())?.sides.find((s) => !s.on);
+            if (back) await core(p, back.cmd);
+          }
+          if (await p.evaluate(() => !!document.querySelector('.upanel.front [data-pick-more]'))) {
+            await press(p, '.upanel.front [data-pick-more]');
+            await shot(p, 'list-pick-more');
+            await p.keyboard.press('Escape');
+          }
+        }
         await press(p, '[data-under="channels"]');
         await shot(p, 'list-channels');
         for (const k of await p.evaluate(() => [...document.querySelectorAll('[data-chan-row]')].slice(0, 3).map((e) => e.dataset.chanRow))) await press(p, `[data-pick="${k}"]`);
