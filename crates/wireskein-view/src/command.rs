@@ -453,7 +453,8 @@ pub enum Command {
         id: MarkerId,
         hidden: bool,
     },
-    /// every marker hidden or shown (the session's, not kept: the markers' own `hidden` are as they were)
+    /// every marker hidden or shown (the markers' own `hidden` are as they were); kept in the file with the layout
+    /// (`view/layout.json`'s `markers_hidden`)
     HideMarkers(bool),
     /// every marker shown: all are not hidden any more, nor is any by itself
     ShowMarkers,

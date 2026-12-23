@@ -195,7 +195,8 @@ pub struct Session {
     pub hover: Option<(f64, Option<usize>)>,
     pub cursors: [Option<Tick>; 2],
     pub selection: Option<(Tick, Tick)>,
-    /// every marker hidden (`Command::HideMarkers`; each marker's own `hidden` beside it)
+    /// every marker hidden (`Command::HideMarkers`; each marker's own `hidden` beside it); kept in the recording's
+    /// file with the layout (`layout_for_file`), as a marker's own is with the markers
     pub markers_hidden: bool,
     /// the marker a range was selected from last (`SelectFrom(Marker)`): where `RangeFrom::To` starts
     pub marker_anchor: Option<crate::markers::MarkerId>,
@@ -1915,6 +1916,18 @@ impl Session {
         }
     }
 
+    /// The layout as it goes into a recording's file (`view/layout.json`'s `layout`): the channels' layout, and with
+    /// it that every marker is hidden (`markers_hidden`, written when set: a row's own hiding is in the markers).
+    pub(crate) fn layout_for_file(&self) -> Option<serde_json::Value> {
+        let mut v = serde_json::to_value(&self.layout).ok()?;
+        if self.markers_hidden
+            && let Some(o) = v.as_object_mut()
+        {
+            o.insert("markers_hidden".into(), true.into());
+        }
+        Some(v)
+    }
+
     /// The markers written back: to the file on a disk (feature `native`), or, for a recording opened from bytes,
     /// into a file given back to keep (`Outcome::File`; `overwrite` goes with it, the frontend's write is checked
     /// where the file is). None: nothing written, the file on the disk changed since it was read and `overwrite`
@@ -1922,7 +1935,7 @@ impl Session {
     fn save_markers(&mut self, overwrite: bool) -> Result<Option<Outcome>, String> {
         let lang = self.lang;
         // the channel layout goes with them (`view/layout.json`)
-        let layout = serde_json::to_value(&self.layout).ok();
+        let layout = self.layout_for_file();
         let layout = layout.as_ref();
         let d = self.doc_mut()?;
         if matches!(d.source, crate::document::Source::Bytes { .. }) {
@@ -1954,7 +1967,7 @@ impl Session {
     /// the part open as it was read (from memory) with them.
     fn save_markers_copy(&mut self, path: Option<String>) -> Result<Outcome, String> {
         let lang = self.lang;
-        let layout = serde_json::to_value(&self.layout).ok();
+        let layout = self.layout_for_file();
         let layout = layout.as_ref();
         let d = self.doc_mut()?;
         if matches!(d.source, crate::document::Source::Bytes { .. }) {
@@ -2236,7 +2249,7 @@ impl Session {
         #[cfg(feature = "native")]
         {
             let lang = self.lang;
-            let layout = serde_json::to_value(&self.layout).ok();
+            let layout = self.layout_for_file();
             let d = self.doc_mut()?;
             let crate::document::Source::Memory(cap) = &d.source else {
                 return Err(crate::text::tr("cap.save_memory_only", lang).into());
@@ -2455,6 +2468,11 @@ impl Session {
             .as_ref()
             .filter(|_| !again)
             .and_then(|v| serde_json::from_value::<Layout>(v.clone()).ok());
+        // every marker hidden, as the file's layout has it (a file that keeps a layout says so either way; one
+        // without, or the file open read again, leaves it as it is)
+        if let Some(v) = doc.view_layout.as_ref().filter(|_| !again && kept.is_some()) {
+            self.markers_hidden = v.get("markers_hidden").and_then(|h| h.as_bool()) == Some(true);
+        }
         // the derived lines the layout names made before it is fitted (their channels kept)
         if let Some(l) = kept {
             derive(&l, &mut doc);

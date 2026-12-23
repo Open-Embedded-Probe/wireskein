@@ -324,9 +324,37 @@ fn b_places_marked_listed_and_hidden() {
     let Outcome::File { bytes, .. } = s.apply(Command::SaveMarkers).unwrap() else {
         panic!("a file to keep");
     };
-    let d = Document::from_bytes("long.wireskein", bytes, 0).unwrap();
+    let d = Document::from_bytes("long.wireskein", bytes.clone(), 0).unwrap();
     let kept: Vec<(String, bool)> = d.markers.iter().map(|m| (m.name.clone(), m.hidden)).collect();
     assert_eq!(kept, [("hello".to_string(), false), ("again".to_string(), true)]);
+    // and so does hiding them all (with the layout: `view/layout.json`'s `markers_hidden`), read by the next one
+    // who opens the file; shown again and saved, it is not there
+    assert_eq!(
+        d.view_layout.as_ref().unwrap()["markers_hidden"],
+        serde_json::json!(true)
+    );
+    let mut other = Session::new();
+    other.ask_unsaved = false;
+    other.open(d);
+    assert!(other.markers_hidden);
+    assert_eq!(other.n_markers_hidden(), 2);
+    other.apply(Command::HideMarkers(false)).unwrap();
+    assert!(
+        other.unsaved().is_some_and(|u| u.markers),
+        "to be saved as a row's hiding is"
+    );
+    let Outcome::File { bytes: shown, .. } = other.apply(Command::SaveMarkers).unwrap() else {
+        panic!("a file to keep");
+    };
+    let d = Document::from_bytes("shown.wireskein", shown, 0).unwrap();
+    assert!(d.view_layout.as_ref().unwrap().get("markers_hidden").is_none());
+    // (a recording that keeps a layout without it: not hidden, whatever the one before was)
+    let mut other = Session::new();
+    other.ask_unsaved = false;
+    other.open(Document::from_bytes("long.wireskein", bytes, 0).unwrap());
+    assert!(other.markers_hidden);
+    other.open(d);
+    assert!(!other.markers_hidden);
     // shown again from the line of results
     let show = note(&s, NoteKind::Hidden).unwrap().command;
     by_id(&mut s, show);

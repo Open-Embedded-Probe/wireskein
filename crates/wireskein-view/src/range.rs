@@ -521,8 +521,21 @@ impl Session {
                     return Err("no such marker".into());
                 }
             }
-            C::HideMarkers(on) => self.markers_hidden = on,
+            C::HideMarkers(on) => {
+                // (kept in the file as a row's hiding is: to be saved, where there are markers to hide)
+                if on != self.markers_hidden
+                    && let Some(d) = self.doc.as_mut().filter(|d| !d.markers.is_empty())
+                {
+                    d.markers.dirty = true;
+                }
+                self.markers_hidden = on;
+            }
             C::ShowMarkers => {
+                if self.markers_hidden
+                    && let Some(d) = self.doc.as_mut().filter(|d| !d.markers.is_empty())
+                {
+                    d.markers.dirty = true;
+                }
                 self.markers_hidden = false;
                 let d = self.doc_mut()?;
                 let ids: Vec<MarkerId> = d.markers.iter().filter(|m| m.hidden).map(|m| m.id).collect();
