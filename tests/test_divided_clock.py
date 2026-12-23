@@ -65,7 +65,7 @@ def test_the_demo_s_buses_are_read_as_they_are_sent(tmp_path):
     assert set(got) == {("uart", ("D0",)), ("uart", ("D7",)), ("i2c", ("D1", "D2")),
                         ("spi", ("D3", "D4", "D5", "D6"))}, sorted(got)
     assert got[("uart", ("D0",))]["result"]["lines"][0] == "Hello, wireskein!"
-    assert got[("uart", ("D7",))]["result"]["lines"][0] == "OK"
+    assert got[("uart", ("D7",))]["result"]["lines"][0] == "ok 42"
     t = got[("i2c", ("D1", "D2"))]["result"]["transactions"][:2]
     assert [(x["addr"], x["rw"], x["bytes"]) for x in t] == [(0x50, "write", "00"), (0x50, "read", "1234")]
     spi = got[("spi", ("D3", "D4", "D5", "D6"))]["result"]["transfers"][0]

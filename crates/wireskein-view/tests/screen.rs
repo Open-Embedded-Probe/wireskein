@@ -88,6 +88,31 @@ fn the_results_say_how_it_went_and_the_verdict_only_where_there_is_one() {
     assert!(!r.verdict.is_empty() && !r.offer_conditions, "{r:?}");
 }
 
+/// "Try the demo" then Capture, as a first user does it (nothing else set): every bus of the demo is read for
+/// sure and the line of results has nothing to look at.
+#[test]
+fn the_demo_as_it_is_first_tried_reads_every_bus_for_sure() {
+    for lang in [Lang::En, Lang::Ja] {
+        let mut s = session();
+        s.apply(Command::SetLang(lang)).unwrap();
+        cap(&mut s, K::Demo);
+        s.step_capture_tasks();
+        cap(&mut s, K::Start);
+        assert!(s.step_capture_tasks());
+        read(&mut s);
+        let l = s.result_line();
+        assert_eq!(l.level, Level::Ok, "{}", l.headline);
+        assert!(l.problems.is_empty(), "{:?}", l.problems);
+        assert_eq!(l.buses.len(), 4, "{:?}", l.buses);
+        for b in &l.buses {
+            assert_eq!((b.level, &b.warn), (Level::Ok, &None), "{b:?}");
+            assert_eq!(b.tip, b.lines, "nothing to explain");
+        }
+        let want = if lang == Lang::En { "4 buses read" } else { "4 個のバスを読めました" };
+        assert_eq!(l.headline, want);
+    }
+}
+
 #[test]
 fn one_thing_is_chosen_by_the_command_done_last() {
     let mut s = captured(|_| {});

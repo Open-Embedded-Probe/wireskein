@@ -403,6 +403,7 @@ fn fake_analysis_of(track: Track, rows: Vec<serde_json::Value>, anchor: Option<u
         protocol: "i2c (made up)".into(),
         verdict: Verdict::Likely,
         score: 0.5,
+        margin: None,
         roles: vec![("scl".into(), "D0".into()), ("sda".into(), "D1".into())],
         anchor,
         items: [(layer.name.clone(), layer.len())].into_iter().collect(),

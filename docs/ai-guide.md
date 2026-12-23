@@ -58,7 +58,7 @@ buses.wireskein: 0.1 s at 10 MS/s, 8 channels, complete
 spi   confirmed  clk=SCLK cs=CS miso=MISO mosi=MOSI  20 transfers, 0 errors
 i2c   confirmed  scl=SCL sda=SDA  40 transactions, 0 errors
 uart  confirmed  data=TX 115150 baud  20 lines, 0 errors
-uart  likely     data=RX 57554 baud  20 lines, 0 errors
+uart  confirmed  data=RX 57598 baud  20 lines, 0 errors
 quality: the rate is enough for every clock, no noise, no line stopped
 ```
 

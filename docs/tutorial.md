@@ -158,12 +158,12 @@ The line of results above the waveform says what to look at first and the buses 
 
 With no pass conditions yet, *Set conditions* at the end leads to them. The buses found and those hinted are in *Bus settings (table)* below as well (protocol, the lines by role, speed, counts, how sure, its settings, tools).
 
-For `demo:buses` it shows these four buses found, with no errors and no data lost. The UART on D7 may be *likely*: all it sends is a short `OK` again and again, too little to be sure. The other three are *confirmed*.
+For `demo:buses` it shows these four buses found, all *confirmed*, with no errors and no data lost; the line of results says "4 buses read".
 
 - a UART on D0 (115200 bps, `Hello, wireskein!`)
 - an I2C on D1 and D2 (100 kHz, a write to address 0x50 and a read of 2 bytes)
 - an SPI on D3-D6 (mode 0, a flash's JEDEC id read)
-- a UART on D7 (57600 bps, `OK`)
+- a UART on D7 (57600 bps, `ok 42`)
 
 How sure a bus is shows as one of three:
 
@@ -172,6 +172,8 @@ How sure a bus is shows as one of three:
 | confirmed | What was recorded shows it is that protocol |
 | likely | It looks like that protocol, but there is not enough to be sure (a short recording, few frames) |
 | ambiguous | Another reading fits as well |
+
+A bus that is not *confirmed* says why where you look at it: hold the pointer over its chip on the line of results (or over its layer's name beside the waveform), or choose it and read the details - how many of its frames read, whether its score is under what *confirmed* needs or another reading fits nearly as well, and what makes it sure (a longer or more varied recording, or the bus given by hand with *Add a bus*).
 
 A click on a bus takes the waveform and the results list there, chooses its row of *Bus settings (table)* below, and shows the bus and what can be done with it at the table's right.
 

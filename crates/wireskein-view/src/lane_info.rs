@@ -186,6 +186,39 @@ pub fn role_line(r: &LineRole, c: Option<&Claim>, tick_hz: Option<f64>, lang: La
     s
 }
 
+/// Why a reading is not confirmed, in plain words, from what its document tells (its `score` and `margin`, its
+/// `reading`'s frames): which of the two the engine's rule (`wireskein_core::verdict`) found short, what did hold,
+/// and what makes it sure. None for a reading confirmed or given by hand.
+pub fn why_unsure(c: &Claim, lang: Lang) -> Option<String> {
+    if matches!(c.verdict, Verdict::Confirmed | Verdict::Declared) {
+        return None;
+    }
+    let t = |k: &'static str| tr(k, lang);
+    let fill = crate::plan::fill;
+    let mut out = vec![];
+    // the frames it cut and those that read, where the document counts them
+    let n = |k: &str| c.reading.get(k).and_then(|v| v.as_u64());
+    if let (Some(fit), Some(framed)) = (n("fit"), n("framed"))
+        && framed > 0
+    {
+        let k = if fit == framed { "unsure.frames_all" } else { "unsure.frames_some" };
+        out.push(fill(t(k), &[("fit", fit.to_string()), ("n", framed.to_string())]));
+    }
+    // which bar it is under: the score's or the margin's (the engine's own rule asked with the other at its best)
+    let short_score = wireskein_core::verdict(c.score, 1.0, false) != "confirmed";
+    let short_margin = c
+        .margin
+        .is_some_and(|m| wireskein_core::verdict(1.0, m, false) != "confirmed");
+    if short_score {
+        out.push(fill(t("unsure.score"), &[("score", format!("{:.2}", c.score))]));
+    }
+    if short_margin {
+        out.push(t("unsure.margin").to_string());
+    }
+    out.push(t("unsure.do").to_string());
+    Some(out.join(t("unsure.sep")))
+}
+
 /// What a pointer over an annotation lane's name shows: the bus, how sure the reading is, what the layer's items
 /// are and how many.
 pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> Option<String> {
@@ -205,6 +238,9 @@ pub fn layer_tip(c: &Claim, layer: usize, tick_hz: Option<f64>, lang: Lang) -> O
     ));
     if let Some(a) = layer_about(&l.name, lang) {
         out.push(a.to_string());
+    }
+    if let Some(w) = why_unsure(c, lang) {
+        out.push(w);
     }
     Some(out.join("\n"))
 }
@@ -338,6 +374,39 @@ impl crate::Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reading not confirmed says which bar it is under and what held; one confirmed says nothing.
+    #[test]
+    fn a_reading_not_confirmed_says_why() {
+        let claim = |verdict: &str, score: f64, margin: f64| {
+            let doc = serde_json::json!({"parts": [{"part": 0, "claims": [{
+                "protocol": "uart", "verdict": verdict, "score": score, "margin": margin,
+                "roles": {"data": "D7"}, "params": {"baud": 57600.0},
+                "reading": {"fit": 80, "framed": 80},
+                "layers": {"bytes": [{"s": 0, "e": 9, "value": 79}]}
+            }]}]});
+            crate::analysis::from_document(&doc, 0, &["D7".into()]).claims.remove(0)
+        };
+        assert_eq!(why_unsure(&claim("confirmed", 0.99, 0.4), Lang::En), None);
+        // the demo's old D7 (`OK` again and again): every frame read, the score under its bar, the margin wide
+        let w = why_unsure(&claim("likely", 0.8, 0.5), Lang::En).unwrap();
+        assert!(w.starts_with("All 80 of its frames read."), "{w}");
+        assert!(w.contains("0.80 of 1") && w.contains("0.85"), "{w}");
+        assert!(!w.contains("Another reading"), "{w}");
+        assert!(w.ends_with("(Add a bus)."), "{w}");
+        // a close rival: the margin is what is short
+        let w = why_unsure(&claim("likely", 0.95, 0.08), Lang::En).unwrap();
+        assert!(w.contains("Another reading") && !w.contains("of 1;"), "{w}");
+        let ja = why_unsure(&claim("likely", 0.8, 0.5), Lang::Ja).unwrap();
+        assert!(ja.contains("80 件はすべて") && ja.contains("0.80") && ja.contains("バスを足す"), "{ja}");
+        // the bus's chip and its layer's tip carry it
+        let c = claim("likely", 0.8, 0.5);
+        let row = crate::results::bus_row(0, &c, Some(1e6), Lang::En);
+        assert!(row.tip.starts_with("D7 · 57600 baud\nlikely: All 80"), "{}", row.tip);
+        assert!(layer_tip(&c, 0, Some(1e6), Lang::En).unwrap().contains("0.85"));
+        let sure = crate::results::bus_row(0, &claim("confirmed", 0.99, 0.4), Some(1e6), Lang::En);
+        assert_eq!(sure.tip, sure.lines);
+    }
 
     fn role(p: &str, r: &str, v: Verdict, score: f64) -> LineRole {
         LineRole {

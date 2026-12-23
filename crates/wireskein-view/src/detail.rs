@@ -264,6 +264,10 @@ impl Session {
                     out.rows.push(row(&name, l.len().to_string()));
                 }
                 out.rows.push(row(t("detail.score"), format!("{:.2}", c.score)));
+                // not confirmed: why, in words
+                if let Some(w) = crate::lane_info::why_unsure(c, lang) {
+                    out.notes.push((Level::Warn, w));
+                }
                 let k = c.confidence();
                 for (n, key, level) in [
                     (k.errors, "summary.errors", Level::Fail),

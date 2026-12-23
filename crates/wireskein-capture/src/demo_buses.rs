@@ -7,7 +7,7 @@
 //! | D0 | UART 115200 8N1 | `Hello, wireskein!\r\n` |
 //! | D1 SCL, D2 SDA | I2C 100 kHz | a write of 0x00 to device 0x50, then a read of 2 bytes back (0x12 0x34) after a repeated start |
 //! | D3 SCLK, D4 MOSI, D5 MISO, D6 CS | SPI mode 0, 50 kHz | 0x9F out, 0xEF 0x40 0x18 back (a flash's JEDEC id) |
-//! | D7 | UART 57600 8N1 | `OK\r\n`, the answer |
+//! | D7 | UART 57600 8N1 | `ok 42\r\n`, the answer |
 //!
 //! Lines from D8 on stay low. The truth of the analysis's tests on it (the demo's buses are wireskein's own, not a
 //! device's).
@@ -19,7 +19,7 @@ pub const LINES: usize = 8;
 
 pub const UART_TEXT: &[u8] = b"Hello, wireskein!\r\n";
 pub const UART_BAUD: f64 = 115_200.0;
-pub const UART2_TEXT: &[u8] = b"OK\r\n";
+pub const UART2_TEXT: &[u8] = b"ok 42\r\n";
 pub const UART2_BAUD: f64 = 57_600.0;
 pub const I2C_ADDR: u8 = 0x50;
 pub const I2C_HZ: f64 = 100_000.0;

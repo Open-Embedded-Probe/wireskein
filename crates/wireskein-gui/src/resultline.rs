@@ -194,7 +194,7 @@ fn results(ui: &mut egui::Ui, cx: &mut Ctx, line: &ResultLine) {
                 let c = egui::Button::new(b.chip())
                     .stroke(Stroke::new(1.0, pal.line))
                     .corner_radius(10.0);
-                if ui.add(c).on_hover_text(&b.lines).clicked() {
+                if ui.add(c).on_hover_text(&b.tip).clicked() {
                     cmds.push(Command::ShowSummaryTarget(Target::Bus { claim: b.claim }));
                 }
             }

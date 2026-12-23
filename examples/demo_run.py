@@ -7,7 +7,7 @@
     wireskein states demo-run --section '*eeprom*'
 
 Four tests, each a section with a 5 ms capture of `demo:buses` (one scene: the UART banner, an I2C write and read of
-an EEPROM at 0x50, a flash's JEDEC id over SPI, the `OK` answer): three expect what the demo sends; the fourth
+an EEPROM at 0x50, a flash's JEDEC id over SPI, the `ok 42` answer): three expect what the demo sends; the fourth
 expects what a broken board would send (another banner, another address, another id, a bus left held), so its four
 checks fail. A test of your own has the same shape with your device's source and channels (guide-advanced §7).
 """
@@ -36,7 +36,7 @@ def main(out: str = "demo-run") -> None:
         with rec.section(2, "boot", expect=[
             starts({"TX": 1, "RX": 1}),
             uart("TX", 115200, data=BANNER),
-            uart("RX", 57600, data=b"OK\r\n".hex()),
+            uart("RX", 57600, data=b"ok 42\r\n".hex()),
             only_moving([name for name, _ in CHANNELS]),
             ends({"TX": 1, "RX": 1}),
         ]):

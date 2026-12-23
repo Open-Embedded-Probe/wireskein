@@ -67,6 +67,33 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
     ("detail.score", "Score", "スコア"),
     ("detail.from", "From", "始まり"),
     ("detail.to", "To", "終わり"),
+    // why a reading is not confirmed (`lane_info::why_unsure`)
+    ("unsure.sep", " ", ""),
+    (
+        "unsure.frames_all",
+        "All {n} of its frames read.",
+        "区切った {n} 件はすべて読めました。",
+    ),
+    (
+        "unsure.frames_some",
+        "{fit} of its {n} frames read.",
+        "区切った {n} 件のうち {fit} 件が読めました。",
+    ),
+    (
+        "unsure.score",
+        "The signal fits this protocol {score} of 1; confirmed needs 0.85 or more (a short or repetitive signal scores lower).",
+        "信号がこのプロトコルに合う度合いは 1 のうち {score} で、確定には 0.85 以上が要ります（短い信号や同じ内容の繰り返しでは低くなります）。",
+    ),
+    (
+        "unsure.margin",
+        "Another reading of the same lines fits nearly as well.",
+        "同じ線のほかの読みも、同じくらい当てはまります。",
+    ),
+    (
+        "unsure.do",
+        "To be sure: record longer or more varied traffic, or give the bus by hand (Add a bus).",
+        "言い切るには、もっと長く、内容に変化のある通信を取り込むか、「バスを足す」で手で指定してください。",
+    ),
     (
         "detail.likely",
         ": the best reading, with too little to be certain",

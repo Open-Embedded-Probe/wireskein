@@ -1370,7 +1370,7 @@ def usage(*args) -> int:
 
 
 def _buses(tmp_path) -> Path:
-    """demo:buses (the guide's capture): UART "Hello, wireskein!" on TX, I2C at 0x50 on SCL / SDA, SPI, "OK" on RX
+    """demo:buses (the guide's capture): UART "Hello, wireskein!" on TX, I2C at 0x50 on SCL / SDA, SPI, "ok 42" on RX
     (the demo's known traffic, not a device's)."""
     from wireskein import sources
     names = ["TX", "SCL", "SDA", "SCLK", "MOSI", "MISO", "CS", "RX"]

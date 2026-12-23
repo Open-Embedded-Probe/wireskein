@@ -19,6 +19,7 @@ interface BusRow {
   lines: string;
   value: string;
   warn: string | null;
+  tip: string;
 }
 interface Problem {
   level: Level;
@@ -202,7 +203,7 @@ function Found(p: { l: Line }) {
           <Notes l={p.l} live />
           <For each={shownBuses()} keyed={false}>
             {(b) => (
-              <button type="button" class="chip rl-bus" data-line-bus={b().claim} title={b().lines} onClick={() => void goBus(b())}>
+              <button type="button" class="chip rl-bus" data-line-bus={b().claim} title={b().tip} onClick={() => void goBus(b())}>
                 {chip(b())}
               </button>
             )}

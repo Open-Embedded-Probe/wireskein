@@ -6,7 +6,7 @@ GUI は入口です。取り込みデータに何が入っているかを見せ�
 
 この手引きは、チュートリアルを終え、この流れを組みたい組み込み開発者・テスト技術者のためのものです。どちらのコマンドラインを使うか（§1）、流れの全体（§2）、各段階として取り込み（§3）、解析（§4）、出力の読み方（§5）、合否判定（§6）を説明し、続いて Python（§7）、CI（§8）、流れの例 3 つ（§9）、AI エージェント（§10）、GUI に戻る場面（§11）を扱います。
 
-例はすべて、実機なしでデモデバイス `demo:buses` で動きます。D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0（フラッシュの JEDEC ID）、D7 に UART 57600（`OK`）が出ており、5 ms の場面を繰り返します（[デバイス](devices.ja.md) §2）。実機のプローブでは `--source` と `--channels` だけが変わります。
+例はすべて、実機なしでデモデバイス `demo:buses` で動きます。D0 に UART 115200（`Hello, wireskein!`）、D1 SCL / D2 SDA に I2C 100 kHz（0x50 への書き込みと 2 バイトの読み出し）、D3 SCLK / D4 MOSI / D5 MISO / D6 CS に SPI モード 0（フラッシュの JEDEC ID）、D7 に UART 57600（`ok 42`）が出ており、5 ms の場面を繰り返します（[デバイス](devices.ja.md) §2）。実機のプローブでは `--source` と `--channels` だけが変わります。
 
 オプションの完全な一覧は [コマンドラインと Python API](interface.ja.md) にあります。この手引きでは、流れに必要なものを選んで説明します。
 
@@ -162,7 +162,7 @@ wireskein analyze buses.wireskein --out analysis.json
 spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
-uart(data=RX) likely: 80 of 80 frames fit
+uart(data=RX) confirmed: 140 of 140 frames fit
 10723 bytes -> analysis.json
 ```
 
@@ -228,7 +228,7 @@ $ jq -r '.parts[].claims[] | "\(.protocol)\t\(.verdict)\t\(.roles|tostring)"' an
 spi	confirmed	{"clk":"SCLK","cs":"CS","miso":"MISO","mosi":"MOSI"}
 i2c	confirmed	{"scl":"SCL","sda":"SDA"}
 uart	confirmed	{"data":"TX"}
-uart	likely	{"data":"RX"}
+uart	confirmed	{"data":"RX"}
 
 # TX の UART が出した内容（行ごと）
 $ jq -r '.parts[].claims[] | select(.protocol=="uart" and .roles.data=="TX") | .result.lines[]' analysis.json | sort | uniq -c
@@ -424,7 +424,7 @@ doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
     print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart ambiguous {'data': 'RX'} []      （5 ms に OK が 1 つでは見分けるには少なすぎる: バイトだけ）
+# uart ambiguous {'data': 'RX'} []      （5 ms に `ok 42` が 1 つでは見分けるには少なすぎる: バイトだけ）
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```

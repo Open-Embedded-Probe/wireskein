@@ -10,6 +10,11 @@ use wireskein_view::{Lang, Session};
 
 /// The demo captured and analysed.
 fn demo() -> Session {
+    demo_of(0.1)
+}
+
+/// The demo captured for `seconds` and analysed.
+fn demo_of(seconds: f64) -> Session {
     let mut s = Session::new();
     s.ask_unsaved = false;
     s.set_capture_registry(wireskein_capture::Registry::new().with(Box::new(wireskein_capture::demo_now::DemoNow)));
@@ -18,7 +23,7 @@ fn demo() -> Session {
     // its buses given and the lines named by their roles
     let mut f = s.capture.settings.clone();
     f.buses = wireskein_view::plan::demo_buses();
-    let len = K::SetLength(wireskein_view::capture::Length::Seconds(0.1));
+    let len = K::SetLength(wireskein_view::capture::Length::Seconds(seconds));
     for c in [K::Set(f), K::NameByRoles, len, K::SetRateAuto(true)] {
         s.apply(Command::Capture(c)).unwrap();
     }
@@ -416,6 +421,36 @@ fn lanes_out_of_sight_are_counted_above_and_below() {
     assert_eq!(s.lanes_more(view, room).above_text, format!("▲ ほか {} 行", m3.above));
 }
 
+/// A recording with a candidate beside the buses read for sure (two scenes of the demo: D7's answer, 14 characters
+/// in all, is too little to be confirmed): a switch between the two sides, each with its count; the row is the side
+/// of the bus chosen.
+#[test]
+fn a_results_list_keeps_the_candidates_on_a_side_of_their_own() {
+    let mut s = demo_of(0.01);
+    let list = s.lists[0].id;
+    let mut p = s.list_pick(list).expect("buses read");
+    let labels: Vec<(&str, bool)> = p.sides.iter().map(|x| (x.label.as_str(), x.sure)).collect();
+    assert_eq!(labels, [("Confirmed 3", true), ("Candidates 1", false)]);
+    // (the list opens on the analysis's first bus, whichever side it is of: the buses read for sure pressed)
+    if !p.sure {
+        s.apply(p.sides[0].cmd.clone()).unwrap();
+        p = s.list_pick(list).unwrap();
+    }
+    assert!(p.sure && p.sides[0].on && !p.sides[1].on);
+    assert_eq!(p.row().len(), 3);
+    assert!(p.row().iter().all(|i| p.buses[*i].sure));
+    // the other side pressed: its first bus is shown, and the row is the candidates
+    s.apply(p.sides[1].cmd.clone()).unwrap();
+    let q = s.list_pick(list).unwrap();
+    assert!(!q.sure && q.sides[1].on && !q.sides[0].on);
+    assert_eq!(q.row().len(), 1);
+    assert!(q.buses[q.row()[0]].on && !q.buses[q.row()[0]].sure);
+    // the candidate's chip says why it is one
+    let line = s.result_line();
+    let cand = line.buses.iter().find(|b| b.claim == q.buses[q.row()[0]].claim).unwrap();
+    assert!(cand.tip.contains("0.85"), "{}", cand.tip);
+}
+
 /// A results list is told what to show in steps: the buses as the line of results' chips, the layers of the one
 /// chosen, and what is chosen in words; a press is `ListShow`, and a chip of the line of results chooses the same
 /// bus.
@@ -438,27 +473,8 @@ fn a_results_list_is_chosen_by_its_bus_then_its_layer() {
     assert_eq!(p.said, format!("{} — {}", on[0].chip, layer.name));
     assert!((2..=5).contains(&p.layers.len()), "{:?}", p.layers);
     // the demo's buses are all read for sure: no switch, the row is all of them
-    // the demo has a candidate beside the buses read for sure: a switch between the two, each side with its count;
-    // the row is the side of the bus chosen
-    let sides: Vec<(&str, bool, bool)> = p.sides.iter().map(|x| (x.label.as_str(), x.sure, x.on)).collect();
-    assert_eq!(sides, [("Confirmed 3", true, true), ("Candidates 1", false, false)]);
-    assert!(p.sure);
-    assert_eq!(p.row().len(), 3);
-    assert!(p.row().iter().all(|i| p.buses[*i].sure));
-    // the other side pressed: its first bus is shown, and the row is the candidates
-    let before = (s.list(list).unwrap().claim, s.list(list).unwrap().layer);
-    s.apply(p.sides[1].cmd.clone()).unwrap();
-    let q = s.list_pick(list).unwrap();
-    assert!(!q.sure && q.sides[1].on && !q.sides[0].on);
-    assert_eq!(q.row().len(), 1);
-    assert!(q.buses[q.row()[0]].on && !q.buses[q.row()[0]].sure);
-    s.apply(Command::ListShow {
-        list,
-        claim: before.0,
-        layer: before.1,
-    })
-    .unwrap();
-    let p = s.list_pick(list).unwrap();
+    assert!(p.sides.is_empty() && p.sure, "{:?}", p.sides);
+    assert_eq!(p.row().len(), 4);
     // an SPI bus's two layers of words are told apart by their lines
     let spi = claim(&s, "spi", "MOSI");
     let uart = claim(&s, "uart", "TX");

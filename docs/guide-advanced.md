@@ -6,7 +6,7 @@ The GUI is the way in: it shows what a capture holds, and it is where you first 
 
 This guide is for embedded developers and test engineers who have done the tutorial and want that loop. It says which command line to use (§1), how the loop goes (§2), each step - capturing (§3), analysing (§4), reading the outputs (§5), judging (§6) - then Python (§7), CI (§8), three whole flows (§9), AI agents (§10), and when to go back to the GUI (§11).
 
-Every example runs without hardware on the demo device `demo:buses`: UART 115200 on D0 (`Hello, wireskein!`), I2C 100 kHz on D1 SCL / D2 SDA (a write to 0x50, then a read of 2 bytes), SPI mode 0 on D3 SCLK / D4 MOSI / D5 MISO / D6 CS (a flash's JEDEC id) and UART 57600 on D7 (`OK`), a scene of 5 ms repeated ([devices](devices.md) §2). With a probe, only `--source` and `--channels` change.
+Every example runs without hardware on the demo device `demo:buses`: UART 115200 on D0 (`Hello, wireskein!`), I2C 100 kHz on D1 SCL / D2 SDA (a write to 0x50, then a read of 2 bytes), SPI mode 0 on D3 SCLK / D4 MOSI / D5 MISO / D6 CS (a flash's JEDEC id) and UART 57600 on D7 (`ok 42`), a scene of 5 ms repeated ([devices](devices.md) §2). With a probe, only `--source` and `--channels` change.
 
 The full reference of every option is [the command line and the Python API](interface.md); this guide picks what the loop needs.
 
@@ -162,7 +162,7 @@ wireskein analyze buses.wireskein --out analysis.json
 spi(clk=SCLK, cs=CS, miso=MISO, mosi=MOSI) confirmed: 20 frames read, 20 ok, 0 of 20 upper checks failed
 i2c(scl=SCL, sda=SDA) confirmed: 40 of 40 frames fit
 uart(data=TX) confirmed: 380 of 380 frames fit
-uart(data=RX) likely: 80 of 80 frames fit
+uart(data=RX) confirmed: 140 of 140 frames fit
 10723 bytes -> analysis.json
 ```
 
@@ -228,7 +228,7 @@ $ jq -r '.parts[].claims[] | "\(.protocol)\t\(.verdict)\t\(.roles|tostring)"' an
 spi	confirmed	{"clk":"SCLK","cs":"CS","miso":"MISO","mosi":"MOSI"}
 i2c	confirmed	{"scl":"SCL","sda":"SDA"}
 uart	confirmed	{"data":"TX"}
-uart	likely	{"data":"RX"}
+uart	confirmed	{"data":"RX"}
 
 # what the UART on TX said, line by line
 $ jq -r '.parts[].claims[] | select(.protocol=="uart" and .roles.data=="TX") | .result.lines[]' analysis.json | sort | uniq -c
@@ -424,7 +424,7 @@ doc = analyze_file("run1/c0001.wireskein", {"protocols": ["uart"]})
 for claim in doc["parts"][0]["claims"]:
     print(claim["protocol"], claim["verdict"], claim["roles"], claim["result"].get("lines", [])[:1])
 # uart confirmed {'data': 'TX'} ['Hello, wireskein!']
-# uart ambiguous {'data': 'RX'} []      (one OK in 5 ms is too little to tell: its bytes only)
+# uart ambiguous {'data': 'RX'} []      (one `ok 42` in 5 ms is too little to tell: its bytes only)
 
 doc = decode_file("run1/c0001.wireskein", {"buses": [{"protocol": "i2c", "pins": {"scl": "SCL", "sda": "SDA"}}]})
 ```

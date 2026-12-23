@@ -86,16 +86,10 @@ fn the_demo_s_four_buses_confirmed_nothing_lost_and_each_row_leads_to_its_bus() 
     assert!(seen.contains(&want("uart", &["D0"])), "{seen:?}");
     assert!(seen.contains(&want("uart", &["D7"])), "{seen:?}");
     assert_eq!(buses.len(), 4, "{seen:?}");
-    // D0's UART, the I2C and the SPI confirmed; D7's (`OK\r\n` at 57600, 4 characters a scene) is likely today: the
-    // tutorial (docs/tutorial.md §6.1) says all four are confirmed, the AI guide's example says likely (a gap of the
-    // engine's, bench/notes/2026-12-17-gui-flow.ja.md)
+    // all four confirmed (the tutorial, docs/tutorial.md §6.1): D7's answer (`ok 42\r\n` at 57600) is long and
+    // varied enough for the engine (its old `OK\r\n`, 4 characters a scene, was only likely)
     for b in buses {
-        let d7 = b.roles.values().any(|l| l == "D7");
-        if d7 {
-            assert!(["confirmed", "likely"].contains(&b.verdict.as_str()), "{b:?}");
-        } else {
-            assert_eq!(b.verdict, "confirmed", "{b:?}");
-        }
+        assert_eq!(b.verdict, "confirmed", "{b:?}");
         assert_eq!((b.errors, b.unread, b.restored), (0, 0, 0), "{b:?}");
         assert!(b.items.values().any(|n| *n > 0), "{b:?}");
     }

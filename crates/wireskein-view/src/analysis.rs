@@ -131,6 +131,9 @@ pub struct Claim {
     pub protocol: String,
     pub verdict: Verdict,
     pub score: f64,
+    /// how far its reading stands over the next best of its lines, as the document gives it (§3 `margin`; None:
+    /// not given)
+    pub margin: Option<f64>,
     /// role → line name
     pub roles: Vec<(String, String)>,
     /// the line its annotations go under (its data line), an index of the document's lines
@@ -794,6 +797,7 @@ fn claim_of(
         protocol: protocol.into(),
         verdict,
         score: c["score"].as_f64().unwrap_or(0.0),
+        margin: c["margin"].as_f64(),
         roles,
         anchor,
         layers,

@@ -26,6 +26,9 @@ pub struct BusRow {
     pub value: String,
     /// what is to be looked at: errors, stretches not read (None: nothing)
     pub warn: Option<String>,
+    /// what a pointer held over it shows: its lines and speed, and for a reading not confirmed why it is not
+    /// (`lane_info::why_unsure`)
+    pub tip: String,
 }
 
 /// The "Results" side, top to bottom.
@@ -313,6 +316,10 @@ pub fn bus_row(i: usize, c: &Claim, tick_hz: Option<f64>, lang: Lang) -> BusRow 
             Level::Warn
         },
         name: protocol_name(&c.protocol),
+        tip: match crate::lane_info::why_unsure(c, lang) {
+            Some(w) => format!("{lines}\n{}: {w}", tr(c.verdict.text_key(), lang)),
+            None => lines.clone(),
+        },
         lines,
         value,
         warn: (!warn.is_empty()).then(|| warn.join(" · ")),
