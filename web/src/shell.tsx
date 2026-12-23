@@ -246,7 +246,7 @@ function Under() {
               <For each={all()} keyed={(k) => k}>
                 {(k) => (
                   // (a table of settings: after a divider, quieter than what is looked at)
-                  <span class={['utab', { on: open() && front() === k(), settings: !!said(k())?.settings, first: k() === 'channels' }]}>
+                  <span class={['utab', { on: open() && front() === k(), forsetting: !!said(k())?.settings, first: k() === 'channels' }]}>
                     <button type="button" role="tab" aria-selected={open() && front() === k() ? 'true' : 'false'} data-under={k()} title={said(k())?.tip || undefined} disabled={!can(k())} onClick={() => press(k())}>
                       {k() === 'detail' ? t('bottom.detail_of') : nameOf(k())}
                     </button>

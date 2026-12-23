@@ -114,7 +114,11 @@ async function open(url, name, full = null, ready = true) {
     else if (m.type() === 'error' || /panicked|wireskein-view-wasm:/.test(m.text())) problems.push(line);
     else if (m.type() === 'warning') console.log(line);
   });
-  page.on('pageerror', (e) => problems.push(`[${name}] page error: ${e.message}`));
+  // said at once as well: a run an error ends prints no list of problems
+  page.on('pageerror', (e) => {
+    console.log(`     [${name}] page error: ${e.message}\n${String(e.stack ?? '').split('\n').slice(0, 6).join('\n')}`);
+    problems.push(`[${name}] page error: ${e.message}`);
+  });
   page.on('requestfailed', (r) => problems.push(`[${name}] request failed: ${r.url()} (${r.failure()?.errorText ?? '?'})`));
   // the wasm fetched by the page (compiled once, sent to every worker: not fetched again for each tab's workers)
   page.on('request', (r) => {
@@ -177,7 +181,7 @@ async function onBand(page, sel) {
   }
   return false;
 }
-const bandPress = async (page, sel) => (await onBand(page, sel)) && page.evaluate((sel) => (document.querySelector(`.group-pop ${sel}`) ?? document.querySelector(`[data-band-row] ${sel}`)).click(), sel);
+const bandPress = async (page, sel) => (await onBand(page, sel)) && page.evaluate((sel) => ((document.querySelector(`.group-pop ${sel}`) ?? document.querySelector(`[data-band-row] ${sel}`)).click(), true), sel);
 /** A tab of the ribbon shown with its band open: its name pressed only when it is not the one open already (the
  * tab shown pressed again folds the band), then the core's state waited for. */
 async function ribbonTab(page, name) {
@@ -500,7 +504,8 @@ process.on('uncaughtException', (e) => {
   await page.evaluate(() => window.__wsk.cmd('ZoomIn'));
   await page.click('input[data-spectrum-persist]');
   check(await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 1)), 'spectrum: held over time');
-  await page.evaluate(() => window.__wsk.cmd({ Pan: { px: -100 } }));
+  // (to later times: a zoom by a command keeps the left edge, which is the recording's start here)
+  await page.evaluate(() => window.__wsk.cmd({ Pan: { px: 100 } }));
   check(
     await until(() => page.evaluate(() => window.__wsk.state()?.tools?.spectrum?.view?.held === 2 && document.querySelector('[data-spectrum-held]')?.dataset.spectrumHeld === '2')),
     'spectrum: the view moved, a second spectrum held with it',
@@ -1263,7 +1268,10 @@ process.on('uncaughtException', (e) => {
   {
     const view = () => S(() => { const v = window.__wsk.state().views.find((v) => v.focus) ?? window.__wsk.state().views[0]; return { t0: v.t0, span: v.t1 - v.t0 }; });
     await S(() => window.__wsk.cmd('Fit'));
+    const whole = (await view()).span;
     await S(() => window.__wsk.cmd({ ZoomAt: { x: 300, factor: 4 } }));
+    // (the state waited for: the buttons are measured from the view the zoom came to)
+    await until(async () => { const v = await view(); return v.span < whole * 0.3 && v.t0 > 0; }, 4000);
     const box = await S(() => { const r = document.querySelector('.canvas-box').getBoundingClientRect(); return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }; });
     await page.mouse.move(box.x, box.y);
     await page.mouse.move(box.x + 3, box.y);
@@ -1648,7 +1656,7 @@ process.on('uncaughtException', (e) => {
       if (!pop) return null;
       const want = window.__wsk.state().ribbon.find((b) => b.tab === 'view').more;
       const got = [...pop.querySelectorAll('[data-more-group]')];
-      return { want: want.map((g) => g.id).join(), got: got.map((e) => e.dataset.moreGroup).join(), caps: got.every((e) => (e.querySelector('.rcap')?.textContent ?? '').length > 0), said: [...pop.querySelectorAll('.ritem')].every((e) => (e.getAttribute('title') ?? '').length >= 8), inside: pop.getBoundingClientRect().right <= window.innerWidth + 1 && pop.getBoundingClientRect().bottom <= window.innerHeight + 1 };
+      return { want: want.map((g) => g.id).join(), got: got.map((e) => e.dataset.moreGroup).join(), caps: got.every((e) => (e.querySelector('.rcap')?.textContent ?? '').length > 0), said: [...pop.querySelectorAll('.ritem')].every((e) => (e.getAttribute('title') ?? '').length >= 8), unsaid: [...pop.querySelectorAll('.ritem')].filter((e) => (e.getAttribute('title') ?? '').length < 8).map((e) => `${e.tagName} ${e.className} "${e.textContent.trim().slice(0, 30)}" title="${e.getAttribute('title')}"`), inside: pop.getBoundingClientRect().right <= window.innerWidth + 1 && pop.getBoundingClientRect().bottom <= window.innerHeight + 1 };
     }), 4000);
     check(!!more && more.want === more.got && more.got.length > 0 && more.caps && more.said && more.inside, `says (${lang}): "More" has the rest of the tab in groups with captions, each item with its sentence (${JSON.stringify(more)})`);
     // one pressed there does its work, and the menu goes
@@ -1680,7 +1688,7 @@ process.on('uncaughtException', (e) => {
     // the lists below: results first, then the two tables of settings after a divider, named by the core
     const tabs = await S(() => {
       const b = window.__wsk.state().bottoms;
-      return { tabs: [...document.querySelectorAll('.under-tabs [data-under]')].map((e) => ({ k: e.dataset.under.split('-')[0], text: e.textContent.trim(), title: e.getAttribute('title') ?? '', settings: e.parentElement.classList.contains('settings') })), names: [b.results.name, b.channels.name, b.buses.name] };
+      return { tabs: [...document.querySelectorAll('.under-tabs [data-under]')].map((e) => ({ k: e.dataset.under.split('-')[0], text: e.textContent.trim(), title: e.getAttribute('title') ?? '', settings: e.parentElement.classList.contains('forsetting') })), names: [b.results.name, b.channels.name, b.buses.name] };
     });
     const kinds = tabs.tabs.map((x) => x.k).join();
     check(/^list(,list)*,channels,claims/.test(kinds) && !/terminal/.test(kinds), `lists (${lang}): what was read, then the two tables of settings (${kinds})`);
@@ -1731,7 +1739,9 @@ process.on('uncaughtException', (e) => {
     await page.close();
   }
   // with nothing open: what cannot be used says why, and the list in front says what it is for
-  const page = await open('?gpu=webgl2&lang=en', 'says-empty');
+  // (nothing is opened: the page is not waited for as one with a recording is)
+  const page = await open('?gpu=webgl2&lang=en', 'says-empty', null, false);
+  await until(() => page.evaluate(() => !!window.__wsk?.state?.()?.ribbon), 30000);
   await page.setViewport({ width: 1366, height: 768 });
   const S = (f, ...a) => page.evaluate(f, ...a);
   await ribbonTab(page, 'tools');
@@ -2118,7 +2128,8 @@ process.on('uncaughtException', (e) => {
   if (areas && f0) {
     // the first failure in the view's middle, zoomed in until its band stands alone; the cursors cleared
     await S(() => window.__wsk.cmd({ Measure: { ShowFail: 0 } }));
-    for (let i = 0; i < 8; i++) await S(() => window.__wsk.cmd('ZoomIn'));
+    // (about the middle, where the failure was put: a zoom by the command keeps the left edge)
+    for (let i = 0; i < 8; i++) await S((l) => window.__wsk.cmd({ ZoomAt: { x: (document.querySelectorAll('.canvas-box')[0].getBoundingClientRect().width - l) / 2, factor: 2 } }), areas.plot_l);
     await S(() => window.__wsk.cmd('ClearCursors'));
     await until(() => S(() => window.__wsk.state()?.measure?.cursors?.every((c) => c === null)));
     await pause(300);
@@ -2700,8 +2711,11 @@ if (python) {
     check(back?.markers.length === 1, `served: Python reads the marker back (${JSON.stringify(back?.markers)})`);
     check(back?.notes.includes('smoke note'), `served: and the note (${JSON.stringify(back?.notes)})`);
     check(fs.readdirSync(tmp).sort().join(',') === 'kept.wireskein,other.wireskein,run1', 'served: no temporary file left');
-    // the question's save goes back in place too: another marker, another file asked for
-    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    // the question's save goes back in place too: another marker, another file asked for (the recording's panel,
+    // dropped over the left of the waveform, closed first: the key puts a marker where the pointer is on the waveform)
+    await page.keyboard.press('Escape');
+    await until(() => page.evaluate(() => !document.querySelector('[data-drop-close]')), 3000);
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
     await page.keyboard.press('KeyM');
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
     await page.evaluate(() => window.__wsk.openUrl('/files/other.wireskein', 0, true));
@@ -2761,7 +2775,7 @@ if (python) {
     await until(() => page.evaluate(() => window.__wsk.state()?.unsaved?.markers === true));
     await save(page);
     check(await until(() => page.evaluate(() => !window.__wsk.state()?.unsaved)), 'served-changed: the next save written');
-    check(!(await changedAsked()) && readBack(other)?.markers.length === 3, 'served-changed: without asking, with the new ETag');
+    check(!(await changedAsked()) && readBack(other)?.markers.length === 3, `served-changed: without asking, with the new ETag (asked ${await changedAsked()}, the file's ${JSON.stringify(readBack(other)?.markers)}, the app's ${await page.evaluate(() => window.__wsk.state().markers.length)})`);
     check(refused.length === 3, `served-changed: the server refused the three saves asked about (${refused.length})`);
     await page.close();
   }

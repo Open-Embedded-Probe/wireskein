@@ -55,13 +55,15 @@ export function ChanCard() {
       const a = document.activeElement as HTMLElement | null;
       if (a && el?.contains(a) && a.matches('input:not([type=checkbox]):not([type=color]), textarea, select')) a.blur();
       else close();
+      // (heard before the waveform's keys, which take Escape for their own: with the card open it closes the card)
       e.preventDefault();
+      e.stopImmediatePropagation();
     };
     window.addEventListener('pointerdown', away, true);
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     return () => {
       window.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('keydown', esc);
+      window.removeEventListener('keydown', esc, true);
     };
   });
   const said = (c: Card) => t('card.title').replace('{name}', c.title);
@@ -128,6 +130,8 @@ export function ChanCard() {
               // at the label, kept inside the window: as high as the lane, no lower than leaves it room
               left: `${Math.max(4, Math.min(at()?.x ?? 204, window.innerWidth - 408))}px`,
               top: `${Math.max(44, Math.min(at()?.y ?? 160, window.innerHeight - 330))}px`,
+              // (and no further down than the window: what does not fit is scrolled inside it, its foot stays in sight)
+              'max-height': `${window.innerHeight - Math.max(44, Math.min(at()?.y ?? 160, window.innerHeight - 330)) - 8}px`,
             }}
           >
             <Body c={c()} />

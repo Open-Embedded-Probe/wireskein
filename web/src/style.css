@@ -2059,15 +2059,15 @@ meter.backlog {
   background: var(--on);
 }
 /* the two tables of settings: after a divider, quieter than what is looked at (docs/design.md §6) */
-.utab.settings.first {
+.utab.forsetting.first {
   margin-left: 8px;
   padding-left: 8px;
   border-left: 1px solid var(--line);
 }
-.utab.settings button:first-child {
+.utab.forsetting button:first-child {
   font-size: 12px;
 }
-.utab.settings.on button:first-child {
+.utab.forsetting.on button:first-child {
   font-weight: 500;
 }
 /* a list with nothing to show: what it is for, in one quiet line */

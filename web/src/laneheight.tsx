@@ -52,7 +52,11 @@ export function LaneHeight(p: { ghost?: boolean }) {
                 aria-label={x().label}
                 {...hook({ 'data-lanes': 'value' })}
                 onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && e.currentTarget.blur()}
-                onChange={(e) => e.currentTarget.value.trim() !== (x().value ?? '') && void typed(x().edit, e.currentTarget.value).then(() => (e.currentTarget.value = (st()?.lane_height as Model | undefined)?.typed[0]?.value ?? ''))}
+                onChange={(e) => {
+                  // (the field kept: the event's own target is gone once the command has answered)
+                  const el = e.currentTarget;
+                  if (el.value.trim() !== (x().value ?? '')) void typed(x().edit, el.value).then(() => el.isConnected && (el.value = (st()?.lane_height as Model | undefined)?.typed[0]?.value ?? ''));
+                }}
               />
             </span>
           )}

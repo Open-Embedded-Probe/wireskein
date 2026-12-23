@@ -352,6 +352,11 @@ pub const TEXTS: &[(&str, &str, &str)] = &[
         "外すと、パネルをドラッグして並べ替えたり、分けたり、別ウィンドウに出したりできます",
     ),
     ("arrange.reset", "Back to the first arrangement", "配置を元に戻す"),
+    (
+        "arrange.reset_tip",
+        "The panels back where they were at first: the waveform above, the lists below",
+        "パネルをはじめの位置に戻します（上に波形、下に一覧）",
+    ),
     ("arrange.reset_short", "Reset", "元に戻す"),
     ("arrange.before", "Arrangement of the version before", "前の版の配置"),
     ("arrange.moved", "Arrangement moved last", "前に動かした配置"),

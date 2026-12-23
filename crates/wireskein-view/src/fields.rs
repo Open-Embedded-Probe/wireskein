@@ -808,8 +808,9 @@ impl Session {
                     .push(Choice::new(t("ui.keep_layout"), false, Act::Ui("keep_layout".into())));
                 m.actions
                     .push(Choice::new(t("arrange.fixed"), false, Act::Ui("fixed".into())).tip(t("arrange.fixed_tip")));
-                m.actions
-                    .push(Choice::new(t("arrange.reset"), false, Act::Ui("reset_layout".into())));
+                m.actions.push(
+                    Choice::new(t("arrange.reset"), false, Act::Ui("reset_layout".into())).tip(t("arrange.reset_tip")),
+                );
             }
         }
         m
