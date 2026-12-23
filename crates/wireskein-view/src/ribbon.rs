@@ -218,8 +218,9 @@ pub struct Group {
     /// what it is set to now, in a few words: with the caption, what it folds to when the band has no room for it
     /// (empty: the caption alone)
     pub value: String,
-    /// folded after the others when the band has no room (`Group::folds_last`)
-    pub last: bool,
+    /// how long it stays as it is when the band has no room (`keep_of`): the groups of a lower number fold
+    /// before it, those of the same number from the right
+    pub keep: u8,
     pub items: Vec<Item>,
 }
 
@@ -233,10 +234,29 @@ pub struct Band {
     pub groups: Vec<Group>,
 }
 
-impl Group {
-    /// It is folded after the others when the band has no room: "Capture" itself, and what is chosen.
-    pub fn folds_last(&self) -> bool {
-        self.last
+/// How long a group stays as it is when its band has no room (docs/design.md §6): the higher, the later it
+/// folds. What is used all the time stays to the end ("Capture" itself, what is chosen, the zoom, how the values
+/// read); what is set once in a while (the bands over the wave, what the screen has, its arrangement) folds first.
+/// A group not named here: 1.
+pub fn keep_of(tab: RibbonTab, id: &str) -> u8 {
+    use RibbonTab::*;
+    match (tab, id) {
+        (Capture, "go") => 3,
+        (Capture, "device" | "how" | "trigger") => 2,
+        (Capture, "optional" | "more") => 0,
+        (Channels, "target") => 3,
+        (Channels, "basic" | "role") => 2,
+        (Channels, "filter" | "analog" | "tools") => 0,
+        (Analysis, "results") => 3,
+        (Analysis, "buses") => 2,
+        (Analysis, "judged" | "recording") => 0,
+        (Tools, "measure") => 3,
+        (Tools, "find" | "marks") => 2,
+        (Tools, "compare" | "auto") => 0,
+        (View, "zoom") => 3,
+        (View, "range" | "values") => 2,
+        (View, "bands" | "add" | "arrange") => 0,
+        _ => 1,
     }
 }
 
@@ -259,25 +279,23 @@ pub struct GroupRoom {
     pub open: f32,
     /// as a button of its caption and its value
     pub folded: f32,
-    /// folded after the others (`Group::folds_last`)
+    /// how long it stays as it is (`Group::keep`)
     #[serde(default)]
-    pub last: bool,
+    pub keep: u8,
 }
 
-/// How each group is shown so that the band fits `room`: folded from the right, those that fold last after the
-/// others; when all folded are still too many, those at the right go under the button at the end (`more`: the
-/// room it takes). `gap`: what is between two groups. No width is the core's: a frontend measures its own.
+/// How each group is shown so that the band fits `room`: folded in the order of what is kept (`GroupRoom::keep`,
+/// the lowest first), from the right among those kept alike; when all folded are still too many, they go under
+/// the button at the end in the same order (`more`: the room it takes). `gap`: what is between two groups. No
+/// width is the core's: a frontend measures its own.
 pub fn folds(groups: &[GroupRoom], room: f32, gap: f32, more: f32) -> Vec<Fit> {
     let n = groups.len();
     let mut out = vec![Fit::Open; n];
     let mut total: f32 = groups.iter().map(|g| g.open + gap).sum();
-    let order = || {
-        (0..n)
-            .rev()
-            .filter(|i| !groups[*i].last)
-            .chain((0..n).rev().filter(|i| groups[*i].last))
-    };
-    for i in order() {
+    // the order they give way in: the least kept first, from the right among those kept alike
+    let mut order: Vec<usize> = (0..n).rev().collect();
+    order.sort_by_key(|i| groups[*i].keep);
+    for &i in &order {
         if total <= room {
             break;
         }
@@ -288,7 +306,7 @@ pub fn folds(groups: &[GroupRoom], room: f32, gap: f32, more: f32) -> Vec<Fit> {
     }
     if total > room {
         total += more + gap;
-        for i in order() {
+        for &i in &order {
             if total <= room {
                 break;
             }
@@ -301,8 +319,8 @@ pub fn folds(groups: &[GroupRoom], room: f32, gap: f32, more: f32) -> Vec<Fit> {
             out[i] = Fit::Over;
         }
     }
-    // what was folded on the way and fits in the room left after all: unfolded again, from the left
-    for i in 0..n {
+    // what was folded on the way and fits in the room left after all: unfolded again, the most kept first
+    for &i in order.iter().rev() {
         if out[i] == Fit::Folded && total + groups[i].open - groups[i].folded <= room {
             total += groups[i].open - groups[i].folded;
             out[i] = Fit::Open;
@@ -687,7 +705,7 @@ impl Session {
                 id,
                 caption: t(caption),
                 value: value.unwrap_or_default(),
-                last: matches!(*id, "go" | "target"),
+                keep: keep_of(tab, id),
                 items,
             });
         }
@@ -769,9 +787,61 @@ mod tests {
             .map(|(i, o)| GroupRoom {
                 open: *o,
                 folded,
-                last: last.contains(&i),
+                keep: last.contains(&i) as u8,
             })
             .collect()
+    }
+
+    #[test]
+    fn what_is_used_most_stays_open_the_longest() {
+        use Fit::{Folded, Open, Over};
+        // kept 3, 2, 1, 2, 0, 0: the two of 0 fold first (from the right), then the 1, then the 2s from the right
+        let g: Vec<GroupRoom> = [3, 2, 1, 2, 0, 0]
+            .iter()
+            .map(|k| GroupRoom {
+                open: 100.0,
+                folded: 40.0,
+                keep: *k,
+            })
+            .collect();
+        let at = |room: f32| folds(&g, room, 0.0, 30.0);
+        assert_eq!(at(600.0), vec![Open; 6]);
+        assert_eq!(at(540.0), vec![Open, Open, Open, Open, Open, Folded]);
+        assert_eq!(at(480.0), vec![Open, Open, Open, Open, Folded, Folded]);
+        assert_eq!(at(420.0), vec![Open, Open, Folded, Open, Folded, Folded]);
+        assert_eq!(at(360.0), vec![Open, Open, Folded, Folded, Folded, Folded]);
+        assert_eq!(at(300.0), vec![Open, Folded, Folded, Folded, Folded, Folded]);
+        assert_eq!(at(240.0), vec![Folded; 6]);
+        // under the end in the same order
+        assert_eq!(at(230.0), vec![Folded, Folded, Folded, Folded, Folded, Over]);
+        assert_eq!(at(150.0), vec![Folded, Folded, Over, Folded, Over, Over]);
+        // every band: what it is for stays to the end, and what is set once in a while gives way first
+        for t in RibbonTab::ALL {
+            let ids: Vec<_> = shapes(t).iter().map(|g| g.0).collect();
+            let keeps: Vec<u8> = ids.iter().map(|id| keep_of(t, id)).collect();
+            assert_eq!(
+                keeps.iter().filter(|k| **k == 3).count(),
+                1,
+                "{t:?}: one group kept to the end"
+            );
+            assert!(keeps.contains(&0), "{t:?}: a group that gives way first");
+        }
+        // the View tab in a room too small by a little: how the values read stays, the bands over the wave fold
+        let s = Session::new();
+        let band = s.band(RibbonTab::View);
+        let g: Vec<GroupRoom> = band
+            .groups
+            .iter()
+            .map(|g| GroupRoom {
+                open: 100.0,
+                folded: 40.0,
+                keep: g.keep,
+            })
+            .collect();
+        let f = folds(&g, 100.0 * g.len() as f32 - 150.0, 0.0, 30.0);
+        let of = |id: &str| f[band.groups.iter().position(|g| g.id == id).unwrap()];
+        assert_eq!((of("values"), of("zoom"), of("range")), (Open, Open, Open));
+        assert_eq!((of("arrange"), of("add"), of("bands")), (Folded, Folded, Folded));
     }
 
     #[test]

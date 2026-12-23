@@ -644,7 +644,7 @@ pub fn wave(s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) -> Paint {
     }
 
     // ---------------------------------------------------------------- lanes
-    lanes(&mut p, s, scene, a, ptr.scroll_y);
+    lanes(&mut p, s, scene, a, ptr);
 
     // the selection being dragged
     if let (Some(x0), Some((px, _))) = (ptr.select_from, ptr.at) {
@@ -920,7 +920,8 @@ fn is_picked(s: &Session, k: &LaneKind) -> bool {
 }
 
 /// The lanes: labels, digital lines, analog, buses, annotations.
-fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
+fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, ptr: &PointerView) {
+    let scroll_y = ptr.scroll_y;
     let (w, plot_l) = (a.w, a.plot_l);
     let base_y = a.lanes_top - scroll_y;
     let analysis = s.analysis();
@@ -1075,18 +1076,26 @@ fn lanes(p: &mut Paint, s: &Session, scene: &Scene, a: &Areas, scroll_y: f32) {
                             if let Some(t) = mark.trigger {
                                 let tx = right - MARK_W * 1.5;
                                 let on = t != wireskein_view::capture::TrigMark::None;
+                                // (a line with none set has no sign of it: its place under the pointer only)
+                                let over = ptr.at.is_some_and(|(px, py)| px < plot_l && py >= top && py < bot);
                                 if on {
                                     p.rect(tx - 9.0, cy - 9.0, tx + 9.0, cy + 9.0, theme(pal::OK + 2), 0.25);
                                 }
-                                p.text(
-                                    tx,
-                                    cy,
-                                    mark.glyph,
-                                    theme(if on { pal::OK + 2 } else { pal::DIM }),
-                                    CENTER + MIDDLE,
-                                    11.5,
-                                    2,
-                                );
+                                if on || over {
+                                    p.text(
+                                        tx,
+                                        cy,
+                                        if on {
+                                            mark.glyph
+                                        } else {
+                                            wireskein_view::chantable::TRIGGER_HINT
+                                        },
+                                        theme(if on { pal::OK + 2 } else { pal::DIM }),
+                                        CENTER + MIDDLE,
+                                        11.5,
+                                        2,
+                                    );
+                                }
                             }
                         });
                     }

@@ -246,7 +246,7 @@ impl Core {
     }
 
     /// How what was measured fits its room, as the core decides it for every frontend (JSON):
-    /// `{"band": {"groups": [{"open", "folded", "last"}], "room", "gap", "more"}}` gives how each group of a band
+    /// `{"band": {"groups": [{"open", "folded", "keep"}], "room", "gap", "more"}}` gives how each group of a band
     /// is shown (`ribbon::folds`: `["open", "folded", "over"]`), with `"narrow": true` every group folded
     /// (`ribbon::folds_narrow`); `{"line": {"total", "head", "fixed", "facts", "problems", "buses"}}` what the line
     /// of results shows (`results::fit_line`).
@@ -483,7 +483,7 @@ impl Core {
     }
 
     /// A pointer event of wave view `view` (JSON, `input::PointerEvent`): its commands applied; what it asks of the
-    /// frontend (`{"menu": [x, y]}`).
+    /// frontend (`{"menu": [x, y]}`; `{"tip": "..."}`: what is under the pointer, said).
     pub fn pointer(&mut self, view: u32, ev: &str) -> Value {
         let ev: PointerEvent = match serde_json::from_str(ev) {
             Ok(e) => e,
@@ -525,7 +525,10 @@ impl Core {
                     .and_then(|i| Some(json!({"index": i, "title": self.s.analysis()?.claims.get(i)?.title()})));
                 json!({"ok": true, "menu": [x, y], "claim": claim})
             }
-            None => json!({"ok": true}),
+            None => match asked.tip {
+                Some(tip) => json!({"ok": true, "tip": tip}),
+                None => json!({"ok": true}),
+            },
         }
     }
 

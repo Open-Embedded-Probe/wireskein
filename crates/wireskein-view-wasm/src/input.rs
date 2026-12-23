@@ -112,6 +112,8 @@ pub struct Asked {
     /// the trigger's mark on a channel's label pressed: the channel's key, and where (the marks to choose from
     /// open there)
     pub trigger: Option<(String, f32, f32)>,
+    /// what is under the pointer, in words, where a sign alone stands for it (a label's trigger mark, its eye)
+    pub tip: Option<String>,
 }
 
 fn row_key(s: &Session, k: &LaneKind) -> Option<RowKey> {
@@ -182,6 +184,19 @@ impl WaveInput {
                 } else if self.hovering {
                     self.hovering = false;
                     cmds.push(Command::HoverEnd);
+                }
+                if ev.k == "move" && x < a.plot_l && y >= a.lanes_top {
+                    // a label's marks under the pointer, said (the core's words, as the desktop app's tips)
+                    asked.tip = s.lane_at(lane_y(y)).and_then(|(l, _)| {
+                        let key = crate::paint::channel_key(s, &l.kind)?;
+                        let table = s.chan_table();
+                        let mark = s.lane_marks(&table).into_iter().find(|m| m.key == *key)?;
+                        match crate::paint::label_part(x, a.plot_l, l.height) {
+                            crate::paint::LabelPart::Eye => Some(mark.hide),
+                            crate::paint::LabelPart::Trigger => mark.trigger.map(|_| mark.said),
+                            crate::paint::LabelPart::Name => None,
+                        }
+                    });
                 }
                 if ev.k == "down" {
                     if s.focus != view {

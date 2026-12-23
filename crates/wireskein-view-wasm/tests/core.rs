@@ -1028,7 +1028,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert!(s["bus_table"]["note"].is_string());
     assert!(s["lane_marks"].as_array().unwrap().is_empty());
     assert!(s["capture_summary"]["said"].as_str().unwrap().starts_with("Capture: "));
-    // where each panel is, what the start says, the groups that fold last, the words of the tables' marks and tools
+    // where each panel is, what the start says, the group kept open the longest, the words of the tables' marks and tools
     assert_eq!(s["places"]["capture"], json!({"at": "drop", "of": "capture"}));
     assert_eq!(s["places"]["stats"], json!({"at": "under"}));
     assert_eq!(s["places"]["keys"], json!({"at": "settings", "of": "keys"}));
@@ -1038,7 +1038,7 @@ fn the_screen_of_the_design_is_in_the_state() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|g| g["last"] == json!(true))
+        .filter(|g| g["keep"] == json!(3))
         .map(|g| g["id"].as_str().unwrap())
         .collect();
     assert_eq!(last, ["go"]);
@@ -1085,7 +1085,7 @@ fn the_screen_of_the_design_is_in_the_state() {
     assert_eq!(marks[1]["key"], json!("D1"));
     // (the device open has the line: its trigger's mark is on the label, none set)
     assert_eq!(marks[1]["trigger"], json!("none"));
-    assert_eq!(marks[1]["glyph"], json!("T"));
+    assert_eq!(marks[1]["glyph"], json!(""));
     assert_eq!(marks[1]["hide"], json!("Hide D1"));
     assert!(s["result_line"]["facts"].as_str().unwrap().contains("8 channels"));
     // a channel chosen marks the Channels tab, and does not switch to it
@@ -1109,7 +1109,7 @@ fn what_fits_a_room_is_the_core_s_to_say() {
     let c = Core::new();
     let groups = json!([
         {"open": 100, "folded": 60}, {"open": 200, "folded": 60}, {"open": 150, "folded": 60},
-        {"open": 80, "folded": 60, "last": true}
+        {"open": 80, "folded": 60, "keep": 1}
     ]);
     let ask = |room: f32| {
         c.fit(&json!({"band": {"groups": groups, "room": room, "gap": 10, "more": 30}}).to_string())["band"].clone()
@@ -1141,9 +1141,9 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
     let (pl, lt) = (a["plot_l"].as_f64().unwrap(), a["lanes_top"].as_f64().unwrap());
     assert_eq!(a["label_r"].as_f64().unwrap(), pl - 46.0);
     let texts = j["texts"].as_array().unwrap();
-    // the names up to the marks (clip 5), a "T" where a trigger can be set
+    // the names up to the marks (clip 5); a line with no trigger set has no sign of it on its label
     assert!(texts.iter().any(|t| t[2] == json!("D0") && t[6] == json!(5)));
-    assert_eq!(texts.iter().filter(|t| t[2] == json!("T")).count(), 8);
+    assert_eq!(texts.iter().filter(|t| t[2] == json!("T")).count(), 0);
     let lane = |c: &mut Core, key: &str| {
         let scene = c.s.scene(wireskein_view::command::ViewId(1), 6.6).unwrap();
         let l = scene
@@ -1157,8 +1157,25 @@ fn a_channel_s_label_has_its_grip_its_trigger_s_mark_and_its_eye() {
         c.pointer(1, &json!({"k": "down", "x": x, "y": y, "b": 0, "t": 0.0}).to_string());
         c.pointer(1, &json!({"k": "up", "x": x, "y": y, "b": 0, "t": 30.0}).to_string())
     };
-    // the trigger's mark pressed: the marks to choose from, each with the command it sends
+    // under the pointer, its row shows where one is set, and the place says what it is
     let y = lane(&mut c, "D2");
+    let r = c.pointer(1, &json!({"k": "move", "x": pl - 4.0 - 30.0, "y": y}).to_string());
+    assert_eq!(r["tip"], json!("Trigger of D2: No trigger on this line"), "{r}");
+    let (_, j) = frame(&mut c);
+    assert_eq!(
+        j["texts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t[2] == json!("T"))
+            .count(),
+        1
+    );
+    let r = c.pointer(1, &json!({"k": "move", "x": pl - 4.0 - 10.0, "y": y}).to_string());
+    assert_eq!(r["tip"], json!("Hide D2"), "{r}");
+    let r = c.pointer(1, &json!({"k": "move", "x": 30.0, "y": y}).to_string());
+    assert_eq!(r, json!({"ok": true}));
+    // the trigger's mark pressed: the marks to choose from, each with the command it sends
     let r = press(&mut c, pl - 4.0 - 30.0, y);
     assert_eq!(r["trigger"]["line"], json!("D2"), "{r}");
     let marks = r["trigger"]["marks"].as_array().unwrap();

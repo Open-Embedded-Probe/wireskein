@@ -67,7 +67,8 @@ interface Group {
   id: string;
   caption: string;
   value: string;
-  last: boolean;
+  /** how long it stays as it is when the band has no room (the core's `ribbon::keep_of`) */
+  keep: number;
   items: Item[];
 }
 interface Band {
@@ -231,7 +232,7 @@ function BandBody(p: { band: Band }) {
     const folds = [...meas.querySelectorAll<HTMLElement>(':scope > .has-pop')];
     if (opens.length !== g.length || folds.length !== g.length) return;
     const asked = {
-      groups: g.map((x, i) => ({ open: opens[i].offsetWidth, folded: folds[i].offsetWidth, last: x.last })),
+      groups: g.map((x, i) => ({ open: opens[i].offsetWidth, folded: folds[i].offsetWidth, keep: x.keep })),
       room: row.clientWidth,
       gap: GAP,
       more: meas.querySelector<HTMLElement>(':scope > .rmore')?.offsetWidth ?? 34,

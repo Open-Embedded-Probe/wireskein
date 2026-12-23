@@ -106,6 +106,8 @@ export interface Outcome {
   edit_callout?: { id: number; box: [number, number, number, number]; text: string };
   /** the trigger's mark on a channel's label pressed: where (the panel's pixels), the line, the marks to choose from */
   trigger?: { at: [number, number]; line: string; marks: { label: string; on: boolean; cmd: unknown }[] };
+  /** what is under the pointer, in words, where a sign alone stands for it (a label's trigger mark, its eye) */
+  tip?: string;
 }
 
 /** A wave panel's frame: its areas and texts (paint.rs). */

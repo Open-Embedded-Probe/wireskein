@@ -271,7 +271,11 @@ export function WavePanel(props: { view: number; onClose?: () => void }) {
   };
   const onMove = (e: PointerEvent) => {
     if (touch(e, 'move')) return;
-    pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp });
+    // what a sign on a label stands for (a line's trigger, its eye), said as the pointer rests on it
+    void pointer(id, { k: 'move', ...pos(e), shift: e.shiftKey, alt: e.altKey, t: e.timeStamp }).then((o) => {
+      const tip = o?.tip ?? '';
+      if (box.title !== tip) box.title = tip;
+    });
   };
   const onUp = async (e: PointerEvent) => {
     if (touch(e, 'up')) return;

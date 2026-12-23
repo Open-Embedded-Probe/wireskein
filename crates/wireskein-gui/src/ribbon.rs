@@ -184,7 +184,7 @@ fn folds(groups: &[Group], known: &HashMap<String, f32>, fold_w: &[f32], room: f
         .map(|(g, f)| GroupRoom {
             open: known.get(g.id).copied().unwrap_or(150.0),
             folded: *f,
-            last: g.folds_last(),
+            keep: g.keep,
         })
         .collect();
     wireskein_view::ribbon::folds(&rooms, room, GAP, MORE_W)

@@ -303,6 +303,10 @@ impl ChanTable {
     }
 }
 
+/// What a label shows in the trigger's place of a line with none set, under the pointer only (the place a press sets
+/// one at): a line without a trigger has no sign of it on its label.
+pub const TRIGGER_HINT: &str = "T";
+
 /// What a channel's lane says on its label beyond its name and role (docs/design.md §6): the trigger's mark of its
 /// line (where the device open has it) and what is to be looked at, in words.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -311,7 +315,8 @@ pub struct LaneMark {
     pub key: String,
     /// the mark set (None: the label has no trigger mark: the device open has no such line, or no triggers)
     pub trigger: Option<TrigMark>,
-    /// as it is written on the label: the mark's glyph, "T" while none is set
+    /// as it is written on the label: the mark's glyph; empty while none is set (a line without a trigger has no
+    /// sign on its label: `TRIGGER_HINT` is shown under the pointer only, where a press sets one)
     pub glyph: &'static str,
     /// as it is read out: "Trigger of D1: rising edge"
     pub said: String,
@@ -359,7 +364,7 @@ impl Session {
                     key: r.key.clone(),
                     trigger: shown.then_some(r.trigger),
                     glyph: if r.trigger == TrigMark::None {
-                        "T"
+                        ""
                     } else {
                         r.trigger.glyph()
                     },

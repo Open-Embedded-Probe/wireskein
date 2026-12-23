@@ -373,7 +373,7 @@ export const typed = (edit: string, text: string) => request<Outcome>({ t: 'type
 /** How each group of a band is shown in its room: 'open', 'folded' (a button of its caption and value) or 'over'
  * (under » at the band's end); `narrow`: all folded (the core's `ribbon::folds`, the same as the desktop app's). */
 export type Fit = 'open' | 'folded' | 'over';
-export const fitBand = (band: { groups: { open: number; folded: number; last: boolean }[]; room: number; gap: number; more: number; narrow?: boolean }) =>
+export const fitBand = (band: { groups: { open: number; folded: number; keep: number }[]; room: number; gap: number; more: number; narrow?: boolean }) =>
   request<{ band: Fit[] | null }>({ t: 'fit', asked: { band } }).then((r) => r.band ?? []);
 /** What the line of results shows in its room (the core's `results::fit_line`). */
 export interface LineFit {

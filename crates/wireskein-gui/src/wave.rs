@@ -1625,30 +1625,41 @@ fn lane_marks(
             ],
         );
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
-        if r.hovered() || on {
-            painter.rect_filled(
-                tr,
-                3.0,
+        // a line with no trigger set has no sign of it: its place is shown under the pointer only (on its row),
+        // and to the keyboard's focus
+        let over_row = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|p| clip.contains(p) && p.y >= y0 && p.y < y0 + h);
+        if on || over_row || r.hovered() || r.has_focus() {
+            if r.hovered() || on {
+                painter.rect_filled(
+                    tr,
+                    3.0,
+                    if on {
+                        pal.alert.gamma_multiply(0.25)
+                    } else {
+                        pal.lane_alt
+                    },
+                );
+            }
+            painter.text(
+                tr.center(),
+                Align2::CENTER_CENTER,
                 if on {
-                    pal.alert.gamma_multiply(0.25)
+                    row.trigger.glyph()
                 } else {
-                    pal.lane_alt
+                    wireskein_view::chantable::TRIGGER_HINT
+                },
+                FontId::proportional(crate::theme::px(11.5)),
+                if on {
+                    pal.alert
+                } else if r.hovered() {
+                    pal.text
+                } else {
+                    pal.dim.gamma_multiply(0.8)
                 },
             );
         }
-        painter.text(
-            tr.center(),
-            Align2::CENTER_CENTER,
-            if on { row.trigger.glyph() } else { "T" },
-            FontId::proportional(crate::theme::px(11.5)),
-            if on {
-                pal.alert
-            } else if r.hovered() {
-                pal.text
-            } else {
-                pal.dim.gamma_multiply(0.8)
-            },
-        );
         let now = row.trigger;
         egui::Popup::menu(&r).show(|ui| {
             for m in &table.marks {
