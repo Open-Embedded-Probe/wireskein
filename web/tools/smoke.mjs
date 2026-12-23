@@ -38,6 +38,8 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--timeout') timeoutS = Number(args[++i]);
   else if (args[i] === '--python') python = args[++i];
 }
+// (the pictures' directory made if it is not there: a run that asked for pictures ended at its first one)
+if (shots) fs.mkdirSync(shots, { recursive: true });
 if (!fs.existsSync(path.join(here, '..', 'dist', 'index.html'))) {
   console.error('no dist/: build the app first (./build.sh)');
   process.exit(2);
